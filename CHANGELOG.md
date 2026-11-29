@@ -22,7 +22,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`, also behind a `CRON_TZ=` or `TZ=` prefix.
   - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
-  - A `CRON_TZ=` or `TZ=` prefix that names another zone than the Time zone field gets kata's zone-conflict message.
+  - A `CRON_TZ=` or `TZ=` prefix is checked for an expression that never fires first, in any Time zone field, and shows kata's message; only then does the card apply the worker's own rule against a prefix that names another zone than the Time zone field (blank counts as UTC). kata itself has no zone check for a job.
   - The worker sets aside an existing job with such an expression and shows that reason; fix it with `kata cron job edit`.
 
 #### Daemons and Federation
@@ -35,15 +35,17 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The **Edit daemon** card keeps the entry's `token_file` line and shows its token kind as File.
 - Search by meaning restarts the kata daemon through kata v0.24's restart route once its setup is done, on a daemon the Pane's account may administer, also one on another machine or under a service manager.
   - The card shows kata's own reason when it refuses, or when the restart fails after kata accepted it, and offers the restart again.
-  - The row offers no second restart until the status read after the first one answers, and that first answer ends "Restarting" even when it is an error, so a daemon that does not come back shows kata's error.
-  - Only a restart this Pane asked for reports its failure; another client's failed restart shows on the row with its reason.
+  - The row offers no second restart until the status read after the first one answers, and that first answer ends "Restarting" even when it is an error, so a daemon that does not come back shows the Pane's own read error.
+  - Only a restart this Pane asked for reports its failure, from kata's acceptance until the reads that follow it end; another client's failed restart shows on the row with its reason.
   - Older daemons keep `kata daemon restart` on this machine.
 
 ### Changed
 
 #### Requirements
 
-- tern-kata builds against kata v0.24.0 and Go 1.27.4 (which carries the `net/http` fix GO-2026-6859); daemons from kata v0.21.0 stay supported.
+- tern-kata builds against kata v0.24.0 and Go 1.27.4.
+  - Go 1.27.4 carries the `net/http` fix GO-2026-6859.
+  - Daemons from kata v0.21.0 stay supported.
 
 #### Agents
 
@@ -60,22 +62,24 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- The Lanes card refuses `p0` to `p4` and `priority:` names as Lanes, since kata v0.24 will not add those labels to an Issue; a saved Lane list that already holds one keeps loading.
+- The Lanes card refuses `p0` to `p4` and `priority:` names as Lanes, since kata v0.24 will not add those labels to an Issue.
+  - A saved Lane list that already holds one keeps loading.
 - A Lane move, its undo and an agent's hand-off change the Issue's labels in one request that applies fully or not at all, so a refused change leaves the labels as they were.
   - The undo of a move reverts only the labels that move changed, not a label another actor changed meanwhile.
   - A move that found part of its change already made (the target Lane already on, or the old Lane already off) cannot be undone: the undo reports "issue changed since the Lane move" instead of leaving two Lanes.
-  - Older daemons change labels one by one.
+  - Older daemons change labels one by one, and a move there that found part of its change already made cannot be undone either.
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds.
   - This holds in the Activity lines, the Daemons Page's account and the Federation Page too; filters by owner, "mine" and every write keep the stored name.
 - Saving a body, or undoing a body edit, is refused by kata itself when the body changed after it was read: the conflict card opens (or the undo reports the change) and nothing is overwritten.
   - A change to the title alone no longer counts as a conflict: the save or undo is tried again, up to three times while only the title moves.
-  - Older daemons keep the check before the write.
+  - A title that keeps changing through every try ends the save with the Draft kept, or the undo with a failure, saying the Issue kept changing; neither calls it a body conflict.
+  - Older daemons keep the check before the write, and an undo of a save there puts back the text the save read.
 - A custom-ordered Lane's header menu shows only Reset order, without Tern's Copy row, on Tern 0.9.38 and later; older Terns still show Copy.
 
 #### Jobs and worker
 
 - The **Runs Page** takes each Run's job, workflow and Issue short id from the Run, so a Run of a deleted job keeps its name.
-  - It reads only the Issues on the page for their titles, a few at a time.
+  - It reads only the Issues on the page for their titles, a few at a time; a title may be up to five minutes old.
   - Older daemons keep listing every job, workflow and Issue.
 
 ### Fixed

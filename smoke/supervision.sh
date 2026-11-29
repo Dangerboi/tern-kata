@@ -41,7 +41,7 @@ if [[ $# -gt 0 ]]; then cp "$1" "$tmp/bin/tern-kata"; else (cd "$repo" && go bui
 (cd "$repo" && go build -o "$tmp/bin/omp" ./internal/worker/workertest/stub)
 export TERN_KATA_INSTALL_DIR="$tmp/bin"
 
-kata daemon start
+kata_daemon_start
 kata --workspace "$tmp/workspace" init --project smoke --json >/dev/null
 cat >"$tmp/job.json" <<JSON
 {"name":"Supervised smoke job","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},

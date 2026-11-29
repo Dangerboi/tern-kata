@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"net/http/httptrace"
+	"net/textproto"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,9 +26,10 @@ const (
 	refusalBodyGrace = 500 * time.Millisecond
 )
 
-// FollowEvents is kata's client.Events with two additions. opened is called once, on a goroutine of its own and never on the
-// transport's, when the daemon has accepted the stream: before its first event, or once it has answered and stayed up for
-// openGrace, since a quiet stream sends no event for a while. A refused stream never calls it: the grace is ended before
+// FollowEvents is kata's client.Events with two additions. opened is called once when the daemon has accepted the stream: before
+// its first event, on the iterating goroutine when an event arrives first, or on a goroutine of its own, never the transport's,
+// once it has answered and stayed up for openGrace, since a quiet stream sends no event for a while; a stream that began with a
+// 1xx answer (103 Early Hints) is opened by its first event only. A refused stream never calls it: the grace is ended before
 // anything else is done with the refusal.
 //
 // When explain is set, a refused stream ends with the daemon's own message and hint: kata's client reports only "API error
@@ -52,13 +54,23 @@ func FollowEvents(ctx context.Context, c *client.Client, opts client.EventsOptio
 				once.Do(opened)
 			}
 		}
-		// The hook only records: it runs on the transport's goroutine, which must never wait on the caller.
-		traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() {
-			select {
-			case answered <- struct{}{}:
-			default:
-			}
-		}})
+		// The hooks only record: they run on the transport's goroutine, which must never wait on the caller. GotFirstResponseByte
+		// fires once, on a 1xx answer such as 103 Early Hints as well as on a final one, and the trace has no hook for the final
+		// one that follows, so after a 1xx the daemon has not shown it accepted the stream: the grace never opens it, and its
+		// first event does.
+		var interim atomic.Bool
+		traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotFirstResponseByte: func() {
+				select {
+				case answered <- struct{}{}:
+				default:
+				}
+			},
+			Got1xxResponse: func(int, textproto.MIMEHeader) error {
+				interim.Store(true)
+				return nil
+			},
+		})
 		go func() {
 			defer close(done)
 			select {
@@ -70,7 +82,9 @@ func FollowEvents(ctx context.Context, c *client.Client, opts client.EventsOptio
 			defer timer.Stop()
 			select {
 			case <-timer.C:
-				open()
+				if !interim.Load() {
+					open()
+				}
 			case <-ctx.Done():
 			}
 		}()

@@ -212,7 +212,7 @@ type EmbeddingsSetup struct {
 	Restarting bool
 	// returning says a daemon restart was just answered: a read that fails while the daemon comes back is asked again.
 	returning bool
-	// restartAsked says this Pane asked kata to restart the daemon and has not yet read the status that shows it finished, so a
+	// restartAsked says kata answered 202 to the restart this Pane asked for and the status reads that follow have not ended, so a
 	// restart that fails afterwards is this Pane's to report. A restart another client asked for is only shown on the row.
 	restartAsked bool
 	// reads numbers the asks, so an answer to an older one is dropped.
@@ -333,8 +333,10 @@ func embeddingsRead(m Model, status EmbeddingsStatus, err error) (Model, []Cmd) 
 	if !owed {
 		m = m.askRestartOnArrival()
 	}
-	// A restart this Pane asked for has finished once kata no longer says it is restarting. kata answered 202 and its helper
-	// failed afterwards when the job is back at the restart it owes, with the reason on it.
+	// A restart this Pane asked for has finished once kata no longer says it is restarting, or when the reads that follow its 202
+	// end (a failure not read again, or nothing showing the status any more): another client's later failure is not this Pane's
+	// to report. kata answered 202 and its helper failed afterwards when the job is back at the restart it owes, with the reason
+	// on it.
 	if err == nil && m.Embeddings.restartAsked && !status.RestartInProgress {
 		m.Embeddings.restartAsked = false
 		if status.RestartOwed() && status.Job.Error != "" {
@@ -345,5 +347,6 @@ func embeddingsRead(m Model, status EmbeddingsStatus, err error) (Model, []Cmd) 
 		cmd := askEmbeddings(&m, embeddingsPollEvery)
 		return m, []Cmd{cmd}
 	}
+	m.Embeddings.restartAsked = false
 	return m, nil
 }

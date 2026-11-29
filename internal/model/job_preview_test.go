@@ -92,7 +92,7 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 		"@manual":                  "cron expression never fires",
 		"@none":                    "cron expression never fires",
 		"CRON_TZ=UTC @none":        "cron expression never fires",
-		"TZ=Europe/Berlin @manual": "its cron expression names zone Europe/Berlin but the trigger's timezone is UTC",
+		"TZ=Europe/Berlin @manual": "cron expression never fires",
 		"TZ=UTC @manual":           "cron expression never fires",
 		"0 9 * * 5#2":              "L, W, and # syntax is not supported",
 	} {

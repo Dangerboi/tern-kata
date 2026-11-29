@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"golang.org/x/mod/semver"
 )
 
 const (
@@ -147,8 +145,8 @@ func (m Model) dateDay(label, text string) (string, error) {
 		return "", fmt.Errorf("%s %s", label, err.Error())
 	}
 	if _, zone := splitDateZone(day); zone != "" {
-		if v := Semver(m.Daemon.Version); v != "" && semver.Compare(v, zonedDatesFloor) < 0 {
-			return "", fmt.Errorf("%s must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is %s.", label, v)
+		if DaemonOlderThan(m.Daemon.Version, zonedDatesFloor) {
+			return "", fmt.Errorf("%s must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is %s.", label, Semver(m.Daemon.Version))
 		}
 	}
 	return day, nil

@@ -309,10 +309,7 @@ func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
 		// Label edits do not move the revision, so any other write does. An undo whose second label write was refused leaves the
 		// card with its old Lane labels back and the new ones still on (the inverse adds before it removes), so a retry is accepted
 		// from there. A Lane label gone with the old ones not all back is not a state the inverse passes through: someone else
-		// moved the card on. A move that found part of its change already made is not one an undo can take back alone.
-		if e.Partial {
-			return "issue changed since the Lane move"
-		}
+		// moved the card on.
 		if e.Labels != nil {
 			if !atRevision || !laneMoveReachable(e, i.Labels) {
 				return "issue changed since the Lane move"
@@ -387,6 +384,11 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 	out.Ref, out.FromRevision = i.ShortID, i.Revision
 	if i.UID != e.UID || i.ProjectID != e.ProjectID || (e.ProjectUID != "" && derefString(i.ProjectUID) != e.ProjectUID) {
 		return conflict("issue identity changed")
+	}
+	// A move that found part of its change already made is not one an undo can take back alone, even when the labels now read as
+	// if it were undone.
+	if e.Kind == model.UndoLaneMove && e.Partial {
+		return conflict("issue changed since the Lane move")
 	}
 	if restored(e, shown) {
 		out.Result = model.UndoAlready

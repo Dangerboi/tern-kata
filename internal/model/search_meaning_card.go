@@ -322,7 +322,7 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	m.EmbeddingsCard.AskingRestart, m.EmbeddingsCard.Err = false, nil
-	m.Embeddings.Restarting, m.Embeddings.restartAsked = true, true
+	m.Embeddings.Restarting = true
 	m = m.withEmbeddingsRow()
 	return m, []Cmd{RestartKataDaemon{Workspace: m.Workspace, Route: m.Embeddings.Status.CanRestart, Connection: m.Connection}}
 }
@@ -339,10 +339,10 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 		return m, nil
 	}
 	if msg.Err == nil {
-		m.Embeddings.returning = true
+		m.Embeddings.returning, m.Embeddings.restartAsked = true, true
 		return m, []Cmd{askEmbeddings(&m, 0)}
 	}
-	m.Embeddings.Restarting, m.Embeddings.restartAsked = false, false
+	m.Embeddings.Restarting = false
 	m = m.withEmbeddingsRow()
 	m = m.restartFailed(Cannot("restart", "the kata daemon", msg.Err))
 	return m, []Cmd{askEmbeddings(&m, 0)}

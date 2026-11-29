@@ -1,6 +1,6 @@
 quit_app
 stop_live_daemon
-kata daemon start --listen 127.0.0.1:0
+kata_daemon_start --listen 127.0.0.1:0
 remote_upstream=$(kata daemon locate --json | jq -er '.request_base_url')
 remote_workspace="$tmp/remote-client"
 mkdir -p "$remote_workspace/nested" "$tmp/remote-missing"

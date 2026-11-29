@@ -20,3 +20,10 @@ func TernAtLeast(version, floor string) bool {
 	v := Semver(version)
 	return v != "" && semver.Compare(v, floor) >= 0
 }
+
+// DaemonOlderThan reports whether a kata daemon of this version is known to be older than floor, a semver with a leading v. A
+// version that cannot be read is not older than anything: a daemon that has not answered yet is not refused for its age.
+func DaemonOlderThan(version, floor string) bool {
+	v := Semver(version)
+	return v != "" && semver.Compare(v, floor) < 0
+}
