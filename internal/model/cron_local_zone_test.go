@@ -1,0 +1,127 @@
+package model_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/model"
+)
+
+func localCron(cron, zone string) cronjob.Trigger {
+	return cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: cron, Timezone: zone}
+}
+
+func jobsPage(t *testing.T, jobs ...model.CronJob) model.Model {
+	t.Helper()
+	m := model.Model{Bound: true, Project: model.Project{UID: "p", ID: 7, Name: "Work"}, Collection: model.ProjectCollection("p", "Work")}
+	m, _ = model.Update(m, model.KeyMsg{Chord: "2"})
+	m.Jobs = model.JobsState{ProjectID: 7, Jobs: jobs}
+	return m
+}
+
+func namedJob(uid, name string, trigger cronjob.Trigger) model.CronJob {
+	job := cronjob.NewNative(timelineEpoch, trigger)
+	job.UID, job.Name, job.Definition.Enabled = uid, name, true
+	return model.CronJob{Job: job, Parent: &model.CronJobParent{Status: "open"}}
+}
+
+// A stored Local job kata would refuse is no schedule in the daemon's zone: it is not listed as running there.
+func TestALocalJobKataRefusesIsNotListedInTheDaemonsZone(t *testing.T) {
+	for name, trigger := range map[string]cronjob.Trigger{
+		"does not parse":         localCron("garbage", "Local"),
+		"never fires":            localCron("0 0 30 2 *", "Local"),
+		"conflicting prefix":     localCron("CRON_TZ=UTC 0 9 * * *", "Local"),
+		"prefix conflict, other": localCron("TZ=Local 0 9 * * *", "UTC"),
+	} {
+		m := runsPageInTimeline(t, nil)
+		m.Jobs = model.JobsState{ProjectID: 7, Jobs: []model.CronJob{namedJob("a", "job", trigger)}}
+		for _, row := range m.Timeline(timelineEpoch).Upcoming {
+			if row.InDaemonZone {
+				t.Errorf("%s: Upcoming lists the job as in the daemon's zone", name)
+			}
+		}
+		facts := nextRunsFacts(cronJob(true, trigger, nil))
+		for _, f := range facts {
+			if f.Value == "runs in the daemon's time zone" {
+				t.Errorf("%s: the inspector says the job runs in the daemon's zone", name)
+			}
+		}
+	}
+}
+
+func TestMissedRunsOfADaemonZoneJobAreNotCountedInThePanesZone(t *testing.T) {
+	progress := &cronjob.Progress{Through: timelineEpoch.Add(-72 * time.Hour)}
+	for name, trigger := range map[string]cronjob.Trigger{
+		"timezone Local": localCron("0 9 * * *", "Local"),
+		"CRON_TZ=Local":  localCron("CRON_TZ=Local 0 9 * * *", ""),
+		"TZ=Local":       localCron("TZ=Local 0 9 * * *", ""),
+	} {
+		job := namedJob("a", "job", trigger)
+		job.Parent.Progress = progress
+		if n := job.Missed(timelineEpoch); n != 0 {
+			t.Errorf("%s: Missed %d, want none counted", name, n)
+		}
+		if !job.MissedUnknown() {
+			t.Errorf("%s: the missed count is not reported unknown", name)
+		}
+		var missed string
+		m := model.Model{Jobs: model.JobsState{Jobs: []model.CronJob{job}, Selected: "a"}}
+		for _, f := range m.JobFacts(timelineEpoch) {
+			if f.Label == "Missed" {
+				missed = f.Value
+			}
+		}
+		if missed != "unknown: runs in the daemon's time zone" {
+			t.Errorf("%s: Missed fact %q, want it said to be unknown", name, missed)
+		}
+	}
+	utc := namedJob("b", "utc", localCron("0 9 * * *", "UTC"))
+	utc.Parent.Progress = progress
+	if n := utc.Missed(timelineEpoch); n != 3 || utc.MissedUnknown() {
+		t.Errorf("UTC job: Missed %d, unknown %v, want 3 counted", n, utc.MissedUnknown())
+	}
+}
+
+func TestSearchingLocalFindsALocalCronJob(t *testing.T) {
+	m := jobsPage(t,
+		namedJob("a", "daily", localCron("0 9 * * *", "Local")),
+		namedJob("b", "hourly", localCron("0 * * * *", "UTC")))
+	m.PageSearch.Text = "Local"
+	rows := m.JobRows(timelineEpoch)
+	if len(rows) != 1 || rows[0].Job.UID != "a" {
+		t.Fatalf("rows %+v, want the Local job alone", rows)
+	}
+}
+
+func TestTheScheduleWordsNameTheDaemonsZoneOfALocalJobExceptForAnInterval(t *testing.T) {
+	m := jobsPage(t,
+		namedJob("a", "daily", localCron("0 9 * * *", "Local")),
+		namedJob("b", "tz", localCron("TZ=Local 0 9 * * *", "")),
+		namedJob("c", "every", localCron("@every 15m", "Local")))
+	want := map[string]string{
+		"a": "every day at 09:00 in the daemon's time zone",
+		"b": "every day at 09:00 in the daemon's time zone",
+		"c": "every 15 minutes",
+	}
+	for _, row := range m.JobRows(timelineEpoch) {
+		if row.Schedule != want[row.Job.UID] {
+			t.Errorf("%s: schedule %q, want %q", row.Job.UID, row.Schedule, want[row.Job.UID])
+		}
+		if row.Job.UID != "c" && row.Next != "" {
+			t.Errorf("%s: next run %q, want none for a daemon-zone job", row.Job.UID, row.Next)
+		}
+	}
+}
+
+func TestAnEveryExpressionInLocalIsStillTimedFromCreation(t *testing.T) {
+	job := namedJob("c", "every", localCron("@every 15m", "Local"))
+	if _, ok := job.NextRun(timelineEpoch, false); !ok {
+		t.Error("an @every job in Local has no next run")
+	}
+	for _, f := range nextRunsFacts(cronJob(true, localCron("@every 15m", "Local"), nil)) {
+		if f.Value == "runs in the daemon's time zone" {
+			t.Error("an @every job in Local is said to run in the daemon's zone")
+		}
+	}
+}

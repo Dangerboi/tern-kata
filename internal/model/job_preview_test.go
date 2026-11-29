@@ -172,6 +172,7 @@ func TestThePreviewRefusesALocalZoneSoNoRunsAreListed(t *testing.T) {
 	for name, card := range map[string]model.JobFormState{
 		"timezone Local": {Trigger: cronjob.TriggerCron, Cron: "0 9 * * *", Zone: "Local"},
 		"CRON_TZ=Local":  {Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Local 0 9 * * *", Zone: "UTC"},
+		"TZ=Local":       {Trigger: cronjob.TriggerCron, Cron: "TZ=Local 0 9 * * *", Zone: "UTC"},
 	} {
 		if p := card.Preview(model.PaneCalendar{}, now); len(p.Runs) != 0 || p.Err == nil {
 			t.Errorf("%s: runs %v, err %v; want no runs and the card's refusal", name, p.Runs, p.Err)
