@@ -3,6 +3,8 @@ package worktree
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -14,6 +16,8 @@ type Auto struct {
 	Ovnfs Ovnfs
 	// OnPath says ovnfs is on the PATH now.
 	OnPath func() bool
+	// Mount is the folder ovnfs makes its checkouts in, for the lookup that runs without ovnfs; empty is ovnfs's own default.
+	Mount string
 }
 
 func (a Auto) preferOvnfs(req Request) bool { return !req.GitOnly && a.OnPath() }
@@ -98,13 +102,65 @@ func (a Auto) adopt(ctx context.Context, found Result) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if found.Backend == BackendGit {
+		if err := a.Git.recordFolder(ctx, found.Path, found.Branch); err != nil {
+			return Result{}, err
+		}
+	}
 	found.Upstream = up
 	return found, nil
 }
 
+// ovnfsMount is the folder ovnfs makes its checkouts in: Auto.Mount, or what ovnfs itself defaults to (OVNFS_MOUNT, else
+// ~/checkouts). A mount set only in ovnfs's own config file is not seen here.
+func (a Auto) ovnfsMount() string {
+	if a.Mount != "" {
+		return a.Mount
+	}
+	if env := os.Getenv("OVNFS_MOUNT"); env != "" {
+		return env
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "checkouts")
+}
+
+// ovnfsOnDisk is the Issue's ovnfs checkout found without running ovnfs, for a Pane that has none on its PATH: the checkout of the
+// name CheckoutName gives, in the mount, that records that name in its git config and has the Issue's branch checked out (or its
+// hand-off half way). Such a checkout is the Issue's one worktree; a second one beside it is never made.
+func (a Auto) ovnfsOnDisk(ctx context.Context, req Request) (Result, bool) {
+	branch := req.branch()
+	mount := a.ovnfsMount()
+	if branch == "" || mount == "" {
+		return Result{}, false
+	}
+	top, prefix, upstream, err := a.Ovnfs.locateIssue(ctx, req.Dir, branch)
+	if err != nil {
+		return Result{}, false
+	}
+	name := CheckoutName(req.Project, branch)
+	c := ovnfsCheckout{Name: name, Path: canonical(filepath.Join(mount, name)), Source: top}
+	if within(c.Path, req.Dir) {
+		return Result{}, false
+	}
+	if recorded, err := a.Git.out(ctx, c.Path, "config", "--local", "--get", "ovnfs.checkout"); err != nil || strings.TrimSpace(recorded) != name {
+		return Result{}, false
+	}
+	if _, ok := a.Ovnfs.holding(ctx, c, branch, true); !ok {
+		return Result{}, false
+	}
+	if tracked := a.Ovnfs.baseOf(ctx, c.Path, branch); tracked != "" {
+		upstream = tracked
+	}
+	return Result{Backend: BackendOvnfs, Name: name, Branch: branch, Upstream: upstream, Checkout: top, Path: c.Path,
+		StartDir: filepath.Join(c.Path, filepath.FromSlash(prefix))}, true
+}
+
 func (a Auto) ovnfsFind(ctx context.Context, req Request) (Result, bool) {
 	if !a.OnPath() {
-		return Result{}, false
+		return a.ovnfsOnDisk(ctx, req)
 	}
 	return a.Ovnfs.Find(ctx, req)
 }
