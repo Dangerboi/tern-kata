@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	g "go.kenn.io/kata/pkg/client/generated"
 
@@ -120,5 +121,19 @@ func TestASpokesEmbeddingStatusIsCarriedInKatasWords(t *testing.T) {
 	}
 	if got := translateSpoke(g.FederationProjectStatus{}).Embedding; got != nil {
 		t.Errorf("a status without embedding carried %q", got)
+	}
+}
+
+func TestASpokesSyncRetryAndRedactedErrorAreCarried(t *testing.T) {
+	next := time.Date(2026, 11, 29, 10, 15, 0, 0, time.UTC)
+	yes := true
+	spoke := translateSpoke(g.FederationProjectStatus{HasSyncError: &yes,
+		SyncRetry: &g.FederationSyncRetry{Reason: g.Refused, HTTPStatus: 403, Failures: 5, NextAttemptAt: next}})
+	want := model.FederationSyncRetry{Reason: "refused", HTTPStatus: 403, Failures: 5, NextAttemptAt: next}
+	if spoke.SyncRetry != want || !spoke.HasLastError {
+		t.Errorf("retry %+v, has error %v; want %+v and an error", spoke.SyncRetry, spoke.HasLastError, want)
+	}
+	if got := translateSpoke(g.FederationProjectStatus{}).SyncRetry; got.Reason != "" {
+		t.Errorf("a status without back-off carried %+v", got)
 	}
 }

@@ -311,3 +311,14 @@ func TestFederationPageKeepsThePageKeysAndTheMenu(t *testing.T) {
 		t.Errorf("clicking the shown entry left page %v", got.State.Model.Page)
 	}
 }
+
+func TestASpokeBackingOffShowsWhyAndWhenItRetries(t *testing.T) {
+	backing := healthySpoke("acme")
+	backing.SyncRetry = model.FederationSyncRetry{Reason: "refused", HTTPStatus: 403, Failures: 5, NextAttemptAt: now.Add(15 * time.Minute)}
+	s := federationListed(t, backing)
+	wantText(t, "the list", wireTextOf(t, s), "Backing off from hub.")
+	detail := step(t, s, key("enter")).State
+	wantText(t, "the detail", wireTextOf(t, detail), "Sync retry", "hub refused the credential (403) on 5 attempts; next attempt 12:15")
+	calm := step(t, federationListed(t, healthySpoke("acme")), key("enter")).State
+	wantNotShown(t, "a spoke not backing off", calm, "Sync retry", "Backing off")
+}
