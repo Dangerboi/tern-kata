@@ -53,9 +53,15 @@ func TestACustomOrderedLaneSaysSoAndOffersResetOrder(t *testing.T) {
 		}
 		for _, kind := range []string{"menu", "hold"} {
 			raw, _ := json.Marshal(actions[kind])
-			var items []struct{ ID, Label string }
-			if err := json.Unmarshal(raw, &items); err != nil || len(items) != 1 {
-				t.Fatalf("%s = %s, want one row", kind, raw)
+			var items []struct {
+				ID, Label string
+				Hidden    bool
+			}
+			if err := json.Unmarshal(raw, &items); err != nil || len(items) != 2 {
+				t.Fatalf("%s = %s, want Reset order and a hidden copy", kind, raw)
+			}
+			if items[1].ID != "copy" || !items[1].Hidden {
+				t.Errorf("%s second row = %+v, want the hidden copy item", kind, items[1])
 			}
 			if items[0].Label != "Reset order" {
 				t.Errorf("%s label = %q, want Reset order", kind, items[0].Label)
