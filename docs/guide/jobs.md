@@ -119,7 +119,7 @@ The fields are reached with `Tab` and `Shift+Tab`; a field that doesn't apply is
 
 Under the trigger a live preview reads the schedule in words ("Runs every day at 09:00 UTC") and a **Next runs** row lists the next runs, one per line as `2026-10-09 09:00` (`09:00` when it is today; no weekday, no zone letters): three for a cron or a Recurring Issue's interval; the instant of a once trigger; none for manual and Issue dates. An interval counts from the job's creation, so a new job's runs are "about" those times. A trigger that can't be read says "Not a valid schedule: <reason>."; an unknown start point says "Next runs are unknown until its start point is known."
 
-The card refuses `Local` as the Time zone and as a `CRON_TZ=` or `TZ=` prefix, so its preview never shows run times in the daemon's own zone; a job already kept that way is shown as [the inspector](#inspector) describes.
+The card refuses `Local` as the Time zone and as a `CRON_TZ=` or `TZ=` prefix, so its preview never shows run times in the daemon's own zone. A job already kept that way is shown as [the inspector](#inspector) describes; editing it (`E`) opens the card refusing `Local`, so the zone must be changed before a save.
 
 ### Recurring Issue fields
 

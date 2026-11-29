@@ -53,7 +53,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The branch goes with `git branch -D` only after the Pane checks it is merged into the recorded base, so an unmerged branch is kept.
   - A removal is refused while an agent of this host runs in the worktree.
   - `Shift+W` refuses, saying Tern did not answer, while Tern cannot list its blocks.
-  - A removal, `Shift+W` and the cleanup alike, acts only on the Issue's worktree: never on your primary checkout, the folder you started in or a linked worktree of yours, also one you switched to the Issue's branch.
+  - A removal, `Shift+W` and the cleanup alike, acts only on the Issue's worktree, the one in the folder a start makes for its branch or one carrying the marker.
+    - They never touch your primary checkout or the folder you started in.
+    - They never touch a linked worktree of yours anywhere else, also one you switched to the Issue's branch.
   - `W` on a closed Issue, and the Agents row of its menu, open the card when the Issue still has a worktree on this host, with the start and team keys off, so a leftover can be removed and a running agent still messaged.
   - The card reads the worktree again whenever an agent of its Issue goes.
   - While another start or removal is using the worktree the card keeps the last line with a `busy` note and reads again once the worktree is free, so the line reaches its final state.
@@ -62,7 +64,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A worktree with uncommitted changes, an unmerged branch, a rebase in progress or a detached HEAD, or one the backend refuses to remove, stays as a leftover on the card; `work.branch` stays on the Issue.
   - A start whose agent may still run (Tern did not answer after the launch was asked, or did not name the block) keeps the agent's files and the worktree.
   - That worktree stays refused for removal for a day; a start that failed before it asked Tern to launch anything holds nothing.
-- A Team can run in worktree mode, on by default in the start dialog beside the limit and switched with `W`: each child starts in its own Issue's worktree and merges its own branch, while the Coordinator stays in the checkout.
+- A Team can run in worktree mode, on by default in the start dialog beside the limit and switched with `W`.
+  - Each child starts in its own Issue's worktree and merges its own branch, while the Coordinator stays in the checkout.
   - The mode is recorded in `teams.json`, so every Pane driving the Team starts children the same way; a Team recorded before it keeps the shared checkout.
   - A Team start in worktree mode is refused with the reason before the Coordinator starts when the checkout cannot host worktrees or ovnfs does not answer.
   - A refusal that belongs to the checkout pauses the Team with the reason in a Notice.
@@ -89,7 +92,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`, also behind a `CRON_TZ=` or `TZ=` prefix.
+- The Job card refuses a cron expression kata v0.24 refuses.
+  - That is one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`, also behind a `CRON_TZ=` or `TZ=` prefix.
   - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
   - A Time zone field that is not an IANA name, or is `Local`, now gets `unknown time zone "…"` for any expression, including an empty one, a prefixed one and `@every`.
   - A prefix zone that does not exist, or is `Local`, shows the same `unknown time zone "…"`, with no advice on the fields.
@@ -132,14 +136,20 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- The `kata` agent skill tells an agent how to work a Project's ready queue: it builds the queue from `kata ready --unowned` plus `kata ready --owner <actor>`, resumes an Issue whose agent went quiet ("claim expired without hand-off"), and leaves every other `needs-human` or `stuck` hand-off to its person.
-- The `kata` agent skill has a session running kata-plugin delegate through its todo plan instead of creating child Issues that its subagents claim; every other session delegates as before.
+- The `kata` agent skill tells an agent how to work a Project's ready queue.
+  - It builds the queue from `kata ready --unowned` plus `kata ready --owner <actor>`.
+  - It resumes an Issue whose agent went quiet ("claim expired without hand-off").
+  - It leaves every other `needs-human` or `stuck` hand-off to its person.
+- The `kata` agent skill has a session running kata-plugin delegate through its todo plan instead of creating child Issues that its subagents claim.
+  - Every other session delegates as before.
 - The `kata` agent skill follows kata v0.24.
   - `kata edit --body-file`, moving several Issues at once and typed `kata cron job create` flags.
   - Dates with a zone, `needs-review` leaving an Issue when it closes, and an expired claim flagging its Issue `needs-human`.
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
-- An agent's prompt follows kata v0.24's agent guide: comment only findings a later reader needs, keep status in `work.attention_msg`, leave an Issue with an open PR open and labelled `needs-review`, and renew the 24-hour claim when work runs long.
+- An agent's prompt follows kata v0.24's agent guide.
+  - It says to comment only findings a later reader needs and to keep status in `work.attention_msg`.
+  - It says to leave an Issue with an open PR open and labelled `needs-review`, and to renew the 24-hour claim when work runs long.
   - A coordinator's prompt says that a child flagged "claim expired without hand-off" went quiet rather than asked for help.
   - The worker's run contract has the same comment rule.
   - Older daemons keep the earlier wording.
@@ -179,7 +189,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - A cron job kept in the daemon's own time zone (`Local`) no longer shows next run times in the Pane machine's zone.
   - The Jobs Page and its inspector say it runs in the daemon's time zone, and its schedule reads that way.
-  - The Runs Page lists such a job under Upcoming as a row without a time.
+  - The Runs Page lists such a job among the Project's next runs, below the Now line, as a row without a time.
 
 #### Daemons and Federation
 
