@@ -39,7 +39,7 @@ func (m Model) DaemonFacts() []Fact {
 		facts = append(facts, Fact{Text: "kata", Version: m.Daemon.Version})
 	}
 	if m.Daemon.Account != "" {
-		facts = append(facts, Fact{Text: "as " + oneLine(m.Daemon.Account)})
+		facts = append(facts, Fact{Text: "as " + oneLine(ActorName(m.Daemon.Account))})
 	}
 	return facts
 }

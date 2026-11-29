@@ -87,7 +87,7 @@ func dashActor(s model.FederationSpoke) string {
 	if s.BoundActor == "" {
 		return model.None
 	}
-	return s.BoundActor
+	return model.ActorName(s.BoundActor)
 }
 
 // federationScreen is a screen of the Page that is not the list: its title in strong text, then its rows.

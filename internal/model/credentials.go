@@ -254,7 +254,7 @@ func (c Credential) Rows(cal PaneCalendar, now time.Time) []FactRow {
 	}
 	return []FactRow{
 		{Key: "Name", Value: name},
-		{Key: "Actor", Value: dashLine(c.Actor)},
+		{Key: "Actor", Value: dashLine(ActorName(c.Actor))},
 		{Key: "Scope", Value: c.Scope()},
 		{Key: "Created", Value: cal.Read(c.CreatedAt, now)},
 		{Key: "Expires", Value: cal.Read(c.ExpiresAt, now)},
