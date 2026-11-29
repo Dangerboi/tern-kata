@@ -68,6 +68,13 @@ type WriteRecord struct {
 	Entry    *UndoEntry
 	Boundary string
 	Unknown  bool
+	// ParentReady is the open parent a close left with no open children; nil for every other write, and for a daemon older than kata v0.24, which does not say.
+	ParentReady *ParentReady
+}
+
+// ParentReady is a parent Issue whose last open child was just closed. kata leaves it open.
+type ParentReady struct {
+	UID, QualifiedID, Title string
 }
 
 type UndoHistory struct {

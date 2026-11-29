@@ -12,6 +12,8 @@ type issueWrite struct {
 	Changed bool
 	Issue   *g.Issue
 	Link    *g.LinkOut
+	// ParentReady is the parent a close left with no open children, nil when the daemon does not say.
+	ParentReady *g.IssueRef
 }
 
 func written(changed bool, issue g.Issue, link *g.LinkOut) issueWrite {

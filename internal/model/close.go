@@ -419,7 +419,17 @@ func updateClose(m Model, msg Msg) (Model, []Cmd) {
 		if msg.Err == nil {
 			m.CloseForm.Open = false
 			m = m.issueWritten(msg.UID)
-			return snapshotChanged(m)
+			m, cmds := snapshotChanged(m)
+			if ready := msg.Record.ParentReady; ready != nil {
+				toast := Toast{Text: m.RefOf(ready.QualifiedID) + " " + ready.Title + " has no open children left."}
+				if project, short, ok := strings.Cut(ready.QualifiedID, "#"); ok {
+					toast.Label, toast.Ref = "Open", project+"/"+short
+				}
+				var wait Cmd
+				m, wait = m.raiseToast(toast)
+				cmds = append(cmds, wait)
+			}
+			return m, cmds
 		}
 	}
 	return m, nil
