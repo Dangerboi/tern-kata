@@ -105,7 +105,7 @@ func (m Model) historyRow(event Event) DetailRow {
 		verb = strings.NewReplacer(".", " ", "_", " ").Replace(strings.TrimPrefix(event.Type, "issue."))
 	}
 	row := DetailRow{
-		Key: event.UID, Type: event.Type, Author: event.Actor, Time: m.DetailTime(event.CreatedAt), Message: message, Evidence: evidence,
+		Key: event.UID, Type: event.Type, Author: ActorName(event.Actor), Time: m.DetailTime(event.CreatedAt), Message: message, Evidence: evidence,
 		History: &HistorySentence{Verb: verb, Object: object, Tone: tone},
 	}
 	if strings.HasPrefix(event.Type, "issue.link") || strings.HasPrefix(event.Type, "issue.unlink") {

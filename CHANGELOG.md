@@ -18,6 +18,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
 
+#### Daemons and Federation
+
+- Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
+
 ## [0.17.0] - 2026-11-26
 
 ### Added
