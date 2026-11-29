@@ -191,3 +191,21 @@ func TestAStartInAWorktreeSaysWhereTheAgentStarted(t *testing.T) {
 		t.Errorf("notice %q", got)
 	}
 }
+
+func TestPlainStartsOnTheAgentCardCarryTheIssuesBranchWithoutTheWorktreeFlag(t *testing.T) {
+	issue := agentIssue("t1")
+	issue.Metadata = map[string]any{model.WorkBranchKey: "omp/ab12-title"}
+	for name, s := range agentPanes(t, issue) {
+		for chord, placement := range map[string]model.AgentPlacement{"s": model.AgentSplit, "t": model.AgentTab, "g": model.AgentBackground} {
+			t.Run(name+" "+chord, func(t *testing.T) {
+				got := feed(t, s, key("w"), key(chord))
+				start, ok := startedAgent(got.Cmds)
+				want := model.StartAgent{Placement: placement, IssueUID: "t1", IssueRef: "work#t1", IssueTitle: "Title of t1", ProjectID: 7, ProjectName: "work",
+					Workspace: "/repo", PaneBlock: "24489903521795", WorkBranch: "omp/ab12-title"}
+				if !ok || len(got.Cmds) != 1 || !reflect.DeepEqual(start, want) {
+					t.Fatalf("cmds %#v, want %#v", got.Cmds, want)
+				}
+			})
+		}
+	}
+}

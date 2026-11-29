@@ -100,23 +100,50 @@ func PrimaryRoot(ctx context.Context, runner gitcmd.Runner, gitRoot string) (str
 	return filepath.Dir(filepath.Clean(filepath.FromSlash(strings.TrimSpace(string(raw))))), nil
 }
 
-func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
-	if _, err := os.Stat(req.Dir); err != nil {
-		return Result{}, fmt.Errorf("a worktree needs the folder: %w", err)
+// locate is the top of the repository req.Dir is in, req.Dir's folder inside it (git's prefix, with its trailing slash) and the
+// branch the checkout has checked out.
+func (g Git) locate(ctx context.Context, dir string) (top, prefix, upstream string, err error) {
+	if _, err := os.Stat(dir); err != nil {
+		return "", "", "", fmt.Errorf("a worktree needs the folder: %w", err)
 	}
-	where, err := g.out(ctx, req.Dir, "rev-parse", "--show-toplevel", "--show-prefix")
+	where, err := g.out(ctx, dir, "rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return Result{}, err
+			return "", "", "", err
 		}
-		return Result{}, fmt.Errorf("a worktree needs the folder to be in a git repository: %w", err)
+		return "", "", "", fmt.Errorf("a worktree needs the folder to be in a git repository: %w", err)
 	}
-	top, prefix, _ := strings.Cut(where, "\n")
+	top, prefix, _ = strings.Cut(where, "\n")
 	top = filepath.Clean(filepath.FromSlash(top))
-	upstream, err := g.out(ctx, top, "symbolic-ref", "--short", "-q", "HEAD")
+	upstream, err = g.out(ctx, top, "symbolic-ref", "--short", "-q", "HEAD")
 	if gitcmd.IsExitCode(err, 1) {
-		return Result{}, ErrNoBranch
+		return "", "", "", ErrNoBranch
 	}
+	if err != nil {
+		return "", "", "", err
+	}
+	return top, prefix, upstream, nil
+}
+
+// Find is the worktree that has req.WorkBranch checked out, without changing anything; false when the Issue has no work.branch, the
+// folder is not in a git repository with a branch, or this host has no such worktree.
+func (g Git) Find(ctx context.Context, req Request) (Result, bool) {
+	if req.WorkBranch == "" {
+		return Result{}, false
+	}
+	top, prefix, upstream, err := g.locate(ctx, req.Dir)
+	if err != nil {
+		return Result{}, false
+	}
+	path, found, err := g.find(ctx, top, req.WorkBranch)
+	if err != nil || !found {
+		return Result{}, false
+	}
+	return Result{Backend: BackendGit, Branch: req.WorkBranch, Upstream: upstream, Checkout: top, Path: path, StartDir: filepath.Join(path, filepath.FromSlash(prefix))}, true
+}
+
+func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
+	top, prefix, upstream, err := g.locate(ctx, req.Dir)
 	if err != nil {
 		return Result{}, err
 	}
@@ -168,6 +195,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	result.Made, result.BranchMade = true, existing != nil
+	result.BranchElsewhere = result.BranchMade && req.WorkBranch != ""
 	made := finish(path)
 	if err := g.copyBindingFiles(ctx, req.Dir, made.StartDir); err != nil {
 		return Result{}, errors.Join(err, g.Undo(ctx, made))
@@ -275,8 +303,8 @@ func (g Git) Undo(ctx context.Context, r Result) error {
 	return err
 }
 
-// locate finds the Issue worktree req names: the top of the Issue's checkout and the worktree's root.
-func (g Git) locate(ctx context.Context, req Lookup) (top, path string, err error) {
+// locateWorktree finds the Issue worktree req names: the top of the Issue's checkout and the worktree's root.
+func (g Git) locateWorktree(ctx context.Context, req Lookup) (top, path string, err error) {
 	if req.WorkBranch == "" {
 		return "", "", ErrNoWorktree
 	}
@@ -308,7 +336,7 @@ func (g Git) upstreamOf(ctx context.Context, top, branch string) string {
 }
 
 func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
-	top, path, err := g.locate(ctx, req)
+	top, path, err := g.locateWorktree(ctx, req)
 	if errors.Is(err, ErrNoWorktree) {
 		return Status{}, false, nil
 	}
@@ -336,7 +364,7 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 }
 
 func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
-	top, path, err := g.locate(ctx, req)
+	top, path, err := g.locateWorktree(ctx, req)
 	if err != nil {
 		return Removed{}, err
 	}

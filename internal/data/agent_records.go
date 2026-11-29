@@ -137,7 +137,7 @@ func agentRecordOf(host agentHost, e model.AgentEntry) model.AgentRecord {
 		from = []string{}
 	}
 	return model.AgentRecord{Address: e.Address, Host: host.Name, HostID: host.ID, Block: e.Block, Name: e.Teammate, Actor: actor,
-		StartedAt: e.StartedAt, NoAddress: e.NoAddress, MessageFrom: from}
+		StartedAt: e.StartedAt, NoAddress: e.NoAddress, MessageFrom: from, Branch: e.Branch}
 }
 
 // withDaemon runs fn against the daemon of workspace. A Gateway built without a Locator has no daemon (the tests of the local
@@ -253,7 +253,7 @@ func planAgentRecord(records map[string]json.RawMessage, host agentHost, e model
 	if raw, held := records[key]; held {
 		if again, err := model.ReadAgentRecord(key, string(raw)); err == nil && again.Address == rec.Address && again.Host == rec.Host &&
 			again.Name == rec.Name && again.Actor == rec.Actor && again.NoAddress == rec.NoAddress && again.StartedAt.Equal(rec.StartedAt) &&
-			slices.Equal(again.MessageFrom, rec.MessageFrom) {
+			slices.Equal(again.MessageFrom, rec.MessageFrom) && again.Branch == rec.Branch {
 			return "", false
 		}
 	}

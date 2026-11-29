@@ -512,3 +512,153 @@ func TestTheRemovalKeepsAnUnmergedBranchAndRefusesADirtyTree(t *testing.T) {
 		t.Errorf("the folder is still there (%v) or the unmerged branch is gone", err)
 	}
 }
+
+func TestAPlainStartOnAnIssueWithAWorktreeOnThisHostStartsInIt(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	repo := worktreeRepo(t)
+	calls := ternScript(g, splitReplies())
+	first := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+	plain := worktreeStart(repo)
+	plain.Worktree, plain.WorkBranch = false, worktreeBranch
+	got := as[model.AgentStarted](t, run(t, g, plain))
+	if first.Err != nil || got.Err != nil || got.Note != "" {
+		t.Fatalf("starts: %+v, %+v", first, got)
+	}
+	if got.Entry.Worktree != first.Entry.Worktree || got.Entry.Branch != worktreeBranch || got.Entry.Backend != "git" {
+		t.Errorf("entry %+v, first %+v", got.Entry, first.Entry)
+	}
+	if last := (*calls)[len(*calls)-1]; !slices.Contains(last, first.Entry.Worktree) {
+		t.Errorf("tern ran %v, not in %s", last, first.Entry.Worktree)
+	}
+	if prompt, _ := os.ReadFile(got.Entry.PromptFile); !strings.Contains(string(prompt), "# Your worktree") {
+		t.Errorf("the prompt has no worktree section:\n%s", prompt)
+	}
+	if n := worktreesOf(t, repo); n != 2 {
+		t.Errorf("%d worktrees, want the checkout and one", n)
+	}
+}
+
+func TestAPlainStartWithoutAWorktreeOnThisHostRunsInTheSharedCheckoutAndChangesNothing(t *testing.T) {
+	plainRoute(t)
+	repo := worktreeRepo(t)
+	before := gitOutput(t, repo, "for-each-ref")
+	for name, workBranch := range map[string]string{"a branch the host lacks": "omp/zz99-elsewhere", "no work.branch": ""} {
+		t.Run(name, func(t *testing.T) {
+			g, _ := agentGateway(t)
+			calls := ternScript(g, splitReplies())
+			plain := worktreeStart(repo)
+			plain.Worktree, plain.WorkBranch = false, workBranch
+			got := as[model.AgentStarted](t, run(t, g, plain))
+			if got.Err != nil || got.Note != "" || got.Entry.Worktree != "" || got.Entry.Branch != "" || got.Entry.Backend != "" {
+				t.Fatalf("start: %+v", got)
+			}
+			if !slices.Contains((*calls)[0], repo) {
+				t.Errorf("tern ran %v, not in %s", (*calls)[0], repo)
+			}
+			if prompt, _ := os.ReadFile(got.Entry.PromptFile); strings.Contains(string(prompt), "worktree") {
+				t.Errorf("the prompt speaks of a worktree:\n%s", prompt)
+			}
+		})
+	}
+	if n := worktreesOf(t, repo); n != 1 || gitOutput(t, repo, "for-each-ref") != before {
+		t.Errorf("%d worktrees; refs changed", n)
+	}
+}
+
+func TestAnIssueWithNoWorkBranchStartsPlainAgentsInTheSharedCheckoutEvenWhenAWorktreeExists(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	repo := worktreeRepo(t)
+	ternScript(g, splitReplies())
+	if first := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); first.Err != nil {
+		t.Fatal(first.Err)
+	}
+	plain := worktreeStart(repo)
+	plain.Worktree = false
+	if got := as[model.AgentStarted](t, run(t, g, plain)); got.Err != nil || got.Entry.Worktree != "" {
+		t.Errorf("start: %+v", got)
+	}
+}
+
+func TestAShiftStartForABranchOnlyAnotherHostHasMakesItFreshHereAndSaysSo(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	repo := worktreeRepo(t)
+	ternScript(g, splitReplies())
+	const elsewhere = "alice/ab12-fix-it-there"
+	cmd := worktreeStart(repo)
+	cmd.WorkBranch = elsewhere
+	got := as[model.AgentStarted](t, run(t, g, cmd))
+	if got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	// The name is unchanged, so the Issue's work.branch is not written: that write would fail here, for there is no daemon.
+	if got.Note != "new branch here; "+elsewhere+" also exists on another host" {
+		t.Errorf("note %q", got.Note)
+	}
+	if got.Entry.Branch != elsewhere {
+		t.Errorf("entry %+v", got.Entry)
+	}
+	if got := gitOutput(t, repo, "rev-parse", elsewhere); got != gitOutput(t, repo, "rev-parse", "HEAD") {
+		t.Errorf("the branch is at %s", got)
+	}
+	if got := gitOutput(t, repo, "rev-parse", "--abbrev-ref", elsewhere+"@{u}"); got != "main" {
+		t.Errorf("the branch tracks %q", got)
+	}
+}
+
+// nestedStart is a Shift start in a repository whose git config says it is the ovnfs checkout demo-main.
+func nestedStart(t *testing.T, g *Gateway, ovnfs func(context.Context, []string) ([]byte, error)) model.AgentStarted {
+	t.Helper()
+	plainRoute(t)
+	repo := worktreeRepo(t)
+	gitOutput(t, repo, "config", "ovnfs.checkout", "demo-main")
+	g.runOvnfs = ovnfs
+	ternScript(g, splitReplies())
+	return as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+}
+
+func TestTheNoticeSaysTheMergeLandsInTheOvnfsCheckoutTheIssueCheckoutIs(t *testing.T) {
+	g, _ := agentGateway(t)
+	got := nestedStart(t, g, func(_ context.Context, args []string) ([]byte, error) {
+		if !slices.Equal(args, []string{"ls", "--json"}) {
+			t.Errorf("ovnfs ran %q", args)
+		}
+		return []byte(`{"checkouts":[{"name":"other","source":"/x"},{"name":"demo-main","source":"/home/dana/Code/demo"}]}`), nil
+	})
+	if got.Err != nil || got.Note != "the merge lands in ovnfs checkout demo-main; ovnfs land demo-main brings it to /home/dana/Code/demo" {
+		t.Fatalf("start: %+v", got)
+	}
+	prompt, err := os.ReadFile(got.Entry.PromptFile)
+	if err != nil || !strings.Contains(string(prompt), "the merge lands in ovnfs checkout demo-main; ovnfs land demo-main brings it to /home/dana/Code/demo") {
+		t.Errorf("prompt %q, %v", prompt, err)
+	}
+}
+
+func TestTheOvnfsNoteLeavesOutTheFolderWhenOvnfsIsNotOnThePath(t *testing.T) {
+	g, _ := agentGateway(t)
+	got := nestedStart(t, g, func(context.Context, []string) ([]byte, error) { return nil, exec.ErrNotFound })
+	if got.Err != nil || got.Note != "the merge lands in ovnfs checkout demo-main" {
+		t.Fatalf("start: %+v", got)
+	}
+	prompt, err := os.ReadFile(got.Entry.PromptFile)
+	if err != nil || strings.Contains(string(prompt), "brings it to") || !strings.Contains(string(prompt), "ovnfs checkout demo-main") {
+		t.Errorf("prompt %q, %v", prompt, err)
+	}
+}
+
+func TestAnIssueCheckoutThatIsNotAnOvnfsCheckoutGetsNoOvnfsNote(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	g.runOvnfs = func(context.Context, []string) ([]byte, error) {
+		t.Error("ovnfs ran for a checkout that is not an ovnfs checkout")
+		return nil, exec.ErrNotFound
+	}
+	ternScript(g, splitReplies())
+	got := as[model.AgentStarted](t, run(t, g, worktreeStart(worktreeRepo(t))))
+	prompt, err := os.ReadFile(got.Entry.PromptFile)
+	if got.Err != nil || got.Note != "" || err != nil || strings.Contains(string(prompt), "ovnfs") {
+		t.Errorf("start: %+v, prompt %q, %v", got, prompt, err)
+	}
+}

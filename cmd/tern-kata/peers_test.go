@@ -343,6 +343,24 @@ func TestAgentsHasAHostColumnAndListsAgentsOnOtherHostsWithNoState(t *testing.T)
 	}
 }
 
+func TestAgentsHasABranchColumnForLocalAndRemoteAgentsBlankAsADash(t *testing.T) {
+	local := running(omp("demo#aa11", "1", "dana/omp-1"), omp("demo#aa11", "2", "dana/omp-2"))
+	local[1].Branch = "omp/aa11-fix-login"
+	onLaptop := remoteOmp("demo#aa11", "7", "dana/omp-7", "laptop")
+	onLaptop.Branch = "omp/aa11-docs"
+	s := &sender{remote: []model.IssueAgent{onLaptop, remoteOmp("demo#bb22", "8", "dana/omp-8", "desk")}}
+	var out bytes.Buffer
+	if err := runAgents(LaunchPlan{}, "/w", local, s.send, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ISSUE AGENT HOST STATE ADDRESS BRANCH", "demo#aa11 omp - - dana/omp-1 -", "demo#aa11 omp - - dana/omp-2 omp/aa11-fix-login",
+		"demo#aa11 omp laptop - dana/omp-7 omp/aa11-docs", "demo#bb22 omp desk - dana/omp-8 -"} {
+		if !hasRow(out.String(), want) {
+			t.Errorf("output:\n%s\nwant a row %q", out.String(), want)
+		}
+	}
+}
+
 func TestAgentsWithoutAnIssueScansKataRefsProjectAndWithOneReadsThatIssue(t *testing.T) {
 	s := &sender{remote: []model.IssueAgent{remoteOmp("demo#aa11", "7", "dana/omp-7", "laptop"), remoteOmp("demo#bb22", "8", "dana/omp-8", "desk")}}
 	var scanned, cut bytes.Buffer

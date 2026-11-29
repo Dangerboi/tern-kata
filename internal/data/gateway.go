@@ -57,6 +57,8 @@ type Gateway struct {
 
 	workerDirs func() (worker.Dirs, error)
 	runTern    func(context.Context, []string) ([]byte, error)
+	// runOvnfs runs ovnfs, which names the folder an ovnfs checkout was made from; it fails with exec.ErrNotFound when ovnfs is not on the PATH.
+	runOvnfs func(context.Context, []string) ([]byte, error)
 	// worktrees makes and finds the Issue worktrees of the agents that start in one.
 	worktrees worktree.Backend
 
@@ -77,7 +79,7 @@ type Gateway struct {
 }
 
 func NewGateway(locate Locator) *Gateway {
-	return &Gateway{locate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern, worktrees: worktree.NewGit(),
+	return &Gateway{locate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern, runOvnfs: execOvnfs, worktrees: worktree.NewGit(),
 		openFile: openFile, cacheDir: attachmentCacheDir, downloadsDir: downloadsDir, changelog: ternkata.Changelog}
 }
 

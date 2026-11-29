@@ -41,6 +41,11 @@ type Result struct {
 	// Made says this start made the worktree; BranchMade says it made the branch too (Made with a branch that existed before is
 	// false for it).
 	Made, BranchMade bool
+	// BranchElsewhere says the branch is new on this host although the Issue's work.branch named it: the work happened on another host.
+	BranchElsewhere bool
+	// OvnfsName is the name of the ovnfs checkout that Checkout is itself, "" when it is not one; OvnfsFolder is the folder that checkout
+	// was made from, "" when ovnfs could not say. The merge lands in the ovnfs checkout and `ovnfs land` takes it on to the folder.
+	OvnfsName, OvnfsFolder string
 }
 
 // Backend makes and finds Issue worktrees of one kind.
@@ -48,6 +53,9 @@ type Backend interface {
 	// Ensure finds the Issue worktree for req, or makes it. Two callers making the same worktree at once end with one, and both
 	// get it.
 	Ensure(ctx context.Context, req Request) (Result, error)
+	// Find is the Issue worktree on this host that has req.WorkBranch checked out. It changes nothing, and answers false for anything it
+	// cannot read, so a start that wanted no worktree is never refused for one.
+	Find(ctx context.Context, req Request) (Result, bool)
 	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It
 	// forces, for a worktree this start made holds nothing of anyone's.
 	Undo(ctx context.Context, r Result) error

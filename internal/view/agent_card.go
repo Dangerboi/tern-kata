@@ -95,7 +95,11 @@ func unreadDetail(unread string) ui.Rich {
 
 // RemoteRowText has no state: the record is static.
 func RemoteRowText(m model.Model, r model.RemoteAgent) string {
-	return "on " + r.HostLabel() + " · " + m.Calendar.Read(r.StartedAt, m.Now)
+	text := "on " + r.HostLabel() + " · " + m.Calendar.Read(r.StartedAt, m.Now)
+	if r.Branch != "" {
+		text += " · " + r.Branch
+	}
+	return text
 }
 
 func agentLayer(m model.Model) tern.Element {
