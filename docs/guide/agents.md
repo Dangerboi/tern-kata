@@ -91,7 +91,7 @@ See [ADR-0019](../adr/0019-worktree-agents-merge-their-own-branch.md) for the de
 
 The agent is told which Issue to work on and how to leave a record: claim it for 24 hours (renewing the claim when it already owns the Issue), comment what it did and how it checked, finish or drop its todo children before closing, close it with evidence only when done and verified, and ask you when it needs a decision. If it stops without closing, it comments why, sets `work.attention` to `needs-human` with the reason in `work.attention_msg`, and labels the Issue ready-for-human in place of ready-for-agent.
 
-With a kata daemon at v0.24 or newer the prompt follows kata's agent guide instead: the agent comments only findings a later reader needs, keeps live status in `work.attention_msg` and an open PR's URL in `work.pr_url`, leaves an Issue open with `needs-review` while its PR is open and not merged (closing the Issue removes the label), and renews its claim (`kata claim <ref> --ttl 24h` again) when the work runs past 24 hours; a claim that lapses flags the Issue `needs-human` with "claim expired without hand-off". A coordinator is told that this message on a child means the child's agent went quiet, not that it asked for help. Older daemons keep the wording above.
+With a kata daemon at v0.24 or newer the prompt follows kata's agent guide instead: the agent comments only findings a later reader needs, keeps live status in `work.attention_msg` and an open PR's URL in `work.pr_url`, leaves an Issue open with `needs-review` while its PR is open and not merged (closing the Issue removes the label), and renews its claim (`kata claim <ref> --ttl 24h` again) when the work runs past 24 hours (an agent in an Issue worktree merges its own branch and never pushes, so its prompt leaves out the open-PR lines); a claim that lapses flags the Issue `needs-human` with "claim expired without hand-off". A coordinator is told that this message on a child means the child's agent went quiet, not that it asked for help. Older daemons keep the wording above.
 
 ### agent.toml
 
@@ -287,7 +287,7 @@ Both split work between agents; they differ in what each part is.
 | What you see | Agent card rows, Attention requests, a comment trail on each child | The one agent's block |
 | Cost of a part | A whole agent session each, at most the limit at once | A subagent run |
 
-Use a team when the parts are Issues of their own that you want tracked, claimed, closed with evidence and watched one by one, or that outlast one session. Use in-process teammates when one agent splits its own task (read these five files, try two fixes) and the parts need no Issue. A team's children share one checkout unless worktree mode is on (the default); then each works on its own branch. Give them disjoint areas either way, or use one child at a time (limit 1).
+Use a team when the parts are Issues of their own that you want tracked, claimed, closed with evidence and watched one by one, or that outlast one session. Use in-process teammates when one agent splits its own task (read these five files, try two fixes) and the parts need no Issue. A team's children share one checkout unless worktree mode is on (the default), and a child whose Issue already has a worktree works in it either way; with worktree mode on, each child works on its own branch. Give them disjoint areas either way, or use one child at a time (limit 1).
 
 ### Blocker closes
 

@@ -31,8 +31,14 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	if guide {
 		fmt.Fprintf(&b, "- When the work runs long, renew the claim before its 24 hours end by running `kata claim %s --ttl 24h` again. A claim that expires while `work.attention` is `ok` makes kata flag the Issue `needs-human` with \"claim expired without hand-off\".\n", ref)
 		fmt.Fprintf(&b, "- Comment only with findings a later reader needs. Pass the text through a quoted heredoc so the shell leaves backticks and `$` alone: `kata comment %s --body-stdin <<'EOF'`, the finding, then `EOF` on its own line.\n", ref)
-		fmt.Fprintf(&b, "- Keep live status, such as what remains, in `work.attention_msg`: `kata meta set %s work.attention_msg \"<what remains>\"`. Keep an open PR's URL in `work.pr_url`: `kata meta set %s work.pr_url <url>`.\n", ref, ref)
-		fmt.Fprintf(&b, "- A PR that is open and not merged is unfinished: leave the Issue open and run `kata label add %s needs-review`. Closing the Issue removes `needs-review` itself.\n", ref)
+		fmt.Fprintf(&b, "- Keep live status, such as what remains, in `work.attention_msg`: `kata meta set %s work.attention_msg \"<what remains>\"`.", ref)
+		if wt == nil {
+			fmt.Fprintf(&b, " Keep an open PR's URL in `work.pr_url`: `kata meta set %s work.pr_url <url>`.", ref)
+		}
+		b.WriteString("\n")
+		if wt == nil {
+			fmt.Fprintf(&b, "- A PR that is open and not merged is unfinished: leave the Issue open and run `kata label add %s needs-review`. Closing the Issue removes `needs-review` itself.\n", ref)
+		}
 	} else {
 		fmt.Fprintf(&b, "- Comment what you did and how you checked it: `kata comment %s -m \"<what you did and how you verified it>\"`.\n", ref)
 	}
@@ -81,10 +87,10 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	} else {
 		b.WriteString("You work in a git worktree that belongs to this Issue, not in the shared checkout.\n\n")
 	}
-	fmt.Fprintf(b, "- Worktree: `%s`\n- Branch: `%s`, tracking `%s`\n- The checkout that has `%s` checked out: `%s`\n\n", wt.Path, wt.Branch, wt.Upstream, wt.Upstream, wt.Checkout)
-	fmt.Fprintf(b, "- Stay on `%s`: never switch branches, here or in `%s`. Never stash, reset, clean or force anything in `%s`: it holds the person's own work.\n", wt.Branch, wt.Checkout, wt.Checkout)
+	fmt.Fprintf(b, "- Worktree: %s\n- Branch: %s, tracking %s\n- The checkout that has %s checked out: %s\n\n", codeSpan(wt.Path), codeSpan(wt.Branch), codeSpan(wt.Upstream), codeSpan(wt.Upstream), codeSpan(wt.Checkout))
+	fmt.Fprintf(b, "- Stay on %s: never switch branches, here or in %s. Never stash, reset, clean or force anything in %s: it holds the person's own work.\n", codeSpan(wt.Branch), codeSpan(wt.Checkout), codeSpan(wt.Checkout))
 	if wt.Backend == worktree.BackendOvnfs {
-		fmt.Fprintf(b, "- Your ovnfs checkout is a view of `%s` as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.\n", wt.Checkout)
+		fmt.Fprintf(b, "- Your ovnfs checkout is a view of %s as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.\n", codeSpan(wt.Checkout))
 	} else {
 		b.WriteString("- The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.\n")
 	}
@@ -96,9 +102,9 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	}
 	switch {
 	case wt.OvnfsName != "" && wt.OvnfsFolder != "":
-		fmt.Fprintf(b, "\nThe checkout `%s` is itself an ovnfs checkout: the merge lands in ovnfs checkout %s; ovnfs land %s brings it to %s. That is the person's step, not yours.\n", wt.Checkout, wt.OvnfsName, wt.OvnfsName, wt.OvnfsFolder)
+		fmt.Fprintf(b, "\nThe checkout %s is itself an ovnfs checkout: the merge lands in ovnfs checkout %s; ovnfs land %s brings it to %s. That is the person's step, not yours.\n", codeSpan(wt.Checkout), wt.OvnfsName, wt.OvnfsName, wt.OvnfsFolder)
 	case wt.OvnfsName != "":
-		fmt.Fprintf(b, "\nThe checkout `%s` is itself an ovnfs checkout: the merge lands in ovnfs checkout %s. Taking it further is the person's step, not yours.\n", wt.Checkout, wt.OvnfsName)
+		fmt.Fprintf(b, "\nThe checkout %s is itself an ovnfs checkout: the merge lands in ovnfs checkout %s. Taking it further is the person's step, not yours.\n", codeSpan(wt.Checkout), wt.OvnfsName)
 	}
 }
 
@@ -107,14 +113,14 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, merge your own branch. In this order:\n\n")
 	b.WriteString("1. Commit your own changes, staged by path.\n")
-	fmt.Fprintf(b, "2. `git rebase %s` in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n", quoteArg(wt.Upstream))
+	fmt.Fprintf(b, "2. %s in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n", codeSpan("git rebase "+quoteArg(wt.Upstream)))
 	b.WriteString("3. Rerun the project's checks.\n")
-	fmt.Fprintf(b, "4. Confirm that `%s` still has `%s` checked out (`git -C %s branch --show-current`); if it does not, hand off. Then `git -C %s merge --ff-only %s`.\n", wt.Checkout, wt.Upstream, quoteArg(wt.Checkout), quoteArg(wt.Checkout), quoteArg(wt.Branch))
-	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit `git -C %s rev-parse HEAD` prints after the merge.\n\n", quoteArg(wt.Checkout))
-	fmt.Fprintf(b, "- If the fast-forward fails because `%s` moved, rebase, check and try once more.\n", wt.Upstream)
+	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off. Then %s.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"), codeSpan("git -C "+quoteArg(wt.Checkout)+" merge --ff-only "+quoteArg(wt.Branch)))
+	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit %s prints after the merge.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
+	fmt.Fprintf(b, "- If the fast-forward fails because %s moved, rebase, check and try once more.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
 	b.WriteString("- If git refuses the fast-forward because of uncommitted changes in the checkout, hand off; don't touch them.\n")
-	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `%s` no longer has `%s` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch `%s` and the reason. Closing %s is only for a merged branch.\n", wt.Checkout, wt.Upstream, wt.Branch, ref)
+	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a merged branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan(wt.Branch), ref)
 }
 
 // writeOvnfsFinish is how an agent in an ovnfs checkout finishes: it rebases onto the folder's branch, lands its commits there with `ovnfs land`,
@@ -122,15 +128,15 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, land your own branch. In this order:\n\n")
 	b.WriteString("1. Commit your own changes, staged by path.\n")
-	fmt.Fprintf(b, "2. `git fetch %s %s && git rebase FETCH_HEAD` in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", quoteArg(wt.Checkout), quoteArg(wt.Upstream))
+	fmt.Fprintf(b, "2. %s in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", codeSpan("git fetch "+quoteArg(wt.Checkout)+" "+quoteArg(wt.Upstream)+" && git rebase FETCH_HEAD"))
 	b.WriteString("3. Rerun the project's checks.\n")
-	fmt.Fprintf(b, "4. Confirm that `%s` still has `%s` checked out (`git -C %s branch --show-current`); if it does not, hand off.\n", wt.Checkout, wt.Upstream, quoteArg(wt.Checkout))
-	fmt.Fprintf(b, "5. `ovnfs land %s`, without `--rebase`. It refuses your ovnfs checkout while it has uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.\n", wt.Name)
-	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit `git -C %s rev-parse HEAD` prints after the land.\n\n", quoteArg(wt.Checkout))
-	fmt.Fprintf(b, "- If `ovnfs land` refuses because `%s` moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", wt.Upstream)
+	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"))
+	fmt.Fprintf(b, "5. %s, without `--rebase`. It refuses your ovnfs checkout while it has uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.\n", codeSpan("ovnfs land "+wt.Name))
+	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit %s prints after the land.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
+	fmt.Fprintf(b, "- If `ovnfs land` refuses because %s moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
-	fmt.Fprintf(b, "- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in `%s`, the folder your ovnfs checkout was made from: `ovnfs land` keeps them. The Pane removes your ovnfs checkout once everything is landed.\n", wt.Checkout)
-	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `%s` no longer has `%s` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when ovnfs refuses the land twice. Its `work.attention_msg` names the branch `%s` and the reason. Closing %s is only for a landed branch.\n", wt.Checkout, wt.Upstream, wt.Branch, ref)
+	fmt.Fprintf(b, "- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in %s, the folder your ovnfs checkout was made from: `ovnfs land` keeps them. The Pane removes your ovnfs checkout once everything is landed.\n", codeSpan(wt.Checkout))
+	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when ovnfs refuses the land twice. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a landed branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan(wt.Branch), ref)
 }
 
 // quoteArg is arg as one word of the bash command a prompt names: in single quotes, which bash does not expand, so a path or branch with
@@ -138,6 +144,25 @@ func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 // part, is escaped with a backslash and starts a new quoted part.
 func quoteArg(arg string) string {
 	return `'` + strings.ReplaceAll(arg, `'`, `'\''`) + `'`
+}
+
+// codeSpan is s as a Markdown code span whose content is s exactly: the delimiter is a run of backticks longer than any run in s, so a
+// backtick in a path does not end the span, and a space pads s that starts or ends with a backtick.
+func codeSpan(s string) string {
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return fence + s + fence
 }
 
 func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole, guide bool) {
@@ -154,7 +179,7 @@ func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole
 	if role.Worktree {
 		b.WriteString("- Each child works in its own worktree and merges its own branch into the checkout's branch; you stay in the checkout and read what they merge. Still give each child its own area, say which in your first message, and settle an overlap by message before two children edit the same files, so that their rebases stay small. Commit only your own files.\n")
 	} else {
-		b.WriteString("- The children share one checkout, with you. Give each child its own files, say which in your first message, and settle an overlap by message before two children edit the same file. Commit only your own files.\n")
+		b.WriteString("- The children share one checkout, with you, except a child whose Issue already has a worktree: it works in that worktree. Give each child its own files, say which in your first message, and settle an overlap by message before two children edit the same file. Commit only your own files.\n")
 	}
 	b.WriteString("- You hear what happens on your children without polling, as user messages: \"New comment on <child> from <author or agent name>: ...\" for each comment but your own, \"<child> closed: <title>. N of M children still open.\", and \"<child> work.attention turned needs-human\" or `stuck` with its message. A child asks you by comment on its Issue and waits: answer with `kata comment <child> --reply <handle> -m \"<answer>\"` or with a message.\n")
 	if guide {

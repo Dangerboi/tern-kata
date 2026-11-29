@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,28 +10,38 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-func TestTheCleanupIsTheOneWhoHoldsTheLeavingEntrysLockEvenWhenAnotherPanesWriteDroppedIt(t *testing.T) {
-	g, _, path := madeWorktree(t)
-	file, err := g.agentsFile()
-	if err != nil {
-		t.Fatal(err)
+// pruneFrom is a Pane's PruneAgents run on gateway, answered on done: Tern lists no blocks, so every entry's agent has exited.
+func pruneFrom(ctx context.Context, gateway *Gateway, done chan<- model.Msg) {
+	gateway.runTern = func(_ context.Context, args []string) ([]byte, error) {
+		if out, ok := ternProbe(args); ok {
+			return out, nil
+		}
+		return []byte(`{"sessions":[]}`), nil
 	}
-	leaving, err := ReadAgents(file)
-	if err != nil || len(leaving) == 0 {
-		t.Fatalf("entries %v, %v", leaving, err)
+	messages := make(chan model.Msg, 1)
+	gateway.Run(ctx, model.PruneAgents{}, messages)
+	done <- <-messages
+}
+
+// Two Panes that reconcile at once may be the one that decides about a leaving entry's worktree and the one whose write drops the entry;
+// whichever interleaving happens, the worktree and its branch go.
+func TestTwoPanesThatPruneTheSameExitedAgentAtOnceLeaveNoWorktreeBehind(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	other := NewGateway(nil)
+	other.workerDirs = g.workerDirs
+	other.now = g.now
+	other.ovnfsOnPath = g.ovnfsOnPath
+	done := make(chan model.Msg, 2)
+	for _, gateway := range []*Gateway{g, other} {
+		go pruneFrom(t.Context(), gateway, done)
 	}
-	// This Pane decided to drop the entries and took their locks; another Pane's reconcile wrote the drop first, so this Pane's own write
-	// dropped nothing.
-	locks := g.lockLeaving(leaving)
-	defer locks.release()
-	agentsExited(t, g)
-	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry { return list })
-	if err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if got := (<-done).(model.AgentsPruned); got.Err != nil || len(got.Agents) != 0 {
+			t.Errorf("pruned %+v", got)
+		}
 	}
-	g.retireAgents(t.Context(), nil, kept, locks)
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("nobody cleaned up the worktree of the entries both Panes saw leave: %v", err)
+	if _, err := os.Stat(path); !os.IsNotExist(err) || branchesLike(t, repo, worktreeBranch) != "" {
+		t.Errorf("nobody cleaned up the worktree (%v) or its branch (%q) of the agent both Panes saw exit", err, branchesLike(t, repo, worktreeBranch))
 	}
 }
 
