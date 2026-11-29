@@ -8,31 +8,41 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- `Shift+S`, `Shift+T` and `Shift+G` on the Agent card start an agent in the Issue worktree, a git linked worktree on a branch of its own that belongs to the Issue on this host.
-  - The first start makes it: the branch is `<teammate>/<short id>-<title slug>`, it starts at the commit the Issue's checkout has checked out and tracks that checkout's branch.
-  - The worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (top level or per Project, an absolute path), and gets a copy of the kata binding files.
-  - The Issue records the branch as `work.branch`; a later `Shift` start reuses the worktree, and a start that fails after making it removes it.
+- `Shift+S`, `Shift+T` and `Shift+G` on the Agent card start an agent in the Issue worktree, a working tree on a branch of its own that belongs to the Issue on this host: a git linked worktree or, with `ovnfs` on the Pane's `PATH`, an ovnfs checkout.
+  - The first start makes it: the branch is `<teammate>/<short id>-<title slug>`, it starts at the commit the Issue's checkout has checked out and tracks that checkout's branch; a branch that exists already keeps its commits and gets that upstream when it has none.
+  - The Issue records the branch as `work.branch`; a later start, `S`, `T` and `G` included, starts in the worktree found by that branch, or by the name a start would give it when the write failed. The Notice says it does; with none, the plain keys start in the shared checkout as before.
+  - A start that fails after making the worktree removes it, but never one another agent of this host works in.
+  - When the Issue's `work.branch` names a branch this host lacks, the start makes it fresh here; the Notice says it also exists on another host only when an Agent record shows it.
   - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout; its row on the card ends with the branch.
-- The Agent card shows the Issue worktree on this host as its own line (branch, backend, commits ahead, uncommitted changes) and `Shift+W` removes it after a y/n question.
-  - The selected agent's facts gain a Worktree row with the backend and path.
-  - Removal never forces: a tree with uncommitted changes stays with git's error, an unmerged branch is kept, and it is refused while an agent of this host runs in the worktree.
-  - `W` on a closed Issue opens the card when the Issue still has a worktree on this host, with the start, team and message keys off, so a leftover can be removed.
-  - The Issue worktree is removed with its branch when the last agent of this host in it goes and the tree is clean and its branch merged into its upstream, by the same never-forced git commands as `Shift+W`. A worktree with uncommitted changes or an unmerged branch, or one git refuses to remove, stays as a leftover on the card; `work.branch` stays on the Issue.
-  - Once an Issue has a worktree on this host, the plain `S`, `T` and `G` start there too, and the Notice says so; with none, they start in the shared checkout as before.
-  - When the Issue's `work.branch` names a branch this host lacks, a `Shift` start makes it fresh here and the Notice says it also exists on another host.
-  - An agent in an Issue worktree finishes by merging its own branch: it commits, rebases onto the upstream, reruns the project's checks, fast-forwards the checkout that has the upstream checked out and closes the Issue with the merged commit. It never pushes, and when it cannot merge safely it hands the Issue off through the usual handoff, naming the branch.
-  - With `ovnfs` on the Pane's `PATH` the Issue worktree is an ovnfs checkout instead, so ignored files (the kata binding, `.env`, dependencies, build output) are already there.
-    - The agent finishes with `ovnfs land` after fetching and rebasing onto the folder's branch, and closes the Issue with the landed commit.
-    - `isolation = "worktree"` in `agent.toml` (top level or per Project; `auto` is the default) forces git worktrees; any other value is refused, naming the key, by a start and by the Config Page's editor.
-    - Once ovnfs is chosen its failure refuses the start with ovnfs's reason and never falls back to git.
-    - The card and `Shift+W` read an ovnfs checkout as done when it has no uncommitted changes and nothing left to land; otherwise removal is refused with "uncommitted changes" or "N commits not landed".
+- A git Issue worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (an absolute path), and gets a copy of the kata binding files.
+  - A top-level `worktree_dir` holds a folder per repository, so Projects that share it never collide; a Project's own `worktree_dir` holds the worktrees directly.
+  - Git runs with your own git configuration, so what your global ignore file ignores is not an uncommitted change, and a worktree whose folder you deleted does not stand in the way of a new one.
+- With `ovnfs` on the Pane's `PATH` the Issue worktree is an ovnfs checkout, so ignored files (the kata binding, `.env`, dependencies, build output) are already there.
+  - `isolation = "worktree"` in `agent.toml` (top level or per Project; `auto` is the default) forces git worktrees; any other value is refused, naming the key, by a start and by the Config Page's editor.
+  - Once ovnfs is chosen its failure refuses the start with ovnfs's reason and never falls back to git; a second start waits for the first one's checkout as long as `ovnfs new` may take.
   - When the Issue's checkout is itself an ovnfs checkout, the start's Notice and the prompt say the merge lands in that ovnfs checkout and that `ovnfs land <name>` brings it to its folder.
+- An agent in an Issue worktree finishes by merging its own branch, and never pushes.
+  - With git: it commits its own changes, rebases onto the upstream, reruns the project's checks, fast-forwards the checkout that has the upstream checked out and closes the Issue with the merged commit.
+  - With ovnfs: it fetches and rebases onto the folder's branch, runs `ovnfs land` and closes the Issue with the landed commit.
+  - Where another agent's uncommitted changes block the rebase or the land, it waits or hands the Issue off through the usual handoff, naming the branch.
+- The Agent card shows the Issue worktree on this host as its own line (branch, backend, commits ahead, a rebase in progress, uncommitted changes) and `Shift+W` removes it after a y/n question.
+  - The selected agent's facts gain a Worktree row with the backend and path; the question words what removal does for the worktree's backend.
+  - Removal never forces: a tree with uncommitted changes stays with the backend's error, an unmerged branch is kept, and it is refused while an agent of this host runs in the worktree.
+  - `W` on a closed Issue, and the Agents row of its menu, open the card when the Issue still has a worktree on this host, with the start and team keys off, so a leftover can be removed and a running agent still messaged.
+  - The card reads the worktree again whenever an agent of its Issue goes.
+- The Issue worktree is removed with its branch when the last agent of this host in it goes and the tree is clean and its branch merged into its upstream, by the same never-forced commands as `Shift+W`.
+  - A worktree with uncommitted changes, an unmerged branch or a rebase in progress, or one the backend refuses to remove, stays as a leftover on the card; `work.branch` stays on the Issue.
+  - A start that uses the worktree and its removal never interleave on a host.
 - A Team can run in worktree mode, on by default in the start dialog beside the limit and switched with `W`: each child starts in its own Issue's worktree and merges its own branch, while the Coordinator stays in the checkout.
   - The mode is recorded in `teams.json`, so every Pane driving the Team starts children the same way; a Team recorded before it keeps the shared checkout.
-  - A Team start in worktree mode on a checkout that cannot host worktrees is refused with the reason before the Coordinator starts, and a child whose worktree cannot be made pauses the Team with the reason in a Notice.
+  - A Team start in worktree mode is refused with the reason before the Coordinator starts when the checkout cannot host worktrees or ovnfs does not answer.
+  - A refusal that belongs to the checkout pauses the Team with the reason in a Notice; one that belongs to a single child (its branch name, a folder in its way) fails that child alone and the Team goes on.
   - The prompts say each child works and merges on its own branch, and the Coordinator still gives each child its own area.
 - An agent's Agent record carries its branch, so the Agent card's row for an agent on another host reads `on <host> · <time> · <branch>`; older records and older Panes still read.
-  - `tern-kata agents` and `tern-kata team` have a `BRANCH` column, `-` for an agent in the shared checkout.
+
+#### Command line
+
+- `tern-kata agents` and `tern-kata team` have a `BRANCH` column, `-` for an agent in the shared checkout.
 
 ### Changed
 
