@@ -37,6 +37,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Daemons and Federation
 
+- A spoke that backs off from a hub refusing it shows why on the Federation Page: its card warns "Backing off from hub" and its detail has a **Sync retry** row with the reason, the hub's status, the attempts so far and the next attempt, as `kata federation status` words it. A daemon older than v0.24 sends no back-off, so nothing shows.
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
 
 ## [0.17.0] - 2026-11-26
