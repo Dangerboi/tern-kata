@@ -127,6 +127,9 @@ func parseLanes(text string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%q %w.", shortEntry(entry), err)
 		}
+		if IsPriorityLabel(label) {
+			return nil, fmt.Errorf("%q is a priority label kata will not add; use priority instead.", shortEntry(entry))
+		}
 		if slices.Contains(lanes, label) {
 			return nil, fmt.Errorf("%q appears twice.", label)
 		}

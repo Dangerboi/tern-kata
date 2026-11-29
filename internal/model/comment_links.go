@@ -56,7 +56,7 @@ func (m Model) commentLinks(uid string) []commentLink {
 	if comment.Reply != nil {
 		label := "a comment"
 		if comment.Reply.Author != nil {
-			label = *comment.Reply.Author + "'s comment"
+			label = ActorName(*comment.Reply.Author) + "'s comment"
 		}
 		add(*comment.Reply, label)
 	}
@@ -75,7 +75,7 @@ func replyOf(author *string, kind string) string {
 	if author == nil {
 		return "a " + noun
 	}
-	return *author + "'s " + noun
+	return ActorName(*author) + "'s " + noun
 }
 
 // answeredAuthor names the author of the comment a reply answers; a target with no author is "a comment".
@@ -83,7 +83,7 @@ func answeredAuthor(author *string) string {
 	if author == nil {
 		return "a comment"
 	}
-	return *author
+	return ActorName(*author)
 }
 
 // replyingTo is the reply kind as a participle for a reply's own head: "replying to dana", "confirming dana".

@@ -10,6 +10,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - tern-kata builds against kata v0.24.0 and Go 1.27.4 (which carries the `net/http` fix GO-2026-6859); daemons from kata v0.21.0 stay supported.
 
+#### Board
+- The Lanes card refuses `p0` to `p4` and `priority:` names as Lanes, since kata v0.24 will not add those labels to an Issue; a saved Lane list that already holds one keeps loading.
+- The Dates card shows a date with a zone as `2026-12-10 Thu 09:00 America/New_York` and takes a typed zoned date (`2026-12-10T09:00[America/New_York]`), refusing `Local` and a `Z` value with a zone; every kata daemon sharing the data must run v0.24 or newer first.
+
 #### Agents
 
 - The `kata` agent skill tells an agent how to work a Project's ready queue: it builds the queue from `kata ready --unowned` plus `kata ready --owner <actor>`, resumes an Issue whose agent went quiet ("claim expired without hand-off"), and leaves every other `needs-human` or `stuck` hand-off to its person.
@@ -19,6 +23,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Dates with a zone, `needs-review` leaving an Issue when it closes, and an expired claim flagging its Issue `needs-human`.
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
+
+#### Daemons and Federation
+
+- Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
 
 ## [0.17.0] - 2026-11-26
 

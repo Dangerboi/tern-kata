@@ -27,12 +27,13 @@ func (a Attribution) Line(author string) string {
 		return ""
 	}
 	if state == "verified" && a.Accountable != "" {
-		fields = append(fields, "accountable: "+a.Accountable)
+		fields = append(fields, "accountable: "+ActorName(a.Accountable))
 	}
 	source := a.Source
 	if source == "" {
 		source = author
 	}
+	source = ActorName(source)
 	if a.Teammate != "" {
 		source += " / " + a.Teammate
 	}

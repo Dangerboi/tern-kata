@@ -112,7 +112,7 @@ type CommentLeaf struct {
 }
 
 func (m Model) commentLeafRow(l commentLeaf) CommentLeaf {
-	actor := deref(l.link.Author)
+	actor := ActorName(deref(l.link.Author))
 	if t := deref(l.link.Teammate); t != "" {
 		actor += " / " + t
 	}
