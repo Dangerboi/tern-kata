@@ -2,6 +2,9 @@ package worktree
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -88,17 +91,6 @@ func reason(stderr string) string {
 }
 
 func (e gitError) Unwrap() error { return e.err }
-
-// said is whether git itself stopped the call with a `fatal:` line. A call that fails without one ran into something after git
-// had done its work (a hook that exited non-zero) or was killed.
-func (e gitError) said() bool {
-	for line := range strings.SplitSeq(e.err.Stderr, "\n") {
-		if strings.HasPrefix(line, "fatal: ") {
-			return true
-		}
-	}
-	return false
-}
 
 // out runs git in dir under gitTimeout and returns its stdout without the final newline.
 func (g Git) out(ctx context.Context, dir string, args ...string) (string, error) {
@@ -234,8 +226,9 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	case folders == "":
 		folders = filepath.Join(filepath.Dir(primary), filepath.Base(primary)+"-worktrees")
 	case req.WorktreeDirShared:
-		// Projects that share the folder must not share a name for two Issues that have the same short id and title.
-		folders = filepath.Join(folders, filepath.Base(primary))
+		// Projects that share the folder must not share a name for two Issues that have the same short id and title, nor two
+		// repositories whose folders have the same name: each gets a folder of its name and a short hash of its path.
+		folders = filepath.Join(folders, sharedFolderName(primary))
 	}
 	path := filepath.Join(folders, strings.ReplaceAll(branch, "/", "-"))
 	args := []string{"worktree", "add", "--track", "-b", branch, path, upstream}
@@ -251,15 +244,19 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	}
 	result.Made, result.BranchMade = true, existing != nil
 	if _, err := g.out(ctx, top, args...); err != nil {
-		if failed, ok := errors.AsType[gitError](err); ok && !failed.said() {
-			// git made the worktree and then failed (a hook exited non-zero, or the deadline killed it), so what stands at the path is
-			// this start's own: it goes, with the branch this start made, and git's words are the refusal.
-			if own, ownErr := g.find(ctx, top, branch); ownErr == nil && own.path != "" && samePath(own.path, path) {
-				return Result{}, errors.Join(err, g.Undo(ctx, finish(own.path)))
+		// git may have made the worktree before it failed (a hook exited non-zero, or the deadline killed it and left it locked as
+		// initializing). Starts on one host take turns under the worktree lock, so a worktree that git made at this start's own path
+		// is this start's, and nobody on this host can have joined it: it goes by force (unlock, remove -f -f), and git's words are
+		// the refusal. A refusal before git made anything (a lost race with a start on another host that shares the folder) leaves the
+		// worktree at the path to the start that made it.
+		if addMadeWorktree(err) && g.registered(ctx, top, path) {
+			if discardErr := g.discard(ctx, top, path, branch, existing != nil); discardErr != nil {
+				err = fmt.Errorf("%w (and the worktree %s it made could not be removed: %w)", err, path, discardErr)
 			}
+			return Result{}, err
 		}
 		result.Made, result.BranchMade = false, false
-		// Another Pane starting an agent on the Issue may have made the worktree first.
+		// Another Pane starting an agent on the Issue (on another host that shares the folder) may have made the worktree first.
 		if other, ok := g.waitFor(ctx, top, branch); ok {
 			var trackErr error
 			if result.Upstream, trackErr = g.track(ctx, top, branch, upstream); trackErr != nil {
@@ -275,18 +272,76 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	}
 	result.BranchRemade = result.BranchMade && req.WorkBranch != ""
 	made := finish(canonical(path))
-	if existing == nil {
-		// `worktree add path branch` sets no upstream.
-		var trackErr error
-		if made.Upstream, trackErr = g.track(ctx, top, branch, upstream); trackErr != nil {
-			return Result{}, errors.Join(trackErr, g.Undo(ctx, made))
-		}
-		result.Upstream = made.Upstream
+	// `worktree add path branch` sets no upstream, and the checkout branch the Issue's branch was made from is recorded either way.
+	var trackErr error
+	if made.Upstream, trackErr = g.track(ctx, top, branch, upstream); trackErr != nil {
+		return Result{}, errors.Join(trackErr, g.Undo(ctx, made))
 	}
-	if err := g.copyBindingFiles(ctx, req.Dir, made.StartDir); err != nil {
+	result.Upstream = made.Upstream
+	if err := g.copyBindingFiles(ctx, req.Dir, made.Path, made.StartDir); err != nil {
 		return Result{}, errors.Join(err, g.Undo(ctx, made))
 	}
 	return made, nil
+}
+
+// sharedFolderName is the folder of a primary checkout inside the worktree folder that Projects share: its name and a short hash of its
+// path, so two repositories with one folder name do not share a folder.
+func sharedFolderName(primary string) string {
+	sum := sha256.Sum256([]byte(canonical(primary)))
+	return filepath.Base(primary) + "-" + hex.EncodeToString(sum[:4])
+}
+
+// registered says git lists a worktree at path.
+func (g Git) registered(ctx context.Context, top, path string) bool {
+	list, err := g.out(ctx, top, "worktree", "list", "--porcelain")
+	if err != nil {
+		return false
+	}
+	for line := range strings.SplitSeq(list, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok && samePath(rest, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// addMadeWorktree says the failed `git worktree add` that gave err got as far as making the worktree. A refusal that comes before git
+// makes anything (the path or the branch is taken: a lost race) is git's own: it exits with status 128 (or 255, when a child git
+// process died) and its last stderr line is a `fatal:` one. Anything else (a hook that exits non-zero, with whatever it printed,
+// or a git that a deadline killed and that has no exit status) happened after git made the worktree.
+func addMadeWorktree(err error) bool {
+	failed, ok := errors.AsType[gitError](err)
+	if !ok {
+		return true
+	}
+	code, exited := failed.err.ExitCode()
+	if !exited || (code != 128 && code != 255) {
+		return true
+	}
+	lines := strings.Split(strings.TrimSpace(failed.err.Stderr), "\n")
+	return !strings.HasPrefix(lines[len(lines)-1], "fatal: ")
+}
+
+// discard takes away the worktree at path that a failed `git worktree add` left, by force, and the branch the add made (branchMade).
+// Only a start that made the worktree itself calls it, never one that joined a worktree.
+func (g Git) discard(ctx context.Context, top, path, branch string, branchMade bool) error {
+	ctx = context.WithoutCancel(ctx)
+	// A worktree that a killed `add` left is locked as initializing.
+	_, _ = g.out(ctx, top, "worktree", "unlock", path)
+	if _, err := g.out(ctx, top, "worktree", "remove", "-f", "-f", path); err != nil {
+		return err
+	}
+	if !branchMade {
+		return nil
+	}
+	if _, err := g.out(ctx, top, "branch", "-d", branch); err != nil {
+		var failed gitError
+		if errors.As(err, &failed) && strings.Contains(failed.err.Stderr, "not fully merged") {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // worktreeOf is where the branch asked for is checked out: path is the live worktree's root, "" when none; stale says a worktree
@@ -385,9 +440,63 @@ func (g Git) waitFor(ctx context.Context, top, branch string) (string, bool) {
 	return "", false
 }
 
-// copyBindingFiles copies the kata binding files of dir to the same place in the worktree at start, each only when git does not
-// track it (a tracked one is in the worktree already) and the worktree has none, so a copy a git hook made is left alone.
-func (g Git) copyBindingFiles(ctx context.Context, dir, start string) error {
+// bindingCopiesName is the file, in the worktree's own git folder (so git removes it with the worktree), that lists the binding copies
+// this module made in it.
+const bindingCopiesName = "tern-kata-binding-copies"
+
+// bindingCopy is one binding file this module copied into a worktree: its path from the worktree's root, with slashes, and the
+// SHA-256 of what was copied, so a copy someone has edited is told from one that is still ours.
+type bindingCopy struct {
+	Path string `json:"path"`
+	Sum  string `json:"sum"`
+}
+
+func sumOf(text []byte) string {
+	sum := sha256.Sum256(text)
+	return hex.EncodeToString(sum[:])
+}
+
+func (g Git) copiesFile(ctx context.Context, root string) (string, error) {
+	file, err := g.out(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", bindingCopiesName)
+	if err != nil {
+		return "", err
+	}
+	return filepath.FromSlash(file), nil
+}
+
+// readCopies is the binding copies this module made in the worktree at root; none when there is no record.
+func (g Git) readCopies(ctx context.Context, root string) []bindingCopy {
+	file, err := g.copiesFile(ctx, root)
+	if err != nil {
+		return nil
+	}
+	text, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	var copies []bindingCopy
+	if json.Unmarshal(text, &copies) != nil {
+		return nil
+	}
+	return copies
+}
+
+func (g Git) recordCopy(ctx context.Context, root string, c bindingCopy) error {
+	file, err := g.copiesFile(ctx, root)
+	if err != nil {
+		return err
+	}
+	text, err := json.Marshal(append(g.readCopies(ctx, root), c))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, text, 0o600)
+}
+
+// copyBindingFiles copies the kata binding files of dir to the same place in the worktree at start (root is its top), each only when
+// git does not track it (a tracked one is in the worktree already) and the worktree has none, so a copy a git hook made is left
+// alone. Each copy is recorded, for it is the only kind of untracked file a removal deletes itself.
+func (g Git) copyBindingFiles(ctx context.Context, dir, root, start string) error {
 	for _, name := range bindingFiles {
 		src := filepath.Join(dir, name)
 		info, err := os.Stat(src)
@@ -428,6 +537,106 @@ func (g Git) copyBindingFiles(ctx context.Context, dir, start string) error {
 		if err != nil {
 			return fmt.Errorf("copy %s into the worktree: %w", name, err)
 		}
+		rel, err := filepath.Rel(root, dst)
+		if err != nil {
+			return err
+		}
+		if err := g.recordCopy(ctx, root, bindingCopy{Path: filepath.ToSlash(rel), Sum: sumOf(text)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// change is one entry of `git status --porcelain -z`: its two status letters and its path from the repository's root.
+type change struct{ xy, path string }
+
+func (c change) String() string { return c.xy + " " + c.path }
+
+// parseStatus reads the output of `git status --porcelain -z`: entries end in NUL and paths are never quoted, so a space or a
+// non-ASCII letter in a path is plain. A rename or copy is followed by its source path, which is not an entry of its own.
+func parseStatus(out string) []change {
+	var all []change
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		c := change{xy: f[:2], path: f[3:]}
+		if strings.ContainsAny(c.xy, "RC") {
+			i++
+		}
+		all = append(all, c)
+	}
+	return all
+}
+
+// changes is what git status shows in the working tree at dir, untracked files listed one by one.
+func (g Git) changes(ctx context.Context, dir string) ([]change, error) {
+	out, err := g.out(ctx, dir, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	return parseStatus(out), nil
+}
+
+// tree reads the worktree at root: work is every change that is someone's work, copies the binding copies this module made there that
+// nobody has touched. A binding file anywhere else, or a copy that was edited, is work.
+func (g Git) tree(ctx context.Context, root string) (work []change, copies []bindingCopy, err error) {
+	all, err := g.changes(ctx, root)
+	if err != nil {
+		return nil, nil, err
+	}
+	mine := g.readCopies(ctx, root)
+	for _, c := range all {
+		if i := slices.IndexFunc(mine, func(b bindingCopy) bool { return b.Path == c.path }); i >= 0 && c.xy == "??" {
+			if text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(c.path))); err == nil && sumOf(text) == mine[i].Sum {
+				copies = append(copies, mine[i])
+				continue
+			}
+		}
+		work = append(work, c)
+	}
+	return work, copies, nil
+}
+
+// removeTree removes the worktree at root with a plain `git worktree remove`, never forced: git refuses a tree with changes and one
+// with submodules, and its words are the error. The binding copies the module made (copies) are deleted first, for git refuses
+// untracked files; they are put back when the removal fails.
+func (g Git) removeTree(ctx context.Context, top, root string, copies []bindingCopy) error {
+	type taken struct {
+		path string
+		text []byte
+		mode fs.FileMode
+	}
+	var removed []taken
+	restore := func() {
+		for _, t := range removed {
+			_ = os.WriteFile(t.path, t.text, t.mode)
+		}
+	}
+	for _, c := range copies {
+		path := filepath.Join(root, filepath.FromSlash(c.Path))
+		info, err := os.Stat(path)
+		if err != nil {
+			restore()
+			return err
+		}
+		text, err := os.ReadFile(path)
+		if err != nil {
+			restore()
+			return err
+		}
+		if err := os.Remove(path); err != nil {
+			restore()
+			return err
+		}
+		removed = append(removed, taken{path, text, info.Mode().Perm()})
+	}
+	if _, err := g.out(ctx, top, "worktree", "remove", root); err != nil {
+		restore()
+		return err
 	}
 	return nil
 }
@@ -439,10 +648,14 @@ func (g Git) copyBindingFiles(ctx context.Context, dir, start string) error {
 func (g Git) Undo(ctx context.Context, r Result) error {
 	// A rollback runs after the start failed, perhaps because ctx ended.
 	ctx = context.WithoutCancel(ctx)
-	if err := g.untouched(ctx, r); err != nil {
+	work, copies, err := g.tree(ctx, r.Path)
+	if err != nil {
 		return err
 	}
-	if _, err := g.out(ctx, r.Checkout, "worktree", "remove", "--force", r.Path); err != nil {
+	if len(work) > 0 {
+		return fmt.Errorf("the worktree %s has changes that are not this start's (%s) and stays", r.Path, work[0])
+	}
+	if err := g.removeTree(ctx, r.Checkout, r.Path, copies); err != nil {
 		return err
 	}
 	if !r.BranchMade {
@@ -454,28 +667,6 @@ func (g Git) Undo(ctx context.Context, r Result) error {
 			return nil
 		}
 		return err
-	}
-	return nil
-}
-
-// untouched is nil when the worktree of r holds nothing but the binding files this start copied: no change of anyone's.
-func (g Git) untouched(ctx context.Context, r Result) error {
-	porcelain, err := g.out(ctx, r.Path, "status", "--porcelain", "--untracked-files=all")
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(r.Path, r.StartDir)
-	if err != nil {
-		return err
-	}
-	ours := map[string]bool{}
-	for _, name := range bindingFiles {
-		ours["?? "+filepath.ToSlash(filepath.Join(rel, name))] = true
-	}
-	for line := range strings.SplitSeq(porcelain, "\n") {
-		if line != "" && !ours[line] {
-			return fmt.Errorf("the worktree %s has changes that are not this start's (%s) and stays", r.Path, line)
-		}
 	}
 	return nil
 }
@@ -501,38 +692,92 @@ func (g Git) locateWorktree(ctx context.Context, req Lookup) (top string, found 
 	return top, found, nil
 }
 
-// trackedUpstream is the branch that branch tracks, "" when it tracks none.
-func (g Git) trackedUpstream(ctx context.Context, top, branch string) string {
-	up, err := g.out(ctx, top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", branch+"@{upstream}")
+// baseKey is the variable of a branch's configuration that records the checkout branch the Issue's branch was made from. A push with
+// -u (or push.autoSetupRemote) replaces what the branch tracks with its own remote branch, which is not the branch the work merges into.
+const baseKey = "ternkata-base"
+
+func baseConfig(branch string) string { return "branch." + branch + "." + baseKey }
+
+// baseOf is the checkout branch that branch was made from: the one recorded, else the one it tracks when that is a local branch
+// (remote "."); never a remote branch. "" when neither is known.
+func (g Git) baseOf(ctx context.Context, dir, branch string) string {
+	if base, err := g.out(ctx, dir, "config", "--get", baseConfig(branch)); err == nil && base != "" {
+		if _, err := g.out(ctx, dir, "show-ref", "--verify", "--quiet", "refs/heads/"+base); err == nil {
+			return base
+		}
+	}
+	if remote, err := g.out(ctx, dir, "config", "--get", "branch."+branch+".remote"); err != nil || remote != "." {
+		return ""
+	}
+	up, err := g.out(ctx, dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", branch+"@{upstream}")
 	if err != nil {
 		return ""
 	}
 	return up
 }
 
-// track is the branch that branch tracks. A branch that tracks none (one made by hand, or by another tool) is set to track
-// upstream first, so it is merged into the branch the checkout had checked out when the Issue's worktree was made, and a checkout
-// that has another branch out since is noticed.
+// track is the checkout branch that branch was made from, recorded. A branch that tracks nothing (one made by hand, or by another
+// tool) is set to track upstream first, so it is merged into the branch the checkout had checked out when the Issue's worktree was
+// made, and a checkout that has another branch out since is noticed. A branch that tracks a remote branch keeps that tracking: only
+// the record is made.
 func (g Git) track(ctx context.Context, top, branch, upstream string) (string, error) {
-	if up := g.trackedUpstream(ctx, top, branch); up != "" {
-		return up, nil
+	base := g.baseOf(ctx, top, branch)
+	if base == "" {
+		base = upstream
+		if _, err := g.out(ctx, top, "config", "--get", "branch."+branch+".remote"); err != nil {
+			if err := g.writeConfig(ctx, top, "branch", "--set-upstream-to="+upstream, branch); err != nil {
+				return "", err
+			}
+		}
 	}
-	if _, err := g.out(ctx, top, "branch", "--set-upstream-to="+upstream, branch); err != nil {
-		return "", err
+	if recorded, _ := g.out(ctx, top, "config", "--get", baseConfig(branch)); recorded != base {
+		if err := g.writeConfig(ctx, top, "config", baseConfig(branch), base); err != nil {
+			return "", err
+		}
 	}
-	return upstream, nil
+	return base, nil
 }
 
-// upstreamOf is the branch the Issue's branch is compared with: the one it tracks, else the one the Issue's checkout has checked
-// out; "" when neither is known.
+// writeConfig runs a git command that writes the repository's configuration, again for a moment while another start's write holds the
+// config lock: starts that race on a folder that hosts share make the same write.
+func (g Git) writeConfig(ctx context.Context, dir string, args ...string) error {
+	var err error
+	for range 20 {
+		if _, err = g.out(ctx, dir, args...); err == nil || !strings.Contains(err.Error(), "could not lock config file") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	return err
+}
+
+// upstreamOf is the branch the Issue's branch is compared with: the checkout branch it was made from (baseOf), else the one the
+// Issue's checkout has checked out; "" when neither is known.
 func (g Git) upstreamOf(ctx context.Context, top, branch string) string {
-	if up := g.trackedUpstream(ctx, top, branch); up != "" {
+	if up := g.baseOf(ctx, top, branch); up != "" {
 		return up
 	}
 	if up, err := g.out(ctx, top, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
 		return up
 	}
 	return ""
+}
+
+// aheadOf is how many commits ref has that upstream lacks, counted in the worktree at dir.
+func (g Git) aheadOf(ctx context.Context, dir, upstream, ref string) (int, error) {
+	count, err := g.out(ctx, dir, "rev-list", "--count", upstream+".."+ref)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(count)
+	if err != nil {
+		return 0, fmt.Errorf("git rev-list --count: %w", err)
+	}
+	return n, nil
 }
 
 func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
@@ -545,39 +790,25 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	}
 	branch, path := req.branch(), found.path
 	status := Status{Backend: BackendGit, Path: path, Branch: branch, State: found.state, Upstream: g.upstreamOf(ctx, top, branch)}
-	porcelain, err := g.out(ctx, path, "status", "--porcelain", "--untracked-files=all")
+	work, _, err := g.tree(ctx, path)
 	if err != nil {
 		return Status{}, false, err
 	}
-	status.Uncommitted = dirty(porcelain)
+	status.Uncommitted = len(work) > 0
 	if status.Upstream == "" {
 		return status, true, nil
 	}
-	count, err := g.out(ctx, top, "rev-list", "--count", status.Upstream+".."+branch)
-	if err != nil {
-		return Status{}, false, err
+	// Commits made on a detached HEAD are on no branch: they are counted from HEAD, not from the branch's old tip.
+	ref := branch
+	if found.state == "detached" {
+		ref = "HEAD"
 	}
-	if status.Ahead, err = strconv.Atoi(count); err != nil {
-		return Status{}, false, fmt.Errorf("git rev-list --count: %w", err)
+	if status.Ahead, err = g.aheadOf(ctx, path, status.Upstream, ref); err != nil {
+		return Status{}, false, err
 	}
 	// A rebase in progress is work not finished, whatever the branch's old tip says.
 	status.Merged = status.Ahead == 0 && found.state != "rebasing"
 	return status, true, nil
-}
-
-// dirty says porcelain, the output of `git status --porcelain --untracked-files=all`, shows a change that is someone's work. The
-// kata binding files this module copies into a worktree are untracked and are not.
-func dirty(porcelain string) bool {
-	for line := range strings.SplitSeq(porcelain, "\n") {
-		if line == "" {
-			continue
-		}
-		if rest, ok := strings.CutPrefix(line, "?? "); ok && slices.Contains(bindingFiles, filepath.Base(filepath.FromSlash(rest))) {
-			continue
-		}
-		return true
-	}
-	return false
 }
 
 func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
@@ -589,13 +820,29 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 		return Removed{}, errors.New("a rebase is in progress in the worktree")
 	}
 	path := found.path
-	// The kata binding files this module copied in are untracked and nobody's work: git refuses a tree with untracked files, so they
-	// are forced out with it, and only when nothing else is there.
-	args := []string{"worktree", "remove", path}
-	if porcelain, err := g.out(ctx, path, "status", "--porcelain", "--untracked-files=all"); err == nil && porcelain != "" && !dirty(porcelain) {
-		args = append(args, "--force")
+	if found.state == "detached" {
+		// The commits of a detached HEAD are kept by no branch and go with the worktree's reflog.
+		up := g.upstreamOf(ctx, top, req.branch())
+		if up == "" {
+			return Removed{}, errors.New("the worktree is on a detached HEAD and there is no branch to tell whether its commits are merged")
+		}
+		ahead, err := g.aheadOf(ctx, path, up, "HEAD")
+		if err != nil {
+			return Removed{}, err
+		}
+		if ahead > 0 {
+			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits that %s lacks", ahead, up)
+		}
 	}
-	if _, err := g.out(ctx, top, args...); err != nil {
+	work, copies, err := g.tree(ctx, path)
+	if err != nil {
+		return Removed{}, err
+	}
+	if len(work) > 0 {
+		// Git's own refusal says what is in the way.
+		copies = nil
+	}
+	if err := g.removeTree(ctx, top, path, copies); err != nil {
 		return Removed{}, err
 	}
 	removed := Removed{Branch: req.branch()}
@@ -611,6 +858,7 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 }
 
 // RemoveIfDone removes the worktree through Remove, the same never-forced git commands, once it is clean and its branch is merged.
+// A worktree on a detached HEAD is never removed this way: nothing keeps its commits.
 func (g Git) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 	if req.branch() == "" {
 		return false, nil
@@ -625,7 +873,7 @@ func (g Git) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 	}
 	req.Dir = primary
 	status, found, err := g.Status(ctx, req)
-	if err != nil || !found || status.Uncommitted || !status.Merged {
+	if err != nil || !found || status.Uncommitted || !status.Merged || status.State == "detached" {
 		return false, err
 	}
 	if _, err := g.Remove(ctx, req); err != nil {

@@ -70,13 +70,13 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 	switch {
 	case !a.preferOvnfs(req):
 		if found, ok := a.ovnfsFind(ctx, req); ok {
-			made = found
+			made, err = a.adopt(ctx, found)
 		} else {
 			made, err = a.Git.Ensure(ctx, req)
 		}
 	default:
 		if found, ok := a.Git.Find(ctx, req); ok {
-			made = found
+			made, err = a.adopt(ctx, found)
 		} else {
 			made, err = a.Ovnfs.Ensure(ctx, req)
 		}
@@ -85,6 +85,21 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	return a.nested(ctx, made), nil
+}
+
+// adopt is the worktree the other backend's Find found, which that backend's Ensure never saw (or which a person made by hand), with
+// the checkout branch it was made from recorded and an upstream set as a reuse by its own backend does.
+func (a Auto) adopt(ctx context.Context, found Result) (Result, error) {
+	dir := found.Checkout
+	if found.Backend == BackendOvnfs {
+		dir = found.Path
+	}
+	up, err := a.Git.track(ctx, dir, found.Branch, found.Upstream)
+	if err != nil {
+		return Result{}, err
+	}
+	found.Upstream = up
+	return found, nil
 }
 
 func (a Auto) ovnfsFind(ctx context.Context, req Request) (Result, bool) {
