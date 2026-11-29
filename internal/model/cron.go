@@ -121,6 +121,8 @@ func (j CronJob) NextRun(now time.Time, projectArchived bool) (time.Time, bool) 
 	if t := j.Definition.Trigger; t.Kind == cronjob.TriggerOnce {
 		at, err := time.Parse(time.RFC3339, t.At)
 		return at, err == nil && at.After(now)
+	} else if inDaemonZone(t) {
+		return time.Time{}, false
 	}
 	schedule, ok := j.schedule()
 	if !ok {
@@ -141,6 +143,20 @@ func (j CronJob) deliveryAnchor() time.Time {
 	return j.Parent.Progress.Anchor
 }
 
+// daemonZoneWords is what the Pane says of a cron job that runs in the daemon's own zone, whose clock times it cannot tell.
+const daemonZoneWords = "in the daemon's time zone"
+
+// inDaemonZone reports a cron trigger kept in zone Local, by its timezone or its CRON_TZ=/TZ= prefix: kata fires it in the
+// daemon's own zone (the worker host's, for an adapter job), which is not the Pane machine's, so the Pane lists no clock times
+// for it. An @every expression counts from the job's creation whatever the zone, so it is not one.
+func inDaemonZone(t cronjob.Trigger) bool {
+	if t.Kind != cronjob.TriggerCron {
+		return false
+	}
+	zone, expression := cronjob.Zone(t.Cron, t.Timezone)
+	return zone == localZone && !strings.HasPrefix(expression, "@every")
+}
+
 // triggerWords reads the trigger as a phrase: "every day at 09:00 Europe/Berlin", "every 15 minutes", "once at 2026-11-01 09:00 UTC",
 // "on demand", "at the Issue's scheduled date", "2 days before the Issue's deadline". It is empty where the trigger can't be read:
 // an expression that does not parse, a once trigger without a valid instant.
@@ -155,6 +171,9 @@ func triggerWords(t cronjob.Trigger) string {
 		zone, expression := cronjob.Zone(t.Cron, t.Timezone)
 		words := cronWords(expression)
 		if clockTime.MatchString(words) || strings.HasPrefix(words, "cron ") {
+			if zone == localZone {
+				zone = daemonZoneWords
+			}
 			words += " " + zone // a phrase that names a clock time or is a raw expression needs the zone it is read in
 		}
 		return words

@@ -103,3 +103,29 @@ func TestTheJobInspectorDoesNotListRunsOfATriggerThatCannotBeRead(t *testing.T) 
 		}
 	}
 }
+
+func TestTheJobInspectorListsNoRunsOfACronJobInTheDaemonsZoneAndSaysSo(t *testing.T) {
+	for name, trigger := range map[string]cronjob.Trigger{
+		"timezone Local": {Kind: cronjob.TriggerCron, Cron: "0 9 * * *", Timezone: "Local"},
+		"CRON_TZ=Local":  {Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Local 0 9 * * *"},
+		"TZ=Local":       {Kind: cronjob.TriggerCron, Cron: "TZ=Local 0 9 * * *"},
+	} {
+		facts := nextRunsFacts(cronJob(true, trigger, nil))
+		if len(facts) != 1 || facts[0].Value != "runs in the daemon's time zone" {
+			t.Errorf("%s: facts %+v, want the daemon's-zone wording alone", name, facts)
+		}
+		job := cronJob(true, trigger, nil)
+		if _, ok := job.NextRun(time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC), false); ok {
+			t.Errorf("%s: NextRun reported a time", name)
+		}
+	}
+}
+
+func TestTheJobInspectorStillListsRunsOfUTCAndNewYorkCronJobs(t *testing.T) {
+	for _, zone := range []string{"UTC", "America/New_York"} {
+		facts := nextRunsFacts(cronJob(true, cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 9 * * *", Timezone: zone}, nil))
+		if len(facts) != 3 {
+			t.Errorf("%s: facts %+v, want three runs", zone, facts)
+		}
+	}
+}

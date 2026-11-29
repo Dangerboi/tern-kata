@@ -52,7 +52,7 @@ func TestTheIssueWorktreeIsFoundInTheFolderAStartMadeAfterTheWorktreeDirChanges(
 	if err != nil {
 		t.Fatal(err)
 	}
-	// agent.toml's worktree_dir changed since: the derived folder is elsewhere now, but git records the folder the start made.
+	// agent.toml's worktree_dir changed since: the derived folder is elsewhere now, but the worktree's own git folder names its branch.
 	for name, change := range map[string]func(*Request){
 		"another folder": func(r *Request) { r.WorktreeDir = t.TempDir() },
 		"shared":         func(r *Request) { r.WorktreeDirShared = true },
@@ -71,24 +71,28 @@ func TestTheIssueWorktreeIsFoundInTheFolderAStartMadeAfterTheWorktreeDirChanges(
 	if status, found, err := NewGit().Status(t.Context(), lookup); !found || err != nil || status.Path != made.Path {
 		t.Errorf("status %+v, %v, %v: want the recorded folder %s", status, found, err, made.Path)
 	}
-	// A merged branch goes with the worktree, and git drops the recorded folder with it.
+	// A merged branch goes with the worktree.
 	lookup.Path = made.Path
 	if removed, err := NewGit().Remove(t.Context(), lookup); err != nil || removed.BranchKept {
 		t.Fatalf("Remove = %+v, %v", removed, err)
 	}
-	if out, err := exec.Command("git", "-C", repo, "config", "--get", folderConfig(made.Branch)).Output(); err == nil {
-		t.Errorf("the removed worktree is still recorded: %s", out)
+	if left := gitIn(t, repo, "branch", "--list", made.Branch); left != "" {
+		t.Errorf("the branch is still there: %q", left)
 	}
 }
 
-func TestARemovalThatKeepsTheBranchForgetsTheRecordedFolder(t *testing.T) {
+func TestAStartMarksTheWorktreeInItsOwnGitFolderAndAnUnmergedRemovalKeepsTheBranch(t *testing.T) {
 	repo := repoFixture(t)
 	made, err := NewGit().Ensure(t.Context(), request(repo))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gitIn(t, repo, "config", "--get", folderConfig(made.Branch)); got != made.Path {
-		t.Fatalf("recorded folder %q, want %q", got, made.Path)
+	marker := gitIn(t, made.Path, "rev-parse", "--path-format=absolute", "--git-path", branchMarkerName)
+	if got, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(got)) != made.Branch {
+		t.Fatalf("marker %q = %q, %v, want the branch %q", marker, got, err, made.Branch)
+	}
+	if out, err := exec.Command("git", "-C", repo, "config", "--get-regexp", "ternkata-worktree").Output(); err == nil {
+		t.Errorf("a folder is recorded in the configuration: %s", out)
 	}
 	write(t, filepath.Join(made.Path, "work.txt"), "x\n")
 	gitIn(t, made.Path, "add", "work.txt")
@@ -97,15 +101,16 @@ func TestARemovalThatKeepsTheBranchForgetsTheRecordedFolder(t *testing.T) {
 	if err != nil || !removed.BranchKept {
 		t.Fatalf("Remove = %+v, %v: want the unmerged branch kept", removed, err)
 	}
-	if out, err := exec.Command("git", "-C", repo, "config", "--get", folderConfig(made.Branch)).Output(); err == nil {
-		t.Errorf("the folder is still recorded after the removal: %s", out)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("the marker outlived the worktree: %v", err)
 	}
 }
 
 func TestACleanupOfAWorktreeInABareRepositoryLayoutRemovesItAndItsBranch(t *testing.T) {
 	source := repoFixture(t)
 	root := filepath.Join(filepath.Dir(source), "bare-layout")
-	gitIn(t, filepath.Dir(source), "clone", "-q", "--bare", source, filepath.Join(root, ".bare"))
+	bare := filepath.Join(root, ".bare")
+	gitIn(t, filepath.Dir(source), "clone", "-q", "--bare", source, bare)
 	write(t, filepath.Join(root, ".git"), "gitdir: ./.bare\n")
 	gitIn(t, root, "worktree", "add", "-q", "main", "main")
 	made, err := NewGit().Ensure(t.Context(), request(filepath.Join(root, "main")))
@@ -115,6 +120,8 @@ func TestACleanupOfAWorktreeInABareRepositoryLayoutRemovesItAndItsBranch(t *test
 	if want := filepath.Join(filepath.Dir(root), "bare-layout-worktrees"); filepath.Dir(made.Path) != want {
 		t.Errorf("path %q, want a folder in %q", made.Path, want)
 	}
+	// A person who allows only bare repositories that git is told of (--git-dir) is refused a `.bare` found from the working directory.
+	write(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"), "[safe]\n\tbareRepository = explicit\n")
 	done, err := NewGit().RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: made.Branch})
 	if err != nil || !done {
 		t.Fatalf("RemoveIfDone = %v, %v", done, err)
@@ -122,8 +129,81 @@ func TestACleanupOfAWorktreeInABareRepositoryLayoutRemovesItAndItsBranch(t *test
 	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
 		t.Errorf("the worktree is still there: %v", err)
 	}
-	if left := gitIn(t, root, "branch", "--list", made.Branch); left != "" {
+	if left := gitIn(t, root, "--git-dir", bare, "branch", "--list", made.Branch); left != "" {
 		t.Errorf("the branch is still there: %q", left)
+	}
+}
+
+func TestAWorktreeAPersonMakesWhereTheIssuesWasRemovedByHandIsNotTheIssues(t *testing.T) {
+	for name, remove := range map[string]func(t *testing.T, repo, path string){
+		"git worktree remove": func(t *testing.T, repo, path string) { gitIn(t, repo, "worktree", "remove", path) },
+		"folder deleted and pruned": func(t *testing.T, repo, path string) {
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, repo, "worktree", "prune")
+		},
+		"folder deleted, then added over": func(t *testing.T, repo, path string) {
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := repoFixture(t)
+			req := request(repo)
+			req.WorktreeDir = t.TempDir()
+			made, err := NewGit().Ensure(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			remove(t, repo, made.Path)
+			// The person's own worktree at the folder the Issue's was in, on the Issue's branch.
+			gitIn(t, repo, "worktree", "add", "-q", "-f", made.Path, made.Branch)
+			write(t, filepath.Join(made.Path, "mine.txt"), "the person's\n")
+			lookup := Lookup{Dir: repo, WorkBranch: made.Branch}
+			git := NewGit()
+			if status, found, err := git.Status(t.Context(), lookup); found || err != nil {
+				t.Errorf("status %+v, found %v, %v: the person's worktree is shown as the Issue's", status, found, err)
+			}
+			if found, ok := git.Find(t.Context(), request(repo)); ok {
+				t.Errorf("find took the person's worktree: %+v", found)
+			}
+			if _, err := git.Remove(t.Context(), lookup); !errors.Is(err, ErrNoWorktree) {
+				t.Errorf("Remove = %v, want ErrNoWorktree", err)
+			}
+			lookup.Path = made.Path
+			if _, err := git.Remove(t.Context(), lookup); !errors.Is(err, ErrNoWorktree) {
+				t.Errorf("Remove of the person's folder = %v, want ErrNoWorktree", err)
+			}
+			if _, err := os.Stat(filepath.Join(made.Path, "mine.txt")); err != nil {
+				t.Errorf("the person's worktree lost a file: %v", err)
+			}
+		})
+	}
+}
+
+func TestACopyOfTheIssuesBranchDoesNotCarryTheIssuesWorktree(t *testing.T) {
+	repo := repoFixture(t)
+	req := request(repo)
+	req.WorktreeDir = t.TempDir()
+	made, err := NewGit().Ensure(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const other = "omp/cd34-another"
+	gitIn(t, repo, "branch", "-c", made.Branch, other)
+	mine := filepath.Join(filepath.Dir(repo), "my-own-folder")
+	gitIn(t, repo, "worktree", "add", "-q", mine, other)
+	lookup := Lookup{Dir: repo, WorkBranch: other}
+	if status, found, err := NewGit().Status(t.Context(), lookup); found || err != nil {
+		t.Errorf("status %+v, found %v, %v: the copy's worktree is shown as the Issue's", status, found, err)
+	}
+	if found, ok := NewGit().Find(t.Context(), Request{Dir: repo, WorkBranch: other}); ok {
+		t.Errorf("find took the person's worktree of the copy: %+v", found)
+	}
+	if _, err := NewGit().Remove(t.Context(), lookup); !errors.Is(err, ErrNoWorktree) {
+		t.Errorf("Remove = %v, want ErrNoWorktree", err)
 	}
 }
 

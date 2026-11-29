@@ -909,6 +909,9 @@ func (m Model) NextRuns(job CronJob, now time.Time) (runs []string, reason strin
 	case cronjob.TriggerIssueScheduled, cronjob.TriggerIssueDeadline:
 		return nil, "unavailable: follows the Issue's date"
 	}
+	if inDaemonZone(t) {
+		return nil, "runs " + daemonZoneWords
+	}
 	if t.Kind == cronjob.TriggerOnce {
 		runs = onceRuns(t, now, m.Calendar)
 	} else {

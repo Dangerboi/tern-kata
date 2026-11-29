@@ -166,3 +166,15 @@ func TestThePreviewShowsKatasHintAloneAndItsOwnAdviceOnlyWithoutOne(t *testing.T
 		}
 	}
 }
+
+func TestThePreviewRefusesALocalZoneSoNoRunsAreListed(t *testing.T) {
+	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	for name, card := range map[string]model.JobFormState{
+		"timezone Local": {Trigger: cronjob.TriggerCron, Cron: "0 9 * * *", Zone: "Local"},
+		"CRON_TZ=Local":  {Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Local 0 9 * * *", Zone: "UTC"},
+	} {
+		if p := card.Preview(model.PaneCalendar{}, now); len(p.Runs) != 0 || p.Err == nil {
+			t.Errorf("%s: runs %v, err %v; want no runs and the card's refusal", name, p.Runs, p.Err)
+		}
+	}
+}

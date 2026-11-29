@@ -154,6 +154,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+#### Jobs and worker
+
+- A cron job kept in the daemon's own time zone (`Local`) no longer shows next run times in the Pane machine's zone: the Job card, the Jobs Page and its inspector say it runs in the daemon's time zone, and its schedule reads that way.
+
 #### Daemons and Federation
 
 - An event too large to read no longer drops the event stream or loops the reconnect.

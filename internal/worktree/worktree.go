@@ -78,7 +78,7 @@ type Backend interface {
 	// git). It changes nothing.
 	Check(ctx context.Context, req Request) error
 	// Find is the Issue worktree on this host: the one in the folder a start makes for the Issue's branch (req.WorkBranch, else the derived
-	// name) or that git records for it. It changes nothing, and answers false for anything it cannot read, so a start that wanted no
+	// name) or that a start marked in its own git folder. It changes nothing, and answers false for anything it cannot read, so a start that wanted no
 	// worktree is never refused for one.
 	Find(ctx context.Context, req Request) (Result, bool)
 	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It never
@@ -117,7 +117,7 @@ type Lookup struct {
 	// none. The Issue worktree is then that folder only, and no other that happens to have the branch checked out.
 	Path string
 	// WorktreeDir and WorktreeDirShared are the Request's: with no Path, the Issue worktree is the one in the folder a start makes for the
-	// branch, or in the folder git records for it.
+	// branch, or the one a start marked in its own git folder.
 	WorktreeDir       string
 	WorktreeDirShared bool
 }

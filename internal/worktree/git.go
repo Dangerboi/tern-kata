@@ -42,6 +42,9 @@ type Git struct {
 	// plain reads no global or system configuration: the lookup of the primary checkout must give the answer the rest of the Pane
 	// gets, whatever a person's config says.
 	plain gitcmd.Runner
+	// gitDir, when set, is a git directory (a bare repository's, or a common directory) that commands run in it address with
+	// --git-dir, for git refuses to find a bare repository from the working directory under safe.bareRepository=explicit.
+	gitDir string
 }
 
 func NewGit() Git {
@@ -99,6 +102,9 @@ func (g Git) out(ctx context.Context, dir string, args ...string) (string, error
 func (g Git) run(ctx context.Context, timeout time.Duration, dir string, args ...string) (string, error) {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if g.gitDir != "" && samePath(dir, g.gitDir) {
+		args = append([]string{"--git-dir=" + g.gitDir}, args...)
+	}
 	out, err := g.runner.Output(tctx, dir, args...)
 	if err != nil {
 		shown := error(err)
@@ -133,6 +139,9 @@ func PrimaryRoot(ctx context.Context, runner gitcmd.Runner, gitRoot string) (str
 
 // primary is PrimaryRoot under gitTimeout, through the runner that reads no person's configuration.
 func (g Git) primary(ctx context.Context, gitRoot string) (string, error) {
+	if g.gitDir != "" && samePath(gitRoot, g.gitDir) {
+		return filepath.Dir(g.gitDir), nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	return PrimaryRoot(ctx, g.plain, gitRoot)
@@ -177,8 +186,8 @@ func (g Git) Check(ctx context.Context, req Request) error {
 	return err
 }
 
-// Find is the Issue worktree on this host: the worktree in the folder a start makes for the Issue's branch, or in the folder git records
-// for the branch, that has the branch checked out. It changes nothing; false when the Issue has no branch (no work.branch and nothing to
+// Find is the Issue worktree on this host: the worktree in the folder a start makes for the Issue's branch, or one whose own git folder
+// carries the branch's marker, that has the branch checked out. It changes nothing; false when the Issue has no branch (no work.branch and nothing to
 // derive one from), the folder is not in a git repository with a branch, or this host has no such worktree.
 func (g Git) Find(ctx context.Context, req Request) (Result, bool) {
 	branch := req.branch()
@@ -193,7 +202,7 @@ func (g Git) Find(ctx context.Context, req Request) (Result, bool) {
 	if err != nil {
 		return Result{}, false
 	}
-	found, err := g.find(ctx, top, branch, g.issueFolders(ctx, top, primary, branch, req.WorktreeDir, req.WorktreeDirShared))
+	found, err := g.find(ctx, top, branch, worktreeFolder(primary, branch, req.WorktreeDir, req.WorktreeDirShared), "")
 	if err != nil || found.path == "" {
 		return Result{}, false
 	}
@@ -223,7 +232,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, CheckoutError{err}
 	}
 	path := worktreeFolder(primary, branch, req.WorktreeDir, req.WorktreeDirShared)
-	found, err := g.find(ctx, top, branch, g.issueFolders(ctx, top, primary, branch, req.WorktreeDir, req.WorktreeDirShared))
+	found, err := g.find(ctx, top, branch, path, "")
 	if err != nil {
 		return Result{}, err
 	}
@@ -231,7 +240,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 		if result.Upstream, err = g.track(ctx, top, branch, upstream); err != nil {
 			return Result{}, err
 		}
-		if err := g.recordFolder(ctx, top, branch, found.path); err != nil {
+		if err := g.recordFolder(ctx, found.path, branch); err != nil {
 			return Result{}, err
 		}
 		return finish(found.path), nil
@@ -275,7 +284,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	// `worktree add path branch` sets no upstream, and the checkout branch the Issue's branch was made from is recorded either way.
 	var trackErr error
 	if made.Upstream, trackErr = g.track(ctx, top, branch, upstream); trackErr == nil {
-		trackErr = g.recordFolder(ctx, top, branch, made.Path)
+		trackErr = g.recordFolder(ctx, made.Path, branch)
 	}
 	if trackErr != nil {
 		return Result{}, errors.Join(trackErr, g.Undo(ctx, made))
@@ -397,20 +406,12 @@ func worktreeFolder(primary, branch, dir string, shared bool) string {
 	return filepath.Join(folders, strings.ReplaceAll(branch, "/", "-"))
 }
 
-// issueFolders are the only folders the Issue worktree of branch can be in: where a start makes it now (the current settings), and the
-// folder git records for the branch (folderKey), where an earlier start made it under other settings.
-func (g Git) issueFolders(ctx context.Context, top, primary, branch, dir string, shared bool) []string {
-	folders := []string{worktreeFolder(primary, branch, dir, shared)}
-	if recorded, err := g.out(ctx, top, "config", "--get", folderConfig(branch)); err == nil && recorded != "" {
-		folders = append(folders, recorded)
-	}
-	return folders
-}
-
-// find is the Issue worktree of the repository at top: the worktree in one of folders that has branch checked out, or a rebase of it in
-// progress, or (detached) is in one of them. A worktree that is in none of them is a person's own, whatever it has checked out. A
-// worktree whose folder a person deleted is not one (git lists it as prunable).
-func (g Git) find(ctx context.Context, top, branch string, folders []string) (worktreeOf, error) {
+// find is the Issue worktree of the repository at top: the worktree that has branch checked out, or a rebase of it in progress, or
+// (detached) is in derived. Only a worktree in derived (where a start makes it under the current settings) or one whose own git folder
+// carries the marker of branch (an earlier start made it, perhaps under other settings) is the Issue's; any other is a person's own,
+// whatever it has checked out. only, when set, names the one folder the worktree must be in. A worktree whose folder a person deleted
+// is not one (git lists it as prunable).
+func (g Git) find(ctx context.Context, top, branch, derived, only string) (worktreeOf, error) {
 	list, err := g.listWorktrees(ctx, top)
 	if err != nil {
 		return worktreeOf{}, err
@@ -418,11 +419,13 @@ func (g Git) find(ctx context.Context, top, branch string, folders []string) (wo
 	var found worktreeOf
 	for _, w := range list {
 		root := canonical(w.root)
-		mine := slices.ContainsFunc(folders, func(f string) bool { return samePath(f, root) })
+		mine := func() bool {
+			return (only == "" || samePath(only, root)) && (samePath(derived, root) || g.marked(ctx, root, branch))
+		}
 		state := ""
 		switch {
 		case w.branch == branch:
-		case w.branch == "" && w.detached && !w.prunable && root != top && mine:
+		case w.branch == "" && w.detached && !w.prunable && root != top && mine():
 			switch g.rebaseBranch(ctx, root) {
 			case branch:
 				state = "rebasing"
@@ -441,7 +444,7 @@ func (g Git) find(ctx context.Context, top, branch string, folders []string) (wo
 		if root == top {
 			return worktreeOf{}, fmt.Errorf("branch %s is checked out in the Issue's own checkout, %s", branch, top)
 		}
-		if !mine {
+		if !mine() {
 			continue
 		}
 		found.path, found.state = root, state
@@ -466,12 +469,17 @@ func sumOf(text []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (g Git) copiesFile(ctx context.Context, root string) (string, error) {
-	file, err := g.out(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", bindingCopiesName)
+// adminFile is the path of the file name in the worktree's own git folder at root, which git deletes with the worktree.
+func (g Git) adminFile(ctx context.Context, root, name string) (string, error) {
+	file, err := g.out(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", name)
 	if err != nil {
 		return "", err
 	}
 	return filepath.FromSlash(file), nil
+}
+
+func (g Git) copiesFile(ctx context.Context, root string) (string, error) {
+	return g.adminFile(ctx, root, bindingCopiesName)
 }
 
 // readCopies is the binding copies this module made in the worktree at root; none when there is no record.
@@ -681,9 +689,6 @@ func (g Git) Undo(ctx context.Context, r Result) error {
 	if err := g.removeTree(ctx, r.Checkout, r.Path, copies); err != nil {
 		return err
 	}
-	if err := g.forgetFolder(ctx, r.Checkout, r.Branch); err != nil {
-		return err
-	}
 	if !r.BranchMade {
 		return nil
 	}
@@ -734,6 +739,9 @@ func (g Git) dropBranch(ctx context.Context, top, branch, base string) (kept boo
 // repoTop is the folder git runs repository-wide commands in for dir: the top of its work tree, or dir itself where it is inside a git
 // directory (a bare repository, which has no work tree).
 func (g Git) repoTop(ctx context.Context, dir string) (string, error) {
+	if g.gitDir != "" && samePath(dir, g.gitDir) {
+		return canonical(dir), nil
+	}
 	top, err := g.out(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		if inside, insideErr := g.out(ctx, dir, "rev-parse", "--is-inside-git-dir"); insideErr == nil && inside == "true" {
@@ -745,7 +753,7 @@ func (g Git) repoTop(ctx context.Context, dir string) (string, error) {
 }
 
 // locateWorktree finds the Issue worktree req names: the top of the Issue's checkout and the worktree. It is the one in req.Path, else
-// the one in a folder a start makes for the branch or that git records for it (issueFolders); never another worktree that has
+// the one in the folder a start makes for the branch or that carries the branch's marker (find); never another worktree that has
 // the branch checked out.
 func (g Git) locateWorktree(ctx context.Context, req Lookup) (top string, found worktreeOf, err error) {
 	branch := req.branch()
@@ -760,15 +768,7 @@ func (g Git) locateWorktree(ctx context.Context, req Lookup) (top string, found 
 	if err != nil {
 		return "", worktreeOf{}, err
 	}
-	folders := g.issueFolders(ctx, top, primary, branch, req.WorktreeDir, req.WorktreeDirShared)
-	if req.Path != "" {
-		// The caller names the worktree it read or recorded; it must be one of the Issue's, whatever else it has checked out.
-		if !slices.ContainsFunc(folders, func(f string) bool { return samePath(f, req.Path) }) {
-			return "", worktreeOf{}, ErrNoWorktree
-		}
-		folders = []string{req.Path}
-	}
-	found, err = g.find(ctx, top, branch, folders)
+	found, err = g.find(ctx, top, branch, worktreeFolder(primary, branch, req.WorktreeDir, req.WorktreeDirShared), req.Path)
 	if err != nil {
 		return "", worktreeOf{}, err
 	}
@@ -784,21 +784,11 @@ const baseKey = "ternkata-base"
 
 func baseConfig(branch string) string { return "branch." + branch + "." + baseKey }
 
-// folderKey is the variable of a branch's configuration that records the folder of the Issue's worktree, which a start sets when it makes
-// or finds the worktree: a worktree_dir that has changed since, or an Issue that has moved to a Project with another one, does not
-// lose it. `git branch -D` drops it with the branch; a removal that keeps the branch unsets it.
-const folderKey = "ternkata-worktree"
-
-func folderConfig(branch string) string { return "branch." + branch + "." + folderKey }
-
-// forgetFolder unsets the folder recorded for branch; no record is nothing to unset.
-func (g Git) forgetFolder(ctx context.Context, top, branch string) error {
-	err := g.writeConfig(ctx, top, "config", "--unset", folderConfig(branch))
-	if gitcmd.IsExitCode(err, 5) {
-		return nil
-	}
-	return err
-}
+// branchMarkerName is the file, in the worktree's own git folder, that names the Issue branch the worktree is the Issue's for. A start
+// writes it when it makes or finds the worktree. Git deletes that folder with `git worktree remove` and `git worktree prune`, so the
+// marker cannot outlive the worktree: a worktree a person later makes in the same folder has a folder of its own, and `git branch -c`
+// copies no file.
+const branchMarkerName = "ternkata-branch"
 
 // baseOf is the checkout branch that branch was made from: the one recorded, else the one it tracks when that is a local branch
 // (remote "."); never a remote branch. "" when neither is known.
@@ -840,12 +830,26 @@ func (g Git) track(ctx context.Context, top, branch, upstream string) (string, e
 	return base, nil
 }
 
-// recordFolder records path, the folder of the Issue's git worktree of branch (folderKey).
-func (g Git) recordFolder(ctx context.Context, top, branch, path string) error {
-	if recorded, _ := g.out(ctx, top, "config", "--get", folderConfig(branch)); recorded == path {
+// recordFolder marks path, the Issue's git worktree of branch, in the worktree's own git folder (branchMarkerName).
+func (g Git) recordFolder(ctx context.Context, path, branch string) error {
+	file, err := g.adminFile(ctx, path, branchMarkerName)
+	if err != nil {
+		return err
+	}
+	if marked, err := os.ReadFile(file); err == nil && strings.TrimSpace(string(marked)) == branch {
 		return nil
 	}
-	return g.writeConfig(ctx, top, "config", folderConfig(branch), path)
+	return os.WriteFile(file, []byte(branch+"\n"), 0o600)
+}
+
+// marked says the worktree at root carries the marker of branch: a start made or reused it as the Issue's.
+func (g Git) marked(ctx context.Context, root, branch string) bool {
+	file, err := g.adminFile(ctx, root, branchMarkerName)
+	if err != nil {
+		return false
+	}
+	text, err := os.ReadFile(file)
+	return err == nil && strings.TrimSpace(string(text)) == branch
 }
 
 // writeConfig runs a git command that writes the repository's configuration, again for a moment while another start's write holds the
@@ -961,9 +965,6 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	if err := g.removeTree(ctx, top, path, copies); err != nil {
 		return Removed{}, err
 	}
-	if err := g.forgetFolder(ctx, top, branch); err != nil {
-		return Removed{}, fmt.Errorf("the worktree is gone but its record is not: %w", err)
-	}
 	kept, err := g.dropBranch(ctx, top, branch, base)
 	removed := Removed{Branch: branch, BranchKept: kept}
 	if err != nil {
@@ -974,8 +975,9 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 
 // RemoveIfDone removes the worktree through Remove, the same never-forced git commands, once it is clean and its branch is merged.
 // A worktree on a detached HEAD is never removed this way: nothing keeps its commits. req.Dir is the worktree's recorded folder, and
-// no other worktree is removed. The repository is read from the worktree's git common directory, which is a bare repository's folder
-// in a bare layout (a `.bare` folder that a `.git` file points to), where the primary has no work tree to run git in.
+// no other worktree is removed. The repository is addressed by its git common directory (git --git-dir), which is a bare repository's
+// folder in a bare layout (a `.bare` folder that a `.git` file points to): the primary has no work tree to run git in, and git
+// refuses to discover a bare repository from the working directory under safe.bareRepository=explicit.
 func (g Git) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 	if req.branch() == "" {
 		return false, nil
@@ -989,7 +991,8 @@ func (g Git) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	req.Dir, req.Path = canonical(filepath.FromSlash(common)), root
+	g.gitDir = canonical(filepath.FromSlash(common))
+	req.Dir, req.Path = g.gitDir, root
 	status, found, err := g.Status(ctx, req)
 	if err != nil || !found || status.Uncommitted || !status.Merged || status.State == "detached" {
 		return false, err
