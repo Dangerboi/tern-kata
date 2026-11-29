@@ -95,7 +95,7 @@ func (o Ovnfs) resolve(ctx context.Context, req Lookup) (ovnfsCheckout, bool, er
 	}
 	top, err := o.out(ctx, req.Dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return ovnfsCheckout{}, false, nil
+		return ovnfsCheckout{}, false, nil //nolint:nilerr // a folder outside git has no checkout to find: the lookup answers none
 	}
 	name := CheckoutName(req.Project, req.WorkBranch)
 	for _, c := range all {

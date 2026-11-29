@@ -465,7 +465,7 @@ func realOvnfs(t *testing.T) (mount string) {
 	if _, err := exec.LookPath("ovnfs"); err != nil {
 		t.Skip("ovnfs is not on the PATH")
 	}
-	root, err := os.MkdirTemp("", "ov")
+	root, err := os.MkdirTemp("", "ov") //nolint:usetesting // t.TempDir's long path would pass the length limit of the daemon's socket path
 	if err != nil {
 		t.Fatal(err)
 	}
