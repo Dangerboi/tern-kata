@@ -511,6 +511,34 @@ func TestHandOffAgentWritesTheAttentionMetadataAndSwapsTheReadyLabel(t *testing.
 	}
 }
 
+func TestHandOffAgentOnANewDaemonSwapsTheReadyLabelInOneRequest(t *testing.T) {
+	kata := startKata(t, "0.24.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	work, workP := project(t, gateway, "work")
+	f := attentionFixture{kata: kata, gateway: gateway, work: work, workP: workP}
+	uid := createIssue(t, gateway, work, workP, "Stopped")
+	if w := as[model.FieldWritten](t, run(t, gateway, model.WriteField{Workspace: work, UID: uid, ProjectID: workP.ID, Actor: "tester", Action: model.AddLabelAction, Value: "ready-for-agent"})); w.Err != nil {
+		t.Fatal(w.Err)
+	}
+	writes := f.recordWrites()
+	got := as[model.AgentHandedOff](t, run(t, gateway, model.HandOffAgent{Workspace: work, ProjectID: workP.ID, UID: uid, Actor: "dana", Message: "m", SwapLabels: true}))
+	if got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	var label []string
+	for _, w := range *writes {
+		if strings.Contains(w.path, "/labels") {
+			label = append(label, w.method+" "+w.body)
+		}
+	}
+	if len(label) != 1 || !strings.HasPrefix(label[0], "PATCH ") {
+		t.Errorf("label requests %q, want one PATCH", label)
+	}
+	if labels := (issueFixture{kata: kata}).issue(t, uid).Labels; !reflect.DeepEqual(labels, []string{"ready-for-human"}) {
+		t.Errorf("labels %v, want ready-for-human only", labels)
+	}
+}
+
 func TestAnAgentsMessageToAnAgentCarriesItsTeammateAndNeverReplacesAnUnreadOne(t *testing.T) {
 	f := newAttentionFixture(t)
 	uid := createIssue(t, f.gateway, f.work, f.workP, "Peer at work")

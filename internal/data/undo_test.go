@@ -223,6 +223,69 @@ func TestUndoPutsALaneMoveBack(t *testing.T) {
 	}
 }
 
+// labelWrites counts the one-request label changes the daemon receives and the per-label writes it receives, from now on.
+func (f *undoFixture) labelWrites() (patches, singles *atomic.Int32) {
+	patches, singles = new(atomic.Int32), new(atomic.Int32)
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/labels"):
+			patches.Add(1)
+		case strings.Contains(r.URL.Path, "/labels") && r.Method != http.MethodGet:
+			singles.Add(1)
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	return
+}
+
+func TestALaneMoveOnANewDaemonIsOneRequestAndUndoIsOne(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("On the Board")
+	f.field(uid, model.AddLabelAction, "lane:todo")
+	f.field(uid, model.AddLabelAction, "keep")
+	patches, singles := f.labelWrites()
+	moved := as[model.MoveResultMsg](t, run(t, f.gateway, model.MoveIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Add: "lane:doing", Remove: []string{"lane:todo"}}))
+	if moved.Err != nil || patches.Load() != 1 || singles.Load() != 0 {
+		t.Fatalf("move err %v with %d label patches and %d single writes, want one patch", moved.Err, patches.Load(), singles.Load())
+	}
+	e := f.entry(moved.Record)
+	if e.Kind != model.UndoLaneMove || !slices.Equal(e.Added, []string{"lane:doing"}) || !slices.Equal(e.Removed, []string{"lane:todo"}) || !slices.Equal(e.Labels, []string{"keep", "lane:doing"}) {
+		t.Fatalf("entry %+v", e)
+	}
+	f.restores(e)
+	if patches.Load() != 2 || singles.Load() != 0 {
+		t.Errorf("%d label patches and %d single writes after undo, want two patches", patches.Load(), singles.Load())
+	}
+	if labels := f.detail(uid).Issue.Labels; !slices.Equal(labels, []string{"keep", "lane:todo"}) {
+		t.Fatalf("labels %v, want the card back in todo", labels)
+	}
+}
+
+func TestALaneMoveTheDaemonRefusesLeavesTheLabelsAsTheyWere(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("On the Board")
+	f.field(uid, model.AddLabelAction, "lane:todo")
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPatch || !strings.HasSuffix(r.URL.Path, "/labels") {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"status":422,"error":{"code":"validation","message":"bad label"}}`))
+		return true
+	}
+	f.kata.intercept.Store(&hook)
+	moved := as[model.MoveResultMsg](t, run(t, f.gateway, model.MoveIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Add: "lane:doing", Remove: []string{"lane:todo"}}))
+	f.kata.intercept.Store(nil)
+	if moved.Err == nil || moved.Record.Entry != nil {
+		t.Fatalf("move %+v, want a refusal with no undo entry", moved)
+	}
+	if labels := f.detail(uid).Issue.Labels; !slices.Equal(labels, []string{"lane:todo"}) {
+		t.Fatalf("labels %v, want exactly the labels before", labels)
+	}
+}
+
 func TestUndoOfALaneMoveCompletesAfterTheSecondLabelWriteFailed(t *testing.T) {
 	f := newUndoFixture(t)
 	uid := f.issue("On the Board")

@@ -470,6 +470,21 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 	case model.UndoLinkAdd:
 		return c.removeLink(ctx, e.ProjectID, e.UID, e.Actor, e.Link.ID)
 	case model.UndoLaneMove:
+		if c.updatesLabels() {
+			var add, remove []string
+			for _, l := range e.Removed {
+				if !slices.Contains(shown.Issue.Labels, l) {
+					add = append(add, l)
+				}
+			}
+			for _, l := range e.Added {
+				if slices.Contains(shown.Issue.Labels, l) {
+					remove = append(remove, l)
+				}
+			}
+			res, _, err := c.updateLabels(ctx, e.ProjectID, e.UID, e.Actor, add, remove)
+			return res, err
+		}
 		var last issueWrite
 		for _, step := range slices.Concat(laneSteps(model.AddLabelAction, e.Removed), laneSteps(model.RemoveLabelAction, e.Added)) {
 			// A retry after a partial undo: the label is already where the step would put it.
