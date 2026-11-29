@@ -13,6 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
 // AgentConfigFile is agent.toml, beside lanes.toml in tern-kata's config folder. The user writes it by hand or through the Config
@@ -47,8 +48,8 @@ type AgentConfig struct {
 	// WorktreeDir is where git worktrees go, an absolute folder, with a folder per repository inside it; unset is `<primary checkout>-worktrees`
 	// beside the primary checkout. A Project's own WorktreeDir holds them directly.
 	WorktreeDir string `toml:"worktree_dir"`
-	// Isolation is `auto` (the default) or `worktree`; see AgentSettings.GitWorktrees.
-	Isolation string                  `toml:"isolation"`
+	// Isolation is `auto` (the default) or `worktree`; see AgentSettings.GitOnly.
+	Isolation Isolation               `toml:"isolation"`
 	Projects  map[string]AgentProject `toml:"projects"`
 }
 
@@ -63,16 +64,22 @@ type AgentProject struct {
 	// WorktreeDir overrides the top-level folder when set.
 	WorktreeDir string `toml:"worktree_dir"`
 	// Isolation overrides the top-level value when set.
-	Isolation string `toml:"isolation"`
+	Isolation Isolation `toml:"isolation"`
 }
+
+// Isolation is the value of `isolation`.
+type Isolation string
 
 // The values of `isolation`.
 const (
-	IsolationAuto     = "auto"
-	IsolationWorktree = "worktree"
+	IsolationAuto     Isolation = "auto"
+	IsolationWorktree Isolation = "worktree"
 )
 
-func checkIsolation(value string) error {
+// gitOnly says a worktree a start makes is a git one even where ovnfs is on the PATH.
+func (i Isolation) gitOnly() bool { return i == IsolationWorktree }
+
+func checkIsolation(value Isolation) error {
 	if value != IsolationAuto && value != IsolationWorktree {
 		return fmt.Errorf("%q is not an isolation (%s or %s)", value, IsolationAuto, IsolationWorktree)
 	}
@@ -202,12 +209,17 @@ type AgentSettings struct {
 	// every Project shares, rather than one a Project names for itself: its worktrees go in a folder per repository inside it.
 	WorktreeDir       string
 	WorktreeDirShared bool
-	// GitWorktrees is `isolation = "worktree"`: a new Issue worktree is a git one even where ovnfs is on the PATH.
-	GitWorktrees bool
+	// GitOnly is `isolation = "worktree"`: a new Issue worktree is a git one even where ovnfs is on the PATH.
+	GitOnly bool
+}
+
+// placement is where git worktrees go for these settings.
+func (s AgentSettings) placement() worktree.Placement {
+	return worktree.Placement{WorktreeDir: s.WorktreeDir, WorktreeDirShared: s.WorktreeDirShared}
 }
 
 func (c AgentConfig) For(project string) AgentSettings {
-	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom, WorktreeDir: c.WorktreeDir, WorktreeDirShared: c.WorktreeDir != "", GitWorktrees: c.Isolation == IsolationWorktree}
+	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom, WorktreeDir: c.WorktreeDir, WorktreeDirShared: c.WorktreeDir != "", GitOnly: c.Isolation.gitOnly()}
 	if p, ok := c.Projects[project]; ok {
 		if p.Actor != "" {
 			s.Actor = p.Actor
@@ -223,7 +235,7 @@ func (c AgentConfig) For(project string) AgentSettings {
 			s.WorktreeDir, s.WorktreeDirShared = p.WorktreeDir, false
 		}
 		if p.Isolation != "" {
-			s.GitWorktrees = p.Isolation == IsolationWorktree
+			s.GitOnly = p.Isolation.gitOnly()
 		}
 		if p.ForwardComments != nil {
 			s.ForwardComments = *p.ForwardComments

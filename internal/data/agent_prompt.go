@@ -42,11 +42,11 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	} else {
 		fmt.Fprintf(&b, "- Comment what you did and how you checked it: `kata comment %s -m \"<what you did and how you verified it>\"`.\n", ref)
 	}
+	when, evidence := "done and verified", "`--commit <sha>`, `--pr <url>`, `--test \"<command>\"` or `--reviewed <path>`"
 	if wt != nil {
-		fmt.Fprintf(&b, "- Only when the work is done, verified and merged as `# Your worktree` says, close the Issue with evidence: `kata close %s --done -m \"<what was done and how it was verified>\"` plus `--commit <the merged sha>`. Otherwise leave it open. Never pad or invent evidence.\n", ref)
-	} else {
-		fmt.Fprintf(&b, "- Only when the work is done and verified, close the Issue with evidence: `kata close %s --done -m \"<what was done and how it was verified>\"` plus `--commit <sha>`, `--pr <url>`, `--test \"<command>\"` or `--reviewed <path>`. Otherwise leave it open. Never pad or invent evidence.\n", ref)
+		when, evidence = "done, verified and merged as `# Your worktree` says", "`--commit <the merged sha>`"
 	}
+	fmt.Fprintf(&b, "- Only when the work is %s, close the Issue with evidence: `%s` plus %s. Otherwise leave it open. Never pad or invent evidence.\n", when, closeCommand(ref), evidence)
 	b.WriteString("- Finish or drop the open todo child Issues under it before you close it; open children block the close.\n")
 	if role.Coordinator != "" && sender != "" {
 		b.WriteString("- You are a child on a team: take questions to your coordinator, as `# Your team` says, not to the user.\n")
@@ -74,6 +74,11 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	return b.String()
 }
 
+// closeCommand is the `kata close` the Contract names, which every role's prompt words the same.
+func closeCommand(ref string) string {
+	return "kata close " + ref + ` --done -m "<what was done and how it was verified>"`
+}
+
 func oneLine(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
@@ -82,29 +87,30 @@ func oneLine(s string) string {
 // other agents on the Issue may share the worktree.
 func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\n# Your worktree\n\n")
-	if wt.Backend == worktree.BackendOvnfs {
+	ovnfs := wt.Backend.Ovnfs()
+	if ovnfs {
 		b.WriteString("You work in an ovnfs checkout that belongs to this Issue, not in the shared checkout.\n\n")
 	} else {
 		b.WriteString("You work in a git worktree that belongs to this Issue, not in the shared checkout.\n\n")
 	}
 	fmt.Fprintf(b, "- Worktree: %s\n- Branch: %s, tracking %s\n- The checkout that has %s checked out: %s\n\n", codeSpan(wt.Path), codeSpan(wt.Branch), codeSpan(wt.Upstream), codeSpan(wt.Upstream), codeSpan(wt.Checkout))
 	fmt.Fprintf(b, "- Stay on %s: never switch branches, here or in %s. Never stash, reset, clean or force anything in %s: it holds the person's own work.\n", codeSpan(wt.Branch), codeSpan(wt.Checkout), codeSpan(wt.Checkout))
-	if wt.Backend == worktree.BackendOvnfs {
+	if ovnfs {
 		fmt.Fprintf(b, "- Your ovnfs checkout is a view of %s as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.\n", codeSpan(wt.Checkout))
 	} else {
 		b.WriteString("- The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.\n")
 	}
 	b.WriteString("- Other agents on this Issue may share this worktree. Commit only your own changes: stage them by path, never everything, and leave other changes as they are.\n")
-	if wt.Backend == worktree.BackendOvnfs {
+	if ovnfs {
 		writeOvnfsFinish(b, ref, wt)
 	} else {
 		writeGitFinish(b, ref, wt)
 	}
 	switch {
 	case wt.OvnfsName != "" && wt.OvnfsFolder != "":
-		fmt.Fprintf(b, "\nThe checkout %s is itself an ovnfs checkout: the merge lands in ovnfs checkout %s; ovnfs land %s brings it to %s. That is the person's step, not yours.\n", codeSpan(wt.Checkout), wt.OvnfsName, wt.OvnfsName, wt.OvnfsFolder)
+		fmt.Fprintf(b, "\nThe checkout %s is itself an ovnfs checkout: %s. That is the person's step, not yours.\n", codeSpan(wt.Checkout), ovnfsNote(wt))
 	case wt.OvnfsName != "":
-		fmt.Fprintf(b, "\nThe checkout %s is itself an ovnfs checkout: the merge lands in ovnfs checkout %s. Taking it further is the person's step, not yours.\n", codeSpan(wt.Checkout), wt.OvnfsName)
+		fmt.Fprintf(b, "\nThe checkout %s is itself an ovnfs checkout: %s. Taking it further is the person's step, not yours.\n", codeSpan(wt.Checkout), ovnfsNote(wt))
 	}
 }
 
@@ -120,7 +126,7 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	fmt.Fprintf(b, "- If the fast-forward fails because %s moved, rebase, check and try once more.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
 	b.WriteString("- If git refuses the fast-forward because of uncommitted changes in the checkout, hand off; don't touch them.\n")
-	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a merged branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan(wt.Branch), ref)
+	writeHandOffBullet(b, ref, wt, "git refuses", "merged")
 }
 
 // writeOvnfsFinish is how an agent in an ovnfs checkout finishes: it rebases onto the folder's branch, lands its commits there with `ovnfs land`,
@@ -136,7 +142,13 @@ func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	fmt.Fprintf(b, "- If `ovnfs land` refuses because %s moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
 	fmt.Fprintf(b, "- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in %s, the folder your ovnfs checkout was made from: `ovnfs land` keeps them. The Pane removes your ovnfs checkout once everything is landed.\n", codeSpan(wt.Checkout))
-	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when ovnfs refuses the land twice. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a landed branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan(wt.Branch), ref)
+	writeHandOffBullet(b, ref, wt, "ovnfs refuses the land twice", "landed")
+}
+
+// writeHandOffBullet is the last bullet of both finishes: when an agent hands the Issue off instead of closing it. refusal is what
+// the backend's last step can refuse, and done what the branch must be before the Issue closes.
+func writeHandOffBullet(b *strings.Builder, ref string, wt worktree.Result, refusal, done string) {
+	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when %s. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a %s branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), refusal, codeSpan(wt.Branch), ref, done)
 }
 
 // quoteArg is arg as one word of the bash command a prompt names: in single quotes, which bash does not expand, so a path or branch with
@@ -186,7 +198,7 @@ func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole
 		b.WriteString("- A child's `work.attention turned needs-human` with the message \"claim expired without hand-off\" means its agent went quiet and its claim ran out; it did not ask for help and holds no question. Look at the child with `tern-kata team` and `kata show <child>`, then message it or leave it for its Issue's person; do not treat it as a decision to make. Any other message is the child's own hand-off.\n")
 	}
 	b.WriteString("- You alone ask the person; your children do not. Ask only for a decision you cannot make from the Issues, and ask once for the whole team.\n")
-	fmt.Fprintf(b, "- When no ready child is left to start and none runs, you get one message naming the children closed and those still open. Then: if every child is closed and the criteria of %s hold, check them and close it with evidence (`kata close %s --done -m \"<what was done and how it was verified>\"` plus `--commit`, `--pr`, `--test` or `--reviewed`). Otherwise comment what is left, run `kata meta set %s work.attention needs-human` and `kata meta set %s work.attention_msg \"<why>\"`, then `kata label rm %s ready-for-agent` (when it has that label) and `kata label add %s ready-for-human`.\n", ref, ref, ref, ref, ref, ref)
+	fmt.Fprintf(b, "- When no ready child is left to start and none runs, you get one message naming the children closed and those still open. Then: if every child is closed and the criteria of %s hold, check them and close it with evidence (`%s` plus `--commit`, `--pr`, `--test` or `--reviewed`). Otherwise comment what is left, run `kata meta set %s work.attention needs-human` and `kata meta set %s work.attention_msg \"<why>\"`, then `kata label rm %s ready-for-agent` (when it has that label) and `kata label add %s ready-for-human`.\n", ref, closeCommand(ref), ref, ref, ref, ref)
 }
 
 func writeChildSection(b *strings.Builder, ref string, role model.TeamRole, inWorktree bool) {

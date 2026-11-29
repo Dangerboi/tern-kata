@@ -336,7 +336,7 @@ func (m Model) AgentCardUnavailable(action Action) string {
 	}
 	switch action {
 	case AgentCardWorktreeRemove:
-		return m.worktreeRefusal()
+		return m.worktreeReason()
 	case AgentCardGo:
 		if isRemote {
 			return RemoteAgentRefusal(remote.HostLabel())

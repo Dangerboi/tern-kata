@@ -337,11 +337,11 @@ func TestOnlyARefusalOfTheCheckoutPausesATeamAndAChildsOwnIsItsFailureAlone(t *t
 	ternScript(g, splitReplies())
 	bad := worktreeStart(repo)
 	bad.WorkBranch = "bad..name"
-	if got := as[model.AgentStarted](t, run(t, g, bad)); got.Err == nil || errors.As(got.Err, new(worktreeRefusal)) {
+	if got := as[model.AgentStarted](t, run(t, g, bad)); got.Err == nil || errors.As(got.Err, new(checkoutRefusal)) {
 		t.Errorf("a branch name git rejects: %+v, want a failure of the child alone", got)
 	}
 	gitOutput(t, repo, "checkout", "--detach")
-	if got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); !errors.As(got.Err, new(worktreeRefusal)) {
+	if got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); !errors.As(got.Err, new(checkoutRefusal)) {
 		t.Errorf("a detached checkout: %+v, want a refusal of the checkout", got)
 	}
 }
@@ -409,7 +409,7 @@ func TestAChildThatJoinsAnExistingWorktreeOfASharedCheckoutTeamIsToldItWorksInOn
 }
 
 func TestEveryPathAndBranchThePromptPutsInACommandIsQuotedForBash(t *testing.T) {
-	for _, backend := range []string{worktree.BackendGit, worktree.BackendOvnfs} {
+	for _, backend := range []worktree.Kind{worktree.BackendGit, worktree.BackendOvnfs} {
 		wt := &worktree.Result{Backend: backend, Name: "demo-omp-ab12", Path: `C:\Work Trees\omp ab12`, Branch: "omp/ab12-fix", Upstream: "main", Checkout: `C:\Users\Dana Smith\demo`}
 		prompt := AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, false)
 		if !strings.Contains(prompt, `git -C 'C:\Users\Dana Smith\demo'`) || strings.Contains(prompt, `git -C C:\Users`) || strings.Contains(prompt, `git -C "`) {

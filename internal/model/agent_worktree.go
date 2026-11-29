@@ -147,8 +147,8 @@ func (m Model) AgentCardWorktree() (IssueWorktree, bool) {
 	return w, true
 }
 
-// worktreeRefusal is why the Issue worktree cannot be removed now, or "" when it can.
-func (m Model) worktreeRefusal() string {
+// worktreeReason is why the Issue worktree cannot be removed now, or "" when it can.
+func (m Model) worktreeReason() string {
 	if m.issueByUID(m.AgentCard.IssueUID) == nil {
 		return IssueNotLoadedReason
 	}
@@ -308,7 +308,7 @@ func removeIssueWorktree(m Model) (Model, []Cmd) {
 // confirmWorktreeRemoval sends the removal the question asked about, and closes the card as Stop does. An agent may have started in the
 // worktree while the question was open, and the worktree may have gone, so the refusal is asked again and says what it finds.
 func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
-	if reason := m.worktreeRefusal(); reason != "" {
+	if reason := m.worktreeReason(); reason != "" {
 		uid, busy := m.AgentCard.IssueUID, reason == WorktreeBusyReason
 		m.AgentCard = AgentCardState{}
 		m = m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason))
