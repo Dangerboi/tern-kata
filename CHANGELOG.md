@@ -34,6 +34,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`.
   - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
   - The worker sets aside an existing job with such an expression and shows that reason; fix it with `kata cron job edit`.
+- With a kata daemon at v0.24 or newer, a Runs page takes each Run's job, workflow and Issue short id from the Run, so a Run of a deleted job keeps its name, and reads only the Issues on the page for their titles. Older daemons keep listing every job, workflow and Issue.
 
 #### Daemons and Federation
 

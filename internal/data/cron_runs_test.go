@@ -3,6 +3,9 @@ package data
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,5 +214,71 @@ func TestGatewayNamesArchivedJobsAndWorkflowsAndShowsADeletedIssueByItsReference
 	}
 	if r := byIssue[gone]; r.Name() != "Nightly build" || r.IssueRef() != gone || r.IssueTitle != "" {
 		t.Errorf("run of a deleted Issue %+v, want the workflow's name and the Issue shown by its reference %q", r, gone)
+	}
+}
+
+// requestCounts counts the requests whose path contains each of the given parts; kataServer.intercept passes them on.
+type requestCounts struct {
+	mu     sync.Mutex
+	counts map[string]int
+}
+
+func (k *requestCounts) watch(srv *kataServer, parts ...string) {
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		for _, part := range parts {
+			if strings.Contains(r.URL.Path, part) {
+				k.counts[part]++
+			}
+		}
+		return false
+	}
+	k.counts = map[string]int{}
+	srv.intercept.Store(&hook)
+}
+
+func (k *requestCounts) reset() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	clear(k.counts)
+}
+
+func TestGatewayRunsPageOnAV024DaemonReadsOnlyThePagesIssues(t *testing.T) {
+	kata := startKata(t, "0.24.0")
+	counter := &requestCounts{}
+	counter.watch(kata, "/cron/jobs", "/cron/workflows", "/issues")
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace, demo := project(t, gateway, "demo")
+	f := &jobsFixture{gateway: gateway, client: kata.target().Client, workspace: workspace, demo: demo}
+	issue := createIssue(t, gateway, workspace, demo, "Triage the inbox")
+	createIssue(t, gateway, workspace, demo, "Not on any run")
+	job := f.adapter(t, "Triage")
+	workflow := f.workflow(t, "Nightly build")
+	f.observe(t, g.ObserveCronRunBody{JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, IssueUID: &issue, Status: "succeeded", Summary: g.Summary{Version: 1}})
+	f.observe(t, g.ObserveCronRunBody{JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, IssueUID: &issue, Status: "succeeded", Summary: g.Summary{Version: 1}})
+	f.observe(t, g.ObserveCronRunBody{WorkflowUID: &workflow.UID, WorkflowDefinitionEventUID: &workflow.DefinitionEventUID, Status: "running", Summary: g.Summary{Version: 1}})
+	f.archive(t, job)
+	counter.reset()
+
+	runs := f.runs(t, model.LoadRuns{}).Runs
+	if len(runs) != 3 {
+		t.Fatalf("runs %+v", runs)
+	}
+	names := map[string]int{}
+	for _, r := range runs {
+		names[r.Name()]++
+		if r.IssueUID == issue && (r.IssueTitle != "Triage the inbox" || r.IssueShortID == "") {
+			t.Errorf("run of the Issue %+v, want its short id and title", r)
+		}
+	}
+	if names["Triage"] != 2 || names["Nightly build"] != 1 {
+		t.Errorf("names %v, want the archived job's and the workflow's", names)
+	}
+	if counter.counts["/cron/jobs"] != 0 || counter.counts["/cron/workflows"] != 0 {
+		t.Errorf("job and workflow reads %v, want none", counter.counts)
+	}
+	if got := counter.counts["/issues"]; got != 1 {
+		t.Errorf("Issue reads %d, want one for the one Issue on the page", got)
 	}
 }
