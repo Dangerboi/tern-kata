@@ -363,6 +363,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if err != nil {
 			return failed(err)
 		}
+		made.OvnfsName, made.OvnfsFolder = g.nestedOvnfs(ctx, made.Checkout)
 		wt, dir = &made, made.StartDir
 	}
 	// A start that fails after it made the worktree removes it, as it removes its prompt file; one that already existed stays.
@@ -439,6 +440,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if _, err := g.ternOutput(ctx, ternTimeout, RenameAgentArgs(block, cmd.IssueRef)); err != nil {
 			started.Note = strings.TrimSpace(started.Note + " cannot name its tab: " + err.Error())
 		}
+	}
+	if wt != nil && wt.OvnfsName != "" {
+		started.Note = strings.TrimSpace(started.Note + " " + ovnfsNote(*wt))
 	}
 	return started
 }
@@ -744,4 +748,13 @@ func (g *Gateway) refreshAgents(ctx context.Context, cmd model.RefreshAgents) mo
 func (g *Gateway) focusAgent(ctx context.Context, cmd model.FocusAgent) model.AgentFocused {
 	_, err := g.ternOnBlock(ctx, cmd.Block, []string{"focus", cmd.Block})
 	return model.AgentFocused{Err: err}
+}
+
+// ovnfsNote tells where the merge of an agent in a worktree lands when the Issue's checkout is an ovnfs checkout; the folder is left out when ovnfs could not name it.
+func ovnfsNote(wt worktree.Result) string {
+	note := "the merge lands in ovnfs checkout " + wt.OvnfsName
+	if wt.OvnfsFolder != "" {
+		note += "; ovnfs land " + wt.OvnfsName + " brings it to " + wt.OvnfsFolder
+	}
+	return note
 }

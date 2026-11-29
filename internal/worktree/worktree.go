@@ -40,6 +40,9 @@ type Result struct {
 	// Made says this start made the worktree; BranchMade says it made the branch too (Made with a branch that existed before is
 	// false for it).
 	Made, BranchMade bool
+	// OvnfsName is the name of the ovnfs checkout that Checkout is itself, "" when it is not one; OvnfsFolder is the folder that checkout
+	// was made from, "" when ovnfs could not say. The merge lands in the ovnfs checkout and `ovnfs land` takes it on to the folder.
+	OvnfsName, OvnfsFolder string
 }
 
 // Backend makes and finds Issue worktrees of one kind.

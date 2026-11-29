@@ -13,6 +13,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (top level or per Project, an absolute path), and gets a copy of the kata binding files.
   - The Issue records the branch as `work.branch`; a later `Shift` start reuses the worktree, and a start that fails after making it removes it.
   - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout; its row on the card ends with the branch.
+  - An agent in an Issue worktree finishes by merging its own branch: it commits, rebases onto the upstream, reruns the project's checks, fast-forwards the checkout that has the upstream checked out and closes the Issue with the merged commit. It never pushes, and when it cannot merge safely it hands the Issue off through the usual handoff, naming the branch.
+  - When the Issue's checkout is itself an ovnfs checkout, the start's Notice and the prompt say the merge lands in that ovnfs checkout and that `ovnfs land <name>` brings it to its folder.
 
 ### Changed
 

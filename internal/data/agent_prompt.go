@@ -22,7 +22,11 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	b.WriteString("# Contract\n\n")
 	fmt.Fprintf(&b, "- Claim it first: `kata claim %s --ttl 24h`. If another actor owns the Issue, stop and ask the user; don't take it. If you already own it (a todo plan may have claimed it for you without a TTL), run the same command again: it renews the claim with the TTL.\n", ref)
 	fmt.Fprintf(&b, "- Comment what you did and how you checked it: `kata comment %s -m \"<what you did and how you verified it>\"`.\n", ref)
-	fmt.Fprintf(&b, "- Only when the work is done and verified, close the Issue with evidence: `kata close %s --done -m \"<what was done and how it was verified>\"` plus `--commit <sha>`, `--pr <url>`, `--test \"<command>\"` or `--reviewed <path>`. Otherwise leave it open. Never pad or invent evidence.\n", ref)
+	if wt != nil {
+		fmt.Fprintf(&b, "- Only when the work is done, verified and merged as `# Your worktree` says, close the Issue with evidence: `kata close %s --done -m \"<what was done and how it was verified>\"` plus `--commit <the merged sha>`. Otherwise leave it open. Never pad or invent evidence.\n", ref)
+	} else {
+		fmt.Fprintf(&b, "- Only when the work is done and verified, close the Issue with evidence: `kata close %s --done -m \"<what was done and how it was verified>\"` plus `--commit <sha>`, `--pr <url>`, `--test \"<command>\"` or `--reviewed <path>`. Otherwise leave it open. Never pad or invent evidence.\n", ref)
+	}
 	b.WriteString("- Finish or drop the open todo child Issues under it before you close it; open children block the close.\n")
 	if role.Coordinator != "" && sender != "" {
 		b.WriteString("- You are a child on a team: take questions to your coordinator, as `# Your team` says, not to the user.\n")
@@ -37,7 +41,7 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	}
 	fmt.Fprintf(&b, "- If you stop without closing the Issue, hand it to a human in this order: comment why; `kata meta set %s work.attention needs-human`; `kata meta set %s work.attention_msg \"<why>\"`; then `kata label rm %s ready-for-agent` (when it has that label) and `kata label add %s ready-for-human`.\n", ref, ref, ref, ref)
 	if wt != nil {
-		writeWorktreeSection(&b, *wt)
+		writeWorktreeSection(&b, ref, *wt)
 	}
 	if sender != "" {
 		switch {
@@ -54,15 +58,39 @@ func oneLine(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
-// writeWorktreeSection tells an agent where it works. The tree is fresh, so what git ignores is absent; the checkout is the person's, and
+// writeWorktreeSection tells an agent where it works and how it finishes. The tree is fresh, so what git ignores is absent; the checkout is the person's, and
 // other agents on the Issue may share the worktree.
-func writeWorktreeSection(b *strings.Builder, wt worktree.Result) {
+func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\n# Your worktree\n\n")
 	b.WriteString("You work in a git worktree that belongs to this Issue, not in the shared checkout.\n\n")
 	fmt.Fprintf(b, "- Worktree: `%s`\n- Branch: `%s`, tracking `%s`\n- The checkout that has `%s` checked out: `%s`\n\n", wt.Path, wt.Branch, wt.Upstream, wt.Upstream, wt.Checkout)
-	fmt.Fprintf(b, "- Stay on `%s`: never switch branches. Never stash, reset or clean `%s`: it holds the person's own work.\n", wt.Branch, wt.Checkout)
+	fmt.Fprintf(b, "- Stay on `%s`: never switch branches, here or in `%s`. Never stash, reset, clean or force anything in `%s`: it holds the person's own work.\n", wt.Branch, wt.Checkout, wt.Checkout)
 	b.WriteString("- The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.\n")
 	b.WriteString("- Other agents on this Issue may share this worktree. Commit only your own changes: stage them by path, never everything, and leave other changes as they are.\n")
+	if wt.Backend == worktree.BackendGit {
+		writeGitFinish(b, ref, wt)
+	}
+	switch {
+	case wt.OvnfsName != "" && wt.OvnfsFolder != "":
+		fmt.Fprintf(b, "\nThe checkout `%s` is itself an ovnfs checkout: the merge lands in ovnfs checkout %s; ovnfs land %s brings it to %s. That is the person's step, not yours.\n", wt.Checkout, wt.OvnfsName, wt.OvnfsName, wt.OvnfsFolder)
+	case wt.OvnfsName != "":
+		fmt.Fprintf(b, "\nThe checkout `%s` is itself an ovnfs checkout: the merge lands in ovnfs checkout %s. Taking it further is the person's step, not yours.\n", wt.Checkout, wt.OvnfsName)
+	}
+}
+
+// writeGitFinish is how an agent in a git worktree finishes: it merges its own branch into the upstream in the checkout, never pushes, and hands the
+// Issue off through the Contract's handoff when it cannot merge safely.
+func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
+	b.WriteString("\nWhen the work is done and verified, merge your own branch. In this order:\n\n")
+	b.WriteString("1. Commit your changes.\n")
+	b.WriteString("2. `git rebase @{u}` in the worktree.\n")
+	b.WriteString("3. Rerun the project's checks.\n")
+	fmt.Fprintf(b, "4. Confirm that `%s` still has `%s` checked out (`git -C %s branch --show-current`); if it does not, hand off. Then `git -C %s merge --ff-only %s`.\n", wt.Checkout, wt.Upstream, wt.Checkout, wt.Checkout, wt.Branch)
+	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit `git -C %s rev-parse HEAD` prints after the merge.\n\n", wt.Checkout)
+	fmt.Fprintf(b, "- If the fast-forward fails because `%s` moved, rebase, check and try once more.\n", wt.Upstream)
+	b.WriteString("- Never push.\n")
+	b.WriteString("- If git refuses the fast-forward because of uncommitted changes in the checkout, hand off; don't touch them.\n")
+	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `%s` no longer has `%s` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch `%s` and the reason. Closing %s is only for a merged branch.\n", wt.Checkout, wt.Upstream, wt.Branch, ref)
 }
 
 func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole) {
