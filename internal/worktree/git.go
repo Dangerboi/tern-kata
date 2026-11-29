@@ -207,7 +207,7 @@ func (g Git) Find(ctx context.Context, req Request) (Result, bool) {
 	if err != nil || found.path == "" {
 		return Result{}, false
 	}
-	return Result{Backend: BackendGit, Branch: branch, Upstream: g.upstreamOf(ctx, top, branch), Checkout: top, Path: found.path,
+	return Result{Backend: BackendGit, Branch: branch, Upstream: g.baseOf(ctx, top, branch), Checkout: top, Path: found.path,
 		StartDir: filepath.Join(found.path, filepath.FromSlash(prefix))}, true
 }
 
@@ -282,18 +282,21 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	}
 	result.BranchRemade = result.BranchMade && req.WorkBranch != ""
 	made := finish(canonical(path))
-	// `worktree add path branch` sets no upstream, and the checkout branch the Issue's branch was made from is recorded either way.
-	var trackErr error
-	if made.Upstream, trackErr = g.track(ctx, top, branch, upstream); trackErr == nil {
+	// The binding copies are recorded first: a rollback below treats a file it has no record of as someone's work and keeps the worktree.
+	if err := g.copyBindingFiles(ctx, req.Dir, made.Path, made.StartDir); err != nil {
+		return Result{}, errors.Join(err, g.Undo(ctx, made))
+	}
+	// `worktree add path branch` sets no upstream, and the checkout branch the Issue's branch was made from is recorded either way. A
+	// failed record leaves made.Upstream at upstream, the branch the add made the new branch from, which the rollback compares with.
+	base, trackErr := g.track(ctx, top, branch, upstream)
+	if trackErr == nil {
+		made.Upstream = base
 		trackErr = g.recordFolder(ctx, made.Path, branch)
 	}
 	if trackErr != nil {
 		return Result{}, errors.Join(trackErr, g.Undo(ctx, made))
 	}
 	result.Upstream = made.Upstream
-	if err := g.copyBindingFiles(ctx, req.Dir, made.Path, made.StartDir); err != nil {
-		return Result{}, errors.Join(err, g.Undo(ctx, made))
-	}
 	return made, nil
 }
 
@@ -870,21 +873,9 @@ func (g Git) writeConfig(ctx context.Context, dir string, args ...string) error 
 	return err
 }
 
-// upstreamOf is the branch the Issue's branch is compared with: the checkout branch it was made from (baseOf), else the one the
-// Issue's checkout has checked out; "" when neither is known.
-func (g Git) upstreamOf(ctx context.Context, top, branch string) string {
-	if up := g.baseOf(ctx, top, branch); up != "" {
-		return up
-	}
-	if up, err := g.out(ctx, top, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
-		return up
-	}
-	return ""
-}
-
-// aheadOf is how many commits ref has that upstream lacks, counted in the worktree at dir.
-func (g Git) aheadOf(ctx context.Context, dir, upstream, ref string) (int, error) {
-	count, err := g.out(ctx, dir, "rev-list", "--count", upstream+".."+ref)
+// aheadOf is how many commits refs have, together, that upstream lacks, counted in the worktree at dir. A commit on two refs counts once.
+func (g Git) aheadOf(ctx context.Context, dir, upstream string, refs ...string) (int, error) {
+	count, err := g.out(ctx, dir, append([]string{"rev-list", "--count"}, append(refs, "^"+upstream)...)...)
 	if err != nil {
 		return 0, err
 	}
@@ -904,7 +895,7 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 		return Status{}, false, err
 	}
 	branch, path := req.branch(), found.path
-	status := Status{Backend: BackendGit, Path: path, Branch: branch, State: found.state, Upstream: g.upstreamOf(ctx, top, branch)}
+	status := Status{Backend: BackendGit, Path: path, Branch: branch, State: found.state, Upstream: g.baseOf(ctx, top, branch)}
 	work, _, err := g.tree(ctx, path)
 	if err != nil {
 		return Status{}, false, err
@@ -913,17 +904,34 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	if status.Upstream == "" {
 		return status, true, nil
 	}
-	// Commits made on a detached HEAD are on no branch: they are counted from HEAD, not from the branch's old tip.
-	ref := branch
+	// Commits made on a detached HEAD are on no branch, and the branch keeps the commits it had before HEAD left it: both count.
+	refs := []string{branch}
 	if found.state == "detached" {
-		ref = "HEAD"
+		refs = append(refs, "HEAD")
 	}
-	if status.Ahead, err = g.aheadOf(ctx, path, status.Upstream, ref); err != nil {
+	if status.Ahead, err = g.aheadOf(ctx, path, status.Upstream, refs...); err != nil {
 		return Status{}, false, err
 	}
 	// A rebase in progress is work not finished, whatever the branch's old tip says.
 	status.Merged = status.Ahead == 0 && found.state != "rebasing"
 	return status, true, nil
+}
+
+// detachedAhead is how many commits the worktree at path holds that base lacks and that only the worktree keeps: those its HEAD and its
+// HEAD reflog reach, which a removal deletes (the HEAD reflog is the worktree's own), less what branch keeps. Commits the branch has
+// stay with the branch, which a removal keeps while base lacks them.
+func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int, error) {
+	log, err := g.out(ctx, path, "log", "-g", "--format=%H", "HEAD")
+	if err != nil {
+		return 0, err
+	}
+	refs := append([]string{"HEAD"}, strings.Fields(log)...)
+	if _, err := g.out(ctx, path, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		refs = append(refs, "^"+branch)
+	} else if !gitcmd.IsExitCode(err, 1) {
+		return 0, err
+	}
+	return g.aheadOf(ctx, path, base, refs...)
 }
 
 // Remove removes the Issue worktree req names with a plain `git worktree remove`, never forced, once the Pane's own reading of the tree
@@ -942,18 +950,18 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 		return Removed{}, errors.New("a rebase is in progress in the worktree")
 	}
 	path, branch := found.path, req.branch()
-	base := g.upstreamOf(ctx, top, branch)
+	base := g.baseOf(ctx, top, branch)
 	if found.state == "detached" {
 		// The commits of a detached HEAD are kept by no branch and go with the worktree's reflog.
 		if base == "" {
 			return Removed{}, errors.New("the worktree is on a detached HEAD and there is no branch to tell whether its commits are merged")
 		}
-		ahead, err := g.aheadOf(ctx, path, base, "HEAD")
+		lost, err := g.detachedAhead(ctx, path, base, branch)
 		if err != nil {
 			return Removed{}, err
 		}
-		if ahead > 0 {
-			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits that %s lacks", ahead, base)
+		if lost > 0 {
+			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits that %s lacks, in its HEAD or in the reflog that goes with the worktree", lost, base)
 		}
 	}
 	work, copies, err := g.tree(ctx, path)

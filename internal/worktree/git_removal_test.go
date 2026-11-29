@@ -487,3 +487,58 @@ func TestACancelledStartStillRollsBackTheWorktreeItsAddMade(t *testing.T) {
 		t.Errorf("the cancelled start left a worktree:\n%s", list)
 	}
 }
+
+func TestABranchWithoutARecordedBaseIsNotMergedWhateverTheCheckoutHasOut(t *testing.T) {
+	repo := repoFixture(t)
+	made, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{baseKey, "remote", "merge"} {
+		gitIn(t, repo, "config", "--unset", "branch."+made.Branch+"."+key)
+	}
+	lookup := Lookup{Dir: repo, Derived: made.Branch}
+	status, ok, err := NewGit().Status(t.Context(), lookup)
+	if err != nil || !ok || status.Upstream != "" || status.Merged {
+		t.Fatalf("status %+v, %v, %v: want no base and not merged", status, ok, err)
+	}
+	removed, err := NewGit().Remove(t.Context(), lookup)
+	if err != nil || !removed.BranchKept {
+		t.Fatalf("Remove: %+v, %v; want the branch kept", removed, err)
+	}
+	if gitIn(t, repo, "branch", "--list", made.Branch) == "" {
+		t.Error("the branch was deleted although nothing showed it merged")
+	}
+}
+
+func TestADetachedWorktreeWhoseBranchHasUnmergedCommitsIsNotMerged(t *testing.T) {
+	repo := repoFixture(t)
+	made, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitIn(t, made.Path, "on-branch.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	status, ok, err := NewGit().Status(t.Context(), Lookup{Dir: repo, Derived: made.Branch})
+	if err != nil || !ok || status.State != "detached" || status.Ahead != 1 || status.Merged {
+		t.Errorf("status %+v, %v, %v: want a detached tree whose branch is one commit ahead, not merged", status, ok, err)
+	}
+}
+
+func TestRemoveRefusesADetachedWorktreeWhoseHeadReflogHoldsCommitsNothingElseKeeps(t *testing.T) {
+	repo := repoFixture(t)
+	made, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "detached.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	lookup := Lookup{Dir: repo, Derived: made.Branch}
+	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "reflog") {
+		t.Errorf("Remove: %v, want a refusal that names the reflog", err)
+	}
+	if _, err := os.Stat(made.Path); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+}
