@@ -22,7 +22,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`, also behind a `CRON_TZ=` or `TZ=` prefix.
   - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
-  - A `CRON_TZ=` or `TZ=` prefix is checked for an expression that never fires first, in any Time zone field, and shows kata's message; only then does the card apply the worker's own rule against a prefix that names another zone than the Time zone field (blank counts as UTC). kata itself has no zone check for a job.
+  - With a `CRON_TZ=` or `TZ=` prefix the card checks in this order and shows the first refusal: a Time zone field that is not an IANA name (blank is UTC), a prefix zone that is not one, then kata's message for an expression that never fires or does not parse.
+  - An expression that passes is still refused: when the prefix names another zone than the Time zone field, the card says "its cron expression names zone X but the trigger's timezone is Y".
+  - When the prefix and the field agree, it says to put the zone in the Time zone field, not in a prefix.
+  - The preview shows the same refusals.
   - The worker sets aside an existing job with such an expression and shows that reason; fix it with `kata cron job edit`.
 
 #### Daemons and Federation
@@ -73,13 +76,15 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Saving a body, or undoing a body edit, is refused by kata itself when the body changed after it was read: the conflict card opens (or the undo reports the change) and nothing is overwritten.
   - A change to the title alone no longer counts as a conflict: the save or undo is tried again, up to three times while only the title moves.
   - A title that keeps changing through every try ends the save with the Draft kept, or the undo with a failure, saying the Issue kept changing; neither calls it a body conflict.
-  - Older daemons keep the check before the write, and an undo of a save there puts back the text the save read.
-- A custom-ordered Lane's header menu shows only Reset order, without Tern's Copy row, on Tern 0.9.38 and later; older Terns still show Copy.
+  - Older daemons keep the check before the write; there an undo puts back the text read just before the write, which differs from the text the Draft started from only if someone else edited the body in between.
+- A custom-ordered Lane's header menu shows only Reset order on Tern 0.9.38 and later, without Tern's Copy row.
+  - Older Terns still show Copy.
 
 #### Jobs and worker
 
 - The **Runs Page** takes each Run's job, workflow and Issue short id from the Run, so a Run of a deleted job keeps its name.
-  - It reads only the Issues on the page for their titles, a few at a time; a title may be up to five minutes old.
+  - It reads only the Issues on the page for their titles, a few at a time, and reads a title again after five minutes.
+  - An Issue that cannot be read keeps the last title read, however old.
   - Older daemons keep listing every job, workflow and Issue.
 
 ### Fixed

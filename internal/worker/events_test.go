@@ -2,12 +2,14 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"go.kenn.io/kata/pkg/client"
+	g "go.kenn.io/kata/pkg/client/generated"
 )
 
 // A 103 Early Hints answer delivers a first byte but is not the daemon accepting the stream: such a stream counts as open on its
@@ -41,29 +43,72 @@ func TestFollowEventsDoesNotCountAnEarlyHintsAnswerAsAnAcceptedStream(t *testing
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	opened := make(chan struct{})
+	opened, ended := make(chan struct{}), make(chan error, 1)
 	go func() {
 		for _, err := range FollowEvents(ctx, c, client.EventsOptions{}, func() { close(opened) }, false) {
 			if err != nil {
+				ended <- err
 				return
 			}
 		}
+		ended <- nil
 	}()
 	select {
 	case <-opened:
 		t.Fatal("opened fired after a 103 and before the final answer")
+	case err := <-ended:
+		t.Fatalf("the stream ended before the final answer: %v", err)
 	case <-time.After(openGrace + 300*time.Millisecond):
 	}
 	close(release)
 	select {
 	case <-opened:
 		t.Fatal("opened fired on the grace after a 103, with no event yet")
+	case err := <-ended:
+		t.Fatalf("the stream ended after the final answer: %v", err)
 	case <-time.After(openGrace + 300*time.Millisecond):
 	}
 	close(event)
 	select {
 	case <-opened:
+	case err := <-ended:
+		t.Fatalf("the stream ended before its first event opened it: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("opened never fired on the first event")
+	}
+	cancel()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the stream ended with %v, want the cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end after the cancellation")
+	}
+}
+
+// A 103 answer in front of a refusal does not cut the read of the refusal's message short: the final answer comes after the body
+// grace, and the stream still ends with the daemon's own message.
+func TestFollowEventsExplainsARefusalThatFollowsAnEarlyHintsAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Link", "</style.css>; rel=preload")
+		w.WriteHeader(http.StatusEarlyHints)
+		time.Sleep(refusalBodyGrace + 200*time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"status":403,"error":{"code":"forbidden","message":"no access to events"}}`))
+	}))
+	defer srv.Close()
+	c, err := client.New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got error
+	for _, err := range FollowEvents(t.Context(), c, client.EventsOptions{}, func() { t.Error("a refused stream opened") }, true) {
+		got = err
+	}
+	envelope, ok := errors.AsType[g.ErrorEnvelope](got)
+	if !ok || envelope.ErrorData.Message != "no access to events" {
+		t.Fatalf("stream ended with %v, want the daemon's own message", got)
 	}
 }

@@ -247,6 +247,37 @@ func TestAPartialLaneMoveOnAnOlderDaemonIsRecordedAndNeverReadsAsAlreadyUndone(t
 	f.refuses(uid, e, "issue changed since the Lane move")
 }
 
+// On a daemon that writes one label at a time, a move whose add landed and whose remove then failed is the move's own failure,
+// not a label someone else had already changed: it is not Partial, and an undo takes the added label back.
+func TestAnOlderDaemonMoveWhoseRemoveFailedIsNotPartialAndUndoRemovesTheAddedLabel(t *testing.T) {
+	f := newUndoFixture(t)
+	uid := f.issue("On the Board")
+	f.field(uid, model.AddLabelAction, "lane:todo")
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodDelete || !strings.Contains(r.URL.Path, "/labels/") {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"status":422,"error":{"code":"x","message":"no"}}`))
+		return true
+	}
+	f.kata.intercept.Store(&hook)
+	moved := as[model.MoveResultMsg](t, run(t, f.gateway, model.MoveIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Add: "lane:doing", Remove: []string{"lane:todo"}}))
+	f.kata.intercept.Store(nil)
+	if moved.Err == nil {
+		t.Fatal("move succeeded, want the remove to fail")
+	}
+	e := f.entry(moved.Record)
+	if e.Partial || !slices.Equal(e.Added, []string{"lane:doing"}) || len(e.Removed) != 0 {
+		t.Fatalf("entry %+v, want a non-Partial move that only added lane:doing", e)
+	}
+	f.restores(e)
+	if labels := f.detail(uid).Issue.Labels; !slices.Equal(labels, []string{"lane:todo"}) {
+		t.Fatalf("labels %v, want the added label taken back", labels)
+	}
+}
+
 // labelWrites counts the one-request label changes the daemon receives and the per-label writes it receives, from now on.
 func (f *undoFixture) labelWrites() (patches, singles *atomic.Int32) {
 	patches, singles = new(atomic.Int32), new(atomic.Int32)
