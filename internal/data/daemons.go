@@ -110,7 +110,7 @@ func (g *Gateway) install(name string, locate Locator, workspace string, c *Clie
 // describe is the connection as the top bar names it: its catalog name, where it runs, its version, and the account the daemon says
 // the Pane acts as. The account is best effort: a daemon that does not say leaves it empty.
 func (c *Client) describe(ctx context.Context) model.Daemon {
-	daemon := model.Daemon{Name: c.name, Kind: c.kind, Version: c.version}
+	daemon := model.Daemon{Name: c.name, Kind: c.kind, Version: c.daemonVersion()}
 	deadline := c.deadline
 	if deadline == 0 {
 		deadline = connectDeadline
