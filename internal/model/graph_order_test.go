@@ -33,6 +33,7 @@ func TestGraphOrderReadsBlockedByLinks(t *testing.T) {
 	m, _ := loadFirst(model.Model{}, model.ProjectLoaded{}, model.SnapshotLoaded{Snapshot: snap})
 	m, _ = model.Update(m, model.KeyMsg{Chord: "right"})
 	m, _ = model.Update(m, model.KeyMsg{Chord: "o"})
+	m, _ = model.Update(m, model.KeyMsg{Chord: "o"})
 	if got := childOrder(m); got != "bcdea" {
 		t.Fatalf("order = %q", got)
 	}

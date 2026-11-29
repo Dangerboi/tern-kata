@@ -107,7 +107,7 @@ func readHub(ctx context.Context, hub *client.Client, entry CatalogEntry) (auth,
 }
 
 // ReadFederationHubProjects reads the Projects of one catalog hub for the hub Project step. A hub that is refused before anything is
-// sent (the active daemon, a local entry, a token_env that is unset) answers Early.
+// sent (the active daemon, a local entry, a token_file or token_env that cannot be read) answers Early.
 func (c *Client) ReadFederationHubProjects(ctx context.Context, cmd model.LoadFederationHubProjects) (model.FederationHubProjectsLoaded, error) {
 	loaded := model.FederationHubProjectsLoaded{Request: cmd.Request}
 	entry, err := c.hubEntry(cmd.Hub)

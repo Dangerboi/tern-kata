@@ -69,7 +69,7 @@ type RestartKataDaemon struct {
 
 func (RestartKataDaemon) cmd() {}
 
-// KataDaemonRestarted answers RestartKataDaemon. Err is kata's last stderr line, or why the restart did not run.
+// KataDaemonRestarted answers RestartKataDaemon. Err is kata's reason when its restart route refused, kata's last stderr line when `kata daemon restart` failed, or why the restart did not run; a restart kata accepted and then failed shows later, on the status.
 type KataDaemonRestarted struct {
 	Err        error
 	Connection int
@@ -190,7 +190,7 @@ func (m Model) embeddingsAskable() bool {
 
 // openEmbeddingsCard opens the Search by meaning card, from the Config row or from anywhere else. Its first state asks, when kata
 // would take a turn-on and the setup is not already under way, or asks to restart the daemon when a restart is owed and the daemon
-// is local; otherwise it shows the status. Every opener has read a status already. One that could not be read or that is still busy
+// is local or kata offers its restart route; otherwise it shows the status. Every opener has read a status already. One that could not be read or that is still busy
 // is read again, which also starts the card's polling.
 func openEmbeddingsCard(m Model) (Model, []Cmd) {
 	m.HelpOpen = false
