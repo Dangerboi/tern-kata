@@ -461,6 +461,19 @@ func (g *Gateway) forget(workspace string, c *Client) {
 	}
 }
 
+// refreshVersion reads the daemon's version again for c, within the connect deadline. A daemon that answers with a release the Pane
+// cannot use drops the connection, so the next call connects again and reports why; one that cannot be reached leaves that to the
+// caller's retry.
+func (g *Gateway) refreshVersion(ctx context.Context, workspace string, c *Client) error {
+	ctx, cancel := context.WithTimeout(ctx, g.deadline)
+	defer cancel()
+	err := c.refreshVersion(ctx)
+	if err != nil && !unreachable(err) {
+		g.forget(workspace, c)
+	}
+	return err
+}
+
 func (g *Gateway) stream(ctx context.Context, cmd model.Subscribe, messages chan<- model.Msg) {
 	g.streamMu.Lock()
 	if cmd.Generation <= g.streamGeneration {
@@ -494,6 +507,11 @@ func (g *Gateway) stream(ctx context.Context, cmd model.Subscribe, messages chan
 		}
 	}
 	_, err := g.callWithin(ctx, cmd.Workspace, 0, func(ctx context.Context, c *Client) (model.Msg, error) {
+		// Every subscription follows a daemon that may have been replaced since the connection was made, by an older release
+		// as well as a newer one; this is the one moment the Pane knows to look.
+		if err := g.refreshVersion(ctx, cmd.Workspace, c); err != nil {
+			return nil, err
+		}
 		return nil, c.ReadEvents(ctx, cmd, send)
 	})
 	if err != nil && ctx.Err() == nil {

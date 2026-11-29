@@ -36,7 +36,13 @@ type kataServer struct {
 	handler http.Handler
 	// intercept, when set, sees every request first; one that answers it returns true.
 	intercept atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+	// replacement, once replace has run, is the version ping answers with and the suffix added to the instance uid: a daemon
+	// replaced at the same address.
+	replacement atomic.Pointer[string]
 }
+
+// replace makes the server answer as another daemon: ping reports version and the instance uid changes.
+func (s *kataServer) replace(version string) { s.replacement.Store(&version) }
 
 func startKata(t testing.TB, version string) *kataServer {
 	t.Helper()
@@ -65,10 +71,26 @@ func serve(t testing.TB, service http.Handler, version string) *kataServer {
 	t.Helper()
 	srv := &kataServer{handler: service}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		replacement := srv.replacement.Load()
 		if r.URL.Path == "/api/v1/ping" {
+			shown := version
+			if replacement != nil {
+				shown = *replacement
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": version})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": shown})
 			return
+		}
+		if r.URL.Path == "/api/v1/instance" && r.Method == http.MethodGet && replacement != nil {
+			recorder := httptest.NewRecorder()
+			service.ServeHTTP(recorder, r)
+			var body map[string]any
+			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err == nil {
+				body["instance_uid"] = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(body)
+				return
+			}
 		}
 		if hook := srv.intercept.Load(); hook != nil && (*hook)(w, r) {
 			return
@@ -2167,5 +2189,25 @@ func TestNotInitializedErrorNamesTheAliasOrProjectAndFallsBack(t *testing.T) {
 		if got := notInitializedError(tt.err).Error(); got != tt.want {
 			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+// A daemon replaced by an older release while the Pane stays connected is noticed when the event stream subscribes again, so no
+// request only the newer release understands goes to it.
+func TestGatewayReadsTheDaemonVersionAgainWhenTheStreamSubscribes(t *testing.T) {
+	kata := startKata(t, "0.24.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace, _ := project(t, gateway, "demo")
+	if !gateway.daemonAtLeast(t.Context(), workspace, "v0.24.0") {
+		t.Fatal("the daemon is not at least v0.24.0 before it is replaced")
+	}
+	kata.replace("0.23.0")
+
+	messages, _ := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 1})
+	if opened := as[model.StreamOpened](t, receive(t, messages)); opened.Generation != 1 {
+		t.Fatalf("opened %+v", opened)
+	}
+	if gateway.daemonAtLeast(t.Context(), workspace, "v0.24.0") {
+		t.Error("the connection still reports v0.24.0 after the daemon was replaced by v0.23.0")
 	}
 }

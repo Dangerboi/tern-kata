@@ -253,7 +253,7 @@ func TestEditingADaemonWithATokenFileKeepsItsLine(t *testing.T) {
 	}
 	wantText(t, "the choices", wireTextOf(t, s), "Token", "File", "Read from the file token_file names")
 	cmd, ok := askedSaveDaemon(step(t, s, key("enter")).Cmds)
-	if !ok || cmd.Old != "vault" || !cmd.KeepToken || cmd.Token != "" || cmd.TokenEnv != "" {
+	if !ok || cmd.Old != "vault" || !cmd.KeepToken || !cmd.KeepTokenFile || cmd.Token != "" || cmd.TokenEnv != "" {
 		t.Fatalf("Enter asked %#v", cmd)
 	}
 }

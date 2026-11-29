@@ -19,8 +19,11 @@ import (
 
 type Client struct {
 	*client.Client
-	kind    model.DaemonKind
-	version string
+	kind model.DaemonKind
+	// version is the daemon's release as its last ping read it; refreshVersion reads it again, so it is only read through
+	// daemonVersion.
+	version   string
+	versionMu sync.RWMutex
 	// name is the daemon's name in kata's catalog, empty when the connection is not a catalog entry. entry is that catalog entry as
 	// it read when the connection was made, zero when the catalog has none by that name: its token and allow_insecure are the auth
 	// policy of this connection, and everything that names or authenticates the connected daemon reads them here, never the
@@ -62,22 +65,18 @@ func LocateWithKata(ctx context.Context, workspace string) (Target, error) {
 
 func connect(ctx context.Context, target Target) (*Client, error) {
 	c := target.Client
-	ping, err := c.PingWithResponse(ctx)
+	normalized, err := readVersion(ctx, c)
 	if err != nil {
+		var refused versionRefused
+		if errors.As(err, &refused) {
+			return nil, err
+		}
 		noStatus := client.StatusCode(err) == 0
 		err = daemonError(err)
 		if noStatus {
 			err = fmt.Errorf("%w\n%s", err, noDaemonHint)
 		}
 		return nil, err
-	}
-	version := ping.JSON200.Version
-	normalized := "v" + strings.TrimPrefix(version, "v")
-	if !semver.IsValid(normalized) {
-		return nil, fmt.Errorf("cannot verify kata daemon version %q; tern-kata requires %s or newer", version, worker.MinKataVersion)
-	}
-	if semver.Compare(normalized, worker.MinKataVersion) < 0 {
-		return nil, fmt.Errorf("kata daemon %s is too old; tern-kata requires %s or newer; upgrade kata", version, worker.MinKataVersion)
 	}
 	kind := model.DaemonLocal
 	if target.Remote {
@@ -86,11 +85,55 @@ func connect(ctx context.Context, target Target) (*Client, error) {
 	return &Client{Client: c, kind: kind, version: normalized}, nil
 }
 
+// versionRefused is a ping that answered with a daemon tern-kata cannot work with: a version it cannot read, or one older than it
+// supports.
+type versionRefused struct{ error }
+
+func (e versionRefused) Unwrap() error { return e.error }
+
+// readVersion pings the daemon and returns its release as a semver with a leading v, or versionRefused for a release the Pane
+// cannot use.
+func readVersion(ctx context.Context, c *client.Client) (string, error) {
+	ping, err := c.PingWithResponse(ctx)
+	if err != nil {
+		return "", err
+	}
+	version := ping.JSON200.Version
+	normalized := "v" + strings.TrimPrefix(version, "v")
+	if !semver.IsValid(normalized) {
+		return "", versionRefused{fmt.Errorf("cannot verify kata daemon version %q; tern-kata requires %s or newer", version, worker.MinKataVersion)}
+	}
+	if semver.Compare(normalized, worker.MinKataVersion) < 0 {
+		return "", versionRefused{fmt.Errorf("kata daemon %s is too old; tern-kata requires %s or newer; upgrade kata", version, worker.MinKataVersion)}
+	}
+	return normalized, nil
+}
+
+// refreshVersion pings the daemon again and keeps the release it answers with, so a daemon replaced by another version while the
+// connection stayed cached stops getting requests only the old one understood. An error means the connection no longer fits the
+// daemon: it could not be reached, or it runs a release the Pane cannot use, and the caller drops the connection.
+func (c *Client) refreshVersion(ctx context.Context) error {
+	normalized, err := readVersion(ctx, c.Client)
+	if err != nil {
+		return err
+	}
+	c.versionMu.Lock()
+	c.version = normalized
+	c.versionMu.Unlock()
+	return nil
+}
+
+func (c *Client) daemonVersion() string {
+	c.versionMu.RLock()
+	defer c.versionMu.RUnlock()
+	return c.version
+}
+
 // atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with. A
 // version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
 // reads an unknown version as new, since it refuses a daemon for its age only when that age is known.
 func (c *Client) atLeast(floor string) bool {
-	return semver.Compare(c.version, floor) >= 0
+	return semver.Compare(c.daemonVersion(), floor) >= 0
 }
 
 // unixSocketHost is the host kata's client names in every request it sends over a daemon's Unix socket: a reserved .invalid

@@ -134,6 +134,9 @@ func restartRoute(t *testing.T, version string, code int, body map[string]any) (
 			return false
 		}
 		hits.Add(1)
+		if code == http.StatusAccepted {
+			server.replace(version)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(body)
@@ -202,6 +205,7 @@ func TestAStatusReadAnsweredWithAnErrorEnvelopeAfterTheRestartCarriesKatasMessag
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost {
+			server.replace("0.24.0")
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
 			return true
@@ -220,5 +224,98 @@ func TestAStatusReadAnsweredWithAnErrorEnvelopeAfterTheRestartCarriesKatasMessag
 	loaded := as[model.EmbeddingsStatusLoaded](t, run(t, f.g, model.LoadEmbeddingsStatus{Workspace: workspace, Request: 5}))
 	if loaded.Err == nil || loaded.Err.Error() != "the daemon is still starting" || loaded.Request != 5 {
 		t.Fatalf("status read %+v, want kata's error line for request 5", loaded)
+	}
+}
+
+// The old daemon keeps serving for a while after the restart's 202. The connection made again afterwards must read the version of
+// the daemon that replaced it, not cache the old one's.
+func TestRestartThroughTheRouteWaitsForTheOldDaemonToBeReplacedBeforeReconnecting(t *testing.T) {
+	restartPoll = time.Millisecond
+	t.Cleanup(func() { restartPoll = 250 * time.Millisecond })
+	server := startKata(t, "0.24.0")
+	var reads atomic.Int32
+	var accepted atomic.Bool
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost:
+			accepted.Store(true)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+			return true
+		case r.URL.Path == "/api/v1/instance" && accepted.Load() && reads.Add(1) == 3:
+			server.replace("0.25.0")
+		}
+		return false
+	}
+	server.intercept.Store(&hook)
+	g := newGateway(t, newLocator(server.target()))
+	workspace := t.TempDir()
+	done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: workspace, Route: true}))
+	if done.Err != nil {
+		t.Fatal(done.Err)
+	}
+	c, err := g.client(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.daemonVersion(); got != "v0.25.0" {
+		t.Errorf("the connection holds version %s after the restart, want the replacement's v0.25.0", got)
+	}
+}
+
+// A daemon that is gone after the 202 ends the wait too: the next connection is made to whatever answers then.
+func TestRestartThroughTheRouteReconnectsOnceTheOldDaemonIsGone(t *testing.T) {
+	restartPoll = time.Millisecond
+	t.Cleanup(func() { restartPoll = 250 * time.Millisecond })
+	old := startKata(t, "0.24.0")
+	next := startKata(t, "0.25.0")
+	locate := newLocator(old.target())
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/embeddings/local/restart" || r.Method != http.MethodPost {
+			return false
+		}
+		locate.target.Store(&Target{Client: next.target().Client})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+		go old.Server.Close()
+		return true
+	}
+	old.intercept.Store(&hook)
+	g := newGateway(t, locate)
+	workspace := t.TempDir()
+	done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: workspace, Route: true}))
+	if done.Err != nil {
+		t.Fatal(done.Err)
+	}
+	c, err := g.client(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.daemonVersion(); got != "v0.25.0" {
+		t.Errorf("the connection holds version %s, want the new daemon's v0.25.0", got)
+	}
+}
+
+// A daemon still the old one when the wait runs out fails the restart instead of handing back its connection.
+func TestRestartThroughTheRouteFailsWhenTheDaemonIsNeverReplaced(t *testing.T) {
+	restartPoll, restartWait = time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { restartPoll, restartWait = 250*time.Millisecond, 30*time.Second })
+	server := startKata(t, "0.24.0")
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/embeddings/local/restart" || r.Method != http.MethodPost {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+		return true
+	}
+	server.intercept.Store(&hook)
+	g := newGateway(t, newLocator(server.target()))
+	done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true}))
+	if done.Err == nil || !strings.Contains(done.Err.Error(), "did not restart") {
+		t.Errorf("error %v, want that the daemon did not restart in time", done.Err)
 	}
 }

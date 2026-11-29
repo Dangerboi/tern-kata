@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kit/consolewindow"
 
 	"github.com/Dangerboi/tern-kata/internal/envname"
@@ -73,18 +74,88 @@ func (g *Gateway) restartKataDaemon(ctx context.Context, cmd model.RestartKataDa
 	return model.KataDaemonRestarted{Err: g.RestartDaemon(ctx, cmd.Workspace), Connection: cmd.Connection}
 }
 
-// restartThroughRoute has the daemon restart itself. kata answers 202 before the restart is done, so the connection, which holds
-// the old daemon's version, is dropped; the next call connects again.
+// restartThroughRoute has the daemon restart itself. kata answers 202 before the restart is done, while the old daemon still
+// serves, so the connection, which holds the old daemon's version, is kept until that daemon has gone away or been replaced; only
+// then is it dropped and made again, against the new one. A daemon that is still the old one after restartWait fails the restart
+// and keeps its connection.
 func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) error {
 	c, err := g.client(ctx, workspace)
 	if err != nil {
 		return err
 	}
+	old := instanceUID(ctx, c)
 	if err := c.RestartLocalEmbeddings(ctx); err != nil {
 		return err
 	}
+	deadline := time.Now().Add(restartWait)
+	if err := waitForReplacement(ctx, c, old, deadline); err != nil {
+		return err
+	}
 	g.forget(workspace, c)
-	return nil
+	// The replacement may not be listening yet: connect until it does.
+	for {
+		if _, err = g.client(ctx, workspace); err == nil || ctx.Err() != nil || !time.Now().Before(deadline) {
+			return err
+		}
+		if !sleepContext(ctx, restartPoll) {
+			return ctx.Err()
+		}
+	}
+}
+
+// restartWait bounds how long the Pane waits, after kata's restart route answered 202, for the old daemon to go away and the
+// replacement to answer. A var so tests can shorten it.
+var restartWait = 30 * time.Second
+
+// restartPoll is the pause between the reads that watch for the replacement. A var so tests can shorten it.
+var restartPoll = 250 * time.Millisecond
+
+// instanceUID is the daemon's instance uid, empty when it cannot be read.
+func instanceUID(ctx context.Context, c *Client) string {
+	ctx, cancel := context.WithTimeout(ctx, restartPoll*4+time.Second)
+	defer cancel()
+	instance, err := c.InstanceWithResponse(ctx)
+	if err != nil || instance.JSON200 == nil {
+		return ""
+	}
+	return instance.JSON200.InstanceUID
+}
+
+// waitForReplacement returns once the daemon c reaches no longer answers, or answers with an instance uid other than old (a
+// daemon replaced at the same address; one that stops answering in time is hung, not gone), and reports the wait running out as an error. With no old uid only a daemon that went away
+// ends the wait.
+func waitForReplacement(ctx context.Context, c *Client, old string, deadline time.Time) error {
+	for {
+		readCtx, cancel := context.WithDeadline(ctx, deadline)
+		instance, err := c.InstanceWithResponse(readCtx)
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil && client.StatusCode(err) == 0 && !errors.Is(err, context.DeadlineExceeded):
+			return nil
+		case err == nil && instance.JSON200 != nil && old != "" && instance.JSON200.InstanceUID != old:
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("the kata daemon did not restart within %s", restartWait)
+		}
+		if !sleepContext(ctx, restartPoll) {
+			return ctx.Err()
+		}
+	}
+}
+
+// sleepContext waits d and reports false when ctx ended first.
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // profileEnv is the Pane's environment without the route and storage variables (KATA_DB, KATA_DSN and the rest of routeNames):

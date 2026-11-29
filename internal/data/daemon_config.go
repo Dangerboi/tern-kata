@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,10 @@ type DaemonSpec struct {
 	AllowInsecure bool
 	// KeepToken leaves the entry's token lines (token, token_env and token_file) as they are, for an edit that does not retype the secret.
 	KeepToken bool
+	// KeepTokenFile, with KeepToken, requires the entry to hold a token_file when the file is rewritten: the card chose to keep a token file
+	// it saw when it opened, and another writer may have replaced it since. A rewrite that finds none is refused, so no other token is kept
+	// under that choice.
+	KeepTokenFile bool
 }
 
 // tomlKey is one key of a table header: bare, "basic" or 'literal'.
@@ -39,6 +44,7 @@ var (
 	tomlCommentLine = regexp.MustCompile(`^\s*#`)
 	managedKey      = regexp.MustCompile(`^\s*(name|local|url|token|token_env|token_file|allow_insecure)\s*=`)
 	tokenKeyLine    = regexp.MustCompile(`^\s*(token|token_env|token_file)\s*=`)
+	tokenFileLine   = regexp.MustCompile(`^\s*token_file\s*=`)
 )
 
 // tomlString is s as a TOML basic string. Control characters are refused by the caller, so quoting only escapes quotes and
@@ -212,6 +218,9 @@ func replaceDaemonText(path, text, old string, d DaemonSpec) (string, error) {
 	b, lines, err := entryBlock(path, text, old)
 	if err != nil {
 		return "", err
+	}
+	if d.KeepToken && d.KeepTokenFile && !slices.ContainsFunc(lines[b.start:b.end], tokenFileLine.MatchString) {
+		return "", errors.New("the entry no longer has a token file: another writer changed its token; open the card again")
 	}
 	kept := make([]string, 0, b.end-b.start)
 	for _, line := range lines[b.start:b.end] {
