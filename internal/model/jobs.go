@@ -422,6 +422,8 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 		}
 		if missed := job.Missed(now); missed > 0 {
 			add("Missed", strconv.Itoa(missed))
+		} else if job.MissedUnknown() {
+			add("Missed", "unknown: runs "+daemonZoneWords)
 		}
 	}
 	created := m.Calendar.Read(job.CreatedAt, now)

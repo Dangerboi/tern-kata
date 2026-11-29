@@ -96,9 +96,10 @@ func (r PauseReason) StateText() string {
 }
 
 // Missed is how many occurrences of a native job fall after its progress and up to now: what delivery owes it once it runs
-// again. It is zero for an adapter job, a job with no readable progress and a trigger with no occurrences.
+// again. It is zero for an adapter job, a job with no readable progress, a trigger with no occurrences and a job in the
+// daemon's own zone, whose occurrences the Pane cannot place (see MissedUnknown).
 func (j CronJob) Missed(now time.Time) int {
-	if !j.Native() || j.Parent == nil || j.Parent.Progress == nil {
+	if !j.Native() || j.Parent == nil || j.Parent.Progress == nil || inDaemonZone(j.Definition.Trigger) {
 		return 0
 	}
 	schedule, ok := j.schedule()
@@ -106,6 +107,12 @@ func (j CronJob) Missed(now time.Time) int {
 		return 0
 	}
 	return schedule.Between(j.Parent.Progress.Through, now, maxMissedCount)
+}
+
+// MissedUnknown reports a native job with readable progress whose missed runs the Pane cannot count: it fires in the
+// daemon's own zone, which is not the Pane machine's.
+func (j CronJob) MissedUnknown() bool {
+	return j.Native() && j.Parent != nil && j.Parent.Progress != nil && inDaemonZone(j.Definition.Trigger)
 }
 
 // maxMissedCount stops counting missed cron occurrences: a count beyond it only needs to read as large.
@@ -148,9 +155,13 @@ const daemonZoneWords = "in the daemon's time zone"
 
 // inDaemonZone reports a cron trigger kept in zone Local, by its timezone or its CRON_TZ=/TZ= prefix: kata fires it in the
 // daemon's own zone (the worker host's, for an adapter job), which is not the Pane machine's, so the Pane lists no clock times
-// for it. An @every expression counts from the job's creation whatever the zone, so it is not one.
+// for it. An @every expression counts from the job's creation whatever the zone, so it is not one, and an expression kata
+// refuses (one that does not parse, never fires or conflicts with its timezone) is no schedule in any zone.
 func inDaemonZone(t cronjob.Trigger) bool {
 	if t.Kind != cronjob.TriggerCron {
+		return false
+	}
+	if _, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{}); err != nil {
 		return false
 	}
 	zone, expression := cronjob.Zone(t.Cron, t.Timezone)

@@ -3,6 +3,8 @@ package model
 import (
 	"strconv"
 	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 )
 
 // The Jobs, Runs and Workflows Pages search their rows with "/". The search is held in the Model, not in Filters: it narrows the
@@ -108,7 +110,16 @@ func pageSearchEscape(m Model) (Model, []Cmd) {
 }
 
 func (m Model) jobSearchWords(job CronJob) []string {
-	return []string{job.Name, m.JobPause(job).StateText(), job.Kind(), triggerWords(job.Definition.Trigger), job.Definition.Profile, m.lastActivity(job, m.Now)}
+	return []string{job.Name, m.JobPause(job).StateText(), job.Kind(), triggerWords(job.Definition.Trigger), storedZone(job.Definition.Trigger), job.Definition.Profile, m.lastActivity(job, m.Now)}
+}
+
+// storedZone is the zone a cron trigger is stored in, so a search for "Local" finds a job whose words say "in the daemon's time zone".
+func storedZone(t cronjob.Trigger) string {
+	if t.Kind != cronjob.TriggerCron {
+		return ""
+	}
+	zone, _ := cronjob.Zone(t.Cron, t.Timezone)
+	return zone
 }
 
 func runSearchWords(row RunRow) []string {
