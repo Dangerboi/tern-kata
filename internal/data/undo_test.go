@@ -25,7 +25,11 @@ type undoFixture struct {
 }
 
 func newUndoFixture(t *testing.T) *undoFixture {
-	kata := startKata(t, "0.21.0")
+	return newUndoFixtureAt(t, "0.21.0")
+}
+
+func newUndoFixtureAt(t *testing.T, version string) *undoFixture {
+	kata := startKata(t, version)
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace, demo := project(t, gateway, "demo")
 	return &undoFixture{t: t, kata: kata, gateway: gateway, workspace: workspace, project: demo}
@@ -703,5 +707,21 @@ func TestLandedUnansweredCoversOnlyKeyedClose(t *testing.T) {
 	before.Issue.Status, res.Issue.Status = "open", "closed"
 	if !landedUnanswered(model.UndoClose, before, nil, res) {
 		t.Error("a close that found the Issue changed was not called unanswered")
+	}
+}
+
+func TestUndoOfABodyEditAnswersAConflictWhenTheBodyChangesBetweenReadAndWrite(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Raced")
+	base := f.detail(uid).Issue.Body
+	e := f.bodyEdit(uid, base, "mine")
+
+	f.kata.rivalPatchOnce(t, func() { f.rivalBody(uid, "theirs") })
+	got := f.undo(e)
+	if got.Result != model.UndoConflict || got.Conflict != "issue body changed since the action" {
+		t.Fatalf("undo %+v, want the body conflict", got)
+	}
+	if body := f.detail(uid).Issue.Body; body != "theirs" {
+		t.Fatalf("body %q, want the rival's kept", body)
 	}
 }

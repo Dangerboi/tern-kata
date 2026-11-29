@@ -398,6 +398,9 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 	}
 	res, err := c.invert(ctx, cmd, account, shown)
 	if err != nil {
+		if revisionConflict(err) {
+			return conflict("issue body changed since the action")
+		}
 		if ambiguousWrite(err) {
 			out.Result = model.UndoUnknown
 		}
@@ -457,7 +460,7 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 		}
 		return c.writeField(ctx, field)
 	case model.UndoBody:
-		return c.editBody(ctx, e, e.Before.Body)
+		return c.editBody(ctx, e, e.Before.Body, shown.Issue.ContentRevision)
 	case model.UndoLabelAdd:
 		field.Action, field.Value = model.RemoveLabelAction, e.Label
 		return c.writeField(ctx, field)
@@ -513,9 +516,9 @@ func laneSteps(action model.Action, labels []string) []laneStep {
 	return steps
 }
 
-func (c *Client) editBody(ctx context.Context, e model.UndoEntry, body string) (issueWrite, error) {
+func (c *Client) editBody(ctx context.Context, e model.UndoEntry, body string, seen int64) (issueWrite, error) {
 	actor := e.Actor
-	r, err := c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor}})
+	r, err := c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor, ExpectedContentRevision: c.contentGuard(seen)}})
 	if err != nil {
 		return issueWrite{}, err
 	}
