@@ -51,7 +51,7 @@ func (g *Gateway) loadDaemons(ctx context.Context, cmd model.LoadDaemons) model.
 		entry, _ := catalog.Entry(d.Name)
 		loaded.Entries = append(loaded.Entries, model.DaemonEntry{
 			Name: d.Name, Endpoint: d.Endpoint, Token: d.HasToken, AllowInsecure: entry.AllowInsecure, Current: d.Name == current,
-			URL: entry.URL, Local: entry.Local, TokenEnv: entry.TokenEnv, InlineToken: entry.InlineToken != "",
+			URL: entry.URL, Local: entry.Local, TokenEnv: entry.TokenEnv, InlineToken: entry.InlineToken != "", TokenFile: entry.TokenFile != "",
 		})
 	}
 	return loaded

@@ -38,6 +38,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Daemons and Federation
 
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
+- A daemon entry that keeps its token in a file (`token_file`, kata v0.24) connects with that file's token, and so do federation and agent routes; a file that is missing or unreadable fails the connection naming the file and never falls back to `token_env`.
+  - The Pane accepts an entry with `token`, `token_file` and `token_env` together, as kata does, and uses them in that order.
+  - Editing such an entry in the Daemons card keeps its `token_file` line and shows its token kind as File.
 
 ## [0.17.0] - 2026-11-26
 

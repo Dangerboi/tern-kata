@@ -16,8 +16,7 @@ import (
 // entry being changed are touched, every other line stays as it is, and the result is checked with kata's own rules before it
 // replaces the file.
 
-// DaemonSpec is an entry as the Daemons Page writes it: a name, either Local or a URL, at most one of a token's environment
-// variable and an inline token, and whether an unencrypted URL is allowed.
+// DaemonSpec is an entry as the Daemons Page writes it: a name, either Local or a URL, a token's environment variable or an inline token, and whether an unencrypted URL is allowed.
 type DaemonSpec struct {
 	Name          string
 	Local         bool
@@ -25,7 +24,7 @@ type DaemonSpec struct {
 	TokenEnv      string
 	Token         string
 	AllowInsecure bool
-	// KeepToken leaves the entry's token lines as they are, for an edit that does not retype the secret.
+	// KeepToken leaves the entry's token lines (token, token_env and token_file) as they are, for an edit that does not retype the secret.
 	KeepToken bool
 }
 
@@ -38,8 +37,8 @@ var (
 	// while a line of a multi-line array (quotes around values, commas) does not read as one.
 	tableHeader     = regexp.MustCompile(`^\s*\[\[?\s*` + tomlKey + `(\s*\.\s*` + tomlKey + `)*\s*\]\]?\s*(#.*)?$`)
 	tomlCommentLine = regexp.MustCompile(`^\s*#`)
-	managedKey      = regexp.MustCompile(`^\s*(name|local|url|token|token_env|allow_insecure)\s*=`)
-	tokenKeyLine    = regexp.MustCompile(`^\s*(token|token_env)\s*=`)
+	managedKey      = regexp.MustCompile(`^\s*(name|local|url|token|token_env|token_file|allow_insecure)\s*=`)
+	tokenKeyLine    = regexp.MustCompile(`^\s*(token|token_env|token_file)\s*=`)
 )
 
 // tomlString is s as a TOML basic string. Control characters are refused by the caller, so quoting only escapes quotes and
@@ -54,9 +53,6 @@ func (d DaemonSpec) check() error {
 	}
 	if d.Local && d.URL != "" {
 		return errors.New("exactly one of local or url is required")
-	}
-	if d.TokenEnv != "" && d.Token != "" {
-		return errors.New("token and token_env are mutually exclusive")
 	}
 	return nil
 }

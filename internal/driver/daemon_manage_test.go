@@ -241,3 +241,19 @@ func TestChangingATokenFromVariableToInlineStartsWithAnEmptySecret(t *testing.T)
 		t.Errorf("after a round trip the variable field holds %+v, want it empty", v)
 	}
 }
+
+func TestEditingADaemonWithATokenFileKeepsItsLine(t *testing.T) {
+	out := daemonsOpened(t, projectPane(t, 160, boardCard("a")))
+	load, _ := askedDaemons(out.Cmds)
+	entries := []model.DaemonEntry{{Name: "vault", Endpoint: "kata.example.com:7474", URL: "https://kata.example.com:7474", Token: true, TokenFile: true}}
+	s := step(t, out.State, model.DaemonsLoaded{Request: load.Request, Entries: entries, ConfigPath: "/kata/config.toml"}).State
+	s = step(t, s, key("e")).State
+	if v := s.Model.DaemonForm.Values; v.Auth != model.AuthFile || v.Secret != "" || s.Model.DaemonForm.Shows(model.DaemonSecret) {
+		t.Fatalf("values %+v", v)
+	}
+	wantText(t, "the choices", wireTextOf(t, s), "Token", "File", "Read from the file token_file names")
+	cmd, ok := askedSaveDaemon(step(t, s, key("enter")).Cmds)
+	if !ok || cmd.Old != "vault" || !cmd.KeepToken || cmd.Token != "" || cmd.TokenEnv != "" {
+		t.Fatalf("Enter asked %#v", cmd)
+	}
+}
