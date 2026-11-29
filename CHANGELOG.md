@@ -6,6 +6,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Changed
 
+- The Dates card shows a date with a zone as `2026-12-10 Thu 09:00 America/New_York` and takes a typed zoned date (`2026-12-10T09:00[America/New_York]`), refusing `Local` and a `Z` value with a zone; every kata daemon sharing the data must run v0.24 or newer first.
+
 #### Issues and Pages
 
 - On Tern 0.9.38 and later a custom-ordered Lane's header menu shows only Reset order, without Tern's Copy row; older Terns still show Copy.
