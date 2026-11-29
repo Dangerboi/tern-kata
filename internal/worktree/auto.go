@@ -103,7 +103,7 @@ func (a Auto) adopt(ctx context.Context, found Result) (Result, error) {
 		return Result{}, err
 	}
 	if found.Backend == BackendGit {
-		if err := a.Git.recordFolder(ctx, found.Path, found.Branch); err != nil {
+		if err := a.Git.markWorktree(ctx, found.Path, found.Branch); err != nil {
 			return Result{}, err
 		}
 	}

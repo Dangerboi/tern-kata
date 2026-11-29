@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,8 +34,8 @@ func TestAPersonsOwnLinkedWorktreeOnTheIssuesBranchIsNeitherFoundNorRemoved(t *t
 	if _, err := git.Remove(t.Context(), lookup); !errors.Is(err, ErrNoWorktree) {
 		t.Errorf("Remove of the person's folder = %v, want ErrNoWorktree", err)
 	}
-	if _, err := git.Ensure(t.Context(), request(repo)); err == nil {
-		t.Error("a start adopted or doubled the person's worktree")
+	if _, err := git.Ensure(t.Context(), request(repo)); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a start beside the person's worktree = %v, want git's refusal that the branch is already checked out", err)
 	}
 	if _, err := os.Stat(filepath.Join(mine, "ignored-by-nobody.txt")); err != nil {
 		t.Errorf("the person's worktree lost a file: %v", err)
@@ -72,7 +73,6 @@ func TestTheIssueWorktreeIsFoundInTheFolderAStartMadeAfterTheWorktreeDirChanges(
 		t.Errorf("status %+v, %v, %v: want the recorded folder %s", status, found, err, made.Path)
 	}
 	// A merged branch goes with the worktree.
-	lookup.Path = made.Path
 	if removed, err := NewGit().Remove(t.Context(), lookup); err != nil || removed.BranchKept {
 		t.Fatalf("Remove = %+v, %v", removed, err)
 	}
@@ -91,12 +91,12 @@ func TestAStartMarksTheWorktreeInItsOwnGitFolderAndAnUnmergedRemovalKeepsTheBran
 	if got, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(got)) != made.Branch {
 		t.Fatalf("marker %q = %q, %v, want the branch %q", marker, got, err, made.Branch)
 	}
-	if out, err := exec.Command("git", "-C", repo, "config", "--get-regexp", "ternkata-worktree").Output(); err == nil {
-		t.Errorf("a folder is recorded in the configuration: %s", out)
+	if config := gitIn(t, repo, "config", "--list"); strings.Contains(config, "ternkata-worktree") {
+		t.Errorf("a folder is recorded in the configuration: %s", config)
 	}
 	write(t, filepath.Join(made.Path, "work.txt"), "x\n")
 	gitIn(t, made.Path, "add", "work.txt")
-	gitIn(t, made.Path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "work")
+	gitIn(t, made.Path, "commit", "-q", "-m", "work")
 	removed, err := NewGit().Remove(t.Context(), Lookup{Dir: repo, WorkBranch: made.Branch})
 	if err != nil || !removed.BranchKept {
 		t.Fatalf("Remove = %+v, %v: want the unmerged branch kept", removed, err)
@@ -392,5 +392,139 @@ func TestAFileOfOtherContentWhereTheBindingBelongsIsWork(t *testing.T) {
 	}
 	if err := NewGit().Undo(t.Context(), made); err == nil {
 		t.Error("Undo took away a file that is not the binding")
+	}
+}
+
+// gitSlowOn puts a `git` ahead of the real one on PATH that waits seconds before the command whose arguments contain verb (the rest
+// is the real git). Call it after the fixture is made, before NewGit.
+func gitSlowOn(t *testing.T, verb string, seconds int) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the wrapper is a shell script")
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in\n*\"$SLOW_VERB\"*) sleep \"$SLOW_SECONDS\" ;;\nesac\nexec \"$REAL_GIT\" \"$@\"\n"
+	write(t, filepath.Join(dir, "git"), script)
+	if err := os.Chmod(filepath.Join(dir, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REAL_GIT", realGit)
+	t.Setenv("SLOW_VERB", verb)
+	t.Setenv("SLOW_SECONDS", strconv.Itoa(seconds))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestARemovalAndTheReadOfAWorktreeRunUnderTheTreeDeadlineNotTheShortOne(t *testing.T) {
+	for _, verb := range []string{"status --porcelain", "worktree remove"} {
+		t.Run(verb, func(t *testing.T) {
+			repo := repoFixture(t)
+			made, err := NewGit().Ensure(t.Context(), request(repo))
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitSlowOn(t, verb, 3)
+			old := treeTimeout
+			treeTimeout = time.Second
+			t.Cleanup(func() { treeTimeout = old })
+			_, err = NewGit().Remove(t.Context(), Lookup{Dir: repo, WorkBranch: made.Branch})
+			if err == nil || !strings.Contains(err.Error(), "did not finish within 1s") {
+				t.Errorf("Remove = %v, want the tree deadline named", err)
+			}
+		})
+	}
+}
+
+func TestACleanupAfterAnAgentExitsFindsAWorktreeUnderACustomWorktreeDirByItsMarker(t *testing.T) {
+	repo := repoFixture(t)
+	req := request(repo)
+	req.WorktreeDir = t.TempDir()
+	made, err := NewGit().Ensure(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The agent's entry records only the worktree's folder: no worktree_dir, so the folder a start would make is elsewhere.
+	done, err := NewGit().RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: made.Branch})
+	if err != nil || !done {
+		t.Fatalf("RemoveIfDone = %v, %v", done, err)
+	}
+	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+	if left := gitIn(t, repo, "branch", "--list", made.Branch); left != "" {
+		t.Errorf("the branch is still there: %q", left)
+	}
+}
+
+// movedProjectFixture is an Issue worktree made from the repository "demo" and a second repository "other" beside it, which is the
+// checkout of the Project the Issue moved to.
+func movedProjectFixture(t *testing.T) (repo, other string, made Result) {
+	t.Helper()
+	repo = repoFixture(t)
+	made, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other = filepath.Join(filepath.Dir(repo), "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, other, "init", "-q", "-b", "main")
+	gitIn(t, other, "commit", "-q", "--allow-empty", "-m", "first")
+	return repo, other, made
+}
+
+func TestAnIssueMovedToAProjectOnAnotherRepositoryStillFindsAndRemovesItsWorktree(t *testing.T) {
+	repo, other, made := movedProjectFixture(t)
+	lookup := Lookup{Dir: other, WorkBranch: made.Branch}
+	if found, ok := NewGit().Find(t.Context(), Request{Dir: other, WorkBranch: made.Branch}); !ok || found.Path != made.Path || found.Checkout != repo {
+		t.Errorf("Find = %+v, %v, want the worktree %s of %s", found, ok, made.Path, repo)
+	}
+	status, found, err := NewGit().Status(t.Context(), lookup)
+	if err != nil || !found || status.Path != made.Path || status.Upstream != "main" || !status.Merged {
+		t.Fatalf("Status = %+v, %v, %v, want the worktree %s", status, found, err, made.Path)
+	}
+	// A worktree that a person made on the branch in the other repository, with no marker, is not the Issue's.
+	if _, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: "omp/not-an-issue"}); found || err != nil {
+		t.Errorf("Status of a branch nobody marked = %v, %v", found, err)
+	}
+	// Only the folder the card showed goes.
+	lookup.Path = filepath.Join(filepath.Dir(made.Path), "elsewhere")
+	if _, err := NewGit().Remove(t.Context(), lookup); !errors.Is(err, ErrNoWorktree) {
+		t.Errorf("Remove of another folder = %v, want ErrNoWorktree", err)
+	}
+	lookup.Path = made.Path
+	removed, err := NewGit().Remove(t.Context(), lookup)
+	if err != nil || removed.BranchKept {
+		t.Fatalf("Remove = %+v, %v", removed, err)
+	}
+	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+	if left := gitIn(t, repo, "branch", "--list", made.Branch); left != "" {
+		t.Errorf("the branch is still there: %q", left)
+	}
+}
+
+func TestAWorktreeInTheSharedWorktreeDirOfAnotherRepositoryIsFoundThroughItsMarker(t *testing.T) {
+	repo := repoFixture(t)
+	req := request(repo)
+	req.WorktreeDir, req.WorktreeDirShared = t.TempDir(), true
+	made, err := NewGit().Ensure(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(repo), "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, other, "init", "-q", "-b", "main")
+	gitIn(t, other, "commit", "-q", "--allow-empty", "-m", "first")
+	status, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: made.Branch, WorktreeDir: req.WorktreeDir, WorktreeDirShared: true})
+	if err != nil || !found || status.Path != made.Path {
+		t.Errorf("Status = %+v, %v, %v, want the worktree %s", status, found, err, made.Path)
 	}
 }
