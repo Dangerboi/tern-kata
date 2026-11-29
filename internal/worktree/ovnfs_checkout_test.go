@@ -413,7 +413,7 @@ func TestACheckoutOfABranchThatTheIssuesOwnCheckoutHasOutIsNeitherFoundNorMade(t
 	if _, err := o.Ensure(t.Context(), req); err == nil || !strings.Contains(err.Error(), "own checkout") {
 		t.Errorf("ensure: %v", err)
 	}
-	auto := Auto{Git: o.Git, Ovnfs: o, OnPath: func() bool { return true }}
+	auto := Auto{Git: o.git, Ovnfs: o, OnPath: func() bool { return true }}
 	git := req
 	git.GitOnly = true
 	for _, r := range []Request{req, git} {
@@ -498,7 +498,7 @@ func TestStatusAndRemoveSkipACheckoutBesideTheIssuesOwnCheckoutThatHasTheBranchO
 	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
 	o := f.backend()
 	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
-	auto := Auto{Git: o.Git, Ovnfs: o, OnPath: func() bool { return true }}
+	auto := Auto{Git: o.git, Ovnfs: o, OnPath: func() bool { return true }}
 	if _, found, err := o.Status(t.Context(), lookup); found || err != nil {
 		t.Errorf("ovnfs status: %v, %v", found, err)
 	}
@@ -544,7 +544,7 @@ func TestAutoRemoveRefusesAnOvnfsCheckoutOtherThanTheOneTheCardShowed(t *testing
 		t.Fatal(err)
 	}
 	o := f.backend()
-	auto := Auto{Git: o.Git, Ovnfs: o, OnPath: func() bool { return true }}
+	auto := Auto{Git: o.git, Ovnfs: o, OnPath: func() bool { return true }}
 	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo", Path: filepath.Join(f.mount, "elsewhere")}
 	if _, err := auto.Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "not the worktree recorded") {
 		t.Errorf("auto remove: %v", err)

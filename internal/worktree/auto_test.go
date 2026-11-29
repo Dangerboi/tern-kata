@@ -21,7 +21,7 @@ func TestAPaneWithoutOvnfsUsesTheIssuesOvnfsCheckoutAndMakesNoSecondWorktree(t *
 	path := f.copyOf(repo, name)
 	gitIn(t, path, "checkout", "-q", "-b", req.WorkBranch)
 	gitIn(t, path, "config", "ovnfs.checkout", name)
-	auto := Auto{Git: NewGit(), Ovnfs: Ovnfs{Git: NewGit(), run: noOvnfs}, OnPath: func() bool { return false }, Mount: f.mount}
+	auto := Auto{Git: NewGit(), Ovnfs: Ovnfs{git: NewGit(), run: noOvnfs}, OnPath: func() bool { return false }, Mount: f.mount}
 	got, err := auto.Ensure(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestAPaneWithoutOvnfsUsesTheIssuesOvnfsCheckoutAndMakesNoSecondWorktree(t *
 func TestAPaneWithoutOvnfsMakesAGitWorktreeWhenTheIssueHasNoOvnfsCheckout(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
-	auto := Auto{Git: NewGit(), Ovnfs: Ovnfs{Git: NewGit(), run: noOvnfs}, OnPath: func() bool { return false }, Mount: f.mount}
+	auto := Auto{Git: NewGit(), Ovnfs: Ovnfs{git: NewGit(), run: noOvnfs}, OnPath: func() bool { return false }, Mount: f.mount}
 	got, err := auto.Ensure(t.Context(), request(repo))
 	if err != nil {
 		t.Fatal(err)
