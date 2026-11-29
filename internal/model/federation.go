@@ -44,8 +44,37 @@ type FederationSpoke struct {
 	LastSuccessfulSyncAt, LastErrorAt    time.Time
 	LastError                            string
 	HasLastError                         bool
+	// SyncRetry is the back-off a hub's refusal put the spoke in; its zero value (no Reason) means the spoke is not backing off.
+	SyncRetry FederationSyncRetry
 	// Embedding is the spoke's embedding status as kata words it, one field per line; empty when the daemon reports none.
 	Embedding []string
+}
+
+// FederationSyncRetry is why a spoke waits before contacting its hub again: kata's reason, the hub's HTTP status, how many attempts in
+// a row ended so, and the earliest next attempt.
+type FederationSyncRetry struct {
+	Reason        string
+	HTTPStatus    int64
+	Failures      int64
+	NextAttemptAt time.Time
+}
+
+// Words is the back-off as kata status words it, with the next attempt read in the Pane's zone.
+func (r FederationSyncRetry) Words(cal PaneCalendar, now time.Time) string {
+	reason := oneLine(r.Reason)
+	switch r.Reason {
+	case "refused":
+		reason = "hub refused the credential"
+	case "unavailable":
+		reason = "hub unavailable"
+	case "relay_cross_project_links":
+		reason = "relay hub refused cross-project links"
+	}
+	attempts := "attempts"
+	if r.Failures == 1 {
+		attempts = "attempt"
+	}
+	return fmt.Sprintf("%s (%d) on %d %s; next attempt %s", reason, r.HTTPStatus, r.Failures, attempts, cal.Read(r.NextAttemptAt, now))
 }
 
 // LoadFederation asks for the daemon's instance and federation status. Request numbers the asks: an answer to an older one is
@@ -333,6 +362,9 @@ func (s FederationSpoke) Warnings() []string {
 	if s.UnresolvedViolationCount > 0 {
 		words = append(words, "claim violations")
 	}
+	if s.SyncRetry.Reason != "" {
+		words = append(words, "backing off from hub")
+	}
 	return words
 }
 
@@ -410,6 +442,9 @@ func (s FederationSpoke) DetailRows(cal PaneCalendar, now time.Time) []FactRow {
 		if !s.LastErrorAt.IsZero() {
 			lastError = cal.Read(s.LastErrorAt, now) + " " + lastError
 		}
+	}
+	if s.SyncRetry.Reason != "" {
+		rows = append(rows, FactRow{Key: "Sync retry", Value: s.SyncRetry.Words(cal, now), Tone: FactWarning})
 	}
 	return append(rows,
 		FactRow{},

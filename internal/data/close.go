@@ -18,7 +18,9 @@ func (c *Client) closeRaw(ctx context.Context, cmd model.CloseIssueCmd) (issueWr
 	if err != nil {
 		return issueWrite{}, err
 	}
-	return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
+	res := written(r.JSON200.Changed, r.JSON200.Issue, nil)
+	res.ParentReady = r.JSON200.ParentReady
+	return res, nil
 }
 
 func closeError(err error) error {
@@ -35,7 +37,11 @@ func closeError(err error) error {
 func (c *Client) CloseRecorded(ctx context.Context, cmd model.CloseIssueCmd) (model.WriteRecord, error) {
 	done := c.recorder(ctx, model.UndoClose, cmd.ProjectID, cmd.UID, cmd.Actor)
 	res, err := c.closeRaw(ctx, cmd)
-	return done(res, ambiguousWrite(err)), closeError(err)
+	rec := done(res, ambiguousWrite(err))
+	if err == nil && res.ParentReady != nil {
+		rec.ParentReady = &model.ParentReady{UID: res.ParentReady.UID, QualifiedID: res.ParentReady.QualifiedID, Title: res.ParentReady.Title}
+	}
+	return rec, closeError(err)
 }
 
 func (c *Client) reopenRaw(ctx context.Context, cmd model.ReopenIssueCmd) (issueWrite, error) {

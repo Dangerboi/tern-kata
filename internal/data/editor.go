@@ -4,10 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
+	"golang.org/x/mod/semver"
 )
+
+// contentRevisionFloor is the first kata daemon that refuses an edit made against an old title or body (API 0.53.0); older
+// daemons reject the field, so they keep the check-then-write.
+const contentRevisionFloor = "v0.24.0"
+
+// contentGuard is the revision an edit of the title or body names, or nil for a daemon that does not take one.
+func (c *Client) contentGuard(revision int64) *int64 {
+	if semver.Compare(c.version, contentRevisionFloor) < 0 {
+		return nil
+	}
+	return &revision
+}
+
+// revisionConflict reports kata's refusal of an edit made against a title or body that has since changed.
+func revisionConflict(err error) bool {
+	return client.StatusCode(err) == http.StatusPreconditionFailed && daemonCode(err) == "revision_conflict"
+}
 
 // SaveDraft is a Guarded write: it conflicts only when the Issue's text differs from the text the
 // Draft started against, and then reports a DraftConflict, not an error. A revision that moved for
@@ -25,7 +45,6 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 	if !cmd.Comment {
 		done = c.recorder(ctx, model.UndoBody, cmd.ProjectID, cmd.UID, cmd.Actor)
 	}
-	// shortcut: check-then-write races (kata v0.20 honours no revision precondition on edits or comments); upgrade when it does.
 	var werr error
 	var record model.WriteRecord
 	if cmd.Comment {
@@ -40,7 +59,10 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 		_, werr = c.CreateCommentWithResponse(ctx, &g.CreateCommentRequestOptions{PathParams: &g.CreateCommentPath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: body, Header: &g.CreateCommentHeaders{IdempotencyKey: idempotencyKey(cmd.Key)}})
 	} else {
 		var edited *g.EditIssueResp
-		edited, werr = c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor}})
+		edited, werr = c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor, ExpectedContentRevision: c.contentGuard(current.JSON200.Issue.ContentRevision)}})
+		if revisionConflict(werr) {
+			return c.draftConflict(ctx, cmd.UID)
+		}
 		var res issueWrite
 		if werr == nil {
 			res = written(edited.JSON200.Changed, edited.JSON200.Issue, nil)
