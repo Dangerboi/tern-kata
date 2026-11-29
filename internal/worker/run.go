@@ -380,7 +380,7 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	// The daemon may have been upgraded since the worker started, so its version is asked per run; a daemon that does not answer
 	// gets the earlier wording.
 	if version, err := w.opt.Kata.Ping(ctx); err == nil {
-		in.Guide = semver.Compare(version, agentGuideFloor) >= 0
+		in.Guide = semver.Compare(version, AgentGuideFloor) >= 0
 	}
 	prompt, err := BuildPrompt(in)
 	if err != nil {

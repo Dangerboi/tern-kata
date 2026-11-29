@@ -310,6 +310,26 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 	}
 }
 
+// kata refuses an expression that never fires whatever zone a TZ= prefix names, and checks a prefix against the trigger's zone
+// first: the card says each in kata's words, not the advice about the prefix.
+func TestJobCardRefusesAPrefixedExpressionKataRefusesInKatasWords(t *testing.T) {
+	for _, tt := range []struct{ expression, zone, want string }{
+		{"CRON_TZ=UTC @none", "UTC", `Cron expression: "CRON_TZ=UTC @none": cron expression never fires.`},
+		{"TZ=Europe/Berlin @manual", "Europe/Berlin", `Cron expression: "TZ=Europe/Berlin @manual": cron expression never fires.`},
+		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "UTC", `Cron expression: "CRON_TZ=Asia/Tokyo 0 7 * * *": its cron expression names zone Asia/Tokyo but the trigger's timezone is UTC.`},
+		{"CRON_TZ=Asia/Tokyo @none", "UTC", `Cron expression: "CRON_TZ=Asia/Tokyo @none": its cron expression names zone Asia/Tokyo but the trigger's timezone is UTC.`},
+	} {
+		s := set(t, set(t, newJobCard(t), model.JobFieldZone, tt.zone), model.JobFieldCron, tt.expression)
+		out := step(t, s, key("ctrl+o"))
+		if _, sent := savedJob(out.Cmds); sent || len(out.Cmds) != 0 {
+			t.Fatalf("%q sent %#v", tt.expression, out.Cmds)
+		}
+		if f := out.State.Model.JobForm; f.Err == nil || f.Err.Error() != tt.want || f.Field != model.JobFieldCron {
+			t.Errorf("%q in %s: error %v focus %q, want %q on the cron field", tt.expression, tt.zone, f.Err, f.Field, tt.want)
+		}
+	}
+}
+
 func TestAnEveryMinuteIntervalAndAnAddressedRecipientSaveAsTyped(t *testing.T) {
 	s := choose(t, newJobCard(t), model.JobFieldTrigger, 1)
 	s = set(t, s, model.JobFieldInterval, "60")

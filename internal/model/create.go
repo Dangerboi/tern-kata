@@ -161,12 +161,12 @@ func submitCreate(m Model) (Model, []Cmd) {
 		n := int64(at - 1)
 		priority = &n
 	}
-	scheduled, err := dateDay("Scheduled", f.Dates.Scheduled, m.Calendar.Date)
+	scheduled, err := m.dateDay("Scheduled", f.Dates.Scheduled)
 	if err != nil {
 		f.Err = err
 		return m, nil
 	}
-	deadline, err := dateDay("Deadline", f.Dates.Deadline, m.Calendar.Date)
+	deadline, err := m.dateDay("Deadline", f.Dates.Deadline)
 	if err != nil {
 		f.Err = err
 		return m, nil

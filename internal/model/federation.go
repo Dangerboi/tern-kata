@@ -418,7 +418,7 @@ func (s FederationSpoke) DetailRows(cal PaneCalendar, now time.Time) []FactRow {
 		FactRow{Key: "Spoke name", Value: s.SpokeLabel()},
 		FactRow{Key: "Hub", Value: dashLine(s.HubURL), Mono: true},
 		FactRow{Key: "Hub Project", Value: strconv.FormatInt(s.HubProjectID, 10), Mono: true},
-		FactRow{Key: "Actor", Value: dashLine(s.BoundActor)},
+		FactRow{Key: "Actor", Value: dashLine(ActorName(s.BoundActor))},
 		FactRow{Key: "Capabilities", Value: dashLine(s.Capabilities)},
 		FactRow{Key: "Push", Value: s.Push()},
 		FactRow{Key: "Credential", Value: dashLine(s.CredentialStatus)},

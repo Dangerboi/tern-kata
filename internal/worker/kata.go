@@ -493,7 +493,7 @@ func (r *ResetRequired) Error() string {
 // kata's client skipped for its size reaches handle as an event with no Type at its position, which the caller must treat as
 // possibly any type.
 func (k *Kata) Stream(ctx context.Context, projectID, after int64, opened func(), handle func(Event)) error {
-	for e, err := range FollowEvents(ctx, k.c, client.EventsOptions{ProjectID: &projectID, LastEventID: after}, opened) {
+	for e, err := range FollowEvents(ctx, k.c, client.EventsOptions{ProjectID: &projectID, LastEventID: after}, opened, false) {
 		if err != nil {
 			return apiError(err)
 		}

@@ -15,9 +15,11 @@ const DateInputHint = "a date like 2026-11-20, today, tomorrow or +3d"
 var relativeDate = regexp.MustCompile(`^\+(\d{1,4})([dw])$`)
 
 // ParseDateInput reads a typed date against today, the Pane calendar's date, with the forms kata stores for scheduled_on and
-// deadline_on: YYYY-MM-DD, a local YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS, a UTC YYYY-MM-DDTHH:MM:SSZ, and, resolved here to
-// YYYY-MM-DD, today, tomorrow, +Nd (N days on) or +Nw (N weeks on). A timed value is returned as typed, since that is what kata
-// stores. Blank input gives "" and no error, which callers read as no date. Anything else is an error that does not name a
+// deadline_on: YYYY-MM-DD, a local YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS, a UTC YYYY-MM-DDTHH:MM:SSZ, any of the day and local
+// forms with a named zone, YYYY-MM-DD[Zone] or YYYY-MM-DDTHH:MM[Zone], and, resolved here to YYYY-MM-DD, today, tomorrow, +Nd (N
+// days on) or +Nw (N weeks on). The readable form the card shows a date in is read too, with the weekday optional, in any case
+// and the day's own, and the zone last: "2026-10-24 Sat 09:00", "2026-12-10 Thu 09:00 America/New_York"; it is returned in kata's
+// own form. A kata form is returned as typed, since that is what kata stores. Blank input gives "" and no error, which callers read as no date. Anything else is an error that does not name a
 // field; the caller adds the name. A relative form with no today known (the Pane calendar has no date yet) is
 // refused, since it has nothing to count from.
 func ParseDateInput(input, today string) (string, error) {
@@ -38,7 +40,13 @@ func ParseDateInput(input, today string) (string, error) {
 		}
 		return typed, nil
 	}
-	if wall, zone, ok := splitReadableZone(typed); ok {
+	if wall, zone, ok, err := readableDate(typed); ok {
+		switch {
+		case err != nil:
+			return "", err
+		case zone == "":
+			return wall, nil
+		}
 		if err := zonedDate(wall, zone); err != nil {
 			return "", err
 		}
@@ -74,34 +82,38 @@ func splitDateZone(value string) (wall, zone string) {
 	return value, ""
 }
 
-// splitReadableZone reads the form the card shows a zoned value in, "2026-12-10 Thu 09:00 America/New_York" (the weekday and the
-// clock time optional), as the wall time 2026-12-10T09:00 and the zone, the parts of kata's own 2026-12-10T09:00[America/New_York].
-// ok is false for anything that does not end in a zone after a date.
-func splitReadableZone(text string) (wall, zone string, ok bool) {
+// readableDate reads the form the card shows a date in: a day, then the weekday, the clock time and the zone, each optional
+// ("2026-12-10 Thu 09:00 America/New_York", "2026-10-24 Sat 09:00", "2026-10-24 Sat"). The weekday is read in either case, short
+// or long, and must be the day's. It returns the day, or the day and its clock time as kata's 2026-12-10T09:00, and the zone when
+// one is given, so a zoned form becomes the parts of kata's own 2026-12-10T09:00[America/New_York]. ok is false for text that is
+// not a day followed by more words; err names why a readable form is refused when its weekday is not the day's.
+func readableDate(text string) (wall, zone string, ok bool, err error) {
 	parts := strings.Fields(text)
 	if len(parts) < 2 {
-		return "", "", false
+		return "", "", false, nil
 	}
-	day, err := time.Parse(dayLayout, parts[0])
-	if err != nil {
-		return "", "", false
+	day, parseErr := time.Parse(dayLayout, parts[0])
+	if parseErr != nil {
+		return "", "", false, nil
 	}
-	zone, middle := parts[len(parts)-1], parts[1:len(parts)-1]
-	if len(middle) > 0 && middle[0] == day.Format("Mon") {
-		middle = middle[1:]
-	}
-	switch {
-	case len(middle) == 0 && zone == day.Format("Mon"):
-		return "", "", false
-	case len(middle) == 0:
-		return day.Format(dayLayout), zone, true
-	case len(middle) == 1:
-		wall = day.Format(dayLayout) + "T" + middle[0]
-		if timedDate(wall) {
-			return wall, zone, true
+	wall, rest := day.Format(dayLayout), parts[1:]
+	if weekday, named := weekdayNamed(strings.ToLower(rest[0])); named {
+		if weekday != day.Weekday() {
+			return "", "", true, errors.New("must have a weekday that fits the date: " + wall + " is a " + day.Format("Mon") + ", not " + rest[0] + ".")
 		}
+		rest = rest[1:]
 	}
-	return "", "", false
+	if len(rest) > 0 && timedDate(wall+"T"+rest[0]) {
+		wall += "T" + rest[0]
+		rest = rest[1:]
+	}
+	switch len(rest) {
+	case 0:
+		return wall, "", true, nil
+	case 1:
+		return wall, rest[0], true, nil
+	}
+	return "", "", false, nil
 }
 
 // zonedDate checks a date or local time with its zone against kata's rules: a named zone that loads, not Local, and no Z. Its

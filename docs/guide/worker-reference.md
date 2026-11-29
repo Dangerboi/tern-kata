@@ -165,7 +165,7 @@ If the state folder is lost instead, see [Recovery and held runs](#recovery-and-
 
 ## What a run does
 
-The agent is told its Issue and how to leave a record: comment what it did, close the Issue with evidence when the work is verified. When it exits without closing, the worker comments its final message and labels the Issue `needs-review`. For a succeeded run that leaves its per-run Issue open, the worker also sends an Attention request to the Issue's owner, else its author, saying the run needs review. An existing Issue gets none: an Attention request is a `notify.<address>` metadata key on the Issue, i.e. an edit, and a run on an existing Issue leaves it open by design, so every run would notify.
+The agent is told its Issue and how to leave a record: comment only findings a later reader needs, keep what remains in `work.attention_msg` on an Issue the worker made for the run, and close the Issue with evidence when the work is verified. On a kata daemon older than v0.24 the prompt asks it to comment what it did and how it checked it, as before. When it exits without closing, the worker comments its final message and labels the Issue `needs-review`. For a succeeded run that leaves its per-run Issue open, the worker also sends an Attention request to the Issue's owner, else its author, saying the run needs review. An existing Issue gets none: an Attention request is a `notify.<address>` metadata key on the Issue, i.e. an edit, and a run on an existing Issue leaves it open by design, so every run would notify.
 
 - Exit status 0 after a finished turn is `succeeded`, anything else `failed`.
 - A run over its timeout is stopped and failed as "timed out".

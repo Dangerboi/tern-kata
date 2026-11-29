@@ -262,7 +262,7 @@ func TestALaneMoveOnANewDaemonIsOneRequestAndUndoIsOne(t *testing.T) {
 	}
 }
 
-func TestALaneMoveOnANewDaemonRecordsOnlyTheLabelsItChanged(t *testing.T) {
+func TestUndoOfALaneMoveThatFoundPartOfItAlreadyMadeIsAConflict(t *testing.T) {
 	f := newUndoFixtureAt(t, "0.24.0")
 	uid := f.issue("On the Board")
 	f.field(uid, model.AddLabelAction, "lane:todo")
@@ -281,9 +281,35 @@ func TestALaneMoveOnANewDaemonRecordsOnlyTheLabelsItChanged(t *testing.T) {
 	if len(e.Added) != 0 || !slices.Equal(e.Removed, []string{"lane:todo"}) {
 		t.Fatalf("entry added %v removed %v, want only the label this move removed", e.Added, e.Removed)
 	}
-	f.restores(e)
-	if labels := f.detail(uid).Issue.Labels; !slices.Equal(labels, []string{"lane:doing", "lane:todo"}) {
-		t.Fatalf("labels %v, want the rival's lane:doing kept and lane:todo back", labels)
+	// Putting lane:todo back would leave two Lanes: the undo refuses instead of a partial inverse.
+	f.refuses(uid, e, "issue changed since the Lane move")
+	if labels := f.detail(uid).Issue.Labels; !slices.Equal(labels, []string{"lane:doing"}) {
+		t.Fatalf("labels %v, want the rival's lane:doing left alone", labels)
+	}
+}
+
+func TestUndoOfALaneMoveWhoseOldLaneAnotherActorRemovedIsAConflict(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("On the Board")
+	f.field(uid, model.AddLabelAction, "lane:todo")
+	// Another actor takes the card out of the Lane being left after the move read the Issue and before it wrote.
+	var once atomic.Bool
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/labels") && once.CompareAndSwap(false, true) {
+			f.rivalField(uid, model.RemoveLabelAction, "lane:todo")
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	moved := as[model.MoveResultMsg](t, run(t, f.gateway, model.MoveIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Add: "lane:doing", Remove: []string{"lane:todo"}}))
+	f.kata.intercept.Store(nil)
+	e := f.entry(moved.Record)
+	if !slices.Equal(e.Added, []string{"lane:doing"}) || len(e.Removed) != 0 {
+		t.Fatalf("entry added %v removed %v, want only the label this move added", e.Added, e.Removed)
+	}
+	f.refuses(uid, e, "issue changed since the Lane move")
+	if labels := f.detail(uid).Issue.Labels; !slices.Equal(labels, []string{"lane:doing"}) {
+		t.Fatalf("labels %v, want the card left in doing", labels)
 	}
 }
 
@@ -639,20 +665,6 @@ func TestUndoOfABodyEditGoesThroughWhenOnlyTheTitleChangesBetweenReadAndWrite(t 
 	}
 }
 
-func TestUndoOfABodyEditRefusesWhenTheBodyChangesBetweenReadAndWrite(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
-	uid := f.issue("Written once")
-	e := f.bodyEdit(uid, f.detail(uid).Issue.Body, "mine")
-
-	f.kata.rivalPatchOnce(t, func() { f.rivalBody(uid, "theirs") })
-	if got := f.undo(e); got.Result != model.UndoConflict || got.Conflict != "issue body changed since the action" {
-		t.Fatalf("undo %+v, want the body conflict", got)
-	}
-	if body := f.detail(uid).Issue.Body; body != "theirs" {
-		t.Fatalf("body %q, want the rival's kept", body)
-	}
-}
-
 func TestUndoOfALabelEditIsGuardedByTheLabel(t *testing.T) {
 	f := newUndoFixture(t)
 	uid := f.issue("Tagged")
@@ -844,5 +856,121 @@ func TestUndoOfABodyEditAnswersAConflictWhenTheBodyChangesBetweenReadAndWrite(t 
 	}
 	if body := f.detail(uid).Issue.Body; body != "theirs" {
 		t.Fatalf("body %q, want the rival's kept", body)
+	}
+}
+
+// failRereadAfterATitleEdit makes the next write to uid's content meet a title edit and the read that follows it fail.
+func (f *undoFixture) failRereadAfterATitleEdit(t *testing.T, uid string) {
+	t.Helper()
+	f.kata.rivalPatchOnce(t, func() {
+		f.rivalTitle(uid, "Their title")
+		fail := func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/issues/") {
+				return false
+			}
+			http.Error(w, "down", http.StatusInternalServerError)
+			return true
+		}
+		f.kata.intercept.Store(&fail)
+	})
+}
+
+func (f *undoFixture) rivalTitle(uid, title string) {
+	f.t.Helper()
+	f.rival(uid, func(c *Client) {
+		if _, err := c.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(f.project.ID), Ref: uid}, Body: &g.EditIssueBody{Title: &title, Actor: ptr("rival")}}); err != nil {
+			f.t.Fatal(err)
+		}
+	})
+}
+
+// titleEditsOnTheNextWrites makes each of the next n writes meet another title edit first, so each is refused for a moved content
+// revision.
+func (f *undoFixture) titleEditsOnTheNextWrites(t *testing.T, uid string, n int) {
+	t.Helper()
+	var inRival atomic.Bool
+	var seen atomic.Int32
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPatch && !inRival.Load() && int(seen.Add(1)) <= n {
+			inRival.Store(true)
+			f.rivalTitle(uid, fmt.Sprintf("Their title %d", seen.Load()))
+			inRival.Store(false)
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	t.Cleanup(func() { f.kata.intercept.Store(nil) })
+}
+
+func TestUndoOfABodyEditThatCannotReReadAfterARefusalFailsWithNothingWritten(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Written once")
+	e := f.bodyEdit(uid, f.detail(uid).Issue.Body, "mine")
+
+	f.failRereadAfterATitleEdit(t, uid)
+	got := f.undo(e)
+	if got.Result != model.UndoFailed || got.Err == nil {
+		t.Fatalf("undo %+v, want a plain failure: the refused write stored nothing, so its outcome is not unknown", got)
+	}
+	f.kata.intercept.Store(nil)
+	if body := f.detail(uid).Issue.Body; body != "mine" {
+		t.Fatalf("body %q, want the edit still in place", body)
+	}
+}
+
+func TestUndoOfABodyEditSurvivesMoreThanOneTitleEditBetweenReadAndWrite(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Written once")
+	base := f.detail(uid).Issue.Body
+	e := f.bodyEdit(uid, base, "mine")
+
+	f.titleEditsOnTheNextWrites(t, uid, 2)
+	f.restores(e)
+	if issue := f.detail(uid).Issue; issue.Body != base || issue.Title != "Their title 2" {
+		t.Fatalf("body %q title %q, want the body back and the rival's last title kept", issue.Body, issue.Title)
+	}
+}
+
+func TestSavingADraftSurvivesMoreThanOneTitleEditBetweenReadAndWrite(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Raced")
+	base := f.detail(uid).Issue.Body
+
+	f.titleEditsOnTheNextWrites(t, uid, 2)
+	f.bodyEdit(uid, base, "mine")
+	if issue := f.detail(uid).Issue; issue.Body != "mine" || issue.Title != "Their title 2" {
+		t.Fatalf("body %q title %q, want the save written and the rival's last title kept", issue.Body, issue.Title)
+	}
+}
+
+func TestSavingADraftRecordsTheBodyItWasMadeAgainst(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Raced")
+	f.rivalBody(uid, "original")
+	// The body is B when the undo history reads it and A again when the write is made: the entry must hold A, the text the Draft
+	// started against, not B, which the user never saw.
+	var inRival, patched atomic.Bool
+	var reads atomic.Int32
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if inRival.Load() {
+			return false
+		}
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/issues/") && reads.Add(1) == 2:
+			inRival.Store(true)
+			f.rivalBody(uid, "in between")
+			inRival.Store(false)
+		case r.Method == http.MethodPatch && patched.CompareAndSwap(false, true):
+			inRival.Store(true)
+			f.rivalBody(uid, "original")
+			inRival.Store(false)
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	t.Cleanup(func() { f.kata.intercept.Store(nil) })
+	e := f.bodyEdit(uid, "original", "mine")
+	if e.Before.Body != "original" {
+		t.Fatalf("entry before body %q, want the text the draft started against", e.Before.Body)
 	}
 }

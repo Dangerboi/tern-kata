@@ -243,8 +243,8 @@ func agentArgs(p Profile, runDir, promptFile, resume, extension string) []string
 	return append(args, "@"+promptFile)
 }
 
-// agentGuideFloor is the first kata daemon whose agent guide the run contract follows.
-const agentGuideFloor = "v0.24.0"
+// AgentGuideFloor is the first kata daemon whose agent guide the run contract and the Pane's agent prompt follow.
+const AgentGuideFloor = "v0.24.0"
 
 // MaxPromptBytes bounds the expanded prompt (ADR-0009).
 const MaxPromptBytes = 256 << 10

@@ -193,8 +193,14 @@ func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done fu
 	res, change, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, add, cmd.Remove)
 	return done(res, ambiguousWrite(err), func(entry *model.UndoEntry) {
 		entry.Added, entry.Removed = change.Added, change.Removed
+		entry.Partial = !containsAll(change.Added, add) || !containsAll(change.Removed, cmd.Remove)
 		entry.Labels = slices.Clone(change.Labels)
 	}), daemonError(err)
+}
+
+// containsAll says every label in want is in have.
+func containsAll(have, want []string) bool {
+	return !slices.ContainsFunc(want, func(l string) bool { return !slices.Contains(have, l) })
 }
 
 func (c *Client) FieldLabels(ctx context.Context, cmd model.LoadFieldLabels) (model.FieldLabelsLoaded, error) {

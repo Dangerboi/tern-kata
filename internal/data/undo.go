@@ -309,7 +309,10 @@ func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
 		// Label edits do not move the revision, so any other write does. An undo whose second label write was refused leaves the
 		// card with its old Lane labels back and the new ones still on (the inverse adds before it removes), so a retry is accepted
 		// from there. A Lane label gone with the old ones not all back is not a state the inverse passes through: someone else
-		// moved the card on.
+		// moved the card on. A move that found part of its change already made is not one an undo can take back alone.
+		if e.Partial {
+			return "issue changed since the Lane move"
+		}
 		if e.Labels != nil {
 			if !atRevision || !laneMoveReachable(e, i.Labels) {
 				return "issue changed since the Lane move"
@@ -532,23 +535,14 @@ func laneSteps(action model.Action, labels []string) []laneStep {
 }
 
 // editBody writes body over the Issue's text, which the caller read at content revision seen and found equal to e.After.Body. kata's
-// content revision also moves on a title edit, so a refused write is read again: while the body is still what the undo expects,
-// it is written once more at the new revision, and a changed body is returned as the revision conflict.
+// content revision also moves on a title edit, so a refused write is read again and written at the new revision while the body is
+// still what the undo expects (editWhileBodyIs); a changed body is returned as the revision conflict.
 func (c *Client) editBody(ctx context.Context, e model.UndoEntry, body string, seen int64) (issueWrite, error) {
 	actor := e.Actor
 	edit := func(revision int64) (*g.EditIssueResp, error) {
 		return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
 	}
-	r, err := edit(seen)
-	if revisionConflict(err) {
-		now, readErr := c.showIssue(ctx, e.ProjectID, e.UID)
-		if readErr != nil {
-			return issueWrite{}, readErr
-		}
-		if now.Issue.Body == e.After.Body {
-			r, err = edit(now.Issue.ContentRevision)
-		}
-	}
+	r, err := c.editWhileBodyIs(ctx, e.ProjectID, e.UID, e.After.Body, seen, edit)
 	if err != nil {
 		return issueWrite{}, err
 	}

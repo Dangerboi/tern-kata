@@ -211,3 +211,59 @@ func TestACanRestartDaemonIsRestartedThroughTheRouteEvenWhenRemote(t *testing.T)
 func TestARemoteDaemonThatCannotRestartIsStillToldToRestartItOnItsMachine(t *testing.T) {
 	wantText(t, "row", wireTextOf(t, embeddingsRowOn(t, restartOwedRemote)), "set up · needs a kata daemon restart · run `kata daemon restart` on that machine")
 }
+
+// The first answer to the status read after a restart ends the restart, whatever it says: a daemon that does not come back shows
+// the read's error, not "Restarting" for good, and the read goes on being retried.
+func TestAFailedStatusReadAfterARestartEndsItAndShowsTheError(t *testing.T) {
+	out := step(t, restartAsked(t), key("y"))
+	done := step(t, out.State, model.KataDaemonRestarted{Connection: out.State.Model.Connection})
+	failed := step(t, done.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, done.Cmds).Request, Err: errors.New("connection refused")})
+	if failed.State.Model.Embeddings.Restarting {
+		t.Error("the restart still counts as out after the first status read answered with an error")
+	}
+	wantText(t, "read error", wireTextOf(t, failed.State), "Cannot read search by meaning: connection refused.")
+	if retry := lastRead(t, failed.Cmds); retry.After == 0 {
+		t.Errorf("the retry after a restart was asked after %v, want a pause", retry.After)
+	}
+}
+
+// A restart another client asked for that failed is shown on the row with its reason, but it is not this Pane's failure to report.
+func TestARestartAnotherClientAskedThatFailedIsNotReportedAsThisPanes(t *testing.T) {
+	s, ask := embeddingsPane(t, embeddingsFilesFixture)
+	running := restartOwed
+	running.RestartInProgress = true
+	out := statusAnswered(t, s, ask, running)
+	failedStatus := model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanChange: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart, Error: "could not start the new daemon"}}
+	failed := step(t, out.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, out.Cmds).Request, Status: failedStatus})
+	if c := failed.State.Model.ConfigPage; c.Message != "" || c.MessageErr {
+		t.Errorf("message %q (error %v), want none for another client's restart", c.Message, c.MessageErr)
+	}
+	if notice := failed.State.Model.Notice; notice != "" {
+		t.Errorf("notice %q, want none for another client's restart", notice)
+	}
+	wantText(t, "row", wireTextOf(t, failed.State), "the last restart failed: could not start the new daemon")
+}
+
+// kata words a job's error the same for an account that is not an administrator, naming the turn-on: the row says what fits.
+func TestARedactedRestartFailureIsWordedAsARestartFailure(t *testing.T) {
+	s, ask := embeddingsPane(t, embeddingsFilesFixture)
+	redacted := model.EmbeddingsStatus{Provider: model.EmbeddingsOff, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart, Error: "Search by meaning could not be turned on. Ask a daemon administrator for details."}}
+	out := statusAnswered(t, s, ask, redacted)
+	text := wireTextOf(t, out.State)
+	wantText(t, "row", text, "the last restart failed: ask a daemon administrator for details")
+	if strings.Contains(text, "could not be turned on") {
+		t.Errorf("row %q names a turn-on for a failed restart", text)
+	}
+}
+
+// kata answers a restart with 409 when its restart already happened: the status read after it shows nothing owed, and the card's
+// refusal goes with it.
+func TestARefusedRestartThatTheStatusShowsAlreadyDoneLeavesNoErrorOnTheCard(t *testing.T) {
+	out := step(t, restartAsked(t), key("y"))
+	failed := step(t, out.State, model.KataDaemonRestarted{Err: errors.New("the restart already happened"), Connection: out.State.Model.Connection})
+	wantText(t, "refusal", wireTextOf(t, failed.State), "Cannot restart the kata daemon: the restart already happened.")
+	read := step(t, failed.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, failed.Cmds).Request, Status: model.EmbeddingsStatus{Provider: model.EmbeddingsBuiltIn}})
+	if got := wireTextOf(t, read.State); strings.Contains(got, "Cannot restart") {
+		t.Errorf("card %q keeps the restart refusal after the status showed nothing owed", got)
+	}
+}

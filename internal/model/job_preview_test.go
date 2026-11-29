@@ -92,7 +92,8 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 		"@manual":                  "cron expression never fires",
 		"@none":                    "cron expression never fires",
 		"CRON_TZ=UTC @none":        "cron expression never fires",
-		"TZ=Europe/Berlin @manual": "cron expression never fires",
+		"TZ=Europe/Berlin @manual": "its cron expression names zone Europe/Berlin but the trigger's timezone is UTC",
+		"TZ=UTC @manual":           "cron expression never fires",
 		"0 9 * * 5#2":              "L, W, and # syntax is not supported",
 	} {
 		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: expression, Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
@@ -100,9 +101,13 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 			t.Errorf("%q: error %v, runs %v; want an error containing %q and no runs", expression, p.Err, p.Runs, want)
 		}
 	}
-	prefixed := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
+	prefixed := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: "Asia/Tokyo"}.Preview(model.PaneCalendar{}, now)
 	if prefixed.Err == nil || !strings.Contains(prefixed.Err.Error(), "TZ= prefix") {
 		t.Errorf("a zone prefix on a valid expression: error %v, want the advice about the Time zone field", prefixed.Err)
+	}
+	conflicting := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
+	if conflicting.Err == nil || !strings.Contains(conflicting.Err.Error(), "names zone Asia/Tokyo but the trigger's timezone is UTC") {
+		t.Errorf("a prefix that conflicts with the Time zone field: error %v, want kata's zone-conflict words", conflicting.Err)
 	}
 	p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "0 0 29 2 *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
 	if p.Err != nil || len(p.Runs) == 0 {

@@ -62,6 +62,9 @@ type UndoEntry struct {
 	Added, Removed           []string
 	Labels                   []string
 	Dates                    []DateChange
+	// Partial says a Lane move found part of its change already made by someone else (a label it added was on, or one it removed was
+	// off), so the labels it left are not its alone and its undo reports a conflict.
+	Partial bool
 }
 
 type WriteRecord struct {

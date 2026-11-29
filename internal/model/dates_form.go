@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -127,13 +129,27 @@ func datePreview(text, today string) string {
 	case day == "":
 		return "no date"
 	}
-	return DateWithWeekday(day)
+	// A readable form typed as the card shows it already says its weekday: nothing to repeat beside it.
+	if full := DateWithWeekday(day); strings.TrimSpace(text) != full {
+		return full
+	}
+	return ""
 }
 
-func dateDay(label, text, today string) (string, error) {
-	day, err := ParseDateInput(text, today)
+// zonedDatesFloor is the first kata daemon that stores a date or local time with a named zone for scheduled_on and deadline_on.
+const zonedDatesFloor = "v0.24.0"
+
+// dateDay is the day a date field's text stands for, or an error naming the field. A daemon older than kata v0.24 stores no zone,
+// so a zoned value is refused here, as it was before kata took one, instead of by that daemon's own words about scheduled_on.
+func (m Model) dateDay(label, text string) (string, error) {
+	day, err := ParseDateInput(text, m.Calendar.Date)
 	if err != nil {
 		return "", fmt.Errorf("%s %s", label, err.Error())
+	}
+	if _, zone := splitDateZone(day); zone != "" {
+		if v := Semver(m.Daemon.Version); v != "" && semver.Compare(v, zonedDatesFloor) < 0 {
+			return "", fmt.Errorf("%s must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is %s.", label, v)
+		}
 	}
 	return day, nil
 }
@@ -175,7 +191,7 @@ func (m Model) DatesPreview(name Field) string {
 	if suffix := dateSuffix(text, m.Calendar.Date); suffix != "" || text != f.Prefill.Of(name) || text == "" {
 		return suffix
 	}
-	if _, err := ParseDateInput(text, m.Calendar.Date); err == nil {
+	if _, _, readable, err := readableDate(text); readable && err == nil {
 		return ""
 	}
 	if full := DateWithWeekday(text[:min(len(text), len(dayLayout))]); full != "" {
@@ -216,7 +232,8 @@ func openDates(m Model) Model {
 
 // datesChanges reads the card into the keys a save writes; an unchanged field writes nothing, so a date kata holds with a time
 // stays as it is. An input that is not a date is refused with an error naming its field.
-func datesChanges(f DatesFormState, today string) ([]DateChange, error) {
+func (m Model) datesChanges(f DatesFormState) ([]DateChange, error) {
+	today := m.Calendar.Date
 	var changes []DateChange
 	for _, spec := range DatesFields {
 		name := spec.Name
@@ -224,7 +241,7 @@ func datesChanges(f DatesFormState, today string) ([]DateChange, error) {
 		if text == prefill {
 			continue
 		}
-		day, err := dateDay(DatesLabel(name), text, today)
+		day, err := m.dateDay(DatesLabel(name), text)
 		if err != nil {
 			return nil, err
 		}
@@ -242,7 +259,7 @@ func submitDates(m Model) (Model, []Cmd) {
 	if f.refuseSubmit(m, "save", "the dates") {
 		return m, nil
 	}
-	changes, err := datesChanges(*f, m.Calendar.Date)
+	changes, err := m.datesChanges(*f)
 	if err != nil {
 		f.Err = err
 		return m, nil

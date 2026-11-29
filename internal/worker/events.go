@@ -18,21 +18,29 @@ const (
 	// client hands a refused stream (any status but 200) back as an error within the same call that read its answer, so a refusal
 	// has ended the iteration long before the grace passes.
 	openGrace = 250 * time.Millisecond
-	// refusalReadLimit bounds the second request that fetches the message of a refused stream.
+	// refusalReadLimit bounds the whole request that fetches the message of a refused stream, connecting included.
 	refusalReadLimit = 5 * time.Second
+	// refusalBodyGrace is how long that request reads after the daemon has answered: a refusal's body is small and arrives with
+	// its headers, so a body still coming after this is a stream that has been accepted after all.
+	refusalBodyGrace = 500 * time.Millisecond
 )
 
-// FollowEvents is kata's client.Events with two additions. opened is called once, on its own goroutine and never on the
+// FollowEvents is kata's client.Events with two additions. opened is called once, on a goroutine of its own and never on the
 // transport's, when the daemon has accepted the stream: before its first event, or once it has answered and stayed up for
-// openGrace, since a quiet stream sends no event for a while. A refused stream never calls it. And a refused stream ends with
-// the daemon's own message and hint: kata's client reports only "API error (status N)" for it, so the same request is made
-// once more through the buffered call, which decodes the error envelope.
+// openGrace, since a quiet stream sends no event for a while. A refused stream never calls it: the grace is ended before
+// anything else is done with the refusal.
+//
+// When explain is set, a refused stream ends with the daemon's own message and hint: kata's client reports only "API error
+// (status N)" for it, and its client cannot hand the response of a live stream to a caller, so the same request is made once
+// more through the buffered call, which decodes the error envelope. That second request is bounded by refusalReadLimit, and a
+// stream it finds accepted is closed after refusalBodyGrace. Callers that show no message pass false and pay nothing.
 //
 // opened may block (it returns when the receiver does); FollowEvents waits for it before returning, so it is never called
 // after the iteration ended.
-func FollowEvents(ctx context.Context, c *client.Client, opts client.EventsOptions, opened func()) iter.Seq2[client.Event, error] {
+func FollowEvents(ctx context.Context, c *client.Client, opts client.EventsOptions, opened func(), explain bool) iter.Seq2[client.Event, error] {
 	return func(yield func(client.Event, error) bool) {
-		ctx, cancel := context.WithCancel(ctx)
+		parent := ctx
+		ctx, cancel := context.WithCancel(parent)
 		var (
 			once     sync.Once
 			finished atomic.Bool
@@ -66,14 +74,19 @@ func FollowEvents(ctx context.Context, c *client.Client, opts client.EventsOptio
 			case <-ctx.Done():
 			}
 		}()
-		defer func() {
+		stop := func() {
 			finished.Store(true)
 			cancel()
 			<-done
-		}()
+		}
+		defer stop()
 		for e, err := range c.Events(traced, opts) {
 			if err != nil {
-				yield(client.Event{}, refusalOf(ctx, c, opts, err))
+				stop()
+				if explain {
+					err = refusalOf(parent, c, opts, err)
+				}
+				yield(client.Event{}, err)
 				return
 			}
 			open()
@@ -91,6 +104,9 @@ func refusalOf(ctx context.Context, c *client.Client, opts client.EventsOptions,
 	}
 	ctx, cancel := context.WithTimeout(ctx, refusalReadLimit)
 	defer cancel()
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() {
+		time.AfterFunc(refusalBodyGrace, cancel)
+	}})
 	_, probeErr := c.StreamEventsWithResponse(ctx, &g.StreamEventsRequestOptions{Query: &g.StreamEventsQuery{ProjectID: opts.ProjectID}})
 	if _, ok := errors.AsType[g.ErrorEnvelope](probeErr); ok {
 		return probeErr

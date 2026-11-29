@@ -191,7 +191,7 @@ Editing from the Pane:
 | `Shift+X` | Delete the Issue after typing its id (`project#id` or `DELETE project#id`); restore it with `U` or from the Menu (see [Deleting and restoring an Issue](#deleting-and-restoring-an-issue)) |
 | `@`, `Shift+U` | Attach a file; list and unlink Attachments (see [Attachments](attachments.md)) |
 | `U` | Undo the last change this Pane made (see [Compared with `kata tui`](kata-tui.md#undo)) |
-| `O` | In the nested Issue list: cycle siblings through priority, blocking and list order (see [Compared with `kata tui`](kata-tui.md)) |
+| `O` | In the nested Issue list: cycle siblings through priority, topological and temporal order (see [Compared with `kata tui`](kata-tui.md)) |
 | `Q` | Quit, after "Quit tern-kata? y/n" (see [Compared with `kata tui`](kata-tui.md#quitting)) |
 | `E` | Edit the Issue body in Tern's editor (on Tern 0.9.26 or newer a double click on the body edits it in place) |
 | `?` | The global keys and the current Page's keys |
