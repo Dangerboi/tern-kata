@@ -6,6 +6,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Changed
 
+- The Lanes card refuses `p0` to `p4` and `priority:` names as Lanes, since kata v0.24 will not add those labels to an Issue; a saved Lane list that already holds one keeps loading.
+
 #### Agents
 
 - The `kata` agent skill tells an agent how to work a Project's ready queue: it builds the queue from `kata ready --unowned` plus `kata ready --owner <actor>`, resumes an Issue whose agent went quiet ("claim expired without hand-off"), and leaves every other `needs-human` or `stuck` hand-off to its person.
