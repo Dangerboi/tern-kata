@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
@@ -491,19 +490,15 @@ func (r *ResetRequired) Error() string {
 
 // Stream reads the Project's event stream from after until it ends, calling handle for each event. It returns
 // *ResetRequired on a stale cursor and the transport's error otherwise; cancelling ctx ends it (ADR-0004). A frame
-// kata's client skipped for its size reaches handle as an event with no Type at its position.
+// kata's client skipped for its size reaches handle as an event with no Type at its position, which the caller must treat as
+// possibly any type.
 func (k *Kata) Stream(ctx context.Context, projectID, after int64, opened func(), handle func(Event)) error {
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: opened})
-	for e, err := range k.c.Events(ctx, client.EventsOptions{ProjectID: &projectID, LastEventID: after}) {
+	for e, err := range FollowEvents(ctx, k.c, client.EventsOptions{ProjectID: &projectID, LastEventID: after}, opened) {
 		if err != nil {
 			return apiError(err)
 		}
 		if e.Reset != nil {
 			return &ResetRequired{After: max(e.ID, 0)}
-		}
-		if e.Oversized {
-			handle(Event{ID: e.ID})
-			continue
 		}
 		handle(Event{ID: e.ID, Type: e.Type})
 	}

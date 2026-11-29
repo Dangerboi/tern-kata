@@ -12,7 +12,7 @@ type DaemonEntry struct {
 	Name string
 	// Endpoint is "local" for a local entry, else the host of the entry's url.
 	Endpoint string
-	// Token says the entry has a token (inline or by environment variable) and AllowInsecure that it allows an unencrypted url.
+	// Token says the entry has a token (inline, in a file or by environment variable) and AllowInsecure that it allows an unencrypted url.
 	Token, AllowInsecure bool
 	Current              bool
 	// URL is the remote entry's address, Local says a local entry, TokenEnv names the variable that holds its token and InlineToken

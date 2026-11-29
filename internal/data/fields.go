@@ -182,27 +182,18 @@ func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (mode
 	}), daemonError(err)
 }
 
-// moveAtomic is a Move as one label request: the Issue ends with every label change or none. What it added and removed is read from
-// the labels the daemon answered with against the labels before the write, so only the labels this Move asked for are counted.
+// moveAtomic is a Move as one label request: the Issue ends with every label change or none. What it added and removed is what
+// kata's answer records for this request, not a comparison of the labels before the write with the labels after it, which would
+// also count a label another actor changed between the read and the write.
 func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done func(issueWrite, bool, ...func(*model.UndoEntry)) model.WriteRecord) (model.WriteRecord, error) {
 	var add []string
 	if cmd.Add != "" {
 		add = []string{cmd.Add}
 	}
-	res, after, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, add, cmd.Remove)
+	res, change, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, add, cmd.Remove)
 	return done(res, ambiguousWrite(err), func(entry *model.UndoEntry) {
-		before := entry.Labels
-		for _, l := range add {
-			if slices.Contains(after, l) && !slices.Contains(before, l) {
-				entry.Added = append(entry.Added, l)
-			}
-		}
-		for _, l := range cmd.Remove {
-			if slices.Contains(before, l) && !slices.Contains(after, l) {
-				entry.Removed = append(entry.Removed, l)
-			}
-		}
-		entry.Labels = slices.Clone(after)
+		entry.Added, entry.Removed = change.Added, change.Removed
+		entry.Labels = slices.Clone(change.Labels)
 	}), daemonError(err)
 }
 

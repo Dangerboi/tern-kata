@@ -185,7 +185,7 @@ func (o FederationEnrollOutcome) ResultRows() []FactRow {
 	}
 	return []FactRow{
 		{Key: "Status", Value: status},
-		{Key: "Actor", Value: dashLine(o.Actor)},
+		{Key: "Actor", Value: dashLine(ActorName(o.Actor))},
 		{Key: "Spoke name", Value: dashLine(o.Draft.SpokeName)},
 		{Key: "Snapshots", Value: strconv.FormatInt(o.SnapshotCount, 10), Mono: true},
 		{Key: "Hub", Value: oneLine(o.HubURL), Mono: true},

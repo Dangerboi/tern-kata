@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,5 +27,19 @@ func TestOwnerTextShowsActorName(t *testing.T) {
 	owner := "alice [member:" + federatedID + "; enrollment:" + federatedID + "]"
 	if got := (Model{}).OwnerText(&owner, nil, time.Time{}).Name; got != "alice" {
 		t.Errorf("owner name = %q, want alice", got)
+	}
+}
+
+func TestHistoryLinesShowActorNames(t *testing.T) {
+	stored := "alice [member:" + federatedID + "; enrollment:" + federatedID + "]"
+	for _, tt := range []struct{ event, payload, want string }{
+		{"issue.assigned", `{"owner":"` + stored + `"}`, "to alice"},
+		{"issue.assignment_renewed", `{"owner":"` + stored + `","assignment_expires_on":"2026-12-01"}`, "renewed assignment for alice until 2026-12-01"},
+		{"issue.assignment_expired", `{"previous_owner":"` + stored + `","assignment_expires_on":"2026-12-01"}`, "assignment for alice expired at 2026-12-01"},
+	} {
+		row := HistoryRowOf(Model{}, Event{UID: "e", Type: tt.event, Actor: stored, Payload: tt.payload})
+		if row.Author != "alice" || !strings.Contains(row.History.Verb+" "+row.History.Object, tt.want) || strings.Contains(row.History.Verb+row.History.Object, "member:") {
+			t.Errorf("%s: author %q sentence %+v, want %q without the suffix", tt.event, row.Author, row.History, tt.want)
+		}
 	}
 }

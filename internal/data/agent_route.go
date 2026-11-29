@@ -75,9 +75,9 @@ func (r AgentRoute) Args() []string {
 // CurrentAgentRoute is the route of the daemon the Pane talks to now, by the order the Pane's own connection follows: the entry it
 // switched to, else KATA_SERVER; otherwise the daemon KATA_HOME (or the default home) selects, which the agent resolves the same
 // way once it has the same KATA_HOME. A Pane on the default daemon has a zero route, which starts the agent exactly as before.
-// Once the route is not zero the agent gets the credential the Pane uses: a switched remote entry's token (its inline token or what its
-// token_env holds in the Pane's environment), else the Pane's KATA_AUTH_TOKEN or KATA_AUTH_TOKEN_FILE. A token_env the Pane
-// cannot resolve is an error, as it is for the Pane's own connection.
+// Once the route is not zero the agent gets the credential the Pane uses: a switched remote entry's token (its inline token, the file its token_file
+// names, or what its token_env holds in the Pane's environment), else the Pane's KATA_AUTH_TOKEN or KATA_AUTH_TOKEN_FILE. A token_file or token_env the Pane
+// cannot read is an error, as it is for the Pane's own connection.
 func (g *Gateway) CurrentAgentRoute() (AgentRoute, error) {
 	g.mu.Lock()
 	current := g.current

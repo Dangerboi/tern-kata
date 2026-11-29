@@ -61,7 +61,7 @@ const (
 	// only while kata would take a turn-on from this account.
 	ConfigTurnOn ConfigAction = "turn-on"
 	// ConfigRestart is r: the Search by meaning card asks to restart the kata daemon. Only the Search by meaning row has it, and only
-	// while kata owes a restart and the daemon is local.
+	// while kata owes a restart and the daemon is local or kata offers its restart route.
 	ConfigRestart ConfigAction = "restart"
 )
 

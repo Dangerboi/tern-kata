@@ -10,7 +10,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/view"
 )
 
-// siblingsPane is a wide Pane on a parent p with children a to e, in creation order, and the given blocks links (blocker,
+// siblingsPane is a wide Pane on a parent p with children a to e, in list order (a, the most recently updated, first), and the given blocks links (blocker,
 // blocked), with p expanded.
 func siblingsPane(t *testing.T, blockLinks ...[2]string) driver.State {
 	t.Helper()
@@ -44,31 +44,31 @@ func drawnOrder(t *testing.T, s driver.State, uids ...string) string {
 	return order.String()
 }
 
-func TestGraphOrderTogglesBetweenCreationAndBlockingOrder(t *testing.T) {
+func TestGraphOrderCyclesThroughKatasThreeOrders(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		links       [][2]string
 		topological string
 	}{
-		{"unlinked siblings keep creation order", nil, "abcde"},
+		{"unlinked siblings keep list order", nil, "abcde"},
 		{"a chain puts blockers first", [][2]string{{"e", "d"}, {"d", "c"}, {"c", "b"}}, "aedcb"},
 		{"a diamond", [][2]string{{"d", "b"}, {"d", "c"}, {"b", "a"}, {"c", "a"}}, "dbcae"},
-		{"a cycle follows the rest in creation order", [][2]string{{"b", "c"}, {"c", "b"}, {"e", "a"}}, "deabc"},
+		{"a cycle follows the rest in list order", [][2]string{{"b", "c"}, {"c", "b"}, {"e", "a"}}, "deabc"},
 		{"links outside the siblings are ignored", [][2]string{{"p", "a"}, {"a", "zzz"}}, "abcde"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := siblingsPane(t, tt.links...)
 			all := []string{"a", "b", "c", "d", "e"}
 			if got := drawnOrder(t, s, all...); got != "abcde" {
-				t.Fatalf("creation order drawn as %q", got)
-			}
-			s = feed(t, s, key("o")).State
-			if got := drawnOrder(t, s, all...); got != tt.topological || s.Model.Notice != "Graph order is topological." {
-				t.Fatalf("after o: %q, notice %q, want %q", got, s.Model.Notice, tt.topological)
+				t.Fatalf("list order drawn as %q", got)
 			}
 			s = feed(t, s, key("o")).State
 			if got := drawnOrder(t, s, all...); got != "abcde" || s.Model.Notice != "Graph order is priority." {
-				t.Fatalf("after o again (priority, none set): %q, notice %q", got, s.Model.Notice)
+				t.Fatalf("after o (priority, none set): %q, notice %q", got, s.Model.Notice)
+			}
+			s = feed(t, s, key("o")).State
+			if got := drawnOrder(t, s, all...); got != tt.topological || s.Model.Notice != "Graph order is topological." {
+				t.Fatalf("after o again: %q, notice %q, want %q", got, s.Model.Notice, tt.topological)
 			}
 			s = feed(t, s, key("o")).State
 			if got := drawnOrder(t, s, all...); got != "abcde" || s.Model.Notice != "Graph order is temporal." {
@@ -93,6 +93,17 @@ func TestGraphOrderDoesNothingOutsideTheNestedList(t *testing.T) {
 	}
 }
 
+func TestGraphOrderDoesNothingUnderARankedSearch(t *testing.T) {
+	ranked := searchedByWords(t).State
+	if ranked.Model.GraphOrder != model.GraphTemporal {
+		t.Fatalf("order %v before o", ranked.Model.GraphOrder)
+	}
+	after := feed(t, ranked, key("enter"), key("o")).State
+	if after.Model.GraphOrder != model.GraphTemporal || after.Model.Notice != "" {
+		t.Fatalf("under a ranked search: order %v, notice %q", after.Model.GraphOrder, after.Model.Notice)
+	}
+}
+
 func TestGraphOrderPriorityPutsP0FirstAndUnsetLastKeepingTemporalTies(t *testing.T) {
 	s := siblingsPane(t)
 	prio := map[string]int64{"b": 2, "c": 0, "d": 2, "e": 1}
@@ -101,7 +112,7 @@ func TestGraphOrderPriorityPutsP0FirstAndUnsetLastKeepingTemporalTies(t *testing
 			s.Model.Issues[i].Priority = &p
 		}
 	}
-	s = feed(t, s, key("o"), key("o")).State
+	s = feed(t, s, key("o")).State
 	if got := drawnOrder(t, s, "a", "b", "c", "d", "e"); got != "cebda" || s.Model.Notice != "Graph order is priority." {
 		t.Fatalf("priority order %q, notice %q", got, s.Model.Notice)
 	}

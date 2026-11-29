@@ -88,15 +88,21 @@ func TestThePreviewOfAZoneThatDoesNotReadListsNoRunsAndDoesNotPanic(t *testing.T
 func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
 	for expression, want := range map[string]string{
-		"0 0 30 2 *":  "cron expression never fires: its day of month does not occur in its months",
-		"@manual":     "cron expression never fires",
-		"@none":       "cron expression never fires",
-		"0 9 * * 5#2": "L, W, and # syntax is not supported",
+		"0 0 30 2 *":               "cron expression never fires: its day of month does not occur in its months",
+		"@manual":                  "cron expression never fires",
+		"@none":                    "cron expression never fires",
+		"CRON_TZ=UTC @none":        "cron expression never fires",
+		"TZ=Europe/Berlin @manual": "cron expression never fires",
+		"0 9 * * 5#2":              "L, W, and # syntax is not supported",
 	} {
 		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: expression, Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
 		if p.Err == nil || !strings.Contains(p.Err.Error(), want) || len(p.Runs) != 0 {
 			t.Errorf("%q: error %v, runs %v; want an error containing %q and no runs", expression, p.Err, p.Runs, want)
 		}
+	}
+	prefixed := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
+	if prefixed.Err == nil || !strings.Contains(prefixed.Err.Error(), "TZ= prefix") {
+		t.Errorf("a zone prefix on a valid expression: error %v, want the advice about the Time zone field", prefixed.Err)
 	}
 	p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "0 0 29 2 *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
 	if p.Err != nil || len(p.Runs) == 0 {

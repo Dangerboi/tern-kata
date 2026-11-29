@@ -107,7 +107,7 @@ func readHub(ctx context.Context, hub *client.Client, entry CatalogEntry) (auth,
 }
 
 // ReadFederationHubProjects reads the Projects of one catalog hub for the hub Project step. A hub that is refused before anything is
-// sent (the active daemon, a local entry, a token_env that is unset) answers Early.
+// sent (the active daemon, a local entry, a token_file or token_env that cannot be read) answers Early.
 func (c *Client) ReadFederationHubProjects(ctx context.Context, cmd model.LoadFederationHubProjects) (model.FederationHubProjectsLoaded, error) {
 	loaded := model.FederationHubProjectsLoaded{Request: cmd.Request}
 	entry, err := c.hubEntry(cmd.Hub)
@@ -206,7 +206,7 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 	}
 	token, actor := *granted.JSON200.Token, granted.JSON200.Actor
 
-	recovery := c.recoveryBase(d, entry, hubURL, hubProject, token, actor)
+	recovery, tokenErr := c.recoveryBase(d, entry, hubURL, hubProject, token, actor)
 	lapse := func(stage string, err error) (model.FederationEnrolled, error) {
 		status := client.StatusCode(err)
 		recovery.Stage = stage
@@ -216,6 +216,12 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 		} else {
 			recovery.Err = fmt.Errorf("spoke: join failed: %w", daemonError(err))
 		}
+		return model.FederationEnrolled{Attempt: cmd.Attempt, Err: recovery.Err, Recovery: &recovery}, nil
+	}
+	if tokenErr != nil {
+		// The hub has granted the enrollment, so the join command is still shown, without a token that is not this daemon's to give.
+		recovery.Stage = "join"
+		recovery.Err = fmt.Errorf("spoke: its own token cannot be read for the join command: %w", tokenErr)
 		return model.FederationEnrolled{Attempt: cmd.Attempt, Err: recovery.Err, Recovery: &recovery}, nil
 	}
 	grant, err := client.NewForTarget(ctx, hubURL, client.TargetAuth{Token: token, AllowInsecure: d.AllowInsecure})
@@ -280,8 +286,10 @@ func resolveHubProject(ctx context.Context, hub *client.Client, d model.Federati
 
 // recoveryBase is what finishing an enrollment by hand needs once the hub granted it, before the metadata is read: the join command
 // with the enrollment's token, and the spoke it is for. A remote connected daemon's own token goes into the command too, as kata tui does:
-// the token and allow_insecure of the entry this connection was made through, never another daemon's.
-func (c *Client) recoveryBase(d model.FederationEnrollDraft, hub CatalogEntry, hubURL string, hubProject model.Project, token, actor string) model.FederationEnrollRecovery {
+// the token and allow_insecure of the entry this connection was made through, never another daemon's. A catalog entry whose token
+// cannot be read comes back with that error and no token; only a connection that is no catalog entry (a pinned URL) falls back to
+// KATA_AUTH_TOKEN.
+func (c *Client) recoveryBase(d model.FederationEnrollDraft, hub CatalogEntry, hubURL string, hubProject model.Project, token, actor string) (model.FederationEnrollRecovery, error) {
 	name, endpoint, _ := c.activeDaemon(g.AuthInfoOut{})
 	command := model.FederationJoinCommand{HubURL: hubURL, HubProjectID: hubProject.ID, ProjectName: d.SpokeProjectName, Token: token, Actor: actor,
 		Capabilities: d.APICapabilities, PushEnabled: d.PushEnabled, AllowInsecure: d.AllowInsecure, AdoptExisting: d.AdoptExisting, SpokeEndpoint: endpoint}
@@ -293,12 +301,16 @@ func (c *Client) recoveryBase(d model.FederationEnrollDraft, hub CatalogEntry, h
 	}
 	if c.kind == model.DaemonRemote {
 		if c.entry.Name != "" {
+			// A catalog entry's token is its own: a file or variable it names that cannot be read is an error, and the Pane's
+			// KATA_AUTH_TOKEN, which belongs to another daemon, never stands in for it.
 			command.SpokeAllowInsecure = c.entry.AllowInsecure
-			command.SpokeToken, _ = c.entry.Token()
-		}
-		if command.SpokeToken == "" {
+			var err error
+			if command.SpokeToken, err = c.entry.Token(); err != nil {
+				return model.FederationEnrollRecovery{HubName: hub.Name, SpokeName: name, SpokeEndpoint: endpoint, Command: command}, err
+			}
+		} else {
 			command.SpokeToken = strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN"))
 		}
 	}
-	return model.FederationEnrollRecovery{HubName: hub.Name, SpokeName: name, SpokeEndpoint: endpoint, Command: command}
+	return model.FederationEnrollRecovery{HubName: hub.Name, SpokeName: name, SpokeEndpoint: endpoint, Command: command}, nil
 }

@@ -69,7 +69,7 @@ type RestartKataDaemon struct {
 
 func (RestartKataDaemon) cmd() {}
 
-// KataDaemonRestarted answers RestartKataDaemon. Err is kata's last stderr line, or why the restart did not run.
+// KataDaemonRestarted answers RestartKataDaemon. Err is kata's reason when its restart route refused, kata's last stderr line when `kata daemon restart` failed, or why the restart did not run; a restart kata accepted and then failed shows later, on the status.
 type KataDaemonRestarted struct {
 	Err        error
 	Connection int
@@ -190,7 +190,7 @@ func (m Model) embeddingsAskable() bool {
 
 // openEmbeddingsCard opens the Search by meaning card, from the Config row or from anywhere else. Its first state asks, when kata
 // would take a turn-on and the setup is not already under way, or asks to restart the daemon when a restart is owed and the daemon
-// is local; otherwise it shows the status. Every opener has read a status already. One that could not be read or that is still busy
+// is local or kata offers its restart route; otherwise it shows the status. Every opener has read a status already. One that could not be read or that is still busy
 // is read again, which also starts the card's polling.
 func openEmbeddingsCard(m Model) (Model, []Cmd) {
 	m.HelpOpen = false
@@ -325,7 +325,9 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 }
 
 // kataDaemonRestarted takes the restart's answer: the daemon notice's when that restart is out. Success reads the status again,
-// which shows the indexing that follows. A failure is reported by embeddingsFailed.
+// which shows the indexing that follows; the restart counts as out until that read answers, so nothing offers it a second time in
+// between (embeddingsRead ends it). A failure is reported by embeddingsFailed, and the status is read again, as it may have
+// changed under the card (kata answers 404 or 409 when the setup is gone or its restart already happened).
 func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	if m.Versions.restarting {
 		return noticeRestartDone(m, msg)
@@ -333,13 +335,26 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	if !m.Embeddings.Restarting {
 		return m, nil
 	}
-	m.Embeddings.Restarting = false
-	m = m.withEmbeddingsRow()
 	if msg.Err == nil {
 		m.Embeddings.returning = true
 		return m, []Cmd{askEmbeddings(&m, 0)}
 	}
-	return m.embeddingsFailed(Cannot("restart", "the kata daemon", msg.Err)), nil
+	m.Embeddings.Restarting = false
+	m = m.withEmbeddingsRow()
+	m = m.embeddingsFailed(Cannot("restart", "the kata daemon", msg.Err))
+	return m, []Cmd{askEmbeddings(&m, 0)}
+}
+
+// embeddingsRestartFailed shows why kata's restart did not complete after it answered 202: its helper failed and left its reason
+// on the job. The card asks to restart again; with no card open the reason goes where embeddingsFailed puts it.
+func (m Model) embeddingsRestartFailed(reason string) Model {
+	text := Cannot("restart", "the kata daemon", errors.New(reason))
+	if !m.EmbeddingsCard.Open {
+		return m.embeddingsFailed(text)
+	}
+	m.EmbeddingsCard.Asking, m.EmbeddingsCard.AskingRestart = false, m.restartOffered()
+	m.EmbeddingsCard.Err = errors.New(text)
+	return m
 }
 
 // updateEmbeddings takes the answers about search by meaning, whichever Page is shown.

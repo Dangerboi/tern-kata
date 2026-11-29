@@ -38,6 +38,12 @@ func ParseDateInput(input, today string) (string, error) {
 		}
 		return typed, nil
 	}
+	if wall, zone, ok := splitReadableZone(typed); ok {
+		if err := zonedDate(wall, zone); err != nil {
+			return "", err
+		}
+		return wall + "[" + zone + "]", nil
+	}
 	var days int
 	switch match := relativeDate.FindStringSubmatch(text); {
 	case text == "today":
@@ -68,16 +74,47 @@ func splitDateZone(value string) (wall, zone string) {
 	return value, ""
 }
 
-// zonedDate checks a date or local time with its zone against kata's rules: a named zone that loads, not Local, and no Z.
+// splitReadableZone reads the form the card shows a zoned value in, "2026-12-10 Thu 09:00 America/New_York" (the weekday and the
+// clock time optional), as the wall time 2026-12-10T09:00 and the zone, the parts of kata's own 2026-12-10T09:00[America/New_York].
+// ok is false for anything that does not end in a zone after a date.
+func splitReadableZone(text string) (wall, zone string, ok bool) {
+	parts := strings.Fields(text)
+	if len(parts) < 2 {
+		return "", "", false
+	}
+	day, err := time.Parse(dayLayout, parts[0])
+	if err != nil {
+		return "", "", false
+	}
+	zone, middle := parts[len(parts)-1], parts[1:len(parts)-1]
+	if len(middle) > 0 && middle[0] == day.Format("Mon") {
+		middle = middle[1:]
+	}
+	switch {
+	case len(middle) == 0 && zone == day.Format("Mon"):
+		return "", "", false
+	case len(middle) == 0:
+		return day.Format(dayLayout), zone, true
+	case len(middle) == 1:
+		wall = day.Format(dayLayout) + "T" + middle[0]
+		if timedDate(wall) {
+			return wall, zone, true
+		}
+	}
+	return "", "", false
+}
+
+// zonedDate checks a date or local time with its zone against kata's rules: a named zone that loads, not Local, and no Z. Its
+// errors are predicates, like ParseDateInput's: the caller adds the field's name.
 func zonedDate(wall, zone string) error {
 	switch {
 	case zone == "Local":
-		return errors.New("zone Local is not portable; name a zone such as America/New_York.")
+		return errors.New("must not use zone Local, which is not portable; name a zone such as America/New_York.")
 	case strings.HasSuffix(wall, "Z"):
-		return errors.New("a UTC instant with Z cannot have a zone; drop the Z or the zone.")
+		return errors.New("must not give a UTC instant (Z) a zone; drop the Z or the zone.")
 	}
 	if _, err := time.LoadLocation(zone); err != nil {
-		return errors.New("zone " + zone + " is not a zone name that loads; use a name like America/New_York.")
+		return errors.New("must name a zone that loads, such as America/New_York; " + zone + " is not one.")
 	}
 	if _, err := time.Parse(dayLayout, wall); err != nil && !timedDate(wall) {
 		return errors.New("must be a date like 2026-11-20 or a local time like 2026-11-20T09:00 before the [zone].")

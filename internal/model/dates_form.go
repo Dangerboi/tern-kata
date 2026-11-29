@@ -147,10 +147,24 @@ func dateSuffix(text, today string) string {
 		return ""
 	}
 	full := DateWithWeekday(day)
-	if strings.TrimSpace(text) == day {
+	switch strings.TrimSpace(text) {
+	case day:
 		return full[len(dayLayout)+1:]
+	case full:
+		return ""
 	}
 	return full
+}
+
+// dateField is what a date field holds for a stored value: a zoned value in its readable form ("2026-12-10 Thu 09:00
+// America/New_York"), every other value as stored.
+func dateField(stored string) string {
+	if _, zone := splitDateZone(stored); zone != "" {
+		if readable := DateWithWeekday(stored); readable != "" {
+			return readable
+		}
+	}
+	return stored
 }
 
 // DatesPreview is the muted text beside a field, as dateSuffix reads the field's text. A prefilled value kata holds in a form
@@ -160,6 +174,9 @@ func (m Model) DatesPreview(name Field) string {
 	text := f.Text.Of(name)
 	if suffix := dateSuffix(text, m.Calendar.Date); suffix != "" || text != f.Prefill.Of(name) || text == "" {
 		return suffix
+	}
+	if _, err := ParseDateInput(text, m.Calendar.Date); err == nil {
+		return ""
 	}
 	if full := DateWithWeekday(text[:min(len(text), len(dayLayout))]); full != "" {
 		return full[len(dayLayout)+1:]
@@ -190,6 +207,7 @@ func openDates(m Model) Model {
 		if prefill == "" {
 			prefill = projected
 		}
+		prefill = dateField(prefill)
 		*f.Prefill.at(field), *f.Text.at(field) = prefill, prefill
 	}
 	m.DatesForm = f
@@ -210,7 +228,8 @@ func datesChanges(f DatesFormState, today string) ([]DateChange, error) {
 		if err != nil {
 			return nil, err
 		}
-		if day == prefill || (day == "" && prefill == "") {
+		// The prefill may be a zoned value in its readable form: compare what each would store.
+		if stored, err := ParseDateInput(prefill, today); (err == nil && day == stored) || (day == "" && prefill == "") {
 			continue
 		}
 		changes = append(changes, DateChange{Key: datesKey(name), Label: DatesLabel(name), Value: day, Was: f.Held.Of(name)})
@@ -251,7 +270,7 @@ func updateDates(m Model, msg DatesResultMsg) (Model, []Cmd) {
 		if errors.As(msg.Err, &conflict) {
 			for _, spec := range DatesFields {
 				if datesKey(spec.Name) == conflict.Key {
-					*f.Held.at(spec.Name), *f.Prefill.at(spec.Name), *f.Text.at(spec.Name) = conflict.Held, conflict.Shown, conflict.Shown
+					*f.Held.at(spec.Name), *f.Prefill.at(spec.Name), *f.Text.at(spec.Name) = conflict.Held, dateField(conflict.Shown), dateField(conflict.Shown)
 				}
 			}
 		}
