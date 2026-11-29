@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -68,6 +69,29 @@ func TestLocateNamedConnectsToARemoteCatalogEntryWithItsToken(t *testing.T) {
 	t.Setenv("WORK_TOKEN", "")
 	if _, err := LocateNamed("work", "")(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "WORK_TOKEN") {
 		t.Fatalf("err = %v, want it to name the unset variable", err)
+	}
+}
+
+func TestLocateNamedConnectsToARemoteCatalogEntryWithItsTokenFile(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("WORK_TOKEN", "s3cret") // a token_env that must stay unused when the file fails
+	server := startTokenKata(t, "s3cret")
+	file := filepath.Join(t.TempDir(), "work-token")
+	if err := os.WriteFile(file, []byte("s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeCatalog(t, "[[daemon]]\nname = \"work\"\nurl = \""+server.URL+"\"\ntoken_file = "+strconv.Quote(file)+"\nallow_insecure = true\n")
+
+	if d := loadsProject(t, LocateNamed("work", "")); d.Kind != model.DaemonRemote {
+		t.Fatalf("daemon %+v, want a remote one", d)
+	}
+
+	missing := filepath.Join(t.TempDir(), "gone")
+	writeCatalog(t, "[[daemon]]\nname = \"work\"\nurl = \""+server.URL+"\"\ntoken_file = "+strconv.Quote(missing)+"\ntoken_env = \"WORK_TOKEN\"\nallow_insecure = true\n")
+	if _, err := LocateNamed("work", "")(context.Background(), ""); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("err = %v, want it to name the missing file", err)
 	}
 }
 

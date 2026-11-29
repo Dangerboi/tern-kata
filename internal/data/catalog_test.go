@@ -47,7 +47,8 @@ local = true
 		{name: "active daemon not in catalog", file: `active_daemon = "x"`, wantErr: `active_daemon "x" is not in daemon catalog`},
 		{name: "duplicate name", file: "[[daemon]]\nname='a'\nlocal=true\n[[daemon]]\nname='a'\nlocal=true\n", wantErr: `duplicate daemon name "a"`},
 		{name: "local and url", file: "[[daemon]]\nname='a'\nlocal=true\nurl='http://x'\n", wantErr: "exactly one of local or url"},
-		{name: "token and token_env", file: "[[daemon]]\nname='a'\nurl='http://x'\ntoken='t'\ntoken_env='E'\n", wantErr: "mutually exclusive"},
+		{name: "token, token_file and token_env", file: "[[daemon]]\nname='a'\nurl='http://x'\ntoken='t'\ntoken_file='/f'\ntoken_env='E'\n",
+			want: Catalog{ConfirmQuit: true, Daemons: []CatalogEntry{{Name: "a", URL: "http://x", InlineToken: "t", TokenFile: "/f", TokenEnv: "E"}}}},
 		{name: "home without uid", file: "[[daemon]]\nname='a'\nlocal=true\nhome='/x'\n", wantErr: "requires both home and instance_uid"},
 		{name: "relative home", file: "[[daemon]]\nname='a'\nlocal=true\nhome='x'\ninstance_uid='" + testUID + "'\n", wantErr: "absolute path"},
 		{name: "bad uid", file: "[[daemon]]\nname='a'\nlocal=true\nhome='/x'\ninstance_uid='no'\n", wantErr: "valid ULID"},
@@ -128,5 +129,29 @@ func TestCatalogEntryToken(t *testing.T) {
 	}
 	if tok, err := (CatalogEntry{Name: "n", URL: "https://x"}).Token(); err != nil || tok != "" {
 		t.Fatalf("no token_env: %q, %v", tok, err)
+	}
+}
+
+func TestCatalogEntryTokenResolvesInlineThenFileThenEnv(t *testing.T) {
+	t.Setenv("SET_TOKEN", "from-env")
+	dir := t.TempDir()
+	file := filepath.Join(dir, "token")
+	if err := os.WriteFile(file, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := CatalogEntry{Name: "w", URL: "https://x", InlineToken: "inline", TokenFile: file, TokenEnv: "SET_TOKEN"}
+	if tok, err := e.Token(); err != nil || tok != "inline" {
+		t.Fatalf("token = %q, %v, want the inline one", tok, err)
+	}
+	e.InlineToken = ""
+	if tok, err := e.Token(); err != nil || tok != "from-file" {
+		t.Fatalf("token = %q, %v, want the file's", tok, err)
+	}
+	if !(CatalogEntry{TokenFile: file}).hasToken() {
+		t.Error("an entry with only token_file has no token")
+	}
+	e.TokenFile = filepath.Join(dir, "missing")
+	if _, err := e.Token(); err == nil || !strings.Contains(err.Error(), e.TokenFile) || !strings.Contains(err.Error(), `"w"`) {
+		t.Fatalf("err = %v, want it to name the daemon and the file, with no fall back to token_env", err)
 	}
 }

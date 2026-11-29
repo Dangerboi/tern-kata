@@ -40,11 +40,15 @@ const (
 	AuthNone    = "none"
 	AuthEnv     = "env"
 	AuthInline  = "inline"
+	AuthFile    = "file"
 )
 
 var (
 	daemonWheres = []string{WhereRemote, WhereLocal}
 	daemonAuths  = []string{AuthNone, AuthEnv, AuthInline}
+	// daemonAuthsWithFile adds the file kind, which only an entry that already has a token_file offers: the card keeps that line
+	// and cannot create one.
+	daemonAuthsWithFile = []string{AuthNone, AuthEnv, AuthInline, AuthFile}
 )
 
 // DaemonValues are the card's fields. Secret is the token's environment variable when Auth is AuthEnv and the token itself when it
@@ -67,6 +71,14 @@ type DaemonFormState struct {
 // Editing says the card changes an entry that exists.
 func (f DaemonFormState) Editing() bool { return f.Old != "" }
 
+// authOptions are the token kinds the card offers: the file kind only while the entry being edited has a token_file.
+func (f DaemonFormState) authOptions() []string {
+	if f.HadToken == AuthFile {
+		return daemonAuthsWithFile
+	}
+	return daemonAuths
+}
+
 // Shows says whether the card draws the field for the values it holds: a local entry has no URL, token or insecure switch, and a
 // token of kind none has no value.
 func (f DaemonFormState) Shows(name Field) bool {
@@ -74,7 +86,7 @@ func (f DaemonFormState) Shows(name Field) bool {
 	case DaemonURL, DaemonAuth, DaemonInsecure:
 		return f.Values.Where != WhereLocal
 	case DaemonSecret:
-		return f.Values.Where != WhereLocal && f.Values.Auth != AuthNone
+		return f.Values.Where != WhereLocal && f.Values.Auth != AuthNone && f.Values.Auth != AuthFile
 	}
 	return true
 }
@@ -85,7 +97,7 @@ var daemonTable = fieldTable[DaemonFormState]{
 	hidden: func(m Model, name Field) bool { return !m.DaemonForm.Shows(name) },
 	fields: []formField[DaemonFormState]{
 		textField(DaemonName, func(f *DaemonFormState) *string { return &f.Values.Name }),
-		daemonChoiceField(DaemonWhere, daemonWheres, func(f *DaemonFormState) *string { return &f.Values.Where }),
+		daemonChoiceField(DaemonWhere, func(DaemonFormState) []string { return daemonWheres }, func(f *DaemonFormState) *string { return &f.Values.Where }),
 		textField(DaemonURL, func(f *DaemonFormState) *string { return &f.Values.URL }),
 		daemonAuthField(),
 		textField(DaemonSecret, func(f *DaemonFormState) *string { return &f.Values.Secret }),
@@ -98,7 +110,7 @@ var DaemonFields = daemonTable.specs()
 // daemonAuthField is the token kind's choice. Secret means the variable's name for one kind and the token for another, so a
 // change of kind empties it: the new kind starts blank and never reads the old kind's text.
 func daemonAuthField() formField[DaemonFormState] {
-	field := daemonChoiceField(DaemonAuth, daemonAuths, func(f *DaemonFormState) *string { return &f.Values.Auth })
+	field := daemonChoiceField(DaemonAuth, func(f DaemonFormState) []string { return f.authOptions() }, func(f *DaemonFormState) *string { return &f.Values.Auth })
 	step, choose := field.step, field.choose
 	field.step = func(m *Model, f *DaemonFormState, back bool) {
 		before := f.Values.Auth
@@ -119,17 +131,18 @@ func daemonAuthField() formField[DaemonFormState] {
 }
 
 // daemonChoiceField is a choice that steps and picks among options and holds the chosen one as the value's text.
-func daemonChoiceField(name Field, options []string, held func(*DaemonFormState) *string) formField[DaemonFormState] {
+func daemonChoiceField(name Field, options func(DaemonFormState) []string, held func(*DaemonFormState) *string) formField[DaemonFormState] {
 	return formField[DaemonFormState]{name: name,
 		step: func(_ *Model, f *DaemonFormState, back bool) {
-			value := held(f)
-			*value = options[cycleIndex(max(slices.Index(options, *value), 0), len(options), back)]
+			value, choices := held(f), options(*f)
+			*value = choices[cycleIndex(max(slices.Index(choices, *value), 0), len(choices), back)]
 		},
 		choose: func(_ *Model, f *DaemonFormState, index int) bool {
-			if index < 0 || index >= len(options) {
+			choices := options(*f)
+			if index < 0 || index >= len(choices) {
 				return false
 			}
-			*held(f) = options[index]
+			*held(f) = choices[index]
 			return true
 		},
 		held: held,
@@ -142,7 +155,11 @@ func daemonChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 	case DaemonWhere:
 		return newChoices(ControlTabs, []string{"Remote", "Local"}, slices.Index(daemonWheres, v.Where)), true
 	case DaemonAuth:
-		return newChoices(ControlTabs, []string{"None", "Environment variable", "Inline"}, slices.Index(daemonAuths, v.Auth)), true
+		labels := []string{"None", "Environment variable", "Inline"}
+		if m.DaemonForm.HadToken == AuthFile {
+			labels = append(labels, "File")
+		}
+		return newChoices(ControlTabs, labels, slices.Index(m.DaemonForm.authOptions(), v.Auth)), true
 	case DaemonInsecure:
 		return yesNoSwitch(v.Insecure), true
 	}
@@ -176,6 +193,10 @@ func (f DaemonFormState) Hint(field Field) string {
 	switch field {
 	case DaemonName:
 		return "A name for this daemon in the Menu and in kata --daemon."
+	case DaemonAuth:
+		if f.Values.Auth == AuthFile {
+			return "Read from the file token_file names in config.toml; saving keeps that line."
+		}
 	case DaemonURL:
 		return "For example https://kata.example:7474."
 	case DaemonSecret:
@@ -268,10 +289,12 @@ func editDaemonForm(m Model) (Model, []Cmd) {
 		v.Where, v.URL = WhereLocal, ""
 	}
 	switch {
-	case entry.TokenEnv != "":
-		v.Auth, v.Secret, had = AuthEnv, entry.TokenEnv, AuthEnv
 	case entry.InlineToken:
 		v.Auth, had = AuthInline, AuthInline
+	case entry.TokenFile:
+		v.Auth, had = AuthFile, AuthFile
+	case entry.TokenEnv != "":
+		v.Auth, v.Secret, had = AuthEnv, entry.TokenEnv, AuthEnv
 	}
 	m.DaemonForm = DaemonFormState{formCard: formCard{Open: true, Field: DaemonName}, Values: v, Old: entry.Name, Current: entry.Current, HadToken: had}
 	return m, nil
@@ -318,6 +341,8 @@ func (m Model) daemonRequest() (SaveDaemonCmd, error) {
 	cmd.AllowInsecure = v.Insecure
 	secret := strings.TrimSpace(v.Secret)
 	switch v.Auth {
+	case AuthFile:
+		cmd.KeepToken = true
 	case AuthEnv:
 		if secret == "" {
 			return cmd, errors.New("name the variable that holds the token")

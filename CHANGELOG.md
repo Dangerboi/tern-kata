@@ -16,6 +16,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
 
+#### Daemons and Federation
+
+- A daemon entry that keeps its token in a file (`token_file`, kata v0.24) connects with that file's token, and so do federation and agent routes; a file that is missing or unreadable fails the connection naming the file and never falls back to `token_env`.
+  - The Pane accepts an entry with `token`, `token_file` and `token_env` together, as kata does, and uses them in that order.
+  - Editing such an entry in the Daemons card keeps its `token_file` line and shows its token kind as File.
+
 ## [0.17.0] - 2026-11-26
 
 ### Added
