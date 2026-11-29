@@ -46,6 +46,9 @@ type Subscribe struct {
 
 func (Subscribe) cmd() {}
 
+// OversizedEvent is the Type of a StreamEvent for a frame too large for kata's client to read: it carries only its position.
+const OversizedEvent = "stream.oversized"
+
 type StreamOpened struct{ Generation int64 }
 
 func (StreamOpened) msg() {}
@@ -102,7 +105,7 @@ func updateLive(m Model, msg Msg) (Model, []Cmd) {
 			return m, nil
 		}
 		m, asked := driveTeams(m, true)
-		if msg.Type == "issue.commented" {
+		if msg.Type == "issue.commented" || msg.Type == OversizedEvent {
 			var read []Cmd
 			m, read = readSweepComments(m)
 			asked = append(asked, read...)
@@ -120,7 +123,7 @@ func updateLive(m Model, msg Msg) (Model, []Cmd) {
 			m, more := snapshotChanged(m)
 			return m, append(asked, more...)
 		}
-		if msg.Type == "project.metadata_updated" { // it may be the Project's shared Lane list, even when the snapshot covers the event
+		if msg.Type == "project.metadata_updated" || msg.Type == OversizedEvent { // it may be the Project's shared Lane list, even when the snapshot covers the event
 			var lanes []Cmd
 			m, lanes = m.lanesRefresh()
 			asked = append(asked, lanes...)

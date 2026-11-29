@@ -37,6 +37,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Daemons and Federation
 
+- The Pane and the worker follow kata's event stream through kata's own client: an event too large to read (kata does not bound one; imports reach 64 MiB) no longer drops the stream or loops the reconnect. The Pane reads its Issues again and carries on; the worker carries on from that event.
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
 
 ## [0.17.0] - 2026-11-26

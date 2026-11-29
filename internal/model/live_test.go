@@ -92,6 +92,20 @@ func TestLiveFailureAndRecovery(t *testing.T) {
 			},
 		},
 		{
+			name:     "oversized event rereads what the Pane shows and keeps the stream",
+			messages: []model.Msg{model.StreamEvent{Generation: 1, ID: 25, Type: model.OversizedEvent}},
+			check: func(t *testing.T, m model.Model, cmds []model.Cmd) {
+				if m.Resetting || m.PendingCursor != 25 || len(cmds) == 0 {
+					t.Fatalf("oversized event: %+v, %#v", m, cmds)
+				}
+				for _, c := range cmds {
+					if _, restarted := c.(model.Subscribe); restarted {
+						t.Fatalf("oversized event restarted the stream: %#v", cmds)
+					}
+				}
+			},
+		},
+		{
 			name:     "reconnect refreshes before allowing writes",
 			messages: []model.Msg{model.StreamDropped{Generation: 1, Err: failure}, model.StreamOpened{Generation: 2}},
 			check: func(t *testing.T, m model.Model, cmds []model.Cmd) {

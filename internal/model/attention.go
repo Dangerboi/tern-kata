@@ -200,7 +200,7 @@ func askAttention(m Model) (Model, []Cmd) {
 // attentionChangesTheCount says a stream event of this type can add, change or clear a request: any Issue or Project event, and
 // the stream's reset.
 func attentionChangesTheCount(eventType string) bool {
-	return strings.HasPrefix(eventType, "issue.") || strings.HasPrefix(eventType, "project.") || eventType == "sync.reset_required"
+	return strings.HasPrefix(eventType, "issue.") || strings.HasPrefix(eventType, "project.") || eventType == "sync.reset_required" || eventType == OversizedEvent
 }
 
 // attentionLoaded applies the answer to the latest read. A failed read keeps the requests held; a good one replaces them and
