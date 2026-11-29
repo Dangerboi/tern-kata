@@ -24,6 +24,9 @@ const AgentConfigStarter = `# agent.toml: how an agent started from the Agent ca
 # Actors, besides the agent's own, whose messages the agent acts on. No commas or spaces in an actor.
 # message_from = ["dana", "dana-laptop"]
 
+# Where git worktrees go, an absolute path; default is <repository>-worktrees beside the repository.
+# worktree_dir = "/home/me/worktrees"
+
 # A table per Project, by Project name. Its values override the top-level ones above.
 # [projects.tern-kata]
 # actor = "me-agent"
@@ -31,6 +34,7 @@ const AgentConfigStarter = `# agent.toml: how an agent started from the Agent ca
 # command = ["omp", "--model", "opus"]
 # forward_comments = false
 # message_from = []
+# worktree_dir = "/home/me/worktrees/tern-kata"
 # The directory the agent starts in, an absolute path.
 # checkout = "/home/me/Code/tern-kata"
 `

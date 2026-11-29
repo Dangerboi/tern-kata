@@ -1,0 +1,83 @@
+// Package worktree makes and finds the Issue worktree: a working tree that belongs to one Issue on this host, on the Issue's own
+// branch. A Backend does the work for one kind of tree; the gateway calls only this package and never runs git for worktrees
+// itself. The git backend makes a git linked worktree.
+package worktree
+
+import (
+	"context"
+	"strings"
+)
+
+// BackendGit names the Result of the git backend.
+const BackendGit = "git"
+
+// Request is what Ensure needs to find or make the Issue worktree for a start.
+type Request struct {
+	// Dir is where the agent would start without a worktree: the Issue's checkout, or a folder inside it (the Binding's).
+	Dir string
+	// ShortID and Title are the Issue's, which name its branch.
+	ShortID, Title string
+	// Teammate is the first part of the branch name: agent.toml's name, else the program's name.
+	Teammate string
+	// WorkBranch is the Issue's `work.branch` as the Pane last read it, "" when the Issue has none. It decides which worktree is
+	// the Issue's.
+	WorkBranch string
+	// WorktreeDir is agent.toml's worktree_dir, an absolute folder that replaces `<primary checkout>-worktrees` beside the primary
+	// checkout; "" for the default.
+	WorktreeDir string
+}
+
+// Result is the Issue worktree a start uses.
+type Result struct {
+	Backend string
+	// Path is the root of the worktree and StartDir the folder the agent starts in: Path, plus the folder Dir is inside the
+	// repository.
+	Path, StartDir string
+	Branch         string
+	// Upstream is the branch the Issue's checkout had checked out; Branch tracks it. Checkout is the folder that has it checked
+	// out, the top of the Issue's checkout.
+	Upstream, Checkout string
+	// Made says this start made the worktree; BranchMade says it made the branch too (Made with a branch that existed before is
+	// false for it).
+	Made, BranchMade bool
+}
+
+// Backend makes and finds Issue worktrees of one kind.
+type Backend interface {
+	// Ensure finds the Issue worktree for req, or makes it. Two callers making the same worktree at once end with one, and both
+	// get it.
+	Ensure(ctx context.Context, req Request) (Result, error)
+	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It
+	// forces, for a worktree this start made holds nothing of anyone's.
+	Undo(ctx context.Context, r Result) error
+}
+
+// branchSlugLimit is about how long the title's part of a branch name is.
+const branchSlugLimit = 30
+
+// DerivedBranch is `<teammate>/<short id>-<slug>`; the slug is left out, with its hyphen, when the title has no letter or digit.
+func DerivedBranch(teammate, shortID, title string) string {
+	name := teammate + "/" + shortID
+	if slug := slugOf(title, branchSlugLimit); slug != "" {
+		name += "-" + slug
+	}
+	return name
+}
+
+// slugOf is the lowercase ASCII letters and digits of title, its words joined by single hyphens, cut at a word boundary within
+// limit; a first word longer than limit is cut itself.
+func slugOf(title string, limit int) string {
+	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') })
+	var slug string
+	for _, w := range words {
+		switch {
+		case slug == "":
+			slug = w[:min(len(w), limit)]
+		case len(slug)+1+len(w) <= limit:
+			slug += "-" + w
+		default:
+			return slug
+		}
+	}
+	return slug
+}

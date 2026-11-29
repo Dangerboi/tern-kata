@@ -83,7 +83,7 @@ func TestAgentRefusalNoticesStartWithCannot(t *testing.T) {
 		"remote agent":            Refused("stop", "the agent", Clause(RemoteAgentRefusal("desk"))),
 	}
 	for _, action := range []Action{AgentCardGo, AgentCardBackground, AgentCardInterrupt, AgentCardStop, AgentCardForget, AgentCardMessage,
-		AgentCardQuickReply, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardTeam, AgentCardPause} {
+		AgentCardQuickReply, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam, AgentCardPause} {
 		notices["card "+string(action)] = Model{}.agentCardNotice(action, noAgentReason)
 	}
 	for name, notice := range notices {

@@ -6,17 +6,21 @@ package model
 const ModeAgentCard Mode = "agent-card"
 
 // The Agent card's own actions; its cursor keys are MoveDown, MoveUp, MoveFirst and MoveLast. The three that start an agent
-// are AgentCardSplit, AgentCardTab and AgentCardNewBackground; AgentCardBackground sends the selected agent to the background.
+// are AgentCardSplit, AgentCardTab and AgentCardNewBackground, and their Shift forms AgentCardWorktreeSplit, AgentCardWorktreeTab and
+// AgentCardWorktreeBackground start it in the Issue worktree; AgentCardBackground sends the selected agent to the background.
 const (
-	AgentCardGo            Action = "agent-card-go"
-	AgentCardSplit         Action = "agent-card-split"
-	AgentCardTab           Action = "agent-card-tab"
-	AgentCardNewBackground Action = "agent-card-new-background"
-	AgentCardBackground    Action = "agent-card-background"
-	AgentCardMessage       Action = "agent-card-message"
-	AgentCardInterrupt     Action = "agent-card-interrupt"
-	AgentCardStop          Action = "agent-card-stop"
-	AgentCardCancel        Action = "agent-card-cancel"
+	AgentCardGo                 Action = "agent-card-go"
+	AgentCardSplit              Action = "agent-card-split"
+	AgentCardTab                Action = "agent-card-tab"
+	AgentCardNewBackground      Action = "agent-card-new-background"
+	AgentCardWorktreeSplit      Action = "agent-card-worktree-split"
+	AgentCardWorktreeTab        Action = "agent-card-worktree-tab"
+	AgentCardWorktreeBackground Action = "agent-card-worktree-background"
+	AgentCardBackground         Action = "agent-card-background"
+	AgentCardMessage            Action = "agent-card-message"
+	AgentCardInterrupt          Action = "agent-card-interrupt"
+	AgentCardStop               Action = "agent-card-stop"
+	AgentCardCancel             Action = "agent-card-cancel"
 )
 
 // ModeAgentCardStop is the Agent card asking whether to stop the selected agent; AgentCardStopConfirm stops it and
@@ -206,11 +210,17 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 	case AgentCardPause:
 		return pauseTeam(m)
 	case AgentCardSplit:
-		return startAgent(m, AgentCardSplit, AgentSplit)
+		return startAgent(m, AgentCardSplit, AgentSplit, false)
 	case AgentCardTab:
-		return startAgent(m, AgentCardTab, AgentTab)
+		return startAgent(m, AgentCardTab, AgentTab, false)
 	case AgentCardNewBackground:
-		return startAgent(m, AgentCardNewBackground, AgentBackground)
+		return startAgent(m, AgentCardNewBackground, AgentBackground, false)
+	case AgentCardWorktreeSplit:
+		return startAgent(m, AgentCardWorktreeSplit, AgentSplit, true)
+	case AgentCardWorktreeTab:
+		return startAgent(m, AgentCardWorktreeTab, AgentTab, true)
+	case AgentCardWorktreeBackground:
+		return startAgent(m, AgentCardWorktreeBackground, AgentBackground, true)
 	case MoveDown, MoveUp, MoveFirst, MoveLast:
 		m.AgentCard.Cursor = cursor
 		moveCursor(&m.AgentCard.Cursor, len(rows)+len(m.AgentCardRemoteRows()), binding.Action)
@@ -343,7 +353,7 @@ func (m Model) AgentCardUnavailable(action Action) string {
 		case e.NoAddress == AgentNotOmp:
 			return AgentCardNotOmpReason
 		}
-	case AgentCardSplit, AgentCardTab, AgentCardNewBackground:
+	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground:
 		issue := m.issueByUID(m.AgentCard.IssueUID)
 		if issue == nil {
 			return "That Issue is not loaded."
@@ -380,7 +390,7 @@ func (m Model) agentCardNotice(action Action, reason string) string {
 		verb, thing = "forget", "the agent"
 	case AgentCardMessage, AgentCardQuickReply:
 		verb, thing = "message", "the agent"
-	case AgentCardSplit, AgentCardTab, AgentCardNewBackground:
+	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground:
 		verb, thing = "start", "an agent"
 	case AgentCardTeam:
 		verb, thing = "start", "a team"
@@ -390,7 +400,7 @@ func (m Model) agentCardNotice(action Action, reason string) string {
 		verb, thing = "do", "that"
 	}
 	switch action {
-	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardTeam:
+	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam:
 		if issue := m.issueByUID(m.AgentCard.IssueUID); issue != nil {
 			thing += " on " + m.RefOf(issue.QualifiedID)
 		}

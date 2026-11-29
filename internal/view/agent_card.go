@@ -62,7 +62,7 @@ func agentStateStyle(state model.AgentStateWord) string {
 }
 
 // agentRowSpans is an agent's row: the state word in its tone, the start time, then where the agent is. The words an agent that
-// published no address adds are the last part.
+// published no address adds come next, and the branch of an agent in an Issue worktree is the last part.
 func agentRowSpans(m model.Model, a model.IssueAgent) []ui.Span {
 	spans := []ui.Span{
 		{T: model.AgentCardStateWords(a.State), S: agentStateStyle(a.State)},
@@ -73,6 +73,9 @@ func agentRowSpans(m model.Model, a model.IssueAgent) []ui.Span {
 	}
 	if a.AddressUsedBy != "" {
 		spans = append(spans, ui.Span{T: " · ", S: "muted"}, ui.Span{T: model.AddressUsedWords(a.AddressUsedBy), S: "muted"})
+	}
+	if a.Branch != "" {
+		spans = append(spans, ui.Span{T: " · ", S: "muted"}, ui.Span{T: a.Branch})
 	}
 	return spans
 }
@@ -188,6 +191,9 @@ func agentFoot(m model.Model, hasAgents bool) tern.Element {
 		b("split", model.AgentCardSplit, "Split", false),
 		b("tab", model.AgentCardTab, "Tab", false),
 		b("new-background", model.AgentCardNewBackground, "Background", false),
+		b("worktree-split", model.AgentCardWorktreeSplit, "Split in worktree", false),
+		b("worktree-tab", model.AgentCardWorktreeTab, "Tab in worktree", false),
+		b("worktree-background", model.AgentCardWorktreeBackground, "Background in worktree", false),
 	}
 	if _, onTeam := m.TeamOn(m.AgentCard.IssueUID); onTeam {
 		fresh = append(fresh, b("pause", model.AgentCardPause, pauseLabel(m), false))

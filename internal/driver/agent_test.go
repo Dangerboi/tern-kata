@@ -139,3 +139,39 @@ func TestAnAgentOnADaemonThatVerifiesActorsStartsAsItsAccount(t *testing.T) {
 		t.Fatalf("start %+v, want the actor to be the account dana", start)
 	}
 }
+
+func TestShiftStartsOnTheAgentCardCarryTheWorktreeFlagAndTheIssuesBranch(t *testing.T) {
+	issue := agentIssue("t1")
+	issue.Metadata = map[string]any{model.WorkBranchKey: "omp/ab12-title"}
+	for name, s := range agentPanes(t, issue) {
+		for chord, placement := range map[string]model.AgentPlacement{"shift+s": model.AgentSplit, "shift+t": model.AgentTab, "shift+g": model.AgentBackground} {
+			t.Run(name+" "+chord, func(t *testing.T) {
+				got := feed(t, s, key("w"), key(chord))
+				start, ok := startedAgent(got.Cmds)
+				want := model.StartAgent{Placement: placement, IssueUID: "t1", IssueRef: "work#t1", IssueTitle: "Title of t1", ProjectID: 7, ProjectName: "work",
+					Workspace: "/repo", PaneBlock: "24489903521795", Worktree: true, WorkBranch: "omp/ab12-title"}
+				if !ok || len(got.Cmds) != 1 || !reflect.DeepEqual(start, want) {
+					t.Fatalf("cmds %#v, want %#v", got.Cmds, want)
+				}
+			})
+		}
+	}
+}
+
+func TestAStartInAWorktreeSaysWhereTheAgentStarted(t *testing.T) {
+	s := agentPanes(t, agentIssue("t1"))["list"]
+	entry := model.AgentEntry{IssueUID: "t1", IssueRef: "work#t1", Block: "31", Worktree: "/work-worktrees/omp-ab12-x", Branch: "omp/ab12-x", Backend: "git"}
+	for placement, want := range map[model.AgentPlacement]string{
+		model.AgentSplit:      "Started an agent on #t1 in a split, in worktree omp/ab12-x.",
+		model.AgentTab:        "Started an agent on #t1 in a new tab, in worktree omp/ab12-x.",
+		model.AgentBackground: "Started an agent on #t1 in the background, in worktree omp/ab12-x.",
+	} {
+		if got := step(t, s, model.AgentStarted{Placement: placement, IssueRef: "work#t1", Entry: entry}).State.Model.Notice; got != want {
+			t.Errorf("%s: notice %q, want %q", placement, got, want)
+		}
+	}
+	noted := step(t, s, model.AgentStarted{Placement: model.AgentSplit, IssueRef: "work#t1", Entry: entry, Note: "cannot record its branch: boom"})
+	if got := noted.State.Model.Notice; got != "Started an agent on #t1 in a split, in worktree omp/ab12-x. Cannot record its branch: boom." {
+		t.Errorf("notice %q", got)
+	}
+}

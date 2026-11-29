@@ -179,7 +179,8 @@ func TestReplyDraftNamesItsKindAndOffersTheKindKeyAndSendAnyway(t *testing.T) {
 func TestAgentCardEndsInButtonsAndSaysWhenThereAreNoAgents(t *testing.T) {
 	m := model.Model{Cols: 160, Project: model.Project{ID: 7}, Issues: []model.Issue{{UID: "a", QualifiedID: "work#a", Status: "open"}}, SelectedUID: "a"}
 	m = press(m, "w")
-	cardButtons(t, m, agentNew, []button{{"split", "Split"}, {"tab", "Tab"}, {"new-background", "Background"}, {"team", "Start a team…"}}, "")
+	cardButtons(t, m, agentNew, []button{{"split", "Split"}, {"tab", "Tab"}, {"new-background", "Background"}, {"worktree-split", "Split in worktree"}, {"worktree-tab", "Tab in worktree"},
+		{"worktree-background", "Background in worktree"}, {"team", "Start a team…"}}, "")
 	cardButtons(t, m, "layer.agent.foot.end", []button{{"cancel", "Close"}}, "")
 	nodes := pickerNodes(t, m)
 	if _, drawn := nodes[agentNew+".pause"]; drawn {

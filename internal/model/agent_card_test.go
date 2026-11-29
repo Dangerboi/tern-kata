@@ -382,3 +382,53 @@ func TestAFailedInterruptSaysWhy(t *testing.T) {
 		t.Errorf("notice %q", after.Notice)
 	}
 }
+
+func TestTheShiftKeysStartInTheIssueWorktreeWithTheIssuesBranchAndCloseTheCard(t *testing.T) {
+	for name, withAgent := range map[string]bool{"no agents": false, "an agent": true} {
+		for chord, want := range map[string]model.AgentPlacement{"shift+s": model.AgentSplit, "shift+t": model.AgentTab, "shift+g": model.AgentBackground} {
+			m := cardModel()
+			if withAgent {
+				m = cardModel(entry("a", "1", 1))
+			}
+			m.Issues[0].Metadata = map[string]any{model.WorkBranchKey: "omp/ab12-a"}
+			opened, _ := press(m, "w")
+			m, cmds := press(opened, chord)
+			start, ok := agentCmd[model.StartAgent](cmds)
+			if !ok || len(cmds) != 1 || start.Placement != want || !start.Worktree || start.WorkBranch != "omp/ab12-a" || start.IssueUID != "a" || m.TopCard() == model.CardAgent {
+				t.Errorf("%s, w then %s: cmds %#v, card %v; want a worktree start %q on omp/ab12-a with the card closed", name, chord, cmds, m.TopCard(), want)
+			}
+		}
+	}
+}
+
+func TestThePlainStartKeysSendNoWorktreeFlagAndNoBranch(t *testing.T) {
+	m := cardModel()
+	m.Issues[0].Metadata = map[string]any{model.WorkBranchKey: "omp/ab12-a"}
+	opened, _ := press(m, "w")
+	_, cmds := press(opened, "s")
+	if start, ok := agentCmd[model.StartAgent](cmds); !ok || start.Worktree || start.WorkBranch != "" {
+		t.Errorf("cmds %#v", cmds)
+	}
+}
+
+func TestTheShiftKeysAreRefusedOnAClosedIssueLikeThePlainOnes(t *testing.T) {
+	m := cardModel()
+	m.Issues[0].Status = "closed"
+	m.AgentCard = model.AgentCardState{Open: true, IssueUID: "a", IssueRef: "work#a"}
+	for _, chord := range []string{"s", "shift+s", "shift+t", "shift+g"} {
+		after, cmds := press(m, chord)
+		if _, started := agentCmd[model.StartAgent](cmds); started || after.Notice != "Cannot start an agent on work#a: the Issue is closed." {
+			t.Errorf("%s: cmds %#v, notice %q", chord, cmds, after.Notice)
+		}
+	}
+}
+
+func TestTheShiftKeysHaveHelpTextInTheKeyTable(t *testing.T) {
+	for chord, help := range map[string]string{"shift+s": "new agent in a split, in the Issue worktree", "shift+t": "new agent in a tab, in the Issue worktree",
+		"shift+g": "new agent in the background, in the Issue worktree"} {
+		binding, ok := model.LookupBindingForMode(chord, model.ModeAgentCard)
+		if !ok || binding.Help != help {
+			t.Errorf("%s: %+v, %v", chord, binding, ok)
+		}
+	}
+}

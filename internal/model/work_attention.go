@@ -6,6 +6,8 @@ import "strings"
 const (
 	WorkAttentionKey    = "work.attention"
 	WorkAttentionMsgKey = "work.attention_msg"
+	// WorkBranchKey names the branch an Issue's work is on, which the Pane writes when it makes an Issue worktree.
+	WorkBranchKey = "work.branch"
 
 	WorkAttentionNeedsHuman = "needs-human"
 )

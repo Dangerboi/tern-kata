@@ -13,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 	g "go.kenn.io/kata/pkg/client/generated"
 	gitcmd "go.kenn.io/kit/git/cmd"
 	gitremote "go.kenn.io/kit/git/remote"
@@ -221,19 +222,7 @@ func PrimaryCheckoutRoot(ctx context.Context, workspace string) (string, error) 
 		}
 		return workspaceRoot, nil
 	}
-	raw, err := projectGit.Output(ctx, gitRoot, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return "", fmt.Errorf("git rev-parse --git-common-dir: %w", err)
-	}
-	// A submodule's common directory sits inside its parent's .git, so its own top level is the root.
-	super, err := projectGit.Output(ctx, gitRoot, "rev-parse", "--show-superproject-working-tree")
-	if err != nil {
-		return "", fmt.Errorf("git rev-parse --show-superproject-working-tree: %w", err)
-	}
-	if strings.TrimSpace(string(super)) != "" {
-		return gitRoot, nil
-	}
-	return filepath.Dir(filepath.Clean(filepath.FromSlash(strings.TrimSpace(string(raw))))), nil
+	return worktree.PrimaryRoot(ctx, projectGit, gitRoot)
 }
 
 func projectAlias(ctx context.Context, workspaceRoot, gitRoot string) (*g.AliasInput, error) {

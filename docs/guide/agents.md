@@ -14,6 +14,30 @@ Three things help coding agents work with tern-kata: the Agent card, which start
 
 A closed Issue says "Cannot start an agent on #12: the Issue is closed." and opens no card.
 
+`Shift+S`, `Shift+T` and `Shift+G` start the agent in the Issue worktree instead (see [Agents in an Issue worktree](#agents-in-an-issue-worktree)). They sit in the card's "New agent" group as **Split in worktree**, **Tab in worktree** and **Background in worktree**, and a closed Issue refuses them as it refuses `S`, `T` and `G`. The agent's row ends with ` · <branch>` when it runs in a worktree.
+
+### Agents in an Issue worktree
+
+Agents that start with `S`, `T` or `G` share one checkout, so one agent switching branches, stashing or building can break another's work, and your own uncommitted edits sit there too. `Shift+S`, `Shift+T` and `Shift+G` start the agent in the **Issue worktree** instead: a git linked worktree that belongs to the Issue on this host, on a branch of its own.
+
+- **First start.** It makes the worktree and the branch `<teammate>/<short id>-<title slug>`, for example `omp/ab12-worktree-agents`. The teammate is `name` in `agent.toml`, else the program name; the slug is the Issue's title as lowercase ASCII letters, digits and single hyphens, cut at a word boundary near 30 characters. A name that git's ref-format check rejects refuses the start with git's reason.
+- **Where it starts from.** The branch starts at the commit the Issue's checkout has checked out and tracks that checkout's branch as its upstream, so `git status` in the worktree says how far ahead it is. Your uncommitted edits stay in the checkout.
+- **Where it lives.** `<parent of the primary checkout>/<primary checkout name>-worktrees/<branch with / as ->`, beside the primary checkout. An absolute `worktree_dir` in `agent.toml` (top level or per Project; the Project's wins) replaces the `<parent>/<name>-worktrees` part.
+- **The kata binding.** The Pane copies `.kata.toml` and `.kata.local.toml` into the new worktree when git does not track them and the worktree has none yet (a copy a git hook made stays), so the agent's `kata` commands find the Project. A Binding in a subfolder of the repository starts the agent in the same subfolder of the worktree.
+- **Later starts.** A later `Shift` start on the Issue uses the worktree that has the Issue's `work.branch` checked out. A branch of the derived name that exists without a worktree gets a new worktree. Two Panes starting at once end with one worktree.
+- **The Issue and the Notice.** The Pane writes `work.branch` on the Issue; if that write fails the agent still starts and the Notice adds "cannot record its branch: <reason>". The Notice says where the agent started: "Started an agent on #12 in a split, in worktree omp/ab12-…" (or "in a new tab", "in the background").
+- **What the agent is told.** Its prompt gains a worktree section: the path, the branch, the upstream and the checkout that has the upstream checked out. It must never switch branches, or stash, reset or clean that checkout; the tree is fresh, so ignored files are absent and it runs the project's setup when it needs to; and other agents on the Issue may share the worktree. A start without a worktree gets the prompt it always had.
+
+A start is refused, with "Cannot start an agent on #12: <reason>." and nothing made, when:
+
+- the Issue's checkout has a detached HEAD ("the checkout has no branch checked out");
+- the folder is not in a git repository, or `git` is not on `PATH`;
+- the branch name is not a valid git branch name;
+- `git worktree add` fails (its error is the reason); or
+- the kata route check refuses, which runs on the Issue's checkout before anything is made.
+
+A start that fails after it made the worktree (the prompt, the launch or `agents.json`) removes that worktree, and its branch when that start made it; a worktree that was already there stays. See [ADR-0019](../adr/0019-worktree-agents-merge-their-own-branch.md) for the design.
+
 ### Interrupting and stopping an agent
 
 `I` interrupts the selected agent's current turn, as Escape does in its block (omp keeps a turn running on `Ctrl+C`): the Pane types Escape into the block with `tern send`, the block and the conversation stay, and the badge reads idle once the turn ends. Use it when an agent is on the wrong path, then message the correction: the card stays open, so `M` or `X` can follow at once. It is off, with the reason in a tooltip and a Notice, for an agent that is not omp.
@@ -33,16 +57,18 @@ name = "builder"          # optional; the teammate its Attention requests carry,
 command = ["omp"]         # optional argv; the Pane appends @<prompt file>, so it must accept omp's @file message
 forward_comments = true   # optional, default false; tell the agent of a person's comment on its Issue (see Comments from people)
 message_from = ["dana-laptop"]   # optional list of actors besides the agent's own whose messages it acts on (see Who may message an agent)
+worktree_dir = "/home/me/worktrees"   # optional, an absolute directory; where git Issue worktrees go, default <repository>-worktrees beside the repository
 [projects.tern-kata]      # optional, by Project name; overrides the values above
 actor = "..."
 name = "..."
 command = ["omp", "--model", "opus"]
 forward_comments = false   # a boolean; overrides the top-level value for this Project
 message_from = []          # a list of actors; overrides the top-level list for this Project, an empty list included
+worktree_dir = "/home/me/worktrees"   # an absolute directory; where git Issue worktrees go (see Agents in an Issue worktree)
 checkout = "/home/me/Code/tern-kata"   # an absolute directory
 ```
 
-An unknown key, a `host` that is empty or sits inside a Project table, a `forward_comments` that is not a boolean, a `message_from` that is not a list of actors (an actor is not empty and holds no comma or space), a relative `checkout` or an empty `command` refuses the start and shows the error. The Pane remembers the agents it started in `agents.json` in its state folder and forgets the ones whose block has closed; an entry keeps the agent's `message_from` too.
+An unknown key, a `host` that is empty or sits inside a Project table, a `forward_comments` that is not a boolean, a `message_from` that is not a list of actors (an actor is not empty and holds no comma or space), a relative `checkout` or `worktree_dir` or an empty `command` refuses the start and shows the error. The Pane remembers the agents it started in `agents.json` in its state folder and forgets the ones whose block has closed; an entry keeps the agent's `message_from` too.
 
 Each agent the Pane starts also gets an **Agent record**: one metadata key, `tern-kata.agent.<host id>-<block id>`, on its Issue, holding its address, host name, host id, block, name, actor, start time, why it has no address (if it has none) and its `message_from`. It lets a Pane on another machine find the agent. The host id is made once, at random, in `host-id` in the state folder; `host` only changes the name shown beside it, so two machines with the same name never delete each other's records. Do not copy tern-kata's state folder to another machine: the copy carries the same host id, and the two machines then delete each other's records. Delete `host-id` on the copy; an empty `host-id` is made again. The record goes when the agent exits, its block closes, you stop it or its Background run ends; at start the Pane also writes the record of an agent that has none and removes records of its own host id that no agent matches or whose agent exited, on the open Issues of the workspace's Project and the Issues of its agents (not the whole daemon), and never touches another host's. When another host's record already holds an agent's address, the agent publishes no record and stays local. Its Agent card row then ends with "not published: <host> already uses its address", naming the host that holds it.
 

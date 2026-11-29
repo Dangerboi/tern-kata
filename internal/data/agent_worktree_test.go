@@ -1,0 +1,431 @@
+package data
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Dangerboi/tern-kata/internal/model"
+)
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=Dana", "-c", "user.email=dana@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// gitRepoAt makes dir a repository on main with one commit, holding README.md and sub/file.txt. Files already in dir (a Project's
+// .kata.toml) stay untracked.
+func gitRepoAt(t *testing.T, dir string) {
+	t.Helper()
+	gitOutput(t, dir, "init", "-q", "-b", "main")
+	for _, name := range []string{"README.md", filepath.Join("sub", "file.txt")} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("demo\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitOutput(t, dir, "add", name)
+	}
+	gitOutput(t, dir, "commit", "-q", "-m", "first")
+}
+
+// worktreeRepo is a git repository named demo in a folder of its own, so its worktrees land beside it.
+func worktreeRepo(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "demo")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRepoAt(t, repo)
+	return repo
+}
+
+func plainRoute(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"KATA_HOME", "KATA_SERVER", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE"} {
+		t.Setenv(name, "")
+	}
+}
+
+// worktreeStart is a Shift+S start on demo#ab12 in workspace.
+func worktreeStart(workspace string) model.StartAgent {
+	return model.StartAgent{Placement: model.AgentSplit, IssueUID: "U1", IssueRef: "demo#ab12", IssueTitle: "Fix it", ProjectName: "demo",
+		Workspace: workspace, PaneBlock: "7", Actor: "dana", Worktree: true}
+}
+
+const worktreeBranch = "omp/ab12-fix-it"
+
+// splitReplies answers the split with block 31 and a close with nothing.
+func splitReplies() map[string]func() ([]byte, error) {
+	return map[string]func() ([]byte, error){"split": ternOut(`{"session": 1, "tab": 2, "block": 31}`), "close": ternOut("")}
+}
+
+func worktreesOf(t *testing.T, repo string) int {
+	t.Helper()
+	return strings.Count(gitOutput(t, repo, "worktree", "list", "--porcelain"), "worktree ")
+}
+
+func branchesLike(t *testing.T, repo, pattern string) string {
+	t.Helper()
+	return gitOutput(t, repo, "branch", "--list", pattern)
+}
+
+func TestAShiftStartMakesTheIssueWorktreeAndStartsTheAgentInIt(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, ".kata.toml"), []byte("project = \"demo\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := ternScript(g, splitReplies())
+	got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+	if got.Err != nil || got.Note != "" {
+		t.Fatalf("start: %+v", got)
+	}
+	path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-fix-it")
+	e := got.Entry
+	if e.Worktree != path || e.Branch != worktreeBranch || e.Backend != "git" {
+		t.Fatalf("entry %+v", e)
+	}
+	if len(*calls) != 1 || !slices.Equal((*calls)[0][:6], []string{"split", "7", "right", "--cwd", path, "--json"}) {
+		t.Errorf("tern ran %q", *calls)
+	}
+	if text, err := os.ReadFile(filepath.Join(path, ".kata.toml")); err != nil || string(text) != "project = \"demo\"\n" {
+		t.Errorf("the binding in the worktree: %q, %v", text, err)
+	}
+	if upstream := gitOutput(t, path, "rev-parse", "--abbrev-ref", "@{u}"); upstream != "main" {
+		t.Errorf("upstream %q", upstream)
+	}
+	prompt, err := os.ReadFile(e.PromptFile)
+	section := "- Worktree: `" + path + "`\n- Branch: `" + worktreeBranch + "`, tracking `main`\n- The checkout that has `main` checked out: `" + repo + "`"
+	if err != nil || !strings.Contains(string(prompt), "# Your worktree") || !strings.Contains(string(prompt), section) {
+		t.Errorf("prompt %q, %v", prompt, err)
+	}
+	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || stored[0] != e {
+		t.Errorf("agents.json %+v, %v", stored, err)
+	}
+}
+
+func TestAPlainStartDoesNotMakeAWorktree(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	repo := worktreeRepo(t)
+	calls := ternScript(g, splitReplies())
+	cmd := worktreeStart(repo)
+	cmd.Worktree = false
+	got := as[model.AgentStarted](t, run(t, g, cmd))
+	if got.Err != nil || got.Entry.Worktree != "" || got.Entry.Branch != "" || got.Entry.Backend != "" {
+		t.Fatalf("start: %+v", got)
+	}
+	if !slices.Equal((*calls)[0][3:5], []string{"--cwd", repo}) {
+		t.Errorf("tern ran %q", (*calls)[0])
+	}
+	if n := worktreesOf(t, repo); n != 1 {
+		t.Errorf("%d worktrees", n)
+	}
+	if prompt, _ := os.ReadFile(got.Entry.PromptFile); strings.Contains(string(prompt), "worktree") {
+		t.Errorf("the prompt speaks of a worktree:\n%s", prompt)
+	}
+}
+
+func TestALaterShiftStartOnTheSameIssueUsesTheSameWorktree(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	repo := worktreeRepo(t)
+	ternScript(g, splitReplies())
+	first := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+	again := worktreeStart(repo)
+	again.WorkBranch = worktreeBranch
+	second := as[model.AgentStarted](t, run(t, g, again))
+	if first.Err != nil || second.Err != nil {
+		t.Fatal(first.Err, second.Err)
+	}
+	if second.Entry.Worktree != first.Entry.Worktree || second.Entry.Branch != worktreeBranch {
+		t.Errorf("second %+v, first %+v", second.Entry, first.Entry)
+	}
+	if n := worktreesOf(t, repo); n != 2 {
+		t.Errorf("%d worktrees, want the checkout and one", n)
+	}
+}
+
+func TestAShiftStartInASubfolderOfTheRepositoryStartsInThatSubfolderOfTheWorktree(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	repo := worktreeRepo(t)
+	calls := ternScript(g, splitReplies())
+	got := as[model.AgentStarted](t, run(t, g, worktreeStart(filepath.Join(repo, "sub"))))
+	if got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-fix-it")
+	if (*calls)[0][4] != filepath.Join(path, "sub") || got.Entry.Worktree != path {
+		t.Errorf("tern ran %q, entry %+v", (*calls)[0], got.Entry)
+	}
+}
+
+func TestAShiftStartThatGitCannotHostIsRefusedAndMakesNothing(t *testing.T) {
+	plainRoute(t)
+	detached := worktreeRepo(t)
+	gitOutput(t, detached, "checkout", "-q", "--detach")
+	for name, c := range map[string]struct{ workspace, reason string }{
+		"detached HEAD":      {detached, "the checkout has no branch checked out"},
+		"outside git":        {t.TempDir(), "not a git repository"},
+		"a folder that went": {filepath.Join(t.TempDir(), "gone"), "a worktree needs the folder"},
+	} {
+		g, dirs := agentGateway(t)
+		g.runTern = func(context.Context, []string) ([]byte, error) { t.Error("tern was asked"); return nil, nil }
+		got := as[model.AgentStarted](t, run(t, g, worktreeStart(c.workspace)))
+		if got.Err == nil || !strings.Contains(got.Err.Error(), c.reason) {
+			t.Errorf("%s: error %v, want %q", name, got.Err, c.reason)
+		}
+		if left, _ := os.ReadDir(filepath.Join(dirs.State, AgentPromptsFolder)); len(left) != 0 {
+			t.Errorf("%s: prompt files left: %v", name, left)
+		}
+		if stored, _ := ReadAgents(filepath.Join(dirs.State, AgentsFile)); len(stored) != 0 {
+			t.Errorf("%s: entries left: %v", name, stored)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(detached), "demo-worktrees")); !os.IsNotExist(err) {
+		t.Errorf("a folder for worktrees was made: %v", err)
+	}
+}
+
+func TestAShiftStartTheKataRouteRefusesMakesNoWorktreeAndNoBranch(t *testing.T) {
+	home := catalogHome(t, "[[daemon]]\nname = \"work\"\nurl = \"https://kata.example\"\ntoken_env = \"WORK_TOKEN\"\n")
+	routeEnv(t, map[string]string{"KATA_HOME": home})
+	g, dirs := agentGateway(t)
+	g.current = "work"
+	g.runTern = func(context.Context, []string) ([]byte, error) { t.Error("tern was asked"); return nil, nil }
+	writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "")
+	repo := worktreeRepo(t)
+	got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+	if got.Err == nil || !strings.Contains(got.Err.Error(), "WORK_TOKEN") {
+		t.Fatalf("err = %v", got.Err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(repo), "demo-worktrees")); !os.IsNotExist(err) {
+		t.Errorf("a folder for worktrees was made: %v", err)
+	}
+	if left := branchesLike(t, repo, "omp/*"); left != "" {
+		t.Errorf("a branch was made: %q", left)
+	}
+}
+
+// worktreeFailures are the steps after the worktree that can fail a start.
+var worktreeFailures = map[string]func(t *testing.T, g *Gateway, dirs string){
+	"tern": func(t *testing.T, g *Gateway, _ string) {
+		g.runTern = func(context.Context, []string) ([]byte, error) {
+			return []byte("tern: no such block\n"), errors.New("exit status 1")
+		}
+	},
+	"agents.json": func(t *testing.T, g *Gateway, state string) {
+		ternScript(g, splitReplies())
+		if err := os.MkdirAll(filepath.Join(state, AgentsFile), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	},
+	"the prompt": func(t *testing.T, g *Gateway, state string) {
+		g.runTern = func(context.Context, []string) ([]byte, error) { t.Error("tern was asked"); return nil, nil }
+		// A file where the prompts folder belongs makes the prompt file's write fail.
+		if err := os.WriteFile(filepath.Join(state, AgentPromptsFolder), []byte("in the way"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	},
+}
+
+func TestAStartThatFailsAfterMakingTheWorktreeRemovesItAndItsBranch(t *testing.T) {
+	plainRoute(t)
+	for name, fail := range worktreeFailures {
+		t.Run(name, func(t *testing.T) {
+			g, dirs := agentGateway(t)
+			repo := worktreeRepo(t)
+			fail(t, g, dirs.State)
+			got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+			if got.Err == nil {
+				t.Fatal("the start succeeded")
+			}
+			if n := worktreesOf(t, repo); n != 1 {
+				t.Errorf("%d worktrees left", n)
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-fix-it")); !os.IsNotExist(err) {
+				t.Errorf("the worktree folder is still there: %v", err)
+			}
+			if left := branchesLike(t, repo, "omp/*"); left != "" {
+				t.Errorf("the branch is still there: %q", left)
+			}
+		})
+	}
+}
+
+func TestAFailedStartKeepsABranchItDidNotMakeAndAWorktreeThatWasThere(t *testing.T) {
+	plainRoute(t)
+	t.Run("a branch that was there", func(t *testing.T) {
+		g, dirs := agentGateway(t)
+		repo := worktreeRepo(t)
+		gitOutput(t, repo, "branch", worktreeBranch)
+		worktreeFailures["tern"](t, g, dirs.State)
+		if got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); got.Err == nil {
+			t.Fatal("the start succeeded")
+		}
+		if n := worktreesOf(t, repo); n != 1 {
+			t.Errorf("%d worktrees left", n)
+		}
+		if left := branchesLike(t, repo, "omp/*"); left == "" {
+			t.Error("the branch that was there went with the failed start")
+		}
+	})
+	t.Run("a worktree that was there", func(t *testing.T) {
+		g, dirs := agentGateway(t)
+		repo := worktreeRepo(t)
+		ternScript(g, splitReplies())
+		if got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); got.Err != nil {
+			t.Fatal(got.Err)
+		}
+		worktreeFailures["tern"](t, g, dirs.State)
+		again := worktreeStart(repo)
+		again.WorkBranch = worktreeBranch
+		if got := as[model.AgentStarted](t, run(t, g, again)); got.Err == nil {
+			t.Fatal("the second start succeeded")
+		}
+		if n := worktreesOf(t, repo); n != 2 {
+			t.Errorf("%d worktrees, want the checkout and the one that was there", n)
+		}
+		if left := branchesLike(t, repo, "omp/*"); left == "" {
+			t.Error("the branch went with a failed start that reused its worktree")
+		}
+	})
+}
+
+func TestAWorktreeDirOfAgentTomlReplacesTheFolderBesideTheCheckoutAndTheProjectsWins(t *testing.T) {
+	plainRoute(t)
+	top, project := t.TempDir(), t.TempDir()
+	for name, c := range map[string]struct{ toml, folder string }{
+		"top level": {"worktree_dir = '" + top + "'\n", top},
+		"a Project": {"worktree_dir = '" + top + "'\n[projects.demo]\nworktree_dir = '" + project + "'\n", project},
+	} {
+		g, dirs := agentGateway(t)
+		writeAgentFile(t, filepath.Join(dirs.Config, AgentConfigFile), c.toml)
+		repo := worktreeRepo(t)
+		ternScript(g, splitReplies())
+		got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+		if got.Err != nil {
+			t.Fatalf("%s: %v", name, got.Err)
+		}
+		if want := filepath.Join(c.folder, "omp-ab12-fix-it"); got.Entry.Worktree != want {
+			t.Errorf("%s: worktree %q, want %q", name, got.Entry.Worktree, want)
+		}
+	}
+}
+
+func TestARelativeWorktreeDirIsRefusedNamingItsKeyByEveryStartAndTheEditor(t *testing.T) {
+	plainRoute(t)
+	for key, text := range map[string]string{
+		"worktree_dir":               "worktree_dir = \"worktrees\"\n",
+		"projects.demo.worktree_dir": "worktree_dir = \"/abs\"\n[projects.demo]\nworktree_dir = \"worktrees\"\n",
+	} {
+		if err := CheckAgentConfig(text); err == nil || !strings.Contains(err.Error(), key+": ") {
+			t.Errorf("the editor's check of %q: %v, want an error naming %s", text, err, key)
+		}
+		g, dirs := agentGateway(t)
+		writeAgentFile(t, filepath.Join(dirs.Config, AgentConfigFile), text)
+		g.runTern = func(context.Context, []string) ([]byte, error) { t.Error("tern was asked"); return nil, nil }
+		for _, worktree := range []bool{false, true} {
+			cmd := worktreeStart(worktreeRepo(t))
+			cmd.Worktree = worktree
+			if got := as[model.AgentStarted](t, run(t, g, cmd)); got.Err == nil || !strings.Contains(got.Err.Error(), key+": ") {
+				t.Errorf("worktree=%v: a start with %q: %v, want an error naming %s", worktree, text, got.Err, key)
+			}
+		}
+	}
+	if err := CheckAgentConfig("worktree_dir = \"/abs/worktrees\"\n[projects.demo]\nworktree_dir = \"/other\"\n"); err != nil {
+		t.Errorf("absolute folders: %v", err)
+	}
+}
+
+func TestAnAgentEntryWithoutAWorktreeWritesNoWorktreeKeysAndOlderEntriesStillRead(t *testing.T) {
+	plain, err := json.Marshal(model.AgentEntry{Block: "31"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"worktree", "branch", "backend"} {
+		if strings.Contains(string(plain), `"`+key+`"`) {
+			t.Errorf("an entry with no worktree writes %s: %s", key, plain)
+		}
+	}
+	var old model.AgentEntry
+	if err := json.Unmarshal([]byte(`{"issue_uid":"U1","issue_ref":"demo#ab12","block":"31","prompt_file":"p","pane_block":"7","background":false,"open":false}`), &old); err != nil || old.Branch != "" {
+		t.Errorf("an entry written before the worktree keys: %+v, %v", old, err)
+	}
+	in := model.AgentEntry{Block: "31", Worktree: "/w", Branch: "omp/x", Backend: "git"}
+	text, _ := json.Marshal(in)
+	var out model.AgentEntry
+	if err := json.Unmarshal(text, &out); err != nil || out != in {
+		t.Errorf("round trip %+v, %v", out, err)
+	}
+}
+
+// branchFixture is a recordFixture whose workspace is a git repository, so a Shift start makes a worktree beside it.
+func branchFixture(t *testing.T) *recordFixture {
+	t.Helper()
+	f := newRecordFixture(t, "")
+	gitRepoAt(t, f.work)
+	return f
+}
+
+func (f *recordFixture) shiftStart(t *testing.T, workBranch string, projectID int64) model.AgentStarted {
+	t.Helper()
+	return as[model.AgentStarted](t, run(t, f.gateway, model.StartAgent{Placement: model.AgentSplit, IssueUID: f.uid, IssueRef: "demo#ab12", IssueTitle: "Agent at work",
+		ProjectID: projectID, ProjectName: "demo", Workspace: f.work, PaneBlock: "7", Actor: "dana", Worktree: true, WorkBranch: workBranch}))
+}
+
+func TestAShiftStartWritesTheBranchOnTheIssueThroughTheMetadataPatch(t *testing.T) {
+	f := branchFixture(t)
+	got := f.shiftStart(t, "", f.project.ID)
+	if got.Err != nil || got.Note != "" {
+		t.Fatalf("start: %+v", got)
+	}
+	const branch = "omp/ab12-agent-at-work"
+	if got.Entry.Branch != branch {
+		t.Errorf("entry %+v", got.Entry)
+	}
+	issue := issueFixture{kata: f.kata}.issue(t, f.uid)
+	if recorded, _ := issue.Metadata[model.WorkBranchKey].(string); recorded != branch {
+		t.Errorf("work.branch is %v on the Issue", issue.Metadata[model.WorkBranchKey])
+	}
+	// The next start finds the worktree by the branch the Issue names.
+	again := f.shiftStart(t, branch, f.project.ID)
+	if again.Err != nil || again.Note != "" || again.Entry.Worktree != got.Entry.Worktree {
+		t.Errorf("second start %+v, first %+v", again, got.Entry)
+	}
+}
+
+func TestAWorkBranchThatCannotBeWrittenIsANoteNotARefusal(t *testing.T) {
+	f := branchFixture(t)
+	// No Project of this id: the metadata patch fails.
+	got := f.shiftStart(t, "", f.project.ID+1000)
+	if got.Err != nil {
+		t.Fatalf("the start was refused: %v", got.Err)
+	}
+	if !strings.Contains(got.Note, "cannot record its branch: ") || got.Entry.Branch == "" {
+		t.Errorf("note %q, entry %+v", got.Note, got.Entry)
+	}
+	if issue := (issueFixture{kata: f.kata}).issue(t, f.uid); issue.Metadata[model.WorkBranchKey] != nil {
+		t.Errorf("work.branch is %v", issue.Metadata[model.WorkBranchKey])
+	}
+}
