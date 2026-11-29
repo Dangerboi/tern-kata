@@ -297,8 +297,8 @@ func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
 		}
 	case model.UndoBody:
 		// The body text is what the undo overwrites; a write to another field moves the revision without touching it.
-		// shortcut: check-then-write, so a body edit landing between this check and the write is overwritten (kata v0.21's
-		// edit-issue honours no If-Match); upgrade when it does.
+		// shortcut: on kata v0.21 to v0.23 this is check-then-write, so a body edit landing between this check and the write is
+		// overwritten (their edit-issue takes no content revision); v0.24 and later refuse the write instead (see editBody).
 		if i.Body != e.After.Body {
 			return "issue body changed since the action"
 		}
@@ -531,9 +531,24 @@ func laneSteps(action model.Action, labels []string) []laneStep {
 	return steps
 }
 
+// editBody writes body over the Issue's text, which the caller read at content revision seen and found equal to e.After.Body. kata's
+// content revision also moves on a title edit, so a refused write is read again: while the body is still what the undo expects,
+// it is written once more at the new revision, and a changed body is returned as the revision conflict.
 func (c *Client) editBody(ctx context.Context, e model.UndoEntry, body string, seen int64) (issueWrite, error) {
 	actor := e.Actor
-	r, err := c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor, ExpectedContentRevision: c.contentGuard(seen)}})
+	edit := func(revision int64) (*g.EditIssueResp, error) {
+		return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
+	}
+	r, err := edit(seen)
+	if revisionConflict(err) {
+		now, readErr := c.showIssue(ctx, e.ProjectID, e.UID)
+		if readErr != nil {
+			return issueWrite{}, readErr
+		}
+		if now.Issue.Body == e.After.Body {
+			r, err = edit(now.Issue.ContentRevision)
+		}
+	}
 	if err != nil {
 		return issueWrite{}, err
 	}

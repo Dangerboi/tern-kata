@@ -620,6 +620,39 @@ func TestUndoOfABodyEditIsGuardedByTheBodyText(t *testing.T) {
 	}
 }
 
+func TestUndoOfABodyEditGoesThroughWhenOnlyTheTitleChangesBetweenReadAndWrite(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Written once")
+	base := f.detail(uid).Issue.Body
+	e := f.bodyEdit(uid, base, "mine")
+
+	f.kata.rivalPatchOnce(t, func() {
+		f.rival(uid, func(c *Client) {
+			if _, err := c.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(f.project.ID), Ref: uid}, Body: &g.EditIssueBody{Title: ptr("Their title"), Actor: ptr("rival")}}); err != nil {
+				t.Error(err)
+			}
+		})
+	})
+	f.restores(e)
+	if issue := f.detail(uid).Issue; issue.Body != base || issue.Title != "Their title" {
+		t.Fatalf("body %q title %q, want the body back and the rival's title kept", issue.Body, issue.Title)
+	}
+}
+
+func TestUndoOfABodyEditRefusesWhenTheBodyChangesBetweenReadAndWrite(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Written once")
+	e := f.bodyEdit(uid, f.detail(uid).Issue.Body, "mine")
+
+	f.kata.rivalPatchOnce(t, func() { f.rivalBody(uid, "theirs") })
+	if got := f.undo(e); got.Result != model.UndoConflict || got.Conflict != "issue body changed since the action" {
+		t.Fatalf("undo %+v, want the body conflict", got)
+	}
+	if body := f.detail(uid).Issue.Body; body != "theirs" {
+		t.Fatalf("body %q, want the rival's kept", body)
+	}
+}
+
 func TestUndoOfALabelEditIsGuardedByTheLabel(t *testing.T) {
 	f := newUndoFixture(t)
 	uid := f.issue("Tagged")

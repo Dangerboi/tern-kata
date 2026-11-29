@@ -57,10 +57,23 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 		}
 		_, werr = c.CreateCommentWithResponse(ctx, &g.CreateCommentRequestOptions{PathParams: &g.CreateCommentPath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: body, Header: &g.CreateCommentHeaders{IdempotencyKey: idempotencyKey(cmd.Key)}})
 	} else {
+		edit := func(revision int64) (*g.EditIssueResp, error) {
+			return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
+		}
 		var edited *g.EditIssueResp
-		edited, werr = c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor, ExpectedContentRevision: c.contentGuard(current.JSON200.Issue.ContentRevision)}})
+		edited, werr = edit(current.JSON200.Issue.ContentRevision)
 		if revisionConflict(werr) {
-			return c.draftConflict(ctx, cmd.UID)
+			// The content revision moves on a title edit as well as a body edit: only a changed body is the Draft's conflict.
+			again, err := c.ShowIssueWithResponse(ctx, &g.ShowIssueRequestOptions{PathParams: &g.ShowIssuePath{ProjectID: cmd.ProjectID, Ref: cmd.UID}})
+			if err != nil {
+				return nil, daemonError(err)
+			}
+			if again.JSON200.Issue.Body != cmd.BaseText {
+				return c.draftConflict(ctx, cmd.UID)
+			}
+			if edited, werr = edit(again.JSON200.Issue.ContentRevision); revisionConflict(werr) {
+				return c.draftConflict(ctx, cmd.UID)
+			}
 		}
 		var res issueWrite
 		if werr == nil {
