@@ -39,6 +39,11 @@ func (g *Gateway) ternOutput(ctx context.Context, timeout time.Duration, args []
 // ternCommand runs one tern command with run and returns its stdout. A failure carries what the command printed, stderr first:
 // Tern's own words say why. timeout bounds the command when it is above zero.
 func ternCommand(ctx context.Context, run func(context.Context, []string) ([]byte, error), timeout time.Duration, args []string) ([]byte, error) {
+	return programCommand(ctx, "tern", run, timeout, args)
+}
+
+// programCommand is ternCommand for any program, named name in the deadline's error.
+func programCommand(ctx context.Context, name string, run func(context.Context, []string) ([]byte, error), timeout time.Duration, args []string) ([]byte, error) {
 	caller := ctx
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -50,7 +55,7 @@ func ternCommand(ctx context.Context, run func(context.Context, []string) ([]byt
 		return out, nil
 	}
 	if timeout > 0 && caller.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return out, fmt.Errorf("the tern command did not answer within %s: %w", timeout, context.DeadlineExceeded)
+		return out, fmt.Errorf("the %s command did not answer within %s: %w", name, timeout, context.DeadlineExceeded)
 	}
 	text := string(bytes.TrimSpace(out))
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {

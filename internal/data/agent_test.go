@@ -175,6 +175,8 @@ func agentGateway(t *testing.T) (*Gateway, worker.Dirs) {
 	g := NewGateway(nil)
 	g.workerDirs = func() (worker.Dirs, error) { return dirs, nil }
 	g.now = func() time.Time { return time.Date(2026, 10, 29, 12, 0, 7, 0, time.UTC) }
+	// A start makes git worktrees unless a test puts ovnfs on the PATH with a fake runner; the machine's own ovnfs is never run.
+	g.ovnfsOnPath = func() bool { return false }
 	return g, dirs
 }
 
@@ -543,6 +545,9 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 	in := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-ab12-fix-the-crash-now", Branch: "omp/ab12-fix-the-crash-now",
 		Upstream: "main", Checkout: "/work/demo"}
 	check("testdata/agent_prompt_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in))
+	checkout := &worktree.Result{Backend: worktree.BackendOvnfs, Name: "demo-omp-ab12-fix-the-crash-now", Path: "/home/dana/checkouts/demo-omp-ab12-fix-the-crash-now",
+		Branch: "omp/ab12-fix-the-crash-now", Upstream: "main", Checkout: "/work/demo"}
+	check("testdata/agent_prompt_ovnfs_checkout.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, checkout))
 	nested := *in
 	nested.OvnfsName, nested.OvnfsFolder = "demo-main", "/home/dana/Code/demo"
 	check("testdata/agent_prompt_worktree_ovnfs.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested))

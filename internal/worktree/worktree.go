@@ -1,6 +1,6 @@
 // Package worktree makes and finds the Issue worktree: a working tree that belongs to one Issue on this host, on the Issue's own
 // branch. A Backend does the work for one kind of tree; the gateway calls only this package and never runs git for worktrees
-// itself. The git backend makes a git linked worktree.
+// itself. The git backend makes a git linked worktree, the ovnfs backend an ovnfs checkout, and Auto picks one per start.
 package worktree
 
 import (
@@ -9,15 +9,18 @@ import (
 	"strings"
 )
 
-// BackendGit names the Result of the git backend.
-const BackendGit = "git"
+// BackendGit and BackendOvnfs name the Result of each backend.
+const (
+	BackendGit   = "git"
+	BackendOvnfs = "ovnfs"
+)
 
 // Request is what Ensure needs to find or make the Issue worktree for a start.
 type Request struct {
 	// Dir is where the agent would start without a worktree: the Issue's checkout, or a folder inside it (the Binding's).
 	Dir string
-	// ShortID and Title are the Issue's, which name its branch.
-	ShortID, Title string
+	// ShortID and Title are the Issue's, which name its branch; Project is its Project's name, which names an ovnfs checkout.
+	ShortID, Title, Project string
 	// Teammate is the first part of the branch name: agent.toml's name, else the program's name.
 	Teammate string
 	// WorkBranch is the Issue's `work.branch` as the Pane last read it, "" when the Issue has none. It decides which worktree is
@@ -26,6 +29,9 @@ type Request struct {
 	// WorktreeDir is agent.toml's worktree_dir, an absolute folder that replaces `<primary checkout>-worktrees` beside the primary
 	// checkout; "" for the default.
 	WorktreeDir string
+	// GitOnly is agent.toml's `isolation = "worktree"`: a worktree this start makes is a git one even where ovnfs is on the PATH. A
+	// worktree the Issue has already, of either kind, is used as it is.
+	GitOnly bool
 }
 
 // Result is the Issue worktree a start uses.
@@ -35,6 +41,8 @@ type Result struct {
 	// repository.
 	Path, StartDir string
 	Branch         string
+	// Name is the name of the ovnfs checkout, "" for a git worktree.
+	Name string
 	// Upstream is the branch the Issue's checkout had checked out; Branch tracks it. Checkout is the folder that has it checked
 	// out, the top of the Issue's checkout.
 	Upstream, Checkout string
@@ -81,6 +89,9 @@ var ErrNoWorktree = errors.New("the Issue has no worktree on this host")
 // `work.branch`, which finds it. An empty WorkBranch finds none.
 type Lookup struct {
 	Dir, WorkBranch string
+	// Project is the Issue's Project's name, which finds an ovnfs checkout by its name; "" when the caller has only the worktree's folder
+	// in Dir, which finds one by its path.
+	Project string
 }
 
 // Status is what the Agent card says of an Issue worktree. Ahead counts the commits the branch has that its upstream lacks;

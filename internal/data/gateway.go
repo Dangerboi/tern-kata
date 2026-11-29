@@ -57,8 +57,11 @@ type Gateway struct {
 
 	workerDirs func() (worker.Dirs, error)
 	runTern    func(context.Context, []string) ([]byte, error)
-	// runOvnfs runs ovnfs, which names the folder an ovnfs checkout was made from; it fails with exec.ErrNotFound when ovnfs is not on the PATH.
+	// runOvnfs runs ovnfs with the arguments it is given; it fails with exec.ErrNotFound when ovnfs is not on the PATH. Callers go
+	// through ovnfsOutput, which adds `--json` and a deadline.
 	runOvnfs func(context.Context, []string) ([]byte, error)
+	// ovnfsOnPath says ovnfs is on the Pane's PATH, which decides the backend of a new Issue worktree.
+	ovnfsOnPath func() bool
 	// worktrees makes and finds the Issue worktrees of the agents that start in one.
 	worktrees worktree.Backend
 
@@ -79,8 +82,11 @@ type Gateway struct {
 }
 
 func NewGateway(locate Locator) *Gateway {
-	return &Gateway{locate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern, runOvnfs: execOvnfs, worktrees: worktree.NewGit(),
+	g := &Gateway{locate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern, runOvnfs: execOvnfs, ovnfsOnPath: ovnfsOnPath,
 		openFile: openFile, cacheDir: attachmentCacheDir, downloadsDir: downloadsDir, changelog: ternkata.Changelog}
+	git := worktree.NewGit()
+	g.worktrees = worktree.Auto{Git: git, Ovnfs: worktree.NewOvnfs(git, g.ovnfsOutput), OnPath: func() bool { return g.ovnfsOnPath() }}
+	return g
 }
 
 // HostName is this machine's host name, or empty when the OS can't say; the program reads it once and hands it to the model and the Gateway.

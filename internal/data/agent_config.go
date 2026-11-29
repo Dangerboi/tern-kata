@@ -29,6 +29,7 @@ import (
 //	name = "..."
 //	command = ["omp", "--model", "opus"]
 //	worktree_dir = "/home/me/worktrees"
+//	isolation = "worktree"
 //	checkout = "/home/me/Code/tern-kata"
 const AgentConfigFile = "agent.toml"
 
@@ -44,8 +45,10 @@ type AgentConfig struct {
 	// MessageFrom lists the actors, besides the agent's own, whose messages the agent acts on; unset and empty are none.
 	MessageFrom []string `toml:"message_from"`
 	// WorktreeDir is where git worktrees go, an absolute folder; unset is `<primary checkout>-worktrees` beside the primary checkout.
-	WorktreeDir string                  `toml:"worktree_dir"`
-	Projects    map[string]AgentProject `toml:"projects"`
+	WorktreeDir string `toml:"worktree_dir"`
+	// Isolation is `auto` (the default) or `worktree`; see AgentSettings.GitWorktrees.
+	Isolation string                  `toml:"isolation"`
+	Projects  map[string]AgentProject `toml:"projects"`
 }
 
 type AgentProject struct {
@@ -58,6 +61,21 @@ type AgentProject struct {
 	MessageFrom []string `toml:"message_from"`
 	// WorktreeDir overrides the top-level folder when set.
 	WorktreeDir string `toml:"worktree_dir"`
+	// Isolation overrides the top-level value when set.
+	Isolation string `toml:"isolation"`
+}
+
+// The values of `isolation`.
+const (
+	IsolationAuto     = "auto"
+	IsolationWorktree = "worktree"
+)
+
+func checkIsolation(value string) error {
+	if value != IsolationAuto && value != IsolationWorktree {
+		return fmt.Errorf("%q is not an isolation (%s or %s)", value, IsolationAuto, IsolationWorktree)
+	}
+	return nil
 }
 
 // ReadAgentConfig reads and validates path; a missing file is an empty configuration. Any other failure names the file.
@@ -111,6 +129,11 @@ func parseAgentConfig(path, text string) (AgentConfig, error) {
 	if meta.IsDefined("worktree_dir") && !filepath.IsAbs(c.WorktreeDir) {
 		return AgentConfig{}, fmt.Errorf("%s: worktree_dir: %q is not an absolute directory", path, c.WorktreeDir)
 	}
+	if meta.IsDefined("isolation") {
+		if err := checkIsolation(c.Isolation); err != nil {
+			return AgentConfig{}, fmt.Errorf("%s: isolation: %w", path, err)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Projects)) {
 		p := c.Projects[name]
 		if meta.IsDefined("projects", name, "name") {
@@ -128,6 +151,11 @@ func parseAgentConfig(path, text string) (AgentConfig, error) {
 		}
 		if meta.IsDefined("projects", name, "worktree_dir") && !filepath.IsAbs(p.WorktreeDir) {
 			return AgentConfig{}, fmt.Errorf("%s: projects.%s.worktree_dir: %q is not an absolute directory", path, name, p.WorktreeDir)
+		}
+		if meta.IsDefined("projects", name, "isolation") {
+			if err := checkIsolation(p.Isolation); err != nil {
+				return AgentConfig{}, fmt.Errorf("%s: projects.%s.isolation: %w", path, name, err)
+			}
 		}
 		if err := checkMessageFrom(p.MessageFrom); err != nil {
 			return AgentConfig{}, fmt.Errorf("%s: projects.%s.message_from: %w", path, name, err)
@@ -171,10 +199,12 @@ type AgentSettings struct {
 	MessageFrom     []string
 	// WorktreeDir is "" for the default folder beside the primary checkout.
 	WorktreeDir string
+	// GitWorktrees is `isolation = "worktree"`: a new Issue worktree is a git one even where ovnfs is on the PATH.
+	GitWorktrees bool
 }
 
 func (c AgentConfig) For(project string) AgentSettings {
-	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom, WorktreeDir: c.WorktreeDir}
+	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom, WorktreeDir: c.WorktreeDir, GitWorktrees: c.Isolation == IsolationWorktree}
 	if p, ok := c.Projects[project]; ok {
 		if p.Actor != "" {
 			s.Actor = p.Actor
@@ -188,6 +218,9 @@ func (c AgentConfig) For(project string) AgentSettings {
 		s.Checkout = p.Checkout
 		if p.WorktreeDir != "" {
 			s.WorktreeDir = p.WorktreeDir
+		}
+		if p.Isolation != "" {
+			s.GitWorktrees = p.Isolation == IsolationWorktree
 		}
 		if p.ForwardComments != nil {
 			s.ForwardComments = *p.ForwardComments

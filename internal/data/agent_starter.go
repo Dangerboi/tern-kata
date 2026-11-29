@@ -27,6 +27,10 @@ const AgentConfigStarter = `# agent.toml: how an agent started from the Agent ca
 # Where git worktrees go, an absolute path; default is <repository>-worktrees beside the repository.
 # worktree_dir = "/home/me/worktrees"
 
+# Which kind of Issue worktree a new one is: "auto" (the default) makes an ovnfs checkout when ovnfs is on the PATH and a git worktree
+# otherwise; "worktree" always makes a git worktree.
+# isolation = "auto"
+
 # A table per Project, by Project name. Its values override the top-level ones above.
 # [projects.tern-kata]
 # actor = "me-agent"
@@ -35,6 +39,7 @@ const AgentConfigStarter = `# agent.toml: how an agent started from the Agent ca
 # forward_comments = false
 # message_from = []
 # worktree_dir = "/home/me/worktrees/tern-kata"
+# isolation = "worktree"
 # The directory the agent starts in, an absolute path.
 # checkout = "/home/me/Code/tern-kata"
 `

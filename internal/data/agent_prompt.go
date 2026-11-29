@@ -62,12 +62,22 @@ func oneLine(s string) string {
 // other agents on the Issue may share the worktree.
 func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\n# Your worktree\n\n")
-	b.WriteString("You work in a git worktree that belongs to this Issue, not in the shared checkout.\n\n")
+	if wt.Backend == worktree.BackendOvnfs {
+		b.WriteString("You work in an ovnfs checkout that belongs to this Issue, not in the shared checkout.\n\n")
+	} else {
+		b.WriteString("You work in a git worktree that belongs to this Issue, not in the shared checkout.\n\n")
+	}
 	fmt.Fprintf(b, "- Worktree: `%s`\n- Branch: `%s`, tracking `%s`\n- The checkout that has `%s` checked out: `%s`\n\n", wt.Path, wt.Branch, wt.Upstream, wt.Upstream, wt.Checkout)
 	fmt.Fprintf(b, "- Stay on `%s`: never switch branches, here or in `%s`. Never stash, reset, clean or force anything in `%s`: it holds the person's own work.\n", wt.Branch, wt.Checkout, wt.Checkout)
-	b.WriteString("- The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.\n")
+	if wt.Backend == worktree.BackendOvnfs {
+		fmt.Fprintf(b, "- The checkout is a view of `%s` as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.\n", wt.Checkout)
+	} else {
+		b.WriteString("- The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.\n")
+	}
 	b.WriteString("- Other agents on this Issue may share this worktree. Commit only your own changes: stage them by path, never everything, and leave other changes as they are.\n")
-	if wt.Backend == worktree.BackendGit {
+	if wt.Backend == worktree.BackendOvnfs {
+		writeOvnfsFinish(b, ref, wt)
+	} else {
 		writeGitFinish(b, ref, wt)
 	}
 	switch {
@@ -91,6 +101,22 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("- Never push.\n")
 	b.WriteString("- If git refuses the fast-forward because of uncommitted changes in the checkout, hand off; don't touch them.\n")
 	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `%s` no longer has `%s` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch `%s` and the reason. Closing %s is only for a merged branch.\n", wt.Checkout, wt.Upstream, wt.Branch, ref)
+}
+
+// writeOvnfsFinish is how an agent in an ovnfs checkout finishes: it rebases onto the folder's branch, lands its commits there with `ovnfs land`,
+// never pushes, and hands the Issue off through the Contract's handoff when it cannot land safely.
+func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
+	b.WriteString("\nWhen the work is done and verified, land your own branch. In this order:\n\n")
+	b.WriteString("1. Commit everything.\n")
+	fmt.Fprintf(b, "2. `git fetch %s %s && git rebase FETCH_HEAD` in the checkout.\n", wt.Checkout, wt.Upstream)
+	b.WriteString("3. Rerun the project's checks.\n")
+	fmt.Fprintf(b, "4. Confirm that `%s` still has `%s` checked out (`git -C %s branch --show-current`); if it does not, hand off.\n", wt.Checkout, wt.Upstream, wt.Checkout)
+	fmt.Fprintf(b, "5. `ovnfs land %s`, without `--rebase`.\n", wt.Name)
+	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit `git -C %s rev-parse HEAD` prints after the land.\n\n", wt.Checkout)
+	fmt.Fprintf(b, "- If `ovnfs land` refuses because `%s` moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", wt.Upstream)
+	b.WriteString("- Never push.\n")
+	fmt.Fprintf(b, "- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in `%s`: `ovnfs land` keeps them. The Pane removes the checkout once everything is landed.\n", wt.Checkout)
+	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `%s` no longer has `%s` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when ovnfs refuses the land twice. Its `work.attention_msg` names the branch `%s` and the reason. Closing %s is only for a landed branch.\n", wt.Checkout, wt.Upstream, wt.Branch, ref)
 }
 
 func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole) {
