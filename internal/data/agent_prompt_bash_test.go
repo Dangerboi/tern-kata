@@ -70,9 +70,9 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 			// Each command runs with git and ovnfs replaced by functions that print their arguments, one per line of NUL-ended words.
 			const stubs = `git() { printf '%s\0' git "$@"; }; ovnfs() { printf '%s\0' ovnfs "$@"; }; `
 			want := map[string][]string{
-				"git rebase ": {"git", "rebase", wt.Upstream},
-				"git -C ":     nil,
-				"git fetch ":  {"git", "fetch", wt.Checkout, wt.Upstream, "git", "rebase", "FETCH_HEAD"},
+				"git rebase ":     {"git", "rebase", wt.Upstream},
+				"git -C ":         nil,
+				"git fetch ":      {"git", "fetch", wt.Checkout, wt.Upstream, "git", "rebase", "FETCH_HEAD"},
 				"ovnfs land demo": {"ovnfs", "land", wt.Name},
 			}
 			ran := 0

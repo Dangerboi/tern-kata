@@ -111,9 +111,9 @@ func TestEditingWithKeepTokenLeavesTheTokenLines(t *testing.T) {
 // kind is not kept under the File choice, and the file stays as it was.
 func TestKeepingATokenFileIsRefusedWhenTheFileNoLongerHoldsOne(t *testing.T) {
 	for name, text := range map[string]string{
-		"an inline token": "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken = \"s3cret\"\n",
+		"an inline token":         "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken = \"s3cret\"\n",
 		"an environment variable": "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken_env = \"LAB_TOKEN\"\n",
-		"no token": "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n",
+		"no token":                "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n",
 	} {
 		path := configHome(t, text)
 		err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, KeepTokenFile: true})

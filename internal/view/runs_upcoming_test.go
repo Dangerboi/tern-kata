@@ -25,10 +25,10 @@ func TestUpcomingRunsSayADaemonZoneJobRunsInTheDaemonsZoneAndAnInvalidOneDoesNot
 	var local, broken string
 	for _, n := range nodes {
 		if n.ID != "" && len(n.ID) > 5 && n.ID[len(n.ID)-5:] == ".name" {
-			switch s := text(n); {
-			case s == "daily in the daemon's time zone":
+			switch s := text(n); s {
+			case "daily in the daemon's time zone":
 				local = s
-			case s == "broken in the daemon's time zone":
+			case "broken in the daemon's time zone":
 				broken = s
 			}
 		}

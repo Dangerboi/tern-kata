@@ -421,7 +421,9 @@ func (g *Gateway) queueBusyLeaving(busy []model.AgentEntry) {
 	g.busyMu.Lock()
 	defer g.busyMu.Unlock()
 	for _, e := range busy {
-		if !slices.ContainsFunc(g.busyLeaving, func(q model.AgentEntry) bool { return worktree.SamePath(q.Worktree, e.Worktree) && q.Branch == e.Branch }) {
+		if !slices.ContainsFunc(g.busyLeaving, func(q model.AgentEntry) bool {
+			return worktree.SamePath(q.Worktree, e.Worktree) && q.Branch == e.Branch
+		}) {
 			g.busyLeaving = append(g.busyLeaving, e)
 		}
 	}
