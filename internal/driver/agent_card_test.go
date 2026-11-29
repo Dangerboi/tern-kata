@@ -33,15 +33,21 @@ func TestWOpensTheAgentCardInEveryIssueModeWithOrWithoutAgents(t *testing.T) {
 			// Opening re-reads agents.json and, when the card lists agents, reads their sessions; it starts no agent.
 			var seq int64
 			var reads []model.Cmd
+			var worktree []model.ReadIssueWorktree
 			for _, c := range got.Cmds {
 				switch c := c.(type) {
 				case model.RefreshAgents:
 					seq = c.Seq
 				case model.ReadAgentSessions:
 					reads = append(reads, c)
+				case model.ReadIssueWorktree:
+					worktree = append(worktree, c)
 				}
 			}
-			if seq == 0 || got.State.Model.TopCard() != model.CardAgent || len(got.Cmds) != 1+len(reads) || (with == "agents") != (len(reads) == 1) {
+			if len(worktree) != 1 || worktree[0].IssueUID != "t1" || worktree[0].ProjectName != "work" || worktree[0].Workspace != "/repo" {
+				t.Errorf("%s, %s: the card asked %#v for the Issue worktree, want one ask for t1", name, with, worktree)
+			}
+			if seq == 0 || got.State.Model.TopCard() != model.CardAgent || len(got.Cmds) != 2+len(reads) || (with == "agents") != (len(reads) == 1) {
 				t.Errorf("%s, %s: card %v, cmds %#v", name, with, got.State.Model.TopCard(), got.Cmds)
 			}
 			for _, chord := range []string{"shift+w", "shift+s"} {

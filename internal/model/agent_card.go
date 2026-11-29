@@ -56,6 +56,8 @@ type AgentCardState struct {
 	Stopping string
 	// Forgetting is the key of the remote agent's record the card asks about forgetting; "" while it shows the list.
 	Forgetting string
+	// RemovingWorktree is set while the card asks whether to remove the Issue worktree.
+	RemovingWorktree bool
 	// Team is the team start dialog, which `c` opens.
 	Team TeamDialog
 }
@@ -130,6 +132,9 @@ func (m Model) AgentCardMode() Mode {
 	if m.AgentCard.Forgetting != "" {
 		return ModeAgentCardForget
 	}
+	if m.AgentCard.RemovingWorktree {
+		return ModeAgentCardWorktreeRemove
+	}
 	return ModeAgentCard
 }
 
@@ -181,6 +186,13 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		return m, []Cmd{ForgetAgentRecord{Workspace: m.Workspace, ProjectID: issue.ProjectID, UID: issue.UID, Actor: m.Actor, HostID: target.HostID,
 			Block: target.Block, Address: target.Address, Host: target.HostLabel()}}
 	}
+	if m.AgentCard.RemovingWorktree {
+		m.AgentCard.RemovingWorktree = false
+		if binding.Action != AgentCardWorktreeRemoveConfirm {
+			return m, nil
+		}
+		return confirmWorktreeRemoval(m)
+	}
 	rows := m.AgentCardRows()
 	cursor := m.AgentCardCursor()
 	remote, onRemote := m.AgentCardSelectedRemote()
@@ -221,6 +233,8 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		return startAgent(m, AgentCardWorktreeTab, AgentTab, true)
 	case AgentCardWorktreeBackground:
 		return startAgent(m, AgentCardWorktreeBackground, AgentBackground, true)
+	case AgentCardWorktreeRemove:
+		return removeIssueWorktree(m)
 	case MoveDown, MoveUp, MoveFirst, MoveLast:
 		m.AgentCard.Cursor = cursor
 		moveCursor(&m.AgentCard.Cursor, len(rows)+len(m.AgentCardRemoteRows()), binding.Action)
@@ -321,6 +335,8 @@ func (m Model) AgentCardUnavailable(action Action) string {
 		}
 	}
 	switch action {
+	case AgentCardWorktreeRemove:
+		return m.worktreeRefusal()
 	case AgentCardGo:
 		if isRemote {
 			return RemoteAgentRefusal(remote.HostLabel())
@@ -333,6 +349,11 @@ func (m Model) AgentCardUnavailable(action Action) string {
 			return "That agent is already in the background."
 		}
 	case AgentCardMessage, AgentCardQuickReply:
+		if issue := m.issueByUID(m.AgentCard.IssueUID); issue != nil {
+			if reason := IssueRefusal(*issue, action); reason != "" {
+				return reason
+			}
+		}
 		if isRemote {
 			return m.remoteMessageRefusal(remote)
 		}
@@ -394,6 +415,8 @@ func (m Model) agentCardNotice(action Action, reason string) string {
 		verb, thing = "start", "an agent"
 	case AgentCardTeam:
 		verb, thing = "start", "a team"
+	case AgentCardWorktreeRemove:
+		verb, thing = "remove", "the worktree"
 	case AgentCardPause:
 		verb, thing = "pause or resume", "the team"
 	default:
@@ -441,6 +464,9 @@ func (m Model) AgentCardFacts(block string) []AgentCardFact {
 		} else {
 			facts = append(facts, AgentCardFact{Label: "Session", Text: sessionSummary(s)})
 		}
+	}
+	if e, ok := m.AgentCardSelectedLocal(); ok && e.Block == block && e.Worktree != "" {
+		facts = append(facts, AgentCardFact{Label: "Worktree", Text: e.Backend + " · " + e.Worktree})
 	}
 	if last := m.AgentLastLine(block); last != "" {
 		facts = append(facts, AgentCardFact{Label: "Last message", Text: last})

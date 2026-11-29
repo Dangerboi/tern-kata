@@ -5,6 +5,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -61,6 +62,37 @@ type Backend interface {
 	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It
 	// forces, for a worktree this start made holds nothing of anyone's.
 	Undo(ctx context.Context, r Result) error
+	// Status reads the Issue worktree req names, found as Ensure finds it; found is false when the Issue has none here.
+	Status(ctx context.Context, req Lookup) (status Status, found bool, err error)
+	// Remove removes the Issue worktree req names, never forcing: a worktree with uncommitted changes stays and the error is the
+	// backend's own words. The branch goes with it only when it is merged into its upstream (see Removed.BranchKept). It returns
+	// ErrNoWorktree when the Issue has none here.
+	Remove(ctx context.Context, req Lookup) (Removed, error)
+}
+
+// ErrNoWorktree says the Issue has no worktree on this host.
+var ErrNoWorktree = errors.New("the Issue has no worktree on this host")
+
+// Lookup names the Issue worktree to read or remove: Dir is the Issue's checkout (or a folder in it) and WorkBranch the Issue's
+// `work.branch`, which finds it. An empty WorkBranch finds none.
+type Lookup struct {
+	Dir, WorkBranch string
+}
+
+// Status is what the Agent card says of an Issue worktree. Ahead counts the commits the branch has that its upstream lacks;
+// Merged says the branch is an ancestor of its upstream, so nothing is lost when it goes. Both stay zero when the branch has no
+// upstream to compare with.
+type Status struct {
+	Backend, Path, Branch, Upstream string
+	Ahead                           int
+	Uncommitted, Merged             bool
+}
+
+// Removed is the outcome of a Remove that took the worktree's folder away. BranchKept says the branch stayed because it is not
+// merged into its upstream, so its commits are not lost.
+type Removed struct {
+	Branch     string
+	BranchKept bool
 }
 
 // branchSlugLimit is about how long the title's part of a branch name is.

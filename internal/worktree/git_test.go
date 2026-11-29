@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -363,5 +364,115 @@ func TestTwoStartsMakingOneWorktreeAtOnceEndWithOne(t *testing.T) {
 		if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 2 {
 			t.Errorf("worktrees:\n%s", list)
 		}
+	}
+}
+
+// ensured makes the Issue worktree of the fixture repository and returns it with the lookup that finds it.
+func ensured(t *testing.T, repo string) (Result, Lookup) {
+	t.Helper()
+	made, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return made, Lookup{Dir: repo, WorkBranch: made.Branch}
+}
+
+func TestStatusIsNoneForAnIssueWithoutAWorktree(t *testing.T) {
+	repo := repoFixture(t)
+	for _, lookup := range []Lookup{{Dir: repo}, {Dir: repo, WorkBranch: "omp/ab12-nothing"}} {
+		if _, found, err := NewGit().Status(t.Context(), lookup); found || err != nil {
+			t.Errorf("Status(%+v) = found %v, err %v; want none", lookup, found, err)
+		}
+	}
+}
+
+func TestStatusReadsTheBranchPathAheadCountAndWhetherTheTreeIsDirty(t *testing.T) {
+	repo := repoFixture(t)
+	made, lookup := ensured(t, repo)
+	got, found, err := NewGit().Status(t.Context(), lookup)
+	if err != nil || !found {
+		t.Fatalf("Status = found %v, err %v", found, err)
+	}
+	want := Status{Backend: BackendGit, Path: made.Path, Branch: made.Branch, Upstream: "main", Merged: true}
+	if got != want {
+		t.Errorf("a fresh worktree: %+v, want %+v", got, want)
+	}
+
+	write(t, filepath.Join(made.Path, "new.txt"), "new\n")
+	if got, _, _ := NewGit().Status(t.Context(), lookup); !got.Uncommitted || !got.Merged {
+		t.Errorf("an untracked file: %+v, want uncommitted and still merged", got)
+	}
+	gitIn(t, made.Path, "add", ".")
+	gitIn(t, made.Path, "commit", "-q", "-m", "one")
+	write(t, filepath.Join(made.Path, "two.txt"), "two\n")
+	gitIn(t, made.Path, "add", ".")
+	gitIn(t, made.Path, "commit", "-q", "-m", "two")
+	got, _, _ = NewGit().Status(t.Context(), lookup)
+	if got.Uncommitted || got.Ahead != 2 || got.Merged {
+		t.Errorf("two commits, clean: %+v, want 2 ahead, clean, unmerged", got)
+	}
+
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	if got, _, _ := NewGit().Status(t.Context(), lookup); got.Ahead != 0 || !got.Merged {
+		t.Errorf("after the checkout took the commits: %+v, want 0 ahead and merged", got)
+	}
+}
+
+func TestRemoveTakesAMergedWorktreeAndItsBranch(t *testing.T) {
+	repo := repoFixture(t)
+	made, lookup := ensured(t, repo)
+	removed, err := NewGit().Remove(t.Context(), lookup)
+	if err != nil || removed.BranchKept || removed.Branch != made.Branch {
+		t.Fatalf("Remove = %+v, %v; want the branch gone with the folder", removed, err)
+	}
+	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree folder is still there: %v", err)
+	}
+	if out := gitIn(t, repo, "branch", "--list", made.Branch); out != "" {
+		t.Errorf("the branch %s is still there: %q", made.Branch, out)
+	}
+	if _, found, _ := NewGit().Status(t.Context(), lookup); found {
+		t.Error("Status still finds the removed worktree")
+	}
+}
+
+func TestRemoveRefusesADirtyTreeWithGitsErrorAndLeavesEverything(t *testing.T) {
+	repo := repoFixture(t)
+	made, lookup := ensured(t, repo)
+	write(t, filepath.Join(made.Path, "wip.txt"), "wip\n")
+	_, err := NewGit().Remove(t.Context(), lookup)
+	if err == nil || !strings.Contains(err.Error(), "contains modified or untracked files") {
+		t.Fatalf("Remove = %v, want git's refusal", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(made.Path, "wip.txt")); statErr != nil {
+		t.Errorf("the dirty file was lost: %v", statErr)
+	}
+	if out := gitIn(t, repo, "branch", "--list", made.Branch); out == "" {
+		t.Error("the branch went with a refused removal")
+	}
+}
+
+func TestRemoveKeepsAnUnmergedBranchAfterItsFolderGoes(t *testing.T) {
+	repo := repoFixture(t)
+	made, lookup := ensured(t, repo)
+	write(t, filepath.Join(made.Path, "work.txt"), "work\n")
+	gitIn(t, made.Path, "add", ".")
+	gitIn(t, made.Path, "commit", "-q", "-m", "work")
+	removed, err := NewGit().Remove(t.Context(), lookup)
+	if err != nil || !removed.BranchKept || removed.Branch != made.Branch {
+		t.Fatalf("Remove = %+v, %v; want the branch kept", removed, err)
+	}
+	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree folder is still there: %v", err)
+	}
+	if out := gitIn(t, repo, "branch", "--list", made.Branch); out == "" {
+		t.Error("the unmerged branch was deleted")
+	}
+}
+
+func TestRemoveOfAnIssueWithoutAWorktreeSaysSo(t *testing.T) {
+	repo := repoFixture(t)
+	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: repo, WorkBranch: "omp/ab12-x"}); !errors.Is(err, ErrNoWorktree) {
+		t.Errorf("Remove = %v, want ErrNoWorktree", err)
 	}
 }

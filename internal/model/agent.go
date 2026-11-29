@@ -162,7 +162,8 @@ func IssueRefusal(issue Issue, action Action) string {
 		return ""
 	}
 	switch action {
-	case OpenAgentCardAction, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam:
+	case OpenAgentCardAction, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam,
+		AgentCardMessage, AgentCardQuickReply:
 		return ClosedIssueRefusal
 	case OpenClose:
 		return ClosedAlreadyRefusal
@@ -170,21 +171,42 @@ func IssueRefusal(issue Issue, action Action) string {
 	return ""
 }
 
-// openAgent is `w`: the Agent card for the selected Issue, with or without agents; a closed Issue gets the refusal and no card.
-// agents.json is read again as it opens, since another Pane may have sent an agent to the background since the last relay.
+// openAgent is `w`: the Agent card for the selected Issue, with or without agents. A closed Issue gets the card only when it still has
+// an Issue worktree on this host, which the Pane asks for first, and the refusal and no card otherwise.
 func openAgent(m Model) (Model, []Cmd) {
 	issue := closeIssue(m)
 	if issue == nil {
 		return m, nil
 	}
-	if reason := IssueRefusal(*issue, OpenAgentCardAction); reason != "" {
-		m, wait := m.raiseToast(Toast{Text: Refused("start", "an agent on "+m.RefOf(issue.QualifiedID), Clause(reason)), Label: "Reopen", Chord: "r", UID: issue.UID})
-		return m, []Cmd{wait}
+	if IssueRefusal(*issue, OpenAgentCardAction) != "" {
+		m.IssueWorktrees.opening = issue.UID
+		m, ask := askIssueWorktree(m, *issue, "")
+		return m, []Cmd{ask}
 	}
-	m = openAgentCard(m, *issue)
+	return showAgentCard(m, *issue, false)
+}
+
+// refuseClosedAgentCard is the toast of `w` on a closed Issue that has no worktree here.
+func refuseClosedAgentCard(m Model, issue Issue) (Model, []Cmd) {
+	m, wait := m.raiseToast(Toast{Text: Refused("start", "an agent on "+m.RefOf(issue.QualifiedID), Clause(IssueRefusal(issue, OpenAgentCardAction))), Label: "Reopen", Chord: "r", UID: issue.UID})
+	return m, []Cmd{wait}
+}
+
+// showAgentCard opens the card on issue; haveWorktree says the Issue worktree was just read, so the card does not ask again. agents.json
+// is read again as it opens, since another Pane may have sent an agent to the background since the last relay.
+func showAgentCard(m Model, issue Issue, haveWorktree bool) (Model, []Cmd) {
+	m = openAgentCard(m, issue)
+	m.IssueWorktrees.opening = ""
+	var worktree []Cmd
+	if !haveWorktree {
+		m.IssueWorktrees.IssueUID, m.IssueWorktrees.Worktree = "", IssueWorktree{}
+		var ask Cmd
+		m, ask = askIssueWorktree(m, issue, "")
+		worktree = []Cmd{ask}
+	}
 	m, sessions := askAgentSessions(m)
 	m, driven := driveTeams(m, true)
-	sessions = append(sessions, driven...)
+	sessions = append(append(sessions, driven...), worktree...)
 	if m.Agents.inFlight {
 		m.Agents.again = true
 		return m, sessions
@@ -208,9 +230,7 @@ func startAgent(m Model, action Action, placement AgentPlacement, worktree bool)
 		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
 	cmd.Worktree = worktree
 	cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
-	if m.Bound && issue.ProjectID == m.Project.ID {
-		cmd.Workspace = m.Workspace
-	}
+	cmd.Workspace = m.issueWorkspace(*issue)
 	m = m.say(Progress("Starting", "an agent on "+m.RefOf(issue.QualifiedID)))
 	return m, []Cmd{cmd}
 }

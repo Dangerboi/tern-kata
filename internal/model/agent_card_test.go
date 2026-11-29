@@ -47,7 +47,12 @@ func TestWOpensTheAgentCardWithOrWithoutAgents(t *testing.T) {
 func TestWOnAClosedIssueOpensNoCard(t *testing.T) {
 	m := cardModel()
 	m.Issues[0].Status = "closed"
-	after, cmds := press(m, "w")
+	asked, cmds := press(m, "w")
+	ask, ok := agentCmd[model.ReadIssueWorktree](cmds)
+	if !ok || asked.TopCard() == model.CardAgent || asked.Toast != nil {
+		t.Fatalf("w on a closed Issue: card %v, toast %+v, cmds %#v; want only a status ask", asked.TopCard(), asked.Toast, cmds)
+	}
+	after, cmds := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: ask.IssueUID})
 	if _, started := agentCmd[model.StartAgent](cmds); after.TopCard() == model.CardAgent || started || after.Notice != "" || after.Toast == nil || after.Toast.Text != model.Refused("start", "an agent on work#a", model.Clause(model.ClosedIssueRefusal)) {
 		t.Errorf("card %v, cmds %#v, notice %q, toast %+v", after.TopCard(), cmds, after.Notice, after.Toast)
 	}
@@ -325,7 +330,7 @@ func TestStoppingAnAgentOfThisPaneGivesItsIssueTheExitHandOff(t *testing.T) {
 	m.Issues[0].Labels = []string{"ready-for-agent"}
 	rest := slices.Delete(slices.Clone(m.AgentMapping), 0, 1)
 	m, cmds := model.Update(m, model.AgentStopped{Block: "11", Agents: rest})
-	if want := []model.Cmd{clearAddress("u1", 3, "11", ""), raise("u1", 3, "agent exited without closing kata-u1"), handOff(true)}; !reflect.DeepEqual(cmds, want) {
+	if want := []model.Cmd{clearAddress("u1", 3, "11", ""), raise("u1", 3, "agent exited without closing kata-u1"), model.ReadIssueWorktree{IssueUID: "u1"}, handOff(true)}; !reflect.DeepEqual(cmds, want) {
 		t.Fatalf("cmds %#v, want %v", cmds, want)
 	}
 	if slices.ContainsFunc(m.AgentMapping, func(e model.AgentEntry) bool { return e.Block == "11" }) || !strings.HasPrefix(m.Notice, "Stopped ") {

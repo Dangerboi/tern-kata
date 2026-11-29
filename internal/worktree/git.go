@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -306,4 +307,84 @@ func (g Git) Undo(ctx context.Context, r Result) error {
 	}
 	_, err = g.out(ctx, r.Checkout, "branch", "-D", r.Branch)
 	return err
+}
+
+// locateWorktree finds the Issue worktree req names: the top of the Issue's checkout and the worktree's root.
+func (g Git) locateWorktree(ctx context.Context, req Lookup) (top, path string, err error) {
+	if req.WorkBranch == "" {
+		return "", "", ErrNoWorktree
+	}
+	top, err = g.out(ctx, req.Dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", "", err
+	}
+	top = filepath.Clean(filepath.FromSlash(top))
+	path, found, err := g.find(ctx, top, req.WorkBranch)
+	if err != nil {
+		return "", "", err
+	}
+	if !found {
+		return "", "", ErrNoWorktree
+	}
+	return top, path, nil
+}
+
+// upstreamOf is the branch the Issue's branch is compared with: the one it tracks, else the one the Issue's checkout has checked
+// out; "" when neither is known.
+func (g Git) upstreamOf(ctx context.Context, top, branch string) string {
+	if up, err := g.out(ctx, top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", branch+"@{upstream}"); err == nil && up != "" {
+		return up
+	}
+	if up, err := g.out(ctx, top, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+		return up
+	}
+	return ""
+}
+
+func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
+	top, path, err := g.locateWorktree(ctx, req)
+	if errors.Is(err, ErrNoWorktree) {
+		return Status{}, false, nil
+	}
+	if err != nil {
+		return Status{}, false, err
+	}
+	status := Status{Backend: BackendGit, Path: path, Branch: req.WorkBranch, Upstream: g.upstreamOf(ctx, top, req.WorkBranch)}
+	porcelain, err := g.out(ctx, path, "status", "--porcelain")
+	if err != nil {
+		return Status{}, false, err
+	}
+	status.Uncommitted = porcelain != ""
+	if status.Upstream == "" {
+		return status, true, nil
+	}
+	count, err := g.out(ctx, top, "rev-list", "--count", status.Upstream+".."+req.WorkBranch)
+	if err != nil {
+		return Status{}, false, err
+	}
+	if status.Ahead, err = strconv.Atoi(count); err != nil {
+		return Status{}, false, fmt.Errorf("git rev-list --count: %w", err)
+	}
+	status.Merged = status.Ahead == 0
+	return status, true, nil
+}
+
+func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
+	top, path, err := g.locateWorktree(ctx, req)
+	if err != nil {
+		return Removed{}, err
+	}
+	if _, err := g.out(ctx, top, "worktree", "remove", path); err != nil {
+		return Removed{}, err
+	}
+	removed := Removed{Branch: req.WorkBranch}
+	if _, err := g.out(ctx, top, "branch", "-d", req.WorkBranch); err != nil {
+		var failed gitError
+		if errors.As(err, &failed) && strings.Contains(failed.err.Stderr, "not fully merged") {
+			removed.BranchKept = true
+			return removed, nil
+		}
+		return removed, fmt.Errorf("the worktree is gone but its branch is not: %w", err)
+	}
+	return removed, nil
 }

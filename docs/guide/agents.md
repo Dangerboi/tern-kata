@@ -12,7 +12,7 @@ Three things help coding agents work with tern-kata: the Agent card, which start
 
 `S` starts a new interactive `omp` in a split right of the kata Pane, `T` in a new tab right of the kata Pane's tab (in that Pane's Tern session, with the plugin's window half loaded; otherwise the tab stays where Tern opens it: last before Tern 0.9.28, right of the current tab from 0.9.28), `G` in the background. Each starts in the Issue's checkout: the Binding's workspace, else the Project's `checkout` in `agent.toml`, else the first checkout `worker.toml` lists for it, else a Notice says to add one. The Notices read "Starting an agent on #12…", then "Started an agent on #12 in a split." (or "in a new tab", "in the background") or "Cannot start an agent on #12: <reason>."; failures are drawn in the error tone.
 
-A closed Issue says "Cannot start an agent on #12: the Issue is closed." and opens no card.
+A closed Issue says "Cannot start an agent on #12: the Issue is closed." and opens no card, unless it still has an Issue worktree on this host: `W` then opens the card with the start, team, message and quick-reply keys off, so you can remove the leftover with `Shift+W` (see [Seeing and removing the worktree](#seeing-and-removing-the-worktree)).
 
 `Shift+S`, `Shift+T` and `Shift+G` start the agent in the Issue worktree instead (see [Agents in an Issue worktree](#agents-in-an-issue-worktree)). They sit in the card's "New agent" group as **Split in worktree**, **Tab in worktree** and **Background in worktree**, and a closed Issue refuses them as it refuses `S`, `T` and `G`. The agent's row ends with ` · <branch>` when it runs in a worktree.
 
@@ -48,7 +48,19 @@ A start is refused, with "Cannot start an agent on #12: <reason>." and nothing m
 - `git worktree add` fails (its error is the reason); or
 - the kata route check refuses, which runs on the Issue's checkout before anything is made.
 
-A start that fails after it made the worktree (the prompt, the launch or `agents.json`) removes that worktree, and its branch when that start made it; a worktree that was already there stays. See [ADR-0019](../adr/0019-worktree-agents-merge-their-own-branch.md) for the design.
+A start that fails after it made the worktree (the prompt, the launch or `agents.json`) removes that worktree, and its branch when that start made it; a worktree that was already there stays.
+
+#### Seeing and removing the worktree
+
+The Agent card shows the Issue worktree on this host as a line of its own under the agent rows (above "No agents" when none runs), whether or not an agent runs in it: `worktree omp/ab12-worktree-agents · git · 3 ahead · uncommitted changes`. The commits ahead of the upstream and the uncommitted changes appear only when they apply. The Pane finds the worktree through the Issue's `work.branch`, and reads it when the card opens and after each start, stop and removal. The selected agent's facts gain a **Worktree** row, `git · <path>`.
+
+`Shift+W` asks "Remove worktree <branch>?"; `y` removes it, `n` and `Esc` keep it. The footer's **Worktree** group offers **Remove** only while the Issue has a worktree on this host, and a click presses the same key. Removal never forces:
+
+- it is refused, with a Notice, while an agent of this host runs in the worktree;
+- it runs a plain `git worktree remove`, so a tree with uncommitted changes stays and git's error is the Notice;
+- it then runs `git branch -d`, so a branch that is not merged into its upstream is kept after its folder goes, and the Notice says "branch <branch> kept: not merged".
+
+See [ADR-0019](../adr/0019-worktree-agents-merge-their-own-branch.md) for the design.
 
 ### Interrupting and stopping an agent
 

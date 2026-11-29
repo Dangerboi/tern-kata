@@ -121,6 +121,11 @@ func agentLayer(m model.Model) tern.Element {
 			confirmQuestion("forget-ask", agentForgetQuestion(m), "Its record and any message left for it are removed. The other host is not touched."),
 			confirmFoot(cardButton("forget-yes", model.ModeAgentCardForget, model.AgentCardForgetConfirm, "Forget", false), exitButton("forget-keep", model.ModeAgentCardForget, model.AgentCardForgetKeep, "Cancel"), true),
 		}))
+	case model.ModeAgentCardWorktreeRemove:
+		return ui.Nodes(popup(head("Remove worktree", ui.SizeMD, nil), []tern.Element{
+			confirmQuestion("worktree-ask", "Remove worktree "+worktreeBranch(m)+"?", "The folder goes with git's plain remove; a tree with uncommitted changes stays, and an unmerged branch is kept."),
+			confirmFoot(cardButton("worktree-yes", model.ModeAgentCardWorktreeRemove, model.AgentCardWorktreeRemoveConfirm, "Remove", false), exitButton("worktree-keep", model.ModeAgentCardWorktreeRemove, model.AgentCardWorktreeRemoveKeep, "Cancel"), true),
+		}))
 	case model.ModeAgentCardTeam:
 		return ui.Nodes(teamDialog(m))
 	}
@@ -143,7 +148,17 @@ func agentLayer(m model.Model) tern.Element {
 	if len(items) == 0 {
 		list = noAgents(m)
 	}
-	children := append([]tern.Element{list}, teamSection(m)...)
+	children := []tern.Element{list}
+	if w, ok := m.AgentCardWorktree(); ok {
+		line := ui.Text{Common: ui.Common{Key: "worktree"}, Spans: []ui.Span{{T: model.IssueWorktreeText(w)}}}
+		// Under the agent rows, and above the empty state's text when no agent runs.
+		if len(items) == 0 {
+			children = []tern.Element{line, list}
+		} else {
+			children = append(children, line)
+		}
+	}
+	children = append(children, teamSection(m)...)
 	if local, ok := m.AgentCardSelectedLocal(); ok {
 		var facts []tern.Element
 		for _, fact := range m.AgentCardFacts(local.Block) {
@@ -205,6 +220,9 @@ func agentFoot(m model.Model, hasAgents bool) tern.Element {
 		fresh = append(fresh, b("team", model.AgentCardTeam, "Start a team…", false))
 	}
 	groups := []tern.Element{footGroup("new", "New agent", fresh)}
+	if _, ok := m.AgentCardWorktree(); ok {
+		groups = append(groups, footGroup("worktree", "Worktree", []tern.Element{b("worktree-remove", model.AgentCardWorktreeRemove, "Remove", false)}))
+	}
 	cancel := exitButton("cancel", model.ModeAgentCard, model.AgentCardCancel, "Close")
 	var selected []tern.Element
 	if hasAgents {
@@ -247,6 +265,13 @@ func pauseLabel(m model.Model) string {
 		return "Resume the team"
 	}
 	return "Pause the team"
+}
+
+func worktreeBranch(m model.Model) string {
+	if w, ok := m.AgentCardWorktree(); ok {
+		return w.Branch
+	}
+	return "this worktree"
 }
 
 func agentForgetQuestion(m model.Model) string {

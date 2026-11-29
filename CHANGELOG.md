@@ -13,6 +13,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (top level or per Project, an absolute path), and gets a copy of the kata binding files.
   - The Issue records the branch as `work.branch`; a later `Shift` start reuses the worktree, and a start that fails after making it removes it.
   - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout; its row on the card ends with the branch.
+- The Agent card shows the Issue worktree on this host as its own line (branch, backend, commits ahead, uncommitted changes) and `Shift+W` removes it after a y/n question.
+  - The selected agent's facts gain a Worktree row with the backend and path.
+  - Removal never forces: a tree with uncommitted changes stays with git's error, an unmerged branch is kept, and it is refused while an agent of this host runs in the worktree.
+  - `W` on a closed Issue opens the card when the Issue still has a worktree on this host, with the start, team and message keys off, so a leftover can be removed.
   - Once an Issue has a worktree on this host, the plain `S`, `T` and `G` start there too, and the Notice says so; with none, they start in the shared checkout as before.
   - When the Issue's `work.branch` names a branch this host lacks, a `Shift` start makes it fresh here and the Notice says it also exists on another host.
   - An agent in an Issue worktree finishes by merging its own branch: it commits, rebases onto the upstream, reruns the project's checks, fast-forwards the checkout that has the upstream checked out and closes the Issue with the merged commit. It never pushes, and when it cannot merge safely it hands the Issue off through the usual handoff, naming the branch.

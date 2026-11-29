@@ -63,11 +63,27 @@ func TestAnIssueOfAnotherProjectStartsAnAgentWithoutTheBindingsWorkspace(t *test
 	}
 }
 
+// wOnClosed presses w on the selected closed Issue t1 and answers the status read it asks with worktree.
+func wOnClosed(t *testing.T, s driver.State, worktree model.IssueWorktree) driver.Output {
+	t.Helper()
+	asked := step(t, s, key("w"))
+	var ask model.ReadIssueWorktree
+	for _, c := range asked.Cmds {
+		if r, ok := c.(model.ReadIssueWorktree); ok {
+			ask = r
+		}
+	}
+	if ask.IssueUID != "t1" || asked.State.Model.TopCard() == model.CardAgent {
+		t.Fatalf("w on a closed Issue: card %v, cmds %#v; want a status ask and no card yet", asked.State.Model.TopCard(), asked.Cmds)
+	}
+	return step(t, asked.State, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "t1", Worktree: worktree})
+}
+
 func TestAClosedIssueOpensNoCardAndSaysToReopenIt(t *testing.T) {
 	closed := closedAt("t1", 10, 1)
 	closed.ProjectID, closed.QualifiedID = 7, "work#t1"
 	for name, s := range agentPanes(t, closed) {
-		got := step(t, s, key("w"))
+		got := wOnClosed(t, s, model.IssueWorktree{})
 		if len(withoutToastWait(got.Cmds)) != 0 || got.State.Model.TopCard() == model.CardAgent || got.State.Model.Notice != "" || toastText(t, got) != "Cannot start an agent on #t1: the Issue is closed." {
 			t.Errorf("%s: card %v, cmds %#v, notice %q, toast %q", name, got.State.Model.TopCard(), got.Cmds, got.State.Model.Notice, toastText(t, got))
 		}
@@ -79,7 +95,7 @@ func TestAClosedIssueWithLiveAgentsRefusesWToo(t *testing.T) {
 	closed.ProjectID, closed.QualifiedID = 7, "work#t1"
 	for name, s := range agentPanes(t, closed) {
 		s = withAgentRows(s)
-		got := step(t, s, key("w"))
+		got := wOnClosed(t, s, model.IssueWorktree{})
 		if len(withoutToastWait(got.Cmds)) != 0 || got.State.Model.TopCard() == model.CardAgent || got.State.Model.Notice != "" || toastText(t, got) != "Cannot start an agent on #t1: the Issue is closed." {
 			t.Errorf("%s: card %v, cmds %#v, notice %q, toast %q", name, got.State.Model.TopCard(), got.Cmds, got.State.Model.Notice, toastText(t, got))
 		}

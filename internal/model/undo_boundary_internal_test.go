@@ -91,6 +91,8 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{ReadAgentIssue{}, false},
 		{ReadSweepComments{}, false},
 		{ReadAgentSessions{}, false},
+		{ReadIssueWorktree{}, false},
+		{RemoveIssueWorktree{}, false},
 		{WaitAgentSessions{}, false},
 		{WaitToast{}, false},
 		{WaitDocGuard{}, false},
