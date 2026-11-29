@@ -688,15 +688,26 @@ func TestAFrameOverAMegabyteIsFollowedPast(t *testing.T) {
 	}
 }
 
-func TestAFrameOverTheClientLimitMovesTheCursorToItsId(t *testing.T) {
+func TestAFrameOverTheClientLimitMovesTheCursorToItsIdAndWakesTheWorker(t *testing.T) {
 	h := newHarness(t)
 	h.seedCursor(5)
 	rd := h.answerStreamsWithReset("id: 9000\nevent: cron.job.updated\ndata: {\"pad\":\"" + strings.Repeat("x", 9<<20) + "\"}\n\n")
 	r := h.start(worker.Hooks{})
 	h.admitting(r)
+	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "skipped", Prompt: "Do it."})
+	started := h.clock.Now()
+	h.eventually("the job changed in the skipped frame to take effect", func() bool {
+		return r.w.Status().Projects[0].AdapterJobs == 1
+	})
+	if h.clock.Now().Sub(started) > time.Minute {
+		t.Fatal("the job took a periodic refresh to appear, not the wake the skipped frame owes")
+	}
 	after, _ := h.waitForConnections(rd, 2)
 	if after[0] != "5" || after[1] != "9000" {
 		t.Fatalf("connections asked after %q, want the saved cursor 5, then the skipped frame's id 9000", after)
+	}
+	if got := h.cursor(); got != 9000 {
+		t.Fatalf("saved cursor = %d, want 9000", got)
 	}
 }
 

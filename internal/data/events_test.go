@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"go.kenn.io/kata/pkg/client"
@@ -108,19 +109,78 @@ func TestReadEventsResumesWithLastEventID(t *testing.T) {
 }
 
 func TestReadEventsOpensBeforeTheFirstEvent(t *testing.T) {
-	var opened atomic.Bool
-	c := streamClient(t, func(w http.ResponseWriter, _ *http.Request) {
+	opened := make(chan struct{})
+	c := streamClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(": keepalive\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
 	})
-	_ = c.ReadEvents(context.Background(), model.Subscribe{Generation: 3}, func(m model.Msg) bool {
-		if o, ok := m.(model.StreamOpened); ok && o.Generation == 3 {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = c.ReadEvents(ctx, model.Subscribe{Generation: 3}, func(m model.Msg) bool {
+			if o, ok := m.(model.StreamOpened); ok && o.Generation == 3 {
+				close(opened)
+			}
+			return true
+		})
+	}()
+	select {
+	case <-opened:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stream with only keepalives never reported open")
+	}
+}
+
+func TestReadEventsOnARefusedStreamReportsKatasMessageAndNeverOpens(t *testing.T) {
+	var opened atomic.Bool
+	c := streamClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"status":401,"error":{"code":"unauthorized","message":"token required","hint":"run kata auth login"}}`))
+	})
+	err := c.ReadEvents(context.Background(), model.Subscribe{Generation: 3}, func(m model.Msg) bool {
+		if _, ok := m.(model.StreamOpened); ok {
 			opened.Store(true)
 		}
 		return true
 	})
-	if !opened.Load() {
-		t.Fatal("a stream with only keepalives never reported open")
+	if err == nil || err.Error() != "token required\nrun kata auth login" {
+		t.Fatalf("refused stream error = %v, want kata's message and hint", err)
 	}
+	time.Sleep(400 * time.Millisecond)
+	if opened.Load() {
+		t.Fatal("a refused stream reported open")
+	}
+}
+
+func TestReadEventsDoesNotWaitOnAReaderThatIsNotReceiving(t *testing.T) {
+	c := streamClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("id: 1\nevent: issue.updated\ndata: {}\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan model.Msg)
+	go func() {
+		_ = c.ReadEvents(ctx, model.Subscribe{Generation: 3}, func(m model.Msg) bool {
+			select {
+			case got <- m:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		})
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if first := <-got; first != (model.StreamOpened{Generation: 3}) {
+		t.Fatalf("first message = %#v, want the stream opening before its first event", first)
+	}
+	if _, ok := (<-got).(model.StreamEvent); !ok {
+		t.Fatal("the event did not follow the opening")
+	}
+	cancel()
 }
