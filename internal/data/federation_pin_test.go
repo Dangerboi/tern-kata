@@ -52,9 +52,27 @@ func TestAnUnnamedConnectionKeepsItsPinnedUrlAsEndpointAndRecoveryHost(t *testin
 	if endpoint != "https://pinned.example:7474" || name != "pinned.example:7474" {
 		t.Errorf("name %q endpoint %q, want the pinned URL and its host", name, endpoint)
 	}
-	rec := c.recoveryBase(model.FederationEnrollDraft{SpokeProjectName: "p"}, CatalogEntry{Name: "hub"}, "https://hub", model.Project{ID: 1}, "tok", "alice")
+	rec, err := c.recoveryBase(model.FederationEnrollDraft{SpokeProjectName: "p"}, CatalogEntry{Name: "hub"}, "https://hub", model.Project{ID: 1}, "tok", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if rec.SpokeEndpoint != "https://pinned.example:7474" || strings.Contains(rec.Command.SpokeEndpoint, "remote") {
 		t.Errorf("recovery endpoint %q, want the pinned URL", rec.SpokeEndpoint)
+	}
+}
+
+func TestRecoveryNeverBorrowsThePanesTokenForACatalogEntry(t *testing.T) {
+	t.Setenv("KATA_AUTH_TOKEN", "the-panes-own")
+	hub := CatalogEntry{Name: "hub"}
+	draft := model.FederationEnrollDraft{SpokeProjectName: "p"}
+	named := &Client{kind: model.DaemonRemote, entry: CatalogEntry{Name: "work", TokenFile: filepath.Join(t.TempDir(), "missing")}}
+	rec, err := named.recoveryBase(draft, hub, "https://hub", model.Project{ID: 1}, "tok", "alice")
+	if err == nil || !strings.Contains(err.Error(), `daemon "work": selected credential is unavailable: file:`) || rec.Command.SpokeToken != "" {
+		t.Errorf("a catalog entry whose token file cannot be read gave token %q and error %v, want no token and the error", rec.Command.SpokeToken, err)
+	}
+	pinned := &Client{kind: model.DaemonRemote, pinURL: "https://pinned.example"}
+	if rec, err = pinned.recoveryBase(draft, hub, "https://hub", model.Project{ID: 1}, "tok", "alice"); err != nil || rec.Command.SpokeToken != "the-panes-own" {
+		t.Errorf("an unnamed connection gave token %q and error %v, want KATA_AUTH_TOKEN", rec.Command.SpokeToken, err)
 	}
 }
 

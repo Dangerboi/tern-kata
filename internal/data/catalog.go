@@ -63,7 +63,7 @@ func (e CatalogEntry) Token() (string, error) {
 	if e.TokenFile != "" {
 		token, err := readTokenFile(e.TokenFile)
 		if err != nil {
-			return "", fmt.Errorf("daemon %q: token_file %q: %w", e.Name, e.TokenFile, err)
+			return "", fmt.Errorf("daemon %q: %w", e.Name, err)
 		}
 		return token, nil
 	}

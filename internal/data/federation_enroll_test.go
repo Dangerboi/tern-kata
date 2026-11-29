@@ -434,7 +434,8 @@ func TestAFailureReadingMetadataAfterTheGrantKeepsTheTokenAndWhatTheJoinNeeds(t 
 			}
 			return false
 		})
-		t.Setenv("KATA_AUTH_TOKEN", "spoke-secret")
+		// The spoke is a catalog entry with no token: the Pane's own KATA_AUTH_TOKEN is not that daemon's and stays out of the command.
+		t.Setenv("KATA_AUTH_TOKEN", "pane-secret")
 
 		got := rig.enroll(t, replicaDraft(acme))
 		rec := got.Recovery
@@ -455,10 +456,10 @@ func TestAFailureReadingMetadataAfterTheGrantKeepsTheTokenAndWhatTheJoinNeeds(t 
 		metadataAuth := hubLog.seen(fmt.Sprintf("/projects/%d/federation/metadata", acme.ID))[0].auth
 		if command.Token == "" || metadataAuth != "Bearer "+command.Token || command.HubURL != rig.hub.URL || command.HubProjectID != acme.ID || command.ProjectName != "acme" ||
 			command.Actor != "alice" || command.Capabilities != "claim,pull,push" || !command.PushEnabled || !command.AllowInsecure || command.AdoptExisting ||
-			command.SpokeToken != "spoke-secret" || !command.SpokeAllowInsecure || command.HubProjectUID != "" {
+			command.SpokeToken != "" || !command.SpokeAllowInsecure || command.HubProjectUID != "" {
 			t.Errorf("%s: command %+v, want the enrollment's token and the draft's settings", name, command)
 		}
-		if line := command.String(); !strings.HasPrefix(line, "KATA_SERVER="+rig.spoke.URL+" KATA_ALLOW_INSECURE=1 KATA_AUTH_TOKEN=spoke-secret kata federation join --hub-url "+rig.hub.URL) {
+		if line := command.String(); !strings.HasPrefix(line, "KATA_SERVER="+rig.spoke.URL+" KATA_ALLOW_INSECURE=1 kata federation join --hub-url "+rig.hub.URL) {
 			t.Errorf("%s: command line %q", name, line)
 		}
 		if spokes := rig.spokeProjects(t); len(spokes) != 0 {

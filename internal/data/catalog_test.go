@@ -155,3 +155,12 @@ func TestCatalogEntryTokenResolvesInlineThenFileThenEnv(t *testing.T) {
 		t.Fatalf("err = %v, want it to name the daemon and the file, with no fall back to token_env", err)
 	}
 }
+
+func TestAnUnreadableTokenFileIsReportedInKatasForm(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	_, err := CatalogEntry{Name: "w", TokenFile: missing}.Token()
+	want := `daemon "w": selected credential is unavailable: file:` + missing + ": cannot read credential file"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error %v, want %q", err, want)
+	}
+}
