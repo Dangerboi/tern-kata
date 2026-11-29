@@ -15,6 +15,13 @@ const ternDocFloor = "v0.9.26"
 // is older than the floor; a version that cannot be read is not enough.
 func TernDrawsDoc(version string) bool { return TernAtLeast(version, ternDocFloor) }
 
+// ternHiddenMenuFloor is the first Tern that reads `hidden = true` on a menu item. An older Tern ignores the field and draws the item
+// as an ordinary row labelled from its id, beside its own Copy.
+const ternHiddenMenuFloor = "v0.9.38"
+
+// TernHidesMenuItems reports whether a Tern of this version (as the hello reply names it) hides a menu item that says `hidden`.
+func TernHidesMenuItems(version string) bool { return TernAtLeast(version, ternHiddenMenuFloor) }
+
 var picture = regexp.MustCompile(`(?i)<img|!\[[^\]]*\]\(`)
 
 // HasPicture reports whether body holds an HTML <img> tag or a Markdown image. Such a body is drawn as Markdown, not as a doc, which

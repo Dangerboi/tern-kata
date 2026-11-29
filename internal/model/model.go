@@ -121,6 +121,8 @@ type Model struct {
 	Workspace string
 	// InPlaceBody is set when the Tern this Pane runs in draws a doc (TernDrawsDoc): the Issue body is drawn as one, edited in place.
 	InPlaceBody bool
+	// HidesMenuItems is set when the Tern this Pane runs in hides a menu item that says `hidden` (TernHidesMenuItems).
+	HidesMenuItems bool
 	// docEdit is the in-place edit of the Issue body the user has open in the doc, nil when none, and docEnded the one that ended last
 	// (what a change that comes late is written against), until the doc begins another; a daemon switch clears both.
 	docEdit, docEnded *docEdit

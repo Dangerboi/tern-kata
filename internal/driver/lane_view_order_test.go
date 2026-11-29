@@ -20,6 +20,7 @@ func TestLaneViewOfACustomOrderedLaneSaysSoAndOffersResetOrder(t *testing.T) {
 	s := laneBoard(t, 160)
 	loaded := model.LanesLoaded{ProjectUID: "p", Request: s.Model.LanesRequest(), Order: model.LaneOrders{"needs-info": {"i1"}}}
 	s = step(t, s, loaded).State
+	s.Model.HidesMenuItems = true
 	s = feed(t, s, key("right")).State // i1, in Needs info
 	s = step(t, s, key("enter")).State
 	head := laneViewHeader(t, wireNodes(t, view.Render(s.Model, now)))
@@ -58,5 +59,22 @@ func TestLaneViewOfALaneWithoutAnOrderShowsNoOrderNorMenu(t *testing.T) {
 	actions, _ := head.P["actions"].(map[string]any)
 	if text := spansJoined(head); !strings.Contains(text, "Needs triage") || strings.Contains(text, "custom order") || actions["menu"] != nil || actions["hold"] != nil {
 		t.Errorf("Lane header = %s %v, want Needs triage with no custom order or menu", text, actions)
+	}
+}
+
+func TestLaneViewOfACustomOrderedLaneOnAnOlderTernKeepsItsCopy(t *testing.T) {
+	s := laneBoard(t, 160)
+	loaded := model.LanesLoaded{ProjectUID: "p", Request: s.Model.LanesRequest(), Order: model.LaneOrders{"needs-info": {"i1"}}}
+	s = step(t, s, loaded).State
+	s = feed(t, s, key("right")).State // i1, in Needs info
+	s = step(t, s, key("enter")).State
+	head := laneViewHeader(t, wireNodes(t, view.Render(s.Model, now)))
+	actions, _ := head.P["actions"].(map[string]any)
+	for _, kind := range []string{"menu", "hold"} {
+		raw, _ := json.Marshal(actions[kind])
+		var items []struct{ ID, Label string }
+		if err := json.Unmarshal(raw, &items); err != nil || len(items) != 1 || items[0].Label != "Reset order" {
+			t.Errorf("%s = %s, want Reset order alone: a Tern before 0.9.38 would draw a hidden item as a second Copy", kind, raw)
+		}
 	}
 }

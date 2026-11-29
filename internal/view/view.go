@@ -216,7 +216,7 @@ func laneHeader(m model.Model) tern.Element {
 	}
 	common := ui.Common{Key: "lane"}
 	if m.LaneOrderCustom(m.Board.Lane) {
-		label, actions := laneOrderHead(m.Board.Lane)
+		label, actions := laneOrderHead(m, m.Board.Lane)
 		cells = append(cells, label)
 		common.Actions = actions
 	}
