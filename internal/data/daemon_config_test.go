@@ -107,6 +107,25 @@ func TestEditingWithKeepTokenLeavesTheTokenLines(t *testing.T) {
 	}
 }
 
+// A File save finds the entry's token as the file holds it when the save runs: a token_file another writer replaced with another
+// kind is not kept under the File choice, and the file stays as it was.
+func TestKeepingATokenFileIsRefusedWhenTheFileNoLongerHoldsOne(t *testing.T) {
+	for name, text := range map[string]string{
+		"an inline token": "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken = \"s3cret\"\n",
+		"an environment variable": "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken_env = \"LAB_TOKEN\"\n",
+		"no token": "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n",
+	} {
+		path := configHome(t, text)
+		err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, KeepTokenFile: true})
+		if err == nil || !strings.Contains(err.Error(), "no longer has a token file") {
+			t.Errorf("%s: error %v, want the refusal naming the missing token file", name, err)
+		}
+		if got := configText(t, path); got != text {
+			t.Errorf("%s: a refused save changed the file:\n%s", name, got)
+		}
+	}
+}
+
 func TestEditingWithKeepTokenLeavesATokenFileLine(t *testing.T) {
 	path := configHome(t, "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken_file = \"/home/u/lab-token\"\n")
 	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true}); err != nil {

@@ -127,7 +127,7 @@ func (c *Client) describe(ctx context.Context) model.Daemon {
 
 // saveDaemon writes an entry to kata's config.toml. It needs no daemon: the file is the client's own.
 func (g *Gateway) saveDaemon(cmd model.SaveDaemonCmd) model.Msg {
-	spec := DaemonSpec{Name: cmd.Name, Local: cmd.Local, URL: cmd.URL, TokenEnv: cmd.TokenEnv, Token: cmd.Token, AllowInsecure: cmd.AllowInsecure, KeepToken: cmd.KeepToken}
+	spec := DaemonSpec{Name: cmd.Name, Local: cmd.Local, URL: cmd.URL, TokenEnv: cmd.TokenEnv, Token: cmd.Token, AllowInsecure: cmd.AllowInsecure, KeepToken: cmd.KeepToken, KeepTokenFile: cmd.KeepTokenFile}
 	var err error
 	if cmd.Old == "" {
 		err = AddDaemon(spec)

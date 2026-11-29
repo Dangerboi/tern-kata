@@ -235,6 +235,8 @@ type SaveDaemonCmd struct {
 	Local, AllowInsecure bool
 	TokenEnv, Token      string
 	KeepToken            bool
+	// KeepTokenFile says the kept token is the entry's token_file: the save is refused when the file no longer holds one.
+	KeepTokenFile bool
 }
 
 func (SaveDaemonCmd) cmd() {}
@@ -342,7 +344,7 @@ func (m Model) daemonRequest() (SaveDaemonCmd, error) {
 	secret := strings.TrimSpace(v.Secret)
 	switch v.Auth {
 	case AuthFile:
-		cmd.KeepToken = true
+		cmd.KeepToken, cmd.KeepTokenFile = true, true
 	case AuthEnv:
 		if secret == "" {
 			return cmd, errors.New("name the variable that holds the token")
