@@ -503,6 +503,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		NoAddress: noAddress, Actor: cmd.Actor, Coordinator: cmd.Coordinator}
 	if wt != nil {
 		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, wt.Backend
+		entry.WorktreeCheckout = wt.Checkout
 	}
 	if messaging.AddressPrefix != "" {
 		entry.Address = AgentAddress(messaging.AddressPrefix, block)

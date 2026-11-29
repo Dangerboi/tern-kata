@@ -413,7 +413,7 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 	if reason, err := g.worktreeInUse(ctx, state, e.Worktree); err != nil || reason != "" {
 		return
 	}
-	if done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch}); err == nil && done {
+	if done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch, Checkout: e.WorktreeCheckout}); err == nil && done {
 		forgetHold(state, e.Worktree)
 		lock.forget()
 	}

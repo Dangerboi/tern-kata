@@ -178,7 +178,7 @@ func (a Auto) ovnfsCheckout(ctx context.Context, req Lookup) (c ovnfsCheckout, f
 	if !a.OnPath() {
 		return ovnfsCheckout{}, false, nil
 	}
-	return a.Ovnfs.resolve(ctx, req)
+	return a.Ovnfs.lookup(ctx, req)
 }
 
 // orGit is the git backend's answer unless it has no worktree either, when the ovnfs failure that kept the lookup from finding one is
@@ -192,7 +192,7 @@ func orGit(lookupErr, err error) error {
 
 func (a Auto) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	c, found, lookupErr := a.ovnfsCheckout(ctx, req)
-	if found {
+	if found && ownedBy(c, req) == nil {
 		status, err := a.Ovnfs.state(ctx, c, req.branch())
 		return status, err == nil, err
 	}
@@ -206,11 +206,7 @@ func (a Auto) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 func (a Auto) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	c, found, lookupErr := a.ovnfsCheckout(ctx, req)
 	if found {
-		status, err := a.Ovnfs.state(ctx, c, req.branch())
-		if err != nil {
-			return Removed{}, err
-		}
-		return a.Ovnfs.remove(ctx, c, status)
+		return a.Ovnfs.removeFound(ctx, req, c)
 	}
 	removed, err := a.Git.Remove(ctx, req)
 	return removed, orGit(lookupErr, err)
