@@ -13,6 +13,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (top level or per Project, an absolute path), and gets a copy of the kata binding files.
   - The Issue records the branch as `work.branch`; a later `Shift` start reuses the worktree, and a start that fails after making it removes it.
   - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout; its row on the card ends with the branch.
+- An agent's Agent record carries its branch, so the Agent card's row for an agent on another host reads `on <host> · <time> · <branch>`; older records and older Panes still read.
+  - `tern-kata agents` and `tern-kata team` have a `BRANCH` column, `-` for an agent in the shared checkout.
 
 ### Changed
 

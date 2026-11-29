@@ -142,13 +142,13 @@ func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, se
 		}
 	} else {
 		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(table, "ISSUE\tAGENT\tHOST\tSTATE\tADDRESS")
+		fmt.Fprintln(table, "ISSUE\tAGENT\tHOST\tSTATE\tADDRESS\tBRANCH")
 		for _, a := range rows {
 			host := ""
 			if a.Remote() {
 				host = hostName(a)
 			}
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(string(a.State)), dash(a.Address))
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(string(a.State)), dash(a.Address), dash(a.Branch))
 		}
 		if err := table.Flush(); err != nil {
 			return err

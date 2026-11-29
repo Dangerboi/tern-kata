@@ -164,7 +164,7 @@ func RemoteIssueAgent(r AgentRecord, issueRef, issueUID string, projectID int64)
 	return IssueAgent{
 		AgentEntry: AgentEntry{
 			IssueRef: issueRef, IssueUID: issueUID, ProjectID: projectID, Block: r.Block, Teammate: r.Name, Address: r.Address,
-			StartedAt: r.StartedAt, NoAddress: r.NoAddress, MessageFrom: strings.Join(r.MessageFrom, ","), Actor: r.Actor,
+			StartedAt: r.StartedAt, NoAddress: r.NoAddress, MessageFrom: strings.Join(r.MessageFrom, ","), Actor: r.Actor, Branch: r.Branch,
 		},
 		Host: r.Host, HostID: r.HostID,
 	}

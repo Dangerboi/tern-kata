@@ -65,6 +65,22 @@ func TestTheAgentCardListsRemoteAgentsAfterTheLocalOnesWithTheirHost(t *testing.
 	}
 }
 
+func TestARemoteRowEndsWithTheBranchTheRecordCarries(t *testing.T) {
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	onDesk := remoteRecord("desk", "b1b1b1b1", "8", "dana/omp-8", at)
+	onDesk.Branch = "omp/t1-fix-login"
+	s := withAgentRows(agentPanes(t, agentIssue("t1"))["list"])
+	s = step(t, withRemoteRecords(s, "t1", onDesk, remoteRecord("mac", "c2c2c2c2", "4", "dana/omp-4", at.Add(time.Hour))), key("w")).State
+	for want, key := range map[string]string{
+		"on desk · 2026-11-01 09:00 · omp/t1-fix-login": model.AgentRecordKey("b1b1b1b1", "8"),
+		"on mac · 2026-11-01 10:00":                     model.AgentRecordKey("c2c2c2c2", "4"),
+	} {
+		if rows := rowsNamed(t, s.Model, view.AgentListID, want); len(rows) != 1 || rows[0] != view.AgentItemID(key) {
+			t.Errorf("rows reading %q: %v, want only %s", want, rows, view.AgentItemID(key))
+		}
+	}
+}
+
 func TestARemoteRowOffersOnlyForgetAmongTheAgentKeys(t *testing.T) {
 	s := step(t, remotePane(t), key("w")).State
 	s = feed(t, s, key("down"), key("down"), key("down")).State // the first remote row

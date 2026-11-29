@@ -41,7 +41,7 @@ func teamFixture() (model.Team, []model.AgentEntry, []model.AgentState, []model.
 			{UID: "uid-gone", Ref: "demo#gone", Block: "", StartedAt: teamNow.Add(-time.Hour)},
 		}}
 	entries := []model.AgentEntry{
-		{IssueUID: "uid-c1", IssueRef: "demo#c1c1", Block: "11", Address: "dana/omp-11"},
+		{IssueUID: "uid-c1", IssueRef: "demo#c1c1", Block: "11", Address: "dana/omp-11", Branch: "omp/c1c1-fix-login"},
 		{IssueUID: "uid-c2", IssueRef: "demo#c2c2", Block: "12", Address: "dana/omp-12"},
 		{IssueUID: "uid-c3", IssueRef: "demo#c3c3", Block: "13", Address: "dana/omp-13"},
 		{IssueUID: "uid-c7", IssueRef: "demo#c7c7", Block: "17", Address: "dana/omp-17"},
@@ -92,18 +92,21 @@ func TestTeamPrintsTheTeamAndARowForEachChildState(t *testing.T) {
 	}
 	out, _ := runTeamFixture(t, "aa11", []model.Team{team}, nil)
 	for _, want := range []string{
-		"demo#c1c1  agent working                         dana/omp-11",
-		"demo#c2c2  ran: closed                     -",
-		"demo#c3c3  ran: exited with the Issue open  -",
-		"demo#c4c4  starting                        -",
-		"demo#c5c5  queued                          -",
-		"demo#c6c6  not ready                       -",
-		"demo#c7c7  agent                         dana/omp-17",
-		"other#c8c8  skipped: other Project          -",
+		"demo#c1c1  agent working                         dana/omp-11 omp/c1c1-fix-login",
+		"demo#c2c2  ran: closed                     - -",
+		"demo#c3c3  ran: exited with the Issue open  - -",
+		"demo#c4c4  starting                        - -",
+		"demo#c5c5  queued                          - -",
+		"demo#c6c6  not ready                       - -",
+		"demo#c7c7  agent                         dana/omp-17 -",
+		"other#c8c8  skipped: other Project          - -",
 	} {
 		if !hasRow(out, want) {
 			t.Errorf("no row %q in\n%s", want, out)
 		}
+	}
+	if !hasRow(out, "CHILD STATE ADDRESS BRANCH") {
+		t.Errorf("header of\n%s", out)
 	}
 	for _, absent := range []string{"gone", "c9c9"} {
 		if strings.Contains(out, absent) {
