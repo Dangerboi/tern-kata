@@ -93,7 +93,7 @@ func TestShiftWAsksBeforeRemovingAndYRemovesWhileNAndEscKeep(t *testing.T) {
 		}
 	}
 	after, cmds := press(asking, "y")
-	want := []model.Cmd{model.RemoveIssueWorktree{IssueUID: "a", IssueRef: "work#a", WorkBranch: "omp/ab12-a", Path: gitWorktree.Path}}
+	want := []model.Cmd{model.RemoveIssueWorktree{IssueUID: "a", IssueRef: "work#a", Path: gitWorktree.Path, WorktreeSite: model.WorktreeSite{WorkBranch: "omp/ab12-a"}}}
 	if !reflect.DeepEqual(cmds, want) || after.AgentCard.Open {
 		t.Errorf("y: cmds %#v, card open %v; want %v and the card closed", cmds, after.AgentCard.Open, want)
 	}

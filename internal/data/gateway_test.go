@@ -2156,11 +2156,7 @@ func TestGatewayDialNamesTheEntryWhenTheFirstCallersContextEndsDuringThePinRead(
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if _, err := os.Stat(marker); err == nil {
-				break
-			}
-		}
+		waitFor(5*time.Second, 5*time.Millisecond, func() bool { _, err := os.Stat(marker); return err == nil })
 		cancel()
 	}()
 	c, err := gateway.dial(ctx, context.Background(), newLocator(beta.target()).locate, "", workspace)

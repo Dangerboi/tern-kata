@@ -481,7 +481,7 @@ func agentsExited(t *testing.T, g *Gateway) {
 
 func readWorktree(t *testing.T, g *Gateway, repo, branch string) model.IssueWorktreeRead {
 	t.Helper()
-	return as[model.IssueWorktreeRead](t, run(t, g, model.ReadIssueWorktree{Request: 4, IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: branch}))
+	return as[model.IssueWorktreeRead](t, run(t, g, model.ReadIssueWorktree{Request: 4, IssueUID: "U1", WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: branch}}))
 }
 
 func TestTheStatusReadFindsTheIssueWorktreeThroughTheIssuesBranch(t *testing.T) {
@@ -516,7 +516,7 @@ func TestTheStatusReadAnswersNoWorktreeForAnIssueWithoutOne(t *testing.T) {
 func TestTheRemovalRemovesTheWorktreeAndItsMergedBranch(t *testing.T) {
 	g, repo, path := madeWorktree(t)
 	agentsExited(t, g)
-	got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", IssueRef: "demo#ab12", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+	got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", IssueRef: "demo#ab12", WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 	if got.Err != nil || got.BranchKept || got.Branch != worktreeBranch || got.IssueRef != "demo#ab12" {
 		t.Fatalf("removal %+v", got)
 	}
@@ -529,7 +529,7 @@ func TestTheRemovalKeepsAnUnmergedBranchAndRefusesADirtyTree(t *testing.T) {
 	g, repo, path := madeWorktree(t)
 	agentsExited(t, g)
 	remove := func() model.IssueWorktreeRemoved {
-		return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+		return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 	}
 	if err := os.WriteFile(filepath.Join(path, "wip.txt"), []byte("wip\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -785,7 +785,7 @@ func TestAnIssueMovedToAProjectOnAnotherRepositoryStillShowsItsWorktree(t *testi
 	if got.Err != nil || !got.Worktree.Found || got.Worktree.Path != path || got.Worktree.Branch != worktreeBranch {
 		t.Fatalf("read %+v, want the worktree %s that the first repository made", got, path)
 	}
-	removed := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: other, WorkBranch: worktreeBranch, Path: path}))
+	removed := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", Path: path, WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: other, WorkBranch: worktreeBranch}}))
 	if removed.Err != nil {
 		t.Fatalf("remove %+v", removed)
 	}

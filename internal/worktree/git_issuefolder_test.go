@@ -294,12 +294,8 @@ func TestAPersonsWorktreeAtTheIssuesFolderSurvivesACancelDuringTheListOfWhatWasT
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
-		for range 500 {
-			if _, err := os.Stat(marker); err == nil {
-				cancel()
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
+		if waitFor(5*time.Second, 10*time.Millisecond, func() bool { _, err := os.Stat(marker); return err == nil }) {
+			cancel()
 		}
 	}()
 	if _, err := NewGit().Ensure(ctx, request(repo)); err == nil {

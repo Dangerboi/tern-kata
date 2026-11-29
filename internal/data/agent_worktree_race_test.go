@@ -277,7 +277,7 @@ func TestTheCleanupReadsAgentsJsonAgainSoAStartThatWroteItsEntryKeepsTheWorktree
 func TestTheRemovalRefusesAWorktreeAnAgentOfThisHostRunsIn(t *testing.T) {
 	g, repo, path := madeWorktree(t)
 	remove := func() model.IssueWorktreeRemoved {
-		return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+		return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 	}
 	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7", "31"), nil }})
 	if got := remove(); got.Err == nil || !strings.Contains(got.Err.Error(), model.WorktreeRunningReason) {

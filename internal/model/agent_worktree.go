@@ -43,15 +43,20 @@ type IssueWorktree struct {
 	Busy bool
 }
 
-// ReadIssueWorktree asks for the Issue worktree on this host. Workspace and ProjectName resolve the Issue's checkout as a start does;
-// WorkBranch is the Issue's `work.branch`, which finds the worktree. An Issue with none is found by the name a start would give its
-// branch, from IssueRef and IssueTitle. Request numbers the ask in the order the Pane made it.
-type ReadIssueWorktree struct {
-	Request                int64
-	IssueUID               string
-	IssueRef, IssueTitle   string
+// WorktreeSite is what a command about an Issue worktree names it by. Workspace and ProjectName resolve the Issue's checkout as a
+// start does; WorkBranch is the Issue's `work.branch`, which finds the worktree.
+type WorktreeSite struct {
 	ProjectName, Workspace string
 	WorkBranch             string
+}
+
+// ReadIssueWorktree asks for the Issue worktree on this host. An Issue with no WorkBranch is found by the name a start would give its
+// branch, from IssueRef and IssueTitle. Request numbers the ask in the order the Pane made it.
+type ReadIssueWorktree struct {
+	Request              int64
+	IssueUID             string
+	IssueRef, IssueTitle string
+	WorktreeSite
 	// Wait makes the read wait for the Issue's lock for as long as a start can hold it, instead of a few seconds: it follows a read that
 	// found the lock busy, and its answer is the final one.
 	Wait bool
@@ -75,9 +80,8 @@ func (IssueWorktreeRead) msg() {}
 
 // RemoveIssueWorktree removes the Issue worktree WorkBranch names, never forcing a tree with changes; the branch goes with `git branch -D` once merged into the recorded base.
 type RemoveIssueWorktree struct {
-	IssueUID, IssueRef     string
-	ProjectName, Workspace string
-	WorkBranch             string
+	IssueUID, IssueRef string
+	WorktreeSite
 	// Path is the worktree's folder as the card's last read returned it: for a git worktree, the only worktree that is removed (an ovnfs
 	// checkout is found by the Project's name).
 	Path string
@@ -125,17 +129,7 @@ func IssueWorktreeText(w IssueWorktree) string {
 	if w.Busy {
 		parts = append(parts, "busy")
 	}
-	return strings.Join(slicesNonEmpty(parts), " · ")
-}
-
-func slicesNonEmpty(parts []string) []string {
-	out := parts[:0:0]
-	for _, p := range parts {
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " · ")
 }
 
 // AgentCardWorktree is the Issue worktree the Agent card shows: the one last read for the card's Issue, when it exists.
@@ -182,7 +176,7 @@ func askIssueWorktree(m Model, issue Issue, branch string) (Model, ReadIssueWork
 		branch, _ = issue.Metadata[WorkBranchKey].(string)
 	}
 	return m, ReadIssueWorktree{Request: m.IssueWorktrees.reads.Ask(), IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title,
-		ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(issue), WorkBranch: branch}
+		WorktreeSite: WorktreeSite{ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(issue), WorkBranch: branch}}
 }
 
 // askIssueWorktreeAfter reads the Issue worktree of the Issue with uid after a start, stop or removal, unless the card is open on
@@ -293,15 +287,21 @@ func askStartedWorktree(m Model, msg AgentStarted) (Model, []Cmd) {
 // fresh one, so the card does not stay busy.
 func removeIssueWorktree(m Model) (Model, []Cmd) {
 	if reason := m.AgentCardUnavailable(AgentCardWorktreeRemove); reason != "" {
-		uid, busy := m.AgentCard.IssueUID, reason == WorktreeBusyReason
-		m.AgentCard = AgentCardState{}
-		m = m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason))
-		if busy {
-			return askFreshWorktree(m, uid)
-		}
-		return m, nil
+		return refuseWorktreeRemoval(m, reason)
 	}
 	m.AgentCard.RemovingWorktree = true
+	return m, nil
+}
+
+// refuseWorktreeRemoval closes the card and says why the removal is refused. A refusal because the last read was busy asks for a
+// fresh one, so the card does not stay busy.
+func refuseWorktreeRemoval(m Model, reason string) (Model, []Cmd) {
+	uid, busy := m.AgentCard.IssueUID, reason == WorktreeBusyReason
+	m.AgentCard = AgentCardState{}
+	m = m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason))
+	if busy {
+		return askFreshWorktree(m, uid)
+	}
 	return m, nil
 }
 
@@ -309,20 +309,14 @@ func removeIssueWorktree(m Model) (Model, []Cmd) {
 // worktree while the question was open, and the worktree may have gone, so the refusal is asked again and says what it finds.
 func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
 	if reason := m.worktreeReason(); reason != "" {
-		uid, busy := m.AgentCard.IssueUID, reason == WorktreeBusyReason
-		m.AgentCard = AgentCardState{}
-		m = m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason))
-		if busy {
-			return askFreshWorktree(m, uid)
-		}
-		return m, nil
+		return refuseWorktreeRemoval(m, reason)
 	}
 	w, _ := m.AgentCardWorktree()
 	issue := m.issueByUID(m.AgentCard.IssueUID)
 	m.AgentCard = AgentCardState{}
 	m = m.say(Progress("Removing", "worktree "+w.Branch))
-	return m, []Cmd{RemoveIssueWorktree{IssueUID: issue.UID, IssueRef: issue.QualifiedID, ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue),
-		WorkBranch: w.Branch, Path: w.Path}}
+	return m, []Cmd{RemoveIssueWorktree{IssueUID: issue.UID, IssueRef: issue.QualifiedID,
+		WorktreeSite: WorktreeSite{ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue), WorkBranch: w.Branch}, Path: w.Path}}
 }
 
 func issueWorktreeRemoved(m Model, msg IssueWorktreeRemoved) (Model, []Cmd) {

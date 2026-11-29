@@ -159,15 +159,22 @@ func TestSwitchDocbankLeavesAFileChangedAfterTheSwitchAndSaysItWasNotRestored(t 
 	}
 }
 
+// waitFor polls ready every interval until it holds or timeout passes, and says whether it held.
+func waitFor(timeout, interval time.Duration, ready func() bool) bool {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(interval) {
+		if ready() {
+			return true
+		}
+	}
+	return false
+}
+
 // waitForFile blocks until kata's stand-in has logged path, which is after it read the switched config.toml.
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
-			return
-		}
+	if !waitFor(5*time.Second, 10*time.Millisecond, func() bool { raw, err := os.ReadFile(path); return err == nil && len(raw) > 0 }) {
+		t.Fatalf("kata did not start: %s is missing", path)
 	}
-	t.Fatalf("kata did not start: %s is missing", path)
 }
 
 func TestSwitchDocbankKataNotAnsweringInTimeIsKilledAndTheOriginalBytesComeBack(t *testing.T) {

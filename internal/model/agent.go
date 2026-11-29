@@ -169,10 +169,10 @@ func IssueRefusal(issue Issue, action Action) string {
 	if !IsClosed(issue) {
 		return ""
 	}
-	switch action {
-	case OpenAgentCardAction, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam:
+	switch {
+	case action == OpenAgentCardAction || action == AgentCardTeam || isAgentStart(action):
 		return ClosedIssueRefusal
-	case OpenClose:
+	case action == OpenClose:
 		return ClosedAlreadyRefusal
 	}
 	return ""
