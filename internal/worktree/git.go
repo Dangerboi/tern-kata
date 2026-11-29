@@ -276,7 +276,7 @@ func (g Git) copyBindingFiles(ctx context.Context, dir, start string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(start, 0o755); err != nil {
+		if err := os.MkdirAll(start, 0o750); err != nil {
 			return err
 		}
 		// O_EXCL: a copy that appears since the check is the other writer's and stays.

@@ -379,7 +379,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	abortWorktree := func(err error) model.AgentStarted {
 		if wt != nil && wt.Made {
 			if undoErr := g.worktrees.Undo(ctx, *wt); undoErr != nil {
-				err = fmt.Errorf("%w (and the new worktree %s could not be removed: %v)", err, wt.Path, undoErr)
+				err = fmt.Errorf("%w (and the new worktree %s could not be removed: %w)", err, wt.Path, undoErr)
 			}
 		}
 		return failed(err)
