@@ -15,6 +15,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
 const (
@@ -323,9 +324,6 @@ func removePrompt(path string) {
 	_ = os.Remove(path + AgentSessionSuffix)
 }
 
-// agentGuideFloor is the first kata daemon whose agent guide the prompt follows.
-const agentGuideFloor = "v0.24.0"
-
 // daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with. A daemon
 // that cannot be reached counts as older, so the prompt keeps the wording every supported daemon accepts.
 func (g *Gateway) daemonAtLeast(ctx context.Context, workspace, floor string) bool {
@@ -387,7 +385,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
-	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), g.daemonAtLeast(ctx, cmd.Workspace, agentGuideFloor)))
+	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), g.daemonAtLeast(ctx, cmd.Workspace, worker.AgentGuideFloor)))
 	if err != nil {
 		return failed(err)
 	}

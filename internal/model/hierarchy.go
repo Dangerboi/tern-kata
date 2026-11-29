@@ -130,7 +130,8 @@ func (m Model) blockedBy() map[string][]string {
 }
 
 // blockersFirst orders siblings, indexes into issues, topologically by blocks, blockers first. Among Issues free to go next the
-// earliest in creation order (the order given) goes first; Issues caught in a blocking cycle follow the rest in creation order.
+// first in the order given (the list's, most recently updated first) goes first; Issues caught in a blocking cycle follow the rest
+// in that order.
 func blockersFirst(issues []Issue, siblings []int, blocks map[string][]string) []int {
 	if len(siblings) < 2 {
 		return siblings

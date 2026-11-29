@@ -28,14 +28,16 @@ func TestAPageOfRunsReadsItsIssuesConcurrentlyUpToTheBound(t *testing.T) {
 		uid := fmt.Sprintf("issue-%d", i%10)
 		wires = append(wires, g.CronRun{IssueUID: &uid})
 	}
-	names, err := c.readPageIssues(context.Background(), 1, wires)
-	if err != nil {
-		t.Fatal(err)
+	names := c.pageIssues(context.Background(), wires)
+	if reads.Load() != 10 || len(names.issues) != 10 || names.issues["issue-3"].IssueTitle != "T" {
+		t.Errorf("%d reads, %d names, want one read per Issue the page names (10), titled", reads.Load(), len(names.issues))
 	}
-	if reads.Load() != 10 || len(names.issues) != 10 {
-		t.Errorf("%d reads, %d names, want one read per Issue the page names (10)", reads.Load(), len(names.issues))
+	if p := peak.Load(); p < 2 || p > linkTitleWorkers {
+		t.Errorf("peak %d reads at once, want between 2 and %d", p, linkTitleWorkers)
 	}
-	if p := peak.Load(); p < 2 || p > pageIssueReads {
-		t.Errorf("peak %d reads at once, want between 2 and %d", p, pageIssueReads)
+	// The titles are cached: the same page read again asks the daemon for none.
+	c.pageIssues(context.Background(), wires)
+	if reads.Load() != 10 {
+		t.Errorf("%d reads after the page was read again, want the cached titles", reads.Load())
 	}
 }
