@@ -140,8 +140,8 @@ func (j Job) IntervalAnchor(deliveryAnchor time.Time) (time.Time, bool) {
 //     schedule.
 //
 // A cron expression is read in its zone, which a directive naming another zone than the timezone refuses. False for any other
-// kind of trigger, an expression Cron refuses (a zone that does not load, a syntax error, zones in conflict), and an interval
-// with no anchor known.
+// kind of trigger, an expression Cron refuses (a zone that does not load, a syntax error, zones in conflict, one that never
+// fires), and an interval with no anchor known.
 func (j Job) Schedule(deliveryAnchor time.Time) (Schedule, bool) {
 	t := j.Definition.Trigger
 	switch t.Kind {

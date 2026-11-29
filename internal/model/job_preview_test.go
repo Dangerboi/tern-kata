@@ -136,6 +136,7 @@ func TestThePreviewRefusesABadZoneOrAPrefixedCronExpressionInKatasOrder(t *testi
 		{"prefix zone conflict", "CRON_TZ=Asia/Tokyo 0 7 * * *", "", "names zone Asia/Tokyo but the trigger's timezone is UTC", ""},
 		{"Local zone field", "0 7 * * *", "Local", `unknown time zone "Local"; use an IANA name`, ""},
 		{"Local prefix zone", "CRON_TZ=Local 0 7 * * *", "UTC", `unknown time zone "Local".`, "TZ= prefix"},
+		{"Local TZ prefix zone", "TZ=Local 0 7 * * *", "UTC", `unknown time zone "Local".`, "TZ= prefix"},
 		{"W hint behind a prefix", "CRON_TZ=UTC 0 0 15W * *", "UTC", "L, W, and # syntax is not supported", ""},
 	} {
 		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: tt.expression, Zone: tt.zone}.Preview(model.PaneCalendar{}, now)
