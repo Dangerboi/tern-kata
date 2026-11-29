@@ -187,6 +187,8 @@ func init() {
 	local(withoutCtx((*Gateway).setTeamPaused))
 	local((*Gateway).refreshAgents)
 	local((*Gateway).readAgentSessions)
+	local((*Gateway).readIssueWorktree)
+	local((*Gateway).removeIssueWorktree)
 	local((*Gateway).waitAgentSessions)
 	local((*Gateway).waitToast)
 	local((*Gateway).waitDocGuard)

@@ -89,6 +89,7 @@ type Model struct {
 	DaemonRemove   DaemonRemoveState
 	AgentCard      AgentCardState
 	AgentSessions  agentSessionState
+	IssueWorktrees issueWorktreeState
 	RecurrenceForm RecurrenceFormState
 	JobForm        JobFormState
 	Backfill       BackfillState
@@ -430,7 +431,12 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case ProjectLoaded:
 		return updateProject(m, msg)
 	case AgentStarted:
-		return restartAgentSessions(agentStarted(m, msg), nil)
+		m, cmds := askStartedWorktree(agentStarted(m, msg), msg)
+		return restartAgentSessions(m, cmds)
+	case IssueWorktreeRead:
+		return issueWorktreeRead(m, msg)
+	case IssueWorktreeRemoved:
+		return issueWorktreeRemoved(m, msg)
 	case AgentsPruned:
 		return agentsPruned(m, msg)
 	case FiltersSaved:

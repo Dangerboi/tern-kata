@@ -247,7 +247,12 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	m.AgentMapping = msg.Agents
 	m.Agents = m.Agents.trimmed(m.agentMapped)
 	m = m.say("Stopped " + stopped + ".")
+	var worktree []Cmd
+	if entry != nil {
+		m, worktree = askIssueWorktreeAfter(m, entry.IssueUID, "")
+	}
 	m, raised := raiseAgentAttention(m, false)
+	raised = append(raised, worktree...)
 	if freed {
 		var driven []Cmd
 		m, driven = driveTeams(m, false)

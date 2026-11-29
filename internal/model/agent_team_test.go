@@ -69,7 +69,9 @@ func TestCIsRefusedWithItsReasonAndStartsNothing(t *testing.T) {
 			t.Errorf("%s: dialog %v, cmds %#v, notice %q; want the reason and nothing started", name, after.AgentCard.Team.Open, cmds, after.Notice)
 		}
 	}
-	if after, _ := press(closed, "w"); after.TopCard() == model.CardAgent || after.Toast == nil || after.Toast.Text != model.Refused("start", "an agent on work#a", model.Clause(model.ClosedIssueRefusal)) {
+	asked, cmds := press(closed, "w")
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	if after, _ := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: ask.IssueUID}); after.TopCard() == model.CardAgent || after.Toast == nil || after.Toast.Text != model.Refused("start", "an agent on work#a", model.Clause(model.ClosedIssueRefusal)) {
 		t.Errorf("a closed Issue opened the card: %v %+v", after.TopCard(), after.Toast)
 	}
 }

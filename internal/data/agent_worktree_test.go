@@ -429,3 +429,86 @@ func TestAWorkBranchThatCannotBeWrittenIsANoteNotARefusal(t *testing.T) {
 		t.Errorf("work.branch is %v", issue.Metadata[model.WorkBranchKey])
 	}
 }
+
+// madeWorktree starts a Shift+S agent in a fresh repository and returns the repository and the worktree's path.
+func madeWorktree(t *testing.T) (g *Gateway, repo, path string) {
+	t.Helper()
+	plainRoute(t)
+	g, _ = agentGateway(t)
+	repo = worktreeRepo(t)
+	ternScript(g, splitReplies())
+	started := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+	if started.Err != nil {
+		t.Fatalf("start: %+v", started)
+	}
+	return g, repo, started.Entry.Worktree
+}
+
+func readWorktree(t *testing.T, g *Gateway, repo, branch string) model.IssueWorktreeRead {
+	t.Helper()
+	return as[model.IssueWorktreeRead](t, run(t, g, model.ReadIssueWorktree{Request: 4, IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: branch}))
+}
+
+func TestTheStatusReadFindsTheIssueWorktreeThroughTheIssuesBranch(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	got := readWorktree(t, g, repo, worktreeBranch)
+	want := model.IssueWorktree{Found: true, Backend: "git", Path: path, Branch: worktreeBranch, Upstream: "main", Merged: true}
+	if got.Err != nil || got.Request != 4 || got.IssueUID != "U1" || got.Worktree != want {
+		t.Fatalf("read %+v, want %+v", got, want)
+	}
+	if err := os.WriteFile(filepath.Join(path, "wip.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, path, "add", ".")
+	gitOutput(t, path, "commit", "-q", "-m", "one")
+	if err := os.WriteFile(filepath.Join(path, "more.txt"), []byte("more\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := readWorktree(t, g, repo, worktreeBranch).Worktree; w.Ahead != 1 || !w.Uncommitted || w.Merged {
+		t.Errorf("one commit ahead and a dirty file: %+v", w)
+	}
+}
+
+func TestTheStatusReadAnswersNoWorktreeForAnIssueWithoutOne(t *testing.T) {
+	g, repo, _ := madeWorktree(t)
+	for name, branch := range map[string]string{"no work.branch": "", "a branch with no worktree here": "omp/zz99-other"} {
+		if got := readWorktree(t, g, repo, branch); got.Worktree.Found || got.Err != nil {
+			t.Errorf("%s: %+v, want none", name, got)
+		}
+	}
+}
+
+func TestTheRemovalRemovesTheWorktreeAndItsMergedBranch(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", IssueRef: "demo#ab12", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+	if got.Err != nil || got.BranchKept || got.Branch != worktreeBranch || got.IssueRef != "demo#ab12" {
+		t.Fatalf("removal %+v", got)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) || branchesLike(t, repo, worktreeBranch) != "" {
+		t.Errorf("the folder or the branch is still there: %v %q", err, branchesLike(t, repo, worktreeBranch))
+	}
+}
+
+func TestTheRemovalKeepsAnUnmergedBranchAndRefusesADirtyTree(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	remove := func() model.IssueWorktreeRemoved {
+		return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+	}
+	if err := os.WriteFile(filepath.Join(path, "wip.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := remove(); got.Err == nil || !strings.Contains(got.Err.Error(), "contains modified or untracked files") {
+		t.Fatalf("a dirty tree: %+v, want git's refusal", got)
+	}
+	if _, err := os.Stat(filepath.Join(path, "wip.txt")); err != nil {
+		t.Errorf("the dirty file was lost: %v", err)
+	}
+	gitOutput(t, path, "add", ".")
+	gitOutput(t, path, "commit", "-q", "-m", "work")
+	if got := remove(); got.Err != nil || !got.BranchKept {
+		t.Fatalf("an unmerged branch: %+v, want it kept", got)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) || branchesLike(t, repo, worktreeBranch) == "" {
+		t.Errorf("the folder is still there (%v) or the unmerged branch is gone", err)
+	}
+}
