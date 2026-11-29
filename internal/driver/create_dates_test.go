@@ -124,3 +124,27 @@ func TestCreateKeepsItsKeyForARetryAndMintsAnotherWhenADateChanges(t *testing.T)
 		t.Errorf("an edited date reuses key %q", changed.Key)
 	}
 }
+
+func TestCreateCardDoesNotRepeatATypedReadableDate(t *testing.T) {
+	for _, in := range []string{"2026-12-10 Thu 09:00 America/New_York", "2026-10-24 Sat 09:00"} {
+		s := typed(t, createCard(t), in)
+		if got, _ := nodeText(t, s, "layer.create.scheduled-preview"); got != "" {
+			t.Errorf("Scheduled %q previews %q, want nothing beside the readable form", in, got)
+		}
+	}
+}
+
+func TestCreateCardOnADaemonOlderThanV024RefusesAZonedDateNamingTheField(t *testing.T) {
+	s := createCard(t)
+	s.Model.Daemon = model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "0.23.0"}
+	out := step(t, typed(t, s, "2026-12-10[Asia/Tokyo]"), key("ctrl+o"))
+	const reason = "Scheduled must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is v0.23.0."
+	if f := out.State.Model.Create; f.Err == nil || f.Err.Error() != reason {
+		t.Fatalf("err %v, want %q", f.Err, reason)
+	}
+	for _, c := range out.Cmds {
+		if _, ok := c.(model.CreateIssueCmd); ok {
+			t.Fatalf("cmds %+v, want no create", out.Cmds)
+		}
+	}
+}
