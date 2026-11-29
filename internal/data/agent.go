@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -338,7 +336,7 @@ func (g *Gateway) daemonAtLeast(ctx context.Context, workspace, floor string) bo
 		return false
 	}
 	c, err := g.client(ctx, workspace)
-	return err == nil && semver.Compare(c.version, floor) >= 0
+	return err == nil && c.atLeast(floor)
 }
 
 func teamRole(cmd model.StartAgent) model.TeamRole {

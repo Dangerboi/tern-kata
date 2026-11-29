@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/http"
 
-	"golang.org/x/mod/semver"
-
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
 
@@ -78,7 +76,7 @@ const runNamesFloor = "v0.24.0"
 
 // runsCarryNames reports whether the daemon answers Runs with their names, by the version it answered its ping with.
 func (c *Client) runsCarryNames() bool {
-	return semver.Compare(c.version, runNamesFloor) >= 0
+	return c.atLeast(runNamesFloor)
 }
 
 // translateRun is names.translate, with the names the Run itself carries on a daemon that sends them.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"strconv"
 
-	"golang.org/x/mod/semver"
 	g "go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -13,7 +12,7 @@ const labelsUpdateFloor = "v0.24.0"
 
 // updatesLabels reports whether the connected daemon takes a label change as one request. An older one is written label by label.
 func (c *Client) updatesLabels() bool {
-	return semver.Compare(c.version, labelsUpdateFloor) >= 0
+	return c.atLeast(labelsUpdateFloor)
 }
 
 // updateLabels adds and removes labels in one request that applies fully or not at all, and returns the labels the Issue ended

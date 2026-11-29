@@ -86,6 +86,11 @@ func connect(ctx context.Context, target Target) (*Client, error) {
 	return &Client{Client: c, kind: kind, version: normalized}, nil
 }
 
+// atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with.
+func (c *Client) atLeast(floor string) bool {
+	return semver.Compare(c.version, floor) >= 0
+}
+
 // unixSocketHost is the host kata's client names in every request it sends over a daemon's Unix socket: a reserved .invalid
 // name, which no network address answers to.
 const unixSocketHost = "kata.invalid"

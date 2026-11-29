@@ -9,7 +9,6 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
-	"golang.org/x/mod/semver"
 )
 
 // contentRevisionFloor is the first kata daemon that refuses an edit made against an old title or body (API 0.53.0); older
@@ -18,7 +17,7 @@ const contentRevisionFloor = "v0.24.0"
 
 // contentGuard is the revision an edit of the title or body names, or nil for a daemon that does not take one.
 func (c *Client) contentGuard(revision int64) *int64 {
-	if semver.Compare(c.version, contentRevisionFloor) < 0 {
+	if !c.atLeast(contentRevisionFloor) {
 		return nil
 	}
 	return &revision
