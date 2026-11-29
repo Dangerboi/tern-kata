@@ -289,7 +289,7 @@ The links only work when your chat is shown in Tern with the window plugin insta
 
 The repo ships two skills for coding agents:
 
-- `kata`: the kata CLI, for finding, creating, claiming, commenting on, linking and closing Issues, working a Project's ready queue, reading and adding [Attachments](attachments.md) with `kata docbank attachments`, and coordinating subagents through them. A session running [kata-plugin](https://github.com/Dangerboi/kata-plugin) (its system prompt holds a `<kata_todo>` block) delegates through its todo plan instead of child Issues the subagents claim.
+- `kata`: the kata CLI, for finding, creating, claiming, commenting on, linking and closing Issues, working a Project's ready queue, reading and adding [Attachments](attachments.md) with `kata docbank attachments`, and coordinating subagents through them. A session running [kata-plugin](https://github.com/Dangerboi/kata-plugin) delegates through its todo plan instead of child Issues the subagents claim.
 - `tern-kata`: making Issues recur with [`tern-kata recur`](recur.md), listing, showing and saving views with `tern-kata views`, listing and messaging agents and teams (`tern-kata agents`, `message`, `team`), running an agent job now with `tern-kata run`, checking the [worker](worker.md) (`worker status`, `worker doctor`), and resuming or abandoning its held runs. Setting the worker up (`worker init`, `add`, `edit`, `upgrade`) and `tern-kata update` are left to when you ask; agents never stop or reconfigure the worker unasked.
 
 Install them for the agents on this machine with the [skills](https://github.com/vercel-labs/skills) CLI, which asks which skills and which agents. It needs Node.js; with only Bun installed, use `bunx` in place of `npx`:
