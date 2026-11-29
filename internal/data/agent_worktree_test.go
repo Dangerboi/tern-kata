@@ -662,3 +662,75 @@ func TestAnIssueCheckoutThatIsNotAnOvnfsCheckoutGetsNoOvnfsNote(t *testing.T) {
 		t.Errorf("start: %+v, prompt %q, %v", got, prompt, err)
 	}
 }
+
+// stopTheAgent stops the agent in block, the retire step every path shares.
+func stopTheAgent(t *testing.T, g *Gateway, block string) model.AgentStopped {
+	t.Helper()
+	ternScript(g, map[string]func() ([]byte, error){"close": ternOut("")})
+	got := as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: block}))
+	if got.Err != nil {
+		t.Fatalf("stop: %+v", got)
+	}
+	return got
+}
+
+func TestStoppingTheLastAgentRemovesACleanMergedWorktreeAndItsBranch(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	stopTheAgent(t, g, "31")
+	if _, err := os.Stat(path); !os.IsNotExist(err) || branchesLike(t, repo, worktreeBranch) != "" {
+		t.Errorf("the folder (%v) or the branch (%q) is still there", err, branchesLike(t, repo, worktreeBranch))
+	}
+}
+
+func TestStoppingTheLastAgentLeavesADirtyOrAnUnmergedWorktree(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	if err := os.WriteFile(filepath.Join(path, "wip.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stopTheAgent(t, g, "31")
+	if _, err := os.Stat(filepath.Join(path, "wip.txt")); err != nil || branchesLike(t, repo, worktreeBranch) == "" {
+		t.Fatalf("a dirty worktree went: %v", err)
+	}
+	// Committed, the branch is ahead of its upstream: unmerged.
+	gitOutput(t, path, "add", ".")
+	gitOutput(t, path, "commit", "-q", "-m", "work")
+	ternScript(g, splitReplies())
+	if started := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); started.Err != nil {
+		t.Fatalf("start: %+v", started)
+	}
+	stopTheAgent(t, g, "31")
+	if _, err := os.Stat(path); err != nil || branchesLike(t, repo, worktreeBranch) == "" {
+		t.Errorf("an unmerged worktree went: %v", err)
+	}
+}
+
+func TestAWorktreeSharedByTwoAgentsStaysUntilTheSecondGoes(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	ternScript(g, map[string]func() ([]byte, error){"split": ternOut(`{"session": 1, "tab": 2, "block": 32}`)})
+	if started := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); started.Err != nil || started.Entry.Worktree != path {
+		t.Fatalf("second start: %+v", started)
+	}
+	stopTheAgent(t, g, "31")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the worktree went while an agent still ran in it: %v", err)
+	}
+	stopTheAgent(t, g, "32")
+	if _, err := os.Stat(path); !os.IsNotExist(err) || branchesLike(t, repo, worktreeBranch) != "" {
+		t.Errorf("the worktree stays after its last agent: %v", err)
+	}
+}
+
+func TestARemovalGitRefusesLeavesTheWorktreeAndTheStopStillCompletes(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	gitOutput(t, repo, "worktree", "lock", path)
+	got := stopTheAgent(t, g, "31")
+	if len(got.Agents) != 0 {
+		t.Errorf("agents left %+v", got.Agents)
+	}
+	if _, err := os.Stat(path); err != nil || branchesLike(t, repo, worktreeBranch) == "" {
+		t.Errorf("a locked worktree went: %v", err)
+	}
+	if read := readWorktree(t, g, repo, worktreeBranch); !read.Worktree.Found {
+		t.Errorf("the card cannot show the leftover: %+v", read)
+	}
+}

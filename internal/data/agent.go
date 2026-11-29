@@ -239,7 +239,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	if err != nil {
 		return current, nil, nil, err
 	}
-	g.retireAgents(ctx, gone)
+	g.retireAgents(ctx, gone, kept)
 	return kept, live, nil, nil
 }
 
@@ -505,11 +505,15 @@ func closeStartError(who, block, failure string, cause, closeErr error) error {
 // retireAgents removes the prompt files of entries that left agents.json, clears what is left at their Agent address (nobody reads
 // it again) and removes their records. A failure is not the caller's: a record that stays (daemon unreachable)
 // is removed by the next reconcile, which removes every record of this host with no entry.
-func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry) {
+//
+// Then, for each Issue worktree that no entry of kept (the Agent mapping as it stands) uses, it removes the worktree when it is clean and
+// merged. A worktree that stays or whose removal fails is a leftover on the Agent card, never the caller's failure.
+func (g *Gateway) retireAgents(ctx context.Context, gone, kept []model.AgentEntry) {
 	for _, e := range gone {
 		removePrompt(e.PromptFile)
 	}
 	g.removeAgentRecordsOf(ctx, gone)
+	g.removeFinishedWorktrees(ctx, gone, kept)
 }
 
 // startBackground starts the agent in the hidden session: a new tab when `tern ls --json` lists the session, a new session when
@@ -675,7 +679,7 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	if err != nil {
 		return nil, fmt.Errorf("the block closed but agents.json could not be written: %w", err)
 	}
-	g.retireAgents(ctx, gone)
+	g.retireAgents(ctx, gone, kept)
 	return kept, nil
 }
 

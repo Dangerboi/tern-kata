@@ -17,6 +17,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The selected agent's facts gain a Worktree row with the backend and path.
   - Removal never forces: a tree with uncommitted changes stays with git's error, an unmerged branch is kept, and it is refused while an agent of this host runs in the worktree.
   - `W` on a closed Issue opens the card when the Issue still has a worktree on this host, with the start, team and message keys off, so a leftover can be removed.
+  - The Issue worktree is removed with its branch when the last agent of this host in it goes and the tree is clean and its branch merged into its upstream, by the same never-forced git commands as `Shift+W`. A worktree with uncommitted changes or an unmerged branch, or one git refuses to remove, stays as a leftover on the card; `work.branch` stays on the Issue.
   - Once an Issue has a worktree on this host, the plain `S`, `T` and `G` start there too, and the Notice says so; with none, they start in the shared checkout as before.
   - When the Issue's `work.branch` names a branch this host lacks, a `Shift` start makes it fresh here and the Notice says it also exists on another host.
   - An agent in an Issue worktree finishes by merging its own branch: it commits, rebases onto the upstream, reruns the project's checks, fast-forwards the checkout that has the upstream checked out and closes the Issue with the merged commit. It never pushes, and when it cannot merge safely it hands the Issue off through the usual handoff, naming the branch.

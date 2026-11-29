@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
@@ -58,4 +59,20 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 	out.Err = err
 	out.BranchKept = removed.BranchKept
 	return out
+}
+
+// removeFinishedWorktrees runs RemoveIfDone for each Issue worktree of the entries that left that no remaining entry uses. A removal
+// that fails leaves the worktree.
+func (g *Gateway) removeFinishedWorktrees(ctx context.Context, gone, kept []model.AgentEntry) {
+	tried := map[string]bool{}
+	for _, e := range gone {
+		if e.Worktree == "" || e.Branch == "" || tried[e.Worktree] {
+			continue
+		}
+		tried[e.Worktree] = true
+		if slices.ContainsFunc(kept, func(k model.AgentEntry) bool { return k.Worktree == e.Worktree }) {
+			continue
+		}
+		_, _ = g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch})
+	}
 }

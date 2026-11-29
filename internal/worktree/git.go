@@ -388,3 +388,27 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	}
 	return removed, nil
 }
+
+// RemoveIfDone removes the worktree through Remove, the same never-forced git commands, once it is clean and its branch is merged.
+func (g Git) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
+	if req.WorkBranch == "" {
+		return false, nil
+	}
+	root, err := g.out(ctx, req.Dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false, err
+	}
+	primary, err := PrimaryRoot(ctx, g.runner, filepath.Clean(filepath.FromSlash(root)))
+	if err != nil {
+		return false, err
+	}
+	req.Dir = primary
+	status, found, err := g.Status(ctx, req)
+	if err != nil || !found || status.Uncommitted || !status.Merged {
+		return false, err
+	}
+	if _, err := g.Remove(ctx, req); err != nil {
+		return false, err
+	}
+	return true, nil
+}
