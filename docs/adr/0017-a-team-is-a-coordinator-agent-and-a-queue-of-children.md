@@ -18,7 +18,7 @@ This builds on [ADR-0014](0014-messages-to-agents-through-tern-katas-omp-extensi
 
 - **A queue held in one Pane's memory:** quitting that Pane would stop the team. The record is a file every Pane reads.
 - **Starting every ready child at once:** agents sharing one checkout trip over each other; a limit with a first-in-first-out queue in `kata ready` order keeps the number small and lets the coordinator steer the order through priority and blocked-by.
-- **A worktree per child:** out of scope; the children share the checkout and the prompts tell them to commit only their own files.
+- **A worktree per child:** rejected when the team was first built, and reversed for a Team in worktree mode (see Amendment): by default the children share the checkout and the prompts tell them to commit only their own files.
 - **A new coordinator taking over running children:** a child keeps the coordinator it started with.
 
 ## Consequences
@@ -26,3 +26,11 @@ This builds on [ADR-0014](0014-messages-to-agents-through-tern-katas-omp-extensi
 - Delivery of a team's messages needs the coordinator's and children's omp extension; the daemon's identity tokens, where on, prove the actor of a message but never its teammate, so the teammate on a slot is advisory on every daemon, as ADR-0014 documents for any message, and a coordinator's authority is only as strong as the person's trust in their own agents.
 - The queue moves only while some Pane is open on the host and a relay or event arrives.
 - A Pane connected to another daemon than the team's parent cannot show the parent and leaves that team as it is.
+
+## Amendment: worktree mode
+
+[ADR-0019](0019-worktree-agents-merge-their-own-branch.md) reverses the rejection of a worktree per child for a Team in **worktree mode**, which the start dialog switches with `W` and which is on by default.
+
+- **The mode is recorded.** `teams.json` holds `worktree` per team, omitted when false; a team recorded before the mode reads as the shared checkout and keeps it, so a running team never changes behaviour mid-way. Every Pane that drives the team starts children the same way.
+- **The coordinator stays in the checkout**, with no worktree of its own, and reads what the children merge. Each child starts in its own Issue's worktree, on the branch its Issue's `work.branch` names (else the derived one), made from the checkout's HEAD when that child starts, so a later child already has the earlier children's merges. Each child merges its own branch into the upstream as a single agent does; the coordinator merges nothing and still gives each child its own area, so rebases stay small. Children that finish together need no merge lock: the loser rebases and retries.
+- **Refusals.** A team start in worktree mode on a checkout that cannot host worktrees (a detached HEAD, a folder outside git) is refused with the reason before the coordinator starts. A child start refused for a worktree reason adds the failure message and turns the team `paused` through the same guarded write as the pause key (a stopping, ending or missing team is left as it is); the child's claim stays until it expires, as for any failing start.

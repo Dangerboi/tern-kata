@@ -349,6 +349,7 @@ var cardBindings = []Binding{
 	{Chord: "down", Key: "↓", Action: AgentCardTeamLess, Help: "fewer children at once", Mode: ModeAgentCardTeam, ShowInFooter: true},
 	{Chord: "right", Key: "→", Action: AgentCardTeamMore, Help: "more children at once", Mode: ModeAgentCardTeam},
 	{Chord: "left", Key: "←", Action: AgentCardTeamLess, Help: "fewer children at once", Mode: ModeAgentCardTeam},
+	{Chord: "w", Key: "w", Action: AgentCardTeamWorktree, Help: "worktrees for the children, on or off", Mode: ModeAgentCardTeam, ShowInFooter: true},
 	{Chord: "enter", Key: "enter", Action: AgentCardTeamStart, Help: "start the team", Mode: ModeAgentCardTeam},
 	{Chord: "escape", Key: "esc", Action: AgentCardTeamCancel, Help: "cancel", Mode: ModeAgentCardTeam},
 	{Chord: "y", Key: "y", Action: AgentCardStopConfirm, Help: "stop agent", Mode: ModeAgentCardStop},

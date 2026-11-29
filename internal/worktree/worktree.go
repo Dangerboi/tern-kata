@@ -52,6 +52,9 @@ type Backend interface {
 	// Ensure finds the Issue worktree for req, or makes it. Two callers making the same worktree at once end with one, and both
 	// get it.
 	Ensure(ctx context.Context, req Request) (Result, error)
+	// Check says whether Ensure could host a worktree for req.Dir, with the reason when it cannot (a detached HEAD, a folder outside git, no
+	// git). It changes nothing.
+	Check(ctx context.Context, req Request) error
 	// Find is the Issue worktree on this host that has req.WorkBranch checked out. It changes nothing, and answers false for anything it
 	// cannot read, so a start that wanted no worktree is never refused for one.
 	Find(ctx context.Context, req Request) (Result, bool)

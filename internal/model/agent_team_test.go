@@ -20,12 +20,12 @@ func teamModel() model.Model {
 
 func TestCStartsTheTeamDialogAndEnterSendsItsChoice(t *testing.T) {
 	m, _ := press(teamModel(), "w", "c")
-	if m.CurrentMode() != model.ModeAgentCardTeam || m.AgentCard.Team != (model.TeamDialog{Open: true, Where: model.AgentSplit, Limit: model.TeamDefaultLimit}) {
+	if m.CurrentMode() != model.ModeAgentCardTeam || m.AgentCard.Team != (model.TeamDialog{Open: true, Where: model.AgentSplit, Limit: model.TeamDefaultLimit, Worktree: true}) {
 		t.Fatalf("mode %s, dialog %+v", m.CurrentMode(), m.AgentCard.Team)
 	}
 	m, cmds := press(m, "t", "up", "up", "enter")
 	start, ok := agentCmd[model.StartTeam](cmds)
-	if !ok || start.Placement != model.AgentTab || start.Limit != 4 || start.IssueUID != "a" || start.IssueRef != "work#a" || start.ProjectID != 7 || start.Actor != "dana" || start.PaneBlock != "9" {
+	if !ok || start.Placement != model.AgentTab || start.Limit != 4 || !start.Worktree || start.IssueUID != "a" || start.IssueRef != "work#a" || start.ProjectID != 7 || start.Actor != "dana" || start.PaneBlock != "9" {
 		t.Fatalf("cmds %#v", cmds)
 	}
 	if m.TopCard() == model.CardAgent || !strings.Contains(m.Notice, "work#a") {

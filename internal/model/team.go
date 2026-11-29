@@ -56,6 +56,8 @@ type TeamRole struct {
 	Parent       string
 	Children     []TeamChildRef
 	Limit        int
+	// Worktree says the team runs in worktree mode: each child works and merges on its own branch, in its own Issue's worktree.
+	Worktree bool
 }
 
 // Team is one record of teams.json. The coordinator runs on the parent Issue (ParentUID) in the block CoordinatorBlock, at the
@@ -69,8 +71,11 @@ type Team struct {
 	CoordinatorAddress string `json:"coordinator_address"`
 	// Actor is the Pane's actor that started the team; only a Pane of that actor drives it. "" in a record written before it was kept, which any Pane drives.
 	Actor    string      `json:"actor,omitempty"`
-	Limit    int         `json:"limit"`
-	State    TeamState   `json:"state"`
+	Limit int       `json:"limit"`
+	State TeamState `json:"state"`
+	// Worktree is the team's worktree mode: every child starts in its own Issue's worktree. Absent (a team recorded before the mode, or one in the
+	// shared checkout) reads as false.
+	Worktree bool        `json:"worktree,omitempty"`
 	Children []TeamChild `json:"children"`
 }
 
@@ -97,6 +102,8 @@ type StartTeam struct {
 	ProjectName, Workspace, PaneBlock string
 	Actor                             string
 	Limit                             int
+	// Worktree starts the team in worktree mode: the coordinator stays in the checkout, each child starts in its own Issue's worktree.
+	Worktree bool
 }
 
 func (StartTeam) cmd() {}

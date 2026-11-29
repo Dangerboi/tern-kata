@@ -17,6 +17,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - When the Issue's `work.branch` names a branch this host lacks, a `Shift` start makes it fresh here and the Notice says it also exists on another host.
   - An agent in an Issue worktree finishes by merging its own branch: it commits, rebases onto the upstream, reruns the project's checks, fast-forwards the checkout that has the upstream checked out and closes the Issue with the merged commit. It never pushes, and when it cannot merge safely it hands the Issue off through the usual handoff, naming the branch.
   - When the Issue's checkout is itself an ovnfs checkout, the start's Notice and the prompt say the merge lands in that ovnfs checkout and that `ovnfs land <name>` brings it to its folder.
+- A Team can run in worktree mode, on by default in the start dialog beside the limit and switched with `W`: each child starts in its own Issue's worktree and merges its own branch, while the Coordinator stays in the checkout.
+  - The mode is recorded in `teams.json`, so every Pane driving the Team starts children the same way; a Team recorded before it keeps the shared checkout.
+  - A Team start in worktree mode on a checkout that cannot host worktrees is refused with the reason before the Coordinator starts, and a child whose worktree cannot be made pauses the Team with the reason in a Notice.
+  - The prompts say each child works and merges on its own branch, and the Coordinator still gives each child its own area.
 - An agent's Agent record carries its branch, so the Agent card's row for an agent on another host reads `on <host> · <time> · <branch>`; older records and older Panes still read.
   - `tern-kata agents` and `tern-kata team` have a `BRANCH` column, `-` for an agent in the shared checkout.
 

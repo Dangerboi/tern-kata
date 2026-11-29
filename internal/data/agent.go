@@ -324,6 +324,12 @@ func removePrompt(path string) {
 	_ = os.Remove(path + AgentSessionSuffix)
 }
 
+// worktreeRefusal is the error of a start the Issue worktree refused: the checkout cannot host one, or making it failed. A team pauses on it, for the next
+// child would fail the same way.
+type worktreeRefusal struct{ error }
+
+func (e worktreeRefusal) Unwrap() error { return e.error }
+
 func teamRole(cmd model.StartAgent) model.TeamRole {
 	role := cmd.Role
 	role.Coordinating, role.Coordinator = cmd.Coordinating, cmd.Coordinator
@@ -361,7 +367,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		made, err := g.worktrees.Ensure(ctx, worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Teammate: settings.Name,
 			WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir})
 		if err != nil {
-			return failed(err)
+			return failed(worktreeRefusal{err})
 		}
 		made.OvnfsName, made.OvnfsFolder = g.nestedOvnfs(ctx, made.Checkout)
 		wt, dir = &made, made.StartDir

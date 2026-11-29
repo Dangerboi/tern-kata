@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 	gen "go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -96,7 +97,8 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 	if err != nil {
 		return failed(err)
 	}
-	if reason := teamRefusal(cfg.For(cmd.ProjectName), cmd.Actor); reason != "" {
+	settings := cfg.For(cmd.ProjectName)
+	if reason := teamRefusal(settings, cmd.Actor); reason != "" {
 		return failed(errors.New(reason))
 	}
 	teamsFile, agentsFile, err := g.teamPaths()
@@ -128,15 +130,25 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 	if len(children) == 0 {
 		return failed(fmt.Errorf("%s has no open child in the Project %s", cmd.IssueRef, cmd.ProjectName))
 	}
+	// A team in worktree mode needs a checkout that can host worktrees; the coordinator stays in the checkout, so it would start before the first child found out.
+	if cmd.Worktree {
+		dir, err := AgentDir(cmd.Workspace, cmd.ProjectName, settings, dirs.ConfigPath())
+		if err != nil {
+			return failed(err)
+		}
+		if err := g.worktrees.Check(ctx, worktree.Request{Dir: dir}); err != nil {
+			return failed(fmt.Errorf("worktree mode needs a checkout that can host worktrees: %w", err))
+		}
+	}
 	started := g.startAgent(ctx, model.StartAgent{Placement: cmd.Placement, IssueUID: cmd.IssueUID, IssueRef: cmd.IssueRef, IssueTitle: cmd.IssueTitle,
 		ProjectID: cmd.ProjectID, ProjectName: cmd.ProjectName, Workspace: cmd.Workspace, PaneBlock: cmd.PaneBlock, Actor: cmd.Actor, Coordinating: true,
-		Role: model.TeamRole{Children: children, Limit: cmd.Limit}})
+		Role: model.TeamRole{Children: children, Limit: cmd.Limit, Worktree: cmd.Worktree}})
 	if started.Err != nil {
 		return failed(started.Err)
 	}
 	entry := started.Entry
 	team := model.Team{ParentUID: cmd.IssueUID, ParentRef: cmd.IssueRef, ProjectID: cmd.ProjectID, Project: cmd.ProjectName,
-		CoordinatorBlock: entry.Block, CoordinatorAddress: entry.Address, Actor: cmd.Actor, Limit: cmd.Limit, State: model.TeamRunning, Children: []model.TeamChild{}}
+		CoordinatorBlock: entry.Block, CoordinatorAddress: entry.Address, Actor: cmd.Actor, Limit: cmd.Limit, State: model.TeamRunning, Worktree: cmd.Worktree, Children: []model.TeamChild{}}
 	recorded := false
 	_, err = UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
 		recorded = !slices.ContainsFunc(list, func(t model.Team) bool { return t.ParentUID == cmd.IssueUID })
@@ -164,10 +176,17 @@ func (g *Gateway) setTeamPaused(cmd model.SetTeamPaused) model.TeamPausedSet {
 		out.Err = err
 		return out
 	}
+	out.Teams, out.Err = writeTeamPaused(teamsFile, cmd.ParentUID, cmd.Paused)
+	return out
+}
+
+// writeTeamPaused is the guarded write of the pause key, which the drive uses when a child's worktree is refused: the team on parentUID turns paused or
+// running through UpdateTeams. A team that is gone, stopping or ending is refused and left as it is.
+func writeTeamPaused(teamsFile, parentUID string, paused bool) ([]model.Team, error) {
 	var refusal string
-	out.Teams, err = UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+	teams, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
 		refusal = ""
-		i := teamIndex(list, cmd.ParentUID)
+		i := teamIndex(list, parentUID)
 		switch {
 		case i < 0:
 			refusal = model.TeamNoneReason
@@ -175,7 +194,7 @@ func (g *Gateway) setTeamPaused(cmd model.SetTeamPaused) model.TeamPausedSet {
 			refusal = model.TeamStoppingReason
 		case list[i].State == model.TeamEnding:
 			refusal = model.TeamEndingReason
-		case cmd.Paused:
+		case paused:
 			list[i].State = model.TeamPaused
 		default:
 			list[i].State = model.TeamRunning
@@ -183,11 +202,15 @@ func (g *Gateway) setTeamPaused(cmd model.SetTeamPaused) model.TeamPausedSet {
 		return list
 	})
 	if err == nil && refusal != "" {
-		err = errors.New(refusal)
+		err = teamRefused(refusal)
 	}
-	out.Err = err
-	return out
+	return teams, err
 }
+
+// teamRefused is a team that cannot be paused or resumed as it stands: gone, stopping or ending.
+type teamRefused string
+
+func (e teamRefused) Error() string { return string(e) }
 
 func agentAlive(entries []model.AgentEntry, exited []string, block string) bool {
 	return block != "" && slices.ContainsFunc(entries, func(e model.AgentEntry) bool { return e.Block == block }) && !slices.Contains(exited, block)
@@ -364,7 +387,8 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		}
 		start := model.StartAgent{Placement: model.AgentBackground, IssueUID: c.UID, IssueRef: c.QualifiedID, IssueTitle: c.Title,
 			ProjectID: c.ProjectID, ProjectName: t.Project, PaneBlock: cmd.PaneBlock, Actor: cmd.Actor, Coordinator: t.CoordinatorAddress,
-			Role: model.TeamRole{Parent: t.ParentRef}}
+			Role: model.TeamRole{Parent: t.ParentRef, Worktree: t.Worktree}, Worktree: t.Worktree}
+		start.WorkBranch, _ = c.Metadata[model.WorkBranchKey].(string)
 		if cmd.BoundProjectID == t.ProjectID {
 			start.Workspace = cmd.Workspace
 		}
@@ -373,6 +397,14 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			failed = true
 			out.Failures = append(out.Failures, fmt.Sprintf("Cannot start an agent on %s for the team on %s: %s", c.QualifiedID, t.ParentRef, started.Err))
 			// The claim stays: it expires after model.TeamPendingMaxAge, so a failing start is not retried on every event.
+			if _, refused := errors.AsType[worktreeRefusal](started.Err); refused {
+				// The checkout cannot host the child's worktree, nor the next child's: pause the team instead of failing child after child. A team that
+				// stopped or ended meanwhile is left as it is.
+				if _, err := writeTeamPaused(teamsFile, t.ParentUID, true); err != nil && !errors.As(err, new(teamRefused)) {
+					out.Failures = append(out.Failures, fmt.Sprintf("Cannot pause the team on %s: %s", t.ParentRef, err))
+				}
+				break
+			}
 			continue
 		}
 		if err := setChildBlock(teamsFile, t.ParentUID, c.UID, started.Entry.Block); err != nil {
