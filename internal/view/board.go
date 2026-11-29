@@ -36,10 +36,13 @@ func SelectedRowID(m model.Model) string {
 }
 
 // laneOrderHead is what a Lane's head shows when the Lane has a custom order: the muted label that says so, and the Reset
-// order entry on the head's menu and hold. Tern's Copy has nothing worth copying on a head, so both menus hide it (Tern 0.9.38+;
-// older Terns keep it).
-func laneOrderHead(lane string) (tern.Element, *ui.Actions) {
-	reset := []ui.MenuEntry{ui.MenuItem{ID: ResetLaneOrderClick(lane), Label: "Reset order"}, ui.MenuItem{ID: "copy", Hidden: true}}
+// order entry on the head's menu and hold. Tern's Copy has nothing worth copying on a head, so both menus hide it on a Tern that
+// reads `hidden` (0.9.38+). An older Tern would draw that item as a second Copy row, so it gets the one entry and keeps its Copy.
+func laneOrderHead(m model.Model, lane string) (tern.Element, *ui.Actions) {
+	reset := []ui.MenuEntry{ui.MenuItem{ID: ResetLaneOrderClick(lane), Label: "Reset order"}}
+	if m.HidesMenuItems {
+		reset = append(reset, ui.MenuItem{ID: "copy", Hidden: true})
+	}
 	return ui.Text{Common: ui.Common{Key: "order"}, Spans: []ui.Span{{T: "custom order", S: "muted"}}, Wrap: ui.WrapNone}, &ui.Actions{Menu: reset, Hold: reset}
 }
 
@@ -87,7 +90,7 @@ func board(m model.Model, now time.Time) tern.Element {
 		)
 		headCommon := ui.Common{Key: "head"}
 		if custom {
-			label, actions := laneOrderHead(column.Lane)
+			label, actions := laneOrderHead(m, column.Lane)
 			headChildren = append(headChildren, label)
 			headCommon.Actions = actions
 		}

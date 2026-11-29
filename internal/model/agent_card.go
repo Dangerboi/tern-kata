@@ -372,13 +372,13 @@ func (m Model) AgentCardUnavailable(action Action) string {
 	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground:
 		issue := m.issueByUID(m.AgentCard.IssueUID)
 		if issue == nil {
-			return "That Issue is not loaded."
+			return IssueNotLoadedReason
 		}
 		return IssueRefusal(*issue, action)
 	case AgentCardTeam:
 		issue := m.issueByUID(m.AgentCard.IssueUID)
 		if issue == nil {
-			return "That Issue is not loaded."
+			return IssueNotLoadedReason
 		}
 		return m.teamRefusal(*issue)
 	case AgentCardPause:

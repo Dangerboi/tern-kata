@@ -318,6 +318,34 @@ func TestYAfterTheWorktreeWentSaysThereIsNoWorktreeInsteadOfClosingSilently(t *t
 	}
 }
 
+func TestYWhenTheIssueIsNotLoadedSaysSoInsteadOfClosingSilently(t *testing.T) {
+	asking, _ := press(worktreeCard(gitWorktree), "shift+w")
+	if asking.CurrentMode() != model.ModeAgentCardWorktreeRemove {
+		t.Fatal("shift+w did not ask")
+	}
+	asking.Issues = nil
+	after, cmds := press(asking, "y")
+	want := model.Refused("remove", "the worktree", model.Clause(model.IssueNotLoadedReason))
+	if _, removed := agentCmd[model.RemoveIssueWorktree](cmds); removed || after.AgentCard.Open || after.Notice != want {
+		t.Errorf("cmds %#v, card open %v, notice %q; want %q", cmds, after.AgentCard.Open, after.Notice, want)
+	}
+}
+
+func TestASupersededBusyAnswerToWOnAClosedIssueRefusesAndReadsAgain(t *testing.T) {
+	asked, cmds := press(closedModel(), "w")
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	// A start's own read supersedes the one `w` waits for, so the answer to `w` is no longer the newest.
+	asked, _ = model.Update(asked, model.AgentStarted{Entry: model.AgentEntry{IssueUID: "a", Block: "2", Branch: "omp/ab12-a"}})
+	after, cmds := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Busy: true})
+	want := model.Refused("start", "an agent on work#a", model.Clause(model.WorktreeBusyReason))
+	if after.TopCard() == model.CardAgent || after.Notice != want {
+		t.Errorf("card %v, notice %q; want the busy refusal %q and no card", after.TopCard(), after.Notice, want)
+	}
+	if !isWaitingRead(cmds) {
+		t.Errorf("cmds %#v; want one read that waits for the lock", cmds)
+	}
+}
+
 // busyAfterARefresh is the card of gitWorktree after a stop asked for its worktree again and the answer said the Issue's lock was busy.
 func busyAfterARefresh(t *testing.T) model.Model {
 	t.Helper()
