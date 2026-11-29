@@ -387,6 +387,67 @@ func TestAReconcileKeepsTheRecordOfAnAgentAddedToTheMappingMeanwhile(t *testing.
 	}
 }
 
+func TestARecordCarriesTheBranchOfItsEntryAndOlderRecordsStillRead(t *testing.T) {
+	host := agentHost{ID: "a0a0a0a0", Name: "laptop"}
+	at := time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)
+	entry := model.AgentEntry{Block: "31", Teammate: "omp", Address: "dana/omp-31", Actor: "dana", StartedAt: at}
+	key := model.AgentRecordKey(host.ID, "31")
+
+	raw, err := json.Marshal(agentRecordOf(host, entry))
+	if err != nil || strings.Contains(string(raw), "branch") {
+		t.Fatalf("a record of an agent in the shared checkout is %s (%v), want no branch key", raw, err)
+	}
+	entry.Branch = "omp/ab12-fix-login"
+	raw, err = json.Marshal(agentRecordOf(host, entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := model.ReadAgentRecord(key, string(raw)); err != nil || got.Branch != "omp/ab12-fix-login" {
+		t.Fatalf("round trip: %+v, %v", got, err)
+	}
+	older := `{"address":"dana/omp-31","host":"laptop","host_id":"a0a0a0a0","block":"31","name":"omp","actor":"dana","started_at":"2026-11-08T09:00:00Z","no_address":"","message_from":[]}`
+	if got, err := model.ReadAgentRecord(key, older); err != nil || got.Branch != "" || got.Address != "dana/omp-31" {
+		t.Fatalf("a record written before branch: %+v, %v", got, err)
+	}
+	var withExtra map[string]any
+	_ = json.Unmarshal(raw, &withExtra)
+	if withExtra["branch"] != "omp/ab12-fix-login" {
+		t.Fatalf("the stored record %s names no branch", raw)
+	}
+}
+
+func TestPublishingWritesARecordAgainOnlyWhenItsBranchDiffers(t *testing.T) {
+	host := agentHost{ID: "a0a0a0a0", Name: "laptop"}
+	at := time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)
+	key := model.AgentRecordKey(host.ID, "31")
+	entry := model.AgentEntry{Block: "31", Teammate: "omp", Address: "dana/omp-31", Actor: "dana", StartedAt: at}
+	held := func(e model.AgentEntry) map[string]json.RawMessage {
+		raw, err := json.Marshal(agentRecordOf(host, e))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]json.RawMessage{key: raw}
+	}
+	branched := entry
+	branched.Branch = "omp/ab12-fix-login"
+	other := entry
+	other.Branch = "omp/ab12-other"
+	for name, c := range map[string]struct {
+		held, now model.AgentEntry
+		write     bool
+	}{
+		"identical without a branch": {entry, entry, false},
+		"identical with a branch":    {branched, branched, false},
+		"a branch appeared":          {entry, branched, true},
+		"a branch went":              {branched, entry, true},
+		"another branch":             {branched, other, true},
+	} {
+		if _, write := planAgentRecord(held(c.held), host, c.now); write != c.write {
+			t.Errorf("%s: write %v, want %v", name, write, c.write)
+		}
+	}
+}
+
 func TestAReconcileReplacesAStaleRecordWithTheSameKey(t *testing.T) {
 	f := newRecordFixture(t, "host = \"laptop\"\n")
 	hostID := f.hostID(t)

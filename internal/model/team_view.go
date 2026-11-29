@@ -69,6 +69,8 @@ type TeamRow struct {
 	Ref     string
 	State   string
 	Address string
+	// Branch is the branch of the Issue worktree the child's agent works in; "" for an agent in the shared checkout or none.
+	Branch string
 }
 
 // The words of a child's state besides a running agent's (AgentStateWords).
@@ -152,7 +154,7 @@ func startedChildRow(c TeamChild, agent *IssueAgent, known, closed bool) TeamRow
 	case c.Block == "":
 		row.State = TeamChildStarting
 	case agent != nil:
-		row.State, row.Address = teamAgentWords(*agent), agent.Address
+		row.State, row.Address, row.Branch = teamAgentWords(*agent), agent.Address, agent.Branch
 	case !known:
 		row.State = TeamChildRanExited
 	case closed:
@@ -171,7 +173,7 @@ func otherChildRow(uid, ref string, sameProject bool, agent *IssueAgent, remoteH
 	case !sameProject:
 		row.State = TeamChildOtherProject
 	case agent != nil:
-		row.State, row.Address = teamAgentWords(*agent), agent.Address
+		row.State, row.Address, row.Branch = teamAgentWords(*agent), agent.Address, agent.Branch
 	case remoteHost != "":
 		row.State = TeamChildOnHost(remoteHost)
 	case ready:
@@ -191,12 +193,14 @@ func TeamReport(t Team, rows []TeamRow) string {
 	}
 	width := len("CHILD")
 	stateWidth := len("STATE")
+	addressWidth := len("ADDRESS")
 	for _, r := range rows {
 		width, stateWidth = max(width, len(r.Ref)), max(stateWidth, len(r.State))
+		addressWidth = max(addressWidth, len(dashIfEmpty(r.Address)))
 	}
-	fmt.Fprintf(&b, "%-*s  %-*s  %s\n", width, "CHILD", stateWidth, "STATE", "ADDRESS")
+	fmt.Fprintf(&b, "%-*s  %-*s  %-*s  %s\n", width, "CHILD", stateWidth, "STATE", addressWidth, "ADDRESS", "BRANCH")
 	for _, r := range rows {
-		fmt.Fprintf(&b, "%-*s  %-*s  %s\n", width, r.Ref, stateWidth, r.State, dashIfEmpty(r.Address))
+		fmt.Fprintf(&b, "%-*s  %-*s  %-*s  %s\n", width, r.Ref, stateWidth, r.State, addressWidth, dashIfEmpty(r.Address), dashIfEmpty(r.Branch))
 	}
 	return b.String()
 }
