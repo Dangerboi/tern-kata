@@ -56,15 +56,22 @@ type EmbeddingsStatus struct {
 	DownloadBytes   int64
 	OllamaAvailable bool
 	CanChange       bool
-	Job             *EmbeddingsJob
-	Indexing        *EmbeddingsIndexing
-	Remote          bool
-	Host            string
+	// CanRestart says this account may restart the daemon through kata (the restart route); kata older than v0.24 never says it.
+	CanRestart bool
+	// RestartInProgress says kata is restarting the daemon for the setup.
+	RestartInProgress bool
+	Job               *EmbeddingsJob
+	Indexing          *EmbeddingsIndexing
+	Remote            bool
+	Host              string
 }
 
-// Busy says kata is still working: a download runs or the indexing is under way, so the status is worth reading again soon. A
-// failed indexing is not busy: it will not end by itself being read.
+// Busy says kata is still working: a download runs, a restart it was asked for is under way, or the indexing is going on, so the
+// status is worth reading again soon. A failed indexing is not busy: it will not end by itself being read.
 func (s EmbeddingsStatus) Busy() bool {
+	if s.RestartInProgress {
+		return true
+	}
 	if s.Job != nil && s.Job.State == EmbeddingsDownloading {
 		return true
 	}
@@ -79,6 +86,12 @@ func (s EmbeddingsStatus) failed() bool {
 // RestartOwed says the setup job finished and waits for a kata daemon restart.
 func (s EmbeddingsStatus) RestartOwed() bool { return s.Job != nil && s.Job.State == EmbeddingsRestart }
 
+// RestartOffered says the Pane may restart the daemon when a restart is owed: through kata's restart route when kata says this
+// account may use it (a daemon on any machine), otherwise by `kata daemon restart` for a daemon on this machine.
+func (s EmbeddingsStatus) RestartOffered() bool {
+	return s.RestartOwed() && !s.RestartInProgress && (s.CanRestart || !s.Remote)
+}
+
 // megabytes is a size as kata words it: decimal megabytes, rounded.
 func megabytes(bytes int64) string { return strconv.FormatInt((bytes+500_000)/1_000_000, 10) }
 
@@ -92,7 +105,10 @@ func (s EmbeddingsStatus) Words() string {
 			}
 			return "turning on · downloading " + megabytes(s.Job.Downloaded) + " MB"
 		case EmbeddingsRestart:
-			if s.Remote {
+			if s.RestartInProgress {
+				return "set up · the kata daemon is restarting"
+			}
+			if s.Remote && !s.CanRestart {
 				return "set up · needs a kata daemon restart · " + s.remoteRestartWords()
 			}
 			return "set up · needs a kata daemon restart"
@@ -213,7 +229,7 @@ func embeddingsRow(s EmbeddingsSetup) ConfigFile {
 		if s.Status.TurnOnOffered() {
 			row.Actions = append(row.Actions, ConfigTurnOn)
 		}
-		if s.Status.RestartOwed() && !s.Status.Remote {
+		if s.Status.RestartOffered() {
 			row.Actions = append(row.Actions, ConfigRestart)
 		}
 	}

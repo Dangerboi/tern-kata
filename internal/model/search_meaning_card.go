@@ -57,9 +57,12 @@ func (EmbeddingsTurnedOn) msg() {}
 // RestartQuestion is what the card asks before the Pane restarts the kata daemon it is connected to.
 const RestartQuestion = "Restart the kata daemon now? Other Panes, agents and the worker lose their connection for a moment and reconnect."
 
-// RestartKataDaemon asks for `kata daemon restart` on the daemon the Pane is connected to: the user said yes to the question.
+// RestartKataDaemon asks for a restart of the daemon the Pane is connected to: the user said yes to the question. Route says kata
+// reported can_restart, so the restart goes through kata's restart route (any machine, whoever owns the process); otherwise it is
+// `kata daemon restart` on this machine.
 type RestartKataDaemon struct {
 	Workspace string
+	Route     bool
 	// Connection is the Pane's connection number when it asked: an answer from an earlier daemon is dropped.
 	Connection int
 }
@@ -286,10 +289,11 @@ func embeddingsTurnedOn(m Model, msg EmbeddingsTurnedOn) (Model, []Cmd) {
 	return embeddingsRead(m, msg.Status, nil)
 }
 
-// restartOffered says the Pane may restart the daemon: kata finished the setup, the daemon is local, and no restart is out.
+// restartOffered says the Pane may restart the daemon: kata finished the setup, the daemon is local or kata offers its restart
+// route, and no restart is out.
 func (m Model) restartOffered() bool {
 	s := m.Embeddings
-	return s.Read && s.Err == nil && !s.Restarting && s.Status.RestartOwed() && !s.Status.Remote
+	return s.Read && s.Err == nil && !s.Restarting && s.Status.RestartOffered()
 }
 
 // askRestartOnArrival opens the restart question on a card that is showing when the status has just reached the restart state.
@@ -317,7 +321,7 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 	m.EmbeddingsCard.AskingRestart, m.EmbeddingsCard.Err = false, nil
 	m.Embeddings.Restarting = true
 	m = m.withEmbeddingsRow()
-	return m, []Cmd{RestartKataDaemon{Workspace: m.Workspace, Connection: m.Connection}}
+	return m, []Cmd{RestartKataDaemon{Workspace: m.Workspace, Route: m.Embeddings.Status.CanRestart, Connection: m.Connection}}
 }
 
 // kataDaemonRestarted takes the restart's answer: the daemon notice's when that restart is out. Success reads the status again,
