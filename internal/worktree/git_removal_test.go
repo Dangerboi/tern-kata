@@ -453,9 +453,9 @@ func TestAnAddThatTheDeadlineStopsIsRolledBackAndTheRefusalSaysSo(t *testing.T) 
 	if err := os.Chmod(hook, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	old := addTimeout
-	addTimeout = time.Second
-	t.Cleanup(func() { addTimeout = old })
+	old := treeTimeout
+	treeTimeout = time.Second
+	t.Cleanup(func() { treeTimeout = old })
 	_, err := NewGit().Ensure(t.Context(), request(repo))
 	if err == nil || !strings.Contains(err.Error(), "did not finish within 1s") {
 		t.Fatalf("error %v, want the deadline named", err)

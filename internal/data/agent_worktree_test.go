@@ -772,3 +772,24 @@ func TestARemovalGitRefusesLeavesTheWorktreeAndTheStopStillCompletes(t *testing.
 		t.Errorf("the card cannot show the leftover: %+v", read)
 	}
 }
+
+func TestAnIssueMovedToAProjectOnAnotherRepositoryStillShowsItsWorktree(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	other := filepath.Join(filepath.Dir(repo), "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRepoAt(t, other)
+	agentsExited(t, g)
+	got := readWorktree(t, g, other, worktreeBranch)
+	if got.Err != nil || !got.Worktree.Found || got.Worktree.Path != path || got.Worktree.Branch != worktreeBranch {
+		t.Fatalf("read %+v, want the worktree %s that the first repository made", got, path)
+	}
+	removed := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: other, WorkBranch: worktreeBranch, Path: path}))
+	if removed.Err != nil {
+		t.Fatalf("remove %+v", removed)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+}
