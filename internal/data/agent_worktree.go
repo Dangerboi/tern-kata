@@ -316,8 +316,9 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 // leavingLocks are the worktree locks of the agents that are about to leave agents.json, by branch, taken before the write that drops them
 // and held until the cleanup after it has decided. Another Pane's read of the worktree takes the same lock, so it sees the final state:
 // the worktree gone, or still there with no agent. A lock is taken without waiting: the refresh or stop that drops the entries must not
-// wait for a start or removal that is under way (minutes, across an `ovnfs new`), and a worktree whose lock is busy is not cleaned up
-// now. It stays a leftover on the Agent card, which Shift+W removes.
+// wait for a start or removal that is under way (minutes, across an `ovnfs new`), so an entry whose lock is busy is not cleaned up now;
+// it is kept in busy and the next reconcile of this Pane tries again (retryBusyLeaving). Until then it is a leftover on the Agent card,
+// which Shift+W removes.
 //
 // Whoever holds a leaving entry's lock decides about its worktree: two Panes that reconcile at once may be the one that holds the lock
 // and the one whose write drops the entry, and the one that holds the lock is the only one that may remove the worktree.
@@ -325,6 +326,8 @@ type leavingLocks struct {
 	locks map[string]*worktreeLock
 	// entries are the leaving entries whose branch's lock is held.
 	entries []model.AgentEntry
+	// busy are the leaving entries whose branch's lock another holder had.
+	busy []model.AgentEntry
 }
 
 func (g *Gateway) lockLeaving(entries []model.AgentEntry) leavingLocks {
@@ -340,6 +343,7 @@ func (g *Gateway) lockLeaving(entries []model.AgentEntry) leavingLocks {
 		if l.locks[e.Branch] == nil {
 			lock, err := lockWorktree(state, e.Branch, 0)
 			if err != nil {
+				l.busy = append(l.busy, e)
 				continue
 			}
 			l.locks[e.Branch] = lock
@@ -356,9 +360,12 @@ func (l leavingLocks) release() {
 }
 
 // removeFinishedWorktrees runs RemoveIfDone for each Issue worktree of the leaving entries whose lock the caller holds (locks) that no
-// entry of kept uses, whichever write dropped the entries. A removal that fails leaves the worktree. agents.json is read again under
-// the lock, so a start that found the worktree and has not yet written its entry is not undercut.
-func (g *Gateway) removeFinishedWorktrees(ctx context.Context, kept []model.AgentEntry, locks leavingLocks) {
+// agent uses, whichever write dropped the entries. A removal that fails leaves the worktree. agents.json is read again under the lock
+// (worktreeInUse), and only that read decides: a snapshot taken at the write may still hold an agent another Pane has since dropped, and
+// a start that found the worktree and has not yet written its entry is not undercut. The entries whose lock was busy are queued for
+// the next reconcile.
+func (g *Gateway) removeFinishedWorktrees(ctx context.Context, locks leavingLocks) {
+	g.queueBusyLeaving(locks.busy)
 	state, err := g.stateDir()
 	if err != nil {
 		return
@@ -369,11 +376,37 @@ func (g *Gateway) removeFinishedWorktrees(ctx context.Context, kept []model.Agen
 			continue
 		}
 		tried[e.Worktree] = true
-		if slices.ContainsFunc(kept, func(k model.AgentEntry) bool { return worktree.SamePath(k.Worktree, e.Worktree) }) {
-			continue
-		}
 		g.removeFinishedWorktree(ctx, state, e, locks.locks[e.Branch])
 	}
+}
+
+// queueBusyLeaving remembers leaving entries whose worktree could not be looked at because its lock was busy.
+func (g *Gateway) queueBusyLeaving(busy []model.AgentEntry) {
+	if len(busy) == 0 {
+		return
+	}
+	g.busyMu.Lock()
+	defer g.busyMu.Unlock()
+	for _, e := range busy {
+		if !slices.ContainsFunc(g.busyLeaving, func(q model.AgentEntry) bool { return worktree.SamePath(q.Worktree, e.Worktree) && q.Branch == e.Branch }) {
+			g.busyLeaving = append(g.busyLeaving, e)
+		}
+	}
+}
+
+// retryBusyLeaving cleans up the worktrees whose entries left agents.json while their lock was busy: the same decision as at the
+// write, taken again with a lock that is free by now. One that is still busy stays queued.
+func (g *Gateway) retryBusyLeaving(ctx context.Context) {
+	g.busyMu.Lock()
+	pending := g.busyLeaving
+	g.busyLeaving = nil
+	g.busyMu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+	locks := g.lockLeaving(pending)
+	defer locks.release()
+	g.removeFinishedWorktrees(ctx, locks)
 }
 
 func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e model.AgentEntry, lock *worktreeLock) {

@@ -1,9 +1,13 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"maps"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,12 +41,21 @@ type TeamChild struct {
 	Ref       string    `json:"ref"`
 	Block     string    `json:"block"`
 	StartedAt time.Time `json:"started_at"`
+	// RenewedAt is when the Pane that is starting the child last said the start goes on, while its worktree is made; zero when it never did.
+	RenewedAt time.Time `json:"renewed_at,omitzero"`
 }
 
-// ClaimExpired says the child was recorded without a block for TeamPendingMaxAge or longer: a Pane died between the record and the
-// start, so the child counts as neither running nor started.
+// ClaimExpired says the child was recorded without a block for TeamPendingMaxAge or longer without its start being renewed: a Pane
+// died between the record and the start, so the child counts as neither running nor started.
 func (c TeamChild) ClaimExpired(now time.Time) bool {
-	return c.Block == "" && now.Sub(c.StartedAt) >= TeamPendingMaxAge
+	return c.Block == "" && now.Sub(latest(c.StartedAt, c.RenewedAt)) >= TeamPendingMaxAge
+}
+
+func latest(a, b time.Time) time.Time {
+	if !b.IsZero() && b.After(a) {
+		return b
+	}
+	return a
 }
 
 type TeamChildRef struct{ Ref, Title string }
@@ -77,6 +90,60 @@ type Team struct {
 	// shared checkout) reads as false.
 	Worktree bool        `json:"worktree,omitempty"`
 	Children []TeamChild `json:"children"`
+	// Extra holds the fields of the record this binary does not know, so that rewriting teams.json keeps what a newer Pane wrote.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// teamFields are the JSON names the Team struct itself carries.
+var teamFields = sync.OnceValue(func() map[string]bool {
+	t := reflect.TypeFor[teamRecord]()
+	known := make(map[string]bool, t.NumField())
+	for f := range t.Fields() {
+		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
+			known[name] = true
+		}
+	}
+	return known
+})
+
+// teamRecord is Team without its JSON methods.
+type teamRecord Team
+
+func (t *Team) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, (*teamRecord)(t)); err != nil {
+		return err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return err
+	}
+	t.Extra = nil
+	for name, value := range all {
+		if !teamFields()[name] {
+			if t.Extra == nil {
+				t.Extra = map[string]json.RawMessage{}
+			}
+			t.Extra[name] = value
+		}
+	}
+	return nil
+}
+
+func (t Team) MarshalJSON() ([]byte, error) {
+	raw, err := json.Marshal(teamRecord(t))
+	if err != nil || len(t.Extra) == 0 {
+		return raw, err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, err
+	}
+	for name, value := range t.Extra {
+		if _, known := all[name]; !known {
+			all[name] = value
+		}
+	}
+	return json.Marshal(all)
 }
 
 func (t Team) Started(uid string) bool {

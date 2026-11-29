@@ -24,11 +24,11 @@ func TestTheCleanupIsTheOneWhoHoldsTheLeavingEntrysLockEvenWhenAnotherPanesWrite
 	locks := g.lockLeaving(leaving)
 	defer locks.release()
 	agentsExited(t, g)
-	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry { return list })
+	_, err = UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry { return list })
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.retireAgents(t.Context(), nil, kept, locks)
+	g.retireAgents(t.Context(), nil, locks)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("nobody cleaned up the worktree of the entries both Panes saw leave: %v", err)
 	}
@@ -81,5 +81,67 @@ func TestAPersonsLinkedWorktreeOnTheIssuesBranchIsNeitherShownNorRemoved(t *test
 	}
 	if branchesLike(t, repo, worktreeBranch) == "" {
 		t.Error("the person's branch is gone")
+	}
+}
+
+func TestAWorktreeSkippedBecauseItsLockWasBusyIsCleanedUpByALaterReconcile(t *testing.T) {
+	g, _, path := madeWorktree(t)
+	file, err := g.agentsFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := g.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaving, err := ReadAgents(file)
+	if err != nil || len(leaving) == 0 {
+		t.Fatalf("entries %v, %v", leaving, err)
+	}
+	// Another start or removal holds the branch's lock while the entries leave.
+	busy, err := lockWorktree(state, leaving[0].Branch, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locks := g.lockLeaving(leaving)
+	agentsExited(t, g)
+	g.retireAgents(t.Context(), leaving, locks)
+	locks.release()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the worktree went while its lock was held elsewhere: %v", err)
+	}
+	// A reconcile while the lock is still held leaves it queued.
+	if _, _, _, err := g.reconcileAgents(t.Context(), file, "", false, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the worktree went while its lock was held elsewhere: %v", err)
+	}
+	busy.release()
+	if _, _, _, err := g.reconcileAgents(t.Context(), file, "", false, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a later reconcile did not clean up the worktree: %v", err)
+	}
+}
+
+func TestTheAgentsFileAndNotAStaleSnapshotDecidesWhetherAWorktreeIsStillUsed(t *testing.T) {
+	g, _, path := madeWorktree(t)
+	file, err := g.agentsFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaving, err := ReadAgents(file)
+	if err != nil || len(leaving) == 0 {
+		t.Fatalf("entries %v, %v", leaving, err)
+	}
+	// The write of this Pane's snapshot still held an agent another Pane has since dropped: nothing runs in the worktree now.
+	locks := g.lockLeaving(leaving)
+	defer locks.release()
+	agentsExited(t, g)
+	g.retireAgents(t.Context(), nil, locks)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the worktree stayed because of an entry agents.json no longer holds: %v", err)
 	}
 }
