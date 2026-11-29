@@ -262,6 +262,31 @@ func TestALaneMoveOnANewDaemonIsOneRequestAndUndoIsOne(t *testing.T) {
 	}
 }
 
+func TestALaneMoveOnANewDaemonRecordsOnlyTheLabelsItChanged(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("On the Board")
+	f.field(uid, model.AddLabelAction, "lane:todo")
+	// Another actor puts the card in the target Lane after the move read the Issue and before it wrote.
+	var once atomic.Bool
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/labels") && once.CompareAndSwap(false, true) {
+			f.rivalField(uid, model.AddLabelAction, "lane:doing")
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	moved := as[model.MoveResultMsg](t, run(t, f.gateway, model.MoveIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Add: "lane:doing", Remove: []string{"lane:todo"}}))
+	f.kata.intercept.Store(nil)
+	e := f.entry(moved.Record)
+	if len(e.Added) != 0 || !slices.Equal(e.Removed, []string{"lane:todo"}) {
+		t.Fatalf("entry added %v removed %v, want only the label this move removed", e.Added, e.Removed)
+	}
+	f.restores(e)
+	if labels := f.detail(uid).Issue.Labels; !slices.Equal(labels, []string{"lane:doing", "lane:todo"}) {
+		t.Fatalf("labels %v, want the rival's lane:doing kept and lane:todo back", labels)
+	}
+}
+
 func TestALaneMoveTheDaemonRefusesLeavesTheLabelsAsTheyWere(t *testing.T) {
 	f := newUndoFixtureAt(t, "0.24.0")
 	uid := f.issue("On the Board")
