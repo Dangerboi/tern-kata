@@ -168,7 +168,7 @@ func TestRefusalOfKeepsTheStreamsErrorWhenTheProbeAnswersWithTooManyInterimAnswe
 		t.Fatalf("stream ended with %v, want the refusal", streamErr)
 	}
 	got := refusalOf(t.Context(), c, client.EventsOptions{}, streamErr)
-	if _, explained := errors.AsType[g.ErrorEnvelope](got); explained || got != streamErr {
+	if _, explained := errors.AsType[g.ErrorEnvelope](got); explained || !errors.Is(got, streamErr) {
 		t.Fatalf("refusalOf = %v, want the stream's own error %v", got, streamErr)
 	}
 }
