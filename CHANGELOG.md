@@ -28,6 +28,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - On Tern 0.9.38 and later a custom-ordered Lane's header menu shows only Reset order, without Tern's Copy row; older Terns still show Copy.
 - The Lanes card refuses `p0` to `p4` and `priority:` names as Lanes, since kata v0.24 will not add those labels to an Issue; a saved Lane list that already holds one keeps loading.
 - The Dates card shows a date with a zone as `2026-12-10 Thu 09:00 America/New_York` and takes a typed zoned date (`2026-12-10T09:00[America/New_York]`), refusing `Local` and a `Z` value with a zone; every kata daemon sharing the data must run v0.24 or newer first.
+- With a kata daemon at v0.24 or newer, a Lane move, its undo and an agent's hand-off change the Issue's labels in one request that applies fully or not at all, so a refused change leaves the Issue's labels as they were; older daemons change them label by label.
 
 #### Jobs and worker
 

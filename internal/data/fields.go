@@ -148,6 +148,9 @@ func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, remov
 
 func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (model.WriteRecord, error) {
 	done := c.recorder(ctx, model.UndoLaneMove, cmd.ProjectID, cmd.UID, cmd.Actor)
+	if c.updatesLabels() {
+		return c.moveAtomic(ctx, cmd, done)
+	}
 	added, removed, last, err := c.move(ctx, cmd)
 	return done(last, ambiguousWrite(err), func(entry *model.UndoEntry) {
 		entry.Added, entry.Removed = added, removed
@@ -174,6 +177,30 @@ func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (mode
 			after = now.Issue.Labels
 		}
 		entry.Labels = append([]string{}, after...)
+	}), daemonError(err)
+}
+
+// moveAtomic is a Move as one label request: the Issue ends with every label change or none. What it added and removed is read from
+// the labels the daemon answered with against the labels before the write, so only the labels this Move asked for are counted.
+func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done func(issueWrite, bool, ...func(*model.UndoEntry)) model.WriteRecord) (model.WriteRecord, error) {
+	var add []string
+	if cmd.Add != "" {
+		add = []string{cmd.Add}
+	}
+	res, after, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, add, cmd.Remove)
+	return done(res, ambiguousWrite(err), func(entry *model.UndoEntry) {
+		before := entry.Labels
+		for _, l := range add {
+			if slices.Contains(after, l) && !slices.Contains(before, l) {
+				entry.Added = append(entry.Added, l)
+			}
+		}
+		for _, l := range cmd.Remove {
+			if slices.Contains(before, l) && !slices.Contains(after, l) {
+				entry.Removed = append(entry.Removed, l)
+			}
+		}
+		entry.Labels = slices.Clone(after)
 	}), daemonError(err)
 }
 
