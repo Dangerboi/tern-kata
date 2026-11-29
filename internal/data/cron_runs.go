@@ -83,10 +83,9 @@ func (c *Client) translateRun(names runNames, wire g.CronRun) model.Run {
 	return run
 }
 
-// pageIssues reads the Issues the given Runs name, once each, for their titles: the Run holds the short id but not the title.
-// The Runs view keeps the title because a short id alone says little about what a Run was for. The titles come through the
-// Pane's one title cache and read pool (issueTitles); an Issue kata no longer answers for stays untitled, and its Run still shows
-// the short id.
+// pageIssues reads the Issues the given Runs name, once each, for their titles: the Run carries the short id but not the title,
+// and a short id alone says little about what a Run was for. The titles come through the Pane's one title cache and read pool
+// (issueTitles); an Issue kata no longer answers for stays untitled.
 func (c *Client) pageIssues(ctx context.Context, wires []g.CronRun) runNames {
 	names := newRunNames()
 	var uids []string

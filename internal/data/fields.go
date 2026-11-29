@@ -118,16 +118,16 @@ func (c *Client) removeLink(ctx context.Context, projectID int64, uid, actor str
 	return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
 }
 
-// moveStep is one label request a Move sent. Answered says kata answered it; Changed says its answer recorded the change. A
-// request that failed or was never sent is not Answered.
+// moveStep is one label request a Move sent and kata answered; a request that failed or was never sent has no step. Changed says
+// the answer recorded the change.
 type moveStep struct {
-	Answered, Changed bool
+	Changed bool
 }
 
-// movePartial says kata answered some label as already as asked: someone else made that change, so the Move is not wholly its
+// movePartial says kata answered some label as already applied: someone else made that change, so the Move is not wholly its
 // own and undo refuses. A request that failed or was never sent is the Move's own failure and does not count.
 func movePartial(steps []moveStep) bool {
-	return slices.ContainsFunc(steps, func(s moveStep) bool { return s.Answered && !s.Changed })
+	return slices.ContainsFunc(steps, func(s moveStep) bool { return !s.Changed })
 }
 
 func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, removed []string, steps []moveStep, last issueWrite, err error) {
@@ -139,7 +139,7 @@ func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, remov
 			err = e
 			return false
 		}
-		steps = append(steps, moveStep{Answered: true, Changed: res.Changed})
+		steps = append(steps, moveStep{Changed: res.Changed})
 		if res.Changed {
 			last = res
 			if action == model.AddLabelAction {
@@ -213,14 +213,14 @@ func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done fu
 }
 
 // atomicSteps reads one answered label request as a step per label it asked for: Changed when kata's answer recorded that label's
-// change. The request applies fully or not at all, so every label is answered.
+// change. The request applies fully or not at all, so every label has a step.
 func atomicSteps(add, added, remove, removed []string) []moveStep {
 	steps := make([]moveStep, 0, len(add)+len(remove))
 	for _, l := range add {
-		steps = append(steps, moveStep{Answered: true, Changed: slices.Contains(added, l)})
+		steps = append(steps, moveStep{Changed: slices.Contains(added, l)})
 	}
 	for _, l := range remove {
-		steps = append(steps, moveStep{Answered: true, Changed: slices.Contains(removed, l)})
+		steps = append(steps, moveStep{Changed: slices.Contains(removed, l)})
 	}
 	return steps
 }

@@ -296,7 +296,7 @@ func embeddingsTurnedOn(m Model, msg EmbeddingsTurnedOn) (Model, []Cmd) {
 // route, and no restart is out.
 func (m Model) restartOffered() bool {
 	s := m.Embeddings
-	return s.Read && s.Err == nil && !s.restartBusy() && s.Status.RestartOffered()
+	return s.Read && s.Err == nil && !s.Restarting && s.Status.RestartOffered()
 }
 
 // askRestartOnArrival opens the restart question on a card that is showing when the status has just reached the restart state.
@@ -310,7 +310,7 @@ func (m Model) askRestartOnArrival() Model {
 // confirmRestartDaemon is y: the one restart goes out. A second y while it is out sends nothing; a y while the daemon notice's
 // restart is out sends nothing and says so on the card.
 func confirmRestartDaemon(m Model) (Model, []Cmd) {
-	if !m.EmbeddingsCard.AskingRestart || m.Embeddings.restartBusy() {
+	if !m.EmbeddingsCard.AskingRestart || m.Embeddings.Restarting {
 		return m, nil
 	}
 	if m.Versions.restarting {

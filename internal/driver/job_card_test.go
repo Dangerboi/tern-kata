@@ -311,7 +311,8 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 }
 
 // kata v0.24 has no zone-conflict check for a cron job: a prefix's zone wins and an expression that never fires is refused, in any
-// Time zone field. The card says that in kata's words first, and only then applies the worker's rule about a prefix that names
+// valid Time zone field. A bad Time zone field is refused before the expression, and a prefix zone that does not exist in kata's
+// words. A prefixed expression is then refused in kata's words first, and only then by the worker's rule about a prefix that names
 // another zone than the one the card saves (blank is UTC).
 func TestJobCardRefusesAPrefixedExpressionKataRefusesInKatasWords(t *testing.T) {
 	never := func(expression string) string {
@@ -320,22 +321,30 @@ func TestJobCardRefusesAPrefixedExpressionKataRefusesInKatasWords(t *testing.T) 
 	conflict := func(expression, zone string) string {
 		return `Cron expression: "` + expression + `": its cron expression names zone ` + zone + ` but the trigger's timezone is UTC.`
 	}
-	for _, tt := range []struct{ expression, zone, want string }{
-		{"CRON_TZ=UTC @none", "UTC", never("CRON_TZ=UTC @none")},
-		{"CRON_TZ=UTC @none", "Asia/Tokyo", never("CRON_TZ=UTC @none")},
-		{"CRON_TZ=UTC @none", "", never("CRON_TZ=UTC @none")},
-		{"TZ=Europe/Berlin @manual", "Europe/Berlin", never("TZ=Europe/Berlin @manual")},
-		{"CRON_TZ=Asia/Tokyo @none", "UTC", never("CRON_TZ=Asia/Tokyo @none")},
-		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "UTC", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo")},
-		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo")},
+	zoneField := `Time zone: unknown time zone "Nowhere/Land"; use an IANA name like Europe/Berlin or UTC.`
+	badPrefix := `Cron expression: "CRON_TZ=Nowhere/Land 0 7 * * *": unknown time zone "Nowhere/Land": unknown time zone Nowhere/Land.`
+	for _, tt := range []struct {
+		expression, zone, want string
+		field                  model.Field
+	}{
+		{"CRON_TZ=UTC @none", "UTC", never("CRON_TZ=UTC @none"), model.JobFieldCron},
+		{"CRON_TZ=UTC @none", "Asia/Tokyo", never("CRON_TZ=UTC @none"), model.JobFieldCron},
+		{"CRON_TZ=UTC @none", "", never("CRON_TZ=UTC @none"), model.JobFieldCron},
+		{"TZ=Europe/Berlin @manual", "Europe/Berlin", never("TZ=Europe/Berlin @manual"), model.JobFieldCron},
+		{"CRON_TZ=Asia/Tokyo @none", "UTC", never("CRON_TZ=Asia/Tokyo @none"), model.JobFieldCron},
+		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "UTC", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo"), model.JobFieldCron},
+		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo"), model.JobFieldCron},
+		{"CRON_TZ=UTC @none", "Nowhere/Land", zoneField, model.JobFieldZone},
+		{"@every 5m", "Nowhere/Land", zoneField, model.JobFieldZone},
+		{"CRON_TZ=Nowhere/Land 0 7 * * *", "UTC", badPrefix, model.JobFieldCron},
 	} {
 		s := set(t, set(t, newJobCard(t), model.JobFieldZone, tt.zone), model.JobFieldCron, tt.expression)
 		out := step(t, s, key("ctrl+o"))
 		if _, sent := savedJob(out.Cmds); sent || len(out.Cmds) != 0 {
 			t.Fatalf("%q sent %#v", tt.expression, out.Cmds)
 		}
-		if f := out.State.Model.JobForm; f.Err == nil || f.Err.Error() != tt.want || f.Field != model.JobFieldCron {
-			t.Errorf("%q in %s: error %v focus %q, want %q on the cron field", tt.expression, tt.zone, f.Err, f.Field, tt.want)
+		if f := out.State.Model.JobForm; f.Err == nil || f.Err.Error() != tt.want || f.Field != tt.field {
+			t.Errorf("%q in %s: error %v focus %q, want %q on %q", tt.expression, tt.zone, f.Err, f.Field, tt.want, tt.field)
 		}
 	}
 }

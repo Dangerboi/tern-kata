@@ -208,10 +208,10 @@ type EmbeddingsSetup struct {
 	// Turning says a turn-on is out and has not answered: nothing sends another.
 	Turning bool
 	// Restarting says a daemon restart this Pane asked for is out, or answered and its status read has not answered yet: nothing
-	// sends another. The first answer to that read ends it, whatever the answer says.
+	// sends another. The first answer to that read ends it, whatever the answer says, unless the card's own restart request is
+	// still out (restartOut), which a read asked before it cannot end.
 	Restarting bool
-	// restartOut says the card's restart request has no answer yet. Unlike Restarting, a status read that was already out cannot
-	// end it, so the answer to that request still arms restartAsked and nothing else sends a restart meanwhile.
+	// restartOut says the card's restart request has no answer yet, so its answer still arms restartAsked.
 	restartOut bool
 	// returning says a daemon restart was just answered: a read that fails while the daemon comes back is asked again.
 	returning bool
@@ -221,9 +221,6 @@ type EmbeddingsSetup struct {
 	// reads numbers the asks, so an answer to an older one is dropped.
 	reads Latest
 }
-
-// restartBusy says a restart this Pane asked for is out or its status read has not answered: nothing sends another.
-func (s EmbeddingsSetup) restartBusy() bool { return s.Restarting || s.restartOut }
 
 // forDaemon is the setup of a new connection: nothing read, and the answers still out dropped.
 func (s EmbeddingsSetup) forDaemon() EmbeddingsSetup {
@@ -240,7 +237,7 @@ func (s EmbeddingsStatus) TurnOnOffered() bool {
 // and holds no path. enter opens the card; s turns it on where kata allows it.
 func embeddingsRow(s EmbeddingsSetup) ConfigFile {
 	row := ConfigFile{Key: ConfigEmbeddings, Title: "Search by meaning", Actions: []ConfigAction{ConfigOpen}}
-	if s.restartBusy() {
+	if s.Restarting {
 		row.Summary = "restarting · the kata daemon is coming back"
 		return row
 	}
@@ -332,7 +329,7 @@ func embeddingsRead(m Model, status EmbeddingsStatus, err error) (Model, []Cmd) 
 	}
 	// The first answer to the status read after a restart's 202 ends the Pane's own restart, which counted as out until now: an
 	// error shows as the read's error, and a daemon that never comes back is not shown as restarting for good.
-	if afterRestart {
+	if afterRestart && !m.Embeddings.restartOut {
 		m.Embeddings.Restarting = false
 	}
 	m = m.withEmbeddingsRow().embeddingsCardRead()

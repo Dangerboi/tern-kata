@@ -316,7 +316,11 @@ var cronJobTrigger = jobTrigger{
 	id: cronjob.TriggerCron, label: "Cron expression", fields: []Field{JobFieldCron, JobFieldZone},
 	load: func(f *JobFormState, t cronjob.Trigger) { f.Zone, f.Cron = cronjob.Zone(t.Cron, t.Timezone) },
 	build: func(f JobFormState) (cronjob.Trigger, error) {
-		expression, zone := strings.TrimSpace(f.Cron), strings.TrimSpace(f.Zone)
+		expression := strings.TrimSpace(f.Cron)
+		zone, err := triggerZone(strings.TrimSpace(f.Zone))
+		if err != nil {
+			return cronjob.Trigger{}, err
+		}
 		switch {
 		case expression == "":
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "enter 5 fields like 0 9 * * 1-5, or a descriptor like @daily.")
@@ -324,10 +328,6 @@ var cronJobTrigger = jobTrigger{
 			return cronjob.Trigger{}, prefixedCronError(expression, zone)
 		case strings.HasPrefix(expression, "@every"):
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "use the Interval trigger instead of @every.")
-		}
-		zone, err := triggerZone(zone)
-		if err != nil {
-			return cronjob.Trigger{}, err
 		}
 		t := cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: expression, Timezone: zone}
 		if _, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{}); err != nil {
@@ -349,15 +349,11 @@ func triggerZone(field string) (string, error) {
 	return field, nil
 }
 
-// prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix, in kata's order: the Time zone
-// field's own validity (blank is UTC), then the prefix's zone and whether the expression ever fires, in kata's words, which do
-// not depend on the zone. Only then does the worker's own rule apply, which sets aside a job whose prefix names another zone
-// than the one the card saves.
+// prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix, in kata's order after the Time zone
+// field's own validity: the prefix's zone and whether the expression ever fires, in kata's words, which do not depend on the
+// zone. Only then does the worker's own rule apply, which sets aside a job whose prefix names another zone than the one the card
+// saves. zone is the Time zone field's, already checked.
 func prefixedCronError(expression, zone string) error {
-	zone, err := triggerZone(zone)
-	if err != nil {
-		return err
-	}
 	if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
 		return cronExpressionError(expression, err)
 	}
@@ -369,12 +365,14 @@ func prefixedCronError(expression, zone string) error {
 	return fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
 }
 
-// cronExpressionError words a refusal of a cron expression: kata's own reason when it never fires, else why it does not parse.
+// cronExpressionError words a refusal of a cron expression: kata's own reason when it never fires or names a zone that does not
+// exist, else why it does not parse.
 func cronExpressionError(expression string, err error) error {
-	if errors.Is(err, cronjob.ErrNeverFires) {
-		return fieldError(JobFieldCron, "%q: %s.", expression, err)
+	reason := strings.TrimPrefix(err.Error(), "invalid cron expression: ")
+	if errors.Is(err, cronjob.ErrNeverFires) || strings.HasPrefix(reason, "unknown time zone") {
+		return fieldError(JobFieldCron, "%q: %s.", expression, reason)
 	}
-	return fieldError(JobFieldCron, "%q is not a valid expression (%s); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression, strings.TrimPrefix(err.Error(), "invalid cron expression: "))
+	return fieldError(JobFieldCron, "%q is not a valid expression (%s); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression, reason)
 }
 
 var intervalJobTrigger = jobTrigger{
