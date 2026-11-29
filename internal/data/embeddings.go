@@ -57,8 +57,8 @@ func (c *Client) TurnOnEmbeddings(ctx context.Context, cmd model.TurnOnEmbedding
 }
 
 // RestartLocalEmbeddings asks the connected daemon to restart so it picks up the search by meaning setup (202). kata refuses with
-// 403 without daemon administration, 404 when setup is unavailable and 409 when a restart is unavailable or setup is not ready;
-// each comes back as a sentence saying what it means, with kata's own reason after it.
+// 403 without daemon administration and 404 when setup is unavailable; each comes back as a sentence saying what it means, with
+// kata's own reason after it. Any other refusal (409 for a restart that is already running or not owed) is kata's reason alone.
 func (c *Client) RestartLocalEmbeddings(ctx context.Context) error {
 	_, err := c.RestartLocalEmbeddingsWithResponse(ctx)
 	if err == nil {
@@ -71,8 +71,6 @@ func (c *Client) RestartLocalEmbeddings(ctx context.Context) error {
 		what = "this account is not a daemon administrator, so it may not restart the daemon"
 	case http.StatusNotFound:
 		what = "this daemon has no search by meaning setup to restart for"
-	case http.StatusConflict:
-		what = "the daemon cannot be restarted from here now: its setup is not finished, or it does not offer a restart"
 	default:
 		return reason
 	}

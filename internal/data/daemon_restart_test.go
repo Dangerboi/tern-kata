@@ -162,7 +162,7 @@ func TestRestartThroughTheRouteSaysWhatEachRefusalMeans(t *testing.T) {
 	}{
 		"403": {http.StatusForbidden, "this account is not a daemon administrator, so it may not restart the daemon (kata: nope)"},
 		"404": {http.StatusNotFound, "this daemon has no search by meaning setup to restart for (kata: nope)"},
-		"409": {http.StatusConflict, "the daemon cannot be restarted from here now: its setup is not finished, or it does not offer a restart (kata: nope)"},
+		"409": {http.StatusConflict, "nope"},
 	} {
 		f, _ := restartRoute(t, "0.24.0", tc.code, map[string]any{"status": tc.code, "error": map[string]any{"code": "x", "message": "nope"}})
 		done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true}))

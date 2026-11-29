@@ -325,7 +325,9 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 }
 
 // kataDaemonRestarted takes the restart's answer: the daemon notice's when that restart is out. Success reads the status again,
-// which shows the indexing that follows. A failure is reported by embeddingsFailed.
+// which shows the indexing that follows; the restart counts as out until that read answers, so nothing offers it a second time in
+// between (embeddingsRead ends it). A failure is reported by embeddingsFailed, and the status is read again, as it may have
+// changed under the card (kata answers 404 or 409 when the setup is gone or its restart already happened).
 func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	if m.Versions.restarting {
 		return noticeRestartDone(m, msg)
@@ -333,13 +335,26 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	if !m.Embeddings.Restarting {
 		return m, nil
 	}
-	m.Embeddings.Restarting = false
-	m = m.withEmbeddingsRow()
 	if msg.Err == nil {
 		m.Embeddings.returning = true
 		return m, []Cmd{askEmbeddings(&m, 0)}
 	}
-	return m.embeddingsFailed(Cannot("restart", "the kata daemon", msg.Err)), nil
+	m.Embeddings.Restarting = false
+	m = m.withEmbeddingsRow()
+	m = m.embeddingsFailed(Cannot("restart", "the kata daemon", msg.Err))
+	return m, []Cmd{askEmbeddings(&m, 0)}
+}
+
+// embeddingsRestartFailed shows why kata's restart did not complete after it answered 202: its helper failed and left its reason
+// on the job. The card asks to restart again; with no card open the reason goes where embeddingsFailed puts it.
+func (m Model) embeddingsRestartFailed(reason string) Model {
+	text := Cannot("restart", "the kata daemon", errors.New(reason))
+	if !m.EmbeddingsCard.Open {
+		return m.embeddingsFailed(text)
+	}
+	m.EmbeddingsCard.Asking, m.EmbeddingsCard.AskingRestart = false, m.restartOffered()
+	m.EmbeddingsCard.Err = errors.New(text)
+	return m
 }
 
 // updateEmbeddings takes the answers about search by meaning, whichever Page is shown.
