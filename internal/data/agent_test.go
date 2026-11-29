@@ -2415,7 +2415,7 @@ func TestAWorktreeAgentStartedOnAV024DaemonGetsTheGuideWithoutTheOpenPRLines(t *
 			}
 			text, err := os.ReadFile(got.Entry.PromptFile)
 			wt := &worktree.Result{Backend: worktree.BackendGit, Path: got.Entry.Worktree, Branch: got.Entry.Branch, Upstream: "main", Checkout: repo}
-			if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, wt, guide) {
+			if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, wt, PromptContract(guide)) {
 				t.Fatalf("prompt %q, %v", text, err)
 			}
 			prompt := string(text)
@@ -2448,7 +2448,7 @@ func TestAnAgentPromptFollowsTheKataGuideOnlyFromV024(t *testing.T) {
 				t.Fatal(got.Err)
 			}
 			text, err := os.ReadFile(got.Entry.PromptFile)
-			if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, nil, guide) {
+			if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, nil, PromptContract(guide)) {
 				t.Fatalf("prompt %q, %v", text, err)
 			}
 		})

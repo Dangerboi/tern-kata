@@ -17,14 +17,11 @@ const (
 // next is the order after g in kata's TUI cycle, topological then temporal then priority, entered from the Pane's default,
 // temporal: priority, topological, temporal.
 func (g GraphOrder) next() GraphOrder {
-	switch g {
-	case GraphTopological:
-		return GraphTemporal
-	case GraphTemporal:
-		return GraphPriority
-	}
-	return GraphTopological
+	return graphCycle[(slices.Index(graphCycle, g)+1)%len(graphCycle)]
 }
+
+// graphCycle is the order the Graph view's sort key steps through; a value not in it steps to its first.
+var graphCycle = []GraphOrder{GraphTopological, GraphTemporal, GraphPriority}
 
 func (g GraphOrder) String() string {
 	switch g {

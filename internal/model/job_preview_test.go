@@ -99,8 +99,8 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 		{"0 9 * * 5#2", "L, W, and # syntax is not supported"},
 		{"0 0 15W * *", "L, W, and # syntax is not supported"},
 		{"0 0 * * 5L", "L, W, and # syntax is not supported"},
-		{"0 0 0 * * *", "Kata uses five fields"},
-		{"0 0 0 * * * 2026", "Kata uses five fields"},
+		{"0 0 0 * * *", "kata uses five fields"},
+		{"0 0 0 * * * 2026", "kata uses five fields"},
 	} {
 		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: tt.expression, Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
 		if p.Err == nil || !strings.Contains(p.Err.Error(), tt.want) || len(p.Runs) != 0 {
@@ -156,7 +156,7 @@ func TestThePreviewShowsKatasHintAloneAndItsOwnAdviceOnlyWithoutOne(t *testing.T
 		{"reboot", "@reboot", "UTC", `Cron expression: "@reboot": unrecognized descriptor: "@reboot"; @reboot is not supported; use a schedule or interval trigger.`},
 		{"hash", "H 9 * * *", "UTC", `Cron expression: "H 9 * * *": hashed schedules (H) are not supported; choose a fixed value.`},
 		{"weekday", "0 0 15W * *", "UTC", `Cron expression: "0 0 15W * *": L, W, and # syntax is not supported.`},
-		{"six fields", "0 0 0 * * *", "UTC", `Cron expression: "0 0 0 * * *": expected exactly 5 fields, found 6: [0 0 0 * * *]; Kata uses five fields: minute, hour, day of month, month, and day of week.`},
+		{"six fields", "0 0 0 * * *", "UTC", `Cron expression: "0 0 0 * * *": expected exactly 5 fields, found 6: [0 0 0 * * *]; kata uses five fields: minute, hour, day of month, month, and day of week.`},
 		{"garbage", "garbage", "UTC", `Cron expression: "garbage" is not a valid expression (expected exactly 5 fields, found 1: [garbage]); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.`},
 		{"blank expression, bad zone", "", "Nowhere/Land", `Time zone: unknown time zone "Nowhere/Land"; use an IANA name like Europe/Berlin or UTC.`},
 	} {

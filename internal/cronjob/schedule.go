@@ -157,7 +157,7 @@ func explainCron(spec string, err error) error {
 	hinted := true
 	switch {
 	case (len(fields) == 6 || len(fields) == 7) && !strings.HasPrefix(spec, "@"):
-		detail += "; Kata uses five fields: minute, hour, day of month, month, and day of week"
+		detail += "; kata uses five fields: minute, hour, day of month, month, and day of week"
 	case spec == "@reboot":
 		detail += "; @reboot is not supported; use a schedule or interval trigger"
 	case spec == "@every" || strings.HasPrefix(spec, "@every "):

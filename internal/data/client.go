@@ -136,6 +136,20 @@ func (c *Client) atLeast(floor string) bool {
 	return semver.Compare(c.daemonVersion(), floor) >= 0
 }
 
+// daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with. A daemon
+// that cannot be reached or whose version is unknown counts as older, so the prompt keeps the wording every supported daemon
+// accepts (model.DaemonOlderThan reads an unknown version as new, to refuse a daemon only for a known age).
+func (g *Gateway) daemonAtLeast(ctx context.Context, workspace, floor string) bool {
+	g.mu.Lock()
+	connected := g.locate != nil || g.clients[workspace] != nil
+	g.mu.Unlock()
+	if !connected {
+		return false
+	}
+	c, err := g.client(ctx, workspace)
+	return err == nil && c.atLeast(floor)
+}
+
 // unixSocketHost is the host kata's client names in every request it sends over a daemon's Unix socket: a reserved .invalid
 // name, which no network address answers to.
 const unixSocketHost = "kata.invalid"
