@@ -208,7 +208,7 @@ func TestStartingAnAgentWritesThePromptRunsTernAndRecordsTheBlock(t *testing.T) 
 		t.Fatalf("the extension file holds %d bytes, %v; want the embedded %d", len(text), err, len(ompext.Source))
 	}
 	text, err := os.ReadFile(e.PromptFile)
-	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}) {
+	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, false) {
 		t.Fatalf("prompt %q, %v", text, err)
 	}
 	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || stored[0] != e {
@@ -251,7 +251,7 @@ func TestAnAgentThatCannotLoadTheExtensionStartsWithoutAnAgentAddressAndSaysWhy(
 			t.Errorf("%s: ran %q, want no Agent address and no extension", c.command, ran)
 		}
 		text, err := os.ReadFile(got.Entry.PromptFile)
-		if err != nil || string(text) != AgentPrompt("demo#ab12", "", "", nil, model.TeamRole{}) {
+		if err != nil || string(text) != AgentPrompt("demo#ab12", "", "", nil, model.TeamRole{}, false) {
 			t.Errorf("%s: prompt %q, %v; want the prompt without messages", c.command, text, err)
 		}
 	}
@@ -508,7 +508,7 @@ func TestPruningKeepsAnEntryAddedAfterTheEntriesItChecked(t *testing.T) {
 }
 
 func TestTheAgentPromptIsStable(t *testing.T) {
-	if without := AgentPrompt("demo#ab12", "Fix it", "", nil, model.TeamRole{}); strings.Contains(without, "message") {
+	if without := AgentPrompt("demo#ab12", "Fix it", "", nil, model.TeamRole{}, false); strings.Contains(without, "message") {
 		t.Errorf("an agent no message reaches is told about messages:\n%s", without)
 	}
 	check := func(path, got string) {
@@ -530,13 +530,37 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 		}
 	}
 	const title = "  Fix the\n# crash\tnow "
-	check("testdata/agent_prompt.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}))
-	check("testdata/agent_prompt_message_from.golden", AgentPrompt("demo#ab12", title, "dana", []string{"dana-laptop", "dana-phone"}, model.TeamRole{}))
+	check("testdata/agent_prompt.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, false))
+	check("testdata/agent_prompt_message_from.golden", AgentPrompt("demo#ab12", title, "dana", []string{"dana-laptop", "dana-phone"}, model.TeamRole{}, false))
 	check("testdata/agent_prompt_coordinator.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2,
-		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}, {Ref: "demo#gh78", Title: "Wire the card"}}}))
-	check("testdata/agent_prompt_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}))
-	if without := AgentPrompt("demo#cd34", "Add the queue", "", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}); strings.Contains(without, "team") {
+		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}, {Ref: "demo#gh78", Title: "Wire the card"}}}, false))
+	check("testdata/agent_prompt_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, false))
+	if without := AgentPrompt("demo#cd34", "Add the queue", "", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, false); strings.Contains(without, "team") {
 		t.Errorf("an agent no message reaches is told about a team:\n%s", without)
+	}
+	coordinating := model.TeamRole{Coordinating: true, Limit: 2, Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}}}
+	check("testdata/agent_prompt_guide.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, true))
+	check("testdata/agent_prompt_guide_coordinator.golden", AgentPrompt("demo#ab12", title, "dana", nil, coordinating, true))
+	check("testdata/agent_prompt_guide_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, true))
+	for _, role := range []model.TeamRole{{}, coordinating, {Parent: "demo#ab12", Coordinator: "dana/omp-12"}} {
+		old := AgentPrompt("demo#ab12", title, "dana", nil, role, false)
+		for _, text := range []string{"claim expired without hand-off", "work.pr_url", "needs-review", "--body-stdin", "renew the claim"} {
+			if strings.Contains(old, text) {
+				t.Errorf("a prompt for a daemon older than kata v0.24 holds %q:\n%s", text, old)
+			}
+		}
+		fresh := AgentPrompt("demo#ab12", title, "dana", nil, role, true)
+		for _, text := range []string{"Comment only with findings a later reader needs", "work.attention_msg", "work.pr_url", "needs-review", "kata claim demo#ab12 --ttl 24h` again"} {
+			if !strings.Contains(fresh, text) {
+				t.Errorf("a prompt for kata v0.24 lacks %q:\n%s", text, fresh)
+			}
+		}
+		if strings.Contains(fresh, "Comment what you did and how you checked it") {
+			t.Errorf("a prompt for kata v0.24 keeps the earlier comment rule:\n%s", fresh)
+		}
+		if got := strings.Contains(fresh, "went quiet"); got != role.Coordinating {
+			t.Errorf("coordinating %v: the expired-claim note is present: %v", role.Coordinating, got)
+		}
 	}
 }
 
@@ -1497,7 +1521,7 @@ func TestStartingAnAgentRecordsAndPassesItsMessageFrom(t *testing.T) {
 		t.Errorf("ran %q, want --message-from=dana-laptop", ran)
 	}
 	text, err := os.ReadFile(got.Entry.PromptFile)
-	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", []string{"dana-laptop"}, model.TeamRole{}) {
+	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", []string{"dana-laptop"}, model.TeamRole{}, false) {
 		t.Errorf("prompt %q, %v", text, err)
 	}
 }
@@ -2328,5 +2352,29 @@ func TestAgentCommandLineWritesValueFlagsAsOneWord(t *testing.T) {
 	want := []string{"tern-kata", "agent", "--as=--me", "--address-prefix=--odd/omp", "--message-from=--eve", "--coordinator=--odd/omp-7", "--ref=--odd#12", "--", "omp", "@/p.md"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestAnAgentPromptFollowsTheKataGuideOnlyFromV024(t *testing.T) {
+	for version, guide := range map[string]bool{"0.23.2": false, "0.24.0": true} {
+		t.Run(version, func(t *testing.T) {
+			for _, name := range []string{"KATA_HOME", "KATA_SERVER", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE"} {
+				t.Setenv(name, "")
+			}
+			g, dirs := agentGateway(t)
+			g.locate = newLocator(startKata(t, version).target()).locate
+			t.Cleanup(g.Close)
+			writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "actor = \"me-agent\"\n[projects.demo]\ncheckout = \"/work/demo\"\n")
+			g.runTern = func(context.Context, []string) ([]byte, error) { return []byte(`{"session": 1, "tab": 2, "block": 31}`), nil }
+			got := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentSplit, IssueUID: "U1", IssueRef: "demo#ab12", IssueTitle: "Fix it",
+				ProjectName: "demo", Workspace: "/ws", PaneBlock: "7", Actor: "dana"}))
+			if got.Err != nil {
+				t.Fatal(got.Err)
+			}
+			text, err := os.ReadFile(got.Entry.PromptFile)
+			if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, guide) {
+				t.Fatalf("prompt %q, %v", text, err)
+			}
+		})
 	}
 }
