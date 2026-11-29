@@ -11,12 +11,15 @@ The card's head reads Dates, with the Issue's ref (`#tga6`, or `project#tga6` ac
 | `YYYY-MM-DD` | that date |
 | `YYYY-MM-DDTHH:MM` or `YYYY-MM-DDTHH:MM:SS` | that date and local time, sent to kata as typed |
 | `YYYY-MM-DDTHH:MM:SSZ` | that UTC instant, sent to kata as typed |
+| `YYYY-MM-DD[Zone]` or `YYYY-MM-DDTHH:MM[Zone]` | that date, or date and time, in a named zone such as `2026-12-10T09:00[America/New_York]`, sent to kata as typed |
 | `today`, `tomorrow` | counted from the Pane calendar's date |
 | `+Nd` | N days on |
 | `+Nw` | N weeks on |
 | blank | clears the date |
 
 A muted text beside the field shows the weekday of a typed date (`Sat`, with the time for a local time: `Sat 09:00`) and the day and weekday of a date that resolves from `today` or `+3d` (`2026-10-24 Sat`); a blank field, a UTC instant and text that is not a date show nothing, since a UTC instant's calendar day depends on the time zone. The same forms kata's own `D` form takes are accepted, and the time forms need the `T` and, for UTC, a capital `Z`; the forms with a time and `Shift+Z` are listed in the table above, not in the hint. Anything else is refused with a message naming the field: "Scheduled must be a date like 2026-11-20, today, tomorrow or +3d." A date kata holds with a time (`2026-11-02T17:30:00`) is shown as it is and left alone unless you edit that field.
+
+A date with a zone reads beside its field as `Thu 09:00 America/New_York` (`2026-12-10 Thu 09:00 America/New_York` when it resolves from the field's text), and saving it unchanged writes nothing. The zone must be a named zone that loads (an IANA name such as `Asia/Tokyo`); `[Local]` and a UTC `Z` value with a zone (`2026-12-10T09:00Z[Asia/Tokyo]`) are refused with a message naming the field. kata v0.24 stores dates with a zone: every kata daemon sharing the data must run v0.24 or newer before a zoned date is written, since an older daemon refuses it.
 
 ## In the Create card
 

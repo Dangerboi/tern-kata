@@ -22,12 +22,14 @@ func TestParseDateInput(t *testing.T) {
 		{"2026-10-24T09:00", "", "2026-10-24T09:00"},
 		{" 2026-10-24T09:00:30 ", today, "2026-10-24T09:00:30"},
 		{"2026-10-24T09:00:30Z", "", "2026-10-24T09:00:30Z"},
+		{"2026-12-10T09:00[America/New_York]", "", "2026-12-10T09:00[America/New_York]"},
+		{" 2026-12-10[Asia/Tokyo] ", today, "2026-12-10[Asia/Tokyo]"},
 	} {
 		if got, err := model.ParseDateInput(tt.in, tt.today); err != nil || got != tt.want {
 			t.Errorf("%q = %q, %v; want %q", tt.in, got, err, tt.want)
 		}
 	}
-	for _, in := range []string{"2026-02-30", "2026-1-5", "26-10-12", "+d", "+3", "-1d", "+1m", "next week", "2026-10-24T25:00", "2026-10-24T09:00Z", "2026-10-24T09:00:30z", "2026-10-24t09:00", "2026-10-24T09:00:30+02:00", "2026-10-24 09:00", "2026-02-30T09:00", "2026-10-24T"} {
+	for _, in := range []string{"2026-02-30", "2026-1-5", "26-10-12", "+d", "+3", "-1d", "+1m", "next week", "2026-10-24T25:00", "2026-10-24T09:00Z", "2026-10-24T09:00:30z", "2026-10-24t09:00", "2026-10-24T09:00:30+02:00", "2026-10-24 09:00", "2026-02-30T09:00", "2026-10-24T", "2026-12-10T09:00[Local]", "2026-12-10[Local]", "2026-12-10T09:00Z[America/New_York]", "2026-12-10[Mars/Base]", "2026-12-10T25:00[Asia/Tokyo]", "soon[Asia/Tokyo]", "[Asia/Tokyo]"} {
 		if got, err := model.ParseDateInput(in, today); err == nil {
 			t.Errorf("%q read as %q, want an error", in, got)
 		}
@@ -39,12 +41,16 @@ func TestParseDateInput(t *testing.T) {
 
 func TestDateWithWeekdayShowsTheTimeOfATimedValue(t *testing.T) {
 	for in, want := range map[string]string{
-		"2026-10-24":           "2026-10-24 Sat",
-		"2026-10-24T09:00":     "2026-10-24 Sat 09:00",
-		"2026-10-24T09:00:30":  "2026-10-24 Sat 09:00:30",
-		"2026-10-24T09:00:30Z": "2026-10-24T09:00:30Z",
-		"soon":                 "",
-		"":                     "",
+		"2026-10-24":                         "2026-10-24 Sat",
+		"2026-10-24T09:00":                   "2026-10-24 Sat 09:00",
+		"2026-10-24T09:00:30":                "2026-10-24 Sat 09:00:30",
+		"2026-10-24T09:00:30Z":               "2026-10-24T09:00:30Z",
+		"2026-12-10T09:00[America/New_York]": "2026-12-10 Thu 09:00 America/New_York",
+		"2026-12-10[Asia/Tokyo]":             "2026-12-10 Thu Asia/Tokyo",
+		"2026-12-10T09:00Z[Asia/Tokyo]":      "",
+		"2026-12-10[Local]":                  "",
+		"soon":                               "",
+		"":                                   "",
 	} {
 		if got := model.DateWithWeekday(in); got != want {
 			t.Errorf("%q = %q, want %q", in, got, want)
