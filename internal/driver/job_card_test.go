@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -311,10 +312,10 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 }
 
 // kata v0.24 has no zone-conflict check for a cron job: a prefix's zone wins and an expression that never fires is refused, in any
-// valid Time zone field. A bad Time zone field is refused before the expression, and a prefix zone that does not exist in kata's
-// words. A prefixed expression is then refused in kata's words first, and only then by the worker's rule about a prefix that names
-// another zone than the one the card saves (blank is UTC).
-func TestJobCardRefusesAPrefixedExpressionKataRefusesInKatasWords(t *testing.T) {
+// valid Time zone field. A bad Time zone field is refused first, whatever the expression is, in the Pane's words; a prefix zone
+// that does not exist or that the parser rejects is refused next, naming the zone. A prefixed expression is then refused in kata's
+// words, and only then by the worker's rule about a prefix that names another zone than the one the card saves (blank is UTC).
+func TestJobCardRefusesABadZoneOrAPrefixedExpressionKataRefusesInKatasOrder(t *testing.T) {
 	never := func(expression string) string {
 		return `Cron expression: "` + expression + `": cron expression never fires.`
 	}
@@ -322,7 +323,9 @@ func TestJobCardRefusesAPrefixedExpressionKataRefusesInKatasWords(t *testing.T) 
 		return `Cron expression: "` + expression + `": its cron expression names zone ` + zone + ` but the trigger's timezone is UTC.`
 	}
 	zoneField := `Time zone: unknown time zone "Nowhere/Land"; use an IANA name like Europe/Berlin or UTC.`
-	badPrefix := `Cron expression: "CRON_TZ=Nowhere/Land 0 7 * * *": unknown time zone "Nowhere/Land": unknown time zone Nowhere/Land.`
+	badPrefix := func(expression, zone string) string {
+		return `Cron expression: ` + strconv.Quote(expression) + `: unknown time zone ` + strconv.Quote(zone) + `.`
+	}
 	for _, tt := range []struct {
 		expression, zone, want string
 		field                  model.Field
@@ -336,7 +339,12 @@ func TestJobCardRefusesAPrefixedExpressionKataRefusesInKatasWords(t *testing.T) 
 		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo"), model.JobFieldCron},
 		{"CRON_TZ=UTC @none", "Nowhere/Land", zoneField, model.JobFieldZone},
 		{"@every 5m", "Nowhere/Land", zoneField, model.JobFieldZone},
-		{"CRON_TZ=Nowhere/Land 0 7 * * *", "UTC", badPrefix, model.JobFieldCron},
+		{"", "Nowhere/Land", zoneField, model.JobFieldZone},
+		{"CRON_TZ=Nowhere/Land 0 7 * * *", "UTC", badPrefix("CRON_TZ=Nowhere/Land 0 7 * * *", "Nowhere/Land"), model.JobFieldCron},
+		{"TZ=Nowhere/Land 0 7 * * *", "UTC", badPrefix("TZ=Nowhere/Land 0 7 * * *", "Nowhere/Land"), model.JobFieldCron},
+		{"CRON_TZ=Europe/Berlin! 0 7 * * *", "UTC", badPrefix("CRON_TZ=Europe/Berlin! 0 7 * * *", "Europe/Berlin!"), model.JobFieldCron},
+		{"TZ=Europe/Berlin! 0 7 * * *", "", badPrefix("TZ=Europe/Berlin! 0 7 * * *", "Europe/Berlin!"), model.JobFieldCron},
+		{`TZ="Bad Zone" 0 7 * * *`, "UTC", badPrefix(`TZ="Bad Zone" 0 7 * * *`, `"Bad`), model.JobFieldCron},
 	} {
 		s := set(t, set(t, newJobCard(t), model.JobFieldZone, tt.zone), model.JobFieldCron, tt.expression)
 		out := step(t, s, key("ctrl+o"))
