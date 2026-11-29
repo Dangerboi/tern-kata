@@ -411,12 +411,20 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		}
 		made, err := g.worktrees.Ensure(ctx, req)
 		if err != nil {
+			// A refused start leaves no lock file of its own: a file nothing deletes would make later plain starts wait on it.
+			if lock.created {
+				lock.forget()
+			}
 			if _, ofCheckout := errors.AsType[worktree.CheckoutError](err); ofCheckout {
 				return failed(worktreeRefusal{err})
 			}
 			return failed(err)
 		}
 		wt, dir = &made, made.StartDir
+		if made.Made {
+			// A hold names the worktree that was at the path before: a new one is not the one an agent may still run in.
+			forgetHold(dirs.State, made.Path)
+		}
 	case cmd.Coordinating:
 		// The Coordinator stays in the checkout: it never joins an Issue worktree, and its prompt has no worktree section.
 	default:
@@ -424,8 +432,10 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		// or removal under way holds the Issue's lock, whose file exists once the Issue has had a worktree: wait for it before deciding
 		// the Issue has none. A worktree with no lock file (made by hand) is looked at again under the lock.
 		if key != "" && worktreeLockExists(dirs.State, key) {
-			if err := lockIssue(); err != nil {
-				return failed(err)
+			// The file may be deleted by the removal this waits on: then the Issue has no worktree and the start makes no lock file.
+			var err error
+			if lock, err = lockExistingWorktree(dirs.State, key, worktreeLockWait); err != nil {
+				return failed(fmt.Errorf("another start or removal is using the Issue's worktree: %w", err))
 			}
 		}
 		found, ok := g.worktrees.Find(ctx, req)

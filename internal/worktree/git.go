@@ -27,6 +27,9 @@ const gitTimeout = 30 * time.Second
 // far longer than any other call.
 var addTimeout = 10 * time.Minute
 
+// AddTimeout is the longest one worktree make may take: callers that wait for a make size their wait from it.
+func AddTimeout() time.Duration { return addTimeout }
+
 // bindingFiles are the kata binding files a new worktree needs for the agent's kata commands to find the Project: kata looks for
 // `.kata.toml` only up to the nearest `.git`, which in a linked worktree is the worktree's own.
 var bindingFiles = []string{".kata.toml", ".kata.local.toml"}
