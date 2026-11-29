@@ -43,7 +43,10 @@ func TestFollowEventsDoesNotCountAnEarlyHintsAnswerAsAnAcceptedStream(t *testing
 	defer cancel()
 	opened := make(chan struct{})
 	go func() {
-		for range FollowEvents(ctx, c, client.EventsOptions{}, func() { close(opened) }, false) {
+		for _, err := range FollowEvents(ctx, c, client.EventsOptions{}, func() { close(opened) }, false) {
+			if err != nil {
+				return
+			}
 		}
 	}()
 	select {
