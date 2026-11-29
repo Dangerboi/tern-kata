@@ -123,17 +123,21 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 // expression fires, and only then the worker's rule about a prefix that names another zone than the field.
 func TestThePreviewRefusesAPrefixedCronExpressionInKatasOrder(t *testing.T) {
 	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
-	for _, tt := range []struct{ name, expression, zone, want string }{
-		{"never fires, zone field set", "CRON_TZ=UTC @none", "Asia/Tokyo", "cron expression never fires"},
-		{"never fires, zone field blank", "CRON_TZ=UTC @none", "", "cron expression never fires"},
-		{"bad zone field before never fires", "CRON_TZ=UTC @none", "Nowhere/Land", `unknown time zone "Nowhere/Land"`},
-		{"bad prefix zone before never fires", "CRON_TZ=Nowhere/Land @none", "UTC", "Nowhere/Land"},
-		{"prefix zone conflict", "CRON_TZ=Asia/Tokyo 0 7 * * *", "", "names zone Asia/Tokyo but the trigger's timezone is UTC"},
-		{"W hint behind a prefix", "CRON_TZ=UTC 0 0 15W * *", "UTC", "L, W, and # syntax is not supported"},
+	for _, tt := range []struct{ name, expression, zone, want, absent string }{
+		{"never fires, zone field set", "CRON_TZ=UTC @none", "Asia/Tokyo", "cron expression never fires", ""},
+		{"never fires, zone field blank", "CRON_TZ=UTC @none", "", "cron expression never fires", ""},
+		{"bad zone field before never fires", "CRON_TZ=UTC @none", "Nowhere/Land", `unknown time zone "Nowhere/Land"; use an IANA name`, "never fires"},
+		{"bad zone field before @every", "@every 5m", "Nowhere/Land", `unknown time zone "Nowhere/Land"; use an IANA name`, "Interval"},
+		{"bad prefix zone before never fires", "CRON_TZ=Nowhere/Land @none", "UTC", `unknown time zone "Nowhere/Land": unknown time zone Nowhere/Land`, "never fires"},
+		{"bad prefix zone gets no field advice", "CRON_TZ=Nowhere/Land 0 7 * * *", "UTC", `unknown time zone "Nowhere/Land"`, "use 5 fields"},
+		{"prefix zone conflict", "CRON_TZ=Asia/Tokyo 0 7 * * *", "", "names zone Asia/Tokyo but the trigger's timezone is UTC", ""},
+		{"W hint behind a prefix", "CRON_TZ=UTC 0 0 15W * *", "UTC", "L, W, and # syntax is not supported", ""},
 	} {
 		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: tt.expression, Zone: tt.zone}.Preview(model.PaneCalendar{}, now)
 		if p.Err == nil || !strings.Contains(p.Err.Error(), tt.want) || len(p.Runs) != 0 {
 			t.Errorf("%s: error %v, runs %v; want an error containing %q and no runs", tt.name, p.Err, p.Runs, tt.want)
+		} else if tt.absent != "" && strings.Contains(p.Err.Error(), tt.absent) {
+			t.Errorf("%s: error %v contains %q", tt.name, p.Err, tt.absent)
 		}
 	}
 }

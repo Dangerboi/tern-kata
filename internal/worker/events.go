@@ -58,23 +58,19 @@ func FollowEvents(ctx context.Context, c *client.Client, opts client.EventsOptio
 				once.Do(opened)
 			}
 		}
-		// The hooks only record: they run on the transport's goroutine, which must never wait on the caller. GotFirstResponseByte
-		// fires once, on a 1xx answer such as 103 Early Hints as well as on a final one, and the trace has no hook for the final
-		// one that follows, so after a 1xx the daemon has not shown it accepted the stream: the grace never opens it, and its
-		// first event does.
+		// The hooks only record: they run on the transport's goroutine, which must never wait on the caller. A 1xx answer such as
+		// 103 Early Hints also fires the first-byte hook, and the trace has no hook for the final answer that follows, so after a
+		// 1xx the daemon has not shown it accepted the stream: the grace never opens it, and its first event does.
 		var interim atomic.Bool
-		traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-			GotFirstResponseByte: func() {
+		traced := httptrace.WithClientTrace(ctx, answerTrace(
+			func() {
 				select {
 				case answered <- struct{}{}:
 				default:
 				}
 			},
-			Got1xxResponse: func(int, textproto.MIMEHeader) error {
-				interim.Store(true)
-				return nil
-			},
-		})
+			func() { interim.Store(true) },
+		))
 		go func() {
 			defer close(done)
 			select {
@@ -122,21 +118,46 @@ func refusalOf(ctx context.Context, c *client.Client, opts client.EventsOptions,
 	}
 	ctx, cancel := context.WithTimeout(ctx, refusalReadLimit)
 	defer cancel()
-	// GotFirstResponseByte fires on a 1xx answer such as 103 Early Hints as well as on the final one, so an interim answer stops the
-	// body grace and leaves the read to refusalReadLimit: the final answer has not come yet.
+	// The first byte of the first answer, 1xx or final, starts the body grace; a 1xx answer then stops it and leaves the read to
+	// refusalReadLimit: the final answer has not come yet.
 	var grace atomic.Pointer[time.Timer]
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotFirstResponseByte: func() { grace.Store(time.AfterFunc(refusalBodyGrace, cancel)) },
-		Got1xxResponse: func(int, textproto.MIMEHeader) error {
+	ctx = httptrace.WithClientTrace(ctx, answerTrace(
+		func() { grace.Store(time.AfterFunc(refusalBodyGrace, cancel)) },
+		func() {
 			if t := grace.Load(); t != nil {
 				t.Stop()
 			}
-			return nil
 		},
-	})
+	))
 	_, probeErr := c.StreamEventsWithResponse(ctx, &g.StreamEventsRequestOptions{Query: &g.StreamEventsQuery{ProjectID: opts.ProjectID}})
 	if _, ok := errors.AsType[g.ErrorEnvelope](probeErr); ok {
 		return probeErr
 	}
 	return err
+}
+
+// maxInterimAnswers is how many 1xx answers a stream's request takes before it fails. Setting a Got1xxResponse hook lifts
+// net/http's own limit on them (once a hook has seen an answer, the headers read so far no longer count against
+// MaxResponseHeaderBytes), so the hook must bound them.
+const maxInterimAnswers = 10
+
+var errTooManyInterimAnswers = errors.New("the daemon sent too many interim (1xx) answers")
+
+// answerTrace is the client trace both stream requests use. net/http calls firstByte once, when the first byte of the first
+// answer has arrived, before it reads any answer: whether that answer is a 1xx such as 103 Early Hints or the final one is not
+// known yet. It then calls interim for each 1xx answer, which is when the answer is known not to be the final one, and the
+// trace has no hook for the final answer that follows; after maxInterimAnswers of them the request fails. The hooks run on the
+// transport's goroutine, so they only record.
+func answerTrace(firstByte, interim func()) *httptrace.ClientTrace {
+	var seen atomic.Int32
+	return &httptrace.ClientTrace{
+		GotFirstResponseByte: firstByte,
+		Got1xxResponse: func(int, textproto.MIMEHeader) error {
+			if seen.Add(1) > maxInterimAnswers {
+				return errTooManyInterimAnswers
+			}
+			interim()
+			return nil
+		},
+	}
 }

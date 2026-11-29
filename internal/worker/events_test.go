@@ -112,3 +112,27 @@ func TestFollowEventsExplainsARefusalThatFollowsAnEarlyHintsAnswer(t *testing.T)
 		t.Fatalf("stream ended with %v, want the daemon's own message", got)
 	}
 }
+
+// A daemon that keeps sending 1xx answers is not followed for ever: the stream's request fails after a handful of them.
+func TestFollowEventsFailsAStreamThatAnswersWithTooManyInterimAnswers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for range maxInterimAnswers + 1 {
+			w.Header().Set("Link", "</style.css>; rel=preload")
+			w.WriteHeader(http.StatusEarlyHints)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	c, err := client.New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got error
+	for _, err := range FollowEvents(t.Context(), c, client.EventsOptions{}, func() { t.Error("a stream of interim answers opened") }, false) {
+		got = err
+	}
+	if !errors.Is(got, errTooManyInterimAnswers) {
+		t.Fatalf("stream ended with %v, want the interim answer limit", got)
+	}
+}

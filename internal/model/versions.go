@@ -178,7 +178,7 @@ func (v Versions) forDaemon() Versions {
 func confirmNoticeRestart(m Model) (Model, []Cmd) {
 	m.Versions.askRestart = false
 	switch {
-	case m.Versions.restarting || m.Embeddings.restartBusy():
+	case m.Versions.restarting || m.Embeddings.Restarting:
 		return m.fail(Cannot("restart", "the kata daemon", errRestartPending)), nil
 	case m.Stale:
 		return m.fail(Cannot("restart", "the kata daemon", ErrDisconnected)), nil
