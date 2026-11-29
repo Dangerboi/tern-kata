@@ -14,7 +14,17 @@ const (
 	GraphPriority
 )
 
-func (g GraphOrder) next() GraphOrder { return (g + 1) % 3 }
+// next is the order after g in kata's TUI cycle, topological then temporal then priority, entered from the Pane's default,
+// temporal: priority, topological, temporal.
+func (g GraphOrder) next() GraphOrder {
+	switch g {
+	case GraphTopological:
+		return GraphTemporal
+	case GraphTemporal:
+		return GraphPriority
+	}
+	return GraphTopological
+}
 
 func (g GraphOrder) String() string {
 	switch g {
@@ -186,7 +196,7 @@ func (m Model) listRows() []IssueRow {
 		row.OpenKids, row.TotalKids = c.Open, c.Total
 		return row
 	}
-	if m.Flat || m.rankedShown() { // kata's order is flat
+	if m.Flat { // kata's order is flat
 		for _, issue := range m.Issues {
 			rows = append(rows, kids(IssueRow{Issue: issue}))
 		}
@@ -247,7 +257,7 @@ func (m Model) WithVisibleSelection() Model {
 
 func updateHierarchy(m Model, action Action) Model {
 	if action == ToggleGraphOrder {
-		if m.Flat {
+		if m.Flat || m.rankedShown() {
 			return m
 		}
 		m.GraphOrder = m.GraphOrder.next()
