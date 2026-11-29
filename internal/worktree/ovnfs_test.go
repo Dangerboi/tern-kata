@@ -9,7 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/gittest"
 )
 
 func TestTheCheckoutNameIsTheProjectAndBranchInOvnfsNameRuleCutTo64(t *testing.T) {
@@ -42,15 +43,18 @@ type fakeOvnfs struct {
 	prepare func(path string)
 	// landPending makes a land dry run report commits to land.
 	landPending bool
+	// came is the untracked files each checkout `new` made had when it returned, by checkout name.
+	came map[string]map[string]string
 }
 
 func newFakeOvnfs(t *testing.T) *fakeOvnfs {
 	t.Helper()
+	gittest.Isolate(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fakeOvnfs{t: t, mount: root}
+	return &fakeOvnfs{t: t, mount: root, came: map[string]map[string]string{}}
 }
 
 // copyOf clones source into the mount as a copy would be: the branches of source are local branches of the copy.
@@ -64,6 +68,38 @@ func (f *fakeOvnfs) copyOf(source, name string) string {
 		}
 	}
 	return path
+}
+
+// untracked is the untracked files of the checkout at dir with their contents, by path.
+func (f *fakeOvnfs) untracked(dir string) map[string]string {
+	f.t.Helper()
+	files := map[string]string{}
+	for _, p := range strings.Fields(gitIn(f.t, dir, "ls-files", "--others", "--exclude-standard")) {
+		text, err := os.ReadFile(filepath.Join(dir, p))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		files[p] = string(text)
+	}
+	return files
+}
+
+// diff answers `ovnfs diff`: the untracked files that are not what the checkout was made with (all of them for a checkout the fake did
+// not make), the only changes the backend asks about.
+func (f *fakeOvnfs) diff(name string) ([]byte, error) {
+	type change struct {
+		Path   string `json:"path"`
+		Status string `json:"status"`
+	}
+	changes := []change{}
+	for p, text := range f.untracked(filepath.Join(f.mount, name)) {
+		if was, ok := f.came[name][p]; !ok {
+			changes = append(changes, change{p, "A"})
+		} else if was != text {
+			changes = append(changes, change{p, "M"})
+		}
+	}
+	return json.Marshal(map[string]any{"from": "base", "changes": changes})
 }
 
 func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
@@ -91,10 +127,13 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 		if f.prepare != nil {
 			f.prepare(c.Path)
 		}
+		f.came[name] = f.untracked(c.Path)
 		f.list = append(f.list, c)
 		return json.Marshal(map[string]any{"checkout": c})
 	case "rm":
 		return []byte("{}"), os.RemoveAll(filepath.Join(f.mount, args[len(args)-1]))
+	case "diff":
+		return f.diff(args[1])
 	case "land":
 		// Only the dry run: it reports a change to land when landPending says so.
 		if f.landPending {
@@ -107,7 +146,7 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 }
 
 func (f *fakeOvnfs) backend() Ovnfs {
-	return Ovnfs{Git: NewGit(), run: f.run, wait: 5 * time.Second, poll: 5 * time.Millisecond}
+	return Ovnfs{Git: NewGit(), run: f.run}
 }
 
 func TestTheIssuesOwnOvnfsCheckoutIsNeverTakenForItsWorktree(t *testing.T) {
@@ -161,36 +200,11 @@ func TestAnExistingBranchIsCheckedOutInTheNewOvnfsCheckoutWithItsCommits(t *test
 	}
 }
 
-func TestALosingStartWaitsBrieflyForTheCheckoutOfThisFolderThatAnotherProcessIsMaking(t *testing.T) {
-	f := newFakeOvnfs(t)
-	repo := repoFixture(t)
-	req := request(repo)
-	req.Project = "demo"
-	const branch = "omp/ab12-make-the-worktree-tracer"
-	name := CheckoutName("demo", branch)
-	path := f.copyOf(repo, name)
-	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
-	f.newErr = errors.New("checkout name is taken")
-	// The winner's `new` has returned; its branch is checked out a moment later.
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		gitIn(t, path, "checkout", "-q", "-b", branch, "--track", "main")
-	}()
-	got, err := f.backend().Ensure(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Made || got.Path != path {
-		t.Errorf("got %+v, want the other start's checkout %q, not made", got, path)
-	}
-}
-
 func TestAStartWhoseOvnfsNewFailsAndThatFindsNoCheckoutRefusesWithOvnfsWords(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
 	f.newErr = errors.New("ovnfs: out of space")
 	o := f.backend()
-	o.wait = 30 * time.Millisecond
 	if _, err := o.Ensure(t.Context(), request(repo)); err == nil || !strings.Contains(err.Error(), "out of space") {
 		t.Errorf("error %v", err)
 	}

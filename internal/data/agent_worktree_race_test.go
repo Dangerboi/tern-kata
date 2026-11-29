@@ -69,7 +69,7 @@ func TestTheCleanupAndAStartNeverInterleaveOnTheSameIssueWorktree(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.removeFinishedWorktrees(context.Background(), gone, nil)
+	finishWorktrees(t.Context(), g, gone, nil)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("the cleanup removed a worktree a start holds the lock of: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestTheCleanupAndAStartNeverInterleaveOnTheSameIssueWorktree(t *testing.T) 
 		t.Errorf("a plain start in an Issue that has the worktree, while the lock is held: %+v", started)
 	}
 	lock.release()
-	g.removeFinishedWorktrees(context.Background(), gone, nil)
+	finishWorktrees(t.Context(), g, gone, nil)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the cleanup left the finished worktree once the lock was free: %v", err)
 	}
@@ -105,33 +105,128 @@ func TestTheCardsReadOfAWorktreeWaitsForARemovalToFinish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read := readWorktree(t, g, repo, worktreeBranch); read.Err == nil || read.Worktree.Found {
+	if read := readWorktree(t, g, repo, worktreeBranch); read.Err != nil || !read.Busy || read.Worktree.Found {
 		t.Errorf("a read while a removal holds the lock: %+v", read)
 	}
 	lock.release()
-	if read := readWorktree(t, g, repo, worktreeBranch); read.Err != nil || !read.Worktree.Found {
+	if read := readWorktree(t, g, repo, worktreeBranch); read.Err != nil || read.Busy || !read.Worktree.Found {
 		t.Errorf("a read once the lock is free: %+v", read)
 	}
 }
 
-func TestAStartThatWantsNoWorktreeIsNeverRefusedForOneItsIssueDoesNotHave(t *testing.T) {
-	plainRoute(t)
-	g, dirs := agentGateway(t)
-	repo := worktreeRepo(t)
-	ternScript(g, splitReplies())
+func TestAPlainStartWaitsForTheLockOfAnIssueThatHadAWorktreeAndIsNeverRefusedForOneItDoesNotHave(t *testing.T) {
+	for name, made := range map[string]bool{"the worktree it was making appears": true, "the Issue has none": false} {
+		plainRoute(t)
+		g, dirs := agentGateway(t)
+		repo := worktreeRepo(t)
+		ternScript(g, splitReplies())
+		// Another start holds the Issue's lock: the worktree it is making is not registered yet when this start looks.
+		lock, err := lockWorktree(dirs.State, worktreeBranch, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := worktreeStart(repo)
+		plain.Worktree = false
+		done := make(chan model.AgentStarted, 1)
+		go func() {
+			messages := make(chan model.Msg, 1)
+			g.Run(t.Context(), plain, messages)
+			done <- (<-messages).(model.AgentStarted)
+		}()
+		time.Sleep(100 * time.Millisecond)
+		path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-fix-it")
+		if made {
+			gitOutput(t, repo, "worktree", "add", "-q", "-b", worktreeBranch, path)
+		}
+		lock.release()
+		got := <-done
+		if got.Err != nil || (got.Entry.Worktree == path) != made {
+			t.Errorf("%s: a plain start: %+v, want a worktree: %v", name, got, made)
+		}
+	}
+}
+
+func TestAPruneAndAStopNeverWaitForAWorktreeLockAndLeaveItsWorktreeForShiftW(t *testing.T) {
 	old := worktreeLockWait
-	worktreeLockWait = 20 * time.Millisecond
+	worktreeLockWait = time.Hour
 	t.Cleanup(func() { worktreeLockWait = old })
-	// Another start holds the Issue's lock (it is making the worktree), but this Issue has none yet.
-	lock, err := lockWorktree(dirs.State, worktreeBranch, time.Second)
+	for name, leave := range map[string]func(g *Gateway, repo string) []model.AgentEntry{
+		"a prune": func(g *Gateway, repo string) []model.AgentEntry {
+			ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7"), nil }})
+			return as[model.AgentsPruned](t, run(t, g, model.PruneAgents{Workspace: repo, PaneBlock: "7"})).Agents
+		},
+		"a stop": func(g *Gateway, repo string) []model.AgentEntry {
+			ternScript(g, map[string]func() ([]byte, error){"close": ternOut("")})
+			return as[model.AgentStopped](t, run(t, g, model.StopAgent{Block: "31"})).Agents
+		},
+	} {
+		g, repo, path := madeWorktree(t)
+		state, err := g.stateDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A start or another Pane's removal holds the Issue's lock.
+		lock, err := lockWorktree(state, worktreeBranch, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		began := time.Now()
+		if agents := leave(g, repo); len(agents) != 0 {
+			t.Errorf("%s: agents %+v remain", name, agents)
+		}
+		if took := time.Since(began); took > 30*time.Second {
+			t.Errorf("%s: answered after %v: it waited for the lock", name, took)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s: the worktree went although its lock was held: %v", name, err)
+		}
+		lock.release()
+		// The locks the retirement took are let go.
+		again, err := lockWorktree(state, worktreeBranch, 0)
+		if err != nil {
+			t.Errorf("%s: a lock is still held: %v", name, err)
+			continue
+		}
+		again.release()
+	}
+}
+
+func TestAPruneHoldsTheLeavingAgentsWorktreeLockWhileItDecidesSoAReadSeesTheFinalState(t *testing.T) {
+	g, repo, _ := madeWorktree(t)
+	state, err := g.stateDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.release()
-	plain := worktreeStart(repo)
-	plain.Worktree = false
-	if got := as[model.AgentStarted](t, run(t, g, plain)); got.Err != nil || got.Entry.Worktree != "" {
-		t.Errorf("a plain start: %+v", got)
+	var heldWhenRemoving, readBusy bool
+	g.worktrees = spyBackend{Backend: g.worktrees, beforeRemoveIfDone: func() {
+		if lock, err := lockWorktree(state, worktreeBranch, 0); err == nil {
+			lock.release()
+		} else {
+			heldWhenRemoving = true
+		}
+		old := worktreeReadWait
+		worktreeReadWait = 10 * time.Millisecond
+		defer func() { worktreeReadWait = old }()
+		readBusy = readWorktree(t, g, repo, worktreeBranch).Busy
+	}}
+	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7"), nil }})
+	if got := as[model.AgentsPruned](t, run(t, g, model.PruneAgents{Workspace: repo, PaneBlock: "7"})); got.Err != nil || len(got.Agents) != 0 {
+		t.Fatalf("prune %+v", got)
+	}
+	if !heldWhenRemoving || !readBusy {
+		t.Errorf("when the cleanup decided, the lock was held: %v, and another Pane's read was told the worktree is busy: %v", heldWhenRemoving, readBusy)
+	}
+}
+
+func TestACardReadMakesNoLockFileForAnIssueThatHasNoWorktree(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	if read := readWorktree(t, g, repo, worktreeBranch); read.Err != nil || read.Busy || read.Worktree.Found {
+		t.Fatalf("read %+v", read)
+	}
+	if left, _ := os.ReadDir(filepath.Join(dirs.State, "worktree-locks")); len(left) != 0 {
+		t.Errorf("a read left lock files: %v", left)
 	}
 }
 
@@ -173,7 +268,7 @@ func TestTheCleanupReadsAgentsJsonAgainSoAStartThatWroteItsEntryKeepsTheWorktree
 		t.Fatalf("second start: %+v", started)
 	}
 	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7", "31", "32"), nil }})
-	g.removeFinishedWorktrees(context.Background(), entries[:1], nil)
+	finishWorktrees(t.Context(), g, entries[:1], nil)
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("the cleanup took a worktree an entry still uses: %v", err)
 	}

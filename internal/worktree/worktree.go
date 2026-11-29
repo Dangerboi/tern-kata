@@ -54,9 +54,9 @@ type Result struct {
 	Branch         string
 	// Name is the name of the ovnfs checkout, "" for a git worktree.
 	Name string
-	// Upstream is the branch Branch tracks, which a worktree for a branch that tracked none sets to the branch the Issue's checkout
-	// had checked out. Checkout is the folder that has the branch the Issue's worktree was taken from checked out, the top of the
-	// Issue's checkout.
+	// Upstream is the base: the checkout branch Branch was made from and merges into, recorded in the branch's configuration when the
+	// worktree is made. What Branch tracks (a push with -u replaces it with its own remote branch) is not it. Checkout is the folder
+	// that has the base checked out, the top of the Issue's checkout.
 	Upstream, Checkout string
 	// Made says this start made the worktree; BranchMade says it made the branch too (Made with a branch that existed before is
 	// false for it).
@@ -85,13 +85,13 @@ type Backend interface {
 	Undo(ctx context.Context, r Result) error
 	// Status reads the Issue worktree req names, found as Ensure finds it; found is false when the Issue has none here.
 	Status(ctx context.Context, req Lookup) (status Status, found bool, err error)
-	// Remove removes the Issue worktree req names, never forcing: a worktree with uncommitted changes stays and the error is the
-	// backend's own words. The branch goes with it only when it is merged into its upstream (see Removed.BranchKept). It returns
-	// ErrNoWorktree when the Issue has none here.
+	// Remove removes the Issue worktree req names, never forcing: a worktree with changes that are not the Pane's own binding copies
+	// stays, and the error says so. The branch goes with it only when its base has all its commits (see Removed.BranchKept). It
+	// returns ErrNoWorktree when the Issue has none here. It never removes the primary checkout, nor a folder that holds req.Dir.
 	Remove(ctx context.Context, req Lookup) (Removed, error)
 	// RemoveIfDone is Remove for the worktree whose last agent went: it acts only on a tree with no uncommitted changes whose branch is
-	// merged into its upstream, and leaves anything else (done is false, no error). req.Dir is any folder of the repository, such as
-	// the worktree itself. A removal that fails is the error, and leaves the worktree.
+	// merged into its base, and leaves anything else (done is false, no error). req.Dir is the worktree's recorded folder. A removal
+	// that fails is the error, and leaves the worktree.
 	RemoveIfDone(ctx context.Context, req Lookup) (done bool, err error)
 }
 
@@ -112,6 +112,9 @@ type Lookup struct {
 	// Project is the Issue's Project's name, which finds an ovnfs checkout by its name; "" when the caller has only the worktree's folder
 	// in Dir, which finds one by its path.
 	Project string
+	// Path is the worktree's folder as the Pane recorded it, "" when the caller has none (it has the Issue's checkout in Dir). A
+	// removal acts on that folder only, and never on another that happens to have the branch checked out.
+	Path string
 }
 
 func (l Lookup) branch() string {
@@ -121,9 +124,9 @@ func (l Lookup) branch() string {
 	return l.Derived
 }
 
-// Status is what the Agent card says of an Issue worktree. Ahead counts the commits the branch has that its upstream lacks;
-// Merged says the branch is an ancestor of its upstream, so nothing is lost when it goes. Both stay zero when the branch has no
-// upstream to compare with. State is "rebasing" while a rebase of the branch is in progress in the worktree and "detached" for a
+// Status is what the Agent card says of an Issue worktree. Ahead counts the commits the branch has that its base (Upstream) lacks;
+// Merged says the branch is an ancestor of its base, so nothing is lost when it goes. Both stay zero when the branch has no
+// base to compare with. State is "rebasing" while a rebase of the branch is in progress in the worktree and "detached" for a
 // worktree on a detached HEAD found by its folder; "" otherwise.
 type Status struct {
 	Backend, Path, Branch, Upstream, State string
@@ -131,8 +134,8 @@ type Status struct {
 	Uncommitted, Merged                    bool
 }
 
-// Removed is the outcome of a Remove that took the worktree's folder away. BranchKept says the branch stayed because it is not
-// merged into its upstream, so its commits are not lost.
+// Removed is the outcome of a Remove that took the worktree's folder away. BranchKept says the branch stayed because the recorded base
+// lacks some of its commits, so they are not lost.
 type Removed struct {
 	Branch     string
 	BranchKept bool

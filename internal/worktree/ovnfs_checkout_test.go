@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 const issueBranch = "omp/ab12-make-the-worktree-tracer"
@@ -159,14 +158,12 @@ func TestAFailedOvnfsNewIsTheCheckoutsOrOneIssuesBySomethingTheNameSays(t *testi
 			t.Errorf("a name clash pauses the whole Team: %v", err)
 		}
 	})
-	t.Run("a checkout of this folder that holds another branch is this Issue's refusal after a short wait", func(t *testing.T) {
+	t.Run("a checkout of this folder that holds another branch is this Issue's refusal", func(t *testing.T) {
 		f := newFakeOvnfs(t)
 		repo := repoFixture(t)
 		f.list = []ovnfsCheckout{{Name: name, Path: f.copyOf(repo, name), Source: repo}}
 		f.newErr = newFailed
-		o := f.backend()
-		o.wait = 20 * time.Millisecond
-		_, err := o.Ensure(t.Context(), ovnfsRequest(repo))
+		_, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
 		if _, ofCheckout := errors.AsType[CheckoutError](err); err == nil || ofCheckout {
 			t.Errorf("error %v", err)
 		}
@@ -295,4 +292,52 @@ func TestReusingAWorktreeTheOtherBackendFoundSetsItsUpstreamAndRecordsItsBase(t 
 			t.Errorf("the branch tracks %q", up)
 		}
 	})
+}
+
+func TestACheckoutIsComparedWithWhatItWasMadeFromNotWithTheFolderAsItIsNow(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, "notes", "local.txt"), "mine\n")
+	f.prepare = func(path string) { write(t, filepath.Join(path, "notes", "local.txt"), "mine\n") }
+	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	// The person edits their file after the checkout was made: the checkout's copy is as it came, so it is still not a change.
+	write(t, filepath.Join(repo, "notes", "local.txt"), "mine, edited since\n")
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || status.Uncommitted {
+		t.Errorf("status %+v, %v: a file as it came with the copy counts as a change", status, err)
+	}
+	// An agent's edit of that file is a change, even where the folder now has the same bytes.
+	write(t, filepath.Join(made.Path, "notes", "local.txt"), "mine, edited since\n")
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || !status.Uncommitted {
+		t.Errorf("status %+v, %v: an edit in the checkout does not count", status, err)
+	}
+}
+
+func TestACheckoutOfABranchThatTheIssuesOwnCheckoutHasOutIsNeitherFoundNorMade(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	name := CheckoutName("demo", issueBranch)
+	gitIn(t, repo, "checkout", "-q", "-b", issueBranch)
+	path := f.copyOf(repo, name)
+	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
+	req := ovnfsRequest(repo)
+	req.WorkBranch = issueBranch
+	o := f.backend()
+	if found, ok := o.Find(t.Context(), req); ok {
+		t.Errorf("find took a checkout beside the Issue's own: %+v", found)
+	}
+	if _, err := o.Ensure(t.Context(), req); err == nil || !strings.Contains(err.Error(), "own checkout") {
+		t.Errorf("ensure: %v", err)
+	}
+	auto := Auto{Git: o.Git, Ovnfs: o, OnPath: func() bool { return true }}
+	git := req
+	git.GitOnly = true
+	for _, r := range []Request{req, git} {
+		if _, err := auto.Ensure(t.Context(), r); err == nil {
+			t.Errorf("auto ensure (git only %v) went on", r.GitOnly)
+		}
+	}
 }

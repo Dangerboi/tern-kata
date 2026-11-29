@@ -317,3 +317,66 @@ func TestYAfterTheWorktreeWentSaysThereIsNoWorktreeInsteadOfClosingSilently(t *t
 		t.Errorf("cmds %#v, card open %v, notice %q; want the no-worktree refusal", cmds, after.AgentCard.Open, after.Notice)
 	}
 }
+
+// busyAfterARefresh is the card of gitWorktree after a stop asked for its worktree again and the answer said the Issue's lock was busy.
+func busyAfterARefresh(t *testing.T) model.Model {
+	t.Helper()
+	m := worktreeCard(gitWorktree, model.AgentEntry{IssueUID: "a", Block: "5", Worktree: gitWorktree.Path})
+	asked, cmds := model.Update(m, model.AgentStopped{Block: "5"})
+	ask, ok := agentCmd[model.ReadIssueWorktree](cmds)
+	if !ok {
+		t.Fatalf("a stop sent %#v, want a status ask", cmds)
+	}
+	busy, _ := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Busy: true})
+	return busy
+}
+
+func TestABusyWorktreeReadKeepsTheLastWorktreeWithABusyNoteAndRefusesRemovalSayingSo(t *testing.T) {
+	busy := busyAfterARefresh(t)
+	w, shown := busy.AgentCardWorktree()
+	if !shown || w.Branch != "omp/ab12-a" || !w.Busy {
+		t.Fatalf("the card shows %+v, %v; want the last worktree, busy", w, shown)
+	}
+	if got := model.IssueWorktreeText(w); got != "worktree omp/ab12-a · git · 3 ahead · uncommitted changes · busy" {
+		t.Errorf("line %q", got)
+	}
+	want := model.Refused("remove", "the worktree", model.Clause(model.WorktreeBusyReason))
+	if after, cmds := press(busy, "shift+w"); len(cmds) != 0 || after.Notice != want {
+		t.Errorf("shift+w: cmds %#v, notice %q; want %q", cmds, after.Notice, want)
+	}
+	// The question was open when the read came back busy: y refuses too.
+	asking, _ := press(worktreeCard(gitWorktree), "shift+w")
+	asking.IssueWorktrees.Worktree.Busy = true
+	if after, cmds := press(asking, "y"); len(cmds) != 0 || after.Notice != want {
+		t.Errorf("y: cmds %#v, notice %q; want %q", cmds, after.Notice, want)
+	}
+}
+
+func TestABusyWorktreeReadIsNotTakenForNoWorktreeWhenWIsPressedOnAClosedIssue(t *testing.T) {
+	asked, cmds := press(closedModel(), "w")
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	after, _ := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Busy: true})
+	want := model.Refused("start", "an agent on work#a", model.Clause(model.WorktreeBusyReason))
+	if after.TopCard() == model.CardAgent || after.Notice != want {
+		t.Errorf("card %v, notice %q; want the busy refusal %q and no card", after.TopCard(), after.Notice, want)
+	}
+}
+
+func TestALateAnswerToWIsDroppedWhenASearchIsOpenOrTheSelectionMoved(t *testing.T) {
+	asked, cmds := press(closedModel(), "w")
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	searching, _ := press(asked, "/")
+	if searching.CurrentMode() == asked.CurrentMode() {
+		t.Fatal("/ did not open the search")
+	}
+	dropped, _ := model.Update(searching, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Worktree: gitWorktree})
+	if dropped.AgentCard.Open || dropped.Toast != nil || dropped.Notice != searching.Notice {
+		t.Errorf("search open: card open %v, toast %+v, notice %q; want the answer dropped", dropped.AgentCard.Open, dropped.Toast, dropped.Notice)
+	}
+	moved := asked
+	moved.SelectedUID = "elsewhere"
+	dropped, _ = model.Update(moved, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Worktree: gitWorktree})
+	if dropped.AgentCard.Open || dropped.Toast != nil {
+		t.Errorf("selection moved: card open %v, toast %+v; want the answer dropped", dropped.AgentCard.Open, dropped.Toast)
+	}
+}

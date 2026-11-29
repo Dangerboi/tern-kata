@@ -219,6 +219,15 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	if !changes() {
 		return current, live, nil, nil
 	}
+	// The locks of the worktrees the dropped entries leave are taken before the write that drops them (see leavingLocks).
+	var leaving []model.AgentEntry
+	for _, e := range current {
+		if drop, _ := verdict(e); drop {
+			leaving = append(leaving, e)
+		}
+	}
+	locks := g.lockLeaving(leaving)
+	defer locks.release()
 	var gone []model.AgentEntry
 	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
 		gone = gone[:0]
@@ -239,7 +248,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	if err != nil {
 		return current, nil, nil, err
 	}
-	g.retireAgents(ctx, gone, kept)
+	g.retireAgents(ctx, gone, kept, locks)
 	return kept, live, nil, nil
 }
 
@@ -395,17 +404,26 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	case cmd.Coordinating:
 		// The Coordinator stays in the checkout: it never joins an Issue worktree, and its prompt has no worktree section.
 	default:
-		// Once an Issue has a worktree on this host every start goes there, so every agent on the Issue sees the work in progress.
-		if _, ok := g.worktrees.Find(ctx, req); ok {
+		// Once an Issue has a worktree on this host every start goes there, so every agent on the Issue sees the work in progress. A start
+		// or removal under way holds the Issue's lock, whose file exists once the Issue has had a worktree: wait for it before deciding
+		// the Issue has none. A worktree with no lock file (made by hand) is looked at again under the lock.
+		if key != "" && worktreeLockExists(dirs.State, key) {
 			if err := lockIssue(); err != nil {
 				return failed(err)
 			}
-			if found, ok := g.worktrees.Find(ctx, req); ok {
-				wt, dir = &found, found.StartDir
-			} else {
-				lock.release()
-				lock = nil
+		}
+		found, ok := g.worktrees.Find(ctx, req)
+		if ok && lock == nil {
+			if err := lockIssue(); err != nil {
+				return failed(err)
 			}
+			found, ok = g.worktrees.Find(ctx, req)
+		}
+		if ok {
+			wt, dir = &found, found.StartDir
+		} else {
+			lock.release()
+			lock = nil
 		}
 	}
 	// A start that fails after it made the worktree removes it, as it removes its prompt file; one that already existed stays.
@@ -515,9 +533,18 @@ type launchedError struct{ error }
 
 func (e launchedError) Unwrap() error { return e.error }
 
+// notLaunchedError is the error of a start that failed before it asked tern to launch anything (the listing of the hidden session ran
+// out of time): no agent runs, whatever the error says.
+type notLaunchedError struct{ error }
+
+func (e notLaunchedError) Unwrap() error { return e.error }
+
 // agentMayRun says a failed launch may have left an agent running in a block: tern did not name the block, or did not answer in time, or
-// the start was cancelled while tern ran.
+// the start was cancelled while tern ran. A start that failed before it launched anything left none.
 func agentMayRun(ctx context.Context, err error) bool {
+	if _, before := errors.AsType[notLaunchedError](err); before {
+		return false
+	}
 	_, launched := errors.AsType[launchedError](err)
 	return launched || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil
 }
@@ -585,15 +612,17 @@ func closeStartError(who, block, failure string, cause, closeErr error) error {
 // it again) and removes their records. A failure is not the caller's: a record that stays (daemon unreachable)
 // is removed by the next reconcile, which removes every record of this host with no entry.
 //
-// Then, for each Issue worktree that no entry of kept (the Agent mapping as it stands) uses, it removes the worktree when it is clean and
-// merged. A worktree that stays or whose removal fails is a leftover on the Agent card, never the caller's failure.
-func (g *Gateway) retireAgents(ctx context.Context, gone, kept []model.AgentEntry) {
+// Then, for each Issue worktree that no entry of kept (the Agent mapping as it stands) uses and whose lock the caller holds (locks), it
+// removes the worktree when it is clean and merged, and lets the locks go. A worktree that stays or whose removal fails is a leftover on
+// the Agent card, never the caller's failure.
+func (g *Gateway) retireAgents(ctx context.Context, gone, kept []model.AgentEntry, locks leavingLocks) {
 	for _, e := range gone {
 		removePrompt(e.PromptFile)
 	}
 	// A worktree goes before its agents' records do, so a Pane that reads the card's worktree line after the records are gone finds the
 	// worktree's final state (the removal and that read take the same lock).
-	g.removeFinishedWorktrees(ctx, gone, kept)
+	g.removeFinishedWorktrees(ctx, gone, kept, locks)
+	locks.release()
 	g.removeAgentRecordsOf(ctx, gone)
 }
 
@@ -602,7 +631,7 @@ func (g *Gateway) retireAgents(ctx context.Context, gone, kept []model.AgentEntr
 func (g *Gateway) startBackground(ctx context.Context, dir string, line []string) ([]byte, error) {
 	listing, err := g.ternWindowLs(ctx, "")
 	if err != nil {
-		return nil, err
+		return nil, notLaunchedError{err}
 	}
 	launch := func(exists bool) ([]byte, error) {
 		return g.ternOutput(ctx, ternTimeout, agentNewArgs(exists, launchArgs(dir, line)...))
@@ -746,6 +775,13 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	if _, err := g.ternOnBlock(ctx, block, CloseBlockArgs(block)); err != nil {
 		return nil, err
 	}
+	// The locks of the worktrees the entry leaves are taken before the write that drops it (see leavingLocks).
+	var leaving []model.AgentEntry
+	if list, err := ReadAgents(file); err == nil {
+		leaving = slices.DeleteFunc(list, func(e model.AgentEntry) bool { return e.Block != block })
+	}
+	locks := g.lockLeaving(leaving)
+	defer locks.release()
 	var gone []model.AgentEntry
 	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
 		gone = gone[:0]
@@ -760,7 +796,7 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	if err != nil {
 		return nil, fmt.Errorf("the block closed but agents.json could not be written: %w", err)
 	}
-	g.retireAgents(ctx, gone, kept)
+	g.retireAgents(ctx, gone, kept, locks)
 	return kept, nil
 }
 

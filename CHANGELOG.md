@@ -20,24 +20,26 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A worktree whose folder you deleted does not stand in the way of a new one.
   - The worktree's branch is compared with the branch of the checkout it was made from, also after `git push -u` points it at its own remote branch.
   - Only the binding copies the Pane made, unchanged, are ignored and removed with the worktree; any other file, and a submodule, stops a removal.
+  - A branch is deleted with its worktree only when the branch it was made from has all its commits, also after `git push -u` points it at its own remote branch.
 - With `ovnfs` on the Pane's `PATH` the Issue worktree is an ovnfs checkout, so ignored files (the kata binding, `.env`, dependencies, build output) are already there.
   - `isolation = "worktree"` in `agent.toml` (top level or per Project; `auto` is the default) forces git worktrees; any other value is refused, naming the key, by a start and by the Config Page's editor.
-  - Once ovnfs is chosen its failure refuses the start with ovnfs's reason and never falls back to git; a second start of the same Issue waits for the first one's checkout, however long its `ovnfs new` takes, and a plain start on an Issue that has no worktree never waits.
+  - Once ovnfs is chosen its failure refuses the start with ovnfs's reason and never falls back to git; a second start of the same Issue waits for the first one's checkout, however long its `ovnfs new` takes, and so does a plain start on an Issue that has had a worktree on this host (one that never had a worktree never waits).
   - A checkout name that another Issue's or folder's checkout holds refuses that Issue's start alone; ovnfs not answering refuses the checkout, and a Team start pauses.
   - When the Issue's checkout is itself an ovnfs checkout, the start's Notice and the prompt say the merge lands in that ovnfs checkout and that `ovnfs land <name>` brings it to its folder.
 - An agent in an Issue worktree finishes by merging its own branch, and never pushes.
-  - With git: it commits its own changes, rebases onto the upstream, reruns the project's checks, fast-forwards the checkout that has the upstream checked out and closes the Issue with the merged commit.
+  - With git: it commits its own changes, rebases onto the checkout branch the worktree was made from, reruns the project's checks, fast-forwards the checkout that has that branch checked out and closes the Issue with the merged commit.
   - With ovnfs: it fetches and rebases onto the folder's branch, runs `ovnfs land` and closes the Issue with the landed commit.
   - Where another agent's uncommitted changes block the rebase or the land, it waits or hands the Issue off through the usual handoff, naming the branch.
 - The Agent card shows the Issue worktree on this host as its own line (branch, backend, commits ahead, a rebase in progress, uncommitted changes) and `Shift+W` removes it after a y/n question.
   - The selected agent's facts gain a Worktree row with the backend and path; the question words what removal does for the worktree's backend.
-  - Removal never forces: a tree with uncommitted changes stays with the backend's error, an unmerged branch is kept, and it is refused while an agent of this host runs in the worktree.
+  - Removal never forces: a tree with changes that are not the Pane's own binding copies stays (every untracked file counts, whatever your `status.showUntrackedFiles` says), an unmerged branch is kept, and it is refused while an agent of this host runs in the worktree.
+  - `Shift+W` says when Tern did not answer instead of saying an agent runs, and the question says removal is refused during a rebase and during a detached HEAD with commits the base lacks.
+  - A removal, `Shift+W` and the cleanup alike, acts only on the Issue's worktree: never on your primary checkout, the folder you started in or a worktree of yours that you switched to the Issue's branch.
   - `W` on a closed Issue, and the Agents row of its menu, open the card when the Issue still has a worktree on this host, with the start and team keys off, so a leftover can be removed and a running agent still messaged.
-  - The card reads the worktree again whenever an agent of its Issue goes.
-- The Issue worktree is removed with its branch when the last agent of this host in it goes and the tree is clean and its branch merged into its upstream, by the same never-forced commands as `Shift+W`.
+  - The card reads the worktree again whenever an agent of its Issue goes. While another start or removal is using the worktree it keeps the last line with a `busy` note, and `Shift+W`, its `y` and `W` on a closed Issue say the worktree is busy.
+- The Issue worktree is removed with its branch when the last agent of this host in it goes and the tree is clean and its branch merged into the branch it was made from, by the same never-forced commands as `Shift+W`.
   - A worktree with uncommitted changes, an unmerged branch, a rebase in progress or a detached HEAD, or one the backend refuses to remove, stays as a leftover on the card; `work.branch` stays on the Issue.
-  - A start whose agent may still run (tern did not answer in time, or did not name the block) keeps the agent's files and the worktree, and the worktree stays refused for removal for a day.
-  - `Shift+W` says when Tern did not answer instead of saying an agent runs, and the question says removal is refused during a rebase.
+  - A start whose agent may still run (Tern did not answer after the launch was asked, or did not name the block) keeps the agent's files and the worktree, and the worktree stays refused for removal for a day; a start that failed before it asked Tern to launch anything holds nothing.
 - A Team can run in worktree mode, on by default in the start dialog beside the limit and switched with `W`: each child starts in its own Issue's worktree and merges its own branch, while the Coordinator stays in the checkout.
   - The mode is recorded in `teams.json`, so every Pane driving the Team starts children the same way; a Team recorded before it keeps the shared checkout.
   - A Team start in worktree mode is refused with the reason before the Coordinator starts when the checkout cannot host worktrees or ovnfs does not answer.

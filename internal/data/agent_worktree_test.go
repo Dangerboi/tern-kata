@@ -12,11 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/gittest"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
 func gitOutput(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	// A fixture runs git before the test has made a gateway: the developer's own git configuration must not reach it.
+	gittest.Isolate(t)
 	cmd := exec.Command("git", append([]string{"-c", "user.name=Dana", "-c", "user.email=dana@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -457,6 +460,13 @@ func madeWorktree(t *testing.T) (g *Gateway, repo, path string) {
 	return g, repo, started.Entry.Worktree
 }
 
+// finishWorktrees is what retiring the entries in gone does for their worktrees: it takes their locks, decides, and lets go.
+func finishWorktrees(ctx context.Context, g *Gateway, gone, kept []model.AgentEntry) {
+	locks := g.lockLeaving(gone)
+	defer locks.release()
+	g.removeFinishedWorktrees(ctx, gone, kept, locks)
+}
+
 // agentsExited empties agents.json: the agents of this host have exited, so nothing runs in their worktrees.
 func agentsExited(t *testing.T, g *Gateway) {
 	t.Helper()
@@ -524,8 +534,8 @@ func TestTheRemovalKeepsAnUnmergedBranchAndRefusesADirtyTree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(path, "wip.txt"), []byte("wip\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := remove(); got.Err == nil || !strings.Contains(got.Err.Error(), "contains modified or untracked files") {
-		t.Fatalf("a dirty tree: %+v, want git's refusal", got)
+	if got := remove(); got.Err == nil || !strings.Contains(got.Err.Error(), "wip.txt") {
+		t.Fatalf("a dirty tree: %+v, want a refusal naming the file", got)
 	}
 	if _, err := os.Stat(filepath.Join(path, "wip.txt")); err != nil {
 		t.Errorf("the dirty file was lost: %v", err)

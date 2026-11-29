@@ -46,7 +46,7 @@ func TestALaunchThatMayHaveMadeAnAgentKeepsItsFilesAndWorktreeAndHoldsTheWorktre
 		if rm := remove(); rm.Err == nil || !strings.Contains(rm.Err.Error(), "did not finish") {
 			t.Errorf("%s: Shift+W on a held worktree: %+v", name, rm)
 		}
-		g.removeFinishedWorktrees(t.Context(), []model.AgentEntry{{Worktree: path, Branch: worktreeBranch}}, nil)
+		finishWorktrees(t.Context(), g, []model.AgentEntry{{Worktree: path, Branch: worktreeBranch}}, nil)
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("%s: the cleanup took a held worktree: %v", name, err)
 		}
@@ -168,5 +168,52 @@ func TestTheCleanupRemovesAFinishedWorktreeBeforeItRemovesTheAgentsRecords(t *te
 	}
 	if _, err := os.Stat(started.Entry.Worktree); !os.IsNotExist(err) {
 		t.Errorf("the finished worktree is still there: %v", err)
+	}
+}
+
+func TestATimeoutOfTheListingBeforeAnythingWasLaunchedHoldsNothingAndKeepsNoFiles(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) {
+		return nil, fmt.Errorf("the tern command did not answer within 30s: %w", context.DeadlineExceeded)
+	}})
+	cmd := worktreeStart(repo)
+	cmd.Placement = model.AgentBackground
+	got := as[model.AgentStarted](t, run(t, g, cmd))
+	if got.Err == nil {
+		t.Fatalf("start %+v", got)
+	}
+	path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-fix-it")
+	if g.held(dirs.State, path) {
+		t.Error("the worktree is held although no agent was launched")
+	}
+	if prompts, _ := os.ReadDir(filepath.Join(dirs.State, AgentPromptsFolder)); len(prompts) != 0 {
+		t.Errorf("the prompt and secret files stayed: %v", prompts)
+	}
+	if n := worktreesOf(t, repo); n != 1 {
+		t.Errorf("%d worktrees, want the new one rolled back", n)
+	}
+}
+
+func TestTheMergeStepRebasesOntoTheRecordedBaseEvenAfterABranchWasPushedWithUpstream(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	origin := filepath.Join(filepath.Dir(repo), "origin.git")
+	gitOutput(t, filepath.Dir(repo), "init", "-q", "--bare", origin)
+	gitOutput(t, repo, "remote", "add", "origin", origin)
+	gitOutput(t, repo, "push", "-q", "origin", "main")
+	gitOutput(t, path, "push", "-q", "-u", "origin", worktreeBranch)
+	if up := gitOutput(t, path, "rev-parse", "--abbrev-ref", "@{u}"); up != "origin/"+worktreeBranch {
+		t.Fatalf("the push did not move the upstream: %q", up)
+	}
+	plain := worktreeStart(repo)
+	plain.Worktree = false
+	got := as[model.AgentStarted](t, run(t, g, plain))
+	if got.Err != nil {
+		t.Fatalf("start %+v", got)
+	}
+	prompt, err := os.ReadFile(got.Entry.PromptFile)
+	if err != nil || !strings.Contains(string(prompt), "`git rebase 'main'`") || strings.Contains(string(prompt), "@{u}") {
+		t.Errorf("prompt %q, %v", prompt, err)
 	}
 }

@@ -1,11 +1,15 @@
 package worktree
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/gittest"
 )
 
 func commitIn(t *testing.T, dir, name string) {
@@ -255,7 +259,7 @@ func TestAKilledAddThatLeftALockedWorktreeIsRolledBack(t *testing.T) {
 	if !NewGit().registered(t.Context(), repo, path) {
 		t.Fatal("the fixture's worktree is not listed")
 	}
-	if err := NewGit().discard(t.Context(), repo, path, branch, true); err != nil {
+	if err := NewGit().discard(t.Context(), repo, path, branch, "main", true); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
@@ -297,5 +301,189 @@ func TestTwoRepositoriesWithOneFolderNameGetTheirOwnFolderInASharedWorktreeDir(t
 	}
 	if folders[0] == folders[1] {
 		t.Errorf("both repositories use %s", folders[0])
+	}
+}
+
+func TestAnUntrackedFileIsWorkWhateverTheShowUntrackedFilesSettingSays(t *testing.T) {
+	home := gittest.Isolate(t)
+	write(t, filepath.Join(home, ".gitconfig"), "[status]\n\tshowUntrackedFiles = no\n")
+	repo := repoFixture(t)
+	made, lookup := ensured(t, repo)
+	write(t, filepath.Join(made.Path, "wip.txt"), "wip\n")
+	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "wip.txt") {
+		t.Errorf("Remove = %v, want a refusal naming the untracked file", err)
+	}
+	if done, err := NewGit().RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: made.Branch}); done || err != nil {
+		t.Errorf("RemoveIfDone = %v, %v", done, err)
+	}
+	if err := NewGit().Undo(t.Context(), made); err == nil {
+		t.Error("the rollback removed a worktree with an untracked file")
+	}
+	if _, err := os.Stat(filepath.Join(made.Path, "wip.txt")); err != nil {
+		t.Errorf("the untracked file is gone: %v", err)
+	}
+}
+
+func TestABranchPushedWithUpstreamIsKeptWhileTheBaseLacksItsCommitsAndDeletedOnceItHasThem(t *testing.T) {
+	repo, made := pushedFixture(t)
+	lookup := Lookup{Dir: repo, WorkBranch: made.Branch}
+	removed, err := NewGit().Remove(t.Context(), lookup)
+	if err != nil || !removed.BranchKept {
+		t.Fatalf("Remove = %+v, %v; want the branch kept: main lacks its commit although origin has it", removed, err)
+	}
+	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+	if kept := gitIn(t, repo, "branch", "--list", made.Branch); kept == "" {
+		t.Fatal("the branch was deleted although main lacks its commit")
+	}
+
+	again, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "merge", "-q", "--ff-only", again.Branch)
+	if removed, err := NewGit().Remove(t.Context(), lookup); err != nil || removed.BranchKept {
+		t.Fatalf("Remove after the merge = %+v, %v", removed, err)
+	}
+	if left := gitIn(t, repo, "branch", "--list", made.Branch); left != "" {
+		t.Errorf("the merged branch is still there: %q", left)
+	}
+}
+
+func TestAFinishedWorktreeWhoseBranchWasPushedWithUpstreamAndMergedIsRemovedWithItsBranch(t *testing.T) {
+	repo, made := pushedFixture(t)
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	if done, err := NewGit().RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: made.Branch}); !done || err != nil {
+		t.Fatalf("RemoveIfDone = %v, %v", done, err)
+	}
+	if left := gitIn(t, repo, "branch", "--list", made.Branch); left != "" {
+		t.Errorf("the branch is still there: %q", left)
+	}
+}
+
+// switchedFixture is a repository whose primary checkout has main, a linked worktree "demo-other" that is the Issue's checkout (the
+// Project folder), and the Issue's worktree made from it, with the Issue's branch checked out nowhere.
+func switchedFixture(t *testing.T) (repo, linked string, made Result) {
+	t.Helper()
+	repo = repoFixture(t)
+	linked = filepath.Join(filepath.Dir(repo), "demo-other")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "other", linked)
+	made, err := NewGit().Ensure(t.Context(), request(linked))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	return repo, linked, made
+}
+
+func TestACleanupNeverRemovesThePersonsOwnLinkedWorktreeThatHasTheIssuesBranchNow(t *testing.T) {
+	repo, linked, made := switchedFixture(t)
+	gitIn(t, linked, "checkout", "-q", made.Branch)
+	if done, err := NewGit().RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: made.Branch}); done || err == nil {
+		t.Errorf("RemoveIfDone = %v, %v; want a refusal", done, err)
+	}
+	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: linked, WorkBranch: made.Branch}); err == nil {
+		t.Error("Shift+W removed the Project folder's own worktree")
+	}
+	for _, path := range []string{linked, made.Path, repo} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s is gone: %v", path, err)
+		}
+	}
+	if on := gitIn(t, linked, "symbolic-ref", "--short", "HEAD"); on != made.Branch {
+		t.Errorf("the person's worktree is on %q", on)
+	}
+}
+
+func TestARemovalNeverTakesThePrimaryCheckoutThatHasTheIssuesBranchNow(t *testing.T) {
+	repo, linked, made := switchedFixture(t)
+	gitIn(t, repo, "checkout", "-q", made.Branch)
+	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: linked, WorkBranch: made.Branch}); err == nil || !strings.Contains(err.Error(), "primary checkout") {
+		t.Errorf("Remove = %v, want the primary checkout refused", err)
+	}
+	if _, err := os.Stat(repo); err != nil {
+		t.Errorf("the primary checkout is gone: %v", err)
+	}
+}
+
+func TestAHookThatPrintsFatalAndExitsWith128StillLeavesNothingBehind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a shell script")
+	}
+	repo := repoFixture(t)
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	write(t, hook, "#!/bin/sh\necho 'fatal: the hook refuses' >&2\nexit 128\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewGit().Ensure(t.Context(), request(repo)); err == nil || !strings.Contains(err.Error(), "the hook refuses") {
+		t.Fatalf("error %v, want the hook's words", err)
+	}
+	if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
+		t.Errorf("the failed start left a worktree:\n%s", list)
+	}
+	if left := gitIn(t, repo, "branch", "--list", "omp/*"); left != "" {
+		t.Errorf("the failed start left a branch: %q", left)
+	}
+}
+
+func TestARefusedAddLeavesWhatWasAtThePathAlone(t *testing.T) {
+	repo := repoFixture(t)
+	path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-make-the-worktree-tracer")
+	write(t, filepath.Join(path, "theirs.txt"), "not a worktree\n")
+	if _, err := NewGit().Ensure(t.Context(), request(repo)); err == nil {
+		t.Fatal("the start went on over a folder that is in the way")
+	}
+	if _, err := os.Stat(filepath.Join(path, "theirs.txt")); err != nil {
+		t.Errorf("the folder's file is gone: %v", err)
+	}
+	if left := gitIn(t, repo, "branch", "--list", "omp/*"); left != "" {
+		t.Errorf("the failed start left a branch: %q", left)
+	}
+}
+
+func TestAnAddThatTheDeadlineStopsIsRolledBackAndTheRefusalSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a shell script")
+	}
+	repo := repoFixture(t)
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	write(t, hook, "#!/bin/sh\nexec sleep 30\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := addTimeout
+	addTimeout = time.Second
+	t.Cleanup(func() { addTimeout = old })
+	_, err := NewGit().Ensure(t.Context(), request(repo))
+	if err == nil || !strings.Contains(err.Error(), "did not finish within 1s") {
+		t.Fatalf("error %v, want the deadline named", err)
+	}
+	if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
+		t.Errorf("the stopped start left a worktree:\n%s", list)
+	}
+	if left := gitIn(t, repo, "branch", "--list", "omp/*"); left != "" {
+		t.Errorf("the stopped start left a branch: %q", left)
+	}
+}
+
+func TestACancelledStartStillRollsBackTheWorktreeItsAddMade(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a shell script")
+	}
+	repo := repoFixture(t)
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	write(t, hook, "#!/bin/sh\nexec sleep 30\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := NewGit().Ensure(ctx, request(repo)); err == nil {
+		t.Fatal("the start finished")
+	}
+	if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
+		t.Errorf("the cancelled start left a worktree:\n%s", list)
 	}
 }

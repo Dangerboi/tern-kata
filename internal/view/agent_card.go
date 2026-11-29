@@ -281,7 +281,7 @@ func worktreeRemoveDetail(m model.Model) string {
 	if w, ok := m.AgentCardWorktree(); ok && w.Backend == worktree.BackendOvnfs {
 		return "The checkout goes with ovnfs's plain remove; it is refused while it has uncommitted changes, commits not landed or a rebase in progress."
 	}
-	return "The folder goes with git's plain remove; a tree with uncommitted changes or a rebase in progress stays, and an unmerged branch is kept."
+	return "The folder goes with git's plain remove; a tree with uncommitted changes, a rebase in progress or a detached HEAD with commits its base lacks stays, and an unmerged branch is kept."
 }
 
 func agentForgetQuestion(m model.Model) string {

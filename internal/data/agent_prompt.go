@@ -74,7 +74,7 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	fmt.Fprintf(b, "- Worktree: `%s`\n- Branch: `%s`, tracking `%s`\n- The checkout that has `%s` checked out: `%s`\n\n", wt.Path, wt.Branch, wt.Upstream, wt.Upstream, wt.Checkout)
 	fmt.Fprintf(b, "- Stay on `%s`: never switch branches, here or in `%s`. Never stash, reset, clean or force anything in `%s`: it holds the person's own work.\n", wt.Branch, wt.Checkout, wt.Checkout)
 	if wt.Backend == worktree.BackendOvnfs {
-		fmt.Fprintf(b, "- The checkout is a view of `%s` as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.\n", wt.Checkout)
+		fmt.Fprintf(b, "- Your ovnfs checkout is a view of `%s` as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.\n", wt.Checkout)
 	} else {
 		b.WriteString("- The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.\n")
 	}
@@ -97,7 +97,7 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, merge your own branch. In this order:\n\n")
 	b.WriteString("1. Commit your own changes, staged by path.\n")
-	b.WriteString("2. `git rebase @{u}` in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n")
+	fmt.Fprintf(b, "2. `git rebase %s` in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n", quoteArg(wt.Upstream))
 	b.WriteString("3. Rerun the project's checks.\n")
 	fmt.Fprintf(b, "4. Confirm that `%s` still has `%s` checked out (`git -C %s branch --show-current`); if it does not, hand off. Then `git -C %s merge --ff-only %s`.\n", wt.Checkout, wt.Upstream, quoteArg(wt.Checkout), quoteArg(wt.Checkout), quoteArg(wt.Branch))
 	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit `git -C %s rev-parse HEAD` prints after the merge.\n\n", quoteArg(wt.Checkout))

@@ -23,7 +23,7 @@ You work in an ovnfs checkout that belongs to this Issue, not in the shared chec
 - The checkout that has `main` checked out: `/work/demo`
 
 - Stay on `omp/ab12-fix-the-crash-now`: never switch branches, here or in `/work/demo`. Never stash, reset, clean or force anything in `/work/demo`: it holds the person's own work.
-- The checkout is a view of `/work/demo` as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.
+- Your ovnfs checkout is a view of `/work/demo` as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.
 - Other agents on this Issue may share this worktree. Commit only your own changes: stage them by path, never everything, and leave other changes as they are.
 
 When the work is done and verified, land your own branch. In this order:

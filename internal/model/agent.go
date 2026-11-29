@@ -185,7 +185,7 @@ func openAgent(m Model) (Model, []Cmd) {
 	}
 	if IssueRefusal(*issue, OpenAgentCardAction) != "" {
 		m, ask := askIssueWorktree(m, *issue, "")
-		m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest = issue.UID, ask.Request
+		m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest, m.IssueWorktrees.openingMode = issue.UID, ask.Request, m.CurrentMode()
 		return m, []Cmd{ask}
 	}
 	return showAgentCard(m, *issue, false)

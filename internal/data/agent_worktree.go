@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,15 +43,26 @@ type worktreeLock struct {
 	once sync.Once
 }
 
-// lockWorktree takes the lock of the Issue worktree on branch, waiting up to wait. The file is the one at its path now: a removal that
-// deleted the file while this waited left it a lock nobody else contends for, so the lock is taken again on the file that is there.
+// worktreeLockPath is the lock file of the Issue worktree on branch.
+func worktreeLockPath(state, branch string) string {
+	sum := sha256.Sum256([]byte(branch))
+	return filepath.Join(state, "worktree-locks", hex.EncodeToString(sum[:8])+".lock")
+}
+
+// worktreeLockExists says a start or removal has locked the Issue worktree on branch before, and no removal has deleted the file since.
+func worktreeLockExists(state, branch string) bool {
+	_, err := os.Stat(worktreeLockPath(state, branch))
+	return err == nil
+}
+
+// lockWorktree takes the lock of the Issue worktree on branch, waiting up to wait (0 tries once). The file is the one at its path now: a
+// removal that deleted the file while this waited left it a lock nobody else contends for, so the lock is taken again on the file that is
+// there.
 func lockWorktree(state, branch string, wait time.Duration) (*worktreeLock, error) {
-	folder := filepath.Join(state, "worktree-locks")
-	if err := os.MkdirAll(folder, 0o700); err != nil {
+	path := worktreeLockPath(state, branch)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256([]byte(branch))
-	path := filepath.Join(folder, hex.EncodeToString(sum[:8])+".lock")
 	deadline := time.Now().Add(wait)
 	for {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -105,8 +116,8 @@ func worktreeHoldFile(state, path string) string {
 
 // holdWorktree marks the worktree at path as held: a start whose launch may have made an agent (it timed out, or tern did not name the
 // block) has no agents.json entry to say so, and the worktree must not go from under an agent that may run. The cleanup after an agent's
-// exit and `Shift+W` refuse a held worktree, until the person has closed that agent and the hold ends, after worktreeHoldTTL or with
-// the worktree.
+// exit and `Shift+W` refuse a held worktree until the hold ends: worktreeHoldTTL after it was made, or when the worktree is removed. The
+// Pane cannot tell that the agent was closed, so the person closes it by hand and waits.
 func (g *Gateway) holdWorktree(state, path string) error {
 	text, err := json.Marshal(worktreeHold{Worktree: path, At: g.now().UTC()})
 	if err != nil {
@@ -119,8 +130,11 @@ func (g *Gateway) holdWorktree(state, path string) error {
 func (g *Gateway) held(state, path string) bool {
 	file := worktreeHoldFile(state, path)
 	text, err := os.ReadFile(file)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return false
+	}
+	if err != nil {
+		return true
 	}
 	var hold worktreeHold
 	if json.Unmarshal(text, &hold) == nil && g.now().Sub(hold.At) >= worktreeHoldTTL {
@@ -172,18 +186,25 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 	if cmd.IssueRef != "" {
 		lookup.Derived = worktree.DerivedBranch(settings.Name, shortIDOf(cmd.IssueRef), cmd.IssueTitle)
 	}
-	if key := lookup.WorkBranch; key != "" || lookup.Derived != "" {
+	if key := cmp.Or(lookup.WorkBranch, lookup.Derived); key != "" {
 		state, err := g.stateDir()
 		if err != nil {
 			out.Err = err
 			return out
 		}
-		lock, err := lockWorktree(state, cmp.Or(key, lookup.Derived), worktreeReadWait)
-		if err != nil {
-			out.Err = fmt.Errorf("another start or removal is using the Issue's worktree: %w", err)
-			return out
+		// An Issue that never had a worktree here has no lock file: nothing is under way, and a read makes none.
+		if worktreeLockExists(state, key) {
+			lock, err := lockWorktree(state, key, worktreeReadWait)
+			if errors.Is(err, filelock.ErrTimeout) {
+				out.Busy = true
+				return out
+			}
+			if err != nil {
+				out.Err = err
+				return out
+			}
+			defer lock.release()
 		}
-		defer lock.release()
 	}
 	status, found, err := g.worktrees.Status(ctx, lookup)
 	if err != nil || !found {
@@ -278,33 +299,59 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 	return out
 }
 
-// removeFinishedWorktrees runs RemoveIfDone for each Issue worktree of the entries that left that no remaining entry uses. A removal
-// that fails leaves the worktree. Each runs under the worktree's lock with agents.json read again, so a start that found the worktree
-// and has not yet written its entry is not undercut.
-func (g *Gateway) removeFinishedWorktrees(ctx context.Context, gone, kept []model.AgentEntry) {
+// leavingLocks are the worktree locks of the agents that are about to leave agents.json, by branch, taken before the write that drops them
+// and held until the cleanup after it has decided. Another Pane's read of the worktree takes the same lock, so it sees the final state:
+// the worktree gone, or still there with no agent. A lock is taken without waiting: the refresh or stop that drops the entries must not
+// wait for a start or removal that is under way (minutes, across an `ovnfs new`), and a worktree whose lock is busy is not cleaned up
+// now. It stays a leftover on the Agent card, which Shift+W removes.
+type leavingLocks map[string]*worktreeLock
+
+func (g *Gateway) lockLeaving(entries []model.AgentEntry) leavingLocks {
+	locks := leavingLocks{}
+	state, err := g.stateDir()
+	if err != nil {
+		return locks
+	}
+	for _, e := range entries {
+		if e.Worktree == "" || e.Branch == "" || locks[e.Branch] != nil {
+			continue
+		}
+		if lock, err := lockWorktree(state, e.Branch, 0); err == nil {
+			locks[e.Branch] = lock
+		}
+	}
+	return locks
+}
+
+func (l leavingLocks) release() {
+	for _, lock := range l {
+		lock.release()
+	}
+}
+
+// removeFinishedWorktrees runs RemoveIfDone for each Issue worktree of the entries that left that no remaining entry uses and whose lock
+// the caller holds (locks). A removal that fails leaves the worktree. agents.json is read again under the lock, so a start that found
+// the worktree and has not yet written its entry is not undercut.
+func (g *Gateway) removeFinishedWorktrees(ctx context.Context, gone, kept []model.AgentEntry, locks leavingLocks) {
 	state, err := g.stateDir()
 	if err != nil {
 		return
 	}
 	tried := map[string]bool{}
 	for _, e := range gone {
-		if e.Worktree == "" || e.Branch == "" || tried[e.Worktree] {
+		lock := locks[e.Branch]
+		if lock == nil || e.Worktree == "" || tried[e.Worktree] {
 			continue
 		}
 		tried[e.Worktree] = true
 		if slices.ContainsFunc(kept, func(k model.AgentEntry) bool { return worktree.SamePath(k.Worktree, e.Worktree) }) {
 			continue
 		}
-		g.removeFinishedWorktree(ctx, state, e)
+		g.removeFinishedWorktree(ctx, state, e, lock)
 	}
 }
 
-func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e model.AgentEntry) {
-	lock, err := lockWorktree(state, e.Branch, worktreeLockWait)
-	if err != nil {
-		return
-	}
-	defer lock.release()
+func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e model.AgentEntry, lock *worktreeLock) {
 	if reason, err := g.worktreeInUse(ctx, state, e.Worktree); err != nil || reason != "" {
 		return
 	}
