@@ -109,7 +109,7 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 }
 
 func (f *fakeOvnfs) backend() Ovnfs {
-	return Ovnfs{Git: NewGit(), run: f.run}
+	return Ovnfs{git: NewGit(), run: f.run}
 }
 
 func TestTheIssuesOwnOvnfsCheckoutIsNeverTakenForItsWorktree(t *testing.T) {
@@ -128,7 +128,7 @@ func TestTheIssuesOwnOvnfsCheckoutIsNeverTakenForItsWorktree(t *testing.T) {
 	if _, ok, err := o.Status(t.Context(), Lookup{Dir: own, WorkBranch: branch}); ok || err != nil {
 		t.Errorf("status of the Issue's own checkout: found %v, %v", ok, err)
 	}
-	auto := Auto{Git: o.Git, Ovnfs: o, OnPath: func() bool { return true }}
+	auto := Auto{Git: o.git, Ovnfs: o, OnPath: func() bool { return true }}
 	if found, ok := auto.Find(t.Context(), req); ok {
 		t.Errorf("auto took the Issue's own checkout: %+v", found)
 	}
@@ -177,7 +177,7 @@ func TestATeamStartChecksTheBackendItWouldUse(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
 	down := errors.New("ovnfs daemon is down")
-	failing := Ovnfs{Git: NewGit(), run: func(context.Context, []string) ([]byte, error) { return nil, down }}
+	failing := Ovnfs{git: NewGit(), run: func(context.Context, []string) ([]byte, error) { return nil, down }}
 	auto := Auto{Git: NewGit(), Ovnfs: failing, OnPath: func() bool { return true }}
 	if err := auto.Check(t.Context(), request(repo)); !errors.Is(err, down) {
 		t.Errorf("ovnfs chosen and failing: %v", err)

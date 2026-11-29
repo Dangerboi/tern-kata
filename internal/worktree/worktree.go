@@ -4,16 +4,39 @@
 package worktree
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 )
 
-// BackendGit and BackendOvnfs name the Result of each backend.
+// Kind names the kind of tree a backend makes, as a Result and a Status report it.
+type Kind string
+
+// BackendGit and BackendOvnfs are the Kind of each backend.
 const (
-	BackendGit   = "git"
-	BackendOvnfs = "ovnfs"
+	BackendGit   Kind = "git"
+	BackendOvnfs Kind = "ovnfs"
 )
+
+// Ovnfs says k is an ovnfs checkout, the one kind that is not a git linked worktree.
+func (k Kind) Ovnfs() bool { return k == BackendOvnfs }
+
+// Placement is agent.toml's worktree_dir, which only the git backend reads: where a git worktree goes. The ovnfs backend makes its
+// checkouts in ovnfs's own mount and ignores it.
+type Placement struct {
+	// WorktreeDir is an absolute folder that replaces `<primary checkout>-worktrees` beside the primary checkout; "" for the default.
+	// WorktreeDirShared says it is the top-level one, which Projects share: git worktrees then go in a folder of the primary
+	// checkout's name inside it.
+	WorktreeDir       string
+	WorktreeDirShared bool
+}
+
+// folder is where a git worktree of branch goes for the primary checkout.
+func (p Placement) folder(primary, branch string) string {
+	return worktreeFolder(primary, branch, p.WorktreeDir, p.WorktreeDirShared)
+}
 
 // Request is what Ensure needs to find or make the Issue worktree for a start.
 type Request struct {
@@ -26,11 +49,7 @@ type Request struct {
 	// WorkBranch is the Issue's `work.branch` as the Pane last read it, "" when the Issue has none. It decides which worktree is
 	// the Issue's.
 	WorkBranch string
-	// WorktreeDir is agent.toml's worktree_dir, an absolute folder that replaces `<primary checkout>-worktrees` beside the primary
-	// checkout; "" for the default. WorktreeDirShared says it is the top-level one, which Projects share: git worktrees then go in a
-	// folder of the primary checkout's name inside it.
-	WorktreeDir       string
-	WorktreeDirShared bool
+	Placement
 	// GitOnly is agent.toml's `isolation = "worktree"`: a worktree this start makes is a git one even where ovnfs is on the PATH. A
 	// worktree the Issue has already, of either kind, is used as it is.
 	GitOnly bool
@@ -45,9 +64,26 @@ func (r Request) branch() string {
 	return DerivedBranch(r.Teammate, r.ShortID, r.Title)
 }
 
+// startBranch is the branch a start works on: branch, or the derived name even when the Issue has no short id.
+func (r Request) startBranch() string {
+	return cmp.Or(r.branch(), DerivedBranch(r.Teammate, r.ShortID, r.Title))
+}
+
+// started is the Result an Ensure builds, and prefix the folder of the checkout that Dir is in, where the agent starts inside the tree.
+type started struct {
+	Result
+	prefix string
+}
+
+// at is the Result once the worktree is at path.
+func (s *started) at(path string) Result {
+	s.Path, s.StartDir = path, filepath.Join(path, filepath.FromSlash(s.prefix))
+	return s.Result
+}
+
 // Result is the Issue worktree a start uses.
 type Result struct {
-	Backend string
+	Backend Kind
 	// Path is the root of the worktree and StartDir the folder the agent starts in: Path, plus the folder Dir is inside the
 	// repository.
 	Path, StartDir string
@@ -120,10 +156,9 @@ type Lookup struct {
 	// Checkout is the Issue's checkout the worktree was made from (the agent entry records it), "" when the caller has none. A worktree
 	// found by its folder (Dir) is then never that checkout or one that holds it, and is a copy of it.
 	Checkout string
-	// WorktreeDir and WorktreeDirShared are the Request's: with no Path, the Issue worktree is the one in the folder a start makes for the
-	// branch, or the one a start marked in its own git folder.
-	WorktreeDir       string
-	WorktreeDirShared bool
+	// Placement is the Request's: with no Path, the Issue worktree is the one in the folder a start makes for the branch, or the one a
+	// start marked in its own git folder.
+	Placement
 }
 
 func (l Lookup) branch() string {
@@ -138,7 +173,8 @@ func (l Lookup) branch() string {
 // base to compare with. State is "rebasing" while a rebase of the branch is in progress in the worktree and "detached" for a
 // worktree on a detached HEAD found by its folder; "" otherwise.
 type Status struct {
-	Backend, Path, Branch, Upstream, State string
+	Backend                                Kind
+	Path, Branch, Upstream, State          string
 	Ahead                                  int
 	Uncommitted, Merged                    bool
 }

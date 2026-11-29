@@ -216,7 +216,7 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 		if err != nil {
 			return failed(err)
 		}
-		if err := g.worktrees.Check(ctx, worktree.Request{Dir: dir, GitOnly: settings.GitWorktrees}); err != nil {
+		if err := g.worktrees.Check(ctx, worktree.Request{Dir: dir, GitOnly: settings.GitOnly}); err != nil {
 			return failed(fmt.Errorf("worktree mode needs a checkout that can host worktrees: %w", err))
 		}
 	}
@@ -480,7 +480,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			failed = true
 			out.Failures = append(out.Failures, fmt.Sprintf("Cannot start an agent on %s for the team on %s: %s", c.QualifiedID, t.ParentRef, started.Err))
 			// The claim stays: it expires after model.TeamPendingMaxAge, so a failing start is not retried on every event.
-			if _, refused := errors.AsType[worktreeRefusal](started.Err); refused {
+			if _, refused := errors.AsType[checkoutRefusal](started.Err); refused {
 				// The checkout cannot host any child's worktree (a detached HEAD, not git, git or ovnfs failing): pause the team instead of
 				// failing child after child. A refusal that belongs to this child alone (its branch name, a folder in its way) is its failure
 				// and the drive goes on to the next. A team that stopped or ended meanwhile is left as it is.

@@ -57,8 +57,8 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 	if err != nil {
 		t.Skip("bash is not on the PATH")
 	}
-	for _, backend := range []string{worktree.BackendGit, worktree.BackendOvnfs} {
-		t.Run(backend, func(t *testing.T) {
+	for _, backend := range []worktree.Kind{worktree.BackendGit, worktree.BackendOvnfs} {
+		t.Run(string(backend), func(t *testing.T) {
 			wt := &worktree.Result{Backend: backend, Name: "demo-omp-ab12", Path: "/work/my demo-worktrees/omp `ab12`", Branch: "omp/ab`12-fix", Upstream: "ma`in",
 				Checkout: "/work/my demo/it's $HOME `x`"}
 			spans := codeSpans(AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, false))

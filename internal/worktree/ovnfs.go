@@ -25,14 +25,14 @@ const ovnfsNameLimit = 64
 
 // Ovnfs is the backend that makes ovnfs checkouts. The checkout is a copy-on-write view of the Issue's checkout, so ignored files
 // are already there, and it holds the Issue's branch; the agent lands its commits with `ovnfs land`. git inside the checkout runs
-// through the embedded Git.
+// through git, which Ovnfs uses for what it reads of a tree and does not extend.
 type Ovnfs struct {
-	Git
+	git Git
 	run OvnfsRunner
 }
 
 func NewOvnfs(git Git, run OvnfsRunner) Ovnfs {
-	return Ovnfs{Git: git, run: run}
+	return Ovnfs{git: git, run: run}
 }
 
 // CheckoutName is the name of the ovnfs checkout of an Issue worktree: `<project>-<branch with / as ->`, lowercased, with every
@@ -111,14 +111,14 @@ func within(path, dir string) bool {
 // "detached"): a checkout the Issue's hand-off left half way is still the Issue's, and one that only has a name that a longer
 // branch name was cut to is not.
 func (o Ovnfs) holding(ctx context.Context, c ovnfsCheckout, branch string, detachedOK bool) (state string, ok bool) {
-	head, err := o.out(ctx, c.Path, "symbolic-ref", "--short", "-q", "HEAD")
+	head, err := o.git.out(ctx, c.Path, "symbolic-ref", "--short", "-q", "HEAD")
 	if err == nil {
 		return "", head == branch
 	}
 	if !gitcmd.IsExitCode(err, 1) {
 		return "", false
 	}
-	if rebasing := o.rebaseBranch(ctx, c.Path); rebasing != "" {
+	if rebasing := o.git.rebaseBranch(ctx, c.Path); rebasing != "" {
 		return "rebasing", rebasing == branch
 	}
 	return "detached", detachedOK && o.leftBranch(ctx, c, branch)
@@ -128,7 +128,7 @@ func (o Ovnfs) holding(ctx context.Context, c ovnfsCheckout, branch string, deta
 // (which detaches HEAD without a "moving from" line when it is quit). The reflog the copy brought from the folder is older than the
 // checkout and says nothing of it.
 func (o Ovnfs) leftBranch(ctx context.Context, c ovnfsCheckout, branch string) bool {
-	log, err := o.out(ctx, c.Path, "reflog", "show", "--date=unix", "--format=%gd\t%gs", "HEAD")
+	log, err := o.git.out(ctx, c.Path, "reflog", "show", "--date=unix", "--format=%gd\t%gs", "HEAD")
 	if err != nil {
 		return false
 	}
@@ -167,7 +167,7 @@ func (o Ovnfs) resolve(ctx context.Context, req Lookup) (ovnfsCheckout, bool, er
 	if err != nil {
 		return ovnfsCheckout{}, false, err
 	}
-	top, err := o.out(ctx, req.Dir, "rev-parse", "--show-toplevel")
+	top, err := o.git.out(ctx, req.Dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return ovnfsCheckout{}, false, nil //nolint:nilerr // a folder outside git has no checkout to find: the lookup answers none
 	}
@@ -229,13 +229,65 @@ func (o Ovnfs) resolveFolder(ctx context.Context, req Lookup) (ovnfsCheckout, bo
 
 // Check is the refusal Ensure would give for req.Dir: git's, then ovnfs failing to answer.
 func (o Ovnfs) Check(ctx context.Context, req Request) error {
-	if err := o.Git.Check(ctx, req); err != nil {
+	if err := o.git.Check(ctx, req); err != nil {
 		return err
 	}
 	if _, err := o.list(ctx); err != nil {
 		return CheckoutError{fmt.Errorf("ovnfs does not answer: %w", err)}
 	}
 	return nil
+}
+
+// nested adds to r what is known of an Issue checkout that is itself an ovnfs checkout: its git config holds `ovnfs.checkout`, the
+// checkout's name, and `ovnfs ls` lists the folder it was made from. Neither is an error: the note that uses them only gets shorter.
+func (o Ovnfs) nested(ctx context.Context, r Result) Result {
+	name, err := o.git.out(ctx, r.Checkout, "config", "--local", "--get", "ovnfs.checkout")
+	if err != nil || strings.TrimSpace(name) == "" {
+		return r
+	}
+	r.OvnfsName = strings.TrimSpace(name)
+	// ovnfs need not be on the PATH now (the checkout was made earlier): the listing then fails and the note names no folder.
+	all, err := o.list(ctx)
+	if err != nil {
+		return r
+	}
+	for _, c := range all {
+		if c.Name == r.OvnfsName {
+			r.OvnfsFolder = c.Source
+			break
+		}
+	}
+	return r
+}
+
+// findOnDisk is Find without running ovnfs, for a Pane that has none on its PATH: the checkout of the name CheckoutName gives, in
+// mount, that records that name in its git config and has the Issue's branch checked out (or its hand-off half way). Such a checkout
+// is the Issue's one worktree; a second one beside it is never made.
+func (o Ovnfs) findOnDisk(ctx context.Context, req Request, mount string) (Result, bool) {
+	branch := req.branch()
+	if branch == "" || mount == "" {
+		return Result{}, false
+	}
+	top, prefix, upstream, err := o.locateIssue(ctx, req.Dir, branch)
+	if err != nil {
+		return Result{}, false
+	}
+	name := CheckoutName(req.Project, branch)
+	c := ovnfsCheckout{Name: name, Path: canonical(filepath.Join(mount, name)), Source: top}
+	if within(c.Path, req.Dir) {
+		return Result{}, false
+	}
+	if recorded, err := o.git.out(ctx, c.Path, "config", "--local", "--get", "ovnfs.checkout"); err != nil || strings.TrimSpace(recorded) != name {
+		return Result{}, false
+	}
+	if _, ok := o.holding(ctx, c, branch, true); !ok {
+		return Result{}, false
+	}
+	if tracked := o.git.baseOf(ctx, c.Path, branch); tracked != "" {
+		upstream = tracked
+	}
+	return Result{Backend: BackendOvnfs, Name: name, Branch: branch, Upstream: upstream, Checkout: top, Path: c.Path,
+		StartDir: filepath.Join(c.Path, filepath.FromSlash(prefix))}, true
 }
 
 // ownCheckout is the refusal of a start whose Issue's checkout has the Issue's branch checked out itself (upstream is the branch it has
@@ -251,7 +303,7 @@ func ownCheckout(top, upstream, branch string) error {
 // that has branch checked out (ownCheckout), so no start takes a worktree beside it, a checkout of the branch that ovnfs already has
 // included.
 func (o Ovnfs) locateIssue(ctx context.Context, dir, branch string) (top, prefix, upstream string, err error) {
-	if top, prefix, upstream, err = o.locate(ctx, dir); err != nil {
+	if top, prefix, upstream, err = o.git.locate(ctx, dir); err != nil {
 		return "", "", "", err
 	}
 	return top, prefix, upstream, ownCheckout(top, upstream, branch)
@@ -270,7 +322,7 @@ func (o Ovnfs) Find(ctx context.Context, req Request) (Result, bool) {
 	if err != nil || !found {
 		return Result{}, false
 	}
-	if tracked := o.baseOf(ctx, c.Path, branch); tracked != "" {
+	if tracked := o.git.baseOf(ctx, c.Path, branch); tracked != "" {
 		upstream = tracked
 	}
 	return Result{Backend: BackendOvnfs, Name: c.Name, Branch: branch, Upstream: upstream, Checkout: top, Path: c.Path,
@@ -278,32 +330,26 @@ func (o Ovnfs) Find(ctx context.Context, req Request) (Result, bool) {
 }
 
 func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
-	branch := req.branch()
-	if branch == "" {
-		branch = DerivedBranch(req.Teammate, req.ShortID, req.Title)
-	}
-	top, prefix, upstream, err := o.locateIssue(ctx, req.Dir, branch)
+	top, prefix, upstream, err := o.locateIssue(ctx, req.Dir, req.startBranch())
 	if err != nil {
 		return Result{}, err
 	}
-	if _, err := o.out(ctx, top, "check-ref-format", "--branch", branch); err != nil {
+	result, err := o.git.openStart(ctx, BackendOvnfs, req, top, prefix, upstream)
+	if err != nil {
 		return Result{}, err
 	}
+	branch := result.Branch
 	name := CheckoutName(req.Project, branch)
-	result := Result{Backend: BackendOvnfs, Name: name, Branch: branch, Upstream: upstream, Checkout: top}
-	finish := func(path string) Result {
-		result.Path, result.StartDir = path, filepath.Join(path, filepath.FromSlash(prefix))
-		return result
-	}
+	result.Name = name
 	lookup := Lookup{Dir: top, WorkBranch: branch, Project: req.Project}
 	if c, found, err := o.resolve(ctx, lookup); err != nil {
 		return Result{}, CheckoutError{err}
 	} else if found {
-		if result.Upstream, err = o.track(ctx, c.Path, branch, upstream); err != nil {
+		if result.Upstream, err = o.git.track(ctx, c.Path, branch, upstream); err != nil {
 			return Result{}, err
 		}
 		result.Name = c.Name
-		return finish(c.Path), nil
+		return result.at(c.Path), nil
 	}
 	path, err := o.makeCheckout(ctx, name, top, upstream)
 	if err != nil {
@@ -315,24 +361,24 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 	// the folder's worktrees and not to the checkout, so they go first: no branch is held by one, and the checkout cannot reach the
 	// folder's Issue worktrees.
 	if err := o.dropFolderWorktrees(ctx, path); err != nil {
-		return Result{}, errors.Join(err, o.Undo(ctx, finish(path)))
+		return Result{}, errors.Join(err, o.Undo(ctx, result.at(path)))
 	}
-	_, showErr := o.out(ctx, path, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	_, showErr := o.git.out(ctx, path, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	var setup error
 	if showErr == nil {
-		_, setup = o.out(ctx, path, "checkout", branch)
+		_, setup = o.git.out(ctx, path, "checkout", branch)
 	} else {
 		result.BranchMade = true
 		result.BranchRemade = req.WorkBranch != ""
-		_, setup = o.out(ctx, path, "checkout", "-b", branch, "--track", upstream)
+		_, setup = o.git.out(ctx, path, "checkout", "-b", branch, "--track", upstream)
 	}
 	if setup == nil {
-		result.Upstream, setup = o.track(ctx, path, branch, upstream)
+		result.Upstream, setup = o.git.track(ctx, path, branch, upstream)
 	}
-	ready := finish(path)
+	ready := result.at(path)
 	if setup == nil {
 		// `new --rev` keeps only the ignored files, so a binding that is untracked and not ignored is copied as git does it.
-		setup = o.copyBindingFiles(ctx, req.Dir, path, ready.StartDir)
+		setup = o.git.copyBindingFiles(ctx, req.Dir, path, ready.StartDir)
 	}
 	if setup != nil {
 		return Result{}, errors.Join(setup, o.Undo(ctx, ready))
@@ -344,7 +390,7 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 // folder. A repository that lives outside the checkout (the folder is itself a linked worktree) is shared with the folder, so it is
 // never touched.
 func (o Ovnfs) dropFolderWorktrees(ctx context.Context, path string) error {
-	common, err := o.out(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := o.git.out(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return err
 	}
@@ -359,7 +405,7 @@ func (o Ovnfs) dropFolderWorktrees(ctx context.Context, path string) error {
 // a binding copy (a copy of the folder's binding made by this module or a hook of the checkout's) and not a file the folder ignores:
 // `new --rev` brings the ignored files, so one that only an uncommitted ignore rule of the folder covers reads untracked at the rev.
 func (o Ovnfs) work(ctx context.Context, source, root string) ([]change, error) {
-	all, _, err := o.tree(ctx, root)
+	all, _, err := o.git.tree(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +413,7 @@ func (o Ovnfs) work(ctx context.Context, source, root string) ([]change, error) 
 		if c.xy != "??" {
 			return false
 		}
-		_, err := o.out(ctx, source, "check-ignore", "-q", "--", c.path)
+		_, err := o.git.out(ctx, source, "check-ignore", "-q", "--", c.path)
 		return err == nil
 	}), nil
 }
@@ -410,17 +456,17 @@ func (o Ovnfs) unfinished(ctx context.Context, c ovnfsCheckout, top, upstream st
 	if !samePath(c.Source, top) || within(c.Path, top) {
 		return false
 	}
-	head, err := o.out(ctx, c.Path, "symbolic-ref", "--short", "-q", "HEAD")
+	head, err := o.git.out(ctx, c.Path, "symbolic-ref", "--short", "-q", "HEAD")
 	if err != nil || head != upstream {
 		return false
 	}
-	work, err := o.changes(ctx, c.Path)
+	work, err := o.git.changes(ctx, c.Path)
 	return err == nil && len(work) == 0
 }
 
 // Undo removes the checkout this start made, never by force: `ovnfs rm` refuses commits that were not landed, and a checkout with
-// uncommitted changes stays, with the error saying so. Every entry of `git status` is a change, an untracked file too, except a binding copy and a file
-// the folder ignores (see work).
+// uncommitted changes stays, with the error saying so. Every entry of `git status` is a change, an untracked file too, except a
+// binding copy and a file the folder ignores (see work).
 func (o Ovnfs) Undo(ctx context.Context, r Result) error {
 	// A rollback runs after the start failed, perhaps because ctx ended.
 	ctx = context.WithoutCancel(ctx)
@@ -462,11 +508,12 @@ func (o Ovnfs) landing(ctx context.Context, name string) (landing, error) {
 }
 
 // state reads the checkout's Status. Uncommitted says the checkout has changes that are someone's work: every entry of `git status`,
-// untracked files one by one, less a binding copy and a file the folder ignores (see work). Merged says a land dry run has nothing to land, which is asked only of a clean checkout (land
-// refuses a dirty one), so a dirty one is never Merged; a detached HEAD is Merged when nothing is uncommitted and its HEAD has no
-// commit the base lacks, for a land takes the checkout's branch and the detached HEAD has none.
+// untracked files one by one, less a binding copy and a file the folder ignores (see work). Merged says a land dry run has nothing
+// to land, which is asked only of a clean checkout (land refuses a dirty one), so a dirty one is never Merged; a detached HEAD is
+// Merged when nothing is uncommitted and its HEAD has no commit the base lacks, for a land takes the checkout's branch and the
+// detached HEAD has none.
 func (o Ovnfs) state(ctx context.Context, c ovnfsCheckout, branch string) (Status, error) {
-	status := Status{Backend: BackendOvnfs, Path: c.Path, Branch: branch, Upstream: o.baseOf(ctx, c.Path, branch)}
+	status := Status{Backend: BackendOvnfs, Path: c.Path, Branch: branch, Upstream: o.git.baseOf(ctx, c.Path, branch)}
 	work, err := o.work(ctx, c.Source, c.Path)
 	if err != nil {
 		return Status{}, err
@@ -500,7 +547,7 @@ func (o Ovnfs) state(ctx context.Context, c ovnfsCheckout, branch string) (Statu
 		if from == "" {
 			continue
 		}
-		if count, err := o.out(ctx, c.Path, "rev-list", "--count", from+".."+ref); err == nil {
+		if count, err := o.git.out(ctx, c.Path, "rev-list", "--count", from+".."+ref); err == nil {
 			if status.Ahead, err = strconv.Atoi(count); err == nil {
 				counted = true
 				break
@@ -518,11 +565,21 @@ func (o Ovnfs) state(ctx context.Context, c ovnfsCheckout, branch string) (Statu
 
 func (o Ovnfs) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	c, found, err := o.lookup(ctx, req)
-	if err != nil || !found || ownedBy(c, req) != nil {
+	if err != nil || !found {
 		return Status{}, false, err
 	}
-	status, err := o.state(ctx, c, req.branch())
-	return status, err == nil, err
+	status, owned, err := o.statusOf(ctx, req, c)
+	return status, owned && err == nil, err
+}
+
+// statusOf is the Status of c, the checkout lookup found for req; owned is false for a checkout that is not the worktree req.Path
+// names (see ownedBy), which has no status here.
+func (o Ovnfs) statusOf(ctx context.Context, req Lookup, c ovnfsCheckout) (status Status, owned bool, err error) {
+	if ownedBy(c, req) != nil {
+		return Status{}, false, nil
+	}
+	status, err = o.state(ctx, c, req.branch())
+	return status, true, err
 }
 
 // refusal is why status is not safe to remove, "" when it is: ovnfs rm drops uncommitted edits without asking, and commits that
@@ -559,7 +616,7 @@ func (o Ovnfs) remove(ctx context.Context, c ovnfsCheckout, status Status) (Remo
 
 // edited says the checkout has a change that is someone's work now.
 func (o Ovnfs) edited(ctx context.Context, c ovnfsCheckout) (bool, error) {
-	work, err := o.changes(ctx, c.Path)
+	work, err := o.git.changes(ctx, c.Path)
 	return len(work) > 0, err
 }
 
@@ -600,11 +657,11 @@ func (o Ovnfs) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 	if err != nil || !found {
 		return false, err
 	}
-	return o.finish(ctx, c, req.branch())
+	return o.removeIfDone(ctx, c, req.branch())
 }
 
-// finish removes the checkout once it is clean and landed, and leaves it, without an error, when it is not.
-func (o Ovnfs) finish(ctx context.Context, c ovnfsCheckout, branch string) (bool, error) {
+// removeIfDone removes the checkout once it is clean and landed, and leaves it, without an error, when it is not.
+func (o Ovnfs) removeIfDone(ctx context.Context, c ovnfsCheckout, branch string) (bool, error) {
 	status, err := o.state(ctx, c, branch)
 	if err != nil || c.state == "detached" || refusal(c.Name, status) != nil {
 		return false, err

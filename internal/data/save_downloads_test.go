@@ -111,7 +111,7 @@ func TestATernCallKilledByItsOwnTimeoutSaysTernDidNotAnswer(t *testing.T) {
 		<-ctx.Done()
 		return nil, errors.New("signal: killed")
 	}
-	_, err := ternCommand(context.Background(), run, 10*time.Millisecond, []string{"ls"})
+	_, err := programCommand(context.Background(), "tern", run, 10*time.Millisecond, []string{"ls"})
 	if err == nil || !strings.Contains(err.Error(), "tern command did not answer within 10ms") || strings.Contains(err.Error(), "signal: killed") || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got %v", err)
 	}
@@ -125,8 +125,8 @@ func TestATernCallEndedByTheCallerOrWithoutATimeoutDoesNotNameTheTimeout(t *test
 	short, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	for name, call := range map[string]func() error{
-		"a caller deadline shorter than the timeout": func() error { _, err := ternCommand(short, run, time.Minute, []string{"ls"}); return err },
-		"no timeout and a caller deadline":           func() error { _, err := ternCommand(short, run, 0, []string{"ls"}); return err },
+		"a caller deadline shorter than the timeout": func() error { _, err := programCommand(short, "tern", run, time.Minute, []string{"ls"}); return err },
+		"no timeout and a caller deadline":           func() error { _, err := programCommand(short, "tern", run, 0, []string{"ls"}); return err },
 	} {
 		if err := call(); err == nil || strings.Contains(err.Error(), "did not answer") || !strings.Contains(err.Error(), "signal: killed") {
 			t.Errorf("%s: got %v", name, err)

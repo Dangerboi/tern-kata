@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/gittest"
 )
@@ -22,6 +23,16 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// waitFor polls ready every interval until it holds or timeout passes, and says whether it held.
+func waitFor(timeout, interval time.Duration, ready func() bool) bool {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(interval) {
+		if ready() {
+			return true
+		}
+	}
+	return false
 }
 
 func write(t *testing.T, path, text string) {

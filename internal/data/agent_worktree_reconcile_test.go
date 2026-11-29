@@ -66,7 +66,7 @@ func TestTheReadThatWaitsOutlastsALockTheShortReadGaveUpOn(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		lock.release()
 	}()
-	waiting := as[model.IssueWorktreeRead](t, run(t, g, model.ReadIssueWorktree{Request: 5, IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch, Wait: true}))
+	waiting := as[model.IssueWorktreeRead](t, run(t, g, model.ReadIssueWorktree{Request: 5, IssueUID: "U1", Wait: true, WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 	if waiting.Busy || !waiting.Waited || !waiting.Worktree.Found || waiting.Err != nil {
 		t.Errorf("the read that waits: %+v, want the worktree once the lock freed", waiting)
 	}
@@ -82,7 +82,7 @@ func TestAPersonsLinkedWorktreeOnTheIssuesBranchIsNeitherShownNorRemoved(t *test
 		t.Fatalf("the card shows the person's worktree: %+v", read)
 	}
 	for _, path := range []string{"", mine} {
-		got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch, Path: path}))
+		got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", Path: path, WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 		if got.Err == nil {
 			t.Errorf("path %q: Shift+W removed the person's worktree: %+v", path, got)
 		}

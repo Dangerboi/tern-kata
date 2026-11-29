@@ -27,22 +27,18 @@ const (
 	ternSubcommandsFloor = "v0.9.21"
 )
 
-// RunTern runs the tern on the PATH and returns its stdout (ternCommand with no Gateway).
+// RunTern runs the tern on the PATH and returns its stdout (programCommand with no Gateway).
 func RunTern(ctx context.Context, timeout time.Duration, args []string) ([]byte, error) {
-	return ternCommand(ctx, execTern, timeout, args)
+	return programCommand(ctx, "tern", execTern, timeout, args)
 }
 
 func (g *Gateway) ternOutput(ctx context.Context, timeout time.Duration, args []string) ([]byte, error) {
-	return ternCommand(ctx, g.runTern, timeout, args)
+	return programCommand(ctx, "tern", g.runTern, timeout, args)
 }
 
-// ternCommand runs one tern command with run and returns its stdout. A failure carries what the command printed, stderr first:
-// Tern's own words say why. timeout bounds the command when it is above zero.
-func ternCommand(ctx context.Context, run func(context.Context, []string) ([]byte, error), timeout time.Duration, args []string) ([]byte, error) {
-	return programCommand(ctx, "tern", run, timeout, args)
-}
-
-// programCommand is ternCommand for any program, named name in the deadline's error.
+// programCommand runs one command of the program name with run and returns its stdout. A failure carries what the command printed,
+// stderr first: the program's own words say why. timeout bounds the command when it is above zero, and name is the program in the
+// deadline's error.
 func programCommand(ctx context.Context, name string, run func(context.Context, []string) ([]byte, error), timeout time.Duration, args []string) ([]byte, error) {
 	caller := ctx
 	if timeout > 0 {

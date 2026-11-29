@@ -203,11 +203,11 @@ func (g Git) Find(ctx context.Context, req Request) (Result, bool) {
 	if err != nil {
 		return Result{}, false
 	}
-	primary, err := g.primary(ctx, top)
+	primary, folder, err := g.issueFolder(ctx, top, branch, req.Placement)
 	if err != nil {
 		return Result{}, false
 	}
-	found, err := g.find(ctx, top, branch, worktreeFolder(primary, branch, req.WorktreeDir, req.WorktreeDirShared), "")
+	found, err := g.find(ctx, top, branch, folder, "")
 	if err != nil {
 		return Result{}, false
 	}
@@ -231,23 +231,15 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	branch := req.branch()
-	if branch == "" {
-		branch = DerivedBranch(req.Teammate, req.ShortID, req.Title)
-	}
-	if _, err := g.out(ctx, top, "check-ref-format", "--branch", branch); err != nil {
+	result, err := g.openStart(ctx, BackendGit, req, top, prefix, upstream)
+	if err != nil {
 		return Result{}, err
 	}
-	result := Result{Backend: BackendGit, Branch: branch, Upstream: upstream, Checkout: top}
-	finish := func(path string) Result {
-		result.Path, result.StartDir = path, filepath.Join(path, filepath.FromSlash(prefix))
-		return result
-	}
-	primary, err := g.primary(ctx, top)
+	branch := result.Branch
+	_, path, err := g.issueFolder(ctx, top, branch, req.Placement)
 	if err != nil {
 		return Result{}, CheckoutError{err}
 	}
-	path := worktreeFolder(primary, branch, req.WorktreeDir, req.WorktreeDirShared)
 	found, err := g.find(ctx, top, branch, path, "")
 	if err != nil {
 		return Result{}, err
@@ -259,7 +251,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 		if err := g.markWorktree(ctx, found.path, branch); err != nil {
 			return Result{}, err
 		}
-		return finish(found.path), nil
+		return result.at(found.path), nil
 	}
 	args := []string{"worktree", "add", "--track", "-b", branch, path, upstream}
 	_, existing := g.out(ctx, top, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
@@ -296,7 +288,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	result.BranchRemade = result.BranchMade && req.WorkBranch != ""
-	made := finish(canonical(path))
+	made := result.at(canonical(path))
 	// The binding copies are recorded first: a rollback below treats a file it has no record of as someone's work and keeps the worktree.
 	if err := g.copyBindingFiles(ctx, req.Dir, made.Path, made.StartDir); err != nil {
 		return Result{}, errors.Join(err, g.Undo(ctx, made))
@@ -313,6 +305,24 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	}
 	result.Upstream = made.Upstream
 	return made, nil
+}
+
+// openStart is the opening both backends' Ensure share, once locate has found the checkout at top: it refuses a branch name git would
+// not take, and begins the Result of a start of kind on the branch the Issue works on.
+func (g Git) openStart(ctx context.Context, kind Kind, req Request, top, prefix, upstream string) (*started, error) {
+	branch := req.startBranch()
+	if _, err := g.out(ctx, top, "check-ref-format", "--branch", branch); err != nil {
+		return nil, err
+	}
+	return &started{Result{Backend: kind, Branch: branch, Upstream: upstream, Checkout: top}, prefix}, nil
+}
+
+// issueFolder is the primary checkout of the repository at top and the folder a start makes the Issue worktree of branch in.
+func (g Git) issueFolder(ctx context.Context, top, branch string, place Placement) (primary, folder string, err error) {
+	if primary, err = g.primary(ctx, top); err != nil {
+		return "", "", err
+	}
+	return primary, place.folder(primary, branch), nil
 }
 
 // sharedFolderName is the folder of a primary checkout inside the worktree folder that Projects share: its name and a short hash of its
@@ -438,13 +448,13 @@ func (g Git) find(ctx context.Context, top, branch, derived, only string) (workt
 	var found worktreeOf
 	for _, w := range list {
 		root := canonical(w.root)
-		mine := func() bool {
+		isIssues := func() bool {
 			return (only == "" || samePath(only, root)) && (samePath(derived, root) || g.marked(ctx, root, branch))
 		}
 		state := ""
 		switch {
 		case w.branch == branch:
-		case w.branch == "" && w.detached && !w.prunable && root != top && mine():
+		case w.branch == "" && w.detached && !w.prunable && root != top && isIssues():
 			switch g.rebaseBranch(ctx, root) {
 			case branch:
 				state = "rebasing"
@@ -463,7 +473,7 @@ func (g Git) find(ctx context.Context, top, branch, derived, only string) (workt
 		if root == top {
 			return worktreeOf{}, fmt.Errorf("branch %s is checked out in the Issue's own checkout, %s", branch, top)
 		}
-		if !mine() {
+		if !isIssues() {
 			continue
 		}
 		found.path, found.state = root, state
@@ -636,11 +646,11 @@ func (g Git) tree(ctx context.Context, root string) (work []change, copies []bin
 	if err != nil {
 		return nil, nil, err
 	}
-	mine := g.readCopies(ctx, root)
+	recorded := g.readCopies(ctx, root)
 	for _, c := range all {
-		if i := slices.IndexFunc(mine, func(b bindingCopy) bool { return b.Path == c.path }); i >= 0 && c.xy == "??" {
-			if text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(c.path))); err == nil && sumOf(text) == mine[i].Sum {
-				copies = append(copies, mine[i])
+		if i := slices.IndexFunc(recorded, func(b bindingCopy) bool { return b.Path == c.path }); i >= 0 && c.xy == "??" {
+			if text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(c.path))); err == nil && sumOf(text) == recorded[i].Sum {
+				copies = append(copies, recorded[i])
 				continue
 			}
 		}
@@ -793,11 +803,11 @@ func (g Git) locateWorktree(ctx context.Context, req Lookup) (located, error) {
 	if err != nil {
 		return located{}, err
 	}
-	primary, err := g.primary(ctx, top)
+	primary, folder, err := g.issueFolder(ctx, top, branch, req.Placement)
 	if err != nil {
 		return located{}, err
 	}
-	found, err := g.find(ctx, top, branch, worktreeFolder(primary, branch, req.WorktreeDir, req.WorktreeDirShared), req.Path)
+	found, err := g.find(ctx, top, branch, folder, req.Path)
 	if err != nil {
 		return located{}, err
 	}

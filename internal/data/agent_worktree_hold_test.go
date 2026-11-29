@@ -41,7 +41,7 @@ func TestALaunchThatMayHaveMadeAnAgentKeepsItsFilesAndWorktreeAndHoldsTheWorktre
 			t.Fatalf("%s: the worktree is not held", name)
 		}
 		remove := func() model.IssueWorktreeRemoved {
-			return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+			return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 		}
 		if rm := remove(); rm.Err == nil || !strings.Contains(rm.Err.Error(), "did not finish") {
 			t.Errorf("%s: Shift+W on a held worktree: %+v", name, rm)
@@ -69,7 +69,7 @@ func TestALaunchThatMayHaveMadeAnAgentKeepsItsFilesAndWorktreeAndHoldsTheWorktre
 func TestTernNotAnsweringIsNotReportedAsAnAgentRunning(t *testing.T) {
 	g, repo, path := madeWorktree(t)
 	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return nil, errors.New("tern is not there") }})
-	got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+	got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 	if got.Err == nil || !strings.Contains(got.Err.Error(), "Tern did not answer") || strings.Contains(got.Err.Error(), model.WorktreeRunningReason) {
 		t.Errorf("removal with a silent Tern: %+v", got)
 	}

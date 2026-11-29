@@ -15,9 +15,9 @@ import (
 
 func TestAPersonsOwnLinkedWorktreeOnTheIssuesBranchIsNeitherFoundNorRemoved(t *testing.T) {
 	repo := repoFixture(t)
-	mine := filepath.Join(filepath.Dir(repo), "my-own-folder")
-	gitIn(t, repo, "worktree", "add", "-q", "-b", issueBranch, mine)
-	write(t, filepath.Join(mine, "ignored-by-nobody.txt"), "the person's\n")
+	personsFolder := filepath.Join(filepath.Dir(repo), "my-own-folder")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", issueBranch, personsFolder)
+	write(t, filepath.Join(personsFolder, "ignored-by-nobody.txt"), "the person's\n")
 	git := NewGit()
 	lookup := Lookup{Dir: repo, WorkBranch: issueBranch}
 	if status, found, err := git.Status(t.Context(), lookup); found || err != nil {
@@ -30,17 +30,17 @@ func TestAPersonsOwnLinkedWorktreeOnTheIssuesBranchIsNeitherFoundNorRemoved(t *t
 		t.Errorf("Remove = %v, want ErrNoWorktree", err)
 	}
 	// Whatever path a caller names, only the Issue's folders count.
-	lookup.Path = mine
+	lookup.Path = personsFolder
 	if _, err := git.Remove(t.Context(), lookup); !errors.Is(err, ErrNoWorktree) {
 		t.Errorf("Remove of the person's folder = %v, want ErrNoWorktree", err)
 	}
 	if _, err := git.Ensure(t.Context(), request(repo)); err == nil || !strings.Contains(err.Error(), "already") {
 		t.Errorf("a start beside the person's worktree = %v, want git's refusal that the branch is already checked out", err)
 	}
-	if _, err := os.Stat(filepath.Join(mine, "ignored-by-nobody.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(personsFolder, "ignored-by-nobody.txt")); err != nil {
 		t.Errorf("the person's worktree lost a file: %v", err)
 	}
-	if on := gitIn(t, mine, "symbolic-ref", "--short", "HEAD"); on != issueBranch {
+	if on := gitIn(t, personsFolder, "symbolic-ref", "--short", "HEAD"); on != issueBranch {
 		t.Errorf("the person's worktree is on %q", on)
 	}
 }
@@ -68,7 +68,7 @@ func TestTheIssueWorktreeIsFoundInTheFolderAStartMadeAfterTheWorktreeDirChanges(
 			t.Errorf("%s: a start made %+v, %v instead of using %s", name, again, err, made.Path)
 		}
 	}
-	lookup := Lookup{Dir: repo, WorkBranch: made.Branch, WorktreeDir: t.TempDir()}
+	lookup := Lookup{Dir: repo, WorkBranch: made.Branch, Placement: Placement{WorktreeDir: t.TempDir()}}
 	if status, found, err := NewGit().Status(t.Context(), lookup); !found || err != nil || status.Path != made.Path {
 		t.Errorf("status %+v, %v, %v: want the recorded folder %s", status, found, err, made.Path)
 	}
@@ -193,8 +193,8 @@ func TestACopyOfTheIssuesBranchDoesNotCarryTheIssuesWorktree(t *testing.T) {
 	}
 	const other = "omp/cd34-another"
 	gitIn(t, repo, "branch", "-c", made.Branch, other)
-	mine := filepath.Join(filepath.Dir(repo), "my-own-folder")
-	gitIn(t, repo, "worktree", "add", "-q", mine, other)
+	personsFolder := filepath.Join(filepath.Dir(repo), "my-own-folder")
+	gitIn(t, repo, "worktree", "add", "-q", personsFolder, other)
 	lookup := Lookup{Dir: repo, WorkBranch: other}
 	if status, found, err := NewGit().Status(t.Context(), lookup); found || err != nil {
 		t.Errorf("status %+v, found %v, %v: the copy's worktree is shown as the Issue's", status, found, err)
@@ -294,12 +294,8 @@ func TestAPersonsWorktreeAtTheIssuesFolderSurvivesACancelDuringTheListOfWhatWasT
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
-		for range 500 {
-			if _, err := os.Stat(marker); err == nil {
-				cancel()
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
+		if waitFor(5*time.Second, 10*time.Millisecond, func() bool { _, err := os.Stat(marker); return err == nil }) {
+			cancel()
 		}
 	}()
 	if _, err := NewGit().Ensure(ctx, request(repo)); err == nil {
@@ -523,7 +519,7 @@ func TestAWorktreeInTheSharedWorktreeDirOfAnotherRepositoryIsFoundThroughItsMark
 	}
 	gitIn(t, other, "init", "-q", "-b", "main")
 	gitIn(t, other, "commit", "-q", "--allow-empty", "-m", "first")
-	status, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: made.Branch, WorktreeDir: req.WorktreeDir, WorktreeDirShared: true})
+	status, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: made.Branch, Placement: Placement{WorktreeDir: req.WorktreeDir, WorktreeDirShared: true}})
 	if err != nil || !found || status.Path != made.Path {
 		t.Errorf("Status = %+v, %v, %v, want the worktree %s", status, found, err, made.Path)
 	}

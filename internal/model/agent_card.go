@@ -5,6 +5,25 @@ package model
 
 const ModeAgentCard Mode = "agent-card"
 
+// agentStarts are the Agent card's six start actions: where each places the agent, and whether it works in the Issue worktree.
+var agentStarts = map[Action]struct {
+	placement AgentPlacement
+	worktree  bool
+}{
+	AgentCardSplit:              {AgentSplit, false},
+	AgentCardTab:                {AgentTab, false},
+	AgentCardNewBackground:      {AgentBackground, false},
+	AgentCardWorktreeSplit:      {AgentSplit, true},
+	AgentCardWorktreeTab:        {AgentTab, true},
+	AgentCardWorktreeBackground: {AgentBackground, true},
+}
+
+// isAgentStart says action starts an agent from the Agent card.
+func isAgentStart(action Action) bool {
+	_, ok := agentStarts[action]
+	return ok
+}
+
 // The Agent card's own actions; its cursor keys are MoveDown, MoveUp, MoveFirst and MoveLast. The three that start an agent
 // are AgentCardSplit, AgentCardTab and AgentCardNewBackground, and their Shift forms AgentCardWorktreeSplit, AgentCardWorktreeTab and
 // AgentCardWorktreeBackground start it in the Issue worktree; AgentCardBackground sends the selected agent to the background.
@@ -193,6 +212,9 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		}
 		return confirmWorktreeRemoval(m)
 	}
+	if start, ok := agentStarts[binding.Action]; ok {
+		return startAgent(m, binding.Action, start.placement, start.worktree)
+	}
 	rows := m.AgentCardRows()
 	cursor := m.AgentCardCursor()
 	remote, onRemote := m.AgentCardSelectedRemote()
@@ -221,18 +243,6 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		return openTeamDialog(m)
 	case AgentCardPause:
 		return pauseTeam(m)
-	case AgentCardSplit:
-		return startAgent(m, AgentCardSplit, AgentSplit, false)
-	case AgentCardTab:
-		return startAgent(m, AgentCardTab, AgentTab, false)
-	case AgentCardNewBackground:
-		return startAgent(m, AgentCardNewBackground, AgentBackground, false)
-	case AgentCardWorktreeSplit:
-		return startAgent(m, AgentCardWorktreeSplit, AgentSplit, true)
-	case AgentCardWorktreeTab:
-		return startAgent(m, AgentCardWorktreeTab, AgentTab, true)
-	case AgentCardWorktreeBackground:
-		return startAgent(m, AgentCardWorktreeBackground, AgentBackground, true)
 	case AgentCardWorktreeRemove:
 		return removeIssueWorktree(m)
 	case MoveDown, MoveUp, MoveFirst, MoveLast:
@@ -334,9 +344,16 @@ func (m Model) AgentCardUnavailable(action Action) string {
 			return noAgentReason
 		}
 	}
+	if isAgentStart(action) {
+		issue := m.issueByUID(m.AgentCard.IssueUID)
+		if issue == nil {
+			return IssueNotLoadedReason
+		}
+		return IssueRefusal(*issue, action)
+	}
 	switch action {
 	case AgentCardWorktreeRemove:
-		return m.worktreeRefusal()
+		return m.worktreeReason()
 	case AgentCardGo:
 		if isRemote {
 			return RemoteAgentRefusal(remote.HostLabel())
@@ -369,12 +386,6 @@ func (m Model) AgentCardUnavailable(action Action) string {
 		case e.NoAddress == AgentNotOmp:
 			return AgentCardNotOmpReason
 		}
-	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground:
-		issue := m.issueByUID(m.AgentCard.IssueUID)
-		if issue == nil {
-			return IssueNotLoadedReason
-		}
-		return IssueRefusal(*issue, action)
 	case AgentCardTeam:
 		issue := m.issueByUID(m.AgentCard.IssueUID)
 		if issue == nil {
@@ -406,8 +417,6 @@ func (m Model) agentCardNotice(action Action, reason string) string {
 		verb, thing = "forget", "the agent"
 	case AgentCardMessage, AgentCardQuickReply:
 		verb, thing = "message", "the agent"
-	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground:
-		verb, thing = "start", "an agent"
 	case AgentCardTeam:
 		verb, thing = "start", "a team"
 	case AgentCardWorktreeRemove:
@@ -416,9 +425,11 @@ func (m Model) agentCardNotice(action Action, reason string) string {
 		verb, thing = "pause or resume", "the team"
 	default:
 		verb, thing = "do", "that"
+		if isAgentStart(action) {
+			verb, thing = "start", "an agent"
+		}
 	}
-	switch action {
-	case AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam:
+	if isAgentStart(action) || action == AgentCardTeam {
 		if issue := m.issueByUID(m.AgentCard.IssueUID); issue != nil {
 			thing += " on " + m.RefOf(issue.QualifiedID)
 		}

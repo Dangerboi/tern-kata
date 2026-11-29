@@ -335,12 +335,12 @@ func removePrompt(path string) {
 	_ = os.Remove(path + AgentSessionSuffix)
 }
 
-// worktreeRefusal is the error of a start the Issue's checkout refused (a worktree.CheckoutError): the checkout cannot host a worktree,
+// checkoutRefusal is the error of a start the Issue's checkout refused (a worktree.CheckoutError): the checkout cannot host a worktree,
 // whatever Issue asks. A team pauses on it, for the next child would fail the same way; a refusal that belongs to one Issue (its
 // branch name, a folder in its way) is that start's failure alone.
-type worktreeRefusal struct{ error }
+type checkoutRefusal struct{ error }
 
-func (e worktreeRefusal) Unwrap() error { return e.error }
+func (e checkoutRefusal) Unwrap() error { return e.error }
 
 // promptContract is the wording of the contract the daemon of workspace calls for.
 func (g *Gateway) promptContract(ctx context.Context, workspace string) PromptContract {
@@ -358,19 +358,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	failed := func(err error) model.AgentStarted {
 		return model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Err: err}
 	}
-	dirs, err := g.workerDirs()
-	if dirs.Config == "" || dirs.State == "" {
-		return failed(cmp.Or(err, errors.New("tern-kata's folders are not known")))
-	}
-	cfg, err := ReadAgentConfig(filepath.Join(dirs.Config, AgentConfigFile))
+	site, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
 		return failed(err)
 	}
-	settings := cfg.For(cmd.ProjectName)
-	dir, err := AgentDir(cmd.Workspace, cmd.ProjectName, settings, dirs.ConfigPath())
-	if err != nil {
-		return failed(err)
-	}
+	dir, settings, dirs := site.dir, site.settings, site.dirs
 	route, err := g.CurrentAgentRoute()
 	if err != nil {
 		return failed(err)
@@ -388,7 +380,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	defer func() { lock.release() }()
 	key := worktreeKey(cmd.WorkBranch, settings.Name, cmd.IssueRef, cmd.IssueTitle)
 	req := worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
-		WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared, GitOnly: settings.GitWorktrees}
+		WorkBranch: cmd.WorkBranch, Placement: settings.placement(), GitOnly: settings.GitOnly}
 	lockIssue := func() error {
 		var err error
 		if lock, err = lockWorktree(dirs.State, key, worktreeLockWait); err != nil {
@@ -408,7 +400,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 				lock.forget()
 			}
 			if _, ofCheckout := errors.AsType[worktree.CheckoutError](err); ofCheckout {
-				return failed(worktreeRefusal{err})
+				return failed(checkoutRefusal{err})
 			}
 			return failed(err)
 		}
@@ -494,7 +486,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		Teammate: settings.Name, PromptFile: promptFile, PaneBlock: cmd.PaneBlock, Placement: cmd.Placement, Background: cmd.Placement == model.AgentBackground,
 		NoAddress: noAddress, Actor: cmd.Actor, Coordinator: cmd.Coordinator}
 	if wt != nil {
-		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, wt.Backend
+		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, string(wt.Backend)
 		entry.WorktreeCheckout = wt.Checkout
 	}
 	if messaging.AddressPrefix != "" {

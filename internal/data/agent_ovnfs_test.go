@@ -312,7 +312,7 @@ func removal(t *testing.T, g *Gateway, repo string) model.IssueWorktreeRemoved {
 	if _, err := UpdateAgents(file, func([]model.AgentEntry) []model.AgentEntry { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", IssueRef: "demo#ab12", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
+	return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", IssueRef: "demo#ab12", WorktreeSite: model.WorktreeSite{ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}}))
 }
 
 func commitIn(t *testing.T, path, file string) {
@@ -594,12 +594,7 @@ func TestRealOvnfsLandKeepsTheFoldersEditsRmDropsUncommittedOnesAndALandDryRunRe
 		t.Fatalf("removal %+v", got)
 	}
 	// ovnfs's daemon takes the checkout's folder away a moment after rm answers.
-	for range 100 {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitFor(5*time.Second, 50*time.Millisecond, func() bool { _, err := os.Stat(path); return os.IsNotExist(err) })
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the checkout is still there: %v", err)
 	}

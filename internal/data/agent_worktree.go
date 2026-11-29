@@ -17,6 +17,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/filelock"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
@@ -188,28 +189,35 @@ func worktreeKey(workBranch, teammate, ref, title string) string {
 	return worktree.DerivedBranch(teammate, shortIDOf(ref), title)
 }
 
-// issueCheckout is the Issue's checkout as a start resolves it: the Binding's workspace, else the Project's `checkout` in agent.toml,
-// else the first checkout worker.toml lists. settings are the Project's agent.toml settings.
-func (g *Gateway) issueCheckout(workspace, project string) (string, AgentSettings, error) {
+// issueSite is the Issue's checkout as a start resolves it, with the Project's agent.toml settings and the folders they were read from.
+type issueSite struct {
+	dir      string
+	settings AgentSettings
+	dirs     worker.Dirs
+}
+
+// issueCheckout is the Issue's checkout: the Binding's workspace, else the Project's `checkout` in agent.toml, else the first checkout
+// worker.toml lists.
+func (g *Gateway) issueCheckout(workspace, project string) (issueSite, error) {
 	dirs, err := g.workerDirs()
 	if dirs.Config == "" || dirs.State == "" {
-		return "", AgentSettings{}, cmp.Or(err, errors.New("tern-kata's folders are not known"))
+		return issueSite{}, cmp.Or(err, errors.New("tern-kata's folders are not known"))
 	}
 	cfg, err := ReadAgentConfig(filepath.Join(dirs.Config, AgentConfigFile))
 	if err != nil {
-		return "", AgentSettings{}, err
+		return issueSite{}, err
 	}
 	settings := cfg.For(project)
 	dir, err := AgentDir(workspace, project, settings, dirs.ConfigPath())
-	return dir, settings, err
+	return issueSite{dir: dir, settings: settings, dirs: dirs}, err
 }
 
-// issueLookup names the Issue worktree of an Issue: its work.branch, else the name a start would give its branch from ref and title
+// lookup names the Issue worktree of an Issue: its work.branch, else the name a start would give its branch from ref and title
 // (neither when ref is ""); the folders it can be in are the one a start makes and the one a marker in the worktree's own git folder names for the branch.
-func (g *Gateway) issueLookup(dir string, settings AgentSettings, project, workBranch, ref, title string) worktree.Lookup {
-	lookup := worktree.Lookup{Dir: dir, WorkBranch: workBranch, Project: project, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared}
+func (s issueSite) lookup(project, workBranch, ref, title string) worktree.Lookup {
+	lookup := worktree.Lookup{Dir: s.dir, WorkBranch: workBranch, Project: project, Placement: s.settings.placement()}
 	if ref != "" {
-		lookup.Derived = worktree.DerivedBranch(settings.Name, shortIDOf(ref), title)
+		lookup.Derived = worktree.DerivedBranch(s.settings.Name, shortIDOf(ref), title)
 	}
 	return lookup
 }
@@ -221,12 +229,12 @@ func (g *Gateway) issueLookup(dir string, settings AgentSettings, project, workB
 // lock worktreeReadWait, or worktreeLockWait when cmd.Wait, and answers Busy when the lock stays held.
 func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWorktree) model.IssueWorktreeRead {
 	out := model.IssueWorktreeRead{Request: cmd.Request, IssueUID: cmd.IssueUID, Waited: cmd.Wait}
-	dir, settings, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
+	site, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
 		out.Err = err
 		return out
 	}
-	lookup := g.issueLookup(dir, settings, cmd.ProjectName, cmd.WorkBranch, cmd.IssueRef, cmd.IssueTitle)
+	lookup := site.lookup(cmd.ProjectName, cmd.WorkBranch, cmd.IssueRef, cmd.IssueTitle)
 	if key := cmp.Or(lookup.WorkBranch, lookup.Derived); key != "" {
 		state, err := g.stateDir()
 		if err != nil {
@@ -256,7 +264,7 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 		out.Err = err
 		return out
 	}
-	out.Worktree = model.IssueWorktree{Found: true, Backend: status.Backend, Path: status.Path, Branch: status.Branch, Upstream: status.Upstream,
+	out.Worktree = model.IssueWorktree{Found: true, Backend: string(status.Backend), Path: status.Path, Branch: status.Branch, Upstream: status.Upstream,
 		Ahead: status.Ahead, Uncommitted: status.Uncommitted, Merged: status.Merged, State: status.State}
 	return out
 }
@@ -305,7 +313,7 @@ func (g *Gateway) worktreeInUse(ctx context.Context, state, path string) (string
 // a worktree an agent of this host runs in, and holds the worktree's lock so that no start finds it while it goes.
 func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssueWorktree) model.IssueWorktreeRemoved {
 	out := model.IssueWorktreeRemoved{IssueUID: cmd.IssueUID, IssueRef: cmd.IssueRef, Branch: cmd.WorkBranch}
-	dir, settings, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
+	site, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
 		out.Err = err
 		return out
@@ -322,7 +330,7 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 	}
 	defer lock.release()
 	// Only the worktree the card showed (cmd.Path) is removed, never another that has the branch checked out.
-	lookup := g.issueLookup(dir, settings, cmd.ProjectName, cmd.WorkBranch, "", "")
+	lookup := site.lookup(cmd.ProjectName, cmd.WorkBranch, "", "")
 	lookup.Path = cmd.Path
 	status, found, err := g.worktrees.Status(ctx, lookup)
 	if err != nil {
