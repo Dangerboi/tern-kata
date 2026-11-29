@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,26 +24,104 @@ type teamsDoc struct {
 	Teams []model.Team `json:"teams"`
 }
 
+// TeamModesFile is beside teams.json and lists the parents of the teams in worktree mode. A Pane of an older tern-kata rewrites
+// teams.json with the fields it knows and drops a Team's worktree mode; it never reads this file, so the mode survives, and the next
+// read or update of a newer Pane puts it back (applyTeamModes).
+const TeamModesFile = "teams-worktree.json"
+
+type teamModesDoc struct {
+	Parents []string `json:"parent_uids"`
+}
+
+func teamModesPath(teamsPath string) string {
+	return filepath.Join(filepath.Dir(teamsPath), TeamModesFile)
+}
+
+// applyTeamModes sets the worktree mode of the teams the modes file names; a mode already in the record stays.
+func applyTeamModes(path string, teams []model.Team) error {
+	doc, err := readJSONDoc[teamModesDoc](teamModesPath(path))
+	if err != nil {
+		return err
+	}
+	for i := range teams {
+		if slices.Contains(doc.Parents, teams[i].ParentUID) {
+			teams[i].Worktree = true
+		}
+	}
+	return nil
+}
+
+// writeTeamModes brings the modes file in line with a change of the team list from current to next: a team that is new in next is
+// recorded with its mode (so a stale line of an older team on the same parent goes), a team that is in worktree mode is recorded, and,
+// when afterWrite, a team that left the list is forgotten. The adds come before teams.json is written and the removals after, so the
+// file never lacks the mode of a team the record holds.
+func writeTeamModes(path string, current, next []model.Team, afterWrite bool) error {
+	modes := teamModesPath(path)
+	known, err := readJSONDoc[teamModesDoc](modes)
+	if err != nil {
+		return err
+	}
+	want := map[string]bool{}
+	for _, uid := range known.Parents {
+		want[uid] = true
+	}
+	for _, t := range next {
+		isNew := teamIndex(current, t.ParentUID) < 0
+		if t.Worktree && !afterWrite {
+			want[t.ParentUID] = true
+		}
+		if isNew && !t.Worktree && !afterWrite {
+			delete(want, t.ParentUID)
+		}
+	}
+	if afterWrite {
+		for _, t := range current {
+			if teamIndex(next, t.ParentUID) < 0 {
+				delete(want, t.ParentUID)
+			}
+		}
+	}
+	parents := slices.Sorted(maps.Keys(want))
+	if slices.Equal(parents, slices.Sorted(slices.Values(known.Parents))) {
+		return nil
+	}
+	return updateJSONDoc(modes, func(guardedfile.Token) (teamModesDoc, error) { return teamModesDoc{Parents: parents}, nil })
+}
+
 func ReadTeams(path string) ([]model.Team, error) {
 	doc, err := readJSONDoc[teamsDoc](path)
-	return doc.Teams, err
+	if err != nil {
+		return doc.Teams, err
+	}
+	return doc.Teams, applyTeamModes(path, doc.Teams)
 }
 
 // UpdateTeams reads teams.json again, lets change return the new list, and writes it only while the file is still what was read,
 // as UpdateAgents does for agents.json: when another Pane changed the file in between, the whole change runs again on the new
 // list, so change must tolerate being called more than once and must start its own results afresh. A file that keeps changing is
-// an error wrapping guardedfile.ErrChanged.
+// an error wrapping guardedfile.ErrChanged. The fields of a record this binary does not know are written back as they were, and the
+// worktree mode an older Pane dropped is restored from TeamModesFile.
 func UpdateTeams(path string, change func([]model.Team) []model.Team) ([]model.Team, error) {
-	var next []model.Team
+	var current, next []model.Team
 	err := updateJSONDoc(path, func(token guardedfile.Token) (teamsDoc, error) {
-		current, err := jsonDoc[teamsDoc](path, token)
+		doc, err := jsonDoc[teamsDoc](path, token)
 		if err != nil {
 			return teamsDoc{}, err
 		}
-		next = change(cloneTeams(current.Teams))
+		if err := applyTeamModes(path, doc.Teams); err != nil {
+			return teamsDoc{}, err
+		}
+		current = cloneTeams(doc.Teams)
+		next = change(cloneTeams(doc.Teams))
+		if err := writeTeamModes(path, current, next, false); err != nil {
+			return teamsDoc{}, err
+		}
 		return teamsDoc{Teams: next}, nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := writeTeamModes(path, current, next, true); err != nil {
 		return nil, err
 	}
 	return next, nil
@@ -52,6 +131,7 @@ func cloneTeams(list []model.Team) []model.Team {
 	out := slices.Clone(list)
 	for i := range out {
 		out[i].Children = slices.Clone(out[i].Children)
+		out[i].Extra = maps.Clone(out[i].Extra)
 	}
 	return out
 }
@@ -225,7 +305,7 @@ func issueHasAgent(entries []model.AgentEntry, exited []string, uid string) bool
 func countRunning(t model.Team, entries []model.AgentEntry, exited []string, now time.Time) int {
 	n := 0
 	for _, c := range t.Children {
-		if c.Block == "" && now.Sub(c.StartedAt) < model.TeamPendingMaxAge || c.Block != "" && agentAlive(entries, exited, c.Block) {
+		if c.Block == "" && !c.ClaimExpired(now) || c.Block != "" && agentAlive(entries, exited, c.Block) {
 			n++
 		}
 	}
@@ -393,7 +473,9 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		if cmd.BoundProjectID == t.ProjectID {
 			start.Workspace = cmd.Workspace
 		}
+		stopRenewing := g.renewClaim(ctx, teamsFile, t.ParentUID, c.UID)
 		started := g.startAgent(ctx, start)
+		stopRenewing()
 		if started.Err != nil {
 			failed = true
 			out.Failures = append(out.Failures, fmt.Sprintf("Cannot start an agent on %s for the team on %s: %s", c.QualifiedID, t.ParentRef, started.Err))
@@ -465,6 +547,44 @@ func claimChild(teamsFile, agentsFile string, exited []string, uid string, c gen
 		return list
 	})
 	return claimed && err == nil, full && err == nil, err
+}
+
+// claimRenewEvery is how often a start in progress renews its child's claim: well inside model.TeamPendingMaxAge, which a start that
+// makes a worktree (ovnfs new alone may take minutes) can outlast.
+var claimRenewEvery = model.TeamPendingMaxAge / 4
+
+// renewClaim keeps the claim of the child a start is under way for from expiring until the returned stop is called, which waits for
+// the last renewal to finish. Another Pane that drives the team sees a claim that is renewed as a start in progress, so it does not
+// start a second agent for the child. A renewal that fails is tried again at the next tick.
+func (g *Gateway) renewClaim(ctx context.Context, teamsFile, parentUID, childUID string) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(claimRenewEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				_, _ = UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+					if i := teamIndex(list, parentUID); i >= 0 {
+						for j := range list[i].Children {
+							if c := &list[i].Children[j]; c.UID == childUID && c.Block == "" {
+								c.RenewedAt = g.now().UTC().Truncate(time.Second)
+							}
+						}
+					}
+					return list
+				})
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 func setChildBlock(teamsFile, parentUID, childUID, block string) error {

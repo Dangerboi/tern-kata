@@ -69,7 +69,7 @@ func TestTheCleanupAndAStartNeverInterleaveOnTheSameIssueWorktree(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	finishWorktrees(t.Context(), g, gone, nil)
+	finishWorktrees(t.Context(), g, gone)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("the cleanup removed a worktree a start holds the lock of: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestTheCleanupAndAStartNeverInterleaveOnTheSameIssueWorktree(t *testing.T) 
 		t.Errorf("a plain start in an Issue that has the worktree, while the lock is held: %+v", started)
 	}
 	lock.release()
-	finishWorktrees(t.Context(), g, gone, nil)
+	finishWorktrees(t.Context(), g, gone)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the cleanup left the finished worktree once the lock was free: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestTheCleanupReadsAgentsJsonAgainSoAStartThatWroteItsEntryKeepsTheWorktree
 		t.Fatalf("second start: %+v", started)
 	}
 	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7", "31", "32"), nil }})
-	finishWorktrees(t.Context(), g, entries[:1], nil)
+	finishWorktrees(t.Context(), g, entries[:1])
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("the cleanup took a worktree an entry still uses: %v", err)
 	}

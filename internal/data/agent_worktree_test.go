@@ -461,10 +461,10 @@ func madeWorktree(t *testing.T) (g *Gateway, repo, path string) {
 }
 
 // finishWorktrees is what retiring the entries in gone does for their worktrees: it takes their locks, decides, and lets go.
-func finishWorktrees(ctx context.Context, g *Gateway, gone, kept []model.AgentEntry) {
+func finishWorktrees(ctx context.Context, g *Gateway, gone []model.AgentEntry) {
 	locks := g.lockLeaving(gone)
 	defer locks.release()
-	g.removeFinishedWorktrees(ctx, kept, locks)
+	g.removeFinishedWorktrees(ctx, locks)
 }
 
 // agentsExited empties agents.json: the agents of this host have exited, so nothing runs in their worktrees.

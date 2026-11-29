@@ -184,6 +184,7 @@ func (g *Gateway) agentsFile() (string, error) {
 // that started after the cache would look gone. live is the set of blocks Tern listed, nil when it was not asked (no entries, or
 // nothing to decide). When tern cannot be asked nothing changes: current is the file as read and askErr says why.
 func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, fresh bool, suspect func(block string) bool) (current []model.AgentEntry, live map[string]bool, askErr, err error) {
+	g.retryBusyLeaving(ctx)
 	current, err = ReadAgents(file)
 	if err != nil || len(current) == 0 {
 		return current, nil, nil, err
@@ -249,7 +250,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	if err != nil {
 		return current, nil, nil, err
 	}
-	g.retireAgents(ctx, gone, kept, locks)
+	g.retireAgents(ctx, gone, locks)
 	return kept, live, nil, nil
 }
 
@@ -640,15 +641,15 @@ func closeStartError(who, block, failure string, cause, closeErr error) error {
 // is removed by the next reconcile, which removes every record of this host with no entry.
 //
 // Then, for each Issue worktree of an entry whose lock the caller holds (locks, which includes entries another Pane's write dropped
-// first) that no entry of kept (the Agent mapping as it stands) uses, it removes the worktree when it is clean and merged, and lets the
+// first) that no entry of agents.json uses (read again under the lock), it removes the worktree when it is clean and merged, and lets the
 // locks go. A worktree that stays or whose removal fails is a leftover on the Agent card, never the caller's failure.
-func (g *Gateway) retireAgents(ctx context.Context, gone, kept []model.AgentEntry, locks leavingLocks) {
+func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, locks leavingLocks) {
 	for _, e := range gone {
 		removePrompt(e.PromptFile)
 	}
 	// A worktree goes before its agents' records do, so a Pane that reads the card's worktree line after the records are gone finds the
 	// worktree's final state (the removal and that read take the same lock).
-	g.removeFinishedWorktrees(ctx, kept, locks)
+	g.removeFinishedWorktrees(ctx, locks)
 	locks.release()
 	g.removeAgentRecordsOf(ctx, gone)
 }
@@ -823,7 +824,7 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	if err != nil {
 		return nil, fmt.Errorf("the block closed but agents.json could not be written: %w", err)
 	}
-	g.retireAgents(ctx, gone, kept, locks)
+	g.retireAgents(ctx, gone, locks)
 	return kept, nil
 }
 

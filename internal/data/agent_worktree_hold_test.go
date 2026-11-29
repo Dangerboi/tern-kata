@@ -46,7 +46,7 @@ func TestALaunchThatMayHaveMadeAnAgentKeepsItsFilesAndWorktreeAndHoldsTheWorktre
 		if rm := remove(); rm.Err == nil || !strings.Contains(rm.Err.Error(), "did not finish") {
 			t.Errorf("%s: Shift+W on a held worktree: %+v", name, rm)
 		}
-		finishWorktrees(t.Context(), g, []model.AgentEntry{{Worktree: path, Branch: worktreeBranch}}, nil)
+		finishWorktrees(t.Context(), g, []model.AgentEntry{{Worktree: path, Branch: worktreeBranch}})
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("%s: the cleanup took a held worktree: %v", name, err)
 		}

@@ -1,13 +1,16 @@
 package data
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -459,7 +462,7 @@ func TestATeamsJSONRoundTripsAndEveryChangeStartsFromTheFileAsItIs(t *testing.T)
 		t.Fatalf("read %+v, %v", got, err)
 	}
 	// A team recorded before the mode reads as the shared checkout, and one in the shared checkout writes no key.
-	if err := os.WriteFile(path, []byte(`{"teams":[{"parent_uid":"P","limit":2,"state":"running","children":[]}]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"teams":[{"parent_uid":"Q","limit":2,"state":"running","children":[]}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if old, err := ReadTeams(path); err != nil || len(old) != 1 || old[0].Worktree {
@@ -850,5 +853,141 @@ func TestAChildsOwnWorktreeRefusalIsItsFailureAloneAndTheDriveGoesOnToTheNextChi
 	}
 	if team := h.team(); team.State == model.TeamPaused {
 		t.Errorf("a refusal of one child's branch paused the team: %+v", team)
+	}
+}
+
+func TestAChildWhoseStartOutlastsTheClaimWindowKeepsItsClaimAndNoSecondPaneStartsIt(t *testing.T) {
+	old := claimRenewEvery
+	claimRenewEvery = time.Millisecond
+	t.Cleanup(func() { claimRenewEvery = old })
+	h := newTeamHost(t, 1)
+	h.startTeam(1)
+	other := h.another()
+	var skew atomic.Int64
+	clock := func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	h.gateway.now, other.now = clock, clock
+	ran := h.runCount()
+	original := h.gateway.runTern
+	var during model.TeamsDriven
+	h.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] == "ls" || args[0] == "rename" || args[0] == "close" {
+			return original(ctx, args)
+		}
+		// The start is still under way (the worktree is being made) after the claim window passed: the claim has been renewed
+		// by the time another Pane drives the team.
+		skew.Store(int64(model.TeamPendingMaxAge + time.Minute))
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			teams, err := ReadTeams(h.teamsFile())
+			if err == nil && len(teams) == 1 && len(teams[0].Children) == 1 && !teams[0].Children[0].ClaimExpired(clock()) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("the claim was not renewed: %+v, %v", teams, err)
+				break
+			}
+		}
+		during = h.drive(other)
+		return original(ctx, args)
+	}
+	got := h.drive(h.gateway)
+	if len(got.Started) != 1 || len(during.Started) != 0 || len(during.Failures) != 0 || h.runCount() != ran+1 {
+		t.Fatalf("started %+v, the other Pane %+v, %d runs after %d", got.Started, during, h.runCount(), ran)
+	}
+	if team := h.team(); len(team.Children) != 1 || team.Children[0].Block == "" {
+		t.Fatalf("team %+v, want the child's block recorded", team)
+	}
+}
+
+func TestAClaimIsNotExpiredWhileItsStartRenewsIt(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	c := model.TeamChild{UID: "c", StartedAt: now.Add(-10 * time.Minute)}
+	if !c.ClaimExpired(now) {
+		t.Fatal("an unrenewed old claim is not expired")
+	}
+	c.RenewedAt = now.Add(-30 * time.Second)
+	if c.ClaimExpired(now) {
+		t.Error("a claim renewed 30s ago is expired")
+	}
+	if !c.ClaimExpired(now.Add(model.TeamPendingMaxAge)) {
+		t.Error("a claim stays live for good once its renewals stop")
+	}
+}
+
+func TestATeamsWorktreeModeSurvivesAnOlderPanesRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), TeamsFile)
+	team := model.Team{ParentUID: "P", Limit: 2, State: model.TeamRunning, Worktree: true, Children: []model.TeamChild{}}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, team) }); err != nil {
+		t.Fatal(err)
+	}
+	// An older Pane reads the record into its own struct, which has no worktree field, and writes it back.
+	rewrite := func() {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Teams []map[string]json.RawMessage `json:"teams"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, rec := range doc.Teams {
+			delete(rec, "worktree")
+		}
+		out, _ := json.Marshal(doc)
+		if err := os.WriteFile(path, out, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rewrite()
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "worktree") {
+		t.Fatalf("the simulated rewrite kept the mode:\n%s", raw)
+	}
+	if got, err := ReadTeams(path); err != nil || len(got) != 1 || !got[0].Worktree {
+		t.Fatalf("read after the older Pane's rewrite: %+v, %v", got, err)
+	}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return l }); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), `"worktree": true`) {
+		t.Errorf("an update did not restore the mode:\n%s", raw)
+	}
+	// The team goes (an older Pane removing it leaves the line behind); a new team on the same parent in the shared checkout is not in worktree mode.
+	rewrite()
+	if _, err := UpdateTeams(path, func([]model.Team) []model.Team { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	shared := team
+	shared.Worktree = false
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, shared) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadTeams(path); err != nil || len(got) != 1 || got[0].Worktree {
+		t.Fatalf("a new shared-checkout team on the same parent reads %+v, %v", got, err)
+	}
+}
+
+func TestATeamKeepsTheFieldsOfARecordThisBinaryDoesNotKnow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), TeamsFile)
+	raw := `{"teams":[{"parent_uid":"P","limit":2,"state":"running","children":[],"flavour":{"a":1}}]}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { l[0].Limit = 3; return l }); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Teams []map[string]json.RawMessage `json:"teams"`
+	}
+	written, _ := os.ReadFile(path)
+	if err := json.Unmarshal(written, &doc); err != nil || len(doc.Teams) != 1 {
+		t.Fatalf("%s, %v", written, err)
+	}
+	var flavour bytes.Buffer
+	_ = json.Compact(&flavour, doc.Teams[0]["flavour"])
+	if flavour.String() != `{"a":1}` || string(doc.Teams[0]["limit"]) != "3" {
+		t.Errorf("the rewrite lost an unknown field or the change:\n%s", written)
 	}
 }
