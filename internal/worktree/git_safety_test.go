@@ -238,15 +238,19 @@ func TestAWorktreeOnADetachedHeadInTheFolderOfTheIssuesBranchIsFoundByItsFolder(
 	}
 }
 
+func isCheckoutError(err error) bool {
+	_, ok := errors.AsType[CheckoutError](err)
+	return ok
+}
+
 func TestARefusalThatBelongsToTheCheckoutIsToldFromOneThatBelongsToTheIssue(t *testing.T) {
-	var checkout CheckoutError
-	if _, err := NewGit().Ensure(t.Context(), request(t.TempDir())); !errors.As(err, &checkout) {
+	if _, err := NewGit().Ensure(t.Context(), request(t.TempDir())); !isCheckoutError(err) {
 		t.Errorf("a folder outside git: %v", err)
 	}
 	repo := repoFixture(t)
 	req := request(repo)
 	req.WorkBranch = "bad..name"
-	if _, err := NewGit().Ensure(t.Context(), req); err == nil || errors.As(err, &checkout) {
+	if _, err := NewGit().Ensure(t.Context(), req); err == nil || isCheckoutError(err) {
 		t.Errorf("a branch name git rejects: %v", err)
 	}
 }

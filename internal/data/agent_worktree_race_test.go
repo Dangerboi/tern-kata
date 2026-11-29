@@ -337,11 +337,11 @@ func TestOnlyARefusalOfTheCheckoutPausesATeamAndAChildsOwnIsItsFailureAlone(t *t
 	ternScript(g, splitReplies())
 	bad := worktreeStart(repo)
 	bad.WorkBranch = "bad..name"
-	if got := as[model.AgentStarted](t, run(t, g, bad)); got.Err == nil || errors.As(got.Err, new(checkoutRefusal)) {
+	if got := as[model.AgentStarted](t, run(t, g, bad)); got.Err == nil || refusedByCheckout(got.Err) {
 		t.Errorf("a branch name git rejects: %+v, want a failure of the child alone", got)
 	}
 	gitOutput(t, repo, "checkout", "--detach")
-	if got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); !errors.As(got.Err, new(checkoutRefusal)) {
+	if got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); !refusedByCheckout(got.Err) {
 		t.Errorf("a detached checkout: %+v, want a refusal of the checkout", got)
 	}
 }
@@ -426,4 +426,9 @@ func TestEveryPathAndBranchThePromptPutsInACommandIsQuotedForBash(t *testing.T) 
 			t.Errorf("quoteArg(%q) = %s, want %s", arg, got, want)
 		}
 	}
+}
+
+func refusedByCheckout(err error) bool {
+	_, ok := errors.AsType[checkoutRefusal](err)
+	return ok
 }
