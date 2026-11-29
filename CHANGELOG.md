@@ -27,12 +27,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`, also behind a `CRON_TZ=` or `TZ=` prefix.
   - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
-  - A Time zone field that is not an IANA name is refused as that, and so is a prefix zone that does not exist or that kata's parser rejects; a blank Time zone field is UTC.
-  - An expression that never fires, names such a zone or has a hint for its syntax gets kata's reason alone; only a parse failure without a hint gets the card's advice on the fields.
+  - A Time zone field that is not an IANA name, or is `Local`, is refused with `unknown time zone "…"`. A blank Time zone field is UTC.
+  - A prefix zone that does not exist, or is `Local`, shows the same `unknown time zone "…"`, with no advice on the fields.
+  - An expression that never fires or has a hint for its syntax shows that reason alone. Only a parse failure without a hint gets the card's advice on the fields.
   - An expression that passes is still refused: when the prefix names another zone than the Time zone field, the card says "its cron expression names zone X but the trigger's timezone is Y".
   - When the prefix and the field agree, it says to put the zone in the Time zone field, not in a prefix.
   - The preview shows the same refusals.
-  - The worker sets aside an existing job with such an expression and shows that reason, telling its owner to fix it with `kata cron job edit`.
+  - The worker sets aside an existing job with such an expression and shows that reason.
+    - Fix such a job with `kata cron job edit`.
 
 #### Daemons and Federation
 
@@ -87,7 +89,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Filters by owner, "mine" and every write keep the stored name.
 - Saving a body, or undoing a body edit, is refused when the body changed after it was read: the conflict card opens (or the undo reports the change) and nothing is overwritten.
   - The refusal comes from kata itself and needs kata v0.24.
-  - Kata v0.21 to v0.23 check the body just before the write, so a body edit landing between the check and the write can still be overwritten.
+  - Kata v0.21 to v0.23 do no check of their own, so the Pane checks the body just before the write; a body edit landing between that check and the write can still be overwritten.
   - A change to the title alone no longer counts as a conflict: the save or undo is tried again, up to three times while only the title moves.
   - A title that keeps changing through every try ends the save with the Draft kept, or the undo with a failure, saying the Issue kept changing.
   - Neither is called a body conflict.

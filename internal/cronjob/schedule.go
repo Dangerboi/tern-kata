@@ -57,7 +57,7 @@ func directiveOf(expression string) (zone, bare string) {
 	return "", expression
 }
 
-// ZoneError is a cron trigger whose zone is not an IANA name: unknown, rejected by the parser, or the machine's Local.
+// ZoneError is a cron trigger whose zone does not load as an IANA name. The machine's Local loads, as it does for kata.
 type ZoneError struct{ Zone string }
 
 func (e *ZoneError) Error() string { return fmt.Sprintf("unknown time zone %q", e.Zone) }
@@ -105,7 +105,7 @@ func Cron(expression, timezone string, createdAt time.Time) (Schedule, error) {
 	}
 	zone, bare := Zone(expression, timezone)
 	loc, err := time.LoadLocation(zone)
-	if err != nil || zone == "Local" {
+	if err != nil {
 		return Schedule{}, &ZoneError{Zone: zone}
 	}
 	schedule, err := parser.Parse("CRON_TZ=" + zone + " " + bare)

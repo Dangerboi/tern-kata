@@ -31,7 +31,7 @@ func TestProblem(t *testing.T) {
 		name   string
 		job    cronjob.Job
 		want   string
-		prefix bool // want is the start of the reason: the rest is the parser's own complaint
+		prefix bool // want is the start of the reason: the rest is the complaint of Cron or Interval
 	}{
 		{"a clean execute job", prompt(job(cronjob.ActionExecute, perRun(), hourly)), "", false},
 		{"a clean execute Workflow job", withWorkflow(job(cronjob.ActionExecute, perRun(), hourly)), "", false},

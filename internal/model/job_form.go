@@ -350,10 +350,13 @@ func triggerZone(field string) (string, error) {
 }
 
 // prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix, in kata's order after the Time zone
-// field's own validity: the prefix's zone and whether the expression ever fires, in kata's words, which do not depend on the
-// zone. Only then does the worker's own rule apply, which sets aside a job whose prefix names another zone than the one the card
-// saves. zone is the Time zone field's, already checked.
+// field's own validity: the prefix's zone, which the card never accepts as Local, and whether the expression ever fires, in
+// kata's words, which do not depend on the zone. Only then does the worker's own rule apply, which sets aside a job whose prefix
+// names another zone than the one the card saves. zone is the Time zone field's, already checked.
 func prefixedCronError(expression, zone string) error {
+	if prefix, _ := cronjob.Zone(expression, ""); prefix == "Local" {
+		return cronExpressionError(expression, &cronjob.ZoneError{Zone: prefix})
+	}
 	if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
 		return cronExpressionError(expression, err)
 	}
@@ -368,12 +371,12 @@ func prefixedCronError(expression, zone string) error {
 // cronExpressionError words a refusal of a cron expression: kata's own reason when it never fires, names a zone that does not
 // exist or already carries a hint for the syntax, else why it does not parse with the card's own advice.
 func cronExpressionError(expression string, err error) error {
-	if zone, ok := errors.AsType[*cronjob.ZoneError](err); ok {
-		return fieldError(JobFieldCron, "%q: %s.", expression, zone)
-	}
-	parse, ok := errors.AsType[*cronjob.ExpressionError](err)
+	zone, isZone := errors.AsType[*cronjob.ZoneError](err)
+	parse, isParse := errors.AsType[*cronjob.ExpressionError](err)
 	switch {
-	case !ok:
+	case isZone:
+		return fieldError(JobFieldCron, "%q: %s.", expression, zone)
+	case !isParse:
 		return fieldError(JobFieldCron, "%q: %s.", expression, err)
 	case parse.Hinted:
 		return fieldError(JobFieldCron, "%q: %s.", expression, parse.Detail)

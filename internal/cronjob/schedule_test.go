@@ -447,7 +447,6 @@ func TestCronRefusesAZoneThatIsNotAnIANAName(t *testing.T) {
 		{`TZ="Bad Zone" 0 7 * * *`, "", `"Bad`},
 		{"CRON_TZ=" + strings.Repeat("a", 65) + " 0 7 * * *", "", strings.Repeat("a", 65)},
 		{"0 7 * * *", "Nowhere/Land", "Nowhere/Land"},
-		{"0 7 * * *", "Local", "Local"},
 		{"@none", "Nowhere/Land", "Nowhere/Land"},
 	} {
 		_, err := cronjob.Cron(tc.expression, tc.timezone, time.Time{})
