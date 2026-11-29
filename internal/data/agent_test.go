@@ -2365,7 +2365,9 @@ func TestAnAgentPromptFollowsTheKataGuideOnlyFromV024(t *testing.T) {
 			g.locate = newLocator(startKata(t, version).target()).locate
 			t.Cleanup(g.Close)
 			writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "actor = \"me-agent\"\n[projects.demo]\ncheckout = \"/work/demo\"\n")
-			g.runTern = func(context.Context, []string) ([]byte, error) { return []byte(`{"session": 1, "tab": 2, "block": 31}`), nil }
+			g.runTern = func(context.Context, []string) ([]byte, error) {
+				return []byte(`{"session": 1, "tab": 2, "block": 31}`), nil
+			}
 			got := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentSplit, IssueUID: "U1", IssueRef: "demo#ab12", IssueTitle: "Fix it",
 				ProjectName: "demo", Workspace: "/ws", PaneBlock: "7", Actor: "dana"}))
 			if got.Err != nil {

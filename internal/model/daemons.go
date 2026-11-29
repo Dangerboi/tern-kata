@@ -20,6 +20,8 @@ type DaemonEntry struct {
 	URL, TokenEnv string
 	Local         bool
 	InlineToken   bool
+	// TokenFile says its token is in a file its token_file names; the card keeps the line and the path is never read into the Pane.
+	TokenFile bool
 }
 
 // LoadDaemons asks for the catalog. Request numbers the asks: an answer to an older one is dropped. Workspace is the one whose

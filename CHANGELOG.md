@@ -23,22 +23,30 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
+- Closing the last open child of a parent raises a toast, "<ref> <title> has no open children left.", with an Open button for the parent (kata v0.24 reports it; the parent stays open). Older daemons raise nothing.
 - `O` in the nested Issue list cycles the order of a parent's children through temporal, topological and priority, and says which it is ("Graph order is priority.").
   - Priority order lists P0 first and Issues without a priority last; Issues of equal priority stay in temporal order.
 - On Tern 0.9.38 and later a custom-ordered Lane's header menu shows only Reset order, without Tern's Copy row; older Terns still show Copy.
 - The Lanes card refuses `p0` to `p4` and `priority:` names as Lanes, since kata v0.24 will not add those labels to an Issue; a saved Lane list that already holds one keeps loading.
 - The Dates card shows a date with a zone as `2026-12-10 Thu 09:00 America/New_York` and takes a typed zoned date (`2026-12-10T09:00[America/New_York]`), refusing `Local` and a `Z` value with a zone; every kata daemon sharing the data must run v0.24 or newer first.
+- With a kata daemon at v0.24 or newer, saving a body, or undoing a body edit, is refused by kata itself when the body changed after it was read: the conflict card opens (or the undo reports the body changed) and nothing is overwritten. Older daemons keep the check before the write.
+- With a kata daemon at v0.24 or newer, a Lane move, its undo and an agent's hand-off change the Issue's labels in one request that applies fully or not at all, so a refused change leaves the Issue's labels as they were; older daemons change them label by label.
 
 #### Jobs and worker
 
 - The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`.
   - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
   - The worker sets aside an existing job with such an expression and shows that reason; fix it with `kata cron job edit`.
+- With a kata daemon at v0.24 or newer, a Runs page takes each Run's job, workflow and Issue short id from the Run, so a Run of a deleted job keeps its name, and reads only the Issues on the page for their titles. Older daemons keep listing every job, workflow and Issue.
 
 #### Daemons and Federation
 
 - The Pane and the worker follow kata's event stream through kata's own client: an event too large to read (kata does not bound one; imports reach 64 MiB) no longer drops the stream or loops the reconnect. The Pane reads its Issues again and carries on; the worker carries on from that event.
+- A spoke that backs off from a hub refusing it shows why on the Federation Page: its card warns "Backing off from hub" and its detail has a **Sync retry** row with the reason, the hub's status, the attempts so far and the next attempt, as `kata federation status` words it. A daemon older than v0.24 sends no back-off, so nothing shows.
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
+- A daemon entry that keeps its token in a file (`token_file`, kata v0.24) connects with that file's token, and so do federation and agent routes; a file that is missing or unreadable fails the connection naming the file and never falls back to `token_env`.
+  - The Pane accepts an entry with `token`, `token_file` and `token_env` together, as kata does, and uses them in that order.
+  - Editing such an entry in the Daemons card keeps its `token_file` line and shows its token kind as File.
 
 ## [0.17.0] - 2026-11-26
 

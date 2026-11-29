@@ -107,6 +107,22 @@ func TestEditingWithKeepTokenLeavesTheTokenLines(t *testing.T) {
 	}
 }
 
+func TestEditingWithKeepTokenLeavesATokenFileLine(t *testing.T) {
+	path := configHome(t, "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken_file = \"/home/u/lab-token\"\n")
+	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := configText(t, path); !strings.Contains(got, `token_file = "/home/u/lab-token"`) || !strings.Contains(got, "https://lab.example:7474") {
+		t.Errorf("the token_file line was not kept:\n%s", got)
+	}
+	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", TokenEnv: "LAB_TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := configText(t, path); strings.Contains(got, "token_file") || !strings.Contains(got, `token_env = "LAB_TOKEN"`) {
+		t.Errorf("a chosen token kind must replace the file line:\n%s", got)
+	}
+}
+
 func TestRenamingTheActiveEntryIsRefusedAndWritesNothing(t *testing.T) {
 	path := configHome(t, sampleConfig)
 	err := UpdateDaemon("lab", DaemonSpec{Name: "lab2", URL: "https://lab.example:7474"})
@@ -148,7 +164,6 @@ func TestADuplicateNameOrAnInvalidEntryIsRefused(t *testing.T) {
 		"both":             {Name: "x", Local: true, URL: "https://x"},
 		"neither":          {Name: "x"},
 		"no name":          {Local: true},
-		"two tokens":       {Name: "x", URL: "https://x", TokenEnv: "A", Token: "b"},
 		"control in name":  {Name: "a\nb", Local: true},
 		"control in token": {Name: "x", URL: "https://x", Token: "a\nb"},
 	} {

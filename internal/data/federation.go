@@ -191,8 +191,11 @@ func translateSpoke(wire g.FederationProjectStatus) model.FederationSpoke {
 		LastPushSuccessAt:           timeOrZero(wire.LastPushSuccessAt),
 		LastSuccessfulSyncAt:        timeOrZero(wire.LastSuccessfulSyncAt),
 		LastErrorAt:                 timeOrZero(wire.LastErrorAt),
-		HasLastError:                wire.LastError != nil,
+		HasLastError:                wire.LastError != nil || (wire.HasSyncError != nil && *wire.HasSyncError),
 		LastError:                   derefString(wire.LastError),
+	}
+	if r := wire.SyncRetry; r != nil {
+		spoke.SyncRetry = model.FederationSyncRetry{Reason: string(r.Reason), HTTPStatus: r.HTTPStatus, Failures: r.Failures, NextAttemptAt: r.NextAttemptAt}
 	}
 	if wire.Embedding != nil {
 		spoke.Embedding = embeddingFields(*wire.Embedding)
