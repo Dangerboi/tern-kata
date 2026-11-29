@@ -51,12 +51,23 @@ if [ "\$1 \$2" = "plugin dir" ]; then printf '%s\n' "\$STUB_PLUGIN_DIR"; exit 0;
 exec "$real_tern" "\$@"
 STUB
 chmod +x "$tmp/stub-bin/tern"
+# Tern hands a plugin's child processes the environment of a login shell (`$SHELL -l -i -c env`), not its own PATH, so the
+# stand-in is put first on PATH by a shell that only runs the command it is given.
+cat >"$tmp/stub-bin/shell" <<'SHELL'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = -c ]; then PATH="$(dirname "$0"):$PATH" exec /bin/sh -c "$2"; fi
+  shift
+done
+exec /bin/sh
+SHELL
+chmod +x "$tmp/stub-bin/shell"
 ln -sfn "$tmp/plugin" "$tmp/crates/plugins/fixtures/tern-kata"
 installed_dir="$STENCIL_FIXTURE_ROOT/../plugins/fixtures"
 
 start_tern() {
   rm -f "$tmp/control.sock"
-  PATH="$tmp/stub-bin:$PATH" STUB_PLUGIN_DIR="$plugin_dir" tern serve --control "$tmp/control.sock" --out "$tmp/shots" --dir "$tmp/workspace" >"$tmp/tern.log" 2>&1 &
+  PATH="$tmp/stub-bin:$PATH" SHELL="$tmp/stub-bin/shell" STUB_PLUGIN_DIR="$plugin_dir" tern serve --control "$tmp/control.sock" --out "$tmp/shots" --dir "$tmp/workspace" >"$tmp/tern.log" 2>&1 &
   pid=$!
   wait_for socket_ready "$pid" "$tmp/control.sock"
   ctl ready
