@@ -81,8 +81,9 @@ type Backend interface {
 	// the marker a start left in its own git folder, ovnfs by the checkout's name. It changes nothing, and answers false for anything it
 	// cannot read, so a start that wanted no worktree is never refused for one.
 	Find(ctx context.Context, req Request) (Result, bool)
-	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It never
-	// forces: a worktree that holds anything but this start's own copies of the binding files, and a branch with commits, stay.
+	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. A tree with
+	// changes is never forced: a worktree that holds anything but this start's own copies of the binding files stays, and the branch a
+	// start made goes with `git branch -D` only when it has no commit its base lacks.
 	Undo(ctx context.Context, r Result) error
 	// Status reads the Issue worktree req names, found as Ensure finds it; found is false when the Issue has none here.
 	Status(ctx context.Context, req Lookup) (status Status, found bool, err error)

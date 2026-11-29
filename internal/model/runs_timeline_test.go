@@ -207,6 +207,29 @@ func TestEnteringTheModeForAnotherProjectDropsTheJobsOfTheFirst(t *testing.T) {
 	}
 }
 
+func TestUpcomingListsADaemonZoneNativeJobWithoutATimeAfterTheTimedOnes(t *testing.T) {
+	native := func(uid, name, cron, zone string) model.CronJob {
+		job := cronjob.NewNative(timelineEpoch, cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: cron, Timezone: zone})
+		job.UID, job.Name, job.Definition.Enabled = uid, name, true
+		return model.CronJob{Job: job, Parent: &model.CronJobParent{Status: "open"}}
+	}
+	m := runsPageInTimeline(t, nil)
+	m.Jobs = model.JobsState{ProjectID: 7, Jobs: []model.CronJob{
+		native("a", "aaa local", "0 9 * * *", "Local"),
+		native("b", "bbb utc", "0 9 * * *", "UTC"),
+	}}
+	got := m.Timeline(timelineEpoch).Upcoming
+	if len(got) != 2 {
+		t.Fatalf("%d upcoming rows, want 2: %v", len(got), got)
+	}
+	if got[0].Job.UID != "b" || got[0].Next == "" || got[0].InDaemonZone {
+		t.Errorf("first row %+v, want the UTC job with a time", got[0])
+	}
+	if got[1].Job.UID != "a" || got[1].Next != "" || !got[1].InDaemonZone {
+		t.Errorf("second row %+v, want the Local job without a time", got[1])
+	}
+}
+
 func TestSRefusesWhileAJobFilterHidesRuns(t *testing.T) {
 	m := runsPageInTimeline(t, nil, endedRun("a", "j1", cronjob.RunSucceeded, 10))
 	m.Runs.JobUID = "j1"

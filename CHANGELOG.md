@@ -11,8 +11,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - `Shift+S`, `Shift+T` and `Shift+G` on the Agent card start an agent in the Issue worktree, a working tree on a branch of its own that belongs to the Issue on this host: a git linked worktree or, with `ovnfs` on the Pane's `PATH`, an ovnfs checkout.
   - The first start makes it: the branch is `<teammate>/<short id>-<title slug>`, it starts at the commit the Issue's checkout has checked out and tracks that checkout's branch.
   - A branch that exists already keeps its commits and gets that upstream when it has none.
-  - The Issue records the branch as `work.branch`; a later start, `S`, `T` and `G` included, starts in the worktree found by its folder or its mark, or by the name a start would give it when the write failed.
-  - The Notice says a later start does; with no worktree, the plain keys start in the shared checkout as before.
+  - The Issue records the branch as `work.branch`; a later start, `S`, `T` and `G` included, starts in the worktree found by its folder or by the marker a `Shift` start writes in its git folder, or by the name a start would give it when the write failed.
+  - The Notice says "in worktree <branch>" when a later start uses it; with no worktree, the plain keys start in the shared checkout as before.
   - A start that fails after making the worktree removes it, but never one another agent of this host works in.
   - When the Issue's `work.branch` names a branch this host lacks, the start makes it fresh here; the Notice says it also exists on another host only when an Agent record shows it.
   - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout.
@@ -20,14 +20,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A git Issue worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (an absolute path), and gets a copy of the kata binding files.
   - A top-level `worktree_dir` holds a folder per repository, named for it and a short hash of its path, so Projects that share it never collide, nor do two repositories with one folder name.
   - A Project's own `worktree_dir` holds the worktrees directly.
-  - A start marks the worktree in its own git folder, so it is still found, shown and removable after `worktree_dir` changes or the Issue moves to a Project with another one.
-  - A worktree you make later at that folder, or a copied branch, is never taken.
-  - A linked worktree of your own on the branch is never used or removed; a `Shift` start beside it stops with git's error.
+  - A `Shift` start that makes or reuses a worktree writes the marker in its own git folder, so the worktree is still found, shown and removable after `worktree_dir` changes or the Issue moves to a Project with another one.
+  - The marker goes with the worktree, so a worktree you make later at that folder is not taken on its account, nor is a branch copied with `git branch -c`.
+  - A worktree in the folder a start makes for the branch is the Issue's, whoever made it; a linked worktree of yours anywhere else is never used or removed, and a `Shift` start beside it stops with git's error.
   - A worktree whose folder you deleted does not stand in the way of a new one.
   - Git runs with your own git configuration, so what your global ignore file ignores is not an uncommitted change.
   - The cleanup after an agent works in a bare-repository layout (a `.bare` folder with a `.git` file pointing to it), also with git's `safe.bareRepository=explicit`.
   - The worktree's branch is compared with the branch of the checkout it was made from.
-  - The branch is deleted with its worktree only when that branch has all its commits, also after `git push -u` points it at its own remote branch.
+  - A branch is deleted with its worktree only when it has all its commits in the checkout branch it was made from, also after `git push -u` points it at its own remote branch.
   - Only binding copies are ignored and removed with the worktree: those the Pane made and those a git hook of yours made with the same bytes, while unchanged.
   - Any other file stops a removal, including a file of other content at a binding path, and a submodule.
 - With `ovnfs` on the Pane's `PATH` the Issue worktree is an ovnfs checkout, so ignored files (the kata binding, `.env`, dependencies, build output) are already there.
@@ -35,7 +35,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Any other value is refused, naming the key, by a start and by the Config Page's editor.
   - Once ovnfs is chosen its failure refuses the start with ovnfs's reason and never falls back to git.
   - A second start of the same Issue waits for the first one's checkout, however long its `ovnfs new` takes.
-  - So does a plain start on an Issue that has had a worktree on this host; one that never had a worktree never waits.
+  - A plain start on an Issue that has had a worktree on this host also waits for the first start's checkout; one on an Issue that never had a worktree never waits.
   - A checkout name that another Issue's or folder's checkout holds refuses that Issue's start alone.
   - ovnfs not answering refuses the checkout, and a Team start pauses.
   - When the Issue's checkout is itself an ovnfs checkout, the start's Notice and the prompt say the merge lands in that ovnfs checkout and that `ovnfs land <name>` brings it to its folder.
@@ -57,7 +57,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - `W` on a closed Issue, and the Agents row of its menu, open the card when the Issue still has a worktree on this host, with the start and team keys off, so a leftover can be removed and a running agent still messaged.
   - The card reads the worktree again whenever an agent of its Issue goes.
   - While another start or removal is using the worktree the card keeps the last line with a `busy` note and reads again once the worktree is free, so the line reaches its final state.
-  - Meanwhile `Shift+W`, its `y` and `W` on a closed Issue say the worktree is busy and ask for a fresh read.
+  - While the worktree is busy, `Shift+W`, its `y` and `W` on a closed Issue say so and ask for a fresh read.
 - The Issue worktree is removed with its branch when the last agent of this host in it goes and the tree is clean and its branch merged into the branch it was made from, by the same commands as `Shift+W`.
   - A worktree with uncommitted changes, an unmerged branch, a rebase in progress or a detached HEAD, or one the backend refuses to remove, stays as a leftover on the card; `work.branch` stays on the Issue.
   - A start whose agent may still run (Tern did not answer after the launch was asked, or did not name the block) keeps the agent's files and the worktree.
@@ -177,7 +177,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- A cron job kept in the daemon's own time zone (`Local`) no longer shows next run times in the Pane machine's zone: the Job card, the Jobs Page and its inspector say it runs in the daemon's time zone, and its schedule reads that way.
+- A cron job kept in the daemon's own time zone (`Local`) no longer shows next run times in the Pane machine's zone.
+  - The Jobs Page and its inspector say it runs in the daemon's time zone, and its schedule reads that way.
+  - The Runs Page lists such a job under Upcoming as a row without a time.
 
 #### Daemons and Federation
 

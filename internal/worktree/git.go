@@ -100,6 +100,7 @@ func (g Git) out(ctx context.Context, dir string, args ...string) (string, error
 
 // run is out under its own deadline, which the error names when it is the deadline that stopped git.
 func (g Git) run(ctx context.Context, timeout time.Duration, dir string, args ...string) (string, error) {
+	cmd := args
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if g.gitDir != "" && samePath(dir, g.gitDir) {
@@ -112,7 +113,7 @@ func (g Git) run(ctx context.Context, timeout time.Duration, dir string, args ..
 			shown = gitError{failed}
 		}
 		if ctx.Err() == nil && errors.Is(tctx.Err(), context.DeadlineExceeded) {
-			return "", fmt.Errorf("git %s did not finish within %s: %w", strings.Join(args[:min(len(args), 2)], " "), timeout, shown)
+			return "", fmt.Errorf("git %s did not finish within %s: %w", strings.Join(cmd[:min(len(cmd), 2)], " "), timeout, shown)
 		}
 		return "", shown
 	}
@@ -670,9 +671,9 @@ func (g Git) removeTree(ctx context.Context, top, root string, copies []bindingC
 	return nil
 }
 
-// Undo takes back what an Ensure that made the worktree made, never by force: the worktree goes only when it holds nothing but this
-// start's own binding copies (a git hook may have left files), and the branch only when the recorded base has all its commits. It
-// acts on the worktree this start made and no other (removable).
+// Undo takes back what an Ensure that made the worktree made: a tree with changes is never forced, so the worktree goes only when it
+// holds nothing but this start's own binding copies (a git hook may have left files), and the branch a start made goes with
+// `git branch -D`, only when the recorded base has all its commits. It acts on the worktree this start made and no other (removable).
 func (g Git) Undo(ctx context.Context, r Result) error {
 	// A rollback runs after the start failed, perhaps because ctx ended.
 	ctx = context.WithoutCancel(ctx)
@@ -784,10 +785,10 @@ const baseKey = "ternkata-base"
 
 func baseConfig(branch string) string { return "branch." + branch + "." + baseKey }
 
-// branchMarkerName is the file, in the worktree's own git folder, that names the Issue branch the worktree is the Issue's for. A start
-// writes it when it makes or finds the worktree. Git deletes that folder with `git worktree remove` and `git worktree prune`, so the
-// marker cannot outlive the worktree: a worktree a person later makes in the same folder has a folder of its own, and `git branch -c`
-// copies no file.
+// branchMarkerName is the file, in the worktree's own git folder, that names the Issue branch the worktree is the Issue's for. A Shift
+// start that makes or reuses the worktree writes it; a plain start that finds the worktree writes nothing. Git deletes that folder with
+// `git worktree remove` and `git worktree prune`, so the marker cannot outlive the worktree: a worktree a person later makes in the
+// same folder has a folder of its own, and `git branch -c` copies no file.
 const branchMarkerName = "ternkata-branch"
 
 // baseOf is the checkout branch that branch was made from: the one recorded, else the one it tracks when that is a local branch

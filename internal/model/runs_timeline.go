@@ -155,12 +155,14 @@ type TimelineEntry struct {
 	Group RunGroup
 }
 
-// UpcomingRun is a row below the Now line. Next is empty for an adapter job, which only the worker starts; at is when a native
-// job fires next, what the rows are sorted on.
+// UpcomingRun is a row below the Now line. Next is empty for an adapter job, which only the worker starts, and for a native job
+// in the daemon's own zone (InDaemonZone), whose times the Pane cannot tell; at is when a native job fires next, what the rows
+// are sorted on.
 type UpcomingRun struct {
-	Job  CronJob
-	Next string
-	at   time.Time
+	Job          CronJob
+	Next         string
+	InDaemonZone bool
+	at           time.Time
 }
 
 type Timeline struct {
@@ -215,10 +217,12 @@ func (m Model) Timeline(now time.Time) Timeline {
 	return t
 }
 
-// upcoming are the Project's next runs: native jobs by their next time, then adapter jobs with none, as only the worker knows when
-// it starts them. A job that is paused, archived or manual is left out, and so is a native job with no next time to work out.
+// upcoming are the Project's next runs: native jobs by their next time, then the jobs with none: native jobs in the daemon's own
+// zone, whose times the Pane cannot work out, and adapter jobs, as only the worker knows when it starts them. A job that is
+// paused, archived or manual is left out, and so is a native job with no next time for any other reason.
 func (m Model) upcoming(now time.Time) []UpcomingRun {
-	var native, adapter []UpcomingRun
+	var native, untimed []UpcomingRun
+	var adapter []UpcomingRun
 	for _, job := range m.Jobs.Jobs {
 		if job.Archived() || m.JobPause(job) != NotPaused || job.Definition.Trigger.Kind == cronjob.TriggerManual {
 			continue
@@ -235,9 +239,11 @@ func (m Model) upcoming(now time.Time) []UpcomingRun {
 		}
 		if next, ok := job.NextRun(now, m.Jobs.ProjectArchived); ok {
 			native = append(native, UpcomingRun{Job: job, Next: m.Calendar.Read(next, now), at: next})
+		} else if inDaemonZone(job.Definition.Trigger) {
+			untimed = append(untimed, UpcomingRun{Job: job, InDaemonZone: true})
 		}
 	}
-	return append(sortedByNext(native), adapter...)
+	return append(append(sortedByNext(native), sortedByNext(untimed)...), adapter...)
 }
 
 func sortedByNext(rows []UpcomingRun) []UpcomingRun {

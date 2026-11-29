@@ -240,7 +240,7 @@ func skippedJob(m model.Model, s model.JobSkips, now time.Time) tern.Element {
 }
 
 // upcomingRun is a next run: its time in a fixed cell, then the job. An adapter job has no time, as only the worker knows when it
-// starts it.
+// starts it, nor has a native job in the daemon's own zone, whose clock times the Pane cannot tell.
 func upcomingRun(next model.UpcomingRun) tern.Element {
 	noShrink := 0.0
 	when := model.None
@@ -248,7 +248,10 @@ func upcomingRun(next model.UpcomingRun) tern.Element {
 		when = next.Next
 	}
 	name := []ui.Span{{T: next.Job.Name, S: "strong"}}
-	if next.Next == "" {
+	switch {
+	case next.InDaemonZone:
+		name = append(name, ui.Span{T: " in the daemon's time zone", S: "muted"})
+	case next.Next == "":
 		name = append(name, ui.Span{T: " the worker starts it", S: "muted"})
 	}
 	return ui.Row{Common: ui.Common{Key: "next-" + next.Job.UID}, Gap: ui.GapMD, Align: ui.AlignStart, Children: ui.Nodes(
