@@ -24,6 +24,7 @@ const (
 	NoWorktreeReason      = "This Issue has no worktree on this host."
 	WorktreeRunningReason = "An agent is running in that worktree."
 	WorktreeBusyReason    = "The worktree is busy: another start or removal is using it. Try again."
+	IssueNotLoadedReason  = "That Issue is not loaded."
 )
 
 // IssueWorktree is the Issue worktree on this host as the backend reports it. Found is false for an Issue that has none.
@@ -148,6 +149,9 @@ func (m Model) AgentCardWorktree() (IssueWorktree, bool) {
 
 // worktreeRefusal is why the Issue worktree cannot be removed now, or "" when it can.
 func (m Model) worktreeRefusal() string {
+	if m.issueByUID(m.AgentCard.IssueUID) == nil {
+		return IssueNotLoadedReason
+	}
 	if m.IssueWorktrees.IssueUID == m.AgentCard.IssueUID && m.AgentCard.Open && m.IssueWorktrees.Worktree.Busy {
 		return WorktreeBusyReason
 	}
@@ -254,7 +258,7 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 		m.IssueWorktrees.IssueUID, m.IssueWorktrees.Worktree = msg.IssueUID, w
 	}
 	var reread []Cmd
-	if current && msg.Busy && !msg.Waited {
+	if msg.Busy && !msg.Waited {
 		m, reread = askFreshWorktree(m, msg.IssueUID)
 	}
 	if !opening {
@@ -316,9 +320,6 @@ func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
 	w, _ := m.AgentCardWorktree()
 	issue := m.issueByUID(m.AgentCard.IssueUID)
 	m.AgentCard = AgentCardState{}
-	if issue == nil {
-		return m, nil
-	}
 	m = m.say(Progress("Removing", "worktree "+w.Branch))
 	return m, []Cmd{RemoveIssueWorktree{IssueUID: issue.UID, IssueRef: issue.QualifiedID, ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue),
 		WorkBranch: w.Branch, Path: w.Path}}
