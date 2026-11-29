@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -181,8 +182,11 @@ func TestTheBackendIsChosenPerStartFromThePathAndAgentToml(t *testing.T) {
 			if got.Err != nil || got.Entry.Backend != c.backend {
 				t.Fatalf("start: %+v, want backend %s", got, c.backend)
 			}
-			if c.backend == "git" && len(f.calls) != 0 {
-				t.Errorf("ovnfs ran for a git start: %q", f.calls)
+			// A forced git start still looks for a worktree the Issue has already, of either kind; it makes no checkout.
+			for _, call := range f.calls {
+				if c.backend == "git" && call[0] != "ls" {
+					t.Errorf("ovnfs ran for a git start: %q", f.calls)
+				}
 			}
 		})
 	}
@@ -288,7 +292,7 @@ func TestAnOvnfsStartOnABranchThisHostLacksSaysItExistsElsewhere(t *testing.T) {
 	ternScript(g, splitReplies())
 	const elsewhere = "alice/ab12-fix-it-there"
 	cmd := worktreeStart(repo)
-	cmd.WorkBranch = elsewhere
+	cmd.WorkBranch, cmd.RemoteBranches = elsewhere, []string{elsewhere}
 	got := as[model.AgentStarted](t, run(t, g, cmd))
 	if got.Err != nil || got.Note != "new branch here; "+elsewhere+" also exists on another host" || got.Entry.Branch != elsewhere {
 		t.Fatalf("start %+v", got)
@@ -298,8 +302,16 @@ func TestAnOvnfsStartOnABranchThisHostLacksSaysItExistsElsewhere(t *testing.T) {
 	}
 }
 
+// removal asks for the removal of the Issue worktree once the agent that started in it has exited: no entry of this host is left.
 func removal(t *testing.T, g *Gateway, repo string) model.IssueWorktreeRemoved {
 	t.Helper()
+	file, err := g.agentsFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateAgents(file, func([]model.AgentEntry) []model.AgentEntry { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", IssueRef: "demo#ab12", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
 }
 
@@ -580,6 +592,13 @@ func TestRealOvnfsLandKeepsTheFoldersEditsRmDropsUncommittedOnesAndALandDryRunRe
 	}
 	if got := removal(t, g, repo); got.Err != nil {
 		t.Fatalf("removal %+v", got)
+	}
+	// ovnfs's daemon takes the checkout's folder away a moment after rm answers.
+	for range 100 {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the checkout is still there: %v", err)

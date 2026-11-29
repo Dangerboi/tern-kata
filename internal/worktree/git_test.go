@@ -172,12 +172,11 @@ func TestABranchOfTheDerivedNameWithoutAWorktreeGetsANewWorktreeOnIt(t *testing.
 
 func TestAWorktreeThatThisStartMadeIsRemovedWithItsBranch(t *testing.T) {
 	repo := repoFixture(t)
+	write(t, filepath.Join(repo, ".kata.toml"), "project = \"demo\"\n")
 	got, err := NewGit().Ensure(t.Context(), request(repo))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The agent had already left an untracked file; a rollback forces.
-	write(t, filepath.Join(got.Path, "scratch.txt"), "x")
 	if err := NewGit().Undo(t.Context(), got); err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +185,33 @@ func TestAWorktreeThatThisStartMadeIsRemovedWithItsBranch(t *testing.T) {
 	}
 	if left := gitIn(t, repo, "branch", "--list", got.Branch); left != "" {
 		t.Errorf("the branch is still there: %q", left)
+	}
+}
+
+func TestARollbackLeavesAWorktreeAnotherAgentWorkedInAndABranchItCommittedTo(t *testing.T) {
+	repo := repoFixture(t)
+	got, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(got.Path, "scratch.txt"), "another agent's file")
+	if err := NewGit().Undo(t.Context(), got); err == nil || !strings.Contains(err.Error(), "scratch.txt") {
+		t.Fatalf("undo over another agent's file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(got.Path, "scratch.txt")); err != nil {
+		t.Errorf("the file is gone: %v", err)
+	}
+	if err := os.Remove(filepath.Join(got.Path, "scratch.txt")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(got.Path, "work.txt"), "committed")
+	gitIn(t, got.Path, "add", ".")
+	gitIn(t, got.Path, "commit", "-q", "-m", "work")
+	if err := NewGit().Undo(t.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	if kept := gitIn(t, repo, "branch", "--list", got.Branch); kept == "" {
+		t.Error("a branch with a commit of another agent's went with the worktree")
 	}
 }
 

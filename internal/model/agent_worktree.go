@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -33,13 +34,17 @@ type IssueWorktree struct {
 	Uncommitted bool
 	// Merged says the branch is merged into its upstream.
 	Merged bool
+	// State is "rebasing" while a rebase is in progress in the worktree and "detached" for one on a detached HEAD; "" otherwise.
+	State string
 }
 
 // ReadIssueWorktree asks for the Issue worktree on this host. Workspace and ProjectName resolve the Issue's checkout as a start does;
-// WorkBranch is the Issue's `work.branch`, which finds the worktree. Request numbers the ask in the order the Pane made it.
+// WorkBranch is the Issue's `work.branch`, which finds the worktree. An Issue with none is found by the name a start would give its
+// branch, from IssueRef and IssueTitle. Request numbers the ask in the order the Pane made it.
 type ReadIssueWorktree struct {
 	Request                int64
 	IssueUID               string
+	IssueRef, IssueTitle   string
 	ProjectName, Workspace string
 	WorkBranch             string
 }
@@ -81,16 +86,21 @@ type issueWorktreeState struct {
 	reads    Latest
 	IssueUID string
 	Worktree IssueWorktree
-	// opening is the Issue a `w` on a closed Issue waits to open the card for: the card opens when the answer finds a worktree.
-	opening string
+	// opening is the Issue a `w` on a closed Issue waits to open the card for, and openingRequest the read it asked. The answer to that
+	// read is acted on whichever read has been asked since: the card opens or the toast refuses, so `w` always ends in one.
+	opening        string
+	openingRequest int64
 }
 
-// IssueWorktreeText is the Agent card's worktree line: the branch, the backend, the commits ahead and the uncommitted changes, each
-// part only when it applies.
+// IssueWorktreeText is the Agent card's worktree line: the branch, the backend, the commits ahead, the state of a rebase in progress
+// or a detached HEAD and the uncommitted changes, each part only when it applies.
 func IssueWorktreeText(w IssueWorktree) string {
 	parts := []string{"worktree " + w.Branch, w.Backend}
 	if w.Ahead > 0 {
 		parts = append(parts, strconv.Itoa(w.Ahead)+" ahead")
+	}
+	if w.State != "" {
+		parts = append(parts, w.State)
 	}
 	if w.Uncommitted {
 		parts = append(parts, "uncommitted changes")
@@ -141,11 +151,12 @@ func (m Model) issueWorkspace(issue Issue) string {
 
 // askIssueWorktree reads the Issue worktree of issue now, superseding any read out. branch is the Issue's work.branch when the Pane has
 // news of a newer one than the Issue's metadata holds (a start just made it); "" takes the metadata's.
-func askIssueWorktree(m Model, issue Issue, branch string) (Model, Cmd) {
+func askIssueWorktree(m Model, issue Issue, branch string) (Model, ReadIssueWorktree) {
 	if branch == "" {
 		branch, _ = issue.Metadata[WorkBranchKey].(string)
 	}
-	return m, ReadIssueWorktree{Request: m.IssueWorktrees.reads.Ask(), IssueUID: issue.UID, ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(issue), WorkBranch: branch}
+	return m, ReadIssueWorktree{Request: m.IssueWorktrees.reads.Ask(), IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title,
+		ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(issue), WorkBranch: branch}
 }
 
 // askIssueWorktreeAfter reads the Issue worktree of the Issue with uid after a start, stop or removal, unless the card is open on
@@ -159,29 +170,54 @@ func askIssueWorktreeAfter(m Model, uid, branch string) (Model, []Cmd) {
 	return m, []Cmd{ask}
 }
 
+// cardAgentLeft says an agent of the open Agent card's Issue is in the mapping now and not in next: the gateway removes the worktree
+// of the last agent that leaves it once it is clean and merged, so the card's worktree line is read again.
+func (m Model) cardAgentLeft(next []AgentEntry) bool {
+	if !m.AgentCard.Open {
+		return false
+	}
+	return slices.ContainsFunc(m.AgentMapping, func(e AgentEntry) bool {
+		return e.IssueUID == m.AgentCard.IssueUID && !slices.ContainsFunc(next, func(n AgentEntry) bool { return n.Block == e.Block })
+	})
+}
+
+// askWorktreeAfterLeft appends the read of the open card's Issue worktree to cmds when left (see cardAgentLeft).
+func askWorktreeAfterLeft(m Model, left bool, cmds []Cmd) (Model, []Cmd) {
+	if !left {
+		return m, cmds
+	}
+	m, ask := askIssueWorktreeAfter(m, m.AgentCard.IssueUID, "")
+	return m, append(cmds, ask...)
+}
+
 // issueWorktreeRead keeps the newest answer. The answer a `w` on a closed Issue waits for opens the card when it found a worktree, and
-// refuses as a closed Issue always did when it found none.
+// refuses as a closed Issue always did when it found none; it is dropped when another card is open by then, and when the Issue has
+// been reopened it opens the card as `w` on an open Issue does.
 func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
-	if !m.IssueWorktrees.reads.IsCurrent(msg.Request) {
+	current := m.IssueWorktrees.reads.IsCurrent(msg.Request)
+	opening := m.IssueWorktrees.opening == msg.IssueUID && m.IssueWorktrees.openingRequest == msg.Request
+	if !current && !opening {
 		return m, nil
 	}
 	w := msg.Worktree
 	if msg.Err != nil {
 		w = IssueWorktree{}
 	}
-	m.IssueWorktrees.IssueUID, m.IssueWorktrees.Worktree = msg.IssueUID, w
-	if m.IssueWorktrees.opening != msg.IssueUID {
+	if current {
+		m.IssueWorktrees.IssueUID, m.IssueWorktrees.Worktree = msg.IssueUID, w
+	}
+	if !opening {
 		return m, nil
 	}
-	m.IssueWorktrees.opening = ""
+	m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest = "", 0
 	issue := m.issueByUID(msg.IssueUID)
-	if issue == nil {
+	if issue == nil || m.AgentCard.Open {
 		return m, nil
 	}
-	if !w.Found {
+	if IssueRefusal(*issue, OpenAgentCardAction) != "" && !w.Found {
 		return refuseClosedAgentCard(m, *issue)
 	}
-	return showAgentCard(m, *issue, true)
+	return showAgentCard(m, *issue, current && w.Found)
 }
 
 // askStartedWorktree reads the Issue worktree after a start; the branch the start made is the one to look for, since the Issue's
@@ -203,12 +239,17 @@ func removeIssueWorktree(m Model) (Model, []Cmd) {
 	return m, nil
 }
 
-// confirmWorktreeRemoval sends the removal the question asked about, and closes the card as Stop does.
+// confirmWorktreeRemoval sends the removal the question asked about, and closes the card as Stop does. An agent may have started in the
+// worktree while the question was open, so the refusal is asked again.
 func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
 	w, ok := m.AgentCardWorktree()
 	issue := m.issueByUID(m.AgentCard.IssueUID)
 	if !ok || issue == nil {
 		return m, nil
+	}
+	if reason := m.worktreeRefusal(); reason != "" {
+		m.AgentCard = AgentCardState{}
+		return m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason)), nil
 	}
 	m.AgentCard = AgentCardState{}
 	m = m.say(Progress("Removing", "worktree "+w.Branch))

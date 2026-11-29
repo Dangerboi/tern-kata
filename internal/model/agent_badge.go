@@ -326,17 +326,18 @@ func (m Model) keepFresh(answer []AgentEntry, seq int64) ([]AgentEntry, Model) {
 }
 
 func agentsRefreshed(m Model, msg AgentsRefreshed) (Model, []Cmd) {
-	freed := false
+	freed, left := false, false
 	if msg.Err == nil {
 		var next []AgentEntry
 		next, m = m.keepFresh(msg.Agents, msg.Seq)
-		freed = m.freesTeamPlace(next)
+		freed, left = m.freesTeamPlace(next), m.cardAgentLeft(next)
 		m = m.noteGoneAgents(next)
 		m.AgentMapping = next
 		m.Agents = m.Agents.trimmed(m.agentMapped)
 	}
 	m.Agents.inFlight = false
 	m, raised := raiseAgentAttention(m, false)
+	m, raised = askWorktreeAfterLeft(m, left, raised)
 	if freed {
 		var driven []Cmd
 		m, driven = driveTeams(m, false)

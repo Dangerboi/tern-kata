@@ -166,7 +166,7 @@ func TestWOnAClosedIssueOpensTheCardOnlyWhenItStillHasAWorktree(t *testing.T) {
 			t.Errorf("%s on a closed Issue: cmds %#v, notice %q; want a refusal", chord, cmds, after.Notice)
 		}
 	}
-	for _, action := range []model.Action{model.AgentCardMessage, model.AgentCardQuickReply, model.AgentCardSplit, model.AgentCardWorktreeBackground, model.AgentCardTeam} {
+	for _, action := range []model.Action{model.AgentCardSplit, model.AgentCardWorktreeBackground, model.AgentCardTeam} {
 		if got := opened.AgentCardUnavailable(action); got != model.ClosedIssueRefusal {
 			t.Errorf("%s on a closed Issue: %q, want the closed refusal", action, got)
 		}
@@ -210,5 +210,85 @@ func TestTheSelectedAgentsFactsShowItsWorktree(t *testing.T) {
 		if f.Label == "Worktree" {
 			t.Errorf("an agent in the shared checkout has a Worktree fact: %+v", f)
 		}
+	}
+}
+
+func TestAnAgentThatStillRunsOnAClosedIssueCanBeMessagedAsOnAnOpenOne(t *testing.T) {
+	closed := closedCard(t)
+	open := closedModel()
+	open.Issues[0].Status = "open"
+	opened, _ := press(open, "w")
+	for _, action := range []model.Action{model.AgentCardMessage, model.AgentCardQuickReply} {
+		if got, want := closed.AgentCardUnavailable(action), opened.AgentCardUnavailable(action); got != want || got == model.ClosedIssueRefusal {
+			t.Errorf("%s on a closed Issue: %q, on an open one %q", action, got, want)
+		}
+	}
+}
+
+func TestAStartsWorktreeReadDoesNotCancelAPendingWOnAClosedIssue(t *testing.T) {
+	asked, cmds := press(closedModel(), "w")
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	// A start's own read of the Issue worktree supersedes the one the shared numbering holds.
+	asked, _ = model.Update(asked, model.AgentStarted{Entry: model.AgentEntry{IssueUID: "a", Block: "2", Branch: "omp/ab12-a"}})
+	after, _ := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Worktree: gitWorktree})
+	if after.TopCard() != model.CardAgent {
+		t.Errorf("w ended with card %v, toast %+v; want the card", after.TopCard(), after.Toast)
+	}
+	none, cmds := press(closedModel(), "w")
+	ask, _ = agentCmd[model.ReadIssueWorktree](cmds)
+	none, _ = model.Update(none, model.AgentStarted{Entry: model.AgentEntry{IssueUID: "a", Block: "2", Branch: "omp/ab12-a"}})
+	none, _ = model.Update(none, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a"})
+	if none.TopCard() == model.CardAgent || none.Toast == nil {
+		t.Errorf("w on a closed Issue with no worktree ended with card %v, toast %+v; want the toast", none.TopCard(), none.Toast)
+	}
+}
+
+func TestALateAnswerToWOpensTheCardOfAReopenedIssueAndIsDroppedWhenAnotherCardIsOpen(t *testing.T) {
+	asked, cmds := press(closedModel(), "w")
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	reopened := asked
+	reopened.Issues = append([]model.Issue(nil), asked.Issues...)
+	reopened.Issues[0].Status = "open"
+	after, _ := model.Update(reopened, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a"})
+	if after.TopCard() != model.CardAgent || after.Toast != nil {
+		t.Errorf("a reopened Issue: card %v, toast %+v; want the card and no toast", after.TopCard(), after.Toast)
+	}
+	busy := asked
+	busy.AgentCard.Open, busy.AgentCard.IssueUID = true, "b"
+	dropped, _ := model.Update(busy, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Worktree: gitWorktree})
+	if dropped.AgentCard.IssueUID != "b" || dropped.Toast != nil {
+		t.Errorf("another card open: card on %q, toast %+v; want the answer dropped", dropped.AgentCard.IssueUID, dropped.Toast)
+	}
+}
+
+func TestTheRemovalAsksAgainWhetherAnAgentRunsInTheWorktreeWhenYIsPressed(t *testing.T) {
+	m := worktreeCard(gitWorktree)
+	asking, _ := press(m, "shift+w")
+	if asking.CurrentMode() != model.ModeAgentCardWorktreeRemove {
+		t.Fatal("shift+w did not ask")
+	}
+	asking.AgentMapping = []model.AgentEntry{{IssueUID: "a", Block: "5", Worktree: gitWorktree.Path, Branch: gitWorktree.Branch, Backend: "git"}}
+	after, cmds := press(asking, "y")
+	if _, removed := agentCmd[model.RemoveIssueWorktree](cmds); removed || after.Notice == "" {
+		t.Errorf("cmds %#v, notice %q; want a refusal, no removal", cmds, after.Notice)
+	}
+}
+
+func TestTheCardAsksForTheWorktreeAgainWhenAnAgentOfItsIssueGoes(t *testing.T) {
+	m := worktreeCard(gitWorktree, model.AgentEntry{IssueUID: "a", Block: "5", Worktree: gitWorktree.Path, Branch: gitWorktree.Branch, Backend: "git"})
+	_, cmds := model.Update(m, model.AgentsRefreshed{Agents: nil})
+	if _, asked := agentCmd[model.ReadIssueWorktree](cmds); !asked {
+		t.Errorf("a refresh that lost the agent: cmds %#v, want a worktree read", cmds)
+	}
+	_, cmds = model.Update(m, model.AgentClosed{Block: "5", Agents: nil})
+	if _, asked := agentCmd[model.ReadIssueWorktree](cmds); !asked {
+		t.Errorf("a close: cmds %#v, want a worktree read", cmds)
+	}
+}
+
+func TestTheWorktreeLineNamesARebaseInProgress(t *testing.T) {
+	w := model.IssueWorktree{Found: true, Backend: "git", Branch: "omp/ab12-a", State: "rebasing", Uncommitted: true}
+	if got := model.IssueWorktreeText(w); got != "worktree omp/ab12-a · git · rebasing · uncommitted changes" {
+		t.Errorf("line %q", got)
 	}
 }

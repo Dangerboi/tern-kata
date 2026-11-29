@@ -44,6 +44,18 @@ func RemoteHostOn(metadata map[string]any, hostID string) string {
 	return ""
 }
 
+// RemoteBranchesOn is the branches the Agent records another host published on an Issue with this metadata name; none when hostID is
+// not known.
+func RemoteBranchesOn(metadata map[string]any, hostID string) []string {
+	var branches []string
+	for _, r := range remoteAgentsIn(metadata, hostID) {
+		if r.Branch != "" {
+			branches = append(branches, r.Branch)
+		}
+	}
+	return branches
+}
+
 func (m Model) RemoteAgents(issueUID string) []RemoteAgent {
 	issue := m.issueByUID(issueUID)
 	if issue == nil {

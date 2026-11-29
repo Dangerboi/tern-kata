@@ -77,7 +77,7 @@ func TestIssueRowMenuListsTheKeysActionsAndDisablesWhatCannotRun(t *testing.T) {
 			{"Owner…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "a"), "", []string{"A"}},
 			{"Labels…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "+"), "", []string{"+"}},
 			{"Move to Project…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "shift+m"), "", []string{"Shift+M"}},
-			{"Agents…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "w"), model.ClosedIssueRefusal, []string{"W"}},
+			{"Agents…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "w"), "", []string{"W"}},
 			{"New child…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "shift+n"), "", []string{"Shift+N"}},
 		}},
 	}

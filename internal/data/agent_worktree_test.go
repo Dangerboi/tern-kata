@@ -316,7 +316,8 @@ func TestAWorktreeDirOfAgentTomlReplacesTheFolderBesideTheCheckoutAndTheProjects
 	plainRoute(t)
 	top, project := t.TempDir(), t.TempDir()
 	for name, c := range map[string]struct{ toml, folder string }{
-		"top level": {"worktree_dir = '" + top + "'\n", top},
+		// The top-level folder is shared by Projects: each repository gets a folder of its own in it.
+		"top level": {"worktree_dir = '" + top + "'\n", filepath.Join(top, "demo")},
 		"a Project": {"worktree_dir = '" + top + "'\n[projects.demo]\nworktree_dir = '" + project + "'\n", project},
 	} {
 		g, dirs := agentGateway(t)
@@ -444,6 +445,18 @@ func madeWorktree(t *testing.T) (g *Gateway, repo, path string) {
 	return g, repo, started.Entry.Worktree
 }
 
+// agentsExited empties agents.json: the agents of this host have exited, so nothing runs in their worktrees.
+func agentsExited(t *testing.T, g *Gateway) {
+	t.Helper()
+	file, err := g.agentsFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateAgents(file, func([]model.AgentEntry) []model.AgentEntry { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func readWorktree(t *testing.T, g *Gateway, repo, branch string) model.IssueWorktreeRead {
 	t.Helper()
 	return as[model.IssueWorktreeRead](t, run(t, g, model.ReadIssueWorktree{Request: 4, IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: branch}))
@@ -480,6 +493,7 @@ func TestTheStatusReadAnswersNoWorktreeForAnIssueWithoutOne(t *testing.T) {
 
 func TestTheRemovalRemovesTheWorktreeAndItsMergedBranch(t *testing.T) {
 	g, repo, path := madeWorktree(t)
+	agentsExited(t, g)
 	got := as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", IssueRef: "demo#ab12", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
 	if got.Err != nil || got.BranchKept || got.Branch != worktreeBranch || got.IssueRef != "demo#ab12" {
 		t.Fatalf("removal %+v", got)
@@ -491,6 +505,7 @@ func TestTheRemovalRemovesTheWorktreeAndItsMergedBranch(t *testing.T) {
 
 func TestTheRemovalKeepsAnUnmergedBranchAndRefusesADirtyTree(t *testing.T) {
 	g, repo, path := madeWorktree(t)
+	agentsExited(t, g)
 	remove := func() model.IssueWorktreeRemoved {
 		return as[model.IssueWorktreeRemoved](t, run(t, g, model.RemoveIssueWorktree{IssueUID: "U1", ProjectName: "demo", Workspace: repo, WorkBranch: worktreeBranch}))
 	}
@@ -566,18 +581,19 @@ func TestAPlainStartWithoutAWorktreeOnThisHostRunsInTheSharedCheckoutAndChangesN
 	}
 }
 
-func TestAnIssueWithNoWorkBranchStartsPlainAgentsInTheSharedCheckoutEvenWhenAWorktreeExists(t *testing.T) {
+func TestAPlainStartOnAnIssueWithNoWorkBranchStartsInTheWorktreeFoundByTheNameAStartWouldGiveIt(t *testing.T) {
 	plainRoute(t)
 	g, _ := agentGateway(t)
 	repo := worktreeRepo(t)
 	ternScript(g, splitReplies())
-	if first := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); first.Err != nil {
+	first := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+	if first.Err != nil {
 		t.Fatal(first.Err)
 	}
 	plain := worktreeStart(repo)
 	plain.Worktree = false
-	if got := as[model.AgentStarted](t, run(t, g, plain)); got.Err != nil || got.Entry.Worktree != "" {
-		t.Errorf("start: %+v", got)
+	if got := as[model.AgentStarted](t, run(t, g, plain)); got.Err != nil || got.Entry.Worktree != first.Entry.Worktree {
+		t.Errorf("start: %+v, want the worktree %q", got, first.Entry.Worktree)
 	}
 }
 
@@ -588,7 +604,7 @@ func TestAShiftStartForABranchOnlyAnotherHostHasMakesItFreshHereAndSaysSo(t *tes
 	ternScript(g, splitReplies())
 	const elsewhere = "alice/ab12-fix-it-there"
 	cmd := worktreeStart(repo)
-	cmd.WorkBranch = elsewhere
+	cmd.WorkBranch, cmd.RemoteBranches = elsewhere, []string{elsewhere}
 	got := as[model.AgentStarted](t, run(t, g, cmd))
 	if got.Err != nil {
 		t.Fatal(got.Err)

@@ -27,11 +27,22 @@ type Request struct {
 	// the Issue's.
 	WorkBranch string
 	// WorktreeDir is agent.toml's worktree_dir, an absolute folder that replaces `<primary checkout>-worktrees` beside the primary
-	// checkout; "" for the default.
-	WorktreeDir string
+	// checkout; "" for the default. WorktreeDirShared says it is the top-level one, which Projects share: git worktrees then go in a
+	// folder of the primary checkout's name inside it.
+	WorktreeDir       string
+	WorktreeDirShared bool
 	// GitOnly is agent.toml's `isolation = "worktree"`: a worktree this start makes is a git one even where ovnfs is on the PATH. A
 	// worktree the Issue has already, of either kind, is used as it is.
 	GitOnly bool
+}
+
+// branch is the Issue's branch: its `work.branch`, else the derived name a start would give it (the same inputs a start has);
+// "" when there is neither.
+func (r Request) branch() string {
+	if r.WorkBranch != "" || r.ShortID == "" {
+		return r.WorkBranch
+	}
+	return DerivedBranch(r.Teammate, r.ShortID, r.Title)
 }
 
 // Result is the Issue worktree a start uses.
@@ -43,14 +54,16 @@ type Result struct {
 	Branch         string
 	// Name is the name of the ovnfs checkout, "" for a git worktree.
 	Name string
-	// Upstream is the branch the Issue's checkout had checked out; Branch tracks it. Checkout is the folder that has it checked
-	// out, the top of the Issue's checkout.
+	// Upstream is the branch Branch tracks, which a worktree for a branch that tracked none sets to the branch the Issue's checkout
+	// had checked out. Checkout is the folder that has the branch the Issue's worktree was taken from checked out, the top of the
+	// Issue's checkout.
 	Upstream, Checkout string
 	// Made says this start made the worktree; BranchMade says it made the branch too (Made with a branch that existed before is
 	// false for it).
 	Made, BranchMade bool
-	// BranchElsewhere says the branch is new on this host although the Issue's work.branch named it: the work happened on another host.
-	BranchElsewhere bool
+	// BranchRemade says the branch is new on this host although the Issue's work.branch named it: it was deleted here (a removal, by
+	// hand) or the work happened on another host.
+	BranchRemade bool
 	// OvnfsName is the name of the ovnfs checkout that Checkout is itself, "" when it is not one; OvnfsFolder is the folder that checkout
 	// was made from, "" when ovnfs could not say. The merge lands in the ovnfs checkout and `ovnfs land` takes it on to the folder.
 	OvnfsName, OvnfsFolder string
@@ -64,11 +77,11 @@ type Backend interface {
 	// Check says whether Ensure could host a worktree for req.Dir, with the reason when it cannot (a detached HEAD, a folder outside git, no
 	// git). It changes nothing.
 	Check(ctx context.Context, req Request) error
-	// Find is the Issue worktree on this host that has req.WorkBranch checked out. It changes nothing, and answers false for anything it
-	// cannot read, so a start that wanted no worktree is never refused for one.
+	// Find is the Issue worktree on this host that has the Issue's branch (req.WorkBranch, else the derived name) checked out. It changes
+	// nothing, and answers false for anything it cannot read, so a start that wanted no worktree is never refused for one.
 	Find(ctx context.Context, req Request) (Result, bool)
-	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It
-	// forces, for a worktree this start made holds nothing of anyone's.
+	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It never
+	// forces: a worktree that holds anything but this start's own copies of the binding files, and a branch with commits, stay.
 	Undo(ctx context.Context, r Result) error
 	// Status reads the Issue worktree req names, found as Ensure finds it; found is false when the Issue has none here.
 	Status(ctx context.Context, req Lookup) (status Status, found bool, err error)
@@ -85,22 +98,37 @@ type Backend interface {
 // ErrNoWorktree says the Issue has no worktree on this host.
 var ErrNoWorktree = errors.New("the Issue has no worktree on this host")
 
+// CheckoutError is a refusal that belongs to the Issue's checkout, not to one Issue: the folder is not in a git repository or has no
+// branch checked out, git is missing, ovnfs does not answer. The next Issue's start in the same checkout would fail the same way.
+type CheckoutError struct{ Err error }
+
+func (e CheckoutError) Error() string { return e.Err.Error() }
+func (e CheckoutError) Unwrap() error { return e.Err }
+
 // Lookup names the Issue worktree to read or remove: Dir is the Issue's checkout (or a folder in it) and WorkBranch the Issue's
-// `work.branch`, which finds it. An empty WorkBranch finds none.
+// `work.branch`, which finds it. With no WorkBranch, Derived, the name a start would give the Issue's branch, finds it ("" finds none).
 type Lookup struct {
-	Dir, WorkBranch string
+	Dir, WorkBranch, Derived string
 	// Project is the Issue's Project's name, which finds an ovnfs checkout by its name; "" when the caller has only the worktree's folder
 	// in Dir, which finds one by its path.
 	Project string
 }
 
+func (l Lookup) branch() string {
+	if l.WorkBranch != "" {
+		return l.WorkBranch
+	}
+	return l.Derived
+}
+
 // Status is what the Agent card says of an Issue worktree. Ahead counts the commits the branch has that its upstream lacks;
 // Merged says the branch is an ancestor of its upstream, so nothing is lost when it goes. Both stay zero when the branch has no
-// upstream to compare with.
+// upstream to compare with. State is "rebasing" while a rebase of the branch is in progress in the worktree and "detached" for a
+// worktree on a detached HEAD found by its folder; "" otherwise.
 type Status struct {
-	Backend, Path, Branch, Upstream string
-	Ahead                           int
-	Uncommitted, Merged             bool
+	Backend, Path, Branch, Upstream, State string
+	Ahead                                  int
+	Uncommitted, Merged                    bool
 }
 
 // Removed is the outcome of a Remove that took the worktree's folder away. BranchKept says the branch stayed because it is not
@@ -139,3 +167,6 @@ func slugOf(title string, limit int) string {
 	}
 	return slug
 }
+
+// SamePath says a and b are one folder: the same path once symbolic links are resolved, which is how the module records every path.
+func SamePath(a, b string) bool { return samePath(a, b) }
