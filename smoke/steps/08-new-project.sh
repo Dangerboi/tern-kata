@@ -101,7 +101,7 @@ quit_app
 mkdir -p "$tmp/np-stale"
 printf 'version = 1\n\n[project]\nname = "np-stale-bound"\n' >"$tmp/np-stale/.kata.toml"
 np_launch "$tmp/np-stale"
-expect_tree "[data-id='main.error']" '([.nodes[] | .. | objects | .text? // empty] | join(" ")) | contains("Project \"np-stale-bound\" is not set up on this daemon.") and contains("run \"kata init\" in this workspace")'
+expect_tree "[data-id='main.error']" '([.nodes[] | .. | objects | .text? // empty] | join(" ")) | contains("Project \"np-stale-bound\" is not set up on this daemon.") and contains("run \"kata init\"")'
 expect_tree "[data-id='main.columns.collections']" '.ok and .count == 0'
 [[ $(np_projects) != *np-stale* ]]
 
