@@ -123,7 +123,7 @@ func agentLayer(m model.Model) tern.Element {
 		}))
 	case model.ModeAgentCardWorktreeRemove:
 		return ui.Nodes(popup(head("Remove worktree", ui.SizeMD, nil), []tern.Element{
-			confirmQuestion("worktree-ask", "Remove worktree "+worktreeBranch(m)+"?", "The folder goes with git's plain remove; a tree with uncommitted changes stays, and an unmerged branch is kept."),
+			confirmQuestion("worktree-ask", "Remove worktree "+worktreeBranch(m)+"?", worktreeRemoveDetail(m)),
 			confirmFoot(cardButton("worktree-yes", model.ModeAgentCardWorktreeRemove, model.AgentCardWorktreeRemoveConfirm, "Remove", false), exitButton("worktree-keep", model.ModeAgentCardWorktreeRemove, model.AgentCardWorktreeRemoveKeep, "Cancel"), true),
 		}))
 	case model.ModeAgentCardTeam:
@@ -272,6 +272,14 @@ func worktreeBranch(m model.Model) string {
 		return w.Branch
 	}
 	return "this worktree"
+}
+
+// worktreeRemoveDetail says what removing the Issue worktree does, in the words of its backend.
+func worktreeRemoveDetail(m model.Model) string {
+	if w, ok := m.AgentCardWorktree(); ok && w.Backend == "ovnfs" {
+		return "The checkout goes with ovnfs's plain remove; it is refused while it has uncommitted changes or commits not landed."
+	}
+	return "The folder goes with git's plain remove; a tree with uncommitted changes stays, and an unmerged branch is kept."
 }
 
 func agentForgetQuestion(m model.Model) string {

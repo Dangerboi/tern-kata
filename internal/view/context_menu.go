@@ -99,7 +99,13 @@ func menuEntries(lines []menuLine) []ui.MenuEntry {
 // issueLines are the rows of an Issue's own menu: Reopen only for a closed Issue.
 func (k contextMenuKeys) issueLines(issue model.Issue) []menuLine {
 	closed := model.IsClosed(issue)
-	return k.lines(issue.UID, "", func(action model.Action) string { return model.IssueRefusal(issue, action) },
+	return k.lines(issue.UID, "", func(action model.Action) string {
+		if action == model.OpenAgentCardAction {
+			// The row acts as `w`, which asks for the Issue's worktree before it refuses a closed Issue.
+			return ""
+		}
+		return model.IssueRefusal(issue, action)
+	},
 		func(action model.Action) bool { return action == model.ReopenAction && !closed })
 }
 

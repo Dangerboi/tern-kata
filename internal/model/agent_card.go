@@ -349,11 +349,6 @@ func (m Model) AgentCardUnavailable(action Action) string {
 			return "That agent is already in the background."
 		}
 	case AgentCardMessage, AgentCardQuickReply:
-		if issue := m.issueByUID(m.AgentCard.IssueUID); issue != nil {
-			if reason := IssueRefusal(*issue, action); reason != "" {
-				return reason
-			}
-		}
 		if isRemote {
 			return m.remoteMessageRefusal(remote)
 		}
@@ -454,8 +449,9 @@ type AgentCardFact struct {
 }
 
 // AgentCardFacts are the facts the card shows for the agent in block, each only when there is something to say: the session's
-// model, tool calls, current tool and cost under Session, and the first line of the agent's last message under Last message. An
-// agent whose session is not read yet, or is not omp, has no Session row; the card's disabled buttons say why.
+// model, tool calls, current tool and cost under Session, the folder and backend of its Issue worktree under Worktree, and the first
+// line of the agent's last message under Last message. An agent whose session is not read yet, or is not omp, has no Session row; the
+// card's disabled buttons say why.
 func (m Model) AgentCardFacts(block string) []AgentCardFact {
 	var facts []AgentCardFact
 	if s, ok := m.AgentSessionFor(block); ok {

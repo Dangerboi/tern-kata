@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // Auto is the Backend the gateway holds: it makes an ovnfs checkout when ovnfs is on the PATH and the start does not force git, and a
@@ -17,30 +18,80 @@ type Auto struct {
 
 func (a Auto) preferOvnfs(req Request) bool { return !req.GitOnly && a.OnPath() }
 
-func (a Auto) Check(ctx context.Context, req Request) error { return a.Git.Check(ctx, req) }
+// Check is the refusal of the backend a start with req would use: the checkout must host a worktree and, where ovnfs is chosen, ovnfs
+// must answer.
+func (a Auto) Check(ctx context.Context, req Request) error {
+	if a.preferOvnfs(req) {
+		return a.Ovnfs.Check(ctx, req)
+	}
+	return a.Git.Check(ctx, req)
+}
+
+// nested adds to r what is known of an Issue checkout that is itself an ovnfs checkout: its git config holds `ovnfs.checkout`, the
+// checkout's name, and `ovnfs ls` lists the folder it was made from. Neither is an error: the note that uses them only gets shorter.
+func (a Auto) nested(ctx context.Context, r Result) Result {
+	name, err := a.Git.out(ctx, r.Checkout, "config", "--local", "--get", "ovnfs.checkout")
+	if err != nil || strings.TrimSpace(name) == "" {
+		return r
+	}
+	r.OvnfsName = strings.TrimSpace(name)
+	// ovnfs need not be on the PATH now (the checkout was made earlier): the listing then fails and the note names no folder.
+	all, err := a.Ovnfs.list(ctx)
+	if err != nil {
+		return r
+	}
+	for _, c := range all {
+		if c.Name == r.OvnfsName {
+			r.OvnfsFolder = c.Source
+			break
+		}
+	}
+	return r
+}
 
 func (a Auto) Find(ctx context.Context, req Request) (Result, bool) {
 	if a.OnPath() {
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
-			return found, true
+			return a.nested(ctx, found), true
 		}
 	}
-	return a.Git.Find(ctx, req)
+	found, ok := a.Git.Find(ctx, req)
+	if !ok {
+		return Result{}, false
+	}
+	return a.nested(ctx, found), true
 }
 
 func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
-	if !a.preferOvnfs(req) {
-		if a.OnPath() {
-			if found, ok := a.Ovnfs.Find(ctx, req); ok {
-				return found, nil
-			}
+	var (
+		made Result
+		err  error
+	)
+	switch {
+	case !a.preferOvnfs(req):
+		if found, ok := a.ovnfsFind(ctx, req); ok {
+			made = found
+		} else {
+			made, err = a.Git.Ensure(ctx, req)
 		}
-		return a.Git.Ensure(ctx, req)
+	default:
+		if found, ok := a.Git.Find(ctx, req); ok {
+			made = found
+		} else {
+			made, err = a.Ovnfs.Ensure(ctx, req)
+		}
 	}
-	if found, ok := a.Git.Find(ctx, req); ok {
-		return found, nil
+	if err != nil {
+		return Result{}, err
 	}
-	return a.Ovnfs.Ensure(ctx, req)
+	return a.nested(ctx, made), nil
+}
+
+func (a Auto) ovnfsFind(ctx context.Context, req Request) (Result, bool) {
+	if !a.OnPath() {
+		return Result{}, false
+	}
+	return a.Ovnfs.Find(ctx, req)
 }
 
 func (a Auto) Undo(ctx context.Context, r Result) error {
@@ -71,7 +122,7 @@ func orGit(lookupErr, err error) error {
 func (a Auto) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	c, found, lookupErr := a.ovnfsCheckout(ctx, req)
 	if found {
-		status, err := a.Ovnfs.state(ctx, c, req.WorkBranch)
+		status, err := a.Ovnfs.state(ctx, c, req.branch())
 		return status, err == nil, err
 	}
 	status, found, err := a.Git.Status(ctx, req)
@@ -84,7 +135,7 @@ func (a Auto) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 func (a Auto) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	c, found, lookupErr := a.ovnfsCheckout(ctx, req)
 	if found {
-		status, err := a.Ovnfs.state(ctx, c, req.WorkBranch)
+		status, err := a.Ovnfs.state(ctx, c, req.branch())
 		if err != nil {
 			return Removed{}, err
 		}
@@ -94,14 +145,19 @@ func (a Auto) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	return removed, orGit(lookupErr, err)
 }
 
+// RemoveIfDone takes req.Dir as the worktree's own folder (an agent's recorded one): an ovnfs checkout is found by its path, a git
+// worktree through its repository.
 func (a Auto) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
-	c, found, lookupErr := a.ovnfsCheckout(ctx, req)
-	if found {
-		return a.Ovnfs.finish(ctx, c, req.WorkBranch)
+	if a.OnPath() {
+		c, found, lookupErr := a.Ovnfs.resolveFolder(ctx, req)
+		if found {
+			return a.Ovnfs.finish(ctx, c, req.branch())
+		}
+		done, err := a.Git.RemoveIfDone(ctx, req)
+		if err == nil && !done {
+			err = lookupErr
+		}
+		return done, err
 	}
-	done, err := a.Git.RemoveIfDone(ctx, req)
-	if err == nil && !done {
-		err = lookupErr
-	}
-	return done, err
+	return a.Git.RemoveIfDone(ctx, req)
 }

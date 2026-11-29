@@ -44,7 +44,8 @@ type AgentConfig struct {
 	Host string `toml:"host"`
 	// MessageFrom lists the actors, besides the agent's own, whose messages the agent acts on; unset and empty are none.
 	MessageFrom []string `toml:"message_from"`
-	// WorktreeDir is where git worktrees go, an absolute folder; unset is `<primary checkout>-worktrees` beside the primary checkout.
+	// WorktreeDir is where git worktrees go, an absolute folder, with a folder per repository inside it; unset is `<primary checkout>-worktrees`
+	// beside the primary checkout. A Project's own WorktreeDir holds them directly.
 	WorktreeDir string `toml:"worktree_dir"`
 	// Isolation is `auto` (the default) or `worktree`; see AgentSettings.GitWorktrees.
 	Isolation string                  `toml:"isolation"`
@@ -197,14 +198,16 @@ type AgentSettings struct {
 	Checkout        string
 	ForwardComments bool
 	MessageFrom     []string
-	// WorktreeDir is "" for the default folder beside the primary checkout.
-	WorktreeDir string
+	// WorktreeDir is "" for the default folder beside the primary checkout. WorktreeDirShared says it is the top-level folder, which
+	// every Project shares, rather than one a Project names for itself: its worktrees go in a folder per repository inside it.
+	WorktreeDir       string
+	WorktreeDirShared bool
 	// GitWorktrees is `isolation = "worktree"`: a new Issue worktree is a git one even where ovnfs is on the PATH.
 	GitWorktrees bool
 }
 
 func (c AgentConfig) For(project string) AgentSettings {
-	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom, WorktreeDir: c.WorktreeDir, GitWorktrees: c.Isolation == IsolationWorktree}
+	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom, WorktreeDir: c.WorktreeDir, WorktreeDirShared: c.WorktreeDir != "", GitWorktrees: c.Isolation == IsolationWorktree}
 	if p, ok := c.Projects[project]; ok {
 		if p.Actor != "" {
 			s.Actor = p.Actor
@@ -217,7 +220,7 @@ func (c AgentConfig) For(project string) AgentSettings {
 		}
 		s.Checkout = p.Checkout
 		if p.WorktreeDir != "" {
-			s.WorktreeDir = p.WorktreeDir
+			s.WorktreeDir, s.WorktreeDirShared = p.WorktreeDir, false
 		}
 		if p.Isolation != "" {
 			s.GitWorktrees = p.Isolation == IsolationWorktree

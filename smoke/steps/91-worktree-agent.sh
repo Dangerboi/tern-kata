@@ -1,7 +1,8 @@
 # w then Shift+G on an Issue whose workspace is a git repository starts a Background agent in the Issue worktree: a git linked
 # worktree beside the repository on the branch omp/<short id>-<title slug>, tracking the repository's branch, with the kata binding
 # copied into it. The agent's block runs with the worktree as its working directory, the Notice says where it started, agents.json
-# holds the worktree, branch and backend, the Issue carries work.branch, and the Agent card's row for the agent ends with the branch.
+# holds the worktree, branch and backend, the Issue carries work.branch, and the Agent card's row for the agent ends with the branch
+# and its worktree line names the branch and the backend. agent.toml's `isolation = "worktree"` forces git, whatever is on the Tern PATH.
 # A stand-in script from agent.toml's `command` plays omp (only the block's command line and working directory are checked), and the
 # Pane's blocks live on a session daemon of the step's own, as in the Background agent step (77) (its header says why).
 wa_root="$tmp/worktree-agent"
@@ -11,7 +12,8 @@ wa_state="$tmp/wa-state"
 wa_sock="$tmp/wa-daemon.sock"
 wa_standin="$tmp/wa-omp"
 mkdir -p "$wa_repo" "$wa_config/tern-kata" "$wa_state"
-printf 'name = "omp"\ncommand = ["%s"]\n' "$wa_standin" >"$wa_config/tern-kata/agent.toml"
+# isolation = "worktree" keeps the step on git worktrees on a host whose Tern PATH has ovnfs, which would make an ovnfs checkout.
+printf 'name = "omp"\nisolation = "worktree"\ncommand = ["%s"]\n' "$wa_standin" >"$wa_config/tern-kata/agent.toml"
 printf '#!/bin/sh\ntrap "kill \\$!" TERM\nsleep 600 &\nwait\n' >"$wa_standin"
 chmod +x "$wa_standin"
 wa_git() { git -C "$wa_repo" -c user.name=Smoke -c user.email=smoke@example.invalid -c commit.gpgsign=false "$@"; }
@@ -79,6 +81,8 @@ jq -e --arg path "$wa_path" --arg branch "$wa_branch" '.agents | length == 1 and
 ctl key w
 expect_tree "[data-id^='layer.agent']" '.ok and .count >= 1'
 expect_tree "[data-id^='layer.agent.list']" '.ok and (.nodes | map(.text) | join(" ") | contains(" · '"$wa_branch"'"))'
+# The card's worktree line names the branch and the backend.
+expect_tree "[data-id='layer.agent.worktree']" '.ok and .count == 1 and (.nodes[0].text | contains("worktree '"$wa_branch"'") and contains("git"))'
 ctl key Escape
 expect_tree "[data-id^='layer.agent']" '.ok and .count == 0'
 quit_app

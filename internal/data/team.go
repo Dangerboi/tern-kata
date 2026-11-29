@@ -136,7 +136,7 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 		if err != nil {
 			return failed(err)
 		}
-		if err := g.worktrees.Check(ctx, worktree.Request{Dir: dir}); err != nil {
+		if err := g.worktrees.Check(ctx, worktree.Request{Dir: dir, GitOnly: settings.GitWorktrees}); err != nil {
 			return failed(fmt.Errorf("worktree mode needs a checkout that can host worktrees: %w", err))
 		}
 	}
@@ -389,6 +389,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			ProjectID: c.ProjectID, ProjectName: t.Project, PaneBlock: cmd.PaneBlock, Actor: cmd.Actor, Coordinator: t.CoordinatorAddress,
 			Role: model.TeamRole{Parent: t.ParentRef, Worktree: t.Worktree}, Worktree: t.Worktree}
 		start.WorkBranch, _ = c.Metadata[model.WorkBranchKey].(string)
+		start.RemoteBranches = model.RemoteBranchesOn(c.Metadata, hostID)
 		if cmd.BoundProjectID == t.ProjectID {
 			start.Workspace = cmd.Workspace
 		}
@@ -398,8 +399,9 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			out.Failures = append(out.Failures, fmt.Sprintf("Cannot start an agent on %s for the team on %s: %s", c.QualifiedID, t.ParentRef, started.Err))
 			// The claim stays: it expires after model.TeamPendingMaxAge, so a failing start is not retried on every event.
 			if _, refused := errors.AsType[worktreeRefusal](started.Err); refused {
-				// The checkout cannot host the child's worktree, nor the next child's: pause the team instead of failing child after child. A team that
-				// stopped or ended meanwhile is left as it is.
+				// The checkout cannot host any child's worktree (a detached HEAD, not git, git or ovnfs failing): pause the team instead of
+				// failing child after child. A refusal that belongs to this child alone (its branch name, a folder in its way) is its failure
+				// and the drive goes on to the next. A team that stopped or ended meanwhile is left as it is.
 				if _, err := writeTeamPaused(teamsFile, t.ParentUID, true); err != nil && !errors.As(err, new(teamRefused)) {
 					out.Failures = append(out.Failures, fmt.Sprintf("Cannot pause the team on %s: %s", t.ParentRef, err))
 				}

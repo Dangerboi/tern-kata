@@ -24,7 +24,8 @@ const AgentConfigStarter = `# agent.toml: how an agent started from the Agent ca
 # Actors, besides the agent's own, whose messages the agent acts on. No commas or spaces in an actor.
 # message_from = ["dana", "dana-laptop"]
 
-# Where git worktrees go, an absolute path; default is <repository>-worktrees beside the repository.
+# Where git worktrees go, an absolute path; default is <repository>-worktrees beside the repository. A top-level folder holds a
+# folder per repository; a Project's own folder holds the worktrees directly.
 # worktree_dir = "/home/me/worktrees"
 
 # Which kind of Issue worktree a new one is: "auto" (the default) makes an ovnfs checkout when ovnfs is on the PATH and a git worktree

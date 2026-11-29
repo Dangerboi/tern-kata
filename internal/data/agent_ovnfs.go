@@ -2,18 +2,17 @@ package data
 
 import (
 	"context"
-	"encoding/json"
 	"os/exec"
-	"strings"
 	"time"
 
 	"go.kenn.io/kit/consolewindow"
 )
 
 const (
-	// ovnfsTimeout bounds one ovnfs command: opening a checkout of a big folder is the slow one.
+	// ovnfsTimeout bounds one ovnfs command that changes something (`new`, `land`, `rm`): opening a checkout of a big folder is the slow one.
 	ovnfsTimeout = 2 * time.Minute
-	// ovnfsLookupTimeout bounds the ovnfs call that names an ovnfs checkout's folder.
+	// ovnfsLookupTimeout bounds the read-only lookups, `ovnfs ls` and `land --dry-run`, which run on every plain start and every
+	// card: ovnfs not answering must not hold them for as long as a `new`.
 	ovnfsLookupTimeout = 10 * time.Second
 )
 
@@ -30,43 +29,19 @@ func ovnfsOnPath() bool {
 	return err == nil
 }
 
-// ovnfsOutput runs one ovnfs command through the gateway's runner, always with `--json`, under ovnfsTimeout. A failure carries ovnfs's
-// own error text.
-func (g *Gateway) ovnfsOutput(ctx context.Context, args []string) ([]byte, error) {
-	return programCommand(ctx, "ovnfs", g.runOvnfs, ovnfsTimeout, append(args[:len(args):len(args)], "--json"))
+// ovnfsDeadline is the deadline of one ovnfs command: the lookups are short, the commands that change something are not.
+func ovnfsDeadline(args []string) time.Duration {
+	switch {
+	case len(args) > 0 && args[0] == "ls":
+		return ovnfsLookupTimeout
+	case len(args) > 2 && args[0] == "land" && args[2] == "--dry-run":
+		return ovnfsLookupTimeout
+	}
+	return ovnfsTimeout
 }
 
-// nestedOvnfs says whether checkout, the folder an Issue worktree's branch merges into, is itself an ovnfs checkout: its git config
-// holds `ovnfs.checkout`, the checkout's name. folder is the source `ovnfs ls --json` lists for that name, "" when ovnfs is not on the
-// PATH or cannot say. Neither is an error: the note that uses them only gets shorter.
-func (g *Gateway) nestedOvnfs(ctx context.Context, checkout string) (name, folder string) {
-	out, err := projectGit.Output(ctx, checkout, "config", "--local", "--get", "ovnfs.checkout")
-	if err != nil {
-		return "", ""
-	}
-	name = strings.TrimSpace(string(out))
-	if name == "" {
-		return "", ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, ovnfsLookupTimeout)
-	defer cancel()
-	listed, err := g.ovnfsOutput(ctx, []string{"ls"})
-	if err != nil {
-		return name, ""
-	}
-	var ls struct {
-		Checkouts []struct {
-			Name   string `json:"name"`
-			Source string `json:"source"`
-		} `json:"checkouts"`
-	}
-	if json.Unmarshal(listed, &ls) != nil {
-		return name, ""
-	}
-	for _, c := range ls.Checkouts {
-		if c.Name == name {
-			return name, c.Source
-		}
-	}
-	return name, ""
+// ovnfsOutput runs one ovnfs command through the gateway's runner, always with `--json`, under ovnfsDeadline. A failure carries ovnfs's
+// own error text.
+func (g *Gateway) ovnfsOutput(ctx context.Context, args []string) ([]byte, error) {
+	return programCommand(ctx, "ovnfs", g.runOvnfs, ovnfsDeadline(args), append(args[:len(args):len(args)], "--json"))
 }

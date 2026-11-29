@@ -72,7 +72,7 @@ type AgentEntry struct {
 	// Coordinator is the Agent address of the coordinator of the team that started the agent as a child; "" for an agent no team started.
 	Coordinator string `json:"coordinator,omitempty"`
 	// Worktree, Branch and Backend say where an agent started in an Issue worktree works: the worktree folder, its branch and the
-	// backend that made it (git); "" for an agent in the shared checkout and in an entry written before they were kept.
+	// backend that made it (`git` or `ovnfs`); "" for an agent in the shared checkout and in an entry written before they were kept.
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
 	Backend  string `json:"backend,omitempty"`
@@ -113,6 +113,9 @@ type StartAgent struct {
 	// read it, "" when it has none.
 	Worktree   bool
 	WorkBranch string
+	// RemoteBranches are the branches the Agent records of other hosts on the Issue name: evidence that work on the Issue's branch
+	// happened elsewhere.
+	RemoteBranches []string
 }
 
 func (StartAgent) cmd() {}
@@ -155,15 +158,15 @@ const ClosedIssueRefusal = "The Issue is closed."
 // ClosedAlreadyRefusal is why Close is off on a closed Issue; `x` shows it in the Notice's Cannot sentence.
 const ClosedAlreadyRefusal = "The Issue is already closed."
 
-// IssueRefusal is why action cannot run on issue, or "" when it can: the closed-Issue rules that the Notices of `w` and `x`, the
-// Agent card's buttons and the context menu's rows all follow.
+// IssueRefusal is why action cannot run on issue, or "" when it can: the closed-Issue rules that the Notices of `w` and `x` and the
+// Agent card's buttons follow. Messaging an agent that still runs is not refused: closing the Issue does not stop its agents. The
+// context menu's Agents row is not refused either (see OpenAgentCardAction): it asks as `w` does.
 func IssueRefusal(issue Issue, action Action) string {
 	if !IsClosed(issue) {
 		return ""
 	}
 	switch action {
-	case OpenAgentCardAction, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam,
-		AgentCardMessage, AgentCardQuickReply:
+	case OpenAgentCardAction, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam:
 		return ClosedIssueRefusal
 	case OpenClose:
 		return ClosedAlreadyRefusal
@@ -179,8 +182,8 @@ func openAgent(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	if IssueRefusal(*issue, OpenAgentCardAction) != "" {
-		m.IssueWorktrees.opening = issue.UID
 		m, ask := askIssueWorktree(m, *issue, "")
+		m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest = issue.UID, ask.Request
 		return m, []Cmd{ask}
 	}
 	return showAgentCard(m, *issue, false)
@@ -230,6 +233,7 @@ func startAgent(m Model, action Action, placement AgentPlacement, worktree bool)
 		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
 	cmd.Worktree = worktree
 	cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
+	cmd.RemoteBranches = RemoteBranchesOn(issue.Metadata, m.HostID)
 	cmd.Workspace = m.issueWorkspace(*issue)
 	m = m.say(Progress("Starting", "an agent on "+m.RefOf(issue.QualifiedID)))
 	return m, []Cmd{cmd}
@@ -270,11 +274,13 @@ func (m Model) RefOf(qualified string) string {
 
 // agentsPruned takes in the entries even when tern could not be asked: they are the file as read, as a later refresh keeps them.
 func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
+	left := m.cardAgentLeft(msg.Agents)
 	next, m := m.keepFresh(msg.Agents, msg.Seq)
 	m.AgentMapping = next
 	m.agentsPruned = true
 	m.Agents = m.Agents.trimmed(m.agentMapped)
 	m, raised := raiseAgentAttention(m, false)
+	m, raised = askWorktreeAfterLeft(m, left, raised)
 	m, swept := runPendingSweep(m)
 	m, driven := driveTeams(m, false)
 	return m, append(append(raised, swept...), driven...)

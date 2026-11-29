@@ -149,7 +149,7 @@ func agentClosed(m Model, msg AgentClosed) (Model, []Cmd) {
 			m.AgentClose.refused = append(slices.Clone(m.AgentClose.refused), msg.Block)
 		}
 	}
-	freed := m.freesTeamPlace(msg.Agents)
+	freed, left := m.freesTeamPlace(msg.Agents), m.cardAgentLeft(msg.Agents)
 	m = m.noteGoneAgents(msg.Agents)
 	m.AgentMapping = msg.Agents
 	m, raised := raiseAgentAttention(m, false)
@@ -158,7 +158,7 @@ func agentClosed(m Model, msg AgentClosed) (Model, []Cmd) {
 		m, driven = driveTeams(m, false)
 		raised = append(raised, driven...)
 	}
-	return m, raised
+	return askWorktreeAfterLeft(m, left, raised)
 }
 
 // StopAgent is the Agent card's Stop: it closes the agent's block with `tern close` and removes its entry and prompt file, whatever

@@ -324,8 +324,9 @@ func removePrompt(path string) {
 	_ = os.Remove(path + AgentSessionSuffix)
 }
 
-// worktreeRefusal is the error of a start the Issue worktree refused: the checkout cannot host one, or making it failed. A team pauses on it, for the next
-// child would fail the same way.
+// worktreeRefusal is the error of a start the Issue's checkout refused (a worktree.CheckoutError): the checkout cannot host a worktree,
+// whatever Issue asks. A team pauses on it, for the next child would fail the same way; a refusal that belongs to one Issue (its
+// branch name, a folder in its way) is that start's failure alone.
 type worktreeRefusal struct{ error }
 
 func (e worktreeRefusal) Unwrap() error { return e.error }
@@ -361,17 +362,27 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	if err := route.Preflight(dir); err != nil {
 		return failed(err)
 	}
-	// The route is checked on the Issue's checkout, before anything is made: a refused start creates no worktree and no branch.
+	// The route is checked on the Issue's checkout, before anything is made: a refused start creates no worktree and no branch. The
+	// Issue worktree's lock is held from before the worktree is found until the agent's entry is written, so the cleanup after another
+	// agent's exit cannot take it away in between.
+	release, err := lockWorktree(dirs.State, cmp.Or(cmd.WorkBranch, worktree.DerivedBranch(settings.Name, shortIDOf(cmd.IssueRef), cmd.IssueTitle)))
+	if err != nil {
+		return failed(fmt.Errorf("another start or removal is using the Issue's worktree: %w", err))
+	}
+	defer release()
 	var wt *worktree.Result
+	req := worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
+		WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared, GitOnly: settings.GitWorktrees}
 	if cmd.Worktree {
-		made, err := g.worktrees.Ensure(ctx, worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
-			WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, GitOnly: settings.GitWorktrees})
+		made, err := g.worktrees.Ensure(ctx, req)
 		if err != nil {
-			return failed(worktreeRefusal{err})
+			if _, ofCheckout := errors.AsType[worktree.CheckoutError](err); ofCheckout {
+				return failed(worktreeRefusal{err})
+			}
+			return failed(err)
 		}
-		made.OvnfsName, made.OvnfsFolder = g.nestedOvnfs(ctx, made.Checkout)
 		wt, dir = &made, made.StartDir
-	} else if found, ok := g.worktrees.Find(ctx, worktree.Request{Dir: dir, Project: cmd.ProjectName, WorkBranch: cmd.WorkBranch}); ok {
+	} else if found, ok := g.worktrees.Find(ctx, req); ok {
 		// Once an Issue has a worktree on this host every start goes there, so every agent on the Issue sees the work in progress.
 		wt, dir = &found, found.StartDir
 	}
@@ -414,6 +425,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	block, err := g.launchAgent(ctx, cmd, dir, AgentCommandLine(settings.Actor, cmd.IssueRef, messaging, route, settings.Command, promptFile))
 	if err != nil {
+		if _, running := errors.AsType[launchedError](err); running {
+			// The agent runs, in its worktree: the worktree stays.
+			removePrompt(promptFile)
+			return failed(err)
+		}
 		return abort(err)
 	}
 	entry := model.AgentEntry{IssueUID: cmd.IssueUID, IssueRef: cmd.IssueRef, ProjectID: cmd.ProjectID, Block: block, StartedAt: g.now().UTC().Truncate(time.Second),
@@ -432,32 +448,51 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}); err != nil {
 		// An agent without a mapping entry cannot be messaged, focused or closed from the Pane.
 		_, closeErr := g.ternOutput(ctx, ternTimeout, CloseBlockArgs(block))
+		if closeErr != nil {
+			// The agent may run on, in its worktree: the worktree stays.
+			removePrompt(promptFile)
+			return failed(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
+		}
 		return abort(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
 	}
+	// The entry is written: a removal that looks now finds the worktree in use.
+	release()
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
-	if wt != nil && wt.BranchElsewhere {
-		started.Note = "new branch here; " + wt.Branch + " also exists on another host"
+	var notes []string
+	if wt != nil && wt.BranchRemade {
+		if slices.Contains(cmd.RemoteBranches, wt.Branch) {
+			notes = append(notes, "new branch here; "+wt.Branch+" also exists on another host")
+		} else {
+			notes = append(notes, "new branch here; "+wt.Branch+" was not found on this host")
+		}
 	}
 	if wt != nil && wt.Branch != cmd.WorkBranch {
 		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
-			started.Note = strings.Trim(started.Note+"; cannot record its branch: "+err.Error(), "; ")
+			notes = append(notes, "cannot record its branch: "+err.Error())
 		}
 	}
 	if published, err := g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: dirs.State}, agentsFile, entry); err != nil {
-		started.Note = strings.TrimSpace(started.Note + " cannot publish its agent record: " + err.Error())
+		notes = append(notes, "cannot publish its agent record: "+err.Error())
 	} else {
 		started.Entry = published
 	}
 	if entry.Background {
 		if _, err := g.ternOutput(ctx, ternTimeout, RenameAgentArgs(block, cmd.IssueRef)); err != nil {
-			started.Note = strings.TrimSpace(started.Note + " cannot name its tab: " + err.Error())
+			notes = append(notes, "cannot name its tab: "+err.Error())
 		}
 	}
 	if wt != nil && wt.OvnfsName != "" {
-		started.Note = strings.TrimSpace(started.Note + " " + ovnfsNote(*wt))
+		notes = append(notes, ovnfsNote(*wt))
 	}
+	started.Note = strings.Join(notes, "; ")
 	return started
 }
+
+// launchedError is the error of a start whose agent runs but whose block is not known: nothing the agent uses (its prompt file, its
+// worktree) may be taken away, and the person closes it by hand.
+type launchedError struct{ error }
+
+func (e launchedError) Unwrap() error { return e.error }
 
 func (g *Gateway) launchAgent(ctx context.Context, cmd model.StartAgent, dir string, line []string) (string, error) {
 	var out []byte
@@ -473,7 +508,11 @@ func (g *Gateway) launchAgent(ctx context.Context, cmd model.StartAgent, dir str
 	if err != nil {
 		return "", err
 	}
-	return ParseTernBlock(out)
+	block, err := ParseTernBlock(out)
+	if err != nil {
+		return "", launchedError{fmt.Errorf("the agent started but tern did not name its block, so it was not closed: %w", err)}
+	}
+	return block, nil
 }
 
 // shortIDOf is the short id of a qualified ref, `project#short`; a ref with no '#' is its own.
