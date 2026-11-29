@@ -206,8 +206,20 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 	}
 	token, actor := *granted.JSON200.Token, granted.JSON200.Actor
 
-	recovery, tokenErr := c.recoveryBase(d, entry, hubURL, hubProject, token, actor)
+	// What the metadata says, once read, goes into the join command a lapse shows.
+	var read struct {
+		ok                         bool
+		projectUID, name           string
+		replayHorizon, baselineEvt int64
+	}
 	lapse := func(stage string, err error) (model.FederationEnrolled, error) {
+		// The command is built here, where it is shown: its spoke token is read only now, and a token that cannot be read costs the
+		// command that token, never the enrollment.
+		recovery, tokenErr := c.recoveryBase(d, entry, hubURL, hubProject, token, actor)
+		if read.ok {
+			recovery.Command.HubProjectUID, recovery.Command.ProjectName = read.projectUID, read.name
+			recovery.Command.ReplayHorizonEventID, recovery.Command.BaselineThroughEventID = read.replayHorizon, read.baselineEvt
+		}
 		status := client.StatusCode(err)
 		recovery.Stage = stage
 		recovery.TokenGuess = status == http.StatusUnauthorized || status == http.StatusForbidden
@@ -216,12 +228,9 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 		} else {
 			recovery.Err = fmt.Errorf("spoke: join failed: %w", daemonError(err))
 		}
-		return model.FederationEnrolled{Attempt: cmd.Attempt, Err: recovery.Err, Recovery: &recovery}, nil
-	}
-	if tokenErr != nil {
-		// The hub has granted the enrollment, so the join command is still shown, without a token that is not this daemon's to give.
-		recovery.Stage = "join"
-		recovery.Err = fmt.Errorf("spoke: its own token cannot be read for the join command: %w", tokenErr)
+		if tokenErr != nil {
+			recovery.Err = fmt.Errorf("%w; the join command has no spoke token, as its own token cannot be read: %w", recovery.Err, tokenErr)
+		}
 		return model.FederationEnrolled{Attempt: cmd.Attempt, Err: recovery.Err, Recovery: &recovery}, nil
 	}
 	grant, err := client.NewForTarget(ctx, hubURL, client.TargetAuth{Token: token, AllowInsecure: d.AllowInsecure})
@@ -239,8 +248,7 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 		// Adopting and rejoining both bind an existing local Project, which may be named differently from the hub Project.
 		name = d.SpokeProjectName
 	}
-	recovery.Command.HubProjectUID, recovery.Command.ProjectName = meta.ProjectUID, name
-	recovery.Command.ReplayHorizonEventID, recovery.Command.BaselineThroughEventID = meta.ReplayHorizonEventID, meta.BaselineThroughEventID
+	read.ok, read.projectUID, read.name, read.replayHorizon, read.baselineEvt = true, meta.ProjectUID, name, meta.ReplayHorizonEventID, meta.BaselineThroughEventID
 
 	replica := g.CreateFederationReplicaBody{HubURL: hubURL, HubProjectID: hubProject.ID, HubProjectUID: meta.ProjectUID, ProjectName: name,
 		ReplayHorizonEventID: meta.ReplayHorizonEventID, Token: &token, Capabilities: &d.APICapabilities, Actor: &actor}

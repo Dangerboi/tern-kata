@@ -43,3 +43,16 @@ func TestHistoryLinesShowActorNames(t *testing.T) {
 		}
 	}
 }
+
+func TestSpokeDetailShowsTheActorName(t *testing.T) {
+	spoke := FederationSpoke{BoundActor: "alice [member:" + federatedID + "; enrollment:" + federatedID + "]"}
+	for _, row := range spoke.DetailRows(PaneCalendar{}, time.Time{}) {
+		if row.Key == "Actor" {
+			if row.Value != "alice" {
+				t.Errorf("Actor row = %q, want alice", row.Value)
+			}
+			return
+		}
+	}
+	t.Error("the spoke detail has no Actor row")
+}

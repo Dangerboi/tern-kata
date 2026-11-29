@@ -823,3 +823,40 @@ func TestARefusedRenameShowsKatasReasonAndChangesNothing(t *testing.T) {
 		t.Error("a rename without the instance uid was sent")
 	}
 }
+
+// The spoke's own token goes only into the command shown when an enrollment lapses: one that cannot be read costs the command that
+// token and says so, and never stops an enrollment that would have joined.
+func TestASpokeTokenThatCannotBeReadDoesNotStopTheJoin(t *testing.T) {
+	rig := startEnrollRig(t)
+	_, acme := project(t, rig.hubGateway(t), "acme")
+	spoke, err := connect(context.Background(), rig.spoke.target())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoke.kind, spoke.entry = model.DaemonRemote, CatalogEntry{Name: "spoke", TokenFile: filepath.Join(t.TempDir(), "missing")}
+	enroll := model.EnrollFederation{Workspace: t.TempDir(), Attempt: 3, InstanceUID: rig.spokeInstanceUID(t), Draft: replicaDraft(acme)}
+
+	got, err := spoke.EnrollFederation(context.Background(), enroll)
+	if err != nil || got.Err != nil || got.Recovery != nil || got.Outcome.HubProjectID != acme.ID {
+		t.Fatalf("enrollment %+v (error %v), want the join made", got, err)
+	}
+	if spokes := rig.spokeProjects(t); len(spokes) != 1 || spokes[0].HubProjectID != acme.ID {
+		t.Fatalf("the spoke lists %+v, want acme joined", spokes)
+	}
+
+	// A lapse still shows the command, without the token, and names why.
+	watch(rig.hub, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, fmt.Sprintf("/projects/%d/federation/metadata", acme.ID)) {
+			refuseWith(http.StatusBadGateway, "hub_says_no", "the hub said no")(w, r)
+			return true
+		}
+		return false
+	})
+	lapsed, err := spoke.EnrollFederation(context.Background(), enroll)
+	if err != nil || lapsed.Recovery == nil || lapsed.Recovery.Command.SpokeToken != "" || lapsed.Recovery.Command.Token == "" {
+		t.Fatalf("lapse %+v (error %v), want a recovery command with the enrollment's token and no spoke token", lapsed, err)
+	}
+	if !strings.Contains(lapsed.Err.Error(), "the hub said no") || !strings.Contains(lapsed.Err.Error(), "its own token cannot be read") {
+		t.Errorf("lapse error %q, want the metadata failure and the unreadable token", lapsed.Err)
+	}
+}
