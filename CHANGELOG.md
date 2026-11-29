@@ -10,6 +10,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - `O` in the nested Issue list cycles the order of a parent's children through temporal, topological and priority, and says which it is ("Graph order is priority.").
   - Priority order lists P0 first and Issues without a priority last; Issues of equal priority stay in temporal order.
+- The Dates card shows a date with a zone as `2026-12-10 Thu 09:00 America/New_York` and takes a typed zoned date (`2026-12-10T09:00[America/New_York]`), refusing `Local` and a `Z` value with a zone; every kata daemon sharing the data must run v0.24 or newer first.
 
 #### Agents
 
