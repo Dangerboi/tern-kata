@@ -17,6 +17,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The `kata` agent skill follows kata v0.24.
   - `kata edit --body-file`, moving several Issues at once and typed `kata cron job create` flags.
   - Dates with a zone, `needs-review` leaving an Issue when it closes, and an expired claim flagging its Issue `needs-human`.
+- With a kata daemon at v0.24 or newer, an agent's prompt follows kata's agent guide: comment only findings a later reader needs, keep status in `work.attention_msg`, leave an Issue with an open PR open and labelled `needs-review`, and renew the 24-hour claim when work runs long. A coordinator's prompt says that a child flagged "claim expired without hand-off" went quiet rather than asked for help. Older daemons keep the earlier prompt.
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
 
