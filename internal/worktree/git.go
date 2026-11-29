@@ -413,10 +413,10 @@ func (g Git) find(ctx context.Context, top, branch string, folders []string) (wo
 		switch {
 		case w.branch == branch:
 		case w.branch == "" && w.detached && !w.prunable && root != top && mine:
-			switch rebasing := g.rebaseBranch(ctx, root); {
-			case rebasing == branch:
+			switch g.rebaseBranch(ctx, root) {
+			case branch:
 				state = "rebasing"
-			case rebasing == "":
+			case "":
 				state = "detached"
 			default:
 				continue
