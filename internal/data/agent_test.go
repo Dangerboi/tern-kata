@@ -581,6 +581,8 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 	coordinating := model.TeamRole{Coordinating: true, Limit: 2, Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}}}
 	check("testdata/agent_prompt_guide.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil, true))
 	check("testdata/agent_prompt_guide_coordinator.golden", AgentPrompt("demo#ab12", title, "dana", nil, coordinating, nil, true))
+	check("testdata/agent_prompt_guide_coordinator_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2, Worktree: true,
+		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}}}, nil, true))
 	check("testdata/agent_prompt_guide_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil, true))
 	for _, role := range []model.TeamRole{{}, coordinating, {Parent: "demo#ab12", Coordinator: "dana/omp-12"}} {
 		old := AgentPrompt("demo#ab12", title, "dana", nil, role, nil, false)
@@ -2394,6 +2396,36 @@ func TestAgentCommandLineWritesValueFlagsAsOneWord(t *testing.T) {
 	want := []string{"tern-kata", "agent", "--as=--me", "--address-prefix=--odd/omp", "--message-from=--eve", "--coordinator=--odd/omp-7", "--ref=--odd#12", "--", "omp", "@/p.md"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A worktree agent merges its own branch and never pushes, so on a v0.24 daemon its prompt follows the guide without the open-PR lines.
+func TestAWorktreeAgentStartedOnAV024DaemonGetsTheGuideWithoutTheOpenPRLines(t *testing.T) {
+	for version, guide := range map[string]bool{"0.23.2": false, "0.24.0": true} {
+		t.Run(version, func(t *testing.T) {
+			plainRoute(t)
+			g, _ := agentGateway(t)
+			g.locate = newLocator(startKata(t, version).target()).locate
+			t.Cleanup(g.Close)
+			repo := worktreeRepo(t)
+			ternScript(g, splitReplies())
+			got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+			if got.Err != nil || got.Entry.Worktree == "" {
+				t.Fatalf("start: %+v", got)
+			}
+			text, err := os.ReadFile(got.Entry.PromptFile)
+			wt := &worktree.Result{Backend: worktree.BackendGit, Path: got.Entry.Worktree, Branch: got.Entry.Branch, Upstream: "main", Checkout: repo}
+			if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, wt, guide) {
+				t.Fatalf("prompt %q, %v", text, err)
+			}
+			prompt := string(text)
+			if !strings.Contains(prompt, "# Your worktree") || !strings.Contains(prompt, "Never push.") || strings.Contains(prompt, "work.pr_url") || strings.Contains(prompt, "needs-review") {
+				t.Errorf("a worktree agent's prompt on %s:\n%s", version, prompt)
+			}
+			if strings.Contains(prompt, "Comment only with findings a later reader needs") != guide {
+				t.Errorf("the guide wording is %v on %s", !guide, version)
+			}
+		})
 	}
 }
 

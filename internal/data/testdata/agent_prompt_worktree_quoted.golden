@@ -20,9 +20,9 @@ You work in a git worktree that belongs to this Issue, not in the shared checkou
 
 - Worktree: `/work/my demo-worktrees/omp-ab12-fix`
 - Branch: `omp/ab12-fix`, tracking `main`
-- The checkout that has `main` checked out: `/work/my demo/it's $HOME `x``
+- The checkout that has `main` checked out: `` /work/my demo/it's $HOME `x` ``
 
-- Stay on `omp/ab12-fix`: never switch branches, here or in `/work/my demo/it's $HOME `x``. Never stash, reset, clean or force anything in `/work/my demo/it's $HOME `x``: it holds the person's own work.
+- Stay on `omp/ab12-fix`: never switch branches, here or in `` /work/my demo/it's $HOME `x` ``. Never stash, reset, clean or force anything in `` /work/my demo/it's $HOME `x` ``: it holds the person's own work.
 - The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.
 - Other agents on this Issue may share this worktree. Commit only your own changes: stage them by path, never everything, and leave other changes as they are.
 
@@ -31,10 +31,10 @@ When the work is done and verified, merge your own branch. In this order:
 1. Commit your own changes, staged by path.
 2. `git rebase 'main'` in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.
 3. Rerun the project's checks.
-4. Confirm that `/work/my demo/it's $HOME `x`` still has `main` checked out (`git -C '/work/my demo/it'\''s $HOME `x`' branch --show-current`); if it does not, hand off. Then `git -C '/work/my demo/it'\''s $HOME `x`' merge --ff-only 'omp/ab12-fix'`.
-5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit `git -C '/work/my demo/it'\''s $HOME `x`' rev-parse HEAD` prints after the merge.
+4. Confirm that `` /work/my demo/it's $HOME `x` `` still has `main` checked out (``git -C '/work/my demo/it'\''s $HOME `x`' branch --show-current``); if it does not, hand off. Then ``git -C '/work/my demo/it'\''s $HOME `x`' merge --ff-only 'omp/ab12-fix'``.
+5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit ``git -C '/work/my demo/it'\''s $HOME `x`' rev-parse HEAD`` prints after the merge.
 
 - If the fast-forward fails because `main` moved, rebase, check and try once more.
 - Never push.
 - If git refuses the fast-forward because of uncommitted changes in the checkout, hand off; don't touch them.
-- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `/work/my demo/it's $HOME `x`` no longer has `main` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch `omp/ab12-fix` and the reason. Closing demo#ab12 is only for a merged branch.
+- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `` /work/my demo/it's $HOME `x` `` no longer has `main` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch `omp/ab12-fix` and the reason. Closing demo#ab12 is only for a merged branch.

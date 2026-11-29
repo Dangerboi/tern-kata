@@ -403,7 +403,7 @@ func TestAChildThatJoinsAnExistingWorktreeOfASharedCheckoutTeamIsToldItWorksInOn
 	}
 	// The Coordinator stays in the checkout: its prompt has no worktree section, whatever it is handed.
 	coordinator := AgentPrompt("demo#ab12", "Epic", "dana", nil, model.TeamRole{Coordinating: true, Limit: 2}, wt, false)
-	if strings.Contains(coordinator, "# Your worktree") || strings.Contains(coordinator, "Issue's worktree") || !strings.Contains(coordinator, "The children share one checkout, with you") {
+	if strings.Contains(coordinator, "# Your worktree") || strings.Contains(coordinator, "Issue's worktree") || !strings.Contains(coordinator, "The children share one checkout, with you, except a child whose Issue already has a worktree") {
 		t.Errorf("a coordinator:\n%s", coordinator)
 	}
 }
