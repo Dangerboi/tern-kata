@@ -243,6 +243,9 @@ func agentArgs(p Profile, runDir, promptFile, resume, extension string) []string
 	return append(args, "@"+promptFile)
 }
 
+// agentGuideFloor is the first kata daemon whose agent guide the run contract follows.
+const agentGuideFloor = "v0.24.0"
+
 // MaxPromptBytes bounds the expanded prompt (ADR-0009).
 const MaxPromptBytes = 256 << 10
 
@@ -261,6 +264,9 @@ type PromptInput struct {
 	Attempt    int
 	NewCommits string
 	Resumed    *ResumeNote
+	// Guide is set when the Issue's daemon is kata v0.24 or newer: the contract then follows kata's agent guide of that release
+	// (comment only findings a later reader needs, keep live status in work.attention_msg). An older daemon keeps the earlier wording.
+	Guide bool
 	// Step is set for a workflow's prompt step; a prompt job's single step needs none.
 	Step *StepInput
 }
@@ -327,7 +333,14 @@ func BuildPrompt(in PromptInput) (string, error) {
 	b.WriteString(strings.TrimSpace(in.Task))
 	b.WriteString("\n\n# Run contract\n\n")
 	fmt.Fprintf(&b, "You are acting as %s. This run's Issue is %s.\n\n", in.Actor, in.IssueRef)
-	fmt.Fprintf(&b, "- Comment what you did and how you checked it: `kata comment %s -m \"<what you did and how you verified it>\"`.\n", in.IssueRef)
+	if in.Guide {
+		fmt.Fprintf(&b, "- Comment only with findings a later reader needs. Pass the text through a quoted heredoc so the shell leaves backticks and `$` alone: `kata comment %s --body-stdin <<'EOF'`, the finding, then `EOF` on its own line.\n", in.IssueRef)
+		if !in.ExistingIssue {
+			fmt.Fprintf(&b, "- Keep live status, such as what remains, in `work.attention_msg`: `kata meta set %s work.attention_msg \"<what remains>\"`.\n", in.IssueRef)
+		}
+	} else {
+		fmt.Fprintf(&b, "- Comment what you did and how you checked it: `kata comment %s -m \"<what you did and how you verified it>\"`.\n", in.IssueRef)
+	}
 	if in.ExistingIssue {
 		b.WriteString("- This Issue is not yours to close: comment only. Never close, label or edit it.\n")
 	} else {
