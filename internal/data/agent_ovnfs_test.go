@@ -70,14 +70,6 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 		f.list = append(f.list, entry)
 		out, _ := json.Marshal(map[string]any{"checkout": entry})
 		return out, nil
-	case "diff":
-		// Nothing came with a clone but its tracked files: every untracked file is a change since the checkout was made.
-		changes := []map[string]string{}
-		for _, p := range strings.Fields(gitOutput(f.t, filepath.Join(f.mount, args[1]), "ls-files", "--others", "--exclude-standard")) {
-			changes = append(changes, map[string]string{"path": p, "status": "A"})
-		}
-		out, _ := json.Marshal(map[string]any{"from": "base", "changes": changes})
-		return out, nil
 	case "land":
 		return []byte(f.dry), nil
 	case "rm":

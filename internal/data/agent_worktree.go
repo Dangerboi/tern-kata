@@ -171,41 +171,18 @@ func (g *Gateway) issueCheckout(workspace, project string) (string, AgentSetting
 	return dir, settings, err
 }
 
-// recordedWorktrees is the worktree folders that the agents.json entries on this host recorded for the Issue worktree of branch.
-func (g *Gateway) recordedWorktrees(branch string) []string {
-	if branch == "" {
-		return nil
-	}
-	file, err := g.agentsFile()
-	if err != nil {
-		return nil
-	}
-	entries, err := ReadAgents(file)
-	if err != nil {
-		return nil
-	}
-	var folders []string
-	for _, e := range entries {
-		if e.Branch == branch && e.Worktree != "" && !slices.Contains(folders, e.Worktree) {
-			folders = append(folders, e.Worktree)
-		}
-	}
-	return folders
-}
-
 // issueLookup names the Issue worktree of an Issue: its work.branch, else the name a start would give its branch from ref and title
-// (neither when ref is ""); the folders it can be in are the one a start makes and those entries of agents.json recorded.
+// (neither when ref is ""); the folders it can be in are the one a start makes and the one git records for the branch.
 func (g *Gateway) issueLookup(dir string, settings AgentSettings, project, workBranch, ref, title string) worktree.Lookup {
 	lookup := worktree.Lookup{Dir: dir, WorkBranch: workBranch, Project: project, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared}
 	if ref != "" {
 		lookup.Derived = worktree.DerivedBranch(settings.Name, shortIDOf(ref), title)
 	}
-	lookup.Recorded = g.recordedWorktrees(cmp.Or(lookup.WorkBranch, lookup.Derived))
 	return lookup
 }
 
 // readIssueWorktree reads the Issue worktree on this host through the worktree module: the one in the folder a start makes for the
-// Issue's branch or in one an agent recorded. An Issue with none, and one whose checkout is not known or not in git, answer as having
+// Issue's branch or in the one git records for it. An Issue with none, and one whose checkout is not known or not in git, answer as having
 // none; Err says why for the one that failed. An Issue with no work.branch is looked for by the name a start would give its branch. It
 // reads under the worktree's lock, so a removal on its way (another Pane's) is finished, or not begun, when it looks. It waits for the
 // lock worktreeReadWait, or worktreeLockWait when cmd.Wait, and answers Busy when the lock stays held.
