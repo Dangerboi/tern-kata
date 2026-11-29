@@ -171,21 +171,52 @@ func (g *Gateway) issueCheckout(workspace, project string) (string, AgentSetting
 	return dir, settings, err
 }
 
-// readIssueWorktree reads the Issue worktree on this host through the worktree module. An Issue with none, and one whose checkout is
-// not known or not in git, answer as having none; Err says why for the one that failed. An Issue with no work.branch is looked for
-// by the name a start would give its branch. It reads under the worktree's lock, so a removal on its way (another Pane's) is
-// finished, or not begun, when it looks.
+// recordedWorktrees is the worktree folders that the agents.json entries on this host recorded for the Issue worktree of branch.
+func (g *Gateway) recordedWorktrees(branch string) []string {
+	if branch == "" {
+		return nil
+	}
+	file, err := g.agentsFile()
+	if err != nil {
+		return nil
+	}
+	entries, err := ReadAgents(file)
+	if err != nil {
+		return nil
+	}
+	var folders []string
+	for _, e := range entries {
+		if e.Branch == branch && e.Worktree != "" && !slices.Contains(folders, e.Worktree) {
+			folders = append(folders, e.Worktree)
+		}
+	}
+	return folders
+}
+
+// issueLookup names the Issue worktree of an Issue: its work.branch, else the name a start would give its branch from ref and title
+// (neither when ref is ""); the folders it can be in are the one a start makes and those entries of agents.json recorded.
+func (g *Gateway) issueLookup(dir string, settings AgentSettings, project, workBranch, ref, title string) worktree.Lookup {
+	lookup := worktree.Lookup{Dir: dir, WorkBranch: workBranch, Project: project, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared}
+	if ref != "" {
+		lookup.Derived = worktree.DerivedBranch(settings.Name, shortIDOf(ref), title)
+	}
+	lookup.Recorded = g.recordedWorktrees(cmp.Or(lookup.WorkBranch, lookup.Derived))
+	return lookup
+}
+
+// readIssueWorktree reads the Issue worktree on this host through the worktree module: the one in the folder a start makes for the
+// Issue's branch or in one an agent recorded. An Issue with none, and one whose checkout is not known or not in git, answer as having
+// none; Err says why for the one that failed. An Issue with no work.branch is looked for by the name a start would give its branch. It
+// reads under the worktree's lock, so a removal on its way (another Pane's) is finished, or not begun, when it looks. It waits for the
+// lock worktreeReadWait, or worktreeLockWait when cmd.Wait, and answers Busy when the lock stays held.
 func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWorktree) model.IssueWorktreeRead {
-	out := model.IssueWorktreeRead{Request: cmd.Request, IssueUID: cmd.IssueUID}
+	out := model.IssueWorktreeRead{Request: cmd.Request, IssueUID: cmd.IssueUID, Waited: cmd.Wait}
 	dir, settings, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
 		out.Err = err
 		return out
 	}
-	lookup := worktree.Lookup{Dir: dir, WorkBranch: cmd.WorkBranch, Project: cmd.ProjectName}
-	if cmd.IssueRef != "" {
-		lookup.Derived = worktree.DerivedBranch(settings.Name, shortIDOf(cmd.IssueRef), cmd.IssueTitle)
-	}
+	lookup := g.issueLookup(dir, settings, cmd.ProjectName, cmd.WorkBranch, cmd.IssueRef, cmd.IssueTitle)
 	if key := cmp.Or(lookup.WorkBranch, lookup.Derived); key != "" {
 		state, err := g.stateDir()
 		if err != nil {
@@ -194,7 +225,11 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 		}
 		// An Issue that never had a worktree here has no lock file: nothing is under way, and a read makes none.
 		if worktreeLockExists(state, key) {
-			lock, err := lockWorktree(state, key, worktreeReadWait)
+			wait := worktreeReadWait
+			if cmd.Wait {
+				wait = worktreeLockWait
+			}
+			lock, err := lockWorktree(state, key, wait)
 			if errors.Is(err, filelock.ErrTimeout) {
 				out.Busy = true
 				return out
@@ -260,7 +295,7 @@ func (g *Gateway) worktreeInUse(ctx context.Context, state, path string) (string
 // a worktree an agent of this host runs in, and holds the worktree's lock so that no start finds it while it goes.
 func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssueWorktree) model.IssueWorktreeRemoved {
 	out := model.IssueWorktreeRemoved{IssueUID: cmd.IssueUID, IssueRef: cmd.IssueRef, Branch: cmd.WorkBranch}
-	dir, _, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
+	dir, settings, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
 		out.Err = err
 		return out
@@ -276,7 +311,9 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 		return out
 	}
 	defer lock.release()
-	lookup := worktree.Lookup{Dir: dir, WorkBranch: cmd.WorkBranch, Project: cmd.ProjectName}
+	// Only the worktree the card showed (cmd.Path) is removed, never another that has the branch checked out.
+	lookup := g.issueLookup(dir, settings, cmd.ProjectName, cmd.WorkBranch, "", "")
+	lookup.Path = cmd.Path
 	status, found, err := g.worktrees.Status(ctx, lookup)
 	if err != nil {
 		out.Err = err
@@ -304,50 +341,61 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 // the worktree gone, or still there with no agent. A lock is taken without waiting: the refresh or stop that drops the entries must not
 // wait for a start or removal that is under way (minutes, across an `ovnfs new`), and a worktree whose lock is busy is not cleaned up
 // now. It stays a leftover on the Agent card, which Shift+W removes.
-type leavingLocks map[string]*worktreeLock
+//
+// Whoever holds a leaving entry's lock decides about its worktree: two Panes that reconcile at once may be the one that holds the lock
+// and the one whose write drops the entry, and the one that holds the lock is the only one that may remove the worktree.
+type leavingLocks struct {
+	locks map[string]*worktreeLock
+	// entries are the leaving entries whose branch's lock is held.
+	entries []model.AgentEntry
+}
 
 func (g *Gateway) lockLeaving(entries []model.AgentEntry) leavingLocks {
-	locks := leavingLocks{}
+	l := leavingLocks{locks: map[string]*worktreeLock{}}
 	state, err := g.stateDir()
 	if err != nil {
-		return locks
+		return l
 	}
 	for _, e := range entries {
-		if e.Worktree == "" || e.Branch == "" || locks[e.Branch] != nil {
+		if e.Worktree == "" || e.Branch == "" {
 			continue
 		}
-		if lock, err := lockWorktree(state, e.Branch, 0); err == nil {
-			locks[e.Branch] = lock
+		if l.locks[e.Branch] == nil {
+			lock, err := lockWorktree(state, e.Branch, 0)
+			if err != nil {
+				continue
+			}
+			l.locks[e.Branch] = lock
 		}
+		l.entries = append(l.entries, e)
 	}
-	return locks
+	return l
 }
 
 func (l leavingLocks) release() {
-	for _, lock := range l {
+	for _, lock := range l.locks {
 		lock.release()
 	}
 }
 
-// removeFinishedWorktrees runs RemoveIfDone for each Issue worktree of the entries that left that no remaining entry uses and whose lock
-// the caller holds (locks). A removal that fails leaves the worktree. agents.json is read again under the lock, so a start that found
-// the worktree and has not yet written its entry is not undercut.
-func (g *Gateway) removeFinishedWorktrees(ctx context.Context, gone, kept []model.AgentEntry, locks leavingLocks) {
+// removeFinishedWorktrees runs RemoveIfDone for each Issue worktree of the leaving entries whose lock the caller holds (locks) that no
+// entry of kept uses, whichever write dropped the entries. A removal that fails leaves the worktree. agents.json is read again under
+// the lock, so a start that found the worktree and has not yet written its entry is not undercut.
+func (g *Gateway) removeFinishedWorktrees(ctx context.Context, kept []model.AgentEntry, locks leavingLocks) {
 	state, err := g.stateDir()
 	if err != nil {
 		return
 	}
 	tried := map[string]bool{}
-	for _, e := range gone {
-		lock := locks[e.Branch]
-		if lock == nil || e.Worktree == "" || tried[e.Worktree] {
+	for _, e := range locks.entries {
+		if tried[e.Worktree] {
 			continue
 		}
 		tried[e.Worktree] = true
 		if slices.ContainsFunc(kept, func(k model.AgentEntry) bool { return worktree.SamePath(k.Worktree, e.Worktree) }) {
 			continue
 		}
-		g.removeFinishedWorktree(ctx, state, e, lock)
+		g.removeFinishedWorktree(ctx, state, e, locks.locks[e.Branch])
 	}
 }
 

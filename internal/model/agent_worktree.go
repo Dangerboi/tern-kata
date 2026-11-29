@@ -51,6 +51,9 @@ type ReadIssueWorktree struct {
 	IssueRef, IssueTitle   string
 	ProjectName, Workspace string
 	WorkBranch             string
+	// Wait makes the read wait for the Issue's lock for as long as a start can hold it, instead of a few seconds: it follows a read that
+	// found the lock busy, and its answer is the final one.
+	Wait bool
 }
 
 func (ReadIssueWorktree) cmd() {}
@@ -63,6 +66,8 @@ type IssueWorktreeRead struct {
 	Worktree IssueWorktree
 	Err      error
 	Busy     bool
+	// Waited says the read waited for the lock as ReadIssueWorktree.Wait asks, so a busy answer is final.
+	Waited bool
 }
 
 func (IssueWorktreeRead) msg() {}
@@ -72,6 +77,8 @@ type RemoveIssueWorktree struct {
 	IssueUID, IssueRef     string
 	ProjectName, Workspace string
 	WorkBranch             string
+	// Path is the worktree's folder as the card's last read returned it: the only worktree that is removed.
+	Path string
 }
 
 func (RemoveIssueWorktree) cmd() {}
@@ -204,8 +211,25 @@ func askWorktreeAfterLeft(m Model, left bool, cmds []Cmd) (Model, []Cmd) {
 	return m, append(cmds, ask...)
 }
 
+// askFreshWorktree reads the Issue worktree of the Issue with uid again, waiting for the lock that made the last read busy (see
+// ReadIssueWorktree.Wait), and keeps what the Pane knew of the worktree's branch.
+func askFreshWorktree(m Model, uid string) (Model, []Cmd) {
+	issue := m.issueByUID(uid)
+	if issue == nil {
+		return m, nil
+	}
+	branch := ""
+	if m.IssueWorktrees.IssueUID == uid {
+		branch = m.IssueWorktrees.Worktree.Branch
+	}
+	m, ask := askIssueWorktree(m, *issue, branch)
+	ask.Wait = true
+	return m, []Cmd{ask}
+}
+
 // issueWorktreeRead keeps the newest answer. A read that found the Issue's lock busy (Busy) keeps what the Pane last knew of that
-// Issue's worktree and marks it busy: a lock held means a start or removal is under way, which is no news that the worktree is gone. The
+// Issue's worktree and marks it busy: a lock held means a start or removal is under way, which is no news that the worktree is gone. It
+// is followed by one read that waits for the lock to free (askFreshWorktree), whose answer is the final state of the card. The
 // answer a `w` on a closed Issue waits for opens the card when the Issue has a worktree and refuses when it has none (as a closed Issue
 // always did) or when its worktree is busy. It is dropped when the Pane has moved on since `w`: another mode (a search, a card, a
 // question, the help sheet) or another Issue selected. When the Issue has been reopened it opens the card as `w` on an open Issue does.
@@ -228,22 +252,27 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 	if current {
 		m.IssueWorktrees.IssueUID, m.IssueWorktrees.Worktree = msg.IssueUID, w
 	}
+	var reread []Cmd
+	if current && msg.Busy && !msg.Waited {
+		m, reread = askFreshWorktree(m, msg.IssueUID)
+	}
 	if !opening {
-		return m, nil
+		return m, reread
 	}
 	mode := m.IssueWorktrees.openingMode
 	m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest, m.IssueWorktrees.openingMode = "", 0, ""
 	issue := m.issueByUID(msg.IssueUID)
 	if selected := closeIssue(m); issue == nil || m.CurrentMode() != mode || selected == nil || selected.UID != msg.IssueUID {
-		return m, nil
+		return m, reread
 	}
 	if IssueRefusal(*issue, OpenAgentCardAction) != "" && !w.Found {
 		if w.Busy {
-			return m.fail(Refused("start", "an agent on "+m.RefOf(issue.QualifiedID), Clause(WorktreeBusyReason))), nil
+			return m.fail(Refused("start", "an agent on "+m.RefOf(issue.QualifiedID), Clause(WorktreeBusyReason))), reread
 		}
 		return refuseClosedAgentCard(m, *issue)
 	}
-	return showAgentCard(m, *issue, current && w.Found)
+	m, cmds := showAgentCard(m, *issue, current && w.Found)
+	return m, append(cmds, reread...)
 }
 
 // askStartedWorktree reads the Issue worktree after a start; the branch the start made is the one to look for, since the Issue's
@@ -255,11 +284,17 @@ func askStartedWorktree(m Model, msg AgentStarted) (Model, []Cmd) {
 	return askIssueWorktreeAfter(m, msg.Entry.IssueUID, msg.Entry.Branch)
 }
 
-// removeIssueWorktree opens `Shift+W`'s question when the Issue worktree can go.
+// removeIssueWorktree opens `Shift+W`'s question when the Issue worktree can go. A refusal because the last read was busy asks for a
+// fresh one, so the card does not stay busy.
 func removeIssueWorktree(m Model) (Model, []Cmd) {
 	if reason := m.AgentCardUnavailable(AgentCardWorktreeRemove); reason != "" {
+		uid, busy := m.AgentCard.IssueUID, reason == WorktreeBusyReason
 		m.AgentCard = AgentCardState{}
-		return m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason)), nil
+		m = m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason))
+		if busy {
+			return askFreshWorktree(m, uid)
+		}
+		return m, nil
 	}
 	m.AgentCard.RemovingWorktree = true
 	return m, nil
@@ -269,8 +304,13 @@ func removeIssueWorktree(m Model) (Model, []Cmd) {
 // worktree while the question was open, and the worktree may have gone, so the refusal is asked again and says what it finds.
 func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
 	if reason := m.worktreeRefusal(); reason != "" {
+		uid, busy := m.AgentCard.IssueUID, reason == WorktreeBusyReason
 		m.AgentCard = AgentCardState{}
-		return m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason)), nil
+		m = m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason))
+		if busy {
+			return askFreshWorktree(m, uid)
+		}
+		return m, nil
 	}
 	w, _ := m.AgentCardWorktree()
 	issue := m.issueByUID(m.AgentCard.IssueUID)
@@ -279,7 +319,8 @@ func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	m = m.say(Progress("Removing", "worktree "+w.Branch))
-	return m, []Cmd{RemoveIssueWorktree{IssueUID: issue.UID, IssueRef: issue.QualifiedID, ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue), WorkBranch: w.Branch}}
+	return m, []Cmd{RemoveIssueWorktree{IssueUID: issue.UID, IssueRef: issue.QualifiedID, ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue),
+		WorkBranch: w.Branch, Path: w.Path}}
 }
 
 func issueWorktreeRemoved(m Model, msg IssueWorktreeRemoved) (Model, []Cmd) {

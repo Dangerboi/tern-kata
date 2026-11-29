@@ -34,7 +34,7 @@ func TestAWorktreeDirThatIsASymlinkIsRecordedAndComparedAsItsRealPath(t *testing
 	if filepath.Dir(made.Path) != target {
 		t.Fatalf("path %q, want a folder in %q", made.Path, target)
 	}
-	status, found, err := NewGit().Status(t.Context(), Lookup{Dir: repo, WorkBranch: made.Branch})
+	status, found, err := NewGit().Status(t.Context(), Lookup{Dir: repo, WorkBranch: made.Branch, WorktreeDir: link})
 	if err != nil || !found || status.Path != made.Path {
 		t.Errorf("status %+v, %v, %v: want path %q", status, found, err, made.Path)
 	}

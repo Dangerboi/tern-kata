@@ -93,7 +93,7 @@ func TestShiftWAsksBeforeRemovingAndYRemovesWhileNAndEscKeep(t *testing.T) {
 		}
 	}
 	after, cmds := press(asking, "y")
-	want := []model.Cmd{model.RemoveIssueWorktree{IssueUID: "a", IssueRef: "work#a", WorkBranch: "omp/ab12-a"}}
+	want := []model.Cmd{model.RemoveIssueWorktree{IssueUID: "a", IssueRef: "work#a", WorkBranch: "omp/ab12-a", Path: gitWorktree.Path}}
 	if !reflect.DeepEqual(cmds, want) || after.AgentCard.Open {
 		t.Errorf("y: cmds %#v, card open %v; want %v and the card closed", cmds, after.AgentCard.Open, want)
 	}
@@ -341,14 +341,45 @@ func TestABusyWorktreeReadKeepsTheLastWorktreeWithABusyNoteAndRefusesRemovalSayi
 		t.Errorf("line %q", got)
 	}
 	want := model.Refused("remove", "the worktree", model.Clause(model.WorktreeBusyReason))
-	if after, cmds := press(busy, "shift+w"); len(cmds) != 0 || after.Notice != want {
-		t.Errorf("shift+w: cmds %#v, notice %q; want %q", cmds, after.Notice, want)
+	// The refusal asks for a fresh read that waits for the lock, so the card does not stay busy.
+	if after, cmds := press(busy, "shift+w"); after.Notice != want || !isWaitingRead(cmds) {
+		t.Errorf("shift+w: cmds %#v, notice %q; want %q and a read that waits", cmds, after.Notice, want)
 	}
 	// The question was open when the read came back busy: y refuses too.
 	asking, _ := press(worktreeCard(gitWorktree), "shift+w")
 	asking.IssueWorktrees.Worktree.Busy = true
-	if after, cmds := press(asking, "y"); len(cmds) != 0 || after.Notice != want {
-		t.Errorf("y: cmds %#v, notice %q; want %q", cmds, after.Notice, want)
+	if after, cmds := press(asking, "y"); after.Notice != want || !isWaitingRead(cmds) {
+		t.Errorf("y: cmds %#v, notice %q; want %q and a read that waits", cmds, after.Notice, want)
+	}
+}
+
+// isWaitingRead says cmds are one read of the worktree that waits for the lock.
+func isWaitingRead(cmds []model.Cmd) bool {
+	ask, ok := agentCmd[model.ReadIssueWorktree](cmds)
+	return ok && len(cmds) == 1 && ask.Wait
+}
+
+func TestABusyAnswerIsFollowedByOneReadThatWaitsForTheLockAndItsAnswerIsFinal(t *testing.T) {
+	m := worktreeCard(gitWorktree, model.AgentEntry{IssueUID: "a", Block: "5", Worktree: gitWorktree.Path})
+	asked, cmds := model.Update(m, model.AgentStopped{Block: "5"})
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	if ask.Wait {
+		t.Fatal("the first read waits the long time")
+	}
+	busy, cmds := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Busy: true})
+	reread, ok := agentCmd[model.ReadIssueWorktree](cmds)
+	if !ok || !reread.Wait || reread.WorkBranch != "omp/ab12-a" || reread.Request == ask.Request {
+		t.Fatalf("a busy answer sent %#v, want one read that waits, for the same branch", cmds)
+	}
+	// The worktree went while the lock was held: the answer that waited says so, and no line stays.
+	gone, cmds := model.Update(busy, model.IssueWorktreeRead{Request: reread.Request, IssueUID: "a", Waited: true})
+	if _, shown := gone.AgentCardWorktree(); shown || len(cmds) != 0 {
+		t.Errorf("after the final read: shown %v, cmds %#v; want no worktree line and no more reads", shown, cmds)
+	}
+	// A read that waited and is still busy is the end of it: no loop of reads.
+	stuck, cmds := model.Update(busy, model.IssueWorktreeRead{Request: reread.Request, IssueUID: "a", Busy: true, Waited: true})
+	if w, _ := stuck.AgentCardWorktree(); !w.Busy || len(cmds) != 0 {
+		t.Errorf("a busy answer that waited: %+v, cmds %#v", w, cmds)
 	}
 }
 

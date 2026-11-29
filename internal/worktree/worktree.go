@@ -34,6 +34,10 @@ type Request struct {
 	// GitOnly is agent.toml's `isolation = "worktree"`: a worktree this start makes is a git one even where ovnfs is on the PATH. A
 	// worktree the Issue has already, of either kind, is used as it is.
 	GitOnly bool
+	// Recorded is the worktree folders the agents.json entries of the Issue on this host recorded. The Issue worktree is only ever the
+	// worktree in the folder a start makes for the branch or in one of these: a linked worktree a person made on the branch themselves
+	// is neither found nor adopted.
+	Recorded []string
 }
 
 // branch is the Issue's branch: its `work.branch`, else the derived name a start would give it (the same inputs a start has);
@@ -112,9 +116,15 @@ type Lookup struct {
 	// Project is the Issue's Project's name, which finds an ovnfs checkout by its name; "" when the caller has only the worktree's folder
 	// in Dir, which finds one by its path.
 	Project string
-	// Path is the worktree's folder as the Pane recorded it, "" when the caller has none (it has the Issue's checkout in Dir). A
-	// removal acts on that folder only, and never on another that happens to have the branch checked out.
+	// Path is the worktree's folder as a read of the card returned it (a git worktree) or as an agent recorded it, "" when the caller has
+	// none. The Issue worktree is then that folder only, and no other that happens to have the branch checked out.
 	Path string
+	// WorktreeDir and WorktreeDirShared are the Request's: with no Path, the Issue worktree is the one in the folder a start makes for the
+	// branch, or in one of Recorded.
+	WorktreeDir       string
+	WorktreeDirShared bool
+	// Recorded is the folders of the Issue's agents.json entries on this host.
+	Recorded []string
 }
 
 func (l Lookup) branch() string {
@@ -134,8 +144,8 @@ type Status struct {
 	Uncommitted, Merged                    bool
 }
 
-// Removed is the outcome of a Remove that took the worktree's folder away. BranchKept says the branch stayed because the recorded base
-// lacks some of its commits, so they are not lost.
+// Removed is the outcome of a Remove that took the worktree's folder away. BranchKept says the branch stayed: the recorded base lacks
+// some of its commits (so they are not lost), or no base is recorded to tell.
 type Removed struct {
 	Branch     string
 	BranchKept bool

@@ -18,14 +18,15 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A top-level `worktree_dir` holds a folder per repository, named for it and a short hash of its path, so Projects that share it never collide, nor do two repositories with one folder name; a Project's own `worktree_dir` holds the worktrees directly.
   - Git runs with your own git configuration, so what your global ignore file ignores is not an uncommitted change.
   - A worktree whose folder you deleted does not stand in the way of a new one.
-  - The worktree's branch is compared with the branch of the checkout it was made from, also after `git push -u` points it at its own remote branch.
-  - Only the binding copies the Pane made, unchanged, are ignored and removed with the worktree; any other file, and a submodule, stops a removal.
-  - A branch is deleted with its worktree only when the branch it was made from has all its commits, also after `git push -u` points it at its own remote branch.
+  - The cleanup after an agent works in a bare-repository layout (a `.bare` folder with a `.git` file pointing to it).
+  - The worktree's branch is compared with the branch of the checkout it was made from, and deleted with its worktree only when that branch has all its commits, also after `git push -u` points it at its own remote branch.
+  - Only binding copies are ignored and removed with the worktree: those the Pane made and those a git hook of yours made with the same bytes, while unchanged; any other file, including another content where the binding belongs, and a submodule, stops a removal.
 - With `ovnfs` on the Pane's `PATH` the Issue worktree is an ovnfs checkout, so ignored files (the kata binding, `.env`, dependencies, build output) are already there.
   - `isolation = "worktree"` in `agent.toml` (top level or per Project; `auto` is the default) forces git worktrees; any other value is refused, naming the key, by a start and by the Config Page's editor.
   - Once ovnfs is chosen its failure refuses the start with ovnfs's reason and never falls back to git; a second start of the same Issue waits for the first one's checkout, however long its `ovnfs new` takes, and so does a plain start on an Issue that has had a worktree on this host (one that never had a worktree never waits).
   - A checkout name that another Issue's or folder's checkout holds refuses that Issue's start alone; ovnfs not answering refuses the checkout, and a Team start pauses.
   - When the Issue's checkout is itself an ovnfs checkout, the start's Notice and the prompt say the merge lands in that ovnfs checkout and that `ovnfs land <name>` brings it to its folder.
+  - An ovnfs checkout counts every untracked file as work, so one the agent made (a key, `.env.local`, credentials) is never removed with the checkout.
 - An agent in an Issue worktree finishes by merging its own branch, and never pushes.
   - With git: it commits its own changes, rebases onto the checkout branch the worktree was made from, reruns the project's checks, fast-forwards the checkout that has that branch checked out and closes the Issue with the merged commit.
   - With ovnfs: it fetches and rebases onto the folder's branch, runs `ovnfs land` and closes the Issue with the landed commit.
@@ -33,10 +34,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The Agent card shows the Issue worktree on this host as its own line (branch, backend, commits ahead, a rebase in progress, uncommitted changes) and `Shift+W` removes it after a y/n question.
   - The selected agent's facts gain a Worktree row with the backend and path; the question words what removal does for the worktree's backend.
   - Removal never forces: a tree with changes that are not the Pane's own binding copies stays (every untracked file counts, whatever your `status.showUntrackedFiles` says), an unmerged branch is kept, and it is refused while an agent of this host runs in the worktree.
-  - `Shift+W` says when Tern did not answer instead of saying an agent runs, and the question says removal is refused during a rebase and during a detached HEAD with commits the base lacks.
-  - A removal, `Shift+W` and the cleanup alike, acts only on the Issue's worktree: never on your primary checkout, the folder you started in or a worktree of yours that you switched to the Issue's branch.
+  - `Shift+W` refuses, saying Tern did not answer, while Tern cannot list its blocks; the question says removal is refused during a rebase and during a detached HEAD with commits the base lacks.
+  - A removal, `Shift+W` and the cleanup alike, acts only on the Issue's worktree, the one in the folder a start makes for its branch (or the one an agent's record names): never on your primary checkout, the folder you started in or a linked worktree of yours, also one you switched to the Issue's branch.
   - `W` on a closed Issue, and the Agents row of its menu, open the card when the Issue still has a worktree on this host, with the start and team keys off, so a leftover can be removed and a running agent still messaged.
-  - The card reads the worktree again whenever an agent of its Issue goes. While another start or removal is using the worktree it keeps the last line with a `busy` note, and `Shift+W`, its `y` and `W` on a closed Issue say the worktree is busy.
+  - The card reads the worktree again whenever an agent of its Issue goes. While another start or removal is using the worktree it keeps the last line with a `busy` note and reads again once the worktree is free, so the line reaches its final state; `Shift+W`, its `y` and `W` on a closed Issue say the worktree is busy meanwhile and ask for a fresh read.
 - The Issue worktree is removed with its branch when the last agent of this host in it goes and the tree is clean and its branch merged into the branch it was made from, by the same never-forced commands as `Shift+W`.
   - A worktree with uncommitted changes, an unmerged branch, a rebase in progress or a detached HEAD, or one the backend refuses to remove, stays as a leftover on the card; `work.branch` stays on the Issue.
   - A start whose agent may still run (Tern did not answer after the launch was asked, or did not name the block) keeps the agent's files and the worktree, and the worktree stays refused for removal for a day; a start that failed before it asked Tern to launch anything holds nothing.

@@ -3,6 +3,8 @@
 # copied into it. The agent's block runs with the worktree as its working directory, the Notice says where it started, agents.json
 # holds the worktree, branch and backend, the Issue carries work.branch, and the Agent card's row for the agent ends with the branch
 # and its worktree line names the branch and the backend. agent.toml's `isolation = "worktree"` forces git, whatever is on the Tern PATH.
+# Once the agent is stopped, a commit in the worktree keeps the automatic cleanup from taking it, and Shift+W then y removes it (the
+# branch stays, being unmerged) and the card's worktree line is gone.
 # A stand-in script from agent.toml's `command` plays omp (only the block's command line and working directory are checked), and the
 # Pane's blocks live on a session daemon of the step's own, as in the Background agent step (77) (its header says why).
 wa_root="$tmp/worktree-agent"
@@ -83,6 +85,27 @@ expect_tree "[data-id^='layer.agent']" '.ok and .count >= 1'
 expect_tree "[data-id^='layer.agent.list']" '.ok and (.nodes | map(.text) | join(" ") | contains(" · '"$wa_branch"'"))'
 # The card's worktree line names the branch and the backend.
 expect_tree "[data-id='layer.agent.worktree']" '.ok and .count == 1 and (.nodes[0].text | contains("worktree '"$wa_branch"'") and contains("git"))'
+# The worktree has a commit its base lacks, so stopping the last agent leaves it to Shift+W.
+git -C "$wa_path" -c user.name=Smoke -c user.email=smoke@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "work"
+ctl key x
+expect_tree "[data-id^='layer.agent']" '.ok and (.nodes | map(.text) | join(" ") | contains("Stop the agent on"))'
+ctl key y
+expect_tree "[data-id^='layer.agent']" '.ok and .count == 0'
+[[ -d "$wa_path" ]]
+ctl key w
+expect_tree "[data-id='layer.agent.worktree']" '.ok and .count == 1 and (.nodes[0].text | contains("1 ahead"))'
+# Shift+W asks, y removes the worktree through the Pane (git's plain removal, never forced); the unmerged branch stays.
+ctl key W
+expect_tree "[data-id^='layer.agent']" '.ok and (.nodes | map(.text) | join(" ") | contains("Remove worktree '"$wa_branch"'?"))'
+ctl key y
+expect_tree "[data-id\$='.notice']" '.ok and .count == 1 and (.nodes[0].text | contains("Removed worktree '"$wa_branch"'") and contains("kept: not merged"))'
+[[ ! -e "$wa_path" ]]
+[[ -n $(wa_git branch --list "$wa_branch") ]]
+if wa_git worktree list --porcelain | grep -qx "worktree $wa_path"; then exit 1; fi
+# The card's worktree line is gone.
+ctl key w
+expect_tree "[data-id^='layer.agent']" '.ok and .count >= 1'
+expect_tree "[data-id='layer.agent.worktree']" '.ok and .count == 0'
 ctl key Escape
 expect_tree "[data-id^='layer.agent']" '.ok and .count == 0'
 quit_app

@@ -256,7 +256,7 @@ func TestAKilledAddThatLeftALockedWorktreeIsRolledBack(t *testing.T) {
 	const branch = "omp/ab12-make-the-worktree-tracer"
 	path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-make-the-worktree-tracer")
 	gitIn(t, repo, "worktree", "add", "-q", "--lock", "--reason", "initializing", "-b", branch, path)
-	if !NewGit().registered(t.Context(), repo, path) {
+	if live, err := NewGit().live(t.Context(), repo, path); !live || err != nil {
 		t.Fatal("the fixture's worktree is not listed")
 	}
 	if err := NewGit().discard(t.Context(), repo, path, branch, "main", true); err != nil {
@@ -380,10 +380,10 @@ func switchedFixture(t *testing.T) (repo, linked string, made Result) {
 func TestACleanupNeverRemovesThePersonsOwnLinkedWorktreeThatHasTheIssuesBranchNow(t *testing.T) {
 	repo, linked, made := switchedFixture(t)
 	gitIn(t, linked, "checkout", "-q", made.Branch)
-	if done, err := NewGit().RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: made.Branch}); done || err == nil {
-		t.Errorf("RemoveIfDone = %v, %v; want a refusal", done, err)
+	if done, err := NewGit().RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: made.Branch}); done || err != nil {
+		t.Errorf("RemoveIfDone = %v, %v; want the detached worktree left", done, err)
 	}
-	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: linked, WorkBranch: made.Branch}); err == nil {
+	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: linked, WorkBranch: made.Branch, Path: linked}); err == nil {
 		t.Error("Shift+W removed the Project folder's own worktree")
 	}
 	for _, path := range []string{linked, made.Path, repo} {
@@ -399,8 +399,8 @@ func TestACleanupNeverRemovesThePersonsOwnLinkedWorktreeThatHasTheIssuesBranchNo
 func TestARemovalNeverTakesThePrimaryCheckoutThatHasTheIssuesBranchNow(t *testing.T) {
 	repo, linked, made := switchedFixture(t)
 	gitIn(t, repo, "checkout", "-q", made.Branch)
-	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: linked, WorkBranch: made.Branch}); err == nil || !strings.Contains(err.Error(), "primary checkout") {
-		t.Errorf("Remove = %v, want the primary checkout refused", err)
+	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: linked, WorkBranch: made.Branch, Path: repo}); err == nil {
+		t.Error("Remove took the primary checkout")
 	}
 	if _, err := os.Stat(repo); err != nil {
 		t.Errorf("the primary checkout is gone: %v", err)

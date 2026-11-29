@@ -373,19 +373,22 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	// The route is checked on the Issue's checkout, before anything is made: a refused start creates no worktree and no branch. The
 	// Issue worktree's lock is held from before the worktree is found or made until the agent's entry is written, so the cleanup after
-	// another agent's exit cannot take it away in between. A start that wants no worktree takes the lock only for a worktree its Issue
-	// has (and looks again under it), so it is never refused for a worktree it did not ask for.
+	// another agent's exit cannot take it away in between. A start that wants no worktree waits for the lock whenever its file exists
+	// (the Issue has had a worktree here that no removal has deleted the file of), and is refused after worktreeLockWait when a start
+	// or removal holds it that long; when there is no lock file it takes none until it finds a worktree, and looks again under it.
 	var wt *worktree.Result
 	var lock *worktreeLock
 	defer func() { lock.release() }()
 	key := worktreeKey(cmd.WorkBranch, settings.Name, cmd.IssueRef, cmd.IssueTitle)
 	req := worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
-		WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared, GitOnly: settings.GitWorktrees}
+		WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared, GitOnly: settings.GitWorktrees,
+		Recorded: g.recordedWorktrees(key)}
 	lockIssue := func() error {
 		var err error
 		if lock, err = lockWorktree(dirs.State, key, worktreeLockWait); err != nil {
 			return fmt.Errorf("another start or removal is using the Issue's worktree: %w", err)
 		}
+		req.Recorded = g.recordedWorktrees(key)
 		return nil
 	}
 	switch {
@@ -612,16 +615,16 @@ func closeStartError(who, block, failure string, cause, closeErr error) error {
 // it again) and removes their records. A failure is not the caller's: a record that stays (daemon unreachable)
 // is removed by the next reconcile, which removes every record of this host with no entry.
 //
-// Then, for each Issue worktree that no entry of kept (the Agent mapping as it stands) uses and whose lock the caller holds (locks), it
-// removes the worktree when it is clean and merged, and lets the locks go. A worktree that stays or whose removal fails is a leftover on
-// the Agent card, never the caller's failure.
+// Then, for each Issue worktree of an entry whose lock the caller holds (locks, which includes entries another Pane's write dropped
+// first) that no entry of kept (the Agent mapping as it stands) uses, it removes the worktree when it is clean and merged, and lets the
+// locks go. A worktree that stays or whose removal fails is a leftover on the Agent card, never the caller's failure.
 func (g *Gateway) retireAgents(ctx context.Context, gone, kept []model.AgentEntry, locks leavingLocks) {
 	for _, e := range gone {
 		removePrompt(e.PromptFile)
 	}
 	// A worktree goes before its agents' records do, so a Pane that reads the card's worktree line after the records are gone finds the
 	// worktree's final state (the removal and that read take the same lock).
-	g.removeFinishedWorktrees(ctx, gone, kept, locks)
+	g.removeFinishedWorktrees(ctx, kept, locks)
 	locks.release()
 	g.removeAgentRecordsOf(ctx, gone)
 }

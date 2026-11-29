@@ -464,7 +464,7 @@ func madeWorktree(t *testing.T) (g *Gateway, repo, path string) {
 func finishWorktrees(ctx context.Context, g *Gateway, gone, kept []model.AgentEntry) {
 	locks := g.lockLeaving(gone)
 	defer locks.release()
-	g.removeFinishedWorktrees(ctx, gone, kept, locks)
+	g.removeFinishedWorktrees(ctx, kept, locks)
 }
 
 // agentsExited empties agents.json: the agents of this host have exited, so nothing runs in their worktrees.
