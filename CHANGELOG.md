@@ -25,6 +25,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
 
+#### Jobs and worker
+
+- The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`.
+  - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
+  - The worker sets aside an existing job with such an expression and shows that reason; fix it with `kata cron job edit`.
+
 #### Daemons and Federation
 
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
