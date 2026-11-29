@@ -333,7 +333,10 @@ var cronJobTrigger = jobTrigger{
 		}
 		t := cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: expression, Timezone: zone}
 		if _, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{}); err != nil {
-			return cronjob.Trigger{}, fieldError(JobFieldCron, "%q is not a valid expression; use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression)
+			if errors.Is(err, cronjob.ErrNeverFires) {
+				return cronjob.Trigger{}, fieldError(JobFieldCron, "%q: %s.", expression, err)
+			}
+			return cronjob.Trigger{}, fieldError(JobFieldCron, "%q is not a valid expression (%s); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression, strings.TrimPrefix(err.Error(), "invalid cron expression: "))
 		}
 		return t, nil
 	},

@@ -4,8 +4,12 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/netresearch/go-cron"
 )
@@ -88,7 +92,10 @@ func Cron(expression, timezone string, createdAt time.Time) (Schedule, error) {
 	zone, bare := Zone(expression, timezone)
 	schedule, err := parser.Parse("CRON_TZ=" + zone + " " + bare)
 	if err != nil {
-		return Schedule{}, fmt.Errorf("invalid cron expression: %w", err)
+		return Schedule{}, explainCron(bare, err)
+	}
+	if err := requireOccurrence(schedule); err != nil {
+		return Schedule{}, err
 	}
 	if every, ok := schedule.(cron.ConstantDelaySchedule); ok && every.Delay > 0 && !createdAt.IsZero() {
 		return Schedule{step: every.Delay, anchor: createdAt.UTC()}, nil
@@ -98,6 +105,68 @@ func Cron(expression, timezone string, createdAt time.Time) (Schedule, error) {
 		return Schedule{}, fmt.Errorf("invalid cron expression: %w", err)
 	}
 	return Schedule{cron: schedule, loc: loc}, nil
+}
+
+// ErrNeverFires is a cron expression with no occurrence: a date the calendar lacks, or one of the dormant descriptors @manual,
+// @triggered and @none. kata v0.24 refuses such a job.
+var ErrNeverFires = errors.New("cron expression never fires")
+
+// calendarReference is a fixed leap year's start, so the search for an occurrence sees every calendar date whatever the clock says.
+var calendarReference = time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// requireOccurrence is kata's check that a schedule fires at all. A calendar schedule is searched in UTC, so a historical gap in
+// its zone never hides a date that exists.
+func requireOccurrence(schedule cron.Schedule) error {
+	spec, calendar := schedule.(*cron.SpecSchedule)
+	if calendar {
+		utc := *spec
+		utc.Location = time.UTC
+		schedule = &utc
+	}
+	if !schedule.Next(calendarReference).IsZero() {
+		return nil
+	}
+	if calendar {
+		return fmt.Errorf("%w: its day of month does not occur in its months", ErrNeverFires)
+	}
+	return ErrNeverFires
+}
+
+var hashExtension = regexp.MustCompile(`(?i)(^|,)H($|[(/,])`)
+
+// explainCron words a parser refusal as kata does: its detail, with a hint for the syntax kata never enables. The parser says
+// which option would enable L, W, # and H; kata enables none, so the hint replaces that text.
+func explainCron(spec string, err error) error {
+	fields := strings.Fields(spec)
+	fiveFields := len(fields) == 5 && !strings.HasPrefix(spec, "@")
+	detail := safeDetail(err.Error())
+	switch {
+	case (len(fields) == 6 || len(fields) == 7) && !strings.HasPrefix(spec, "@"):
+		detail += "; Kata uses five fields: minute, hour, day of month, month, and day of week"
+	case spec == "@reboot":
+		detail += "; @reboot is not supported; use a schedule or interval trigger"
+	case spec == "@every" || strings.HasPrefix(spec, "@every "):
+		detail += "; adapter jobs can use @every 1s or longer; native recurring jobs use an interval trigger"
+	case fiveFields && (strings.ContainsAny(strings.ToUpper(fields[2]), "LW") || strings.ContainsAny(strings.ToUpper(fields[4]), "L#")):
+		detail = "L, W, and # syntax is not supported"
+	case fiveFields && slices.ContainsFunc(fields, hashExtension.MatchString):
+		detail = "hashed schedules (H) are not supported; choose a fixed value"
+	}
+	return errors.New("invalid cron expression: " + detail)
+}
+
+// safeDetail escapes control and format characters of a parser message, so a typed expression cannot redraw the line.
+func safeDetail(s string) string {
+	var out strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			quoted := strconv.QuoteRune(r)
+			out.WriteString(quoted[1 : len(quoted)-1])
+			continue
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
 }
 
 func (s Schedule) Next(t time.Time) time.Time {
