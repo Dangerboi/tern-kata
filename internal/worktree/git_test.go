@@ -471,3 +471,50 @@ func TestRemoveOfAnIssueWithoutAWorktreeSaysSo(t *testing.T) {
 		t.Errorf("Remove = %v, want ErrNoWorktree", err)
 	}
 }
+
+// failTrackHook installs a post-checkout hook (that also copies the checkout's binding file into the worktree, with copyBinding) that gives the branch the add made two values for the variable that records its base, so
+// the record Ensure writes afterwards fails.
+func failTrackHook(t *testing.T, repo string, copyBinding bool) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a shell script")
+	}
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	script := "#!/bin/sh\nb=$(git symbolic-ref --short HEAD)\ngit config --add branch.$b." + baseKey + " none-one\ngit config --add branch.$b." + baseKey + " none-two\n"
+	if copyBinding {
+		script += "cp \"$(git rev-parse --git-common-dir)/../.kata.toml\" .kata.toml\n"
+	}
+	write(t, hook, script)
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAStartWhoseBaseRecordFailsUndoesItsWorktreeAndItsBranch(t *testing.T) {
+	repo := repoFixture(t)
+	failTrackHook(t, repo, false)
+	if _, err := NewGit().Ensure(t.Context(), request(repo)); err == nil {
+		t.Fatal("the start succeeded although its base could not be recorded")
+	}
+	if branches := gitIn(t, repo, "branch", "--list", "omp/*"); branches != "" {
+		t.Errorf("the branch the start made stayed: %q", branches)
+	}
+	if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
+		t.Errorf("the worktree the start made stayed:\n%s", list)
+	}
+}
+
+func TestAStartWhoseBaseRecordFailsUndoesItsWorktreeThatAHookPutABindingCopyIn(t *testing.T) {
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, ".kata.toml"), "project = \"demo\"\n")
+	failTrackHook(t, repo, true)
+	if _, err := NewGit().Ensure(t.Context(), request(repo)); err == nil {
+		t.Fatal("the start succeeded although its base could not be recorded")
+	}
+	if branches := gitIn(t, repo, "branch", "--list", "omp/*"); branches != "" {
+		t.Errorf("the branch the start made stayed: %q", branches)
+	}
+	if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
+		t.Errorf("the worktree the start made stayed:\n%s", list)
+	}
+}
