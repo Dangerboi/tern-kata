@@ -343,7 +343,7 @@ func triggerZone(field string) (string, error) {
 	if field == "" {
 		return "UTC", nil
 	}
-	if _, err := time.LoadLocation(field); err != nil || field == "Local" {
+	if _, err := time.LoadLocation(field); err != nil || field == localZone {
 		return "", fieldError(JobFieldZone, "unknown time zone %q; use an IANA name like Europe/Berlin or UTC.", field)
 	}
 	return field, nil
@@ -354,8 +354,8 @@ func triggerZone(field string) (string, error) {
 // kata's words, which do not depend on the zone. Only then does the worker's own rule apply, which sets aside a job whose prefix
 // names another zone than the one the card saves. zone is the Time zone field's, already checked.
 func prefixedCronError(expression, zone string) error {
-	if prefix, _ := cronjob.Zone(expression, ""); prefix == "Local" {
-		return cronExpressionError(expression, &cronjob.ZoneError{Zone: prefix})
+	if prefix, _ := cronjob.Zone(expression, ""); prefix == localZone {
+		return fieldError(JobFieldCron, "%q: unknown time zone %q.", expression, localZone)
 	}
 	if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
 		return cronExpressionError(expression, err)
@@ -368,8 +368,8 @@ func prefixedCronError(expression, zone string) error {
 	return fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
 }
 
-// cronExpressionError words a refusal of a cron expression: kata's own reason when it never fires, names a zone that does not
-// exist or already carries a hint for the syntax, else why it does not parse with the card's own advice.
+// cronExpressionError words a refusal of a cron expression: a zone that does not load, kata's own reason when it never fires or
+// already carries a hint for the syntax, else why it does not parse with the card's own advice.
 func cronExpressionError(expression string, err error) error {
 	zone, isZone := errors.AsType[*cronjob.ZoneError](err)
 	parse, isParse := errors.AsType[*cronjob.ExpressionError](err)
