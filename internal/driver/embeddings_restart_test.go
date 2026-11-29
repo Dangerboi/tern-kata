@@ -165,3 +165,25 @@ func TestALateRestartAnswerOfAnEarlierConnectionIsDropped(t *testing.T) {
 		t.Errorf("an answer of another connection was taken: restarting %v, cmds %#v", late.State.Model.Embeddings.Restarting, late.Cmds)
 	}
 }
+
+// A daemon reporting can_restart is restarted through kata's route, also when it runs on another machine.
+func TestACanRestartDaemonIsRestartedThroughTheRouteEvenWhenRemote(t *testing.T) {
+	for name, remote := range map[string]bool{"local": false, "remote": true} {
+		owed := model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanChange: true, Remote: remote, CanRestart: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart}}
+		sent := turnedOn(t, embeddingsCardOpen(t))
+		started := step(t, sent.State, model.EmbeddingsTurnedOn{Status: downloading, Connection: sent.State.Model.Connection})
+		asked := step(t, started.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, started.Cmds).Request, Status: owed}).State
+		if asked.Model.CurrentMode() != model.ModeEmbeddingsRestart {
+			t.Fatalf("%s: mode %s, want the restart question", name, asked.Model.CurrentMode())
+		}
+		out := step(t, asked, key("y"))
+		want := []model.Cmd{model.RestartKataDaemon{Workspace: out.State.Model.Workspace, Route: true, Connection: out.State.Model.Connection}}
+		if !equalCmds(out.Cmds, want) {
+			t.Errorf("%s: y sent %#v, want %#v", name, out.Cmds, want)
+		}
+	}
+}
+
+func TestARemoteDaemonThatCannotRestartIsStillToldToRestartItOnItsMachine(t *testing.T) {
+	wantText(t, "row", wireTextOf(t, embeddingsRowOn(t, restartOwedRemote)), "set up · needs a kata daemon restart · run `kata daemon restart` on that machine")
+}

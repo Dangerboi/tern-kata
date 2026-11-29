@@ -38,6 +38,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Daemons and Federation
 
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
+- Search by meaning restarts the kata daemon through kata v0.24's restart route once its setup is done, on a daemon the Pane's account may administer; that covers a daemon on another machine and one a service manager owns.
+  - The card says plainly when kata refuses: the account is not a daemon administrator, or the daemon cannot be restarted now. Older daemons keep `kata daemon restart` on this machine.
 
 ## [0.17.0] - 2026-11-26
 

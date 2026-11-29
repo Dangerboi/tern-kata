@@ -61,9 +61,30 @@ func (g *Gateway) RestartDaemon(ctx context.Context, workspace string) error {
 	return nil
 }
 
-// restartKataDaemon answers the Pane's RestartKataDaemon with the restart's outcome.
+// restartRouteFloor is the first kata daemon with the restart route for search by meaning.
+const restartRouteFloor = "v0.24.0"
+
+// restartKataDaemon answers the Pane's RestartKataDaemon with the restart's outcome: through kata's restart route when the Pane
+// asked for it and the daemon is new enough, otherwise by `kata daemon restart`.
 func (g *Gateway) restartKataDaemon(ctx context.Context, cmd model.RestartKataDaemon) model.Msg {
+	if cmd.Route && g.daemonAtLeast(ctx, cmd.Workspace, restartRouteFloor) {
+		return model.KataDaemonRestarted{Err: g.restartThroughRoute(ctx, cmd.Workspace), Connection: cmd.Connection}
+	}
 	return model.KataDaemonRestarted{Err: g.RestartDaemon(ctx, cmd.Workspace), Connection: cmd.Connection}
+}
+
+// restartThroughRoute has the daemon restart itself. kata answers 202 before the restart is done, so the connection, which holds
+// the old daemon's version, is dropped; the next call connects again.
+func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) error {
+	c, err := g.client(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if err := c.RestartLocalEmbeddings(ctx); err != nil {
+		return err
+	}
+	g.forget(workspace, c)
+	return nil
 }
 
 // profileEnv is the Pane's environment without the route and storage variables (KATA_DB, KATA_DSN and the rest of routeNames):

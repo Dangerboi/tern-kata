@@ -270,7 +270,10 @@ func (m Model) wordsReason() string {
 	case s.Status.TurnOnOffered():
 		return "search by meaning is off on this daemon"
 	case s.Status.RestartOwed():
-		if s.Status.Remote {
+		if s.Status.RestartInProgress {
+			return "search by meaning is set up and the kata daemon is restarting"
+		}
+		if s.Status.Remote && !s.Status.CanRestart {
 			return "search by meaning is set up and waits for a kata daemon restart (" + s.Status.remoteRestartWords() + ")"
 		}
 		return "search by meaning is set up and waits for a kata daemon restart (`r` on the Config Page, `K`)"
