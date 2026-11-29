@@ -227,7 +227,7 @@ func (g *Gateway) worktreeInUse(ctx context.Context, state, path string) (string
 	}
 	live, _, err := g.liveBlocks(ctx, true)
 	if err != nil {
-		return worktreeTernSilentReason, nil
+		return worktreeTernSilentReason, nil //nolint:nilerr // a Tern that cannot be asked is a refusal reason, not a failure of the check
 	}
 	if slices.ContainsFunc(using, func(e model.AgentEntry) bool { return live[e.Block] }) {
 		return model.WorktreeRunningReason, nil
