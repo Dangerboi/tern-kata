@@ -222,6 +222,9 @@ func (m Model) embeddingsCardRead() Model {
 	}
 	c.Asking = c.Asking && m.embeddingsAskable()
 	c.AskingRestart = c.AskingRestart && m.restartOffered()
+	if _, stale := errors.AsType[restartRefusal](c.Err); stale && m.Embeddings.Err == nil && !m.Embeddings.Status.RestartOwed() {
+		c.Err = nil
+	}
 	return m
 }
 
@@ -319,7 +322,7 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	m.EmbeddingsCard.AskingRestart, m.EmbeddingsCard.Err = false, nil
-	m.Embeddings.Restarting = true
+	m.Embeddings.Restarting, m.Embeddings.restartAsked = true, true
 	m = m.withEmbeddingsRow()
 	return m, []Cmd{RestartKataDaemon{Workspace: m.Workspace, Route: m.Embeddings.Status.CanRestart, Connection: m.Connection}}
 }
@@ -339,9 +342,9 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 		m.Embeddings.returning = true
 		return m, []Cmd{askEmbeddings(&m, 0)}
 	}
-	m.Embeddings.Restarting = false
+	m.Embeddings.Restarting, m.Embeddings.restartAsked = false, false
 	m = m.withEmbeddingsRow()
-	m = m.embeddingsFailed(Cannot("restart", "the kata daemon", msg.Err))
+	m = m.restartFailed(Cannot("restart", "the kata daemon", msg.Err))
 	return m, []Cmd{askEmbeddings(&m, 0)}
 }
 
@@ -349,11 +352,22 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 // on the job. The card asks to restart again; with no card open the reason goes where embeddingsFailed puts it.
 func (m Model) embeddingsRestartFailed(reason string) Model {
 	text := Cannot("restart", "the kata daemon", errors.New(reason))
-	if !m.EmbeddingsCard.Open {
-		return m.embeddingsFailed(text)
+	if m.EmbeddingsCard.Open {
+		m.EmbeddingsCard.Asking, m.EmbeddingsCard.AskingRestart = false, m.restartOffered()
 	}
-	m.EmbeddingsCard.Asking, m.EmbeddingsCard.AskingRestart = false, m.restartOffered()
-	m.EmbeddingsCard.Err = errors.New(text)
+	return m.restartFailed(text)
+}
+
+// restartRefusal is a card error about the restart. A status read that shows no restart owed makes it stale: kata answered 404 or
+// 409 because the setup is gone or its restart already happened.
+type restartRefusal struct{ error }
+
+// restartFailed is embeddingsFailed for a restart's failure, which the card marks as that.
+func (m Model) restartFailed(text string) Model {
+	m = m.embeddingsFailed(text)
+	if m.EmbeddingsCard.Open {
+		m.EmbeddingsCard.Err = restartRefusal{m.EmbeddingsCard.Err}
+	}
 	return m
 }
 

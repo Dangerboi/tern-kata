@@ -92,6 +92,22 @@ func (s EmbeddingsStatus) RestartOffered() bool {
 	return s.RestartOwed() && !s.RestartInProgress && (s.CanRestart || !s.Remote)
 }
 
+// redactedJobError is what kata puts in a job's error for an account that is not a daemon administrator, whatever failed.
+const redactedJobError = "Search by meaning could not be turned on. Ask a daemon administrator for details."
+
+// restartReason is why the last restart failed, as the job says it, or "" when it gives none. The wording kata redacts it to for
+// accounts that are not administrators names the turn-on, not the restart, so it is replaced by one that fits.
+func (s EmbeddingsStatus) restartReason() string {
+	if s.Job == nil {
+		return ""
+	}
+	reason := oneLine(s.Job.Error)
+	if reason == redactedJobError {
+		return "ask a daemon administrator for details"
+	}
+	return reason
+}
+
 // megabytes is a size as kata words it: decimal megabytes, rounded.
 func megabytes(bytes int64) string { return strconv.FormatInt((bytes+500_000)/1_000_000, 10) }
 
@@ -109,7 +125,7 @@ func (s EmbeddingsStatus) Words() string {
 				return "set up · the kata daemon is restarting"
 			}
 			words := "set up · needs a kata daemon restart"
-			if reason := oneLine(s.Job.Error); reason != "" {
+			if reason := s.restartReason(); reason != "" {
 				words += " · the last restart failed: " + reason
 			}
 			if s.Remote && !s.CanRestart {
@@ -191,10 +207,14 @@ type EmbeddingsSetup struct {
 	Err    error
 	// Turning says a turn-on is out and has not answered: nothing sends another.
 	Turning bool
-	// Restarting says a daemon restart is out and has not answered: nothing sends another.
+	// Restarting says a daemon restart this Pane asked for is out, or answered and its status read has not answered yet: nothing
+	// sends another. The first answer to that read ends it, whatever the answer says.
 	Restarting bool
 	// returning says a daemon restart was just answered: a read that fails while the daemon comes back is asked again.
 	returning bool
+	// restartAsked says this Pane asked kata to restart the daemon and has not yet read the status that shows it finished, so a
+	// restart that fails afterwards is this Pane's to report. A restart another client asked for is only shown on the row.
+	restartAsked bool
 	// reads numbers the asks, so an answer to an older one is dropped.
 	reads Latest
 }
@@ -299,24 +319,27 @@ func embeddingsRead(m Model, status EmbeddingsStatus, err error) (Model, []Cmd) 
 	known := m.Embeddings.Read && m.Embeddings.Err == nil
 	owed := known && m.Embeddings.Status.RestartOwed()
 	afterRestart := m.Embeddings.returning
-	restarted := afterRestart || known && m.Embeddings.Status.RestartInProgress
 	retry := err != nil && (m.Embeddings.Status.Busy() || afterRestart)
 	m.Embeddings.Read, m.Embeddings.Err = true, err
 	if err == nil {
 		m.Embeddings.Status, m.Embeddings.returning = status, false
 	}
-	// The status read after a restart's 202 ends the Pane's own restart, which counted as out until now; with nothing showing the
-	// status there is no read to wait for.
-	if afterRestart && (err == nil || !m.embeddingsWatched()) {
+	// The first answer to the status read after a restart's 202 ends the Pane's own restart, which counted as out until now: an
+	// error shows as the read's error, and a daemon that never comes back is not shown as restarting for good.
+	if afterRestart {
 		m.Embeddings.Restarting = false
 	}
 	m = m.withEmbeddingsRow().embeddingsCardRead()
 	if !owed {
 		m = m.askRestartOnArrival()
 	}
-	// kata answered 202 and its helper failed afterwards: the job is back at the restart it owes, with the reason on it.
-	if err == nil && restarted && status.RestartOwed() && !status.RestartInProgress && status.Job.Error != "" {
-		m = m.embeddingsRestartFailed(oneLine(status.Job.Error))
+	// A restart this Pane asked for has finished once kata no longer says it is restarting. kata answered 202 and its helper
+	// failed afterwards when the job is back at the restart it owes, with the reason on it.
+	if err == nil && m.Embeddings.restartAsked && !status.RestartInProgress {
+		m.Embeddings.restartAsked = false
+		if status.RestartOwed() && status.Job.Error != "" {
+			m = m.embeddingsRestartFailed(status.restartReason())
+		}
 	}
 	if (err == nil && status.Busy() || retry) && m.embeddingsWatched() {
 		cmd := askEmbeddings(&m, embeddingsPollEvery)
