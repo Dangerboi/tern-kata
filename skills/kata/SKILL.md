@@ -267,13 +267,13 @@ kata list --meta work.attention=needs-human --agent  # hand-offs; also =stuck
 kata meta get <ref> --agent                          # work.attention, work.attention_msg, work.branch
 ```
 
-- Build the queue from both `ready` lists. Earlier sessions run as the same actor, so their unfinished claims are still yours and only `--owner` shows them. Use `ready`, not `next`: `next` returns one issue and keeps returning the one you skipped.
+- Build the queue from both `ready` lists. Earlier sessions run as the same actor, so their unfinished claims stay with your actor and only `--owner` shows them. Use `ready`, not `next`: `next` returns one issue and keeps returning the one you skipped.
 - Take a parent only after its open children.
 - Read `work.attention` before taking an issue:
   - `needs-human` with "claim expired without hand-off" or "session ended without hand-off": the agent went quiet. Resume it: claim it, `kata meta set <ref> work.attention ok`, `kata meta unset <ref> work.attention_msg`, then read its comments and `work.branch`.
   - Any other `needs-human`, and every `stuck`: a deliberate hand-off to a person. Skip it.
-  - `ok` or unset on an issue you hold: another live session may be working it, since tern-kata agents and other leads' subagents claim as your actor too (`tern-kata agents --issue <ref>` lists a running tern-kata agent). Leave it unless the user says that session is gone; a session that died stops renewing, and kata flags the issue once its claim expires.
-- Claim from the `--unowned` list with `kata claim <ref> --if-unowned --ttl 2h`; on a conflict (exit 5) take the next issue, never `--force`. An issue you already hold refuses `--if-unowned`: renew it with `kata claim <ref> --ttl 2h` instead.
+  - `ok` or unset on an issue you hold: another live session may be working it, since tern-kata agents and other leads' subagents claim as your actor too. If `kata status <ref> --agent` shows `assignment_expires_on`, leave it: a session that died stops renewing, and kata flags the issue when the claim expires. An untimed claim never expires: check `tern-kata agents --issue <ref>` (a running tern-kata agent) and the issue's last activity, then ask the user before taking it.
+- Take unowned work with `kata claim <ref> --if-unowned --ttl 2h`; on a conflict (exit 5) take the next issue, never `--force`. An issue you hold is renewed, not claimed (see Claim and live state).
 - To hand an issue off yourself, commit the partial work first, then set `work.attention` to `needs-human` or `stuck` with a `work.attention_msg` that is one concrete question a person can answer without your transcript, the options named ("Keep the v1 endpoint for old clients, or remove it in this release?").
 - Under kata-plugin (see Fan-out / join), also follow its queue rules for session parents, plan tasks another session holds and its `needs-review` hand-backs, which are resumed rather than skipped: https://github.com/Dangerboi/kata-plugin/blob/main/docs/how-to/work-a-ready-queue.md
 

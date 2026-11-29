@@ -10,7 +10,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The `kata` agent skill tells an agent how to work a Project's ready queue: it builds the queue from `kata ready --unowned` plus `kata ready --owner <actor>`, resumes an Issue whose agent went quiet ("claim expired without hand-off"), and leaves every other `needs-human` or `stuck` hand-off to its person.
 - The `kata` agent skill has a session running kata-plugin delegate through its todo plan instead of creating child Issues that its subagents claim; every other session delegates as before.
-- The `kata` agent skill follows kata v0.24: `kata edit --body-file`, moving several Issues at once, typed `kata cron job create` flags, zoned dates, `needs-review` leaving an Issue when it closes, and claim expiry flagging an Issue `needs-human`.
+- The `kata` agent skill follows kata v0.24.
+  - `kata edit --body-file`, moving several Issues at once and typed `kata cron job create` flags.
+  - Dates with a zone, `needs-review` leaving an Issue when it closes, and an expired claim flagging its Issue `needs-human`.
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
 
