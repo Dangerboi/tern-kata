@@ -32,6 +32,12 @@ func ParseDateInput(input, today string) (string, error) {
 	if timedDate(typed) {
 		return typed, nil
 	}
+	if wall, zone := splitDateZone(typed); zone != "" {
+		if err := zonedDate(wall, zone); err != nil {
+			return "", err
+		}
+		return typed, nil
+	}
 	var days int
 	switch match := relativeDate.FindStringSubmatch(text); {
 	case text == "today":
@@ -52,6 +58,33 @@ func ParseDateInput(input, today string) (string, error) {
 	return base.AddDate(0, 0, days).Format(dayLayout), nil
 }
 
+// splitDateZone separates a trailing named zone, as in 2026-12-10T09:00[America/New_York], the way kata does.
+func splitDateZone(value string) (wall, zone string) {
+	if strings.HasSuffix(value, "]") {
+		if i := strings.LastIndexByte(value, '['); i >= 0 && i < len(value)-2 {
+			return value[:i], value[i+1 : len(value)-1]
+		}
+	}
+	return value, ""
+}
+
+// zonedDate checks a date or local time with its zone against kata's rules: a named zone that loads, not Local, and no Z.
+func zonedDate(wall, zone string) error {
+	switch {
+	case zone == "Local":
+		return errors.New("zone Local is not portable; name a zone such as America/New_York.")
+	case strings.HasSuffix(wall, "Z"):
+		return errors.New("a UTC instant with Z cannot have a zone; drop the Z or the zone.")
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return errors.New("zone " + zone + " is not a zone name that loads; use a name like America/New_York.")
+	}
+	if _, err := time.Parse(dayLayout, wall); err != nil && !timedDate(wall) {
+		return errors.New("must be a date like 2026-11-20 or a local time like 2026-11-20T09:00 before the [zone].")
+	}
+	return nil
+}
+
 func timedDate(text string) bool {
 	for _, layout := range []string{"2006-01-02T15:04", "2006-01-02T15:04:05"} {
 		if _, err := time.Parse(layout, text); err == nil {
@@ -69,6 +102,12 @@ func timedDate(text string) bool {
 // 09:00"); a UTC instant is shown as typed, since its calendar day depends on the zone it is read in. A text that is not a
 // date gives "".
 func DateWithWeekday(value string) string {
+	if wall, zone := splitDateZone(value); zone != "" {
+		if zonedDate(wall, zone) != nil {
+			return ""
+		}
+		return DateWithWeekday(wall) + " " + zone
+	}
 	if strings.HasSuffix(value, "Z") {
 		if timedDate(value) {
 			return value
