@@ -42,6 +42,9 @@ type Result struct {
 	Made, BranchMade bool
 	// BranchElsewhere says the branch is new on this host although the Issue's work.branch named it: the work happened on another host.
 	BranchElsewhere bool
+	// OvnfsName is the name of the ovnfs checkout that Checkout is itself, "" when it is not one; OvnfsFolder is the folder that checkout
+	// was made from, "" when ovnfs could not say. The merge lands in the ovnfs checkout and `ovnfs land` takes it on to the folder.
+	OvnfsName, OvnfsFolder string
 }
 
 // Backend makes and finds Issue worktrees of one kind.

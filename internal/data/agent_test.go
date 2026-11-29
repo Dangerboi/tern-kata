@@ -539,6 +539,11 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 	in := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-ab12-fix-the-crash-now", Branch: "omp/ab12-fix-the-crash-now",
 		Upstream: "main", Checkout: "/work/demo"}
 	check("testdata/agent_prompt_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in))
+	nested := *in
+	nested.OvnfsName, nested.OvnfsFolder = "demo-main", "/home/dana/Code/demo"
+	check("testdata/agent_prompt_worktree_ovnfs.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested))
+	nested.OvnfsFolder = ""
+	check("testdata/agent_prompt_worktree_ovnfs_no_folder.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested))
 	if plain := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil); strings.Contains(plain, "worktree") {
 		t.Errorf("an agent in the shared checkout is told about a worktree:\n%s", plain)
 	}

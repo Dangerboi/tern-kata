@@ -29,6 +29,16 @@ Agents that start with `S`, `T` or `G` share one checkout, so one agent switchin
 - **A branch from another host.** When `work.branch` names a branch this host lacks (the work happened elsewhere), a `Shift` start makes a fresh branch of that name from the checkout's HEAD, tracking its branch, and the Notice adds "new branch here; <branch> also exists on another host". `work.branch` is not rewritten, for the name is unchanged.
 - **The Issue and the Notice.** The Pane writes `work.branch` on the Issue; if that write fails the agent still starts and the Notice adds "cannot record its branch: <reason>". The Notice says where the agent started: "Started an agent on #12 in a split, in worktree omp/ab12-…" (or "in a new tab", "in the background").
 - **What the agent is told.** Its prompt gains a worktree section: the path, the branch, the upstream and the checkout that has the upstream checked out. It must never switch branches, or stash, reset or clean that checkout; the tree is fresh, so ignored files are absent and it runs the project's setup when it needs to; and other agents on the Issue may share the worktree. A start without a worktree gets the prompt it always had.
+- **How the agent finishes.** The worktree section lists the finish steps with the real checkout path and branch filled in:
+  1. Commit.
+  2. `git rebase @{u}`.
+  3. Rerun the project's checks.
+  4. Confirm the checkout still has the upstream checked out, then `git -C <checkout> merge --ff-only <branch>`.
+  5. Close the Issue with `--commit <the merged sha>`.
+
+  If the fast-forward fails because the upstream moved, the agent rebases, checks and tries once more. It never pushes, and never stashes, resets, forces or switches branches in the checkout. The close line in the Contract defers to the worktree section's: the evidence stays `--commit`, never invented.
+- **When it cannot merge.** The agent hands the Issue off through the Contract's usual handoff: a comment, `work.attention needs-human`, `work.attention_msg`, then `ready-for-human` in place of `ready-for-agent`. The message names the branch and the reason: the checkout no longer has the upstream checked out, the rebase has conflicts the agent cannot settle, the checks fail, or git refuses (including a fast-forward refused because of uncommitted changes in the checkout). The branch and its worktree stay for you.
+- **Issue checkout that is an ovnfs checkout.** When the checkout's git config has `ovnfs.checkout`, the merge lands in that ovnfs checkout, not your real folder. The start's Notice and the prompt say "the merge lands in ovnfs checkout <name>; ovnfs land <name> brings it to <folder>", where `<folder>` is the source `ovnfs ls --json` lists for it. When `ovnfs` is not on `PATH`, the note names the checkout only.
 
 A start is refused, with "Cannot start an agent on #12: <reason>." and nothing made, when:
 

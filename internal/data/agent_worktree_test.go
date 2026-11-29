@@ -524,3 +524,58 @@ func TestAShiftStartForABranchOnlyAnotherHostHasMakesItFreshHereAndSaysSo(t *tes
 		t.Errorf("the branch tracks %q", got)
 	}
 }
+
+// nestedStart is a Shift start in a repository whose git config says it is the ovnfs checkout demo-main.
+func nestedStart(t *testing.T, g *Gateway, ovnfs func(context.Context, []string) ([]byte, error)) model.AgentStarted {
+	t.Helper()
+	plainRoute(t)
+	repo := worktreeRepo(t)
+	gitOutput(t, repo, "config", "ovnfs.checkout", "demo-main")
+	g.runOvnfs = ovnfs
+	ternScript(g, splitReplies())
+	return as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
+}
+
+func TestTheNoticeSaysTheMergeLandsInTheOvnfsCheckoutTheIssueCheckoutIs(t *testing.T) {
+	g, _ := agentGateway(t)
+	got := nestedStart(t, g, func(_ context.Context, args []string) ([]byte, error) {
+		if !slices.Equal(args, []string{"ls", "--json"}) {
+			t.Errorf("ovnfs ran %q", args)
+		}
+		return []byte(`{"checkouts":[{"name":"other","source":"/x"},{"name":"demo-main","source":"/home/dana/Code/demo"}]}`), nil
+	})
+	if got.Err != nil || got.Note != "the merge lands in ovnfs checkout demo-main; ovnfs land demo-main brings it to /home/dana/Code/demo" {
+		t.Fatalf("start: %+v", got)
+	}
+	prompt, err := os.ReadFile(got.Entry.PromptFile)
+	if err != nil || !strings.Contains(string(prompt), "the merge lands in ovnfs checkout demo-main; ovnfs land demo-main brings it to /home/dana/Code/demo") {
+		t.Errorf("prompt %q, %v", prompt, err)
+	}
+}
+
+func TestTheOvnfsNoteLeavesOutTheFolderWhenOvnfsIsNotOnThePath(t *testing.T) {
+	g, _ := agentGateway(t)
+	got := nestedStart(t, g, func(context.Context, []string) ([]byte, error) { return nil, exec.ErrNotFound })
+	if got.Err != nil || got.Note != "the merge lands in ovnfs checkout demo-main" {
+		t.Fatalf("start: %+v", got)
+	}
+	prompt, err := os.ReadFile(got.Entry.PromptFile)
+	if err != nil || strings.Contains(string(prompt), "brings it to") || !strings.Contains(string(prompt), "ovnfs checkout demo-main") {
+		t.Errorf("prompt %q, %v", prompt, err)
+	}
+}
+
+func TestAnIssueCheckoutThatIsNotAnOvnfsCheckoutGetsNoOvnfsNote(t *testing.T) {
+	plainRoute(t)
+	g, _ := agentGateway(t)
+	g.runOvnfs = func(context.Context, []string) ([]byte, error) {
+		t.Error("ovnfs ran for a checkout that is not an ovnfs checkout")
+		return nil, exec.ErrNotFound
+	}
+	ternScript(g, splitReplies())
+	got := as[model.AgentStarted](t, run(t, g, worktreeStart(worktreeRepo(t))))
+	prompt, err := os.ReadFile(got.Entry.PromptFile)
+	if got.Err != nil || got.Note != "" || err != nil || strings.Contains(string(prompt), "ovnfs") {
+		t.Errorf("start: %+v, prompt %q, %v", got, prompt, err)
+	}
+}
