@@ -74,13 +74,13 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 	switch {
 	case !a.preferOvnfs(req):
 		if found, ok := a.ovnfsFind(ctx, req); ok {
-			made, err = a.adopt(ctx, found)
+			made, err = a.adopt(ctx, req, found)
 		} else {
 			made, err = a.Git.Ensure(ctx, req)
 		}
 	default:
 		if found, ok := a.Git.Find(ctx, req); ok {
-			made, err = a.adopt(ctx, found)
+			made, err = a.adopt(ctx, req, found)
 		} else {
 			made, err = a.Ovnfs.Ensure(ctx, req)
 		}
@@ -92,11 +92,19 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 }
 
 // adopt is the worktree the other backend's Find found, which that backend's Ensure never saw (or which a person made by hand), with
-// the checkout branch it was made from recorded and an upstream set as a reuse by its own backend does.
-func (a Auto) adopt(ctx context.Context, found Result) (Result, error) {
+// the checkout branch it was made from recorded and an upstream set as a reuse by its own backend does. Find reports no base for a
+// worktree that has none recorded; adopting is a start, so it gets the branch req.Dir's checkout has checked out, as Git.Ensure records.
+func (a Auto) adopt(ctx context.Context, req Request, found Result) (Result, error) {
 	dir := found.Checkout
 	if found.Backend == BackendOvnfs {
 		dir = found.Path
+	}
+	if found.Upstream == "" {
+		_, _, current, err := a.Git.locate(ctx, req.Dir)
+		if err != nil {
+			return Result{}, err
+		}
+		found.Upstream = current
 	}
 	up, err := a.Git.track(ctx, dir, found.Branch, found.Upstream)
 	if err != nil {

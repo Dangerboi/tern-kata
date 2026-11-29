@@ -511,6 +511,16 @@ func TestABranchWithoutARecordedBaseIsNotMergedWhateverTheCheckoutHasOut(t *test
 	}
 }
 
+func TestAHandMadeWorktreeNoStartHasAdoptedIsNotMerged(t *testing.T) {
+	repo := repoFixture(t)
+	path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-make-the-worktree-tracer")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", issueBranch, path)
+	status, ok, err := NewGit().Status(t.Context(), Lookup{Dir: repo, Derived: issueBranch})
+	if err != nil || !ok || status.Upstream != "" || status.Merged {
+		t.Fatalf("status %+v, %v, %v: want no base and not merged", status, ok, err)
+	}
+}
+
 func TestADetachedWorktreeWhoseBranchHasUnmergedCommitsIsNotMerged(t *testing.T) {
 	repo := repoFixture(t)
 	made, err := NewGit().Ensure(t.Context(), request(repo))
