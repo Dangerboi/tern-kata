@@ -15,6 +15,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout; its row on the card ends with the branch.
   - Once an Issue has a worktree on this host, the plain `S`, `T` and `G` start there too, and the Notice says so; with none, they start in the shared checkout as before.
   - When the Issue's `work.branch` names a branch this host lacks, a `Shift` start makes it fresh here and the Notice says it also exists on another host.
+- An agent's Agent record carries its branch, so the Agent card's row for an agent on another host reads `on <host> · <time> · <branch>`; older records and older Panes still read.
+  - `tern-kata agents` and `tern-kata team` have a `BRANCH` column, `-` for an agent in the shared checkout.
 
 ### Changed
 

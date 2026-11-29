@@ -28,6 +28,8 @@ type AgentRecord struct {
 	NoAddress AgentNoAddress `json:"no_address"`
 	// MessageFrom is the actors, besides Actor, whose messages the agent acts on.
 	MessageFrom []string `json:"message_from"`
+	// Branch is the branch of the Issue worktree the agent works in; omitted for an agent in the shared checkout and in a record written before it was kept.
+	Branch string `json:"branch,omitempty"`
 }
 
 func AgentRecordKey(hostID, block string) string { return AgentRecordPrefix + hostID + "-" + block }
