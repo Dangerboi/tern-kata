@@ -22,9 +22,10 @@ import (
 
 // worktreeLockWait is how long a start or a removal waits for another that holds the same Issue worktree's lock on this host, which is as
 // long as the holder can take: a start holds the lock from before it finds or makes the worktree until its agents.json entry is written,
-// so across an `ovnfs new` (ovnfsTimeout), the git calls around it and `tern` calls that launch the agent (a background start asks
-// tern up to four times). A start that waits that long is not refused for a start that is merely slow.
-var worktreeLockWait = ovnfsTimeout + 4*ternTimeout + time.Minute
+// so across the worktree's make (the module's add timeout, which bounds the slowest backend), the rollback's removal (ovnfsTimeout), and
+// the `tern` calls that launch the agent (a background start asks tern up to four times), with a minute for the git calls around them. A
+// start that waits that long is not refused for a start that is merely slow.
+var worktreeLockWait = worktree.AddTimeout() + ovnfsTimeout + 4*ternTimeout + time.Minute
 
 // worktreeReadWait is how long the card's read of the Issue worktree waits for the lock: it only needs a state that is not half way
 // through a removal, and a card that waits out an `ovnfs new` is worse than one that says the worktree is busy.
@@ -41,6 +42,8 @@ type worktreeLock struct {
 	file *os.File
 	path string
 	once sync.Once
+	// created says this call made the lock file, so no one else has used the Issue's worktree through it.
+	created bool
 }
 
 // worktreeLockPath is the lock file of the Issue worktree on branch.
@@ -55,28 +58,53 @@ func worktreeLockExists(state, branch string) bool {
 	return err == nil
 }
 
-// lockWorktree takes the lock of the Issue worktree on branch, waiting up to wait (0 tries once). The file is the one at its path now: a
-// removal that deleted the file while this waited left it a lock nobody else contends for, so the lock is taken again on the file that is
-// there.
+// lockWorktree takes the lock of the Issue worktree on branch, waiting up to wait (0 tries once), and makes the lock file when there is
+// none. The file is the one at its path now: a removal that deleted the file while this waited left it a lock nobody else contends for,
+// so the lock is taken again on the file that is there.
 func lockWorktree(state, branch string, wait time.Duration) (*worktreeLock, error) {
+	return lockWorktreeFile(state, branch, wait, true)
+}
+
+// lockExistingWorktree is lockWorktree for a caller that only needs the Issue's worktree to be in a settled state: it makes no lock file.
+// It answers no lock (and no error) when there is no file, or when the removal it waited on deleted it, since an Issue with no lock file
+// has nothing under way.
+func lockExistingWorktree(state, branch string, wait time.Duration) (*worktreeLock, error) {
+	return lockWorktreeFile(state, branch, wait, false)
+}
+
+func lockWorktreeFile(state, branch string, wait time.Duration, create bool) (*worktreeLock, error) {
 	path := worktreeLockPath(state, branch)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		created := false
+		f, err := os.OpenFile(path, os.O_RDWR, 0o600)
+		if errors.Is(err, fs.ErrNotExist) {
+			if !create {
+				return nil, nil
+			}
+			f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+			created = err == nil
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		if err := filelock.Wait(f, max(time.Until(deadline), 0)); err != nil {
 			_ = f.Close()
+			if created {
+				_ = os.Remove(path)
+			}
 			return nil, err
 		}
 		held, heldErr := f.Stat()
 		current, currentErr := os.Stat(path)
 		if heldErr == nil && currentErr == nil && os.SameFile(held, current) {
-			return &worktreeLock{file: f, path: path}, nil
+			return &worktreeLock{file: f, path: path, created: created}, nil
 		}
 		filelock.Unlock(f)
 		_ = f.Close()
@@ -129,6 +157,11 @@ func (g *Gateway) holdWorktree(state, path string) error {
 // held says a start left the worktree at path held that has not ended yet. A hold that cannot be read counts as held.
 func (g *Gateway) held(state, path string) bool {
 	file := worktreeHoldFile(state, path)
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		// The worktree is gone (removed by hand): no agent of the start runs in a folder that is not there.
+		_ = os.Remove(file)
+		return false
+	}
 	text, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false
@@ -206,7 +239,7 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 			if cmd.Wait {
 				wait = worktreeLockWait
 			}
-			lock, err := lockWorktree(state, key, wait)
+			lock, err := lockExistingWorktree(state, key, wait)
 			if errors.Is(err, filelock.ErrTimeout) {
 				out.Busy = true
 				return out
