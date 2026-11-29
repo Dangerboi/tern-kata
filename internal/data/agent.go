@@ -325,7 +325,8 @@ func removePrompt(path string) {
 }
 
 // daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with. A daemon
-// that cannot be reached counts as older, so the prompt keeps the wording every supported daemon accepts.
+// that cannot be reached or whose version is unknown counts as older, so the prompt keeps the wording every supported daemon
+// accepts (model.DaemonOlderThan reads an unknown version as new, to refuse a daemon only for a known age).
 func (g *Gateway) daemonAtLeast(ctx context.Context, workspace, floor string) bool {
 	g.mu.Lock()
 	connected := g.locate != nil || g.clients[workspace] != nil

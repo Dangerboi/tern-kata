@@ -37,7 +37,8 @@ pass_env_to_shells() {
 # kata_daemon_start [args]: starts a kata daemon with a HOME of its own in the run's folder. The daemon reads the built-in search by
 # meaning choice the Kenn apps share from ~/.kenn: with it set on this machine the daemon would search by meaning and the steps
 # that expect search by words would fail. Every `kata daemon start` of a smoke script goes through this one function, whichever
-# KATA_HOME it is given, so no daemon of the run reads the user's home.
+# KATA_HOME it is given, so no daemon a smoke script starts reads the user's home. A daemon the Pane starts itself (step 75, through
+# `kata daemon recover`) has the real HOME.
 kata_daemon_start() {
   mkdir -p "$tmp/daemon-home"
   HOME="$tmp/daemon-home" kata daemon start "$@"

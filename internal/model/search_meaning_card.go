@@ -296,7 +296,7 @@ func embeddingsTurnedOn(m Model, msg EmbeddingsTurnedOn) (Model, []Cmd) {
 // route, and no restart is out.
 func (m Model) restartOffered() bool {
 	s := m.Embeddings
-	return s.Read && s.Err == nil && !s.Restarting && s.Status.RestartOffered()
+	return s.Read && s.Err == nil && !s.restartBusy() && s.Status.RestartOffered()
 }
 
 // askRestartOnArrival opens the restart question on a card that is showing when the status has just reached the restart state.
@@ -310,7 +310,7 @@ func (m Model) askRestartOnArrival() Model {
 // confirmRestartDaemon is y: the one restart goes out. A second y while it is out sends nothing; a y while the daemon notice's
 // restart is out sends nothing and says so on the card.
 func confirmRestartDaemon(m Model) (Model, []Cmd) {
-	if !m.EmbeddingsCard.AskingRestart || m.Embeddings.Restarting {
+	if !m.EmbeddingsCard.AskingRestart || m.Embeddings.restartBusy() {
 		return m, nil
 	}
 	if m.Versions.restarting {
@@ -322,7 +322,7 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	m.EmbeddingsCard.AskingRestart, m.EmbeddingsCard.Err = false, nil
-	m.Embeddings.Restarting = true
+	m.Embeddings.Restarting, m.Embeddings.restartOut = true, true
 	m = m.withEmbeddingsRow()
 	return m, []Cmd{RestartKataDaemon{Workspace: m.Workspace, Route: m.Embeddings.Status.CanRestart, Connection: m.Connection}}
 }
@@ -335,11 +335,12 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	if m.Versions.restarting {
 		return noticeRestartDone(m, msg)
 	}
-	if !m.Embeddings.Restarting {
+	if !m.Embeddings.restartOut {
 		return m, nil
 	}
+	m.Embeddings.restartOut = false
 	if msg.Err == nil {
-		m.Embeddings.returning, m.Embeddings.restartAsked = true, true
+		m.Embeddings.Restarting, m.Embeddings.returning, m.Embeddings.restartAsked = true, true, true
 		return m, []Cmd{askEmbeddings(&m, 0)}
 	}
 	m.Embeddings.Restarting = false

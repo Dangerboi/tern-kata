@@ -86,7 +86,9 @@ func connect(ctx context.Context, target Target) (*Client, error) {
 	return &Client{Client: c, kind: kind, version: normalized}, nil
 }
 
-// atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with.
+// atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with. A
+// version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
+// reads an unknown version as new, since it refuses a daemon for its age only when that age is known.
 func (c *Client) atLeast(floor string) bool {
 	return semver.Compare(c.version, floor) >= 0
 }

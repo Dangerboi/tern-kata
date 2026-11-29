@@ -325,11 +325,9 @@ var cronJobTrigger = jobTrigger{
 		case strings.HasPrefix(expression, "@every"):
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "use the Interval trigger instead of @every.")
 		}
-		if zone == "" {
-			zone = "UTC"
-		}
-		if _, err := time.LoadLocation(zone); err != nil || zone == "Local" {
-			return cronjob.Trigger{}, fieldError(JobFieldZone, "unknown time zone %q; use an IANA name like Europe/Berlin or UTC.", zone)
+		zone, err := triggerZone(zone)
+		if err != nil {
+			return cronjob.Trigger{}, err
 		}
 		t := cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: expression, Timezone: zone}
 		if _, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{}); err != nil {
@@ -339,20 +337,29 @@ var cronJobTrigger = jobTrigger{
 	},
 }
 
-// prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix. kata v0.24 has no zone-conflict check
-// for a cron job: a prefix's zone wins and an expression that never fires is refused last, so the bare expression is checked
-// first, in any zone, and shows kata's message. Only then does the worker's own rule apply, which sets aside a job whose prefix
-// names another zone than the one the card saves (blank is UTC), after the Time zone field's own validity check.
+// triggerZone is the Time zone field's zone, UTC when blank, or the refusal of one that is not an IANA name. kata checks the
+// trigger's zone before it reads the expression.
+func triggerZone(field string) (string, error) {
+	if field == "" {
+		return "UTC", nil
+	}
+	if _, err := time.LoadLocation(field); err != nil || field == "Local" {
+		return "", fieldError(JobFieldZone, "unknown time zone %q; use an IANA name like Europe/Berlin or UTC.", field)
+	}
+	return field, nil
+}
+
+// prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix, in kata's order: the Time zone
+// field's own validity (blank is UTC), then the prefix's zone and whether the expression ever fires, in kata's words, which do
+// not depend on the zone. Only then does the worker's own rule apply, which sets aside a job whose prefix names another zone
+// than the one the card saves.
 func prefixedCronError(expression, zone string) error {
-	_, bare := cronjob.Zone(expression, "")
-	if _, err := cronjob.Cron(bare, "UTC", time.Time{}); err != nil {
+	zone, err := triggerZone(zone)
+	if err != nil {
+		return err
+	}
+	if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
 		return cronExpressionError(expression, err)
-	}
-	if zone == "" {
-		zone = "UTC"
-	}
-	if _, err := time.LoadLocation(zone); err != nil || zone == "Local" {
-		return fieldError(JobFieldZone, "unknown time zone %q; use an IANA name like Europe/Berlin or UTC.", zone)
 	}
 	if _, err := cronjob.Cron(expression, zone, time.Time{}); err != nil {
 		if _, conflict := errors.AsType[*cronjob.ZoneConflictError](err); conflict {

@@ -327,3 +327,52 @@ func TestAnotherClientsFailureAfterThisRestartsReadsEndedIsNotReportedAsThisPane
 		t.Errorf("notice %q, want none for another client's restart", notice)
 	}
 }
+
+// A failed status read after a restart ends it whether the daemon refused the connection or kata answered the read with an error
+// of its own, and the read goes on being retried.
+func TestAStatusReadKataAnsweredWithAnErrorAfterARestartEndsItAndShowsKatasReason(t *testing.T) {
+	out := step(t, restartAsked(t), key("y"))
+	done := step(t, out.State, model.KataDaemonRestarted{Connection: out.State.Model.Connection})
+	failed := step(t, done.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, done.Cmds).Request, Err: errors.New("kata: the daemon is still starting (503)")})
+	if failed.State.Model.Embeddings.Restarting {
+		t.Error("the restart still counts as out after the first status read answered with kata's error")
+	}
+	wantText(t, "read error", wireTextOf(t, failed.State), "Cannot read search by meaning: kata: the daemon is still starting (503).")
+	if retry := lastRead(t, failed.Cmds); retry.After == 0 {
+		t.Errorf("the retry after a restart was asked after %v, want a pause", retry.After)
+	}
+}
+
+// The status read the notice's restart asked can answer after the card's own restart went out, and it ends the card's "Restarting"
+// first. The card's restart is still this Pane's to report once kata answers 202 to it.
+func TestACardRestartAnsweringAfterTheNoticesStatusReadStillReportsItsFailure(t *testing.T) {
+	s := embeddingsRowOn(t, restartOwed)
+	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.23.0"}
+	s = step(t, s, model.VersionsChecked{Request: 0, Connection: s.Model.Connection, KataCLI: "v0.24.0", Daemon: "v0.23.0"}).State
+	confirmed := step(t, pickNotice(t, s, model.NoticeOldDaemon).State, key("y"))
+	noticeRestart, ok := restartCmd(confirmed.Cmds)
+	if !ok {
+		t.Fatalf("y sent %#v, want the notice's restart", confirmed.Cmds)
+	}
+	noticeDone := step(t, confirmed.State, model.KataDaemonRestarted{Connection: noticeRestart.Connection})
+	noticeRead := lastRead(t, noticeDone.Cmds)
+
+	card := step(t, noticeDone.State, key("enter")).State
+	asked := step(t, card, key("y"))
+	if _, sent := restartCmd(asked.Cmds); !sent {
+		t.Fatalf("the card's y sent %#v, want its own restart", asked.Cmds)
+	}
+	early := step(t, asked.State, model.EmbeddingsStatusLoaded{Request: noticeRead.Request, Status: restartOwed})
+	if early.State.Model.Embeddings.Restarting {
+		t.Fatal("the notice's status read did not end Restarting; the interleaving is not reached")
+	}
+	if again := step(t, early.State, key("y")); hasCmd[model.RestartKataDaemon](again.Cmds) {
+		t.Error("a second restart went out while the card's own is unanswered")
+	}
+	accepted := step(t, early.State, model.KataDaemonRestarted{Connection: early.State.Model.Connection})
+	running := restartOwed
+	running.RestartInProgress = true
+	polled := step(t, accepted.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, accepted.Cmds).Request, Status: running})
+	failed := step(t, polled.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, polled.Cmds).Request, Status: restartFailedStatus})
+	wantText(t, "failure", wireTextOf(t, failed.State), "Cannot restart the kata daemon: could not start the new daemon.")
+}

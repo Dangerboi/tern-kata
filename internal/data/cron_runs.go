@@ -1,7 +1,6 @@
 package data
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 
@@ -79,7 +78,7 @@ func (c *Client) translateRun(names runNames, wire g.CronRun) model.Run {
 	run := names.translate(wire)
 	if c.runsCarryNames() {
 		run.JobName, run.WorkflowName = cronjobclient.Str(wire.JobName), cronjobclient.Str(wire.WorkflowName)
-		run.IssueShortID = cmp.Or(cronjobclient.Str(wire.IssueShortID), run.IssueShortID)
+		run.IssueShortID = cronjobclient.Str(wire.IssueShortID)
 	}
 	return run
 }

@@ -210,6 +210,9 @@ type EmbeddingsSetup struct {
 	// Restarting says a daemon restart this Pane asked for is out, or answered and its status read has not answered yet: nothing
 	// sends another. The first answer to that read ends it, whatever the answer says.
 	Restarting bool
+	// restartOut says the card's restart request has no answer yet. Unlike Restarting, a status read that was already out cannot
+	// end it, so the answer to that request still arms restartAsked and nothing else sends a restart meanwhile.
+	restartOut bool
 	// returning says a daemon restart was just answered: a read that fails while the daemon comes back is asked again.
 	returning bool
 	// restartAsked says kata answered 202 to the restart this Pane asked for and the status reads that follow have not ended, so a
@@ -218,6 +221,9 @@ type EmbeddingsSetup struct {
 	// reads numbers the asks, so an answer to an older one is dropped.
 	reads Latest
 }
+
+// restartBusy says a restart this Pane asked for is out or its status read has not answered: nothing sends another.
+func (s EmbeddingsSetup) restartBusy() bool { return s.Restarting || s.restartOut }
 
 // forDaemon is the setup of a new connection: nothing read, and the answers still out dropped.
 func (s EmbeddingsSetup) forDaemon() EmbeddingsSetup {
@@ -234,7 +240,7 @@ func (s EmbeddingsStatus) TurnOnOffered() bool {
 // and holds no path. enter opens the card; s turns it on where kata allows it.
 func embeddingsRow(s EmbeddingsSetup) ConfigFile {
 	row := ConfigFile{Key: ConfigEmbeddings, Title: "Search by meaning", Actions: []ConfigAction{ConfigOpen}}
-	if s.Restarting {
+	if s.restartBusy() {
 		row.Summary = "restarting · the kata daemon is coming back"
 		return row
 	}

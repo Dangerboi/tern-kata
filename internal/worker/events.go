@@ -35,7 +35,11 @@ const (
 // When explain is set, a refused stream ends with the daemon's own message and hint: kata's client reports only "API error
 // (status N)" for it, and its client cannot hand the response of a live stream to a caller, so the same request is made once
 // more through the buffered call, which decodes the error envelope. That second request is bounded by refusalReadLimit, and a
-// stream it finds accepted is closed after refusalBodyGrace. Callers that show no message pass false and pay nothing.
+// stream it finds accepted is closed after refusalBodyGrace, or at refusalReadLimit when a 1xx answer came first. Callers that
+// show no message pass false and pay nothing.
+//
+// kata's constructors that discover a daemon or take a target build their own HTTP client and ignore WithHTTPClient, and the
+// client keeps it private, so the final response cannot be observed from a wrapped transport without rebuilding kata's auth.
 //
 // opened may block (it returns when the receiver does); FollowEvents waits for it before returning, so it is never called
 // after the iteration ended.
@@ -118,9 +122,18 @@ func refusalOf(ctx context.Context, c *client.Client, opts client.EventsOptions,
 	}
 	ctx, cancel := context.WithTimeout(ctx, refusalReadLimit)
 	defer cancel()
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() {
-		time.AfterFunc(refusalBodyGrace, cancel)
-	}})
+	// GotFirstResponseByte fires on a 1xx answer such as 103 Early Hints as well as on the final one, so an interim answer stops the
+	// body grace and leaves the read to refusalReadLimit: the final answer has not come yet.
+	var grace atomic.Pointer[time.Timer]
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotFirstResponseByte: func() { grace.Store(time.AfterFunc(refusalBodyGrace, cancel)) },
+		Got1xxResponse: func(int, textproto.MIMEHeader) error {
+			if t := grace.Load(); t != nil {
+				t.Stop()
+			}
+			return nil
+		},
+	})
 	_, probeErr := c.StreamEventsWithResponse(ctx, &g.StreamEventsRequestOptions{Query: &g.StreamEventsQuery{ProjectID: opts.ProjectID}})
 	if _, ok := errors.AsType[g.ErrorEnvelope](probeErr); ok {
 		return probeErr

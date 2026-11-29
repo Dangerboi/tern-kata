@@ -101,9 +101,9 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 		if werr == nil {
 			res = written(edited.JSON200.Changed, edited.JSON200.Issue, nil)
 		}
-		// On a daemon that guards the content revision the write replaced the text the Draft started against, whatever a read
-		// between that check and the write saw, so an undo restores that text. Older daemons check and then write: a rival's text
-		// landing between the two is not what the undo may restore, so the entry keeps what the write read.
+		// A daemon that guards the content revision writes only over the text the Draft started against, so an undo restores that
+		// text. An older daemon checks and then writes: the text can change between the check and the read the entry is made
+		// from, just before the write, so there an undo restores the text that read saw.
 		record = done(res, ambiguousWrite(werr), func(entry *model.UndoEntry) {
 			if c.atLeast(contentRevisionFloor) {
 				entry.Before.Body = cmd.BaseText
