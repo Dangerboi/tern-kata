@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
@@ -92,31 +93,58 @@ func (c *Client) translateRun(names runNames, wire g.CronRun) model.Run {
 	return run
 }
 
+// pageIssueReads bounds how many Issue reads run at once for one page of Runs.
+const pageIssueReads = 8
+
 // readPageIssues reads the Issues the given Runs name, once each, for their titles: the Run holds the short id but not the title.
 // The Runs view keeps the title because a short id alone says little about what a Run was for. An Issue kata no longer
-// answers for stays untitled; its Run still shows the short id.
+// answers for stays untitled; its Run still shows the short id. kata has no read of a set of Issues, so the reads run
+// concurrently, at most pageIssueReads at a time, and never more than the Issues the page names.
 func (c *Client) readPageIssues(ctx context.Context, projectID int64, wires []g.CronRun) (runNames, error) {
 	names := newRunNames()
-	deleted := true
+	var uids []string
+	seen := map[string]bool{}
 	for _, wire := range wires {
-		uid := cronjobclient.Str(wire.IssueUID)
-		if _, read := names.issues[uid]; uid == "" || read {
-			continue
-		}
-		response, err := c.ShowIssueWithResponse(ctx, &g.ShowIssueRequestOptions{
-			PathParams: &g.ShowIssuePath{ProjectID: projectID, Ref: uid},
-			Query:      &g.ShowIssueQuery{IncludeDeleted: &deleted},
-		})
-		switch {
-		case client.StatusCode(err) == http.StatusNotFound:
-			names.issues[uid] = model.Run{}
-		case err != nil:
-			return names, daemonError(err)
-		default:
-			names.issues[uid] = model.Run{IssueShortID: response.JSON200.Issue.ShortID, IssueTitle: response.JSON200.Issue.Title}
+		if uid := cronjobclient.Str(wire.IssueUID); uid != "" && !seen[uid] {
+			seen[uid] = true
+			uids = append(uids, uid)
 		}
 	}
-	return names, nil
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+		slots    = make(chan struct{}, pageIssueReads)
+	)
+	deleted := true
+	for _, uid := range uids {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			response, err := c.ShowIssueWithResponse(ctx, &g.ShowIssueRequestOptions{
+				PathParams: &g.ShowIssuePath{ProjectID: projectID, Ref: uid},
+				Query:      &g.ShowIssueQuery{IncludeDeleted: &deleted},
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case client.StatusCode(err) == http.StatusNotFound:
+				names.issues[uid] = model.Run{}
+			case err != nil:
+				if firstErr == nil {
+					firstErr = daemonError(err)
+					cancel()
+				}
+			default:
+				names.issues[uid] = model.Run{IssueShortID: response.JSON200.Issue.ShortID, IssueTitle: response.JSON200.Issue.Title}
+			}
+		}()
+	}
+	wg.Wait()
+	return names, firstErr
 }
 
 // readOneRunNames reads only the names one Run holds: its Issue (deleted or not), its job and its workflow, one request each.
