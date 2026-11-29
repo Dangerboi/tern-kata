@@ -973,7 +973,8 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	return removed, nil
 }
 
-// RemoveIfDone removes the worktree through Remove, the same never-forced git commands, once it is clean and its branch is merged.
+// RemoveIfDone removes the worktree through Remove, the same commands (a tree with changes is never forced, the branch goes with
+// `git branch -D` once merged into the recorded base), once it is clean and its branch is merged.
 // A worktree on a detached HEAD is never removed this way: nothing keeps its commits. req.Dir is the worktree's recorded folder, and
 // no other worktree is removed. The repository is addressed by its git common directory (git --git-dir), which is a bare repository's
 // folder in a bare layout (a `.bare` folder that a `.git` file points to): the primary has no work tree to run git in, and git

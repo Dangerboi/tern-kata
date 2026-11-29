@@ -51,6 +51,8 @@ At 140 columns and wider an **inspector** beside the list shows the selected job
 
 The inspector lists the next three runs under **Next runs**, one per line as `2026-11-19 09:00` (`09:00` when it is today), with no zone abbreviation (a cron trigger in its own zone, an interval or once trigger in the Pane calendar's zone). An interval or `@every` trigger of a job a worker runs counts from the job's creation, as the list row's does. Where there are none it says why: "none while paused", "none while the parent is closed" (likewise for a deleted parent, an archived Project and an archived job), "unavailable: follows the Issue's date" for an Issue-date trigger, and "unavailable" where the runs can't be worked out (a schedule the Pane can't read, or a cron zone it doesn't know). A manual job has no Next runs row, since its Schedule row says "on demand".
 
+A cron job in the daemon's own zone (`Local`, or a `CRON_TZ=Local` or `TZ=Local` prefix) has no next run in the list row and no times under Next runs, since the Pane cannot know the daemon's zone; Next runs says "runs in the daemon's time zone", and its schedule in words reads "every day at 09:00 in the daemon's time zone". An `@every` trigger is not one, as it counts from the job's creation in any zone.
+
 With the inspector focused, Enter on a Recurring Issue job's parent opens that Issue on the Issues Page (a deleted parent leaves a Notice instead).
 
 ### Issues made by a job
@@ -116,6 +118,8 @@ The fields are reached with `Tab` and `Shift+Tab`; a field that doesn't apply is
 - A worker's interval has no 60-second floor.
 
 Under the trigger a live preview reads the schedule in words ("Runs every day at 09:00 UTC") and a **Next runs** row lists the next runs, one per line as `2026-10-09 09:00` (`09:00` when it is today; no weekday, no zone letters): three for a cron or a Recurring Issue's interval; the instant of a once trigger; none for manual and Issue dates. An interval counts from the job's creation, so a new job's runs are "about" those times. A trigger that can't be read says "Not a valid schedule: <reason>."; an unknown start point says "Next runs are unknown until its start point is known."
+
+A cron trigger kept in the daemon's own zone (time zone `Local`, or a `CRON_TZ=Local` or `TZ=Local` prefix) lists no run times: the daemon's zone is not the Pane machine's, so the Pane cannot work out the clock times. Its Next runs row says "runs in the daemon's time zone", and the schedule in words ends with "in the daemon's time zone" instead of a zone name.
 
 ### Recurring Issue fields
 

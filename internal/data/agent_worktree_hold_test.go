@@ -95,7 +95,7 @@ func TestTheCoordinatorNeverJoinsAnIssueWorktreeAndItsPromptHasNoWorktreeSection
 
 func TestTwoStartsOnOneIssueMakeOneOvnfsCheckoutAndTheSecondWaitsForTheSlowNew(t *testing.T) {
 	if worktreeLockWait < ovnfsTimeout+4*ternTimeout {
-		t.Fatalf("a start waits %v for the lock, less than an ovnfs new and the tern calls of a launch can take", worktreeLockWait)
+		t.Fatalf("a start waits %v for the lock, less than an ovnfs new and `tern` calls of a launch can take", worktreeLockWait)
 	}
 	plainRoute(t)
 	g, _ := agentGateway(t)

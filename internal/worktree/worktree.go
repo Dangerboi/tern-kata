@@ -77,16 +77,16 @@ type Backend interface {
 	// Check says whether Ensure could host a worktree for req.Dir, with the reason when it cannot (a detached HEAD, a folder outside git, no
 	// git). It changes nothing.
 	Check(ctx context.Context, req Request) error
-	// Find is the Issue worktree on this host: the one in the folder a start makes for the Issue's branch (req.WorkBranch, else the derived
-	// name) or that a start marked in its own git folder. It changes nothing, and answers false for anything it cannot read, so a start that wanted no
-	// worktree is never refused for one.
+	// Find is the Issue worktree on this host, for the Issue's branch (req.WorkBranch, else the derived name): git finds it by its folder or by
+	// the marker a start left in its own git folder, ovnfs by the checkout's name. It changes nothing, and answers false for anything it
+	// cannot read, so a start that wanted no worktree is never refused for one.
 	Find(ctx context.Context, req Request) (Result, bool)
 	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It never
 	// forces: a worktree that holds anything but this start's own copies of the binding files, and a branch with commits, stay.
 	Undo(ctx context.Context, r Result) error
 	// Status reads the Issue worktree req names, found as Ensure finds it; found is false when the Issue has none here.
 	Status(ctx context.Context, req Lookup) (status Status, found bool, err error)
-	// Remove removes the Issue worktree req names, never forcing: a worktree with changes that are not the Pane's own binding copies
+	// Remove removes the Issue worktree req names, never forcing a tree: a worktree with changes that are not the Pane's own binding copies
 	// stays, and the error says so. The branch goes with it only when its base has all its commits (see Removed.BranchKept). It
 	// returns ErrNoWorktree when the Issue has none here. It never removes the primary checkout, nor a folder that holds req.Dir.
 	Remove(ctx context.Context, req Lookup) (Removed, error)

@@ -22,7 +22,7 @@ import (
 
 // worktreeLockWait is how long a start or a removal waits for another that holds the same Issue worktree's lock on this host, which is as
 // long as the holder can take: a start holds the lock from before it finds or makes the worktree until its agents.json entry is written,
-// so across an `ovnfs new` (ovnfsTimeout), the git calls around it and the tern calls that launch the agent (a background start asks
+// so across an `ovnfs new` (ovnfsTimeout), the git calls around it and `tern` calls that launch the agent (a background start asks
 // tern up to four times). A start that waits that long is not refused for a start that is merely slow.
 var worktreeLockWait = ovnfsTimeout + 4*ternTimeout + time.Minute
 
@@ -172,7 +172,7 @@ func (g *Gateway) issueCheckout(workspace, project string) (string, AgentSetting
 }
 
 // issueLookup names the Issue worktree of an Issue: its work.branch, else the name a start would give its branch from ref and title
-// (neither when ref is ""); the folders it can be in are the one a start makes and the one git records for the branch.
+// (neither when ref is ""); the folders it can be in are the one a start makes and the one a marker in the worktree's own git folder names for the branch.
 func (g *Gateway) issueLookup(dir string, settings AgentSettings, project, workBranch, ref, title string) worktree.Lookup {
 	lookup := worktree.Lookup{Dir: dir, WorkBranch: workBranch, Project: project, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared}
 	if ref != "" {
@@ -182,7 +182,7 @@ func (g *Gateway) issueLookup(dir string, settings AgentSettings, project, workB
 }
 
 // readIssueWorktree reads the Issue worktree on this host through the worktree module: the one in the folder a start makes for the
-// Issue's branch or in the one git records for it. An Issue with none, and one whose checkout is not known or not in git, answer as having
+// Issue's branch or in a worktree whose own git folder marks it for the branch. An Issue with none, and one whose checkout is not known or not in git, answer as having
 // none; Err says why for the one that failed. An Issue with no work.branch is looked for by the name a start would give its branch. It
 // reads under the worktree's lock, so a removal on its way (another Pane's) is finished, or not begun, when it looks. It waits for the
 // lock worktreeReadWait, or worktreeLockWait when cmd.Wait, and answers Busy when the lock stays held.
@@ -236,7 +236,7 @@ const (
 
 // worktreeInUse is why the worktree at path may not be removed now, "" when nothing known runs in it: an entry of this host's
 // agents.json that Tern still lists runs in it, a start that may have launched an agent there left it held, or Tern cannot say which
-// blocks are alive (a removal is never forced, but it is not worth the risk either).
+// blocks are alive (a removal never forces a tree with changes, but it is not worth the risk either).
 func (g *Gateway) worktreeInUse(ctx context.Context, state, path string) (string, error) {
 	file, err := g.agentsFile()
 	if err != nil {
@@ -268,7 +268,7 @@ func (g *Gateway) worktreeInUse(ctx context.Context, state, path string) (string
 	return "", nil
 }
 
-// removeIssueWorktree removes the Issue worktree on this host, never forcing; the module's refusals are the answer's Err. It refuses
+// removeIssueWorktree removes the Issue worktree on this host, never forcing a tree with changes (the branch goes with `git branch -D` once merged into the recorded base); the module's refusals are the answer's Err. It refuses
 // a worktree an agent of this host runs in, and holds the worktree's lock so that no start finds it while it goes.
 func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssueWorktree) model.IssueWorktreeRemoved {
 	out := model.IssueWorktreeRemoved{IssueUID: cmd.IssueUID, IssueRef: cmd.IssueRef, Branch: cmd.WorkBranch}

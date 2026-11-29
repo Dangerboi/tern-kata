@@ -72,7 +72,7 @@ type IssueWorktreeRead struct {
 
 func (IssueWorktreeRead) msg() {}
 
-// RemoveIssueWorktree removes the Issue worktree WorkBranch names, never forcing.
+// RemoveIssueWorktree removes the Issue worktree WorkBranch names, never forcing a tree with changes; the branch goes with `git branch -D` once merged into the recorded base.
 type RemoveIssueWorktree struct {
 	IssueUID, IssueRef     string
 	ProjectName, Workspace string

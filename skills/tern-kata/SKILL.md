@@ -33,10 +33,10 @@ tern-kata recur <ref> --stop                            # stops the Recurrence; 
 Agents tern-kata started, on this host or another, can find and message each other. `tern-kata agents` lists the running ones; `tern-kata message` writes to one; `tern-kata team` prints a team (this host's agents only).
 
 ```bash
-tern-kata agents [--issue <ref>]                 # Issue, agent name, host, state and Agent address of each running agent, other hosts' included
+tern-kata agents [--issue <ref>]                 # Issue, agent name, host, state, Agent address and BRANCH (Issue worktree branch, - in the shared checkout) of each running agent, other hosts' included
 tern-kata message <address|ref> -m <text>        # write to that address, or to every agent (any host) that can receive one on that Issue
 tern-kata message <address|ref> -m <text> --re c:abc123   # ask the agent to answer that comment
-tern-kata team <ref>                             # the team on that parent Issue: state, limit, coordinator, each child's ref, state and address
+tern-kata team <ref>                             # the team on that parent Issue: state, limit, coordinator, each child's ref, state, address and BRANCH (- in the shared checkout)
 ```
 
 - `--re <comment>` takes the comment's handle (`c:abc123`). The receiver clears the request by answering that comment with `kata comment <ref> --reply` (or `--confirm`, `--refute`, `--supersede`); a plain `kata notify --clear` also clears it. It needs no team.

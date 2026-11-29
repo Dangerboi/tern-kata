@@ -388,7 +388,7 @@ func TestAFileOfOtherContentWhereTheBindingBelongsIsWork(t *testing.T) {
 	globalHookCopyingTheBinding(t, os.Getenv("HOME"), "project = \"another\"")
 	made, lookup := ensured(t, repo)
 	if status, _, err := NewGit().Status(t.Context(), lookup); err != nil || !status.Uncommitted {
-		t.Errorf("status %+v, %v: another content at the binding's place is not work", status, err)
+		t.Errorf("status %+v, %v: a file with other content at the binding's place is not work", status, err)
 	}
 	if err := NewGit().Undo(t.Context(), made); err == nil {
 		t.Error("Undo took away a file that is not the binding")
