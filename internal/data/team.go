@@ -388,8 +388,8 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		start := model.StartAgent{Placement: model.AgentBackground, IssueUID: c.UID, IssueRef: c.QualifiedID, IssueTitle: c.Title,
 			ProjectID: c.ProjectID, ProjectName: t.Project, PaneBlock: cmd.PaneBlock, Actor: cmd.Actor, Coordinator: t.CoordinatorAddress,
 			Role: model.TeamRole{Parent: t.ParentRef, Worktree: t.Worktree}, Worktree: t.Worktree}
+		// A child that another host's record holds is not a candidate (above), so there are no other-host branches to name in a note.
 		start.WorkBranch, _ = c.Metadata[model.WorkBranchKey].(string)
-		start.RemoteBranches = model.RemoteBranchesOn(c.Metadata, hostID)
 		if cmd.BoundProjectID == t.ProjectID {
 			start.Workspace = cmd.Workspace
 		}
@@ -402,8 +402,10 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 				// The checkout cannot host any child's worktree (a detached HEAD, not git, git or ovnfs failing): pause the team instead of
 				// failing child after child. A refusal that belongs to this child alone (its branch name, a folder in its way) is its failure
 				// and the drive goes on to the next. A team that stopped or ended meanwhile is left as it is.
-				if _, err := writeTeamPaused(teamsFile, t.ParentUID, true); err != nil && !errors.As(err, new(teamRefused)) {
-					out.Failures = append(out.Failures, fmt.Sprintf("Cannot pause the team on %s: %s", t.ParentRef, err))
+				if _, err := writeTeamPaused(teamsFile, t.ParentUID, true); err != nil {
+					if _, gone := errors.AsType[teamRefused](err); !gone {
+						out.Failures = append(out.Failures, fmt.Sprintf("Cannot pause the team on %s: %s", t.ParentRef, err))
+					}
 				}
 				break
 			}

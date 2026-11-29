@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 	"github.com/stencil-hq/tern-sdk/go/tern/ui"
 )
@@ -274,12 +275,13 @@ func worktreeBranch(m model.Model) string {
 	return "this worktree"
 }
 
-// worktreeRemoveDetail says what removing the Issue worktree does, in the words of its backend.
+// worktreeRemoveDetail says what removing the Issue worktree does, in the words of its backend. Both refuse while a rebase is in
+// progress in the worktree.
 func worktreeRemoveDetail(m model.Model) string {
-	if w, ok := m.AgentCardWorktree(); ok && w.Backend == "ovnfs" {
-		return "The checkout goes with ovnfs's plain remove; it is refused while it has uncommitted changes or commits not landed."
+	if w, ok := m.AgentCardWorktree(); ok && w.Backend == worktree.BackendOvnfs {
+		return "The checkout goes with ovnfs's plain remove; it is refused while it has uncommitted changes, commits not landed or a rebase in progress."
 	}
-	return "The folder goes with git's plain remove; a tree with uncommitted changes stays, and an unmerged branch is kept."
+	return "The folder goes with git's plain remove; a tree with uncommitted changes or a rebase in progress stays, and an unmerged branch is kept."
 }
 
 func agentForgetQuestion(m model.Model) string {

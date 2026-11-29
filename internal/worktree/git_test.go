@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Dangerboi/tern-kata/internal/gittest"
 )
 
 // gitIn runs git in dir as a person with an identity, and returns what it printed.
@@ -37,6 +39,7 @@ func write(t *testing.T, path, text string) {
 // repoFixture is a repository named "demo" on branch main with one commit, in a folder of its own so the worktrees land beside it.
 func repoFixture(t *testing.T) string {
 	t.Helper()
+	gittest.Isolate(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

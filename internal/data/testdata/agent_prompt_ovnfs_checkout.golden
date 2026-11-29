@@ -29,13 +29,13 @@ You work in an ovnfs checkout that belongs to this Issue, not in the shared chec
 When the work is done and verified, land your own branch. In this order:
 
 1. Commit your own changes, staged by path.
-2. `git fetch "/work/demo" "main" && git rebase FETCH_HEAD` in the checkout. If git refuses because another agent has uncommitted changes in the checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.
+2. `git fetch '/work/demo' 'main' && git rebase FETCH_HEAD` in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.
 3. Rerun the project's checks.
-4. Confirm that `/work/demo` still has `main` checked out (`git -C "/work/demo" branch --show-current`); if it does not, hand off.
-5. `ovnfs land demo-omp-ab12-fix-the-crash-now`, without `--rebase`. It refuses a checkout with uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.
-6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit `git -C "/work/demo" rev-parse HEAD` prints after the land.
+4. Confirm that `/work/demo` still has `main` checked out (`git -C '/work/demo' branch --show-current`); if it does not, hand off.
+5. `ovnfs land demo-omp-ab12-fix-the-crash-now`, without `--rebase`. It refuses your ovnfs checkout while it has uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.
+6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit `git -C '/work/demo' rev-parse HEAD` prints after the land.
 
 - If `ovnfs land` refuses because `main` moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.
 - Never push.
-- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in `/work/demo`: `ovnfs land` keeps them. The Pane removes the checkout once everything is landed.
+- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in `/work/demo`, the folder your ovnfs checkout was made from: `ovnfs land` keeps them. The Pane removes your ovnfs checkout once everything is landed.
 - Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `/work/demo` no longer has `main` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when ovnfs refuses the land twice. Its `work.attention_msg` names the branch `omp/ab12-fix-the-crash-now` and the reason. Closing demo#ab12 is only for a landed branch.

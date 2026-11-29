@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Dangerboi/tern-kata/internal/gittest"
 )
 
 func TestAWorktreeDirThatIsASymlinkIsRecordedAndComparedAsItsRealPath(t *testing.T) {
@@ -129,12 +131,9 @@ func TestAWorktreeWhoseFolderWasDeletedIsNotFoundAndANewOneIsMadeOnItsBranch(t *
 }
 
 func TestFilesIgnoredThroughThePersonsGlobalGitConfigAreNotUncommittedChanges(t *testing.T) {
-	home := t.TempDir()
+	home := gittest.Isolate(t)
 	write(t, filepath.Join(home, ".gitconfig"), "[core]\n\texcludesFile = "+filepath.Join(home, "ignore")+"\n")
 	write(t, filepath.Join(home, "ignore"), "*.scratch\n")
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("USERPROFILE", home)
 	repo := repoFixture(t)
 	made, err := NewGit().Ensure(t.Context(), request(repo))
 	if err != nil {
@@ -175,8 +174,8 @@ func TestATopLevelWorktreeDirGivesEachRepositoryItsOwnFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(shared, "demo"); filepath.Dir(got.Path) != want {
-		t.Errorf("path %q, want a folder in %q", got.Path, want)
+	if want := filepath.Join(shared, sharedFolderName(repo)); filepath.Dir(got.Path) != want || filepath.Base(want) == "demo" {
+		t.Errorf("path %q, want a folder in %q (the repository's name and a hash of its path)", got.Path, want)
 	}
 	own := request(repoFixture(t))
 	own.WorktreeDir = shared

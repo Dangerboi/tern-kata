@@ -38,6 +38,10 @@ type fakeOvnfs struct {
 	hideFor int
 	asked   int
 	ran     []string
+	// prepare runs on a new checkout before `new` returns, to put in it what a real copy would carry.
+	prepare func(path string)
+	// landPending makes a land dry run report commits to land.
+	landPending bool
 }
 
 func newFakeOvnfs(t *testing.T) *fakeOvnfs {
@@ -84,10 +88,19 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 		}
 		source := args[len(args)-1]
 		c := ovnfsCheckout{Name: name, Path: f.copyOf(source, name), Source: source}
+		if f.prepare != nil {
+			f.prepare(c.Path)
+		}
 		f.list = append(f.list, c)
 		return json.Marshal(map[string]any{"checkout": c})
 	case "rm":
 		return []byte("{}"), os.RemoveAll(filepath.Join(f.mount, args[len(args)-1]))
+	case "land":
+		// Only the dry run: it reports a change to land when landPending says so.
+		if f.landPending {
+			return []byte(`{"commit":"b","old":"a"}`), nil
+		}
+		return []byte(`{"commit":"a","old":"a"}`), nil
 	}
 	f.t.Errorf("ovnfs ran %q", args)
 	return nil, errors.New("unexpected")
@@ -148,7 +161,7 @@ func TestAnExistingBranchIsCheckedOutInTheNewOvnfsCheckoutWithItsCommits(t *test
 	}
 }
 
-func TestALosingStartWaitsForAnOvnfsNewThatTakesLongerThanAGitWorktreeAdd(t *testing.T) {
+func TestALosingStartWaitsBrieflyForTheCheckoutOfThisFolderThatAnotherProcessIsMaking(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
 	req := request(repo)
@@ -156,10 +169,13 @@ func TestALosingStartWaitsForAnOvnfsNewThatTakesLongerThanAGitWorktreeAdd(t *tes
 	const branch = "omp/ab12-make-the-worktree-tracer"
 	name := CheckoutName("demo", branch)
 	path := f.copyOf(repo, name)
-	gitIn(t, path, "checkout", "-q", "-b", branch, "--track", "main")
 	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
-	// The winner's checkout shows in the list after far more looks than a git worktree's one second allows.
-	f.hideFor, f.newErr = 3*lostRaceTries, errors.New("checkout name is taken")
+	f.newErr = errors.New("checkout name is taken")
+	// The winner's `new` has returned; its branch is checked out a moment later.
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		gitIn(t, path, "checkout", "-q", "-b", branch, "--track", "main")
+	}()
 	got, err := f.backend().Ensure(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)

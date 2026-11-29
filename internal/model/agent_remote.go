@@ -44,8 +44,8 @@ func RemoteHostOn(metadata map[string]any, hostID string) string {
 	return ""
 }
 
-// RemoteBranchesOn is the branches the Agent records another host published on an Issue with this metadata name; none when hostID is
-// not known.
+// RemoteBranchesOn is the branches that the Agent records published by hosts other than hostID name on an Issue with this metadata;
+// none when hostID is not known.
 func RemoteBranchesOn(metadata map[string]any, hostID string) []string {
 	var branches []string
 	for _, r := range remoteAgentsIn(metadata, hostID) {

@@ -211,7 +211,8 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 	}
 	m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest = "", 0
 	issue := m.issueByUID(msg.IssueUID)
-	if issue == nil || m.AgentCard.Open {
+	if issue == nil || m.covered() {
+		// Another card, a question or the help sheet took the Pane's keys while the read ran: the answer does not open a card over it.
 		return m, nil
 	}
 	if IssueRefusal(*issue, OpenAgentCardAction) != "" && !w.Found {
@@ -240,18 +241,18 @@ func removeIssueWorktree(m Model) (Model, []Cmd) {
 }
 
 // confirmWorktreeRemoval sends the removal the question asked about, and closes the card as Stop does. An agent may have started in the
-// worktree while the question was open, so the refusal is asked again.
+// worktree while the question was open, and the worktree may have gone, so the refusal is asked again and says what it finds.
 func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
-	w, ok := m.AgentCardWorktree()
-	issue := m.issueByUID(m.AgentCard.IssueUID)
-	if !ok || issue == nil {
-		return m, nil
-	}
 	if reason := m.worktreeRefusal(); reason != "" {
 		m.AgentCard = AgentCardState{}
 		return m.fail(m.agentCardNotice(AgentCardWorktreeRemove, reason)), nil
 	}
+	w, _ := m.AgentCardWorktree()
+	issue := m.issueByUID(m.AgentCard.IssueUID)
 	m.AgentCard = AgentCardState{}
+	if issue == nil {
+		return m, nil
+	}
 	m = m.say(Progress("Removing", "worktree "+w.Branch))
 	return m, []Cmd{RemoveIssueWorktree{IssueUID: issue.UID, IssueRef: issue.QualifiedID, ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue), WorkBranch: w.Branch}}
 }

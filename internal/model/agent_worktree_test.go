@@ -292,3 +292,28 @@ func TestTheWorktreeLineNamesARebaseInProgress(t *testing.T) {
 		t.Errorf("line %q", got)
 	}
 }
+
+func TestALateAnswerToWIsDroppedWhenAnyCardOrTheHelpSheetCoversThePane(t *testing.T) {
+	asked, cmds := press(closedModel(), "w")
+	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
+	covered := asked
+	covered.HelpOpen = true
+	dropped, _ := model.Update(covered, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Worktree: gitWorktree})
+	if dropped.AgentCard.Open || dropped.Toast != nil {
+		t.Errorf("the help sheet open: card open %v, toast %+v; want the answer dropped", dropped.AgentCard.Open, dropped.Toast)
+	}
+}
+
+func TestYAfterTheWorktreeWentSaysThereIsNoWorktreeInsteadOfClosingSilently(t *testing.T) {
+	asking, _ := press(worktreeCard(gitWorktree), "shift+w")
+	if asking.CurrentMode() != model.ModeAgentCardWorktreeRemove {
+		t.Fatal("shift+w did not ask")
+	}
+	// Another start's cleanup removed it while the question was open, and the card's read said so.
+	asking.IssueWorktrees.Worktree = model.IssueWorktree{}
+	after, cmds := press(asking, "y")
+	if _, removed := agentCmd[model.RemoveIssueWorktree](cmds); removed || after.AgentCard.Open ||
+		after.Notice != model.Refused("remove", "the worktree", model.Clause(model.NoWorktreeReason)) {
+		t.Errorf("cmds %#v, card open %v, notice %q; want the no-worktree refusal", cmds, after.AgentCard.Open, after.Notice)
+	}
+}
