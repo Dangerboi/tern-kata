@@ -120,7 +120,7 @@ func readableDate(text string) (wall, zone string, ok bool, err error) {
 // errors are predicates, like ParseDateInput's: the caller adds the field's name.
 func zonedDate(wall, zone string) error {
 	switch {
-	case zone == "Local":
+	case zone == localZone:
 		return errors.New("must not use zone Local, which is not portable; name a zone such as America/New_York.")
 	case strings.HasSuffix(wall, "Z"):
 		return errors.New("must not give a UTC instant (Z) a zone; drop the Z or the zone.")

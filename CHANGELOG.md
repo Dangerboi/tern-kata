@@ -27,7 +27,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`, also behind a `CRON_TZ=` or `TZ=` prefix.
   - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
-  - A Time zone field that is not an IANA name, or is `Local`, is refused before the expression is read, whatever it is: `unknown time zone "…"`.
+  - A Time zone field that is not an IANA name, or is `Local`, now gets `unknown time zone "…"` for any expression, including an empty one, a prefixed one and `@every`.
   - A prefix zone that does not exist, or is `Local`, shows the same `unknown time zone "…"`, with no advice on the fields.
   - An expression that never fires or has a hint for its syntax shows that reason alone. Only a parse failure without a hint gets the card's advice on the fields.
   - An expression that passes is still refused: when the prefix names another zone than the Time zone field, the card says "its cron expression names zone X but the trigger's timezone is Y".

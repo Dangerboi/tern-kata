@@ -311,10 +311,11 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 	}
 }
 
-// kata v0.24 has no zone-conflict check for a cron job: a prefix's zone wins and an expression that never fires is refused, in any
-// valid Time zone field. A bad Time zone field is refused first, whatever the expression is, in the Pane's words; a prefix zone
-// that does not exist is refused next, naming the zone, and so is Local, which the card never saves. A prefixed expression is then refused in kata's
-// words, and only then by the worker's rule about a prefix that names another zone than the one the card saves (blank is UTC).
+// kata v0.24 has no zone-conflict check for a cron job: a prefix's zone wins and an expression that never fires is refused,
+// in any valid Time zone field. A bad Time zone field is refused first, whatever the expression is, in the Pane's words; a
+// prefix zone that does not exist is refused next, naming the zone, and so is Local, which the card never saves. A prefixed
+// expression is then refused in kata's words, and only then by the worker's rule about a prefix that names another zone than
+// the one the card saves (blank is UTC).
 func TestJobCardRefusesABadZoneOrAPrefixedExpressionKataRefusesInKatasOrder(t *testing.T) {
 	never := func(expression string) string {
 		return `Cron expression: "` + expression + `": cron expression never fires.`

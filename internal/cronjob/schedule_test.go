@@ -439,7 +439,7 @@ func TestCronRefusesWhatKataRefuses(t *testing.T) {
 }
 
 // A zone that does not load as an IANA name is a ZoneError whichever of the Time zone or a prefix names it.
-func TestCronRefusesAZoneThatIsNotAnIANAName(t *testing.T) {
+func TestCronRefusesAZoneThatDoesNotLoad(t *testing.T) {
 	for _, tc := range []struct{ expression, timezone, zone string }{
 		{"CRON_TZ=Nowhere/Land 0 7 * * *", "", "Nowhere/Land"},
 		{"TZ=Nowhere/Land 0 7 * * *", "", "Nowhere/Land"},
