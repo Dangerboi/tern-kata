@@ -125,7 +125,7 @@ func movePartial(changed []bool) bool {
 	return slices.Contains(changed, false)
 }
 
-func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, removed []string, steps []bool, last issueWrite, err error) {
+func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, removed []string, changed []bool, last issueWrite, err error) {
 	write := model.WriteField{Workspace: cmd.Workspace, UID: cmd.UID, ProjectID: cmd.ProjectID, Actor: cmd.Actor}
 	step := func(action model.Action, label string) bool {
 		write.Action, write.Value = action, label
@@ -134,7 +134,7 @@ func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, remov
 			err = e
 			return false
 		}
-		steps = append(steps, res.Changed)
+		changed = append(changed, res.Changed)
 		if res.Changed {
 			last = res
 			if action == model.AddLabelAction {
@@ -161,10 +161,10 @@ func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (mode
 	if c.updatesLabels() {
 		return c.moveAtomic(ctx, cmd, done)
 	}
-	added, removed, steps, last, err := c.move(ctx, cmd)
+	added, removed, changed, last, err := c.move(ctx, cmd)
 	return done(last, ambiguousWrite(err), func(entry *model.UndoEntry) {
 		entry.Added, entry.Removed = added, removed
-		entry.Partial = movePartial(steps)
+		entry.Partial = movePartial(changed)
 		after := slices.Clone(entry.Labels)
 		for _, l := range added {
 			if !slices.Contains(after, l) {
@@ -210,14 +210,14 @@ func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done fu
 // atomicSteps reads one answered label request as a step per label it asked for: true when kata's answer recorded that label's
 // change. The request applies fully or not at all, so every label has a step.
 func atomicSteps(add, added, remove, removed []string) []bool {
-	steps := make([]bool, 0, len(add)+len(remove))
+	changed := make([]bool, 0, len(add)+len(remove))
 	for _, l := range add {
-		steps = append(steps, slices.Contains(added, l))
+		changed = append(changed, slices.Contains(added, l))
 	}
 	for _, l := range remove {
-		steps = append(steps, slices.Contains(removed, l))
+		changed = append(changed, slices.Contains(removed, l))
 	}
-	return steps
+	return changed
 }
 
 func (c *Client) FieldLabels(ctx context.Context, cmd model.LoadFieldLabels) (model.FieldLabelsLoaded, error) {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,10 +140,9 @@ func TestFollowEventsFailsAStreamThatAnswersWithTooManyInterimAnswers(t *testing
 // The refusal read has the same cap on 1xx answers: a daemon that keeps sending them gives up the probe, and the stream's own
 // error stands instead of whatever the probe's final answer says.
 func TestRefusalOfKeepsTheStreamsErrorWhenTheProbeAnswersWithTooManyInterimAnswers(t *testing.T) {
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		message := "first"
-		if requests.Add(1) > 1 {
+		if r.Header.Get("Last-Event-ID") == "" { // the probe carries no cursor; the stream below resumes from one
 			for range maxInterimAnswers + 1 {
 				w.Header().Set("Link", "</style.css>; rel=preload")
 				w.WriteHeader(http.StatusEarlyHints)
@@ -161,7 +159,7 @@ func TestRefusalOfKeepsTheStreamsErrorWhenTheProbeAnswersWithTooManyInterimAnswe
 		t.Fatal(err)
 	}
 	var streamErr error
-	for _, err := range FollowEvents(t.Context(), c, client.EventsOptions{}, func() { t.Error("a refused stream opened") }, false) {
+	for _, err := range FollowEvents(t.Context(), c, client.EventsOptions{LastEventID: 1}, func() { t.Error("a refused stream opened") }, false) {
 		streamErr = err
 	}
 	if client.StatusCode(streamErr) != http.StatusForbidden {

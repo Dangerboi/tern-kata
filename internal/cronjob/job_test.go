@@ -196,3 +196,20 @@ func TestOtherAdapter(t *testing.T) {
 		})
 	}
 }
+
+// kata v0.24 runs a job whose zone is the machine's Local, so the worker schedules it; only the Job card refuses to save one.
+func TestAStoredJobInTheLocalZoneStillSchedules(t *testing.T) {
+	for _, trigger := range []cronjob.Trigger{
+		{Kind: cronjob.TriggerCron, Cron: "0 7 * * *", Timezone: "Local"},
+		{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Local 0 7 * * *"},
+		{Kind: cronjob.TriggerCron, Cron: "TZ=Local 0 7 * * *"},
+	} {
+		stored := job(cronjob.ActionExecute, perRun(), trigger)
+		if _, ok := stored.Schedule(time.Time{}); !ok {
+			t.Errorf("%+v does not schedule", trigger)
+		}
+		if err := stored.TriggerError(); err != nil {
+			t.Errorf("%+v: TriggerError = %v, want nil", trigger, err)
+		}
+	}
+}

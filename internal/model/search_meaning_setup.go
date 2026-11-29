@@ -328,8 +328,7 @@ func embeddingsRead(m Model, status EmbeddingsStatus, err error) (Model, []Cmd) 
 		m.Embeddings.Status, m.Embeddings.returning = status, false
 	}
 	// The first answer to the status read after a restart's 202 ends the Pane's own restart, which counted as out until now: an
-	// error shows as the read's error, and a daemon that never comes back is not shown as restarting for good. While the card's
-	// own restart request is still out (restartOut) no read that answers ends it, whenever the read was asked.
+	// error shows as the read's error, and a daemon that never comes back is not shown as restarting for good.
 	if afterRestart && !m.Embeddings.restartOut {
 		m.Embeddings.Restarting = false
 	}

@@ -31,8 +31,8 @@ func OnceAt(t Trigger) (time.Time, error) {
 }
 
 // TriggerError is why the job's trigger cannot be scheduled, nil when it can or schedules nothing by time: a cron
-// expression that does not parse, an interval outside kata's bounds or with no creation time to count from, a once trigger
-// without an RFC3339 instant. The error of a cron or interval trigger is the parser's own complaint.
+// expression with a zone that does not load or that does not parse, an interval outside kata's bounds or with no creation time
+// to count from, a once trigger without an RFC3339 instant. The error of a cron or interval trigger comes from Cron or Interval.
 func (j Job) TriggerError() error {
 	t := j.Definition.Trigger
 	switch t.Kind {
