@@ -364,6 +364,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			return failed(err)
 		}
 		wt, dir = &made, made.StartDir
+	} else if found, ok := g.worktrees.Find(ctx, worktree.Request{Dir: dir, WorkBranch: cmd.WorkBranch}); ok {
+		// Once an Issue has a worktree on this host every start goes there, so every agent on the Issue sees the work in progress.
+		wt, dir = &found, found.StartDir
 	}
 	// A start that fails after it made the worktree removes it, as it removes its prompt file; one that already existed stays.
 	abortWorktree := func(err error) model.AgentStarted {
@@ -425,9 +428,12 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		return abort(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
 	}
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
+	if wt != nil && wt.BranchElsewhere {
+		started.Note = "new branch here; " + wt.Branch + " also exists on another host"
+	}
 	if wt != nil && wt.Branch != cmd.WorkBranch {
 		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
-			started.Note = "cannot record its branch: " + err.Error()
+			started.Note = strings.Trim(started.Note+"; cannot record its branch: "+err.Error(), "; ")
 		}
 	}
 	if published, err := g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: dirs.State}, agentsFile, entry); err != nil {

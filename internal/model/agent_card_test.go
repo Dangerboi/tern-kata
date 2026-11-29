@@ -401,12 +401,12 @@ func TestTheShiftKeysStartInTheIssueWorktreeWithTheIssuesBranchAndCloseTheCard(t
 	}
 }
 
-func TestThePlainStartKeysSendNoWorktreeFlagAndNoBranch(t *testing.T) {
+func TestThePlainStartKeysSendTheIssuesBranchWithoutTheWorktreeFlag(t *testing.T) {
 	m := cardModel()
 	m.Issues[0].Metadata = map[string]any{model.WorkBranchKey: "omp/ab12-a"}
 	opened, _ := press(m, "w")
 	_, cmds := press(opened, "s")
-	if start, ok := agentCmd[model.StartAgent](cmds); !ok || start.Worktree || start.WorkBranch != "" {
+	if start, ok := agentCmd[model.StartAgent](cmds); !ok || start.Worktree || start.WorkBranch != "omp/ab12-a" {
 		t.Errorf("cmds %#v", cmds)
 	}
 }

@@ -13,6 +13,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (top level or per Project, an absolute path), and gets a copy of the kata binding files.
   - The Issue records the branch as `work.branch`; a later `Shift` start reuses the worktree, and a start that fails after making it removes it.
   - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout; its row on the card ends with the branch.
+  - Once an Issue has a worktree on this host, the plain `S`, `T` and `G` start there too, and the Notice says so; with none, they start in the shared checkout as before.
+  - When the Issue's `work.branch` names a branch this host lacks, a `Shift` start makes it fresh here and the Notice says it also exists on another host.
 
 ### Changed
 

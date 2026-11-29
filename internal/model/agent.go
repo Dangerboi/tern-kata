@@ -194,8 +194,8 @@ func openAgent(m Model) (Model, []Cmd) {
 	return m, append([]Cmd{ask}, sessions...)
 }
 
-// startAgent starts an agent on the Agent card's Issue; worktree starts it in the Issue worktree, with the Issue's work.branch as the
-// Pane last read it.
+// startAgent starts an agent on the Agent card's Issue, with the Issue's work.branch as the Pane last read it; worktree makes the Issue
+// worktree when there is none, and without it the gateway still starts in one this host has.
 func startAgent(m Model, action Action, placement AgentPlacement, worktree bool) (Model, []Cmd) {
 	reason := m.AgentCardUnavailable(action)
 	notice := m.agentCardNotice(action, reason)
@@ -206,10 +206,8 @@ func startAgent(m Model, action Action, placement AgentPlacement, worktree bool)
 	}
 	cmd := StartAgent{Placement: placement, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
 		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
-	if worktree {
-		cmd.Worktree = true
-		cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
-	}
+	cmd.Worktree = worktree
+	cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
 	if m.Bound && issue.ProjectID == m.Project.ID {
 		cmd.Workspace = m.Workspace
 	}
