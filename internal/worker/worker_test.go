@@ -612,7 +612,7 @@ func (h *harness) answerStreamsWithReset(frame string) *resetDaemon {
 	rd := &resetDaemon{}
 	h.kata.Intercept(func(r *http.Request) bool { return strings.HasSuffix(r.URL.Path, "/events/stream") }, func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
 		rd.mu.Lock()
-		rd.after = append(rd.after, r.URL.Query().Get("after_id"))
+		rd.after = append(rd.after, r.Header.Get("Last-Event-ID"))
 		rd.at = append(rd.at, h.clock.Now())
 		rd.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -673,6 +673,30 @@ func TestAResetFrameMovesTheCursorToItsPositionAndTheReconnectBacksOff(t *testin
 	requireBackoff(t, at)
 	if got := h.cursor(); got != 7777 {
 		t.Fatalf("saved cursor = %d, want 7777", got)
+	}
+}
+
+func TestAFrameOverAMegabyteIsFollowedPast(t *testing.T) {
+	h := newHarness(t)
+	h.seedCursor(5)
+	rd := h.answerStreamsWithReset("id: 9000\nevent: cron.job.updated\ndata: {\"pad\":\"" + strings.Repeat("x", 2<<20) + "\"}\n\n")
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	after, _ := h.waitForConnections(rd, 2)
+	if after[1] != "9000" {
+		t.Fatalf("reconnect asked after %q, want the large frame's id 9000", after[1])
+	}
+}
+
+func TestAFrameOverTheClientLimitMovesTheCursorToItsId(t *testing.T) {
+	h := newHarness(t)
+	h.seedCursor(5)
+	rd := h.answerStreamsWithReset("id: 9000\nevent: cron.job.updated\ndata: {\"pad\":\"" + strings.Repeat("x", 9<<20) + "\"}\n\n")
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	after, _ := h.waitForConnections(rd, 2)
+	if after[0] != "5" || after[1] != "9000" {
+		t.Fatalf("connections asked after %q, want the saved cursor 5, then the skipped frame's id 9000", after)
 	}
 }
 

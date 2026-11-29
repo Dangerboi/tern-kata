@@ -1,14 +1,12 @@
 package worker
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
@@ -492,64 +490,24 @@ func (r *ResetRequired) Error() string {
 }
 
 // Stream reads the Project's event stream from after until it ends, calling handle for each event. It returns
-// *ResetRequired on a stale cursor and the transport's error otherwise; cancelling ctx ends it (ADR-0004).
+// *ResetRequired on a stale cursor and the transport's error otherwise; cancelling ctx ends it (ADR-0004). A frame
+// kata's client skipped for its size reaches handle as an event with no Type at its position.
 func (k *Kata) Stream(ctx context.Context, projectID, after int64, opened func(), handle func(Event)) error {
-	response, err := k.c.StreamEventsRaw(ctx, &g.StreamEventsRequestOptions{Query: &g.StreamEventsQuery{AfterID: &after, ProjectID: &projectID}})
-	if err != nil {
-		return apiError(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(response.Body)
-		var envelope g.ErrorEnvelope
-		if json.Unmarshal(body, &envelope) == nil && envelope.ErrorData.Message != "" {
-			return errors.New(envelope.ErrorData.Message)
-		}
-		return fmt.Errorf("kata event stream: HTTP %d", response.StatusCode)
-	}
-	opened()
-	reader := bufio.NewReader(response.Body)
-	var id, kind, data string
-	var hasData bool
-	for {
-		line, err := reader.ReadString('\n')
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: opened})
+	for e, err := range k.c.Events(ctx, client.EventsOptions{ProjectID: &projectID, LastEventID: after}) {
 		if err != nil {
-			return err
+			return apiError(err)
 		}
-		line = strings.TrimRight(line, "\r\n")
-		switch {
-		case line == "":
-			if hasData || kind != "" {
-				if kind == "sync.reset_required" {
-					return &ResetRequired{After: resetPosition(id, data)}
-				}
-				n, _ := strconv.ParseInt(id, 10, 64)
-				handle(Event{ID: n, Type: kind})
-			}
-			id, kind, data, hasData = "", "", "", false
-		case strings.HasPrefix(line, ":"):
-		default:
-			field, value, _ := strings.Cut(line, ":")
-			value = strings.TrimPrefix(value, " ")
-			switch field {
-			case "id":
-				id = value
-			case "event":
-				kind = value
-			case "data":
-				hasData = true
-				data = value
-				if kind == "" {
-					var e struct {
-						Type string `json:"type"`
-					}
-					if json.Unmarshal([]byte(value), &e) == nil {
-						kind = e.Type
-					}
-				}
-			}
+		if e.Reset != nil {
+			return &ResetRequired{After: max(e.ID, 0)}
 		}
+		if e.Oversized {
+			handle(Event{ID: e.ID})
+			continue
+		}
+		handle(Event{ID: e.ID, Type: e.Type})
 	}
+	return nil
 }
 
 // Workflow is a kata workflow at one version: its identity and the definition the Worker validates and plans from. The
@@ -571,17 +529,4 @@ func (k *Kata) Workflow(ctx context.Context, projectID int64, uid string) (Workf
 	}
 	w := r.JSON200.Workflow
 	return Workflow{UID: w.UID, Name: w.Name, DefinitionEventUID: w.DefinitionEventUID, Deleted: w.DeletedAt != nil, WorkflowDefinition: cronjobclient.WorkflowDefinition(w.Definition)}, nil
-}
-
-// resetPosition is where kata says to resume after a reset frame: the payload's reset_after_id, else the frame's id.
-// Zero means the frame named none.
-func resetPosition(id, data string) int64 {
-	var payload struct {
-		After int64 `json:"reset_after_id"`
-	}
-	if json.Unmarshal([]byte(data), &payload) == nil && payload.After > 0 {
-		return payload.After
-	}
-	n, _ := strconv.ParseInt(id, 10, 64)
-	return max(n, 0)
 }

@@ -41,6 +41,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Daemons and Federation
 
+- The Pane and the worker follow kata's event stream through kata's own client: an event too large to read (kata does not bound one; imports reach 64 MiB) no longer drops the stream or loops the reconnect. The Pane reads its Issues again and carries on; the worker carries on from that event.
 - A spoke that backs off from a hub refusing it shows why on the Federation Page: its card warns "Backing off from hub" and its detail has a **Sync retry** row with the reason, the hub's status, the attempts so far and the next attempt, as `kata federation status` words it. A daemon older than v0.24 sends no back-off, so nothing shows.
 - Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
 - A daemon entry that keeps its token in a file (`token_file`, kata v0.24) connects with that file's token, and so do federation and agent routes; a file that is missing or unreadable fails the connection naming the file and never falls back to `token_env`.
