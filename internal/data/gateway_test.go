@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dangerboi/tern-kata/internal/gittest"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"go.kenn.io/kata"
@@ -110,6 +111,8 @@ func (l *locator) locate(context.Context, string) (Target, error) {
 
 func newGateway(t testing.TB, l *locator) *Gateway {
 	t.Helper()
+	// The git runner reads the environment when the Gateway is made: the developer's own git configuration must not reach it.
+	gittest.Isolate(t)
 	gateway := NewGateway(l.locate)
 	// A start makes git worktrees unless a test puts a fake ovnfs on the PATH; the machine's own ovnfs is never run.
 	gateway.ovnfsOnPath = func() bool { return false }

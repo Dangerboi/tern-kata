@@ -832,3 +832,23 @@ func TestAChildRefusedForItsWorktreePausesTheTeamAndKeepsItsClaim(t *testing.T) 
 		t.Errorf("driven teams %+v", driven.Teams)
 	}
 }
+
+func TestAChildsOwnWorktreeRefusalIsItsFailureAloneAndTheDriveGoesOnToTheNextChild(t *testing.T) {
+	h := worktreeTeam(t, 2)
+	// A branch name git rejects belongs to this child's Issue, not to the checkout.
+	if err := h.gateway.withDaemon(context.Background(), h.workspace, func(c *Client) error {
+		return c.patchRecords(context.Background(), h.project.ID, h.children[0], "tester", map[string]any{model.WorkBranchKey: "bad..name"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.startWorktreeTeam(2); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	driven := h.drive(h.gateway)
+	if driven.Err != nil || len(driven.Started) != 1 || len(driven.Failures) != 1 || !strings.Contains(driven.Failures[0], "bad..name") && !strings.Contains(driven.Failures[0], "not a valid") {
+		t.Fatalf("drive: %+v", driven)
+	}
+	if team := h.team(); team.State == model.TeamPaused {
+		t.Errorf("a refusal of one child's branch paused the team: %+v", team)
+	}
+}

@@ -14,8 +14,12 @@ import (
 // a shell; the agent runs `kata show`. sender is the actor whose messages tern-kata's omp extension delivers to the agent, ""
 // for an agent no message reaches; messageFrom the other actors whose messages it delivers too, which the agent acts on alike.
 // role adds the team section to an agent a message reaches: the coordinator's or a child's. wt, when set, adds the worktree section: the
-// agent works in an Issue worktree, not the shared checkout; nil leaves the text as it is without one.
+// agent works in an Issue worktree, not the shared checkout; nil leaves the text as it is without one. The Coordinator stays in the
+// checkout, so its prompt never has the worktree section, whatever wt is.
 func AgentPrompt(ref, title, sender string, messageFrom []string, role model.TeamRole, wt *worktree.Result) string {
+	if role.Coordinating {
+		wt = nil
+	}
 	title = oneLine(title)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Your Issue\n\nIssue: %s - %s\nRun `kata show %s` for its body, comments and attachments before you start.\n\n", ref, title, ref)
@@ -46,7 +50,7 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	if sender != "" {
 		switch {
 		case role.Coordinating:
-			writeCoordinatorSection(&b, ref, role, wt != nil)
+			writeCoordinatorSection(&b, ref, role)
 		case role.Coordinator != "":
 			writeChildSection(&b, ref, role, wt != nil)
 		}
@@ -108,23 +112,25 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, land your own branch. In this order:\n\n")
 	b.WriteString("1. Commit your own changes, staged by path.\n")
-	fmt.Fprintf(b, "2. `git fetch %s %s && git rebase FETCH_HEAD` in the checkout. If git refuses because another agent has uncommitted changes in the checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", quoteArg(wt.Checkout), quoteArg(wt.Upstream))
+	fmt.Fprintf(b, "2. `git fetch %s %s && git rebase FETCH_HEAD` in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", quoteArg(wt.Checkout), quoteArg(wt.Upstream))
 	b.WriteString("3. Rerun the project's checks.\n")
 	fmt.Fprintf(b, "4. Confirm that `%s` still has `%s` checked out (`git -C %s branch --show-current`); if it does not, hand off.\n", wt.Checkout, wt.Upstream, quoteArg(wt.Checkout))
-	fmt.Fprintf(b, "5. `ovnfs land %s`, without `--rebase`. It refuses a checkout with uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.\n", wt.Name)
+	fmt.Fprintf(b, "5. `ovnfs land %s`, without `--rebase`. It refuses your ovnfs checkout while it has uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.\n", wt.Name)
 	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit `git -C %s rev-parse HEAD` prints after the land.\n\n", quoteArg(wt.Checkout))
 	fmt.Fprintf(b, "- If `ovnfs land` refuses because `%s` moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", wt.Upstream)
 	b.WriteString("- Never push.\n")
-	fmt.Fprintf(b, "- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in `%s`: `ovnfs land` keeps them. The Pane removes the checkout once everything is landed.\n", wt.Checkout)
+	fmt.Fprintf(b, "- Never run `ovnfs rm`, `ovnfs apply` or `ovnfs land --rebase`, and don't touch the uncommitted changes in `%s`, the folder your ovnfs checkout was made from: `ovnfs land` keeps them. The Pane removes your ovnfs checkout once everything is landed.\n", wt.Checkout)
 	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `%s` no longer has `%s` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when ovnfs refuses the land twice. Its `work.attention_msg` names the branch `%s` and the reason. Closing %s is only for a landed branch.\n", wt.Checkout, wt.Upstream, wt.Branch, ref)
 }
 
-// quoteArg is arg in double quotes for the shell command a prompt names, so a path or branch with a space (a Windows path) is one word.
+// quoteArg is arg as one word of the bash command a prompt names: in single quotes, which bash does not expand, so a path or branch with
+// a space, a `$`, a backtick or a backslash (a Windows or UNC path) reaches the command as it is. A single quote in arg ends the quoted
+// part, is escaped with a backslash and starts a new quoted part.
 func quoteArg(arg string) string {
-	return `"` + strings.ReplaceAll(arg, `"`, `\"`) + `"`
+	return `'` + strings.ReplaceAll(arg, `'`, `'\''`) + `'`
 }
 
-func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole, inWorktree bool) {
+func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole) {
 	b.WriteString("\n# Your team\n\n")
 	fmt.Fprintf(b, "You are the coordinator of a team on %s. Agents run on its child Issues, at most %d at once, each as a background agent started by tern-kata; when one's agent exits, the next ready child starts. Your work is to direct them, not to do their work.\n\n", ref, role.Limit)
 	b.WriteString("Children at the start (open, in this Project):\n")
@@ -135,12 +141,9 @@ func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole
 	fmt.Fprintf(b, "- `tern-kata team %s` lists your children with their state and address, the queue and the limit. Run it before you message: children that start later, or that you add, appear only there.\n", ref)
 	b.WriteString("- `tern-kata message <address|ref> -m \"<text>\"` directs a child (a ref reaches its agent). Add `--re <comment>` (a handle such as `c:abc123`, as `kata show` prints it) to ask the child to answer a specific comment; its `kata comment <child> --reply <handle>` settles the request and the thread stays on the child's Issue.\n")
 	b.WriteString("- Your authority is over your own children only. A message from you to a child carries the person's authority over that child's Issue: anything the person could do there, such as changing its scope, ordering its work, or telling it to close or hand off. Never direct work on any other Issue, and never do a child's work on its Issue yourself. You steer the queue through kata: priority, blocked-by and new child Issues, which `kata ready` respects.\n")
-	switch {
-	case role.Worktree:
+	if role.Worktree {
 		b.WriteString("- Each child works in its own worktree and merges its own branch into the checkout's branch; you stay in the checkout and read what they merge. Still give each child its own area, say which in your first message, and settle an overlap by message before two children edit the same files, so that their rebases stay small. Commit only your own files.\n")
-	case inWorktree:
-		b.WriteString("- The children share one checkout; you work in your own Issue's worktree, as `# Your worktree` says. Give each child its own files, say which in your first message, and settle an overlap by message before two children edit the same file. Commit only your own files.\n")
-	default:
+	} else {
 		b.WriteString("- The children share one checkout, with you. Give each child its own files, say which in your first message, and settle an overlap by message before two children edit the same file. Commit only your own files.\n")
 	}
 	b.WriteString("- You hear what happens on your children without polling, as user messages: \"New comment on <child> from <author or agent name>: ...\" for each comment but your own, \"<child> closed: <title>. N of M children still open.\", and \"<child> work.attention turned needs-human\" or `stuck` with its message. A child asks you by comment on its Issue and waits: answer with `kata comment <child> --reply <handle> -m \"<answer>\"` or with a message.\n")
@@ -158,7 +161,7 @@ func writeChildSection(b *strings.Builder, ref string, role model.TeamRole, inWo
 	case role.Worktree:
 		b.WriteString("- You work in your own worktree, on your own branch, and merge your own branch as `# Your worktree` says; your coordinator and the other children work elsewhere. Edit and commit only your own files: stage them by path, never everything, and leave other people's changes as they are.\n")
 	case inWorktree:
-		b.WriteString("- This Issue already has a worktree, and you work in it as `# Your worktree` says, not in the checkout your coordinator and the other children share. Edit and commit only your own files: stage them by path, never everything, and leave other people's changes as they are.\n")
+		b.WriteString("- This Issue already has a worktree, and you work in it as `# Your worktree` says, not in the checkout your coordinator works in. Edit and commit only your own files: stage them by path, never everything, and leave other people's changes as they are.\n")
 	default:
 		b.WriteString("- You share the checkout with your coordinator and the other children. Edit and commit only your own files: stage them by path, never everything, and leave other people's changes as they are.\n")
 	}

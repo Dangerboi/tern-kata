@@ -65,7 +65,7 @@ func TestTheCleanupAndAStartNeverInterleaveOnTheSameIssueWorktree(t *testing.T) 
 	worktreeLockWait = 50 * time.Millisecond
 	t.Cleanup(func() { worktreeLockWait = old })
 	// A start that has found the worktree holds its lock until its entry is written.
-	release, err := lockWorktree(state, worktreeBranch)
+	lock, err := lockWorktree(state, worktreeBranch, worktreeLockWait)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,10 +76,91 @@ func TestTheCleanupAndAStartNeverInterleaveOnTheSameIssueWorktree(t *testing.T) 
 	if started := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); started.Err == nil || !strings.Contains(started.Err.Error(), "using the Issue's worktree") {
 		t.Errorf("a second start while the lock is held: %+v", started)
 	}
-	release()
+	plain := worktreeStart(repo)
+	plain.Worktree = false
+	if started := as[model.AgentStarted](t, run(t, g, plain)); started.Err == nil || !strings.Contains(started.Err.Error(), "using the Issue's worktree") {
+		t.Errorf("a plain start in an Issue that has the worktree, while the lock is held: %+v", started)
+	}
+	lock.release()
 	g.removeFinishedWorktrees(context.Background(), gone, nil)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the cleanup left the finished worktree once the lock was free: %v", err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(state, "worktree-locks")); len(left) != 0 {
+		t.Errorf("the lock file of a removed worktree is still there: %v", left)
+	}
+}
+
+func TestTheCardsReadOfAWorktreeWaitsForARemovalToFinish(t *testing.T) {
+	g, repo, _ := madeWorktree(t)
+	agentsExited(t, g)
+	state, err := g.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := worktreeReadWait
+	worktreeReadWait = 30 * time.Millisecond
+	t.Cleanup(func() { worktreeReadWait = old })
+	lock, err := lockWorktree(state, worktreeBranch, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read := readWorktree(t, g, repo, worktreeBranch); read.Err == nil || read.Worktree.Found {
+		t.Errorf("a read while a removal holds the lock: %+v", read)
+	}
+	lock.release()
+	if read := readWorktree(t, g, repo, worktreeBranch); read.Err != nil || !read.Worktree.Found {
+		t.Errorf("a read once the lock is free: %+v", read)
+	}
+}
+
+func TestAStartThatWantsNoWorktreeIsNeverRefusedForOneItsIssueDoesNotHave(t *testing.T) {
+	plainRoute(t)
+	g, dirs := agentGateway(t)
+	repo := worktreeRepo(t)
+	ternScript(g, splitReplies())
+	old := worktreeLockWait
+	worktreeLockWait = 20 * time.Millisecond
+	t.Cleanup(func() { worktreeLockWait = old })
+	// Another start holds the Issue's lock (it is making the worktree), but this Issue has none yet.
+	lock, err := lockWorktree(dirs.State, worktreeBranch, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.release()
+	plain := worktreeStart(repo)
+	plain.Worktree = false
+	if got := as[model.AgentStarted](t, run(t, g, plain)); got.Err != nil || got.Entry.Worktree != "" {
+		t.Errorf("a plain start: %+v", got)
+	}
+}
+
+func TestALockFileADeletingRemovalLeftIsNotTheLockASecondWaiterHolds(t *testing.T) {
+	state := t.TempDir()
+	first, err := lockWorktree(state, worktreeBranch, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan *worktreeLock)
+	go func() {
+		l, err := lockWorktree(state, worktreeBranch, 5*time.Second)
+		if err != nil {
+			t.Error(err)
+		}
+		second <- l
+	}()
+	time.Sleep(50 * time.Millisecond)
+	first.forget()
+	first.release()
+	waiter := <-second
+	if waiter == nil {
+		t.Fatal("the waiter never got the lock")
+	}
+	defer waiter.release()
+	// A third waiter contends with the second for the file that exists now.
+	if third, err := lockWorktree(state, worktreeBranch, 30*time.Millisecond); err == nil {
+		third.release()
+		t.Error("two holders of one worktree's lock")
 	}
 }
 
@@ -222,21 +303,32 @@ func TestTheOvnfsLookupsAreShortAndTheCommandsThatChangeThingsAreLong(t *testing
 func TestAChildThatJoinsAnExistingWorktreeOfASharedCheckoutTeamIsToldItWorksInOne(t *testing.T) {
 	wt := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-cd34-add-the-queue", Branch: "omp/cd34-add-the-queue", Upstream: "main", Checkout: "/work/demo"}
 	prompt := AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, wt)
-	if !strings.Contains(prompt, "# Your worktree") || strings.Contains(prompt, "You share the checkout") {
+	if !strings.Contains(prompt, "# Your worktree") || strings.Contains(prompt, "You share the checkout") || strings.Contains(prompt, "the other children share") {
 		t.Errorf("a child in a worktree of a shared-checkout team:\n%s", prompt)
 	}
+	// The Coordinator stays in the checkout: its prompt has no worktree section, whatever it is handed.
 	coordinator := AgentPrompt("demo#ab12", "Epic", "dana", nil, model.TeamRole{Coordinating: true, Limit: 2}, wt)
-	if strings.Contains(coordinator, "The children share one checkout, with you") || !strings.Contains(coordinator, "you work in your own Issue's worktree") {
-		t.Errorf("a coordinator in a worktree:\n%s", coordinator)
+	if strings.Contains(coordinator, "# Your worktree") || strings.Contains(coordinator, "Issue's worktree") || !strings.Contains(coordinator, "The children share one checkout, with you") {
+		t.Errorf("a coordinator:\n%s", coordinator)
 	}
 }
 
-func TestEveryPathAndBranchThePromptPutsInACommandIsQuoted(t *testing.T) {
+func TestEveryPathAndBranchThePromptPutsInACommandIsQuotedForBash(t *testing.T) {
 	for _, backend := range []string{worktree.BackendGit, worktree.BackendOvnfs} {
 		wt := &worktree.Result{Backend: backend, Name: "demo-omp-ab12", Path: `C:\Work Trees\omp ab12`, Branch: "omp/ab12-fix", Upstream: "main", Checkout: `C:\Users\Dana Smith\demo`}
 		prompt := AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt)
-		if !strings.Contains(prompt, `git -C "C:\Users\Dana Smith\demo"`) || strings.Contains(prompt, `git -C C:\Users`) {
+		if !strings.Contains(prompt, `git -C 'C:\Users\Dana Smith\demo'`) || strings.Contains(prompt, `git -C C:\Users`) || strings.Contains(prompt, `git -C "`) {
 			t.Errorf("%s: unquoted checkout in a command:\n%s", backend, prompt)
+		}
+	}
+	for arg, want := range map[string]string{
+		"plain":         `'plain'`,
+		"it's":          `'it'\''s'`,
+		"$HOME and `x`": "'$HOME and `x`'",
+		`\\srv\share`:   `'\\srv\share'`,
+	} {
+		if got := quoteArg(arg); got != want {
+			t.Errorf("quoteArg(%q) = %s, want %s", arg, got, want)
 		}
 	}
 }

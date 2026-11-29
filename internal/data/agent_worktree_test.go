@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -315,10 +316,14 @@ func TestAFailedStartKeepsABranchItDidNotMakeAndAWorktreeThatWasThere(t *testing
 func TestAWorktreeDirOfAgentTomlReplacesTheFolderBesideTheCheckoutAndTheProjectsWins(t *testing.T) {
 	plainRoute(t)
 	top, project := t.TempDir(), t.TempDir()
-	for name, c := range map[string]struct{ toml, folder string }{
-		// The top-level folder is shared by Projects: each repository gets a folder of its own in it.
-		"top level": {"worktree_dir = '" + top + "'\n", filepath.Join(top, "demo")},
-		"a Project": {"worktree_dir = '" + top + "'\n[projects.demo]\nworktree_dir = '" + project + "'\n", project},
+	for name, c := range map[string]struct {
+		toml, folder string
+		hashed       bool
+	}{
+		// The top-level folder is shared by Projects: each repository gets a folder of its own in it, named for the repository and a hash
+		// of its path, so two repositories with one folder name do not share it.
+		"top level": {toml: "worktree_dir = '" + top + "'\n", folder: top, hashed: true},
+		"a Project": {toml: "worktree_dir = '" + top + "'\n[projects.demo]\nworktree_dir = '" + project + "'\n", folder: project},
 	} {
 		g, dirs := agentGateway(t)
 		writeAgentFile(t, filepath.Join(dirs.Config, AgentConfigFile), c.toml)
@@ -328,8 +333,15 @@ func TestAWorktreeDirOfAgentTomlReplacesTheFolderBesideTheCheckoutAndTheProjects
 		if got.Err != nil {
 			t.Fatalf("%s: %v", name, got.Err)
 		}
-		if want := filepath.Join(c.folder, "omp-ab12-fix-it"); got.Entry.Worktree != want {
-			t.Errorf("%s: worktree %q, want %q", name, got.Entry.Worktree, want)
+		folder := filepath.Dir(got.Entry.Worktree)
+		if c.hashed {
+			if !regexp.MustCompile(`^demo-[0-9a-f]{8}$`).MatchString(filepath.Base(folder)) {
+				t.Errorf("%s: folder %q, want demo and a short hash", name, folder)
+			}
+			folder = filepath.Dir(folder)
+		}
+		if folder != c.folder || filepath.Base(got.Entry.Worktree) != "omp-ab12-fix-it" {
+			t.Errorf("%s: worktree %q, want it in %q", name, got.Entry.Worktree, c.folder)
 		}
 	}
 }

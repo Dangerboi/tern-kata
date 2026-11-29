@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
+	"github.com/Dangerboi/tern-kata/internal/gittest"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -171,6 +172,8 @@ func TestAgentsJSONRoundTripsAndEveryChangeStartsFromTheFileAsItIs(t *testing.T)
 
 func agentGateway(t *testing.T) (*Gateway, worker.Dirs) {
 	t.Helper()
+	// The git runner reads the environment when the Gateway is made: the developer's own git configuration must not reach it.
+	gittest.Isolate(t)
 	dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
 	g := NewGateway(nil)
 	g.workerDirs = func() (worker.Dirs, error) { return dirs, nil }
@@ -287,7 +290,7 @@ func TestAnOmpAgentWithTrustedExtensionInItsArgsLoadsTheExtensionThroughThatFlag
 	}
 }
 
-func TestAnAgentWhoseMappingCannotBeWrittenIsStoppedAndLeavesNoFiles(t *testing.T) {
+func TestAnAgentWhoseMappingCannotBeWrittenIsStoppedAndLeavesNoFilesUnlessItCouldNotBeClosed(t *testing.T) {
 	for _, name := range []string{"KATA_HOME", "KATA_SERVER", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE"} {
 		t.Setenv(name, "")
 	}
@@ -314,7 +317,11 @@ func TestAnAgentWhoseMappingCannotBeWrittenIsStoppedAndLeavesNoFiles(t *testing.
 			t.Errorf("closeFails=%v: tern closed %q, want block 31", closeFails, closed)
 		}
 		prompts, _ := os.ReadDir(filepath.Join(dirs.State, AgentPromptsFolder))
-		if len(prompts) != 0 {
+		// An agent that could not be closed may run on, and it reads its prompt and secret files: they stay.
+		if closeFails && len(prompts) == 0 {
+			t.Errorf("closeFails=%v: the prompt file of an agent that may run went", closeFails)
+		}
+		if !closeFails && len(prompts) != 0 {
 			t.Errorf("closeFails=%v: prompt files left: %v", closeFails, prompts)
 		}
 		switch {
@@ -553,6 +560,15 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 	check("testdata/agent_prompt_worktree_ovnfs.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested))
 	nested.OvnfsFolder = ""
 	check("testdata/agent_prompt_worktree_ovnfs_no_folder.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested))
+	// A path with a space, a quote and a `$`, and a Windows UNC path with backslashes, reach bash as single words.
+	spaced := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/my demo-worktrees/omp-ab12-fix", Branch: "omp/ab12-fix", Upstream: "main", Checkout: "/work/my demo/it's $HOME `x`"}
+	check("testdata/agent_prompt_worktree_quoted.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, spaced))
+	unc := &worktree.Result{Backend: worktree.BackendOvnfs, Name: "demo-omp-ab12-fix", Path: `\\server\share\Work Trees\omp ab12`, Branch: "omp/ab12-fix", Upstream: "main",
+		Checkout: `\\server\share\Users\Dana Smith\demo`}
+	check("testdata/agent_prompt_ovnfs_quoted.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, unc))
+	if coordinator := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2}, in); strings.Contains(coordinator, "# Your worktree") || strings.Contains(coordinator, "Issue's worktree") {
+		t.Errorf("a coordinator is told it works in a worktree:\n%s", coordinator)
+	}
 	if plain := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil); strings.Contains(plain, "worktree") {
 		t.Errorf("an agent in the shared checkout is told about a worktree:\n%s", plain)
 	}

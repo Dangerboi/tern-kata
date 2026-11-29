@@ -363,17 +363,27 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		return failed(err)
 	}
 	// The route is checked on the Issue's checkout, before anything is made: a refused start creates no worktree and no branch. The
-	// Issue worktree's lock is held from before the worktree is found until the agent's entry is written, so the cleanup after another
-	// agent's exit cannot take it away in between.
-	release, err := lockWorktree(dirs.State, cmp.Or(cmd.WorkBranch, worktree.DerivedBranch(settings.Name, shortIDOf(cmd.IssueRef), cmd.IssueTitle)))
-	if err != nil {
-		return failed(fmt.Errorf("another start or removal is using the Issue's worktree: %w", err))
-	}
-	defer release()
+	// Issue worktree's lock is held from before the worktree is found or made until the agent's entry is written, so the cleanup after
+	// another agent's exit cannot take it away in between. A start that wants no worktree takes the lock only for a worktree its Issue
+	// has (and looks again under it), so it is never refused for a worktree it did not ask for.
 	var wt *worktree.Result
+	var lock *worktreeLock
+	defer func() { lock.release() }()
+	key := worktreeKey(cmd.WorkBranch, settings.Name, cmd.IssueRef, cmd.IssueTitle)
 	req := worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
 		WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared, GitOnly: settings.GitWorktrees}
-	if cmd.Worktree {
+	lockIssue := func() error {
+		var err error
+		if lock, err = lockWorktree(dirs.State, key, worktreeLockWait); err != nil {
+			return fmt.Errorf("another start or removal is using the Issue's worktree: %w", err)
+		}
+		return nil
+	}
+	switch {
+	case cmd.Worktree:
+		if err := lockIssue(); err != nil {
+			return failed(err)
+		}
 		made, err := g.worktrees.Ensure(ctx, req)
 		if err != nil {
 			if _, ofCheckout := errors.AsType[worktree.CheckoutError](err); ofCheckout {
@@ -382,9 +392,21 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			return failed(err)
 		}
 		wt, dir = &made, made.StartDir
-	} else if found, ok := g.worktrees.Find(ctx, req); ok {
+	case cmd.Coordinating:
+		// The Coordinator stays in the checkout: it never joins an Issue worktree, and its prompt has no worktree section.
+	default:
 		// Once an Issue has a worktree on this host every start goes there, so every agent on the Issue sees the work in progress.
-		wt, dir = &found, found.StartDir
+		if _, ok := g.worktrees.Find(ctx, req); ok {
+			if err := lockIssue(); err != nil {
+				return failed(err)
+			}
+			if found, ok := g.worktrees.Find(ctx, req); ok {
+				wt, dir = &found, found.StartDir
+			} else {
+				lock.release()
+				lock = nil
+			}
+		}
 	}
 	// A start that fails after it made the worktree removes it, as it removes its prompt file; one that already existed stays.
 	abortWorktree := func(err error) model.AgentStarted {
@@ -425,10 +447,10 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	block, err := g.launchAgent(ctx, cmd, dir, AgentCommandLine(settings.Actor, cmd.IssueRef, messaging, route, settings.Command, promptFile))
 	if err != nil {
-		if _, running := errors.AsType[launchedError](err); running {
-			// The agent runs, in its worktree: the worktree stays.
-			removePrompt(promptFile)
-			return failed(err)
+		if agentMayRun(ctx, err) {
+			// The agent may run, with no entry to say so: its prompt and secret files and its worktree stay, and the worktree is held so
+			// that the cleanup and Shift+W leave it. The person closes the agent by hand.
+			return failed(g.keepWorktree(dirs.State, wt, err))
 		}
 		return abort(err)
 	}
@@ -449,14 +471,13 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		// An agent without a mapping entry cannot be messaged, focused or closed from the Pane.
 		_, closeErr := g.ternOutput(ctx, ternTimeout, CloseBlockArgs(block))
 		if closeErr != nil {
-			// The agent may run on, in its worktree: the worktree stays.
-			removePrompt(promptFile)
-			return failed(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
+			// The agent may run on, in its worktree: its files and the worktree stay, and the worktree is held.
+			return failed(g.keepWorktree(dirs.State, wt, closeStartError("agent", block, "agents.json could not be written", err, closeErr)))
 		}
 		return abort(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
 	}
 	// The entry is written: a removal that looks now finds the worktree in use.
-	release()
+	lock.release()
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
 	var notes []string
 	if wt != nil && wt.BranchRemade {
@@ -488,11 +509,30 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	return started
 }
 
-// launchedError is the error of a start whose agent runs but whose block is not known: nothing the agent uses (its prompt file, its
-// worktree) may be taken away, and the person closes it by hand.
+// launchedError is the error of a start whose agent runs but whose block is not known: nothing the agent uses (its prompt and secret
+// files, its worktree) may be taken away, and the person closes it by hand. startAgent keeps both and holds the worktree.
 type launchedError struct{ error }
 
 func (e launchedError) Unwrap() error { return e.error }
+
+// agentMayRun says a failed launch may have left an agent running in a block: tern did not name the block, or did not answer in time, or
+// the start was cancelled while tern ran.
+func agentMayRun(ctx context.Context, err error) bool {
+	_, launched := errors.AsType[launchedError](err)
+	return launched || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil
+}
+
+// keepWorktree marks the worktree the start used (when it used one) as held, since an agent may run in it with no entry, and says so in
+// err.
+func (g *Gateway) keepWorktree(state string, wt *worktree.Result, err error) error {
+	if wt == nil {
+		return err
+	}
+	if holdErr := g.holdWorktree(state, wt.Path); holdErr != nil {
+		return fmt.Errorf("%w (and the worktree %s could not be marked as in use: %w)", err, wt.Path, holdErr)
+	}
+	return err
+}
 
 func (g *Gateway) launchAgent(ctx context.Context, cmd model.StartAgent, dir string, line []string) (string, error) {
 	var out []byte
@@ -551,8 +591,10 @@ func (g *Gateway) retireAgents(ctx context.Context, gone, kept []model.AgentEntr
 	for _, e := range gone {
 		removePrompt(e.PromptFile)
 	}
-	g.removeAgentRecordsOf(ctx, gone)
+	// A worktree goes before its agents' records do, so a Pane that reads the card's worktree line after the records are gone finds the
+	// worktree's final state (the removal and that read take the same lock).
 	g.removeFinishedWorktrees(ctx, gone, kept)
+	g.removeAgentRecordsOf(ctx, gone)
 }
 
 // startBackground starts the agent in the hidden session: a new tab when `tern ls --json` lists the session, a new session when

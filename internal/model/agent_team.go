@@ -176,9 +176,7 @@ func startTeam(m Model) (Model, []Cmd) {
 	}
 	cmd := StartTeam{Placement: d.Where, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
 		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor(), Limit: d.Limit, Worktree: d.Worktree}
-	if m.Bound && issue.ProjectID == m.Project.ID {
-		cmd.Workspace = m.Workspace
-	}
+	cmd.Workspace = m.issueWorkspace(*issue)
 	m = m.say(Progress("Starting", "a team on "+issue.QualifiedID))
 	return m, []Cmd{cmd}
 }

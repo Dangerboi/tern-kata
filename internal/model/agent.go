@@ -33,7 +33,9 @@ func (p AgentPlacement) words() (name, notice string) {
 
 const AgentSession = "kata agents"
 
-// OpenAgentCardAction is `w`: it opens the Agent card on the selected Issue.
+// OpenAgentCardAction is `w`: it opens the Agent card on the selected Issue. On a closed Issue `w` first asks for the Issue's worktree
+// and opens the card only when it has one (IssueRefusal still names the refusal when it has none); the context menu's Agents row,
+// which acts as `w`, therefore skips IssueRefusal (view/context_menu.go) and leaves the answer to `w`.
 const OpenAgentCardAction Action = "open-agent-card"
 
 // AgentEntry is one line of agents.json, the Agent mapping: an agent this host's Panes started, found again by its block id.
@@ -159,8 +161,8 @@ const ClosedIssueRefusal = "The Issue is closed."
 const ClosedAlreadyRefusal = "The Issue is already closed."
 
 // IssueRefusal is why action cannot run on issue, or "" when it can: the closed-Issue rules that the Notices of `w` and `x` and the
-// Agent card's buttons follow. Messaging an agent that still runs is not refused: closing the Issue does not stop its agents. The
-// context menu's Agents row is not refused either (see OpenAgentCardAction): it asks as `w` does.
+// Agent card's buttons follow. Messaging an agent that still runs is not refused: closing the Issue does not stop its agents. A closed
+// Issue refuses OpenAgentCardAction here; the context menu does not ask it for that row (see OpenAgentCardAction).
 func IssueRefusal(issue Issue, action Action) string {
 	if !IsClosed(issue) {
 		return ""
