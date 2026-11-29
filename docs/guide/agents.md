@@ -14,7 +14,7 @@ Three things help coding agents work with tern-kata: the Agent card, which start
 
 A closed Issue says "Cannot start an agent on #12: the Issue is closed." and opens no card, unless it still has an Issue worktree on this host: `W` (and the Agents row of the Issue's menu) then opens the card with the start and team keys off, so you can remove the leftover with `Shift+W` and still message an agent that runs (see [Seeing and removing the worktree](#seeing-and-removing-the-worktree)).
 
-`Shift+S`, `Shift+T` and `Shift+G` start the agent in the Issue worktree instead (see [Agents in an Issue worktree](#agents-in-an-issue-worktree)). They sit in the card's "New agent" group as **Split in worktree**, **Tab in worktree** and **Background in worktree**, and a closed Issue refuses them as it refuses `S`, `T` and `G`. The agent's row ends with ` · <branch>` when it runs in a worktree.
+`Shift+S`, `Shift+T` and `Shift+G` start the agent in the Issue worktree instead (see [Agents in an Issue worktree](#agents-in-an-issue-worktree)). They sit in the card's "New agent" group, on a row of their own below **Split**, **Tab**, **Background** and **Start a team…**, as **Split in worktree**, **Tab in worktree** and **Background in worktree**, and a closed Issue refuses them as it refuses `S`, `T` and `G`. The agent's row ends with ` · <branch>` when it runs in a worktree.
 
 ### Agents in an Issue worktree
 

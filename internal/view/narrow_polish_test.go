@@ -166,7 +166,7 @@ func TestNarrowAgentCardButtonsWrapInOrderWithCancelLast(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"split", "tab", "new-background", "worktree-split", "worktree-tab", "worktree-background", "team", "go", "background", "message", "quick-reply", "interrupt", "stop", "cancel"}
+	want := []string{"split", "tab", "new-background", "team", "worktree-split", "worktree-tab", "worktree-background", "go", "background", "message", "quick-reply", "interrupt", "stop", "cancel"}
 	if strings.Join(keys, " ") != strings.Join(want, " ") {
 		t.Errorf("buttons = %v, want %v", keys, want)
 	}

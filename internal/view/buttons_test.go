@@ -179,8 +179,9 @@ func TestReplyDraftNamesItsKindAndOffersTheKindKeyAndSendAnyway(t *testing.T) {
 func TestAgentCardEndsInButtonsAndSaysWhenThereAreNoAgents(t *testing.T) {
 	m := model.Model{Cols: 160, Project: model.Project{ID: 7}, Issues: []model.Issue{{UID: "a", QualifiedID: "work#a", Status: "open"}}, SelectedUID: "a"}
 	m = press(m, "w")
-	cardButtons(t, m, agentNew, []button{{"split", "Split"}, {"tab", "Tab"}, {"new-background", "Background"}, {"worktree-split", "Split in worktree"}, {"worktree-tab", "Tab in worktree"},
-		{"worktree-background", "Background in worktree"}, {"team", "Start a team…"}}, "")
+	cardButtons(t, m, agentNew, []button{{"split", "Split"}, {"tab", "Tab"}, {"new-background", "Background"}, {"team", "Start a team…"}}, "")
+	cardButtons(t, m, agentNewWorktree, []button{{"worktree-split", "Split in worktree"}, {"worktree-tab", "Tab in worktree"},
+		{"worktree-background", "Background in worktree"}}, "")
 	cardButtons(t, m, "layer.agent.foot.end", []button{{"cancel", "Close"}}, "")
 	nodes := pickerNodes(t, m)
 	if _, drawn := nodes[agentNew+".pause"]; drawn {
@@ -244,10 +245,11 @@ func TestAgentCardDisablesWhatCannotRunWithAReason(t *testing.T) {
 	}
 }
 
-// The Agent card's button ids: a new agent's row, and the selected agent's.
+// The Agent card's button ids: a new agent's row, the row of starts in the Issue worktree below it, and the selected agent's.
 const (
-	agentNew      = "layer.agent.foot.new.buttons"
-	agentSelected = "layer.agent.foot.agent.buttons"
+	agentNew         = "layer.agent.foot.new.buttons"
+	agentNewWorktree = "layer.agent.foot.new-worktree.buttons"
+	agentSelected    = "layer.agent.foot.agent.buttons"
 )
 
 func TestAgentCardOffersForgetOnlyWhileItListsAnAgentOnAnotherHost(t *testing.T) {

@@ -56,8 +56,8 @@ ctl click "$wa_row"
 
 ctl key w
 expect_tree "[data-id^='layer.agent']" '.ok and .count >= 1'
-# The footer's New agent group offers the three Shift starts beside Split, Tab and Background.
-expect_tree "[data-id='layer.agent.foot.new.buttons.worktree-background']" '.ok and .count == 1 and (.nodes[0].text | contains("Background in worktree"))'
+# The footer's New agent group offers the three Shift starts on a row of their own below Split, Tab and Background.
+expect_tree "[data-id='layer.agent.foot.new-worktree.buttons.worktree-background']" '.ok and .count == 1 and (.nodes[0].text | contains("Background in worktree"))'
 ctl key G
 expect_tree "[data-id\$='.notice']" '.ok and .count == 1 and (.nodes[0].text | contains("Started an agent on") and contains("in the background, in worktree '"$wa_branch"'"))'
 
