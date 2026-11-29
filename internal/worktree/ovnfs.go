@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
@@ -72,6 +74,8 @@ type ovnfsCheckout struct {
 	Name   string `json:"name"`
 	Path   string `json:"path"`
 	Source string `json:"source"`
+	// Created is when ovnfs made the checkout; the reflog it copied from the folder is older.
+	Created time.Time `json:"created"`
 	// state is what resolve found of the checkout: "rebasing", "detached", or "" for one that has the branch checked out.
 	state string
 }
@@ -116,13 +120,36 @@ func (o Ovnfs) holding(ctx context.Context, c ovnfsCheckout, branch string, deta
 	if rebasing := o.rebaseBranch(ctx, c.Path); rebasing != "" {
 		return "rebasing", rebasing == branch
 	}
-	return "detached", detachedOK && o.leftBranch(ctx, c.Path, branch)
+	return "detached", detachedOK && o.leftBranch(ctx, c, branch)
 }
 
-// leftBranch says the HEAD reflog of the checkout at dir records a move off branch.
-func (o Ovnfs) leftBranch(ctx context.Context, dir, branch string) bool {
-	log, err := o.out(ctx, dir, "reflog", "show", "--format=%gs", "HEAD")
-	return err == nil && strings.Contains(log, "moving from "+branch+" to ")
+// leftBranch says the HEAD reflog of the checkout c records, since the checkout was made, a move off branch or the start of a rebase
+// (which detaches HEAD without a "moving from" line when it is quit). The reflog the copy brought from the folder is older than the
+// checkout and says nothing of it.
+func (o Ovnfs) leftBranch(ctx context.Context, c ovnfsCheckout, branch string) bool {
+	log, err := o.out(ctx, c.Path, "reflog", "show", "--date=unix", "--format=%gd\t%gs", "HEAD")
+	if err != nil {
+		return false
+	}
+	made := c.Created.Unix()
+	for line := range strings.SplitSeq(log, "\n") {
+		at, subject, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		_, stamp, ok := strings.Cut(strings.TrimSuffix(at, "}"), "@{")
+		if !ok {
+			continue
+		}
+		when, err := strconv.ParseInt(stamp, 10, 64)
+		if err != nil || when < made {
+			continue
+		}
+		if strings.Contains(subject, "moving from "+branch+" to ") || strings.HasPrefix(subject, "rebase") {
+			return true
+		}
+	}
+	return false
 }
 
 // resolve is the ovnfs checkout of the Issue worktree req names: the one named for the Project and branch whose source is req.Dir's
@@ -277,12 +304,16 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 	path := canonical(made.Checkout.Path)
 	result.Made = true
 	// A branch that exists already (kept by a removal, made by hand or by a git worktree start) is the Issue's: it is checked out with
-	// its commits, and the checkout's copy of the repository has it. The copy brings the folder's worktree records, so a branch a
-	// worktree of the folder holds (or held) is taken over.
+	// its commits, and the checkout's copy of the repository has it. The copy brings the folder's worktree records, which belong to
+	// the folder's worktrees and not to the checkout, so they go first: no branch is held by one, and the checkout cannot reach the
+	// folder's Issue worktrees.
+	if err := o.dropFolderWorktrees(ctx, path); err != nil {
+		return Result{}, errors.Join(err, o.Undo(ctx, finish(path)))
+	}
 	_, showErr := o.out(ctx, path, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	var setup error
 	if showErr == nil {
-		_, setup = o.out(ctx, path, "checkout", "--ignore-other-worktrees", branch)
+		_, setup = o.out(ctx, path, "checkout", branch)
 	} else {
 		result.BranchMade = true
 		result.BranchRemade = req.WorkBranch != ""
@@ -291,19 +322,56 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 	if setup == nil {
 		result.Upstream, setup = o.track(ctx, path, branch, upstream)
 	}
-	if setup != nil {
-		return Result{}, errors.Join(setup, o.Undo(ctx, finish(path)))
+	ready := finish(path)
+	if setup == nil {
+		// `new --rev` keeps only the ignored files, so a binding that is untracked and not ignored is copied as git does it.
+		setup = o.copyBindingFiles(ctx, req.Dir, path, ready.StartDir)
 	}
-	return finish(path), nil
+	if setup != nil {
+		return Result{}, errors.Join(setup, o.Undo(ctx, ready))
+	}
+	return ready, nil
+}
+
+// dropFolderWorktrees deletes the worktree records of the repository inside the checkout at path, which the copy took from the
+// folder. A repository that lives outside the checkout (the folder is itself a linked worktree) is shared with the folder, so it is
+// never touched.
+func (o Ovnfs) dropFolderWorktrees(ctx context.Context, path string) error {
+	common, err := o.out(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	common = canonical(filepath.FromSlash(common))
+	if !within(path, common) {
+		return nil
+	}
+	return os.RemoveAll(filepath.Join(common, "worktrees"))
+}
+
+// work is what the checkout at root holds that is someone's work: every entry of `git status`, untracked files one by one, but not
+// a binding copy (a copy of the folder's binding made by this module or a hook of the checkout's) and not a file the folder ignores:
+// `new --rev` brings the ignored files, so one that only an uncommitted ignore rule of the folder covers reads untracked at the rev.
+func (o Ovnfs) work(ctx context.Context, source, root string) ([]change, error) {
+	all, _, err := o.tree(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(c change) bool {
+		if c.xy != "??" {
+			return false
+		}
+		_, err := o.out(ctx, source, "check-ignore", "-q", "--", c.path)
+		return err == nil
+	}), nil
 }
 
 // Undo removes the checkout this start made, never by force: `ovnfs rm` refuses commits that were not landed, and a checkout with
-// uncommitted changes stays, with the error saying so. Every entry of `git status` is a change, an untracked file too: `new --rev`
-// copies no untracked file that git does not ignore, so none came with the copy.
+// uncommitted changes stays, with the error saying so. Every entry of `git status` is a change, an untracked file too, except a binding copy and a file
+// the folder ignores (see work).
 func (o Ovnfs) Undo(ctx context.Context, r Result) error {
 	// A rollback runs after the start failed, perhaps because ctx ended.
 	ctx = context.WithoutCancel(ctx)
-	work, err := o.changes(ctx, r.Path)
+	work, err := o.work(ctx, r.Checkout, r.Path)
 	if err != nil {
 		return err
 	}
@@ -341,12 +409,12 @@ func (o Ovnfs) landing(ctx context.Context, name string) (landing, error) {
 }
 
 // state reads the checkout's Status. Uncommitted says the checkout has changes that are someone's work: every entry of `git status`,
-// untracked files one by one: `new --rev` copies no untracked file that git does not ignore, so none came with the copy. Merged says a land dry run has nothing to land, which is asked only of a clean checkout (land
+// untracked files one by one, less a binding copy and a file the folder ignores (see work). Merged says a land dry run has nothing to land, which is asked only of a clean checkout (land
 // refuses a dirty one), so a dirty one is never Merged; a detached HEAD is Merged when nothing is uncommitted and its HEAD has no
 // commit the base lacks, for a land takes the checkout's branch and the detached HEAD has none.
 func (o Ovnfs) state(ctx context.Context, c ovnfsCheckout, branch string) (Status, error) {
 	status := Status{Backend: BackendOvnfs, Path: c.Path, Branch: branch, Upstream: o.baseOf(ctx, c.Path, branch)}
-	work, err := o.changes(ctx, c.Path)
+	work, err := o.work(ctx, c.Source, c.Path)
 	if err != nil {
 		return Status{}, err
 	}
