@@ -77,7 +77,8 @@ type RemoveIssueWorktree struct {
 	IssueUID, IssueRef     string
 	ProjectName, Workspace string
 	WorkBranch             string
-	// Path is the worktree's folder as the card's last read returned it: the only worktree that is removed.
+	// Path is the worktree's folder as the card's last read returned it: for a git worktree, the only worktree that is removed (an ovnfs
+	// checkout is found by the Project's name).
 	Path string
 }
 

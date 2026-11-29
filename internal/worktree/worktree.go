@@ -34,10 +34,6 @@ type Request struct {
 	// GitOnly is agent.toml's `isolation = "worktree"`: a worktree this start makes is a git one even where ovnfs is on the PATH. A
 	// worktree the Issue has already, of either kind, is used as it is.
 	GitOnly bool
-	// Recorded is the worktree folders the agents.json entries of the Issue on this host recorded. The Issue worktree is only ever the
-	// worktree in the folder a start makes for the branch or in one of these: a linked worktree a person made on the branch themselves
-	// is neither found nor adopted.
-	Recorded []string
 }
 
 // branch is the Issue's branch: its `work.branch`, else the derived name a start would give it (the same inputs a start has);
@@ -81,8 +77,9 @@ type Backend interface {
 	// Check says whether Ensure could host a worktree for req.Dir, with the reason when it cannot (a detached HEAD, a folder outside git, no
 	// git). It changes nothing.
 	Check(ctx context.Context, req Request) error
-	// Find is the Issue worktree on this host that has the Issue's branch (req.WorkBranch, else the derived name) checked out. It changes
-	// nothing, and answers false for anything it cannot read, so a start that wanted no worktree is never refused for one.
+	// Find is the Issue worktree on this host: the one in the folder a start makes for the Issue's branch (req.WorkBranch, else the derived
+	// name) or that git records for it. It changes nothing, and answers false for anything it cannot read, so a start that wanted no
+	// worktree is never refused for one.
 	Find(ctx context.Context, req Request) (Result, bool)
 	// Undo removes what an Ensure that made the worktree (Made) made: the worktree, and the branch when this start made it. It never
 	// forces: a worktree that holds anything but this start's own copies of the binding files, and a branch with commits, stay.
@@ -120,11 +117,9 @@ type Lookup struct {
 	// none. The Issue worktree is then that folder only, and no other that happens to have the branch checked out.
 	Path string
 	// WorktreeDir and WorktreeDirShared are the Request's: with no Path, the Issue worktree is the one in the folder a start makes for the
-	// branch, or in one of Recorded.
+	// branch, or in the folder git records for it.
 	WorktreeDir       string
 	WorktreeDirShared bool
-	// Recorded is the folders of the Issue's agents.json entries on this host.
-	Recorded []string
 }
 
 func (l Lookup) branch() string {

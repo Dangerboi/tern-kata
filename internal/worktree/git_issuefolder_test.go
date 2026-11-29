@@ -44,27 +44,61 @@ func TestAPersonsOwnLinkedWorktreeOnTheIssuesBranchIsNeitherFoundNorRemoved(t *t
 	}
 }
 
-func TestTheIssueWorktreeIsFoundInTheFolderAStartMakesOrInOneAnAgentRecorded(t *testing.T) {
+func TestTheIssueWorktreeIsFoundInTheFolderAStartMadeAfterTheWorktreeDirChanges(t *testing.T) {
 	repo := repoFixture(t)
-	first := t.TempDir()
 	req := request(repo)
-	req.WorktreeDir = first
+	req.WorktreeDir = t.TempDir()
 	made, err := NewGit().Ensure(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// agent.toml's worktree_dir changed since: the derived folder is elsewhere now.
-	lookup := Lookup{Dir: repo, WorkBranch: made.Branch, WorktreeDir: t.TempDir()}
-	if _, found, err := NewGit().Status(t.Context(), lookup); found || err != nil {
-		t.Errorf("found %v, %v in a folder that is neither derived nor recorded", found, err)
+	// agent.toml's worktree_dir changed since: the derived folder is elsewhere now, but git records the folder the start made.
+	for name, change := range map[string]func(*Request){
+		"another folder": func(r *Request) { r.WorktreeDir = t.TempDir() },
+		"shared":         func(r *Request) { r.WorktreeDirShared = true },
+		"no setting":     func(r *Request) { r.WorktreeDir = "" },
+	} {
+		later := req
+		change(&later)
+		if found, ok := NewGit().Find(t.Context(), later); !ok || found.Path != made.Path {
+			t.Errorf("%s: find = %+v, %v, want %s", name, found, ok, made.Path)
+		}
+		if again, err := NewGit().Ensure(t.Context(), later); err != nil || again.Made || again.Path != made.Path {
+			t.Errorf("%s: a start made %+v, %v instead of using %s", name, again, err, made.Path)
+		}
 	}
-	lookup.Recorded = []string{made.Path}
+	lookup := Lookup{Dir: repo, WorkBranch: made.Branch, WorktreeDir: t.TempDir()}
 	if status, found, err := NewGit().Status(t.Context(), lookup); !found || err != nil || status.Path != made.Path {
 		t.Errorf("status %+v, %v, %v: want the recorded folder %s", status, found, err, made.Path)
 	}
+	// A merged branch goes with the worktree, and git drops the recorded folder with it.
 	lookup.Path = made.Path
 	if removed, err := NewGit().Remove(t.Context(), lookup); err != nil || removed.BranchKept {
-		t.Errorf("Remove = %+v, %v", removed, err)
+		t.Fatalf("Remove = %+v, %v", removed, err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "config", "--get", folderConfig(made.Branch)).Output(); err == nil {
+		t.Errorf("the removed worktree is still recorded: %s", out)
+	}
+}
+
+func TestARemovalThatKeepsTheBranchForgetsTheRecordedFolder(t *testing.T) {
+	repo := repoFixture(t)
+	made, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, repo, "config", "--get", folderConfig(made.Branch)); got != made.Path {
+		t.Fatalf("recorded folder %q, want %q", got, made.Path)
+	}
+	write(t, filepath.Join(made.Path, "work.txt"), "x\n")
+	gitIn(t, made.Path, "add", "work.txt")
+	gitIn(t, made.Path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "work")
+	removed, err := NewGit().Remove(t.Context(), Lookup{Dir: repo, WorkBranch: made.Branch})
+	if err != nil || !removed.BranchKept {
+		t.Fatalf("Remove = %+v, %v: want the unmerged branch kept", removed, err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "config", "--get", folderConfig(made.Branch)).Output(); err == nil {
+		t.Errorf("the folder is still recorded after the removal: %s", out)
 	}
 }
 

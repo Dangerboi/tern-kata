@@ -396,14 +396,12 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	defer func() { lock.release() }()
 	key := worktreeKey(cmd.WorkBranch, settings.Name, cmd.IssueRef, cmd.IssueTitle)
 	req := worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
-		WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared, GitOnly: settings.GitWorktrees,
-		Recorded: g.recordedWorktrees(key)}
+		WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, WorktreeDirShared: settings.WorktreeDirShared, GitOnly: settings.GitWorktrees}
 	lockIssue := func() error {
 		var err error
 		if lock, err = lockWorktree(dirs.State, key, worktreeLockWait); err != nil {
 			return fmt.Errorf("another start or removal is using the Issue's worktree: %w", err)
 		}
-		req.Recorded = g.recordedWorktrees(key)
 		return nil
 	}
 	switch {
