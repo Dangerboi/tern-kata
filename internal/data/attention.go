@@ -109,19 +109,9 @@ func (c *Client) HandOffAgent(ctx context.Context, cmd model.HandOffAgent) error
 	if !cmd.SwapLabels {
 		return nil
 	}
-	if c.updatesLabels() {
-		_, _, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, []string{"ready-for-human"}, []string{"ready-for-agent"})
-		return daemonError(err)
-	}
-	for _, step := range []struct {
-		action model.Action
-		label  string
-	}{{model.RemoveLabelAction, "ready-for-agent"}, {model.AddLabelAction, "ready-for-human"}} {
-		if _, err := c.writeField(ctx, model.WriteField{ProjectID: cmd.ProjectID, UID: cmd.UID, Actor: cmd.Actor, Action: step.action, Value: step.label}); err != nil {
-			return daemonError(err)
-		}
-	}
-	return nil
+	_, err = c.writeLabelSteps(ctx, model.WriteField{ProjectID: cmd.ProjectID, UID: cmd.UID, Actor: cmd.Actor}, []labelStep{
+		{model.RemoveLabelAction, "ready-for-agent"}, {model.AddLabelAction, "ready-for-human"}})
+	return daemonError(err)
 }
 
 // ClearAgentAttention removes the request for cmd.Address on an Issue as `kata notify --clear` does, but only while it still
