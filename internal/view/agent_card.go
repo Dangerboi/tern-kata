@@ -200,9 +200,10 @@ func noAgents(m model.Model) tern.Element {
 }
 
 // agentFoot groups the Agent card's buttons by what they act on, one row each: a new agent on the Issue (and its team), with the
-// starts in the Issue worktree on a row of their own below it, then the selected agent, which is drawn only while the card lists an
-// agent. The row's label names the object, so a button says only what happens to it. Forget acts only on an agent record from
-// another host, so it is drawn only while the card lists one. Cancel ends the card on its own row.
+// starts in the Issue worktree on a row of their own below it, then the Issue worktree's removal, drawn only while the Issue has one
+// here, then the selected agent, which is drawn only while the card lists an agent. The row's label names the object, so a button
+// says only what happens to it. Forget acts only on an agent record from another host, so it is drawn only while the card lists
+// one. Close ends the card on its own row.
 func agentFoot(m model.Model, hasAgents bool) tern.Element {
 	b := func(key string, action model.Action, words string, primary bool) tern.Element {
 		return unavailable(cardButton(key, model.ModeAgentCard, action, words, primary), m.AgentCardUnavailable(action))
