@@ -68,6 +68,10 @@ type Backend interface {
 	// backend's own words. The branch goes with it only when it is merged into its upstream (see Removed.BranchKept). It returns
 	// ErrNoWorktree when the Issue has none here.
 	Remove(ctx context.Context, req Lookup) (Removed, error)
+	// RemoveIfDone is Remove for the worktree whose last agent went: it acts only on a tree with no uncommitted changes whose branch is
+	// merged into its upstream, and leaves anything else (done is false, no error). req.Dir is any folder of the repository, such as
+	// the worktree itself. A removal that fails is the error, and leaves the worktree.
+	RemoveIfDone(ctx context.Context, req Lookup) (done bool, err error)
 }
 
 // ErrNoWorktree says the Issue has no worktree on this host.

@@ -60,6 +60,8 @@ The Agent card shows the Issue worktree on this host as a line of its own under 
 - it runs a plain `git worktree remove`, so a tree with uncommitted changes stays and git's error is the Notice;
 - it then runs `git branch -d`, so a branch that is not merged into its upstream is kept after its folder goes, and the Notice says "branch <branch> kept: not merged".
 
+**When the last agent goes.** When the last agent of this host in an Issue worktree goes (stopped, closed, or its block gone), the Pane removes the worktree and its branch with the same plain `git worktree remove` and `git branch -d`, but only when the tree has no uncommitted changes and its branch is merged into its upstream. A worktree shared by two agents stays until the second goes. A worktree with uncommitted changes or an unmerged branch stays, and so does one git refuses to remove; each shows as the worktree line on the Agent card for `Shift+W`. The Issue keeps its `work.branch`.
+
 See [ADR-0019](../adr/0019-worktree-agents-merge-their-own-branch.md) for the design.
 
 ### Interrupting and stopping an agent
