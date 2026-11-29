@@ -281,6 +281,12 @@ func teamDialog(m model.Model) tern.Element {
 	if d.Limit >= model.TeamMaxLimit {
 		more = "At most " + strconv.Itoa(model.TeamMaxLimit) + "."
 	}
+	_, worktreeChord := cardKeys(model.ModeAgentCardTeam, model.AgentCardTeamWorktree)
+	state, style := "off", ""
+	if d.Worktree {
+		state, style = "on", "accent strong"
+	}
+	worktrees := ui.Text{Common: ui.Common{Key: "team-worktree", Actions: &ui.Actions{Click: ButtonClick(worktreeChord)}}, Spans: []ui.Span{{T: "Worktrees: "}, {T: state, S: style}}, Wrap: ui.WrapNone}
 	children := []tern.Element{toneText("team-ask", ui.ToneNeutral, "A coordinator on this Issue runs background agents on its ready children.")}
 	children = append(children, labelledInput("team-where", "Coordinator", "", false, ui.Row{Common: ui.Common{Key: "team-where"}, Gap: ui.GapMD, Children: ui.Nodes(
 		where("team-split", model.AgentCardTeamSplit, "Split", model.AgentSplit),
@@ -289,7 +295,8 @@ func teamDialog(m model.Model) tern.Element {
 	children = append(children, labelledInput("team-limit", "Children at once", "", false, ui.Row{Common: ui.Common{Key: "team-limit"}, Gap: ui.GapSM, Align: ui.AlignCenter, Children: ui.Nodes(
 		step("team-less", model.AgentCardTeamLess, "−", fewer),
 		ui.Text{Common: ui.Common{Key: "team-count"}, Text: strconv.Itoa(d.Limit)},
-		step("team-more", model.AgentCardTeamMore, "+", more))})...)
+		step("team-more", model.AgentCardTeamMore, "+", more),
+		worktrees)})...)
 	children = append(children, formFoot(cardButton("team-start", model.ModeAgentCardTeam, model.AgentCardTeamStart, "Start team", true), exitButton("team-cancel", model.ModeAgentCardTeam, model.AgentCardTeamCancel, "Cancel")))
 	return popup(ui.Overlay{Common: ui.Common{Key: layerKey(model.CardAgent)}, Head: ui.T("Start a team"), Meta: refMeta(m.RefOf(m.AgentCard.IssueRef)), Icon: ui.IconUsers, Modal: true, Size: ui.SizeMD}, children)
 }

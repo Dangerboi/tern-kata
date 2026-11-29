@@ -536,6 +536,10 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 	check("testdata/agent_prompt_coordinator.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2,
 		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}, {Ref: "demo#gh78", Title: "Wire the card"}}}, nil))
 	check("testdata/agent_prompt_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil))
+	check("testdata/agent_prompt_coordinator_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2, Worktree: true,
+		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}}}, nil))
+	child := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-cd34-add-the-queue", Branch: "omp/cd34-add-the-queue", Upstream: "main", Checkout: "/work/demo"}
+	check("testdata/agent_prompt_child_worktree.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12", Worktree: true}, child))
 	in := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-ab12-fix-the-crash-now", Branch: "omp/ab12-fix-the-crash-now",
 		Upstream: "main", Checkout: "/work/demo"}
 	check("testdata/agent_prompt_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in))

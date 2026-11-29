@@ -311,6 +311,13 @@ func TestTeamDialogShowsWhereTheCoordinatorGoesAndHowManyChildrenRun(t *testing.
 	if !chosen("team-split") || chosen("team-tab") || text(nodes[count]) != "2" {
 		t.Errorf("at the start: split chosen %v, tab chosen %v, limit %q", chosen("team-split"), chosen("team-tab"), text(nodes[count]))
 	}
+	const worktrees = "layer.agent.team-limit.team-worktree"
+	if got := fmt.Sprint(nodes[worktrees].P["spans"]); !strings.Contains(got, "Worktrees: ") || !strings.Contains(got, "on") {
+		t.Errorf("at the start the worktree switch reads %s, want Worktrees: on", got)
+	}
+	if got := fmt.Sprint(pickerNodes(t, press(m, "w"))[worktrees].P["spans"]); !strings.Contains(got, "off") {
+		t.Errorf("after w the worktree switch reads %s, want off", got)
+	}
 	m = press(m, "g", "up")
 	nodes = pickerNodes(t, m)
 	if !chosen("team-background") || chosen("team-split") || text(nodes[count]) != "3" {

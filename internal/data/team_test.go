@@ -443,20 +443,33 @@ func TestATeamsJSONRoundTripsAndEveryChangeStartsFromTheFileAsItIs(t *testing.T)
 	if teams, err := ReadTeams(path); err != nil || teams != nil {
 		t.Fatalf("a missing file read %+v, %v", teams, err)
 	}
-	want := model.Team{ParentUID: "P", ParentRef: "demo#p", ProjectID: 3, Project: "demo", CoordinatorBlock: "5", CoordinatorAddress: "dana/omp-5", Limit: 2, State: model.TeamPaused,
+	want := model.Team{ParentUID: "P", ParentRef: "demo#p", ProjectID: 3, Project: "demo", CoordinatorBlock: "5", CoordinatorAddress: "dana/omp-5", Limit: 2, State: model.TeamPaused, Worktree: true,
 		Children: []model.TeamChild{{UID: "C", Ref: "demo#c", Block: "6", StartedAt: time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)}}}
 	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, want) }); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(path)
-	for _, key := range []string{`"parent_uid"`, `"parent_ref"`, `"project_id"`, `"coordinator_block"`, `"coordinator_address"`, `"limit"`, `"state": "paused"`, `"children"`, `"block": "6"`} {
+	for _, key := range []string{`"parent_uid"`, `"parent_ref"`, `"project_id"`, `"coordinator_block"`, `"coordinator_address"`, `"limit"`, `"state": "paused"`, `"children"`, `"block": "6"`, `"worktree": true`} {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("teams.json lacks %s:\n%s", key, raw)
 		}
 	}
 	got, err := ReadTeams(path)
-	if err != nil || len(got) != 1 || got[0].State != want.State || got[0].Children[0] != want.Children[0] {
+	if err != nil || len(got) != 1 || got[0].State != want.State || !got[0].Worktree || got[0].Children[0] != want.Children[0] {
 		t.Fatalf("read %+v, %v", got, err)
+	}
+	// A team recorded before the mode reads as the shared checkout, and one in the shared checkout writes no key.
+	if err := os.WriteFile(path, []byte(`{"teams":[{"parent_uid":"P","limit":2,"state":"running","children":[]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := ReadTeams(path); err != nil || len(old) != 1 || old[0].Worktree {
+		t.Fatalf("an older record read %+v, %v", old, err)
+	}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return l }); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "worktree") {
+		t.Errorf("an older record gained a mode:\n%s", raw)
 	}
 	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
@@ -683,5 +696,139 @@ func TestATeamWithAReadyChildAPersonRunsAnAgentOnDoesNotEnd(t *testing.T) {
 	}
 	if team := h.team(); team.State != model.TeamRunning {
 		t.Fatalf("team %+v, want it running while a person's agent works on the only child", team)
+	}
+}
+
+// worktreeTeam is a team host whose checkout is a git repository, so its children can have worktrees.
+func worktreeTeam(t *testing.T, children int) *teamHost {
+	t.Helper()
+	h := newTeamHost(t, children)
+	gitRepoAt(t, h.workspace)
+	return h
+}
+
+func (h *teamHost) startWorktreeTeam(limit int) model.TeamStarted {
+	h.t.Helper()
+	return as[model.TeamStarted](h.t, run(h.t, h.gateway, model.StartTeam{Placement: model.AgentSplit, IssueUID: h.parent, IssueRef: "demo#parent", IssueTitle: "The parent",
+		ProjectID: h.project.ID, ProjectName: "demo", Workspace: h.workspace, PaneBlock: "7", Actor: "dana", Limit: limit, Worktree: true}))
+}
+
+func (h *teamHost) worktreesDir() string {
+	return filepath.Join(filepath.Dir(h.workspace), filepath.Base(h.workspace)+"-worktrees")
+}
+
+func TestATeamInWorktreeModeStartsEachChildInItsOwnWorktreeAndTheCoordinatorInTheCheckout(t *testing.T) {
+	h := worktreeTeam(t, 2)
+	// The first child's Issue already names its branch: the drive passes it on, so the worktree is made under that name.
+	if err := h.gateway.withDaemon(context.Background(), h.workspace, func(c *Client) error {
+		return c.patchRecords(context.Background(), h.project.ID, h.children[0], "tester", map[string]any{model.WorkBranchKey: "omp/chosen-branch"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := h.startWorktreeTeam(2)
+	if got.Err != nil || got.Entry.Worktree != "" || got.Entry.Branch != "" {
+		t.Fatalf("team start: %+v", got)
+	}
+	if line := h.runLines(); len(line) != 1 || !strings.Contains(line[0], "--cwd "+h.workspace+" ") {
+		t.Fatalf("the coordinator ran %q, want the checkout %s", line, h.workspace)
+	}
+	if team := h.team(); !team.Worktree {
+		t.Fatalf("team %+v, want worktree mode recorded", team)
+	}
+	if raw, _ := os.ReadFile(h.teamsFile()); !strings.Contains(string(raw), `"worktree": true`) {
+		t.Errorf("teams.json:\n%s", raw)
+	}
+	driven := h.drive(h.gateway)
+	if driven.Err != nil || len(driven.Failures) != 0 || len(driven.Started) != 2 {
+		t.Fatalf("drive: %+v", driven)
+	}
+	seen := map[string]bool{}
+	for _, e := range driven.Started {
+		if e.Worktree == "" || e.Backend != "git" || filepath.Dir(e.Worktree) != h.worktreesDir() || e.Branch == "" || seen[e.Worktree] {
+			t.Errorf("child entry %+v, want its own worktree under %s", e, h.worktreesDir())
+		}
+		seen[e.Worktree] = true
+		if e.IssueUID == h.children[0] && e.Branch != "omp/chosen-branch" {
+			t.Errorf("the child whose Issue names a branch works on %q", e.Branch)
+		}
+		if upstream := gitOutput(t, e.Worktree, "rev-parse", "--abbrev-ref", "@{u}"); upstream != "main" {
+			t.Errorf("%s tracks %q", e.Branch, upstream)
+		}
+	}
+	for _, line := range h.runLines()[1:] {
+		if !strings.Contains(line, "--cwd "+h.worktreesDir()+"/") {
+			t.Errorf("child ran %q, want a start in its worktree", line)
+		}
+	}
+	if n := worktreesOf(t, h.workspace); n != 3 {
+		t.Errorf("%d worktrees, want the checkout and two children's", n)
+	}
+	prompt, err := os.ReadFile(driven.Started[0].PromptFile)
+	if err != nil || !strings.Contains(string(prompt), "You work in your own worktree") || strings.Contains(string(prompt), "share the checkout") {
+		t.Errorf("child prompt %q, %v", prompt, err)
+	}
+}
+
+func TestATeamWithoutWorktreeModeStartsChildrenInTheSharedCheckout(t *testing.T) {
+	h := worktreeTeam(t, 1)
+	if got := h.startTeam(2); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if team := h.team(); team.Worktree {
+		t.Fatalf("team %+v", team)
+	}
+	if raw, _ := os.ReadFile(h.teamsFile()); strings.Contains(string(raw), "worktree") {
+		t.Errorf("teams.json records a mode that is off:\n%s", raw)
+	}
+	driven := h.drive(h.gateway)
+	if len(driven.Started) != 1 || driven.Started[0].Worktree != "" || worktreesOf(t, h.workspace) != 1 {
+		t.Fatalf("drive: %+v", driven)
+	}
+}
+
+func TestAWorktreeTeamOnACheckoutThatCannotHostWorktreesIsRefusedBeforeTheCoordinatorStarts(t *testing.T) {
+	notGit := newTeamHost(t, 1)
+	detached := worktreeTeam(t, 1)
+	gitOutput(t, detached.workspace, "checkout", "-q", "--detach")
+	for name, c := range map[string]struct {
+		h    *teamHost
+		want string
+	}{"not a git repository": {notGit, "git repository"}, "a detached HEAD": {detached, "no branch checked out"}} {
+		t.Run(name, func(t *testing.T) {
+			got := c.h.startWorktreeTeam(2)
+			if got.Err == nil || !strings.Contains(got.Err.Error(), c.want) || !strings.Contains(got.Err.Error(), "worktree") {
+				t.Fatalf("got %+v, want a refusal naming %q", got, c.want)
+			}
+			if c.h.runCount() != 0 {
+				t.Errorf("a refused team ran %q", c.h.runLines())
+			}
+			if teams, _ := ReadTeams(c.h.teamsFile()); len(teams) != 0 {
+				t.Errorf("a refused team left %+v", teams)
+			}
+		})
+	}
+}
+
+func TestAChildRefusedForItsWorktreePausesTheTeamAndKeepsItsClaim(t *testing.T) {
+	h := worktreeTeam(t, 2)
+	if got := h.startWorktreeTeam(2); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	// The checkout loses its branch after the team started: no child can have a worktree now.
+	gitOutput(t, h.workspace, "checkout", "-q", "--detach")
+	ran := h.runCount()
+	driven := h.drive(h.gateway)
+	if driven.Err != nil || len(driven.Started) != 0 || len(driven.Failures) != 1 || h.runCount() != ran {
+		t.Fatalf("drive: %+v after %d runs", driven, h.runCount())
+	}
+	if f := driven.Failures[0]; !strings.HasPrefix(f, "Cannot start an agent on demo#") || !strings.Contains(f, " for the team on demo#parent: ") || !strings.Contains(f, "no branch checked out") {
+		t.Errorf("failure %q", f)
+	}
+	team := h.team()
+	if team.State != model.TeamPaused || len(team.Children) != 1 || team.Children[0].Block != "" {
+		t.Fatalf("team %+v, want it paused with the failing child's claim kept", team)
+	}
+	if len(driven.Teams) != 1 || driven.Teams[0].State != model.TeamPaused {
+		t.Errorf("driven teams %+v", driven.Teams)
 	}
 }

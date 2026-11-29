@@ -124,6 +124,12 @@ func (g Git) locate(ctx context.Context, dir string) (top, prefix, upstream stri
 	return top, prefix, upstream, nil
 }
 
+// Check is the refusal Ensure would give for req.Dir before it makes anything: no repository, no branch checked out, git missing.
+func (g Git) Check(ctx context.Context, req Request) error {
+	_, _, _, err := g.locate(ctx, req.Dir)
+	return err
+}
+
 // Find is the worktree that has req.WorkBranch checked out, without changing anything; false when the Issue has no work.branch, the
 // folder is not in a git repository with a branch, or this host has no such worktree.
 func (g Git) Find(ctx context.Context, req Request) (Result, bool) {

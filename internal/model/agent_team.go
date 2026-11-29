@@ -7,7 +7,7 @@ import (
 )
 
 // The Agent card's `c` starts a team on the card's Issue: it opens the start dialog, where the coordinator goes (split, tab or
-// background, as `s`, `t` and `g` on the card) and how many children run at once (1 to 8).
+// background, as `s`, `t` and `g` on the card) and how many children run at once (1 to 8) and whether each child works in its own Issue's worktree.
 
 const ModeAgentCardTeam Mode = "agent-card-team"
 
@@ -19,6 +19,7 @@ const (
 	AgentCardTeamBackground Action = "agent-card-team-background"
 	AgentCardTeamMore       Action = "agent-card-team-more"
 	AgentCardTeamLess       Action = "agent-card-team-less"
+	AgentCardTeamWorktree   Action = "agent-card-team-worktree"
 	AgentCardTeamStart      Action = "agent-card-team-start"
 	AgentCardTeamCancel     Action = "agent-card-team-cancel"
 	// AgentCardPause is `p` on the parent's card: it pauses the team's queue, or resumes a paused one.
@@ -40,6 +41,8 @@ type TeamDialog struct {
 	Open  bool
 	Where AgentPlacement
 	Limit int
+	// Worktree is the dialog's worktree switch: on by default, `w` toggles it.
+	Worktree bool
 }
 
 // teamRefusal is why a team cannot start on issue, "" when the Pane's data allows it: the closed-Issue rule, a team already on
@@ -128,7 +131,7 @@ func openTeamDialog(m Model) (Model, []Cmd) {
 		m = m.fail(notice)
 		return m, nil
 	}
-	m.AgentCard.Team = TeamDialog{Open: true, Where: AgentSplit, Limit: TeamDefaultLimit}
+	m.AgentCard.Team = TeamDialog{Open: true, Where: AgentSplit, Limit: TeamDefaultLimit, Worktree: true}
 	return m, nil
 }
 
@@ -149,6 +152,8 @@ func updateTeamDialogKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		d.Limit = min(d.Limit+1, TeamMaxLimit)
 	case AgentCardTeamLess:
 		d.Limit = max(d.Limit-1, TeamMinLimit)
+	case AgentCardTeamWorktree:
+		d.Worktree = !d.Worktree
 	case AgentCardTeamCancel:
 		d = TeamDialog{}
 	case AgentCardTeamStart:
@@ -170,7 +175,7 @@ func startTeam(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	cmd := StartTeam{Placement: d.Where, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
-		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor(), Limit: d.Limit}
+		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor(), Limit: d.Limit, Worktree: d.Worktree}
 	if m.Bound && issue.ProjectID == m.Project.ID {
 		cmd.Workspace = m.Workspace
 	}

@@ -303,6 +303,28 @@ func TestPOnTheParentsCardPausesAndResumesAndIsOffWithoutATeam(t *testing.T) {
 	}
 }
 
+func TestWInTheTeamDialogTogglesWorktreesAndTheStartCarriesTheMode(t *testing.T) {
+	pane := agentPanes(t, agentIssue("t1"))["list"]
+	pane.Model.Actor = "dana"
+	pane.Model.Snapshot.Links = []model.Link{{ID: 1, Type: "parent", FromIssueUID: "c1", FromQualifiedID: "work#c1", FromStatus: "open", ToIssueUID: "t1"}}
+	open := step(t, step(t, pane, key("w")).State, key("c"))
+	if d := open.State.Model.AgentCard.Team; !d.Open || !d.Worktree {
+		t.Fatalf("dialog %+v, want it open with worktrees on", d)
+	}
+	off := step(t, open.State, key("w"))
+	if off.State.Model.AgentCard.Team.Worktree || len(off.Cmds) != 0 {
+		t.Fatalf("after w: dialog %+v, cmds %#v", off.State.Model.AgentCard.Team, off.Cmds)
+	}
+	started := step(t, off.State, key("enter"))
+	if len(started.Cmds) != 1 || started.Cmds[0].(model.StartTeam).Worktree {
+		t.Errorf("a start with worktrees off: cmds %#v", started.Cmds)
+	}
+	on := step(t, step(t, off.State, key("w")).State, key("enter"))
+	if len(on.Cmds) != 1 || !on.Cmds[0].(model.StartTeam).Worktree {
+		t.Errorf("a start with worktrees on: cmds %#v", on.Cmds)
+	}
+}
+
 // agentRowsReading are the ids of the agent rows whose drawn pieces, joined with spaces, read name: a row is several spans.
 func agentRowsReading(t *testing.T, m model.Model, name string) []string {
 	t.Helper()
