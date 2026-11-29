@@ -209,7 +209,7 @@ type EmbeddingsSetup struct {
 	Turning bool
 	// Restarting says a daemon restart this Pane asked for is out, or answered and its status read has not answered yet: nothing
 	// sends another. The first answer to that read ends it, whatever the answer says, unless the card's own restart request is
-	// still out (restartOut), which a read asked before it cannot end.
+	// still out (restartOut): while it is, no read that answers ends the restart, whenever it was asked.
 	Restarting bool
 	// restartOut says the card's restart request has no answer yet, so its answer still arms restartAsked.
 	restartOut bool
@@ -328,7 +328,8 @@ func embeddingsRead(m Model, status EmbeddingsStatus, err error) (Model, []Cmd) 
 		m.Embeddings.Status, m.Embeddings.returning = status, false
 	}
 	// The first answer to the status read after a restart's 202 ends the Pane's own restart, which counted as out until now: an
-	// error shows as the read's error, and a daemon that never comes back is not shown as restarting for good.
+	// error shows as the read's error, and a daemon that never comes back is not shown as restarting for good. While the card's
+	// own restart request is still out (restartOut) no read that answers ends it, whenever the read was asked.
 	if afterRestart && !m.Embeddings.restartOut {
 		m.Embeddings.Restarting = false
 	}

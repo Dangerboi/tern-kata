@@ -437,3 +437,47 @@ func TestCronRefusesWhatKataRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A zone that is not an IANA name, or that the parser rejects, is a ZoneError whichever of the Time zone or a prefix names it.
+func TestCronRefusesAZoneThatIsNotAnIANAName(t *testing.T) {
+	for _, tc := range []struct{ expression, timezone, zone string }{
+		{"CRON_TZ=Nowhere/Land 0 7 * * *", "", "Nowhere/Land"},
+		{"TZ=Nowhere/Land 0 7 * * *", "", "Nowhere/Land"},
+		{"CRON_TZ=Europe/Berlin! 0 7 * * *", "", "Europe/Berlin!"},
+		{`TZ="Bad Zone" 0 7 * * *`, "", `"Bad`},
+		{"CRON_TZ=" + strings.Repeat("a", 65) + " 0 7 * * *", "", strings.Repeat("a", 65)},
+		{"0 7 * * *", "Nowhere/Land", "Nowhere/Land"},
+		{"0 7 * * *", "Local", "Local"},
+		{"@none", "Nowhere/Land", "Nowhere/Land"},
+	} {
+		_, err := cronjob.Cron(tc.expression, tc.timezone, time.Time{})
+		zone, ok := errors.AsType[*cronjob.ZoneError](err)
+		if !ok || zone.Zone != tc.zone {
+			t.Errorf("Cron(%q, %q) error = %v, want a ZoneError naming %q", tc.expression, tc.timezone, err, tc.zone)
+		}
+	}
+}
+
+// Hinted says the message already carries kata's advice for the syntax; a plain parse failure has none.
+func TestCronSaysWhetherKataHintedAtTheRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		expression string
+		hinted     bool
+	}{
+		{"@reboot", true},
+		{"0 0 15W * *", true},
+		{"0 9 * * 5L", true},
+		{"H 9 * * *", true},
+		{"0 0 0 * * *", true},
+		{"@every", true},
+		{"garbage", false},
+		{"61 * * * *", false},
+		{"0 9 * *", false},
+	} {
+		_, err := cronjob.Cron(tc.expression, "UTC", time.Time{})
+		parse, ok := errors.AsType[*cronjob.ExpressionError](err)
+		if !ok || parse.Hinted != tc.hinted {
+			t.Errorf("Cron(%q) error = %v, want an ExpressionError with Hinted %v", tc.expression, err, tc.hinted)
+		}
+	}
+}

@@ -57,6 +57,20 @@ func directiveOf(expression string) (zone, bare string) {
 	return "", expression
 }
 
+// ZoneError is a cron trigger whose zone is not an IANA name: unknown, rejected by the parser, or the machine's Local.
+type ZoneError struct{ Zone string }
+
+func (e *ZoneError) Error() string { return fmt.Sprintf("unknown time zone %q", e.Zone) }
+
+// ExpressionError is a cron expression the parser refuses. Hinted says Detail already carries kata's own advice for the
+// syntax, so a caller adds none of its own.
+type ExpressionError struct {
+	Detail string
+	Hinted bool
+}
+
+func (e *ExpressionError) Error() string { return "invalid cron expression: " + e.Detail }
+
 type ZoneConflictError struct{ Directive, Timezone string }
 
 func (e *ZoneConflictError) Error() string {
@@ -90,6 +104,10 @@ func Cron(expression, timezone string, createdAt time.Time) (Schedule, error) {
 		return Schedule{}, &ZoneConflictError{Directive: directive, Timezone: timezone}
 	}
 	zone, bare := Zone(expression, timezone)
+	loc, err := time.LoadLocation(zone)
+	if err != nil || zone == "Local" {
+		return Schedule{}, &ZoneError{Zone: zone}
+	}
 	schedule, err := parser.Parse("CRON_TZ=" + zone + " " + bare)
 	if err != nil {
 		return Schedule{}, explainCron(bare, err)
@@ -99,10 +117,6 @@ func Cron(expression, timezone string, createdAt time.Time) (Schedule, error) {
 	}
 	if every, ok := schedule.(cron.ConstantDelaySchedule); ok && every.Delay > 0 && !createdAt.IsZero() {
 		return Schedule{step: every.Delay, anchor: createdAt.UTC()}, nil
-	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		return Schedule{}, fmt.Errorf("invalid cron expression: %w", err)
 	}
 	return Schedule{cron: schedule, loc: loc}, nil
 }
@@ -140,6 +154,7 @@ func explainCron(spec string, err error) error {
 	fields := strings.Fields(spec)
 	fiveFields := len(fields) == 5 && !strings.HasPrefix(spec, "@")
 	detail := safeDetail(err.Error())
+	hinted := true
 	switch {
 	case (len(fields) == 6 || len(fields) == 7) && !strings.HasPrefix(spec, "@"):
 		detail += "; Kata uses five fields: minute, hour, day of month, month, and day of week"
@@ -151,8 +166,10 @@ func explainCron(spec string, err error) error {
 		detail = "L, W, and # syntax is not supported"
 	case fiveFields && slices.ContainsFunc(fields, hashExtension.MatchString):
 		detail = "hashed schedules (H) are not supported; choose a fixed value"
+	default:
+		hinted = false
 	}
-	return errors.New("invalid cron expression: " + detail)
+	return &ExpressionError{Detail: detail, Hinted: hinted}
 }
 
 // safeDetail escapes control and format characters of a parser message, so a typed expression cannot redraw the line.

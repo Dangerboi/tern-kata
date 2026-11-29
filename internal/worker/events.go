@@ -58,9 +58,6 @@ func FollowEvents(ctx context.Context, c *client.Client, opts client.EventsOptio
 				once.Do(opened)
 			}
 		}
-		// The hooks only record: they run on the transport's goroutine, which must never wait on the caller. A 1xx answer such as
-		// 103 Early Hints also fires the first-byte hook, and the trace has no hook for the final answer that follows, so after a
-		// 1xx the daemon has not shown it accepted the stream: the grace never opens it, and its first event does.
 		var interim atomic.Bool
 		traced := httptrace.WithClientTrace(ctx, answerTrace(
 			func() {

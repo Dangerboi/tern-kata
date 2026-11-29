@@ -119,16 +119,17 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 	}
 }
 
-// A prefixed expression is refused in kata's order: the Time zone field's validity (blank is UTC), the prefix's zone, whether the
-// expression fires, and only then the worker's rule about a prefix that names another zone than the field.
-func TestThePreviewRefusesAPrefixedCronExpressionInKatasOrder(t *testing.T) {
+// A bad Time zone field is refused first (blank is UTC), whatever the expression. A prefixed expression is then refused in kata's
+// order: the prefix's zone, whether the expression fires, and only then the worker's rule about a prefix that names another zone
+// than the field.
+func TestThePreviewRefusesABadZoneOrAPrefixedCronExpressionInKatasOrder(t *testing.T) {
 	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct{ name, expression, zone, want, absent string }{
 		{"never fires, zone field set", "CRON_TZ=UTC @none", "Asia/Tokyo", "cron expression never fires", ""},
 		{"never fires, zone field blank", "CRON_TZ=UTC @none", "", "cron expression never fires", ""},
 		{"bad zone field before never fires", "CRON_TZ=UTC @none", "Nowhere/Land", `unknown time zone "Nowhere/Land"; use an IANA name`, "never fires"},
 		{"bad zone field before @every", "@every 5m", "Nowhere/Land", `unknown time zone "Nowhere/Land"; use an IANA name`, "Interval"},
-		{"bad prefix zone before never fires", "CRON_TZ=Nowhere/Land @none", "UTC", `unknown time zone "Nowhere/Land": unknown time zone Nowhere/Land`, "never fires"},
+		{"bad prefix zone before never fires", "CRON_TZ=Nowhere/Land @none", "UTC", `unknown time zone "Nowhere/Land".`, "never fires"},
 		{"bad prefix zone gets no field advice", "CRON_TZ=Nowhere/Land 0 7 * * *", "UTC", `unknown time zone "Nowhere/Land"`, "use 5 fields"},
 		{"prefix zone conflict", "CRON_TZ=Asia/Tokyo 0 7 * * *", "", "names zone Asia/Tokyo but the trigger's timezone is UTC", ""},
 		{"W hint behind a prefix", "CRON_TZ=UTC 0 0 15W * *", "UTC", "L, W, and # syntax is not supported", ""},
@@ -138,6 +139,25 @@ func TestThePreviewRefusesAPrefixedCronExpressionInKatasOrder(t *testing.T) {
 			t.Errorf("%s: error %v, runs %v; want an error containing %q and no runs", tt.name, p.Err, p.Runs, tt.want)
 		} else if tt.absent != "" && strings.Contains(p.Err.Error(), tt.absent) {
 			t.Errorf("%s: error %v contains %q", tt.name, p.Err, tt.absent)
+		}
+	}
+}
+
+// An expression kata gives a hint for is refused in kata's message alone; the card's own advice on the fields is only for a parse
+// failure kata gives no hint for. A blank Time zone field is UTC.
+func TestThePreviewShowsKatasHintAloneAndItsOwnAdviceOnlyWithoutOne(t *testing.T) {
+	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ name, expression, zone, want string }{
+		{"reboot", "@reboot", "UTC", `Cron expression: "@reboot": unrecognized descriptor: "@reboot"; @reboot is not supported; use a schedule or interval trigger.`},
+		{"hash", "H 9 * * *", "UTC", `Cron expression: "H 9 * * *": hashed schedules (H) are not supported; choose a fixed value.`},
+		{"weekday", "0 0 15W * *", "UTC", `Cron expression: "0 0 15W * *": L, W, and # syntax is not supported.`},
+		{"six fields", "0 0 0 * * *", "UTC", `Cron expression: "0 0 0 * * *": expected exactly 5 fields, found 6: [0 0 0 * * *]; Kata uses five fields: minute, hour, day of month, month, and day of week.`},
+		{"garbage", "garbage", "UTC", `Cron expression: "garbage" is not a valid expression (expected exactly 5 fields, found 1: [garbage]); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.`},
+		{"blank expression, bad zone", "", "Nowhere/Land", `Time zone: unknown time zone "Nowhere/Land"; use an IANA name like Europe/Berlin or UTC.`},
+	} {
+		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: tc.expression, Zone: tc.zone}.Preview(model.PaneCalendar{}, now)
+		if p.Err == nil || p.Err.Error() != tc.want {
+			t.Errorf("%s: error %v, want %q", tc.name, p.Err, tc.want)
 		}
 	}
 }
