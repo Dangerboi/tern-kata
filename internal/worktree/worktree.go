@@ -117,6 +117,9 @@ type Lookup struct {
 	// Path is the worktree's folder as a read of the card returned it (a git worktree) or as an agent recorded it, "" when the caller has
 	// none. The Issue worktree is then that folder only, and no other that happens to have the branch checked out.
 	Path string
+	// Checkout is the Issue's checkout the worktree was made from (the agent entry records it), "" when the caller has none. A worktree
+	// found by its folder (Dir) is then never that checkout or one that holds it, and is a copy of it.
+	Checkout string
 	// WorktreeDir and WorktreeDirShared are the Request's: with no Path, the Issue worktree is the one in the folder a start makes for the
 	// branch, or the one a start marked in its own git folder.
 	WorktreeDir       string

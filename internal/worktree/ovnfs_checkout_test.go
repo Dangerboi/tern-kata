@@ -159,7 +159,9 @@ func TestAFailedOvnfsNewIsTheCheckoutsOrOneIssuesBySomethingTheNameSays(t *testi
 	t.Run("a checkout of this folder that holds another branch is this Issue's refusal", func(t *testing.T) {
 		f := newFakeOvnfs(t)
 		repo := repoFixture(t)
-		f.list = []ovnfsCheckout{{Name: name, Path: f.copyOf(repo, name), Source: repo}}
+		path := f.copyOf(repo, name)
+		gitIn(t, path, "checkout", "-q", "-b", "someone/else")
+		f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
 		f.newErr = newFailed
 		_, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
 		if _, ofCheckout := errors.AsType[CheckoutError](err); err == nil || ofCheckout {
@@ -315,5 +317,170 @@ func TestACheckoutOfABranchThatTheIssuesOwnCheckoutHasOutIsNeitherFoundNorMade(t
 		if _, err := auto.Ensure(t.Context(), r); err == nil {
 			t.Errorf("auto ensure (git only %v) went on", r.GitOnly)
 		}
+	}
+}
+
+func TestAnOvnfsNewThatLeftACheckoutBehindDoesNotBlockTheNextStart(t *testing.T) {
+	name := CheckoutName("demo", issueBranch)
+	for label, kill := range map[string]error{"a failed new": errors.New("ovnfs: new failed"), "a killed client": context.DeadlineExceeded} {
+		t.Run(label, func(t *testing.T) {
+			f := newFakeOvnfs(t)
+			repo := repoFixture(t)
+			// The daemon finished the checkout after the client was gone: it is clean, on the base, with no branch of the Issue.
+			path := f.copyOf(repo, name)
+			f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
+			f.newErr = kill
+			got, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+			if err != nil {
+				t.Fatalf("ensure: %v", err)
+			}
+			if got.Path != path || !got.Made || !got.BranchMade {
+				t.Errorf("got %+v", got)
+			}
+			if on := gitIn(t, path, "symbolic-ref", "--short", "HEAD"); on != issueBranch {
+				t.Errorf("the checkout is on %q", on)
+			}
+			if up := gitIn(t, path, "rev-parse", "--abbrev-ref", issueBranch+"@{upstream}"); up != "main" {
+				t.Errorf("the branch tracks %q", up)
+			}
+		})
+	}
+	t.Run("a leftover with edits in it is not taken", func(t *testing.T) {
+		f := newFakeOvnfs(t)
+		repo := repoFixture(t)
+		path := f.copyOf(repo, name)
+		write(t, filepath.Join(path, "notes.txt"), "mine\n")
+		f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
+		f.newErr = errors.New("ovnfs: new failed")
+		if _, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo)); err == nil || !strings.Contains(err.Error(), "is taken") {
+			t.Errorf("error %v", err)
+		}
+	})
+}
+
+func TestARenamedProjectKeepsTheIssuesOvnfsCheckout(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	o := f.backend()
+	made, err := o.Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil || !made.Made {
+		t.Fatalf("ensure: %+v, %v", made, err)
+	}
+	renamed := ovnfsRequest(repo)
+	renamed.Project = "renamed"
+	renamed.WorkBranch = issueBranch
+	news := len(f.list)
+	got, err := o.Ensure(t.Context(), renamed)
+	if err != nil || got.Made || got.Path != made.Path || got.Name != made.Name || len(f.list) != news {
+		t.Fatalf("ensure after the rename: %+v, %v (%d checkouts)", got, err, len(f.list))
+	}
+	if found, ok := o.Find(t.Context(), renamed); !ok || found.Path != made.Path {
+		t.Errorf("find: %+v, %v", found, ok)
+	}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "renamed"}
+	if status, ok, err := o.Status(t.Context(), lookup); !ok || err != nil || status.Path != made.Path {
+		t.Errorf("status: %+v, %v, %v", status, ok, err)
+	}
+	if _, err := o.Remove(t.Context(), lookup); err != nil {
+		t.Errorf("remove: %v", err)
+	}
+}
+
+func TestStatusAndRemoveSkipACheckoutBesideTheIssuesOwnCheckoutThatHasTheBranchOut(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	name := CheckoutName("demo", issueBranch)
+	gitIn(t, repo, "checkout", "-q", "-b", issueBranch)
+	path := f.copyOf(repo, name)
+	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
+	o := f.backend()
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	auto := Auto{Git: o.Git, Ovnfs: o, OnPath: func() bool { return true }}
+	if _, found, err := o.Status(t.Context(), lookup); found || err != nil {
+		t.Errorf("ovnfs status: %v, %v", found, err)
+	}
+	if _, err := o.Remove(t.Context(), lookup); !errors.Is(err, ErrNoWorktree) {
+		t.Errorf("ovnfs remove: %v", err)
+	}
+	if _, found, _ := auto.Status(t.Context(), lookup); found {
+		t.Error("auto status found the checkout")
+	}
+	if _, err := auto.Remove(t.Context(), lookup); err == nil || slices.Contains(f.ran, "rm") {
+		t.Errorf("auto remove: %v", err)
+	}
+}
+
+func TestRemovalByFolderSkipsTheIssuesOwnCheckoutWhenTheEntryNamesIt(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	name := CheckoutName("demo", issueBranch)
+	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := f.backend()
+	other := repoFixture(t)
+	if done, err := o.RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: issueBranch, Checkout: other}); done || err != nil || slices.Contains(f.ran, "rm") {
+		t.Fatalf("a checkout of another folder: %v, %v", done, err)
+	}
+	// The person's own checkout is an ovnfs checkout of the folder with the name that fits and the branch out: it is not the Issue's.
+	own := Lookup{Dir: made.Path, WorkBranch: issueBranch, Checkout: made.Path}
+	if done, err := o.RemoveIfDone(t.Context(), own); done || err != nil || slices.Contains(f.ran, "rm") {
+		t.Fatalf("the Issue's own checkout: %v, %v", done, err)
+	}
+	if done, err := o.RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: issueBranch, Checkout: repo}); !done || err != nil {
+		t.Errorf("the entry's checkout: %v, %v (%s)", done, err, name)
+	}
+}
+
+func TestAutoRemoveRefusesAnOvnfsCheckoutOtherThanTheOneTheCardShowed(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := f.backend()
+	auto := Auto{Git: o.Git, Ovnfs: o, OnPath: func() bool { return true }}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo", Path: filepath.Join(f.mount, "elsewhere")}
+	if _, err := auto.Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "not the worktree recorded") {
+		t.Errorf("auto remove: %v", err)
+	}
+	if _, err := o.Remove(t.Context(), lookup); err == nil {
+		t.Error("ovnfs remove went on")
+	}
+	if slices.Contains(f.ran, "rm") {
+		t.Error("ovnfs rm ran")
+	}
+	lookup.Path = made.Path
+	if _, err := auto.Remove(t.Context(), lookup); err != nil {
+		t.Errorf("the checkout the card showed: %v", err)
+	}
+}
+
+func TestEditsWrittenAfterTheCleanlinessCheckKeepTheCheckout(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := f.backend()
+	// The land dry run is the last thing the state read asks of ovnfs: an edit written as it answers lands between the check and the rm.
+	o.run = func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] == "land" {
+			write(t, filepath.Join(made.Path, "late.txt"), "late\n")
+		}
+		return f.run(ctx, args)
+	}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	if _, err := o.Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "uncommitted") {
+		t.Errorf("remove: %v", err)
+	}
+	if done, err := o.RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: issueBranch}); done || err != nil {
+		t.Errorf("RemoveIfDone: %v, %v", done, err)
+	}
+	if slices.Contains(f.ran, "rm") {
+		t.Error("ovnfs rm ran over the late edit")
 	}
 }

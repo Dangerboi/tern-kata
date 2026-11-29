@@ -78,6 +78,8 @@ type AgentEntry struct {
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
 	Backend  string `json:"backend,omitempty"`
+	// WorktreeCheckout is the Issue's checkout the worktree was made from; "" in an entry written before it was kept.
+	WorktreeCheckout string `json:"worktree_checkout,omitempty"`
 }
 
 // MessageFromActors is the actors in MessageFrom, none for ""; a zero or legacy entry takes messages from its own actor only.
