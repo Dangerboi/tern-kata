@@ -250,7 +250,7 @@ Both split work between agents; they differ in what each part is.
 | What you see | Agent card rows, Attention requests, a comment trail on each child | The one agent's block |
 | Cost of a part | A whole agent session each, at most the limit at once | A subagent run |
 
-Use a team when the parts are Issues of their own that you want tracked, claimed, closed with evidence and watched one by one, or that outlast one session. Use in-process teammates when one agent splits its own task (read these five files, try two fixes) and the parts need no Issue. A team's children share one checkout; give them disjoint files or use one child at a time (limit 1).
+Use a team when the parts are Issues of their own that you want tracked, claimed, closed with evidence and watched one by one, or that outlast one session. Use in-process teammates when one agent splits its own task (read these five files, try two fixes) and the parts need no Issue. A team's children share one checkout unless worktree mode is on (the default); then each works on its own branch. Give them disjoint areas either way, or use one child at a time (limit 1).
 
 ### Blocker closes
 

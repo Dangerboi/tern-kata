@@ -70,7 +70,7 @@ type Team struct {
 	CoordinatorBlock   string `json:"coordinator_block"`
 	CoordinatorAddress string `json:"coordinator_address"`
 	// Actor is the Pane's actor that started the team; only a Pane of that actor drives it. "" in a record written before it was kept, which any Pane drives.
-	Actor    string      `json:"actor,omitempty"`
+	Actor string    `json:"actor,omitempty"`
 	Limit int       `json:"limit"`
 	State TeamState `json:"state"`
 	// Worktree is the team's worktree mode: every child starts in its own Issue's worktree. Absent (a team recorded before the mode, or one in the
