@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const issueBranch = "omp/ab12-make-the-worktree-tracer"
@@ -43,6 +44,108 @@ func TestAnExistingBranchThatAStaleWorktreeRecordInTheCopyHoldsIsStillCheckedOut
 	}
 	if on := gitIn(t, got.Path, "symbolic-ref", "--short", "HEAD"); on != issueBranch || got.BranchMade {
 		t.Errorf("the checkout is on %q, result %+v", on, got)
+	}
+}
+
+func TestTheFoldersWorktreeRecordsAreNotInTheCheckoutSoTheBranchCanBeSwitchedBackTo(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	gitIn(t, repo, "branch", issueBranch)
+	f.prepare = func(path string) {
+		gitIn(t, path, "worktree", "add", "-q", filepath.Join(f.mount, "elsewhere"), issueBranch)
+	}
+	got, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(got.Path, ".git", "worktrees")); !os.IsNotExist(err) {
+		t.Errorf("the folder's worktree records are still in the checkout: %v", err)
+	}
+	gitIn(t, got.Path, "switch", "-q", "--detach")
+	if out, err := gitRaw(got.Path, "switch", "-q", issueBranch); err != nil {
+		t.Errorf("switching back to the branch: %v\n%s", err, out)
+	}
+}
+
+func TestABindingThatIsUntrackedAndNotIgnoredIsCopiedIntoTheCheckoutAndIsNotWork(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, ".kata.toml"), "project = \"demo\"\n")
+	write(t, filepath.Join(repo, ".kata.local.toml"), "actor = \"dana\"\n")
+	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{".kata.toml": "project = \"demo\"\n", ".kata.local.toml": "actor = \"dana\"\n"} {
+		if got, err := os.ReadFile(filepath.Join(made.StartDir, name)); err != nil || string(got) != want {
+			t.Errorf("%s in the checkout: %q, %v", name, got, err)
+		}
+	}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || status.Uncommitted {
+		t.Errorf("the binding copies count as work: %+v, %v", status, err)
+	}
+	if err := f.backend().Undo(t.Context(), made); err != nil {
+		t.Errorf("Undo: %v", err)
+	}
+}
+
+func TestABindingCopyAHookMadeWithTheSameBytesIsNotWorkAndAnEditedOneIs(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, ".kata.toml"), "project = \"demo\"\n")
+	f.prepare = func(path string) { write(t, filepath.Join(path, ".kata.toml"), "project = \"demo\"\n") }
+	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || status.Uncommitted {
+		t.Fatalf("a hook's copy counts as work: %+v, %v", status, err)
+	}
+	write(t, filepath.Join(made.Path, ".kata.toml"), "project = \"other\"\n")
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || !status.Uncommitted {
+		t.Errorf("an edited binding is not work: %+v, %v", status, err)
+	}
+	if err := f.backend().Undo(t.Context(), made); err == nil {
+		t.Error("Undo removed a checkout with an edited binding")
+	}
+}
+
+func TestAFileTheFolderIgnoresOnlyByAnUncommittedRuleIsNotWork(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, ".git", "info", "exclude"), "*.cache\n")
+	f.prepare = func(path string) { write(t, filepath.Join(path, "build.cache"), "x\n") }
+	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || status.Uncommitted {
+		t.Errorf("an ignored file counts as work: %+v, %v", status, err)
+	}
+	write(t, filepath.Join(made.Path, "notes.txt"), "mine\n")
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || !status.Uncommitted {
+		t.Errorf("an untracked file that nothing ignores is not work: %+v, %v", status, err)
+	}
+}
+
+func TestADetachedCheckoutIsTheIssuesOnlyForReflogEntriesWrittenSinceItWasMade(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	name := CheckoutName("demo", issueBranch)
+	path := f.copyOf(repo, name)
+	gitIn(t, path, "checkout", "-q", "-b", issueBranch)
+	gitIn(t, path, "checkout", "-q", "--detach")
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo, Created: time.Now().Add(time.Hour)}}
+	if c, found, err := f.backend().resolve(t.Context(), lookup); found || err != nil {
+		t.Fatalf("a move off the branch from before the checkout was made was taken: %+v, %v", c, err)
+	}
+	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo, Created: time.Now().Add(-time.Hour)}}
+	if _, found, err := f.backend().resolve(t.Context(), lookup); !found || err != nil {
+		t.Errorf("a move off the branch since the checkout was made: %v, %v", found, err)
 	}
 }
 
