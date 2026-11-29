@@ -321,6 +321,10 @@ var cronJobTrigger = jobTrigger{
 		case expression == "":
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "enter 5 fields like 0 9 * * 1-5, or a descriptor like @daily.")
 		case strings.HasPrefix(expression, "TZ=") || strings.HasPrefix(expression, "CRON_TZ="):
+			// kata refuses an expression that never fires whatever zone it names, and says so; that outranks the advice about the prefix.
+			if _, err := cronjob.Cron(expression, "", time.Time{}); errors.Is(err, cronjob.ErrNeverFires) {
+				return cronjob.Trigger{}, fieldError(JobFieldCron, "%q: %s.", expression, err)
+			}
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
 		case strings.HasPrefix(expression, "@every"):
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "use the Interval trigger instead of @every.")
