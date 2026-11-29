@@ -1,17 +1,14 @@
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
@@ -23,27 +20,16 @@ type OvnfsRunner func(ctx context.Context, args []string) ([]byte, error)
 // ovnfsNameLimit is the longest checkout name ovnfs is given.
 const ovnfsNameLimit = 64
 
-// ovnfsMakeWait is how long a start whose `ovnfs new` failed because the name is taken by a checkout of this folder waits for that
-// checkout to have the Issue's branch: the Pane that is making it checks the branch out right after `new` returns. Starts on one host
-// take turns under the worktree lock, so this covers only a checkout that was made by another process. ovnfsMakePoll is the pause
-// between looks.
-const (
-	ovnfsMakeWait = 5 * time.Second
-	ovnfsMakePoll = 100 * time.Millisecond
-)
-
 // Ovnfs is the backend that makes ovnfs checkouts. The checkout is a copy-on-write view of the Issue's checkout, so ignored files
 // are already there, and it holds the Issue's branch; the agent lands its commits with `ovnfs land`. git inside the checkout runs
 // through the embedded Git.
 type Ovnfs struct {
 	Git
 	run OvnfsRunner
-	// wait and poll are how long a lost race waits for the winner's checkout, and the pause between looks.
-	wait, poll time.Duration
 }
 
 func NewOvnfs(git Git, run OvnfsRunner) Ovnfs {
-	return Ovnfs{Git: git, run: run, wait: ovnfsMakeWait, poll: ovnfsMakePoll}
+	return Ovnfs{Git: git, run: run}
 }
 
 // CheckoutName is the name of the ovnfs checkout of an Issue worktree: `<project>-<branch with / as ->`, lowercased, with every
@@ -139,30 +125,51 @@ func (o Ovnfs) leftBranch(ctx context.Context, dir, branch string) bool {
 	return err == nil && strings.Contains(log, "moving from "+branch+" to ")
 }
 
-// work is what is someone's work in the checkout at dir: every change but an untracked file that is the same as the one in source,
-// the folder the checkout was made from, which came with the copy.
-func (o Ovnfs) work(ctx context.Context, dir, source string) ([]change, error) {
+// work is what is someone's work in the checkout name, at dir: every change but an untracked file that has not changed since the
+// checkout was made, which came with the copy. `ovnfs diff` lists what changed against the checkout's base, whatever the folder it was
+// made from looks like now.
+func (o Ovnfs) work(ctx context.Context, name, dir string) ([]change, error) {
 	all, err := o.changes(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
+	var changed map[string]bool
 	var work []change
 	for _, c := range all {
-		if c.xy == "??" && source != "" && sameBytes(filepath.Join(dir, filepath.FromSlash(c.path)), filepath.Join(source, filepath.FromSlash(c.path))) {
-			continue
+		if c.xy == "??" {
+			if changed == nil {
+				if changed, err = o.changedSince(ctx, name); err != nil {
+					return nil, err
+				}
+			}
+			if !changed[c.path] {
+				continue
+			}
 		}
 		work = append(work, c)
 	}
 	return work, nil
 }
 
-func sameBytes(a, b string) bool {
-	x, err := os.ReadFile(a)
+// changedSince is the paths that changed in the checkout since it was made.
+func (o Ovnfs) changedSince(ctx context.Context, name string) (map[string]bool, error) {
+	out, err := o.run(ctx, []string{"diff", name})
 	if err != nil {
-		return false
+		return nil, err
 	}
-	y, err := os.ReadFile(b)
-	return err == nil && bytes.Equal(x, y)
+	var diff struct {
+		Changes []struct {
+			Path string `json:"path"`
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal(out, &diff); err != nil {
+		return nil, fmt.Errorf("ovnfs diff: %w", err)
+	}
+	changed := make(map[string]bool, len(diff.Changes))
+	for _, c := range diff.Changes {
+		changed[c.Path] = true
+	}
+	return changed, nil
 }
 
 // resolve is the ovnfs checkout of the Issue worktree req names: the one named for the Project and branch whose source is req.Dir's
@@ -227,12 +234,31 @@ func (o Ovnfs) Check(ctx context.Context, req Request) error {
 	return nil
 }
 
+// ownCheckout is the refusal of a start whose Issue's checkout has the Issue's branch checked out itself (upstream is the branch it has
+// out): a worktree beside it would merge the branch into itself, whatever the checkout holds. It is the Issue's trouble alone.
+func ownCheckout(top, upstream, branch string) error {
+	if upstream == branch {
+		return fmt.Errorf("branch %s is checked out in the Issue's own checkout, %s", branch, top)
+	}
+	return nil
+}
+
+// locateIssue is Git's locate for a start on branch, which the Find and Ensure of this backend share: it refuses an Issue's checkout
+// that has branch checked out (ownCheckout), so no start takes a worktree beside it, a checkout of the branch that ovnfs already has
+// included.
+func (o Ovnfs) locateIssue(ctx context.Context, dir, branch string) (top, prefix, upstream string, err error) {
+	if top, prefix, upstream, err = o.locate(ctx, dir); err != nil {
+		return "", "", "", err
+	}
+	return top, prefix, upstream, ownCheckout(top, upstream, branch)
+}
+
 func (o Ovnfs) Find(ctx context.Context, req Request) (Result, bool) {
 	branch := req.branch()
 	if branch == "" {
 		return Result{}, false
 	}
-	top, prefix, upstream, err := o.locate(ctx, req.Dir)
+	top, prefix, upstream, err := o.locateIssue(ctx, req.Dir, branch)
 	if err != nil {
 		return Result{}, false
 	}
@@ -248,20 +274,16 @@ func (o Ovnfs) Find(ctx context.Context, req Request) (Result, bool) {
 }
 
 func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
-	top, prefix, upstream, err := o.locate(ctx, req.Dir)
-	if err != nil {
-		return Result{}, err
-	}
 	branch := req.branch()
 	if branch == "" {
 		branch = DerivedBranch(req.Teammate, req.ShortID, req.Title)
 	}
-	if _, err := o.out(ctx, top, "check-ref-format", "--branch", branch); err != nil {
+	top, prefix, upstream, err := o.locateIssue(ctx, req.Dir, branch)
+	if err != nil {
 		return Result{}, err
 	}
-	if upstream == branch {
-		// The checkout is the person's own, whatever it holds: a worktree beside it would merge the branch into itself.
-		return Result{}, fmt.Errorf("branch %s is checked out in the Issue's own checkout, %s", branch, top)
+	if _, err := o.out(ctx, top, "check-ref-format", "--branch", branch); err != nil {
+		return Result{}, err
 	}
 	name := CheckoutName(req.Project, branch)
 	result := Result{Backend: BackendOvnfs, Name: name, Branch: branch, Upstream: upstream, Checkout: top}
@@ -289,17 +311,8 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 		if i < 0 {
 			return Result{}, CheckoutError{err}
 		}
-		// The name is taken. A checkout of this folder may be the one another process is making for this Issue, which a short wait
-		// lets finish; any other holder of the name is this Issue's trouble alone.
-		if samePath(all[i].Source, top) {
-			if c, ok := o.waitFor(ctx, lookup); ok {
-				var trackErr error
-				if result.Upstream, trackErr = o.track(ctx, c.Path, branch, upstream); trackErr != nil {
-					return Result{}, trackErr
-				}
-				return finish(c.Path), nil
-			}
-		}
+		// The name is taken, by a checkout of this folder or another's: starts on this host take turns under the worktree lock, so
+		// it is not a start that is making this Issue's checkout, and it is this Issue's trouble alone.
 		return Result{}, fmt.Errorf("the ovnfs checkout name %s is taken by a checkout that is not this Issue's worktree: %w", name, err)
 	}
 	var made struct {
@@ -331,32 +344,13 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 	return finish(path), nil
 }
 
-// waitFor looks for the Issue's checkout again for as long as an `ovnfs new` may take: the Pane that is making it has not given it
-// its branch yet.
-func (o Ovnfs) waitFor(ctx context.Context, req Lookup) (ovnfsCheckout, bool) {
-	deadline := time.Now().Add(o.wait)
-	for {
-		if c, found, err := o.resolve(ctx, req); err == nil && found {
-			return c, true
-		}
-		if !time.Now().Add(o.poll).Before(deadline) {
-			return ovnfsCheckout{}, false
-		}
-		select {
-		case <-ctx.Done():
-			return ovnfsCheckout{}, false
-		case <-time.After(o.poll):
-		}
-	}
-}
-
-// Undo removes the checkout this start made, never by force: another Pane on this host may have joined it since, and `ovnfs rm`
-// refuses commits that were not landed. One with uncommitted changes stays, with the error saying so; an untracked file that is the
-// same as the Issue's checkout's (it came with the copy) is not a change.
+// Undo removes the checkout this start made, never by force: `ovnfs rm` refuses commits that were not landed, and a checkout with
+// uncommitted changes stays, with the error saying so; an untracked file that has not changed since the checkout was made (it came
+// with the copy) is not a change.
 func (o Ovnfs) Undo(ctx context.Context, r Result) error {
 	// A rollback runs after the start failed, perhaps because ctx ended.
 	ctx = context.WithoutCancel(ctx)
-	work, err := o.work(ctx, r.Path, r.Checkout)
+	work, err := o.work(ctx, r.Name, r.Path)
 	if err != nil {
 		return err
 	}
@@ -393,11 +387,14 @@ func (o Ovnfs) landing(ctx context.Context, name string) (landing, error) {
 	return landing{Pending: dry.Commit != dry.Old || len(dry.Applied)+len(dry.Merged)+len(dry.Conflicts) > 0, Old: dry.Old}, nil
 }
 
-// state reads the checkout's Status. Uncommitted is `git status --porcelain` in it; Merged says a land dry run has nothing to land,
-// which is asked only of a clean checkout (land refuses a dirty one), so a dirty one is never Merged.
+// state reads the checkout's Status. Uncommitted says the checkout has changes that are someone's work: every entry of `git status`
+// (untracked files one by one) but an untracked file that has not changed since the checkout was made, which came with the copy
+// (`ovnfs diff` lists what changed). Merged says a land dry run has nothing to land, which is asked only of a clean checkout (land
+// refuses a dirty one), so a dirty one is never Merged; a detached HEAD is Merged when nothing is uncommitted and its HEAD has no
+// commit the base lacks, for a land takes the checkout's branch and the detached HEAD has none.
 func (o Ovnfs) state(ctx context.Context, c ovnfsCheckout, branch string) (Status, error) {
 	status := Status{Backend: BackendOvnfs, Path: c.Path, Branch: branch, Upstream: o.baseOf(ctx, c.Path, branch)}
-	work, err := o.work(ctx, c.Path, c.Source)
+	work, err := o.work(ctx, c.Name, c.Path)
 	if err != nil {
 		return Status{}, err
 	}

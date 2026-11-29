@@ -29,7 +29,7 @@ You work in a git worktree that belongs to this Issue, not in the shared checkou
 When the work is done and verified, merge your own branch. In this order:
 
 1. Commit your own changes, staged by path.
-2. `git rebase @{u}` in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.
+2. `git rebase 'main'` in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.
 3. Rerun the project's checks.
 4. Confirm that `/work/demo` still has `main` checked out (`git -C '/work/demo' branch --show-current`); if it does not, hand off. Then `git -C '/work/demo' merge --ff-only 'omp/ab12-fix-the-crash-now'`.
 5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit `git -C '/work/demo' rev-parse HEAD` prints after the merge.

@@ -23,6 +23,7 @@ const (
 const (
 	NoWorktreeReason      = "This Issue has no worktree on this host."
 	WorktreeRunningReason = "An agent is running in that worktree."
+	WorktreeBusyReason    = "The worktree is busy: another start or removal is using it. Try again."
 )
 
 // IssueWorktree is the Issue worktree on this host as the backend reports it. Found is false for an Issue that has none.
@@ -36,6 +37,9 @@ type IssueWorktree struct {
 	Merged bool
 	// State is "rebasing" while a rebase is in progress in the worktree and "detached" for one on a detached HEAD; "" otherwise.
 	State string
+	// Busy says the last read of the worktree could not be made because a start or removal was using it: the fields above are the last
+	// ones read, and the worktree cannot be removed until a read succeeds.
+	Busy bool
 }
 
 // ReadIssueWorktree asks for the Issue worktree on this host. Workspace and ProjectName resolve the Issue's checkout as a start does;
@@ -51,12 +55,14 @@ type ReadIssueWorktree struct {
 
 func (ReadIssueWorktree) cmd() {}
 
-// IssueWorktreeRead answers ReadIssueWorktree; a read that failed carries Err and reads as no worktree.
+// IssueWorktreeRead answers ReadIssueWorktree. A read that failed carries Err and reads as no worktree; Busy says the Issue's lock was
+// held (a start or removal is under way), so nothing could be read and the worktree is neither found nor gone.
 type IssueWorktreeRead struct {
 	Request  int64
 	IssueUID string
 	Worktree IssueWorktree
 	Err      error
+	Busy     bool
 }
 
 func (IssueWorktreeRead) msg() {}
@@ -86,10 +92,12 @@ type issueWorktreeState struct {
 	reads    Latest
 	IssueUID string
 	Worktree IssueWorktree
-	// opening is the Issue a `w` on a closed Issue waits to open the card for, and openingRequest the read it asked. The answer to that
-	// read is acted on whichever read has been asked since: the card opens or the toast refuses, so `w` always ends in one.
+	// opening is the Issue a `w` on a closed Issue waits to open the card for, openingRequest the read it asked and openingMode the mode
+	// the Pane was in. The answer to that read is acted on whichever read has been asked since: the card opens or the toast refuses, so
+	// `w` ends in one; unless the Pane has left that mode or selected another Issue meanwhile, when the answer is dropped.
 	opening        string
 	openingRequest int64
+	openingMode    Mode
 }
 
 // IssueWorktreeText is the Agent card's worktree line: the branch, the backend, the commits ahead, the state of a rebase in progress
@@ -104,6 +112,9 @@ func IssueWorktreeText(w IssueWorktree) string {
 	}
 	if w.Uncommitted {
 		parts = append(parts, "uncommitted changes")
+	}
+	if w.Busy {
+		parts = append(parts, "busy")
 	}
 	return strings.Join(slicesNonEmpty(parts), " · ")
 }
@@ -129,6 +140,9 @@ func (m Model) AgentCardWorktree() (IssueWorktree, bool) {
 
 // worktreeRefusal is why the Issue worktree cannot be removed now, or "" when it can.
 func (m Model) worktreeRefusal() string {
+	if m.IssueWorktrees.IssueUID == m.AgentCard.IssueUID && m.AgentCard.Open && m.IssueWorktrees.Worktree.Busy {
+		return WorktreeBusyReason
+	}
 	w, ok := m.AgentCardWorktree()
 	if !ok {
 		return NoWorktreeReason
@@ -190,9 +204,11 @@ func askWorktreeAfterLeft(m Model, left bool, cmds []Cmd) (Model, []Cmd) {
 	return m, append(cmds, ask...)
 }
 
-// issueWorktreeRead keeps the newest answer. The answer a `w` on a closed Issue waits for opens the card when it found a worktree, and
-// refuses as a closed Issue always did when it found none; it is dropped when another card is open by then, and when the Issue has
-// been reopened it opens the card as `w` on an open Issue does.
+// issueWorktreeRead keeps the newest answer. A read that found the Issue's lock busy (Busy) keeps what the Pane last knew of that
+// Issue's worktree and marks it busy: a lock held means a start or removal is under way, which is no news that the worktree is gone. The
+// answer a `w` on a closed Issue waits for opens the card when the Issue has a worktree and refuses when it has none (as a closed Issue
+// always did) or when its worktree is busy. It is dropped when the Pane has moved on since `w`: another mode (a search, a card, a
+// question, the help sheet) or another Issue selected. When the Issue has been reopened it opens the card as `w` on an open Issue does.
 func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 	current := m.IssueWorktrees.reads.IsCurrent(msg.Request)
 	opening := m.IssueWorktrees.opening == msg.IssueUID && m.IssueWorktrees.openingRequest == msg.Request
@@ -200,7 +216,13 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 		return m, nil
 	}
 	w := msg.Worktree
-	if msg.Err != nil {
+	switch {
+	case msg.Busy:
+		if m.IssueWorktrees.IssueUID == msg.IssueUID {
+			w = m.IssueWorktrees.Worktree
+		}
+		w.Busy = true
+	case msg.Err != nil:
 		w = IssueWorktree{}
 	}
 	if current {
@@ -209,13 +231,16 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 	if !opening {
 		return m, nil
 	}
-	m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest = "", 0
+	mode := m.IssueWorktrees.openingMode
+	m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest, m.IssueWorktrees.openingMode = "", 0, ""
 	issue := m.issueByUID(msg.IssueUID)
-	if issue == nil || m.covered() {
-		// Another card, a question or the help sheet took the Pane's keys while the read ran: the answer does not open a card over it.
+	if selected := closeIssue(m); issue == nil || m.CurrentMode() != mode || selected == nil || selected.UID != msg.IssueUID {
 		return m, nil
 	}
 	if IssueRefusal(*issue, OpenAgentCardAction) != "" && !w.Found {
+		if w.Busy {
+			return m.fail(Refused("start", "an agent on "+m.RefOf(issue.QualifiedID), Clause(WorktreeBusyReason))), nil
+		}
 		return refuseClosedAgentCard(m, *issue)
 	}
 	return showAgentCard(m, *issue, current && w.Found)

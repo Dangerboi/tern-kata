@@ -1,14 +1,12 @@
 package worktree
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/gittest"
@@ -364,38 +362,6 @@ func TestAnIssueWorktreeMadeFromALinkedWorktreeSitsBesideThePrimaryCheckout(t *t
 	}
 }
 
-func TestTwoStartsMakingOneWorktreeAtOnceEndWithOne(t *testing.T) {
-	for range 5 {
-		repo := repoFixture(t)
-		const starts = 4
-		var wg sync.WaitGroup
-		results := make([]Result, starts)
-		errs := make([]error, starts)
-		for i := range starts {
-			wg.Go(func() { results[i], errs[i] = NewGit().Ensure(context.Background(), request(repo)) })
-		}
-		wg.Wait()
-		made := 0
-		for i, r := range results {
-			if errs[i] != nil {
-				t.Fatalf("start %d: %v", i, errs[i])
-			}
-			if r.Path != results[0].Path || r.Branch != results[0].Branch {
-				t.Errorf("start %d used %+v, start 0 used %+v", i, r, results[0])
-			}
-			if r.Made {
-				made++
-			}
-		}
-		if made != 1 {
-			t.Errorf("%d starts made the worktree, want 1", made)
-		}
-		if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 2 {
-			t.Errorf("worktrees:\n%s", list)
-		}
-	}
-}
-
 // ensured makes the Issue worktree of the fixture repository and returns it with the lookup that finds it.
 func ensured(t *testing.T, repo string) (Result, Lookup) {
 	t.Helper()
@@ -465,13 +431,13 @@ func TestRemoveTakesAMergedWorktreeAndItsBranch(t *testing.T) {
 	}
 }
 
-func TestRemoveRefusesADirtyTreeWithGitsErrorAndLeavesEverything(t *testing.T) {
+func TestRemoveRefusesADirtyTreeInItsOwnWordsAndLeavesEverything(t *testing.T) {
 	repo := repoFixture(t)
 	made, lookup := ensured(t, repo)
 	write(t, filepath.Join(made.Path, "wip.txt"), "wip\n")
 	_, err := NewGit().Remove(t.Context(), lookup)
-	if err == nil || !strings.Contains(err.Error(), "contains modified or untracked files") {
-		t.Fatalf("Remove = %v, want git's refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "?? wip.txt") {
+		t.Fatalf("Remove = %v, want the Pane's own refusal naming the file", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(made.Path, "wip.txt")); statErr != nil {
 		t.Errorf("the dirty file was lost: %v", statErr)

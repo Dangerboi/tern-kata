@@ -19,15 +19,12 @@ import (
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
-// gitTimeout bounds every git call.
+// gitTimeout bounds every git call but `worktree add`.
 const gitTimeout = 30 * time.Second
 
-// lostRaceTries and lostRaceWait are how long a start whose `git worktree add` failed waits, in all, for the worktree that beat it
-// to show up in `git worktree list`: git makes the branch a moment before it registers the worktree.
-const (
-	lostRaceTries = 10
-	lostRaceWait  = 100 * time.Millisecond
-)
+// addTimeout bounds `git worktree add`, which checks out the whole tree: a large repository, a smudge filter (LFS) or a slow hook takes
+// far longer than any other call.
+var addTimeout = 10 * time.Minute
 
 // bindingFiles are the kata binding files a new worktree needs for the agent's kata commands to find the Project: kata looks for
 // `.kata.toml` only up to the nearest `.git`, which in a linked worktree is the worktree's own.
@@ -94,14 +91,23 @@ func (e gitError) Unwrap() error { return e.err }
 
 // out runs git in dir under gitTimeout and returns its stdout without the final newline.
 func (g Git) out(ctx context.Context, dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	return g.run(ctx, gitTimeout, dir, args...)
+}
+
+// run is out under its own deadline, which the error names when it is the deadline that stopped git.
+func (g Git) run(ctx context.Context, timeout time.Duration, dir string, args ...string) (string, error) {
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := g.runner.Output(ctx, dir, args...)
+	out, err := g.runner.Output(tctx, dir, args...)
 	if err != nil {
+		shown := error(err)
 		if failed, ok := errors.AsType[*gitcmd.GitError](err); ok {
-			return "", gitError{failed}
+			shown = gitError{failed}
 		}
-		return "", err
+		if ctx.Err() == nil && errors.Is(tctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("git %s did not finish within %s: %w", strings.Join(args[:min(len(args), 2)], " "), timeout, shown)
+		}
+		return "", shown
 	}
 	return strings.TrimRight(string(out), "\r\n"), nil
 }
@@ -243,30 +249,21 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, existing
 	}
 	result.Made, result.BranchMade = true, existing != nil
-	if _, err := g.out(ctx, top, args...); err != nil {
-		// git may have made the worktree before it failed (a hook exited non-zero, or the deadline killed it and left it locked as
-		// initializing). Starts on one host take turns under the worktree lock, so a worktree that git made at this start's own path
-		// is this start's, and nobody on this host can have joined it: it goes by force (unlock, remove -f -f), and git's words are
-		// the refusal. A refusal before git made anything (a lost race with a start on another host that shares the folder) leaves the
-		// worktree at the path to the start that made it.
-		if addMadeWorktree(err) && g.registered(ctx, top, path) {
-			if discardErr := g.discard(ctx, top, path, branch, existing != nil); discardErr != nil {
+	before := g.registered(ctx, top, path)
+	if _, err := g.run(ctx, addTimeout, top, args...); err != nil {
+		// Starts on this host take turns under the worktree lock, so nobody races this one: a worktree registered at this start's own
+		// path that was not there before the add is the add's (a hook exited non-zero, or the deadline killed it and left it locked as
+		// initializing). It goes by force and git's words are the refusal; so does a branch the add made and left, once the base has
+		// all its commits. Whatever else is at the path was there before this start.
+		rollback := context.WithoutCancel(ctx)
+		if !before && g.registered(rollback, top, path) {
+			if discardErr := g.discard(rollback, top, path, branch, upstream, existing != nil); discardErr != nil {
 				err = fmt.Errorf("%w (and the worktree %s it made could not be removed: %w)", err, path, discardErr)
 			}
-			return Result{}, err
-		}
-		result.Made, result.BranchMade = false, false
-		// Another Pane starting an agent on the Issue (on another host that shares the folder) may have made the worktree first.
-		if other, ok := g.waitFor(ctx, top, branch); ok {
-			var trackErr error
-			if result.Upstream, trackErr = g.track(ctx, top, branch, upstream); trackErr != nil {
-				return Result{}, trackErr
+		} else if existing != nil {
+			if _, dropErr := g.dropBranch(rollback, top, branch, upstream); dropErr != nil {
+				err = fmt.Errorf("%w (and the branch %s it made could not be removed: %w)", err, branch, dropErr)
 			}
-			return finish(other), nil
-		}
-		// git makes the branch before the folder, so a branch this call asked for may be left behind. -d refuses one a worktree has checked out.
-		if existing != nil {
-			_, _ = g.out(ctx, top, "branch", "-d", branch)
 		}
 		return Result{}, err
 	}
@@ -305,26 +302,11 @@ func (g Git) registered(ctx context.Context, top, path string) bool {
 	return false
 }
 
-// addMadeWorktree says the failed `git worktree add` that gave err got as far as making the worktree. A refusal that comes before git
-// makes anything (the path or the branch is taken: a lost race) is git's own: it exits with status 128 (or 255, when a child git
-// process died) and its last stderr line is a `fatal:` one. Anything else (a hook that exits non-zero, with whatever it printed,
-// or a git that a deadline killed and that has no exit status) happened after git made the worktree.
-func addMadeWorktree(err error) bool {
-	failed, ok := errors.AsType[gitError](err)
-	if !ok {
-		return true
-	}
-	code, exited := failed.err.ExitCode()
-	if !exited || (code != 128 && code != 255) {
-		return true
-	}
-	lines := strings.Split(strings.TrimSpace(failed.err.Stderr), "\n")
-	return !strings.HasPrefix(lines[len(lines)-1], "fatal: ")
-}
-
-// discard takes away the worktree at path that a failed `git worktree add` left, by force, and the branch the add made (branchMade).
-// Only a start that made the worktree itself calls it, never one that joined a worktree.
-func (g Git) discard(ctx context.Context, top, path, branch string, branchMade bool) error {
+// discard takes away the worktree at path that a failed `git worktree add` left, by force, and the branch the add made (branchMade) when
+// base has all its commits. Only a start that made the worktree itself calls it: it sits at this start's own path and, under the
+// worktree lock, nobody on this host can have joined it, which is why it is the one removal that forces. A rollback runs after the
+// start failed, perhaps because ctx ended.
+func (g Git) discard(ctx context.Context, top, path, branch, base string, branchMade bool) error {
 	ctx = context.WithoutCancel(ctx)
 	// A worktree that a killed `add` left is locked as initializing.
 	_, _ = g.out(ctx, top, "worktree", "unlock", path)
@@ -334,14 +316,8 @@ func (g Git) discard(ctx context.Context, top, path, branch string, branchMade b
 	if !branchMade {
 		return nil
 	}
-	if _, err := g.out(ctx, top, "branch", "-d", branch); err != nil {
-		var failed gitError
-		if errors.As(err, &failed) && strings.Contains(failed.err.Stderr, "not fully merged") {
-			return nil
-		}
-		return err
-	}
-	return nil
+	_, err := g.dropBranch(ctx, top, branch, base)
+	return err
 }
 
 // worktreeOf is where the branch asked for is checked out: path is the live worktree's root, "" when none; stale says a worktree
@@ -423,21 +399,6 @@ func (g Git) find(ctx context.Context, top, branch string) (worktreeOf, error) {
 		return found, nil
 	}
 	return found, nil
-}
-
-// waitFor looks for the worktree of branch, again for a while: the Pane that is making it has not registered it yet.
-func (g Git) waitFor(ctx context.Context, top, branch string) (string, bool) {
-	for range lostRaceTries {
-		if found, err := g.find(ctx, top, branch); err == nil && found.path != "" {
-			return found.path, true
-		}
-		select {
-		case <-ctx.Done():
-			return "", false
-		case <-time.After(lostRaceWait):
-		}
-	}
-	return "", false
 }
 
 // bindingCopiesName is the file, in the worktree's own git folder (so git removes it with the worktree), that lists the binding copies
@@ -641,13 +602,15 @@ func (g Git) removeTree(ctx context.Context, top, root string, copies []bindingC
 	return nil
 }
 
-// Undo takes back what an Ensure that made the worktree made, never by force: between that Ensure and this rollback another Pane
-// on this host may have joined the worktree, and what it left there is not this start's to delete. A worktree that holds anything
-// but this start's own binding copies stays, with the error saying so, and so does a branch that has commits its upstream lacks.
-// (A shared folder that another host's Pane joined cannot be known from here.)
+// Undo takes back what an Ensure that made the worktree made, never by force: the worktree goes only when it holds nothing but this
+// start's own binding copies (a git hook may have left files), and the branch only when the recorded base has all its commits. It
+// acts on the worktree this start made and no other (removable).
 func (g Git) Undo(ctx context.Context, r Result) error {
 	// A rollback runs after the start failed, perhaps because ctx ended.
 	ctx = context.WithoutCancel(ctx)
+	if err := g.removable(ctx, r.Checkout, Lookup{Dir: r.Checkout, Path: r.Path}, r.Path); err != nil {
+		return err
+	}
 	work, copies, err := g.tree(ctx, r.Path)
 	if err != nil {
 		return err
@@ -661,14 +624,48 @@ func (g Git) Undo(ctx context.Context, r Result) error {
 	if !r.BranchMade {
 		return nil
 	}
-	if _, err := g.out(ctx, r.Checkout, "branch", "-d", r.Branch); err != nil {
-		var failed gitError
-		if errors.As(err, &failed) && strings.Contains(failed.err.Stderr, "not fully merged") {
-			return nil
-		}
+	_, err = g.dropBranch(ctx, r.Checkout, r.Branch, r.Upstream)
+	return err
+}
+
+// removable is the check before every removal: path is neither the primary checkout nor a folder that holds the checkout the Lookup
+// names (req.Dir, the Issue's checkout or the Binding's folder in it), and when the caller recorded the worktree's folder (req.Path)
+// it is that one. A person who switched their own linked worktree to the Issue's branch has the branch checked out in a worktree that
+// is not the Issue's.
+func (g Git) removable(ctx context.Context, top string, req Lookup, path string) error {
+	primary, err := g.primary(ctx, top)
+	if err != nil {
 		return err
 	}
+	switch {
+	case samePath(path, primary):
+		return fmt.Errorf("%s is the primary checkout, not the Issue's worktree", path)
+	case within(path, req.Dir):
+		return fmt.Errorf("%s holds the checkout %s, not the Issue's worktree", path, req.Dir)
+	case req.Path != "" && !samePath(path, req.Path):
+		return fmt.Errorf("%s is not the worktree recorded for the Issue (%s)", path, req.Path)
+	}
 	return nil
+}
+
+// dropBranch deletes branch when base has all its commits, with -D: the Pane has itself established that it is merged, which git's own
+// check (against the branch's remote, after a push with -u) cannot say. A branch with commits base lacks, and one with no base to
+// compare with, is kept (kept). A branch that is not there is nothing to drop.
+func (g Git) dropBranch(ctx context.Context, top, branch, base string) (kept bool, err error) {
+	if _, err := g.out(ctx, top, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); gitcmd.IsExitCode(err, 1) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if base == "" {
+		return true, nil
+	}
+	ahead, err := g.aheadOf(ctx, top, base, branch)
+	if err != nil || ahead > 0 {
+		return ahead > 0, err
+	}
+	_, err = g.out(ctx, top, "branch", "-D", branch)
+	return false, err
 }
 
 // locateWorktree finds the Issue worktree req names: the top of the Issue's checkout and the worktree.
@@ -811,27 +808,34 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	return status, true, nil
 }
 
+// Remove removes the Issue worktree req names with a plain `git worktree remove`, never forced, once the Pane's own reading of the tree
+// shows nothing but the binding copies this module made: that reading lists every untracked file whatever the person's
+// status.showUntrackedFiles says, which git's own check follows. The branch goes with it when the recorded base has all its commits
+// (git's comparison with the branch's own remote does not matter) and stays otherwise (Removed.BranchKept).
 func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	top, found, err := g.locateWorktree(ctx, req)
 	if err != nil {
 		return Removed{}, err
 	}
+	if err := g.removable(ctx, top, req, found.path); err != nil {
+		return Removed{}, err
+	}
 	if found.state == "rebasing" {
 		return Removed{}, errors.New("a rebase is in progress in the worktree")
 	}
-	path := found.path
+	path, branch := found.path, req.branch()
+	base := g.upstreamOf(ctx, top, branch)
 	if found.state == "detached" {
 		// The commits of a detached HEAD are kept by no branch and go with the worktree's reflog.
-		up := g.upstreamOf(ctx, top, req.branch())
-		if up == "" {
+		if base == "" {
 			return Removed{}, errors.New("the worktree is on a detached HEAD and there is no branch to tell whether its commits are merged")
 		}
-		ahead, err := g.aheadOf(ctx, path, up, "HEAD")
+		ahead, err := g.aheadOf(ctx, path, base, "HEAD")
 		if err != nil {
 			return Removed{}, err
 		}
 		if ahead > 0 {
-			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits that %s lacks", ahead, up)
+			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits that %s lacks", ahead, base)
 		}
 	}
 	work, copies, err := g.tree(ctx, path)
@@ -839,26 +843,22 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 		return Removed{}, err
 	}
 	if len(work) > 0 {
-		// Git's own refusal says what is in the way.
-		copies = nil
+		return Removed{}, fmt.Errorf("the worktree has changes that are not this Pane's binding copies (%s) and stays", work[0])
 	}
 	if err := g.removeTree(ctx, top, path, copies); err != nil {
 		return Removed{}, err
 	}
-	removed := Removed{Branch: req.branch()}
-	if _, err := g.out(ctx, top, "branch", "-d", removed.Branch); err != nil {
-		var failed gitError
-		if errors.As(err, &failed) && strings.Contains(failed.err.Stderr, "not fully merged") {
-			removed.BranchKept = true
-			return removed, nil
-		}
+	kept, err := g.dropBranch(ctx, top, branch, base)
+	removed := Removed{Branch: branch, BranchKept: kept}
+	if err != nil {
 		return removed, fmt.Errorf("the worktree is gone but its branch is not: %w", err)
 	}
 	return removed, nil
 }
 
 // RemoveIfDone removes the worktree through Remove, the same never-forced git commands, once it is clean and its branch is merged.
-// A worktree on a detached HEAD is never removed this way: nothing keeps its commits.
+// A worktree on a detached HEAD is never removed this way: nothing keeps its commits. req.Dir is the worktree's recorded folder, and
+// no other worktree is removed.
 func (g Git) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 	if req.branch() == "" {
 		return false, nil
@@ -867,11 +867,12 @@ func (g Git) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	primary, err := g.primary(ctx, canonical(root))
+	root = canonical(root)
+	primary, err := g.primary(ctx, root)
 	if err != nil {
 		return false, err
 	}
-	req.Dir = primary
+	req.Dir, req.Path = primary, root
 	status, found, err := g.Status(ctx, req)
 	if err != nil || !found || status.Uncommitted || !status.Merged || status.State == "detached" {
 		return false, err
