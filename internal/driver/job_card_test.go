@@ -310,14 +310,24 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 	}
 }
 
-// kata refuses an expression that never fires whatever zone a TZ= prefix names, and checks a prefix against the trigger's zone
-// first: the card says each in kata's words, not the advice about the prefix.
+// kata v0.24 has no zone-conflict check for a cron job: a prefix's zone wins and an expression that never fires is refused, in any
+// Time zone field. The card says that in kata's words first, and only then applies the worker's rule about a prefix that names
+// another zone than the one the card saves (blank is UTC).
 func TestJobCardRefusesAPrefixedExpressionKataRefusesInKatasWords(t *testing.T) {
+	never := func(expression string) string {
+		return `Cron expression: "` + expression + `": cron expression never fires.`
+	}
+	conflict := func(expression, zone string) string {
+		return `Cron expression: "` + expression + `": its cron expression names zone ` + zone + ` but the trigger's timezone is UTC.`
+	}
 	for _, tt := range []struct{ expression, zone, want string }{
-		{"CRON_TZ=UTC @none", "UTC", `Cron expression: "CRON_TZ=UTC @none": cron expression never fires.`},
-		{"TZ=Europe/Berlin @manual", "Europe/Berlin", `Cron expression: "TZ=Europe/Berlin @manual": cron expression never fires.`},
-		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "UTC", `Cron expression: "CRON_TZ=Asia/Tokyo 0 7 * * *": its cron expression names zone Asia/Tokyo but the trigger's timezone is UTC.`},
-		{"CRON_TZ=Asia/Tokyo @none", "UTC", `Cron expression: "CRON_TZ=Asia/Tokyo @none": its cron expression names zone Asia/Tokyo but the trigger's timezone is UTC.`},
+		{"CRON_TZ=UTC @none", "UTC", never("CRON_TZ=UTC @none")},
+		{"CRON_TZ=UTC @none", "Asia/Tokyo", never("CRON_TZ=UTC @none")},
+		{"CRON_TZ=UTC @none", "", never("CRON_TZ=UTC @none")},
+		{"TZ=Europe/Berlin @manual", "Europe/Berlin", never("TZ=Europe/Berlin @manual")},
+		{"CRON_TZ=Asia/Tokyo @none", "UTC", never("CRON_TZ=Asia/Tokyo @none")},
+		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "UTC", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo")},
+		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo")},
 	} {
 		s := set(t, set(t, newJobCard(t), model.JobFieldZone, tt.zone), model.JobFieldCron, tt.expression)
 		out := step(t, s, key("ctrl+o"))

@@ -156,6 +156,11 @@ func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (mode
 	added, removed, last, err := c.move(ctx, cmd)
 	return done(last, ambiguousWrite(err), func(entry *model.UndoEntry) {
 		entry.Added, entry.Removed = added, removed
+		var add []string
+		if cmd.Add != "" {
+			add = []string{cmd.Add}
+		}
+		entry.Partial = !containsAll(added, add) || !containsAll(removed, cmd.Remove)
 		after := slices.Clone(entry.Labels)
 		for _, l := range added {
 			if !slices.Contains(after, l) {

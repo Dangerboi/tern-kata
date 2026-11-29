@@ -32,22 +32,26 @@ func revisionConflict(err error) bool {
 // part of the content (the title) moved.
 const contentRetries = 3
 
+// errIssueKeptChanging is the end of the retries when only the title kept moving: nothing was written, and the body is still what
+// the caller read, so it is not a body conflict.
+var errIssueKeptChanging = errors.New("the Issue kept changing while its text was being written; nothing was saved, try again")
+
 // editWhileBodyIs runs edit at the content revision the caller read. kata's content revision moves on a title edit as well as a
 // body edit, so a refusal is read again: while the body is still body, edit runs once more at the new revision, up to
-// contentRetries times. A body that changed, or a title that kept changing, ends as the revision conflict. A failed re-read is a
-// localFailure: the refused write stored nothing.
+// contentRetries times. A body that changed ends as the revision conflict; a title that kept changing through every attempt ends
+// as errIssueKeptChanging. A failed re-read is a localFailure: the refused write stored nothing.
 func (c *Client) editWhileBodyIs(ctx context.Context, projectID int64, uid, body string, revision int64, edit func(revision int64) (*g.EditIssueResp, error)) (*g.EditIssueResp, error) {
 	r, err := edit(revision)
-	for range contentRetries {
-		if !revisionConflict(err) {
-			break
-		}
+	for retry := 0; revisionConflict(err); retry++ {
 		now, readErr := c.showIssue(ctx, projectID, uid)
 		if readErr != nil {
 			return nil, localFailure{readErr}
 		}
 		if now.Issue.Body != body {
 			break
+		}
+		if retry == contentRetries {
+			return nil, localFailure{errIssueKeptChanging}
 		}
 		r, err = edit(now.Issue.ContentRevision)
 	}
@@ -97,8 +101,14 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 		if werr == nil {
 			res = written(edited.JSON200.Changed, edited.JSON200.Issue, nil)
 		}
-		// The write replaced the text the Draft started against, whatever a read between that check and the write saw.
-		record = done(res, ambiguousWrite(werr), func(entry *model.UndoEntry) { entry.Before.Body = cmd.BaseText })
+		// On a daemon that guards the content revision the write replaced the text the Draft started against, whatever a read
+		// between that check and the write saw, so an undo restores that text. Older daemons check and then write: a rival's text
+		// landing between the two is not what the undo may restore, so the entry keeps what the write read.
+		record = done(res, ambiguousWrite(werr), func(entry *model.UndoEntry) {
+			if c.atLeast(contentRevisionFloor) {
+				entry.Before.Body = cmd.BaseText
+			}
+		})
 	}
 	if cmd.ReplyTo != "" && daemonCode(werr) == "duplicate_reply" {
 		// kata's hint names the CLI's --force; the card offers Send anyway instead.

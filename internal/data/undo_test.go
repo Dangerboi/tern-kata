@@ -223,6 +223,30 @@ func TestUndoPutsALaneMoveBack(t *testing.T) {
 	}
 }
 
+// On a daemon that writes one label at a time a move whose remove found nothing to remove is Partial too, and an undo refuses
+// it even when the card's labels have since come to read as if the move were undone.
+func TestAPartialLaneMoveOnAnOlderDaemonIsRecordedAndNeverReadsAsAlreadyUndone(t *testing.T) {
+	f := newUndoFixture(t)
+	uid := f.issue("On the Board")
+	f.field(uid, model.AddLabelAction, "lane:todo")
+	var writes atomic.Int32
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.Contains(r.URL.Path, "/labels") && r.Method != http.MethodGet && writes.Add(1) == 2 {
+			f.rivalField(uid, model.RemoveLabelAction, "lane:todo")
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	moved := as[model.MoveResultMsg](t, run(t, f.gateway, model.MoveIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Add: "lane:doing", Remove: []string{"lane:todo"}}))
+	f.kata.intercept.Store(nil)
+	e := f.entry(moved.Record)
+	if !e.Partial || !slices.Equal(e.Added, []string{"lane:doing"}) || len(e.Removed) != 0 {
+		t.Fatalf("entry %+v, want a Partial move that only added lane:doing", e)
+	}
+	f.rivalField(uid, model.RemoveLabelAction, "lane:doing")
+	f.refuses(uid, e, "issue changed since the Lane move")
+}
+
 // labelWrites counts the one-request label changes the daemon receives and the per-label writes it receives, from now on.
 func (f *undoFixture) labelWrites() (patches, singles *atomic.Int32) {
 	patches, singles = new(atomic.Int32), new(atomic.Int32)
@@ -943,8 +967,11 @@ func TestSavingADraftSurvivesMoreThanOneTitleEditBetweenReadAndWrite(t *testing.
 	}
 }
 
-func TestSavingADraftRecordsTheBodyItWasMadeAgainst(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
+// bodyRecordedAcrossARivalWrite saves a Draft over a body that is another text when the undo history reads it and the Draft's
+// own when the write is made, and returns the body the entry holds as it was before.
+func bodyRecordedAcrossARivalWrite(t *testing.T, version string) string {
+	t.Helper()
+	f := newUndoFixtureAt(t, version)
 	uid := f.issue("Raced")
 	f.rivalBody(uid, "original")
 	// The body is B when the undo history reads it and A again when the write is made: the entry must hold A, the text the Draft
@@ -969,8 +996,51 @@ func TestSavingADraftRecordsTheBodyItWasMadeAgainst(t *testing.T) {
 	}
 	f.kata.intercept.Store(&hook)
 	t.Cleanup(func() { f.kata.intercept.Store(nil) })
-	e := f.bodyEdit(uid, "original", "mine")
-	if e.Before.Body != "original" {
-		t.Fatalf("entry before body %q, want the text the draft started against", e.Before.Body)
+	return f.bodyEdit(uid, "original", "mine").Before.Body
+}
+
+func TestSavingADraftRecordsTheBodyItWasMadeAgainst(t *testing.T) {
+	if got := bodyRecordedAcrossARivalWrite(t, "0.24.0"); got != "original" {
+		t.Fatalf("entry before body %q, want the text the draft started against", got)
+	}
+}
+
+// Before v0.24 the save is check-then-write: a rival's text landing between the two is not one the undo may put back, so the
+// entry keeps the text the write read.
+func TestSavingADraftOnAnOlderDaemonRecordsTheBodyItRead(t *testing.T) {
+	if got := bodyRecordedAcrossARivalWrite(t, "0.23.0"); got != "in between" {
+		t.Fatalf("entry before body %q, want the text the write read", got)
+	}
+}
+
+func TestSavingADraftWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Raced")
+	base := f.detail(uid).Issue.Body
+
+	f.titleEditsOnTheNextWrites(t, uid, contentRetries+1)
+	failed := as[model.DraftFailed](t, run(t, f.gateway, model.SaveDraft{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, BaseText: base, Text: "mine", Actor: "tester"}))
+	if failed.Err == nil || !strings.Contains(failed.Err.Error(), "kept changing") {
+		t.Fatalf("save %+v, want the Issue kept changing, not a body conflict", failed)
+	}
+	f.kata.intercept.Store(nil)
+	if body := f.detail(uid).Issue.Body; body != base {
+		t.Fatalf("body %q, want nothing written", body)
+	}
+}
+
+func TestUndoOfABodyEditWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Raced")
+	e := f.bodyEdit(uid, f.detail(uid).Issue.Body, "mine")
+
+	f.titleEditsOnTheNextWrites(t, uid, contentRetries+1)
+	got := f.undo(e)
+	if got.Result != model.UndoFailed || got.Err == nil || !strings.Contains(got.Err.Error(), "kept changing") {
+		t.Fatalf("undo %+v, want a failure saying the Issue kept changing", got)
+	}
+	f.kata.intercept.Store(nil)
+	if body := f.detail(uid).Issue.Body; body != "mine" {
+		t.Fatalf("body %q, want the edit still in place", body)
 	}
 }

@@ -267,3 +267,63 @@ func TestARefusedRestartThatTheStatusShowsAlreadyDoneLeavesNoErrorOnTheCard(t *t
 		t.Errorf("card %q keeps the restart refusal after the status showed nothing owed", got)
 	}
 }
+
+var restartFailedStatus = model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanChange: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart, Error: "could not start the new daemon"}}
+
+// restartQuestionAnswered is the card on the restart question and the status read that showed it, so a test can answer that read
+// again.
+func restartQuestionAnswered(t *testing.T) (driver.State, model.EmbeddingsStatusLoaded) {
+	t.Helper()
+	sent := turnedOn(t, embeddingsCardOpen(t))
+	started := step(t, sent.State, model.EmbeddingsTurnedOn{Status: downloading, Connection: sent.State.Model.Connection})
+	poll := lastRead(t, started.Cmds)
+	return step(t, started.State, model.EmbeddingsStatusLoaded{Request: poll.Request, Status: restartOwed}).State, model.EmbeddingsStatusLoaded{Request: poll.Request}
+}
+
+// The restart is this Pane's to report only once kata has answered 202 to it: a status that arrives between the y and the answer
+// is not its outcome.
+func TestAStatusAnsweringBetweenTheYAndTheAcceptedRestartIsNotTheRestartsFailure(t *testing.T) {
+	s, read := restartQuestionAnswered(t)
+	out := step(t, s, key("y"))
+	read.Status = restartFailedStatus
+	early := step(t, out.State, read)
+	if c := early.State.Model.ConfigPage; c.Message != "" || c.MessageErr {
+		t.Errorf("message %q (error %v), want none for a status that came before kata accepted the restart", c.Message, c.MessageErr)
+	}
+	if strings.Contains(wireTextOf(t, early.State), "Cannot restart the kata daemon: could not start the new daemon.") {
+		t.Error("a status before the 202 was reported as this restart's failure")
+	}
+	done := step(t, early.State, model.KataDaemonRestarted{Connection: early.State.Model.Connection})
+	running := restartOwed
+	running.RestartInProgress = true
+	polled := step(t, done.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, done.Cmds).Request, Status: running})
+	failed := step(t, polled.State, model.EmbeddingsStatusLoaded{Request: lastRead(t, polled.Cmds).Request, Status: restartFailedStatus})
+	wantText(t, "failure", wireTextOf(t, failed.State), "Cannot restart the kata daemon: could not start the new daemon.")
+}
+
+// Once the reads that follow the 202 have ended, because nothing shows the status any more, a failure another client's restart
+// leaves is not this Pane's to report.
+func TestAnotherClientsFailureAfterThisRestartsReadsEndedIsNotReportedAsThisPanes(t *testing.T) {
+	s, read := restartQuestionAnswered(t)
+	out := step(t, s, key("y"))
+	done := step(t, out.State, model.KataDaemonRestarted{Connection: out.State.Model.Connection})
+	closed := step(t, step(t, done.State, key("escape")).State, key("escape")).State
+	if closed.Model.OnConfig() {
+		t.Fatal("the Config Page still shows the status")
+	}
+	running := restartOwed
+	running.RestartInProgress = true
+	polled := step(t, closed, model.EmbeddingsStatusLoaded{Request: lastRead(t, done.Cmds).Request, Status: running})
+	if _, again := askedEmbeddings(polled.Cmds); again {
+		t.Fatal("a status read went on with nothing showing it")
+	}
+	read.Request = lastRead(t, done.Cmds).Request
+	read.Status = restartFailedStatus
+	failed := step(t, polled.State, read)
+	if c := failed.State.Model.ConfigPage; c.Message != "" || c.MessageErr {
+		t.Errorf("message %q (error %v), want none for another client's restart", c.Message, c.MessageErr)
+	}
+	if notice := failed.State.Model.Notice; notice != "" {
+		t.Errorf("notice %q, want none for another client's restart", notice)
+	}
+}

@@ -179,10 +179,8 @@ trap 'exit 143' TERM
 mkdir -p "$tmp/workspace" "$KATA_HOME"
 # q asks "Quit tern-kata?" unless kata's [tui] confirm_quit is false: the steps quit with one key, and the quit step turns it on.
 printf '[tui]\nconfirm_quit = false\n' >"$KATA_HOME/config.toml"
-# The kata daemon reads the built-in search by meaning choice the Kenn apps share from ~/.kenn: with it set on this machine the
-# daemon would search by meaning and the steps that expect search by words would fail. Its own HOME keeps the run to its own state.
-mkdir -p "$tmp/daemon-home"
-HOME="$tmp/daemon-home" kata daemon start
+source "$repo/smoke/ctl.sh"
+kata_daemon_start
 kata --workspace "$tmp/workspace" init --project smoke --json
 kata --workspace "$tmp/workspace" create "Smoke first Issue" --body "First seeded body" --json
 kata --workspace "$tmp/workspace" create "Smoke second Issue" --body "Second seeded body" --json
@@ -193,7 +191,6 @@ else
   (cd "$repo" && go build -buildvcs=false -o "$tmp/tern-kata" ./cmd/tern-kata)
 fi
 
-source "$repo/smoke/ctl.sh"
 pass_env_to_shells
 SHELL="$smoke_shell" tern serve --control "$tmp/control.sock" --out "$tmp/shots" --dir "$tmp/workspace" >"$tmp/tern.log" 2>&1 &
 server_pid=$!

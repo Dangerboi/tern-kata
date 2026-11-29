@@ -8,10 +8,10 @@ dm_ws_other="$tmp/daemons-ws-other"
 dm_ws_profile="$tmp/daemons-ws-profile"
 mkdir -p "$dm_other" "$dm_profile" "$dm_ws_other" "$dm_ws_profile"
 dm_port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-KATA_HOME="$dm_other" kata daemon start --listen "127.0.0.1:$dm_port" >/dev/null
+KATA_HOME="$dm_other" kata_daemon_start --listen "127.0.0.1:$dm_port" >/dev/null
 KATA_HOME="$dm_other" kata --workspace "$dm_ws_other" init --project other-daemon-project --json >/dev/null
 # The profile's daemon runs once to create its database, then stops: the switch has to start it again.
-KATA_HOME="$dm_profile" kata daemon start >/dev/null
+KATA_HOME="$dm_profile" kata_daemon_start >/dev/null
 KATA_HOME="$dm_profile" kata --workspace "$dm_ws_profile" init --project stopped-profile-project --json >/dev/null
 dm_uid=$(KATA_HOME="$dm_profile" kata daemon diagnose --json | jq -r '.observed_instance_uid')
 KATA_HOME="$dm_profile" kata daemon stop >/dev/null

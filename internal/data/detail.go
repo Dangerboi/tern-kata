@@ -80,9 +80,9 @@ func (c *Client) linkTitles(ctx context.Context, d *model.IssueDetailData) {
 
 // issueTitles is the title of each Issue in uids, read through the title cache and a few reads at a time under one deadline: the
 // way every list of Issues that kata has no set read for gets its titles (a detail's Links, a page of Runs). An Issue that
-// cannot be read keeps the title it had, or none; one kata refuses (deleted, no access) is remembered as unreadable for the cache
-// period, so a refresh does not ask for it again. includeDeleted reads a deleted Issue too, and is cached apart, since kata
-// refuses a deleted Issue to a read that does not ask for it.
+// cannot be read keeps the title it had, or none; one kata refuses (no access, or deleted when includeDeleted is false) keeps
+// that title for the cache period too, so a refresh does not ask for it again. includeDeleted reads a deleted Issue as well, and is
+// cached apart, since kata refuses a deleted Issue to a read that does not ask for it. A title may be up to linkTitleTTL old.
 func (c *Client) issueTitles(ctx context.Context, uids []string, includeDeleted bool) map[string]string {
 	titles := map[string]string{}
 	previous := map[string]string{}

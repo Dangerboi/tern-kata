@@ -321,13 +321,7 @@ var cronJobTrigger = jobTrigger{
 		case expression == "":
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "enter 5 fields like 0 9 * * 1-5, or a descriptor like @daily.")
 		case strings.HasPrefix(expression, "TZ=") || strings.HasPrefix(expression, "CRON_TZ="):
-			// kata checks a prefix against the trigger's zone first and then refuses an expression that never fires, whatever zone it
-			// names, and says so; both outrank the advice about the prefix.
-			_, err := cronjob.Cron(expression, zone, time.Time{})
-			if _, conflict := errors.AsType[*cronjob.ZoneConflictError](err); conflict || errors.Is(err, cronjob.ErrNeverFires) {
-				return cronjob.Trigger{}, fieldError(JobFieldCron, "%q: %s.", expression, err)
-			}
-			return cronjob.Trigger{}, fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
+			return cronjob.Trigger{}, prefixedCronError(expression, zone)
 		case strings.HasPrefix(expression, "@every"):
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "use the Interval trigger instead of @every.")
 		}
@@ -339,13 +333,41 @@ var cronJobTrigger = jobTrigger{
 		}
 		t := cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: expression, Timezone: zone}
 		if _, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{}); err != nil {
-			if errors.Is(err, cronjob.ErrNeverFires) {
-				return cronjob.Trigger{}, fieldError(JobFieldCron, "%q: %s.", expression, err)
-			}
-			return cronjob.Trigger{}, fieldError(JobFieldCron, "%q is not a valid expression (%s); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression, strings.TrimPrefix(err.Error(), "invalid cron expression: "))
+			return cronjob.Trigger{}, cronExpressionError(expression, err)
 		}
 		return t, nil
 	},
+}
+
+// prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix. kata v0.24 has no zone-conflict check
+// for a cron job: a prefix's zone wins and an expression that never fires is refused last, so the bare expression is checked
+// first, in any zone, and shows kata's message. Only then does the worker's own rule apply, which sets aside a job whose prefix
+// names another zone than the one the card saves (blank is UTC), after the Time zone field's own validity check.
+func prefixedCronError(expression, zone string) error {
+	_, bare := cronjob.Zone(expression, "")
+	if _, err := cronjob.Cron(bare, "UTC", time.Time{}); err != nil {
+		return cronExpressionError(expression, err)
+	}
+	if zone == "" {
+		zone = "UTC"
+	}
+	if _, err := time.LoadLocation(zone); err != nil || zone == "Local" {
+		return fieldError(JobFieldZone, "unknown time zone %q; use an IANA name like Europe/Berlin or UTC.", zone)
+	}
+	if _, err := cronjob.Cron(expression, zone, time.Time{}); err != nil {
+		if _, conflict := errors.AsType[*cronjob.ZoneConflictError](err); conflict {
+			return fieldError(JobFieldCron, "%q: %s.", expression, err)
+		}
+	}
+	return fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
+}
+
+// cronExpressionError words a refusal of a cron expression: kata's own reason when it never fires, else why it does not parse.
+func cronExpressionError(expression string, err error) error {
+	if errors.Is(err, cronjob.ErrNeverFires) {
+		return fieldError(JobFieldCron, "%q: %s.", expression, err)
+	}
+	return fieldError(JobFieldCron, "%q is not a valid expression (%s); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression, strings.TrimPrefix(err.Error(), "invalid cron expression: "))
 }
 
 var intervalJobTrigger = jobTrigger{

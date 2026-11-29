@@ -94,7 +94,7 @@ func readableDate(text string) (wall, zone string, ok bool, err error) {
 	}
 	day, parseErr := time.Parse(dayLayout, parts[0])
 	if parseErr != nil {
-		return "", "", false, nil
+		return "", "", false, nil //nolint:nilerr // text that does not start with a day is not a readable form; ok=false says so and is not a failure
 	}
 	wall, rest := day.Format(dayLayout), parts[1:]
 	if weekday, named := weekdayNamed(strings.ToLower(rest[0])); named {
