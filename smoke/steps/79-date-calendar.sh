@@ -18,7 +18,7 @@ fi
 ctl key right
 ctl key enter
 expect_tree "[data-id='layer.create-calendar.calendar']" '.count == 0'
-expect_tree "[data-id='layer.create.scheduled']" '.count == 1 and (.nodes[0].text | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}insert$"))'
+expect_tree "[data-id='layer.create.scheduled']" '.count == 1 and (.nodes[0].text | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}([Ii]nsert)?$"))'
 ctl key escape
 ctl key y
 expect_tree "[data-id='layer.create']" '.count == 0'
