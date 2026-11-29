@@ -173,10 +173,10 @@ func (l Lookup) branch() string {
 // base to compare with. State is "rebasing" while a rebase of the branch is in progress in the worktree and "detached" for a
 // worktree on a detached HEAD found by its folder; "" otherwise.
 type Status struct {
-	Backend                                Kind
-	Path, Branch, Upstream, State          string
-	Ahead                                  int
-	Uncommitted, Merged                    bool
+	Backend                       Kind
+	Path, Branch, Upstream, State string
+	Ahead                         int
+	Uncommitted, Merged           bool
 }
 
 // Removed is the outcome of a Remove that took the worktree's folder away. BranchKept says the branch stayed: the recorded base lacks

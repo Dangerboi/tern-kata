@@ -575,7 +575,7 @@ func (o Ovnfs) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 // statusOf is the Status of c, the checkout lookup found for req; owned is false for a checkout that is not the worktree req.Path
 // names (see ownedBy), which has no status here.
 func (o Ovnfs) statusOf(ctx context.Context, req Lookup, c ovnfsCheckout) (status Status, owned bool, err error) {
-	if ownedBy(c, req) != nil {
+	if shown := ownedBy(c, req) == nil; !shown {
 		return Status{}, false, nil
 	}
 	status, err = o.state(ctx, c, req.branch())
