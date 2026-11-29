@@ -1,9 +1,9 @@
 ---
 name: kata
-description: "Kata issue tracker CLI. Use when a repo has `.kata.toml` or names Kata as its tracker: finding, creating, claiming, commenting, replying, labelling or closing issues (tickets), making work recur, scheduling agent jobs, being run by a tern-kata worker, or coordinating subagents through issues."
+description: "Kata issue tracker CLI. Use when a repo has `.kata.toml` or names Kata as its tracker: finding, creating, claiming, commenting, replying, labelling or closing issues (tickets), working a project's ready queue, making work recur, scheduling agent jobs, being run by a tern-kata worker, or coordinating subagents through issues."
 ---
 
-Kata is a daemon-backed issue ledger shared by humans and agents. Written against kata v0.23; `kata <cmd> --help` is the source of truth for flags, `kata quickstart --format contract` for the policy kata injects into every agent session. Repo specifics (project name, extra labels, human gates) live in that repo's `AGENTS.md`.
+Kata is a daemon-backed issue ledger shared by humans and agents. Written against kata v0.24; `kata <cmd> --help` is the source of truth for flags, `kata quickstart --format contract` for the policy kata injects into every agent session. Repo specifics (project name, extra labels, human gates) live in that repo's `AGENTS.md`.
 
 ## Output mode
 
@@ -32,10 +32,10 @@ kata show <ref> --agent                          # issue + comments
 kata labels --agent                              # label counts in project
 ```
 
-- `ready`/`next` exclude issues with an open `blocked-by` predecessor, a future `scheduled_on`, or `someday=true`. `list` excludes none of these.
+- `ready`/`next` exclude issues with an open `blocked-by` predecessor, a future `scheduled_on`, or `someday=true`. `list` excludes none of these. To work through the queue, see Work a ready queue.
 - Priority is `0..4`, **0 = highest**. `--label` repeats with AND logic; `--no-label` excludes.
 - `--all` on `list`/`ready`/`next` spans every non-archived project.
-- `list` stops at 200 rows (`--include-total` reports the full count; `--all` has no default limit). For every match, add `--sort created --json` and repeat with `--cursor <next_cursor>` until `complete` is true; `search --lexical` pages the same way. `--priority-unset` finds unprioritised issues.
+- `list` stops at 200 rows (`--include-total` reports the full count; `--all` has no default limit). For every match, add `--sort created --json` and repeat with `--cursor <next_cursor>` until `complete` is true; `search --lexical` pages the same way. `--priority-unset` finds unprioritised issues; `--meta <key>` or `--meta <key>=<value>` (repeatable, AND) filters on metadata, e.g. `--meta work.attention=stuck`.
 - A multi-word `kata search` matches only issues containing every word, so start with one or two distinctive words. With embeddings on, the default search also ranks by meaning; `--lexical`, `--hybrid` and `--semantic` pick one.
 
 ## Create
@@ -53,22 +53,25 @@ EOF
 - `--meta key=value` (repeatable) stores the value as a JSON string.
 - `--idempotency-key <key>` makes retries and fan-out creates safe; reusing a key returns the original issue. `comment` and `close` take one too.
 - Relationships at creation: `--parent`, `--blocks`, `--blocked-by`, `--related` (see Relationships).
-- `--priority none` leaves the priority unset whatever `[create].default_priority` says.
+- `--priority none` leaves the priority unset whatever `[create].default_priority` says. Priority is `--priority` only: labels `p0`…`p4` and labels starting with `priority:` are refused.
 
 ## Edit, comment, label
 
 ```bash
 kata edit <ref> --title "<t>" --priority 2 --agent        # --priority - clears
-kata edit <ref> --body "$(cat /tmp/body.md)" --agent      # replaces the whole body
-kata comment <ref> --body-file /tmp/c.md --agent          # -m/--body, --body-stdin also work
+kata edit <ref> --body-file /tmp/body.md --agent          # replaces the whole body; --body, --body-stdin too
+kata comment <ref> --body-stdin --agent <<'EOF'           # quoted heredoc: backticks and $ stay as written
+<finding>
+EOF
 kata comment edit <ref> <comment-uid-or-handle> --body-file /tmp/c.md
 kata label add <ref> <label> --agent
 kata label rm <ref> <label> --agent
 ```
 
 Gotchas:
-- `kata edit` has **no** `--body-file`/`--body-stdin` and **no** `--label`. Labels go through `kata label add/rm`.
-- `edit --body` replaces the body; read it with `show` first and send the full new text.
+- `kata edit` has **no** `--label`. Labels go through `kata label add/rm`.
+- `edit --body*` replaces the body; read it with `show` first and send the full new text. Empty `--body-file`/`--body-stdin` input is refused; `--body ""` clears it.
+- Comment only with findings a later reader needs (what you found, decided or ruled out). Live status goes in `work.attention_msg`, not in a stream of progress comments.
 - `assign`, `claim`, `unassign`, `reopen`, `label add/rm`, `edit`, `close`, `move` accept `--comment "<text>"` to attach a comment in the same call. Prefer it over a second `comment` call.
 - Concurrency: `close`, `meta set/unset`, `schedule` and `deadline` accept `--if-match <revision>` (`revision=` from `kata status <ref> --agent`); `edit` has none. The revision moves on owner and open/closed changes, not on title, body or label edits, so it catches another agent's claim or close, not a concurrent text edit.
 
@@ -105,17 +108,19 @@ kata meta get <ref> [key]
 kata meta unset <ref> <key>
 ```
 
-- `work.attention`: `ok` while working, `stuck` when you cannot proceed, `needs-human` when you want input (you may keep working). Reset to `ok` when unblocked. Always pair a non-ok value with `work.attention_msg`.
-- End every session with either a close or a truthful `work.attention`; stale `ok` on abandoned work misleads coordinators.
-- `meta set` values are strings; add `--json-value` for raw JSON (`kata meta set <ref> someday true --json-value`). Conditional writes: `--if-absent`, `--if-value <v>`.
-- Prefer `--ttl` for queue work: if the session dies, the issue returns to `ready`/`next` when the claim expires. `kata status <ref> --agent` shows `assignment_expires_on`; `kata assign <ref> <you>` makes the claim permanent.
-- `kata whoami` shows the resolved actor (`$KATA_AUTHOR` > `$USER` > git). `--as <actor>` overrides per call; `--as ""` is refused (exit 3).
+- `work.attention`: `ok` while working, `stuck` when you cannot proceed, `needs-human` when you want input (you may keep working). Reset to `ok` when unblocked. Always pair a non-ok value with `work.attention_msg`. kata refuses any other value.
+- End every session with either a close or a truthful `work.attention`; stale `ok` on abandoned work misleads coordinators. kata catches some of it: an open issue whose timed claim expires while `work.attention` is `ok` turns `needs-human` with `work.attention_msg` "claim expired without hand-off", and kata's attention hook writes "session ended without hand-off" when a session ends that way. A later session started on the issue sets it back to `ok`.
+- An open PR's URL goes in `kata meta set <ref> work.pr_url <url>`. A PR that is open and not merged is unfinished work: leave the issue open, set `work.attention` and `work.attention_msg`, and add the `needs-review` label.
+- `meta set` values are strings; add `--json-value` for raw JSON (`kata meta set <ref> someday true --json-value`). Conditional writes: `--if-absent`, `--if-value <v>`. `meta get` on an unset key succeeds with an empty value (`count=0` in `--agent`, `value: null` in `--json`).
+- Prefer `--ttl` for queue work: if the session dies, the issue returns to `ready`/`next` when the claim expires. Renew a claim before it runs out by claiming again with `--ttl` (without `--if-unowned`); the maximum is 24h. `kata status <ref> --agent` shows `assignment_expires_on`; `kata assign <ref> <you>` makes the claim permanent.
+- `kata whoami` shows the resolved actor (`$KATA_AUTHOR` > `$USER` > git); `kata status <ref>` shows the effective one, which a daemon with authenticated actors overrides. `--as <actor>` overrides per call; `--as ""` is refused (exit 3).
 
 ## Close
 
 ```bash
 kata close <ref> --done --message "<scope and how it was verified>" \
   --commit <sha> --test "uv run pytest tests/test_x.py" --agent
+kata close <ref> --done --message "<…>" --pr <url> --agent   # work that landed through a merged PR
 kata close <ref> --wontfix --message "<why>" --agent
 kata close <ref> --duplicate-of <ref> --message "<why>" --agent
 kata close <ref> --superseded-by <ref> --message "<why>" --agent
@@ -126,9 +131,9 @@ kata close <ref> --done --docbank <node-id|/abs/path> --message "<…>"   # link
 
 - A close is a completion claim. `--message` must be issue-specific prose: what changed, how it was verified. Minimum length: 40 characters for `--done` and `--audit-no-change`, 20 for `--duplicate-of` and `--superseded-by`, 60 for `--wontfix`.
 - Evidence is typed: `--commit <sha>`, `--pr <url>`, `--test <cmd>`, `--reviewed <path>`, `--docbank <node-id|/abs/path>`, or raw `--evidence commit:|pr:|test:|reviewed-paths:|external:|no-change-audit:|duplicate-of:|superseded-by:|attachment:<value>`. `--commit`, `--pr`, `--test`, `--reviewed`, `--docbank` and `--evidence` each repeat and every value is recorded (`--test "<cmd>"` once per test); an empty value is refused. `--docbank` and `--evidence attachment:<full-id>` are done-reason evidence only. `external:<account>` covers done work with no repo artifact. Non-wontfix closes without evidence show up in `kata audit closes --no-evidence`.
-- A parent cannot close while it has open children.
+- A parent cannot close while it has open children. Closing its last open child prints a hint with the parent's `kata close` command (`parent_ready` in `--json` `hints`); the parent stays open until someone closes it.
 - Only `--done` makes a recurring issue's next occurrence (see Recurring work).
-- Never self-close a `needs-review` issue.
+- `needs-review` marks work waiting on a review or an unmerged PR. Close such an issue only after that review or merge, with its evidence; the close removes the label (a reopen does not bring it back).
 - `kata reopen <ref> --comment "<why>"` undoes a close.
 
 ## Attachments
@@ -138,7 +143,7 @@ An Issue's files are native attachments: the bytes live in Docbank and the Issue
 ```bash
 kata docbank attachments ls <ref> --agent          # id, name, media type and size of each attachment
 kata docbank attachments get <ref> <id> -o <path>  # download; <id> may be a unique suffix; --force replaces an existing file
-kata docbank attachments add <ref> <file>...       # upload under each file's own name; prints each attachment id
+kata docbank attachments add <ref> <file>...       # upload under each file's own name; prints each attachment id; --reuse-existing on a retry
 kata docbank attachments rm <ref> <id>             # unlink: the bytes stay in Docbank
 ```
 
@@ -162,9 +167,12 @@ Add blocking links only for genuine prerequisites; every one hides work from `re
 kata move <ref> <project> --dry --agent     # preview: lists every issue that would move
 kata move <ref> <project> --agent           # the Issue and its open descendants
 kata move <ref> <project> --single --agent  # only this Issue
+kata move <ref1> <ref2>... <project> --agent   # several, each moved alone (as with --single)
+kata move --refs-from /tmp/refs.tsv --agent    # rows of <ref> or <ref><TAB><project>; up to 5,000
 ```
 
 - The Issue keeps its UID, comments, history and links (parent, blocks, related; they may span projects afterwards) but gets a new short id in the target project. The output lists each moved descendant's new ref. Old project-qualified refs keep resolving while the move history is retained; use the new ref from then on.
+- With several refs each Issue reports `moved`, `refused`, `unknown` or `unattempted`, so one refusal does not stop the rest.
 - `--comment "<text>"` attaches a comment in the same call. Recurrence-pinned Issues (occurrences) are refused.
 
 ## Park and schedule
@@ -175,7 +183,7 @@ kata meta set <ref> someday true --json-value   # undated parking; kata meta uns
 kata deadline <ref> 2026-11-15        # sets deadline_on; never gates ready/next; '-' clears
 ```
 
-- Dates take `YYYY-MM-DD`, local `YYYY-MM-DDTHH:MM`, or RFC 3339 ending in `Z`; relative words like `monday` are rejected. When the date arrives, the owner (or the author, if unowned) gets an inbox request.
+- Dates take `YYYY-MM-DD`, local `YYYY-MM-DDTHH:MM`, or RFC 3339 ending in `Z`; relative words like `monday` are rejected. Append `[<IANA zone>]` to a date or local time (`2026-12-10T09:00[America/New_York]`) to keep it in that zone; without it kata uses the issue's timezone, the daemon's, then UTC. When the date arrives, the owner (or the author, if unowned) gets an inbox request.
 - Rows in `--json` output (`list`, `show`, …) carry `scheduled_on_date` and `deadline_on_date`: the calendar dates in the issue's timezone. Read those instead of converting `scheduled_on` yourself.
 
 ## Recurring work
@@ -206,10 +214,13 @@ cat > /tmp/job.json <<'EOF'
   "overlap": "allow", "catchup": "latest"}}
 EOF
 kata cron job create --parent <ref> --file /tmp/job.json --json   # prints the job uid; reuse it via --uid on retry
+kata cron job create --parent <ref> --notify --recipient current-owner-or-author --name "Weekly dependency review" \
+  --title "Review dependencies" --cron "0 9 * * 1" --timezone UTC --enabled --overlap allow --catchup latest --json   # the same job without a file
 kata cron job list --json
 kata cron job update <job-uid> --parent <ref> --expected-event-uid <uid> --file /tmp/job.json --json   # whole definition again; without --parent it fails
 ```
 - The parent stays open as the standing commitment. Each run adds a child titled with a UTC timestamp and the parent's current owner, plus an inbox request to that owner (or the parent's author). Clear it with `kata notify <child> --to <addr> --clear`.
+- Typed flags (`kata cron job create --help`) need `--name`, `--title`, `--enabled` (or `--enabled=false`), `--overlap`, `--catchup` and one of `--cron` (with `--timezone`), `--every` or `--once`. They cover the common per-run jobs; anything else, and every `update`, goes through `--file`.
 - Triggers: `cron` (5 fields or `@daily`, IANA `timezone`) or `interval` (`interval_seconds` ≥ 60). `overlap` must be `allow`. `catchup`: `all` backfills every missed run, including runs missed while paused; `latest` only the newest; `skip` needs `grace_seconds`.
 - A child a job made is recognised by `.issue.metadata."cron.occurrence"` in `kata show --json` (`job_uid`, `definition_event_uid`, `scheduled_at`); its title ends in ` — <UTC timestamp>`. The parent carries `cron.progress.<job uid>` metadata. Don't treat these Issues as one-off work, and don't write either key (kata refuses).
 - Closing the parent pauses all its jobs (kata says nothing), and so does deleting it, disabling the job or archiving the Project. A parent with open children can't be closed. Reopening the parent resumes the jobs: with `catchup: "all"` kata then creates every run missed meanwhile at once (about 30 for a daily job paused a month, at most 1000 per job per sweep), so before reopening a parent or re-enabling such a job, switch the job to `latest` or `skip` unless the backlog is wanted.
@@ -250,7 +261,26 @@ The prompt that started you names your Issue (`<project>#<short id>`), the job, 
 - If you leave the Issue open, the worker comments your final message on it and labels it `needs-review`. If your process dies, the worker holds the run and never sends the prompt again.
 - Do not run `tern-kata worker` or `tern-kata run` from inside a run.
 
+## Work a ready queue
+
+```bash
+kata whoami --agent                                  # your actor
+kata ready --unowned --agent                         # unclaimed work, expired claims included
+kata ready --owner <actor> --agent                   # what you already hold
+kata list --meta work.attention=needs-human --agent  # hand-offs; also =stuck
+kata meta get <ref> --agent                          # work.attention, work.attention_msg, work.branch
+```
+
+- Build the queue from both `ready` lists. Earlier sessions run as the same actor, so their unfinished claims are still yours and only `--owner` shows them. Use `ready`, not `next`: `next` returns one issue and keeps returning the one you skipped.
+- Work a parent's open children before the parent: it can't close while they are open.
+- Read `work.attention` before taking an issue. `needs-human` with "claim expired without hand-off" or "session ended without hand-off" means the agent went quiet: resume it (claim it, `kata meta set <ref> work.attention ok`, `kata meta unset <ref> work.attention_msg`, then read its comments and `work.branch`). Any other `needs-human`, and every `stuck`, is a deliberate hand-off to a person: skip it.
+- Claim with `--if-unowned --ttl`; on a conflict (exit 5) take the next issue. Renew the claim while the work runs long.
+- To hand an issue off yourself, commit the partial work first, then set `work.attention` to `needs-human` or `stuck` with a `work.attention_msg` that is one concrete question a person can answer without your transcript, the options named ("Keep the v1 endpoint for old clients, or remove it in this release?").
+- With a `<kata_todo>` block in your system prompt (kata-plugin, see Fan-out / join), also follow the plugin's queue rules for session parents, plan tasks another session holds and `needs-review` hand-backs: https://github.com/Dangerboi/kata-plugin/blob/main/docs/how-to/work-a-ready-queue.md
+
 ## Fan-out / join (coordinating subagents)
+
+If your system prompt has a `<kata_todo>` block, a delegation plugin ([kata-plugin](https://github.com/Dangerboi/kata-plugin)) mirrors your todo plan into kata and binds subagents to it: delegate the way that block says. Do not `kata create` a child issue per slice, and no subagent runs `kata claim`; the plugin claims and assigns. The rules for your host are in its reference: [oh-my-pi](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/oh-my-pi.md#delegates), [pi](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/pi.md), [OpenCode](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/opencode.md#delegates), [Claude Code](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/claude-code.md#delegates). Every other session delegates as follows.
 
 Ownership rules:
 - Pick queue work with `kata claim <ref> --if-unowned`. On conflict (exit 5) take the next issue; never `--force`.
@@ -310,5 +340,5 @@ kata events --tail --agent                        # stream live; --last-event-id
 
 - `kata init --project <name>` writes committed `.kata.toml` with a header pointing agents at `kata quickstart --format contract`, and gitignores `.kata.local.toml` (per-machine overrides). Rerunning it in a bound directory adds the header to an existing binding. `--with-agents` injects generic guidance into `AGENTS.md`/`CLAUDE.md`; prefer this skill plus a short repo-specific section instead.
 - `kata cli search "<task>"` finds a command by describing the task, offline.
-- `kata agent-hook install [--local]` installs the contract and attention hooks for detected coding agents (the plural `agent-hooks` is gone).
-- `kata doctor` (read-only; never starts or repairs a daemon), then `kata health` / `kata daemon`, when commands fail to reach the daemon.
+- `kata agent setup [<harness>...]` installs the user hooks for Claude Code and Codex and reports each agent's readiness (`--check` only reports). `kata agent-hook install [--local]` installs the contract and attention hooks for any detected coding agent (the plural `agent-hooks` is gone).
+- `kata doctor` (read-only; never starts or repairs a daemon), then `kata health` / `kata daemon status`, when commands fail to reach the daemon. `kata daemon status` exits 0 only when the daemon is ready (7 when stopped or unavailable).

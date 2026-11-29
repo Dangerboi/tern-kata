@@ -1,6 +1,6 @@
 ---
 name: tern-kata
-description: Recurring Issues, saved views and the tern-kata worker, through tern-kata. Use to make an Issue recur, change or stop its schedule, or print it (`tern-kata recur`), to list or show the views (Today, All Open, a saved view) or save one (`tern-kata views`), to run a scheduled agent job now (`tern-kata run`), to check what the worker serves and runs (`tern-kata worker status`, `worker doctor`), to set the worker up when the user asks (`tern-kata worker init`, `worker add`, `worker edit`), to list agents, message one (with `--re` to ask for an answer to a comment) or print a team (`tern-kata agents`, `message`, `team`), or to resume or abandon a held worker run (`tern-kata worker resume`, `worker abandon`). Never stop, edit or reconfigure the user's worker unasked.
+description: Recurring Issues, saved views and the tern-kata worker, through tern-kata. Use to make an Issue recur, change or stop its schedule, or print it (`tern-kata recur`), to list or show the views (Today, All Open, a saved view) or save one (`tern-kata views`), to run a scheduled agent job now (`tern-kata run`), to check what the worker serves and runs (`tern-kata worker status`, `worker doctor`), to set the worker up when the user asks (`tern-kata worker init`, `worker add`, `worker edit`, `worker upgrade`), to list agents, message one (with `--re` to ask for an answer to a comment) or print a team (`tern-kata agents`, `message`, `team`), to resume or abandon a held worker run or lift a paused job (`tern-kata worker resume`, `worker abandon`), or to update tern-kata when the user asks (`tern-kata update`). Never stop, edit or reconfigure the user's worker unasked.
 ---
 
 Attachments are kata's own now: bytes in Docbank, referenced by `attachment.<id>` meta keys. Read, add and unlink them with `kata docbank attachments` (see the `kata` skill), not with `tern-kata`. `tern-kata attach` and `detach` no longer exist.
@@ -9,11 +9,11 @@ An Issue may still carry old keys, `tern-kata.attachment.<name>` or, from 0.3, `
 
 ## Docbank setup
 
-When the user asks to set Attachments up, it is kata's command, not tern-kata's: `kata docbank setup` for Docbank on this machine (kata starts it when needed and follows its port and key), or `kata docbank setup --url <https url> --key-file <file>` for a Docbank someone else runs. It needs kata v0.23.0 and Docbank 0.16.0 or newer. It checks the key, adds `[docbank]` to the kata daemon's `config.toml` and restarts the daemon; `--folder <path>` picks the vault folder (default `/kata`). Never put the key in a command line: `--key-file` names a file only the user can read. Do not use `--yes` unless the user agreed to a kata daemon restart, which interrupts their open Panes. The Config Page (`K`) shows what the `[docbank]` section means. An install set up by tern-kata 0.10 has a loopback `url` there that kata never starts: the user removes the `[docbank]` section and runs `kata docbank setup` (see docs/guide/attachments.md).
+When the user asks to set Attachments up, it is kata's command, not tern-kata's: `kata docbank setup` for Docbank on this machine (kata starts it when needed and follows its port and key), or `kata docbank setup --url <https url> --key-file <file>` for a Docbank someone else runs. It needs kata v0.23.0 and Docbank 0.16.0 or newer. It checks the key, adds `[docbank]` to the kata daemon's `config.toml` and restarts the daemon; `--folder <path>` picks the vault folder (default `/kata`). `--url` takes HTTPS, or plain HTTP on loopback; a Docbank on a trusted private network over plain HTTP needs kata v0.24's `trust_private_network = true` in that `[docbank]` section, which the user sets. Never put the key in a command line: `--key-file` names a file only the user can read. Do not use `--yes` unless the user agreed to a kata daemon restart, which interrupts their open Panes. The Config Page (`K`) shows what the `[docbank]` section means. An install set up by tern-kata 0.10 has a loopback `url` there that kata never starts: the user removes the `[docbank]` section and runs `kata docbank setup` (see docs/guide/attachments.md).
 
 ## Recur
 
-`tern-kata recur` makes an Issue recur, changes or stops its schedule and prints it, with the Recurrence card's rules and messages. It needs the `tern-kata` binary on `PATH` (check with `command -v tern-kata`; PowerShell: `Get-Command tern-kata`); when it is missing, tell the user and point them to https://github.com/Dangerboi/tern-kata#install. kata's CLI has no recurrence command, so do not tell the user to do it by hand.
+`tern-kata recur` makes an Issue recur, changes or stops its schedule and prints it, with the Recurrence card's rules and messages, and lets you name a schedule with frequency flags instead of an RRULE. It needs the `tern-kata` binary on `PATH` (check with `command -v tern-kata`; PowerShell: `Get-Command tern-kata`). When it is missing, use kata's own `kata schedule <ref> <date> --repeat '<RRULE>'` (see the `kata` skill), and point the user to https://github.com/Dangerboi/tern-kata#install if they want tern-kata.
 
 ```bash
 tern-kata recur <ref>                                   # prints the schedule in words and the next Occurrence's date, or says the Issue does not recur
@@ -69,10 +69,11 @@ The tern-kata plugin supervises the worker: once `worker.toml` exists, the plugi
 
 ```bash
 tern-kata run <job-uid>                       # run an adapter prompt job now; prints the run's uid
-tern-kata worker status                       # what the worker serves and runs, with each held run's reason and next step
+tern-kata worker status [--json]              # what the worker serves and runs, with each held run's reason and next step
 tern-kata worker edit                         # edit worker.toml in $VISUAL/$EDITOR; a result that would not load reopens with the problem, unchanged or empty cancels
 tern-kata worker stop [--now]                 # stop the worker: let its runs finish (default) or end at once; says whether the plugin starts a fresh one
 tern-kata worker resume <run-uid> [--as me]   # continue a held run in its omp session
+tern-kata worker resume <job>                 # lift the pause the worker put on a job after repeated failed runs (job uid or name)
 tern-kata worker abandon <run-uid> [--as me]  # give up a held run: kata records it cancelled
 ```
 
@@ -84,6 +85,7 @@ Only when the user asks. In a directory bound to the Project (a `.kata.toml`):
 - `tern-kata worker add` adds this Project and its checkout to an existing file (it refuses when there is none, or the Project is already listed). Neither calls the kata daemon.
 - `tern-kata worker edit` changes the file by hand. The strict check must pass, else the editor reopens with the problem. It needs a person at the editor.
 - `tern-kata worker doctor` checks the result.
+- `tern-kata worker upgrade` adds `secrets = [...]` (the secrets its jobs use) and `commands = true` (one of its workflows has a command step) to each `[[projects]]` table that lacks the key, leaving every key the user wrote as it is, and says what it added.
 - A running worker reads `worker.toml` only at start. `tern-kata worker stop` (default: its runs finish first; `--now` ends it and holds the runs it interrupts `interrupted`) makes the plugin start a fresh one, unless supervision is off (a `worker.manual` file beside `worker.toml`).
 - The Pane does all of this from the Worker card (`W` on the Jobs Page): Set up, Serve this Project, Edit (`e`), the restart choice, and `s` for supervision. Leave the card to people.
 
@@ -96,3 +98,8 @@ Anyone who can write jobs in a listed Project can run prompts on the machine as 
 - A **held run** is `unknown` in kata with the reason first in its summary (`interrupted`, `launch_unproven`, `no_receipt`, `group_unproven`, `agent_login`, `agent_quota`, `secret_unavailable`, `invalid_prompt`, `execution_error`, or, before kata saw the run, `admission_rejected` and `create_rejected`). The worker never starts its prompt again and nothing restarts it; read the reason and the run's Issue comments, then resume or abandon.
 - Resume starts a new headless omp attempt on the saved session; the agent is told its previous turn may have partly run. It is refused unless the run is held `unknown` with a saved omp session, its agent process group is gone, the Project's lease is held, the Issue is open and the Project has a free slot and the held attempt's output can be set aside; the refusal names which. Abandon of a held run is refused while a recorded process group is still present; abandoning a run that is running stops it. Resume kills nothing.
 - Decide for the user only when they asked you to: resuming spends model usage and lets the agent act again, abandoning ends the run for good. The refusal text is the answer when neither is possible; do not edit `~/.local/state/tern-kata` journals or delete a `quarantine/` folder to get around it.
+- A job the worker paused after repeated failed runs (`pause_after_failures` in `worker.toml`, 3 by default) is named in `worker status` and admits no run. `tern-kata worker resume <job>` lifts the pause and starts its failure count again; do it only when the user asks, after the cause is fixed.
+
+## Update
+
+`tern-kata update` brings this machine's tern-kata to the latest release: it checks the download's SHA-256, swaps the binary, updates the installed plugin copy and gives a supervised worker an idle stop so it comes back as the new binary. It never downgrades and exits 1 unless the binary ends at the latest version; a `go install` or source build says what to run instead. Run it only when the user asks, and never with `--force` (which installs over a pre-flight refusal such as a kata daemon too old) unless they asked for that.
