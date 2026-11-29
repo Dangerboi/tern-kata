@@ -5,6 +5,27 @@ import (
 	"slices"
 )
 
+// GraphOrder is how the nested Issue list orders the children of one parent. The zero value is temporal.
+type GraphOrder int
+
+const (
+	GraphTemporal GraphOrder = iota
+	GraphTopological
+	GraphPriority
+)
+
+func (g GraphOrder) next() GraphOrder { return (g + 1) % 3 }
+
+func (g GraphOrder) String() string {
+	switch g {
+	case GraphTopological:
+		return "topological"
+	case GraphPriority:
+		return "priority"
+	}
+	return "temporal"
+}
+
 type IssueRow struct {
 	Issue
 	Depth       int
@@ -16,7 +37,7 @@ type IssueRow struct {
 }
 
 // issueHierarchy is each loaded Issue's loaded parent, and each parent's loaded children as indexes into m.Issues, in list
-// order or, under GraphOrder, blockers first.
+// order (temporal), blockers first (topological) or by priority.
 func (m Model) issueHierarchy() (map[string]string, map[string][]int) {
 	loaded := make(map[string]bool, len(m.Issues))
 	for _, issue := range m.Issues {
@@ -53,13 +74,34 @@ func (m Model) issueHierarchy() (map[string]string, map[string][]int) {
 			children[parent] = append(children[parent], i)
 		}
 	}
-	if m.GraphOrder {
+	switch m.GraphOrder {
+	case GraphTopological:
 		blocked := m.blockedBy()
 		for parent, kin := range children {
 			children[parent] = blockersFirst(m.Issues, kin, blocked)
 		}
+	case GraphPriority:
+		for _, kin := range children {
+			slices.SortStableFunc(kin, func(a, b int) int {
+				switch pa, pb := m.Issues[a].Priority, m.Issues[b].Priority; {
+				case priorityBefore(pa, pb):
+					return -1
+				case priorityBefore(pb, pa):
+					return 1
+				}
+				return 0
+			})
+		}
 	}
 	return parents, children
+}
+
+// priorityBefore reports whether priority a sorts strictly before b: P0 first, unset last.
+func priorityBefore(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a != nil && b == nil
+	}
+	return *a < *b
 }
 
 // blockedBy maps each Issue to the Issues it blocks. A blocks link runs from the blocker to the Issue it blocks, a
@@ -208,11 +250,8 @@ func updateHierarchy(m Model, action Action) Model {
 		if m.Flat {
 			return m
 		}
-		m.GraphOrder = !m.GraphOrder
-		m = m.say("Graph order is temporal.")
-		if m.GraphOrder {
-			m = m.say("Graph order is topological.")
-		}
+		m.GraphOrder = m.GraphOrder.next()
+		m = m.say("Graph order is " + m.GraphOrder.String() + ".")
 		return m.WithVisibleSelection()
 	}
 	if action == ToggleIssueView {
