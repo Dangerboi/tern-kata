@@ -475,37 +475,10 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 	case model.UndoLinkAdd:
 		return c.removeLink(ctx, e.ProjectID, e.UID, e.Actor, e.Link.ID)
 	case model.UndoLaneMove:
-		if c.updatesLabels() {
-			var add, remove []string
-			for _, l := range e.Removed {
-				if !slices.Contains(shown.Issue.Labels, l) {
-					add = append(add, l)
-				}
-			}
-			for _, l := range e.Added {
-				if slices.Contains(shown.Issue.Labels, l) {
-					remove = append(remove, l)
-				}
-			}
-			res, _, err := c.updateLabels(ctx, e.ProjectID, e.UID, e.Actor, add, remove)
-			return res, err
-		}
-		var last issueWrite
-		for _, step := range slices.Concat(laneSteps(model.AddLabelAction, e.Removed), laneSteps(model.RemoveLabelAction, e.Added)) {
-			// A retry after a partial undo: the label is already where the step would put it.
-			if slices.Contains(shown.Issue.Labels, step.label) != (step.action == model.RemoveLabelAction) {
-				continue
-			}
-			field.Action, field.Value = step.action, step.label
-			res, err := c.writeField(ctx, field)
-			if err != nil {
-				return last, err
-			}
-			if res.Changed {
-				last = res
-			}
-		}
-		return last, nil
+		// A retry after a partial undo: a label already where its step would put it is left out.
+		return c.writeLabelSteps(ctx, field, slices.Concat(
+			labelSteps(model.AddLabelAction, labelsWhere(e.Removed, shown.Issue.Labels, false)),
+			labelSteps(model.RemoveLabelAction, labelsWhere(e.Added, shown.Issue.Labels, true))))
 	case model.UndoDates:
 		var changes []model.DateChange
 		for _, d := range e.Dates {
@@ -521,19 +494,6 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 		return last, err
 	}
 	return issueWrite{}, localFailure{fmt.Errorf("unsupported undo action %q", e.Kind)}
-}
-
-type laneStep struct {
-	action model.Action
-	label  string
-}
-
-func laneSteps(action model.Action, labels []string) []laneStep {
-	steps := make([]laneStep, len(labels))
-	for n, label := range labels {
-		steps[n] = laneStep{action, label}
-	}
-	return steps
 }
 
 // editBody writes body over the Issue's text, which the caller read at content revision seen and found equal to e.After.Body. kata's

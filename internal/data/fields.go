@@ -210,14 +210,7 @@ func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done fu
 // atomicSteps reads one answered label request as a step per label it asked for: true when kata's answer recorded that label's
 // change. The request applies fully or not at all, so every label has a step.
 func atomicSteps(add, added, remove, removed []string) []bool {
-	changed := make([]bool, 0, len(add)+len(remove))
-	for _, l := range add {
-		changed = append(changed, slices.Contains(added, l))
-	}
-	for _, l := range remove {
-		changed = append(changed, slices.Contains(removed, l))
-	}
-	return changed
+	return append(membership(add, added), membership(remove, removed)...)
 }
 
 func (c *Client) FieldLabels(ctx context.Context, cmd model.LoadFieldLabels) (model.FieldLabelsLoaded, error) {

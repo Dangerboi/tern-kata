@@ -9,17 +9,27 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
+// PromptContract selects which wording of the contract an agent prompt carries.
+type PromptContract bool
+
+const (
+	// EarlierContract is the wording every supported daemon accepts.
+	EarlierContract PromptContract = false
+	// GuideContract follows the agent guide of kata v0.24 and newer.
+	GuideContract PromptContract = true
+)
+
 // AgentPrompt is the first message of an interactive agent on an Issue: which Issue, where to read it, and what it leaves in
 // kata. The body, comments and attachments are not in it, so no Issue text but the title passes through a file and none through
 // a shell; the agent runs `kata show`. sender is the actor whose messages tern-kata's omp extension delivers to the agent, ""
 // for an agent no message reaches; messageFrom the other actors whose messages it delivers too, which the agent acts on alike.
 // role adds the team section to an agent a message reaches: the coordinator's or a child's. wt, when set, adds the worktree section: the
 // agent works in an Issue worktree, not the shared checkout; nil leaves the text as it is without one. The Coordinator stays in the
-// checkout, so its prompt never has the worktree section, whatever wt is. guide is set when the Issue's daemon is kata v0.24 or
-// newer: the contract then follows kata's agent guide of that release (comment only findings, keep status in work.attention_msg, an
+// checkout, so its prompt never has the worktree section, whatever wt is. contract is GuideContract when the Issue's daemon is kata
+// v0.24 or newer: the contract then follows kata's agent guide of that release (comment only findings, keep status in work.attention_msg, an
 // open PR keeps the Issue open, renew a long claim) and a coordinator learns what an expired claim means. An older daemon keeps the
 // earlier wording.
-func AgentPrompt(ref, title, sender string, messageFrom []string, role model.TeamRole, wt *worktree.Result, guide bool) string {
+func AgentPrompt(ref, title, sender string, messageFrom []string, role model.TeamRole, wt *worktree.Result, contract PromptContract) string {
 	if role.Coordinating {
 		wt = nil
 	}
@@ -28,6 +38,7 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	fmt.Fprintf(&b, "# Your Issue\n\nIssue: %s - %s\nRun `kata show %s` for its body, comments and attachments before you start.\n\n", ref, title, ref)
 	b.WriteString("# Contract\n\n")
 	fmt.Fprintf(&b, "- Claim it first: `kata claim %s --ttl 24h`. If another actor owns the Issue, stop and ask the user; don't take it. If you already own it (a todo plan may have claimed it for you without a TTL), run the same command again: it renews the claim with the TTL.\n", ref)
+	guide := contract == GuideContract
 	if guide {
 		fmt.Fprintf(&b, "- When the work runs long, renew the claim before its 24 hours end by running `kata claim %s --ttl 24h` again. A claim that expires while `work.attention` is `ok` makes kata flag the Issue `needs-human` with \"claim expired without hand-off\".\n", ref)
 		fmt.Fprintf(&b, "- Comment only with findings a later reader needs. Pass the text through a quoted heredoc so the shell leaves backticks and `$` alone: `kata comment %s --body-stdin <<'EOF'`, the finding, then `EOF` on its own line.\n", ref)

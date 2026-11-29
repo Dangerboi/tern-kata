@@ -40,7 +40,7 @@ func (c *Client) ListRuns(ctx context.Context, cmd model.LoadRuns) (model.RunsLo
 	}
 	runs := make([]model.Run, len(wires))
 	for i, wire := range wires {
-		runs[i] = c.translateRun(names, wire)
+		runs[i] = names.translate(wire)
 	}
 	loaded := model.RunsLoaded{Request: cmd.Request, Runs: runs, Before: cmd.Before, Refresh: cmd.Refresh}
 	if response.JSON200.NextBeforeUID != nil {
@@ -61,7 +61,7 @@ func (c *Client) ShowRun(ctx context.Context, cmd model.ShowRun) (model.RunShown
 	} else if names, err = c.readOneRunNames(ctx, cmd.ProjectID, wire); err != nil {
 		return model.RunShown{}, err
 	}
-	return model.RunShown{UID: cmd.UID, Run: c.translateRun(names, wire)}, nil
+	return model.RunShown{UID: cmd.UID, Run: names.translate(wire)}, nil
 }
 
 // runNamesFloor is the first kata daemon whose Runs carry the name of their job and workflow and the short id of their Issue,
@@ -73,21 +73,12 @@ func (c *Client) runsCarryNames() bool {
 	return c.atLeast(runNamesFloor)
 }
 
-// translateRun is names.translate, with the names the Run itself carries on a daemon that sends them.
-func (c *Client) translateRun(names runNames, wire g.CronRun) model.Run {
-	run := names.translate(wire)
-	if c.runsCarryNames() {
-		run.JobName, run.WorkflowName = cronjobclient.Str(wire.JobName), cronjobclient.Str(wire.WorkflowName)
-		run.IssueShortID = cronjobclient.Str(wire.IssueShortID)
-	}
-	return run
-}
-
 // pageIssues reads the Issues the given Runs name, once each, for their titles: the Run carries the short id but not the title,
 // and a short id alone says little about what a Run was for. The titles come through the Pane's one title cache and read pool
 // (issueTitles); an Issue kata no longer answers for stays untitled.
 func (c *Client) pageIssues(ctx context.Context, wires []g.CronRun) runNames {
 	names := newRunNames()
+	names.carried = true
 	var uids []string
 	for _, wire := range wires {
 		if uid := cronjobclient.Str(wire.IssueUID); uid != "" {
@@ -151,6 +142,9 @@ type runNames struct {
 	jobs      map[string]string
 	workflows map[string]string
 	issues    map[string]model.Run
+	// carried marks names read for a daemon whose Runs carry their own job, workflow and short id; translate then takes those
+	// from the Run and uses issues only for the title.
+	carried bool
 }
 
 func newRunNames() runNames {
@@ -189,5 +183,9 @@ func (n runNames) translate(wire g.CronRun) model.Run {
 	run.JobName, run.WorkflowName = n.jobs[run.JobUID], n.workflows[run.WorkflowUID]
 	issue := n.issues[run.IssueUID]
 	run.IssueShortID, run.IssueTitle = issue.IssueShortID, issue.IssueTitle
+	if n.carried {
+		run.JobName, run.WorkflowName = cronjobclient.Str(wire.JobName), cronjobclient.Str(wire.WorkflowName)
+		run.IssueShortID = cronjobclient.Str(wire.IssueShortID)
+	}
 	return run
 }

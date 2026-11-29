@@ -48,7 +48,7 @@ var (
 	daemonAuths  = []string{AuthNone, AuthEnv, AuthInline}
 	// daemonAuthsWithFile adds the file kind, which only an entry that already has a token_file offers: the card keeps that line
 	// and cannot create one.
-	daemonAuthsWithFile = []string{AuthNone, AuthEnv, AuthInline, AuthFile}
+	daemonAuthsWithFile = slices.Concat(daemonAuths, []string{AuthFile})
 )
 
 // DaemonValues are the card's fields. Secret is the token's environment variable when Auth is AuthEnv and the token itself when it

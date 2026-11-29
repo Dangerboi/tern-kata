@@ -414,7 +414,7 @@ func TestCronRefusesWhatKataRefuses(t *testing.T) {
 		{"0 9 L JAN *", "", "invalid cron expression: L, W, and # syntax is not supported"},
 		{"0 9 * * 5#2", "", "invalid cron expression: L, W, and # syntax is not supported"},
 		{"H 9 * * *", "", "invalid cron expression: hashed schedules (H) are not supported; choose a fixed value"},
-		{"0 0 9 * * *", "", "Kata uses five fields: minute, hour, day of month, month, and day of week"},
+		{"0 0 9 * * *", "", "kata uses five fields: minute, hour, day of month, month, and day of week"},
 		{"@every 0s", "", "adapter jobs can use @every 1s or longer; native recurring jobs use an interval trigger"},
 		{"\u202e0 9 * *", "", `\u202e`},
 	} {
