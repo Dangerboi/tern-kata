@@ -6,6 +6,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Changed
 
+#### Requirements
+
+- tern-kata builds against kata v0.24.0 and Go 1.27.4 (which carries the `net/http` fix GO-2026-6859); daemons from kata v0.21.0 stay supported.
+
 #### Agents
 
 - The `kata` agent skill tells an agent how to work a Project's ready queue: it builds the queue from `kata ready --unowned` plus `kata ready --owner <actor>`, resumes an Issue whose agent went quiet ("claim expired without hand-off"), and leaves every other `needs-human` or `stuck` hand-off to its person.
@@ -13,11 +17,27 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The `kata` agent skill follows kata v0.24.
   - `kata edit --body-file`, moving several Issues at once and typed `kata cron job create` flags.
   - Dates with a zone, `needs-review` leaving an Issue when it closes, and an expired claim flagging its Issue `needs-human`.
+- With a kata daemon at v0.24 or newer, an agent's prompt follows kata's agent guide: comment only findings a later reader needs, keep status in `work.attention_msg`, leave an Issue with an open PR open and labelled `needs-review`, and renew the 24-hour claim when work runs long. A coordinator's prompt says that a child flagged "claim expired without hand-off" went quiet rather than asked for help. Older daemons keep the earlier prompt.
 - The `tern-kata` agent skill covers `tern-kata update`, `worker upgrade` and lifting a paused job with `worker resume <job>`.
 - The `tern-kata` agent skill points to `kata schedule --repeat` when the `tern-kata` binary is missing, instead of saying kata cannot make an Issue recur.
 
+#### Issues and Pages
+
+- `O` in the nested Issue list cycles the order of a parent's children through temporal, topological and priority, and says which it is ("Graph order is priority.").
+  - Priority order lists P0 first and Issues without a priority last; Issues of equal priority stay in temporal order.
+- On Tern 0.9.38 and later a custom-ordered Lane's header menu shows only Reset order, without Tern's Copy row; older Terns still show Copy.
+- The Lanes card refuses `p0` to `p4` and `priority:` names as Lanes, since kata v0.24 will not add those labels to an Issue; a saved Lane list that already holds one keeps loading.
+- The Dates card shows a date with a zone as `2026-12-10 Thu 09:00 America/New_York` and takes a typed zoned date (`2026-12-10T09:00[America/New_York]`), refusing `Local` and a `Z` value with a zone; every kata daemon sharing the data must run v0.24 or newer first.
+
+#### Jobs and worker
+
+- The Job card refuses a cron expression kata v0.24 refuses: one that never fires, such as `0 0 30 2 *`, or the descriptors `@manual`, `@triggered` and `@none`.
+  - It says why, with kata's hints for `@reboot`, `L`, `W`, `#`, `H` and six- or seven-field expressions.
+  - The worker sets aside an existing job with such an expression and shows that reason; fix it with `kata cron job edit`.
+
 #### Daemons and Federation
 
+- Author, owner, claim and sender names show without the trailing member or token suffix a federated kata server adds, as kata v0.24 shows them; filters by owner, "mine" and every write keep the stored name.
 - A daemon entry that keeps its token in a file (`token_file`, kata v0.24) connects with that file's token, and so do federation and agent routes; a file that is missing or unreadable fails the connection naming the file and never falls back to `token_env`.
   - The Pane accepts an entry with `token`, `token_file` and `token_env` together, as kata does, and uses them in that order.
   - Editing such an entry in the Daemons card keeps its `token_file` line and shows its token kind as File.

@@ -29,7 +29,8 @@ type collectionInputs struct {
 	issueN              int
 	firstLink           *Link
 	linkN               int
-	flat, graphOrder    bool
+	flat                bool
+	graphOrder          GraphOrder
 	ranked              bool
 	onBoard             bool
 	boardMode           BoardMode

@@ -25,9 +25,9 @@ func (r AttentionRequest) QualifiedID() string { return r.ProjectName + "#" + r.
 
 func (r AttentionRequest) Sender() string {
 	if r.Slot.Teammate == "" {
-		return r.Slot.From
+		return ActorName(r.Slot.From)
 	}
-	return r.Slot.From + "/" + r.Slot.Teammate
+	return ActorName(r.Slot.From) + "/" + r.Slot.Teammate
 }
 
 // Tag names what is special about the slot: the reply kind for a reply notice, "broadcast" for one sent to everyone on an Issue

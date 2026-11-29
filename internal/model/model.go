@@ -199,7 +199,7 @@ type Model struct {
 	LegendOpen     bool // the key legend shows its grid under FoldedLegendCols; legendMode is the mode it was opened in
 	legendMode     Mode
 	Flat           bool
-	GraphOrder     bool // nested siblings in blocking order, not creation order; Pane state, never saved
+	GraphOrder     GraphOrder // how nested siblings are ordered; Pane state, never saved
 	ExpandedUIDs   map[string]bool
 	Drafts         map[string]Draft
 	EditorUID      string
