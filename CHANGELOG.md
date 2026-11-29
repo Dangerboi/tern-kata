@@ -4,6 +4,16 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Agents
+
+- `Shift+S`, `Shift+T` and `Shift+G` on the Agent card start an agent in the Issue worktree, a git linked worktree on a branch of its own that belongs to the Issue on this host.
+  - The first start makes it: the branch is `<teammate>/<short id>-<title slug>`, it starts at the commit the Issue's checkout has checked out and tracks that checkout's branch.
+  - The worktree sits in `<repository>-worktrees` beside the repository, or under `worktree_dir` in `agent.toml` (top level or per Project, an absolute path), and gets a copy of the kata binding files.
+  - The Issue records the branch as `work.branch`; a later `Shift` start reuses the worktree, and a start that fails after making it removes it.
+  - The agent's prompt says where it works and never to switch branches or stash, reset or clean the checkout; its row on the card ends with the branch.
+
 ### Changed
 
 #### Agents

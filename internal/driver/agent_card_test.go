@@ -96,8 +96,10 @@ func TestTheAgentCardRowsShowStateStartAndWhere(t *testing.T) {
 	}
 	at := time.Date(2026, 10, 30, 9, 5, 0, 0, time.UTC)
 	for want, entry := range map[string]model.AgentEntry{
-		"working · 2026-10-30 09:05 · background": {Block: "41", StartedAt: at, Background: true},
-		"working · 2026-10-30 09:05 · open":       {Block: "42", StartedAt: at, Background: true, Open: true},
+		"working · 2026-10-30 09:05 · background":              {Block: "41", StartedAt: at, Background: true},
+		"working · 2026-10-30 09:05 · open":                    {Block: "42", StartedAt: at, Background: true, Open: true},
+		"working · 2026-10-30 09:05 · split · omp/ab12-x":      {Block: "43", StartedAt: at, Branch: "omp/ab12-x", Worktree: "/w", Backend: "git"},
+		"working · 2026-10-30 09:05 · background · omp/ab12-x": {Block: "44", StartedAt: at, Background: true, Branch: "omp/ab12-x"},
 	} {
 		if got := view.AgentRowText(s.Model, model.IssueAgent{AgentEntry: entry, State: model.AgentWorking}); got != want {
 			t.Errorf("row %q, want %q", got, want)

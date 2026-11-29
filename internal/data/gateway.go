@@ -17,6 +17,7 @@ import (
 	ternkata "github.com/Dangerboi/tern-kata"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
 // Gateway is the one way commands reach the kata daemon: every Cmd goes in and
@@ -56,6 +57,8 @@ type Gateway struct {
 
 	workerDirs func() (worker.Dirs, error)
 	runTern    func(context.Context, []string) ([]byte, error)
+	// worktrees makes and finds the Issue worktrees of the agents that start in one.
+	worktrees worktree.Backend
 
 	// ternVersion is what `tern --version` said: one ask at a time, kept only when it succeeded.
 	ternVersion ternVersionCache
@@ -74,7 +77,7 @@ type Gateway struct {
 }
 
 func NewGateway(locate Locator) *Gateway {
-	return &Gateway{locate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern,
+	return &Gateway{locate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern, worktrees: worktree.NewGit(),
 		openFile: openFile, cacheDir: attachmentCacheDir, downloadsDir: downloadsDir, changelog: ternkata.Changelog}
 }
 

@@ -28,6 +28,7 @@ import (
 //	actor = "..."
 //	name = "..."
 //	command = ["omp", "--model", "opus"]
+//	worktree_dir = "/home/me/worktrees"
 //	checkout = "/home/me/Code/tern-kata"
 const AgentConfigFile = "agent.toml"
 
@@ -41,7 +42,9 @@ type AgentConfig struct {
 	// Host is this machine's name on the Agent records it publishes (top level only); unset is the machine's host name.
 	Host string `toml:"host"`
 	// MessageFrom lists the actors, besides the agent's own, whose messages the agent acts on; unset and empty are none.
-	MessageFrom []string                `toml:"message_from"`
+	MessageFrom []string `toml:"message_from"`
+	// WorktreeDir is where git worktrees go, an absolute folder; unset is `<primary checkout>-worktrees` beside the primary checkout.
+	WorktreeDir string                  `toml:"worktree_dir"`
 	Projects    map[string]AgentProject `toml:"projects"`
 }
 
@@ -53,6 +56,8 @@ type AgentProject struct {
 	ForwardComments *bool    `toml:"forward_comments"`
 	// MessageFrom overrides the top-level list when set, an empty list included.
 	MessageFrom []string `toml:"message_from"`
+	// WorktreeDir overrides the top-level folder when set.
+	WorktreeDir string `toml:"worktree_dir"`
 }
 
 // ReadAgentConfig reads and validates path; a missing file is an empty configuration. Any other failure names the file.
@@ -103,6 +108,9 @@ func parseAgentConfig(path, text string) (AgentConfig, error) {
 	if err := checkMessageFrom(c.MessageFrom); err != nil {
 		return AgentConfig{}, fmt.Errorf("%s: message_from: %w", path, err)
 	}
+	if meta.IsDefined("worktree_dir") && !filepath.IsAbs(c.WorktreeDir) {
+		return AgentConfig{}, fmt.Errorf("%s: worktree_dir: %q is not an absolute directory", path, c.WorktreeDir)
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Projects)) {
 		p := c.Projects[name]
 		if meta.IsDefined("projects", name, "name") {
@@ -117,6 +125,9 @@ func parseAgentConfig(path, text string) (AgentConfig, error) {
 		}
 		if meta.IsDefined("projects", name, "checkout") && !filepath.IsAbs(p.Checkout) {
 			return AgentConfig{}, fmt.Errorf("%s: projects.%s.checkout: %q is not an absolute directory", path, name, p.Checkout)
+		}
+		if meta.IsDefined("projects", name, "worktree_dir") && !filepath.IsAbs(p.WorktreeDir) {
+			return AgentConfig{}, fmt.Errorf("%s: projects.%s.worktree_dir: %q is not an absolute directory", path, name, p.WorktreeDir)
 		}
 		if err := checkMessageFrom(p.MessageFrom); err != nil {
 			return AgentConfig{}, fmt.Errorf("%s: projects.%s.message_from: %w", path, name, err)
@@ -158,10 +169,12 @@ type AgentSettings struct {
 	Checkout        string
 	ForwardComments bool
 	MessageFrom     []string
+	// WorktreeDir is "" for the default folder beside the primary checkout.
+	WorktreeDir string
 }
 
 func (c AgentConfig) For(project string) AgentSettings {
-	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom}
+	s := AgentSettings{Actor: c.Actor, Name: c.Name, Command: c.Command, ForwardComments: c.ForwardComments != nil && *c.ForwardComments, MessageFrom: c.MessageFrom, WorktreeDir: c.WorktreeDir}
 	if p, ok := c.Projects[project]; ok {
 		if p.Actor != "" {
 			s.Actor = p.Actor
@@ -173,6 +186,9 @@ func (c AgentConfig) For(project string) AgentSettings {
 			s.Command = p.Command
 		}
 		s.Checkout = p.Checkout
+		if p.WorktreeDir != "" {
+			s.WorktreeDir = p.WorktreeDir
+		}
 		if p.ForwardComments != nil {
 			s.ForwardComments = *p.ForwardComments
 		}

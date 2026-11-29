@@ -15,6 +15,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
 const (
@@ -354,6 +355,25 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	if err := route.Preflight(dir); err != nil {
 		return failed(err)
 	}
+	// The route is checked on the Issue's checkout, before anything is made: a refused start creates no worktree and no branch.
+	var wt *worktree.Result
+	if cmd.Worktree {
+		made, err := g.worktrees.Ensure(ctx, worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Teammate: settings.Name,
+			WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir})
+		if err != nil {
+			return failed(err)
+		}
+		wt, dir = &made, made.StartDir
+	}
+	// A start that fails after it made the worktree removes it, as it removes its prompt file; one that already existed stays.
+	abortWorktree := func(err error) model.AgentStarted {
+		if wt != nil && wt.Made {
+			if undoErr := g.worktrees.Undo(ctx, *wt); undoErr != nil {
+				err = fmt.Errorf("%w (and the new worktree %s could not be removed: %v)", err, wt.Path, undoErr)
+			}
+		}
+		return failed(err)
+	}
 	// A background agent names its starter too: the window half finds the kata Pane to open it beside from the prompt file's name.
 	var starter string
 	if cmd.Placement == model.AgentTab || cmd.Placement == model.AgentBackground {
@@ -365,19 +385,19 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	if noAddress == "" && cmd.Actor != "" && settings.Name != "" {
 		extension, err := ompext.Install(filepath.Join(dirs.State, OmpExtensionFolder))
 		if err != nil {
-			return failed(fmt.Errorf("write the agent's omp extension: %w", err))
+			return abortWorktree(fmt.Errorf("write the agent's omp extension: %w", err))
 		}
 		messaging = AgentMessaging{AddressPrefix: cmd.Actor + "/" + settings.Name, ExtensionArgs: ompext.Argv(extension, settings.Command[1:], false), ForwardComments: settings.ForwardComments,
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
-	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd)))
+	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt))
 	if err != nil {
-		return failed(err)
+		return abortWorktree(err)
 	}
 	abort := func(err error) model.AgentStarted {
 		removePrompt(promptFile)
-		return failed(err)
+		return abortWorktree(err)
 	}
 	if route, err = route.withSecretFiles(promptFile); err != nil {
 		return abort(err)
@@ -389,6 +409,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	entry := model.AgentEntry{IssueUID: cmd.IssueUID, IssueRef: cmd.IssueRef, ProjectID: cmd.ProjectID, Block: block, StartedAt: g.now().UTC().Truncate(time.Second),
 		Teammate: settings.Name, PromptFile: promptFile, PaneBlock: cmd.PaneBlock, Placement: cmd.Placement, Background: cmd.Placement == model.AgentBackground,
 		NoAddress: noAddress, Actor: cmd.Actor, Coordinator: cmd.Coordinator}
+	if wt != nil {
+		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, wt.Backend
+	}
 	if messaging.AddressPrefix != "" {
 		entry.Address = AgentAddress(messaging.AddressPrefix, block)
 		entry.MessageFrom = strings.Join(messaging.MessageFrom, ",")
@@ -402,8 +425,13 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		return abort(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
 	}
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
+	if wt != nil && wt.Branch != cmd.WorkBranch {
+		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
+			started.Note = "cannot record its branch: " + err.Error()
+		}
+	}
 	if published, err := g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: dirs.State}, agentsFile, entry); err != nil {
-		started.Note = "cannot publish its agent record: " + err.Error()
+		started.Note = strings.TrimSpace(started.Note + " cannot publish its agent record: " + err.Error())
 	} else {
 		started.Entry = published
 	}
@@ -430,6 +458,23 @@ func (g *Gateway) launchAgent(ctx context.Context, cmd model.StartAgent, dir str
 		return "", err
 	}
 	return ParseTernBlock(out)
+}
+
+// shortIDOf is the short id of a qualified ref, `project#short`; a ref with no '#' is its own.
+func shortIDOf(ref string) string {
+	_, short, found := strings.Cut(ref, "#")
+	if !found {
+		return ref
+	}
+	return short
+}
+
+// recordBranch writes the Issue's work.branch through the metadata patch the Agent records use. A failure is the caller's note, not a refusal:
+// the next start finds the worktree by the branch's derived name.
+func (g *Gateway) recordBranch(ctx context.Context, cmd model.StartAgent, branch string) error {
+	return g.withDaemon(ctx, cmd.Workspace, func(c *Client) error {
+		return c.patchRecords(ctx, cmd.ProjectID, cmd.IssueUID, cmd.Actor, map[string]any{model.WorkBranchKey: branch})
+	})
 }
 
 // closeStartError is the error of a start whose agent could not be recorded: closeErr is the result of closing its block, which keeps

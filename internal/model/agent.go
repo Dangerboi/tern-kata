@@ -71,6 +71,11 @@ type AgentEntry struct {
 	AddressUsedBy string `json:"address_used_by,omitempty"`
 	// Coordinator is the Agent address of the coordinator of the team that started the agent as a child; "" for an agent no team started.
 	Coordinator string `json:"coordinator,omitempty"`
+	// Worktree, Branch and Backend say where an agent started in an Issue worktree works: the worktree folder, its branch and the
+	// backend that made it (git); "" for an agent in the shared checkout and in an entry written before they were kept.
+	Worktree string `json:"worktree,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	Backend  string `json:"backend,omitempty"`
 }
 
 // MessageFromActors is the actors in MessageFrom, none for ""; a zero or legacy entry takes messages from its own actor only.
@@ -104,6 +109,10 @@ type StartAgent struct {
 	Coordinating bool
 	// Role carries what the prompt says of the team: the parent's ref for a child, the children and the limit for the coordinator.
 	Role TeamRole
+	// Worktree starts the agent in the Issue worktree, making it on the first start. WorkBranch is the Issue's `work.branch` as the Pane last
+	// read it, "" when it has none.
+	Worktree   bool
+	WorkBranch string
 }
 
 func (StartAgent) cmd() {}
@@ -153,7 +162,7 @@ func IssueRefusal(issue Issue, action Action) string {
 		return ""
 	}
 	switch action {
-	case OpenAgentCardAction, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardTeam:
+	case OpenAgentCardAction, AgentCardSplit, AgentCardTab, AgentCardNewBackground, AgentCardWorktreeSplit, AgentCardWorktreeTab, AgentCardWorktreeBackground, AgentCardTeam:
 		return ClosedIssueRefusal
 	case OpenClose:
 		return ClosedAlreadyRefusal
@@ -185,7 +194,9 @@ func openAgent(m Model) (Model, []Cmd) {
 	return m, append([]Cmd{ask}, sessions...)
 }
 
-func startAgent(m Model, action Action, placement AgentPlacement) (Model, []Cmd) {
+// startAgent starts an agent on the Agent card's Issue; worktree starts it in the Issue worktree, with the Issue's work.branch as the
+// Pane last read it.
+func startAgent(m Model, action Action, placement AgentPlacement, worktree bool) (Model, []Cmd) {
 	reason := m.AgentCardUnavailable(action)
 	notice := m.agentCardNotice(action, reason)
 	issue := m.issueByUID(m.AgentCard.IssueUID)
@@ -195,6 +206,10 @@ func startAgent(m Model, action Action, placement AgentPlacement) (Model, []Cmd)
 	}
 	cmd := StartAgent{Placement: placement, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
 		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
+	if worktree {
+		cmd.Worktree = true
+		cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
+	}
 	if m.Bound && issue.ProjectID == m.Project.ID {
 		cmd.Workspace = m.Workspace
 	}
@@ -208,7 +223,11 @@ func agentStarted(m Model, msg AgentStarted) Model {
 	}
 	m = m.mapStarted(msg.Entry)
 	_, where := msg.Placement.words()
-	text := fmt.Sprintf("Started an agent on %s in %s.", m.RefOf(msg.IssueRef), where)
+	text := fmt.Sprintf("Started an agent on %s in %s", m.RefOf(msg.IssueRef), where)
+	if msg.Entry.Branch != "" {
+		text += ", in worktree " + msg.Entry.Branch
+	}
+	text += "."
 	if msg.Note != "" {
 		return m.say(text + " " + noteSentence(msg.Note))
 	}
