@@ -6,6 +6,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Changed
 
+#### Issues and Pages
+
+- `O` in the nested Issue list cycles the order of a parent's children through temporal, topological and priority, and says which it is ("Graph order is priority.").
+  - Priority order lists P0 first and Issues without a priority last; Issues of equal priority stay in temporal order.
+
 #### Agents
 
 - The `kata` agent skill tells an agent how to work a Project's ready queue: it builds the queue from `kata ready --unowned` plus `kata ready --owner <actor>`, resumes an Issue whose agent went quiet ("claim expired without hand-off"), and leaves every other `needs-human` or `stuck` hand-off to its person.

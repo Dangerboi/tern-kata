@@ -67,8 +67,12 @@ func TestGraphOrderTogglesBetweenCreationAndBlockingOrder(t *testing.T) {
 				t.Fatalf("after o: %q, notice %q, want %q", got, s.Model.Notice, tt.topological)
 			}
 			s = feed(t, s, key("o")).State
+			if got := drawnOrder(t, s, all...); got != "abcde" || s.Model.Notice != "Graph order is priority." {
+				t.Fatalf("after o again (priority, none set): %q, notice %q", got, s.Model.Notice)
+			}
+			s = feed(t, s, key("o")).State
 			if got := drawnOrder(t, s, all...); got != "abcde" || s.Model.Notice != "Graph order is temporal." {
-				t.Fatalf("after o again: %q, notice %q", got, s.Model.Notice)
+				t.Fatalf("after o a third time: %q, notice %q", got, s.Model.Notice)
 			}
 		})
 	}
@@ -78,13 +82,27 @@ func TestGraphOrderDoesNothingOutsideTheNestedList(t *testing.T) {
 	links := [][2]string{{"e", "a"}}
 	all := []string{"a", "b", "c", "d", "e"}
 	flat := feed(t, siblingsPane(t, links...), key("v"), key("o")).State
-	if flat.Model.GraphOrder || flat.Model.Notice != "" {
+	if flat.Model.GraphOrder != model.GraphTemporal || flat.Model.Notice != "" {
 		t.Fatalf("flat list: order %v, notice %q", flat.Model.GraphOrder, flat.Model.Notice)
 	}
 	nested := siblingsPane(t, links...)
 	nested.Model.Focus = model.ColumnDetail
 	detail := feed(t, nested, key("o")).State
-	if detail.Model.GraphOrder || detail.Model.Notice != "" || drawnOrder(t, detail, all...) != "abcde" {
+	if detail.Model.GraphOrder != model.GraphTemporal || detail.Model.Notice != "" || drawnOrder(t, detail, all...) != "abcde" {
 		t.Fatalf("detail column: order %v, notice %q, drawn %q", detail.Model.GraphOrder, detail.Model.Notice, drawnOrder(t, detail, all...))
+	}
+}
+
+func TestGraphOrderPriorityPutsP0FirstAndUnsetLastKeepingTemporalTies(t *testing.T) {
+	s := siblingsPane(t)
+	prio := map[string]int64{"b": 2, "c": 0, "d": 2, "e": 1}
+	for i := range s.Model.Issues {
+		if p, ok := prio[s.Model.Issues[i].UID]; ok {
+			s.Model.Issues[i].Priority = &p
+		}
+	}
+	s = feed(t, s, key("o"), key("o")).State
+	if got := drawnOrder(t, s, "a", "b", "c", "d", "e"); got != "cebda" || s.Model.Notice != "Graph order is priority." {
+		t.Fatalf("priority order %q, notice %q", got, s.Model.Notice)
 	}
 }
