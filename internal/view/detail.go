@@ -401,7 +401,7 @@ func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
 	}
 	created := []ui.Span{timeSpan(m.DetailTime(issue.CreatedAt))}
 	if issue.Author != "" {
-		created = append([]ui.Span{{T: issue.Author}, {T: " · ", S: "muted"}}, created...)
+		created = append([]ui.Span{{T: model.ActorName(issue.Author)}, {T: " · ", S: "muted"}}, created...)
 	}
 	right = append(right,
 		fact("Created", ui.Text{Common: ui.Common{Key: "v"}, Spans: created}),
