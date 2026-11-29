@@ -18,9 +18,9 @@ func (m Model) OwnerText(owner *string, expires *time.Time, now time.Time) Owner
 		return OwnerText{}
 	}
 	if expires == nil {
-		return OwnerText{Name: *owner}
+		return OwnerText{Name: ActorName(*owner)}
 	}
-	return OwnerText{Name: *owner, Until: " until " + m.Calendar.Read(*expires, now)}
+	return OwnerText{Name: ActorName(*owner), Until: " until " + m.Calendar.Read(*expires, now)}
 }
 
 // None is the one "no value" glyph, an em dash.

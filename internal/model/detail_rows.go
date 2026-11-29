@@ -192,7 +192,7 @@ func (m Model) LinkGroupCount(relation string) int {
 }
 
 func (m Model) commentItem(comment Comment) DetailItem {
-	row := DetailRow{Key: comment.UID, Author: comment.Author, Time: m.DetailTime(comment.CreatedAt), Body: comment.Body,
+	row := DetailRow{Key: comment.UID, Author: ActorName(comment.Author), Time: m.DetailTime(comment.CreatedAt), Body: comment.Body,
 		Creation: comment.Attribution.Line(comment.Author)}
 	item := DetailItem{Kind: RowComment, Key: row.Key}
 	if n := len(comment.Backlinks); n == 1 {
