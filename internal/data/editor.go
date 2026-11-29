@@ -4,20 +4,71 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
 )
+
+// contentRevisionFloor is the first kata daemon that refuses an edit made against an old title or body (API 0.53.0); older
+// daemons reject the field, so they keep the check-then-write.
+const contentRevisionFloor = "v0.24.0"
+
+// contentGuard is the revision an edit of the title or body names, or nil for a daemon that does not take one.
+func (c *Client) contentGuard(revision int64) *int64 {
+	if !c.atLeast(contentRevisionFloor) {
+		return nil
+	}
+	return &revision
+}
+
+// revisionConflict reports kata's refusal of an edit made against a title or body that has since changed.
+func revisionConflict(err error) bool {
+	return client.StatusCode(err) == http.StatusPreconditionFailed && daemonCode(err) == "revision_conflict"
+}
+
+// contentRetries is how many times an edit refused for a moved content revision is read and written again while only the other
+// part of the content (the title) moved.
+const contentRetries = 3
+
+// errIssueKeptChanging is the end of the retries when only the title kept moving: nothing was written, and the body is still what
+// the caller read, so it is not a body conflict.
+var errIssueKeptChanging = errors.New("the Issue kept changing while its text was being written; nothing was saved, try again")
+
+// editWhileBodyIs runs edit at the content revision the caller read. kata's content revision moves on a title edit as well as a
+// body edit, so a refusal is read again: while the body is still body, edit runs once more at the new revision, up to
+// contentRetries times. A body that changed ends as the revision conflict; a title that kept changing through every attempt ends
+// as errIssueKeptChanging. A failed re-read is a localFailure: the refused write stored nothing.
+func (c *Client) editWhileBodyIs(ctx context.Context, projectID int64, uid, body string, revision int64, edit func(revision int64) (*g.EditIssueResp, error)) (*g.EditIssueResp, error) {
+	r, err := edit(revision)
+	for retry := 0; revisionConflict(err); retry++ {
+		now, readErr := c.showIssue(ctx, projectID, uid)
+		if readErr != nil {
+			return nil, localFailure{readErr}
+		}
+		if now.Issue.Body != body {
+			break
+		}
+		if retry == contentRetries {
+			return nil, localFailure{errIssueKeptChanging}
+		}
+		r, err = edit(now.Issue.ContentRevision)
+	}
+	return r, err
+}
 
 // SaveDraft is a Guarded write: it conflicts only when the Issue's text differs from the text the
 // Draft started against, and then reports a DraftConflict, not an error. A revision that moved for
 // any other reason (owner, status, claim, expiry) does not matter.
 func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg, error) {
-	current, err := c.ShowIssueWithResponse(ctx, &g.ShowIssueRequestOptions{PathParams: &g.ShowIssuePath{ProjectID: cmd.ProjectID, Ref: cmd.UID}})
+	current, err := c.showIssue(ctx, cmd.ProjectID, cmd.UID)
 	if err != nil {
 		return nil, daemonError(err)
 	}
-	if current.JSON200.Issue.Body != cmd.BaseText {
+	// shortcut: on kata v0.21 to v0.23 this is check-then-write, so a body edit landing between this check and the write is
+	// overwritten (their edit-issue takes no content revision); v0.24 and later refuse the write instead (see editWhileBodyIs).
+	if current.Issue.Body != cmd.BaseText {
 		return c.draftConflict(ctx, cmd.UID)
 	}
 	actor := cmd.Actor
@@ -25,7 +76,6 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 	if !cmd.Comment {
 		done = c.recorder(ctx, model.UndoBody, cmd.ProjectID, cmd.UID, cmd.Actor)
 	}
-	// shortcut: check-then-write races (kata v0.20 honours no revision precondition on edits or comments); upgrade when it does.
 	var werr error
 	var record model.WriteRecord
 	if cmd.Comment {
@@ -39,13 +89,26 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 		}
 		_, werr = c.CreateCommentWithResponse(ctx, &g.CreateCommentRequestOptions{PathParams: &g.CreateCommentPath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: body, Header: &g.CreateCommentHeaders{IdempotencyKey: idempotencyKey(cmd.Key)}})
 	} else {
+		edit := func(revision int64) (*g.EditIssueResp, error) {
+			return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
+		}
 		var edited *g.EditIssueResp
-		edited, werr = c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor}})
+		edited, werr = c.editWhileBodyIs(ctx, cmd.ProjectID, cmd.UID, cmd.BaseText, current.Issue.ContentRevision, edit)
+		if revisionConflict(werr) {
+			return c.draftConflict(ctx, cmd.UID)
+		}
 		var res issueWrite
 		if werr == nil {
 			res = written(edited.JSON200.Changed, edited.JSON200.Issue, nil)
 		}
-		record = done(res, ambiguousWrite(werr))
+		// A daemon that guards the content revision writes only over the text the Draft started against, so an undo restores that
+		// text. An older daemon checks and then writes: the text can change between the check and the read the entry is made
+		// from, just before the write, so there an undo restores the text that read saw.
+		record = done(res, ambiguousWrite(werr), func(entry *model.UndoEntry) {
+			if c.atLeast(contentRevisionFloor) {
+				entry.Before.Body = cmd.BaseText
+			}
+		})
 	}
 	if cmd.ReplyTo != "" && daemonCode(werr) == "duplicate_reply" {
 		// kata's hint names the CLI's --force; the card offers Send anyway instead.

@@ -22,6 +22,7 @@ func TestCreationLine(t *testing.T) {
 		{"legacy by the author keeps the teammate", model.Attribution{Verification: "legacy", Source: "fallback", Teammate: "bot"}, "source: fallback / bot"},
 		{"legacy teammate falls back to the author", model.Attribution{Verification: "legacy", Teammate: "bot"}, "source: fallback / bot"},
 		{"legacy by another actor names it", model.Attribution{Verification: "legacy", Accountable: "alice", Source: "agent"}, "source: agent"},
+		{"federated names drop their suffix", model.Attribution{Verification: "verified", Accountable: "alice [member:0123abcd-0123-4abc-8abc-0123456789ab; enrollment:0123abcd-0123-4abc-8abc-0123456789ab]", Source: "fallback [service-account:0123abcd-0123-4abc-8abc-0123456789ab; token:0123abcd-0123-4abc-8abc-0123456789ab]"}, "creation: verified · accountable: alice · source: fallback"},
 		{"unknown reads legacy", model.Attribution{Verification: "weird", Source: "fallback"}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

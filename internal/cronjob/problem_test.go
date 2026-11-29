@@ -31,7 +31,7 @@ func TestProblem(t *testing.T) {
 		name   string
 		job    cronjob.Job
 		want   string
-		prefix bool // want is the start of the reason: the rest is the parser's own complaint
+		prefix bool // want is the start of the reason: the rest is the complaint of Cron or Interval
 	}{
 		{"a clean execute job", prompt(job(cronjob.ActionExecute, perRun(), hourly)), "", false},
 		{"a clean execute Workflow job", withWorkflow(job(cronjob.ActionExecute, perRun(), hourly)), "", false},
@@ -40,6 +40,9 @@ func TestProblem(t *testing.T) {
 		{"a cron expression that does not parse", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "nope"})), unschedulable, true},
 		{"a cron directive naming another zone than the timezone", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Timezone: "Europe/Berlin"})), "its cron expression names zone Asia/Tokyo but the trigger's timezone is Europe/Berlin", false},
 		{"a cron directive agreeing with the timezone", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Europe/Berlin 0 7 * * *", Timezone: "Europe/Berlin"})), "", false},
+		{"a cron date the calendar lacks", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 0 30 2 *"})), unschedulable + "cron expression never fires: its day of month does not occur in its months", false},
+		{"a dormant cron descriptor", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "@manual"})), unschedulable + "cron expression never fires", false},
+		{"a leap-day cron expression", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 0 29 2 *"})), "", false},
 		{"an interval outside kata's bounds", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerInterval})), unschedulable, true},
 		{"an interval with no creation time to count from", withoutCreation(prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 60}))), unschedulable + "it has no creation time to count from", false},
 		{"a once trigger without an RFC3339 instant", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerOnce, At: "tomorrow"})), unschedulable + "once requires an RFC3339 instant", false},

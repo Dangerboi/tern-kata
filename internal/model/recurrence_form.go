@@ -224,7 +224,8 @@ var (
 	errRecurrenceChanged = errors.New("The schedule changed meanwhile; nothing was written. The card shows the current schedule.")
 )
 
-// localZone is the zone name kata stores for "the daemon's own zone"; the card cannot save it.
+// localZone is the zone name kata stores for "the daemon's own zone"; the Pane's cards refuse it when it is typed in, though the
+// Job card sends a stored one back unchanged for a trigger kind with no zone field.
 const localZone = "Local"
 
 // realZone is zone, or fallback when zone is Local: kata reads Local in the daemon's zone, not the Pane's.

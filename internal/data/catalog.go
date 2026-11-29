@@ -37,7 +37,7 @@ func canonicalURL(raw string) string {
 }
 
 // shortcut: kata's client lists the catalog (client.DaemonCatalog) and connects a local entry by name (client.Discover) but exposes no entry's url, token_env,
-// inline token, allow_insecure, home or instance_uid, and no [tui] preferences. tern-kata needs those to set a started agent's environment
+// inline token, token_file, allow_insecure, home or instance_uid, and no [tui] preferences. tern-kata needs those to set a started agent's environment
 // (agent_route.go), to reach a remote entry or federation hub with only its own token (catalog_connect.go, federation*.go; kata's Discover would let KATA_AUTH_TOKEN replace a remote entry's token) and name it in a join, to tell which entry a connection is (gateway.go) and for
 // [tui].confirm_quit (cmd/tern-kata/main.go), so this reads <KATA_HOME>/config.toml itself for them; delete this file once pkg/client does.
 
@@ -50,13 +50,22 @@ type CatalogEntry struct {
 	Home          string
 	InstanceUID   string
 	InlineToken   string
+	TokenFile     string
 }
 
-// Token returns the bearer token the entry carries: its inline token, else what its token_env variable holds; an entry with
-// neither has none.
+// Token returns the bearer token the entry carries, chosen as kata chooses: its inline token, else the file token_file names,
+// else what its token_env variable holds; an entry with none has none. A selected file or variable that cannot be read is an error
+// and never falls through to the next source.
 func (e CatalogEntry) Token() (string, error) {
 	if e.InlineToken != "" {
 		return e.InlineToken, nil
+	}
+	if e.TokenFile != "" {
+		token, err := readTokenFile(e.TokenFile)
+		if err != nil {
+			return "", fmt.Errorf("daemon %q: %w", e.Name, err)
+		}
+		return token, nil
 	}
 	if e.TokenEnv == "" {
 		return "", nil
@@ -68,8 +77,10 @@ func (e CatalogEntry) Token() (string, error) {
 	return token, nil
 }
 
-// hasToken says the entry names a token, inline or through token_env, which Token sends.
-func (e CatalogEntry) hasToken() bool { return e.InlineToken != "" || e.TokenEnv != "" }
+// hasToken says the entry names a token, inline, in a file or through token_env, which Token sends.
+func (e CatalogEntry) hasToken() bool {
+	return e.InlineToken != "" || e.TokenFile != "" || e.TokenEnv != ""
+}
 
 type Catalog struct {
 	Active  string
@@ -97,6 +108,7 @@ type catalogFile struct {
 		InstanceUID   string `toml:"instance_uid"`
 		Token         string `toml:"token"`
 		TokenEnv      string `toml:"token_env"`
+		TokenFile     string `toml:"token_file"`
 		AllowInsecure bool   `toml:"allow_insecure"`
 	} `toml:"daemon"`
 }
@@ -155,11 +167,11 @@ func parseCatalog(path string, raw []byte) (Catalog, error) {
 	seen := map[string]bool{}
 	for _, d := range f.Daemons {
 		e := CatalogEntry{
-			Name: strings.TrimSpace(d.Name), URL: strings.TrimSpace(d.URL), TokenEnv: strings.TrimSpace(d.TokenEnv), InlineToken: strings.TrimSpace(d.Token),
+			Name: strings.TrimSpace(d.Name), URL: strings.TrimSpace(d.URL), TokenEnv: strings.TrimSpace(d.TokenEnv), InlineToken: strings.TrimSpace(d.Token), TokenFile: strings.TrimSpace(d.TokenFile),
 			AllowInsecure: d.AllowInsecure, Local: d.Local,
 			Home: strings.TrimSpace(d.Home), InstanceUID: strings.TrimSpace(d.InstanceUID),
 		}
-		if err := validateCatalogEntry(&e, strings.TrimSpace(d.Token) != "", seen); err != nil {
+		if err := validateCatalogEntry(&e, seen); err != nil {
 			return Catalog{}, fmt.Errorf("%s: %w", path, err)
 		}
 		seen[e.Name] = true
@@ -171,7 +183,7 @@ func parseCatalog(path string, raw []byte) (Catalog, error) {
 	return cat, nil
 }
 
-func validateCatalogEntry(e *CatalogEntry, inlineToken bool, seen map[string]bool) error {
+func validateCatalogEntry(e *CatalogEntry, seen map[string]bool) error {
 	switch {
 	case e.Name == "":
 		return errors.New("daemon: name is required")
@@ -179,8 +191,6 @@ func validateCatalogEntry(e *CatalogEntry, inlineToken bool, seen map[string]boo
 		return fmt.Errorf("daemon: duplicate daemon name %q", e.Name)
 	case e.Local == (e.URL != ""):
 		return fmt.Errorf("daemon %q: exactly one of local or url is required", e.Name)
-	case inlineToken && e.TokenEnv != "":
-		return fmt.Errorf("daemon %q: token and token_env are mutually exclusive", e.Name)
 	}
 	if e.Home == "" && e.InstanceUID == "" {
 		return nil

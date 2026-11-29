@@ -297,11 +297,13 @@ func (w *Worker) follow(ctx context.Context, ps *projectState) {
 		}, func(e Event) {
 			delivered = true
 			cursor = max(cursor, e.ID)
-			if strings.HasPrefix(e.Type, "issue.") {
+			// An event with no type is a frame kata's client skipped for its size: it may have been any change.
+			unknown := e.Type == ""
+			if unknown || strings.HasPrefix(e.Type, "issue.") {
 				ps.datesDirty.Store(true)
 				poke(ps.issueKick)
 			}
-			if strings.HasPrefix(e.Type, "cron.job.") || strings.HasPrefix(e.Type, "cron.workflow.") {
+			if unknown || strings.HasPrefix(e.Type, "cron.job.") || strings.HasPrefix(e.Type, "cron.workflow.") {
 				w.writeCursor(ps.project.UID, cursor)
 				poke(ps.wake)
 			}

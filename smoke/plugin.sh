@@ -135,7 +135,7 @@ pass_env_to_shells
 # q asks "Quit tern-kata?" unless kata's [tui] confirm_quit is false: the steps quit with one key.
 mkdir -p "$KATA_HOME"
 printf '[tui]\nconfirm_quit = false\n' >"$KATA_HOME/config.toml"
-kata daemon start
+kata_daemon_start
 kata --workspace "$tmp/workspace" init --project smoke --json
 kata --workspace "$tmp/workspace" create 'Plugin first Issue' --body 'Plugin first body' --json >"$tmp/first.json"
 kata --workspace "$tmp/workspace" create 'Plugin second Issue' --body 'Plugin second body' --json >"$tmp/second.json"

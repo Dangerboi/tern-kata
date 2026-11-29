@@ -64,7 +64,7 @@ func (m Model) historyRow(event Event) DetailRow {
 	case "issue.comment_edited":
 		verb, object = "edited", "a comment"
 	case "issue.assigned":
-		verb, object = "assigned", "to "+payload.text("owner")
+		verb, object = "assigned", "to "+ActorName(payload.text("owner"))
 	case "issue.unassigned":
 		verb = "unassigned"
 	case "issue.closed":
@@ -105,7 +105,7 @@ func (m Model) historyRow(event Event) DetailRow {
 		verb = strings.NewReplacer(".", " ", "_", " ").Replace(strings.TrimPrefix(event.Type, "issue."))
 	}
 	row := DetailRow{
-		Key: event.UID, Type: event.Type, Author: event.Actor, Time: m.DetailTime(event.CreatedAt), Message: message, Evidence: evidence,
+		Key: event.UID, Type: event.Type, Author: ActorName(event.Actor), Time: m.DetailTime(event.CreatedAt), Message: message, Evidence: evidence,
 		History: &HistorySentence{Verb: verb, Object: object, Tone: tone},
 	}
 	if strings.HasPrefix(event.Type, "issue.link") || strings.HasPrefix(event.Type, "issue.unlink") {
@@ -151,7 +151,7 @@ func closeTone(code string) VerbTone {
 
 // assignmentRenewed and assignmentExpired word the timed-assignment events as kata tui does, with the time as the payload has it.
 func assignmentRenewed(p payloadMap) string {
-	owner, until := p.text("owner"), p.text("assignment_expires_on")
+	owner, until := ActorName(p.text("owner")), p.text("assignment_expires_on")
 	switch {
 	case owner != "" && until != "":
 		return "renewed assignment for " + owner + " until " + until
@@ -162,7 +162,7 @@ func assignmentRenewed(p payloadMap) string {
 }
 
 func assignmentExpired(p payloadMap) string {
-	owner, at := p.text("previous_owner"), p.text("assignment_expires_on")
+	owner, at := ActorName(p.text("previous_owner")), p.text("assignment_expires_on")
 	switch {
 	case owner != "" && at != "":
 		return "assignment for " + owner + " expired at " + at

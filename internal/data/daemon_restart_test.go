@@ -1,12 +1,17 @@
 package data
 
 import (
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
 // restartFixture is a connected local daemon and a fake kata on PATH that records its arguments and KATA_HOME and then runs script.
@@ -114,5 +119,106 @@ func TestRestartDaemonRefusesARemoteDaemonAndRunsNothing(t *testing.T) {
 	}
 	if _, statErr := os.Stat(f.log + ".args"); statErr == nil {
 		t.Error("kata ran for a remote daemon")
+	}
+}
+
+// restartRoute is a daemon of the given version answering POST /api/v1/embeddings/local/restart with code and body, counting those
+// requests, and a fake kata on PATH that records whether it ran.
+func restartRoute(t *testing.T, version string, code int, body map[string]any) (*restartFixture, *atomic.Int32) {
+	t.Helper()
+	f := newRestartFixture(t, false, "exit 0\n")
+	hits := new(atomic.Int32)
+	server := startKata(t, version)
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/embeddings/local/restart" || r.Method != http.MethodPost {
+			return false
+		}
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(body)
+		return true
+	}
+	server.intercept.Store(&hook)
+	f.g = newGateway(t, newLocator(server.target()))
+	return f, hits
+}
+
+func TestRestartThroughTheRouteDoesNotRunKata(t *testing.T) {
+	f, hits := restartRoute(t, "0.24.0", http.StatusAccepted, map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+	done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true, Connection: 3}))
+	if done.Err != nil || done.Connection != 3 || hits.Load() != 1 {
+		t.Fatalf("answer %+v after %d POSTs, want success for connection 3 after one", done, hits.Load())
+	}
+	if _, err := os.Stat(f.log + ".args"); err == nil {
+		t.Error("kata ran although the route restarted the daemon")
+	}
+}
+
+func TestRestartThroughTheRouteSaysWhatEachRefusalMeans(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code int
+		want string
+	}{
+		"403": {http.StatusForbidden, "this account is not a daemon administrator, so it may not restart the daemon (kata: nope)"},
+		"404": {http.StatusNotFound, "this daemon has no search by meaning setup to restart for (kata: nope)"},
+		"409": {http.StatusConflict, "nope"},
+	} {
+		f, _ := restartRoute(t, "0.24.0", tc.code, map[string]any{"status": tc.code, "error": map[string]any{"code": "x", "message": "nope"}})
+		done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true}))
+		if done.Err == nil || done.Err.Error() != tc.want {
+			t.Errorf("%s: error %v, want %q", name, done.Err, tc.want)
+		}
+	}
+}
+
+func TestRestartAskedForTheRouteOfAnOlderDaemonRunsKata(t *testing.T) {
+	f, hits := restartRoute(t, "0.23.0", http.StatusAccepted, map[string]any{})
+	done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true}))
+	if done.Err != nil || hits.Load() != 0 {
+		t.Fatalf("answer %+v after %d POSTs, want success without the route", done, hits.Load())
+	}
+	if got := f.logged(t, ".args"); got != "daemon restart\n" {
+		t.Errorf("kata ran with %q, want `daemon restart`", got)
+	}
+}
+
+func TestRestartWithoutTheRouteRunsKataEvenOnANewDaemon(t *testing.T) {
+	f, hits := restartRoute(t, "0.24.0", http.StatusAccepted, map[string]any{})
+	done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: t.TempDir()}))
+	if done.Err != nil || hits.Load() != 0 || f.logged(t, ".args") != "daemon restart\n" {
+		t.Fatalf("answer %+v after %d POSTs, want `kata daemon restart` and no route", done, hits.Load())
+	}
+}
+
+// A status read right after the restart's 202 that kata answers with an error envelope reaches the Pane as that error, carrying
+// kata's own words, so the Pane shows the reason rather than a bare failure.
+func TestAStatusReadAnsweredWithAnErrorEnvelopeAfterTheRestartCarriesKatasMessage(t *testing.T) {
+	f := newRestartFixture(t, false, "exit 0\n")
+	server := startKata(t, "0.24.0")
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/embeddings/local/restart" && r.URL.Path != "/api/v1/embeddings/local" {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+			return true
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 503, "error": map[string]any{"code": "unavailable", "message": "the daemon is still starting"}})
+		return true
+	}
+	server.intercept.Store(&hook)
+	f.g = newGateway(t, newLocator(server.target()))
+	workspace := t.TempDir()
+
+	if done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: workspace, Route: true})); done.Err != nil {
+		t.Fatalf("restart answered %v, want success", done.Err)
+	}
+	loaded := as[model.EmbeddingsStatusLoaded](t, run(t, f.g, model.LoadEmbeddingsStatus{Workspace: workspace, Request: 5}))
+	if loaded.Err == nil || loaded.Err.Error() != "the daemon is still starting" || loaded.Request != 5 {
+		t.Fatalf("status read %+v, want kata's error line for request 5", loaded)
 	}
 }

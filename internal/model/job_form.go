@@ -316,27 +316,72 @@ var cronJobTrigger = jobTrigger{
 	id: cronjob.TriggerCron, label: "Cron expression", fields: []Field{JobFieldCron, JobFieldZone},
 	load: func(f *JobFormState, t cronjob.Trigger) { f.Zone, f.Cron = cronjob.Zone(t.Cron, t.Timezone) },
 	build: func(f JobFormState) (cronjob.Trigger, error) {
-		expression, zone := strings.TrimSpace(f.Cron), strings.TrimSpace(f.Zone)
+		expression := strings.TrimSpace(f.Cron)
+		zone, err := triggerZone(strings.TrimSpace(f.Zone))
+		if err != nil {
+			return cronjob.Trigger{}, err
+		}
 		switch {
 		case expression == "":
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "enter 5 fields like 0 9 * * 1-5, or a descriptor like @daily.")
 		case strings.HasPrefix(expression, "TZ=") || strings.HasPrefix(expression, "CRON_TZ="):
-			return cronjob.Trigger{}, fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
+			return cronjob.Trigger{}, prefixedCronError(expression, zone)
 		case strings.HasPrefix(expression, "@every"):
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "use the Interval trigger instead of @every.")
 		}
-		if zone == "" {
-			zone = "UTC"
-		}
-		if _, err := time.LoadLocation(zone); err != nil || zone == "Local" {
-			return cronjob.Trigger{}, fieldError(JobFieldZone, "unknown time zone %q; use an IANA name like Europe/Berlin or UTC.", zone)
-		}
 		t := cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: expression, Timezone: zone}
 		if _, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{}); err != nil {
-			return cronjob.Trigger{}, fieldError(JobFieldCron, "%q is not a valid expression; use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression)
+			return cronjob.Trigger{}, cronExpressionError(expression, err)
 		}
 		return t, nil
 	},
+}
+
+// triggerZone is the Time zone field's zone, UTC when blank, or the refusal of one that is not an IANA name. kata checks the
+// trigger's zone before it reads the expression.
+func triggerZone(field string) (string, error) {
+	if field == "" {
+		return "UTC", nil
+	}
+	if _, err := time.LoadLocation(field); err != nil || field == localZone {
+		return "", fieldError(JobFieldZone, "unknown time zone %q; use an IANA name like Europe/Berlin or UTC.", field)
+	}
+	return field, nil
+}
+
+// prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix, in kata's order after the Time zone
+// field's own validity: the prefix's zone, which the card never accepts as Local, and whether the expression ever fires, in
+// kata's words, which do not depend on the zone. Only then does the worker's own rule apply, which sets aside a job whose prefix
+// names another zone than the one the card saves. zone is the Time zone field's, already checked.
+func prefixedCronError(expression, zone string) error {
+	if prefix, _ := cronjob.Zone(expression, ""); prefix == localZone {
+		return fieldError(JobFieldCron, "%q: unknown time zone %q.", expression, localZone)
+	}
+	if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
+		return cronExpressionError(expression, err)
+	}
+	if _, err := cronjob.Cron(expression, zone, time.Time{}); err != nil {
+		if _, conflict := errors.AsType[*cronjob.ZoneConflictError](err); conflict {
+			return fieldError(JobFieldCron, "%q: %s.", expression, err)
+		}
+	}
+	return fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
+}
+
+// cronExpressionError words a refusal of a cron expression: a zone that does not load, kata's own reason when it never fires or
+// already carries a hint for the syntax, else why it does not parse with the card's own advice.
+func cronExpressionError(expression string, err error) error {
+	zone, isZone := errors.AsType[*cronjob.ZoneError](err)
+	parse, isParse := errors.AsType[*cronjob.ExpressionError](err)
+	switch {
+	case isZone:
+		return fieldError(JobFieldCron, "%q: %s.", expression, zone)
+	case !isParse:
+		return fieldError(JobFieldCron, "%q: %s.", expression, err)
+	case parse.Hinted:
+		return fieldError(JobFieldCron, "%q: %s.", expression, parse.Detail)
+	}
+	return fieldError(JobFieldCron, "%q is not a valid expression (%s); use 5 fields like 0 9 * * 1-5, or a descriptor like @daily.", expression, parse.Detail)
 }
 
 var intervalJobTrigger = jobTrigger{

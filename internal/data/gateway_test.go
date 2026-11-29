@@ -610,6 +610,76 @@ func TestGatewayDraftTextConflicts(t *testing.T) {
 	}
 }
 
+// rivalPatchOnce runs rival just before the daemon sees the next Issue edit, as another writer landing between a read and a write.
+func (s *kataServer) rivalPatchOnce(t testing.TB, rival func()) {
+	t.Helper()
+	var fired atomic.Bool
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPatch && fired.CompareAndSwap(false, true) {
+			s.intercept.Store(nil)
+			rival()
+		}
+		return false
+	}
+	s.intercept.Store(&hook)
+	t.Cleanup(func() { s.intercept.Store(nil) })
+}
+
+func TestGatewayDraftSaveConflictsWhenTheBodyChangesBetweenReadAndWrite(t *testing.T) {
+	kata := startKata(t, "0.24.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace, demo := project(t, gateway, "demo")
+	uid := createIssue(t, gateway, workspace, demo, "Raced")
+	base := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue.Body
+
+	kata.rivalPatchOnce(t, func() {
+		if _, err := kata.target().Client.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(demo.ID), Ref: uid}, Body: &g.EditIssueBody{Body: ptr("theirs"), Actor: ptr("rival")}}); err != nil {
+			t.Error(err)
+		}
+	})
+	conflict := as[model.DraftConflict](t, run(t, gateway, model.SaveDraft{Workspace: workspace, UID: uid, ProjectID: demo.ID, BaseText: base, Text: "mine", Actor: "tester"}))
+	if conflict.UID != uid || conflict.Issue.Body != "theirs" {
+		t.Fatalf("conflict %+v, want the rival's body kept", conflict)
+	}
+}
+
+func TestGatewayDraftSaveGoesThroughWhenOnlyTheTitleChangesBetweenReadAndWrite(t *testing.T) {
+	kata := startKata(t, "0.24.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace, demo := project(t, gateway, "demo")
+	uid := createIssue(t, gateway, workspace, demo, "Raced")
+	base := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue.Body
+
+	kata.rivalPatchOnce(t, func() {
+		if _, err := kata.target().Client.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(demo.ID), Ref: uid}, Body: &g.EditIssueBody{Title: ptr("Their title"), Actor: ptr("rival")}}); err != nil {
+			t.Error(err)
+		}
+	})
+	as[model.DraftSaved](t, run(t, gateway, model.SaveDraft{Workspace: workspace, UID: uid, ProjectID: demo.ID, BaseText: base, Text: "mine", Actor: "tester"}))
+	issue := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue
+	if issue.Body != "mine" || issue.Title != "Their title" {
+		t.Fatalf("issue body %q title %q, want the save written and the rival's title kept", issue.Body, issue.Title)
+	}
+}
+
+func TestGatewayDraftSaveOnAnOlderDaemonWritesAfterTheCheck(t *testing.T) {
+	kata := startKata(t, "0.23.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace, demo := project(t, gateway, "demo")
+	uid := createIssue(t, gateway, workspace, demo, "Raced")
+	base := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue.Body
+
+	kata.rivalPatchOnce(t, func() {
+		if _, err := kata.target().Client.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(demo.ID), Ref: uid}, Body: &g.EditIssueBody{Body: ptr("theirs"), Actor: ptr("rival")}}); err != nil {
+			t.Error(err)
+		}
+	})
+	as[model.DraftSaved](t, run(t, gateway, model.SaveDraft{Workspace: workspace, UID: uid, ProjectID: demo.ID, BaseText: base, Text: "mine", Actor: "tester"}))
+	if got := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue.Body; got != "mine" {
+		t.Fatalf("body %q, want the save as today", got)
+	}
+}
+
 func TestGatewayReportsDaemonErrorsInTheAskingMessage(t *testing.T) {
 	kata := startKata(t, "0.21.0")
 	gateway := newGateway(t, newLocator(kata.target()))

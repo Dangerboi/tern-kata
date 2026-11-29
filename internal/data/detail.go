@@ -64,69 +64,94 @@ func (c *Client) linkTitles(ctx context.Context, d *model.IssueDetailData) {
 	if d == nil || d.Issue == nil || len(d.Links) == 0 {
 		return
 	}
-	titles := map[string]string{}
-	previous := map[string]string{}
-	var stale []string
+	var uids []string
 	for _, l := range d.Links {
 		for _, uid := range []string{l.FromIssueUID, l.ToIssueUID} {
-			if uid == "" || uid == d.Issue.UID {
-				continue
+			if uid != "" && uid != d.Issue.UID {
+				uids = append(uids, uid)
 			}
-			if _, seen := titles[uid]; seen {
-				continue
-			}
-			v, ok := c.titles.Load(uid)
-			if ok {
-				cached := v.(cachedTitle)
-				titles[uid], previous[uid] = cached.title, cached.title
-				if time.Since(cached.at) < linkTitleTTL {
-					continue
-				}
-			} else {
-				titles[uid] = ""
-			}
-			stale = append(stale, uid)
 		}
 	}
-	if len(stale) > 0 {
-		budget, cancel := context.WithTimeout(ctx, linkTitleBudget)
-		defer cancel()
-		var mu sync.Mutex
-		var wg sync.WaitGroup
-		queue := make(chan string)
-		for range min(linkTitleWorkers, len(stale)) {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for uid := range queue {
-					r, err := c.ShowIssueByUIDWithResponse(budget, &g.ShowIssueByUIDRequestOptions{PathParams: &g.ShowIssueByUIDPath{UID: uid}})
-					if err != nil || r.JSON200 == nil {
-						if refused(err, r) && budget.Err() == nil {
-							c.titles.Store(uid, cachedTitle{title: previous[uid], at: time.Now()})
-						}
-						continue
-					}
-					c.titles.Store(uid, cachedTitle{title: r.JSON200.Issue.Title, at: time.Now()})
-					mu.Lock()
-					titles[uid] = r.JSON200.Issue.Title
-					mu.Unlock()
-				}
-			}()
-		}
-	feed:
-		for _, uid := range stale {
-			select {
-			case queue <- uid:
-			case <-budget.Done():
-				break feed
-			}
-		}
-		close(queue)
-		wg.Wait()
-	}
+	titles := c.issueTitles(ctx, uids, false)
 	for i := range d.Links {
 		d.Links[i].FromTitle, d.Links[i].ToTitle = titles[d.Links[i].FromIssueUID], titles[d.Links[i].ToIssueUID]
 	}
+}
+
+// issueTitles is the title of each Issue in uids, read through the title cache and a few reads at a time under one deadline: the
+// way every list of Issues that kata has no set read for gets its titles (a detail's Links, a page of Runs). An Issue that
+// cannot be read keeps the title it had, or none; one kata refuses (no access, or deleted when includeDeleted is false) keeps
+// that title for the cache period too, so a refresh does not ask for it again. includeDeleted reads a deleted Issue as well, and is
+// cached apart, since kata refuses a deleted Issue to a read that does not ask for it. A title is read again once it is linkTitleTTL
+// old; until a read succeeds (one fails, or the budget runs out first) the last title read stays, however old.
+func (c *Client) issueTitles(ctx context.Context, uids []string, includeDeleted bool) map[string]string {
+	titles := map[string]string{}
+	previous := map[string]string{}
+	key := func(uid string) string {
+		if includeDeleted {
+			return uid + "+deleted"
+		}
+		return uid
+	}
+	var stale []string
+	for _, uid := range uids {
+		if _, seen := titles[uid]; seen {
+			continue
+		}
+		v, ok := c.titles.Load(key(uid))
+		if ok {
+			cached := v.(cachedTitle)
+			titles[uid], previous[uid] = cached.title, cached.title
+			if time.Since(cached.at) < linkTitleTTL {
+				continue
+			}
+		} else {
+			titles[uid] = ""
+		}
+		stale = append(stale, uid)
+	}
+	if len(stale) == 0 {
+		return titles
+	}
+	var query *g.ShowIssueByUIDQuery
+	if includeDeleted {
+		query = &g.ShowIssueByUIDQuery{IncludeDeleted: &includeDeleted}
+	}
+	budget, cancel := context.WithTimeout(ctx, linkTitleBudget)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	queue := make(chan string)
+	for range min(linkTitleWorkers, len(stale)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for uid := range queue {
+				r, err := c.ShowIssueByUIDWithResponse(budget, &g.ShowIssueByUIDRequestOptions{PathParams: &g.ShowIssueByUIDPath{UID: uid}, Query: query})
+				if err != nil || r.JSON200 == nil {
+					if refused(err, r) && budget.Err() == nil {
+						c.titles.Store(key(uid), cachedTitle{title: previous[uid], at: time.Now()})
+					}
+					continue
+				}
+				c.titles.Store(key(uid), cachedTitle{title: r.JSON200.Issue.Title, at: time.Now()})
+				mu.Lock()
+				titles[uid] = r.JSON200.Issue.Title
+				mu.Unlock()
+			}
+		}()
+	}
+feed:
+	for _, uid := range stale {
+		select {
+		case queue <- uid:
+		case <-budget.Done():
+			break feed
+		}
+	}
+	close(queue)
+	wg.Wait()
+	return titles
 }
 
 // refused says kata answered the read of an Issue with a client error (deleted, no access), not that the daemon was busy or gone.

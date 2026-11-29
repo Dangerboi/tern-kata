@@ -9,7 +9,7 @@ import (
 
 // ResolveIssue is the UID of the Issue with shortID in the Project, by the lookup `--issue` and kata:// links use.
 func (c *Client) ResolveIssue(ctx context.Context, projectID int64, shortID string) (string, error) {
-	response, err := c.ResolveUIIssueReferenceWithResponse(ctx, &g.ResolveUIIssueReferenceRequestOptions{Query: &g.ResolveUIIssueReferenceQuery{ProjectID: projectID, Ref: shortID}})
+	response, err := c.ResolveUIIssueReferenceWithResponse(ctx, &g.ResolveUIIssueReferenceRequestOptions{Query: &g.ResolveUIIssueReferenceQuery{ProjectID: &projectID, Ref: shortID}})
 	if err != nil {
 		return "", daemonError(err)
 	}

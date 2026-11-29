@@ -426,7 +426,7 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 	}
 	created := m.Calendar.Read(job.CreatedAt, now)
 	if job.Author != "" {
-		created += " · " + job.Author
+		created += " · " + ActorName(job.Author)
 	}
 	add("Created", created)
 	add("Updated", m.Calendar.Read(job.UpdatedAt, now))

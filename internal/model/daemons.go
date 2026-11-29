@@ -12,7 +12,7 @@ type DaemonEntry struct {
 	Name string
 	// Endpoint is "local" for a local entry, else the host of the entry's url.
 	Endpoint string
-	// Token says the entry has a token (inline or by environment variable) and AllowInsecure that it allows an unencrypted url.
+	// Token says the entry has a token (inline, in a file or by environment variable) and AllowInsecure that it allows an unencrypted url.
 	Token, AllowInsecure bool
 	Current              bool
 	// URL is the remote entry's address, Local says a local entry, TokenEnv names the variable that holds its token and InlineToken
@@ -20,6 +20,8 @@ type DaemonEntry struct {
 	URL, TokenEnv string
 	Local         bool
 	InlineToken   bool
+	// TokenFile says its token is in a file its token_file names; the card keeps the line and the path is never read into the Pane.
+	TokenFile bool
 }
 
 // LoadDaemons asks for the catalog. Request numbers the asks: an answer to an older one is dropped. Workspace is the one whose

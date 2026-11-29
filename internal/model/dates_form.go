@@ -127,13 +127,27 @@ func datePreview(text, today string) string {
 	case day == "":
 		return "no date"
 	}
-	return DateWithWeekday(day)
+	// A readable form typed as the card shows it already says its weekday: nothing to repeat beside it.
+	if full := DateWithWeekday(day); strings.TrimSpace(text) != full {
+		return full
+	}
+	return ""
 }
 
-func dateDay(label, text, today string) (string, error) {
-	day, err := ParseDateInput(text, today)
+// zonedDatesFloor is the first kata daemon that stores a date or local time with a named zone for scheduled_on and deadline_on.
+const zonedDatesFloor = "v0.24.0"
+
+// dateDay is the day a date field's text stands for, or an error naming the field. A daemon older than kata v0.24 stores no zone,
+// so a zoned value is refused here, as it was before kata took one, instead of by that daemon's own words about scheduled_on.
+func (m Model) dateDay(label, text string) (string, error) {
+	day, err := ParseDateInput(text, m.Calendar.Date)
 	if err != nil {
 		return "", fmt.Errorf("%s %s", label, err.Error())
+	}
+	if _, zone := splitDateZone(day); zone != "" {
+		if DaemonOlderThan(m.Daemon.Version, zonedDatesFloor) {
+			return "", fmt.Errorf("%s must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is %s.", label, Semver(m.Daemon.Version))
+		}
 	}
 	return day, nil
 }
@@ -147,10 +161,24 @@ func dateSuffix(text, today string) string {
 		return ""
 	}
 	full := DateWithWeekday(day)
-	if strings.TrimSpace(text) == day {
+	switch strings.TrimSpace(text) {
+	case day:
 		return full[len(dayLayout)+1:]
+	case full:
+		return ""
 	}
 	return full
+}
+
+// dateField is what a date field holds for a stored value: a zoned value in its readable form ("2026-12-10 Thu 09:00
+// America/New_York"), every other value as stored.
+func dateField(stored string) string {
+	if _, zone := splitDateZone(stored); zone != "" {
+		if readable := DateWithWeekday(stored); readable != "" {
+			return readable
+		}
+	}
+	return stored
 }
 
 // DatesPreview is the muted text beside a field, as dateSuffix reads the field's text. A prefilled value kata holds in a form
@@ -160,6 +188,9 @@ func (m Model) DatesPreview(name Field) string {
 	text := f.Text.Of(name)
 	if suffix := dateSuffix(text, m.Calendar.Date); suffix != "" || text != f.Prefill.Of(name) || text == "" {
 		return suffix
+	}
+	if _, _, readable, err := readableDate(text); readable && err == nil {
+		return ""
 	}
 	if full := DateWithWeekday(text[:min(len(text), len(dayLayout))]); full != "" {
 		return full[len(dayLayout)+1:]
@@ -190,6 +221,7 @@ func openDates(m Model) Model {
 		if prefill == "" {
 			prefill = projected
 		}
+		prefill = dateField(prefill)
 		*f.Prefill.at(field), *f.Text.at(field) = prefill, prefill
 	}
 	m.DatesForm = f
@@ -198,7 +230,8 @@ func openDates(m Model) Model {
 
 // datesChanges reads the card into the keys a save writes; an unchanged field writes nothing, so a date kata holds with a time
 // stays as it is. An input that is not a date is refused with an error naming its field.
-func datesChanges(f DatesFormState, today string) ([]DateChange, error) {
+func (m Model) datesChanges(f DatesFormState) ([]DateChange, error) {
+	today := m.Calendar.Date
 	var changes []DateChange
 	for _, spec := range DatesFields {
 		name := spec.Name
@@ -206,11 +239,12 @@ func datesChanges(f DatesFormState, today string) ([]DateChange, error) {
 		if text == prefill {
 			continue
 		}
-		day, err := dateDay(DatesLabel(name), text, today)
+		day, err := m.dateDay(DatesLabel(name), text)
 		if err != nil {
 			return nil, err
 		}
-		if day == prefill || (day == "" && prefill == "") {
+		// The prefill may be a zoned value in its readable form: compare what each would store.
+		if stored, err := ParseDateInput(prefill, today); (err == nil && day == stored) || (day == "" && prefill == "") {
 			continue
 		}
 		changes = append(changes, DateChange{Key: datesKey(name), Label: DatesLabel(name), Value: day, Was: f.Held.Of(name)})
@@ -223,7 +257,7 @@ func submitDates(m Model) (Model, []Cmd) {
 	if f.refuseSubmit(m, "save", "the dates") {
 		return m, nil
 	}
-	changes, err := datesChanges(*f, m.Calendar.Date)
+	changes, err := m.datesChanges(*f)
 	if err != nil {
 		f.Err = err
 		return m, nil
@@ -251,7 +285,7 @@ func updateDates(m Model, msg DatesResultMsg) (Model, []Cmd) {
 		if errors.As(msg.Err, &conflict) {
 			for _, spec := range DatesFields {
 				if datesKey(spec.Name) == conflict.Key {
-					*f.Held.at(spec.Name), *f.Prefill.at(spec.Name), *f.Text.at(spec.Name) = conflict.Held, conflict.Shown, conflict.Shown
+					*f.Held.at(spec.Name), *f.Prefill.at(spec.Name), *f.Text.at(spec.Name) = conflict.Held, dateField(conflict.Shown), dateField(conflict.Shown)
 				}
 			}
 		}

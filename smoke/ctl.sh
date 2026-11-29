@@ -34,6 +34,15 @@ pass_env_to_shells() {
   printf '#!/usr/bin/env bash\n%sexec %q "$@"\n' "$exports" "$real" >"$smoke_shell"
   chmod +x "$smoke_shell"
 }
+# kata_daemon_start [args]: starts a kata daemon with a HOME of its own in the run's folder. The daemon reads the built-in search by
+# meaning choice the Kenn apps share from ~/.kenn: with it set on this machine the daemon would search by meaning and the steps
+# that expect search by words would fail. Every `kata daemon start` of a smoke script goes through this one function, whichever
+# KATA_HOME it is given, so no daemon a smoke script starts reads the user's home. A daemon the Pane starts itself (step 75, through
+# `kata daemon recover`) has the real HOME.
+kata_daemon_start() {
+  mkdir -p "$tmp/daemon-home"
+  HOME="$tmp/daemon-home" kata daemon start "$@"
+}
 # wait_for [-t seconds] [-i interval] <command...>: polls (every 0.1 s unless -i gives the seconds) until the command succeeds,
 # for up to wait_limit seconds, and names the command when time runs out. Headless Tern runs plugin timers only on frames, so a
 # caller waiting on one keeps frames coming.

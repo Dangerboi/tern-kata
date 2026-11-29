@@ -297,8 +297,8 @@ func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
 		}
 	case model.UndoBody:
 		// The body text is what the undo overwrites; a write to another field moves the revision without touching it.
-		// shortcut: check-then-write, so a body edit landing between this check and the write is overwritten (kata v0.21's
-		// edit-issue honours no If-Match); upgrade when it does.
+		// shortcut: on kata v0.21 to v0.23 this is check-then-write, so a body edit landing between this check and the write is
+		// overwritten (their edit-issue takes no content revision); v0.24 and later refuse the write instead (see editBody).
 		if i.Body != e.After.Body {
 			return "issue body changed since the action"
 		}
@@ -385,6 +385,11 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 	if i.UID != e.UID || i.ProjectID != e.ProjectID || (e.ProjectUID != "" && derefString(i.ProjectUID) != e.ProjectUID) {
 		return conflict("issue identity changed")
 	}
+	// A move that found part of its change already made is not one an undo can take back alone, even when the labels now read as
+	// if it were undone.
+	if e.Kind == model.UndoLaneMove && e.Partial {
+		return conflict("issue changed since the Lane move")
+	}
 	if restored(e, shown) {
 		out.Result = model.UndoAlready
 		return out
@@ -398,6 +403,9 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 	}
 	res, err := c.invert(ctx, cmd, account, shown)
 	if err != nil {
+		if revisionConflict(err) {
+			return conflict("issue body changed since the action")
+		}
 		if ambiguousWrite(err) {
 			out.Result = model.UndoUnknown
 		}
@@ -457,7 +465,7 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 		}
 		return c.writeField(ctx, field)
 	case model.UndoBody:
-		return c.editBody(ctx, e, e.Before.Body)
+		return c.editBody(ctx, e, e.Before.Body, shown.Issue.ContentRevision)
 	case model.UndoLabelAdd:
 		field.Action, field.Value = model.RemoveLabelAction, e.Label
 		return c.writeField(ctx, field)
@@ -467,6 +475,21 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 	case model.UndoLinkAdd:
 		return c.removeLink(ctx, e.ProjectID, e.UID, e.Actor, e.Link.ID)
 	case model.UndoLaneMove:
+		if c.updatesLabels() {
+			var add, remove []string
+			for _, l := range e.Removed {
+				if !slices.Contains(shown.Issue.Labels, l) {
+					add = append(add, l)
+				}
+			}
+			for _, l := range e.Added {
+				if slices.Contains(shown.Issue.Labels, l) {
+					remove = append(remove, l)
+				}
+			}
+			res, _, err := c.updateLabels(ctx, e.ProjectID, e.UID, e.Actor, add, remove)
+			return res, err
+		}
 		var last issueWrite
 		for _, step := range slices.Concat(laneSteps(model.AddLabelAction, e.Removed), laneSteps(model.RemoveLabelAction, e.Added)) {
 			// A retry after a partial undo: the label is already where the step would put it.
@@ -513,9 +536,15 @@ func laneSteps(action model.Action, labels []string) []laneStep {
 	return steps
 }
 
-func (c *Client) editBody(ctx context.Context, e model.UndoEntry, body string) (issueWrite, error) {
+// editBody writes body over the Issue's text, which the caller read at content revision seen and found equal to e.After.Body. kata's
+// content revision also moves on a title edit, so a refused write is read again and written at the new revision while the body is
+// still what the undo expects (editWhileBodyIs); a changed body is returned as the revision conflict.
+func (c *Client) editBody(ctx context.Context, e model.UndoEntry, body string, seen int64) (issueWrite, error) {
 	actor := e.Actor
-	r, err := c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor}})
+	edit := func(revision int64) (*g.EditIssueResp, error) {
+		return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
+	}
+	r, err := c.editWhileBodyIs(ctx, e.ProjectID, e.UID, e.After.Body, seen, edit)
 	if err != nil {
 		return issueWrite{}, err
 	}

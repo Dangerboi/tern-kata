@@ -60,6 +60,11 @@ func TestGatewayEmbeddingsStatusMapsEachProviderJobAndIndexingShape(t *testing.T
 			model.EmbeddingsStatus{Provider: model.EmbeddingsBuiltIn, CanChange: true,
 				Indexing: &model.EmbeddingsIndexing{Done: 40, Total: 200, ETA: 150 * time.Second}},
 		},
+		"restart owed through the route": {
+			map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "can_restart": true, "restart_in_progress": true,
+				"job": map[string]any{"state": "restart", "downloaded": 0, "total": 0}},
+			model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanChange: true, CanRestart: true, RestartInProgress: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart}},
+		},
 		"Ollama with indexing failed": {
 			map[string]any{"provider": "ollama", "download_bytes": 0, "ollama_available": true, "can_change": false,
 				"indexing": map[string]any{"done": 1, "total": 2, "failed": true}},

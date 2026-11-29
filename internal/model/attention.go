@@ -25,9 +25,9 @@ func (r AttentionRequest) QualifiedID() string { return r.ProjectName + "#" + r.
 
 func (r AttentionRequest) Sender() string {
 	if r.Slot.Teammate == "" {
-		return r.Slot.From
+		return ActorName(r.Slot.From)
 	}
-	return r.Slot.From + "/" + r.Slot.Teammate
+	return ActorName(r.Slot.From) + "/" + r.Slot.Teammate
 }
 
 // Tag names what is special about the slot: the reply kind for a reply notice, "broadcast" for one sent to everyone on an Issue
@@ -200,7 +200,7 @@ func askAttention(m Model) (Model, []Cmd) {
 // attentionChangesTheCount says a stream event of this type can add, change or clear a request: any Issue or Project event, and
 // the stream's reset.
 func attentionChangesTheCount(eventType string) bool {
-	return strings.HasPrefix(eventType, "issue.") || strings.HasPrefix(eventType, "project.") || eventType == "sync.reset_required"
+	return strings.HasPrefix(eventType, "issue.") || strings.HasPrefix(eventType, "project.") || eventType == "sync.reset_required" || eventType == OversizedEvent
 }
 
 // attentionLoaded applies the answer to the latest read. A failed read keeps the requests held; a good one replaces them and

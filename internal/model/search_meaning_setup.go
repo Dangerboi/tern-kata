@@ -56,15 +56,22 @@ type EmbeddingsStatus struct {
 	DownloadBytes   int64
 	OllamaAvailable bool
 	CanChange       bool
-	Job             *EmbeddingsJob
-	Indexing        *EmbeddingsIndexing
-	Remote          bool
-	Host            string
+	// CanRestart says this account may restart the daemon through kata (the restart route); kata older than v0.24 never says it.
+	CanRestart bool
+	// RestartInProgress says kata is restarting the daemon for the setup.
+	RestartInProgress bool
+	Job               *EmbeddingsJob
+	Indexing          *EmbeddingsIndexing
+	Remote            bool
+	Host              string
 }
 
-// Busy says kata is still working: a download runs or the indexing is under way, so the status is worth reading again soon. A
-// failed indexing is not busy: it will not end by itself being read.
+// Busy says kata is still working: a download runs, a restart it was asked for is under way, or the indexing is going on, so the
+// status is worth reading again soon. A failed indexing is not busy: it will not end by itself being read.
 func (s EmbeddingsStatus) Busy() bool {
+	if s.RestartInProgress {
+		return true
+	}
 	if s.Job != nil && s.Job.State == EmbeddingsDownloading {
 		return true
 	}
@@ -79,6 +86,28 @@ func (s EmbeddingsStatus) failed() bool {
 // RestartOwed says the setup job finished and waits for a kata daemon restart.
 func (s EmbeddingsStatus) RestartOwed() bool { return s.Job != nil && s.Job.State == EmbeddingsRestart }
 
+// RestartOffered says the Pane may restart the daemon when a restart is owed: through kata's restart route when kata says this
+// account may use it (a daemon on any machine), otherwise by `kata daemon restart` for a daemon on this machine.
+func (s EmbeddingsStatus) RestartOffered() bool {
+	return s.RestartOwed() && !s.RestartInProgress && (s.CanRestart || !s.Remote)
+}
+
+// redactedJobError is what kata puts in a job's error for an account that is not a daemon administrator, whatever failed.
+const redactedJobError = "Search by meaning could not be turned on. Ask a daemon administrator for details."
+
+// restartReason is why the last restart failed, as the job says it, or "" when it gives none. The wording kata redacts it to for
+// accounts that are not administrators names the turn-on, not the restart, so it is replaced by one that fits.
+func (s EmbeddingsStatus) restartReason() string {
+	if s.Job == nil {
+		return ""
+	}
+	reason := oneLine(s.Job.Error)
+	if reason == redactedJobError {
+		return "ask a daemon administrator for details"
+	}
+	return reason
+}
+
 // megabytes is a size as kata words it: decimal megabytes, rounded.
 func megabytes(bytes int64) string { return strconv.FormatInt((bytes+500_000)/1_000_000, 10) }
 
@@ -92,10 +121,17 @@ func (s EmbeddingsStatus) Words() string {
 			}
 			return "turning on · downloading " + megabytes(s.Job.Downloaded) + " MB"
 		case EmbeddingsRestart:
-			if s.Remote {
-				return "set up · needs a kata daemon restart · " + s.remoteRestartWords()
+			if s.RestartInProgress {
+				return "set up · the kata daemon is restarting"
 			}
-			return "set up · needs a kata daemon restart"
+			words := "set up · needs a kata daemon restart"
+			if reason := s.restartReason(); reason != "" {
+				words += " · the last restart failed: " + reason
+			}
+			if s.Remote && !s.CanRestart {
+				words += " · " + s.remoteRestartWords()
+			}
+			return words
 		case EmbeddingsFailed:
 			if reason := oneLine(s.Job.Error); reason != "" {
 				return "not turned on · " + reason
@@ -171,10 +207,17 @@ type EmbeddingsSetup struct {
 	Err    error
 	// Turning says a turn-on is out and has not answered: nothing sends another.
 	Turning bool
-	// Restarting says a daemon restart is out and has not answered: nothing sends another.
+	// Restarting says a daemon restart this Pane asked for is out, or answered and its status read has not answered yet: nothing
+	// sends another. The first answer to that read ends it, whatever the answer says, unless the card's own restart request is
+	// still out (restartOut): while it is, no read that answers ends the restart, whenever it was asked.
 	Restarting bool
+	// restartOut says the card's restart request has no answer yet, so its answer still arms restartAsked.
+	restartOut bool
 	// returning says a daemon restart was just answered: a read that fails while the daemon comes back is asked again.
 	returning bool
+	// restartAsked says kata answered 202 to the restart this Pane asked for and the status reads that follow have not ended, so a
+	// restart that fails afterwards is this Pane's to report. A restart another client asked for is only shown on the row.
+	restartAsked bool
 	// reads numbers the asks, so an answer to an older one is dropped.
 	reads Latest
 }
@@ -213,7 +256,7 @@ func embeddingsRow(s EmbeddingsSetup) ConfigFile {
 		if s.Status.TurnOnOffered() {
 			row.Actions = append(row.Actions, ConfigTurnOn)
 		}
-		if s.Status.RestartOwed() && !s.Status.Remote {
+		if s.Status.RestartOffered() {
 			row.Actions = append(row.Actions, ConfigRestart)
 		}
 	}
@@ -276,19 +319,37 @@ func embeddingsLoaded(m Model, msg EmbeddingsStatusLoaded) (Model, []Cmd) {
 // that status was busy or a daemon restart was just answered (the daemon is coming back); otherwise it is final, as an old daemon's
 // 404 is.
 func embeddingsRead(m Model, status EmbeddingsStatus, err error) (Model, []Cmd) {
-	owed := m.Embeddings.Read && m.Embeddings.Err == nil && m.Embeddings.Status.RestartOwed()
-	retry := err != nil && (m.Embeddings.Status.Busy() || m.Embeddings.returning)
+	known := m.Embeddings.Read && m.Embeddings.Err == nil
+	owed := known && m.Embeddings.Status.RestartOwed()
+	afterRestart := m.Embeddings.returning
+	retry := err != nil && (m.Embeddings.Status.Busy() || afterRestart)
 	m.Embeddings.Read, m.Embeddings.Err = true, err
 	if err == nil {
 		m.Embeddings.Status, m.Embeddings.returning = status, false
+	}
+	// The first answer to the status read after a restart's 202 ends the Pane's own restart, which counted as out until now: an
+	// error shows as the read's error, and a daemon that never comes back is not shown as restarting for good.
+	if afterRestart && !m.Embeddings.restartOut {
+		m.Embeddings.Restarting = false
 	}
 	m = m.withEmbeddingsRow().embeddingsCardRead()
 	if !owed {
 		m = m.askRestartOnArrival()
 	}
+	// A restart this Pane asked for has finished once kata no longer says it is restarting, or when the reads that follow its 202
+	// end (a failure not read again, or nothing showing the status any more): another client's later failure is not this Pane's
+	// to report. kata answered 202 and its helper failed afterwards when the job is back at the restart it owes, with the reason
+	// on it.
+	if err == nil && m.Embeddings.restartAsked && !status.RestartInProgress {
+		m.Embeddings.restartAsked = false
+		if status.RestartOwed() && status.Job.Error != "" {
+			m = m.embeddingsRestartFailed(status.restartReason())
+		}
+	}
 	if (err == nil && status.Busy() || retry) && m.embeddingsWatched() {
 		cmd := askEmbeddings(&m, embeddingsPollEvery)
 		return m, []Cmd{cmd}
 	}
+	m.Embeddings.restartAsked = false
 	return m, nil
 }

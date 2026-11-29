@@ -57,16 +57,19 @@ func (EmbeddingsTurnedOn) msg() {}
 // RestartQuestion is what the card asks before the Pane restarts the kata daemon it is connected to.
 const RestartQuestion = "Restart the kata daemon now? Other Panes, agents and the worker lose their connection for a moment and reconnect."
 
-// RestartKataDaemon asks for `kata daemon restart` on the daemon the Pane is connected to: the user said yes to the question.
+// RestartKataDaemon asks for a restart of the daemon the Pane is connected to: the user said yes to the question. Route says kata
+// reported can_restart, so the restart goes through kata's restart route (any machine, whoever owns the process); otherwise it is
+// `kata daemon restart` on this machine.
 type RestartKataDaemon struct {
 	Workspace string
+	Route     bool
 	// Connection is the Pane's connection number when it asked: an answer from an earlier daemon is dropped.
 	Connection int
 }
 
 func (RestartKataDaemon) cmd() {}
 
-// KataDaemonRestarted answers RestartKataDaemon. Err is kata's last stderr line, or why the restart did not run.
+// KataDaemonRestarted answers RestartKataDaemon. Err is kata's reason when its restart route refused, kata's last stderr line when `kata daemon restart` failed, or why the restart did not run; a restart kata accepted and then failed shows later, on the status.
 type KataDaemonRestarted struct {
 	Err        error
 	Connection int
@@ -187,7 +190,7 @@ func (m Model) embeddingsAskable() bool {
 
 // openEmbeddingsCard opens the Search by meaning card, from the Config row or from anywhere else. Its first state asks, when kata
 // would take a turn-on and the setup is not already under way, or asks to restart the daemon when a restart is owed and the daemon
-// is local; otherwise it shows the status. Every opener has read a status already. One that could not be read or that is still busy
+// is local or kata offers its restart route; otherwise it shows the status. Every opener has read a status already. One that could not be read or that is still busy
 // is read again, which also starts the card's polling.
 func openEmbeddingsCard(m Model) (Model, []Cmd) {
 	m.HelpOpen = false
@@ -219,6 +222,9 @@ func (m Model) embeddingsCardRead() Model {
 	}
 	c.Asking = c.Asking && m.embeddingsAskable()
 	c.AskingRestart = c.AskingRestart && m.restartOffered()
+	if _, stale := errors.AsType[restartRefusal](c.Err); stale && m.Embeddings.Err == nil && !m.Embeddings.Status.RestartOwed() {
+		c.Err = nil
+	}
 	return m
 }
 
@@ -286,10 +292,11 @@ func embeddingsTurnedOn(m Model, msg EmbeddingsTurnedOn) (Model, []Cmd) {
 	return embeddingsRead(m, msg.Status, nil)
 }
 
-// restartOffered says the Pane may restart the daemon: kata finished the setup, the daemon is local, and no restart is out.
+// restartOffered says the Pane may restart the daemon: kata finished the setup, the daemon is local or kata offers its restart
+// route, and no restart is out.
 func (m Model) restartOffered() bool {
 	s := m.Embeddings
-	return s.Read && s.Err == nil && !s.Restarting && s.Status.RestartOwed() && !s.Status.Remote
+	return s.Read && s.Err == nil && !s.Restarting && s.Status.RestartOffered()
 }
 
 // askRestartOnArrival opens the restart question on a card that is showing when the status has just reached the restart state.
@@ -315,27 +322,54 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	m.EmbeddingsCard.AskingRestart, m.EmbeddingsCard.Err = false, nil
-	m.Embeddings.Restarting = true
+	m.Embeddings.Restarting, m.Embeddings.restartOut = true, true
 	m = m.withEmbeddingsRow()
-	return m, []Cmd{RestartKataDaemon{Workspace: m.Workspace, Connection: m.Connection}}
+	return m, []Cmd{RestartKataDaemon{Workspace: m.Workspace, Route: m.Embeddings.Status.CanRestart, Connection: m.Connection}}
 }
 
 // kataDaemonRestarted takes the restart's answer: the daemon notice's when that restart is out. Success reads the status again,
-// which shows the indexing that follows. A failure is reported by embeddingsFailed.
+// which shows the indexing that follows; the restart counts as out until that read answers, so nothing offers it a second time in
+// between (embeddingsRead ends it). A failure is reported by embeddingsFailed, and the status is read again, as it may have
+// changed under the card (kata answers 404 or 409 when the setup is gone or its restart already happened).
 func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	if m.Versions.restarting {
 		return noticeRestartDone(m, msg)
 	}
-	if !m.Embeddings.Restarting {
+	if !m.Embeddings.restartOut {
 		return m, nil
+	}
+	m.Embeddings.restartOut = false
+	if msg.Err == nil {
+		m.Embeddings.Restarting, m.Embeddings.returning, m.Embeddings.restartAsked = true, true, true
+		return m, []Cmd{askEmbeddings(&m, 0)}
 	}
 	m.Embeddings.Restarting = false
 	m = m.withEmbeddingsRow()
-	if msg.Err == nil {
-		m.Embeddings.returning = true
-		return m, []Cmd{askEmbeddings(&m, 0)}
+	m = m.restartFailed(Cannot("restart", "the kata daemon", msg.Err))
+	return m, []Cmd{askEmbeddings(&m, 0)}
+}
+
+// embeddingsRestartFailed shows why kata's restart did not complete after it answered 202: its helper failed and left its reason
+// on the job. The card asks to restart again; with no card open the reason goes where embeddingsFailed puts it.
+func (m Model) embeddingsRestartFailed(reason string) Model {
+	text := Cannot("restart", "the kata daemon", errors.New(reason))
+	if m.EmbeddingsCard.Open {
+		m.EmbeddingsCard.Asking, m.EmbeddingsCard.AskingRestart = false, m.restartOffered()
 	}
-	return m.embeddingsFailed(Cannot("restart", "the kata daemon", msg.Err)), nil
+	return m.restartFailed(text)
+}
+
+// restartRefusal is a card error about the restart. A status read that shows no restart owed makes it stale: kata answered 404 or
+// 409 because the setup is gone or its restart already happened.
+type restartRefusal struct{ error }
+
+// restartFailed is embeddingsFailed for a restart's failure, which the card marks as that.
+func (m Model) restartFailed(text string) Model {
+	m = m.embeddingsFailed(text)
+	if m.EmbeddingsCard.Open {
+		m.EmbeddingsCard.Err = restartRefusal{m.EmbeddingsCard.Err}
+	}
+	return m
 }
 
 // updateEmbeddings takes the answers about search by meaning, whichever Page is shown.

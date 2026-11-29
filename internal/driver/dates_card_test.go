@@ -234,3 +234,95 @@ func TestDatesCardSavesATimedValueAsTyped(t *testing.T) {
 		t.Fatalf("changes %+v", changes)
 	}
 }
+
+func TestDatesCardShowsAZonedDateReadablyAndSavingItUnchangedWritesNothing(t *testing.T) {
+	s := step(t, projectPane(t, 160, withDates("a", "2026-12-10T09:00[America/New_York]", "2026-12-12[Asia/Tokyo]")), key("d")).State
+	if got := datesField(t, s, "Scheduled"); got != "2026-12-10 Thu 09:00 America/New_York" {
+		t.Errorf("Scheduled = %q, want the readable zoned form", got)
+	}
+	if got := datesField(t, s, "Deadline"); got != "2026-12-12 Sat Asia/Tokyo" {
+		t.Errorf("Deadline = %q, want the readable zoned form", got)
+	}
+	if got := datesPreview(t, s, "Scheduled"); got != "" {
+		t.Errorf("the readable form is drawn twice: preview %q", got)
+	}
+	out := step(t, s, key("enter"))
+	if len(out.Cmds) != 0 || out.State.Model.TopCard() != model.NoCard {
+		t.Fatalf("saving unchanged sent %v, card %v", out.Cmds, out.State.Model.TopCard())
+	}
+}
+
+func TestDatesCardSavesATypedZonedDateAsKataStoresIt(t *testing.T) {
+	for _, in := range []string{"2026-12-10T09:00[America/New_York]", "2026-12-10 Thu 09:00 America/New_York"} {
+		s := typed(t, emptied(t, step(t, projectPane(t, 160, withDates("a", "2026-10-12", "")), key("d")).State), in)
+		out := step(t, s, key("enter"))
+		if len(out.Cmds) != 1 {
+			t.Fatalf("%q: cmds %+v", in, out.Cmds)
+		}
+		want := []model.DateChange{{Key: "scheduled_on", Label: "Scheduled", Value: "2026-12-10T09:00[America/New_York]", Was: "2026-10-12"}}
+		if got := out.Cmds[0].(model.SetDatesCmd).Changes; !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: changes %+v, want %+v", in, got, want)
+		}
+	}
+}
+
+func TestDatesCardRefusesAZoneKataRefusesNamingTheField(t *testing.T) {
+	for _, tt := range []struct{ field, in, want string }{
+		{"Scheduled", "2026-12-10T09:00[Local]", "Scheduled must not use zone Local, which is not portable; name a zone such as America/New_York."},
+		{"Deadline", "2026-12-10T09:00Z[America/New_York]", "Deadline must not give a UTC instant (Z) a zone; drop the Z or the zone."},
+	} {
+		s := step(t, projectPane(t, 160, withDates("a", "2026-10-12", "2026-10-30")), key("d")).State
+		if tt.field == "Deadline" {
+			s = step(t, s, key("tab")).State
+		}
+		out := step(t, typed(t, emptied(t, s), tt.in), key("enter"))
+		if f := out.State.Model.DatesForm; len(out.Cmds) != 0 || f.Err == nil || f.Err.Error() != tt.want {
+			t.Errorf("%q: cmds %v err %v, want %q", tt.in, out.Cmds, f.Err, tt.want)
+		}
+	}
+}
+
+func TestDatesCardKeepsTheWeekdayPreviewOfAPrefilledUTCInstant(t *testing.T) {
+	s := step(t, projectPane(t, 160, withDates("a", "2026-10-24T09:00:30Z", "")), key("d")).State
+	if got := datesField(t, s, "Scheduled"); got != "2026-10-24T09:00:30Z" {
+		t.Fatalf("Scheduled = %q, want the instant as kata holds it", got)
+	}
+	if got := datesPreview(t, s, "Scheduled"); got != "Sat" {
+		t.Errorf("a prefilled UTC instant previews %q, want its weekday", got)
+	}
+}
+
+func TestDatesCardReadsTheReadableLocalTimeItShowsAndNamesAWeekdayThatDoesNotFit(t *testing.T) {
+	s := typed(t, emptied(t, step(t, projectPane(t, 160, withDates("a", "2026-10-12", "")), key("d")).State), "2026-10-24 Sat 09:00")
+	if got := datesPreview(t, s, "Scheduled"); got != "" {
+		t.Errorf("the readable form is drawn twice: preview %q", got)
+	}
+	out := step(t, s, key("enter"))
+	want := []model.DateChange{{Key: "scheduled_on", Label: "Scheduled", Value: "2026-10-24T09:00", Was: "2026-10-12"}}
+	if len(out.Cmds) != 1 || !reflect.DeepEqual(out.Cmds[0].(model.SetDatesCmd).Changes, want) {
+		t.Fatalf("cmds %+v, want changes %+v", out.Cmds, want)
+	}
+
+	wrong := typed(t, emptied(t, step(t, projectPane(t, 160, withDates("a", "2026-10-12", "")), key("d")).State), "2026-10-24 mon 09:00")
+	refused := step(t, wrong, key("enter"))
+	const reason = "Scheduled must have a weekday that fits the date: 2026-10-24 is a Sat, not mon."
+	if f := refused.State.Model.DatesForm; len(refused.Cmds) != 0 || f.Err == nil || f.Err.Error() != reason {
+		t.Errorf("cmds %v err %v, want %q", refused.Cmds, f.Err, reason)
+	}
+}
+
+func TestDatesCardOnADaemonOlderThanV024RefusesAZonedDateNamingTheField(t *testing.T) {
+	s := step(t, projectPane(t, 160, withDates("a", "2026-10-12", "2026-10-30")), key("d")).State
+	s.Model.Daemon = model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "v0.23.0"}
+	s = step(t, s, key("tab")).State
+	out := step(t, typed(t, emptied(t, s), "2026-12-10T09:00[America/New_York]"), key("enter"))
+	const reason = "Deadline must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is v0.23.0."
+	if f := out.State.Model.DatesForm; len(out.Cmds) != 0 || f.Err == nil || f.Err.Error() != reason {
+		t.Fatalf("cmds %v err %v, want %q", out.Cmds, f.Err, reason)
+	}
+	// A date with no zone still saves.
+	plain := step(t, typed(t, emptied(t, s), "2026-12-10T09:00"), key("enter"))
+	if len(plain.Cmds) != 1 {
+		t.Errorf("a local time sent %v, want one save", plain.Cmds)
+	}
+}

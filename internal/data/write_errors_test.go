@@ -145,3 +145,32 @@ func TestACloseWhoseAnswerWasLostAndReplayedRecordsABoundary(t *testing.T) {
 		t.Fatalf("record %+v, want a boundary and no entry", got.Record)
 	}
 }
+
+func TestClosingTheLastOpenChildNamesTheParentThatIsReadyToClose(t *testing.T) {
+	f := newUndoFixture(t)
+	parent := f.issue("Release the quarterly plan")
+	child := func(title string) string {
+		created := as[model.IssueCreated](t, run(t, f.gateway, model.CreateIssueCmd{Workspace: f.workspace, Actor: "tester", ProjectID: f.project.ID, Title: title, ParentUID: parent}))
+		if created.Err != nil {
+			t.Fatal(created.Err)
+		}
+		return created.UID
+	}
+	first, second := child("Draft the schema"), child("Wire the daemon call")
+	closeIssue := func(uid, key string) model.CloseResultMsg {
+		cmd := model.CloseIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Quick: true, Reason: model.ReasonDone, Key: key}
+		return as[model.CloseResultMsg](t, run(t, f.gateway, cmd))
+	}
+	if got := closeIssue(first, "k1"); got.Err != nil || got.Record.ParentReady != nil {
+		t.Fatalf("closing a child with a sibling open: err %v, parent ready %+v", got.Err, got.Record.ParentReady)
+	}
+	got := closeIssue(second, "k2")
+	ready := got.Record.ParentReady
+	if got.Err != nil || ready == nil || ready.UID != parent || ready.Title != "Release the quarterly plan" || ready.QualifiedID == "" {
+		t.Fatalf("closing the last open child: err %v, parent ready %+v", got.Err, ready)
+	}
+	loose := f.issue("Water the office plants")
+	if got := closeIssue(loose, "k3"); got.Err != nil || got.Record.ParentReady != nil {
+		t.Fatalf("closing an Issue without a parent: err %v, parent ready %+v", got.Err, got.Record.ParentReady)
+	}
+}

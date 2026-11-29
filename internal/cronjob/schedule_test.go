@@ -2,6 +2,7 @@ package cronjob_test
 
 import (
 	"cmp"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -275,7 +276,7 @@ func TestPerDayCountsAScheduleOverAWeekAndRoundsAnInterval(t *testing.T) {
 		{"weekdays only", "0 9 * * 1-5", 1},
 		{"weekly is not a daily one", "0 9 * * 1", 0},
 		{"twice a week", "0 9 * * 1,4", 0},
-		{"never", "0 0 30 2 *", 0},
+		{"a leap day, never in this week", "0 0 29 2 *", 0},
 	}
 	for _, tc := range crons {
 		t.Run(tc.name, func(t *testing.T) {
@@ -397,5 +398,85 @@ func TestCronKeepsTheZoneItReadsAndAnIntervalHasNone(t *testing.T) {
 	}
 	if _, ok := every.Zone(); ok {
 		t.Error("an anchored @every reports a zone")
+	}
+}
+
+// kata v0.24 refuses an expression with no occurrence, and words the syntax it never enables.
+func TestCronRefusesWhatKataRefuses(t *testing.T) {
+	for _, tc := range []struct{ expression, timezone, want string }{
+		{"0 0 30 2 *", "", "cron expression never fires: its day of month does not occur in its months"},
+		{"0 0 31 4,6,9,11 *", "UTC", "cron expression never fires: its day of month does not occur in its months"},
+		{"@manual", "", "cron expression never fires"},
+		{"@triggered", "", "cron expression never fires"},
+		{"CRON_TZ=UTC @none", "", "cron expression never fires"},
+		{"TZ=Europe/Berlin @none", "", "cron expression never fires"},
+		{"@reboot", "", "@reboot is not supported; use a schedule or interval trigger"},
+		{"0 9 L JAN *", "", "invalid cron expression: L, W, and # syntax is not supported"},
+		{"0 9 * * 5#2", "", "invalid cron expression: L, W, and # syntax is not supported"},
+		{"H 9 * * *", "", "invalid cron expression: hashed schedules (H) are not supported; choose a fixed value"},
+		{"0 0 9 * * *", "", "Kata uses five fields: minute, hour, day of month, month, and day of week"},
+		{"@every 0s", "", "adapter jobs can use @every 1s or longer; native recurring jobs use an interval trigger"},
+		{"\u202e0 9 * *", "", `\u202e`},
+	} {
+		t.Run(tc.expression, func(t *testing.T) {
+			_, err := cronjob.Cron(tc.expression, tc.timezone, time.Time{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Cron(%q) error = %v, want one containing %q", tc.expression, err, tc.want)
+			}
+			if strings.Contains(err.Error(), "\u202e") && tc.want != `\u202e` {
+				t.Errorf("error %q carries a raw direction control", err)
+			}
+		})
+	}
+	if _, err := cronjob.Cron("@none", "", time.Time{}); !errors.Is(err, cronjob.ErrNeverFires) {
+		t.Errorf("@none error %v is not ErrNeverFires", err)
+	}
+	for _, expression := range []string{"0 0 29 2 *", "0 0 30 2 1", "0 0 31 */2 *", "@yearly", "CRON_TZ=Asia/Damascus 0 0 1 4 *"} {
+		if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
+			t.Errorf("Cron(%q) refused: %v", expression, err)
+		}
+	}
+}
+
+// A zone that does not load as an IANA name is a ZoneError whichever of the Time zone or a prefix names it.
+func TestCronRefusesAZoneThatDoesNotLoad(t *testing.T) {
+	for _, tc := range []struct{ expression, timezone, zone string }{
+		{"CRON_TZ=Nowhere/Land 0 7 * * *", "", "Nowhere/Land"},
+		{"TZ=Nowhere/Land 0 7 * * *", "", "Nowhere/Land"},
+		{"CRON_TZ=Europe/Berlin! 0 7 * * *", "", "Europe/Berlin!"},
+		{`TZ="Bad Zone" 0 7 * * *`, "", `"Bad`},
+		{"CRON_TZ=" + strings.Repeat("a", 65) + " 0 7 * * *", "", strings.Repeat("a", 65)},
+		{"0 7 * * *", "Nowhere/Land", "Nowhere/Land"},
+		{"@none", "Nowhere/Land", "Nowhere/Land"},
+	} {
+		_, err := cronjob.Cron(tc.expression, tc.timezone, time.Time{})
+		zone, ok := errors.AsType[*cronjob.ZoneError](err)
+		if !ok || zone.Zone != tc.zone {
+			t.Errorf("Cron(%q, %q) error = %v, want a ZoneError naming %q", tc.expression, tc.timezone, err, tc.zone)
+		}
+	}
+}
+
+// Hinted says the message already carries kata's advice for the syntax; a plain parse failure has none.
+func TestCronSaysWhetherKataHintedAtTheRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		expression string
+		hinted     bool
+	}{
+		{"@reboot", true},
+		{"0 0 15W * *", true},
+		{"0 9 * * 5L", true},
+		{"H 9 * * *", true},
+		{"0 0 0 * * *", true},
+		{"@every", true},
+		{"garbage", false},
+		{"61 * * * *", false},
+		{"0 9 * *", false},
+	} {
+		_, err := cronjob.Cron(tc.expression, "UTC", time.Time{})
+		parse, ok := errors.AsType[*cronjob.ExpressionError](err)
+		if !ok || parse.Hinted != tc.hinted {
+			t.Errorf("Cron(%q) error = %v, want an ExpressionError with Hinted %v", tc.expression, err, tc.hinted)
+		}
 	}
 }

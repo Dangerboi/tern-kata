@@ -107,7 +107,7 @@ func readHub(ctx context.Context, hub *client.Client, entry CatalogEntry) (auth,
 }
 
 // ReadFederationHubProjects reads the Projects of one catalog hub for the hub Project step. A hub that is refused before anything is
-// sent (the active daemon, a local entry, a token_env that is unset) answers Early.
+// sent (the active daemon, a local entry, a token_file or token_env that cannot be read) answers Early.
 func (c *Client) ReadFederationHubProjects(ctx context.Context, cmd model.LoadFederationHubProjects) (model.FederationHubProjectsLoaded, error) {
 	loaded := model.FederationHubProjectsLoaded{Request: cmd.Request}
 	entry, err := c.hubEntry(cmd.Hub)
@@ -206,8 +206,20 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 	}
 	token, actor := *granted.JSON200.Token, granted.JSON200.Actor
 
-	recovery := c.recoveryBase(d, entry, hubURL, hubProject, token, actor)
+	// What the metadata says, once read, goes into the join command a lapse shows.
+	var read struct {
+		ok                         bool
+		projectUID, name           string
+		replayHorizon, baselineEvt int64
+	}
 	lapse := func(stage string, err error) (model.FederationEnrolled, error) {
+		// The command is built here, where it is shown: its spoke token is read only now, and a token that cannot be read costs the
+		// command that token, never the enrollment.
+		recovery, tokenErr := c.recoveryBase(d, entry, hubURL, hubProject, token, actor)
+		if read.ok {
+			recovery.Command.HubProjectUID, recovery.Command.ProjectName = read.projectUID, read.name
+			recovery.Command.ReplayHorizonEventID, recovery.Command.BaselineThroughEventID = read.replayHorizon, read.baselineEvt
+		}
 		status := client.StatusCode(err)
 		recovery.Stage = stage
 		recovery.TokenGuess = status == http.StatusUnauthorized || status == http.StatusForbidden
@@ -215,6 +227,9 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 			recovery.Err = fmt.Errorf("hub %s: enrollment metadata fetch failed: %w", entry.Name, daemonError(err))
 		} else {
 			recovery.Err = fmt.Errorf("spoke: join failed: %w", daemonError(err))
+		}
+		if tokenErr != nil {
+			recovery.Err = fmt.Errorf("%w; the join command has no spoke token, as its own token cannot be read: %w", recovery.Err, tokenErr)
 		}
 		return model.FederationEnrolled{Attempt: cmd.Attempt, Err: recovery.Err, Recovery: &recovery}, nil
 	}
@@ -233,8 +248,7 @@ func (c *Client) EnrollFederation(ctx context.Context, cmd model.EnrollFederatio
 		// Adopting and rejoining both bind an existing local Project, which may be named differently from the hub Project.
 		name = d.SpokeProjectName
 	}
-	recovery.Command.HubProjectUID, recovery.Command.ProjectName = meta.ProjectUID, name
-	recovery.Command.ReplayHorizonEventID, recovery.Command.BaselineThroughEventID = meta.ReplayHorizonEventID, meta.BaselineThroughEventID
+	read.ok, read.projectUID, read.name, read.replayHorizon, read.baselineEvt = true, meta.ProjectUID, name, meta.ReplayHorizonEventID, meta.BaselineThroughEventID
 
 	replica := g.CreateFederationReplicaBody{HubURL: hubURL, HubProjectID: hubProject.ID, HubProjectUID: meta.ProjectUID, ProjectName: name,
 		ReplayHorizonEventID: meta.ReplayHorizonEventID, Token: &token, Capabilities: &d.APICapabilities, Actor: &actor}
@@ -280,8 +294,10 @@ func resolveHubProject(ctx context.Context, hub *client.Client, d model.Federati
 
 // recoveryBase is what finishing an enrollment by hand needs once the hub granted it, before the metadata is read: the join command
 // with the enrollment's token, and the spoke it is for. A remote connected daemon's own token goes into the command too, as kata tui does:
-// the token and allow_insecure of the entry this connection was made through, never another daemon's.
-func (c *Client) recoveryBase(d model.FederationEnrollDraft, hub CatalogEntry, hubURL string, hubProject model.Project, token, actor string) model.FederationEnrollRecovery {
+// the token and allow_insecure of the entry this connection was made through, never another daemon's. A catalog entry whose token
+// cannot be read comes back with that error and no token; only a connection that is no catalog entry (a pinned URL) falls back to
+// KATA_AUTH_TOKEN.
+func (c *Client) recoveryBase(d model.FederationEnrollDraft, hub CatalogEntry, hubURL string, hubProject model.Project, token, actor string) (model.FederationEnrollRecovery, error) {
 	name, endpoint, _ := c.activeDaemon(g.AuthInfoOut{})
 	command := model.FederationJoinCommand{HubURL: hubURL, HubProjectID: hubProject.ID, ProjectName: d.SpokeProjectName, Token: token, Actor: actor,
 		Capabilities: d.APICapabilities, PushEnabled: d.PushEnabled, AllowInsecure: d.AllowInsecure, AdoptExisting: d.AdoptExisting, SpokeEndpoint: endpoint}
@@ -293,12 +309,16 @@ func (c *Client) recoveryBase(d model.FederationEnrollDraft, hub CatalogEntry, h
 	}
 	if c.kind == model.DaemonRemote {
 		if c.entry.Name != "" {
+			// A catalog entry's token is its own: a file or variable it names that cannot be read is an error, and the Pane's
+			// KATA_AUTH_TOKEN, which belongs to another daemon, never stands in for it.
 			command.SpokeAllowInsecure = c.entry.AllowInsecure
-			command.SpokeToken, _ = c.entry.Token()
-		}
-		if command.SpokeToken == "" {
+			var err error
+			if command.SpokeToken, err = c.entry.Token(); err != nil {
+				return model.FederationEnrollRecovery{HubName: hub.Name, SpokeName: name, SpokeEndpoint: endpoint, Command: command}, err
+			}
+		} else {
 			command.SpokeToken = strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN"))
 		}
 	}
-	return model.FederationEnrollRecovery{HubName: hub.Name, SpokeName: name, SpokeEndpoint: endpoint, Command: command}
+	return model.FederationEnrollRecovery{HubName: hub.Name, SpokeName: name, SpokeEndpoint: endpoint, Command: command}, nil
 }

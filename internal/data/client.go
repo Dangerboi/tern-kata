@@ -32,7 +32,7 @@ type Client struct {
 	// deadline bounds the instance read that names the daemon's account; the data client has no HTTP timeout of its own: each one-shot call is bounded by the Gateway's callBudget. Zero reads
 	// as connectDeadline.
 	deadline time.Duration
-	// titles caches the titles of Issues that a detail's Links name, by Issue UID (see linkTitles).
+	// titles caches the titles of Issues read for a list that names them, by Issue UID: a detail's Links and a page of Runs (see issueTitles).
 	titles sync.Map
 }
 
@@ -84,6 +84,13 @@ func connect(ctx context.Context, target Target) (*Client, error) {
 		kind = model.DaemonRemote
 	}
 	return &Client{Client: c, kind: kind, version: normalized}, nil
+}
+
+// atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with. A
+// version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
+// reads an unknown version as new, since it refuses a daemon for its age only when that age is known.
+func (c *Client) atLeast(floor string) bool {
+	return semver.Compare(c.version, floor) >= 0
 }
 
 // unixSocketHost is the host kata's client names in every request it sends over a daemon's Unix socket: a reserved .invalid

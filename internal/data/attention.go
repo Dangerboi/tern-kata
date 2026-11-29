@@ -97,7 +97,7 @@ func (c *Client) RaiseAgentAttention(ctx context.Context, cmd model.RaiseAgentAt
 
 // HandOffAgent writes what an agent that stops without closing its Issue writes: work.attention = needs-human and work.attention_msg
 // = the reason in one metadata patch, then, when asked, the label ready-for-agent removed and ready-for-human added, as the Pane's
-// actor. It stops at the first write that fails.
+// actor. It stops at the first write that fails; a v0.24+ daemon takes the label swap as one request.
 func (c *Client) HandOffAgent(ctx context.Context, cmd model.HandOffAgent) error {
 	options, _ := metadataPatch(cmd.ProjectID, cmd.UID, cmd.Actor, map[string]any{
 		model.WorkAttentionKey: model.WorkAttentionNeedsHuman, model.WorkAttentionMsgKey: cmd.Message,
@@ -108,6 +108,10 @@ func (c *Client) HandOffAgent(ctx context.Context, cmd model.HandOffAgent) error
 	}
 	if !cmd.SwapLabels {
 		return nil
+	}
+	if c.updatesLabels() {
+		_, _, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, []string{"ready-for-human"}, []string{"ready-for-agent"})
+		return daemonError(err)
 	}
 	for _, step := range []struct {
 		action model.Action

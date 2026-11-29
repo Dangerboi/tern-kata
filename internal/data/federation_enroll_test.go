@@ -434,7 +434,8 @@ func TestAFailureReadingMetadataAfterTheGrantKeepsTheTokenAndWhatTheJoinNeeds(t 
 			}
 			return false
 		})
-		t.Setenv("KATA_AUTH_TOKEN", "spoke-secret")
+		// The spoke is a catalog entry with no token: the Pane's own KATA_AUTH_TOKEN is not that daemon's and stays out of the command.
+		t.Setenv("KATA_AUTH_TOKEN", "pane-secret")
 
 		got := rig.enroll(t, replicaDraft(acme))
 		rec := got.Recovery
@@ -455,10 +456,10 @@ func TestAFailureReadingMetadataAfterTheGrantKeepsTheTokenAndWhatTheJoinNeeds(t 
 		metadataAuth := hubLog.seen(fmt.Sprintf("/projects/%d/federation/metadata", acme.ID))[0].auth
 		if command.Token == "" || metadataAuth != "Bearer "+command.Token || command.HubURL != rig.hub.URL || command.HubProjectID != acme.ID || command.ProjectName != "acme" ||
 			command.Actor != "alice" || command.Capabilities != "claim,pull,push" || !command.PushEnabled || !command.AllowInsecure || command.AdoptExisting ||
-			command.SpokeToken != "spoke-secret" || !command.SpokeAllowInsecure || command.HubProjectUID != "" {
+			command.SpokeToken != "" || !command.SpokeAllowInsecure || command.HubProjectUID != "" {
 			t.Errorf("%s: command %+v, want the enrollment's token and the draft's settings", name, command)
 		}
-		if line := command.String(); !strings.HasPrefix(line, "KATA_SERVER="+rig.spoke.URL+" KATA_ALLOW_INSECURE=1 KATA_AUTH_TOKEN=spoke-secret kata federation join --hub-url "+rig.hub.URL) {
+		if line := command.String(); !strings.HasPrefix(line, "KATA_SERVER="+rig.spoke.URL+" KATA_ALLOW_INSECURE=1 kata federation join --hub-url "+rig.hub.URL) {
 			t.Errorf("%s: command line %q", name, line)
 		}
 		if spokes := rig.spokeProjects(t); len(spokes) != 0 {
@@ -820,5 +821,42 @@ func TestARefusedRenameShowsKatasReasonAndChangesNothing(t *testing.T) {
 	noUID := as[model.FederationSpokeNamed](t, run(t, rig.spokeGateway(t), model.SetFederationSpokeName{Workspace: t.TempDir(), Attempt: 10, HubURL: rig.hub.URL, Name: "x"}))
 	if noUID.Err == nil {
 		t.Error("a rename without the instance uid was sent")
+	}
+}
+
+// The spoke's own token goes only into the command shown when an enrollment lapses: one that cannot be read costs the command that
+// token and says so, and never stops an enrollment that would have joined.
+func TestASpokeTokenThatCannotBeReadDoesNotStopTheJoin(t *testing.T) {
+	rig := startEnrollRig(t)
+	_, acme := project(t, rig.hubGateway(t), "acme")
+	spoke, err := connect(context.Background(), rig.spoke.target())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spoke.kind, spoke.entry = model.DaemonRemote, CatalogEntry{Name: "spoke", TokenFile: filepath.Join(t.TempDir(), "missing")}
+	enroll := model.EnrollFederation{Workspace: t.TempDir(), Attempt: 3, InstanceUID: rig.spokeInstanceUID(t), Draft: replicaDraft(acme)}
+
+	got, err := spoke.EnrollFederation(context.Background(), enroll)
+	if err != nil || got.Err != nil || got.Recovery != nil || got.Outcome.HubProjectID != acme.ID {
+		t.Fatalf("enrollment %+v (error %v), want the join made", got, err)
+	}
+	if spokes := rig.spokeProjects(t); len(spokes) != 1 || spokes[0].HubProjectID != acme.ID {
+		t.Fatalf("the spoke lists %+v, want acme joined", spokes)
+	}
+
+	// A lapse still shows the command, without the token, and names why.
+	watch(rig.hub, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, fmt.Sprintf("/projects/%d/federation/metadata", acme.ID)) {
+			refuseWith(http.StatusBadGateway, "hub_says_no", "the hub said no")(w, r)
+			return true
+		}
+		return false
+	})
+	lapsed, err := spoke.EnrollFederation(context.Background(), enroll)
+	if err != nil || lapsed.Recovery == nil || lapsed.Recovery.Command.SpokeToken != "" || lapsed.Recovery.Command.Token == "" {
+		t.Fatalf("lapse %+v (error %v), want a recovery command with the enrollment's token and no spoke token", lapsed, err)
+	}
+	if !strings.Contains(lapsed.Err.Error(), "the hub said no") || !strings.Contains(lapsed.Err.Error(), "its own token cannot be read") {
+		t.Errorf("lapse error %q, want the metadata failure and the unreadable token", lapsed.Err)
 	}
 }

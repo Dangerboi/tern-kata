@@ -21,7 +21,7 @@ var kataExecutable = func() string {
 }
 
 // LocateNamed is the Locator for the daemon catalog entry called name, whatever workspace is asked for. A remote entry connects at its
-// url with the token it carries (inline, or what its token_env variable holds) and its allow_insecure, and never with KATA_AUTH_TOKEN:
+// url with the token it carries (inline, else the file its token_file names, else what its token_env variable holds) and its allow_insecure, and never with KATA_AUTH_TOKEN:
 // kata's client would let that variable replace a remote entry's token, sending the local daemon's token to a remote host. A local
 // entry goes through kata's own discovery, as `kata --daemon <name>` does. startWith is a kata executable that starts a stopped local
 // entry (`daemon recover` for a profile, `daemon start` otherwise) before connecting; empty never starts one, and a remote is never started.

@@ -202,7 +202,7 @@ func noticeRestartDone(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	m = m.say("The kata daemon restarted.")
 	cmds := []Cmd{askVersions(&m, 0)}
 	if m.Embeddings.Read {
-		m.Embeddings.returning = true
+		m.Embeddings.returning, m.Embeddings.restartAsked = true, true
 		cmds = append(cmds, askEmbeddings(&m, 0))
 	}
 	return m, cmds

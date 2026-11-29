@@ -42,6 +42,13 @@ func CheckLabel(text string) (string, error) {
 	return label, nil
 }
 
+// IsPriorityLabel is kata v0.24's refusal rule for labels, which a label must not trip to take a card: p0 to p4 and anything
+// starting priority: (kata lowercases and trims first). A label already on an Issue stays; only adding one is refused.
+func IsPriorityLabel(label string) bool {
+	label = strings.ToLower(strings.TrimSpace(label))
+	return (len(label) == 2 && label[0] == 'p' && label[1] >= '0' && label[1] <= '4') || strings.HasPrefix(label, "priority:")
+}
+
 // SharedLanesKey is the Project metadata key a Project shares its Lane list under, in tern-kata's own namespace: the fields of
 // a lanes.toml table, {"labels": [...], "done_days": N, "done_cards": N}. kata stores it without reading it.
 const SharedLanesKey = "tern.lanes"

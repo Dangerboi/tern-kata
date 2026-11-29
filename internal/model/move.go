@@ -10,8 +10,9 @@ import (
 // on the Board, straight to that Lane. It never enters or leaves Done: closing and reopening have their own keys, and a card
 // dragged onto Done opens the Close card.
 
-// MoveIssueCmd is one Move as plain values. The Daemon gateway adds Add first, then removes each of Remove, and stops at the
-// first failure, so a Move that fails halfway leaves the Issue in two Lanes, never none.
+// MoveIssueCmd is one Move as plain values. A v0.24+ Daemon takes it as one label change that applies fully or not at all. An older
+// one is written by adding Add first, then removing each of Remove, stopping at the first failure, so a Move that fails halfway
+// leaves the Issue in two Lanes, never none.
 type MoveIssueCmd struct {
 	Workspace, UID, Actor string
 	ProjectID             int64

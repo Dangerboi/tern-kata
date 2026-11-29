@@ -12,6 +12,8 @@ type issueWrite struct {
 	Changed bool
 	Issue   *g.Issue
 	Link    *g.LinkOut
+	// ParentReady is the parent a close left with no open children, nil when the daemon does not say.
+	ParentReady *g.IssueRef
 }
 
 func written(changed bool, issue g.Issue, link *g.LinkOut) issueWrite {
@@ -116,7 +118,14 @@ func (c *Client) removeLink(ctx context.Context, projectID int64, uid, actor str
 	return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
 }
 
-func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, removed []string, last issueWrite, err error) {
+// movePartial says kata answered some label as already applied: someone else made that change, so the Move is not wholly its
+// own and undo refuses. changed has an entry per label request kata answered, true when the answer recorded the change; a request
+// that failed or was never sent is the Move's own failure and has none.
+func movePartial(changed []bool) bool {
+	return slices.Contains(changed, false)
+}
+
+func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, removed []string, changed []bool, last issueWrite, err error) {
 	write := model.WriteField{Workspace: cmd.Workspace, UID: cmd.UID, ProjectID: cmd.ProjectID, Actor: cmd.Actor}
 	step := func(action model.Action, label string) bool {
 		write.Action, write.Value = action, label
@@ -125,6 +134,7 @@ func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, remov
 			err = e
 			return false
 		}
+		changed = append(changed, res.Changed)
 		if res.Changed {
 			last = res
 			if action == model.AddLabelAction {
@@ -148,9 +158,13 @@ func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, remov
 
 func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (model.WriteRecord, error) {
 	done := c.recorder(ctx, model.UndoLaneMove, cmd.ProjectID, cmd.UID, cmd.Actor)
-	added, removed, last, err := c.move(ctx, cmd)
+	if c.updatesLabels() {
+		return c.moveAtomic(ctx, cmd, done)
+	}
+	added, removed, changed, last, err := c.move(ctx, cmd)
 	return done(last, ambiguousWrite(err), func(entry *model.UndoEntry) {
 		entry.Added, entry.Removed = added, removed
+		entry.Partial = movePartial(changed)
 		after := slices.Clone(entry.Labels)
 		for _, l := range added {
 			if !slices.Contains(after, l) {
@@ -175,6 +189,35 @@ func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (mode
 		}
 		entry.Labels = append([]string{}, after...)
 	}), daemonError(err)
+}
+
+// moveAtomic is a Move as one label request: the Issue ends with every label change or none. What it added and removed is what
+// kata's answer records for this request, not a comparison of the labels before the write with the labels after it, which would
+// also count a label another actor changed between the read and the write.
+func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done func(issueWrite, bool, ...func(*model.UndoEntry)) model.WriteRecord) (model.WriteRecord, error) {
+	var add []string
+	if cmd.Add != "" {
+		add = []string{cmd.Add}
+	}
+	res, change, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, add, cmd.Remove)
+	return done(res, ambiguousWrite(err), func(entry *model.UndoEntry) {
+		entry.Added, entry.Removed = change.Added, change.Removed
+		entry.Partial = movePartial(atomicSteps(add, change.Added, cmd.Remove, change.Removed))
+		entry.Labels = slices.Clone(change.Labels)
+	}), daemonError(err)
+}
+
+// atomicSteps reads one answered label request as a step per label it asked for: true when kata's answer recorded that label's
+// change. The request applies fully or not at all, so every label has a step.
+func atomicSteps(add, added, remove, removed []string) []bool {
+	changed := make([]bool, 0, len(add)+len(remove))
+	for _, l := range add {
+		changed = append(changed, slices.Contains(added, l))
+	}
+	for _, l := range remove {
+		changed = append(changed, slices.Contains(removed, l))
+	}
+	return changed
 }
 
 func (c *Client) FieldLabels(ctx context.Context, cmd model.LoadFieldLabels) (model.FieldLabelsLoaded, error) {

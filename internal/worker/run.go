@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/envname"
@@ -374,6 +376,11 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	if attempt > 1 && j.Resume != nil {
 		resumeID = j.Resume.SessionID
 		in.Resumed = &ResumeNote{Hold: j.Resume.Hold, Detail: j.Resume.Detail}
+	}
+	// The daemon may have been upgraded since the worker started, so its version is asked per run; a daemon that does not answer
+	// gets the earlier wording.
+	if version, err := w.opt.Kata.Ping(ctx); err == nil {
+		in.Guide = semver.Compare(version, AgentGuideFloor) >= 0
 	}
 	prompt, err := BuildPrompt(in)
 	if err != nil {
