@@ -46,14 +46,19 @@ expect_tree "$ud_notice" '.ok and .count == 1 and (.nodes[0].text | startswith("
 kata --workspace "$ud_dir" show "$ud_uid" --json | jq -e '(.labels | map(.label) | index("undo-me")) == null' >/dev/null
 
 # A timed assignment is a boundary: u says why instead of undoing the label before it.
+# Each form is seen open before it is typed into: a tree read before the Pane has handled the key shows the form closed, so a
+# "closed" check alone passes early, and a key pressed while the label is still saving is dropped.
 ctl key +
+expect_tree "[data-id='layer.fields']" '.ok and .count == 1'
 ctl type '"again"'
 ctl key enter
 expect_tree "[data-id='layer.fields']" '.ok and .count == 0'
 ctl key t
+expect_tree "[data-id='layer.fields']" '.ok and .count == 1'
 ctl type '"1h"'
 ctl key enter
 expect_tree "[data-id='layer.fields']" '.ok and .count == 0'
+kata --workspace "$ud_dir" show "$ud_uid" --json | jq -e '.issue.owner != null and .issue.assignment_expires_on != null' >/dev/null
 ctl key u
 expect_tree "$ud_notice" '.ok and .count == 1 and (.nodes[0].text == "Nothing to undo: timed assignment cannot be undone.")'
 

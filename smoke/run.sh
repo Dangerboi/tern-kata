@@ -268,7 +268,8 @@ shell_idle() {
 }
 
 
-kata_daemon_gone() { kata daemon status --json | jq -e '.daemons | length == 0' >/dev/null; }
+# kata v0.24 exits 7 (daemon_unavailable) when no daemon runs, still printing the status JSON on stdout; the empty list is the answer, not the exit status.
+kata_daemon_gone() { local status; status=$(kata daemon status --json 2>/dev/null || true); jq -e '.daemons | length == 0' <<<"$status" >/dev/null; }
 stop_live_daemon() {
   kata daemon stop
   wait_for kata_daemon_gone
