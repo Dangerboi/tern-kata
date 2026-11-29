@@ -72,7 +72,7 @@ func TestShiftWAsksThenRemovesAndNOrEscKeeps(t *testing.T) {
 		}
 	}
 	yes := step(t, asking.State, key("y"))
-	want := model.RemoveIssueWorktree{IssueUID: "t1", IssueRef: "work#t1", ProjectName: "work", Workspace: "/repo", WorkBranch: "omp/ab12-a"}
+	want := model.RemoveIssueWorktree{IssueUID: "t1", IssueRef: "work#t1", ProjectName: "work", Workspace: "/repo", WorkBranch: "omp/ab12-a", Path: issueWorktree.Path}
 	if len(yes.Cmds) != 1 || !reflect.DeepEqual(yes.Cmds[0], want) {
 		t.Errorf("y sent %#v, want %#v", yes.Cmds, want)
 	}

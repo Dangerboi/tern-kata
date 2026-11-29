@@ -104,34 +104,32 @@ func TestACheckoutThatIsNotNamedForTheBranchIsNeverRemovedThroughItsFolder(t *te
 	}
 }
 
-func TestARollbackOfACheckoutIgnoresUntrackedFilesThatCameWithTheCopy(t *testing.T) {
+func TestEveryUntrackedFileInAnOvnfsCheckoutIsWork(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
-	write(t, filepath.Join(repo, ".kata.toml"), "project = \"demo\"\n")
-	write(t, filepath.Join(repo, "notes", "local.txt"), "mine\n")
-	f.prepare = func(path string) {
-		for _, name := range []string{".kata.toml", filepath.Join("notes", "local.txt")} {
-			text, err := os.ReadFile(filepath.Join(repo, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			write(t, filepath.Join(path, name), string(text))
-		}
-	}
 	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, _, err := f.backend().Status(t.Context(), Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"})
-	if err != nil || status.Uncommitted {
-		t.Errorf("status %+v, %v: what came with the copy counts as a change", status, err)
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
+	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || status.Uncommitted {
+		t.Fatalf("a fresh checkout: %+v, %v", status, err)
 	}
-	write(t, filepath.Join(made.Path, "scratch.txt"), "the agent's\n")
-	if err := f.backend().Undo(t.Context(), made); err == nil || !strings.Contains(err.Error(), "scratch.txt") {
-		t.Fatalf("a rollback over an agent's file: %v", err)
-	}
-	if err := os.Remove(filepath.Join(made.Path, "scratch.txt")); err != nil {
-		t.Fatal(err)
+	// Files that `ovnfs diff` does not list (keys, credentials, environment files) are the agent's work all the same.
+	for _, name := range []string{"server.pem", ".env.local", "credentials.json"} {
+		write(t, filepath.Join(made.Path, name), "secret\n")
+		if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || !status.Uncommitted {
+			t.Errorf("%s: status %+v, %v: an untracked file does not count as work", name, status, err)
+		}
+		if _, err := f.backend().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "uncommitted") {
+			t.Errorf("%s: remove: %v", name, err)
+		}
+		if err := f.backend().Undo(t.Context(), made); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: a rollback over an untracked file: %v", name, err)
+		}
+		if err := os.Remove(filepath.Join(made.Path, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := f.backend().Undo(t.Context(), made); err != nil {
 		t.Errorf("Undo: %v", err)
@@ -263,7 +261,7 @@ func TestReusingAWorktreeTheOtherBackendFoundSetsItsUpstreamAndRecordsItsBase(t 
 	t.Run("a git worktree made by hand, with ovnfs chosen", func(t *testing.T) {
 		f := newFakeOvnfs(t)
 		repo := repoFixture(t)
-		path := filepath.Join(filepath.Dir(repo), "by-hand")
+		path := filepath.Join(filepath.Dir(repo), "demo-worktrees", "omp-ab12-make-the-worktree-tracer")
 		gitIn(t, repo, "worktree", "add", "-q", "-b", issueBranch, path)
 		auto := Auto{Git: NewGit(), Ovnfs: f.backend(), OnPath: func() bool { return true }}
 		got, err := auto.Ensure(t.Context(), ovnfsRequest(repo))
@@ -292,28 +290,6 @@ func TestReusingAWorktreeTheOtherBackendFoundSetsItsUpstreamAndRecordsItsBase(t 
 			t.Errorf("the branch tracks %q", up)
 		}
 	})
-}
-
-func TestACheckoutIsComparedWithWhatItWasMadeFromNotWithTheFolderAsItIsNow(t *testing.T) {
-	f := newFakeOvnfs(t)
-	repo := repoFixture(t)
-	write(t, filepath.Join(repo, "notes", "local.txt"), "mine\n")
-	f.prepare = func(path string) { write(t, filepath.Join(path, "notes", "local.txt"), "mine\n") }
-	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}
-	// The person edits their file after the checkout was made: the checkout's copy is as it came, so it is still not a change.
-	write(t, filepath.Join(repo, "notes", "local.txt"), "mine, edited since\n")
-	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || status.Uncommitted {
-		t.Errorf("status %+v, %v: a file as it came with the copy counts as a change", status, err)
-	}
-	// An agent's edit of that file is a change, even where the folder now has the same bytes.
-	write(t, filepath.Join(made.Path, "notes", "local.txt"), "mine, edited since\n")
-	if status, _, err := f.backend().Status(t.Context(), lookup); err != nil || !status.Uncommitted {
-		t.Errorf("status %+v, %v: an edit in the checkout does not count", status, err)
-	}
 }
 
 func TestACheckoutOfABranchThatTheIssuesOwnCheckoutHasOutIsNeitherFoundNorMade(t *testing.T) {
