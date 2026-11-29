@@ -364,14 +364,14 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	// The route is checked on the Issue's checkout, before anything is made: a refused start creates no worktree and no branch.
 	var wt *worktree.Result
 	if cmd.Worktree {
-		made, err := g.worktrees.Ensure(ctx, worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Teammate: settings.Name,
-			WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir})
+		made, err := g.worktrees.Ensure(ctx, worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
+			WorkBranch: cmd.WorkBranch, WorktreeDir: settings.WorktreeDir, GitOnly: settings.GitWorktrees})
 		if err != nil {
 			return failed(worktreeRefusal{err})
 		}
 		made.OvnfsName, made.OvnfsFolder = g.nestedOvnfs(ctx, made.Checkout)
 		wt, dir = &made, made.StartDir
-	} else if found, ok := g.worktrees.Find(ctx, worktree.Request{Dir: dir, WorkBranch: cmd.WorkBranch}); ok {
+	} else if found, ok := g.worktrees.Find(ctx, worktree.Request{Dir: dir, Project: cmd.ProjectName, WorkBranch: cmd.WorkBranch}); ok {
 		// Once an Issue has a worktree on this host every start goes there, so every agent on the Issue sees the work in progress.
 		wt, dir = &found, found.StartDir
 	}

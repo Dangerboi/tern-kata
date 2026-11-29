@@ -37,7 +37,7 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 		out.Err = err
 		return out
 	}
-	status, found, err := g.worktrees.Status(ctx, worktree.Lookup{Dir: dir, WorkBranch: cmd.WorkBranch})
+	status, found, err := g.worktrees.Status(ctx, worktree.Lookup{Dir: dir, WorkBranch: cmd.WorkBranch, Project: cmd.ProjectName})
 	if err != nil || !found {
 		out.Err = err
 		return out
@@ -55,7 +55,7 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 		out.Err = err
 		return out
 	}
-	removed, err := g.worktrees.Remove(ctx, worktree.Lookup{Dir: dir, WorkBranch: cmd.WorkBranch})
+	removed, err := g.worktrees.Remove(ctx, worktree.Lookup{Dir: dir, WorkBranch: cmd.WorkBranch, Project: cmd.ProjectName})
 	out.Err = err
 	out.BranchKept = removed.BranchKept
 	return out

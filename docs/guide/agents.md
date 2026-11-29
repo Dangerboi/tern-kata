@@ -18,7 +18,7 @@ A closed Issue says "Cannot start an agent on #12: the Issue is closed." and ope
 
 ### Agents in an Issue worktree
 
-Agents that start with `S`, `T` or `G` share one checkout, so one agent switching branches, stashing or building can break another's work, and your own uncommitted edits sit there too. `Shift+S`, `Shift+T` and `Shift+G` start the agent in the **Issue worktree** instead: a git linked worktree that belongs to the Issue on this host, on a branch of its own.
+Agents that start with `S`, `T` or `G` share one checkout, so one agent switching branches, stashing or building can break another's work, and your own uncommitted edits sit there too. `Shift+S`, `Shift+T` and `Shift+G` start the agent in the **Issue worktree** instead: a working tree that belongs to the Issue on this host, on a branch of its own. With `ovnfs` on the Pane's `PATH` it is an [ovnfs checkout](#the-ovnfs-backend); otherwise it is a git linked worktree, which is what the rest of this section describes unless it says ovnfs.
 
 - **First start.** It makes the worktree and the branch `<teammate>/<short id>-<title slug>`, for example `omp/ab12-worktree-agents`. The teammate is `name` in `agent.toml`, else the program name; the slug is the Issue's title as lowercase ASCII letters, digits and single hyphens, cut at a word boundary near 30 characters. A name that git's ref-format check rejects refuses the start with git's reason.
 - **Where it starts from.** The branch starts at the commit the Issue's checkout has checked out and tracks that checkout's branch as its upstream, so `git status` in the worktree says how far ahead it is. Your uncommitted edits stay in the checkout.
@@ -50,6 +50,24 @@ A start is refused, with "Cannot start an agent on #12: <reason>." and nothing m
 
 A start that fails after it made the worktree (the prompt, the launch or `agents.json`) removes that worktree, and its branch when that start made it; a worktree that was already there stays.
 
+#### The ovnfs backend
+
+The backend is chosen on each start: ovnfs when `ovnfs` is on the Pane's `PATH` (found as the Pane finds `tern-kata` and `tern`) and the Project's `isolation` is not `worktree`, git otherwise. `isolation = "worktree"` in `agent.toml` (top level or per Project; the Project's wins) forces git for the worktrees a start makes; `auto` is the default. Any other value refuses the start and the Config Page's editor, naming the key. A worktree the Issue already has, of either kind, is used as it is. Once ovnfs is chosen its failure refuses the start with ovnfs's own words; the Pane never falls back to git.
+
+- **Making it.** `ovnfs new <checkout top> --rev <upstream> --name <name>`, then a branch of the same name as on git is made inside the checkout, tracking the upstream. The name is `<project>-<branch with / as ->`, lowercased, with every character outside ovnfs's name rule (lowercase letters, digits, `.`, `_`, `-`) turned into `-`, cut to 64 characters. The checkout lives under ovnfs's own mount. Ignored files (the kata binding, `.env`, dependencies, build output) are already there, so nothing is copied. The agent starts at the Binding's subfolder inside the checkout.
+- **Finding it.** The Pane lists `ovnfs ls --json` and takes the checkout of that name whose source is this folder and which has the Issue's branch checked out. Two Panes starting at once end with one checkout.
+- **Refusals.** A detached HEAD, a folder outside git, or an ovnfs failure refuses the start with the reason, and nothing is left behind.
+- **How the agent finishes.** The worktree section lists these steps with the real folder, upstream and checkout name filled in:
+  1. Commit everything.
+  2. `git fetch <folder> <upstream> && git rebase FETCH_HEAD`.
+  3. Rerun the project's checks.
+  4. Confirm `<folder>` still has the upstream checked out.
+  5. `ovnfs land <name>`, without `--rebase`. If ovnfs refuses, fetch and rebase once more, then hand off.
+  6. Close the Issue with `--commit <the landed sha>`.
+
+  `ovnfs land` keeps the folder's own uncommitted edits. Handoff is the same as on git.
+- **Status and removal.** The Agent card's worktree line and facts row name the backend `ovnfs` and the checkout's path under the mount. An ovnfs checkout is done when `git status --porcelain` in it is empty and `ovnfs land <name> --dry-run --json` reports nothing to land. `Shift+W` and the automatic removal run `ovnfs rm <name>` without `--force`, and only when it is done; ovnfs's own `rm` drops uncommitted edits without asking, so the Pane checks first. Otherwise the Notice says "uncommitted changes" or "N commits not landed", and the checkout stays.
+
 #### Seeing and removing the worktree
 
 The Agent card shows the Issue worktree on this host as a line of its own under the agent rows (above "No agents" when none runs), whether or not an agent runs in it: `worktree omp/ab12-worktree-agents · git · 3 ahead · uncommitted changes`. The commits ahead of the upstream and the uncommitted changes appear only when they apply. The Pane finds the worktree through the Issue's `work.branch`, and reads it when the card opens and after each start, stop and removal. The selected agent's facts gain a **Worktree** row, `git · <path>`.
@@ -60,7 +78,7 @@ The Agent card shows the Issue worktree on this host as a line of its own under 
 - it runs a plain `git worktree remove`, so a tree with uncommitted changes stays and git's error is the Notice;
 - it then runs `git branch -d`, so a branch that is not merged into its upstream is kept after its folder goes, and the Notice says "branch <branch> kept: not merged".
 
-**When the last agent goes.** When the last agent of this host in an Issue worktree goes (stopped, closed, or its block gone), the Pane removes the worktree and its branch with the same plain `git worktree remove` and `git branch -d`, but only when the tree has no uncommitted changes and its branch is merged into its upstream. A worktree shared by two agents stays until the second goes. A worktree with uncommitted changes or an unmerged branch stays, and so does one git refuses to remove; each shows as the worktree line on the Agent card for `Shift+W`. The Issue keeps its `work.branch`.
+**When the last agent goes.** When the last agent of this host in an Issue worktree goes (stopped, closed, or its block gone), the Pane removes the worktree and its branch with the same plain `git worktree remove` and `git branch -d` (an ovnfs checkout with a plain `ovnfs rm`), but only when the tree has no uncommitted changes and its branch is merged into its upstream (landed, for ovnfs). A worktree shared by two agents stays until the second goes. A worktree with uncommitted changes or an unmerged branch stays, and so does one git refuses to remove; each shows as the worktree line on the Agent card for `Shift+W`. The Issue keeps its `work.branch`.
 
 See [ADR-0019](../adr/0019-worktree-agents-merge-their-own-branch.md) for the design.
 
@@ -84,6 +102,7 @@ command = ["omp"]         # optional argv; the Pane appends @<prompt file>, so i
 forward_comments = true   # optional, default false; tell the agent of a person's comment on its Issue (see Comments from people)
 message_from = ["dana-laptop"]   # optional list of actors besides the agent's own whose messages it acts on (see Who may message an agent)
 worktree_dir = "/home/me/worktrees"   # optional, an absolute directory; where git Issue worktrees go, default <repository>-worktrees beside the repository
+isolation = "auto"        # optional, "auto" (default) or "worktree"; "worktree" makes git worktrees even where ovnfs is on the PATH
 [projects.tern-kata]      # optional, by Project name; overrides the values above
 actor = "..."
 name = "..."
@@ -91,10 +110,11 @@ command = ["omp", "--model", "opus"]
 forward_comments = false   # a boolean; overrides the top-level value for this Project
 message_from = []          # a list of actors; overrides the top-level list for this Project, an empty list included
 worktree_dir = "/home/me/worktrees"   # an absolute directory; where git Issue worktrees go (see Agents in an Issue worktree)
+isolation = "worktree"     # "auto" or "worktree"; overrides the top-level value for this Project
 checkout = "/home/me/Code/tern-kata"   # an absolute directory
 ```
 
-An unknown key, a `host` that is empty or sits inside a Project table, a `forward_comments` that is not a boolean, a `message_from` that is not a list of actors (an actor is not empty and holds no comma or space), a relative `checkout` or `worktree_dir` or an empty `command` refuses the start and shows the error. The Pane remembers the agents it started in `agents.json` in its state folder and forgets the ones whose block has closed; an entry keeps the agent's `message_from` too.
+An unknown key, a `host` that is empty or sits inside a Project table, a `forward_comments` that is not a boolean, a `message_from` that is not a list of actors (an actor is not empty and holds no comma or space), a relative `checkout` or `worktree_dir`, an `isolation` other than `auto` or `worktree`, or an empty `command` refuses the start and shows the error. The Pane remembers the agents it started in `agents.json` in its state folder and forgets the ones whose block has closed; an entry keeps the agent's `message_from` too.
 
 Each agent the Pane starts also gets an **Agent record**: one metadata key, `tern-kata.agent.<host id>-<block id>`, on its Issue, holding its address, host name, host id, block, name, actor, start time, why it has no address (if it has none), its `message_from` and, for an agent in an Issue worktree, its `branch`. It lets a Pane on another machine find the agent. The host id is made once, at random, in `host-id` in the state folder; `host` only changes the name shown beside it, so two machines with the same name never delete each other's records. Do not copy tern-kata's state folder to another machine: the copy carries the same host id, and the two machines then delete each other's records. Delete `host-id` on the copy; an empty `host-id` is made again. The record goes when the agent exits, its block closes, you stop it or its Background run ends; at start the Pane also writes the record of an agent that has none and removes records of its own host id that no agent matches or whose agent exited, on the open Issues of the workspace's Project and the Issues of its agents (not the whole daemon), and never touches another host's. When another host's record already holds an agent's address, the agent publishes no record and stays local. Its Agent card row then ends with "not published: <host> already uses its address", naming the host that holds it.
 
