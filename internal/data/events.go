@@ -13,7 +13,7 @@ import (
 func (c *Client) ReadEvents(ctx context.Context, cmd model.Subscribe, send func(model.Msg) bool) error {
 	// The connection counts as open once the daemon accepts the stream, before its first event: a quiet stream sends none for a while.
 	opened := func() { send(model.StreamOpened{Generation: cmd.Generation}) }
-	for e, err := range worker.FollowEvents(ctx, c.Client, client.EventsOptions{LastEventID: cmd.AfterID}, opened) {
+	for e, err := range worker.FollowEvents(ctx, c.Client, client.EventsOptions{LastEventID: cmd.AfterID}, opened, true) {
 		if err != nil {
 			return daemonError(err)
 		}

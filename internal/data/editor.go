@@ -28,15 +28,43 @@ func revisionConflict(err error) bool {
 	return client.StatusCode(err) == http.StatusPreconditionFailed && daemonCode(err) == "revision_conflict"
 }
 
+// contentRetries is how many times an edit refused for a moved content revision is read and written again while only the other
+// part of the content (the title) moved.
+const contentRetries = 3
+
+// editWhileBodyIs runs edit at the content revision the caller read. kata's content revision moves on a title edit as well as a
+// body edit, so a refusal is read again: while the body is still body, edit runs once more at the new revision, up to
+// contentRetries times. A body that changed, or a title that kept changing, ends as the revision conflict. A failed re-read is a
+// localFailure: the refused write stored nothing.
+func (c *Client) editWhileBodyIs(ctx context.Context, projectID int64, uid, body string, revision int64, edit func(revision int64) (*g.EditIssueResp, error)) (*g.EditIssueResp, error) {
+	r, err := edit(revision)
+	for range contentRetries {
+		if !revisionConflict(err) {
+			break
+		}
+		now, readErr := c.showIssue(ctx, projectID, uid)
+		if readErr != nil {
+			return nil, localFailure{readErr}
+		}
+		if now.Issue.Body != body {
+			break
+		}
+		r, err = edit(now.Issue.ContentRevision)
+	}
+	return r, err
+}
+
 // SaveDraft is a Guarded write: it conflicts only when the Issue's text differs from the text the
 // Draft started against, and then reports a DraftConflict, not an error. A revision that moved for
 // any other reason (owner, status, claim, expiry) does not matter.
 func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg, error) {
-	current, err := c.ShowIssueWithResponse(ctx, &g.ShowIssueRequestOptions{PathParams: &g.ShowIssuePath{ProjectID: cmd.ProjectID, Ref: cmd.UID}})
+	current, err := c.showIssue(ctx, cmd.ProjectID, cmd.UID)
 	if err != nil {
 		return nil, daemonError(err)
 	}
-	if current.JSON200.Issue.Body != cmd.BaseText {
+	// shortcut: on kata v0.21 to v0.23 this is check-then-write, so a body edit landing between this check and the write is
+	// overwritten (their edit-issue takes no content revision); v0.24 and later refuse the write instead (see editWhileBodyIs).
+	if current.Issue.Body != cmd.BaseText {
 		return c.draftConflict(ctx, cmd.UID)
 	}
 	actor := cmd.Actor
@@ -61,25 +89,16 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 			return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
 		}
 		var edited *g.EditIssueResp
-		edited, werr = edit(current.JSON200.Issue.ContentRevision)
+		edited, werr = c.editWhileBodyIs(ctx, cmd.ProjectID, cmd.UID, cmd.BaseText, current.Issue.ContentRevision, edit)
 		if revisionConflict(werr) {
-			// The content revision moves on a title edit as well as a body edit: only a changed body is the Draft's conflict.
-			again, err := c.ShowIssueWithResponse(ctx, &g.ShowIssueRequestOptions{PathParams: &g.ShowIssuePath{ProjectID: cmd.ProjectID, Ref: cmd.UID}})
-			if err != nil {
-				return nil, daemonError(err)
-			}
-			if again.JSON200.Issue.Body != cmd.BaseText {
-				return c.draftConflict(ctx, cmd.UID)
-			}
-			if edited, werr = edit(again.JSON200.Issue.ContentRevision); revisionConflict(werr) {
-				return c.draftConflict(ctx, cmd.UID)
-			}
+			return c.draftConflict(ctx, cmd.UID)
 		}
 		var res issueWrite
 		if werr == nil {
 			res = written(edited.JSON200.Changed, edited.JSON200.Issue, nil)
 		}
-		record = done(res, ambiguousWrite(werr))
+		// The write replaced the text the Draft started against, whatever a read between that check and the write saw.
+		record = done(res, ambiguousWrite(werr), func(entry *model.UndoEntry) { entry.Before.Body = cmd.BaseText })
 	}
 	if cmd.ReplyTo != "" && daemonCode(werr) == "duplicate_reply" {
 		// kata's hint names the CLI's --force; the card offers Send anyway instead.

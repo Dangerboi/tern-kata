@@ -184,3 +184,59 @@ func TestReadEventsDoesNotWaitOnAReaderThatIsNotReceiving(t *testing.T) {
 	}
 	cancel()
 }
+
+func TestReadEventsOnARefusedStreamNeverOpensWhileTheMessageIsFetchedSlowly(t *testing.T) {
+	var requests atomic.Int32
+	c := streamClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) > 1 {
+			time.Sleep(600 * time.Millisecond)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"status":401,"error":{"code":"unauthorized","message":"token required","hint":"run kata auth login"}}`))
+	})
+	var opened atomic.Bool
+	err := c.ReadEvents(context.Background(), model.Subscribe{Generation: 3}, func(m model.Msg) bool {
+		if _, ok := m.(model.StreamOpened); ok {
+			opened.Store(true)
+		}
+		return true
+	})
+	if err == nil || err.Error() != "token required\nrun kata auth login" {
+		t.Fatalf("refused stream error = %v, want kata's message and hint", err)
+	}
+	if opened.Load() {
+		t.Fatal("a refused stream reported open while its message was fetched")
+	}
+}
+
+func TestReadEventsOnARefusalThatTurnsIntoAStreamEndsPromptlyWithTheStatus(t *testing.T) {
+	var requests atomic.Int32
+	c := streamClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	var opened atomic.Bool
+	start := time.Now()
+	err := c.ReadEvents(context.Background(), model.Subscribe{Generation: 3}, func(m model.Msg) bool {
+		if _, ok := m.(model.StreamOpened); ok {
+			opened.Store(true)
+		}
+		return true
+	})
+	if err == nil {
+		t.Fatal("a refused stream ended without an error")
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("the refusal took %v to report, want the accepted second request closed after a short grace", took)
+	}
+	if opened.Load() {
+		t.Fatal("a refused stream reported open")
+	}
+}
