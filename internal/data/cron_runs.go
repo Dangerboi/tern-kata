@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 
+	"golang.org/x/mod/semver"
+
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
 
@@ -31,13 +33,19 @@ func (c *Client) ListRuns(ctx context.Context, cmd model.LoadRuns) (model.RunsLo
 		}
 		return model.RunsLoaded{}, daemonError(err)
 	}
-	names, err := c.readRunNames(ctx, cmd.ProjectID)
+	wires := response.JSON200.Runs
+	var names runNames
+	if c.runsCarryNames() {
+		names, err = c.readPageIssues(ctx, cmd.ProjectID, wires)
+	} else {
+		names, err = c.readRunNames(ctx, cmd.ProjectID)
+	}
 	if err != nil {
 		return model.RunsLoaded{}, err
 	}
-	runs := make([]model.Run, len(response.JSON200.Runs))
-	for i, wire := range response.JSON200.Runs {
-		runs[i] = names.translate(wire)
+	runs := make([]model.Run, len(wires))
+	for i, wire := range wires {
+		runs[i] = c.translateRun(names, wire)
 	}
 	loaded := model.RunsLoaded{Request: cmd.Request, Runs: runs, Before: cmd.Before, Refresh: cmd.Refresh}
 	if response.JSON200.NextBeforeUID != nil {
@@ -51,11 +59,66 @@ func (c *Client) ShowRun(ctx context.Context, cmd model.ShowRun) (model.RunShown
 	if err != nil {
 		return model.RunShown{}, daemonError(err)
 	}
-	names, err := c.readOneRunNames(ctx, cmd.ProjectID, response.JSON200.Run)
+	wire := response.JSON200.Run
+	var names runNames
+	if c.runsCarryNames() {
+		names, err = c.readPageIssues(ctx, cmd.ProjectID, []g.CronRun{wire})
+	} else {
+		names, err = c.readOneRunNames(ctx, cmd.ProjectID, wire)
+	}
 	if err != nil {
 		return model.RunShown{}, err
 	}
-	return model.RunShown{UID: cmd.UID, Run: names.translate(response.JSON200.Run)}, nil
+	return model.RunShown{UID: cmd.UID, Run: c.translateRun(names, wire)}, nil
+}
+
+// runNamesFloor is the first kata daemon whose Runs carry the name of their job and workflow and the short id of their Issue,
+// including the Runs of deleted jobs.
+const runNamesFloor = "v0.24.0"
+
+// runsCarryNames reports whether the daemon answers Runs with their names, by the version it answered its ping with.
+func (c *Client) runsCarryNames() bool {
+	return semver.Compare(c.version, runNamesFloor) >= 0
+}
+
+// translateRun is names.translate, with the names the Run itself carries on a daemon that sends them.
+func (c *Client) translateRun(names runNames, wire g.CronRun) model.Run {
+	run := names.translate(wire)
+	if c.runsCarryNames() {
+		run.JobName, run.WorkflowName = cronjobclient.Str(wire.JobName), cronjobclient.Str(wire.WorkflowName)
+		run.IssueShortID = cronjobclient.Str(wire.IssueShortID)
+		if run.IssueShortID == "" {
+			run.IssueShortID = names.issues[run.IssueUID].IssueShortID
+		}
+	}
+	return run
+}
+
+// readPageIssues reads the Issues the given Runs name, once each, for their titles: the Run holds the short id but not the title.
+// The Runs view keeps the title because a short id alone says little about what a Run was for. An Issue kata no longer
+// answers for stays untitled; its Run still shows the short id.
+func (c *Client) readPageIssues(ctx context.Context, projectID int64, wires []g.CronRun) (runNames, error) {
+	names := newRunNames()
+	deleted := true
+	for _, wire := range wires {
+		uid := cronjobclient.Str(wire.IssueUID)
+		if _, read := names.issues[uid]; uid == "" || read {
+			continue
+		}
+		response, err := c.ShowIssueWithResponse(ctx, &g.ShowIssueRequestOptions{
+			PathParams: &g.ShowIssuePath{ProjectID: projectID, Ref: uid},
+			Query:      &g.ShowIssueQuery{IncludeDeleted: &deleted},
+		})
+		switch {
+		case client.StatusCode(err) == http.StatusNotFound:
+			names.issues[uid] = model.Run{}
+		case err != nil:
+			return names, daemonError(err)
+		default:
+			names.issues[uid] = model.Run{IssueShortID: response.JSON200.Issue.ShortID, IssueTitle: response.JSON200.Issue.Title}
+		}
+	}
+	return names, nil
 }
 
 // readOneRunNames reads only the names one Run holds: its Issue (deleted or not), its job and its workflow, one request each.
