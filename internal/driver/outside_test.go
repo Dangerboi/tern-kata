@@ -15,6 +15,7 @@ import (
 // outsideIDs is the id of every drawn node that runs the outside action.
 func outsideIDs(t *testing.T, s driver.State) []string {
 	t.Helper()
+	s.Model.SendsOutside = true
 	var ids []string
 	for _, n := range wireNodes(t, view.Render(s.Model, now)) {
 		if actions, _ := n.P["actions"].(map[string]any); actions["outside"] == view.OutsideClick {
@@ -27,6 +28,7 @@ func outsideIDs(t *testing.T, s driver.State) []string {
 
 func pressOutside(t *testing.T, s driver.State) driver.State {
 	t.Helper()
+	s.Model.SendsOutside = true
 	ids := outsideIDs(t, s)
 	if len(ids) != 1 {
 		t.Fatalf("outside runs on %v, want exactly one node", ids)
@@ -97,6 +99,7 @@ func TestAPressOutsideNeverDropsTypedTextOnAnyCard(t *testing.T) {
 				t.Fatalf("a press outside an untouched card left card %v on top, where Esc leaves %v", closes.Model.TopCard(), esc.Model.TopCard())
 			}
 
+			// The View card opens from the Menu, which stays open beneath it: closing the card leaves the Menu on top.
 			if c.name != "View" && closes.Model.TopCard() != model.NoCard {
 				t.Fatalf("a press outside an untouched card left card %v open", closes.Model.TopCard())
 			}
@@ -176,10 +179,15 @@ func TestAnOutsidePressIsDroppedOnlyRightAfterTheSelectCloseOfThePress(t *testin
 			t.Fatalf("an answer between the close and its outside let the outside close card %v", model.CardRecurrence)
 		}
 	})
-	t.Run("closed by a click on the select", func(t *testing.T) {
+	t.Run("late step", func(t *testing.T) {
+		// A step that waited for a render credit or behind a queued result has no say in whose press the outside is.
 		s := stepAt(t, opened(t), &tern.Toggle{ID: menu, Open: false}, t0)
-		if s = stepAt(t, s, outside, t0.Add(10*time.Second)); s.Model.TopCard() != model.NoCard {
-			t.Fatalf("a later press outside left card %v open", s.Model.TopCard())
+		s = stepAt(t, s, outside, t0.Add(10*time.Second))
+		if s.Model.TopCard() != model.CardRecurrence {
+			t.Fatalf("a late outside right after the close left card %v on top, want the card kept", s.Model.TopCard())
+		}
+		if s = stepAt(t, s, outside, t0.Add(11*time.Second)); s.Model.TopCard() != model.NoCard {
+			t.Fatalf("the press after it left card %v open", s.Model.TopCard())
 		}
 	})
 	t.Run("another input between", func(t *testing.T) {
@@ -210,5 +218,33 @@ func TestALateOutsideFromAGoneLayerIsIgnored(t *testing.T) {
 		t.Fatalf("the card's own outside, late while its calendar shows, closed card %v", s.Model.TopCard())
 	} else if _, shown := s.Model.ShownCalendar(); !shown {
 		t.Fatal("the card's own outside closed the calendar")
+	}
+}
+
+// A Tern older than 0.9.38 sends no press on a card's backdrop, and the Pane draws no outside action there, the calendar's included.
+func TestATernThatSendsNoBackdropPressGetsNoOutsideAction(t *testing.T) {
+	for _, version := range []string{"v0.9.37", "v0.9.35", ""} {
+		if model.TernSendsOutside(version) {
+			t.Errorf("TernSendsOutside(%q) = true, want false", version)
+		}
+	}
+	for _, version := range []string{"v0.9.38", "v0.9.39"} {
+		if !model.TernSendsOutside(version) {
+			t.Errorf("TernSendsOutside(%q) = false, want true", version)
+		}
+	}
+	open := step(t, step(t, projectPane(t, 160, withDates("a", "", "")), key("d")).State, key("ctrl+d")).State
+	if _, shown := open.Model.ShownCalendar(); !shown {
+		t.Fatal("ctrl+d showed no calendar")
+	}
+	open.Model.SendsOutside = true
+	if ids := outsideIDs(t, open); len(ids) != 1 {
+		t.Fatalf("a Tern that sends it: outside runs on %v, want the calendar's layer", ids)
+	}
+	open.Model.SendsOutside = false
+	for _, n := range wireNodes(t, view.Render(open.Model, now)) {
+		if actions, _ := n.P["actions"].(map[string]any); actions["outside"] != nil {
+			t.Errorf("node %s runs an outside action on a Tern that sends no backdrop press", n.ID)
+		}
 	}
 }

@@ -108,7 +108,7 @@ func closeAttachmentsField() formField[CloseFormState] {
 		},
 		toggleCited)
 	field.empty = func(f *CloseFormState) bool { return len(f.Attachments) == 0 }
-	return field
+	return field.holding(func(f *CloseFormState) any { return f.Cited })
 }
 
 func toggleCited(f *CloseFormState, i int) bool {

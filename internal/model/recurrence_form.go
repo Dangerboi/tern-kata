@@ -438,21 +438,21 @@ var recurrenceTable = fieldTable[RecurrenceFormState]{
 			func(f *RecurrenceFormState, back bool) {
 				chooseFrequency(f, cycleIndex(slices.Index(Frequencies, f.Frequency), len(Frequencies), back))
 			},
-			chooseFrequency),
+			chooseFrequency).holding(func(f *RecurrenceFormState) any { return f.Frequency }),
 		textField(RecurrenceEvery, func(f *RecurrenceFormState) *string { return &f.Every }),
 		choiceField(RecurrenceWeekdays,
 			func(f *RecurrenceFormState, back bool) { f.WeekdayAt = cycleIndex(f.WeekdayAt, 7, back) },
-			toggleWeekday),
+			toggleWeekday).holding(func(f *RecurrenceFormState) any { return f.Weekdays }),
 		textField(RecurrenceDay, func(f *RecurrenceFormState) *string { return &f.Day }),
 		choiceField(RecurrenceMonth,
 			func(f *RecurrenceFormState, back bool) { chooseMonth(f, cycleIndex(f.Month-1, 12, back)) },
-			chooseMonth),
+			chooseMonth).holding(func(f *RecurrenceFormState) any { return f.Month }),
 		textField(RecurrenceStart, func(f *RecurrenceFormState) *string { return &f.Start }),
 		choiceField(RecurrenceEnds,
 			func(f *RecurrenceFormState, back bool) {
 				chooseEnds(f, cycleIndex(slices.Index(RecurrenceEndKinds, f.Ends), len(RecurrenceEndKinds), back))
 			},
-			chooseEnds),
+			chooseEnds).holding(func(f *RecurrenceFormState) any { return f.Ends }),
 		textField(RecurrenceEnd, func(f *RecurrenceFormState) *string {
 			if f.Ends == EndCount {
 				return &f.Count

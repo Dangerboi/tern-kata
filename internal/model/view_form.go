@@ -18,7 +18,7 @@ var viewTable = fieldTable[ViewFormState]{
 	fields: slices.Concat(
 		[]formField[ViewFormState]{
 			textField(ViewName, func(f *ViewFormState) *string { return &f.Name }),
-			modelChoiceField[ViewFormState](ViewBase, stepViewBase, chooseViewBase),
+			modelChoiceField[ViewFormState](ViewBase, stepViewBase, chooseViewBase).holding(func(f *ViewFormState) any { return f.Base }),
 		},
 		filterFieldList(func(f *ViewFormState) *Filters { return &f.Values }, Model.ViewChoices),
 		[]formField[ViewFormState]{textField(FilterSearch, func(f *ViewFormState) *string { return &f.Values.Search })},

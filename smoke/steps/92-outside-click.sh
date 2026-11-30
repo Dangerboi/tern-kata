@@ -1,7 +1,7 @@
 # A press outside the popup card on top does what Esc does there, but never drops typed text. An untouched card closes; a card
 # that asks before discarding asks (a second press stays, with the text); a card with typed text and no question stays as it is;
 # an open calendar closes alone, leaving its card; the press that closes a select's menu does not also close the card, and the
-# next one does. Needs Tern 0.9.38, which sends a modal's backdrop press as the outside action. Own Issue; it stays open.
+# next one closes an untouched card; a card beneath another keeps what was typed in it while the other one was open. Needs Tern 0.9.38, which sends a modal's backdrop press as the outside action. Own Issue; it stays open.
 if ! tern_at_least 0.9.38; then
   echo "skipped: this Tern does not send a press on a modal's backdrop"
 else
@@ -67,8 +67,10 @@ else
   ctl type 2031
   expect_tree "$(oc_card dates)" '.ok and (.. | strings | contains("2031"))'
   oc_press dates
+  # A key typed after the press reaches the Pane after the press, so the text it makes shows the card the press left open.
+  ctl type 7
+  expect_tree "$(oc_card dates)" '.ok and (.. | strings | contains("20317"))'
   oc_not_asking
-  expect_tree "$(oc_card dates)" '.ok and .count == 1'
   ctl key Escape
   expect_tree "$(oc_card dates)" '.ok and .count == 0'
 
@@ -82,4 +84,24 @@ else
   expect_tree "$(oc_card recurrence)" '.ok and .count == 1'
   oc_press recurrence
   expect_tree "$(oc_card recurrence)" '.ok and .count == 0'
+
+  # A card beneath another: the Menu keeps its filter while the New Project card is open over it, so a press outside it, after the
+  # card is gone, leaves it.
+  ctl click "[data-id='main.topbar.right.menu']"
+  expect_tree "$(oc_card collections)" '.ok and .count == 1'
+  ctl type '"new p"'
+  ctl key enter
+  expect_tree "$(oc_card project)" '.ok and .count == 1'
+  ctl key Escape
+  expect_tree "$(oc_card project)" '.ok and .count == 0'
+  expect_tree "$(oc_card collections)" '.ok and .count == 1'
+  oc_press collections
+  ctl type x
+  expect_tree "$(oc_card collections)" '.ok and .count == 1 and (.. | strings | contains("new px"))'
+  # Leave the Menu, since the run ends by quitting from the list: esc may take the filter first.
+  for _ in 1 2; do
+    ctl key Escape
+    if expect_tree "$(oc_card collections)" '.count == 0' 2>/dev/null; then break; fi
+  done
+  expect_tree "$(oc_card collections)" '.ok and .count == 0'
 fi

@@ -145,8 +145,20 @@ func openTeamDialog(m Model) (Model, []Cmd) {
 		m = m.fail(notice)
 		return m, nil
 	}
-	m.AgentCard.Team = TeamDialog{Open: true, Where: AgentSplit, Limit: TeamDefaultLimit, Worktree: true}
+	m.AgentCard.Team = teamDialogDefault
 	return m, nil
+}
+
+var teamDialogDefault = TeamDialog{Open: true, Where: AgentSplit, Limit: TeamDefaultLimit, Worktree: true}
+
+// teamChoices renders the team dialog's choices when it is open and a choice moved off the default: its Esc drops them. Nothing else on
+// the Agent card is input.
+func teamChoices(m Model) string {
+	d := m.AgentCard.Team
+	if !d.Open || d == teamDialogDefault {
+		return ""
+	}
+	return fmt.Sprintf("%s\x00%d\x00%t", d.Where, d.Limit, d.Worktree)
 }
 
 func updateTeamDialogKey(m Model, msg KeyMsg) (Model, []Cmd) {

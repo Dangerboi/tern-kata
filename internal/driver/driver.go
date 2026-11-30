@@ -22,11 +22,6 @@ import (
 // before it got that frame, and the frame may wait for a credit the on's ack returns.
 const frameRace = 100 * time.Millisecond
 
-// pressGap is how soon after Tern closed an open select menu its press's outside action still belongs to that press: Tern sends
-// the close, then the outside, back to back. A select closed by a click on itself or on blank card space sends no outside at all,
-// so a later outside is the user's own.
-const pressGap = 250 * time.Millisecond
-
 type drawn struct {
 	view *tern.View
 	at   time.Time
@@ -42,8 +37,12 @@ type State struct {
 	// HeldOps are the ops the Pane kept back while it held its frames (the SDK sends an op as a frame, which ends a doc edit), in
 	// order and with only the last focus; the step that releases the hold sends them after its view.
 	HeldOps []tern.Op
-	// selectClosedAt is when the last user input closed an open select menu; zero once any other user input has come since.
-	selectClosedAt time.Time
+	// selectClosed says the last user input closed an open select menu and no other has come since. Tern sends a press outside a
+	// menu as the close and then the press's outside action, back to back and with no other input between them (no focus event
+	// either), so an outside that is the next user input belongs to that press and closes only the menu. The Pane measures no
+	// time: a late step cannot make it the user's own press. A select closed by a click on itself sends no outside, so the
+	// user's next press outside after it is dropped once, and the one after closes the card.
+	selectClosed bool
 }
 
 // Fresh is the state after the surface was replaced: Tern holds no caret, so
@@ -89,18 +88,18 @@ func Step(s State, in any, now time.Time) Output {
 		if userInput(in) {
 			s.Model = s.Model.EndDocGuard() // the pointer acted, or the user changed a value or the body: they know where they are
 		}
-		closedAt := s.selectClosedAt
+		closedMenu := s.selectClosed
 		if userInput(in) {
-			s.selectClosedAt = time.Time{}
+			s.selectClosed = false
 		}
 		msg = decode(in)
-		if out, ok := in.(*tern.Action); ok && out.Act == view.OutsideClick {
-			if out.ID != view.OutsideTarget(s.Model) || (!closedAt.IsZero() && now.Sub(closedAt) < pressGap) {
+		if act, ok := in.(*tern.Action); ok && act.Act == view.OutsideClick {
+			if act.ID != view.OutsideTarget(s.Model) || closedMenu {
 				return Output{State: s}
 			}
 		}
 		if toggle, ok := msg.(model.DropdownToggleMsg); ok && !toggle.Open && s.Model.Dropdown.Open && s.Model.Dropdown.Field == toggle.Field {
-			s.selectClosedAt = now
+			s.selectClosed = true
 		}
 		e, ok := in.(*tern.Editing)
 		editingOn = ok && e.On

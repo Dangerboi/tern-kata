@@ -22,6 +22,14 @@ const ternHiddenMenuFloor = "v0.9.38"
 // TernHidesMenuItems reports whether a Tern of this version (as the hello reply names it) hides a menu item that says `hidden`.
 func TernHidesMenuItems(version string) bool { return TernAtLeast(version, ternHiddenMenuFloor) }
 
+// ternOutsideFloor is the first Tern that sends a modal's backdrop press as the outside action. An older Tern sends it only for the
+// non-modal calendar, so the Pane draws no outside action there and a press outside a card does nothing, whether or not a calendar is
+// open.
+const ternOutsideFloor = "v0.9.38"
+
+// TernSendsOutside reports whether a Tern of this version sends a press on a card's backdrop as the outside action.
+func TernSendsOutside(version string) bool { return TernAtLeast(version, ternOutsideFloor) }
+
 var picture = regexp.MustCompile(`(?i)<img|!\[[^\]]*\]\(`)
 
 // HasPicture reports whether body holds an HTML <img> tag or a Markdown image. Such a body is drawn as Markdown, not as a doc, which

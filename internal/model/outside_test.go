@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -69,7 +70,7 @@ func TestOutsideOnAFilterCardClosesItOnlyUntilItHoldsTypedText(t *testing.T) {
 	}
 }
 
-func TestOutsideStillClosesACardWhoseTypedTextIsUnderTheHelpSheet(t *testing.T) {
+func TestOutsideStillLeavesACardWithTypedTextOpenAfterTheHelpSheetClosed(t *testing.T) {
 	m := typed(filterCardOn(5, model.FilterOwner), "z")
 	m, _ = model.Update(m, model.KeyMsg{Chord: "?"})
 	m, _ = model.Update(m, model.KeyMsg{Chord: "?"})
@@ -93,5 +94,105 @@ func TestOutsideWithADropdownKeyedOpenClosesOnlyTheDropdown(t *testing.T) {
 func TestOutsideWithNoCardDoesNothing(t *testing.T) {
 	if got := outside(model.Model{}); got.TopCard() != model.NoCard {
 		t.Fatalf("outside with no card opened card %v", got.TopCard())
+	}
+}
+
+// A card keeps its own record of how it opened while another card is open over it: an outside press on the card beneath, once the
+// one above is gone, still finds what it holds typed.
+func TestOutsideOnACardBeneathAnotherKeepsWhatWasTypedBeforeTheOtherOpened(t *testing.T) {
+	m, _ := model.Update(pickerStart(160, true), model.ActionMsg{Action: model.OpenPicker})
+	m = cardKeys(m, "n", "e", "w")
+	m, _ = model.Update(m, model.KeyMsg{Chord: "space", Text: " "})
+	m = cardKeys(m, "p")
+	m = cardKeys(m, "enter")
+	if m.TopCard() != model.CardProject || !m.Picker.Open {
+		t.Fatalf("enter on New Project: top card %v, Menu open %v; want the Project card over the open Menu", m.TopCard(), m.Picker.Open)
+	}
+	m = cardKeys(m, "escape")
+	if m.TopCard() != model.CardPicker || m.Picker.Filter == "" {
+		t.Fatalf("esc on the Project card: top card %v, filter %q; want the Menu on top holding its filter", m.TopCard(), m.Picker.Filter)
+	}
+	if kept := outside(m); !kept.Picker.Open || kept.Picker.Filter != m.Picker.Filter {
+		t.Fatalf("outside on the Menu: open %v, filter %q; want the Menu open with filter %q", kept.Picker.Open, kept.Picker.Filter, m.Picker.Filter)
+	}
+}
+
+// A card that is on top with input and no record of how it opened is left alone, never closed.
+func TestOutsideOnACardWithInputAndNoRecordDoesNothing(t *testing.T) {
+	m := typed(filterCardOn(5, model.FilterOwner), "z")
+	m.FilterForm.Values.Owner = ""
+	forgotten := model.Model{FilterForm: m.FilterForm}
+	if got := outside(forgotten); !got.FilterForm.Open {
+		t.Fatal("outside closed a card it holds no opening record of")
+	}
+}
+
+func TestOutsideClosesAJobCardOnceItsPickersAnswered(t *testing.T) {
+	m, _ := clickPress(clickAt(model.ColumnList), "shift+j")
+	if m.TopCard() != model.CardJob {
+		t.Fatalf("shift+j opened card %v", m.TopCard())
+	}
+	m, _ = updated(m,
+		model.WorkerPickersLoaded{Pickers: model.WorkerPickers{}},
+		model.JobWorkflowsLoaded{ProjectID: m.JobForm.ProjectID, Workflows: []model.Workflow{{UID: "w1", Name: "Review"}}})
+	if !m.JobForm.WorkflowsRead {
+		t.Fatal("the workflows answer was not taken")
+	}
+	if closed := outside(m); closed.TopCard() != model.NoCard {
+		t.Fatalf("outside left card %v open over an untouched Job card whose picker reads answered", closed.TopCard())
+	}
+	m, _ = updated(m, model.FocusFieldMsg{Field: model.JobFieldName})
+	if kept := outside(typed(m, "x")); kept.TopCard() != model.CardJob {
+		t.Fatalf("outside over a typed Job name left card %v on top", kept.TopCard())
+	}
+	if kept := outside(updatedOne(m, model.ChooseMsg{Field: model.JobFieldEnabled, Index: 0})); kept.TopCard() != model.CardJob {
+		t.Fatalf("outside over a switched Enabled left card %v on top", kept.TopCard())
+	}
+}
+
+func updatedOne(m model.Model, msg model.Msg) model.Model {
+	m, _ = model.Update(m, msg)
+	return m
+}
+
+func TestOutsideIgnoresCursorMovesAndFailedSavesButNotTypedOrChosenInput(t *testing.T) {
+	opened, _ := updated(attachedIssue(), model.KeyMsg{Chord: "x"})
+	moved, _ := updated(opened, model.FocusFieldMsg{Field: model.CloseAttachments}, model.KeyMsg{Chord: "right"})
+	if moved.CloseForm.AttachmentAt == opened.CloseForm.AttachmentAt {
+		t.Fatal("right did not move the Attachment cursor")
+	}
+	if closed := outside(moved); closed.TopCard() != model.NoCard {
+		t.Fatalf("outside left card %v open after only the Attachment cursor moved", closed.TopCard())
+	}
+	picked, _ := updated(opened, model.ChooseMsg{Field: model.CloseAttachments, Index: 0})
+	if kept := outside(picked); kept.TopCard() != model.CardClose {
+		t.Fatalf("outside closed the Close card after an Attachment was cited: top card %v", kept.TopCard())
+	}
+
+	written, _ := updated(opened, model.CloseFieldMsg{Field: model.CloseMessage, Value: closeMessage}, model.KeyMsg{Chord: "ctrl+o"})
+	failed, _ := updated(written, model.CloseResultMsg{UID: "issue", Err: errors.New("boom")})
+	if failed.TopCard() != model.CardClose || failed.CloseForm.Values.Message != closeMessage {
+		t.Fatalf("a failed save left card %v with message %q", failed.TopCard(), failed.CloseForm.Values.Message)
+	}
+	if kept := outside(failed); kept.TopCard() != model.CardClose || kept.CloseForm.Values.Message != closeMessage {
+		t.Fatalf("outside after a failed save with text: card %v, message %q; want the card kept with its text", kept.TopCard(), kept.CloseForm.Values.Message)
+	}
+}
+
+// The Agent card's team dialog holds the Placement, the limit and the worktree switch; Esc on it drops them, so a press outside
+// closes an untouched dialog and leaves a changed one.
+func TestOutsideOnTheAgentCardKeepsTeamChoicesItsEscWouldDrop(t *testing.T) {
+	dialog, _ := press(teamModel(), "w", "c")
+	if !dialog.AgentCard.Team.Open {
+		t.Fatal("c opened no team dialog")
+	}
+	if got := outside(dialog); got.AgentCard.Team.Open || got.TopCard() != model.CardAgent {
+		t.Fatalf("untouched dialog: open %v, card %v; want the dialog closed and the card open", got.AgentCard.Team.Open, got.TopCard())
+	}
+	for _, key := range []string{"up", "t", "w"} {
+		changed, _ := press(dialog, key)
+		if got := outside(changed); got.AgentCard.Team != changed.AgentCard.Team {
+			t.Fatalf("after %q: dialog %+v became %+v; want it left as it was", key, changed.AgentCard.Team, got.AgentCard.Team)
+		}
 	}
 }

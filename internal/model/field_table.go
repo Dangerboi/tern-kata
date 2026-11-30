@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // fieldTable is a form card's fields declared once: which of them take text, which are choices, where the focus and
@@ -35,8 +36,17 @@ type formField[F any] struct {
 	choose func(m *Model, f *F, index int) bool
 	empty  func(*F) bool
 	// held reaches the string a choice holds as its value, nil for a choice that holds none as a string.
-	held  func(*F) *string
+	held func(*F) *string
+	// state reaches what a choice holds that held does not give as a string (a switch, an index, a set); the card's typed
+	// check reads it as input.
+	state func(*F) any
 	reset func(f *F)
+}
+
+// holding returns the field with state as what it holds.
+func (f formField[F]) holding(state func(*F) any) formField[F] {
+	f.state = state
+	return f
 }
 
 func textField[F any](name Field, get func(*F) *string) formField[F] {
@@ -67,7 +77,7 @@ func yesNoField[F any](name Field, get func(*F) *bool) formField[F] {
 				*get(f) = yes
 			}
 			return ok
-		})
+		}).holding(func(f *F) any { return *get(f) })
 }
 
 func modelChoiceField[F any](name Field, step func(*Model, bool), choose func(*Model, int) bool) formField[F] {
@@ -162,6 +172,8 @@ func (t *fieldTable[F]) value(f F, name Field) string {
 		}
 	case field.held != nil:
 		return *field.held(&f)
+	case field.state != nil:
+		return fmt.Sprint(field.state(&f))
 	}
 	return ""
 }
@@ -243,13 +255,14 @@ func (t *fieldTable[F]) fill(e *cardEntry) {
 		return t.textAt(f, *t.focusOf(f)), t.caretOf(f)
 	}
 	e.typed = func(m Model) string {
+		// Only what the user typed or chose: the focus, the caret, the cursors, a read's answer and a save's outcome are not input.
 		f := *t.form(&m)
-		if shell, shelled := any(&f).(cardShell); shelled {
-			// Where the focus sits, the caret and the error are not input.
-			c := shell.card()
-			c.Field, c.Caret, c.Err = "", Caret{}, nil
+		var input strings.Builder
+		for _, field := range t.fields {
+			input.WriteString(t.value(f, field.name))
+			input.WriteByte(0)
 		}
-		return fmt.Sprintf("%+v", f)
+		return input.String()
 	}
 	e.erased = func(m Model, _ Action, changed bool) Model {
 		if changed {

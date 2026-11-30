@@ -113,13 +113,14 @@ type cardEntry struct {
 	// focused field takes none. Nil for a card whose keys never delete or clear text.
 	text   func(*Model) (*string, *Caret)
 	erased func(m Model, action Action, changed bool) Model
-	// asks says the card's own Esc asks before it drops typed text (it holds a DiscardConfirm), so an outside click may do what Esc
-	// does there whatever was typed.
-	asks bool
 	// typed renders what the user has typed or chosen in the card, so two renderings are equal exactly when nothing was edited
 	// between them; nil for a card that holds no input (a list or a question). A form card with a table gets it from the table.
 	typed func(Model) string
 }
+
+// asks says the card's own Esc asks before it drops typed text (it has a ModeDiscard), so an outside click may do what Esc does there
+// whatever was typed.
+func (e cardEntry) asks() bool { return slices.Contains(e.modes, ModeDiscard) }
 
 // fieldEditing is one keymap mode's declaration of the shared field-editing actions: NextField, PreviousField, NextChoice,
 // PreviousChoice, OpenChoice, DeleteInput and ClearInput. A card lists the ones it offers; a card with one field lists only DeleteInput and ClearInput.
@@ -214,7 +215,7 @@ func draftBusy(m Model) bool {
 func buildCards() []cardEntry {
 	list := []cardEntry{
 		{
-			card: CardCreate, name: "create", open: func(m Model) bool { return m.Create.Open }, asks: true,
+			card: CardCreate, name: "create", open: func(m Model) bool { return m.Create.Open },
 			modes: []Mode{ModeCreate, ModeDiscard, ModeCalendar},
 			mode: func(m Model) Mode {
 				if m.DateCalendar.Open && m.DateCalendar.Card == CardCreate {
@@ -238,7 +239,7 @@ func buildCards() []cardEntry {
 			},
 		},
 		{
-			card: CardDraft, name: "editor", open: func(m Model) bool { _, ok := m.ActiveDraft(); return ok }, asks: true,
+			card: CardDraft, name: "editor", open: func(m Model) bool { _, ok := m.ActiveDraft(); return ok },
 			modes:  []Mode{ModeEditor, ModeDiscard, ModeConflict},
 			mode:   Model.EditorMode,
 			key:    draftCard.key,
@@ -256,7 +257,7 @@ func buildCards() []cardEntry {
 			},
 		},
 		{
-			card: CardWorkflow, name: "workflow", open: func(m Model) bool { return m.Workflows.Card.Open }, asks: true,
+			card: CardWorkflow, name: "workflow", open: func(m Model) bool { return m.Workflows.Card.Open },
 			modes:   []Mode{ModeWorkflowForm, ModeDiscard, ModeConflict},
 			mode:    workflowMode,
 			key:     workflowCardKey,
@@ -352,6 +353,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardAgent, name: "agent", open: func(m Model) bool { return m.AgentCard.Open },
+			typed: teamChoices,
 			modes: []Mode{ModeAgentCard, ModeAgentCardStop, ModeAgentCardForget, ModeAgentCardWorktreeRemove, ModeAgentCardTeam}, mode: Model.AgentCardMode,
 			key:  updateAgentCardKey,
 			busy: func(Model) bool { return false }, fields: []FieldSpec{},

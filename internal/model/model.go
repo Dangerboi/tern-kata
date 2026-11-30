@@ -123,6 +123,8 @@ type Model struct {
 	InPlaceBody bool
 	// HidesMenuItems is set when the Tern this Pane runs in hides a menu item that says `hidden` (TernHidesMenuItems).
 	HidesMenuItems bool
+	// SendsOutside is set when the Tern this Pane runs in sends a press on a card's backdrop as the outside action (TernSendsOutside).
+	SendsOutside bool
 	// docEdit is the in-place edit of the Issue body the user has open in the doc, nil when none, and docEnded the one that ended last
 	// (what a change that comes late is written against), until the doc begins another; a daemon switch clears both.
 	docEdit, docEnded *docEdit
@@ -195,9 +197,9 @@ type Model struct {
 	Dropdown       Dropdown
 	// shownSelect is the select the Pane draws open (showSelect); zero when it draws none open.
 	shownSelect selectRef
-	// typedCard is the popup card whose input typedAt records as it stood when the card opened (see noteTyped).
-	typedCard      Card
-	typedAt        string
+	// openedWith holds, for each open popup card that has input, what that input held when the card opened (see noteTyped). A card
+	// beneath another keeps its entry. The map is never changed in place: Model is copied by value.
+	openedWith     map[Card]string
 	Focus          Column
 	Groups         []IssueGroup
 	Calendar       PaneCalendar

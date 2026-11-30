@@ -663,7 +663,18 @@ func jobChoiceField(name Field) formField[JobFormState] {
 		func(f *JobFormState, back bool) { jobStep(f, name, back) },
 		func(f *JobFormState, i int) bool { return jobPick(f, name, i) })
 	field.empty = func(f *JobFormState) bool { return len(f.JobChoices(name)) == 0 }
-	return field
+	return field.holding(func(f *JobFormState) any {
+		switch name {
+		case JobFieldKind:
+			return f.Kind
+		case JobFieldTrigger:
+			return f.Trigger
+		}
+		if held := f.optionValue(name); held != nil {
+			return *held
+		}
+		return nil
+	})
 }
 
 // blankJobForm is an open card on the first field with every field at its default: a cron trigger of every day at nine in UTC,
