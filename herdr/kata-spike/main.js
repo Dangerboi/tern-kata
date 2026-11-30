@@ -42,6 +42,8 @@ const ECHO_MS = 3000;
 // Chords a native field keeps for its own editing (copy, paste, select all, undo, redo); every other Ctrl chord, Ctrl+X
 // included (the Pane binds it in the step editor), goes to the Pane, as from Tern.
 const FIELD_CHORDS = new Set(["c", "v", "a", "z", "y"]);
+// The least height a context menu gets, in px, however close to the edge its press was.
+const MENU_MIN_ROOM = 120;
 
 // serve's default endpoint file (cmd/tern-kata/serve.go defaultEndpointFile), passed to serve explicitly as well.
 function endpointPath() {
@@ -588,9 +590,17 @@ export default class KataSpike extends View {
       for (const sub of item.items ?? []) entry(sub, depth + 1);
     };
     for (const en of menu.entries) entry(en, 0);
+    // Like an anchored overlay (render.js overlay): on the side of the press with more room, at most that tall (a scroll area
+    // here would size to nothing, as an auto-height one does).
     const zoom = settings().zoom || 1; // the press is in window px
-    return div().absolute().top(menu.y / zoom).left(menu.x / zoom).child(
-      v_flex().id("menu").min_w(200).p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover).text_size(12.5)
+    const x = menu.x / zoom;
+    const y = menu.y / zoom;
+    const height = (this.size?.height ?? 0) / zoom;
+    const below = height - y >= y;
+    const spot = div().absolute().left(x);
+    return (below ? spot.top(y) : spot.bottom(Math.max(0, height - y))).child(
+      v_flex().id("menu").min_w(200).max_h(Math.max(MENU_MIN_ROOM, below ? height - y : y)).overflow_hidden()
+        .p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover).text_size(12.5)
         .on_mouse_down("left", () => this.pressedInside.add("menu"))
         .children(rows));
   }
