@@ -1285,23 +1285,24 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 	covered := map[string]bool{}
 	refused := map[string]bool{}
 	for _, tip := range judged {
-		// A merge covers nothing: its second parent brings in commits no one judged as part of the series, so its change since the
-		// fork says nothing about what the series undid. Its judged commits are judged one by one and the merge itself stays counted.
-		if hasChild[tip] || covered[tip] || len(parents[tip]) > 1 {
+		if hasChild[tip] || covered[tip] {
 			continue
 		}
-		// The series' whole change is measured from before its oldest judged commit, as the detached HEAD made it: the commits a target
-		// or branch already keeps are not part of it, so they cannot widen the paths and cover work that was undone.
-		var roots []string
-		for _, c := range judgedBelow(tip, parents) {
-			if !slices.ContainsFunc(parents[c], func(p string) bool { _, ok := parents[p]; return ok }) {
-				roots = append(roots, c)
-			}
-		}
-		if len(roots) != 1 || len(parents[roots[0]]) == 0 {
+		// A tip covers nothing when it or any judged commit below it is a merge: a merge's second parent brings in commits no one judged
+		// as part of the series, so the change since the fork says nothing about what the series undid. Those commits are judged one by
+		// one and each merge stays counted.
+		below := judgedBelow(tip, parents)
+		if slices.ContainsFunc(below, func(c string) bool { return len(parents[c]) > 1 }) {
 			continue
 		}
-		fork := parents[roots[0]][0]
+		// Without a merge the judged history is one line, and its oldest commit is the root. The series' whole change is measured from
+		// before that root, as the detached HEAD made it: the commits a target or branch already keeps are not part of it, so they
+		// cannot widen the paths and cover work that was undone. A root commit has no before, so it covers nothing.
+		root := below[len(below)-1]
+		if len(parents[root]) == 0 {
+			continue
+		}
+		fork := parents[root][0]
 		// A tip of a single commit is judged here exactly as it would be by itself.
 		decided := len(parents[tip]) == 1 && fork == parents[tip][0]
 		for _, t := range targets {
@@ -1324,7 +1325,7 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 			for _, p := range changed {
 				whole[p] = true
 			}
-			for _, c := range judgedBelow(tip, parents) {
+			for _, c := range below {
 				ok := c == tip
 				if !ok && len(parents[c]) == 1 {
 					touched, err := changedBetween(parents[c][0], c)

@@ -156,9 +156,9 @@ func TestAnUndoneSecretOnADetachedSeriesIsRefusedWhenTheBranchKeepsAnEarlierComm
 
 // undoneThenMerged leaves a detached HEAD that wrote s.txt, reverted it, and then merged other, a line whose s.txt holds public content;
 // the merge brings kept commits in, but the undone work is still held by nothing else.
-func undoneThenMerged(t *testing.T, other func(repo string, made Result) string) Lookup {
+func undoneThenMerged(t *testing.T, other func(repo string, made Result) string) (repo string, made Result, lookup Lookup) {
 	t.Helper()
-	repo, made, lookup := detachedFixture(t)
+	repo, made, lookup = detachedFixture(t)
 	write(t, filepath.Join(made.Path, "s.txt"), "base\n")
 	gitIn(t, made.Path, "add", "s.txt")
 	gitIn(t, made.Path, "commit", "-q", "-m", "s")
@@ -170,11 +170,11 @@ func undoneThenMerged(t *testing.T, other func(repo string, made Result) string)
 	ref := other(repo, made)
 	gitIn(t, made.Path, "checkout", "-q", "--detach", tip)
 	gitIn(t, made.Path, "merge", "-q", "--no-ff", "-m", "merge", ref)
-	return lookup
+	return repo, made, lookup
 }
 
 func TestADetachedMergeOfTheBranchDoesNotCoverWorkTheSeriesUndid(t *testing.T) {
-	lookup := undoneThenMerged(t, func(_ string, made Result) string {
+	_, _, lookup := undoneThenMerged(t, func(_ string, made Result) string {
 		gitIn(t, made.Path, "checkout", "-q", made.Branch)
 		write(t, filepath.Join(made.Path, "s.txt"), "public\n")
 		gitIn(t, made.Path, "commit", "-q", "-a", "-m", "public")
@@ -184,7 +184,7 @@ func TestADetachedMergeOfTheBranchDoesNotCoverWorkTheSeriesUndid(t *testing.T) {
 }
 
 func TestADetachedMergeOfMainDoesNotCoverWorkTheSeriesUndid(t *testing.T) {
-	lookup := undoneThenMerged(t, func(repo string, made Result) string {
+	_, _, lookup := undoneThenMerged(t, func(repo string, made Result) string {
 		gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
 		write(t, filepath.Join(repo, "s.txt"), "public\n")
 		gitIn(t, repo, "commit", "-q", "-a", "-m", "public")
@@ -193,7 +193,7 @@ func TestADetachedMergeOfMainDoesNotCoverWorkTheSeriesUndid(t *testing.T) {
 	removalRefusedFor(t, lookup, "2")
 }
 
-// A tip whose judged history has no single oldest commit covers nothing, though main holds every file the lines wrote: the first
+// A tip with a merge anywhere in its judged history covers nothing, though main holds every file the lines wrote: the first
 // line's rewritten file is covered by no series, so its first version counts besides the merge.
 func TestADetachedMergeOfTwoLinesWhoseContentMainHoldsIsRefused(t *testing.T) {
 	repo, made, lookup := detachedFixture(t)
@@ -213,6 +213,19 @@ func TestADetachedMergeOfTwoLinesWhoseContentMainHoldsIsRefused(t *testing.T) {
 	gitIn(t, repo, "add", "a.txt")
 	gitIn(t, repo, "commit", "-q", "-m", "a")
 	commitIn(t, repo, "b.txt")
+	commitIn(t, repo, "c.txt")
+	removalRefusedFor(t, lookup, "2")
+}
+
+// A commit on top of a detached merge does not let the merged-in commits cover work the series undid.
+func TestACommitOnTopOfADetachedMergeDoesNotCoverWorkTheSeriesUndid(t *testing.T) {
+	repo, made, lookup := undoneThenMerged(t, func(repo string, made Result) string {
+		gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+		write(t, filepath.Join(repo, "s.txt"), "public\n")
+		gitIn(t, repo, "commit", "-q", "-a", "-m", "public")
+		return "main"
+	})
+	commitIn(t, made.Path, "c.txt")
 	commitIn(t, repo, "c.txt")
 	removalRefusedFor(t, lookup, "2")
 }
