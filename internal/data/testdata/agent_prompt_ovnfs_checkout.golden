@@ -32,7 +32,7 @@ When the work is done and verified, land your own branch. In this order:
 2. `git fetch '/work/demo' 'main' && git rebase FETCH_HEAD` in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.
 3. Rerun the project's checks.
 4. Confirm that `/work/demo` still has `main` checked out (`git -C '/work/demo' branch --show-current`); if it does not, hand off.
-5. `ovnfs land demo-omp-ab12-fix-the-crash-now --skip-dirty`, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent.
+5. `ovnfs land demo-omp-ab12-fix-the-crash-now --skip-dirty`, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent. Before closing, check that the paths ovnfs lists as still changed hold only the binding copy and changes of other agents sharing the checkout; commit anything else of yours and land again.
 6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit `git -C '/work/demo' rev-parse HEAD` prints after the land.
 
 - If `ovnfs land` refuses because `main` moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.

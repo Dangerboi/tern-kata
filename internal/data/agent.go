@@ -498,7 +498,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		Teammate: settings.Name, PromptFile: promptFile, PaneBlock: cmd.PaneBlock, Placement: cmd.Placement, Background: cmd.Placement == model.AgentBackground,
 		NoAddress: noAddress, Actor: cmd.Actor, Coordinator: cmd.Coordinator}
 	if wt != nil {
-		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, string(wt.Backend)
+		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, wt.Backend
 		entry.WorktreeCheckout = wt.Checkout
 	}
 	if messaging.AddressPrefix != "" {

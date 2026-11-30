@@ -473,7 +473,7 @@ func (m Model) AgentCardFacts(block string) []AgentCardFact {
 		}
 	}
 	if e, ok := m.AgentCardSelectedLocal(); ok && e.Block == block && e.Worktree != "" {
-		facts = append(facts, AgentCardFact{Label: "Worktree", Text: e.Backend + " · " + e.Worktree})
+		facts = append(facts, AgentCardFact{Label: "Worktree", Text: string(e.Backend) + " · " + e.Worktree})
 	}
 	if last := m.AgentLastLine(block); last != "" {
 		facts = append(facts, AgentCardFact{Label: "Last message", Text: last})

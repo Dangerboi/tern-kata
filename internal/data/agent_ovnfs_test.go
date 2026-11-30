@@ -180,7 +180,7 @@ func TestTheBackendIsChosenPerStartFromThePathAndAgentToml(t *testing.T) {
 			repo := worktreeRepo(t)
 			ternScript(g, splitReplies())
 			got := as[model.AgentStarted](t, run(t, g, worktreeStart(repo)))
-			if got.Err != nil || got.Entry.Backend != c.backend {
+			if got.Err != nil || string(got.Entry.Backend) != c.backend {
 				t.Fatalf("start: %+v, want backend %s", got, c.backend)
 			}
 			// A forced git start still looks for a worktree the Issue has already, of either kind; it makes no checkout.

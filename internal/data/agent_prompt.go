@@ -125,15 +125,15 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 }
 
 // writeCommitStep and writeChecksStep are steps 1 and 3 of both finishes; writeConfirmCheckoutStep is step 4, which the git finish
-// goes on to complete with the merge.
+// completes with the merge (its then). Each writes whole lines.
 func writeCommitStep(b *strings.Builder) {
 	b.WriteString("1. Commit your own changes, staged by path.\n")
 }
 
 func writeChecksStep(b *strings.Builder) { b.WriteString("3. Rerun the project's checks.\n") }
 
-func writeConfirmCheckoutStep(b *strings.Builder, wt worktree.Result) {
-	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"))
+func writeConfirmCheckoutStep(b *strings.Builder, wt worktree.Result, then string) {
+	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.%s\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"), then)
 }
 
 // writeGitFinish is how an agent in a git worktree finishes: it merges its own branch into the upstream in the checkout, never pushes, and hands the
@@ -143,8 +143,7 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	writeCommitStep(b)
 	fmt.Fprintf(b, "2. %s in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n", codeSpan("git rebase "+quoteArg(wt.Upstream)))
 	writeChecksStep(b)
-	writeConfirmCheckoutStep(b, wt)
-	fmt.Fprintf(b, " Then %s.\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" merge --ff-only "+quoteArg(wt.Branch)))
+	writeConfirmCheckoutStep(b, wt, fmt.Sprintf(" Then %s.", codeSpan("git -C "+quoteArg(wt.Checkout)+" merge --ff-only "+quoteArg(wt.Branch))))
 	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit %s prints after the merge.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If the fast-forward fails because %s moved, rebase, check and try once more.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
@@ -159,9 +158,8 @@ func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	writeCommitStep(b)
 	fmt.Fprintf(b, "2. %s in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", codeSpan("git fetch "+quoteArg(wt.Checkout)+" "+quoteArg(wt.Upstream)+" && git rebase FETCH_HEAD"))
 	writeChecksStep(b)
-	writeConfirmCheckoutStep(b, wt)
-	b.WriteString("\n")
-	fmt.Fprintf(b, "5. %s, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent.\n", codeSpan("ovnfs land "+wt.Name+" --skip-dirty"))
+	writeConfirmCheckoutStep(b, wt, "")
+	fmt.Fprintf(b, "5. %s, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent. Before closing, check that the paths ovnfs lists as still changed hold only the binding copy and changes of other agents sharing the checkout; commit anything else of yours and land again.\n", codeSpan("ovnfs land "+wt.Name+" --skip-dirty"))
 	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit %s prints after the land.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If `ovnfs land` refuses because %s moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
@@ -182,8 +180,9 @@ func quoteArg(arg string) string {
 	return `'` + strings.ReplaceAll(arg, `'`, `'\''`) + `'`
 }
 
-// codeSpan is s as a Markdown code span whose content is s, for a one-line s (a line ending in s becomes a space in the span): the delimiter is a run of backticks longer than any run in s, so a
-// backtick in a path does not end the span, and a space pads s that starts or ends with a backtick.
+// codeSpan is s as a Markdown code span whose content is s, for a one-line s (a line ending in s becomes a space in the span): the
+// delimiter is a run of backticks longer than any run in s, so a backtick in a path does not end the span, and a space pads s that
+// starts or ends with a backtick.
 func codeSpan(s string) string {
 	longest, run := 0, 0
 	for _, r := range s {

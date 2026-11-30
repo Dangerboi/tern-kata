@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
 // The Issue worktree on this host shows on the Agent card as a line of its own, whether or not an agent runs in it, and `Shift+W` on
@@ -30,7 +32,8 @@ const (
 // IssueWorktree is the Issue worktree on this host as the backend reports it. Found is false for an Issue that has none.
 type IssueWorktree struct {
 	Found                           bool
-	Backend, Path, Branch, Upstream string
+	Backend                         worktree.Kind
+	Path, Branch, Upstream          string
 	// Ahead is how many commits the branch has that its upstream lacks.
 	Ahead       int
 	Uncommitted bool
@@ -116,7 +119,7 @@ type issueWorktreeState struct {
 // IssueWorktreeText is the Agent card's worktree line: the branch, the backend, the commits ahead, the state of a rebase in progress
 // or a detached HEAD and the uncommitted changes, each part only when it applies.
 func IssueWorktreeText(w IssueWorktree) string {
-	parts := []string{"worktree " + w.Branch, w.Backend}
+	parts := []string{"worktree " + w.Branch, string(w.Backend)}
 	if w.Ahead > 0 {
 		parts = append(parts, strconv.Itoa(w.Ahead)+" ahead")
 	}
@@ -229,7 +232,8 @@ func askFreshWorktree(m Model, uid string) (Model, []Cmd) {
 // issueWorktreeRead keeps the newest answer. A read that found the Issue's lock busy (Busy) keeps what the Pane last knew of that
 // Issue's worktree and marks it busy: a lock held means a start or removal is under way, which is no news that the worktree is gone. It
 // is followed, when the answer is the newest, by one read that waits for the lock to free (askFreshWorktree), whose answer is the final
-// state of the card; an answer that is not the newest asks none, except the refusal below, since a newer read is on its way. The
+// state of the card; an answer that is not the newest asks no waiting read, since a newer read is on its way, except the one the
+// refusal below asks for. The
 // answer a `w` on a closed Issue waits for opens the card when the Issue has a worktree and refuses when it has none (as a closed Issue
 // always did) or when its worktree is busy. It is dropped when the Pane has moved on since `w`: another mode (a search, a card, a
 // question, the help sheet) or another Issue selected. When the Issue has been reopened it opens the card as `w` on an open Issue does.

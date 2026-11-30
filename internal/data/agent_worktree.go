@@ -329,7 +329,7 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 		out.Err = err
 		return out
 	}
-	out.Worktree = model.IssueWorktree{Found: true, Backend: string(status.Backend), Path: status.Path, Branch: status.Branch, Upstream: status.Upstream,
+	out.Worktree = model.IssueWorktree{Found: true, Backend: status.Backend, Path: status.Path, Branch: status.Branch, Upstream: status.Upstream,
 		Ahead: status.Ahead, Uncommitted: status.Uncommitted, Merged: status.Merged, State: status.State}
 	return out
 }
