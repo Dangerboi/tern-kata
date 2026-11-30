@@ -54,12 +54,11 @@ func TestACommitMadeWhileDetachedStillRefusesAfterAnAmendOnTheBranchAndAfterAnot
 	}
 }
 
-// reflogLines is a HEAD reflog as `git log -g --date=unix --format=%H%x09%ct%x09%gd%x09%gs` prints it, newest first: each entry is a
-// hash, its subject and the time (the commit's and the entry's alike, in seconds).
-func reflogLines(entries ...[3]string) string {
+// reflogLines is a HEAD reflog as `git reflog show --format=%H%x00%gs HEAD` prints it, newest first: each entry is a hash and a subject.
+func reflogLines(entries ...[2]string) string {
 	var lines []string
 	for _, e := range entries {
-		lines = append(lines, e[0]+"\t"+e[2]+"\tHEAD@{"+e[2]+"}\t"+e[1])
+		lines = append(lines, e[0]+"\x00"+e[1])
 	}
 	return strings.Join(lines, "\n")
 }
@@ -69,56 +68,64 @@ func TestDetachedCommitsAreThoseOfTheTimeHeadHadNoBranch(t *testing.T) {
 	// Newest first: four was made detached; HEAD left the branch for two; one and two were made on the branch; HEAD came back to the
 	// branch from a detached HEAD, where nine was made; the checkout of a commit made none.
 	log := reflogLines(
-		[3]string{"d4", "commit: four", "70"},
-		[3]string{"d3", "checkout: moving from omp/x to d2", "60"},
-		[3]string{"c2", "commit (amend): two", "50"},
-		[3]string{"c1", "commit: one", "40"},
-		[3]string{"d0", "checkout: moving from d0 to omp/x", "30"},
-		[3]string{"b9", "commit: nine", "20"},
-		[3]string{"b0", "checkout: moving from main to d0", "10"},
+		[2]string{"d4", "commit: four"},
+		[2]string{"d3", "checkout: moving from omp/x to d2"},
+		[2]string{"c2", "commit (amend): two"},
+		[2]string{"c1", "commit: one"},
+		[2]string{"d0", "checkout: moving from d0 to omp/x"},
+		[2]string{"b9", "commit: nine"},
+		[2]string{"b0", "checkout: moving from omp/x to main"},
+		[2]string{"a0", "branch: Created from HEAD"},
 	)
-	if got := detachedCommits(log, branch); got != "d4\nb9\n" {
+	if got := detachedCommits(log, branch); got != "b9\nd4\n" {
 		t.Errorf("detachedCommits = %q, want the two commits made while detached", got)
 	}
 }
 
-func TestDetachedCommitsStopAtTheStartOfARebaseThatWasQuit(t *testing.T) {
+func TestARebaseKeepsTheStateItStartedIn(t *testing.T) {
 	const branch = "omp/x"
-	// A rebase that is quit leaves HEAD detached and writes no checkout entry that leaves the branch: its start is the boundary.
+	// Started on the branch and quit: its picks are copies of the branch's commits, and HEAD is detached by the checkout after.
 	log := reflogLines(
-		[3]string{"p2", "rebase (pick): two", "70"},
-		[3]string{"r0", "rebase (start): checkout main", "60"},
-		[3]string{"c2", "commit (amend): two", "50"},
-		[3]string{"c1", "commit: one", "40"},
-		[3]string{"b0", "branch: Created from main", "10"},
+		[2]string{"m0", "checkout: moving from p2 to main"},
+		[2]string{"p2", "rebase (pick): two"},
+		[2]string{"r0", "rebase (start): checkout main"},
+		[2]string{"c1", "commit: one"},
 	)
-	if got := detachedCommits(log, branch); got != "p2\n" {
-		t.Errorf("detachedCommits = %q, want the one commit the rebase picked", got)
+	if got := detachedCommits(log, branch); got != "" {
+		t.Errorf("detachedCommits = %q, want none: the rebase began on the branch", got)
 	}
-	// A rebase that finished or was aborted put HEAD back on the branch: the picks before that are detached ones.
+	// Started detached and quit: every earlier detached commit and the picks count.
 	log = reflogLines(
-		[3]string{"d9", "commit: nine", "90"},
-		[3]string{"f1", "rebase (finish): returning to refs/heads/omp/x", "80"},
-		[3]string{"p1", "rebase (pick): one", "70"},
-		[3]string{"r0", "rebase (start): checkout main", "60"},
-		[3]string{"c1", "commit: one", "40"},
+		[2]string{"m0", "checkout: moving from p2 to main"},
+		[2]string{"p2", "rebase (pick): two"},
+		[2]string{"r0", "pull --rebase ../r main (start): checkout abc"},
+		[2]string{"d1", "commit: mine"},
+		[2]string{"b0", "checkout: moving from omp/x to HEAD"},
 	)
-	if got := detachedCommits(log, branch); got != "d9\np1\n" {
-		t.Errorf("detachedCommits = %q, want the commit made after the rebase and the one it picked", got)
+	if got := detachedCommits(log, branch); got != "d1\np2\n" {
+		t.Errorf("detachedCommits = %q, want the commit before the rebase and its pick", got)
+	}
+	// A rebase that finished returned HEAD to the branch, whatever it started in.
+	log = reflogLines(
+		[2]string{"d9", "commit: nine"},
+		[2]string{"f1", "rebase (finish): returning to refs/heads/omp/x"},
+		[2]string{"p1", "rebase -i (pick): one"},
+		[2]string{"r0", "rebase -i (start): checkout main"},
+		[2]string{"b0", "checkout: moving from omp/x to HEAD"},
+	)
+	if got := detachedCommits(log, branch); got != "p1\n" {
+		t.Errorf("detachedCommits = %q, want only the pick of the rebase that began detached", got)
 	}
 }
 
-func TestDetachedCommitsWithNoBoundaryAreThoseMadeAfterTheWorktreeWasCreated(t *testing.T) {
-	const branch = "omp/x"
-	// No entry leaves the branch: the oldest entry (at 100) is the worktree's creation, and a commit dated before it was not made there.
+func TestAWorktreeThatNeverLeftItsBranchHasNoDetachedCommits(t *testing.T) {
 	log := reflogLines(
-		[3]string{"n2", "commit: new", "160"},
-		[3]string{"o1", "reset: moving to o1", "120"},
-		[3]string{"s0", "checkout: moving from main to s0", "100"},
+		[2]string{"n2", "commit: new"},
+		[2]string{"o1", "reset: moving to o1"},
+		[2]string{"s0", "branch: Created from HEAD"},
 	)
-	log = strings.Replace(log, "o1\t120\t", "o1\t30\t", 1)
-	if got := detachedCommits(log, branch); got != "n2\n" {
-		t.Errorf("detachedCommits = %q, want only the commit made after the creation", got)
+	if got := detachedCommits(log, "omp/x"); got != "" {
+		t.Errorf("detachedCommits = %q, want none", got)
 	}
 }
 
@@ -433,16 +440,23 @@ func TestAStrayWorktreeStartsTheAgentWhereKataFindsTheBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := otherRepoFixture(t, repo)
-	// This repository's Binding folder exists in the worktree too: the agent starts there.
+	// This repository's Binding folder exists in the worktree too, but its binding names another Project: the tracked binding that
+	// names the Issue's Project is the start.
 	sub := filepath.Join(other, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	req := Request{Dir: sub, WorkBranch: made.Branch, IssueUID: issueUID, Project: "two"}
+	if found, ok := NewGit().Find(t.Context(), req); !ok || found.StartDir != filepath.Join(made.Path, "tracked", "inner") {
+		t.Errorf("Find = %+v, %v, want the folder of the binding that names two", found, ok)
+	}
+	// For an Issue of the Project that binding names, the Binding folder is the start.
+	req.Project = "one"
 	if found, ok := NewGit().Find(t.Context(), req); !ok || found.StartDir != filepath.Join(made.Path, "sub") {
 		t.Errorf("Find = %+v, %v, want the start folder sub", found, ok)
 	}
-	// It does not: the tracked binding that names the Issue's Project is.
+	req.Project = "two"
+	// A folder with no binding of its own: the tracked binding that names the Issue's Project is.
 	deep := filepath.Join(other, "deep")
 	if err := os.Mkdir(deep, 0o755); err != nil {
 		t.Fatal(err)

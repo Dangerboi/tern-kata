@@ -1,0 +1,128 @@
+package worktree
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// gitWith runs git in dir as gitIn does, with extra environment, and returns the error instead of failing: a rebase that stops on a
+// conflict is the point of some tests.
+func gitWith(t *testing.T, dir string, env []string, args ...string) error {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=Dana", "-c", "user.email=dana@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	_, err := cmd.CombinedOutput()
+	return err
+}
+
+func removalRefusedFor(t *testing.T, lookup Lookup, commits string) {
+	t.Helper()
+	if status, ok, err := NewGit().Status(t.Context(), lookup); err != nil || !ok || status.Merged {
+		t.Errorf("Status = %+v, %v, %v, want a tree that is not merged", status, ok, err)
+	}
+	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), commits+" commits") {
+		t.Errorf("Remove: %v, want a refusal for %s commits", err, commits)
+	}
+}
+
+func removable(t *testing.T, made Result, lookup Lookup) {
+	t.Helper()
+	if status, ok, err := NewGit().Status(t.Context(), lookup); err != nil || !ok || !status.Merged {
+		t.Fatalf("Status = %+v, %v, %v, want a merged tree", status, ok, err)
+	}
+	if _, err := NewGit().Remove(t.Context(), lookup); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+}
+
+func TestAFixupSquashedOnTheBranchThenMergedIsRemovableAfterTheDetach(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	commitIn(t, made.Path, "one.txt")
+	commitIn(t, made.Path, "two.txt")
+	gitIn(t, made.Path, "commit", "-q", "--allow-empty", "--fixup", "HEAD~1")
+	if err := gitWith(t, made.Path, []string{"GIT_SEQUENCE_EDITOR=true", "GIT_EDITOR=true"}, "rebase", "-i", "--autosquash", "main"); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	removable(t, made, lookup)
+}
+
+func TestACommitMadeDetachedStaysCountedThroughAForcedRebaseOfMain(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	commitIn(t, repo, "base.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "mine.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	gitIn(t, made.Path, "rebase", "--force-rebase", "HEAD~1")
+	removalRefusedFor(t, lookup, "1")
+}
+
+// conflictingDetachedWork leaves a detached worktree with a commit of its own that conflicts with a commit of main.
+func conflictingDetachedWork(t *testing.T) (repo string, made Result, lookup Lookup) {
+	t.Helper()
+	repo, made, lookup = detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	write(t, filepath.Join(made.Path, "f.txt"), "mine\n")
+	gitIn(t, made.Path, "add", "f.txt")
+	gitIn(t, made.Path, "commit", "-q", "-m", "mine")
+	write(t, filepath.Join(repo, "f.txt"), "theirs\n")
+	gitIn(t, repo, "add", "f.txt")
+	gitIn(t, repo, "commit", "-q", "-m", "theirs")
+	return repo, made, lookup
+}
+
+func TestADetachedCommitSurvivesARebaseThatConflictedAndWasQuit(t *testing.T) {
+	_, made, lookup := conflictingDetachedWork(t)
+	if err := gitWith(t, made.Path, nil, "rebase", "main"); err == nil {
+		t.Fatal("the rebase did not conflict")
+	}
+	gitIn(t, made.Path, "rebase", "--quit")
+	gitIn(t, made.Path, "checkout", "-q", "-f", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestADetachedCommitSurvivesAPullRebaseThatConflictedAndWasQuit(t *testing.T) {
+	repo, made, lookup := conflictingDetachedWork(t)
+	if err := gitWith(t, made.Path, nil, "pull", "--rebase", repo, "main"); err == nil {
+		t.Fatal("the pull did not conflict")
+	}
+	gitIn(t, made.Path, "rebase", "--quit")
+	gitIn(t, made.Path, "checkout", "-q", "-f", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestAMessageOnlyAmendWhileDetachedIsMergedWhateverDiffSettingsThePersonHas(t *testing.T) {
+	for name, config := range map[string]string{
+		"noprefix": "[diff]\n\tnoprefix = true\n",
+		"context":  "[diff]\n\tcontext = 5\n",
+		"colour":   "[color]\n\tui = always\n",
+		"mnemonic": "[diff]\n\tmnemonicPrefix = true\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := repoFixture(t)
+			var lines strings.Builder
+			for i := range 30 {
+				lines.WriteString("line " + string(rune('a'+i%26)) + "\n")
+			}
+			write(t, filepath.Join(repo, "long.txt"), lines.String())
+			gitIn(t, repo, "add", "long.txt")
+			gitIn(t, repo, "commit", "-q", "-m", "long")
+			made, lookup := ensured(t, repo)
+			write(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"), config)
+			gitIn(t, made.Path, "checkout", "-q", "--detach")
+			write(t, filepath.Join(made.Path, "long.txt"), strings.Replace(lines.String(), "line k\n", "changed\n", 1))
+			gitIn(t, made.Path, "commit", "-q", "-a", "-m", "edit")
+			gitIn(t, made.Path, "commit", "-q", "--amend", "-m", "edit, reworded")
+			gitIn(t, repo, "merge", "-q", "--ff-only", gitIn(t, made.Path, "rev-parse", "HEAD"))
+			removable(t, made, lookup)
+		})
+	}
+}
