@@ -4,32 +4,43 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+#### Requirements
+
+- An Issue worktree in an ovnfs checkout needs ovnfs v0.11.0 or newer, the first with `ovnfs land --skip-dirty`; with an older ovnfs the start is refused with that reason, and `isolation = "worktree"` still gives git worktrees.
+
 ### Fixed
 
 #### Agents
 
 - An Issue worktree start that fails part way removes everything it made: a failed branch record no longer leaves the new branch behind, and a binding copy a git hook made no longer keeps the worktree.
-- A worktree whose branch has no recorded base counts as not merged, instead of being compared with whatever the Issue's checkout has checked out; a plain start in it names that branch to the agent as its upstream.
-- A detached worktree whose branch has unmerged commits no longer reads as merged, and removing a detached worktree refuses while commits made on its detached HEAD would be lost; commits replaced by an amend or rebase before the detach do not count.
-- Comparing a worktree's branch no longer fails when a file in the checkout is named like the branch or its base, such as a `main` binary, and the card for a detached worktree whose branch was deleted no longer fails.
+- A worktree whose branch has no recorded base counts as not merged, instead of being compared with whatever the Issue's checkout has checked out.
+- A detached git worktree counts the commits its branch and its detached HEAD hold that the base lacks, so the card no longer reads Merged while they exist.
+  - Removing it refuses while commits made on the detached HEAD would be lost.
+  - Commits replaced by an amend or rebase, and commits whose change the base already has, do not count.
 - Removing an Issue worktree, discarding a failed start and reading a worktree's changes get the same 10-minute limit as making one, so a large repository is not cut off half way.
-- A git worktree's marker names its Issue, so an Issue on another repository with the same branch name never finds, joins or removes it.
 - An Issue moved to a Project on another repository keeps its git worktree: the card shows it, `Shift+W` removes it, and a later start, `Shift` starts included, uses it instead of making a second one.
-- A Pane without `ovnfs` on its `PATH` shows the Issue's ovnfs checkout, found in ovnfs's mount (`OVNFS_MOUNT`, else `mount` in `~/.o2/ovnfs.yml`, else `~/checkouts`), and refuses every start and `Shift+W` on that Issue, instead of making a git worktree beside it.
+  - A worktree made by 0.18.0 is found this way only after a 0.18.1 start has used it, since its marker does not name the Issue.
+- A Pane without `ovnfs` on its `PATH` shows the Issue's ovnfs checkout and refuses every start and `Shift+W` on that Issue, instead of making a git worktree beside it.
+  - It finds the checkout in ovnfs's mount: `OVNFS_MOUNT`, else the `mount:` line of `~/.o2/ovnfs.yml`, else `~/checkouts` (on Windows only the first two).
+  - Its cleanup leaves such a checkout to a Pane that has ovnfs.
 - A new ovnfs Issue checkout gets the kata binding when it is untracked and not ignored.
-- A binding copy, or a file the folder ignores only locally, is not uncommitted work in an ovnfs checkout: `ovnfs land` runs with `--skip-dirty`, and cleanup, `Shift+W` and Undo go ahead.
+  - The agent lands with `ovnfs land --skip-dirty` and then checks that only the binding copy and other agents' changes stay behind.
+- A binding copy, or a file the folder ignores only locally, is not uncommitted work in an ovnfs checkout, so cleanup, `Shift+W` and Undo go ahead.
+- An ovnfs checkout reads as merged and is removed once its commits are in the folder's branch, also after you commit in the folder.
 - The card and `Shift+W` keep the Issue's ovnfs checkout while the folder is on a detached HEAD or in a rebase.
-- A checkout that a failed or interrupted `ovnfs new` left behind, untouched since ovnfs made it, is taken over by the next start instead of blocking it.
-- Renaming a Project finds the Issue's ovnfs checkout again by the marker a start writes in it, instead of making a second one.
+- A checkout that a failed or interrupted `ovnfs new` left behind, untouched since ovnfs made it, is taken over by the next start instead of blocking it with "name taken".
+- Renaming a Project finds the Issue's ovnfs checkout again by the marker a start writes in it, instead of making a second one; a checkout made by 0.18.0 is found this way once a 0.18.1 start has used it.
+- Two branches longer than 64 characters no longer share an ovnfs checkout name: a cut name ends in a short hash of the branch, and a checkout 0.18.0 made under the old cut name is still found.
 - The card, `Shift+W` and cleanup never name or remove an ovnfs checkout beside the Issue's own checkout, and a removal touches only the worktree the card showed.
 - Removing an ovnfs checkout reads its changes again right before `ovnfs rm`, so edits written while it checked keep the checkout.
-- A start waits for the Issue worktree's lock as long as the slowest holder may take (about 40 minutes) and stops waiting when it is cancelled.
+- A start waits for another start or removal on the same Issue worktree as long as that one may take, up to about an hour, instead of giving up after five minutes; quitting the Pane ends the wait.
 - A refused or failed start, and the cleanup after an agent, no longer leave a lock file behind that later plain starts wait on.
-- A worktree whose cleanup was skipped because its lock was busy, whose removal failed, or whose check could not reach Tern is cleaned up by a later refresh of any Pane on the host, also after a restart.
-- A hold on a worktree ends when you remove the worktree by hand or it is made again at the same path, instead of after 24 hours, and no longer ends when an ovnfs mount is down.
-- A Team child whose worktree takes more than two minutes to make keeps its claim between 0.18.1 Panes, even when an older Pane rewrites `teams.json`, so no second Pane starts it.
-- A Team's worktree mode survives an older tern-kata Pane rewriting `teams.json`, and applies only to that Team, never to a later Team on the same Issue.
-- A Team is recorded as ended or paused even when its `teams-sidecar.json` clean-up fails; the Pane shows a Notice instead of stopping the drive.
+- A worktree whose cleanup was skipped because its lock was busy, whose removal failed, or whose check could not reach Tern is cleaned up by a later refresh of any Pane on the host, also after a restart, for up to 24 hours of failures.
+- A hold on a worktree ends when you remove the worktree by hand or it is made again at the same path, instead of after 24 hours, and stays while the ovnfs mount around it is down.
+- A Team child whose worktree takes more than two minutes to make keeps its claim, so no second 0.18.1 Pane starts it; a Pane older than 0.18.1 driving the same Team still frees it after two minutes.
+- A Team's worktree mode survives an older tern-kata Pane rewriting `teams.json`.
 - The Coordinator of a shared-checkout Team is told that a child whose Issue already has a worktree works there.
 - A worktree agent's prompt keeps a path or branch with a backtick inside its code span, so the quoted commands run as written.
 - On a kata v0.24 daemon, a worktree agent's prompt no longer mentions an open PR's URL or `needs-review`, which its merge flow never uses.
@@ -42,16 +53,19 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
+- An adapter cron job whose `CRON_TZ=` or `TZ=` prefix names another zone than its time zone runs and reads in the prefix's zone, as kata runs it, instead of being set aside as invalid.
 - A cron job whose expression kata refuses reads "Not a valid schedule" in the inspector's Schedule row, and a Local one is no longer labelled as running in the daemon's time zone.
-- A job in the daemon's time zone still gets the Backfill card, with its missed count shown as unknown, and **Only the latest** applies to it.
-- A job in the daemon's time zone shows its Missed row as unknown only when a run could have fallen after its progress at some UTC offset.
-- Searching `Local` finds a Local cron job, and searching `UTC` finds only a job whose zone is UTC.
+- A job in the daemon's time zone no longer counts missed runs in the Pane's zone.
+  - Its Missed row reads unknown, and only when a run could have fallen after its progress.
+  - The Backfill card asks about it with the count unknown, and **Only the latest** applies to it.
+- Searching `Local` finds a Local cron job.
 
 #### Daemons and Federation
 
-- The Pane notices a daemon replaced by another kata release when the event stream subscribes again, and stops sending it requests only newer kata understands; the top bar's version follows at once.
-- After the search-by-meaning restart, the Pane waits up to 2 minutes for the daemon to come back with a new start time before reconnecting, so a successful restart no longer reads as failed and the old daemon's version is not kept.
-- Saving a daemon entry that keeps its token is refused when another writer changed the entry's token since the card opened, and the Daemons Page then reads the list again; a `token_file` under a quoted key is no longer refused.
+- The Pane notices a daemon replaced by another kata release when the event stream subscribes again, and stops sending it requests only newer kata understands; the top bar's version follows.
+- After the search-by-meaning restart, the Pane waits for the daemon to come back with a new start time before reconnecting, so it no longer keeps the old daemon's version, and a restart kata refuses ends with kata's reason.
+- Saving a daemon entry that keeps its token is refused when another writer changed the entry's token since the card opened, and the Daemons Page then reads the list again.
+- Saving a daemon entry whose token keys are quoted (`"token_file" = …`) replaces them as it does bare keys.
 
 ## [0.18.0] - 2026-11-29
 
