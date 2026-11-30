@@ -1209,7 +1209,8 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 // setting or external diff of the person's: the paths the change touched all have, in the target, exactly the content the change gave
 // them (a submodule's commit included), or are absent from both. Work a series undid counts unless the series' whole change (from before its first commit to its tip) touches those paths and that final content is in a target.
 // A later change to the same paths on one target no longer leaves that content there, so the commit stays counted, unless the other
-// target (the Issue's branch) still holds the content. A tip that is a merge covers no series: its judged commits are judged one by one.
+// target (the Issue's branch) still holds the content. A tip with a merge at or below it covers no series: its judged commits are
+// judged one by one.
 //
 // The git calls are bounded: four fixed ones (reflog, HEAD, branch, rev-list), then per tip of the judged commits and per target at
 // most two (changed paths, comparison), and per judged commit that no covered tip covers one more (its changed paths)
@@ -1304,7 +1305,7 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 		}
 		fork := parents[root][0]
 		// A tip of a single commit is judged here exactly as it would be by itself.
-		decided := len(parents[tip]) == 1 && fork == parents[tip][0]
+		decided := fork == parents[tip][0]
 		for _, t := range targets {
 			changed, err := changedBetween(fork, tip)
 			if err != nil {
@@ -1327,7 +1328,7 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 			}
 			for _, c := range below {
 				ok := c == tip
-				if !ok && len(parents[c]) == 1 {
+				if !ok {
 					touched, err := changedBetween(parents[c][0], c)
 					if err != nil {
 						return 0, err

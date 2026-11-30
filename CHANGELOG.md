@@ -21,7 +21,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A detached git worktree no longer reads as merged, or is removed, while it holds commits that only its HEAD or its HEAD reflog keep and whose change neither the base nor the Issue's branch has.
   - A series of such commits counts until the paths its whole change touched read exactly the same in the base or the branch, so a rebased or squashed series that was merged is removable.
   - Work a series added and then undid still counts, unless the series' whole change touches the same paths.
-  - A merge commit made on the detached HEAD always counts, and a series that contains one is judged commit by commit.
+  - A merge commit made on the detached HEAD always counts.
   - When neither the base nor the branch holds that content any more, the worktree stays; remove it by hand.
 - Removing an Issue worktree, discarding a failed start and reading a worktree's changes get the same 10-minute limit as making one, so a large repository is not cut off half way.
 - An Issue moved to a Project on another repository keeps its git worktree: the card shows it, `Shift+W` removes it, and a later start, `Shift` starts included, uses it instead of making a second one.
