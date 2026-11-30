@@ -348,3 +348,15 @@ func TestSavingATokenRefusesAnEntryWhoseTokenLineItCannotRecognise(t *testing.T)
 		t.Error("a refused save changed the file")
 	}
 }
+
+func TestARefusedSaveOfTextThatDoesNotDecodeNamesNoFile(t *testing.T) {
+	text := "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n\"tok\\u0065n\" = \"old\"\n"
+	path := configHome(t, text)
+	err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example", Token: "new"})
+	if err == nil || strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "config.toml") {
+		t.Fatalf("err %v, want a refusal that names no file", err)
+	}
+	if configText(t, path) != text {
+		t.Error("a refused save changed the file")
+	}
+}

@@ -284,7 +284,11 @@ func teamsDriven(m Model, msg TeamsDriven) (Model, []Cmd) {
 		}
 		m = m.fail(text)
 	case msg.Err != nil:
-		m = m.fail(Cannot("drive", "the teams", msg.Err))
+		text := Cannot("drive", "the teams", msg.Err)
+		if msg.Note != "" {
+			text += " " + msg.Note
+		}
+		m = m.fail(text)
 	case msg.Note != "":
 		m = m.say(msg.Note)
 	}
