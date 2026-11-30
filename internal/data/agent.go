@@ -228,7 +228,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 			leaving = append(leaving, e)
 		}
 	}
-	locks := g.lockLeaving(leaving)
+	locks := g.lockLeaving(ctx, leaving)
 	defer locks.release()
 	var gone []model.AgentEntry
 	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
@@ -386,7 +386,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		WorkBranch: cmd.WorkBranch, IssueUID: cmd.IssueUID, Placement: settings.placement(), GitOnly: settings.GitOnly}
 	lockIssue := func() error {
 		var err error
-		if lock, err = lockWorktree(dirs.State, key, worktreeLockWait); err != nil {
+		if lock, err = lockWorktree(ctx, dirs.State, key, worktreeLockWait); err != nil {
 			return fmt.Errorf("another start or removal is using the Issue's worktree: %w", err)
 		}
 		return nil
@@ -421,7 +421,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if key != "" && worktreeLockExists(dirs.State, key) {
 			// The file may be deleted by the removal this waits on: then the Issue has no worktree and the start makes no lock file.
 			var err error
-			if lock, err = lockExistingWorktree(dirs.State, key, worktreeLockWait); err != nil {
+			if lock, err = lockExistingWorktree(ctx, dirs.State, key, worktreeLockWait); err != nil {
 				return failed(fmt.Errorf("another start or removal is using the Issue's worktree: %w", err))
 			}
 		}
@@ -435,6 +435,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if ok {
 			wt, dir = &found, found.StartDir
 		} else {
+			if lock != nil && lock.created {
+				lock.forget()
+			}
 			lock.release()
 			lock = nil
 		}
@@ -444,6 +447,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if wt != nil && wt.Made {
 			if undoErr := g.worktrees.Undo(ctx, *wt); undoErr != nil {
 				err = fmt.Errorf("%w (and the new worktree %s could not be removed: %w)", err, wt.Path, undoErr)
+			} else if lock != nil && lock.created {
+				// This start made the lock file and the worktree it guarded is gone again: the file would make later plain starts wait.
+				lock.forget()
 			}
 		}
 		return failed(err)
@@ -794,7 +800,7 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	if list, err := ReadAgents(file); err == nil {
 		leaving = slices.DeleteFunc(list, func(e model.AgentEntry) bool { return e.Block != block })
 	}
-	locks := g.lockLeaving(leaving)
+	locks := g.lockLeaving(ctx, leaving)
 	defer locks.release()
 	var gone []model.AgentEntry
 	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {

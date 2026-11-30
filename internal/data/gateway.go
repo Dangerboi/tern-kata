@@ -64,9 +64,6 @@ type Gateway struct {
 	ovnfsOnPath func() bool
 	// worktrees makes and finds the Issue worktrees of the agents that start in one.
 	worktrees worktree.Backend
-	// busyLeaving are the entries that left agents.json while their worktree's lock was busy; the next reconcile cleans their worktrees up.
-	busyMu      sync.Mutex
-	busyLeaving []model.AgentEntry
 
 	// ternVersion is what `tern --version` said: one ask at a time, kept only when it succeeded.
 	ternVersion ternVersionCache

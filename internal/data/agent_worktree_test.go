@@ -273,6 +273,9 @@ func TestAStartThatFailsAfterMakingTheWorktreeRemovesItAndItsBranch(t *testing.T
 			if left := branchesLike(t, repo, "omp/*"); left != "" {
 				t.Errorf("the branch is still there: %q", left)
 			}
+			if worktreeLockExists(dirs.State, worktreeBranch) {
+				t.Error("the failed start left the lock file of a worktree it removed")
+			}
 		})
 	}
 }
@@ -458,13 +461,6 @@ func madeWorktree(t *testing.T) (g *Gateway, repo, path string) {
 		t.Fatalf("start: %+v", started)
 	}
 	return g, repo, started.Entry.Worktree
-}
-
-// finishWorktrees is what retiring the entries in gone does for their worktrees: it takes their locks, decides, and lets go.
-func finishWorktrees(ctx context.Context, g *Gateway, gone []model.AgentEntry) {
-	locks := g.lockLeaving(gone)
-	defer locks.release()
-	g.removeFinishedWorktrees(ctx, locks)
 }
 
 // agentsExited empties agents.json: the agents of this host have exited, so nothing runs in their worktrees.
