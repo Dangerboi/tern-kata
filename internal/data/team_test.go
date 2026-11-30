@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -458,7 +459,7 @@ func TestATeamsJSONRoundTripsAndEveryChangeStartsFromTheFileAsItIs(t *testing.T)
 		}
 	}
 	got, err := ReadTeams(path)
-	if err != nil || len(got) != 1 || got[0].State != want.State || !got[0].Worktree || got[0].Children[0] != want.Children[0] {
+	if err != nil || len(got) != 1 || got[0].State != want.State || !got[0].Worktree || !reflect.DeepEqual(got[0].Children[0], want.Children[0]) {
 		t.Fatalf("read %+v, %v", got, err)
 	}
 	// A team recorded before the mode reads as the shared checkout, and one in the shared checkout writes no key.
@@ -914,34 +915,48 @@ func TestAClaimIsNotExpiredWhileItsStartRenewsIt(t *testing.T) {
 	}
 }
 
+// olderPaneRewrite is what a Pane of an older tern-kata does to teams.json: it reads each record into the fields it knows and writes
+// those back, so what is named in teamKeys and childKeys is gone.
+func olderPaneRewrite(t *testing.T, path string, teamKeys, childKeys []string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Teams []map[string]json.RawMessage `json:"teams"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range doc.Teams {
+		for _, k := range teamKeys {
+			delete(rec, k)
+		}
+		var children []map[string]json.RawMessage
+		if err := json.Unmarshal(rec["children"], &children); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range children {
+			for _, k := range childKeys {
+				delete(c, k)
+			}
+		}
+		rec["children"], _ = json.Marshal(children)
+	}
+	out, _ := json.Marshal(doc)
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestATeamsWorktreeModeSurvivesAnOlderPanesRewrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), TeamsFile)
-	team := model.Team{ParentUID: "P", Limit: 2, State: model.TeamRunning, Worktree: true, Children: []model.TeamChild{}}
+	team := model.Team{ParentUID: "P", CoordinatorBlock: "5", Limit: 2, State: model.TeamRunning, Worktree: true, Children: []model.TeamChild{}}
 	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, team) }); err != nil {
 		t.Fatal(err)
 	}
-	// An older Pane reads the record into its own struct, which has no worktree field, and writes it back.
-	rewrite := func() {
-		t.Helper()
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var doc struct {
-			Teams []map[string]json.RawMessage `json:"teams"`
-		}
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			t.Fatal(err)
-		}
-		for _, rec := range doc.Teams {
-			delete(rec, "worktree")
-		}
-		out, _ := json.Marshal(doc)
-		if err := os.WriteFile(path, out, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rewrite()
+	olderPaneRewrite(t, path, []string{"worktree"}, nil)
 	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "worktree") {
 		t.Fatalf("the simulated rewrite kept the mode:\n%s", raw)
 	}
@@ -954,18 +969,128 @@ func TestATeamsWorktreeModeSurvivesAnOlderPanesRewrite(t *testing.T) {
 	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), `"worktree": true`) {
 		t.Errorf("an update did not restore the mode:\n%s", raw)
 	}
-	// The team goes (an older Pane removing it leaves the line behind); a new team on the same parent in the shared checkout is not in worktree mode.
-	rewrite()
-	if _, err := UpdateTeams(path, func([]model.Team) []model.Team { return nil }); err != nil {
+}
+
+func TestAStaleSidecarLineNeverTurnsALaterTeamOnTheSameParentIntoWorktreeMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), TeamsFile)
+	worktree := model.Team{ParentUID: "P", CoordinatorBlock: "5", Limit: 2, State: model.TeamRunning, Worktree: true, Children: []model.TeamChild{}}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, worktree) }); err != nil {
 		t.Fatal(err)
 	}
-	shared := team
-	shared.Worktree = false
-	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, shared) }); err != nil {
+	// An older Pane ends the team: the record goes and the sidecar keeps its line. An older Pane then starts a shared-checkout team on
+	// the same parent, in a coordinator block of its own, and a newer Pane reads and updates it.
+	shared := model.Team{ParentUID: "P", CoordinatorBlock: "9", Limit: 2, State: model.TeamRunning, Children: []model.TeamChild{}}
+	raw, _ := json.Marshal(teamsDoc{Teams: []model.Team{shared}})
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := ReadTeams(path); err != nil || len(got) != 1 || got[0].Worktree {
-		t.Fatalf("a new shared-checkout team on the same parent reads %+v, %v", got, err)
+		t.Fatalf("the later team reads %+v, %v", got, err)
+	}
+	if got, err := UpdateTeams(path, func(l []model.Team) []model.Team { return l }); err != nil || len(got) != 1 || got[0].Worktree {
+		t.Fatalf("the later team after an update: %+v, %v", got, err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "worktree") {
+		t.Errorf("the later team was written in worktree mode:\n%s", raw)
+	}
+	if side, _ := os.ReadFile(teamSidecarPath(path)); strings.Contains(string(side), `"5"`) {
+		t.Errorf("the stale line is still in the sidecar:\n%s", side)
+	}
+}
+
+func TestASidecarWriteKeepsWhatAnotherPaneWroteSinceItRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), TeamsFile)
+	a := model.Team{ParentUID: "A", CoordinatorBlock: "1", Worktree: true, Children: []model.TeamChild{}}
+	b := model.Team{ParentUID: "B", CoordinatorBlock: "2", Worktree: true, Children: []model.TeamChild{}}
+	first := true
+	err := editTeamSidecar(path, func(doc *teamSidecarDoc) {
+		if first {
+			first = false
+			// Another Pane records its team between this Pane's read and its write.
+			if err := recordTeamSidecar(path, []model.Team{b}); err != nil {
+				t.Error(err)
+			}
+		}
+		doc.lineOf(a).Worktree = true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := readJSONDoc[teamSidecarDoc](teamSidecarPath(path))
+	if err != nil || len(doc.Teams) != 2 {
+		t.Fatalf("the sidecar holds %+v, %v; the other Pane's line was lost or this one's not written", doc, err)
+	}
+}
+
+func TestAChildsClaimRenewalSurvivesAnOlderPanesRewriteAndItsUnknownFieldsStay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), TeamsFile)
+	started := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	now := started.Add(5 * time.Minute)
+	team := model.Team{ParentUID: "P", CoordinatorBlock: "5", Limit: 2, State: model.TeamRunning,
+		Children: []model.TeamChild{{UID: "C", Ref: "demo#c", StartedAt: started, Extra: map[string]json.RawMessage{"flavour": json.RawMessage(`7`)}}}}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, team) }); err != nil {
+		t.Fatal(err)
+	}
+	// The start renews the claim; an older Pane rewrites teams.json without renewed_at.
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team {
+		l[0].Children[0].RenewedAt = now.Add(-10 * time.Second)
+		return l
+	}); err != nil {
+		t.Fatal(err)
+	}
+	olderPaneRewrite(t, path, nil, []string{"renewed_at"})
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), "renewed_at") || !strings.Contains(string(raw), `"flavour"`) {
+		t.Fatalf("the simulated rewrite is not what an older Pane writes:\n%s", raw)
+	}
+	got, err := ReadTeams(path)
+	if err != nil || len(got) != 1 || got[0].Children[0].ClaimExpired(now) {
+		t.Fatalf("the renewal did not survive the older Pane's rewrite: %+v, %v", got, err)
+	}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team {
+		settleClaims(&l[0], nil, now)
+		return l
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(path)
+	if !strings.Contains(string(raw), `"uid": "C"`) || !strings.Contains(string(raw), `"flavour": 7`) {
+		t.Errorf("settling the claims dropped the renewed child or its unknown field:\n%s", raw)
+	}
+	// Once the child has its block the renewal is not kept.
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { l[0].Children[0].Block = "8"; return l }); err != nil {
+		t.Fatal(err)
+	}
+	if side, _ := os.ReadFile(teamSidecarPath(path)); strings.Contains(string(side), "renewals") {
+		t.Errorf("a renewal outlived the start:\n%s", side)
+	}
+}
+
+func TestATeamIsWrittenWhenOnlyTheSidecarCleanUpFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), TeamsFile)
+	team := model.Team{ParentUID: "P", CoordinatorBlock: "5", Limit: 2, State: model.TeamRunning, Worktree: true, Children: []model.TeamChild{}}
+	if _, err := UpdateTeams(path, func(l []model.Team) []model.Team { return append(l, team) }); err != nil {
+		t.Fatal(err)
+	}
+	// A lock the sidecar's write cannot take: the team leaving needs no line added, only one dropped after the write.
+	lock := teamSidecarPath(path) + ".lock"
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next, note, err := updateTeams(path, func([]model.Team) []model.Team { return nil })
+	if err != nil || note == nil || len(next) != 0 {
+		t.Fatalf("updateTeams = %+v, note %v, err %v", next, note, err)
+	}
+	if got, err := UpdateTeams(path, func(l []model.Team) []model.Team { return l }); err != nil || len(got) != 0 {
+		t.Errorf("the team is still on file or the update failed: %+v, %v", got, err)
+	}
+	var out model.TeamsDriven
+	noteTeamWrite(&out, note)
+	if !strings.Contains(out.Note, TeamSidecarFile) {
+		t.Errorf("note %q", out.Note)
 	}
 }
 
