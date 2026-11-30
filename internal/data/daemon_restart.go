@@ -83,7 +83,7 @@ func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) err
 	if err != nil {
 		return err
 	}
-	old := instanceUID(ctx, c)
+	old := bootTime(ctx, c)
 	if err := c.RestartLocalEmbeddings(ctx); err != nil {
 		return err
 	}
@@ -104,37 +104,40 @@ func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) err
 }
 
 // restartWait bounds how long the Pane waits, after kata's restart route answered 202, for the old daemon to go away and the
-// replacement to answer. A var so tests can shorten it.
-var restartWait = 30 * time.Second
+// replacement to answer. It covers what kata does after the 202 besides the swap: waiting for the start lock, the startup check
+// and migrations, each of which may take as long as a minute, so it is as long as kataRunTimeout, which bounds the same restart
+// when kata is run. A var so tests can shorten it.
+var restartWait = kataRunTimeout
 
 // restartPoll is the pause between the reads that watch for the replacement. A var so tests can shorten it.
 var restartPoll = 250 * time.Millisecond
 
-// instanceUID is the daemon's instance uid, empty when it cannot be read.
-func instanceUID(ctx context.Context, c *Client) string {
+// bootTime is when the daemon started, as its health answer says, empty when it cannot be read. kata keeps its instance uid and
+// its pid across a restart (the daemon re-executes itself), so only the start time tells a replacement from the daemon it replaced.
+func bootTime(ctx context.Context, c *Client) string {
 	ctx, cancel := context.WithTimeout(ctx, restartPoll*4+time.Second)
 	defer cancel()
-	instance, err := c.InstanceWithResponse(ctx)
-	if err != nil || instance.JSON200 == nil {
+	health, err := c.HealthWithResponse(ctx)
+	if err != nil || health.JSON200 == nil {
 		return ""
 	}
-	return instance.JSON200.InstanceUID
+	return health.JSON200.StartedAt.UTC().Format(time.RFC3339Nano)
 }
 
-// waitForReplacement returns once the daemon c reaches no longer answers, or answers with an instance uid other than old (a
-// daemon replaced at the same address; one that stops answering in time is hung, not gone), and reports the wait running out as an error. With no old uid only a daemon that went away
-// ends the wait.
+// waitForReplacement returns once the daemon c reaches has gone away or answers with a start time other than old: it was
+// replaced at the same address. A daemon that stops answering in time is hung, not gone. With no old start time only a daemon that
+// went away ends the wait. The wait running out is an error.
 func waitForReplacement(ctx context.Context, c *Client, old string, deadline time.Time) error {
 	for {
 		readCtx, cancel := context.WithDeadline(ctx, deadline)
-		instance, err := c.InstanceWithResponse(readCtx)
+		health, err := c.HealthWithResponse(readCtx)
 		cancel()
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case err != nil && client.StatusCode(err) == 0 && !errors.Is(err, context.DeadlineExceeded):
 			return nil
-		case err == nil && instance.JSON200 != nil && old != "" && instance.JSON200.InstanceUID != old:
+		case err == nil && health.JSON200 != nil && old != "" && health.JSON200.StartedAt.UTC().Format(time.RFC3339Nano) != old:
 			return nil
 		}
 		if !time.Now().Before(deadline) {

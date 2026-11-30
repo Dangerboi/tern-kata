@@ -68,6 +68,15 @@ type StreamDropped struct {
 
 func (StreamDropped) msg() {}
 
+// DaemonVersionRead is the version the daemon answered with when a subscription began, sent when it differs from the one the
+// connection held: a daemon replaced at the same address. Generation is the subscription's.
+type DaemonVersionRead struct {
+	Generation int64
+	Version    string
+}
+
+func (DaemonVersionRead) msg() {}
+
 type Retry struct{}
 
 func (Retry) msg() {}
@@ -143,6 +152,11 @@ func updateLive(m Model, msg Msg) (Model, []Cmd) {
 		m.Refreshing = false
 		m.IDSearch = IDSearch{ShortID: msg.ShortID, UID: msg.UID}
 		return snapshotChanged(m)
+	case DaemonVersionRead:
+		if msg.Generation == m.StreamGeneration && m.Daemon.Kind != "" {
+			m.Daemon.Version = msg.Version
+		}
+		return m, nil
 	case StreamDropped:
 		if msg.Generation != m.StreamGeneration {
 			return m, nil

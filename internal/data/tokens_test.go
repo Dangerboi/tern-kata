@@ -93,7 +93,12 @@ func TestGatewayCreatesAnAccountTokenIntoANewOwnerOnlyFileAndRevokesIt(t *testin
 func TestGatewayRefusesAnExistingTokenFileBeforeSendingAnything(t *testing.T) {
 	kata := startKata(t, "0.21.0")
 	var sent atomic.Int32
-	count := func(http.ResponseWriter, *http.Request) bool { sent.Add(1); return false }
+	count := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/ping" {
+			sent.Add(1)
+		}
+		return false
+	}
 	kata.intercept.Store(&count)
 	gateway := newGateway(t, newLocator(kata.target()))
 	file := filepath.Join(t.TempDir(), "taken.token")

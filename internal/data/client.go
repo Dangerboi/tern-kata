@@ -67,8 +67,7 @@ func connect(ctx context.Context, target Target) (*Client, error) {
 	c := target.Client
 	normalized, err := readVersion(ctx, c)
 	if err != nil {
-		var refused versionRefused
-		if errors.As(err, &refused) {
+		if _, refused := errors.AsType[versionRefused](err); refused {
 			return nil, err
 		}
 		noStatus := client.StatusCode(err) == 0
@@ -110,17 +109,19 @@ func readVersion(ctx context.Context, c *client.Client) (string, error) {
 }
 
 // refreshVersion pings the daemon again and keeps the release it answers with, so a daemon replaced by another version while the
-// connection stayed cached stops getting requests only the old one understood. An error means the connection no longer fits the
-// daemon: it could not be reached, or it runs a release the Pane cannot use, and the caller drops the connection.
-func (c *Client) refreshVersion(ctx context.Context) error {
+// connection stayed cached stops getting requests only the old one understood. It reports the release now held and whether it is
+// another than before. A versionRefused error means the daemon runs a release the Pane cannot use, and the caller drops the
+// connection; any other error says nothing about the connection, which keeps the release it had.
+func (c *Client) refreshVersion(ctx context.Context) (version string, changed bool, err error) {
 	normalized, err := readVersion(ctx, c.Client)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	c.versionMu.Lock()
+	changed = c.version != normalized
 	c.version = normalized
 	c.versionMu.Unlock()
-	return nil
+	return normalized, changed, nil
 }
 
 func (c *Client) daemonVersion() string {
