@@ -238,12 +238,13 @@ func (o Ovnfs) resolve(ctx context.Context, req Lookup) (ovnfsCheckout, bool, er
 	if err != nil {
 		return ovnfsCheckout{}, false, nil //nolint:nilerr // a folder outside git has no checkout to find: the lookup answers none
 	}
-	name := CheckoutName(req.Project, branch)
-	// The name the checkout would get now is tried first. Another Project name is the same Issue's checkout after a rename, when the
-	// checkout carries the marker of the branch: a checkout of a person's that only has a name that fits is not.
+	name, old := CheckoutName(req.Project, branch), legacyCheckoutName(req.Project, branch)
+	// The name the checkout would get now, or the one an earlier release cut a long branch's name to (made before checkouts were
+	// marked, so it is trusted by its name as that release did), is the Issue's. Another Project name is the same Issue's checkout
+	// after a rename, when the checkout carries the marker of the branch: a checkout of a person's that only has a name that fits is not.
 	for _, exact := range []bool{true, false} {
 		for _, c := range all {
-			if (c.Name == name) != exact || !samePath(c.Source, top) || within(c.Path, req.Dir) || !exact && !nameFits(c.Name, branch) {
+			if (c.Name == name || c.Name == old) != exact || !samePath(c.Source, top) || within(c.Path, req.Dir) || !exact && !nameFits(c.Name, branch) {
 				continue
 			}
 			if state, ok := o.holding(ctx, c, branch, exact); ok && (exact || o.git.marked(ctx, c.Path, branch)) {
@@ -341,7 +342,7 @@ func (o Ovnfs) nested(ctx context.Context, r Result) Result {
 // findOnDisk is Find without running ovnfs, for a Pane that has none on its PATH: the checkout of the name CheckoutName gives, in
 // mount, that records that name in its git config, was made from the Issue's checkout (madeFrom) and has the Issue's branch checked
 // out (or its hand-off half way). Such a checkout is the Issue's one worktree, and this Pane can show it but not work in it. A
-// checkout an earlier release named for a long branch (legacyCheckoutName) counts when it carries the branch's marker. Like lookup, it
+// checkout an earlier release named for a long branch (legacyCheckoutName) counts as the exact name does, marker or not. Like lookup, it
 // finds the checkout while the Issue's checkout has no branch out, and only refuses an Issue's checkout that has the branch itself.
 func (o Ovnfs) findOnDisk(ctx context.Context, req Request, mount string) (Result, ovnfsCheckout, bool) {
 	branch := req.branch()
@@ -362,7 +363,7 @@ func (o Ovnfs) findOnDisk(ctx context.Context, req Request, mount string) (Resul
 	if old := legacyCheckoutName(req.Project, branch); old != names[0] {
 		names = append(names, old)
 	}
-	for i, name := range names {
+	for _, name := range names {
 		c := ovnfsCheckout{Name: name, Path: canonical(filepath.Join(mount, name)), Source: top}
 		if within(c.Path, req.Dir) || !o.madeFrom(ctx, c.Path, top) {
 			continue
@@ -371,7 +372,7 @@ func (o Ovnfs) findOnDisk(ctx context.Context, req Request, mount string) (Resul
 			continue
 		}
 		state, ok := o.holding(ctx, c, branch, true)
-		if !ok || i > 0 && !o.git.marked(ctx, c.Path, branch) {
+		if !ok {
 			continue
 		}
 		c.state = state

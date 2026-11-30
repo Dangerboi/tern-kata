@@ -108,14 +108,9 @@ func TestTwoLongBranchesGetDifferentCheckoutNamesAndAnEarlierCutNameStillFindsIt
 	f.list = []ovnfsCheckout{{Name: old, Path: path, Source: repo}}
 	o := f.backend()
 	lookup := Lookup{Dir: repo, WorkBranch: one, Project: "demo"}
-	if _, found, err := o.resolve(t.Context(), lookup); found || err != nil {
-		t.Errorf("an unmarked checkout under the old cut name was taken: %v, %v", found, err)
-	}
-	if err := o.git.markWorktree(t.Context(), path, one, issueUID); err != nil {
-		t.Fatal(err)
-	}
+	// A checkout 0.18.0 made has the cut name and no marker: it was trusted by its name, and still is.
 	if c, found, err := o.resolve(t.Context(), lookup); !found || err != nil || c.Name != old {
-		t.Errorf("a marked checkout under the old cut name: %+v, %v, %v", c, found, err)
+		t.Errorf("an unmarked checkout under the old cut name: %+v, %v, %v", c, found, err)
 	}
 	if _, found, err := o.resolve(t.Context(), Lookup{Dir: repo, WorkBranch: two, Project: "demo"}); found || err != nil {
 		t.Errorf("the other long branch took it: %v, %v", found, err)
@@ -124,6 +119,14 @@ func TestTwoLongBranchesGetDifferentCheckoutNamesAndAnEarlierCutNameStillFindsIt
 	pane := Auto{Git: NewGit(), Ovnfs: Ovnfs{git: NewGit(), run: noOvnfs}, OnPath: func() bool { return false }, Mount: f.mount}
 	if found, ok := pane.Find(t.Context(), req); !ok || found.Name != old {
 		t.Errorf("a Pane without ovnfs: %+v, %v", found, ok)
+	}
+	req.IssueUID, req.ShortID = issueUID, "ab12"
+	got, err := o.Ensure(t.Context(), req)
+	if err != nil || got.Made || got.Name != old || !samePath(got.Path, path) || ranNew(f) {
+		t.Fatalf("ensure %+v, %v: want the old checkout reused, no new one", got, err)
+	}
+	if !o.git.marked(t.Context(), path, one) {
+		t.Error("the reused checkout was not marked")
 	}
 }
 
