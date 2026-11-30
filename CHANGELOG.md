@@ -48,6 +48,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A Team's worktree mode survives an older tern-kata Pane rewriting `teams.json`.
 - The Coordinator of a shared-checkout Team is told that a child whose Issue already has a worktree works there.
 - A worktree agent's prompt keeps a path or branch with a backtick inside its code span, so the quoted commands run as written.
+- A worktree agent whose worktree has no branch to merge into is told to commit and hand off, instead of being told to rebase onto and merge into an empty branch name.
 - On a kata v0.24 daemon, a worktree agent's prompt no longer mentions an open PR's URL or `needs-review`, which its merge flow never uses.
 - `y` on the `Shift+W` question says the Issue is not loaded instead of closing silently.
 - A `w` on a closed Issue whose worktree read answers busy reads again, so the card does not stay busy.
@@ -59,7 +60,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - An adapter cron job whose `CRON_TZ=` or `TZ=` prefix names another zone than its time zone runs and reads in the prefix's zone, as kata runs it, instead of being set aside as invalid.
-  - Its runs start when it is first scheduled, without replaying the days it was set aside.
   - The Job card's preview tells you to put that zone in the Time zone field instead.
 - A cron job whose expression kata refuses reads "Not a valid schedule" in the inspector's Schedule row.
 - A Local cron job whose expression kata refuses is no longer labelled as running in the daemon's time zone.
@@ -67,6 +67,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Its Missed row reads unknown whenever a run could have fallen after its progress in any time zone.
   - The Backfill card asks about it with the count unknown, and **Only the latest** applies to it.
 - Searching `Local` finds a Local cron job.
+- A cron job the worker set aside starts at the moment it can be scheduled again, without catching up the days it was set aside.
 
 #### Daemons and Federation
 
