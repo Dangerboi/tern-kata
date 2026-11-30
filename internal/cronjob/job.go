@@ -123,6 +123,15 @@ func (j Job) ParentUID() string {
 	return ""
 }
 
+// ZoneConflict is NativeZoneConflict for a native job's cron trigger; an adapter job, whose directive wins, has none.
+func (j Job) ZoneConflict() error {
+	t := j.Definition.Trigger
+	if !j.Native() || t.Kind != TriggerCron {
+		return nil
+	}
+	return NativeZoneConflict(t.Cron, t.Timezone)
+}
+
 // IntervalAnchor is the instant an interval trigger counts from: a Native job's, kata's delivery anchor on its parent, which
 // the caller reads and passes (the zero time when it has none); an Adapter job's, its creation. False when that is not known.
 func (j Job) IntervalAnchor(deliveryAnchor time.Time) (time.Time, bool) {
@@ -146,12 +155,11 @@ func (j Job) Schedule(deliveryAnchor time.Time) (Schedule, bool) {
 	t := j.Definition.Trigger
 	switch t.Kind {
 	case TriggerCron:
+		if j.ZoneConflict() != nil {
+			return Schedule{}, false
+		}
 		var created time.Time
-		if j.Native() {
-			if NativeZoneConflict(t.Cron, t.Timezone) != nil {
-				return Schedule{}, false
-			}
-		} else {
+		if !j.Native() {
 			created = j.CreatedAt
 		}
 		schedule, err := Cron(t.Cron, t.Timezone, created)

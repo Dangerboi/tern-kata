@@ -43,9 +43,7 @@ func (j Job) TriggerError() error {
 		}
 		var err error
 		if t.Kind == TriggerCron {
-			if j.Native() {
-				err = NativeZoneConflict(t.Cron, t.Timezone)
-			}
+			err = j.ZoneConflict()
 			if err == nil {
 				_, err = Cron(t.Cron, t.Timezone, time.Time{})
 			}

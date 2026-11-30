@@ -512,3 +512,23 @@ func TestANativeJobWhoseZonesConflictHasNoScheduleWhereAnAdapterJobDoes(t *testi
 		t.Errorf("next = %s, want %s: the directive's zone wins", got, want)
 	}
 }
+
+// kata compares the raw directive with the timezone, an empty one being UTC.
+func TestNativeZoneConflictComparesTheRawDirectiveWithTheTimezoneOrUTC(t *testing.T) {
+	for _, tt := range []struct {
+		expression, timezone string
+		conflict             bool
+	}{
+		{"CRON_TZ=Europe/Berlin 0 7 * * *", "", true},
+		{`CRON_TZ="UTC" 0 7 * * *`, "UTC", true},
+		{"CRON_TZ= 0 7 * * *", "UTC", true},
+		{"CRON_TZ=UTC 0 7 * * *", "", false},
+		{"TZ=Europe/Berlin 0 7 * * *", "Europe/Berlin", false},
+		{"0 7 * * *", "Europe/Berlin", false},
+		{"CRON_TZ=UTC", "Europe/Berlin", false},
+	} {
+		if got := cronjob.NativeZoneConflict(tt.expression, tt.timezone) != nil; got != tt.conflict {
+			t.Errorf("NativeZoneConflict(%q, %q) refused = %v, want %v", tt.expression, tt.timezone, got, tt.conflict)
+		}
+	}
+}

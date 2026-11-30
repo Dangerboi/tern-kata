@@ -200,3 +200,33 @@ func TestAClockCorrectedBackAfterRunningAheadSchedulesAgainAcrossARestart(t *tes
 		t.Fatal("no occurrence due six hours after the corrected clock")
 	}
 }
+
+// 0.18.0 set aside a job whose cron directive names another zone than its timezone and saved a checkpoint that never advanced.
+// A job that reads the directive first runs it from the moment it first sees the job, not from that old checkpoint.
+func TestAJobThatWasSetAsideByAnEarlierVersionStartsAtNowNotAtItsOldCheckpoint(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	job := cronjob.Job{
+		UID: "01JOB", Name: "hourly", DefinitionEventUID: "ev1", CreatedAt: created,
+		Definition: cronjob.Definition{
+			Enabled: true, Catchup: "all",
+			Trigger: cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 * * * *", Timezone: "Europe/Berlin"},
+			Action:  cronjob.Action{Kind: cronjob.ActionExecute, Prompt: "Do it."},
+		},
+	}
+	now := created.Add(3 * 24 * time.Hour)
+	store := &memCheckpoints{saved: map[string]checkpoint{job.UID: {Version: 1, DefinitionEventUID: "ev1", Through: created}}}
+	s := newMemSchedule(store)
+	s.planAll([]cronjob.Job{job}, nil, now)
+	if got := s.jobs[job.UID].pending; len(got) != 0 {
+		t.Fatalf("%d runs pending after the upgrade, want none: the days it was set aside are not caught up", len(got))
+	}
+	if c := store.saved[job.UID]; !c.Through.Equal(now) || !c.Scheduled {
+		t.Fatalf("saved checkpoint %+v, want through %s and scheduled", c, now)
+	}
+
+	later := newMemSchedule(store) // a restart: the days the worker was down are caught up as for any job
+	later.planAll([]cronjob.Job{job}, nil, now.Add(2*time.Hour))
+	if got := later.jobs[job.UID].pending; len(got) != 2 {
+		t.Fatalf("%d runs pending after a restart two hours on, want 2", len(got))
+	}
+}

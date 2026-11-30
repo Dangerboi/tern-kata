@@ -121,10 +121,11 @@ func (j CronJob) MissedUnknown(now time.Time) bool {
 }
 
 // MissedAtMost is the most occurrences of a job in the daemon's own zone that can fall after its progress and up to now. The
-// progress is the time of an occurrence the daemon delivered, so the zone's UTC offset o is one at which it is an occurrence of
-// the expression: read as wall-clock times in UTC, that is the instant Through plus o. Only such offsets (in 15-minute steps,
-// -12h to +14h) are kept, and the count is the most among them of the occurrences in (Through+o, now+o]. When no offset fits
-// (progress the expression never produced, as after an edit of it), any offset is possible and the window is the widest one,
+// progress is the instant of the daemon's sweep that last delivered the job (or the job's creation), not of an occurrence, so the
+// zone's UTC offset o is one at which an occurrence of the expression fell within sweepTolerance before it: read as wall-clock
+// times in UTC, the instant Through plus o. Only such offsets (in 15-minute steps, -12h to +14h) are kept, and the count is the
+// most among them of the occurrences in (Through+o, now+o]. When no offset fits (progress the expression never produced nearby,
+// as after an edit of it or a job created between occurrences), any offset is possible and the window is the widest one,
 // (Through-12h, now+14h]. It is zero for any other job, and no more than the cap.
 func (j CronJob) MissedAtMost(now time.Time) int { return j.missedAtMost(now, maxMissedCount) }
 
@@ -146,7 +147,7 @@ func (j CronJob) missedAtMost(now time.Time, limit int) int {
 	fitted, most := false, 0
 	for offset := -westernmostOffset; offset <= easternmostOffset && most < limit; offset += offsetStep {
 		wall := through.Add(offset)
-		if !schedule.Next(wall.Add(-time.Nanosecond)).Equal(wall) {
+		if next := schedule.Next(wall.Add(-sweepTolerance - time.Nanosecond)); next.IsZero() || next.After(wall) {
 			continue
 		}
 		fitted = true
@@ -157,6 +158,11 @@ func (j CronJob) missedAtMost(now time.Time, limit int) int {
 	}
 	return most
 }
+
+// sweepTolerance is how long after an occurrence kata's checkpoint can sit: the daemon's recurring sweep runs every 30 seconds
+// (daemon_cmd.go, v0.24.0) and stores its own clock as the checkpoint, so it trails the occurrence it delivered by up to a
+// sweep, or more while a sweep is late.
+const sweepTolerance = 2 * time.Minute
 
 // The farthest offsets from UTC a zone has, and the step between the offsets in use.
 const (
@@ -207,7 +213,7 @@ const daemonZoneWords = "in the daemon's time zone"
 // refuses, so it is no schedule in any zone.
 func jobInDaemonZone(j cronjob.Job) bool {
 	t := j.Definition.Trigger
-	if j.Native() && cronjob.NativeZoneConflict(t.Cron, t.Timezone) != nil {
+	if j.ZoneConflict() != nil {
 		return false
 	}
 	return inDaemonZone(t)
@@ -215,7 +221,7 @@ func jobInDaemonZone(j cronjob.Job) bool {
 
 // jobTriggerWords is triggerWords for a job: empty for a native job whose zones conflict, which kata refuses.
 func jobTriggerWords(j cronjob.Job) string {
-	if j.Native() && cronjob.NativeZoneConflict(j.Definition.Trigger.Cron, j.Definition.Trigger.Timezone) != nil {
+	if j.ZoneConflict() != nil {
 		return ""
 	}
 	return triggerWords(j.Definition.Trigger)

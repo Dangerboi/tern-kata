@@ -178,3 +178,20 @@ func TestThePreviewRefusesALocalZoneSoNoRunsAreListed(t *testing.T) {
 		}
 	}
 }
+
+// kata refuses a native job's TZ= prefix that differs from its timezone, and the card says so in the words of 0.18.0; an
+// adapter job's prefix is no conflict (the zone belongs in the Time zone field).
+func TestThePreviewWordsANativeJobsPrefixNamingAnotherZoneAsKatasRefusal(t *testing.T) {
+	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	for _, tt := range []struct{ kind, zone, want string }{
+		{"native", "UTC", `its cron expression names zone Asia/Tokyo but the trigger's timezone is UTC`},
+		{"native", "", `its cron expression names zone Asia/Tokyo but the trigger's timezone is UTC`},
+		{"native", "Asia/Tokyo", "put the zone in the Time zone field"},
+		{"prompt", "UTC", "put the zone in the Time zone field"},
+	} {
+		p := model.JobFormState{Kind: tt.kind, Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: tt.zone}.Preview(model.PaneCalendar{}, now)
+		if p.Err == nil || !strings.Contains(p.Err.Error(), tt.want) {
+			t.Errorf("%s job, zone %q: error %v, want one containing %q", tt.kind, tt.zone, p.Err, tt.want)
+		}
+	}
+}
