@@ -19,5 +19,5 @@ func TernAtLeast(version, floor string) bool {
 // The data layer's atLeast and daemonAtLeast read an unknown version the other way, as old, since they switch a feature on only
 // when the daemon has said it has it.
 func DaemonOlderThan(version, floor string) bool {
-	return kataversion.Base(version) != "" && !kataversion.AtLeast(version, floor)
+	return kataversion.Semver(version) != "" && !kataversion.AtLeast(version, floor)
 }

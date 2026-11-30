@@ -31,6 +31,13 @@ func Base(version string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(v, semver.Build(v)), semver.Prerelease(v))
 }
 
+// Newer reports whether kata version a is a later release than b, by Base: a build after a tag is neither newer nor older than the
+// tag. It is false when either cannot be read.
+func Newer(a, b string) bool {
+	ba, bb := Base(a), Base(b)
+	return ba != "" && bb != "" && semver.Compare(ba, bb) > 0
+}
+
 // AtLeast reports whether a kata version counts as floor or later, floor a semver with a leading v: it compares Base, so a build
 // after floor's tag (v0.24.0-3-gabc) is at least floor. A version that cannot be read is not at least anything.
 func AtLeast(version, floor string) bool {

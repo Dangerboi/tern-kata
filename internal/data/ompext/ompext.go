@@ -193,11 +193,10 @@ const (
 // autoFloorReached, and v0.23.2-3-gabc as autoFloorOlder. The Project-entry decision (CloseTranscriptOpen) and the choice between
 // AutoValue and the toggling variable (WithCloseTranscript) both read it, so they agree on every version.
 func compareToAutoFloor(version string) autoFloorOrder {
-	base := kataversion.Base(version)
-	if base == "" {
+	if kataversion.Base(version) == "" {
 		return autoFloorUnknown
 	}
-	if !kataversion.AtLeast(base, closeTranscriptAutoFloor) {
+	if !kataversion.AtLeast(version, closeTranscriptAutoFloor) {
 		return autoFloorOlder
 	}
 	return autoFloorReached

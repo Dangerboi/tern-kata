@@ -225,10 +225,12 @@ func TestKataDevBuildsCountAsTheirTagInTheKataNotices(t *testing.T) {
 		cli, latest, daemon   string
 		daemonNotice, release bool
 	}{
-		"daemon built after the CLI's tag": {cli: "v0.24.0", daemon: "v0.24.0-3-gabc"},
-		"CLI built after the latest tag":   {cli: "v0.24.0-3-gabc", latest: "v0.24.0", daemon: "v0.24.0-3-gabc"},
-		"daemon built before a later CLI":  {cli: "v0.24.1", daemon: "v0.24.0-3-gabc", daemonNotice: true},
-		"CLI built before a later release": {cli: "v0.24.0-3-gabc", latest: "v0.24.1", daemon: "v0.24.0-3-gabc", release: true},
+		"daemon built after the CLI's tag":     {cli: "v0.24.0", daemon: "v0.24.0-3-gabc"},
+		"CLI built after the latest tag":       {cli: "v0.24.0-3-gabc", latest: "v0.24.0", daemon: "v0.24.0-3-gabc"},
+		"CLI built dirty after the latest tag": {cli: "v0.24.0-dirty", latest: "v0.24.0", daemon: "v0.24.0-dirty"},
+		"CLI a pre-release of the latest":      {cli: "v0.24.0-rc.1", latest: "v0.24.0", daemon: "v0.24.0-rc.1"},
+		"daemon built before a later CLI":      {cli: "v0.24.1", daemon: "v0.24.0-3-gabc", daemonNotice: true},
+		"CLI built before a later release":     {cli: "v0.24.0-3-gabc", latest: "v0.24.1", daemon: "v0.24.0-3-gabc", release: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, check := versionPane(t, 200, "v0.15.0")

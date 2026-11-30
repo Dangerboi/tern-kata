@@ -6,7 +6,8 @@ import "maps"
 // never drops typed or chosen input: a card that asks before discarding asks, an open calendar or select menu closes alone, a card
 // with nothing typed or changed since it opened closes, and so does a card whose input is settled (saved). A card asking a question
 // gets Esc's answer (keep, cancel, not now, leave it running) unless it holds typed or chosen input; a card with such input and no
-// question of its own is left as it is, since its Esc would drop the input.
+// question of its own is left as it is, since its Esc would drop the input. The Move card is in its question only with a chosen
+// target, which is input, so the press does nothing there.
 type OutsideMsg struct{}
 
 func (OutsideMsg) msg() {}

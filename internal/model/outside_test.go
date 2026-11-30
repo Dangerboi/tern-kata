@@ -299,25 +299,64 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 			return m
 		}
 	}
+	// restart is the question a save asks while a worker runs, reached through the save itself.
+	restart := func() model.Model {
+		m := workerCardModel()
+		m.Worker = model.WorkerState{Read: true, Running: true}
+		m.WorkerCard.Saving = true
+		m, _ = model.Update(m, model.WorkerSetupSaved{})
+		return m
+	}
+	// agent opens the Agent card with w, as a person does, then asks the question a key opens.
+	agent := func(m model.Model, key string) func() model.Model {
+		return func() model.Model {
+			opened, _ := updated(m, model.KeyMsg{Chord: "w"})
+			asked, _ := updated(opened, model.KeyMsg{Chord: key})
+			return asked
+		}
+	}
+	local := func() model.Model {
+		m := cardModel(model.AgentEntry{IssueUID: "a", Block: "5", Worktree: gitWorktree.Path})
+		m.Issues[0].Metadata = map[string]any{model.WorkBranchKey: "omp/ab12-a"}
+		return m
+	}
+	remote := func() model.Model {
+		m := cardModel()
+		m.HostID = "me"
+		m.Issues[0].Metadata = map[string]any{model.AgentRecordKey("other", "7"): model.AgentRecord{HostID: "other", Host: "laptop", Block: "7", Name: "ana"}}
+		return m
+	}
+	worktreeAsk := func() model.Model {
+		asked, _ := updated(worktreeCard(gitWorktree), model.KeyMsg{Chord: "shift+w"})
+		return asked
+	}
+	agentState := func(m model.Model) any { return m.AgentCard }
 	cases := map[string]struct {
 		open  func() model.Model
 		state func(model.Model) any
 		card  model.Card
 	}{
-		"worker restart": {worker(func(m *model.Model) { m.WorkerCard.Restart = true }), func(m model.Model) any { return m.WorkerCard.Restart }, model.CardWorker},
-		"worker stop":    {worker(func(m *model.Model) { m.WorkerCard.AskOff = true }), func(m model.Model) any { return m.WorkerCard.AskOff }, model.CardWorker},
-		"search by meaning ask": {func() model.Model {
+		"worker restart":        {open: restart, state: func(m model.Model) any { return m.WorkerCard }, card: model.CardWorker},
+		"worker stop":           {open: worker(func(m *model.Model) { m.WorkerCard.AskOff = true }), state: func(m model.Model) any { return m.WorkerCard.AskOff }, card: model.CardWorker},
+		"agent stop":            {open: agent(local(), "x"), state: agentState, card: model.CardAgent},
+		"agent forget":          {open: agent(remote(), "f"), state: agentState, card: model.CardAgent},
+		"agent worktree remove": {open: worktreeAsk, state: agentState, card: model.CardAgent},
+		"recurrence stop": {open: func() model.Model {
+			m, _ := model.Update(openRecurrenceCard(recurring("FREQ=DAILY;INTERVAL=1")), model.KeyMsg{Chord: "ctrl+x"})
+			return m
+		}, state: func(m model.Model) any { return m.RecurrenceForm.StopConfirm }, card: model.CardRecurrence},
+		"search by meaning ask": {open: func() model.Model {
 			return model.Model{Cols: 160, EmbeddingsCard: model.EmbeddingsCardState{Open: true, Asking: true}}
-		}, func(m model.Model) any { return m.EmbeddingsCard }, model.CardEmbeddings},
-		"search by meaning restart": {func() model.Model {
+		}, state: func(m model.Model) any { return m.EmbeddingsCard }, card: model.CardEmbeddings},
+		"search by meaning restart": {open: func() model.Model {
 			return model.Model{Cols: 160, EmbeddingsCard: model.EmbeddingsCardState{Open: true, AskingRestart: true}}
-		}, func(m model.Model) any { return m.EmbeddingsCard }, model.CardEmbeddings},
-		"revoke": {func() model.Model {
+		}, state: func(m model.Model) any { return m.EmbeddingsCard }, card: model.CardEmbeddings},
+		"revoke": {open: func() model.Model {
 			return model.Model{Cols: 160, Page: model.PageCredentials, RevokeCard: model.RevokeState{Open: true, Token: model.Credential{ID: 3}}}
-		}, func(m model.Model) any { return m.RevokeCard.Open }, model.CardRevoke},
-		"daemon remove": {func() model.Model {
+		}, state: func(m model.Model) any { return m.RevokeCard.Open }, card: model.CardRevoke},
+		"daemon remove": {open: func() model.Model {
 			return model.Model{Cols: 160, DaemonRemove: model.DaemonRemoveState{Open: true}}
-		}, func(m model.Model) any { return m.DaemonRemove.Open }, model.CardDaemonRemove},
+		}, state: func(m model.Model) any { return m.DaemonRemove.Open }, card: model.CardDaemonRemove},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -334,6 +373,17 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 				t.Fatalf("outside left the question as it was (card %v)", out.TopCard())
 			}
 		})
+	}
+}
+
+// The Move card is in its question only with a chosen target, which is input Esc would drop, so the click does nothing.
+func TestOutsideOnTheMoveConfirmWithAChosenTargetDoesNothing(t *testing.T) {
+	m := model.Model{Cols: 160, MoveProject: model.MoveProjectState{Open: true, UID: "i1", ShortID: "a1", Target: model.Project{UID: "p2", Name: "other"}}}
+	if m.CurrentMode() != model.ModeMoveConfirm {
+		t.Fatalf("mode %s, want the move question", m.CurrentMode())
+	}
+	if kept := outside(m); kept.TopCard() != model.CardMove || !reflect.DeepEqual(kept.MoveProject, m.MoveProject) {
+		t.Fatalf("outside over the move question: card %v, state %+v; want it untouched", kept.TopCard(), kept.MoveProject)
 	}
 }
 
