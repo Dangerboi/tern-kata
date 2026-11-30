@@ -230,3 +230,32 @@ func TestAJobThatWasSetAsideByAnEarlierVersionStartsAtNowNotAtItsOldCheckpoint(t
 		t.Fatalf("%d runs pending after a restart two hours on, want 2", len(got))
 	}
 }
+
+// A job whose trigger cannot be scheduled keeps its checkpoint where it was; fixed after a worker restart, it starts at now,
+// not at that old checkpoint.
+func TestAJobFixedAfterBeingSetAsideAndARestartStartsAtNow(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	job := cronjob.Job{
+		UID: "01JOB", Name: "hourly", DefinitionEventUID: "ev1", CreatedAt: created,
+		Definition: cronjob.Definition{
+			Enabled: true, Catchup: "all",
+			Trigger: cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "not a schedule"},
+			Action:  cronjob.Action{Kind: cronjob.ActionExecute, Prompt: "Do it."},
+		},
+	}
+	store := &memCheckpoints{saved: map[string]checkpoint{}}
+	newMemSchedule(store).planAll([]cronjob.Job{job}, nil, created)
+	if c := store.saved[job.UID]; c.Scheduled || !c.SetAside {
+		t.Fatalf("saved checkpoint %+v, want it saved as set aside", c)
+	}
+
+	fixed := job
+	fixed.DefinitionEventUID = "ev2"
+	fixed.Definition.Trigger.Cron = "0 * * * *"
+	now := created.Add(3 * 24 * time.Hour)
+	restarted := newMemSchedule(store)
+	restarted.planAll([]cronjob.Job{fixed}, nil, now)
+	if got := restarted.jobs[job.UID].pending; len(got) != 0 {
+		t.Fatalf("%d runs pending after the fix, want none: the days it was set aside are not caught up", len(got))
+	}
+}
