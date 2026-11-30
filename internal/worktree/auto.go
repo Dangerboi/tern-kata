@@ -88,7 +88,7 @@ func (a Auto) adopt(ctx context.Context, req Request, found Result) (Result, err
 		return Result{}, err
 	}
 	if found.Backend == BackendGit {
-		if err := a.Git.markWorktree(ctx, found.Path, found.Branch); err != nil {
+		if err := a.Git.markWorktree(ctx, found.Path, found.Branch, req.IssueUID); err != nil {
 			return Result{}, err
 		}
 	}

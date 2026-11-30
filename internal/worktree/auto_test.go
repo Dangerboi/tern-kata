@@ -66,7 +66,7 @@ func TestAGitWorktreeAdoptedByTheOvnfsFirstStartCarriesTheBranchMarker(t *testin
 	if got.Backend != BackendGit || !samePath(got.Path, made.Path) {
 		t.Fatalf("got %+v, want the worktree %s", got, made.Path)
 	}
-	if text, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(text)) != made.Branch {
-		t.Errorf("marker = %q, %v, want the branch %q", text, err, made.Branch)
+	if text, err := os.ReadFile(marker); err != nil || strings.Fields(string(text))[0] != made.Branch || strings.Fields(string(text))[1] != issueUID {
+		t.Errorf("marker = %q, %v, want the branch %q and the Issue %q", text, err, made.Branch, issueUID)
 	}
 }

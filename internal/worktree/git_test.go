@@ -65,8 +65,11 @@ func repoFixture(t *testing.T) string {
 	return repo
 }
 
+// issueUID is the uid of the Issue that request makes a worktree for.
+const issueUID = "01HZISSUEONE"
+
 func request(dir string) Request {
-	return Request{Dir: dir, ShortID: "ab12", Title: "Make the Worktree tracer!", Teammate: "omp"}
+	return Request{Dir: dir, ShortID: "ab12", Title: "Make the Worktree tracer!", Teammate: "omp", IssueUID: issueUID}
 }
 
 func TestTheBranchNameIsTheTeammateTheShortIdAndASlugOfTheTitle(t *testing.T) {
@@ -380,7 +383,7 @@ func ensured(t *testing.T, repo string) (Result, Lookup) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return made, Lookup{Dir: repo, WorkBranch: made.Branch}
+	return made, Lookup{Dir: repo, WorkBranch: made.Branch, IssueUID: issueUID}
 }
 
 func TestStatusIsNoneForAnIssueWithoutAWorktree(t *testing.T) {

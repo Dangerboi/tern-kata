@@ -88,8 +88,8 @@ func TestAStartMarksTheWorktreeInItsOwnGitFolderAndAnUnmergedRemovalKeepsTheBran
 		t.Fatal(err)
 	}
 	marker := gitIn(t, made.Path, "rev-parse", "--path-format=absolute", "--git-path", branchMarkerName)
-	if got, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(got)) != made.Branch {
-		t.Fatalf("marker %q = %q, %v, want the branch %q", marker, got, err, made.Branch)
+	if got, err := os.ReadFile(marker); err != nil || string(got) != made.Branch+"\n"+issueUID+"\n" {
+		t.Fatalf("marker %q = %q, %v, want the branch %q and the Issue %q", marker, got, err, made.Branch, issueUID)
 	}
 	if config := gitIn(t, repo, "config", "--list"); strings.Contains(config, "ternkata-worktree") {
 		t.Errorf("a folder is recorded in the configuration: %s", config)
@@ -475,8 +475,8 @@ func movedProjectFixture(t *testing.T) (repo, other string, made Result) {
 
 func TestAnIssueMovedToAProjectOnAnotherRepositoryStillFindsAndRemovesItsWorktree(t *testing.T) {
 	repo, other, made := movedProjectFixture(t)
-	lookup := Lookup{Dir: other, WorkBranch: made.Branch}
-	if found, ok := NewGit().Find(t.Context(), Request{Dir: other, WorkBranch: made.Branch}); !ok || found.Path != made.Path || found.Checkout != repo {
+	lookup := Lookup{Dir: other, WorkBranch: made.Branch, IssueUID: issueUID}
+	if found, ok := NewGit().Find(t.Context(), Request{Dir: other, WorkBranch: made.Branch, IssueUID: issueUID}); !ok || found.Path != made.Path || found.Checkout != repo {
 		t.Errorf("Find = %+v, %v, want the worktree %s of %s", found, ok, made.Path, repo)
 	}
 	status, found, err := NewGit().Status(t.Context(), lookup)
@@ -484,7 +484,7 @@ func TestAnIssueMovedToAProjectOnAnotherRepositoryStillFindsAndRemovesItsWorktre
 		t.Fatalf("Status = %+v, %v, %v, want the worktree %s", status, found, err, made.Path)
 	}
 	// A worktree that a person made on the branch in the other repository, with no marker, is not the Issue's.
-	if _, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: "omp/not-an-issue"}); found || err != nil {
+	if _, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: "omp/not-an-issue", IssueUID: issueUID}); found || err != nil {
 		t.Errorf("Status of a branch nobody marked = %v, %v", found, err)
 	}
 	// Only the folder the card showed goes.
@@ -519,7 +519,7 @@ func TestAWorktreeInTheSharedWorktreeDirOfAnotherRepositoryIsFoundThroughItsMark
 	}
 	gitIn(t, other, "init", "-q", "-b", "main")
 	gitIn(t, other, "commit", "-q", "--allow-empty", "-m", "first")
-	status, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: made.Branch, Placement: Placement{WorktreeDir: req.WorktreeDir, WorktreeDirShared: true}})
+	status, found, err := NewGit().Status(t.Context(), Lookup{Dir: other, WorkBranch: made.Branch, IssueUID: issueUID, Placement: Placement{WorktreeDir: req.WorktreeDir, WorktreeDirShared: true}})
 	if err != nil || !found || status.Path != made.Path {
 		t.Errorf("Status = %+v, %v, %v, want the worktree %s", status, found, err, made.Path)
 	}

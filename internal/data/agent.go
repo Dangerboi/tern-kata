@@ -380,7 +380,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	defer func() { lock.release() }()
 	key := worktreeKey(cmd.WorkBranch, settings.Name, cmd.IssueRef, cmd.IssueTitle)
 	req := worktree.Request{Dir: dir, ShortID: shortIDOf(cmd.IssueRef), Title: cmd.IssueTitle, Project: cmd.ProjectName, Teammate: settings.Name,
-		WorkBranch: cmd.WorkBranch, Placement: settings.placement(), GitOnly: settings.GitOnly}
+		WorkBranch: cmd.WorkBranch, IssueUID: cmd.IssueUID, Placement: settings.placement(), GitOnly: settings.GitOnly}
 	lockIssue := func() error {
 		var err error
 		if lock, err = lockWorktree(dirs.State, key, worktreeLockWait); err != nil {

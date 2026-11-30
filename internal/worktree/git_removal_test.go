@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -290,8 +291,10 @@ func TestTwoRepositoriesWithOneFolderNameGetTheirOwnFolderInASharedWorktreeDir(t
 	}
 	shared := filepath.Join(t.TempDir(), "shared")
 	var folders []string
-	for _, repo := range []string{first, second} {
+	for i, repo := range []string{first, second} {
+		// Two Issues that happen to have one branch name, each in its own repository.
 		req := request(repo)
+		req.IssueUID = fmt.Sprintf("%s-%d", issueUID, i)
 		req.WorktreeDir, req.WorktreeDirShared = shared, true
 		got, err := NewGit().Ensure(t.Context(), req)
 		if err != nil {

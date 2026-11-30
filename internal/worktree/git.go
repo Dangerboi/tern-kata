@@ -2,12 +2,14 @@ package worktree
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -30,6 +32,15 @@ var treeTimeout = 10 * time.Minute
 
 // AddTimeout is the longest one worktree make may take: callers that wait for a make size their wait from it.
 func AddTimeout() time.Duration { return treeTimeout }
+
+// holdCalls is how many of the short git calls (each bounded by gitTimeout) a make with its rollback, or a removal, can make besides
+// its calls that touch every file of the worktree.
+const holdCalls = 12
+
+// HoldTimeout is the longest a start that makes a git worktree and rolls it back, or a removal, may hold the Issue worktree's lock:
+// the add, the status read that tells whether the rollback may go on, and the removal each take up to treeTimeout, and the short calls
+// around them up to gitTimeout each. Callers that wait for the lock size their wait from it.
+func HoldTimeout() time.Duration { return 3*treeTimeout + holdCalls*gitTimeout }
 
 // bindingFiles are the kata binding files a new worktree needs for the agent's kata commands to find the Project: kata looks for
 // `.kata.toml` only up to the nearest `.git`, which in a linked worktree is the worktree's own.
@@ -104,13 +115,19 @@ func (g Git) out(ctx context.Context, dir string, args ...string) (string, error
 
 // run is out under its own deadline, which the error names when it is the deadline that stopped git.
 func (g Git) run(ctx context.Context, timeout time.Duration, dir string, args ...string) (string, error) {
+	return g.runWith(ctx, timeout, dir, nil, args...)
+}
+
+// runWith is run with stdin for git to read: a list of revisions that may be long goes there, never in the arguments, whose length a
+// platform limits.
+func (g Git) runWith(ctx context.Context, timeout time.Duration, dir string, stdin io.Reader, args ...string) (string, error) {
 	cmd := args
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if g.gitDir != "" && samePath(dir, g.gitDir) {
 		args = append([]string{"--git-dir=" + g.gitDir}, args...)
 	}
-	out, err := g.runner.Output(tctx, dir, args...)
+	out, _, err := g.runner.Run(tctx, dir, stdin, args...)
 	if err != nil {
 		shown := error(err)
 		if failed, ok := errors.AsType[*gitcmd.GitError](err); ok {
@@ -199,7 +216,7 @@ func (g Git) Find(ctx context.Context, req Request) (Result, bool) {
 	if branch == "" {
 		return Result{}, false
 	}
-	top, prefix, _, err := g.locate(ctx, req.Dir)
+	top, prefix, current, err := g.locate(ctx, req.Dir)
 	if err != nil {
 		return Result{}, false
 	}
@@ -211,19 +228,21 @@ func (g Git) Find(ctx context.Context, req Request) (Result, bool) {
 	if err != nil {
 		return Result{}, false
 	}
+	checkout, startDir := top, filepath.Join(found.path, filepath.FromSlash(prefix))
 	if found.path == "" {
 		// The Issue may have moved to a Project on another repository: its worktree is still in that repository's list.
-		other, ok := g.strayWorktree(ctx, primary, branch, req.WorktreeDir)
+		other, ok := g.strayWorktree(ctx, primary, branch, req.WorktreeDir, req.IssueUID)
 		if !ok {
 			return Result{}, false
 		}
-		g, top, found = other.git, other.top, other.found
-		if root, err := g.primary(ctx, top); err == nil {
-			top = root
-		}
+		g, found, checkout = other.git, other.found, other.primary
+		current = cmp.Or(g.currentBranch(ctx, other.top), current)
+		startDir = g.strayStartDir(ctx, found.path)
 	}
-	return Result{Backend: BackendGit, Branch: branch, Upstream: g.baseOf(ctx, top, branch), Checkout: top, Path: found.path,
-		StartDir: filepath.Join(found.path, filepath.FromSlash(prefix))}, true
+	// A worktree with no recorded base (a person's own, or a base branch that is gone) is merged into the branch a start would have made it from:
+	// the prompt never gets an empty upstream. Status and Remove keep reading no base as not merged.
+	return Result{Backend: BackendGit, Branch: branch, Upstream: cmp.Or(g.baseOf(ctx, checkout, branch), current), Checkout: checkout,
+		Path: found.path, StartDir: startDir}, true
 }
 
 func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
@@ -236,7 +255,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	branch := result.Branch
-	_, path, err := g.issueFolder(ctx, top, branch, req.Placement)
+	primary, path, err := g.issueFolder(ctx, top, branch, req.Placement)
 	if err != nil {
 		return Result{}, CheckoutError{err}
 	}
@@ -244,11 +263,17 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if found.path == "" {
+		// An Issue moved to a Project on another repository keeps the worktree it had: a Shift start uses it, never a second one.
+		if other, ok := g.strayWorktree(ctx, primary, branch, req.WorktreeDir, req.IssueUID); ok {
+			return g.joinStray(ctx, result, other, req.IssueUID, upstream)
+		}
+	}
 	if found.path != "" {
 		if result.Upstream, err = g.track(ctx, top, branch, upstream); err != nil {
 			return Result{}, err
 		}
-		if err := g.markWorktree(ctx, found.path, branch); err != nil {
+		if err := g.markWorktree(ctx, found.path, branch, req.IssueUID); err != nil {
 			return Result{}, err
 		}
 		return result.at(found.path), nil
@@ -298,7 +323,7 @@ func (g Git) Ensure(ctx context.Context, req Request) (Result, error) {
 	base, trackErr := g.track(ctx, top, branch, upstream)
 	if trackErr == nil {
 		made.Upstream = base
-		trackErr = g.markWorktree(ctx, made.Path, branch)
+		trackErr = g.markWorktree(ctx, made.Path, branch, req.IssueUID)
 	}
 	if trackErr != nil {
 		return Result{}, errors.Join(trackErr, g.Undo(ctx, made))
@@ -448,13 +473,13 @@ func (g Git) find(ctx context.Context, top, branch, derived, only string) (workt
 	var found worktreeOf
 	for _, w := range list {
 		root := canonical(w.root)
-		isIssues := func() bool {
+		belongsToIssue := func() bool {
 			return (only == "" || samePath(only, root)) && (samePath(derived, root) || g.marked(ctx, root, branch))
 		}
 		state := ""
 		switch {
 		case w.branch == branch:
-		case w.branch == "" && w.detached && !w.prunable && root != top && isIssues():
+		case w.branch == "" && w.detached && !w.prunable && root != top && belongsToIssue():
 			switch g.rebaseBranch(ctx, root) {
 			case branch:
 				state = "rebasing"
@@ -473,7 +498,7 @@ func (g Git) find(ctx context.Context, top, branch, derived, only string) (workt
 		if root == top {
 			return worktreeOf{}, fmt.Errorf("branch %s is checked out in the Issue's own checkout, %s", branch, top)
 		}
-		if !isIssues() {
+		if !belongsToIssue() {
 			continue
 		}
 		found.path, found.state = root, state
@@ -782,12 +807,14 @@ func (g Git) repoTop(ctx context.Context, dir string) (string, error) {
 }
 
 // located is the Issue worktree a Lookup names, with the Git that addresses its repository (another from the Issue's checkout's when
-// the Issue moved to a Project on another repository) and the top of that repository.
+// the Issue moved to a Project on another repository), the top of that repository (its git directory when git addresses it with
+// --git-dir) and, for a worktree of another repository, that repository's primary checkout.
 type located struct {
-	git   Git
-	req   Lookup
-	top   string
-	found worktreeOf
+	git     Git
+	req     Lookup
+	top     string
+	found   worktreeOf
+	primary string
 }
 
 // locateWorktree finds the Issue worktree req names: the top of the Issue's checkout and the worktree. It is the one in req.Path, else
@@ -812,9 +839,9 @@ func (g Git) locateWorktree(ctx context.Context, req Lookup) (located, error) {
 		return located{}, err
 	}
 	if found.path != "" {
-		return located{g, req, top, found}, nil
+		return located{git: g, req: req, top: top, found: found}, nil
 	}
-	if other, ok := g.strayWorktree(ctx, primary, branch, req.WorktreeDir); ok && (req.Path == "" || samePath(req.Path, other.found.path)) {
+	if other, ok := g.strayWorktree(ctx, primary, branch, req.WorktreeDir, req.IssueUID); ok && (req.Path == "" || samePath(req.Path, other.found.path)) {
 		other.req = req
 		other.req.Dir = other.top
 		return other, nil
@@ -822,12 +849,17 @@ func (g Git) locateWorktree(ctx context.Context, req Lookup) (located, error) {
 	return located{}, ErrNoWorktree
 }
 
-// strayWorktree finds the worktree a Shift start of another Project, on another repository, made for branch: the Issue moved here
-// and its worktree stays in the repository that made it, whose list this one's does not hold. Only a linked worktree that carries
-// branch's marker in its own git folder is taken, so a worktree of a person's own never is. It looks where a start puts a worktree
+// strayWorktree finds the worktree a Shift start of another Project, on another repository, made for the Issue's branch: the Issue
+// moved here and its worktree stays in the repository that made it, whose list this one's does not hold. Only a linked worktree whose
+// own git folder carries the marker of branch and of the Issue (issueUID) is taken: a worktree of a person's own never is, nor is one
+// of another Issue that has the same branch name in another repository, nor one an older start marked with the branch alone (which
+// says nothing of the Issue; only the Issue's own repository takes those). It looks where a start puts a worktree
 // without a Project's own worktree_dir: in a `<repository>-worktrees` folder beside primary, and, when worktreeDir is set, in the
 // folders of the repositories that share it (and directly in it). A worktree that a Project's own other folder holds stays unfound.
-func (g Git) strayWorktree(ctx context.Context, primary, branch, worktreeDir string) (located, bool) {
+func (g Git) strayWorktree(ctx context.Context, primary, branch, worktreeDir, issueUID string) (located, bool) {
+	if issueUID == "" {
+		return located{}, false
+	}
 	name := strings.ReplaceAll(branch, "/", "-")
 	var candidates []string
 	collect := func(parent string, keep func(string) bool) {
@@ -847,7 +879,7 @@ func (g Git) strayWorktree(ctx context.Context, primary, branch, worktreeDir str
 		candidates = append(candidates, filepath.Join(worktreeDir, name))
 	}
 	for _, path := range candidates {
-		if info, err := os.Lstat(filepath.Join(path, ".git")); err != nil || info.IsDir() || !g.marked(ctx, path, branch) {
+		if info, err := os.Lstat(filepath.Join(path, ".git")); err != nil || info.IsDir() || !g.markedFor(ctx, path, branch, issueUID) {
 			continue
 		}
 		common, err := g.out(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -860,8 +892,12 @@ func (g Git) strayWorktree(ctx context.Context, primary, branch, worktreeDir str
 		if err != nil {
 			continue
 		}
-		if found, err := other.find(ctx, top, branch, path, ""); err == nil && found.path != "" && !samePath(top, primary) {
-			return located{git: other, top: top, found: found}, true
+		otherPrimary, err := other.primary(ctx, top)
+		if err != nil || samePath(otherPrimary, primary) {
+			continue
+		}
+		if found, err := other.find(ctx, top, branch, path, ""); err == nil && found.path != "" {
+			return located{git: other, top: top, found: found, primary: otherPrimary}, true
 		}
 	}
 	return located{}, false
@@ -873,10 +909,11 @@ const baseKey = "ternkata-base"
 
 func baseConfig(branch string) string { return "branch." + branch + "." + baseKey }
 
-// branchMarkerName is the file, in the worktree's own git folder, that names the Issue branch the worktree is the Issue's for. A Shift
-// start that makes or reuses the worktree writes it; a plain start that finds the worktree writes nothing. Git deletes that folder with
-// `git worktree remove` and `git worktree prune`, so the marker cannot outlive the worktree: a worktree a person later makes in the
-// same folder has a folder of its own, and `git branch -c` copies no file.
+// branchMarkerName is the file, in the worktree's own git folder, that names the Issue branch the worktree is the Issue's for, and the
+// Issue's uid on a second line (a marker an older start wrote has the branch alone). A Shift start that makes or reuses the worktree
+// writes it; a plain start that finds the worktree writes nothing. Git deletes that folder with `git worktree remove` and
+// `git worktree prune`, so the marker cannot outlive the worktree: a worktree a person later makes in the same folder has a folder of
+// its own, and `git branch -c` copies no file.
 const branchMarkerName = "ternkata-branch"
 
 // baseOf is the checkout branch that branch was made from: the one recorded, else the one it tracks when that is a local branch
@@ -919,27 +956,116 @@ func (g Git) track(ctx context.Context, top, branch, upstream string) (string, e
 	return base, nil
 }
 
-// markWorktree marks path, the Issue's git worktree of branch, in the worktree's own git folder (branchMarkerName), unless it is
-// marked already: a reader never sees the file half written.
-func (g Git) markWorktree(ctx context.Context, path, branch string) error {
-	if g.marked(ctx, path, branch) {
+// markWorktree marks path, the Issue's git worktree of branch, in the worktree's own git folder (branchMarkerName) with the Issue's uid
+// (issueUID, "" when the caller has none), unless it carries that marker already; a marker an older start wrote, with the branch alone,
+// gains the uid. The file is written whole under a temporary name and renamed, so a reader sees the old marker or the new one, never a
+// part of it.
+func (g Git) markWorktree(ctx context.Context, path, branch, issueUID string) error {
+	if marked, uid := g.readMarker(ctx, path); marked == branch && (issueUID == "" || uid == issueUID) {
 		return nil
 	}
 	file, err := g.adminFile(ctx, path, branchMarkerName)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(file, []byte(branch+"\n"), 0o600)
+	text := branch + "\n"
+	if issueUID != "" {
+		text += issueUID + "\n"
+	}
+	return writeFileAtomic(file, []byte(text))
 }
 
-// marked says the worktree at root carries the marker of branch: a start made or reused it as the Issue's.
-func (g Git) marked(ctx context.Context, root, branch string) bool {
+// writeFileAtomic writes text to file so that file is never seen half written.
+func writeFileAtomic(file string, text []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(text)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), file)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// readMarker is the branch and the Issue's uid the worktree at root is marked with; the branch is "" when it has no marker, the uid
+// when the marker has the branch alone.
+func (g Git) readMarker(ctx context.Context, root string) (branch, issueUID string) {
 	file, err := g.adminFile(ctx, root, branchMarkerName)
 	if err != nil {
-		return false
+		return "", ""
 	}
 	text, err := os.ReadFile(file)
-	return err == nil && strings.TrimSpace(string(text)) == branch
+	if err != nil {
+		return "", ""
+	}
+	fields := strings.Fields(string(text))
+	if len(fields) == 0 {
+		return "", ""
+	}
+	branch = fields[0]
+	if len(fields) > 1 {
+		issueUID = fields[1]
+	}
+	return branch, issueUID
+}
+
+// marked says the worktree at root carries the marker of branch: a start made or reused it as the Issue's. Any Issue's: a branch name
+// is one Issue's within one repository, so this is for the repository's own worktrees (find).
+func (g Git) marked(ctx context.Context, root, branch string) bool {
+	marked, _ := g.readMarker(ctx, root)
+	return marked == branch
+}
+
+// markedFor says the worktree at root carries the marker of branch and of the Issue issueUID: the one test for a worktree of another
+// repository (strayWorktree), where a branch name alone says nothing of whose it is.
+func (g Git) markedFor(ctx context.Context, root, branch, issueUID string) bool {
+	marked, uid := g.readMarker(ctx, root)
+	return issueUID != "" && marked == branch && uid == issueUID
+}
+
+// currentBranch is the branch the checkout at top has checked out, "" when it has none (a detached HEAD) or git cannot say.
+func (g Git) currentBranch(ctx context.Context, top string) string {
+	branch, err := g.out(ctx, top, "symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return branch
+}
+
+// strayStartDir is the folder an agent starts in for the worktree at path of another repository: the folder of the binding copy the
+// start that made it recorded (the Binding's folder there), else the worktree's root. This repository's own prefix names a folder of
+// this repository, which that worktree may not have.
+func (g Git) strayStartDir(ctx context.Context, path string) string {
+	for _, c := range g.readCopies(ctx, path) {
+		dir := filepath.Dir(filepath.Join(path, filepath.FromSlash(c.Path)))
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+	}
+	return path
+}
+
+// joinStray is Ensure for an Issue whose worktree is another repository's (strayWorktree): the start uses it as it is, recording the
+// base it has none of (the branch that repository's own checkout has out, else upstream) and the marker with the Issue's uid.
+func (g Git) joinStray(ctx context.Context, result *started, other located, issueUID, upstream string) (Result, error) {
+	og, branch := other.git, result.Branch
+	base, err := og.track(ctx, other.top, branch, cmp.Or(og.currentBranch(ctx, other.top), upstream))
+	if err != nil {
+		return Result{}, err
+	}
+	if err := og.markWorktree(ctx, other.found.path, branch, issueUID); err != nil {
+		return Result{}, err
+	}
+	result.Upstream, result.Checkout = base, other.primary
+	result.Path, result.StartDir = other.found.path, og.strayStartDir(ctx, other.found.path)
+	return result.Result, nil
 }
 
 // writeConfig runs a git command that writes the repository's configuration, again for a moment while another start's write holds the
@@ -961,7 +1087,17 @@ func (g Git) writeConfig(ctx context.Context, dir string, args ...string) error 
 
 // aheadOf is how many commits refs have, together, that upstream lacks, counted in the worktree at dir. A commit on two refs counts once.
 func (g Git) aheadOf(ctx context.Context, dir, upstream string, refs ...string) (int, error) {
-	count, err := g.out(ctx, dir, append([]string{"rev-list", "--count"}, append(refs, "^"+upstream)...)...)
+	return g.countRevs(ctx, dir, nil, append(refs, "^"+upstream)...)
+}
+
+// countRevs is how many commits `git rev-list` reaches from revs and from the revisions on stdin (one per line, when stdin is set).
+// The revisions end at `--`, so a file in the worktree that is named like a branch is never what git takes the name for.
+func (g Git) countRevs(ctx context.Context, dir string, stdin io.Reader, revs ...string) (int, error) {
+	args := []string{"rev-list", "--count"}
+	if stdin != nil {
+		args = append(args, "--stdin")
+	}
+	count, err := g.runWith(ctx, gitTimeout, dir, stdin, append(append(args, revs...), "--")...)
 	if err != nil {
 		return 0, err
 	}
@@ -970,6 +1106,15 @@ func (g Git) aheadOf(ctx context.Context, dir, upstream string, refs ...string) 
 		return 0, fmt.Errorf("git rev-list --count: %w", err)
 	}
 	return n, nil
+}
+
+// branchExists says refs/heads/branch exists in the repository of the worktree at dir.
+func (g Git) branchExists(ctx context.Context, dir, branch string) (bool, error) {
+	_, err := g.out(ctx, dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	if gitcmd.IsExitCode(err, 1) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
@@ -991,9 +1136,15 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	if status.Upstream == "" {
 		return status, true, nil
 	}
-	// Commits made on a detached HEAD are on no branch, and the branch keeps the commits it had before HEAD left it: both count.
-	refs := []string{branch}
-	if found.state == "detached" {
+	// Commits made on a detached HEAD are on no branch, and the branch keeps the commits it had before HEAD left it: both count. A
+	// branch that is gone (deleted since HEAD left it) keeps none.
+	var refs []string
+	if exists, err := g.branchExists(ctx, path, branch); err != nil {
+		return Status{}, false, err
+	} else if exists {
+		refs = append(refs, branch)
+	}
+	if found.state == "detached" || len(refs) == 0 {
 		refs = append(refs, "HEAD")
 	}
 	if status.Ahead, err = g.aheadOf(ctx, path, status.Upstream, refs...); err != nil {
@@ -1004,21 +1155,49 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	return status, true, nil
 }
 
-// detachedAhead is how many commits the worktree at path holds that base lacks and that only the worktree keeps: those its HEAD and its
-// HEAD reflog reach, which a removal deletes (the HEAD reflog is the worktree's own), less what branch keeps. Commits the branch has
-// stay with the branch, which a removal keeps while base lacks them.
+// detachedAhead is how many commits the worktree at path holds that base lacks and that only the worktree keeps: its HEAD and the commits
+// it made while HEAD was detached (detachedCommits), less what branch keeps. What the worktree did on the branch before HEAD left it
+// (an amend, a rebase, a reset) is not counted: the card calls such a branch Merged, and a removal that kept refusing would be wrong.
 func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int, error) {
-	log, err := g.out(ctx, path, "log", "-g", "--format=%H", "HEAD")
+	log, err := g.out(ctx, path, "log", "-g", "--format=%H%x09%gs", "HEAD")
 	if err != nil {
 		return 0, err
 	}
-	refs := append([]string{"HEAD"}, strings.Fields(log)...)
-	if _, err := g.out(ctx, path, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		refs = append(refs, "^"+branch)
-	} else if !gitcmd.IsExitCode(err, 1) {
+	revs := []string{"HEAD"}
+	if exists, err := g.branchExists(ctx, path, branch); err != nil {
 		return 0, err
+	} else if exists {
+		revs = append(revs, "^"+branch)
 	}
-	return g.aheadOf(ctx, path, base, refs...)
+	return g.countRevs(ctx, path, strings.NewReader(detachedCommits(log, branch)), append(revs, "^"+base)...)
+}
+
+// detachedCommits is the commits, one per line, that the HEAD reflog (log, newest first, as hash, a tab and the reflog's subject)
+// records while HEAD was detached: it walks back from the newest entry, and stops being detached where HEAD left branch (`checkout:
+// moving from <branch> to ...`) and is again where it came back to it. The checkouts themselves made no commit.
+func detachedCommits(log, branch string) string {
+	var hashes strings.Builder
+	detached := true
+	for line := range strings.SplitSeq(log, "\n") {
+		hash, subject, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if hash == "" {
+			continue
+		}
+		if moved, ok := strings.CutPrefix(subject, "checkout: moving from "); ok {
+			from, to, _ := strings.Cut(moved, " to ")
+			switch {
+			case from == branch:
+				detached = false
+			case to == branch:
+				detached = true
+			}
+			continue
+		}
+		if detached {
+			hashes.WriteString(hash + "\n")
+		}
+	}
+	return hashes.String()
 }
 
 // Remove removes the Issue worktree req names with a plain `git worktree remove`, never forced, once the Pane's own reading of the tree
