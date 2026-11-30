@@ -126,7 +126,9 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 
 // writeCommitStep and writeChecksStep are steps 1 and 3 of both finishes; writeConfirmCheckoutStep is step 4, which the git finish
 // goes on to complete with the merge.
-func writeCommitStep(b *strings.Builder) { b.WriteString("1. Commit your own changes, staged by path.\n") }
+func writeCommitStep(b *strings.Builder) {
+	b.WriteString("1. Commit your own changes, staged by path.\n")
+}
 
 func writeChecksStep(b *strings.Builder) { b.WriteString("3. Rerun the project's checks.\n") }
 

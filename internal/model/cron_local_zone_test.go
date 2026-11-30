@@ -114,7 +114,6 @@ func TestADaemonZoneJobReadsMissedUnknownOnlyWhereAnOccurrenceCouldHaveFallenInT
 	}
 }
 
-
 func TestMissedRunsOfADaemonZoneJobAreNotCountedInThePanesZone(t *testing.T) {
 	progress := &cronjob.Progress{Through: timelineEpoch.Add(-72 * time.Hour)}
 	for name, trigger := range map[string]cronjob.Trigger{

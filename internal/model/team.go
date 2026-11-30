@@ -56,7 +56,9 @@ func (c *TeamChild) UnmarshalJSON(raw []byte) error {
 	return err
 }
 
-func (c TeamChild) MarshalJSON() ([]byte, error) { return marshalWithExtra(teamChildRecord(c), c.Extra) }
+func (c TeamChild) MarshalJSON() ([]byte, error) {
+	return marshalWithExtra(teamChildRecord(c), c.Extra)
+}
 
 // ClaimExpired says the child was recorded without a block for TeamPendingMaxAge or longer without its start being renewed: a Pane
 // died between the record and the start, so the child counts as neither running nor started.

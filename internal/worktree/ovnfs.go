@@ -189,7 +189,7 @@ func (o Ovnfs) lookup(ctx context.Context, req Lookup) (ovnfsCheckout, bool, err
 	case err != nil:
 		return ovnfsCheckout{}, false, err
 	case ownCheckout(top, head, branch) != nil:
-		return ovnfsCheckout{}, false, nil
+		return ovnfsCheckout{}, false, nil //nolint:nilerr // the Issue's own checkout holds the branch: the lookup answers none, as Find does
 	}
 	return o.resolve(ctx, req)
 }
