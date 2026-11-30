@@ -103,7 +103,7 @@ func readVersion(ctx context.Context, c *client.Client) (string, error) {
 	if !semver.IsValid(normalized) {
 		return "", versionRefused{fmt.Errorf("cannot verify kata daemon version %q; tern-kata requires %s or newer", version, worker.MinKataVersion)}
 	}
-	if semver.Compare(kataversion.Base(normalized), worker.MinKataVersion) < 0 {
+	if !kataversion.AtLeast(normalized, worker.MinKataVersion) {
 		return "", versionRefused{fmt.Errorf("kata daemon %s is too old; tern-kata requires %s or newer; upgrade kata", version, worker.MinKataVersion)}
 	}
 	return normalized, nil
@@ -134,8 +134,7 @@ func (c *Client) daemonVersion() string {
 // version counts by its base release (kataversion.Base): a build after a tag (v0.24.0-3-gabc) counts as that tag. A version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
 // reads an unknown version as new, since it refuses a daemon for its age only when that age is known.
 func (c *Client) atLeast(floor string) bool {
-	base := kataversion.Base(c.daemonVersion())
-	return base != "" && semver.Compare(base, floor) >= 0
+	return kataversion.AtLeast(c.daemonVersion(), floor)
 }
 
 // daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with, counted by

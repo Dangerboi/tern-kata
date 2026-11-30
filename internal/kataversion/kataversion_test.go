@@ -17,3 +17,17 @@ func TestBaseDropsPreReleaseAndBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestAtLeastCountsABuildAsItsTagAndRefusesWhatItCannotRead(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		want    bool
+	}{
+		{"v0.24.0", true}, {"v0.24.0-3-gabc", true}, {"v0.24.0-rc.1", true}, {"0.25.0", true},
+		{"v0.23.9-5-gabc", false}, {"dev", false}, {"", false},
+	} {
+		if got := AtLeast(tc.version, "v0.24.0"); got != tc.want {
+			t.Errorf("AtLeast(%q, v0.24.0) = %v, want %v", tc.version, got, tc.want)
+		}
+	}
+}

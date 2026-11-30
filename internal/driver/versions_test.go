@@ -218,6 +218,31 @@ func TestANewerKataReleaseShowsItsNoticeUntilKataIsUpdated(t *testing.T) {
 	}
 }
 
+// A build after a tag counts as that release (kataversion.Base): a dev daemon at the CLI's tag is not older, and a dev CLI at the
+// latest release's tag has nothing newer to update to. Only a later release raises either notice.
+func TestKataDevBuildsCountAsTheirTagInTheKataNotices(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cli, latest, daemon   string
+		daemonNotice, release bool
+	}{
+		"daemon built after the CLI's tag": {cli: "v0.24.0", daemon: "v0.24.0-3-gabc"},
+		"CLI built after the latest tag":   {cli: "v0.24.0-3-gabc", latest: "v0.24.0", daemon: "v0.24.0-3-gabc"},
+		"daemon built before a later CLI":  {cli: "v0.24.1", daemon: "v0.24.0-3-gabc", daemonNotice: true},
+		"CLI built before a later release": {cli: "v0.24.0-3-gabc", latest: "v0.24.1", daemon: "v0.24.0-3-gabc", release: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, check := versionPane(t, 200, "v0.15.0")
+			out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: tc.cli, KataLatest: tc.latest, Daemon: tc.daemon})
+			if _, ok := out.State.Model.NoticeOf(model.NoticeOldDaemon); ok != tc.daemonNotice {
+				t.Errorf("daemon notice %v, want %v", ok, tc.daemonNotice)
+			}
+			if _, ok := out.State.Model.NoticeOf(model.NoticeKataRelease); ok != tc.release {
+				t.Errorf("release notice %v, want %v", ok, tc.release)
+			}
+		})
+	}
+}
+
 // The chip sits in the title's cell, which never shrinks: the narrowest Pane that draws the top bar still shows it, while the
 // version, like the Daemon's, is left out below FoldedLegendCols.
 func TestTheChipStaysAtTheNarrowestWidth(t *testing.T) {

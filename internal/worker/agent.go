@@ -1,8 +1,6 @@
 package worker
 
 import (
-	"golang.org/x/mod/semver"
-
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -252,7 +250,7 @@ const AgentGuideFloor = "v0.24.0"
 // guideDaemon reports whether a daemon of this version (as Kata.Ping returns it) follows the agent guide: a build after
 // AgentGuideFloor's tag, such as v0.24.0-3-gabc, does.
 func guideDaemon(version string) bool {
-	return semver.Compare(kataversion.Base(version), AgentGuideFloor) >= 0
+	return kataversion.AtLeast(version, AgentGuideFloor)
 }
 
 // MaxPromptBytes bounds the expanded prompt (ADR-0009).

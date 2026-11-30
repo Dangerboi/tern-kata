@@ -10,7 +10,10 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// Semver is version as semver, with the leading v, "" when it is no version. It reads every version tern-kata meets: Tern, the kata CLI, a kata release and the daemon ("0.9.26" and "v0.9.26-dev" both name one).
+// Semver is version as semver, with the leading v, "" when it is no version. It only normalises the string and keeps any pre-release
+// and build; it is not the kata rule (Base and AtLeast are). It reads every version tern-kata meets, Tern's included (whose
+// comparison keeps the pre-release: model.TernAtLeast), the kata CLI, a kata release and the daemon ("0.9.26" and "v0.9.26-dev"
+// both name one).
 func Semver(version string) string {
 	if v := "v" + strings.TrimPrefix(strings.TrimSpace(version), "v"); semver.IsValid(v) {
 		return v
@@ -26,4 +29,11 @@ func Base(version string) string {
 		return ""
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(v, semver.Build(v)), semver.Prerelease(v))
+}
+
+// AtLeast reports whether a kata version counts as floor or later, floor a semver with a leading v: it compares Base, so a build
+// after floor's tag (v0.24.0-3-gabc) is at least floor. A version that cannot be read is not at least anything.
+func AtLeast(version, floor string) bool {
+	base := Base(version)
+	return base != "" && semver.Compare(base, floor) >= 0
 }

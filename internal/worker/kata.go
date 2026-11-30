@@ -168,7 +168,7 @@ func (k *Kata) Ping(ctx context.Context) (string, error) {
 	if !semver.IsValid(v) {
 		return "", fmt.Errorf("cannot verify kata daemon version %q; the worker requires %s or newer", r.JSON200.Version, MinKataVersion)
 	}
-	if semver.Compare(kataversion.Base(v), MinKataVersion) < 0 {
+	if !kataversion.AtLeast(v, MinKataVersion) {
 		return "", &KataTooOldError{Version: r.JSON200.Version}
 	}
 	return v, nil

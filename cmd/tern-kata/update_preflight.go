@@ -12,12 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/mod/semver"
+	"go.kenn.io/kit/consolewindow"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/kataversion"
 	"github.com/Dangerboi/tern-kata/internal/worker"
-	"go.kenn.io/kit/consolewindow"
 )
 
 // Pre-flight is the check one release makes of another: `tern-kata update --preflight`, run by the old binary on the unpacked
@@ -89,7 +88,7 @@ func preflightAnswerFor(ctx context.Context, env preflightEnv) preflightAnswer {
 		answer.Warnings = append(answer.Warnings, fmt.Sprintf("%sit did not answer within %s", uncheckedPrefix, timeout))
 	case err != nil:
 		answer.Warnings = append(answer.Warnings, uncheckedPrefix+firstLine(err.Error()))
-	case semver.Compare(kataversion.Base(version), featuresKataVersion) < 0:
+	case !kataversion.AtLeast(version, featuresKataVersion):
 		answer.Warnings = append(answer.Warnings, fmt.Sprintf(
 			"this machine's kata daemon is %s: attachments and search by meaning need kata %s or newer", version, featuresKataVersion))
 	}

@@ -20,7 +20,6 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/kit/consolewindow"
-	"golang.org/x/mod/semver"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/envname"
@@ -198,7 +197,7 @@ func compareToAutoFloor(version string) autoFloorOrder {
 	if base == "" {
 		return autoFloorUnknown
 	}
-	if semver.Compare(base, closeTranscriptAutoFloor) < 0 {
+	if !kataversion.AtLeast(base, closeTranscriptAutoFloor) {
 		return autoFloorOlder
 	}
 	return autoFloorReached

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // Versions is what the Pane knows of the programs on its session host. Running is this binary's version, set at launch; the
@@ -90,8 +92,12 @@ func (m Model) VersionChip() string {
 // stamped reports whether version is one the Pane can compare: a build without a stamped version ("dev") is not.
 func stamped(version string) bool { return semver.IsValid(version) }
 
-// newer reports whether a is a stamped version newer than the stamped version b.
-func newer(a, b string) bool { return stamped(a) && stamped(b) && semver.Compare(a, b) > 0 }
+// kataNewer reports whether kata version a is a newer release than kata version b: a build after a tag (v0.24.0-3-gabc) is that
+// release, so it is neither newer nor older than the tag. Both must be readable.
+func kataNewer(a, b string) bool {
+	ba, bb := kataversion.Base(a), kataversion.Base(b)
+	return ba != "" && bb != "" && semver.Compare(ba, bb) > 0
+}
 
 // VersionNotices are the notices that hold now, in the Menu's order. The daemon's notice is for a local daemon only: a remote one
 // is restarted on its own machine, where the session host's kata says nothing.
@@ -103,11 +109,11 @@ func (m Model) VersionNotices() []VersionNotice {
 		notices = append(notices, VersionNotice{Kind: NoticeOldBinary, Subject: subject, Headline: subject + " is available", Action: "Reopen this Pane",
 			Text: subject + " is available. Reopen this Pane to use it."})
 	}
-	if d := m.Daemon; d.Kind == DaemonLocal && newer(v.KataCLI, d.Version) {
+	if d := m.Daemon; d.Kind == DaemonLocal && kataNewer(v.KataCLI, d.Version) {
 		notices = append(notices, VersionNotice{Kind: NoticeOldDaemon, Subject: "kata daemon", Headline: "kata daemon " + d.Version + " is older than kata " + v.KataCLI, Action: "Restart the daemon…",
 			Text: "The kata daemon runs " + d.Version + " and kata " + v.KataCLI + " is installed. Restart the daemon from the Menu to use it."})
 	}
-	if newer(v.KataLatest, v.KataCLI) {
+	if kataNewer(v.KataLatest, v.KataCLI) {
 		subject := "kata " + v.KataLatest
 		notices = append(notices, VersionNotice{Kind: NoticeKataRelease, Subject: subject, Headline: subject + " is available", Action: "kata update",
 			Text: subject + " is available. Run kata update to install it."})
