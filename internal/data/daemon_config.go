@@ -254,7 +254,7 @@ func replaceDaemonText(path, text, old string, d DaemonSpec) (string, error) {
 // kept token is the one the entry had.
 func checkSavedToken(path, text string, d DaemonSpec, before CatalogEntry) error {
 	if _, err := parseCatalog(path, []byte(text)); err != nil {
-		return nil // updateCatalog reports a text kata would refuse, without the file's path
+		return nil //nolint:nilerr // updateCatalog reports a text kata would refuse, without the file's path
 	}
 	_, saved, _, err := entryBlock(path, text, d.Name)
 	if err != nil {

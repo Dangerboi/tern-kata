@@ -160,6 +160,9 @@ func TestAWorktreeWhoseRemovalFailedOrWhoseCheckCouldNotAskTernIsTriedAgainByALa
 	if _, err := os.Stat(path); err != nil || failures != 1 {
 		t.Fatalf("after the failing removal: %v, %d failures", err, failures)
 	}
+	// A failed removal waits out its backoff; a later reconcile past it retries.
+	base := g.now()
+	g.now = func() time.Time { return base.Add(leavingRetryFirst) }
 	prune()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the next reconcile did not retry the removal that failed: %v", err)
