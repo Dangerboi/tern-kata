@@ -56,16 +56,19 @@ func (e oldOvnfsError) Error() string {
 	return fmt.Sprintf("ovnfs %s is older than %s, the first release whose land has --skip-dirty", e.version, minimumOvnfs)
 }
 
-// adviseOvnfs adds to an oldOvnfsError what to do about it, and leaves any other error as it is. A start that finds the Issue's ovnfs
-// checkout (existing) is advised only to update ovnfs: git worktrees do not help, since the start still finds the checkout.
+// adviseOvnfs is the error a start or check returns for a refusal of supported. An oldOvnfsError gets what to do about it: a start that
+// finds the Issue's ovnfs checkout (existing) is advised only to update ovnfs, since git worktrees do not help (the start still finds
+// the checkout), and its error is plain, not a CheckoutError: that would pause a whole Team, and the next Issue's start may not find a
+// checkout of its own. Without a checkout the refusal is the checkout's, a CheckoutError advising isolation = "worktree" as well. Any
+// other error is the checkout's too.
 func adviseOvnfs(err error, existing bool) error {
 	if _, old := errors.AsType[oldOvnfsError](err); !old {
-		return err
+		return CheckoutError{err}
 	}
 	if existing {
 		return fmt.Errorf("%w: update ovnfs", err)
 	}
-	return fmt.Errorf("%w: update ovnfs, or set isolation = \"worktree\" to make git worktrees", err)
+	return CheckoutError{fmt.Errorf("%w: update ovnfs, or set isolation = \"worktree\" to make git worktrees", err)}
 }
 
 // supported is the refusal of an ovnfs older than minimumOvnfs (an oldOvnfsError), which cannot land the agent's commits as the
@@ -340,7 +343,7 @@ func (o Ovnfs) Check(ctx context.Context, req Request) error {
 		return CheckoutError{fmt.Errorf("ovnfs does not answer: %w", err)}
 	}
 	if err := o.supported(ctx); err != nil {
-		return CheckoutError{adviseOvnfs(err, false)}
+		return adviseOvnfs(err, false)
 	}
 	return nil
 }
@@ -499,17 +502,13 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	// Before anything is made or changed: an old ovnfs is refused with the advice that fits whether the Issue has a checkout.
-	_, existing, err := o.resolve(ctx, Lookup{Dir: top, WorkBranch: req.startBranch(), Project: req.Project})
+	lookup := Lookup{Dir: top, WorkBranch: req.startBranch(), Project: req.Project}
+	c, found, err := o.resolve(ctx, lookup)
 	if err != nil {
-		return Result{}, CheckoutError{err}
+		return Result{}, CheckoutError{fmt.Errorf("ovnfs does not answer: %w", err)}
 	}
 	if err := o.supported(ctx); err != nil {
-		err = adviseOvnfs(err, existing)
-		if _, old := errors.AsType[oldOvnfsError](err); old && existing {
-			// Not a CheckoutError: it would pause a whole Team, and the next Issue's start may not find a checkout of its own.
-			return Result{}, err
-		}
-		return Result{}, CheckoutError{err}
+		return Result{}, adviseOvnfs(err, found)
 	}
 	result, err := o.git.openStart(ctx, BackendOvnfs, req, top, prefix, upstream)
 	if err != nil {
@@ -518,10 +517,7 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 	branch := result.Branch
 	name := CheckoutName(req.Project, branch)
 	result.Name = name
-	lookup := Lookup{Dir: top, WorkBranch: branch, Project: req.Project}
-	if c, found, err := o.resolve(ctx, lookup); err != nil {
-		return Result{}, CheckoutError{err}
-	} else if found {
+	if found {
 		if err := o.git.markWorktree(ctx, c.Path, branch, req.IssueUID); err != nil {
 			return Result{}, err
 		}

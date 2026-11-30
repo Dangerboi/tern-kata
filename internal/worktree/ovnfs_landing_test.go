@@ -187,6 +187,37 @@ func TestAPaneWithoutOvnfsLeavesAGitWorktreeOfAnOvnfsCheckoutToGit(t *testing.T)
 	}
 }
 
+func TestAnEnsureThatOvnfsCannotAnswerIsTheCheckoutsRefusalAndAsksForTheListOnce(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	lists := 0
+	o := NewOvnfs(NewGit(), func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] == "ls" {
+			lists++
+			return nil, errors.New("exit status 1: boom")
+		}
+		return f.run(ctx, args)
+	})
+	_, err := o.Ensure(t.Context(), ovnfsRequest(repo))
+	if _, ofCheckout := errors.AsType[CheckoutError](err); !ofCheckout || err == nil || !strings.Contains(err.Error(), "ovnfs does not answer") {
+		t.Errorf("ensure: %v, want the checkout's refusal saying ovnfs does not answer", err)
+	}
+	f.version = minimumOvnfs
+	ok := NewOvnfs(NewGit(), func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] == "ls" {
+			lists++
+		}
+		return f.run(ctx, args)
+	})
+	lists = 0
+	if _, err := ok.Ensure(t.Context(), ovnfsRequest(repo)); err != nil {
+		t.Fatal(err)
+	}
+	if lists != 1 {
+		t.Errorf("ensure listed the checkouts %d times, want 1", lists)
+	}
+}
+
 func TestAnOvnfsOlderThanTheFirstWithSkipDirtyRefusesAStartInAnExistingCheckoutToo(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
