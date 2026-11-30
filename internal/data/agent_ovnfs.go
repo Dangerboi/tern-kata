@@ -11,7 +11,7 @@ import (
 const (
 	// ovnfsTimeout bounds one ovnfs command that changes something (`new`, `land`, `rm`): opening a checkout of a big folder is the slow one.
 	ovnfsTimeout = 2 * time.Minute
-	// ovnfsLookupTimeout bounds the read-only lookups, `ovnfs ls` and `land --dry-run`, which run on every plain start and every
+	// ovnfsLookupTimeout bounds the read-only lookups, `ovnfs ls`, `version` and `land --dry-run`, which run on every plain start and every
 	// card: ovnfs not answering must not hold them for as long as a `new`.
 	ovnfsLookupTimeout = 10 * time.Second
 )
@@ -32,7 +32,7 @@ func ovnfsOnPath() bool {
 // ovnfsDeadline is the deadline of one ovnfs command: the lookups are short, the commands that change something are not.
 func ovnfsDeadline(args []string) time.Duration {
 	switch {
-	case len(args) > 0 && args[0] == "ls":
+	case len(args) > 0 && (args[0] == "ls" || args[0] == "version"):
 		return ovnfsLookupTimeout
 	case len(args) > 2 && args[0] == "land" && args[2] == "--dry-run":
 		return ovnfsLookupTimeout

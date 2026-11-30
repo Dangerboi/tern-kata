@@ -226,6 +226,38 @@ func (f failingRemoval) RemoveIfDone(ctx context.Context, req worktree.Lookup) (
 	return f.Backend.RemoveIfDone(ctx, req)
 }
 
+// needsOvnfs answers every cleanup as a Pane without ovnfs does for an ovnfs checkout.
+type needsOvnfs struct{ worktree.Backend }
+
+func (needsOvnfs) RemoveIfDone(context.Context, worktree.Lookup) (bool, error) {
+	return false, worktree.ErrNeedsOvnfs
+}
+
+func TestAnOvnfsCheckoutThatThisPaneCannotDecideAboutKeepsItsLeavingRecordWithoutFailures(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	state, err := g.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.worktrees = needsOvnfs{Backend: g.worktrees}
+	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7"), nil }})
+	for range leavingMaxFailures + 2 {
+		if got := as[model.AgentsPruned](t, run(t, g, model.PruneAgents{Workspace: repo, PaneBlock: "7"})); got.Err != nil {
+			t.Fatalf("prune %+v", got)
+		}
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the worktree went: %v", err)
+	}
+	left, _ := os.ReadDir(filepath.Join(state, "worktree-leaving"))
+	if len(left) != 1 {
+		t.Fatalf("the record is gone or doubled: %v", left)
+	}
+	if rec, ok := readLeavingRecord(filepath.Join(state, "worktree-leaving", left[0].Name())); !ok || rec.Failures != 0 {
+		t.Errorf("the record %+v, %v: a Pane that cannot decide counted a failure", rec, ok)
+	}
+}
+
 func TestTheAgentsFileAndNotAStaleSnapshotDecidesWhetherAWorktreeIsStillUsed(t *testing.T) {
 	g, repo, path := madeWorktree(t)
 	// Another Pane drops the agent's entry between this Pane's read of the file and its write: its snapshot still holds the agent.
