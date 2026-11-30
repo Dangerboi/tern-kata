@@ -399,6 +399,7 @@ func init() {
 	local(withoutCtx((*Gateway).removeDaemon))
 	local((*Gateway).switchDaemon)
 	local((*Gateway).loadConfigFiles)
+	local((*Gateway).loadDocbankProbe)
 	local((*Gateway).switchDocbank)
 
 	// A LoadEmbeddingsStatus waits out its poll pause first, as a LoadCredentials does.

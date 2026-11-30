@@ -72,6 +72,8 @@ type ConfigFile struct {
 	Status  ConfigFileStatus
 	Err     string
 	Summary string
+	// Probe is what kata's Docbank probe said, drawn under Summary: only the Docbank row has it, and "" adds nothing.
+	Probe   string
 	Actions []ConfigAction
 	// Text is the file's text as read, "" when it is missing: the base an edit of the file must still find on disk. Only the
 	// agent.toml row has it.
@@ -125,6 +127,23 @@ type ConfigFilesLoaded struct {
 
 func (ConfigFilesLoaded) msg() {}
 
+// LoadDocbankProbe asks the default kata daemon whether Docbank answers and accepts its key. It is its own read, apart from
+// LoadConfigFiles, so a slow Docbank holds no row. Request numbers the asks: an answer to an older one is dropped.
+type LoadDocbankProbe struct {
+	Request int64
+}
+
+func (LoadDocbankProbe) cmd() {}
+
+// DocbankProbeLoaded answers LoadDocbankProbe. Line is the words for the Docbank row, "" when the daemon is older than the probe,
+// does not offer it to this caller, or could not be asked.
+type DocbankProbeLoaded struct {
+	Request int64
+	Line    string
+}
+
+func (DocbankProbeLoaded) msg() {}
+
 const AgentDraftUID = "agent-config-draft"
 
 // ErrAgentConfigChanged is SaveAgentConfig finding agent.toml no longer as the edit began: nothing was written.
@@ -170,6 +189,9 @@ type ConfigPageState struct {
 	Message    string
 	MessageErr bool
 	reads      Latest
+	// probes numbers the Docbank probe reads; probe is the words the last answer gave, kept for every later listing of the rows.
+	probes Latest
+	probe  string
 }
 
 func (m Model) OnConfig() bool { return m.Page == PageConfig }
@@ -177,20 +199,20 @@ func (m Model) OnConfig() bool { return m.Page == PageConfig }
 var configMode = sidebarMode(ModeConfig)
 
 func enterConfig(m Model) (Model, []Cmd) {
-	c := ConfigPageState{reads: m.ConfigPage.reads, Loading: true, Switching: m.ConfigPage.Switching}
+	c := ConfigPageState{reads: m.ConfigPage.reads, probes: m.ConfigPage.probes, Loading: true, Switching: m.ConfigPage.Switching}
 	if c.Switching {
 		c.Message = Progress("Switching", "Docbank")
 	}
 	m.ConfigPage = c
 	load := LoadConfigFiles{Request: m.ConfigPage.reads.Ask()}
 	status := askEmbeddings(&m, 0)
-	return m, []Cmd{load, status}
+	return m, []Cmd{load, askDocbankProbe(&m), status}
 }
 
 // clearConfig drops the Page's state but keeps Switching: the switch's answer still comes and is reported. The status read is the
 // Pane's, not the Page's, so it stays; a busy answer that comes after the Page is left is not read again unless the card shows it.
 func clearConfig(m Model) Model {
-	m.ConfigPage = ConfigPageState{reads: m.ConfigPage.reads.Discarded(), Switching: m.ConfigPage.Switching}
+	m.ConfigPage = ConfigPageState{reads: m.ConfigPage.reads.Discarded(), probes: m.ConfigPage.probes.Discarded(), Switching: m.ConfigPage.Switching}
 	return m
 }
 
@@ -207,6 +229,13 @@ func updateConfig(m Model, msg Msg) (Model, []Cmd, bool) {
 	case AgentConfigSaved:
 		m, cmds := agentConfigSaved(m, msg)
 		return m, cmds, true
+	}
+	if msg, ok := msg.(DocbankProbeLoaded); ok {
+		if m.ConfigPage.probes.IsCurrent(msg.Request) {
+			m.ConfigPage.probe = msg.Line
+			m.ConfigPage.setFiles(m.Embeddings, m.ConfigPage.Files)
+		}
+		return m, nil, true
 	}
 	loaded, ok := msg.(ConfigFilesLoaded)
 	if !ok {
@@ -242,6 +271,9 @@ func (c *ConfigPageState) setFiles(search EmbeddingsSetup, files []ConfigFile) {
 		kept = f.Key
 	}
 	c.Files = slices.Clone(files)
+	if i := slices.IndexFunc(c.Files, func(f ConfigFile) bool { return f.Key == ConfigDocbank }); i >= 0 {
+		c.Files[i].Probe = c.probe
+	}
 	if search.Read {
 		c.Files = withEmbeddingsRow(c.Files, embeddingsRow(search))
 	}
@@ -546,7 +578,7 @@ func docbankSwitched(m Model, msg DocbankSwitched) (Model, []Cmd) {
 	}
 	if msg.Err == nil {
 		// The switch restarted the daemon: a restart the status owed is gone.
-		cmds = append(cmds, askEmbeddings(&m, 0))
+		cmds = append(cmds, askEmbeddings(&m, 0), askDocbankProbe(&m))
 	}
 	if !m.OnConfig() {
 		if failed {
@@ -566,4 +598,10 @@ func configEditLabel(m Model) string {
 		return ConfigActionLabel(*f, ConfigEdit)
 	}
 	return "Edit"
+}
+
+// askDocbankProbe reads the Docbank probe again. The ask supersedes any read out, and the words of the last answer stay until the
+// new one comes.
+func askDocbankProbe(m *Model) Cmd {
+	return LoadDocbankProbe{Request: m.ConfigPage.probes.Ask()}
 }

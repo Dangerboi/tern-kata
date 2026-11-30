@@ -26,6 +26,9 @@ import (
 // again when the daemon cannot be reached.
 type Gateway struct {
 	locate Locator
+	// defaultLocate is the locator the Gateway was made with, which a daemon switch does not replace: it finds the default daemon the
+	// Config Page's Docbank row describes.
+	defaultLocate Locator
 	// host is this machine's host name, which the Attachment migration compares old pointers against; empty when unreadable.
 	host     string
 	deadline time.Duration
@@ -84,7 +87,7 @@ type Gateway struct {
 }
 
 func NewGateway(locate Locator) *Gateway {
-	g := &Gateway{locate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern, dirDevice: dirDevice, runOvnfs: execOvnfs, ovnfsOnPath: ovnfsOnPath,
+	g := &Gateway{locate: locate, defaultLocate: locate, deadline: connectDeadline, callBudget: callBudget, clients: map[string]*Client{}, connecting: map[string]chan struct{}{}, now: time.Now, wakePoll: time.Minute, workerDirs: worker.DefaultDirs, runTern: execTern, dirDevice: dirDevice, runOvnfs: execOvnfs, ovnfsOnPath: ovnfsOnPath,
 		openFile: openFile, cacheDir: attachmentCacheDir, downloadsDir: downloadsDir, changelog: ternkata.Changelog}
 	git := worktree.NewGit()
 	g.worktrees = worktree.Auto{Git: git, Ovnfs: worktree.NewOvnfs(git, g.ovnfsOutput), OnPath: func() bool { return g.ovnfsOnPath() }}

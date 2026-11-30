@@ -54,6 +54,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{LoadCredentials{}, false},
 		{LoadDaemons{}, false},
 		{LoadConfigFiles{}, false},
+		{LoadDocbankProbe{}, false},
 		{LoadEmbeddingsStatus{}, false},
 		{CheckVersions{}, false},
 		{ShowWhatsNew{}, false},

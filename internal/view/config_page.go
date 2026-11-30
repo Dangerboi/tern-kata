@@ -53,6 +53,9 @@ func configPage(m model.Model) tern.Element {
 		}
 		body := ui.Nodes(ui.Row{Common: ui.Common{Key: "head"}, Gap: ui.GapMD, Wrap: true, Children: head})
 		body = append(body, ui.Text{Common: ui.Common{Key: "summary", Tone: ui.ToneMuted}, Spans: []ui.Span{{T: f.Summary, S: "muted"}}})
+		if f.Probe != "" {
+			body = append(body, ui.Text{Common: ui.Common{Key: "probe"}, Spans: []ui.Span{{T: f.Probe}}})
+		}
 		if path := f.ShownPath(c.Folder); path != "" {
 			body = append(body, ui.Text{Common: ui.Common{Key: "path"}, Spans: []ui.Span{monoSpan(c.Short(path), "muted")}, Wrap: ui.WrapNone})
 		}
