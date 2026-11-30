@@ -229,3 +229,14 @@ func TestGatewayADaemonBeforeKata024ListsProjectsToFindAnArchivedOne(t *testing.
 		t.Fatalf("%d Project list reads, want 1", n)
 	}
 }
+
+func TestGatewayADaemonBeforeKata024ListsProjectsToFindAnArchivedOneForTheRunsListToo(t *testing.T) {
+	f, lists := archivedProjectReads(t, "0.23.2")
+	runs := as[model.RunsLoaded](t, run(t, f.gateway, model.LoadRuns{Workspace: f.workspace, ProjectID: f.demo.ID, Request: 8}))
+	if runs.Err != nil || !runs.ProjectArchived || runs.Request != 8 || len(runs.Runs) != 0 {
+		t.Fatalf("runs of an archived Project %+v", runs)
+	}
+	if n := lists.Load(); n != 1 {
+		t.Fatalf("%d Project list reads, want 1", n)
+	}
+}
