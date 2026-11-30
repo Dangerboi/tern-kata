@@ -22,6 +22,8 @@ const MENU_WIDTH = 420;
 const PRESS_GAP = 6;
 // An anchored overlay opens above its press when the press is below this fraction of the Pane's height.
 const LOW_PRESS = 0.6;
+// The least height an anchored overlay gets, in px, however close to the edge its press was.
+const MIN_ROOM = 120;
 // Issue list cell boxes, in characters (internal/view/stripes.go cellBoxCSS and view.go): the gap before a cell and the widths
 // of the fixed columns. The id, owner and date widths come in the row's role.
 const CELL_GAP = 2;
@@ -557,7 +559,9 @@ export class Renderer {
       const w = typeof width === "number" ? width : MENU_WIDTH;
       const spot = div().absolute().left(Math.max(0, x - w));
       const below = y < height * LOW_PRESS;
-      layer = layer.child((below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP))).child(panel));
+      // The layer has no height for a percentage to resolve against, so the panel gets the room on its side in px.
+      const room = Math.max(MIN_ROOM, below ? height - y - PRESS_GAP : y - PRESS_GAP);
+      layer = layer.child((below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP))).child(panel.max_h(room)));
     } else {
       if (p.side === "right") layer = layer.justify_end();
       else if (p.side === "left") layer = layer.justify_start();

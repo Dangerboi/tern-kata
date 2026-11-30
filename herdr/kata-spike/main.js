@@ -11,7 +11,7 @@ import { dropEvent } from "./logic.js";
 
 // PROTOCOL is the serve protocol this mod speaks: the endpoint file and the connection carry serve's, and a mismatch stops
 // here with a message instead of a Pane drawn wrong. Keep it equal to serveProtocol in cmd/tern-kata/serve.go.
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 const CELL = { w: 8, h: 20 };
 const LINE_PX = 20;
 const KINDS = ["col", "row", "card", "section", "text", "md", "code", "badge", "button", "icon", "spacer", "rule", "kbd", "input",
@@ -22,12 +22,22 @@ const FEATURES = ["tern-kata.hidden-menu-items", "tern-kata.outside"];
 const SERVE_NAME = "tern-kata-serve";
 // A Pane that ran this long before its connection dropped reconnects at once; one that drops sooner backs off.
 const STEADY_MS = 10000;
+// Serve cuts a Pane after 45 s without a word from it (cmd/tern-kata/serve.go serveSilence); the heartbeat says the mod is
+// still here. A Herdr reload stops the old build's timers, so the old Pane ends without a close().
+const HEARTBEAT_MS = 15000;
+// How long connect waits for a serve it started, and how often a start that failed (an old serve still closing its Panes
+// holds the hc name and the lock) is tried again.
+const START_WAIT_MS = 20000;
+const START_RETRY_MS = 1000;
+// A serve that stops this many times in a row before its Pane opens is left stopped until a key or a click.
+const UNOPENED_LIMIT = 3;
 // A press this recent opened the overlay that shows now (the More button), so the overlay opens at it.
 const FRESH_PRESS_MS = 1000;
-// An edit the Pane has not echoed this long after it was sent is taken as echoed: the Pane coalesced it into a later frame.
+// Edits the Pane has not echoed once nothing was typed in the field for this long are taken as echoed: the Pane coalesced
+// them into a frame of later text.
 const ECHO_MS = 3000;
-// Chords a native field keeps for its own editing (copy, paste, select all, undo, redo); every other Ctrl and platform chord,
-// cut included (the Pane binds Ctrl+X in the step editor), goes to the Pane, as from Tern.
+// Chords a native field keeps for its own editing (copy, paste, select all, undo, redo); every other Ctrl chord, Ctrl+X
+// included (the Pane binds it in the step editor), goes to the Pane, as from Tern.
 const FIELD_CHORDS = new Set(["c", "v", "a", "z", "y"]);
 
 // serve's default endpoint file (cmd/tern-kata/serve.go defaultEndpointFile), passed to serve explicitly as well.
@@ -114,28 +124,35 @@ export default class KataSpike extends View {
   closeSocket() {
     const sock = this.sock;
     this.sock = null;
+    this.heartbeat?.cancel();
+    this.heartbeat = null;
     return sock ? sock.close().catch(() => {}) : Promise.resolve();
   }
 
   // Connection: find or start serve and connect. A dropped connection (serve stopped or gone) reconnects on its own; a Pane
-  // that quit or failed, a serve that does not start, and a serve of another protocol wait for a key or a click.
+  // that quit or failed, a serve that does not start or keeps stopping before its Pane opens, and a serve of another protocol
+  // wait for a key or a click.
 
   async run(cx) {
+    let unopened = 0;
     for (let attempt = 0; ; attempt++) {
       let ended;
-      const began = Date.now();
+      let ran = 0;
       try {
         const sock = await this.connect(cx);
+        const began = Date.now();
         ended = sock ? await this.serve(cx, sock) : "refused";
-        if (Date.now() - began > STEADY_MS) attempt = 0;
+        ran = Date.now() - began;
       } catch (e) {
         this.status = `${e?.message ?? e}`;
         ended = e?.unstarted ? "unstarted" : "dropped";
       }
+      if (ran > STEADY_MS) attempt = 0;
+      unopened = ended === "unopened" ? unopened + 1 : 0;
       await this.closeSocket();
       this.host = null;
       this.resetSession();
-      if (ended === "dropped") {
+      if (ended === "dropped" || (ended === "unopened" && unopened < UNOPENED_LIMIT)) {
         cx.notify();
         await this.sleep(cx, Math.min(10000, 1000 * 2 ** Math.min(attempt, 4)));
         this.status = `reconnecting (${this.status})`;
@@ -144,11 +161,13 @@ export default class KataSpike extends View {
       }
       if (ended === "quit") this.status = "tern-kata quit";
       else if (ended === "failed") this.status = `tern-kata's Pane failed: ${this.status}`;
+      else if (ended === "unopened") this.status = `tern-kata serve stopped ${unopened} times before its Pane opened (${this.status})`;
       this.status = `${this.status.replace(/[.\s]+$/, "")}. Press a key or click to open it again.`;
       cx.notify();
       await new Promise((resolve) => { this.reopen = resolve; });
       this.reopen = null;
       attempt = -1;
+      unopened = 0;
     }
   }
 
@@ -182,7 +201,8 @@ export default class KataSpike extends View {
   /** A socket to serve, or null when a running serve speaks another protocol (the status says why). */
   async connect(cx) {
     let started = null;
-    for (let i = 0; i < 100; i++) {
+    let nextStart = 0;
+    for (const until = Date.now() + START_WAIT_MS; Date.now() < until; ) {
       const ep = await this.endpoint();
       if (ep) {
         if (ep.protocol !== PROTOCOL) {
@@ -199,15 +219,14 @@ export default class KataSpike extends View {
           }
         }
       }
-      // A start fails while a stopping serve still closes its Panes (it holds the hc name and the lock), so a failed start is
-      // tried again each second.
-      if (!started || (started.error && i % 5 === 0)) {
+      if ((!started || started.error) && Date.now() >= nextStart) {
         this.status = "starting tern-kata serve";
         cx.notify();
         // hc keeps live terminal names unique, so a second start while one serve runs fails here instead of racing it; --rm
         // frees the name once serve exits.
         started = await exec("hc", ["run", "--name", SERVE_NAME, "--bg", "--rm", "--no-parent", "--", serveBin(), "serve", "--endpoint-file", endpointPath()])
           .then((r) => ({ error: r.code === 0 ? null : (r.stderr || r.stdout).trim() }), (e) => ({ error: `${e?.message ?? e}` }));
+        nextStart = Date.now() + START_RETRY_MS;
       }
       await this.sleep(cx, 200);
     }
@@ -221,8 +240,9 @@ export default class KataSpike extends View {
   }
 
   /**
-   * Runs one Pane on sock and says how it ended: "quit" (it closed its surface), "failed" (serve sent why) or "dropped" (a
-   * cut with neither: serve stopped or is gone). cmd/tern-kata/serve.go servePane ends the connection these ways.
+   * Runs one Pane on sock and says how it ended: "quit" (it closed its surface), "failed" (serve sent why), "dropped" (a cut
+   * with neither: serve stopped or is gone) or "unopened" (such a cut before the Pane opened its surface).
+   * cmd/tern-kata/serve.go servePane ends the connection these ways.
    */
   async serve(cx, sock) {
     this.sock = sock;
@@ -234,6 +254,7 @@ export default class KataSpike extends View {
       hello: { term: "herdr", ver: "", kinds: KINDS, features: FEATURES, cols, cell: CELL, dark: this.sentDark },
     });
     this.write("r", String(rows));
+    this.heartbeat = cx.timer.every(HEARTBEAT_MS, () => this.write("p", ""));
     this.status = "connected";
     cx.notify();
     let failure = null;
@@ -246,9 +267,9 @@ export default class KataSpike extends View {
           this.status = failure;
           return "failed";
         }
-        if (this.host.everOpened && this.host.surfaces.size === 0) return "quit";
         this.status = `${e?.message ?? e}`;
-        return "dropped";
+        if (!this.host.everOpened) return "unopened";
+        return this.host.surfaces.size === 0 ? "quit" : "dropped";
       }
       // serve's output is binary; its one text message names why the Pane failed.
       if (typeof m === "string") {
@@ -359,10 +380,9 @@ export default class KataSpike extends View {
 
   /** Whether the field with this id takes edits now: always, unless a modal overlay shows and the field is not on it. */
   editable(id) {
-    const layer = this.host.region("layer");
-    if (!layer?.c.some((n) => !n.p.hidden && n.p.modal)) return true;
+    if (!this.modalShown()) return true;
     const on = (n) => n.id === id || (n.c ?? []).some(on);
-    return on(layer);
+    return on(this.host.region("layer"));
   }
 
   // Native fields. A field without a mode takes Tern's native editing (the Pane announces the edit feature): GPUI edits the
@@ -381,7 +401,7 @@ export default class KataSpike extends View {
       const opts = { placeholder: str(n.p.placeholder), value: text };
       const state = multi ? TextareaState.new({ ...opts, rows: Math.min(n.p.maxLines || 8, 8) }) : InputState.new(opts);
       if (multi) state.set_auto_grow(3, n.p.maxLines || 12);
-      f = { state, multi, paneText: text, pending: [] };
+      f = { state, multi, paneText: text, pending: [], lastEditAt: 0 };
       this.fields.set(n.id, f);
       this.place(f, n);
       state.on("change", () => this.fieldChanged(n.id));
@@ -399,10 +419,9 @@ export default class KataSpike extends View {
     if (text === f.paneText) return;
     f.paneText = text;
     // The Pane echoes each edit back as the field's text, in order: an echo of a value already typed past is not applied, or
-    // it would undo the keys typed since. Edits it coalesced into a frame never echo, so old ones stop counting.
-    const now = Date.now();
-    f.pending = f.pending.filter((e) => now - e.at < ECHO_MS);
-    const echo = f.pending.findIndex((e) => e.text === text);
+    // it would undo the keys typed since.
+    if (Date.now() - f.lastEditAt >= ECHO_MS) f.pending = [];
+    const echo = f.pending.indexOf(text);
     if (echo >= 0) {
       f.pending.splice(0, echo + 1);
       return;
@@ -427,7 +446,7 @@ export default class KataSpike extends View {
     const f = this.fields.get(id);
     if (!f || !this.host || f.applying) return;
     const now = f.state.value();
-    const old = f.pending.length ? f.pending[f.pending.length - 1].text : f.paneText;
+    const old = f.pending.length ? f.pending[f.pending.length - 1] : f.paneText;
     if (now === old) return;
     let from = 0;
     while (from < old.length && from < now.length && old[from] === now[from]) from++;
@@ -438,7 +457,8 @@ export default class KataSpike extends View {
     if (tail > 0 && isLow(old.charCodeAt(old.length - tail))) tail--;
     const cursor = f.state.selected_range().end;
     this.renderer.send({ ev: "edit", id, from, to: old.length - tail, text: now.slice(from, now.length - tail), cursor, len: old.length });
-    f.pending.push({ text: now, at: Date.now() });
+    f.pending.push(now);
+    f.lastEditAt = Date.now();
   }
 
   field(n, t) {
@@ -685,13 +705,18 @@ export default class KataSpike extends View {
     const layer = this.host.region("layer");
     const r = this.renderer;
     // GPUI hands a press to every element under the pointer, so while a modal overlay shows, the regions under it take none.
-    r.inert = !!layer?.c.some((n) => !n.p.hidden && n.p.modal);
+    r.inert = this.modalShown();
     root.child(v_flex().flex_1().min_h(0).gap(8).when(!!main, (el) => el.children(r.children(main, t))));
     if (dock) root.child(v_flex().flex_none().gap(4).pt(6).border_t_1().border_color(t.border).children(r.children(dock, t)));
     r.inert = false;
     if (layer && layer.c.length) root.children(r.children(layer, t));
     if (this.menu) root.child(this.menuView(t));
     return root;
+  }
+
+  /** Whether a modal overlay shows: the regions under it take no press and no edit. */
+  modalShown() {
+    return !!this.host?.region("layer")?.c.some((n) => !n.p.hidden && n.p.modal);
   }
 }
 
