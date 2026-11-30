@@ -142,6 +142,10 @@ type Backend interface {
 // ErrNoWorktree says the Issue has no worktree on this host.
 var ErrNoWorktree = errors.New("the Issue has no worktree on this host")
 
+// ErrNeedsOvnfs says the worktree is an ovnfs checkout and this Pane has no ovnfs on its PATH: what becomes of it is for a Pane that has.
+// It is no failure of the removal, and the answer to RemoveIfDone neither says the worktree is done nor not done.
+var ErrNeedsOvnfs = errors.New("the worktree is an ovnfs checkout, and ovnfs is not on the PATH")
+
 // CheckoutError is a refusal that belongs to the Issue's checkout, not to one Issue: the folder is not in a git repository or has no
 // branch checked out, git is missing, ovnfs does not answer. The next Issue's start in the same checkout would fail the same way.
 type CheckoutError struct{ Err error }

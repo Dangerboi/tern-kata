@@ -541,6 +541,10 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 		return
 	}
 	done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch, IssueUID: e.IssueUID, Checkout: e.WorktreeCheckout})
+	if errors.Is(err, worktree.ErrNeedsOvnfs) {
+		// An ovnfs checkout on a Pane without ovnfs: a Pane that has ovnfs decides, so the record is neither failed nor cleared.
+		return
+	}
 	if err != nil {
 		failLeaving(state, e, g.now())
 		return

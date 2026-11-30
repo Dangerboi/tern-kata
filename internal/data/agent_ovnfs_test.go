@@ -71,6 +71,8 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 		f.list = append(f.list, entry)
 		out, _ := json.Marshal(map[string]any{"checkout": entry})
 		return out, nil
+	case "version":
+		return []byte(`{"version":"v0.11.0"}`), nil
 	case "land":
 		return []byte(f.dry), nil
 	case "rm":

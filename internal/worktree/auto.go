@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"go.yaml.in/yaml/v4"
 )
 
 // Auto is the Backend the gateway holds: it makes an ovnfs checkout when ovnfs is on the PATH and the start does not force git, and a
@@ -125,20 +123,31 @@ func (a Auto) ovnfsMount() string {
 		return ""
 	}
 	if text, err := os.ReadFile(filepath.Join(home, ".o2", "ovnfs.yml")); err == nil {
-		var config struct {
-			Mount string `yaml:"mount"`
-		}
-		if yaml.Unmarshal(text, &config) == nil && config.Mount != "" {
-			if rest, ok := strings.CutPrefix(config.Mount, "~/"); ok {
+		if mount := configuredMount(string(text)); mount != "" {
+			if rest, ok := strings.CutPrefix(mount, "~/"); ok {
 				return filepath.Join(home, rest)
 			}
-			return config.Mount
+			return mount
 		}
 	}
 	if runtime.GOOS == "windows" {
 		return ""
 	}
 	return filepath.Join(home, "checkouts")
+}
+
+// configuredMount is the `mount` key of the text of ovnfs.yml: the first top-level line `mount: <folder>`, its quotes and a trailing
+// comment dropped. The file has no other shape that matters here, so it is not parsed as YAML.
+func configuredMount(text string) string {
+	for line := range strings.SplitSeq(text, "\n") {
+		value, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "mount:")
+		if !ok {
+			continue
+		}
+		value, _, _ = strings.Cut(value, " #")
+		return strings.Trim(strings.TrimSpace(value), `"'`)
+	}
+	return ""
 }
 
 // onDisk is the Issue's ovnfs checkout found without running ovnfs, for a Pane that has none on its PATH. The Result says why no
@@ -191,7 +200,7 @@ func (a Auto) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	}
 	if !a.OnPath() {
 		if _, c, ok := a.onDiskFor(ctx, req); ok && owns(c, req) {
-			status, err := a.Ovnfs.state(ctx, c, req.branch(), false)
+			status, err := a.Ovnfs.stateByGit(ctx, c, req.branch())
 			return status, err == nil, err
 		}
 	}
@@ -211,7 +220,7 @@ func (a Auto) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	}
 	if !a.OnPath() {
 		if found, c, ok := a.onDiskFor(ctx, req); ok && owns(c, req) {
-			return Removed{}, errors.New(found.Refusal)
+			return Removed{}, fmt.Errorf("the Issue's worktree is the ovnfs checkout %s, and ovnfs is not on the PATH: removing it needs ovnfs", found.Path)
 		}
 	}
 	removed, err := a.Git.Remove(ctx, req)
@@ -231,6 +240,11 @@ func (a Auto) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 			err = lookupErr
 		}
 		return done, err
+	}
+	// An ovnfs checkout is not this Pane's to decide: another Pane, with ovnfs, does, and a git removal here would only fail or
+	// answer "not done" in its place.
+	if recorded, err := a.Ovnfs.git.out(ctx, req.Dir, "config", "--local", "--get", "ovnfs.checkout"); err == nil && strings.TrimSpace(recorded) != "" {
+		return false, ErrNeedsOvnfs
 	}
 	return a.Git.RemoveIfDone(ctx, req)
 }
