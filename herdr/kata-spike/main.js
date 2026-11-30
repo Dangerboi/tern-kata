@@ -378,11 +378,13 @@ export default class KataSpike extends View {
     }
   }
 
-  /** Whether the field with this id takes edits now: always, unless a modal overlay shows and the field is not on it. */
+  /** Whether the field with this id takes edits now: one on an overlay only while that overlay is on top; any other unless a modal overlay shows. */
   editable(id) {
-    if (!this.modalShown()) return true;
     const on = (n) => n.id === id || (n.c ?? []).some(on);
-    return on(this.host.region("layer"));
+    const layer = this.host.region("layer");
+    const top = this.topOverlay();
+    if (layer && on(layer)) return !top || on(top); // a field on an overlay under the top one is drawn, not edited
+    return !this.modalShown();
   }
 
   // Native fields. A field without a mode takes Tern's native editing (the Pane announces the edit feature): GPUI edits the
@@ -598,6 +600,7 @@ export default class KataSpike extends View {
   finishDrag() {
     const ev = this.dragMoved ? dropEvent((id) => this.host?.findNode(id), this.drag, this.dropOver) : null;
     this.drag = null;
+    this.dragAt = null;
     this.dropOver = null;
     if (ev) this.renderer.send(ev);
   }
@@ -678,8 +681,9 @@ export default class KataSpike extends View {
           cx.notify();
           return;
         }
-        if (!this.dragMoved && Math.hypot(e.position.x - this.drag.x, e.position.y - this.drag.y) > 5) {
-          this.dragMoved = true;
+        if (!this.dragMoved && Math.hypot(e.position.x - this.drag.x, e.position.y - this.drag.y) > 5) this.dragMoved = true;
+        if (this.dragMoved) {
+          this.dragAt = { x: e.position.x - this.origin.x, y: e.position.y - this.origin.y };
           cx.notify();
         }
       })
@@ -709,7 +713,17 @@ export default class KataSpike extends View {
     root.child(v_flex().flex_1().min_h(0).gap(8).when(!!main, (el) => el.children(r.children(main, t))));
     if (dock) root.child(v_flex().flex_none().gap(4).pt(6).border_t_1().border_color(t.border).children(r.children(dock, t)));
     r.inert = false;
-    if (layer && layer.c.length) root.children(r.children(layer, t));
+    if (layer && layer.c.length) {
+      // An overlay under the top one (the card under its calendar) takes no press: a press there is outside the top one, and
+      // the field under the pointer must not take the keyboard and move the Pane's focus.
+      const top = this.topOverlay();
+      root.children(layer.c.filter((n) => !n.p.hidden).map((n) => {
+        r.inert = n.k === "overlay" && n !== top;
+        return r.node(n, t);
+      }));
+      r.inert = false;
+    }
+    if (this.drag && this.dragMoved && this.dragAt) root.child(this.dragPreview(t));
     if (this.menu) root.child(this.menuView(t));
     return root;
   }
@@ -717,6 +731,25 @@ export default class KataSpike extends View {
   /** Whether a modal overlay shows: the regions under it take no press and no edit. */
   modalShown() {
     return !!this.host?.region("layer")?.c.some((n) => !n.p.hidden && n.p.modal);
+  }
+
+  /** The overlay drawn on top, or null: the one that takes presses while others show. */
+  topOverlay() {
+    const shown = this.host?.region("layer")?.c.filter((n) => n.k === "overlay" && !n.p.hidden) ?? [];
+    return shown[shown.length - 1] ?? null;
+  }
+
+  /** The dragged node drawn under the pointer, where the press took it, inert. */
+  dragPreview(t) {
+    const n = this.host.findNode(this.drag.id);
+    if (!n) return div();
+    const zoom = settings().zoom || 1; // pointer and bounds are in window px
+    const r = this.renderer;
+    r.inert = true;
+    const el = r.node(n, t);
+    r.inert = false;
+    return div().absolute().left((this.dragAt.x - this.drag.dx) / zoom).top((this.dragAt.y - this.drag.dy) / zoom)
+      .when(this.drag.w > 0, (e) => e.w(this.drag.w / zoom)).opacity(0.85).child(el);
   }
 }
 

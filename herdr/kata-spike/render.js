@@ -9,6 +9,8 @@ import { settings } from "herdr";
 const GAP = { none: 0, xs: 2, sm: 4, md: 8, lg: 14, xl: 20 };
 const CH = 7.8; // a mono character at text size 13
 const LINE = 20;
+// A list item's least height, in px.
+const ITEM_PX = 24;
 const ICON_DIR = "mods/kata-spike/icons";
 const ICONS = new Set(["bell", "branch", "check", "clock", "columns", "copy", "cpu", "file", "file-plus", "folder-go", "folder-plus",
   "funnel", "gauge", "history", "inbox", "kanban", "key", "key-round", "link", "more", "pen", "play", "plus", "repeat", "search",
@@ -257,6 +259,8 @@ export class Renderer {
       case "spacer":
         return div().flex_none().h(GAP[p.size] ?? 6);
       case "rule":
+        // A labelled rule heads a section (a menu's Pages, Actions).
+        if (p.label) return h_flex().flex_none().h(ITEM_PX).items_end().px(6).pb(2).text_size(11).text_color(t.dim).child(str(p.label));
         return div().flex_none().h(1).bg(tone(t, p.tone) ?? t.border).opacity(p.tone ? 0.6 : 1);
       case "kbd":
         return div().px(4).rounded(4).bg(t.raised).border_1().border_color(t.border).text_size(11).child(str(p.text));
@@ -381,8 +385,11 @@ export class Renderer {
   // dropOver; the release (the view's finishDrag) reorders within the container or sends the drop target's act.
   dragSource(el, n, list) {
     if (this.inert) return el;
-    return el.on_mouse_down("left", (e, cx) => {
-      this.v.drag = { id: n.id, list: list.id, x: e.position.x, y: e.position.y };
+    // The press point within the node and its width, so the drag preview (main.js dragPreview) sits where the press took it.
+    return el.when(this.v.dragMoved && this.v.drag?.id === n.id, (e) => e.opacity(0.4)).on_mouse_down("left", (e, cx) => {
+      const dx = e.local_position?.x ?? 0;
+      const dy = e.local_position?.y ?? 0;
+      this.v.drag = { id: n.id, list: list.id, x: e.position.x, y: e.position.y, dx, dy, w: e.bounds?.width ?? 0 };
       this.v.dragMoved = false;
     });
   }
@@ -410,8 +417,14 @@ export class Renderer {
     const handle = this.v.scrolls.get(n.id);
     const cards = n.c.some((c) => c.k === "card");
     let el = this.box(v_flex().id(n.id).min_h(0).overflow_y_scrollbar(), { ...p, max: undefined });
+    // A list capped at some rows (max.lines, one per item) gets that height outright: a scroll area that sizes to its
+    // content lays out at zero.
+    const rows = typeof p.max === "number" ? p.max : p.max?.lines;
     if (p.grow || roles(p).includes("tern-kata.fill")) el = el.flex_1();
-    else if (typeof p.max === "number" && p.max > 1) el = el.max_h(p.max * LINE);
+    else if (rows > 1 && !cards) {
+      const tall = n.c.reduce((h, c) => h + (c.p.hidden ? 0 : c.k === "rule" && !c.p.label ? 1 : ITEM_PX), 0);
+      if (tall > 0) el = el.h(Math.min(tall, rows * ITEM_PX)); // an empty list shows its empty text at its own height
+    }
     if (handle) el = el.track_scroll(handle);
     if (cards) el = el.gap(6);
     if (n.c.length === 0 && p.empty) return el.child(h_flex().p(6).text_color(t.muted).children(this.spans(p.empty, t)));
@@ -438,7 +451,7 @@ export class Renderer {
     const p = n.p;
     const boxes = this.rowBoxes(p);
     const rowStyle = !!boxes;
-    let el = h_flex().id(n.id).flex_none().min_h(24).px(6).gap(10).rounded(5).items_center().overflow_hidden();
+    let el = h_flex().id(n.id).flex_none().min_h(ITEM_PX).px(6).gap(10).rounded(5).items_center().overflow_hidden();
     if (selected) el = el.bg(rowStyle ? t.accent : t.selected).when(rowStyle, (e) => e.text_color(t.accent_foreground));
     else {
       if (roles(p).includes("tern-kata.stripe")) el = el.bg(this.v.shade(0.05));
