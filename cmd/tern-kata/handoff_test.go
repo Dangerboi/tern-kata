@@ -241,21 +241,29 @@ func (stubSurface) Close() error           { return nil }
 
 func TestLaunchEnvReplacesAnInheritedValueAndHonoursTheEnvironmentSwitch(t *testing.T) {
 	for _, c := range []struct {
-		name, kata string
-		program    string // "omp" when empty
-		extra      []string
-		want       []string // appended to the environment without TERN_KATA_CLOSE_TRANSCRIPT
+		name, kata  string
+		program     string // "omp" when empty
+		extra       []string
+		marker      string   // the inherited TERN_KATA_CLOSE_TRANSCRIPT; "inherited" when empty
+		dropsSwitch bool     // extra's switch is tern-kata's, so it is not kept
+		want        []string // appended to the environment without TERN_KATA_CLOSE_TRANSCRIPT
 	}{
 		{name: "no file, kata that reads auto", kata: "v0.24.0", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto", "TERN_KATA_CLOSE_TRANSCRIPT=auto"}},
 		{name: "no file, older kata", kata: "v0.23.0", want: []string{"TERN_KATA_CLOSE_TRANSCRIPT=on"}},
 		{name: "another agent gets neither", program: "claude", kata: "v0.24.0"},
 		{name: "switch in the environment", kata: "v0.24.0", extra: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=true"}},
+		{name: "a marked switch from an omp parent is dropped for another agent", program: "claude", kata: "v0.24.0", extra: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto"}, marker: "auto", dropsSwitch: true},
+		{name: "omp below an omp agent decides afresh", kata: "v0.24.0", extra: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto"}, marker: "auto", dropsSwitch: true, want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto", "TERN_KATA_CLOSE_TRANSCRIPT=auto"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()
-			environ := append([]string{"PATH=/bin", "KATA_HOME=" + home, "TERN_KATA_CLOSE_TRANSCRIPT=inherited"}, c.extra...)
+			environ := append([]string{"PATH=/bin", "KATA_HOME=" + home, "TERN_KATA_CLOSE_TRANSCRIPT=" + cmp.Or(c.marker, "inherited")}, c.extra...)
 			got := launchEnvWith(LaunchPlan{Operands: []string{cmp.Or(c.program, "omp")}}, environ, func() string { return c.kata })
-			want := append(append([]string{"PATH=/bin", "KATA_HOME=" + home}, c.extra...), c.want...)
+			kept := c.extra
+			if c.dropsSwitch {
+				kept = nil
+			}
+			want := append(append([]string{"PATH=/bin", "KATA_HOME=" + home}, kept...), c.want...)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("launchEnvWith = %q, want %q", got, want)
 			}

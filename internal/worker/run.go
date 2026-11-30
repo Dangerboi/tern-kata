@@ -307,7 +307,8 @@ var promptKeptKata = map[string]bool{
 // except the routing and credential names and the variables the [secrets] env sources read, plus the actor and the
 // step's secrets. For an omp program it adds the close-transcript variables (ompext.WithCloseTranscript):
 // KATA_CLOSE_TRANSCRIPT_ENABLED=auto with TERN_KATA_CLOSE_TRANSCRIPT=auto, or TERN_KATA_CLOSE_TRANSCRIPT=on, unless the
-// user's choice decides.
+// user's choice decides. The decision reads the worker's own environment, whose TERN_KATA_CLOSE_TRANSCRIPT marker the
+// scrubbed copy no longer holds.
 func childEnv(ctx context.Context, program, actor string, secrets map[string]string, hidden map[string]bool) []string {
 	return childEnvWithKataVersion(program, actor, secrets, hidden, func() string { return ompext.PathKataVersion(ctx) })
 }

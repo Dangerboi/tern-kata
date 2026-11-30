@@ -94,18 +94,20 @@ func TestChildEnvDropsInheritedIssueBinding(t *testing.T) {
 
 func TestChildEnvReplacesAnInheritedCloseTranscriptVariableAndHonoursTheEnvironmentSwitch(t *testing.T) {
 	for _, c := range []struct {
-		name, switchEnv, kata string
-		program               string   // "omp" when empty
-		want                  []string // the close-transcript entries the step's environment holds
+		name, switchEnv, kata, marker string
+		program                       string   // "omp" when empty
+		want                          []string // the close-transcript entries the step's environment holds
 	}{
 		{name: "no file, kata that reads auto", kata: "v0.24.0", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto", "TERN_KATA_CLOSE_TRANSCRIPT=auto"}},
 		{name: "no file, older kata", kata: "v0.23.0", want: []string{"TERN_KATA_CLOSE_TRANSCRIPT=on"}},
 		{name: "another agent gets neither", program: "claude", kata: "v0.24.0"},
+		{name: "a marked switch from an omp parent is dropped for another agent", program: "claude", kata: "v0.24.0", switchEnv: "auto", marker: "auto"},
+		{name: "a marked switch from an omp parent is decided afresh for omp", kata: "v0.23.0", switchEnv: "true", marker: "on", want: []string{"TERN_KATA_CLOSE_TRANSCRIPT=on"}},
 		{name: "switch in the environment", kata: "v0.24.0", switchEnv: "true", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=true"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
-			t.Setenv("TERN_KATA_CLOSE_TRANSCRIPT", "inherited")
+			t.Setenv("TERN_KATA_CLOSE_TRANSCRIPT", cmp.Or(c.marker, "inherited"))
 			t.Setenv("KATA_CLOSE_TRANSCRIPT_ENABLED", c.switchEnv)
 			if c.switchEnv == "" {
 				os.Unsetenv("KATA_CLOSE_TRANSCRIPT_ENABLED") // a session that sets the switch must not decide the no-file case
