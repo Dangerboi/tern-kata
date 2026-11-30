@@ -3,6 +3,7 @@ package worktree
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,21 +54,71 @@ func TestACommitMadeWhileDetachedStillRefusesAfterAnAmendOnTheBranchAndAfterAnot
 	}
 }
 
+// reflogLines is a HEAD reflog as `git log -g --date=unix --format=%H%x09%ct%x09%gd%x09%gs` prints it, newest first: each entry is a
+// hash, its subject and the time (the commit's and the entry's alike, in seconds).
+func reflogLines(entries ...[3]string) string {
+	var lines []string
+	for _, e := range entries {
+		lines = append(lines, e[0]+"\t"+e[2]+"\tHEAD@{"+e[2]+"}\t"+e[1])
+	}
+	return strings.Join(lines, "\n")
+}
+
 func TestDetachedCommitsAreThoseOfTheTimeHeadHadNoBranch(t *testing.T) {
 	const branch = "omp/x"
 	// Newest first: four was made detached; HEAD left the branch for two; one and two were made on the branch; HEAD came back to the
 	// branch from a detached HEAD, where nine was made; the checkout of a commit made none.
-	log := strings.Join([]string{
-		"d4\tcommit: four",
-		"d3\tcheckout: moving from omp/x to d2",
-		"c2\tcommit (amend): two",
-		"c1\tcommit: one",
-		"d0\tcheckout: moving from d0 to omp/x",
-		"b9\tcommit: nine",
-		"b0\tcheckout: moving from main to d0",
-	}, "\n")
+	log := reflogLines(
+		[3]string{"d4", "commit: four", "70"},
+		[3]string{"d3", "checkout: moving from omp/x to d2", "60"},
+		[3]string{"c2", "commit (amend): two", "50"},
+		[3]string{"c1", "commit: one", "40"},
+		[3]string{"d0", "checkout: moving from d0 to omp/x", "30"},
+		[3]string{"b9", "commit: nine", "20"},
+		[3]string{"b0", "checkout: moving from main to d0", "10"},
+	)
 	if got := detachedCommits(log, branch); got != "d4\nb9\n" {
 		t.Errorf("detachedCommits = %q, want the two commits made while detached", got)
+	}
+}
+
+func TestDetachedCommitsStopAtTheStartOfARebaseThatWasQuit(t *testing.T) {
+	const branch = "omp/x"
+	// A rebase that is quit leaves HEAD detached and writes no checkout entry that leaves the branch: its start is the boundary.
+	log := reflogLines(
+		[3]string{"p2", "rebase (pick): two", "70"},
+		[3]string{"r0", "rebase (start): checkout main", "60"},
+		[3]string{"c2", "commit (amend): two", "50"},
+		[3]string{"c1", "commit: one", "40"},
+		[3]string{"b0", "branch: Created from main", "10"},
+	)
+	if got := detachedCommits(log, branch); got != "p2\n" {
+		t.Errorf("detachedCommits = %q, want the one commit the rebase picked", got)
+	}
+	// A rebase that finished or was aborted put HEAD back on the branch: the picks before that are detached ones.
+	log = reflogLines(
+		[3]string{"d9", "commit: nine", "90"},
+		[3]string{"f1", "rebase (finish): returning to refs/heads/omp/x", "80"},
+		[3]string{"p1", "rebase (pick): one", "70"},
+		[3]string{"r0", "rebase (start): checkout main", "60"},
+		[3]string{"c1", "commit: one", "40"},
+	)
+	if got := detachedCommits(log, branch); got != "d9\np1\n" {
+		t.Errorf("detachedCommits = %q, want the commit made after the rebase and the one it picked", got)
+	}
+}
+
+func TestDetachedCommitsWithNoBoundaryAreThoseMadeAfterTheWorktreeWasCreated(t *testing.T) {
+	const branch = "omp/x"
+	// No entry leaves the branch: the oldest entry (at 100) is the worktree's creation, and a commit dated before it was not made there.
+	log := reflogLines(
+		[3]string{"n2", "commit: new", "160"},
+		[3]string{"o1", "reset: moving to o1", "120"},
+		[3]string{"s0", "checkout: moving from main to s0", "100"},
+	)
+	log = strings.Replace(log, "o1\t120\t", "o1\t30\t", 1)
+	if got := detachedCommits(log, branch); got != "n2\n" {
+		t.Errorf("detachedCommits = %q, want only the commit made after the creation", got)
 	}
 }
 
@@ -255,5 +306,159 @@ func TestAStrayWorktreeWithoutABindingCopyStartsTheAgentAtItsRoot(t *testing.T) 
 	}
 	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: deep, WorkBranch: made.Branch, IssueUID: issueUID, Path: filepath.Join(made.Path, "nope")}); !errors.Is(err, ErrNoWorktree) {
 		t.Errorf("Remove of another folder = %v, want ErrNoWorktree", err)
+	}
+}
+
+// quitRebase leaves the worktree's HEAD detached by a rebase that is then quit: it stops at the first commit it replays.
+func quitRebase(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.Command("git", "rebase", "-i", "--root")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_SEQUENCE_EDITOR=sed -i 1s/pick/edit/", "GIT_EDITOR=true",
+		"GIT_AUTHOR_NAME=Dana", "GIT_AUTHOR_EMAIL=dana@example.invalid", "GIT_COMMITTER_NAME=Dana", "GIT_COMMITTER_EMAIL=dana@example.invalid")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git rebase: %v\n%s", err, out)
+	}
+	gitIn(t, dir, "rebase", "--quit")
+}
+
+func TestACommittedFileNamedHeadDoesNotBreakTheRemovalOfADetachedWorktree(t *testing.T) {
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, "HEAD"), "a file named like the revision\n")
+	gitIn(t, repo, "add", "HEAD")
+	gitIn(t, repo, "commit", "-q", "-m", "a file named HEAD")
+	made, lookup := ensured(t, repo)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	if _, err := NewGit().Remove(t.Context(), lookup); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+}
+
+func TestACommitRewrittenWhileDetachedAndMergedDoesNotBlockTheRemoval(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "work.txt")
+	gitIn(t, made.Path, "commit", "-q", "--amend", "-m", "work, reworded")
+	gitIn(t, repo, "merge", "-q", "--ff-only", gitIn(t, made.Path, "rev-parse", "HEAD"))
+	status, ok, err := NewGit().Status(t.Context(), lookup)
+	if err != nil || !ok || !status.Merged {
+		t.Fatalf("Status = %+v, %v, %v, want a merged tree", status, ok, err)
+	}
+	if _, err := NewGit().Remove(t.Context(), lookup); err != nil {
+		t.Fatalf("Remove: %v; the commit the amend replaced is in base with the same change", err)
+	}
+}
+
+func TestACommitAmendedWhileDetachedToAnotherChangeStaysLostWork(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "work.txt")
+	write(t, filepath.Join(made.Path, "work.txt"), "changed\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "--amend", "-m", "work")
+	// Main takes the commit as it was before the amend, its change and not the amended one.
+	first := gitIn(t, made.Path, "rev-parse", "HEAD@{1}")
+	gitIn(t, repo, "merge", "-q", "--ff-only", first)
+	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "1 commits") {
+		t.Errorf("Remove: %v, want a refusal for the amended commit, whose change main lacks", err)
+	}
+}
+
+func TestADetachThroughAQuitRebaseDoesNotCountTheCommitsOfBeforeIt(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	commitIn(t, made.Path, "work.txt")
+	gitIn(t, made.Path, "commit", "-q", "--amend", "-m", "work, reworded")
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	quitRebase(t, made.Path)
+	status, ok, err := NewGit().Status(t.Context(), lookup)
+	if err != nil || !ok || status.State != "detached" || !status.Merged {
+		t.Fatalf("Status = %+v, %v, %v, want a merged detached tree", status, ok, err)
+	}
+	if _, err := NewGit().Remove(t.Context(), lookup); err != nil {
+		t.Fatalf("Remove: %v; the amend came before the detach", err)
+	}
+}
+
+func TestAStatusCountsTheCommitsMadeWhileDetachedThatAReturnToAMergedCommitLeavesInTheReflog(t *testing.T) {
+	_, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "lost.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	status, ok, err := NewGit().Status(t.Context(), lookup)
+	if err != nil || !ok || status.Merged || status.Ahead != 1 {
+		t.Errorf("Status = %+v, %v, %v, want one commit ahead and not merged: the commit is in the reflog only", status, ok, err)
+	}
+	if _, err := NewGit().Remove(t.Context(), lookup); err == nil {
+		t.Error("Remove took a worktree whose reflog holds a commit main lacks")
+	}
+}
+
+func TestTheHoldAllowsAGenerousNumberOfShortGitCalls(t *testing.T) {
+	if got, floor := HoldTimeout()-3*treeTimeout, 50*gitTimeout; got < floor {
+		t.Errorf("the allowance for short git calls is %s, want at least %s", got, floor)
+	}
+}
+
+func TestAStrayWorktreeOfARepositoryWhosePrimaryIsDetachedGetsNoUpstreamOfThisOne(t *testing.T) {
+	repo, made, _ := detachedFixture(t)
+	for _, key := range []string{baseKey, "remote", "merge"} {
+		gitIn(t, repo, "config", "--unset", "branch."+made.Branch+"."+key)
+	}
+	gitIn(t, repo, "checkout", "-q", "--detach", "main")
+	other := otherRepoFixture(t, repo)
+	gitIn(t, other, "branch", "-m", "trunk")
+	req := Request{Dir: other, WorkBranch: made.Branch, IssueUID: issueUID}
+	if found, ok := NewGit().Find(t.Context(), req); !ok || found.Upstream != "" || found.Path != made.Path {
+		t.Errorf("Find = %+v, %v, want the worktree with no upstream: trunk is this repository's branch, not the other's", found, ok)
+	}
+	got, err := NewGit().Ensure(t.Context(), req)
+	if err != nil || got.Upstream != "" || got.Path != made.Path {
+		t.Fatalf("Ensure = %+v, %v, want the worktree with no upstream", got, err)
+	}
+	if up := gitIn(t, repo, "config", "--local", "--list"); strings.Contains(up, "trunk") {
+		t.Errorf("the other repository's branch was set to track trunk:\n%s", up)
+	}
+}
+
+func TestAStrayWorktreeStartsTheAgentWhereKataFindsTheBinding(t *testing.T) {
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, "sub", ".kata.toml"), "version = 1\n[project]\nname = \"one\"\n")
+	write(t, filepath.Join(repo, "tracked", "inner", ".kata.toml"), "version = 1\n[project]\nname = \"two\"\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "bindings")
+	made, err := NewGit().Ensure(t.Context(), request(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := otherRepoFixture(t, repo)
+	// This repository's Binding folder exists in the worktree too: the agent starts there.
+	sub := filepath.Join(other, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Dir: sub, WorkBranch: made.Branch, IssueUID: issueUID, Project: "two"}
+	if found, ok := NewGit().Find(t.Context(), req); !ok || found.StartDir != filepath.Join(made.Path, "sub") {
+		t.Errorf("Find = %+v, %v, want the start folder sub", found, ok)
+	}
+	// It does not: the tracked binding that names the Issue's Project is.
+	deep := filepath.Join(other, "deep")
+	if err := os.Mkdir(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	req.Dir = deep
+	want := filepath.Join(made.Path, "tracked", "inner")
+	if found, ok := NewGit().Find(t.Context(), req); !ok || found.StartDir != want {
+		t.Errorf("Find = %+v, %v, want the start folder %s", found, ok, want)
+	}
+	got, err := NewGit().Ensure(t.Context(), req)
+	if err != nil || got.StartDir != want {
+		t.Errorf("Ensure = %+v, %v, want the start folder %s", got, err, want)
+	}
+	// Neither: the root.
+	req.Project = "three"
+	if found, ok := NewGit().Find(t.Context(), req); !ok || found.StartDir != made.Path {
+		t.Errorf("Find = %+v, %v, want the root %s", found, ok, made.Path)
 	}
 }
