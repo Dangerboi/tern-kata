@@ -154,12 +154,34 @@ func run() error {
 	return runPane(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit)
 }
 
+// gates are what the Pane draws only for a client that handles it.
+type gates struct{ inPlaceBody, hidesMenuItems, sendsOutside bool }
+
+// The features a client that is not Tern lists in its hello for each gate; Tern is judged by its version instead.
+const (
+	featureInPlaceBody    = "tern-kata.doc"
+	featureHidesMenuItems = "tern-kata.hidden-menu-items"
+	featureSendsOutside   = "tern-kata.outside"
+)
+
+// clientGates reads the gates from the client's hello: Tern's version, or for another renderer (tern-kata serve's Herdr mod)
+// the features it lists.
+func clientGates(c tern.Caps) gates {
+	return gates{
+		inPlaceBody:    model.TernDrawsDoc(c.Ver) || c.HasFeature(featureInPlaceBody),
+		hidesMenuItems: model.TernHidesMenuItems(c.Ver) || c.HasFeature(featureHidesMenuItems),
+		sendsOutside:   model.TernSendsOutside(c.Ver) || c.HasFeature(featureSendsOutside),
+	}
+}
+
 // runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
 // editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern.
 func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, paneBlock string, quitAtOnce bool, edit func(model.OpenDraftEditor) (model.DraftEditorClosed, error)) error {
 	host := data.HostName()
-	size := paneSize(term.Caps().Cols, term.rows.Rows())
-	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: model.TernDrawsDoc(term.Caps().Ver), HidesMenuItems: model.TernHidesMenuItems(term.Caps().Ver), SendsOutside: model.TernSendsOutside(term.Caps().Ver),
+	caps := term.Caps()
+	size := paneSize(caps.Cols, term.rows.Rows())
+	gates := clientGates(caps)
+	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: gates.inPlaceBody, HidesMenuItems: gates.hidesMenuItems, SendsOutside: gates.sendsOutside,
 		Versions: model.Versions{Running: buildVersion()}}}
 	results := make(chan model.Msg)
 	gateway := data.NewGateway(data.LocateWithKata).WithHost(host)

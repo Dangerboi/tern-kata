@@ -17,26 +17,45 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
+	"github.com/Dangerboi/tern-kata/internal/filelock"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 	"golang.org/x/net/websocket"
 )
 
-// serveEndpoint is what serve writes to its endpoint file and prints: where to connect and the token to connect with.
+// serveProtocol is the version of this wire and of the TSP subset serve's clients draw. A client names the one it speaks when
+// it connects and serve refuses another; the endpoint file carries it too, so a client can say what to update before
+// connecting. Raise it with any change a client of the old version would draw or send wrong.
+const serveProtocol = 1
+
+// serveEndpoint is what serve writes to its endpoint file and prints: where to connect, the token to connect with, and the
+// protocol and tern-kata version it serves.
 type serveEndpoint struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
-	PID   int    `json:"pid"`
+	URL      string `json:"url"`
+	Token    string `json:"token"`
+	PID      int    `json:"pid"`
+	Protocol int    `json:"protocol"`
+	Version  string `json:"version"`
+}
+
+// defaultEndpointFile is where serve writes its endpoint unless told otherwise, and where the Herdr mod looks for it.
+func defaultEndpointFile() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "tern-kata", "serve.json")
 }
 
 func runServe(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	endpointFile := flags.String("endpoint-file", "", "write the endpoint {url, token, pid} as JSON to this file")
+	endpointFile := flags.String("endpoint-file", defaultEndpointFile(), "write the endpoint {url, token, pid, protocol, version} as JSON to this file")
 	if err := flags.Parse(args); err != nil {
 		return usageError{err}
 	}
@@ -48,6 +67,22 @@ func runServe(args []string) error {
 	for _, name := range []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP"} {
 		os.Unsetenv(name)
 	}
+	if err := os.MkdirAll(filepath.Dir(*endpointFile), 0o700); err != nil {
+		return err
+	}
+	// One serve per endpoint file: a second start finds the lock held and leaves the running one its endpoint.
+	lock, err := os.OpenFile(*endpointFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := filelock.TryLock(lock); err != nil {
+		if errors.Is(err, filelock.ErrLocked) {
+			return fmt.Errorf("serve: another tern-kata serve already runs; its endpoint is %s", *endpointFile)
+		}
+		return err
+	}
+	defer filelock.Unlock(lock)
 	ctx, _, stop := withSignals(context.Background(), paneStopSignals...)
 	defer stop()
 	var listen net.ListenConfig
@@ -55,27 +90,29 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	endpoint := serveEndpoint{URL: "ws://" + listener.Addr().String() + "/pane", Token: rand.Text(), PID: os.Getpid()}
+	endpoint := serveEndpoint{URL: "ws://" + listener.Addr().String() + "/pane", Token: rand.Text(), PID: os.Getpid(), Protocol: serveProtocol, Version: buildVersion()}
 	text, err := json.Marshal(endpoint)
 	if err != nil {
 		return err
 	}
-	if *endpointFile != "" {
-		if err := os.WriteFile(*endpointFile, text, 0o600); err != nil {
-			return err
-		}
-		defer func() {
-			// A newer serve may have written the file since; its endpoint stays.
-			if now, err := os.ReadFile(*endpointFile); err == nil && string(now) == string(text) {
-				os.Remove(*endpointFile)
-			}
-		}()
+	if err := os.WriteFile(*endpointFile, text, 0o600); err != nil {
+		return err
 	}
+	defer func() {
+		// The lock makes this serve the file's only writer; check anyway, so a stale serve never removes a live endpoint.
+		if now, err := os.ReadFile(*endpointFile); err == nil && string(now) == string(text) {
+			os.Remove(*endpointFile)
+		}
+	}()
 	fmt.Println(string(text))
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: websocket.Server{
 		Handshake: func(_ *websocket.Config, r *http.Request) error {
-			if r.URL.Query().Get("token") != endpoint.Token {
+			q := r.URL.Query()
+			if q.Get("token") != endpoint.Token {
 				return errors.New("bad token")
+			}
+			if q.Get("protocol") != strconv.Itoa(serveProtocol) {
+				return fmt.Errorf("client speaks protocol %q; this serve speaks %d", q.Get("protocol"), serveProtocol)
 			}
 			return nil
 		},
