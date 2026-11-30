@@ -21,8 +21,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- Agents the Pane and the worker start close with their session attached, or without a warning when they have none, through kata's `auto` close-transcript mode on a kata CLI v0.24.0 or newer.
-  - An older kata CLI keeps the previous behaviour, and your own `KATA_CLOSE_TRANSCRIPT_ENABLED` or `enabled` setting still wins.
+- omp agents the Pane and the worker start attach their session when they run `kata close`, or close without a warning when they have none, through kata's `auto` close-transcript mode on a kata CLI v0.24.0 or newer.
+  - An older kata CLI keeps the previous behaviour, and agents other than omp are left alone.
+  - Your own `KATA_CLOSE_TRANSCRIPT_ENABLED`, or an `enabled` key in kata's `[close.transcript]` or one of its Project entries, still wins.
 
 ### Fixed
 
