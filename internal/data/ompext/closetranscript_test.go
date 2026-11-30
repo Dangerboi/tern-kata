@@ -15,6 +15,7 @@ func TestCloseTranscriptOpenIsOpenOnlyWhenKatasConfigAndEnvironmentLeaveTheChoic
 		unread  bool
 		environ []string
 		kata    string // the kata CLI's version; "v0.24.0" when empty
+		unknown bool   // the version could not be read
 		want    bool
 	}{
 		{name: "enabled = true", config: new("[close.transcript]\nenabled = true\n")},
@@ -22,7 +23,10 @@ func TestCloseTranscriptOpenIsOpenOnlyWhenKatasConfigAndEnvironmentLeaveTheChoic
 		{name: "a Project's enabled key", config: new("[close.transcript.project.demo]\nenabled = false\n")},
 		{name: "a Project's enabled key beside others' without one", config: new("[close.transcript.project.a]\nagentsview_url = \"http://x\"\n[close.transcript.project.b]\nenabled = \"auto\"\n")},
 		{name: "a Project's enabled key on a kata CLI that predates Project entries is not a decision", config: new("[close.transcript.project.demo]\nenabled = false\n"), kata: "v0.23.0", want: true},
-		{name: "a Project's enabled key with an unreadable version is not a decision", config: new("[close.transcript.project.demo]\nenabled = false\n"), kata: "none", want: true},
+		{name: "a Project's enabled key with an unreadable version is a decision", config: new("[close.transcript.project.demo]\nenabled = false\n"), unknown: true},
+		{name: "a Project's enabled key on a build after v0.24.0 is a decision", config: new("[close.transcript.project.demo]\nenabled = false\n"), kata: "v0.24.0-7-gf6d2aaeb"},
+		{name: "a Project's enabled key on a pre-release of v0.24.0 is a decision", config: new("[close.transcript.project.demo]\nenabled = false\n"), kata: "v0.24.0-rc.1"},
+		{name: "a Project's enabled key on a pre-release of an older release is not a decision", config: new("[close.transcript.project.demo]\nenabled = false\n"), kata: "v0.23.2-3-gabc", want: true},
 		{name: "the top-level key decides on a kata CLI that predates Project entries", config: new("[close.transcript]\nenabled = false\n[close.transcript.project.demo]\nenabled = true\n"), kata: "v0.23.0"},
 		{name: "enabled in other letter case, as kata reads it", config: new("[close.transcript]\nEnabled = false\n")},
 		{name: "a Project's enabled in other letter case", config: new("[close.transcript.project.demo]\nENABLED = false\n")},
@@ -51,7 +55,7 @@ func TestCloseTranscriptOpenIsOpenOnlyWhenKatasConfigAndEnvironmentLeaveTheChoic
 			}
 			environ := append([]string{"KATA_HOME=" + home}, c.environ...)
 			version := cmp.Or(c.kata, "v0.24.0")
-			if version == "none" {
+			if c.unknown {
 				version = ""
 			}
 			if got := CloseTranscriptOpen(environ, false, func() string { return version }); got != c.want {
@@ -83,6 +87,7 @@ func TestWithCloseTranscriptDecidesTheVariableAfresh(t *testing.T) {
 	home := t.TempDir() // no config.toml: the choice is open
 	on := CloseTranscriptEnv + "=" + CloseTranscriptOnValue
 	auto := KataSwitch + "=" + AutoValue
+	autoMark := CloseTranscriptEnv + "=" + AutoValue
 	version := func(v string) func() string { return func() string { return v } }
 	cases := []struct {
 		name            string
@@ -92,21 +97,25 @@ func TestWithCloseTranscriptDecidesTheVariableAfresh(t *testing.T) {
 		caseInsensitive bool
 		want            []string
 	}{
-		{name: "a kata CLI that reads auto gets the switch", env: []string{"A=1"}, kata: "v0.24.0", want: []string{"A=1", auto}},
-		{name: "a newer one does too", env: []string{"A=1"}, kata: "v0.30.2", want: []string{"A=1", auto}},
+		{name: "a kata CLI that reads auto gets the switch", env: []string{"A=1"}, kata: "v0.24.0", want: []string{"A=1", auto, autoMark}},
+		{name: "a newer one does too", env: []string{"A=1"}, kata: "v0.30.2", want: []string{"A=1", auto, autoMark}},
 		{name: "an older one gets the toggle variable", env: []string{"A=1"}, kata: "v0.23.0", want: []string{"A=1", on}},
 		{name: "a pre-release of the first one is older", env: []string{"A=1"}, kata: "v0.24.0-rc.1", want: []string{"A=1", on}},
 		{name: "an unreadable version counts as older", env: []string{"A=1"}, want: []string{"A=1", on}},
-		{name: "drops an inherited value", env: []string{CloseTranscriptEnv + "=off", "A=1"}, kata: "v0.24.0", want: []string{"A=1", auto}},
-		{name: "a blank switch is replaced", env: []string{KataSwitch + "= ", "A=1"}, decideFrom: []string{KataSwitch + "= "}, kata: "v0.24.0", want: []string{"A=1", auto}},
+		{name: "drops an inherited value", env: []string{CloseTranscriptEnv + "=off", "A=1"}, kata: "v0.24.0", want: []string{"A=1", auto, autoMark}},
+		{name: "a blank switch is replaced", env: []string{KataSwitch + "= ", "A=1"}, decideFrom: []string{KataSwitch + "= "}, kata: "v0.24.0", want: []string{"A=1", auto, autoMark}},
 		{name: "the user's switch stays and adds nothing", env: []string{CloseTranscriptEnv + "=on", KataSwitch + "=false", "A=1"}, decideFrom: []string{KataSwitch + "=false"}, kata: "v0.24.0", want: []string{KataSwitch + "=false", "A=1"}},
 		{name: "off drops it and adds nothing", env: []string{CloseTranscriptEnv + "=on", "A=1"}, decideFrom: []string{KataSwitch + "=false"}, kata: "v0.23.0", want: []string{"A=1"}},
 		{name: "another agent gets neither, and loses an inherited toggle", program: "claude", env: []string{CloseTranscriptEnv + "=on", "A=1"}, kata: "v0.24.0", want: []string{"A=1"}},
 		{name: "another agent on an older kata gets neither", program: "/usr/bin/codex", env: []string{"A=1"}, kata: "v0.23.0", want: []string{"A=1"}},
 		{name: "another agent loses the session an omp agent's extension named", program: "claude", env: []string{"KATA_TRANSCRIPT_AGENT=omp", "KATA_TRANSCRIPT_SESSION_ID=abc", KataSwitch + "=true", "A=1"}, kata: "v0.24.0", want: []string{KataSwitch + "=true", "A=1"}},
-		{name: "omp keeps the names", env: []string{"KATA_TRANSCRIPT_AGENT=omp", "KATA_TRANSCRIPT_SESSION_ID=abc"}, kata: "v0.24.0", want: []string{"KATA_TRANSCRIPT_AGENT=omp", "KATA_TRANSCRIPT_SESSION_ID=abc", auto}},
+		{name: "another agent drops the auto switch an omp parent got", program: "claude", env: []string{CloseTranscriptEnv + "=auto", KataSwitch + "=auto", "A=1"}, want: []string{"A=1"}},
+		{name: "another agent drops the true switch an omp parent's extension set", program: "claude", env: []string{CloseTranscriptEnv + "=on", KataSwitch + "=true", "A=1"}, want: []string{"A=1"}},
+		{name: "another agent keeps a user's switch beside the marker", program: "claude", env: []string{CloseTranscriptEnv + "=auto", KataSwitch + "=false", "A=1"}, want: []string{KataSwitch + "=false", "A=1"}},
+		{name: "another agent keeps a user's switch without the marker", program: "claude", env: []string{KataSwitch + "=auto", "A=1"}, want: []string{KataSwitch + "=auto", "A=1"}},
+		{name: "omp keeps the names", env: []string{"KATA_TRANSCRIPT_AGENT=omp", "KATA_TRANSCRIPT_SESSION_ID=abc"}, kata: "v0.24.0", want: []string{"KATA_TRANSCRIPT_AGENT=omp", "KATA_TRANSCRIPT_SESSION_ID=abc", auto, autoMark}},
 		{name: "Windows names compare case-insensitively for the session names", program: "claude", env: []string{"kata_transcript_agent=omp", "Kata_Transcript_Session_Id=abc"}, caseInsensitive: true, want: nil},
-		{name: "omp by path", program: "/opt/bin/omp", env: []string{"A=1"}, kata: "v0.24.0", want: []string{"A=1", auto}},
+		{name: "omp by path", program: "/opt/bin/omp", env: []string{"A=1"}, kata: "v0.24.0", want: []string{"A=1", auto, autoMark}},
 		{name: "a lower-case name is the same one on Windows", env: []string{"tern_kata_close_transcript=on"}, decideFrom: []string{"kata_close_transcript_enabled=1"}, caseInsensitive: true, want: nil},
 	}
 	for _, c := range cases {

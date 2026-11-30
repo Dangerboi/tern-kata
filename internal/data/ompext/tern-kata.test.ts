@@ -1274,7 +1274,7 @@ describe("extension factory", () => {
   });
 
   test("a KATA_CLOSE_TRANSCRIPT_ENABLED=auto is left alone whatever the session id", () => {
-    const env: Record<string, string | undefined> = { KATA_CLOSE_TRANSCRIPT_ENABLED: "auto" };
+    const env: Record<string, string | undefined> = { TERN_KATA_CLOSE_TRANSCRIPT: "auto", KATA_CLOSE_TRANSCRIPT_ENABLED: "auto" };
     const w = wire(env);
     for (const ctx of [session("good"), session("has space"), {}, session("again")]) {
       w.handlers.get("session_switch")?.({}, ctx);

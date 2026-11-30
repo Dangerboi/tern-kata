@@ -98,7 +98,7 @@ func TestChildEnvReplacesAnInheritedCloseTranscriptVariableAndHonoursTheEnvironm
 		program               string   // "omp" when empty
 		want                  []string // the close-transcript entries the step's environment holds
 	}{
-		{name: "no file, kata that reads auto", kata: "v0.24.0", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto"}},
+		{name: "no file, kata that reads auto", kata: "v0.24.0", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto", "TERN_KATA_CLOSE_TRANSCRIPT=auto"}},
 		{name: "no file, older kata", kata: "v0.23.0", want: []string{"TERN_KATA_CLOSE_TRANSCRIPT=on"}},
 		{name: "another agent gets neither", program: "claude", kata: "v0.24.0"},
 		{name: "switch in the environment", kata: "v0.24.0", switchEnv: "true", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=true"}},

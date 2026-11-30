@@ -12,7 +12,7 @@ func execAgent(plan LaunchPlan, environ []string) error {
 	if err != nil {
 		return subcommandError{err}
 	}
-	if err := syscall.Exec(path, plan.Operands, launchEnv(plan, environ)); err != nil { //nolint:gosec // G702: running the command the person named is what `tern-kata agent` is for
+	if err := syscall.Exec(path, plan.Operands, launchEnv(plan, environ)); err != nil {
 		return subcommandError{err}
 	}
 	return nil

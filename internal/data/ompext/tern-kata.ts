@@ -659,8 +659,8 @@ const TRANSCRIPT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
  * The environment variable Go sets (CloseTranscriptEnv in this folder's ompext.go) when kata's config leaves the transcript choice
- * open and the agent's kata CLI predates KATA_CLOSE_TRANSCRIPT_ENABLED=auto. A newer CLI gets `auto` from Go and this extension
- * leaves the switch alone.
+ * open and the agent's kata CLI predates KATA_CLOSE_TRANSCRIPT_ENABLED=auto (value `on`). A newer CLI gets `auto` from Go, which
+ * also sets this variable to `auto` to mark that switch as its own; this extension acts on `on` only and leaves the switch alone.
  */
 export const CLOSE_TRANSCRIPT_ENV = "TERN_KATA_CLOSE_TRANSCRIPT";
 

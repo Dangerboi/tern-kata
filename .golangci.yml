@@ -27,8 +27,10 @@ linters:
         # errcheck owns unchecked errors.
         - G104
         # A local, single-user tool: it reads and writes the user's own config, state and checkout at paths it works out
-        # itself (G304, G703), and launching kata, $EDITOR and the configured agents is what it is for (G204).
+        # itself (G304, G703), and launching kata, $EDITOR and the configured agents, and running the command the person named
+        # for `tern-kata agent`, is what it is for (G204, G702).
         - G204
+        - G702
         - G304
         - G703
     nolintlint:

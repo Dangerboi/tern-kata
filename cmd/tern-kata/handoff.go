@@ -44,7 +44,7 @@ func routedEnv(environ []string, route data.AgentRoute, caseInsensitive bool) ([
 
 // launchEnv is the environment the agent plan starts with: environ with the close-transcript decision made for this launch
 // (ompext.WithCloseTranscript) and agentEnv applied. The decision looks at the kata CLI on the PATH, which takes a moment;
-// Ctrl+C during it ends tern-kata by Go's default, as before, and the lookup is bounded by ompext.VersionRunTimeout.
+// Ctrl+C during it ends tern-kata by Go's default, and the lookup is bounded by ompext.VersionRunTimeout.
 func launchEnv(plan LaunchPlan, environ []string) []string {
 	return launchEnvWith(plan, environ, func() string { return ompext.PathKataVersion(context.Background()) })
 }

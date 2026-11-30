@@ -295,8 +295,9 @@ func (w *Worker) secrets(j *Journal) (map[string]string, error) {
 }
 
 // promptKeptKata are the kata variables a prompt step keeps: the routing and credential names kata's CLI needs to reach
-// the worker's daemon, and KATA_CLOSE_TRANSCRIPT_ENABLED, the user's own choice for close transcripts (ompext.CloseTranscriptOpen
-// leaves it to them; an omp step whose choice is open gets `auto`, ompext.WithCloseTranscript). Every other KATA_* name (kata-plugin's steering variables among them) is dropped.
+// the worker's daemon, and KATA_CLOSE_TRANSCRIPT_ENABLED, the user's own choice for close transcripts
+// (ompext.CloseTranscriptOpen leaves it to them; an omp step whose choice is open gets `auto`, ompext.WithCloseTranscript).
+// Every other KATA_* name (kata-plugin's steering variables among them) is dropped.
 var promptKeptKata = map[string]bool{
 	"KATA_HOME": true, "KATA_SERVER": true, "KATA_DAEMON": true, "KATA_AUTH_TOKEN": true, "KATA_AUTH_TOKEN_FILE": true,
 	"KATA_TRUST_PRIVATE_NETWORK": true, "KATA_ALLOW_INSECURE": true, ompext.KataSwitch: true,
@@ -304,7 +305,9 @@ var promptKeptKata = map[string]bool{
 
 // childEnv is the worker's environment for a prompt step (ADR-0009): without TERN_KATA_ internals, every KATA_*
 // except the routing and credential names and the variables the [secrets] env sources read, plus the actor and the
-// step's secrets.
+// step's secrets. For an omp program it adds the close-transcript variables (ompext.WithCloseTranscript):
+// KATA_CLOSE_TRANSCRIPT_ENABLED=auto with TERN_KATA_CLOSE_TRANSCRIPT=auto, or TERN_KATA_CLOSE_TRANSCRIPT=on, unless the
+// user's choice decides.
 func childEnv(ctx context.Context, program, actor string, secrets map[string]string, hidden map[string]bool) []string {
 	return childEnvWithKataVersion(program, actor, secrets, hidden, func() string { return ompext.PathKataVersion(ctx) })
 }
