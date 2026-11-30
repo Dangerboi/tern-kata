@@ -66,9 +66,18 @@ func adviseOvnfs(err error, existing bool) error {
 		return CheckoutError{err}
 	}
 	if existing {
-		return fmt.Errorf("%w: update ovnfs", err)
+		return updateOvnfsAdvice(err)
 	}
 	return CheckoutError{fmt.Errorf("%w: update ovnfs, or set isolation = \"worktree\" to make git worktrees", err)}
+}
+
+// updateOvnfsAdvice is err as a plain error for an Issue's existing ovnfs checkout: an oldOvnfsError is advised to update ovnfs, and
+// any other error is returned as it is.
+func updateOvnfsAdvice(err error) error {
+	if _, old := errors.AsType[oldOvnfsError](err); old {
+		return fmt.Errorf("%w: update ovnfs", err)
+	}
+	return err
 }
 
 // supported is the refusal of an ovnfs older than minimumOvnfs (an oldOvnfsError), which cannot land the agent's commits as the
