@@ -83,23 +83,21 @@ func TestDocbankProbeAnsweringAfterAFailedRowReadLeavesNoRow(t *testing.T) {
 	}
 }
 
-func TestDocbankSwitchClearsTheProbeLineAndAsksAgainOnlyOnTheConfigPage(t *testing.T) {
+func TestDocbankSwitchClearsTheProbeLineAndAsksNoMoreProbeAndDropsOneStillOut(t *testing.T) {
 	m, load, probe := askedConfig(t)
 	m, _, _ = updateConfig(m, ConfigFilesLoaded{Request: load, Files: []ConfigFile{{Key: ConfigDocbank}}})
 	m, _, _ = updateConfig(m, DocbankProbeLoaded{Request: probe, Line: "Docbank is not reachable"})
-	m.Page, m.ConfigPage.Switching = PageConfig, true
+	m.ConfigPage.Switching = true
+	m.Page = PageConfig
 	m, cmds, _ := updateConfig(m, DocbankSwitched{})
 	if m.ConfigPage.Files[0].Probe != "" || m.ConfigPage.probe != "" {
 		t.Errorf("probe line %q kept after a successful switch", m.ConfigPage.Files[0].Probe)
 	}
-	if !slices.ContainsFunc(cmds, func(c Cmd) bool { _, ok := c.(LoadDocbankProbe); return ok }) {
-		t.Errorf("commands %+v: the Config Page must ask the probe again", cmds)
-	}
-
-	m, _, _ = updateConfig(m, DocbankProbeLoaded{Request: probe + 1, Line: "x"})
-	m.Page, m.ConfigPage.Switching = PageIssues, true
-	_, cmds, _ = updateConfig(m, DocbankSwitched{})
 	if slices.ContainsFunc(cmds, func(c Cmd) bool { _, ok := c.(LoadDocbankProbe); return ok }) {
-		t.Errorf("commands %+v: no probe is asked while the Page is not shown", cmds)
+		t.Errorf("commands %+v: kata's local Docbank has no probe answer, so none is asked", cmds)
+	}
+	m, _, _ = updateConfig(m, DocbankProbeLoaded{Request: probe, Line: "old setup"})
+	if m.ConfigPage.Files[0].Probe != "" {
+		t.Errorf("probe line %q: an answer asked before the switch must not draw a line", m.ConfigPage.Files[0].Probe)
 	}
 }

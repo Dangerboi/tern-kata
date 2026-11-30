@@ -54,14 +54,25 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 // defaultDaemonSelected says kata's discovery, run from the Pane's working directory with no switch, lands on the home's default
 // local daemon: no KATA_SERVER, no .kata.local.toml pin, and no active_daemon naming a remote or a local profile. Discovery then
 // yields the daemon whose config.toml the Docbank row reads; kata's public client has no way to ask for that daemon alone. A
-// catalog that cannot be read decides nothing here, so it counts as not selected.
+// catalog or a pin that cannot be read decides nothing here, so each counts as not selected. A pin that names the default local
+// daemon counts as selecting a daemon too: kata resolves a pinned name through the catalog, and that path is not shown to give the
+// same daemon as no pin.
 func (g *Gateway) defaultDaemonSelected(ctx context.Context) bool {
 	if os.Getenv("KATA_SERVER") != "" {
 		return false
 	}
-	catalog, catalogErr := ReadCatalog()
-	name, _, pinURL, err := resolveCatalogEntry(ctx, g.deadline, "", catalog, catalogErr, "")
-	return err == nil && name == "" && pinURL == ""
+	pinCtx, cancel := context.WithTimeout(ctx, g.deadline)
+	defer cancel()
+	pin, err := workspacePin(pinCtx, "")
+	if err != nil || pin.URL != "" || pin.Daemon != "" {
+		return false
+	}
+	catalog, err := ReadCatalog()
+	if err != nil || catalog.Active == "" {
+		return err == nil
+	}
+	entry, found := catalog.Entry(catalog.Active)
+	return found && entry.Local && entry.Home == ""
 }
 
 // docbankProbeWords words kata's probe answer: Docbank answered and took the key, answered and refused it (401 or 403), answered

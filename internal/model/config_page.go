@@ -189,7 +189,8 @@ type ConfigPageState struct {
 	Message    string
 	MessageErr bool
 	reads      Latest
-	// probes numbers the Docbank probe reads; probe is the words the last answer gave, kept for every later listing of the rows.
+	// probes numbers the Docbank probe reads; probe is the words the last answer gave, put on the Docbank row at every listing
+	// until a switch or leaving the Page drops it.
 	probes Latest
 	probe  string
 }
@@ -235,9 +236,7 @@ func updateConfig(m Model, msg Msg) (Model, []Cmd, bool) {
 			m.ConfigPage.probe = msg.Line
 			// The answer may come before the rows, or after a failed read of them; it is kept, and setFiles puts it on the
 			// Docbank row once there are rows. It never makes a row of its own.
-			if len(m.ConfigPage.Files) > 0 {
-				m.ConfigPage.setFiles(m.Embeddings, m.ConfigPage.Files)
-			}
+			m.ConfigPage.relist(m.Embeddings)
 		}
 		return m, nil, true
 	}
@@ -282,6 +281,13 @@ func (c *ConfigPageState) setFiles(search EmbeddingsSetup, files []ConfigFile) {
 		c.Files = withEmbeddingsRow(c.Files, embeddingsRow(search))
 	}
 	c.Cursor = max(0, slices.IndexFunc(c.Files, func(f ConfigFile) bool { return f.Key == kept }))
+}
+
+// relist lists the rows again, which puts the current probe words on the Docbank row; with no rows there is nothing to list.
+func (c *ConfigPageState) relist(search EmbeddingsSetup) {
+	if len(c.Files) > 0 {
+		c.setFiles(search, c.Files)
+	}
 }
 
 // Count is how many rows the Page lists, the Search by meaning row included: the heading's number.
@@ -582,14 +588,11 @@ func docbankSwitched(m Model, msg DocbankSwitched) (Model, []Cmd) {
 	}
 	if msg.Err == nil {
 		// The switch restarted the daemon: a restart the status owed is gone, and the old probe line describes the old setup.
-		c.probe = ""
+		// kata's local Docbank, which the switch sets up, is one its probe answers 404 for, so there is nothing to ask again; a
+		// probe still out is dropped so it cannot draw the old setup's line.
+		c.probe, c.probes = "", c.probes.Discarded()
 		cmds = append(cmds, askEmbeddings(&m, 0))
-		if m.OnConfig() {
-			cmds = append(cmds, askDocbankProbe(&m))
-		}
-		if len(c.Files) > 0 {
-			c.setFiles(m.Embeddings, c.Files)
-		}
+		c.relist(m.Embeddings)
 	}
 	if !m.OnConfig() {
 		if failed {
@@ -611,8 +614,8 @@ func configEditLabel(m Model) string {
 	return "Edit"
 }
 
-// askDocbankProbe reads the Docbank probe again. The ask supersedes any read out, and the words of the last answer stay until the
-// new one comes.
+// askDocbankProbe reads the Docbank probe again. The ask supersedes any read out; the words of the last answer stay on the row until
+// the new one comes.
 func askDocbankProbe(m *Model) Cmd {
 	return LoadDocbankProbe{Request: m.ConfigPage.probes.Ask()}
 }
