@@ -39,7 +39,7 @@ func (a Auto) Find(ctx context.Context, req Request) (Result, bool) {
 	if a.OnPath() {
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
 			// A start in an ovnfs checkout needs the ovnfs that can land it, as making one does.
-			if err := a.Ovnfs.supported(ctx); err != nil {
+			if err := a.Ovnfs.supported(ctx, true); err != nil {
 				found.Refusal = err.Error()
 			}
 			return a.Ovnfs.nested(ctx, found), true
@@ -74,8 +74,9 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 		made, err = a.Git.Ensure(ctx, req)
 	default:
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
-			if err := a.Ovnfs.supported(ctx); err != nil {
-				return Result{}, err
+			if err := a.Ovnfs.supported(ctx, true); err != nil {
+				// Not a CheckoutError: it would pause a whole Team, and the next Issue's start may not find a checkout of its own.
+				return Result{}, errors.New(err.Error())
 			}
 			made, err = a.adopt(ctx, req, found)
 		} else {

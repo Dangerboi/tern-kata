@@ -479,3 +479,67 @@ func TestTheFakeOvnfsDoesWhatTheRealOvnfsDoes(t *testing.T) {
 		}
 	})
 }
+
+func TestADryRunThatAppliesCommitsAlreadyOnAFolderBranchLeavesNothingToLand(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	o := f.backend()
+	made, err := o.Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The folder is switched to an older ancestor and ovnfs, exiting 0, reports the checkout's commits as applied; main still has them.
+	o.run = func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] == "land" {
+			return []byte(`{"applied":[{}],"commit":"b","old":"a"}`), nil
+		}
+		return f.run(ctx, args)
+	}
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo", Path: made.Path}
+	if status, found, err := o.Status(t.Context(), lookup); err != nil || !found || !status.Merged {
+		t.Fatalf("commits on main: %+v, %v, %v", status, found, err)
+	}
+	commitIn(t, made.Path, "work.txt")
+	if status, found, err := o.Status(t.Context(), lookup); err != nil || !found || status.Merged {
+		t.Errorf("a checkout with a commit: %+v, %v, %v", status, found, err)
+	}
+}
+
+func TestCommitsAheadCountsWithAFileNamedLikeTheRange(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	o := f.backend()
+	made, err := o.Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, made.Path, "checkout", "-q", "-b", "side")
+	commitIn(t, made.Path, "main..side")
+	c := ovnfsCheckout{Name: made.OvnfsName, Path: made.Path, Source: repo}
+	if n, counted := o.commitsAhead(t.Context(), c, "side", "main"); !counted || n != 1 {
+		t.Errorf("commitsAhead = %d, %v", n, counted)
+	}
+}
+
+func TestAnOvnfsTooOldForTheIssuesExistingCheckoutIsOnlyToldToUpdateAndPausesNoTeam(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	if _, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo)); err != nil {
+		t.Fatal(err)
+	}
+	f.version = "v0.10.1"
+	auto := Auto{Git: NewGit(), Ovnfs: NewOvnfs(NewGit(), f.run), OnPath: func() bool { return true }}
+	found, ok := auto.Find(t.Context(), ovnfsRequest(repo))
+	if !ok || strings.Contains(found.Refusal, "isolation") {
+		t.Errorf("find: %+v, %v", found, ok)
+	}
+	req := ovnfsRequest(repo)
+	req.GitOnly = true
+	_, err := auto.Ensure(t.Context(), req)
+	if err == nil || strings.Contains(err.Error(), "isolation") {
+		t.Errorf("ensure: %v", err)
+	}
+	if _, ofCheckout := errors.AsType[CheckoutError](err); ofCheckout {
+		t.Errorf("ensure refused the whole checkout: %v", err)
+	}
+}
