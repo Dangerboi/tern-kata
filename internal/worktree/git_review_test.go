@@ -3,7 +3,6 @@ package worktree
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,22 +16,17 @@ func detachedFixture(t *testing.T) (repo string, made Result, lookup Lookup) {
 	return repo, made, lookup
 }
 
-func TestADetachedWorktreeWhoseBranchWasAmendedAndMergedBeforeTheDetachIsRemoved(t *testing.T) {
+func TestADetachedWorktreeWhoseBranchHadItsContentAmendedBeforeTheMergeIsRefused(t *testing.T) {
 	repo, made, lookup := detachedFixture(t)
 	commitIn(t, made.Path, "work.txt")
 	write(t, filepath.Join(made.Path, "work.txt"), "amended\n")
 	gitIn(t, made.Path, "commit", "-q", "-a", "--amend", "-m", "work")
 	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
 	gitIn(t, made.Path, "checkout", "-q", "--detach")
-	status, ok, err := NewGit().Status(t.Context(), lookup)
-	if err != nil || !ok || !status.Merged || status.State != "detached" {
-		t.Fatalf("status %+v, %v, %v: want a merged detached tree", status, ok, err)
-	}
-	if _, err := NewGit().Remove(t.Context(), lookup); err != nil {
-		t.Fatalf("Remove: %v; the amended commit the branch no longer has is not a commit made while detached", err)
-	}
-	if _, err := os.Stat(made.Path); !os.IsNotExist(err) {
-		t.Errorf("the worktree is still there: %v", err)
+	// The commit before the amend lives only in the worktree's reflog, and its content never reached the base.
+	removalRefusedFor(t, lookup, "1")
+	if _, err := os.Stat(made.Path); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
 	}
 }
 
@@ -51,81 +45,6 @@ func TestACommitMadeWhileDetachedStillRefusesAfterAnAmendOnTheBranchAndAfterAnot
 	}
 	if _, err := os.Stat(made.Path); err != nil {
 		t.Errorf("the worktree is gone: %v", err)
-	}
-}
-
-// reflogLines is a HEAD reflog as `git reflog show --format=%H%x00%gs HEAD` prints it, newest first: each entry is a hash and a subject.
-func reflogLines(entries ...[2]string) string {
-	var lines []string
-	for _, e := range entries {
-		lines = append(lines, e[0]+"\x00"+e[1])
-	}
-	return strings.Join(lines, "\n")
-}
-
-func TestDetachedCommitsAreThoseOfTheTimeHeadHadNoBranch(t *testing.T) {
-	const branch = "omp/x"
-	// Newest first: four was made detached; HEAD left the branch for two; one and two were made on the branch; HEAD came back to the
-	// branch from a detached HEAD, where nine was made; the checkout of a commit made none.
-	log := reflogLines(
-		[2]string{"d4", "commit: four"},
-		[2]string{"d3", "checkout: moving from omp/x to d2"},
-		[2]string{"c2", "commit (amend): two"},
-		[2]string{"c1", "commit: one"},
-		[2]string{"d0", "checkout: moving from d0 to omp/x"},
-		[2]string{"b9", "commit: nine"},
-		[2]string{"b0", "checkout: moving from omp/x to main"},
-		[2]string{"a0", "branch: Created from HEAD"},
-	)
-	if got := detachedCommits(log, branch); got != "b9\nd4\n" {
-		t.Errorf("detachedCommits = %q, want the two commits made while detached", got)
-	}
-}
-
-func TestARebaseKeepsTheStateItStartedIn(t *testing.T) {
-	const branch = "omp/x"
-	// Started on the branch and quit: its picks are copies of the branch's commits, and HEAD is detached by the checkout after.
-	log := reflogLines(
-		[2]string{"m0", "checkout: moving from p2 to main"},
-		[2]string{"p2", "rebase (pick): two"},
-		[2]string{"r0", "rebase (start): checkout main"},
-		[2]string{"c1", "commit: one"},
-	)
-	if got := detachedCommits(log, branch); got != "" {
-		t.Errorf("detachedCommits = %q, want none: the rebase began on the branch", got)
-	}
-	// Started detached and quit: every earlier detached commit and the picks count.
-	log = reflogLines(
-		[2]string{"m0", "checkout: moving from p2 to main"},
-		[2]string{"p2", "rebase (pick): two"},
-		[2]string{"r0", "pull --rebase ../r main (start): checkout abc"},
-		[2]string{"d1", "commit: mine"},
-		[2]string{"b0", "checkout: moving from omp/x to HEAD"},
-	)
-	if got := detachedCommits(log, branch); got != "d1\np2\n" {
-		t.Errorf("detachedCommits = %q, want the commit before the rebase and its pick", got)
-	}
-	// A rebase that finished returned HEAD to the branch, whatever it started in.
-	log = reflogLines(
-		[2]string{"d9", "commit: nine"},
-		[2]string{"f1", "rebase (finish): returning to refs/heads/omp/x"},
-		[2]string{"p1", "rebase -i (pick): one"},
-		[2]string{"r0", "rebase -i (start): checkout main"},
-		[2]string{"b0", "checkout: moving from omp/x to HEAD"},
-	)
-	if got := detachedCommits(log, branch); got != "p1\n" {
-		t.Errorf("detachedCommits = %q, want only the pick of the rebase that began detached", got)
-	}
-}
-
-func TestAWorktreeThatNeverLeftItsBranchHasNoDetachedCommits(t *testing.T) {
-	log := reflogLines(
-		[2]string{"n2", "commit: new"},
-		[2]string{"o1", "reset: moving to o1"},
-		[2]string{"s0", "branch: Created from HEAD"},
-	)
-	if got := detachedCommits(log, "omp/x"); got != "" {
-		t.Errorf("detachedCommits = %q, want none", got)
 	}
 }
 
@@ -317,18 +236,6 @@ func TestAStrayWorktreeWithoutABindingCopyStartsTheAgentAtItsRoot(t *testing.T) 
 }
 
 // quitRebase leaves the worktree's HEAD detached by a rebase that is then quit: it stops at the first commit it replays.
-func quitRebase(t *testing.T, dir string) {
-	t.Helper()
-	cmd := exec.Command("git", "rebase", "-i", "--root")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_SEQUENCE_EDITOR=sed -i 1s/pick/edit/", "GIT_EDITOR=true",
-		"GIT_AUTHOR_NAME=Dana", "GIT_AUTHOR_EMAIL=dana@example.invalid", "GIT_COMMITTER_NAME=Dana", "GIT_COMMITTER_EMAIL=dana@example.invalid")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git rebase: %v\n%s", err, out)
-	}
-	gitIn(t, dir, "rebase", "--quit")
-}
-
 func TestACommittedFileNamedHeadDoesNotBreakTheRemovalOfADetachedWorktree(t *testing.T) {
 	repo := repoFixture(t)
 	write(t, filepath.Join(repo, "HEAD"), "a file named like the revision\n")
@@ -370,21 +277,6 @@ func TestACommitAmendedWhileDetachedToAnotherChangeStaysLostWork(t *testing.T) {
 	gitIn(t, repo, "merge", "-q", "--ff-only", first)
 	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "1 commits") {
 		t.Errorf("Remove: %v, want a refusal for the amended commit, whose change main lacks", err)
-	}
-}
-
-func TestADetachThroughAQuitRebaseDoesNotCountTheCommitsOfBeforeIt(t *testing.T) {
-	repo, made, lookup := detachedFixture(t)
-	commitIn(t, made.Path, "work.txt")
-	gitIn(t, made.Path, "commit", "-q", "--amend", "-m", "work, reworded")
-	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
-	quitRebase(t, made.Path)
-	status, ok, err := NewGit().Status(t.Context(), lookup)
-	if err != nil || !ok || status.State != "detached" || !status.Merged {
-		t.Fatalf("Status = %+v, %v, %v, want a merged detached tree", status, ok, err)
-	}
-	if _, err := NewGit().Remove(t.Context(), lookup); err != nil {
-		t.Fatalf("Remove: %v; the amend came before the detach", err)
 	}
 }
 
