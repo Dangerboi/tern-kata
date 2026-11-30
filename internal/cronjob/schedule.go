@@ -148,7 +148,8 @@ func requireOccurrence(schedule cron.Schedule) error {
 
 var hashExtension = regexp.MustCompile(`(?i)(^|,)H($|[(/,])`)
 
-// explainCron words a parser refusal as kata does: its detail, with a hint for the syntax kata never enables. The parser says
+// explainCron words a parser refusal after kata: its detail, with a hint for the syntax kata never enables. The hints are the
+// Pane's own wording, not kata's: kata's five-fields text opens "Kata uses", where this one's follows a semicolon. The parser says
 // which option would enable L, W, # and H; kata enables none, so the hint replaces that text.
 func explainCron(spec string, err error) error {
 	fields := strings.Fields(spec)

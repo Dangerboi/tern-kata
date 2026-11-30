@@ -99,7 +99,7 @@ func (r PauseReason) StateText() string {
 // again. It is zero for an adapter job, a job with no readable progress, a trigger with no occurrences and a job in the
 // daemon's own zone, whose occurrences the Pane cannot place (see MissedUnknown).
 func (j CronJob) Missed(now time.Time) int {
-	if !j.Native() || j.Parent == nil || j.Parent.Progress == nil || inDaemonZone(j.Definition.Trigger) {
+	if !j.hasProgress() || inDaemonZone(j.Definition.Trigger) {
 		return 0
 	}
 	schedule, ok := j.schedule()
@@ -109,11 +109,43 @@ func (j CronJob) Missed(now time.Time) int {
 	return schedule.Between(j.Parent.Progress.Through, now, maxMissedCount)
 }
 
-// MissedUnknown reports a native job with readable progress whose missed runs the Pane cannot count: it fires in the
-// daemon's own zone, which is not the Pane machine's.
-func (j CronJob) MissedUnknown() bool {
-	return j.Native() && j.Parent != nil && j.Parent.Progress != nil && inDaemonZone(j.Definition.Trigger)
+func (j CronJob) hasProgress() bool {
+	return j.Native() && j.Parent != nil && j.Parent.Progress != nil
 }
+
+// MissedUnknown reports a native job with readable progress that fires in the daemon's own zone, which is not the Pane
+// machine's, when some occurrence could have fallen after its progress and up to now: the Pane cannot count the runs, only
+// that there may be some. It is false once no occurrence can fall in that span in any zone (see MissedAtMost).
+func (j CronJob) MissedUnknown(now time.Time) bool {
+	return j.hasProgress() && inDaemonZone(j.Definition.Trigger) && j.MissedAtMost(now) > 0
+}
+
+// MissedAtMost is the most occurrences of a job in the daemon's own zone that can fall after its progress and up to now,
+// whatever that zone's offset from UTC (-12h to +14h). Read as wall-clock times in UTC, an occurrence at offset o lies at
+// the instant W-o, so the ones that can count are those whose wall-clock time lies in (Through-12h, now+14h]. It is zero for
+// any other job, and no more than the cap.
+func (j CronJob) MissedAtMost(now time.Time) int {
+	if !j.hasProgress() || !inDaemonZone(j.Definition.Trigger) {
+		return 0
+	}
+	through := j.Parent.Progress.Through
+	if !now.After(through) {
+		return 0
+	}
+	t := j.Definition.Trigger
+	_, expression := cronjob.Zone(t.Cron, t.Timezone)
+	schedule, err := cronjob.Cron(expression, "UTC", time.Time{})
+	if err != nil {
+		return 0
+	}
+	return schedule.Between(through.Add(-westernmostOffset), now.Add(easternmostOffset), maxMissedCount)
+}
+
+// The farthest offsets from UTC a zone has.
+const (
+	westernmostOffset = 12 * time.Hour
+	easternmostOffset = 14 * time.Hour
+)
 
 // maxMissedCount stops counting missed cron occurrences: a count beyond it only needs to read as large.
 const maxMissedCount = 10000
@@ -161,11 +193,12 @@ func inDaemonZone(t cronjob.Trigger) bool {
 	if t.Kind != cronjob.TriggerCron {
 		return false
 	}
-	if _, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{}); err != nil {
+	zone, expression := cronjob.Zone(t.Cron, t.Timezone)
+	if zone != localZone || strings.HasPrefix(expression, "@every") {
 		return false
 	}
-	zone, expression := cronjob.Zone(t.Cron, t.Timezone)
-	return zone == localZone && !strings.HasPrefix(expression, "@every")
+	_, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{})
+	return err == nil
 }
 
 // triggerWords reads the trigger as a phrase: "every day at 09:00 Europe/Berlin", "every 15 minutes", "once at 2026-11-01 09:00 UTC",
