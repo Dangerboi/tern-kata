@@ -8,7 +8,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Requirements
 
-- **Breaking:** an Issue worktree in an ovnfs checkout needs ovnfs v0.11.0 or newer, the first with `ovnfs land --skip-dirty`. With an older ovnfs every start that would make or use one is refused with that reason: update ovnfs, or set `isolation = "worktree"` in `agent.toml` for git worktrees.
+- **Breaking:** an Issue worktree in an ovnfs checkout needs ovnfs v0.11.0 or newer, the first with `ovnfs land --skip-dirty`. With an older ovnfs every start that would make or use one is refused with that reason.
+  - Update ovnfs; an Issue that already has an ovnfs checkout needs the update.
+  - For other Issues, `isolation = "worktree"` in `agent.toml` gives git worktrees instead.
 
 ### Fixed
 
@@ -17,8 +19,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - An Issue worktree start that fails part way removes everything it made: a failed branch record no longer leaves the new branch behind, and a binding copy a git hook made no longer keeps the worktree.
 - A worktree whose branch has no recorded base counts as not merged, instead of being compared with whatever the Issue's checkout has checked out.
 - A detached git worktree counts the commits its branch and its detached HEAD hold that the base lacks, so the card no longer reads Merged while they exist.
-  - Removing it refuses while commits made on the detached HEAD, or by a rebase that began there, would be lost.
-  - Work done on the branch before HEAD left it, and a commit whose change the base or the branch already has, do not count, whatever your git diff settings.
+  - Removing it refuses while any commit that was ever at its HEAD has a change neither the base nor the Issue's branch holds, so no work that lives only in its reflog is lost.
+  - This check needs git 2.40 or newer; an older git refuses such removals.
 - Removing an Issue worktree, discarding a failed start and reading a worktree's changes get the same 10-minute limit as making one, so a large repository is not cut off half way.
 - An Issue moved to a Project on another repository keeps its git worktree: the card shows it, `Shift+W` removes it, and a later start, `Shift` starts included, uses it instead of making a second one.
   - A worktree made by 0.18.0 is found this way only after a 0.18.1 start has used it, since its marker does not name the Issue.
@@ -39,7 +41,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A start waits for another start or removal on the same Issue worktree as long as that one may take, up to about an hour, instead of giving up after five minutes; quitting the Pane ends the wait.
 - A refused or failed start, and the cleanup after an agent, no longer leave a lock file behind that later plain starts wait on.
 - A worktree whose cleanup was skipped because its lock was busy, whose removal failed, or whose check could not reach Tern is cleaned up by a later refresh of any Pane on the host, also after a restart.
-  - A removal that keeps failing is tried again after a wait that doubles up to an hour, and left for `Shift+W` after five failures over at least 24 hours.
+  - A removal that keeps failing is tried again after a wait that doubles up to an hour, and left for `Shift+W` only after it has also failed five times at that hourly wait and 24 hours have passed.
 - A hold on a worktree ends when you remove the worktree by hand or it is made again at the same path, instead of after 24 hours, and stays while the ovnfs mount around it is down.
   - A hold written by 0.18.0, or one on an ovnfs checkout after ovnfs remounted, still lasts its 24 hours.
 - A Team child whose worktree takes more than two minutes to make keeps its claim, so no second 0.18.1 Pane starts it; a Pane older than 0.18.1 driving the same Team still frees it after two minutes.
@@ -56,11 +58,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- An adapter cron job whose `CRON_TZ=` or `TZ=` prefix names another zone than its time zone runs and reads in the prefix's zone, as kata runs it, instead of being set aside as invalid; its runs start when it is first scheduled, without replaying the days it was set aside.
+- An adapter cron job whose `CRON_TZ=` or `TZ=` prefix names another zone than its time zone runs and reads in the prefix's zone, as kata runs it, instead of being set aside as invalid.
+  - Its runs start when it is first scheduled, without replaying the days it was set aside.
+  - The Job card's preview tells you to put that zone in the Time zone field instead.
 - A cron job whose expression kata refuses reads "Not a valid schedule" in the inspector's Schedule row.
 - A Local cron job whose expression kata refuses is no longer labelled as running in the daemon's time zone.
 - A job in the daemon's time zone no longer counts missed runs in the Pane's zone.
-  - Its Missed row reads unknown, and only when a run could have fallen after its progress, so a daily job delivered a minute ago shows none.
+  - Its Missed row reads unknown whenever a run could have fallen after its progress in any time zone.
   - The Backfill card asks about it with the count unknown, and **Only the latest** applies to it.
 - Searching `Local` finds a Local cron job.
 
