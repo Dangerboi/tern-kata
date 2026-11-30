@@ -50,9 +50,6 @@ type teamRenewal struct {
 	RenewedAt time.Time `json:"renewed_at"`
 }
 
-// teamSidecarNow is the clock of the line's age; tests replace it.
-var teamSidecarNow = time.Now
-
 func teamSidecarPath(teamsPath string) string {
 	return filepath.Join(filepath.Dir(teamsPath), TeamSidecarFile)
 }
@@ -125,20 +122,20 @@ func editTeamSidecar(path string, edit func(*teamSidecarDoc)) error {
 
 // lineOf is the sidecar line of t, made when it has none. It deletes nothing: which lines are stale is known only once teams.json is
 // written (pruneTeamSidecar).
-func (d *teamSidecarDoc) lineOf(t model.Team) *teamSidecarLine {
+func (d *teamSidecarDoc) lineOf(t model.Team, now time.Time) *teamSidecarLine {
 	if k := slices.IndexFunc(d.Teams, func(l teamSidecarLine) bool { return l.isTeam(t) }); k >= 0 {
 		return &d.Teams[k]
 	}
-	d.Teams = append(d.Teams, teamSidecarLine{ParentUID: t.ParentUID, CoordinatorBlock: t.CoordinatorBlock, RecordedAt: teamSidecarNow().UTC()})
+	d.Teams = append(d.Teams, teamSidecarLine{ParentUID: t.ParentUID, CoordinatorBlock: t.CoordinatorBlock, RecordedAt: now.UTC()})
 	return &d.Teams[len(d.Teams)-1]
 }
 
 // recordTeamSidecar adds to the sidecar what the teams of next hold: the worktree mode and the renewed claims of their children. It
 // runs before teams.json is written, so the sidecar never lacks what the record holds.
-func recordTeamSidecar(path string, next []model.Team) error {
+func recordTeamSidecar(path string, now time.Time, next []model.Team) error {
 	return editTeamSidecar(path, func(doc *teamSidecarDoc) {
 		for _, t := range next {
-			line := doc.lineOf(t)
+			line := doc.lineOf(t, now)
 			line.Worktree = t.Worktree
 			for _, c := range t.Children {
 				if c.Block != "" || c.RenewedAt.IsZero() {
@@ -155,18 +152,17 @@ func recordTeamSidecar(path string, next []model.Team) error {
 }
 
 // pruneTeamSidecar drops from the sidecar what teams.json no longer holds once next is written, which is when it is known that the
-// write took place: the line of a team that left the list from current, the line of another instance on the parent of a team in
-// next, a line that no team holds and that was made longer ago than model.TeamPendingMaxAge (what another Pane records just before
-// its own write of teams.json stays), and the renewals of children that have a block or are gone.
-func pruneTeamSidecar(path string, current, next []model.Team) error {
-	now := teamSidecarNow()
+// write took place: the line of a team that left the list from current, a line that no team holds and that was made longer ago
+// than model.TeamPendingMaxAge (what another Pane records just before its own write of teams.json stays), and the renewals of
+// children that have a block or are gone. A line is never dropped for what next holds on its parent: next may be stale by the time
+// it is written, and the age rule collects the line of an instance that is gone.
+func pruneTeamSidecar(path string, now time.Time, current, next []model.Team) error {
 	return editTeamSidecar(path, func(doc *teamSidecarDoc) {
 		doc.Teams = slices.DeleteFunc(doc.Teams, func(l teamSidecarLine) bool {
 			if slices.ContainsFunc(next, l.isTeam) {
 				return false
 			}
 			return slices.ContainsFunc(current, l.isTeam) ||
-				slices.ContainsFunc(next, func(t model.Team) bool { return t.ParentUID == l.ParentUID }) ||
 				now.Sub(l.RecordedAt) > model.TeamPendingMaxAge
 		})
 		for i := range doc.Teams {
@@ -190,20 +186,19 @@ func ReadTeams(path string) ([]model.Team, error) {
 	return doc.Teams, applyTeamSidecar(path, doc.Teams)
 }
 
-// UpdateTeams reads teams.json again, lets change return the new list, and writes it only while the file is still what was read,
+// updateTeams reads teams.json again, lets change return the new list, and writes it only while the file is still what was read,
 // as UpdateAgents does for agents.json: when another Pane changed the file in between, the whole change runs again on the new
 // list, so change must tolerate being called more than once and must start its own results afresh. A file that keeps changing is
 // an error wrapping guardedfile.ErrChanged. The fields of a record this binary does not know are written back as they were, and
 // the worktree mode and claim renewals an older Pane dropped are restored from TeamSidecarFile. A sidecar that could not be
 // cleaned up after the write is not an error: teams.json is written, and a later update drops the line: that of a team no longer on
-// file once it is older than model.TeamPendingMaxAge.
-func UpdateTeams(path string, change func([]model.Team) []model.Team) ([]model.Team, error) {
-	next, _, err := updateTeams(path, change)
-	return next, err
+// file once it is older than model.TeamPendingMaxAge: the failure comes back as note. The line's age is read on the Gateway's clock.
+func (g *Gateway) updateTeams(path string, change func([]model.Team) []model.Team) (next []model.Team, note, err error) {
+	return updateTeamsAt(path, g.now, change)
 }
 
-// updateTeams is UpdateTeams that also returns the failure of the clean-up of the sidecar after a successful write, as note.
-func updateTeams(path string, change func([]model.Team) []model.Team) (next []model.Team, note, err error) {
+// updateTeamsAt is updateTeams on clock.
+func updateTeamsAt(path string, clock func() time.Time, change func([]model.Team) []model.Team) (next []model.Team, note, err error) {
 	var current []model.Team
 	err = updateJSONDoc(path, func(token guardedfile.Token) (teamsDoc, error) {
 		doc, err := jsonDoc[teamsDoc](path, token)
@@ -215,7 +210,7 @@ func updateTeams(path string, change func([]model.Team) []model.Team) (next []mo
 		}
 		current = cloneTeams(doc.Teams)
 		next = change(cloneTeams(doc.Teams))
-		if err := recordTeamSidecar(path, next); err != nil {
+		if err := recordTeamSidecar(path, clock(), next); err != nil {
 			return teamsDoc{}, err
 		}
 		return teamsDoc{Teams: next}, nil
@@ -223,7 +218,7 @@ func updateTeams(path string, change func([]model.Team) []model.Team) (next []mo
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := pruneTeamSidecar(path, current, next); err != nil {
+	if err := pruneTeamSidecar(path, clock(), current, next); err != nil {
 		note = err
 	}
 	return next, note, nil
@@ -347,7 +342,7 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 	team := model.Team{ParentUID: cmd.IssueUID, ParentRef: cmd.IssueRef, ProjectID: cmd.ProjectID, Project: cmd.ProjectName,
 		CoordinatorBlock: entry.Block, CoordinatorAddress: entry.Address, Actor: cmd.Actor, Limit: cmd.Limit, State: model.TeamRunning, Worktree: cmd.Worktree, Children: []model.TeamChild{}}
 	recorded := false
-	_, err = UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+	_, _, err = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		recorded = !slices.ContainsFunc(list, func(t model.Team) bool { return t.ParentUID == cmd.IssueUID })
 		if recorded {
 			list = append(list, team)
@@ -364,7 +359,7 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 	return model.TeamStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry, Note: started.Note}
 }
 
-// setTeamPaused writes paused or running for the team through UpdateTeams. A team that is gone, stopping or ending is refused
+// setTeamPaused writes paused or running for the team through updateTeams. A team that is gone, stopping or ending is refused
 // and left as it is; a team already in the asked state is not an error.
 func (g *Gateway) setTeamPaused(cmd model.SetTeamPaused) model.TeamPausedSet {
 	out := model.TeamPausedSet{ParentRef: cmd.ParentRef, Paused: cmd.Paused}
@@ -374,16 +369,16 @@ func (g *Gateway) setTeamPaused(cmd model.SetTeamPaused) model.TeamPausedSet {
 		return out
 	}
 	var note error
-	out.Teams, note, out.Err = writeTeamPaused(teamsFile, cmd.ParentUID, cmd.Paused)
+	out.Teams, note, out.Err = g.writeTeamPaused(teamsFile, cmd.ParentUID, cmd.Paused)
 	out.Note = teamWriteNote(note)
 	return out
 }
 
 // writeTeamPaused is the guarded write of the pause key, which the drive uses when a child's worktree is refused: the team on parentUID turns paused or
-// running through UpdateTeams. A team that is gone, stopping or ending is refused and left as it is.
-func writeTeamPaused(teamsFile, parentUID string, paused bool) (teams []model.Team, note, err error) {
+// running through updateTeams. A team that is gone, stopping or ending is refused and left as it is.
+func (g *Gateway) writeTeamPaused(teamsFile, parentUID string, paused bool) (teams []model.Team, note, err error) {
 	var refusal string
-	teams, note, err = updateTeams(teamsFile, func(list []model.Team) []model.Team {
+	teams, note, err = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		refusal = ""
 		i := teamIndex(list, parentUID)
 		switch {
@@ -482,7 +477,7 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 	}
 	now := g.now()
 	if t.State != model.TeamStopping && !agentAlive(entries, cmd.Exited, t.CoordinatorBlock) {
-		after, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+		after, _, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 			if i := teamIndex(list, uid); i >= 0 {
 				list[i].State = model.TeamStopping
 			}
@@ -497,7 +492,7 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 	}
 	switch t.State {
 	case model.TeamStopping:
-		_, note, err := updateTeams(teamsFile, func(list []model.Team) []model.Team {
+		_, note, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 			i := teamIndex(list, uid)
 			if i < 0 || list[i].State != model.TeamStopping {
 				return list
@@ -522,7 +517,7 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 }
 
 func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, agentsFile string, t model.Team, entries []model.AgentEntry, out *model.TeamsDriven) error {
-	settled, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+	settled, _, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		if i := teamIndex(list, t.ParentUID); i >= 0 {
 			settleClaims(&list[i], entries, g.now())
 		}
@@ -574,7 +569,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 	held := false
 	failed := false
 	for _, c := range candidates {
-		claimed, full, err := claimChild(teamsFile, agentsFile, cmd.Exited, t.ParentUID, c, g.now())
+		claimed, full, err := g.claimChild(teamsFile, agentsFile, cmd.Exited, t.ParentUID, c, g.now())
 		if err != nil {
 			return err
 		}
@@ -604,7 +599,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 				// The checkout cannot host any child's worktree (a detached HEAD, not git, git or ovnfs failing): pause the team instead of
 				// failing child after child. A refusal that belongs to this child alone (its branch name, a folder in its way) is its failure
 				// and the drive goes on to the next. A team that stopped or ended meanwhile is left as it is.
-				_, note, err := writeTeamPaused(teamsFile, t.ParentUID, true)
+				_, note, err := g.writeTeamPaused(teamsFile, t.ParentUID, true)
 				noteTeamWrite(out, note)
 				if err != nil {
 					if _, gone := errors.AsType[teamRefused](err); !gone {
@@ -615,7 +610,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			}
 			continue
 		}
-		if err := setChildBlock(teamsFile, t.ParentUID, c.UID, started.Entry.Block); err != nil {
+		if err := g.setChildBlock(teamsFile, t.ParentUID, c.UID, started.Entry.Block); err != nil {
 			return err
 		}
 		out.Started = append(out.Started, started.Entry)
@@ -641,8 +636,8 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 // claimChild records c as started by the team, before its agent starts, so two Panes never start the same child. claimed is false
 // when the team already has the child or the record is gone; full says the limit is reached or the team no longer runs, so no
 // other candidate can start either. A recorded start with no block is completed by forgetChild.
-func claimChild(teamsFile, agentsFile string, exited []string, uid string, c gen.IssueOut, now time.Time) (claimed, full bool, err error) {
-	_, err = UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+func (g *Gateway) claimChild(teamsFile, agentsFile string, exited []string, uid string, c gen.IssueOut, now time.Time) (claimed, full bool, err error) {
+	_, _, err = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		claimed, full = false, false
 		i := teamIndex(list, uid)
 		if i < 0 || list[i].State != model.TeamRunning {
@@ -690,7 +685,7 @@ func (g *Gateway) renewClaim(ctx context.Context, teamsFile, parentUID, childUID
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				_, _ = UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+				_, _, _ = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 					if i := teamIndex(list, parentUID); i >= 0 {
 						for j := range list[i].Children {
 							if c := &list[i].Children[j]; c.UID == childUID && c.Block == "" {
@@ -709,8 +704,8 @@ func (g *Gateway) renewClaim(ctx context.Context, teamsFile, parentUID, childUID
 	}
 }
 
-func setChildBlock(teamsFile, parentUID, childUID, block string) error {
-	_, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+func (g *Gateway) setChildBlock(teamsFile, parentUID, childUID, block string) error {
+	_, _, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		i := teamIndex(list, parentUID)
 		if i < 0 {
 			return list
@@ -728,7 +723,7 @@ func setChildBlock(teamsFile, parentUID, childUID, block string) error {
 
 func (g *Gateway) endTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, uid string, out *model.TeamsDriven) error {
 	claimed := false
-	if _, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+	if _, _, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		claimed = false
 		if i := teamIndex(list, uid); i >= 0 && list[i].State == model.TeamRunning {
 			list[i].State = model.TeamEnding
@@ -767,7 +762,7 @@ func (g *Gateway) writeEndMessage(ctx context.Context, cmd model.DriveTeams, tea
 	if err != nil || sent.Held != "" {
 		return nil //nolint:nilerr // the next drive tries again
 	}
-	_, note, err := updateTeams(teamsFile, func(list []model.Team) []model.Team {
+	_, note, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		if i := teamIndex(list, uid); i >= 0 && list[i].State == model.TeamEnding {
 			return slices.Delete(list, i, i+1)
 		}

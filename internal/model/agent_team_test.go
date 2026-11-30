@@ -277,3 +277,20 @@ func TestThePauseAnswerShowsTheNoteOfAFailedCleanUp(t *testing.T) {
 		t.Errorf("notice %q", m.Notice)
 	}
 }
+
+func TestADriveNoteIsShownBesideAFailure(t *testing.T) {
+	m := drivingModel(t)
+	m, _ = model.Update(m, model.TeamsDriven{Failures: []string{"Cannot start an agent on work#d for the team on work#a: no branch."}, Note: "Wrote the teams, but teams-sidecar.json was not cleaned up: busy."})
+	if !strings.Contains(m.Notice, "work#d") || !strings.Contains(m.Notice, "teams-sidecar.json was not cleaned up") {
+		t.Errorf("notice %q", m.Notice)
+	}
+}
+
+func TestARefusedPauseKeepsTheNoteOfAFailedCleanUp(t *testing.T) {
+	m := drivingModel(t)
+	m, _ = model.Update(m, model.TeamsDriven{})
+	m, _ = model.Update(m, model.TeamPausedSet{ParentRef: "work#a", Paused: true, Err: errors.New("the team is stopping"), Note: "Wrote the teams, but teams-sidecar.json was not cleaned up: busy."})
+	if !strings.Contains(m.Notice, "stopping") || !strings.Contains(m.Notice, "teams-sidecar.json was not cleaned up") {
+		t.Errorf("notice %q", m.Notice)
+	}
+}
