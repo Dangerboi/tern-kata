@@ -214,6 +214,43 @@ func TestAHoldEndsWhenItsWorktreeWasRemovedByHand(t *testing.T) {
 	}
 }
 
+func TestAHoldEndsWhenTheWorktreeAtItsPathIsAnotherOne(t *testing.T) {
+	g, dirs := agentGateway(t)
+	path := t.TempDir()
+	dotgit := filepath.Join(path, ".git")
+	if err := os.WriteFile(dotgit, []byte("gitdir: /repo/.git/worktrees/one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.holdWorktree(dirs.State, path); err != nil {
+		t.Fatal(err)
+	}
+	if !g.held(dirs.State, path) {
+		t.Fatal("the worktree is not held")
+	}
+	// Removed and made again outside a start of this Pane: git wrote a new `.git` file.
+	if err := os.Chtimes(dotgit, time.Now(), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if g.held(dirs.State, path) {
+		t.Error("the hold of the worktree that was removed outlived it")
+	}
+}
+
+func TestAHoldStaysWhenItsWorktreeIsMissingBecauseTheFolderAroundItIsToo(t *testing.T) {
+	g, dirs := agentGateway(t)
+	path := filepath.Join(t.TempDir(), "mount", "wt")
+	// The folder around the worktree is not there (an ovnfs mount that is down): nothing says the worktree is gone.
+	if err := g.holdWorktree(dirs.State, path); err != nil {
+		t.Fatal(err)
+	}
+	if !g.held(dirs.State, path) {
+		t.Error("a mount that is down ended the hold")
+	}
+	if _, err := os.Stat(worktreeHoldFile(dirs.State, path)); err != nil {
+		t.Errorf("the hold file went: %v", err)
+	}
+}
+
 func TestAStartThatMakesAWorktreeAtAHeldPathStartsUnheld(t *testing.T) {
 	plainRoute(t)
 	g, dirs := agentGateway(t)
