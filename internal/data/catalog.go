@@ -1,6 +1,8 @@
 package data
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -51,6 +53,20 @@ type CatalogEntry struct {
 	InstanceUID   string
 	InlineToken   string
 	TokenFile     string
+}
+
+// TokenSig is an opaque digest of the entry's token keys (token, token_env and token_file with their values), "" for an entry with none.
+// It lets the Daemons Page tell that another writer changed the token since a card opened without reading the secret or the file's path
+// into the Pane.
+func (e CatalogEntry) TokenSig() string {
+	if e.InlineToken == "" && e.TokenEnv == "" && e.TokenFile == "" {
+		return ""
+	}
+	sum := sha256.New()
+	for _, v := range []string{e.InlineToken, e.TokenEnv, e.TokenFile} {
+		fmt.Fprintf(sum, "%d:%s;", len(v), v)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // Token returns the bearer token the entry carries, chosen as kata chooses: its inline token, else the file token_file names,

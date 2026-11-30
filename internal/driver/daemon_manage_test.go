@@ -245,7 +245,7 @@ func TestChangingATokenFromVariableToInlineStartsWithAnEmptySecret(t *testing.T)
 func TestEditingADaemonWithATokenFileKeepsItsLine(t *testing.T) {
 	out := daemonsOpened(t, projectPane(t, 160, boardCard("a")))
 	load, _ := askedDaemons(out.Cmds)
-	entries := []model.DaemonEntry{{Name: "vault", Endpoint: "kata.example.com:7474", URL: "https://kata.example.com:7474", Token: true, TokenFile: true}}
+	entries := []model.DaemonEntry{{Name: "vault", Endpoint: "kata.example.com:7474", URL: "https://kata.example.com:7474", Token: true, TokenFile: true, TokenSig: "sig-file"}}
 	s := step(t, out.State, model.DaemonsLoaded{Request: load.Request, Entries: entries, ConfigPath: "/kata/config.toml"}).State
 	s = step(t, s, key("e")).State
 	if v := s.Model.DaemonForm.Values; v.Auth != model.AuthFile || v.Secret != "" || s.Model.DaemonForm.Shows(model.DaemonSecret) {
@@ -253,7 +253,63 @@ func TestEditingADaemonWithATokenFileKeepsItsLine(t *testing.T) {
 	}
 	wantText(t, "the choices", wireTextOf(t, s), "Token", "File", "Read from the file token_file names")
 	cmd, ok := askedSaveDaemon(step(t, s, key("enter")).Cmds)
-	if !ok || cmd.Old != "vault" || !cmd.KeepToken || !cmd.KeepTokenFile || cmd.Token != "" || cmd.TokenEnv != "" {
+	if !ok || cmd.Old != "vault" || !cmd.KeepToken || cmd.OpenedTokenSig != "sig-file" || cmd.Token != "" || cmd.TokenEnv != "" {
 		t.Fatalf("Enter asked %#v", cmd)
+	}
+}
+
+// A refused File save shows its reason on the card and reads the catalog again, so reopening the card shows the entry as the file
+// holds it now and a save carries the token the card then opened with.
+func TestARefusedFileSaveReadsTheCatalogAgainSoReopeningShowsTheFileAsItIs(t *testing.T) {
+	out := daemonsOpened(t, projectPane(t, 160, boardCard("a")))
+	load, _ := askedDaemons(out.Cmds)
+	opened := []model.DaemonEntry{{Name: "vault", Endpoint: "kata.example.com:7474", URL: "https://kata.example.com:7474", Token: true, TokenFile: true, TokenSig: "sig-file"}}
+	s := step(t, out.State, model.DaemonsLoaded{Request: load.Request, Entries: opened, ConfigPath: "/kata/config.toml"}).State
+	s = step(t, s, key("e")).State
+	save := step(t, s, key("enter"))
+	cmd, ok := askedSaveDaemon(save.Cmds)
+	if !ok {
+		t.Fatalf("Enter asked %#v", save.Cmds)
+	}
+	refusal := errors.New("the entry's token changed since the card opened: another writer changed it; open the card again")
+	failed := step(t, save.State, model.DaemonSaved{Request: cmd.Request, Name: "vault", Err: refusal})
+	wantShown(t, "the refusal", failed.State, "Cannot save the daemon: the entry's token changed since the card opened")
+	reload, ok := askedDaemons(failed.Cmds)
+	if !ok {
+		t.Fatalf("a refused save asked %#v, want the catalog read again", failed.Cmds)
+	}
+	now := []model.DaemonEntry{{Name: "vault", Endpoint: "kata.example.com:7474", URL: "https://kata.example.com:7474", Token: true, TokenEnv: "VAULT_TOKEN", TokenSig: "sig-env"}}
+	s = step(t, failed.State, model.DaemonsLoaded{Request: reload.Request, Entries: now, ConfigPath: "/kata/config.toml"}).State
+	s = step(t, s, key("escape")).State
+	s = step(t, s, key("e")).State
+	if f := s.Model.DaemonForm; f.Values.Auth != model.AuthEnv || f.Values.Secret != "VAULT_TOKEN" || f.TokenSig != "sig-env" {
+		t.Fatalf("the reopened card holds %+v, want the environment variable the file has", f)
+	}
+	again, ok := askedSaveDaemon(step(t, s, key("enter")).Cmds)
+	if !ok || again.OpenedTokenSig != "sig-env" || again.TokenEnv != "VAULT_TOKEN" {
+		t.Errorf("the second save asked %#v", again)
+	}
+}
+
+// Every path that keeps the entry's token carries the digest the card opened with, so the save can refuse a token it never showed.
+func TestEveryKeepTokenPathCarriesTheOpenedTokenDigest(t *testing.T) {
+	out := daemonsOpened(t, projectPane(t, 160, boardCard("a")))
+	load, _ := askedDaemons(out.Cmds)
+	entries := []model.DaemonEntry{
+		{Name: "inline", Endpoint: "a.example", URL: "https://a.example", Token: true, InlineToken: true, TokenSig: "sig-inline"},
+		{Name: "file", Endpoint: "b.example", URL: "https://b.example", Token: true, TokenFile: true, TokenSig: "sig-file"},
+	}
+	base := step(t, out.State, model.DaemonsLoaded{Request: load.Request, Entries: entries, ConfigPath: "/kata/config.toml"}).State
+
+	inline := step(t, base, key("e")).State
+	inline = step(t, step(t, step(t, inline, key("tab")).State, key("tab")).State, key("tab")).State // Token
+	if got, _ := askedSaveDaemon(step(t, inline, key("enter")).Cmds); !got.KeepToken || got.OpenedTokenSig != "sig-inline" {
+		t.Errorf("Inline with the field empty asked %#v", got)
+	}
+
+	local := step(t, step(t, base, key("j")).State, key("e")).State
+	local = step(t, step(t, local, key("tab")).State, key("space")).State // Runs: Local
+	if got, _ := askedSaveDaemon(step(t, local, key("enter")).Cmds); !got.Local || !got.KeepToken || got.OpenedTokenSig != "sig-file" {
+		t.Errorf("Local over a File entry asked %#v", got)
 	}
 }

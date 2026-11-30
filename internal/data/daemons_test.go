@@ -269,8 +269,8 @@ func TestGatewayDaemonsListsTheCatalogInKataTuisColumns(t *testing.T) {
 	want := []model.DaemonEntry{
 		{Name: "mine", Endpoint: "local", Local: true},
 		{Name: "alpha", Endpoint: strings.TrimPrefix(alpha.URL, "http://"), AllowInsecure: true, URL: alpha.URL},
-		{Name: "beta", Endpoint: "kata.example.com:7474", Token: true, Current: true, URL: "https://kata.example.com:7474/base", TokenEnv: "BETA_TOKEN"},
-		{Name: "inline", Endpoint: "inline.example.com", Token: true, URL: "https://inline.example.com", InlineToken: true},
+		{Name: "beta", Endpoint: "kata.example.com:7474", Token: true, Current: true, URL: "https://kata.example.com:7474/base", TokenEnv: "BETA_TOKEN", TokenSig: CatalogEntry{TokenEnv: "BETA_TOKEN"}.TokenSig()},
+		{Name: "inline", Endpoint: "inline.example.com", Token: true, URL: "https://inline.example.com", InlineToken: true, TokenSig: CatalogEntry{InlineToken: "secret"}.TokenSig()},
 	}
 	if got.Err != nil || got.Request != 4 || !slices.Equal(got.Entries, want) || got.ConfigPath != filepath.Join(home, "config.toml") {
 		t.Fatalf("daemons %+v, want %+v from %s", got, want, filepath.Join(home, "config.toml"))
