@@ -233,7 +233,11 @@ func updateConfig(m Model, msg Msg) (Model, []Cmd, bool) {
 	if msg, ok := msg.(DocbankProbeLoaded); ok {
 		if m.ConfigPage.probes.IsCurrent(msg.Request) {
 			m.ConfigPage.probe = msg.Line
-			m.ConfigPage.setFiles(m.Embeddings, m.ConfigPage.Files)
+			// The answer may come before the rows, or after a failed read of them; it is kept, and setFiles puts it on the
+			// Docbank row once there are rows. It never makes a row of its own.
+			if len(m.ConfigPage.Files) > 0 {
+				m.ConfigPage.setFiles(m.Embeddings, m.ConfigPage.Files)
+			}
 		}
 		return m, nil, true
 	}
@@ -577,8 +581,15 @@ func docbankSwitched(m Model, msg DocbankSwitched) (Model, []Cmd) {
 		text, failed = Cannot("switch", "Docbank", msg.Err), true
 	}
 	if msg.Err == nil {
-		// The switch restarted the daemon: a restart the status owed is gone.
-		cmds = append(cmds, askEmbeddings(&m, 0), askDocbankProbe(&m))
+		// The switch restarted the daemon: a restart the status owed is gone, and the old probe line describes the old setup.
+		c.probe = ""
+		cmds = append(cmds, askEmbeddings(&m, 0))
+		if m.OnConfig() {
+			cmds = append(cmds, askDocbankProbe(&m))
+		}
+		if len(c.Files) > 0 {
+			c.setFiles(m.Embeddings, c.Files)
+		}
 	}
 	if !m.OnConfig() {
 		if failed {

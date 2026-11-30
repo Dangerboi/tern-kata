@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -19,9 +20,10 @@ const (
 	docbankProbeBudget = 7 * time.Second
 )
 
-// loadDocbankProbe asks the default kata daemon, the one whose config.toml the Docbank row describes and not the daemon the Pane
-// is switched to, whether Docbank answers and accepts the daemon's key. It runs apart from LoadConfigFiles, so a slow Docbank never
-// holds the Page's rows. An answer with no Line adds nothing to the row.
+// loadDocbankProbe asks the default local kata daemon, the one whose config.toml the Docbank row describes and not the daemon the
+// Pane is switched to, whether Docbank answers and accepts the daemon's key. kata's discovery picks that daemon only when nothing
+// selects another (see defaultDaemonSelected); otherwise no daemon is asked and the row adds nothing. It runs apart from
+// LoadConfigFiles, so a slow Docbank never holds the Page's rows. An answer with no Line adds nothing to the row.
 func (g *Gateway) loadDocbankProbe(ctx context.Context, cmd model.LoadDocbankProbe) model.Msg {
 	ctx, cancel := context.WithTimeout(ctx, docbankProbeBudget)
 	defer cancel()
@@ -29,7 +31,7 @@ func (g *Gateway) loadDocbankProbe(ctx context.Context, cmd model.LoadDocbankPro
 }
 
 func (g *Gateway) docbankProbeLine(ctx context.Context) string {
-	if g.defaultLocate == nil {
+	if g.defaultLocate == nil || !g.defaultDaemonSelected(ctx) {
 		return ""
 	}
 	c, err := connectLocated(ctx, g.defaultLocate, "")
@@ -49,8 +51,22 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 	return docbankProbeWords(response.JSON200.Reachable, response.JSON200.KeyAccepted, response.JSON200.HTTPStatus)
 }
 
+// defaultDaemonSelected says kata's discovery, run from the Pane's working directory with no switch, lands on the home's default
+// local daemon: no KATA_SERVER, no .kata.local.toml pin, and no active_daemon naming a remote or a local profile. Discovery then
+// yields the daemon whose config.toml the Docbank row reads; kata's public client has no way to ask for that daemon alone. A
+// catalog that cannot be read decides nothing here, so it counts as not selected.
+func (g *Gateway) defaultDaemonSelected(ctx context.Context) bool {
+	if os.Getenv("KATA_SERVER") != "" {
+		return false
+	}
+	catalog, catalogErr := ReadCatalog()
+	name, _, pinURL, err := resolveCatalogEntry(ctx, g.deadline, "", catalog, catalogErr, "")
+	return err == nil && name == "" && pinURL == ""
+}
+
 // docbankProbeWords words kata's probe answer: Docbank answered and took the key, answered and refused it (401 or 403), answered
-// with another status, or did not answer.
+// with another status, did not answer, or something answered at the url that was not Docbank (reachable, no key accepted and no
+// status: the case kata doctor words as "Something answered at the [docbank] url, but not as Docbank").
 func docbankProbeWords(reachable, keyAccepted bool, status *int64) string {
 	switch {
 	case !reachable:
@@ -58,7 +74,7 @@ func docbankProbeWords(reachable, keyAccepted bool, status *int64) string {
 	case keyAccepted:
 		return "Docbank answers and accepts the key"
 	case status == nil:
-		return "Docbank answers but does not accept the key"
+		return "Something answers at the Docbank url, but not as Docbank"
 	case *status == http.StatusUnauthorized || *status == http.StatusForbidden:
 		return "Docbank refuses the key (HTTP " + strconv.FormatInt(*status, 10) + ")"
 	}

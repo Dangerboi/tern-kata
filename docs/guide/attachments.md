@@ -84,15 +84,16 @@ The Config Page (`Shift+K`) has a Docbank row after `agent.toml`. It reads the `
 - `Pinned to <url> by tern-kata's old setup: …` (kata does not start it): see the next section;
 - the error of the reader, when the file cannot be read.
 
-On a default daemon of kata v0.24.0 or newer the row adds a line under that, from kata's Docbank probe (one read-only request the daemon makes to Docbank):
+On a default daemon of kata v0.24.0 or newer the row adds a line under that, from kata's Docbank probe (one read-only request the daemon makes to Docbank). It is one of:
 
 - `Docbank answers and accepts the key`;
 - `Docbank refuses the key (HTTP 401)` (or 403);
 - `Docbank is not reachable`;
 - `Docbank answered HTTP <status>` for any other status Docbank gave;
+- `Something answers at the Docbank url, but not as Docbank` (the words of `kata doctor`: something answered, but not as Docbank, so check that the `[docbank]` url points at Docbank);
 - `key does not resolve: kata cannot read its Docbank API key`.
 
-The probe runs after the Page has listed its rows, so the line appears a moment later and a slow Docbank never holds the Page; the daemon gives Docbank 5 seconds and tern-kata waits 7 for the daemon. The line is left out for a daemon older than v0.24.0, a daemon with no `[docbank]` key source or with `local = true`, an account that is not the daemon's owner, a daemon that cannot be reached, and any other answer. Leaving and reopening the Page, and a Docbank switch, ask again.
+The probe runs after the Page has listed its rows, so the line appears a moment later and a slow Docbank never holds the Page; the daemon gives Docbank 5 seconds and tern-kata waits 7 for the daemon. The line is left out for a daemon older than v0.24.0, a daemon with no `[docbank]` key source or with `local = true`, an account that is not the daemon's owner, a daemon that cannot be reached, and any other answer. It is also left out when kata would reach another daemon than the default local one from where tern-kata runs: `KATA_SERVER` is set, a `.kata.local.toml` pin applies, or `active_daemon` names a remote or a local profile; the row still describes the default daemon's `config.toml`. Leaving and reopening the Page ask again; a successful Docbank switch clears the line and asks again.
 
 **Telemetry.** Docbank reports usage unless its daemon's environment sets `DOCBANK_TELEMETRY_ENABLED=0`.
 

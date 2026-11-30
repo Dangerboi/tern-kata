@@ -12,7 +12,15 @@ import (
 // status of 0 closes the connection instead).
 func probeLine(t *testing.T, version string, status int, body string) (line string, asked bool) {
 	t.Helper()
-	server := startKata(t, version)
+	return probeLineOn(t, "", "", version, status, body)
+}
+
+// probeLineOn is probeLine in a Pane whose KATA_HOME holds config (empty: no config.toml) and whose KATA_SERVER is server.
+func probeLineOn(t *testing.T, config, server, version string, status int, body string) (line string, asked bool) {
+	t.Helper()
+	t.Setenv("KATA_HOME", catalogHome(t, config))
+	t.Setenv("KATA_SERVER", server)
+	kata := startKata(t, version)
 	hook := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != "/api/v1/docbank/probe" {
 			return false
@@ -23,8 +31,8 @@ func probeLine(t *testing.T, version string, status int, body string) (line stri
 		_, _ = w.Write([]byte(body))
 		return true
 	}
-	server.intercept.Store(&hook)
-	g := NewGateway(newLocator(server.target()).locate)
+	kata.intercept.Store(&hook)
+	g := NewGateway(newLocator(kata.target()).locate)
 	got := as[model.DocbankProbeLoaded](t, run(t, g, model.LoadDocbankProbe{Request: 7}))
 	if got.Request != 7 {
 		t.Errorf("request %d, want 7", got.Request)
@@ -38,6 +46,7 @@ func TestDocbankProbeSaysWhetherDocbankAnswersAndAcceptsTheKey(t *testing.T) {
 		body   string
 		want   string
 	}{
+		"not Docbank":      {200, `{"reachable":true,"key_accepted":false}`, "Something answers at the Docbank url, but not as Docbank"},
 		"working":          {200, `{"reachable":true,"key_accepted":true}`, "Docbank answers and accepts the key"},
 		"refused key":      {200, `{"reachable":true,"key_accepted":false,"http_status":401}`, "Docbank refuses the key (HTTP 401)"},
 		"forbidden key":    {200, `{"reachable":true,"key_accepted":false,"http_status":403}`, "Docbank refuses the key (HTTP 403)"},
@@ -54,6 +63,29 @@ func TestDocbankProbeSaysWhetherDocbankAnswersAndAcceptsTheKey(t *testing.T) {
 	}
 }
 
+func TestDocbankProbeIsNotAskedWhenKataWouldReachAnotherDaemonThanTheHomesDefaultOne(t *testing.T) {
+	const working = `{"reachable":true,"key_accepted":true}`
+	for name, tc := range map[string]struct{ config, server string }{
+		"KATA_SERVER set":         {"", "http://127.0.0.1:1"},
+		"active_daemon a remote":  {"active_daemon = \"work\"\n[[daemon]]\nname = \"work\"\nurl = \"https://kata.example\"\n", ""},
+		"active_daemon a profile": {"active_daemon = \"side\"\n[[daemon]]\nname = \"side\"\nlocal = true\nhome = \"/elsewhere/.kata\"\ninstance_uid = \"01HZZZZZZZZZZZZZZZZZZZZZZZ\"\n", ""},
+		"unreadable config.toml":  {"active_daemon = \n", ""},
+	} {
+		line, asked := probeLineOn(t, tc.config, tc.server, "v0.24.0", 200, working)
+		if asked || line != "" {
+			t.Errorf("%s: asked %v, line %q, want no ask and no line", name, asked, line)
+		}
+	}
+}
+
+func TestDocbankProbeIsAskedWhenActiveDaemonIsAPlainLocalEntry(t *testing.T) {
+	config := "active_daemon = \"mine\"\n[[daemon]]\nname = \"mine\"\nlocal = true\n"
+	line, asked := probeLineOn(t, config, "", "v0.24.0", 200, `{"reachable":true,"key_accepted":true}`)
+	if !asked || line != "Docbank answers and accepts the key" {
+		t.Errorf("asked %v, line %q, want the default local daemon asked", asked, line)
+	}
+}
+
 func TestDocbankProbeIsNotAskedOfADaemonOlderThanTheProbe(t *testing.T) {
 	line, asked := probeLine(t, "v0.23.0", 200, `{"reachable":true,"key_accepted":true}`)
 	if asked || line != "" {
@@ -62,6 +94,8 @@ func TestDocbankProbeIsNotAskedOfADaemonOlderThanTheProbe(t *testing.T) {
 }
 
 func TestDocbankProbeAddsNothingWhenTheDaemonCannotBeReached(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_SERVER", "")
 	locate := newLocator(Target{})
 	down := errors.New("no daemon")
 	locate.err.Store(&down)

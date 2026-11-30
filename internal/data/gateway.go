@@ -26,8 +26,9 @@ import (
 // again when the daemon cannot be reached.
 type Gateway struct {
 	locate Locator
-	// defaultLocate is the locator the Gateway was made with, which a daemon switch does not replace: it finds the default daemon the
-	// Config Page's Docbank row describes.
+	// defaultLocate is the locator the Gateway was made with, which a daemon switch does not replace. kata's discovery, which it is
+	// in production, picks KATA_SERVER, a pin or active_daemon before the default local daemon the Config Page's Docbank row
+	// describes, so a caller uses it for that daemon only after checking none of those is set (defaultDaemonSelected).
 	defaultLocate Locator
 	// host is this machine's host name, which the Attachment migration compares old pointers against; empty when unreadable.
 	host     string
