@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -45,6 +46,14 @@ func (f *restartFixture) logged(t *testing.T, suffix string) string {
 		t.Fatalf("kata did not run: %v", err)
 	}
 	return string(raw)
+}
+
+// setRestartTiming sets the restart wait's poll and budget for the test and restores the values it found.
+func setRestartTiming(t *testing.T, poll, wait time.Duration) {
+	t.Helper()
+	savedPoll, savedWait := restartPoll, restartWait
+	restartPoll, restartWait = poll, wait
+	t.Cleanup(func() { restartPoll, restartWait = savedPoll, savedWait })
 }
 
 func TestRestartDaemonRunsDaemonRestartWithTheDaemonsHome(t *testing.T) {
@@ -230,8 +239,7 @@ func TestAStatusReadAnsweredWithAnErrorEnvelopeAfterTheRestartCarriesKatasMessag
 // The old daemon keeps serving for a while after the restart's 202. The connection made again afterwards must read the version of
 // the daemon that replaced it, not cache the old one's.
 func TestRestartThroughTheRouteWaitsForTheOldDaemonToBeReplacedBeforeReconnecting(t *testing.T) {
-	restartPoll = time.Millisecond
-	t.Cleanup(func() { restartPoll = 250 * time.Millisecond })
+	setRestartTiming(t, time.Millisecond, restartWait)
 	server := startKata(t, "0.24.0")
 	var reads atomic.Int32
 	var accepted atomic.Bool
@@ -243,7 +251,7 @@ func TestRestartThroughTheRouteWaitsForTheOldDaemonToBeReplacedBeforeReconnectin
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
 			return true
-		case r.URL.Path == "/api/v1/instance" && accepted.Load() && reads.Add(1) == 3:
+		case r.URL.Path == "/api/v1/health" && accepted.Load() && reads.Add(1) == 3:
 			server.replace("0.25.0")
 		}
 		return false
@@ -266,8 +274,7 @@ func TestRestartThroughTheRouteWaitsForTheOldDaemonToBeReplacedBeforeReconnectin
 
 // A daemon that is gone after the 202 ends the wait too: the next connection is made to whatever answers then.
 func TestRestartThroughTheRouteReconnectsOnceTheOldDaemonIsGone(t *testing.T) {
-	restartPoll = time.Millisecond
-	t.Cleanup(func() { restartPoll = 250 * time.Millisecond })
+	setRestartTiming(t, time.Millisecond, restartWait)
 	old := startKata(t, "0.24.0")
 	next := startKata(t, "0.25.0")
 	locate := newLocator(old.target())
@@ -300,8 +307,7 @@ func TestRestartThroughTheRouteReconnectsOnceTheOldDaemonIsGone(t *testing.T) {
 
 // A daemon still the old one when the wait runs out fails the restart instead of handing back its connection.
 func TestRestartThroughTheRouteFailsWhenTheDaemonIsNeverReplaced(t *testing.T) {
-	restartPoll, restartWait = time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { restartPoll, restartWait = 250*time.Millisecond, 30*time.Second })
+	setRestartTiming(t, time.Millisecond, 50*time.Millisecond)
 	server := startKata(t, "0.24.0")
 	hook := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != "/api/v1/embeddings/local/restart" || r.Method != http.MethodPost {
@@ -317,5 +323,207 @@ func TestRestartThroughTheRouteFailsWhenTheDaemonIsNeverReplaced(t *testing.T) {
 	done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true}))
 	if done.Err == nil || !strings.Contains(done.Err.Error(), "did not restart") {
 		t.Errorf("error %v, want that the daemon did not restart in time", done.Err)
+	}
+}
+
+// kata keeps its instance uid across a restart and the replacement answers at the same address. The wait still ends, by the start
+// time health reports, which is all that tells the two daemons apart.
+func TestRestartThroughTheRouteEndsWhenOnlyTheStartTimeChanges(t *testing.T) {
+	setRestartTiming(t, time.Millisecond, 5*time.Second)
+	server := startKata(t, "0.24.0")
+	g := newGateway(t, newLocator(server.target()))
+	workspace := t.TempDir()
+	c, err := g.client(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := func() string {
+		instance, err := c.InstanceWithResponse(t.Context())
+		if err != nil || instance.JSON200 == nil {
+			t.Fatalf("instance read: %v", err)
+		}
+		return instance.JSON200.InstanceUID
+	}
+	before := uid()
+	var healthReads atomic.Int32
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == "/api/v1/health" && healthReads.Add(1) == 4:
+			server.replace("0.25.0")
+		case r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+			return true
+		}
+		return false
+	}
+	server.intercept.Store(&hook)
+	if done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: workspace, Route: true})); done.Err != nil {
+		t.Fatalf("restart answered %v, want success", done.Err)
+	}
+	if after := uid(); after != before {
+		t.Fatalf("the fake changed the instance uid from %s to %s; kata's never changes", before, after)
+	}
+	c, err = g.client(t.Context(), workspace)
+	if err != nil || c.daemonVersion() != "v0.25.0" {
+		t.Errorf("connection %v after the restart, want one on v0.25.0 (error %v)", c, err)
+	}
+}
+
+// With the old daemon's start time unreadable, only a daemon that went away ends the wait: one that stays and answers differently
+// is not taken for a replacement.
+func TestRestartThroughTheRouteWithAnUnreadableOldIdentityWaitsForTheDaemonToGo(t *testing.T) {
+	setRestartTiming(t, time.Millisecond, 200*time.Millisecond)
+	server := startKata(t, "0.24.0")
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/health" && r.Method == http.MethodGet && server.restarts.Load() == 0:
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 500, "error": map[string]any{"code": "x", "message": "busy"}})
+			return true
+		case r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost:
+			server.replace("0.25.0")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+			return true
+		}
+		return false
+	}
+	server.intercept.Store(&hook)
+	g := newGateway(t, newLocator(server.target()))
+	done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true}))
+	if done.Err == nil || !strings.Contains(done.Err.Error(), "did not restart") {
+		t.Errorf("error %v, want that the daemon did not restart in time: with no old identity a changed answer is not a replacement", done.Err)
+	}
+
+	// The same daemon going away does end the wait.
+	old := startKata(t, "0.24.0")
+	next := startKata(t, "0.25.0")
+	locate := newLocator(old.target())
+	gone := func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == "/api/v1/health" && r.Method == http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 500, "error": map[string]any{"code": "x", "message": "busy"}})
+			return true
+		case r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost:
+			locate.target.Store(&Target{Client: next.target().Client})
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+			go old.Server.Close()
+			return true
+		}
+		return false
+	}
+	old.intercept.Store(&gone)
+	setRestartTiming(t, time.Millisecond, 5*time.Second)
+	g = newGateway(t, locate)
+	if done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true})); done.Err != nil {
+		t.Errorf("restart answered %v after the old daemon went away, want success", done.Err)
+	}
+}
+
+// The restart's wait is as long as the run of `kata daemon restart`, which also covers kata's start lock, startup check and
+// migrations.
+func TestRestartThroughTheRouteAllowsAsLongAsRunningKata(t *testing.T) {
+	if restartWait != kataRunTimeout {
+		t.Errorf("wait %s, want the run's %s", restartWait, kataRunTimeout)
+	}
+}
+
+// A stream that drops and subscribes again, after the daemon was replaced by one without the restart route, finds the older
+// release, and the restart that asked for the route runs `kata daemon restart` instead.
+func TestARestartAfterTheStreamResubscribedToAnOlderDaemonRunsKata(t *testing.T) {
+	f := newRestartFixture(t, false, "exit 0\n")
+	server := startKata(t, "0.24.0")
+	var posts atomic.Int32
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost {
+			posts.Add(1)
+		}
+		return false
+	}
+	server.intercept.Store(&hook)
+	f.g = newGateway(t, newLocator(server.target()))
+	workspace, _ := project(t, f.g, "demo")
+
+	first, _ := stream(t, f.g, model.Subscribe{Workspace: workspace, Generation: 1})
+	as[model.StreamOpened](t, receive(t, first))
+	if !f.g.daemonAtLeast(t.Context(), workspace, restartRouteFloor) {
+		t.Fatal("the daemon is not new enough before it is replaced")
+	}
+	server.replace("0.23.0")
+	second, _ := stream(t, f.g, model.Subscribe{Workspace: workspace, Generation: 2})
+	if read := as[model.DaemonVersionRead](t, receive(t, second)); read.Generation != 2 || read.Version != "v0.23.0" {
+		t.Fatalf("version read %+v, want v0.23.0 for generation 2", read)
+	}
+	if done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: workspace, Route: true})); done.Err != nil {
+		t.Fatal(done.Err)
+	}
+	if got := f.logged(t, ".args"); got != "daemon restart\n" || posts.Load() != 0 {
+		t.Errorf("kata ran with %q after %d route POSTs, want `daemon restart` and no route", got, posts.Load())
+	}
+}
+
+// A version read that fails for any reason but a release the Pane cannot use leaves the cached connection alone, and reaches the
+// caller in the words the Pane shows; a release below what tern-kata supports drops it.
+func TestRefreshVersionDropsTheConnectionOnlyForAReleaseItCannotUse(t *testing.T) {
+	server := startKata(t, "0.24.0")
+	var fail atomic.Int32
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/ping" || fail.Load() == 0 {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 503, "error": map[string]any{"code": "unavailable", "message": "still starting"}})
+		return true
+	}
+	server.intercept.Store(&hook)
+	g := newGateway(t, newLocator(server.target()))
+	workspace := t.TempDir()
+	c, err := g.client(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := func() bool {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.clients[workspace] == c
+	}
+
+	fail.Store(1)
+	if _, _, err := g.refreshVersion(t.Context(), workspace, c); err == nil || err.Error() != "still starting" || !cached() {
+		t.Errorf("a 503 gave %v (cached %t), want kata's message and the connection kept", err, cached())
+	}
+	fail.Store(0)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := g.refreshVersion(cancelled, workspace, c); err == nil || !cached() {
+		t.Errorf("a cancelled read gave %v (cached %t), want an error and the connection kept", err, cached())
+	}
+	server.replace("0.1.0")
+	if _, _, err := g.refreshVersion(t.Context(), workspace, c); err == nil || !strings.Contains(err.Error(), "too old") || cached() {
+		t.Errorf("a release below the floor gave %v (cached %t), want that it is too old and the connection dropped", err, cached())
+	}
+}
+
+// The once-a-minute check reads the daemon's version through the connection, so the connection and the model both hold what it
+// found.
+func TestTheMinuteVersionCheckUpdatesTheConnectionToo(t *testing.T) {
+	server := startKata(t, "0.24.0")
+	g := newGateway(t, newLocator(server.target()))
+	workspace := t.TempDir()
+	c, err := g.client(t.Context(), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.replace("0.23.0")
+	if got := g.daemonVersion(t.Context(), workspace); got != "v0.23.0" || c.daemonVersion() != "v0.23.0" {
+		t.Errorf("check read %q and the connection holds %q, want v0.23.0 in both", got, c.daemonVersion())
 	}
 }

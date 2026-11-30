@@ -36,13 +36,18 @@ type kataServer struct {
 	handler http.Handler
 	// intercept, when set, sees every request first; one that answers it returns true.
 	intercept atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
-	// replacement, once replace has run, is the version ping answers with and the suffix added to the instance uid: a daemon
-	// replaced at the same address.
+	// replacement, once replace has run, is the version ping answers with: a daemon replaced at the same address.
 	replacement atomic.Pointer[string]
+	// restarts counts replace calls; each moves the start time health reports on by a second.
+	restarts atomic.Int32
 }
 
-// replace makes the server answer as another daemon: ping reports version and the instance uid changes.
-func (s *kataServer) replace(version string) { s.replacement.Store(&version) }
+// replace makes the server answer as another daemon, as kata does after a restart: ping reports version and health a later start
+// time. The instance uid stays the same, as kata's does for the life of its database.
+func (s *kataServer) replace(version string) {
+	s.replacement.Store(&version)
+	s.restarts.Add(1)
+}
 
 func startKata(t testing.TB, version string) *kataServer {
 	t.Helper()
@@ -71,6 +76,9 @@ func serve(t testing.TB, service http.Handler, version string) *kataServer {
 	t.Helper()
 	srv := &kataServer{handler: service}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hook := srv.intercept.Load(); hook != nil && (*hook)(w, r) {
+			return
+		}
 		replacement := srv.replacement.Load()
 		if r.URL.Path == "/api/v1/ping" {
 			shown := version
@@ -81,19 +89,16 @@ func serve(t testing.TB, service http.Handler, version string) *kataServer {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": shown})
 			return
 		}
-		if r.URL.Path == "/api/v1/instance" && r.Method == http.MethodGet && replacement != nil {
+		if r.URL.Path == "/api/v1/health" && r.Method == http.MethodGet {
 			recorder := httptest.NewRecorder()
 			service.ServeHTTP(recorder, r)
 			var body map[string]any
 			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err == nil {
-				body["instance_uid"] = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+				body["started_at"] = time.Date(2026, 1, 1, 0, 0, int(srv.restarts.Load()), 0, time.UTC)
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(body)
 				return
 			}
-		}
-		if hook := srv.intercept.Load(); hook != nil && (*hook)(w, r) {
-			return
 		}
 		service.ServeHTTP(w, r)
 	})
@@ -2200,6 +2205,9 @@ func TestGatewayReadsTheDaemonVersionAgainWhenTheStreamSubscribes(t *testing.T) 
 	kata.replace("0.23.0")
 
 	messages, _ := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 1})
+	if read := as[model.DaemonVersionRead](t, receive(t, messages)); read.Generation != 1 || read.Version != "v0.23.0" {
+		t.Fatalf("version read %+v, want v0.23.0 for generation 1", read)
+	}
 	if opened := as[model.StreamOpened](t, receive(t, messages)); opened.Generation != 1 {
 		t.Fatalf("opened %+v", opened)
 	}

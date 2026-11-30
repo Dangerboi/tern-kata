@@ -2,6 +2,7 @@ package data
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,7 +64,7 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 				Checkout: "/work/my demo/it's $HOME `x`"}
 			spans := codeSpans(AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, false))
 			for _, want := range []string{wt.Path, wt.Branch, wt.Upstream, wt.Checkout} {
-				if !containsString(spans, want) {
+				if !slices.Contains(spans, want) {
 					t.Errorf("no code span holds %q exactly; spans %q", want, spans)
 				}
 			}
@@ -115,13 +116,4 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 			}
 		})
 	}
-}
-
-func containsString(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

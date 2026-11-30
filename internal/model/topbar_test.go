@@ -80,3 +80,15 @@ func TestDaemonFactsAndWhereTheCountsShow(t *testing.T) {
 		t.Fatal("counts shown with nothing to count")
 	}
 }
+
+// A subscription that finds another daemon version than the connection held puts it in the top bar and the date gate at once, for
+// the subscription the Pane is on only.
+func TestADaemonVersionReadByTheStreamReplacesTheOneShown(t *testing.T) {
+	m := model.Model{LiveState: model.LiveState{StreamGeneration: 2}, Daemon: model.Daemon{Kind: model.DaemonLocal, Version: "v0.24.0"}}
+	if m, _ = model.Update(m, model.DaemonVersionRead{Generation: 1, Version: "v0.23.0"}); m.Daemon.Version != "v0.24.0" {
+		t.Errorf("version %q after a read for a replaced subscription, want v0.24.0", m.Daemon.Version)
+	}
+	if m, _ = model.Update(m, model.DaemonVersionRead{Generation: 2, Version: "v0.23.0"}); m.Daemon.Version != "v0.23.0" {
+		t.Errorf("version %q after the current subscription's read, want v0.23.0", m.Daemon.Version)
+	}
+}
