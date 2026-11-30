@@ -109,8 +109,9 @@ func readVersion(ctx context.Context, c *client.Client) (string, error) {
 }
 
 // refreshVersion pings the daemon again and keeps the release it answers with, so a daemon replaced by another version while the
-// connection stayed cached stops getting requests only the old one understood. It reports the release now held. A versionRefused error means the daemon runs a release the Pane cannot use, and the caller drops the
-// connection; any other error says nothing about the connection, which keeps the release it had.
+// connection stayed cached stops getting requests only the old one understood. It reports the release now held. A versionRefused
+// error means the daemon runs a release the Pane cannot use, and the caller drops the connection; any other error says nothing about
+// the connection, which keeps the release it had.
 func (c *Client) refreshVersion(ctx context.Context) (string, error) {
 	normalized, err := readVersion(ctx, c.Client)
 	if err != nil {

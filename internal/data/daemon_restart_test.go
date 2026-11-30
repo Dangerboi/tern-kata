@@ -51,9 +51,9 @@ func (f *restartFixture) logged(t *testing.T, suffix string) string {
 // setRestartTiming sets the restart wait's poll and budget for the test and restores the values it found.
 func setRestartTiming(t *testing.T, poll, wait time.Duration) {
 	t.Helper()
-	savedPoll, savedWait := restartPoll, restartWait
-	restartPoll, restartWait = poll, wait
-	t.Cleanup(func() { restartPoll, restartWait = savedPoll, savedWait })
+	savedPoll, savedStatus, savedWait := restartPoll, restartStatusPoll, restartWait
+	restartPoll, restartStatusPoll, restartWait = poll, poll, wait
+	t.Cleanup(func() { restartPoll, restartStatusPoll, restartWait = savedPoll, savedStatus, savedWait })
 }
 
 func TestRestartDaemonRunsDaemonRestartWithTheDaemonsHome(t *testing.T) {
@@ -559,5 +559,39 @@ func TestRestartThroughTheRouteEndsWithKatasReasonWhenItsHelperFails(t *testing.
 	}
 	if time.Since(start) > 30*time.Second {
 		t.Error("the wait ran out its budget")
+	}
+}
+
+// The status is read far less often than the health: kata inspects the local embedding set-up on every status read.
+func TestRestartThroughTheRouteReadsTheStatusLessOftenThanTheHealth(t *testing.T) {
+	setRestartTiming(t, time.Millisecond, time.Minute)
+	restartStatusPoll = time.Hour
+	server := startKata(t, "0.24.0")
+	g := newGateway(t, newLocator(server.target()))
+	workspace := t.TempDir()
+	if _, err := g.client(t.Context(), workspace); err != nil {
+		t.Fatal(err)
+	}
+	var healthReads, statusReads atomic.Int32
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == "/api/v1/health" && healthReads.Add(1) == 40:
+			server.replace("0.25.0")
+		case r.URL.Path == "/api/v1/embeddings/local" && r.Method == http.MethodGet:
+			statusReads.Add(1)
+		case r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+			return true
+		}
+		return false
+	}
+	server.intercept.Store(&hook)
+	if done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: workspace, Route: true})); done.Err != nil {
+		t.Fatalf("restart answered %v, want success", done.Err)
+	}
+	if got := statusReads.Load(); got != 1 {
+		t.Errorf("%d status reads over %d health reads, want one", got, healthReads.Load())
 	}
 }

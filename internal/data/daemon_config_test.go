@@ -179,6 +179,9 @@ func TestRenamingTheActiveEntryIsRefusedAndWritesNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `active_daemon "lab" is not in daemon catalog`) {
 		t.Fatalf("err %v", err)
 	}
+	if strings.Contains(err.Error(), path) {
+		t.Errorf("err %v names the config file's path", err)
+	}
 	if configText(t, path) != sampleConfig {
 		t.Error("a refused edit changed the file")
 	}

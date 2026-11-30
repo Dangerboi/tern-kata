@@ -112,6 +112,11 @@ var restartWait = kataRunTimeout
 // restartPoll is the pause between the reads that watch for the replacement. A var so tests can shorten it.
 var restartPoll = 250 * time.Millisecond
 
+// restartStatusPoll is the pause between reads of the embeddings status that look for a failed helper. The read costs the old daemon
+// more than a health read (kata inspects the local embedding set-up each time), so it is made as often as the Pane's own status
+// poll, not as often as the health read. A var so tests can shorten it.
+var restartStatusPoll = 2 * time.Second
+
 // bootTime is when the daemon started, as its health answer says, empty when it cannot be read. kata keeps its instance uid and
 // its pid across a restart (the daemon re-executes itself), so only the start time tells a replacement from the daemon it replaced.
 func bootTime(ctx context.Context, c *Client) string {
@@ -128,6 +133,7 @@ func bootTime(ctx context.Context, c *Client) string {
 // replaced at the same address. A daemon that stops answering in time is hung, not gone. With no old start time only a daemon that
 // went away ends the wait. The wait running out is an error.
 func waitForReplacement(ctx context.Context, c *Client, old string, deadline time.Time) error {
+	var statusAt time.Time
 	for {
 		readCtx, cancel := context.WithDeadline(ctx, deadline)
 		health, err := c.HealthWithResponse(readCtx)
@@ -140,8 +146,11 @@ func waitForReplacement(ctx context.Context, c *Client, old string, deadline tim
 		case err == nil && health.JSON200 != nil && old != "" && health.JSON200.StartedAt.UTC().Format(time.RFC3339Nano) != old:
 			return nil
 		}
-		if err := restartHelperFailure(ctx, c, deadline); err != nil {
-			return err
+		if now := time.Now(); !now.Before(statusAt) {
+			statusAt = now.Add(restartStatusPoll)
+			if err := restartHelperFailure(ctx, c, deadline); err != nil {
+				return err
+			}
 		}
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("the kata daemon did not restart within %s", restartWait)
