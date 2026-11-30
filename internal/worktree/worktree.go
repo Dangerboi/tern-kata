@@ -107,7 +107,8 @@ type Result struct {
 	// was made from, "" when ovnfs could not say. The merge lands in the ovnfs checkout and `ovnfs land` takes it on to the folder.
 	OvnfsName, OvnfsFolder string
 	// Refusal is why no start may use the worktree, "" when one may: Find sets it for the Issue's ovnfs checkout that a Pane without
-	// ovnfs on its PATH found on disk, which it can show but not work in.
+	// ovnfs on its PATH found on disk, which it can show but not work in, and for one that an ovnfs older than the first with
+	// `land --skip-dirty` cannot land.
 	Refusal string
 }
 

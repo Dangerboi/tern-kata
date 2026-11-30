@@ -50,8 +50,9 @@ type versionCheck struct {
 
 // supported is the refusal of an ovnfs older than minimumOvnfs, which cannot land the agent's commits as the hand-off asks. A
 // version that cannot be read (a development build) is taken as recent enough. It is the checkout's refusal, not one Issue's: every
-// start on this Pane would meet it.
-func (o Ovnfs) supported(ctx context.Context) error {
+// start on this Pane would meet it. A start that finds the Issue's ovnfs checkout (existing) is advised only to update ovnfs: git
+// worktrees do not help, since the start still finds the checkout.
+func (o Ovnfs) supported(ctx context.Context, existing bool) error {
 	if o.checked != nil {
 		o.checked.mu.Lock()
 		defer o.checked.mu.Unlock()
@@ -72,7 +73,11 @@ func (o Ovnfs) supported(ctx context.Context) error {
 	have, known := releaseOf(reported.Version)
 	want, _ := releaseOf(minimumOvnfs)
 	if known && slices.Compare(have[:], want[:]) < 0 {
-		return CheckoutError{fmt.Errorf("ovnfs %s is older than %s, the first release whose land has --skip-dirty: update ovnfs, or set isolation = \"worktree\" to make git worktrees", reported.Version, minimumOvnfs)}
+		advice := "update ovnfs, or set isolation = \"worktree\" to make git worktrees"
+		if existing {
+			advice = "update ovnfs"
+		}
+		return CheckoutError{fmt.Errorf("ovnfs %s is older than %s, the first release whose land has --skip-dirty: %s", reported.Version, minimumOvnfs, advice)}
 	}
 	if o.checked != nil {
 		o.checked.ok = true
@@ -319,7 +324,7 @@ func (o Ovnfs) Check(ctx context.Context, req Request) error {
 	if _, err := o.list(ctx); err != nil {
 		return CheckoutError{fmt.Errorf("ovnfs does not answer: %w", err)}
 	}
-	return o.supported(ctx)
+	return o.supported(ctx, false)
 }
 
 // nested adds to r what is known of an Issue checkout that is itself an ovnfs checkout: its git config holds `ovnfs.checkout`, the
@@ -475,7 +480,7 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := o.supported(ctx); err != nil {
+	if err := o.supported(ctx, false); err != nil {
 		return Result{}, err
 	}
 	result, err := o.git.openStart(ctx, BackendOvnfs, req, top, prefix, upstream)
@@ -675,7 +680,7 @@ type landing struct {
 // that lets the agent reach kata) as uncommitted source changes, and the asking is only made of a checkout whose files hold no
 // work (see work), so what it skips is the copies and files the folder ignores. ovnfs also refuses, with the conflict kind it gives
 // every land that cannot be applied as it is, a folder whose branch holds commits the checkout is not based on (a fresh checkout
-// once the person commits in the folder, or work that was landed): moved answers for any conflict by the commits. Any other failure
+// once the person commits in the folder, or work that was landed): moved answers for any conflict, and for every dry run that finds something to land, by the commits. Any other failure
 // is the answer's error.
 func (o Ovnfs) landing(ctx context.Context, c ovnfsCheckout, branch string) (landing, error) {
 	out, err := o.run(ctx, []string{"land", c.Name, "--dry-run", "--skip-dirty"})
@@ -695,7 +700,17 @@ func (o Ovnfs) landing(ctx context.Context, c ovnfsCheckout, branch string) (lan
 	if err := json.Unmarshal(out, &dry); err != nil {
 		return landing{}, fmt.Errorf("ovnfs land --dry-run: %w", err)
 	}
-	return landing{Pending: dry.Commit != dry.Old || len(dry.Applied)+len(dry.Merged)+len(dry.Conflicts) > 0, Old: dry.Old}, nil
+	if dry.Commit == dry.Old && len(dry.Applied)+len(dry.Merged)+len(dry.Conflicts) == 0 {
+		return landing{Old: dry.Old}, nil
+	}
+	// A dry run that would apply commits is trusted only when the checkout's tip is on no branch of the folder: with the folder
+	// switched to an older ancestor, ovnfs reports the landed commits as applied.
+	left, err := o.moved(ctx, c, branch)
+	if err != nil {
+		return landing{}, err
+	}
+	left.Old = dry.Old
+	return left, nil
 }
 
 // conflictExit says err is ovnfs's refusal of the conflict kind: its message starts with the kind, `conflict: `, after whatever the
@@ -719,11 +734,7 @@ func (o Ovnfs) moved(ctx context.Context, c ovnfsCheckout, branch string) (landi
 	if err != nil {
 		return landing{}, err
 	}
-	refs := strings.Fields(heads)
-	if base := o.git.baseOf(ctx, c.Path, branch); base != "" {
-		refs = append(refs, base)
-	}
-	for _, ref := range refs {
+	for _, ref := range strings.Fields(heads) {
 		_, err := o.git.out(ctx, c.Source, "merge-base", "--is-ancestor", tip, ref)
 		switch {
 		case err == nil:
@@ -757,10 +768,8 @@ func (o Ovnfs) commitsAhead(ctx context.Context, c ovnfsCheckout, ref string, fr
 		if base == "" {
 			continue
 		}
-		if count, err := o.git.out(ctx, c.Path, "rev-list", "--count", base+".."+ref); err == nil {
-			if n, err := strconv.Atoi(count); err == nil {
-				return n, true
-			}
+		if n, err := o.git.countRevs(ctx, c.Path, nil, base+".."+ref); err == nil {
+			return n, true
 		}
 	}
 	return 0, false
