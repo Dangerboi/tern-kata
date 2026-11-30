@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
@@ -105,11 +106,25 @@ func satisfied(jobs []model.CronJob, activity map[string]model.JobActivity) bool
 	})
 }
 
+// archivedHintFloor is the first kata that answers an archived Project the caller may read with a hint on its "project not found".
+const archivedHintFloor = "v0.24.0"
+
+// restoreCommand is the command kata's hint for an archived Project names. Kata words the rest of the hint freely, so this is all
+// that is matched.
+const restoreCommand = "kata projects restore"
+
 // projectArchived tells apart the two reasons a Project's cron routes answer "project not found": the Project is archived, or
-// it is gone. It reports true only when the Project's own state says archived; any other failure is err as it came.
+// it is gone. It reports true only when the Project's own state says archived; any other failure is err as it came. A daemon from
+// kata v0.24.0 says so in the error's hint, so nothing is read; a caller kata would not let read the Project gets no hint and
+// sees it as gone. An older daemon is asked for its Projects, archived ones included.
 func (c *Client) projectArchived(ctx context.Context, projectID int64, err error) (bool, error) {
-	if envelope, ok := errors.AsType[g.ErrorEnvelope](err); !ok || envelope.ErrorData.Code != "project_not_found" {
+	envelope, ok := errors.AsType[g.ErrorEnvelope](err)
+	if !ok || envelope.ErrorData.Code != "project_not_found" {
 		return false, nil
+	}
+	if c.atLeast(archivedHintFloor) {
+		hint := envelope.ErrorData.Hint
+		return hint != nil && strings.Contains(*hint, restoreCommand), nil
 	}
 	include := "archived"
 	response, listErr := c.ListProjectsWithResponse(ctx, &g.ListProjectsRequestOptions{Query: &g.ListProjectsQuery{Include: &include}})

@@ -2,6 +2,8 @@ package data
 
 import (
 	"context"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,5 +162,70 @@ func TestGatewayAnArchivedProjectHasNoReadableJobsAndSaysSo(t *testing.T) {
 	unknown := as[model.JobsLoaded](t, run(t, f.gateway, model.LoadJobs{Workspace: f.workspace, ProjectID: f.demo.ID + 100, Request: 4}))
 	if unknown.Err == nil || unknown.ProjectArchived || unknown.Request != 4 {
 		t.Fatalf("unknown Project %+v, want kata's error and no archive claim", unknown)
+	}
+}
+
+// archivedProjectReads archives a Project on a daemon of the given version and counts the Project list reads made from then on.
+func archivedProjectReads(t *testing.T, version string) (*jobsFixture, *atomic.Int32) {
+	t.Helper()
+	kata := startKata(t, version)
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace, demo := project(t, gateway, "demo")
+	f := &jobsFixture{gateway: gateway, client: kata.target().Client, workspace: workspace, demo: demo}
+	if _, err := f.client.RemoveProjectWithResponse(context.Background(), &g.RemoveProjectRequestOptions{
+		PathParams: &g.RemoveProjectPath{ProjectID: demo.ID}, Query: &g.RemoveProjectQuery{Actor: "tester"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var lists atomic.Int32
+	count := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects" {
+			lists.Add(1)
+		}
+		return false
+	}
+	kata.intercept.Store(&count)
+	t.Cleanup(func() { kata.intercept.Store(nil) })
+	return f, &lists
+}
+
+func TestGatewayAKata024DaemonSaysAProjectIsArchivedFromItsHintWithoutListingProjects(t *testing.T) {
+	f, lists := archivedProjectReads(t, "0.24.0")
+	jobs := as[model.JobsLoaded](t, run(t, f.gateway, model.LoadJobs{Workspace: f.workspace, ProjectID: f.demo.ID, Request: 3}))
+	if jobs.Err != nil || !jobs.ProjectArchived {
+		t.Fatalf("jobs of an archived Project %+v", jobs)
+	}
+	runs := as[model.RunsLoaded](t, run(t, f.gateway, model.LoadRuns{Workspace: f.workspace, ProjectID: f.demo.ID, Request: 4}))
+	if runs.Err != nil || !runs.ProjectArchived {
+		t.Fatalf("runs of an archived Project %+v", runs)
+	}
+	if n := lists.Load(); n != 0 {
+		t.Fatalf("%d Project list reads, want none", n)
+	}
+}
+
+func TestGatewayAKata024DaemonStillSaysAMissingProjectIsMissing(t *testing.T) {
+	f, lists := archivedProjectReads(t, "0.24.0")
+	jobs := as[model.JobsLoaded](t, run(t, f.gateway, model.LoadJobs{Workspace: f.workspace, ProjectID: f.demo.ID + 100, Request: 5}))
+	if jobs.Err == nil || jobs.ProjectArchived {
+		t.Fatalf("jobs of a missing Project %+v, want kata's error and no archive claim", jobs)
+	}
+	runs := as[model.RunsLoaded](t, run(t, f.gateway, model.LoadRuns{Workspace: f.workspace, ProjectID: f.demo.ID + 100, Request: 6}))
+	if runs.Err == nil || runs.ProjectArchived {
+		t.Fatalf("runs of a missing Project %+v, want kata's error and no archive claim", runs)
+	}
+	if n := lists.Load(); n != 0 {
+		t.Fatalf("%d Project list reads, want none", n)
+	}
+}
+
+func TestGatewayADaemonBeforeKata024ListsProjectsToFindAnArchivedOne(t *testing.T) {
+	f, lists := archivedProjectReads(t, "0.23.2")
+	jobs := as[model.JobsLoaded](t, run(t, f.gateway, model.LoadJobs{Workspace: f.workspace, ProjectID: f.demo.ID, Request: 7}))
+	if jobs.Err != nil || !jobs.ProjectArchived {
+		t.Fatalf("jobs of an archived Project %+v", jobs)
+	}
+	if n := lists.Load(); n != 1 {
+		t.Fatalf("%d Project list reads, want 1", n)
 	}
 }
