@@ -14,7 +14,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Issues and Pages
 
 - A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer, except that it never drops what you typed or chose.
-  - A card with nothing typed or chosen since it opened closes, and so do a Token card that made its token and a Worker card that wrote `worker.toml`. The Create card, the Draft editor and the Workflow card ask to discard their text; any other card holding input stays open.
+  - A card with nothing typed or chosen since it opened closes, and so do a Token card that made its token and a Worker card that wrote `worker.toml` and asks nothing more. The Create card, the Draft editor and the Workflow card ask to discard their text; any other card holding input stays open.
   - An open select menu or calendar closes alone, and in the Menu the click goes back a level as `Esc` does.
 
 ### Changed
