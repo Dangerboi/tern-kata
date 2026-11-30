@@ -21,11 +21,12 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
-// worktreeLockWait is how long a start or a removal waits for another that holds the same Issue worktree's lock on this host, which is as
-// long as the holder can take: a start holds the lock from before it finds or makes the worktree until its agents.json entry is written,
-// and a removal from before it looks at the worktree until it is gone. The slowest holder is bound by the git side (worktree.HoldTimeout: a make and its rollback, or a removal), one
-// `ovnfs` call (ovnfsTimeout), and the `tern` calls that launch the agent (a background start asks tern up to four times). A start that
-// waits that long is not refused for a start that is merely slow. A caller that is cancelled stops waiting at once.
+// worktreeLockWait is how long a start or a removal waits for another that holds the same Issue worktree's lock on this host, which is
+// as long as the holder can take: a start holds the lock from before it finds or makes the worktree until its agents.json entry is
+// written, and a removal from before it looks at the worktree until it is gone. The slowest holder is bound by the git side
+// (worktree.HoldTimeout: a make and its rollback, or a removal), one `ovnfs` call (ovnfsTimeout), and the `tern` calls that launch the
+// agent (a background start asks tern up to four times). A start that waits that long is not refused for a start that is merely slow.
+// A caller that is cancelled stops waiting at once.
 var worktreeLockWait = worktree.HoldTimeout() + ovnfsTimeout + 4*ternTimeout
 
 // worktreeReadWait is how long the card's read of the Issue worktree waits for the lock: it only needs a state that is not half way
@@ -171,6 +172,9 @@ type worktreeHold struct {
 	// Marker is worktreeMarker of the worktree when it was held, which says whether the folder at the path is still the one an agent may
 	// run in; nil for a hold that did not read one (the folder had no git entry, or an earlier version wrote the hold).
 	Marker *int64 `json:"marker,omitempty"`
+	// ParentDevice is the device of the folder around the worktree when it was held (dirDevice); nil when it could not be read. A path
+	// that is missing while that folder is on another device (an ovnfs mount that is down leaves its mountpoint empty) says nothing.
+	ParentDevice *uint64 `json:"parent_device,omitempty"`
 }
 
 func worktreeHoldFile(state, path string) string {
@@ -202,6 +206,9 @@ func (g *Gateway) holdWorktree(state, path string) error {
 	if marker, ok := worktreeMarker(path); ok {
 		hold.Marker = &marker
 	}
+	if dev, ok := g.parentDevice(path); ok {
+		hold.ParentDevice = &dev
+	}
 	text, err := json.Marshal(hold)
 	if err != nil {
 		return err
@@ -209,9 +216,19 @@ func (g *Gateway) holdWorktree(state, path string) error {
 	return atomicfile.Write(worktreeHoldFile(state, path), text, atomicfile.Options{Mode: 0o600, DirMode: 0o700})
 }
 
+// parentDevice is the device of the folder around path.
+func (g *Gateway) parentDevice(path string) (uint64, bool) {
+	if g.dirDevice == nil {
+		return dirDevice(filepath.Dir(path))
+	}
+	return g.dirDevice(filepath.Dir(path))
+}
+
 // held says a start left the worktree at path held that has not ended yet. A hold that cannot be read counts as held. A hold ends when
-// the worktree is not at path while the folder around it is (removed by hand: an agent cannot run in a folder that is not there; a
-// path that is missing because its folder, an ovnfs mount, is down says nothing), and when the folder at path has another marker.
+// the worktree is not at path while the folder around it is still the one that held it (removed by hand: an agent cannot run in a
+// folder that is not there; a path that is missing because its folder is an ovnfs mount that is down says nothing, and that folder
+// is then on another device than when the hold was made), and when the folder at path has another marker. A hold that recorded no
+// device ends at its time limit, or when the worktree is made again.
 func (g *Gateway) held(state, path string) bool {
 	file := worktreeHoldFile(state, path)
 	text, err := os.ReadFile(file)
@@ -230,7 +247,7 @@ func (g *Gateway) held(state, path string) bool {
 	_, err = os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		if _, parent := os.Lstat(filepath.Dir(path)); parent == nil {
+		if dev, ok := g.parentDevice(path); ok && parsed && hold.ParentDevice != nil && dev == *hold.ParentDevice {
 			_ = os.Remove(file)
 			return false
 		}
@@ -519,13 +536,13 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 		return
 	}
 	if reason != "" {
-		// A running agent or a hold keeps the worktree; the agent's own entry decides when it goes.
+		// A running agent or a hold keeps the worktree; the worktree goes when its agent's entry leaves agents.json, or by `Shift+W` for a hold.
 		clearLeaving(state, e)
 		return
 	}
 	done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch, IssueUID: e.IssueUID, Checkout: e.WorktreeCheckout})
 	if err != nil {
-		failLeaving(state, e)
+		failLeaving(state, e, g.now())
 		return
 	}
 	clearLeaving(state, e)
@@ -535,14 +552,16 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 	}
 }
 
-// leavingMaxFailures is how many removals of a worktree may fail before its record is dropped: a removal git refuses every time must
-// not be run again at every reconcile for ever.
-const leavingMaxFailures = 5
+// leavingGiveUp is how long a worktree's removals may keep failing, counted from the first failure, before its record is dropped: a
+// removal git refuses every time must not be run again at every reconcile for ever, and refreshes follow each other too fast for a
+// count of them to tell a short ovnfs outage from a refusal.
+const leavingGiveUp = 24 * time.Hour
 
 // leavingRecord is a leaving entry whose worktree is not decided about yet.
 type leavingRecord struct {
-	Entry    model.AgentEntry `json:"entry"`
-	Failures int              `json:"failures,omitempty"`
+	Entry model.AgentEntry `json:"entry"`
+	// FirstFailure is when a removal first failed; zero while none has.
+	FirstFailure time.Time `json:"first_failure,omitzero"`
 }
 
 func leavingFolder(state string) string { return filepath.Join(state, "worktree-leaving") }
@@ -573,28 +592,31 @@ func writeLeavingRecord(file string, rec leavingRecord) {
 
 // recordLeaving remembers e until its cleanup has decided; a record that is there stays as it is, with its failures.
 func recordLeaving(state string, e model.AgentEntry) {
-	if file := leavingRecordFile(state, e); !fileExists(file) {
+	if file := leavingRecordFile(state, e); !worker.FileExists(file) {
 		writeLeavingRecord(file, leavingRecord{Entry: e})
 	}
 }
 
 func clearLeaving(state string, e model.AgentEntry) { _ = os.Remove(leavingRecordFile(state, e)) }
 
-// failLeaving counts a failed removal of e's worktree and drops the record after leavingMaxFailures.
-func failLeaving(state string, e model.AgentEntry) {
+// failLeaving notes a failed removal of e's worktree at now and drops the record once removals have failed for leavingGiveUp.
+func failLeaving(state string, e model.AgentEntry, now time.Time) {
 	file := leavingRecordFile(state, e)
 	rec, ok := readLeavingRecord(file)
 	if !ok {
 		rec = leavingRecord{Entry: e}
 	}
-	if rec.Failures++; rec.Failures >= leavingMaxFailures {
+	if rec.FirstFailure.IsZero() {
+		rec.FirstFailure = now.UTC()
+	} else if now.Sub(rec.FirstFailure) >= leavingGiveUp {
 		_ = os.Remove(file)
 		return
 	}
 	writeLeavingRecord(file, rec)
 }
 
-// pendingLeaving is the entries recorded as leaving whose cleanup has not decided; a record that cannot be read is deleted.
+// pendingLeaving is the entries recorded as leaving whose cleanup has not decided; a `.json` file that cannot be read is deleted. Any
+// other file is left alone: it is another Pane's record while it is written (atomicfile's `.tmp-` file).
 func pendingLeaving(state string) []model.AgentEntry {
 	files, err := os.ReadDir(leavingFolder(state))
 	if err != nil {
@@ -602,6 +624,9 @@ func pendingLeaving(state string) []model.AgentEntry {
 	}
 	var pending []model.AgentEntry
 	for _, f := range files {
+		if f.IsDir() || filepath.Ext(f.Name()) != ".json" {
+			continue
+		}
 		file := filepath.Join(leavingFolder(state), f.Name())
 		if rec, ok := readLeavingRecord(file); ok {
 			pending = append(pending, rec.Entry)
@@ -610,11 +635,6 @@ func pendingLeaving(state string) []model.AgentEntry {
 		}
 	}
 	return pending
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 // lockFileOpened, when set, runs once a lock file is open and before its lock is tried: a test's way to act at that point.

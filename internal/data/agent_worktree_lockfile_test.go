@@ -233,16 +233,105 @@ func TestAStartThatMakesAWorktreeAtAHeldPathStartsUnheld(t *testing.T) {
 }
 
 func TestTheLockWaitCoversTheSlowestHolderOfEveryKind(t *testing.T) {
-	add, short := worktree.AddTimeout(), 30*time.Second
+	// Each holder is the git side's bound (worktree.HoldTimeout: a make and its rollback, or a removal) with the calls the Pane adds to it.
+	git := worktree.HoldTimeout()
 	holders := map[string]time.Duration{
-		"a make whose add fails and whose discard runs":   2*add + 2*short,
-		"a make, a launch that fails and the rollback":    add + 4*ternTimeout + 2*add + ovnfsTimeout + 6*short,
-		"Shift+W: the status and the removal of the tree": 2*add + ovnfsTimeout + 6*short,
+		"a git make, or Shift+W":                          git,
+		"an ovnfs make, or Shift+W on its checkout":       git + ovnfsTimeout,
+		"a background make, a launch that fails and more": git + ovnfsTimeout + 4*ternTimeout,
 	}
 	for name, took := range holders {
 		if worktreeLockWait < took {
 			t.Errorf("a start waits %v for the lock, less than %s can hold it (%v)", worktreeLockWait, name, took)
 		}
+	}
+}
+
+func TestAHoldEndsWhenItsParentFolderIsTheSameMountAndItsWorktreeIsGone(t *testing.T) {
+	g, dirs := agentGateway(t)
+	path := filepath.Join(t.TempDir(), "wt")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	device := uint64(41)
+	g.dirDevice = func(string) (uint64, bool) { return device, true }
+	if err := g.holdWorktree(dirs.State, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// ovnfs stopped: its mountpoint is an empty folder on the device it is under, and the checkout is not in it.
+	device = 7
+	if !g.held(dirs.State, path) {
+		t.Fatal("the hold ended while the folder around the worktree was on another device")
+	}
+	device = 41
+	if g.held(dirs.State, path) {
+		t.Error("the hold outlived a worktree removed by hand from a folder that is still the same mount")
+	}
+}
+
+func TestAHoldThatRecordedNoDeviceStaysWhileItsPathIsMissing(t *testing.T) {
+	g, dirs := agentGateway(t)
+	path := filepath.Join(t.TempDir(), "wt")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g.dirDevice = func(string) (uint64, bool) { return 0, false }
+	if err := g.holdWorktree(dirs.State, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	g.dirDevice = func(string) (uint64, bool) { return 41, true }
+	if !g.held(dirs.State, path) {
+		t.Error("a hold with no recorded device ended on a missing path")
+	}
+}
+
+func TestTheLeavingRecordsAnotherPaneIsWritingAreNotDeleted(t *testing.T) {
+	state := t.TempDir()
+	e := model.AgentEntry{Worktree: "/w/one", Branch: "b"}
+	recordLeaving(state, e)
+	inFlight := filepath.Join(leavingFolder(state), ".tmp-123")
+	if err := os.WriteFile(inFlight, []byte(`{"entry":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	garbage := filepath.Join(leavingFolder(state), "bad.json")
+	if err := os.WriteFile(garbage, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingLeaving(state); len(got) != 1 || got[0].Branch != "b" {
+		t.Errorf("pending: %+v", got)
+	}
+	if _, err := os.Stat(inFlight); err != nil {
+		t.Errorf("another Pane's file in flight went: %v", err)
+	}
+	if _, err := os.Stat(garbage); !os.IsNotExist(err) {
+		t.Errorf("a record that cannot be read stayed: %v", err)
+	}
+}
+
+func TestALeavingRecordIsDroppedOnlyAfterRemovalsFailedForLongEnough(t *testing.T) {
+	state := t.TempDir()
+	e := model.AgentEntry{Worktree: "/w/one", Branch: "b"}
+	start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	recordLeaving(state, e)
+	for i := range 50 {
+		failLeaving(state, e, start.Add(time.Duration(i)*time.Second))
+	}
+	if got := pendingLeaving(state); len(got) != 1 {
+		t.Fatalf("a burst of failures dropped the record: %+v", got)
+	}
+	failLeaving(state, e, start.Add(leavingGiveUp-time.Second))
+	if got := pendingLeaving(state); len(got) != 1 {
+		t.Fatalf("the record went before %v: %+v", leavingGiveUp, got)
+	}
+	failLeaving(state, e, start.Add(leavingGiveUp))
+	if got := pendingLeaving(state); len(got) != 0 {
+		t.Errorf("the record stayed after %v of failures: %+v", leavingGiveUp, got)
 	}
 }
 
