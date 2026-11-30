@@ -1,6 +1,6 @@
 // A minimal TSP host: the half of the Tern Surface Protocol that Tern plays. It reads the program's output (TSP messages
 // among other bytes), keeps each surface's node tree, acks frames, and encodes events and keys as program input.
-// No Herdr or GPUI imports: Bun runs it in tests as it is.
+// No Herdr or GPUI imports, so it also runs under Bun against a live serve.
 
 const ESC = 0x1b;
 
@@ -75,7 +75,8 @@ export class TspHost {
     this.sheets = {};
     this.focus = null;
     this.reveals = [];
-    this.errors = [];
+    this.errors = []; // the last ops the tree could not apply, newest last
+    this.everOpened = false; // whether the program opened a surface on this connection
     this.title = null;
   }
 
@@ -145,6 +146,7 @@ export class TspHost {
         return false;
       case "o":
         this.surfaces.set(msg.id, { id: msg.id, open: msg, nodes: new Map(), roots: {} });
+        this.everOpened = true;
         if (msg.title) this.title = msg.title;
         return true;
       case "s":
@@ -164,7 +166,15 @@ export class TspHost {
     const sf = this.surfaces.get(f.sf);
     if (!sf) return;
     f.ops.forEach((op, i) => {
-      try { this.op(sf, op); } catch (e) { this.errors.push(`${f.s}/${i} ${op[0]}: ${e.message}`); }
+      try {
+        this.op(sf, op);
+      } catch (e) {
+        // A tree that missed an op has diverged from the program's; say so where Herdr logs mods.
+        const err = `${f.s}/${i} ${op[0]}: ${e.message}`;
+        console.log(`kata-spike: ${err}`);
+        this.errors.push(err);
+        if (this.errors.length > 50) this.errors.shift();
+      }
     });
     if (sf.open.listen !== false) this.event({ ev: "ack", sf: sf.id, s: f.s });
   }
@@ -275,6 +285,22 @@ export class TspHost {
     for (const sf of this.surfaces.values()) return sf.id;
     return null;
   }
+
+  /** Every node of every open surface. */
+  nodes() {
+    const out = [];
+    for (const sf of this.surfaces.values()) out.push(...sf.nodes.values());
+    return out;
+  }
+
+  /** The node with id, a region root included, or null. */
+  findNode(id) {
+    for (const sf of this.surfaces.values()) {
+      const n = sf.nodes.get(id) ?? sf.roots[id];
+      if (n) return n;
+    }
+    return null;
+  }
 }
 
 /** Kitty CSI u modifier value for a key event's modifiers. */
@@ -286,7 +312,11 @@ const NAMED = {
   enter: 13, escape: 27, tab: 9, backspace: 127,
 };
 const ARROWS = { up: "A", down: "B", right: "C", left: "D", home: "H", end: "F" };
-const TILDE = { pageup: 5, pagedown: 6, delete: 3, insert: 2 };
+// Keys sent as CSI <code> ~, with the codes tern-sdk's key decoder reads (keys.go tildeKeys).
+const TILDE = {
+  pageup: 5, pagedown: 6, delete: 3, insert: 2,
+  f1: 11, f2: 12, f3: 13, f4: 14, f5: 15, f6: 17, f7: 18, f8: 19, f9: 20, f10: 21, f11: 23, f12: 24,
+};
 
 /**
  * Encodes a key as the pty input bytes Tern would send: kitty CSI u for keys with modifiers and named keys, plain text for
@@ -295,10 +325,11 @@ const TILDE = { pageup: 5, pagedown: 6, delete: 3, insert: 2 };
 export function encodeKey(key, m = {}) {
   const md = mods(m);
   const k = key.toLowerCase();
+  const tilde = TILDE[k.replace("-", "")];
   if (ARROWS[k]) return md === 1 ? `\x1b[${ARROWS[k]}` : `\x1b[1;${md}${ARROWS[k]}`;
-  if (TILDE[k.replace("-", "")]) return `\x1b[${TILDE[k.replace("-", "")]}${md === 1 ? "" : ";" + md}~`;
+  if (tilde) return `\x1b[${tilde}${md === 1 ? "" : ";" + md}~`;
   if (k === "space") return md === 1 ? " " : `\x1b[32;${md}u`;
-  if (NAMED[k] !== undefined) return md === 1 && k !== "escape" ? String.fromCharCode(NAMED[k] === 127 ? 127 : NAMED[k]) : `\x1b[${NAMED[k]};${md}u`;
+  if (NAMED[k] !== undefined) return md === 1 && k !== "escape" ? String.fromCharCode(NAMED[k]) : `\x1b[${NAMED[k]};${md}u`;
   if ([...key].length === 1) {
     const ch = key;
     if (md === 1 || md === 2) return ch; // shift is in the character itself

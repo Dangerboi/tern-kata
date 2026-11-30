@@ -30,7 +30,7 @@ func main() {
 
 // exitStatus is the status main exits with after err: 2 for a command line refused before anything ran, 128 plus the signal
 // for a command a signal stopped, 4 for `worker supervised` naming a worker that already runs, 1 for any other failure of
-// a subcommand (which never opens a Pane), else 3.
+// a subcommand (which never opens a Pane; `serve` counts as one, though it runs Panes for its clients), else 3.
 // Pane contract with window.luau: the Pane title is `tern-kata` (set in run), the Pane's own failures exit 3 and a refused
 // command line 2, as a Go panic does. The plugin reads 2 and 3 as "failed to start", 1 as either (Windows reports every
 // failing launch as 1), and any other early failing status as "not installed", so a Pane failure must never exit 1.
@@ -77,7 +77,13 @@ func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 
 func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "serve" {
-		return runServe(os.Args[2:])
+		ctx, received, stop := withSignals(context.Background(), stopSignals...)
+		defer stop()
+		err := runServe(ctx, os.Args[2:], printableWriter{os.Stdout})
+		if _, refused := errors.AsType[usageError](err); err != nil && !refused {
+			err = subcommandError{err}
+		}
+		return stoppedBy(received(), err)
 	}
 	plan, err := PlanLaunch(os.Args[1:], lookupEnv, buildVersion())
 	if err != nil {
@@ -179,12 +185,12 @@ func clientGates(c tern.Caps) gates {
 func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, paneBlock string, quitAtOnce bool, edit func(model.OpenDraftEditor) (model.DraftEditorClosed, error)) error {
 	host := data.HostName()
 	caps := term.Caps()
-	size := paneSize(caps.Cols, term.rows.Rows())
+	size := model.ResizeMsg{Cols: caps.Cols, Rows: term.Rows()}
 	gates := clientGates(caps)
 	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: gates.inPlaceBody, HidesMenuItems: gates.hidesMenuItems, SendsOutside: gates.sendsOutside,
 		Versions: model.Versions{Running: buildVersion()}}}
 	results := make(chan model.Msg)
-	gateway := data.NewGateway(data.LocateWithKata).WithHost(host)
+	gateway := data.NewGateway(data.LocateWithKata).WithHost(host).WithWorkspace(workspace)
 	if exe, err := os.Executable(); err == nil {
 		gateway = gateway.WithExecutable(exe)
 	}

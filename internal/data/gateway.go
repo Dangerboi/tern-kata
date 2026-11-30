@@ -31,8 +31,11 @@ type Gateway struct {
 	// describes, so a caller uses it for that daemon only after checking none of those is set (defaultDaemonSelected).
 	defaultLocate Locator
 	// host is this machine's host name, which the Attachment migration compares old pointers against; empty when unreadable.
-	host     string
-	deadline time.Duration
+	host string
+	// workspace is the Pane's folder, which the calls that name no workspace resolve from; empty is the process's working
+	// directory. tern-kata serve runs Panes of several folders in one process, so it cannot rely on the working directory.
+	workspace string
+	deadline  time.Duration
 
 	mu      sync.Mutex
 	clients map[string]*Client
@@ -103,6 +106,12 @@ func HostName() string {
 
 func (g *Gateway) WithHost(host string) *Gateway {
 	g.host = host
+	return g
+}
+
+// WithWorkspace sets the folder the Gateway's calls that name no workspace resolve from.
+func (g *Gateway) WithWorkspace(dir string) *Gateway {
+	g.workspace = dir
 	return g
 }
 

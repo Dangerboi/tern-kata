@@ -31,10 +31,6 @@ func (ttyRows) Rows() int {
 
 func (ttyRows) Changes(ctx context.Context) <-chan struct{} { return heightChanges(ctx) }
 
-func paneSize(cols, rows int) model.ResizeMsg {
-	return model.ResizeMsg{Cols: cols, Rows: rows}
-}
-
 func startInputReader(ctx context.Context, session paneSession, rows paneRows, inputs chan<- any, inputErrors chan<- error) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -49,7 +45,7 @@ func startInputReader(ctx context.Context, session paneSession, rows paneRows, i
 			}
 			var out any = input
 			if resize, ok := input.(*tern.Resize); ok {
-				out = paneSize(resize.Cols, rows.Rows())
+				out = model.ResizeMsg{Cols: resize.Cols, Rows: rows.Rows()}
 			}
 			select {
 			case inputs <- out:

@@ -309,7 +309,7 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 		return
 	}
 	for _, e := range entries {
-		_ = g.withDaemon(ctx, "", func(c *Client) error {
+		_ = g.withDaemon(ctx, g.workspace, func(c *Client) error {
 			return c.removeHostRecord(ctx, e.ProjectID, e.IssueUID, hostID, e.Block)
 		})
 	}

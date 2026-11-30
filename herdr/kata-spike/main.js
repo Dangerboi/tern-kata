@@ -16,16 +16,19 @@ const CELL = { w: 8, h: 20 };
 const LINE_PX = 20;
 const KINDS = ["col", "row", "card", "section", "text", "md", "code", "badge", "button", "icon", "spacer", "rule", "kbd", "input",
   "editor", "field", "list", "item", "table", "overlay", "empty", "select", "switch", "tabs", "toast", "progress", "calendar"];
-// What this renderer draws that the Pane would otherwise gate on Tern's version (cmd/tern-kata: clientGates).
+// What this renderer draws that the Pane would otherwise gate on Tern's version (cmd/tern-kata: clientGates). It draws no
+// in-place doc, so tern-kata.doc is not listed and the Pane sends the body as Markdown.
 const FEATURES = ["tern-kata.hidden-menu-items", "tern-kata.outside"];
 const SERVE_NAME = "tern-kata-serve";
 
+// serve's default endpoint file (cmd/tern-kata/serve.go defaultEndpointFile), passed to serve explicitly as well.
 function endpointPath() {
   return `${home()}/.cache/tern-kata/serve.json`;
 }
 
+/** The tern-kata binary that runs serve: the bin prop, else tern-kata on the PATH. */
 function serveBin() {
-  return props()?.bin ?? `${home()}/checkouts/herdr-spike/dist/tern-kata`;
+  return props()?.bin ?? "tern-kata";
 }
 
 export default class KataSpike extends View {
@@ -33,24 +36,17 @@ export default class KataSpike extends View {
     this.handle = cx.focus_handle();
     this.status = "starting";
     this.host = null;
+    this.sock = null;
     this.size = null;
-    this.sent = { cols: 0, rows: 0 };
-    this.scrolls = new Map();
-    this.fields = new Map(); // node id -> { state, text, multi } for natively edited fields
-    this.collapsed = new Map();
-    this.months = new Map();
-    this.toastGone = new Set();
-    this.toastsTimed = new Set();
-    this.fieldKeyboard = null; // the native field that has the keyboard
-    this.pressedInside = new Set();
-    this.drag = null;
-    this.dragMoved = false;
-    this.dropOver = null;
-    this.dropClaimed = false;
-    this.menu = null;
+    this.workspace = null;
+    this.reopen = null; // resolves the wait after a quit or a refusal: a key or a click opens the Pane again
+    this.sentDark = null;
     this.origin = { x: 0, y: 0 };
+    this.lastPress = { x: 0, y: 0 };
     this.chain = Promise.resolve();
     this.renderer = new Renderer(this);
+    this.fields = new Map();
+    this.resetSession();
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -59,7 +55,8 @@ export default class KataSpike extends View {
         // `herdr-app do kata-spike.key-<name>` types a key and `kata-spike.click-<text>` clicks the button whose text starts
         // with <text>, so the Pane can be driven without a person at the keyboard.
         const key = c.match(/(?:^|\.)key-(.+)$/)?.[1];
-        if (key && this.host) {
+        if (key && this.reopen) this.reopen(); // as a typed key does while the Pane is closed
+        else if (key && this.host) {
           // A chord such as ctrl+d: the modifiers before the last +, the key after it.
           const parts = key.length > 1 ? key.split("+") : [key];
           const name = parts.pop() || "+";
@@ -68,7 +65,7 @@ export default class KataSpike extends View {
         }
         const click = c.match(/(?:^|\.)click-(.+)$/)?.[1];
         if (click && this.host) {
-          const button = this.nodes().find((n) => n.k === "button" && str(n.p.text ?? n.p.label ?? n.p.title).startsWith(click));
+          const button = this.host.nodes().find((n) => n.k === "button" && str(n.p.text ?? n.p.label ?? n.p.title).startsWith(click));
           if (button) this.renderer.action(button, button.p.actions?.click);
         }
       }
@@ -77,32 +74,74 @@ export default class KataSpike extends View {
   }
 
   async close() {
+    this.closeSocket();
     for (const f of this.fields.values()) f.state.release();
+    this.fields.clear();
   }
 
-  // Connection: find or start serve, connect, and reconnect after a drop, starting serve again when it is gone.
+  /** Forgets what belonged to the last Pane: a new connection is a new Pane, whose node ids and toast keys start over. */
+  resetSession() {
+    for (const f of this.fields.values()) f.state.release();
+    this.fields.clear(); // node id -> { state, multi, paneText, pending } for natively edited fields
+    this.fieldKeyboard = null; // the native field that has the keyboard
+    this.scrolls = new Map();
+    this.selected = new Map(); // list id -> the selected item last scrolled to
+    this.collapsed = new Map();
+    this.months = new Map();
+    this.toastGone = new Set();
+    this.toastsTimed = new Set();
+    this.pressedInside = new Set();
+    this.drag = null;
+    this.dragMoved = false;
+    this.dropOver = null;
+    this.dropClaimed = false;
+    this.menu = null;
+    this.sent = { cols: 0, rows: 0 };
+  }
+
+  closeSocket() {
+    const sock = this.sock;
+    this.sock = null;
+    sock?.close().catch(() => {});
+  }
+
+  // Connection: find or start serve and connect. A dropped connection (serve gone) reconnects on its own; a Pane that quit
+  // or never started, and a serve of another protocol, wait for a key or a click.
 
   async run(cx) {
     for (let attempt = 0; ; attempt++) {
+      let ended;
       try {
         const sock = await this.connect(cx);
-        if (!sock) return; // a protocol mismatch: retrying cannot help
-        attempt = 0;
-        await this.serve(cx, sock);
+        ended = sock ? await this.serve(cx, sock) : "refused";
+        if (sock) attempt = 0;
       } catch (e) {
         this.status = `${e?.message ?? e}`;
+        ended = "dropped";
       }
+      this.closeSocket();
       this.host = null;
-      this.sock = null;
+      this.resetSession();
+      if (ended === "dropped") {
+        cx.notify();
+        await this.sleep(cx, Math.min(10000, 1000 * 2 ** Math.min(attempt, 4)));
+        this.status = `reconnecting (${this.status})`;
+        cx.notify();
+        continue;
+      }
+      if (ended === "quit") this.status = "tern-kata quit.";
+      else if (ended === "failed") this.status = `tern-kata could not open its Pane${this.status ? ` (${this.status})` : ""}.`;
+      this.status += " Press a key or click to open it again.";
       cx.notify();
-      await this.sleep(cx, Math.min(10000, 1000 * 2 ** Math.min(attempt, 4)));
-      this.status = `reconnecting (${this.status})`;
-      cx.notify();
+      await new Promise((resolve) => { this.reopen = resolve; });
+      this.reopen = null;
+      attempt = -1;
     }
   }
 
   folder() {
-    return props()?.folder ?? focused()?.cwd ?? spaces().find((s) => s.active)?.folder ?? home();
+    this.workspace ??= props()?.folder ?? focused()?.cwd ?? spaces().find((s) => s.active)?.folder ?? home();
+    return this.workspace;
   }
 
   async endpoint() {
@@ -117,50 +156,76 @@ export default class KataSpike extends View {
     await new Promise((resolve) => cx.timer.after(ms, () => resolve()));
   }
 
-  /** A socket to serve, or null after a protocol mismatch (the status says why). */
+  /** Whether process pid still runs. */
+  async alive(pid) {
+    if (!pid) return false;
+    try {
+      return (await exec("kill", ["-0", String(pid)])).code === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A socket to serve, or null when a running serve speaks another protocol (the status says why). */
   async connect(cx) {
+    let started = null;
     for (let i = 0; i < 50; i++) {
       const ep = await this.endpoint();
       if (ep) {
         if (ep.protocol !== PROTOCOL) {
-          this.status = `tern-kata serve ${ep.version ?? ""} speaks protocol ${ep.protocol ?? "0"}; this mod speaks ${PROTOCOL}. Install the mod and tern-kata from the same release.`;
-          cx.notify();
-          return null;
-        }
-        try {
-          return await this.open(ep);
-        } catch {
-          // A stale endpoint: serve is gone. Fall through to start it.
+          if (await this.alive(ep.pid)) {
+            this.status = `A tern-kata serve ${ep.version ?? ""} speaking protocol ${ep.protocol ?? "0"} still runs (process ${ep.pid}); this mod speaks ${PROTOCOL}. Stop it with \`hc kill ${SERVE_NAME}\`, or install the mod and tern-kata from the same release.`;
+            return null;
+          }
+          // A serve that is gone left its file behind; the one started below takes the lock and writes its own.
+        } else {
+          try {
+            return await this.open(ep);
+          } catch {
+            // A stale endpoint: serve is gone. Start it below.
+          }
         }
       }
-      if (i === 0) {
+      if (!started) {
         this.status = "starting tern-kata serve";
         cx.notify();
-        // hc keeps terminal names unique, so a second start while one serve runs fails here instead of racing it.
-        await exec("hc", ["run", "--name", SERVE_NAME, "--bg", "--no-parent", "--", serveBin(), "serve", "--endpoint-file", endpointPath()]).catch(() => {});
+        // hc keeps live terminal names unique, so a second start while one serve runs fails here instead of racing it; --rm
+        // frees the name once serve exits.
+        started = await exec("hc", ["run", "--name", SERVE_NAME, "--bg", "--rm", "--no-parent", "--", serveBin(), "serve", "--endpoint-file", endpointPath()])
+          .then((r) => ({ error: r.code === 0 ? null : (r.stderr || r.stdout).trim() }), (e) => ({ error: `${e?.message ?? e}` }));
       }
       await this.sleep(cx, 200);
     }
-    throw new Error("tern-kata serve did not start");
+    throw new Error(`tern-kata serve did not start${started?.error ? `: ${started.error}` : ""}`);
   }
 
   open(ep) {
     return WebSocket.connect(`${ep.url}?token=${ep.token}&protocol=${PROTOCOL}&cwd=${encodeURIComponent(this.folder())}`);
   }
 
+  /** Runs one Pane on sock and says how it ended: "quit" (it closed its surface), "failed" (it never opened one) or "dropped". */
   async serve(cx, sock) {
     this.sock = sock;
     const { cols, rows } = this.grid();
     this.sent = { cols, rows };
+    this.sentDark = !!settings().dark;
     this.host = new TspHost({
       send: (s) => this.write("i", s),
-      hello: { term: "herdr", ver: "", kinds: KINDS, features: FEATURES, cols, cell: CELL, dark: !!settings().dark },
+      hello: { term: "herdr", ver: "", kinds: KINDS, features: FEATURES, cols, cell: CELL, dark: this.sentDark },
     });
     this.write("r", String(rows));
     this.status = "connected";
     cx.notify();
     for (;;) {
-      const m = await sock.read();
+      let m;
+      try {
+        m = await sock.read();
+      } catch (e) {
+        if (!this.host.everOpened) return "failed";
+        if (this.host.surfaces.size === 0) return "quit";
+        this.status = `${e?.message ?? e}`;
+        return "dropped";
+      }
       if (this.host.feed(typeof m === "string" ? utf8(m) : m)) {
         this.afterFrame(cx);
         cx.notify();
@@ -168,12 +233,15 @@ export default class KataSpike extends View {
     }
   }
 
+  /** Queues a message to the socket open now; one queued for an earlier socket goes nowhere. */
   write(tag, text) {
+    const sock = this.sock;
+    if (!sock) return;
     const body = utf8(text);
     const frame = new Uint8Array(body.length + 1);
     frame[0] = tag.charCodeAt(0);
     frame.set(body, 1);
-    this.chain = this.chain.then(() => this.sock?.write(frame)).catch(() => {});
+    this.chain = this.chain.then(() => sock.write(frame)).catch(() => {});
   }
 
   grid() {
@@ -183,41 +251,38 @@ export default class KataSpike extends View {
     return { cols: Math.max(20, Math.floor(w / CELL.w)), rows: Math.max(5, Math.floor(h / CELL.h)) };
   }
 
+  /** Sends the rows first, then the width, so the Pane reads the new rows when it lays out for the new width. */
   resized() {
     if (!this.host) return;
     const { cols, rows } = this.grid();
-    const sf = this.host.surfaceID();
-    if (cols !== this.sent.cols && sf) this.host.event({ ev: "resize", sf, cols, cell: CELL, visible: true });
-    if (rows !== this.sent.rows) this.write("r", String(rows));
-    this.sent = { cols, rows };
-  }
-
-  nodes() {
-    const out = [];
-    for (const sf of this.host?.surfaces.values() ?? []) out.push(...sf.nodes.values());
-    return out;
-  }
-
-  findNode(id) {
-    for (const sf of this.host?.surfaces.values() ?? []) {
-      const n = sf.nodes.get(id) ?? sf.roots[id];
-      if (n) return n;
+    if (rows !== this.sent.rows) {
+      this.write("r", String(rows));
+      this.sent.rows = rows;
     }
-    return null;
+    const sf = this.host.surfaceID();
+    if (cols !== this.sent.cols && sf) {
+      this.host.event({ ev: "resize", sf, cols, cell: CELL, visible: true });
+      this.sent.cols = cols;
+    }
   }
 
-  /** State that host calls create, made outside render: scroll handles, native fields, toast timers; and reveals. */
+  /** State that host calls create, made outside render: scroll handles, native fields, toast timers. */
   afterFrame(cx) {
+    this.resized(); // a width change while the surface was opening goes out now
     const live = new Set();
-    for (const n of this.nodes()) {
+    for (const n of this.host.nodes()) {
       if (n.k === "list") {
         let handle = this.scrolls.get(n.id);
         if (!handle) {
           handle = ScrollHandle.new();
           this.scrolls.set(n.id, handle);
         }
-        const at = n.c.findIndex((c) => c.id === n.p.selected);
-        if (at >= 0) handle.scroll_to_item(at);
+        // Only a new selection scrolls: a refresh leaves where the person scrolled to.
+        if (n.p.selected && this.selected.get(n.id) !== n.p.selected) {
+          this.selected.set(n.id, n.p.selected);
+          const at = n.c.filter((c) => !c.p.hidden).findIndex((c) => c.id === n.p.selected);
+          if (at >= 0) handle.scroll_to_item(at);
+        }
       }
       if ((n.k === "input" || n.k === "editor") && this.native(n)) {
         live.add(n.id);
@@ -231,21 +296,24 @@ export default class KataSpike extends View {
         });
       }
     }
+    let lostKeyboard = false;
     for (const [id, f] of this.fields) {
       if (!live.has(id)) {
         f.state.release();
         this.fields.delete(id);
-        if (this.fieldKeyboard === id) this.fieldKeyboard = null;
+        if (this.fieldKeyboard === id) {
+          this.fieldKeyboard = null;
+          lostKeyboard = true;
+        }
       }
     }
     // Move the keyboard between the Pane and its focused field only while this view has it: a frame never takes the keyboard
     // from another pane.
-    if (this.handle.is_focused() || this.fieldKeyboard) {
+    if (this.handle.is_focused() || this.fieldKeyboard || lostKeyboard) {
       const f = this.host.focus && this.fields.get(this.host.focus);
       if (f && this.fieldKeyboard !== this.host.focus) f.state.focus();
-      else if (!f && this.fieldKeyboard) this.handle.focus();
+      else if (!f && (this.fieldKeyboard || lostKeyboard)) this.handle.focus();
     }
-    this.host.reveals = [];
   }
 
   // Native fields. A field without a mode takes Tern's native editing (the Pane announces the edit feature): GPUI edits the
@@ -264,9 +332,10 @@ export default class KataSpike extends View {
       const opts = { placeholder: str(n.p.placeholder), value: text };
       const state = multi ? TextareaState.new({ ...opts, rows: Math.min(n.p.maxLines || 8, 8) }) : InputState.new(opts);
       if (multi) state.set_auto_grow(3, n.p.maxLines || 12);
-      f = { state, text, multi, pending: [] };
+      f = { state, multi, paneText: text, pending: [] };
       this.fields.set(n.id, f);
-      state.on("change", (_e, cx) => this.fieldChanged(n.id));
+      this.place(f, n);
+      state.on("change", () => this.fieldChanged(n.id));
       state.on("focus", () => {
         this.fieldKeyboard = n.id;
         if (this.host?.focus !== n.id) this.renderer.send({ ev: "focus", id: n.id });
@@ -276,32 +345,49 @@ export default class KataSpike extends View {
       });
       return;
     }
+    // Only a change of the Pane's text counts: a frame that changes something else repeats the last text, which may be older
+    // than what was typed since.
+    if (text === f.paneText) return;
+    f.paneText = text;
     // The Pane echoes each edit back as the field's text; an echo of a value already typed past is not applied, or it would
     // undo the keys typed since.
     const echo = f.pending.indexOf(text);
-    if (echo >= 0) f.pending.splice(0, echo + 1);
-    else if (text !== f.state.value()) {
-      f.pending = [];
+    if (echo >= 0) {
+      f.pending.splice(0, echo + 1);
+      return;
+    }
+    f.pending = [];
+    if (text !== f.state.value()) {
       f.applying = true;
       f.state.set_value(text); // the Pane changed the text itself (a clear, an undo)
+      this.place(f, n);
       f.applying = false;
     }
-    f.text = f.state.value();
+  }
+
+  /** Puts the field's caret and selection where the Pane says. */
+  place(f, n) {
+    const end = (n.p.text ?? "").length;
+    const cursor = Math.min(n.p.cursor ?? end, end);
+    const anchor = Math.min(n.p.anchor ?? cursor, end);
+    f.state.set_selected_range({ start: Math.min(cursor, anchor), end: Math.max(cursor, anchor) });
   }
 
   fieldChanged(id) {
     const f = this.fields.get(id);
     if (!f || !this.host || f.applying) return;
     const now = f.state.value();
-    const old = f.text;
+    const old = f.pending.length ? f.pending[f.pending.length - 1] : f.paneText;
     if (now === old) return;
     let from = 0;
     while (from < old.length && from < now.length && old[from] === now[from]) from++;
     let tail = 0;
     while (tail < old.length - from && tail < now.length - from && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    // Never cut a surrogate pair: the Pane refuses an edit whose ends fall inside one.
+    if (from > 0 && isHigh(old.charCodeAt(from - 1))) from--;
+    if (tail > 0 && isLow(old.charCodeAt(old.length - tail))) tail--;
     const cursor = f.state.selected_range().end;
     this.renderer.send({ ev: "edit", id, from, to: old.length - tail, text: now.slice(from, now.length - tail), cursor, len: old.length });
-    f.text = now;
     f.pending.push(now);
   }
 
@@ -320,15 +406,15 @@ export default class KataSpike extends View {
     const anchor = p.anchor ?? cursor;
     const [a, b] = [Math.min(cursor, anchor), Math.max(cursor, anchor)];
     const caret = () => div().w(1).h(16).bg(t.accent);
-    const mono = p.mono ? (el) => el.font_family(settings().font_family) : (el) => el;
-    let line = mono(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().items_center());
+    let line = h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().items_center()
+      .when(!!p.mono, (e) => e.font_family(settings().font_family));
     if (!text) {
       line = line.when(focusedHere, (e) => e.child(caret())).child(h_flex().text_color(t.dim).children(this.renderer.spans(p.placeholder, t)));
     } else {
       line = line.child(div().child(text.slice(0, a)))
-        .when(b > a, (e) => e.child(div().bg(t.selection ?? t.selected).child(text.slice(a, b))))
         .when(focusedHere && cursor === a, (e) => e.child(caret()))
-        .when(focusedHere && cursor !== a, (e) => e.child(caret()))
+        .when(b > a, (e) => e.child(div().bg(t.selection ?? t.selected).child(text.slice(a, b))))
+        .when(focusedHere && cursor === b && b > a, (e) => e.child(caret()))
         .child(div().child(text.slice(b)))
         .when(!!p.ghost, (e) => e.child(div().text_color(t.dim).child(p.ghost)));
     }
@@ -338,9 +424,10 @@ export default class KataSpike extends View {
       .when(!!p.prefix, (e) => e.child(div().font_family(settings().font_family).text_color(t.muted).child(p.prefix)))
       .when(Array.isArray(p.prompt), (e) => e.children(this.renderer.spans(p.prompt, t)))
       .child(line)
-      .when(!!p.unit || !!p.suffix, (e) => e.child(div().font_family(settings().font_family).text_color(t.muted).child(p.unit || p.suffix)))
-      .when(!!p.clear && !!text, (e) => e.child(div().id(`${n.id}.clear`).cursor_pointer().text_color(t.muted)
-        .on_click(() => this.renderer.send({ ev: "action", id: n.id, act: "clear" })).child("⊗")));
+      .when(!!p.unit || !!p.suffix, (e) => e.child(div().font_family(settings().font_family).text_color(t.muted).child(p.unit || p.suffix)));
+    if (this.renderer.inert) return el;
+    el = el.when(!!p.clear && !!text, (e) => e.child(div().id(`${n.id}.clear`).cursor_pointer().text_color(t.muted)
+      .on_click(() => this.renderer.send({ ev: "action", id: n.id, act: "clear" })).child("⊗")));
     for (const b of p.buttons ?? []) {
       if (!b.act) continue;
       el = el.child(h_flex().id(`${n.id}.b.${b.act}`).gap(4).px(6).h(20).items_center().rounded(5).border_1().border_color(t.border)
@@ -354,19 +441,33 @@ export default class KataSpike extends View {
     });
   }
 
-  // Keys go to the Pane as pty input. While a native field has the keyboard it edits the text itself; the keys the Pane acts on
-  // around a field (Escape, Tab, chords, Enter in a one-line field) still go to the Pane.
-  key(e) {
+  // Keys go to the Pane as pty input, as Tern sends them. While a native field has the keyboard it edits the text itself; the
+  // keys the Pane acts on around a field (Escape, Tab, Ctrl and Alt chords, Enter in a one-line field) still go to the Pane.
+  // Copy, cut and select-all on the platform key stay with Herdr, and paste (platform+V, Ctrl+Shift+V) goes to the Pane as a
+  // bracketed paste, which is how Tern delivers one.
+  key(e, cx) {
+    if (this.reopen) {
+      this.reopen();
+      return;
+    }
     const m = e.modifiers ?? {};
+    const k = (e.key ?? "").toLowerCase();
+    const paste = k === "v" && (m.platform || (m.control && m.shift));
+    if (paste) {
+      const text = cx.read_from_clipboard();
+      if (text && !this.fieldKeyboard) this.write("i", `\x1b[200~${text}\x1b[201~`);
+      return;
+    }
+    if (m.platform && (k === "c" || k === "x" || k === "a")) return;
     const f = this.fieldKeyboard && this.fields.get(this.fieldKeyboard);
     if (f) {
-      const chord = m.control || m.alt || m.platform;
+      const chord = m.control || m.platform;
       const pass = e.key === "escape" || e.key === "tab" || chord || (e.key === "enter" && !f.multi);
       if (!pass) return;
     }
-    let bytes;
-    if (e.key_char && !m.control && !m.alt && !m.platform && e.key !== "enter" && e.key !== "tab") bytes = e.key_char;
-    else bytes = encodeKey(e.key, m);
+    // A character typed with Alt (Option, AltGr) is text, not an Alt chord: the key's own letter would be the chord.
+    const typed = e.key_char && !m.control && !m.platform && e.key !== "enter" && e.key !== "tab" && (!m.alt || e.key_char !== e.key);
+    const bytes = typed ? e.key_char : encodeKey(e.key, m);
     if (bytes) this.write("i", bytes);
   }
 
@@ -423,7 +524,7 @@ export default class KataSpike extends View {
   // reorders within the drag container or sends the drop target's act.
 
   finishDrag() {
-    const ev = this.dragMoved ? dropEvent((id) => this.findNode(id), this.drag, this.dropOver) : null;
+    const ev = this.dragMoved ? dropEvent((id) => this.host?.findNode(id), this.drag, this.dropOver) : null;
     this.drag = null;
     this.dropOver = null;
     if (ev) this.renderer.send(ev);
@@ -432,7 +533,7 @@ export default class KataSpike extends View {
   /** Sends the outside act of every node a left press landed outside of, then forgets which nodes were pressed. */
   pressedOutside() {
     if (this.menu && !this.pressedInside.has("menu")) this.menu = null;
-    for (const n of this.nodes()) {
+    for (const n of this.host?.nodes() ?? []) {
       const act = n.p.actions?.outside;
       if (act && n.k !== "overlay" && !this.pressedInside.has(n.id)) this.renderer.action(n, act);
     }
@@ -459,11 +560,23 @@ export default class KataSpike extends View {
   render(cx) {
     const t = theme();
     this.theme = t;
+    const dark = !!settings().dark;
+    const sf = this.host?.surfaceID();
+    if (sf && dark !== this.sentDark) {
+      this.host.event({ ev: "theme", sf, dark });
+      this.sentDark = dark;
+    }
     const root = v_flex()
       .id("kata-root")
       .track_focus(this.handle)
-      .on_key_down((e, cx) => this.key(e))
+      .on_key_down((e, cx) => this.key(e, cx))
       .on_mouse_down("left", (e, cx) => {
+        if (this.reopen) {
+          this.reopen();
+          return;
+        }
+        this.origin = { x: e.position.x - (e.local_position?.x ?? 0), y: e.position.y - (e.local_position?.y ?? 0) };
+        this.lastPress = { x: e.position.x - this.origin.x, y: e.position.y - this.origin.y };
         if (!this.fields.has(this.host?.focus)) this.handle.focus();
         if (!this.drag) this.dragMoved = false;
         this.pressedOutside();
@@ -476,6 +589,13 @@ export default class KataSpike extends View {
           cx.notify();
         }
         this.dropClaimed = false;
+      })
+      .on_hover((hovered, cx) => {
+        // A release outside the view drops nothing: the target under the pointer is forgotten when it leaves.
+        if (!hovered && this.dropOver) {
+          this.dropOver = null;
+          cx.notify();
+        }
       })
       .on_window_mouse_move((e, cx) => {
         if (!this.drag) return;
@@ -511,10 +631,21 @@ export default class KataSpike extends View {
     const dock = this.host.region("dock");
     const layer = this.host.region("layer");
     const r = this.renderer;
+    // GPUI hands a press to every element under the pointer, so while a modal overlay shows, the regions under it take none.
+    r.inert = !!layer?.c.some((n) => !n.p.hidden && n.p.modal);
     root.child(v_flex().flex_1().min_h(0).gap(8).when(!!main, (el) => el.children(r.children(main, t))));
     if (dock) root.child(v_flex().flex_none().gap(4).pt(6).border_t_1().border_color(t.border).children(r.children(dock, t)));
+    r.inert = false;
     if (layer && layer.c.length) root.children(r.children(layer, t));
     if (this.menu) root.child(this.menuView(t));
     return root;
   }
+}
+
+function isHigh(code) {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLow(code) {
+  return code >= 0xdc00 && code <= 0xdfff;
 }

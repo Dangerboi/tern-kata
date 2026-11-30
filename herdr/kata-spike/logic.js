@@ -1,4 +1,4 @@
-// Pure decisions over the TSP node tree, kept apart from GPUI so Bun can run them against a tree serve sent.
+// Pure decisions over the TSP node tree, kept apart from GPUI so they also run under Bun against a tree serve sent.
 
 /**
  * The action event a drag release sends, or null for none. drag names the dragged node (id) and its drag container (list);

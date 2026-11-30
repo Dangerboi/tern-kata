@@ -66,7 +66,7 @@ func (g *Gateway) defaultDaemonSelected(ctx context.Context) bool {
 	}
 	pinCtx, cancel := context.WithTimeout(ctx, g.deadline)
 	defer cancel()
-	pin, err := workspacePin(pinCtx, "")
+	pin, err := workspacePin(pinCtx, g.workspace)
 	if err != nil || pin.URL != "" || pin.Daemon != "" {
 		return false
 	}

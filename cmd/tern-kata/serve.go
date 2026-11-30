@@ -11,7 +11,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -19,9 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/filelock"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -34,8 +35,22 @@ import (
 // connecting. Raise it with any change a client of the old version would draw or send wrong.
 const serveProtocol = 1
 
-// serveEndpoint is what serve writes to its endpoint file and prints: where to connect, the token to connect with, and the
-// protocol and tern-kata version it serves.
+const serveUsage = `usage: tern-kata serve [--endpoint-file <path>] [--as <actor>] [--issue <ref>]
+
+Runs tern-kata's Pane for a client that is not Tern (the Herdr mod), over a websocket on 127.0.0.1. One serve runs per
+endpoint file; the default is ~/.cache/tern-kata/serve.json.
+`
+
+const (
+	// serveHelloTimeout is how long the Pane waits for its client's hello reply. Tern answers over a pty within the SDK's default
+	// second; a mod answers from a script that may still be loading when the socket opens, so it gets longer.
+	serveHelloTimeout = 10 * time.Second
+	// serveWriteTimeout bounds one write to a client, so a client that stopped reading cannot hold up serve's shutdown.
+	serveWriteTimeout = 10 * time.Second
+)
+
+// serveEndpoint is what serve writes to its endpoint file: where to connect, the token to connect with, and the protocol and
+// tern-kata version it serves.
 type serveEndpoint struct {
 	URL      string `json:"url"`
 	Token    string `json:"token"`
@@ -44,47 +59,88 @@ type serveEndpoint struct {
 	Version  string `json:"version"`
 }
 
-// defaultEndpointFile is where serve writes its endpoint unless told otherwise, and where the Herdr mod looks for it.
-func defaultEndpointFile() string {
-	dir, err := os.UserCacheDir()
+// defaultEndpointFile is where serve writes its endpoint unless told otherwise, and where the Herdr mod looks for it. It is
+// built from the home folder alone because that is all the mod can compute: os.UserCacheDir also reads $XDG_CACHE_HOME and uses
+// ~/Library/Caches on macOS.
+func defaultEndpointFile() (string, error) {
+	home, err := os.UserHomeDir()
 	if err != nil {
-		dir = os.TempDir()
+		return "", err
 	}
-	return filepath.Join(dir, "tern-kata", "serve.json")
+	return filepath.Join(home, ".cache", "tern-kata", "serve.json"), nil
 }
 
-func runServe(args []string) error {
-	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	endpointFile := flags.String("endpoint-file", defaultEndpointFile(), "write the endpoint {url, token, pid, protocol, version} as JSON to this file")
-	if err := flags.Parse(args); err != nil {
+// serveArgs splits serve's own flags from the Pane's: --endpoint-file and --help are serve's, the rest goes to PlanLaunch. A
+// bare word other than a flag's value is refused: a Pane reads the Issue to open from --issue only (a positional is kata tui's).
+func serveArgs(args []string) (endpointFile string, help bool, rest []string, err error) {
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		switch {
+		case arg == "--":
+			return endpointFile, help, append(append(rest, arg), args...), nil
+		case arg == "-h" || arg == "--help":
+			help = true
+		case arg == "--endpoint-file":
+			if len(args) == 0 {
+				return "", false, nil, errors.New("serve: --endpoint-file needs a path")
+			}
+			endpointFile, args = args[0], args[1:]
+		case strings.HasPrefix(arg, "--endpoint-file="):
+			endpointFile = strings.TrimPrefix(arg, "--endpoint-file=")
+		case !strings.HasPrefix(arg, "-") && (len(rest) == 0 || rest[len(rest)-1] != "--as" && rest[len(rest)-1] != "--issue"):
+			return "", false, nil, fmt.Errorf("serve: unexpected argument %q; name the Issue with --issue", arg)
+		default:
+			rest = append(rest, arg)
+		}
+	}
+	return endpointFile, help, rest, nil
+}
+
+// runServe runs serve until ctx ends: it refuses a command line serve cannot run (a usageError), and fails when another serve
+// holds the endpoint file. It returns once every Pane it ran has closed.
+func runServe(ctx context.Context, args []string, out io.Writer) error {
+	endpointFile, help, rest, err := serveArgs(args)
+	if err != nil {
 		return usageError{err}
 	}
-	plan, err := PlanLaunch(flags.Args(), lookupEnv, buildVersion())
+	if help {
+		_, err := fmt.Fprint(out, serveUsage)
+		return err
+	}
+	plan, err := PlanLaunch(rest, lookupEnv, buildVersion())
 	if err != nil {
 		return err
 	}
-	// The SDK probes these for the process terminal; a serve session never speaks through it.
-	for _, name := range []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP"} {
+	if plan.Subcommand != "" || plan.Help || plan.Version != "" || len(plan.TUIArgs) > 0 {
+		return usageError{fmt.Errorf("serve: unexpected arguments %q\n%s", rest, serveUsage)}
+	}
+	if endpointFile == "" {
+		if endpointFile, err = defaultEndpointFile(); err != nil {
+			return err
+		}
+	}
+	// The SDK probes these for the process terminal, and the Pane reads TERN_PANE and TERN_WINDOW_SOCKET to reach a Tern
+	// window; a serve session has neither.
+	for _, name := range []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP", "TERN_PANE", "TERN_WINDOW_SOCKET"} {
 		os.Unsetenv(name)
 	}
-	if err := os.MkdirAll(filepath.Dir(*endpointFile), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(endpointFile), 0o700); err != nil {
 		return err
 	}
 	// One serve per endpoint file: a second start finds the lock held and leaves the running one its endpoint.
-	lock, err := os.OpenFile(*endpointFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(endpointFile+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
 	if err := filelock.TryLock(lock); err != nil {
 		if errors.Is(err, filelock.ErrLocked) {
-			return fmt.Errorf("serve: another tern-kata serve already runs; its endpoint is %s", *endpointFile)
+			return fmt.Errorf("serve: another tern-kata serve already runs; its endpoint is %s", endpointFile)
 		}
 		return err
 	}
 	defer filelock.Unlock(lock)
-	ctx, _, stop := withSignals(context.Background(), paneStopSignals...)
-	defer stop()
 	var listen net.ListenConfig
 	listener, err := listen.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -93,18 +149,24 @@ func runServe(args []string) error {
 	endpoint := serveEndpoint{URL: "ws://" + listener.Addr().String() + "/pane", Token: rand.Text(), PID: os.Getpid(), Protocol: serveProtocol, Version: buildVersion()}
 	text, err := json.Marshal(endpoint)
 	if err != nil {
+		listener.Close()
 		return err
 	}
-	if err := os.WriteFile(*endpointFile, text, 0o600); err != nil {
+	if err := atomicfile.Write(endpointFile, text, atomicfile.Options{Mode: 0o600, Private: true}); err != nil {
+		listener.Close()
 		return err
 	}
 	defer func() {
 		// The lock makes this serve the file's only writer; check anyway, so a stale serve never removes a live endpoint.
-		if now, err := os.ReadFile(*endpointFile); err == nil && string(now) == string(text) {
-			os.Remove(*endpointFile)
+		if now, err := os.ReadFile(endpointFile); err == nil && string(now) == string(text) {
+			os.Remove(endpointFile)
 		}
 	}()
-	fmt.Println(string(text))
+	if _, err := fmt.Fprintf(out, "tern-kata serve: protocol %d, endpoint in %s\n", serveProtocol, endpointFile); err != nil {
+		listener.Close()
+		return err
+	}
+	var panes serveTracker
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: websocket.Server{
 		Handshake: func(_ *websocket.Config, r *http.Request) error {
 			q := r.URL.Query()
@@ -118,6 +180,10 @@ func runServe(args []string) error {
 		},
 		Handler: func(ws *websocket.Conn) {
 			defer ws.Close()
+			if !panes.start() {
+				return
+			}
+			defer panes.done()
 			cwd := ws.Request().URL.Query().Get("cwd")
 			if err := servePane(ctx, plan, ws, cwd); err != nil {
 				fmt.Fprintln(os.Stderr, "tern-kata serve:", err)
@@ -128,19 +194,54 @@ func runServe(args []string) error {
 		<-ctx.Done()
 		server.Close()
 	}()
-	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+	err = server.Serve(listener)
+	// server.Close leaves hijacked websockets to their handlers; ctx has ended each Pane, so wait for them to close their
+	// surfaces and gateways (a Docbank switch's restore, the agents' Attention clears).
+	panes.wait()
+	if !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
 }
 
-// servePane runs one Pane for the client on ws until either side ends it.
+// serveTracker counts the Panes serve runs, so it returns only after they have closed; a Pane that would start after the
+// wait began does not start.
+type serveTracker struct {
+	mu      sync.Mutex
+	closing bool
+	running sync.WaitGroup
+}
+
+func (t *serveTracker) start() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closing {
+		return false
+	}
+	t.running.Add(1)
+	return true
+}
+
+func (t *serveTracker) done() { t.running.Done() }
+
+func (t *serveTracker) wait() {
+	t.mu.Lock()
+	t.closing = true
+	t.mu.Unlock()
+	t.running.Wait()
+}
+
+// servePane runs one Pane for the client on ws until either side ends it. cwd is the client's folder, which must be absolute;
+// empty is serve's own folder.
 func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd string) error {
 	if cwd == "" {
 		var err error
 		if cwd, err = os.Getwd(); err != nil {
 			return err
 		}
+	}
+	if !filepath.IsAbs(cwd) {
+		return fmt.Errorf("client folder %q is not absolute", cwd)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -169,7 +270,7 @@ func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd str
 	}()
 	opts := tern.Options{
 		App: "tern-kata", Version: buildVersion(), Features: []string{tern.FeatureEdit, tern.FeatureUndo},
-		In: input, Out: socketWriter{ws}, CancelRead: input.Close, Timeout: tern.DefaultTimeout * 10,
+		In: input, Out: socketWriter{ws}, CancelRead: input.Close, Timeout: serveHelloTimeout,
 		MakeRaw: func() (func() error, error) { return func() error { return nil }, nil },
 	}
 	session, err := tern.Connect(ctx, opts)
@@ -197,6 +298,9 @@ func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd str
 type socketWriter struct{ ws *websocket.Conn }
 
 func (w socketWriter) Write(p []byte) (int, error) {
+	if err := w.ws.SetWriteDeadline(time.Now().Add(serveWriteTimeout)); err != nil {
+		return 0, err
+	}
 	if err := websocket.Message.Send(w.ws, p); err != nil {
 		return 0, err
 	}

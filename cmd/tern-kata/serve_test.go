@@ -1,10 +1,102 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stencil-hq/tern-sdk/go/tern"
+	"golang.org/x/net/websocket"
 )
+
+// serveEnv restores what runServe unsets from the test process's environment.
+func serveEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP", "TERN_PANE", "TERN_WINDOW_SOCKET"} {
+		t.Setenv(name, os.Getenv(name))
+	}
+}
+
+// A serve writes its endpoint, refuses a client with the wrong token or protocol, keeps a second serve of the same endpoint
+// file out, and removes its endpoint when it stops.
+func TestServeEndpointLockAndHandshake(t *testing.T) {
+	serveEnv(t)
+	file := filepath.Join(t.TempDir(), "serve.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- runServe(ctx, []string{"--endpoint-file", file}, &bytes.Buffer{}) }()
+
+	var ep serveEndpoint
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		text, err := os.ReadFile(file)
+		if err == nil && json.Unmarshal(text, &ep) == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no endpoint file: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if ep.Protocol != serveProtocol || ep.Token == "" || !strings.HasPrefix(ep.URL, "ws://127.0.0.1:") {
+		t.Fatalf("endpoint = %+v", ep)
+	}
+	for name, query := range map[string]string{
+		"wrong token":    "?token=nope&protocol=1",
+		"wrong protocol": "?token=" + ep.Token + "&protocol=2",
+		"no protocol":    "?token=" + ep.Token,
+	} {
+		if ws, err := websocket.Dial(ep.URL+query, "", "http://localhost/"); err == nil {
+			ws.Close()
+			t.Errorf("%s: connected, want refused", name)
+		}
+	}
+
+	err := runServe(context.Background(), []string{"--endpoint-file", file}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "already runs") {
+		t.Fatalf("second serve: %v, want already runs", err)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve stopped with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("endpoint file left behind: %v", err)
+	}
+}
+
+// serve keeps --endpoint-file and --help for itself and hands the Pane's arguments on; it refuses what only a Tern Pane or a
+// subcommand takes.
+func TestServeArguments(t *testing.T) {
+	serveEnv(t)
+	var out bytes.Buffer
+	if err := runServe(context.Background(), []string{"--help"}, &out); err != nil || !strings.HasPrefix(out.String(), "usage: tern-kata serve") {
+		t.Fatalf("--help: %v, %q", err, out.String())
+	}
+	file, help, rest, err := serveArgs([]string{"--as", "bob", "--endpoint-file=/x/e.json", "--issue", "p#abcd"})
+	if err != nil || help || file != "/x/e.json" || strings.Join(rest, " ") != "--as bob --issue p#abcd" {
+		t.Fatalf("serveArgs = %q, %v, %q, %v", file, help, rest, err)
+	}
+	for _, args := range [][]string{{"--endpoint-file"}, {"p#abcd"}, {"worker", "status"}, {"--", "--wide"}} {
+		err := runServe(context.Background(), args, &bytes.Buffer{})
+		if _, refused := errors.AsType[usageError](err); !refused {
+			t.Errorf("serve %q: %v, want a usage error", args, err)
+		}
+	}
+}
 
 // A renderer that is not Tern opens each gate by listing its feature; Tern still opens them by version, and a client that
 // does neither gets the fallbacks.

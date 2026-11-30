@@ -41,6 +41,9 @@ func (t *terminal) Render(v tern.View) error { return t.surface.Render(v) }
 
 func (t *terminal) Caps() tern.Caps { return t.session.Caps() }
 
+// Rows is the Pane's height as its rows source last read it, 0 when unknown.
+func (t *terminal) Rows() int { return t.rows.Rows() }
+
 func (t *terminal) Inputs() <-chan any        { return t.inputs }
 func (t *terminal) InputErrors() <-chan error { return t.inputErrors }
 

@@ -69,6 +69,8 @@ function extent(v) {
 export class Renderer {
   constructor(v) {
     this.v = v;
+    // inert draws without pointer handlers: the view sets it while it draws the regions under a modal overlay.
+    this.inert = false;
   }
 
   get host() {
@@ -166,6 +168,7 @@ export class Renderer {
    * tooltip and the hovercard.
    */
   pointer(el, n, t) {
+    if (this.inert) return el;
     const a = n.p.actions;
     if (a?.click || a?.dblclick) {
       el = el.cursor_pointer().on_click((e, cx) => {
@@ -211,7 +214,7 @@ export class Renderer {
       case "col":
       case "row": {
         let el = this.flex(n.k === "col" ? v_flex() : h_flex(), p).id(n.id || "anon").min_h(0);
-        if (roles(p).includes("tern-kata.column")) el = el.min_h(0).overflow_hidden();
+        if (roles(p).includes("tern-kata.column")) el = el.overflow_hidden();
         if (roles(p).includes("tern-kata.lane")) el = this.lane(el, n, t);
         if (roles(p).includes("tern-kata.stripe")) el = el.bg(this.v.shade(0.05));
         const c = tone(t, p.tone);
@@ -287,8 +290,6 @@ export class Renderer {
         return this.progress(n, t);
       case "calendar":
         return this.calendar(n, t);
-      case "doc":
-        return TextView.markdown(n.id, p.text ?? "").selectable(true);
       default:
         return v_flex().id(n.id || "anon").child(div().text_size(11).text_color(t.dim).child(`[${n.k}]`)).children(this.children(n, t));
     }
@@ -350,7 +351,7 @@ export class Renderer {
           .when(!!p.meta, (e) => e.child(h_flex().text_color(t.muted).children(this.spans(p.meta, t)))))
         .when(!!p.status, (e) => e.child(div().px(6).rounded(8).text_size(11).bg(this.v.shade(0.08)).child(str(p.status))))
         .when(!!end, (e) => e.child(this.node(end, t)));
-      if (p.collapsible) {
+      if (p.collapsible && !this.inert) {
         h = h.cursor_pointer().on_click((_e, cx) => {
           this.v.collapsed.set(n.id, !collapsed);
           this.send({ ev: "toggle", id: n.id, collapsed: !collapsed });
@@ -372,6 +373,7 @@ export class Renderer {
   // starts it. While it moves, the innermost target under the pointer (a child of a drag container, or a node with drop) is
   // dropOver; the release (the view's finishDrag) reorders within the container or sends the drop target's act.
   dragSource(el, n, list) {
+    if (this.inert) return el;
     return el.on_mouse_down("left", (e, cx) => {
       this.v.drag = { id: n.id, list: list.id, x: e.position.x, y: e.position.y };
       this.v.dragMoved = false;
@@ -379,6 +381,7 @@ export class Renderer {
   }
 
   dragTarget(el, n, t) {
+    if (this.inert) return el;
     const over = this.v.dragMoved && this.v.dropOver?.id === n.id;
     return el.on_mouse_move((e, cx) => {
       if (!this.v.drag || this.v.dropClaimed) return;
@@ -443,7 +446,7 @@ export class Renderer {
     if (p.value) el = el.child(h_flex().flex_none().whitespace_nowrap().text_color(muted).children(this.spans(p.value, t, { boxes: boxes?.value, plain })));
     if (Array.isArray(p.hint)) el = el.children(p.hint.map((k) => div().px(4).rounded(4).text_size(10.5).bg(t.raised).child(k)));
     if (selected && rowStyle) el = el.text_color(t.accent_foreground);
-    if (list && !p.disabled) {
+    if (list && !p.disabled && !this.inert) {
       el = el.cursor_pointer().on_click((e, cx) => {
         if (e.click_count >= 2) {
           if (this.action(n, p.actions?.dblclick)) return;
@@ -496,7 +499,7 @@ export class Renderer {
           .children(cols.map((c) => cell(c, r.cells?.[c.id])));
         if (r.id === p.selected) row = row.bg(t.selected);
         else row = row.hover((s) => s.bg(this.v.shade(0.12)));
-        if (r.disabled) return row.opacity(0.5);
+        if (r.disabled || this.inert) return r.disabled ? row.opacity(0.5) : row;
         row = row.cursor_pointer().on_click((e, cx) => {
           this.send({ ev: e.click_count >= 2 ? "activate" : "select", id: n.id, item: r.id ?? String(i) });
         });
@@ -535,16 +538,26 @@ export class Renderer {
     const body = v_flex().min_h(0).gap(8).children(this.children(n, t, skip));
     panel = panel.child(fixed ? body.flex_1() : body);
     if (foot) panel = panel.child(h_flex().pt(8).border_t_1().border_color(t.border).child(this.node(foot, t)));
+    // An overlay anchored at a node (a card's More menu) opens at the press that opened it; the layer still covers the Pane,
+    // so a press outside the panel is the outside press.
+    const anchored = !p.side && typeof p.anchor === "object" && !!p.anchor?.node;
     let layer = div().absolute().top(0).left(0).size_full().flex();
-    if (p.side === "right") layer = layer.justify_end();
-    else if (p.side === "left") layer = layer.justify_start();
-    else if (p.side === "bottom") layer = layer.flex_col().justify_end();
-    else layer = layer.items_center().justify_center();
+    if (anchored) {
+      const w = typeof width === "number" ? width : 420;
+      const at = this.v.lastPress;
+      layer = layer.child(div().absolute().top(at.y + 6).left(Math.max(0, at.x - w)).child(panel));
+    } else {
+      if (p.side === "right") layer = layer.justify_end();
+      else if (p.side === "left") layer = layer.justify_start();
+      else if (p.side === "bottom") layer = layer.flex_col().justify_end();
+      else layer = layer.items_center().justify_center();
+      layer = layer.child(panel);
+    }
     if (p.modal) layer = layer.bg(this.v.backdrop());
     return layer.id(`${n.id}.layer`).on_mouse_down("left", (e, cx) => {
       // A press that no node inside took is on the backdrop.
       if (!this.v.pressedInside.has(n.id)) this.action(n, p.actions?.outside);
-    }).child(panel);
+    });
   }
 
   select(n, t) {
@@ -558,7 +571,7 @@ export class Renderer {
       .when(!!current?.icon, (e) => e.child(this.icon(current.icon, t, 13)))
       .child(div().flex_1().min_w(0).truncate().text_color(current ? t.foreground : t.dim).child(current?.label ?? current?.value ?? p.placeholder ?? "Select…"))
       .child(this.icon("chev", t, 12, t.muted));
-    if (disabled) return trigger.opacity(0.5);
+    if (disabled || this.inert) return disabled ? trigger.opacity(0.5) : trigger;
     trigger = trigger.cursor_pointer().on_click(() => this.send({ ev: "toggle", id: n.id, open: !p.open }));
     let groups = [];
     let last = null;
