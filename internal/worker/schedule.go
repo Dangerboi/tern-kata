@@ -161,9 +161,9 @@ type jobSchedule struct {
 	why      string // the definition's trigger can't be scheduled
 	// aside is set while the job is, or by its checkpoint was, set aside: its checkpoint never advanced then, so the job
 	// starts at now when it becomes schedulable, as a job enabled again does.
-	aside bool
-	through  time.Time
-	date     time.Time // the instant an Issue-date trigger last fired at, the zero time when its Issue has none
+	aside   bool
+	through time.Time
+	date    time.Time // the instant an Issue-date trigger last fired at, the zero time when its Issue has none
 	// dateSeen is true once a planning-date read succeeded: date is then an observed baseline (possibly known-absent),
 	// not just the zero value of a read that never happened.
 	dateSeen bool

@@ -42,7 +42,7 @@ This builds on [ADR-0017](0017-a-team-is-a-coordinator-agent-and-a-queue-of-chil
 
 ## Amendments
 
-### 2026-12-01: an ovnfs checkout is still found by its name first, but not by its name alone
+### 2026-11-30: an ovnfs checkout is still found by its name first, but not by its name alone
 
 The Decisions above say an ovnfs checkout "is found by its name, not by folder or marker", is on a detached HEAD only when its reflog shows it left the branch, and that a start whose `ovnfs new` fails on a taken name "is refused for that Issue alone, whoever holds the name". Three things changed, because the name alone proved too weak or too strict:
 
