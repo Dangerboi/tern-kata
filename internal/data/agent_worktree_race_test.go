@@ -397,12 +397,12 @@ func TestTheOvnfsLookupsAreShortAndTheCommandsThatChangeThingsAreLong(t *testing
 
 func TestAChildThatJoinsAnExistingWorktreeOfASharedCheckoutTeamIsToldItWorksInOne(t *testing.T) {
 	wt := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-cd34-add-the-queue", Branch: "omp/cd34-add-the-queue", Upstream: "main", Checkout: "/work/demo"}
-	prompt := AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, wt, false)
+	prompt := AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, wt, EarlierContract)
 	if !strings.Contains(prompt, "# Your worktree") || strings.Contains(prompt, "You share the checkout") || strings.Contains(prompt, "the other children share") {
 		t.Errorf("a child in a worktree of a shared-checkout team:\n%s", prompt)
 	}
 	// The Coordinator stays in the checkout: its prompt has no worktree section, whatever it is handed.
-	coordinator := AgentPrompt("demo#ab12", "Epic", "dana", nil, model.TeamRole{Coordinating: true, Limit: 2}, wt, false)
+	coordinator := AgentPrompt("demo#ab12", "Epic", "dana", nil, model.TeamRole{Coordinating: true, Limit: 2}, wt, EarlierContract)
 	if strings.Contains(coordinator, "# Your worktree") || strings.Contains(coordinator, "Issue's worktree") || !strings.Contains(coordinator, "The children share one checkout, with you, except a child whose Issue already has a worktree") {
 		t.Errorf("a coordinator:\n%s", coordinator)
 	}
@@ -411,7 +411,7 @@ func TestAChildThatJoinsAnExistingWorktreeOfASharedCheckoutTeamIsToldItWorksInOn
 func TestEveryPathAndBranchThePromptPutsInACommandIsQuotedForBash(t *testing.T) {
 	for _, backend := range []worktree.Kind{worktree.BackendGit, worktree.BackendOvnfs} {
 		wt := &worktree.Result{Backend: backend, Name: "demo-omp-ab12", Path: `C:\Work Trees\omp ab12`, Branch: "omp/ab12-fix", Upstream: "main", Checkout: `C:\Users\Dana Smith\demo`}
-		prompt := AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, false)
+		prompt := AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, EarlierContract)
 		if !strings.Contains(prompt, `git -C 'C:\Users\Dana Smith\demo'`) || strings.Contains(prompt, `git -C C:\Users`) || strings.Contains(prompt, `git -C "`) {
 			t.Errorf("%s: unquoted checkout in a command:\n%s", backend, prompt)
 		}

@@ -346,6 +346,42 @@ func TestASupersededBusyAnswerToWOnAClosedIssueRefusesAndReadsAgain(t *testing.T
 	}
 }
 
+// supersededOpening is closedModel after `w`, with a newer read of the Issue's worktree asked since (a start finished), and the
+// request of the answer `w` waits for. The Pane knew the Issue's worktree before.
+func supersededOpening(t *testing.T) (model.Model, model.ReadIssueWorktree) {
+	t.Helper()
+	m := closedModel()
+	m.IssueWorktrees.IssueUID, m.IssueWorktrees.Worktree = "a", gitWorktree
+	asked, cmds := press(m, "w")
+	ask, ok := agentCmd[model.ReadIssueWorktree](cmds)
+	if !ok {
+		t.Fatalf("w sent %#v, want a read", cmds)
+	}
+	newer, cmds := model.Update(asked, model.AgentStarted{Entry: model.AgentEntry{IssueUID: "a", Block: "9", Branch: "omp/ab12-a"}})
+	if newest, ok := agentCmd[model.ReadIssueWorktree](cmds); !ok || newest.Request == ask.Request {
+		t.Fatalf("a start sent %#v, want a newer read", cmds)
+	}
+	return newer, ask
+}
+
+func TestABusyAnswerThatIsNotCurrentAsksNoReadThatWaits(t *testing.T) {
+	superseded, ask := supersededOpening(t)
+	after, cmds := model.Update(superseded, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Busy: true})
+	if after.TopCard() != model.CardAgent {
+		t.Fatalf("card %v; want the Agent card of the worktree the Pane knew", after.TopCard())
+	}
+	for _, c := range cmds {
+		if read, ok := c.(model.ReadIssueWorktree); ok && read.Wait {
+			t.Errorf("cmds %#v hold a read that waits for the lock, whose answer the next read would supersede", cmds)
+		}
+	}
+	// The Pane moved on since `w`: the answer is dropped and asks nothing.
+	moved, _ := press(superseded, "?")
+	if after, cmds := model.Update(moved, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a", Busy: true}); len(cmds) != 0 || after.TopCard() == model.CardAgent {
+		t.Errorf("a dropped answer: cmds %#v, card %v; want nothing", cmds, after.TopCard())
+	}
+}
+
 // busyAfterARefresh is the card of gitWorktree after a stop asked for its worktree again and the answer said the Issue's lock was busy.
 func busyAfterARefresh(t *testing.T) model.Model {
 	t.Helper()

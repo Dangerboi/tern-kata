@@ -215,7 +215,7 @@ func TestStartingAnAgentWritesThePromptRunsTernAndRecordsTheBlock(t *testing.T) 
 		t.Fatalf("the extension file holds %d bytes, %v; want the embedded %d", len(text), err, len(ompext.Source))
 	}
 	text, err := os.ReadFile(e.PromptFile)
-	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, nil, false) {
+	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, nil, EarlierContract) {
 		t.Fatalf("prompt %q, %v", text, err)
 	}
 	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || stored[0] != e {
@@ -258,7 +258,7 @@ func TestAnAgentThatCannotLoadTheExtensionStartsWithoutAnAgentAddressAndSaysWhy(
 			t.Errorf("%s: ran %q, want no Agent address and no extension", c.command, ran)
 		}
 		text, err := os.ReadFile(got.Entry.PromptFile)
-		if err != nil || string(text) != AgentPrompt("demo#ab12", "", "", nil, model.TeamRole{}, nil, false) {
+		if err != nil || string(text) != AgentPrompt("demo#ab12", "", "", nil, model.TeamRole{}, nil, EarlierContract) {
 			t.Errorf("%s: prompt %q, %v; want the prompt without messages", c.command, text, err)
 		}
 	}
@@ -519,7 +519,7 @@ func TestPruningKeepsAnEntryAddedAfterTheEntriesItChecked(t *testing.T) {
 }
 
 func TestTheAgentPromptIsStable(t *testing.T) {
-	if without := AgentPrompt("demo#ab12", "Fix it", "", nil, model.TeamRole{}, nil, false); strings.Contains(without, "message") {
+	if without := AgentPrompt("demo#ab12", "Fix it", "", nil, model.TeamRole{}, nil, EarlierContract); strings.Contains(without, "message") {
 		t.Errorf("an agent no message reaches is told about messages:\n%s", without)
 	}
 	check := func(path, got string) {
@@ -541,57 +541,57 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 		}
 	}
 	const title = "  Fix the\n# crash\tnow "
-	check("testdata/agent_prompt.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil, false))
-	check("testdata/agent_prompt_message_from.golden", AgentPrompt("demo#ab12", title, "dana", []string{"dana-laptop", "dana-phone"}, model.TeamRole{}, nil, false))
+	check("testdata/agent_prompt.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil, EarlierContract))
+	check("testdata/agent_prompt_message_from.golden", AgentPrompt("demo#ab12", title, "dana", []string{"dana-laptop", "dana-phone"}, model.TeamRole{}, nil, EarlierContract))
 	check("testdata/agent_prompt_coordinator.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2,
-		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}, {Ref: "demo#gh78", Title: "Wire the card"}}}, nil, false))
-	check("testdata/agent_prompt_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil, false))
+		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}, {Ref: "demo#gh78", Title: "Wire the card"}}}, nil, EarlierContract))
+	check("testdata/agent_prompt_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil, EarlierContract))
 	check("testdata/agent_prompt_coordinator_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2, Worktree: true,
-		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}}}, nil, false))
+		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}}}, nil, EarlierContract))
 	child := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-cd34-add-the-queue", Branch: "omp/cd34-add-the-queue", Upstream: "main", Checkout: "/work/demo"}
-	check("testdata/agent_prompt_child_worktree.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12", Worktree: true}, child, false))
-	check("testdata/agent_prompt_guide_child_worktree.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12", Worktree: true}, child, true))
+	check("testdata/agent_prompt_child_worktree.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12", Worktree: true}, child, EarlierContract))
+	check("testdata/agent_prompt_guide_child_worktree.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12", Worktree: true}, child, GuideContract))
 	in := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/demo-worktrees/omp-ab12-fix-the-crash-now", Branch: "omp/ab12-fix-the-crash-now",
 		Upstream: "main", Checkout: "/work/demo"}
-	check("testdata/agent_prompt_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in, false))
-	check("testdata/agent_prompt_guide_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in, true))
+	check("testdata/agent_prompt_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in, EarlierContract))
+	check("testdata/agent_prompt_guide_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in, GuideContract))
 	checkout := &worktree.Result{Backend: worktree.BackendOvnfs, Name: "demo-omp-ab12-fix-the-crash-now", Path: "/home/dana/checkouts/demo-omp-ab12-fix-the-crash-now",
 		Branch: "omp/ab12-fix-the-crash-now", Upstream: "main", Checkout: "/work/demo"}
-	check("testdata/agent_prompt_ovnfs_checkout.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, checkout, false))
+	check("testdata/agent_prompt_ovnfs_checkout.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, checkout, EarlierContract))
 	nested := *in
 	nested.OvnfsName, nested.OvnfsFolder = "demo-main", "/home/dana/Code/demo"
-	check("testdata/agent_prompt_worktree_ovnfs.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested, false))
+	check("testdata/agent_prompt_worktree_ovnfs.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested, EarlierContract))
 	nested.OvnfsFolder = ""
-	check("testdata/agent_prompt_worktree_ovnfs_no_folder.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested, false))
+	check("testdata/agent_prompt_worktree_ovnfs_no_folder.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &nested, EarlierContract))
 	// A path with a space, a quote and a `$`, and a Windows UNC path with backslashes, reach bash as single words.
 	spaced := &worktree.Result{Backend: worktree.BackendGit, Path: "/work/my demo-worktrees/omp-ab12-fix", Branch: "omp/ab12-fix", Upstream: "main", Checkout: "/work/my demo/it's $HOME `x`"}
-	check("testdata/agent_prompt_worktree_quoted.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, spaced, false))
+	check("testdata/agent_prompt_worktree_quoted.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, spaced, EarlierContract))
 	unc := &worktree.Result{Backend: worktree.BackendOvnfs, Name: "demo-omp-ab12-fix", Path: `\\server\share\Work Trees\omp ab12`, Branch: "omp/ab12-fix", Upstream: "main",
 		Checkout: `\\server\share\Users\Dana Smith\demo`}
-	check("testdata/agent_prompt_ovnfs_quoted.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, unc, false))
-	if coordinator := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2}, in, false); strings.Contains(coordinator, "# Your worktree") || strings.Contains(coordinator, "Issue's worktree") {
+	check("testdata/agent_prompt_ovnfs_quoted.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, unc, EarlierContract))
+	if coordinator := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2}, in, EarlierContract); strings.Contains(coordinator, "# Your worktree") || strings.Contains(coordinator, "Issue's worktree") {
 		t.Errorf("a coordinator is told it works in a worktree:\n%s", coordinator)
 	}
-	if plain := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil, false); strings.Contains(plain, "worktree") {
+	if plain := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil, EarlierContract); strings.Contains(plain, "worktree") {
 		t.Errorf("an agent in the shared checkout is told about a worktree:\n%s", plain)
 	}
-	if without := AgentPrompt("demo#cd34", "Add the queue", "", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil, false); strings.Contains(without, "team") {
+	if without := AgentPrompt("demo#cd34", "Add the queue", "", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil, EarlierContract); strings.Contains(without, "team") {
 		t.Errorf("an agent no message reaches is told about a team:\n%s", without)
 	}
 	coordinating := model.TeamRole{Coordinating: true, Limit: 2, Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}}}
-	check("testdata/agent_prompt_guide.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil, true))
-	check("testdata/agent_prompt_guide_coordinator.golden", AgentPrompt("demo#ab12", title, "dana", nil, coordinating, nil, true))
+	check("testdata/agent_prompt_guide.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, nil, GuideContract))
+	check("testdata/agent_prompt_guide_coordinator.golden", AgentPrompt("demo#ab12", title, "dana", nil, coordinating, nil, GuideContract))
 	check("testdata/agent_prompt_guide_coordinator_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{Coordinating: true, Limit: 2, Worktree: true,
-		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}}}, nil, true))
-	check("testdata/agent_prompt_guide_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil, true))
+		Children: []model.TeamChildRef{{Ref: "demo#cd34", Title: "Add the\nqueue"}, {Ref: "demo#ef56", Title: "Write the docs"}}}, nil, GuideContract))
+	check("testdata/agent_prompt_guide_child.golden", AgentPrompt("demo#cd34", "Add the queue", "dana", nil, model.TeamRole{Parent: "demo#ab12", Coordinator: "dana/omp-12"}, nil, GuideContract))
 	for _, role := range []model.TeamRole{{}, coordinating, {Parent: "demo#ab12", Coordinator: "dana/omp-12"}} {
-		old := AgentPrompt("demo#ab12", title, "dana", nil, role, nil, false)
+		old := AgentPrompt("demo#ab12", title, "dana", nil, role, nil, EarlierContract)
 		for _, text := range []string{"claim expired without hand-off", "work.pr_url", "needs-review", "--body-stdin", "renew the claim"} {
 			if strings.Contains(old, text) {
 				t.Errorf("a prompt for a daemon older than kata v0.24 holds %q:\n%s", text, old)
 			}
 		}
-		fresh := AgentPrompt("demo#ab12", title, "dana", nil, role, nil, true)
+		fresh := AgentPrompt("demo#ab12", title, "dana", nil, role, nil, GuideContract)
 		for _, text := range []string{"Comment only with findings a later reader needs", "work.attention_msg", "work.pr_url", "needs-review", "kata claim demo#ab12 --ttl 24h` again"} {
 			if !strings.Contains(fresh, text) {
 				t.Errorf("a prompt for kata v0.24 lacks %q:\n%s", text, fresh)
@@ -1563,7 +1563,7 @@ func TestStartingAnAgentRecordsAndPassesItsMessageFrom(t *testing.T) {
 		t.Errorf("ran %q, want --message-from=dana-laptop", ran)
 	}
 	text, err := os.ReadFile(got.Entry.PromptFile)
-	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", []string{"dana-laptop"}, model.TeamRole{}, nil, false) {
+	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", []string{"dana-laptop"}, model.TeamRole{}, nil, EarlierContract) {
 		t.Errorf("prompt %q, %v", text, err)
 	}
 }

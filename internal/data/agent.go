@@ -344,7 +344,10 @@ func (e checkoutRefusal) Unwrap() error { return e.error }
 
 // promptContract is the wording of the contract the daemon of workspace calls for.
 func (g *Gateway) promptContract(ctx context.Context, workspace string) PromptContract {
-	return PromptContract(g.daemonAtLeast(ctx, workspace, worker.AgentGuideFloor))
+	if g.daemonAtLeast(ctx, workspace, worker.AgentGuideFloor) {
+		return GuideContract
+	}
+	return EarlierContract
 }
 
 func teamRole(cmd model.StartAgent) model.TeamRole {
@@ -898,7 +901,7 @@ func (g *Gateway) focusAgent(ctx context.Context, cmd model.FocusAgent) model.Ag
 func ovnfsNote(wt worktree.Result) string {
 	note := "the merge lands in ovnfs checkout " + wt.OvnfsName
 	if wt.OvnfsFolder != "" {
-		note += "; ovnfs land " + wt.OvnfsName + " brings it to " + wt.OvnfsFolder
+		note += "; " + codeSpan("ovnfs land "+wt.OvnfsName) + " brings it to " + codeSpan(wt.OvnfsFolder)
 	}
 	return note
 }

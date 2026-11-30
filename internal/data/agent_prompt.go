@@ -38,8 +38,7 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	fmt.Fprintf(&b, "# Your Issue\n\nIssue: %s - %s\nRun `kata show %s` for its body, comments and attachments before you start.\n\n", ref, title, ref)
 	b.WriteString("# Contract\n\n")
 	fmt.Fprintf(&b, "- Claim it first: `kata claim %s --ttl 24h`. If another actor owns the Issue, stop and ask the user; don't take it. If you already own it (a todo plan may have claimed it for you without a TTL), run the same command again: it renews the claim with the TTL.\n", ref)
-	guide := contract == GuideContract
-	if guide {
+	if contract == GuideContract {
 		fmt.Fprintf(&b, "- When the work runs long, renew the claim before its 24 hours end by running `kata claim %s --ttl 24h` again. A claim that expires while `work.attention` is `ok` makes kata flag the Issue `needs-human` with \"claim expired without hand-off\".\n", ref)
 		fmt.Fprintf(&b, "- Comment only with findings a later reader needs. Pass the text through a quoted heredoc so the shell leaves backticks and `$` alone: `kata comment %s --body-stdin <<'EOF'`, the finding, then `EOF` on its own line.\n", ref)
 		fmt.Fprintf(&b, "- Keep live status, such as what remains, in `work.attention_msg`: `kata meta set %s work.attention_msg \"<what remains>\"`.", ref)
@@ -77,7 +76,7 @@ func AgentPrompt(ref, title, sender string, messageFrom []string, role model.Tea
 	if sender != "" {
 		switch {
 		case role.Coordinating:
-			writeCoordinatorSection(&b, ref, role, guide)
+			writeCoordinatorSection(&b, ref, role, contract)
 		case role.Coordinator != "":
 			writeChildSection(&b, ref, role, wt != nil)
 		}
@@ -125,14 +124,25 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	}
 }
 
+// writeCommitStep and writeChecksStep are steps 1 and 3 of both finishes; writeConfirmCheckoutStep is step 4, which the git finish
+// goes on to complete with the merge.
+func writeCommitStep(b *strings.Builder) { b.WriteString("1. Commit your own changes, staged by path.\n") }
+
+func writeChecksStep(b *strings.Builder) { b.WriteString("3. Rerun the project's checks.\n") }
+
+func writeConfirmCheckoutStep(b *strings.Builder, wt worktree.Result) {
+	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"))
+}
+
 // writeGitFinish is how an agent in a git worktree finishes: it merges its own branch into the upstream in the checkout, never pushes, and hands the
 // Issue off through the Contract's handoff when it cannot merge safely.
 func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, merge your own branch. In this order:\n\n")
-	b.WriteString("1. Commit your own changes, staged by path.\n")
+	writeCommitStep(b)
 	fmt.Fprintf(b, "2. %s in the worktree. Git refuses it while another agent has uncommitted changes in the worktree: wait for them to commit and try again, or hand off, naming the branch; never stash, reset or discard another agent's changes.\n", codeSpan("git rebase "+quoteArg(wt.Upstream)))
-	b.WriteString("3. Rerun the project's checks.\n")
-	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off. Then %s.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"), codeSpan("git -C "+quoteArg(wt.Checkout)+" merge --ff-only "+quoteArg(wt.Branch)))
+	writeChecksStep(b)
+	writeConfirmCheckoutStep(b, wt)
+	fmt.Fprintf(b, " Then %s.\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" merge --ff-only "+quoteArg(wt.Branch)))
 	fmt.Fprintf(b, "5. Close the Issue as the Contract says, with `--commit <the merged sha>`: the commit %s prints after the merge.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If the fast-forward fails because %s moved, rebase, check and try once more.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
@@ -144,10 +154,11 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 // never pushes, and hands the Issue off through the Contract's handoff when it cannot land safely.
 func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, land your own branch. In this order:\n\n")
-	b.WriteString("1. Commit your own changes, staged by path.\n")
+	writeCommitStep(b)
 	fmt.Fprintf(b, "2. %s in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", codeSpan("git fetch "+quoteArg(wt.Checkout)+" "+quoteArg(wt.Upstream)+" && git rebase FETCH_HEAD"))
-	b.WriteString("3. Rerun the project's checks.\n")
-	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"))
+	writeChecksStep(b)
+	writeConfirmCheckoutStep(b, wt)
+	b.WriteString("\n")
 	fmt.Fprintf(b, "5. %s, without `--rebase`. It refuses your ovnfs checkout while it has uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.\n", codeSpan("ovnfs land "+wt.Name))
 	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit %s prints after the land.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If `ovnfs land` refuses because %s moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", codeSpan(wt.Upstream))
@@ -169,7 +180,7 @@ func quoteArg(arg string) string {
 	return `'` + strings.ReplaceAll(arg, `'`, `'\''`) + `'`
 }
 
-// codeSpan is s as a Markdown code span whose content is s exactly: the delimiter is a run of backticks longer than any run in s, so a
+// codeSpan is s as a Markdown code span whose content is s, for a one-line s (a line ending in s becomes a space in the span): the delimiter is a run of backticks longer than any run in s, so a
 // backtick in a path does not end the span, and a space pads s that starts or ends with a backtick.
 func codeSpan(s string) string {
 	longest, run := 0, 0
@@ -188,7 +199,7 @@ func codeSpan(s string) string {
 	return fence + s + fence
 }
 
-func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole, guide bool) {
+func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole, contract PromptContract) {
 	b.WriteString("\n# Your team\n\n")
 	fmt.Fprintf(b, "You are the coordinator of a team on %s. Agents run on its child Issues, at most %d at once, each as a background agent started by tern-kata; when one's agent exits, the next ready child starts. Your work is to direct them, not to do their work.\n\n", ref, role.Limit)
 	b.WriteString("Children at the start (open, in this Project):\n")
@@ -205,7 +216,7 @@ func writeCoordinatorSection(b *strings.Builder, ref string, role model.TeamRole
 		b.WriteString("- The children share one checkout, with you, except a child whose Issue already has a worktree: it works in that worktree. Give each child its own files, say which in your first message, and settle an overlap by message before two children edit the same file. Commit only your own files.\n")
 	}
 	b.WriteString("- You hear what happens on your children without polling, as user messages: \"New comment on <child> from <author or agent name>: ...\" for each comment but your own, \"<child> closed: <title>. N of M children still open.\", and \"<child> work.attention turned needs-human\" or `stuck` with its message. A child asks you by comment on its Issue and waits: answer with `kata comment <child> --reply <handle> -m \"<answer>\"` or with a message.\n")
-	if guide {
+	if contract == GuideContract {
 		b.WriteString("- A child's `work.attention turned needs-human` with the message \"claim expired without hand-off\" means its agent went quiet and its claim ran out; it did not ask for help and holds no question. Look at the child with `tern-kata team` and `kata show <child>`, then message it or leave it for its Issue's person; do not treat it as a decision to make. Any other message is the child's own hand-off.\n")
 	}
 	b.WriteString("- You alone ask the person; your children do not. Ask only for a decision you cannot make from the Issues, and ask once for the whole team.\n")

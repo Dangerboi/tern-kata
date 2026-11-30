@@ -39,4 +39,4 @@ When the work is done and verified, merge your own branch. In this order:
 - If git refuses the fast-forward because of uncommitted changes in the checkout, hand off; don't touch them.
 - Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when `/work/demo` no longer has `main` checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when git refuses. Its `work.attention_msg` names the branch `omp/ab12-fix-the-crash-now` and the reason. Closing demo#ab12 is only for a merged branch.
 
-The checkout `/work/demo` is itself an ovnfs checkout: the merge lands in ovnfs checkout demo-main; ovnfs land demo-main brings it to /home/dana/Code/demo. That is the person's step, not yours.
+The checkout `/work/demo` is itself an ovnfs checkout: the merge lands in ovnfs checkout demo-main; `ovnfs land demo-main` brings it to `/home/dana/Code/demo`. That is the person's step, not yours.
