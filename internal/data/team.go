@@ -38,6 +38,7 @@ type teamSidecarDoc struct {
 type teamSidecarLine struct {
 	ParentUID        string        `json:"parent_uid"`
 	CoordinatorBlock string        `json:"coordinator_block"`
+	RecordedAt       time.Time     `json:"recorded_at,omitzero"`
 	Worktree         bool          `json:"worktree,omitempty"`
 	Renewals         []teamRenewal `json:"renewals,omitempty"`
 }
@@ -48,6 +49,9 @@ type teamRenewal struct {
 	StartedAt time.Time `json:"started_at"`
 	RenewedAt time.Time `json:"renewed_at"`
 }
+
+// teamSidecarNow is the clock of the line's age; tests replace it.
+var teamSidecarNow = time.Now
 
 func teamSidecarPath(teamsPath string) string {
 	return filepath.Join(filepath.Dir(teamsPath), TeamSidecarFile)
@@ -110,7 +114,7 @@ func editTeamSidecar(path string, edit func(*teamSidecarDoc)) error {
 		return err
 	}
 	before, after, err := edited(token)
-	if err != nil || reflect.DeepEqual(before.Teams, after.Teams) {
+	if err != nil || len(before.Teams) == 0 && len(after.Teams) == 0 || reflect.DeepEqual(before.Teams, after.Teams) {
 		return err
 	}
 	return updateJSONDoc(sidecar, func(token guardedfile.Token) (teamSidecarDoc, error) {
@@ -119,13 +123,13 @@ func editTeamSidecar(path string, edit func(*teamSidecarDoc)) error {
 	})
 }
 
-// lineOf is the sidecar line of t, made when it has none; a line of another instance on the same parent goes.
+// lineOf is the sidecar line of t, made when it has none. It deletes nothing: which lines are stale is known only once teams.json is
+// written (pruneTeamSidecar).
 func (d *teamSidecarDoc) lineOf(t model.Team) *teamSidecarLine {
-	d.Teams = slices.DeleteFunc(d.Teams, func(l teamSidecarLine) bool { return l.ParentUID == t.ParentUID && !l.isTeam(t) })
 	if k := slices.IndexFunc(d.Teams, func(l teamSidecarLine) bool { return l.isTeam(t) }); k >= 0 {
 		return &d.Teams[k]
 	}
-	d.Teams = append(d.Teams, teamSidecarLine{ParentUID: t.ParentUID, CoordinatorBlock: t.CoordinatorBlock})
+	d.Teams = append(d.Teams, teamSidecarLine{ParentUID: t.ParentUID, CoordinatorBlock: t.CoordinatorBlock, RecordedAt: teamSidecarNow().UTC()})
 	return &d.Teams[len(d.Teams)-1]
 }
 
@@ -150,12 +154,20 @@ func recordTeamSidecar(path string, next []model.Team) error {
 	})
 }
 
-// pruneTeamSidecar drops from the sidecar what teams.json no longer holds once next is written: the line of a team that left
-// the list from current, and the renewals of children that have a block or are gone.
+// pruneTeamSidecar drops from the sidecar what teams.json no longer holds once next is written, which is when it is known that the
+// write took place: the line of a team that left the list from current, the line of another instance on the parent of a team in
+// next, a line that no team holds and that was made longer ago than model.TeamPendingMaxAge (what another Pane records just before
+// its own write of teams.json stays), and the renewals of children that have a block or are gone.
 func pruneTeamSidecar(path string, current, next []model.Team) error {
+	now := teamSidecarNow()
 	return editTeamSidecar(path, func(doc *teamSidecarDoc) {
 		doc.Teams = slices.DeleteFunc(doc.Teams, func(l teamSidecarLine) bool {
-			return slices.ContainsFunc(current, l.isTeam) && !slices.ContainsFunc(next, l.isTeam)
+			if slices.ContainsFunc(next, l.isTeam) {
+				return false
+			}
+			return slices.ContainsFunc(current, l.isTeam) ||
+				slices.ContainsFunc(next, func(t model.Team) bool { return t.ParentUID == l.ParentUID }) ||
+				now.Sub(l.RecordedAt) > model.TeamPendingMaxAge
 		})
 		for i := range doc.Teams {
 			line := &doc.Teams[i]
@@ -183,7 +195,8 @@ func ReadTeams(path string) ([]model.Team, error) {
 // list, so change must tolerate being called more than once and must start its own results afresh. A file that keeps changing is
 // an error wrapping guardedfile.ErrChanged. The fields of a record this binary does not know are written back as they were, and
 // the worktree mode and claim renewals an older Pane dropped are restored from TeamSidecarFile. A sidecar that could not be
-// cleaned up after the write is not an error: teams.json is written, and the line is dropped by a later update.
+// cleaned up after the write is not an error: teams.json is written, and a later update drops the line: that of a team no longer on
+// file once it is older than model.TeamPendingMaxAge.
 func UpdateTeams(path string, change func([]model.Team) []model.Team) ([]model.Team, error) {
 	next, _, err := updateTeams(path, change)
 	return next, err
@@ -218,9 +231,17 @@ func updateTeams(path string, change func([]model.Team) []model.Team) (next []mo
 
 // noteTeamWrite puts the sidecar clean-up that failed after teams.json was written, if it did, in out as the Notice to show.
 func noteTeamWrite(out *model.TeamsDriven, note error) {
-	if note != nil {
-		out.Note = fmt.Sprintf("Wrote the teams, but %s was not cleaned up: %s.", TeamSidecarFile, model.Reason(note))
+	if text := teamWriteNote(note); text != "" {
+		out.Note = text
 	}
+}
+
+// teamWriteNote words the failed sidecar clean-up for a Notice, "" when there was none.
+func teamWriteNote(note error) string {
+	if note == nil {
+		return ""
+	}
+	return fmt.Sprintf("Wrote the teams, but %s was not cleaned up: %s.", TeamSidecarFile, model.Reason(note))
 }
 
 func cloneTeams(list []model.Team) []model.Team {
@@ -352,15 +373,17 @@ func (g *Gateway) setTeamPaused(cmd model.SetTeamPaused) model.TeamPausedSet {
 		out.Err = err
 		return out
 	}
-	out.Teams, out.Err = writeTeamPaused(teamsFile, cmd.ParentUID, cmd.Paused)
+	var note error
+	out.Teams, note, out.Err = writeTeamPaused(teamsFile, cmd.ParentUID, cmd.Paused)
+	out.Note = teamWriteNote(note)
 	return out
 }
 
 // writeTeamPaused is the guarded write of the pause key, which the drive uses when a child's worktree is refused: the team on parentUID turns paused or
 // running through UpdateTeams. A team that is gone, stopping or ending is refused and left as it is.
-func writeTeamPaused(teamsFile, parentUID string, paused bool) ([]model.Team, error) {
+func writeTeamPaused(teamsFile, parentUID string, paused bool) (teams []model.Team, note, err error) {
 	var refusal string
-	teams, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+	teams, note, err = updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		refusal = ""
 		i := teamIndex(list, parentUID)
 		switch {
@@ -380,7 +403,7 @@ func writeTeamPaused(teamsFile, parentUID string, paused bool) ([]model.Team, er
 	if err == nil && refusal != "" {
 		err = teamRefused(refusal)
 	}
-	return teams, err
+	return teams, note, err
 }
 
 // teamRefused is a team that cannot be paused or resumed as it stands: gone, stopping or ending.
@@ -581,7 +604,9 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 				// The checkout cannot host any child's worktree (a detached HEAD, not git, git or ovnfs failing): pause the team instead of
 				// failing child after child. A refusal that belongs to this child alone (its branch name, a folder in its way) is its failure
 				// and the drive goes on to the next. A team that stopped or ended meanwhile is left as it is.
-				if _, err := writeTeamPaused(teamsFile, t.ParentUID, true); err != nil {
+				_, note, err := writeTeamPaused(teamsFile, t.ParentUID, true)
+				noteTeamWrite(out, note)
+				if err != nil {
 					if _, gone := errors.AsType[teamRefused](err); !gone {
 						out.Failures = append(out.Failures, fmt.Sprintf("Cannot pause the team on %s: %s", t.ParentRef, err))
 					}

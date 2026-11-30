@@ -268,3 +268,12 @@ func TestAnExpiredClaimIsNotAChildOfItsTeam(t *testing.T) {
 		t.Error("a fresh claim does not read as a team child")
 	}
 }
+
+func TestThePauseAnswerShowsTheNoteOfAFailedCleanUp(t *testing.T) {
+	m := drivingModel(t)
+	m, _ = model.Update(m, model.TeamsDriven{})
+	m, _ = model.Update(m, model.TeamPausedSet{ParentRef: "work#a", Paused: true, Note: "Wrote the teams, but teams-sidecar.json was not cleaned up: busy."})
+	if !strings.Contains(m.Notice, "Paused the team on work#a.") || !strings.Contains(m.Notice, "teams-sidecar.json was not cleaned up") {
+		t.Errorf("notice %q", m.Notice)
+	}
+}
