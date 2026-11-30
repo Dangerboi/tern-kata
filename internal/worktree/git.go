@@ -1204,11 +1204,16 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 }
 
 // detachedAhead is how many commits the worktree at path holds that only the worktree keeps and whose change neither base nor branch
-// has. A commit is a candidate when it is HEAD or in the worktree's own HEAD reflog (a linked worktree's reflog covers only its own
-// life) and neither base nor branch reaches it. A candidate whose change base or branch already has is dropped (changeIsIn); the rest
-// are lost work, counted. No reflog subject is read: whatever moved HEAD (a detach, a rebase quit half way, an amend), every commit
-// that was ever at HEAD is judged by what it changed. A commit that changed content and never reached base counts even when it was
-// replaced by an amend: refusing is the safe error.
+// has. The judged commits are every commit `rev-list` reaches from HEAD and from the worktree's own HEAD reflog (a linked worktree's
+// reflog covers only its own life) that base, branch and every other branch, tag and remote-tracking ref do not keep: an unreferenced
+// ancestor of a reflog entry is lost work too, whether or not the reflog expired or was never written. A judged commit whose change a
+// target (base or branch) already has is dropped (see covered); the rest are lost work, counted. No reflog subject is read: whatever
+// moved HEAD (a detach, a rebase quit half way, an amend), every commit that was ever there is judged by what it changed. A commit that
+// changed content and never reached base counts even when an amend replaced it: refusing is the safe error.
+//
+// The git calls are bounded: about nine fixed ones (reflog, HEAD, branch, rev-list, two trees, changed paths, check-attr), two per
+// tip of the judged commits (merge-base and merge-tree per target) and at most two (merge-tree per target) per judged commit that no
+// safe tip covers. Status calls this under the worktree lock, so none of it is per commit and per target and per question.
 func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int, error) {
 	log, err := g.revCall(ctx, path, nil, []string{"reflog", "show", "--format=%H"}, "HEAD")
 	if err != nil {
@@ -1232,49 +1237,170 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 	} else if exists {
 		keeps = append(keeps, branch)
 	}
-	revs := make([]string, 0, len(keeps))
+	revs := make([]string, 0, len(keeps)+4)
 	for _, k := range keeps {
 		revs = append(revs, "^"+k)
 	}
-	// rev-list walks the ancestors of the candidates too; only the candidates themselves are asked about.
-	reached, err := g.listRevs(ctx, path, strings.NewReader(strings.Join(candidates, "\n")+"\n"), revs...)
+	// What any other ref keeps is not lost either: a commit another branch holds is safe whatever the reflog says.
+	revs = append(revs, "--not", "--branches", "--tags", "--remotes")
+	listed, err := g.revCall(ctx, path, strings.NewReader(strings.Join(candidates, "\n")+"\n"), []string{"rev-list", "--parents", "--stdin"}, revs...)
 	if err != nil {
 		return 0, err
 	}
-	reachedSet := map[string]bool{}
-	for _, h := range reached {
-		reachedSet[h] = true
+	parents := map[string][]string{}
+	var judged []string
+	for line := range strings.SplitSeq(listed, "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			parents[f[0]] = f[1:]
+			judged = append(judged, f[0])
+		}
+	}
+	if len(judged) == 0 {
+		return 0, nil
+	}
+	merged, err := g.mergeAttributed(ctx, path, judged)
+	if err != nil {
+		return 0, err
+	}
+	targets := make([]target, 0, len(keeps))
+	for _, k := range keeps {
+		tree, err := g.out(ctx, path, "rev-parse", "--verify", "--end-of-options", k+"^{tree}")
+		if err != nil {
+			return 0, err
+		}
+		targets = append(targets, target{ref: k, tree: tree})
+	}
+	// A tip is a judged commit no other judged commit has as a parent. A tip whose whole judged history merges cleanly onto a target
+	// into the target's own tree has all of that history's change in the target, though a later commit rewrote an earlier one's lines
+	// (a rebased series, a squash, a fixup folded in).
+	hasChild := map[string]bool{}
+	for _, c := range judged {
+		for _, p := range parents[c] {
+			hasChild[p] = true
+		}
+	}
+	covered := map[string]bool{}
+	for _, tip := range judged {
+		if hasChild[tip] || covered[tip] {
+			continue
+		}
+		history, clean := g.judgedHistory(tip, parents, merged)
+		if !clean {
+			continue
+		}
+		for _, t := range targets {
+			fork, err := g.out(ctx, path, "merge-base", tip, t.ref)
+			if err == nil && g.mergesInto(ctx, path, t, fork, tip) {
+				for _, c := range history {
+					covered[c] = true
+				}
+				break
+			}
+		}
 	}
 	lost := 0
-	for _, c := range candidates {
-		if reachedSet[c] && !g.changeIsIn(ctx, path, keeps, c) {
+	for _, c := range judged {
+		if !covered[c] && !g.changeIsIn(ctx, path, targets, c, parents[c], merged[c]) {
 			lost++
 		}
 	}
 	return lost, nil
 }
 
-// changeIsIn says some target already has the change commit c made: merging c onto the target, from c's first parent, gives the
-// target's own tree. A root commit and a merge are never proven so, and neither is a commit when merge-tree fails (conflicts, or a git
-// older than 2.40, which has no --merge-base): the commit stays counted rather than lose work.
-func (g Git) changeIsIn(ctx context.Context, dir string, targets []string, c string) bool {
-	parents, err := g.revCall(ctx, dir, nil, []string{"log", "-1", "--format=%P"}, c)
-	if err != nil || len(strings.Fields(parents)) != 1 {
-		return false
-	}
-	parent := strings.Fields(parents)[0]
-	for _, target := range targets {
-		tree, err := g.out(ctx, dir, "merge-tree", "--write-tree", "--merge-base="+parent, target, c)
-		if err != nil {
+// target is a ref a change may already be in, with its tree.
+type target struct{ ref, tree string }
+
+// judgedHistory is tip and every judged commit below it, and whether none of them changes a path with a merge attribute.
+func (Git) judgedHistory(tip string, parents map[string][]string, merged map[string]bool) ([]string, bool) {
+	var history []string
+	seen := map[string]bool{}
+	for stack := []string{tip}; len(stack) > 0; {
+		c := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if _, judged := parents[c]; !judged || seen[c] {
 			continue
 		}
-		own, err := g.out(ctx, dir, "rev-parse", "--verify", "--end-of-options", target+"^{tree}")
-		if err == nil && strings.TrimSpace(tree) == own {
+		seen[c] = true
+		if merged[c] {
+			return nil, false
+		}
+		history = append(history, c)
+		stack = append(stack, parents[c]...)
+	}
+	return history, true
+}
+
+// mergesInto says merging tip onto the target, from the merge base fork, gives the target's own tree. A failed merge-tree (conflicts, or
+// a git older than 2.40, which has no --merge-base) says no.
+func (g Git) mergesInto(ctx context.Context, dir string, t target, fork, tip string) bool {
+	tree, err := g.out(ctx, dir, "merge-tree", "--write-tree", "--merge-base="+fork, t.ref, tip)
+	return err == nil && strings.TrimSpace(tree) == t.tree
+}
+
+// changeIsIn says some target already has the change commit c made: merging c onto the target, from c's only parent, gives the
+// target's own tree. A root commit and a merge are never proven so, nor is a commit that changes a path with a merge attribute (merge
+// would run the person's merge driver, which can keep either side), nor one for which merge-tree fails: it stays counted.
+func (g Git) changeIsIn(ctx context.Context, dir string, targets []target, c string, parents []string, attributed bool) bool {
+	if len(parents) != 1 || attributed {
+		return false
+	}
+	for _, t := range targets {
+		if g.mergesInto(ctx, dir, t, parents[0], c) {
 			return true
 		}
 	}
 	return false
 }
+
+// mergeAttributed says, for each of commits, whether it changes a path that has a merge attribute (a merge driver, or `merge=keep`,
+// from .gitattributes or info/attributes): merge-tree runs the person's drivers, so a clean merge proves nothing for such a path. It
+// takes the paths each commit changed against its first parent from one log and asks check-attr once for all of them.
+func (g Git) mergeAttributed(ctx context.Context, dir string, commits []string) (map[string]bool, error) {
+	out, err := g.revCall(ctx, dir, strings.NewReader(strings.Join(commits, "\n")+"\n"),
+		[]string{"log", "--no-walk=unsorted", "--stdin", "--root", "-m", "--first-parent", "--no-renames", "--name-only", "-z", "--format=%x01%H"})
+	if err != nil {
+		return nil, err
+	}
+	changed := map[string][]string{}
+	var all []string
+	allSeen := map[string]bool{}
+	for chunk := range strings.SplitSeq(out, "\x01") {
+		hash, rest, ok := strings.Cut(chunk, "\x00")
+		if !ok {
+			continue
+		}
+		for p := range strings.SplitSeq(strings.TrimPrefix(rest, "\n"), "\x00") {
+			if p == "" {
+				continue
+			}
+			changed[hash] = append(changed[hash], p)
+			if !allSeen[p] {
+				allSeen[p] = true
+				all = append(all, p)
+			}
+		}
+	}
+	result := map[string]bool{}
+	if len(all) == 0 {
+		return result, nil
+	}
+	attrs, err := g.runWith(ctx, gitTimeout, dir, strings.NewReader(strings.Join(all, "\x00")+"\x00"), "check-attr", "--stdin", "-z", "merge")
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]bool{}
+	fields := strings.Split(attrs, "\x00")
+	for i := 0; i+2 < len(fields); i += 3 {
+		if fields[i+2] != "unspecified" {
+			set[fields[i]] = true
+		}
+	}
+	for c, paths := range changed {
+		result[c] = slices.ContainsFunc(paths, func(p string) bool { return set[p] })
+	}
+	return result, nil
+}
+
 
 // Remove removes the Issue worktree req names with a plain `git worktree remove`, never forced, once the Pane's own reading of the tree
 // shows nothing but the binding copies this module made: that reading lists every untracked file whatever the person's
@@ -1304,7 +1430,7 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 			return Removed{}, err
 		}
 		if lost > 0 {
-			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits whose change %s lacks, and they live only in the worktree's HEAD reflog", lost, base)
+			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits whose change %s lacks, and no branch, tag or remote keeps them (at most the worktree's HEAD reflog does)", lost, base)
 		}
 	}
 	work, copies, err := g.tree(ctx, path)
