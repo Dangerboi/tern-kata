@@ -75,7 +75,12 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 	default:
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
 			if err := a.Ovnfs.supported(ctx); err != nil {
-				return Result{}, adviseOvnfs(err, true)
+				// This start needs no ovnfs, only the Issue's existing checkout does: the refusal is this Issue's, and a CheckoutError
+				// would pause a whole Team whose next Issue starts in git.
+				if _, old := errors.AsType[oldOvnfsError](err); old {
+					err = fmt.Errorf("%w: update ovnfs", err)
+				}
+				return Result{}, fmt.Errorf("the Issue's ovnfs checkout cannot be used: %w", err)
 			}
 			made, err = a.adopt(ctx, req, found)
 		} else {

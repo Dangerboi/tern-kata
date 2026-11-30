@@ -214,3 +214,24 @@ func TestAutoRemovesTheGitWorktreeTheCardShowedWhenTheOvnfsCheckoutIsNotTheOne(t
 		t.Errorf("the ovnfs checkout is gone: %v", err)
 	}
 }
+
+func TestAGitOnlyStartInAnIssueWithAnOvnfsCheckoutThatOvnfsCannotAnswerForIsNotTheCheckoutsRefusal(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	if _, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo)); err != nil {
+		t.Fatal(err)
+	}
+	silent := NewOvnfs(NewGit(), func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] == "version" {
+			return nil, errors.New("exit status 1: boom")
+		}
+		return f.run(ctx, args)
+	})
+	auto := Auto{Git: NewGit(), Ovnfs: silent, OnPath: func() bool { return true }}
+	req := ovnfsRequest(repo)
+	req.GitOnly = true
+	_, err := auto.Ensure(t.Context(), req)
+	if _, ofCheckout := errors.AsType[CheckoutError](err); err == nil || ofCheckout || !strings.Contains(err.Error(), "ovnfs does not answer") {
+		t.Errorf("ensure: %v, want this Issue's plain refusal saying ovnfs does not answer", err)
+	}
+}

@@ -1201,18 +1201,21 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 // has. The judged commits are every commit `rev-list` reaches from HEAD and from the worktree's own HEAD reflog (a linked worktree's
 // reflog covers only its own life) that base, branch and every other branch, tag and remote-tracking ref do not keep: an unreferenced
 // ancestor of a reflog entry is lost work too, whether or not the reflog expired or was never written. A judged commit whose change a
-// target (base or branch) already has is dropped (see covered); the rest are lost work, counted. No reflog subject is read: whatever
-// moved HEAD (a detach, a rebase quit half way, an amend), every commit that was ever there is judged by what it changed. A commit that
-// changed content and never reached base counts even when an amend replaced it: refusing is the safe error.
+// target (base or branch) already has is dropped (see judgedBelow and changeIsIn); the rest are lost work, counted. No reflog subject
+// is read: whatever moved HEAD (a detach, a rebase quit half way, an amend), every commit that was ever there is judged by what it
+// changed. A commit that changed content and never reached base counts even when an amend replaced it: refusing is the safe error.
 //
-// "A change is in a target" is an exact test on paths, which reads no merge driver, attribute or rename detection of the person's: the
-// paths the change touched all have, in the target, exactly the content the change gave them (or are absent from both). A later change
-// to the same paths on the target therefore keeps the commit counted.
+// "A change is in a target" is an exact test on paths, which reads no merge driver, attribute, rename detection, submodule ignore
+// setting or external diff of the person's: the paths the change touched all have, in the target, exactly the content the change gave
+// them (a submodule's commit included), or are absent from both. A later change to the same paths on the target therefore keeps the
+// commit counted, unless the other target (the Issue's branch) still holds the content.
 //
-// The git calls are bounded: four fixed ones (reflog, HEAD, branch, rev-list), then per tip of the judged commits at most three per
-// target (merge-base, changed paths, comparison) and per judged commit that no covered tip covers at most three (changed paths, and
-// a comparison per target). A target is base and the branch, so at most two; a comparison takes one more call per 256 paths. Status
-// calls this under the worktree lock, so none of it is per commit and per target and per question.
+// The git calls are bounded: four fixed ones (reflog, HEAD, branch, rev-list), then per tip of the judged commits and per target at
+// most three (merge-base, changed paths, comparison), and per judged commit that no covered tip covers one more (its changed paths)
+// plus a comparison per target. The changed paths of a pair of commits are asked once, though two targets with one fork, or an
+// ancestor and the judgement of it, ask again; a tip of a single commit whose fork is its parent has its judgement made by then and
+// asks nothing more. A comparison takes one more call per 256 paths. Status calls this under the worktree lock, so the work is not
+// repeated per question.
 func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int, error) {
 	log, err := g.revCall(ctx, path, nil, []string{"reflog", "show", "--format=%H"}, "HEAD")
 	if err != nil {
@@ -1255,50 +1258,92 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 		}
 	}
 	// A tip is a judged commit no other judged commit has as a parent. A tip whose whole change since its merge base with a target is
-	// in that target has all of its judged history's change there, though a later commit rewrote an earlier one's lines (a rebased
-	// series, a squash, a fixup folded in). A tip whose whole change is nothing (work added and then reverted) proves nothing: its
-	// commits are judged one by one, so the reverted work counts.
+	// in that target covers the judged history below it that only touched paths of that change, though a later commit rewrote an
+	// earlier one's lines (a rebased series, a squash, a fixup folded in). An ancestor that touched a path the tip's whole change
+	// does not (work added and then reverted) is judged by itself, so the reverted work counts. A tip whose whole change is nothing
+	// proves nothing: its commits are judged one by one.
 	hasChild := map[string]bool{}
 	for _, c := range judged {
 		for _, p := range parents[c] {
 			hasChild[p] = true
 		}
 	}
+	asked := map[[2]string][]string{}
+	changedBetween := func(from, to string) ([]string, error) {
+		key := [2]string{from, to}
+		if paths, ok := asked[key]; ok {
+			return paths, nil
+		}
+		paths, err := g.changedPaths(ctx, path, from, to)
+		if err != nil {
+			return nil, err
+		}
+		asked[key] = paths
+		return paths, nil
+	}
 	covered := map[string]bool{}
+	refused := map[string]bool{}
 	for _, tip := range judged {
 		if hasChild[tip] || covered[tip] {
 			continue
 		}
+		// A tip of a single commit whose fork with every target is its parent is judged here exactly as it would be by itself.
+		decided := len(parents[tip]) == 1
 		for _, t := range targets {
 			fork, err := g.out(ctx, path, "merge-base", tip, t)
 			if err != nil {
+				decided = false
 				continue
 			}
-			changed, err := g.changedPaths(ctx, path, fork, tip)
+			if decided && fork != parents[tip][0] {
+				decided = false
+			}
+			changed, err := changedBetween(fork, tip)
 			if err != nil {
 				return 0, err
 			}
 			if len(changed) == 0 {
+				decided = false
 				continue
 			}
 			in, err := g.pathsEqual(ctx, path, tip, t, changed)
 			if err != nil {
 				return 0, err
 			}
-			if in {
-				for _, c := range judgedBelow(tip, parents) {
+			if !in {
+				continue
+			}
+			whole := make(map[string]bool, len(changed))
+			for _, p := range changed {
+				whole[p] = true
+			}
+			for _, c := range judgedBelow(tip, parents) {
+				ok := c == tip
+				if !ok && len(parents[c]) == 1 {
+					touched, err := changedBetween(parents[c][0], c)
+					if err != nil {
+						return 0, err
+					}
+					ok = !slices.ContainsFunc(touched, func(p string) bool { return !whole[p] })
+				}
+				if ok {
 					covered[c] = true
 				}
-				break
 			}
+			break
 		}
+		refused[tip] = decided && !covered[tip]
 	}
 	lost := 0
 	for _, c := range judged {
 		if covered[c] {
 			continue
 		}
-		in, err := g.changeIsIn(ctx, path, targets, c, parents[c])
+		if refused[c] {
+			lost++
+			continue
+		}
+		in, err := g.changeIsIn(ctx, path, targets, c, parents[c], changedBetween)
 		if err != nil {
 			return 0, err
 		}
@@ -1328,11 +1373,11 @@ func judgedBelow(tip string, parents map[string][]string) []string {
 
 // changeIsIn says some target already has the change commit c made from its only parent. A root commit and a merge are never proven
 // so: they stay counted.
-func (g Git) changeIsIn(ctx context.Context, dir string, targets []string, c string, parents []string) (bool, error) {
+func (g Git) changeIsIn(ctx context.Context, dir string, targets []string, c string, parents []string, changedBetween func(from, to string) ([]string, error)) (bool, error) {
 	if len(parents) != 1 {
 		return false, nil
 	}
-	changed, err := g.changedPaths(ctx, dir, parents[0], c)
+	changed, err := changedBetween(parents[0], c)
 	if err != nil || len(changed) == 0 {
 		// A commit that changes nothing (a message-only amend) has nothing to lose.
 		return err == nil, err
@@ -1345,9 +1390,10 @@ func (g Git) changeIsIn(ctx context.Context, dir string, targets []string, c str
 	return false, nil
 }
 
-// changedPaths lists the paths whose content differs between the commits from and to, a rename being a delete and an add.
+// changedPaths lists the paths whose content differs between the commits from and to, a rename being a delete and an add and a
+// submodule's commit being content whatever ignore setting the person has.
 func (g Git) changedPaths(ctx context.Context, dir, from, to string) ([]string, error) {
-	out, err := g.out(ctx, dir, "diff", "--no-renames", "--no-ext-diff", "--name-only", "-z", from, to, "--")
+	out, err := g.out(ctx, dir, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-only", "-z", from, to, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -1358,7 +1404,7 @@ func (g Git) changedPaths(ctx context.Context, dir, from, to string) ([]string, 
 func (g Git) pathsEqual(ctx context.Context, dir, c, target string, paths []string) (bool, error) {
 	const perCall = 256
 	for chunk := range slices.Chunk(paths, perCall) {
-		args := []string{"diff", "--quiet", "--no-renames", "--no-ext-diff", "--no-textconv", c, target, "--"}
+		args := []string{"diff", "--quiet", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", c, target, "--"}
 		for _, p := range chunk {
 			args = append(args, ":(literal)"+p)
 		}
