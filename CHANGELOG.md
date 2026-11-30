@@ -13,9 +13,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer.
-  - A card with nothing typed closes; a card with typed or changed text asks to discard, and a second click keeps it.
-  - An open select menu or calendar closes alone; the next click closes the card.
+- A click on the dimmed area outside the Popup card on top closes it as `Esc` does, on Tern 0.9.38 or newer, and never drops what you typed.
+  - A card with nothing typed or changed closes. The Create, Edit Issue body and Workflow cards ask to discard their text, and a second click keeps it; any other card with typed or changed text stays open.
+  - An open select menu or calendar closes alone; the next click closes the card. In the Menu the click goes back a level as `Esc` does.
 
 ### Changed
 
