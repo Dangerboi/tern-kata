@@ -119,6 +119,9 @@ type cardEntry struct {
 	// settled says the card's input is saved or kept elsewhere, so its Esc drops nothing and a press outside may run it whatever was
 	// typed; nil for a card whose input is lost whenever it closes.
 	settled func(Model) bool
+	// questioned says the card asks a question (not a discard one) whose Esc is an answer, such as "leave it running"; a press
+	// outside then does nothing; nil for a card with no such question.
+	questioned func(Model) bool
 }
 
 // asks says the card's own Esc asks before it drops typed text (it has a ModeDiscard), so an outside click may do what Esc does there

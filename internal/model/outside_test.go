@@ -271,3 +271,58 @@ func TestOutsideOnABackfillCardOverATypedJobCardCancelsOnlyTheBackfill(t *testin
 		t.Fatalf("outside on the typed Job card: top card %v; want it kept with its name", kept.TopCard())
 	}
 }
+
+// The $EDITOR save path writes worker.toml too: once it answers, the card is settled and outside closes it.
+func TestOutsideOnTheWorkerCardClosesOnceAnEditorSaveWasWritten(t *testing.T) {
+	m := workerCardModel()
+	m, _ = model.Update(m, model.WorkerSetupLoaded{Setup: model.WorkerSetup{Project: "work", Checkout: "/repo", Path: "/cfg/worker.toml", Exists: true, Lists: true, Text: "executor = \"a\"\n"}})
+	if m.WorkerCardKind() != model.WorkerServed {
+		t.Fatalf("card kind %v, want served", m.WorkerCardKind())
+	}
+	m.WorkerCard.Saving = true
+	m, _ = updated(m, model.WorkerEdited{Text: "executor = \"b\"\n"})
+	if m.WorkerCard.Saved == "" {
+		t.Fatal("the editor save answer did not mark the card written")
+	}
+	if closed := outside(m); closed.TopCard() != model.NoCard {
+		t.Fatalf("outside after the editor save was written left card %v open", closed.TopCard())
+	}
+}
+
+// While the card asks how to restart or stop the running worker, Esc answers "leave it running", so a stray outside press does nothing.
+func TestOutsideOnTheWorkerCardDoesNothingWhileItAsksAQuestion(t *testing.T) {
+	m := workerCardModel()
+	m, _ = model.Update(m, model.WorkerSetupLoaded{Setup: model.WorkerSetup{Project: "work", Checkout: "/repo", Path: "/cfg/worker.toml", Exists: true, Lists: true}})
+	m.Worker.Running = true
+	m.WorkerCard.Saving = true
+	m, _ = updated(m, model.WorkerEdited{Text: "executor = \"b\"\n"})
+	if !m.WorkerCard.Restart {
+		t.Fatal("a running worker's save did not ask how to restart")
+	}
+	if kept := outside(m); kept.TopCard() != model.CardWorker || !kept.WorkerCard.Restart {
+		t.Fatalf("outside over the restart question: card %v, asking %v; want the question open", kept.TopCard(), kept.WorkerCard.Restart)
+	}
+	m.WorkerCard.Restart, m.WorkerCard.AskOff = false, true
+	if kept := outside(m); kept.TopCard() != model.CardWorker || !kept.WorkerCard.AskOff {
+		t.Fatalf("outside over the stop question: card %v, asking %v; want the question open", kept.TopCard(), kept.WorkerCard.AskOff)
+	}
+}
+
+// A Serve-kind save leaves a refused editor text in the card; Esc would drop it, so outside leaves the card while it is held.
+func TestOutsideOnAServeWorkerCardKeepsTheRefusedEditorTextAfterTheSave(t *testing.T) {
+	m := workerCardModel()
+	m, _ = model.Update(m, model.WorkerSetupLoaded{Setup: model.WorkerSetup{Project: "work", Checkout: "/repo", Path: "/cfg/worker.toml", Exists: true, Text: "executor = \"a\"\n"}})
+	if m.WorkerCardKind() != model.WorkerServe {
+		t.Fatalf("card kind %v, want serve", m.WorkerCardKind())
+	}
+	m.WorkerCard.Saving = true
+	m, _ = updated(m, model.WorkerEdited{Text: "executor = \"x\"", Err: errors.New("boom")})
+	m.WorkerCard.Saving = true
+	m, _ = updated(m, model.WorkerSetupSaved{})
+	if m.WorkerCard.Saved == "" || m.WorkerCard.EditText == "" {
+		t.Fatalf("saved %q, kept text %q; want a saved card still holding its text", m.WorkerCard.Saved, m.WorkerCard.EditText)
+	}
+	if kept := outside(m); kept.TopCard() != model.CardWorker {
+		t.Fatalf("outside dropped the refused editor text: card %v", kept.TopCard())
+	}
+}

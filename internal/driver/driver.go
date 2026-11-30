@@ -38,10 +38,12 @@ type State struct {
 	// order and with only the last focus; the step that releases the hold sends them after its view.
 	HeldOps []tern.Op
 	// selectClosed says the last Tern input closed an open select menu. Tern sends a press outside a menu as the close and then the
-	// press's outside action, back to back and with no other input between them (no focus event either), so an outside that is the
-	// very next Tern input belongs to that press and closes only the menu. Any other Tern input, a change of the card on top and a
-	// new surface clear the mark, so it never outlives its press. The Pane measures no time: a late step cannot make it the user's
-	// own press. A select closed by a click on its own button or on blank space in the card sends no outside, so the user's next
+	// press's outside action, back to back and with no user input between them (no focus event either), so an outside that comes
+	// before any other user input belongs to that press and closes only the menu. A key or any other user input (see userInput), a
+	// change of the card on top and a new surface clear the mark, so it never outlives its press. Events that are not the user
+	// acting (the agent-states relay, a theme, visibility or checkout change, a feature or unknown event) and daemon or model
+	// messages, a resize included (the Pane turns it into a model message), leave it. The Pane measures no time: a late step
+	// cannot make it the user's own press. A select closed by a click on its own button or on blank space in the card sends no outside, so the user's next
 	// press outside after it is dropped once, and the one after acts.
 	selectClosed bool
 }
@@ -90,7 +92,7 @@ func Step(s State, in any, now time.Time) Output {
 			s.Model = s.Model.EndDocGuard() // the pointer acted, or the user changed a value or the body: they know where they are
 		}
 		closedMenu := s.selectClosed
-		if !isStatesRelay(in) {
+		if _, isKey := in.(tern.Key); isKey || userInput(in) {
 			s.selectClosed = false
 		}
 		msg = decode(in)
@@ -217,17 +219,13 @@ func userInput(in tern.Input) bool {
 	case *tern.Select, *tern.Focus, *tern.Toggle, *tern.Comment, *tern.Change:
 		return true
 	case *tern.Action:
-		return in.Act != string(model.AgentStatesAction)
+		return !isStatesRelay(in)
 	}
 	return false
 }
 
-// isStatesRelay reports whether in is the window half's agent-states relay, which comes on every agent state event whatever the
-// user does and so says nothing about whose press an outside is.
-func isStatesRelay(in tern.Input) bool {
-	act, ok := in.(*tern.Action)
-	return ok && act.Act == string(model.AgentStatesAction)
-}
+// isStatesRelay reports whether act is the window half's agent-states relay.
+func isStatesRelay(act *tern.Action) bool { return act.Act == string(model.AgentStatesAction) }
 
 // route turns the step's Cmds into ops and the Output's Cmds and Editor. Its ops go ahead of the step's focus op: a menu the
 // pointer opened stayed open when its close came behind a focus op (tab moving to the next field).

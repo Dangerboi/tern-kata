@@ -14,6 +14,9 @@ func (OutsideMsg) msg() {}
 // is left alone: the press cannot tell that nothing was typed.
 func (m Model) outsideIsEsc() bool {
 	entry, ok := m.topEntry()
+	if ok && entry.questioned != nil && entry.questioned(m) {
+		return false
+	}
 	if !ok || entry.asks() || entry.typed == nil || m.Dropdown.Open || m.DateCalendar.Open || (entry.settled != nil && entry.settled(m)) {
 		return true
 	}

@@ -174,6 +174,7 @@ func TestAnOutsidePressIsDroppedOnlyRightAfterTheSelectCloseOfThePress(t *testin
 	t.Run("an answer lands between the close and its outside", func(t *testing.T) {
 		s := stepAt(t, opened(t), &tern.Toggle{ID: menu, Open: false}, t0)
 		s = stepAt(t, s, model.ResizeMsg{Cols: 160}, t0.Add(time.Millisecond))
+		s = stepAt(t, s, &tern.Theme{Dark: true}, t0.Add(2*time.Millisecond))
 		s = stepAt(t, s, outside, t0.Add(5*time.Millisecond))
 		if s.Model.TopCard() != model.CardRecurrence {
 			t.Fatalf("an answer between the close and its outside let the outside close card %v", model.CardRecurrence)
@@ -200,7 +201,7 @@ func TestAnOutsidePressIsDroppedOnlyRightAfterTheSelectCloseOfThePress(t *testin
 }
 
 // The mark of a closed select applies only to the very next Tern input: after a close by the select's own button (no outside comes),
-// a key, another card on top or a new surface ends it, and the user's press outside then acts.
+// a key, another card on top or a new surface ends it (a theme event or a resize does not), and the user's press outside then acts.
 func TestTheSelectCloseMarkDoesNotOutliveItsPress(t *testing.T) {
 	menu := "layer.recurrence.frequency.control"
 	closed := func(t *testing.T) driver.State {
@@ -209,10 +210,9 @@ func TestTheSelectCloseMarkDoesNotOutliveItsPress(t *testing.T) {
 		return step(t, s, &tern.Toggle{ID: menu, Open: false}).State
 	}
 	for name, then := range map[string]func(*testing.T, driver.State) driver.State{
-		"a key":    func(t *testing.T, s driver.State) driver.State { return step(t, s, key("tab")).State },
-		"a resize": func(t *testing.T, s driver.State) driver.State { return step(t, s, &tern.Resize{Cols: 160}).State },
+		"a key": func(t *testing.T, s driver.State) driver.State { return step(t, s, key("tab")).State },
 		"another card opened": func(t *testing.T, s driver.State) driver.State {
-			// A daemon-side change of the card on top, not a Tern input: the mark must go with the card it was set on.
+			// Esc and a key reach the model as messages, not Tern inputs: the mark must go with the card it was set on.
 			s = step(t, s, model.KeyMsg{Chord: "escape"}).State
 			return step(t, s, model.KeyMsg{Chord: "d"}).State
 		},
@@ -255,12 +255,12 @@ func TestALateOutsideFromAGoneLayerIsIgnored(t *testing.T) {
 
 // A Tern older than 0.9.38 sends no press on a card's backdrop, and the Pane draws no outside action there, the calendar's included.
 func TestATernThatSendsNoBackdropPressGetsNoOutsideAction(t *testing.T) {
-	for _, version := range []string{"v0.9.37", "v0.9.35", ""} {
+	for _, version := range []string{"v0.9.37", "v0.9.35", "", "v0.9.38-rc.1", "dev", "not a version"} {
 		if model.TernSendsOutside(version) {
 			t.Errorf("TernSendsOutside(%q) = true, want false", version)
 		}
 	}
-	for _, version := range []string{"v0.9.38", "v0.9.39"} {
+	for _, version := range []string{"v0.9.38", "v0.9.39", "v0.9.39-rc.1", "v0.10.0"} {
 		if !model.TernSendsOutside(version) {
 			t.Errorf("TernSendsOutside(%q) = false, want true", version)
 		}
