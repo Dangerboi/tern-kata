@@ -1142,12 +1142,6 @@ func (g Git) countRevs(ctx context.Context, dir string, stdin io.Reader, revs ..
 	return n, nil
 }
 
-// listRevs is the commits `git rev-list` reaches from revs and from the revisions on stdin (one per line).
-func (g Git) listRevs(ctx context.Context, dir string, stdin io.Reader, revs ...string) ([]string, error) {
-	out, err := g.revCall(ctx, dir, stdin, []string{"rev-list", "--stdin"}, revs...)
-	return strings.Fields(out), err
-}
-
 // branchExists says refs/heads/branch exists in the repository of the worktree at dir.
 func (g Git) branchExists(ctx context.Context, dir, branch string) (bool, error) {
 	_, err := g.out(ctx, dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
@@ -1400,7 +1394,6 @@ func (g Git) mergeAttributed(ctx context.Context, dir string, commits []string) 
 	}
 	return result, nil
 }
-
 
 // Remove removes the Issue worktree req names with a plain `git worktree remove`, never forced, once the Pane's own reading of the tree
 // shows nothing but the binding copies this module made: that reading lists every untracked file whatever the person's
