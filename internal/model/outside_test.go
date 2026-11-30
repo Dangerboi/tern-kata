@@ -335,7 +335,7 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 		open  func() model.Model
 		state func(model.Model) any
 		card  model.Card
-		mode  model.Mode // the question's mode, when the card has one
+		mode  model.Mode // the question's mode, set by every case
 	}{
 		"worker restart":        {open: restart, state: func(m model.Model) any { return m.WorkerCard }, card: model.CardWorker, mode: model.ModeWorkerRestart},
 		"worker stop":           {open: worker(func(m *model.Model) { m.WorkerCard.AskOff = true }), state: func(m model.Model) any { return m.WorkerCard.AskOff }, card: model.CardWorker, mode: model.ModeWorkerOff},
@@ -345,19 +345,19 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 		"recurrence stop": {open: func() model.Model {
 			m, _ := model.Update(openRecurrenceCard(recurring("FREQ=DAILY;INTERVAL=1")), model.KeyMsg{Chord: "ctrl+x"})
 			return m
-		}, state: func(m model.Model) any { return m.RecurrenceForm.StopConfirm }, card: model.CardRecurrence},
+		}, state: func(m model.Model) any { return m.RecurrenceForm.StopConfirm }, card: model.CardRecurrence, mode: model.ModeRecurrenceStop},
 		"search by meaning ask": {open: func() model.Model {
 			return model.Model{Cols: 160, EmbeddingsCard: model.EmbeddingsCardState{Open: true, Asking: true}}
-		}, state: func(m model.Model) any { return m.EmbeddingsCard }, card: model.CardEmbeddings},
+		}, state: func(m model.Model) any { return m.EmbeddingsCard }, card: model.CardEmbeddings, mode: model.ModeEmbeddingsAsk},
 		"search by meaning restart": {open: func() model.Model {
 			return model.Model{Cols: 160, EmbeddingsCard: model.EmbeddingsCardState{Open: true, AskingRestart: true}}
-		}, state: func(m model.Model) any { return m.EmbeddingsCard }, card: model.CardEmbeddings},
+		}, state: func(m model.Model) any { return m.EmbeddingsCard }, card: model.CardEmbeddings, mode: model.ModeEmbeddingsRestart},
 		"revoke": {open: func() model.Model {
 			return model.Model{Cols: 160, Page: model.PageCredentials, RevokeCard: model.RevokeState{Open: true, Token: model.Credential{ID: 3}}}
-		}, state: func(m model.Model) any { return m.RevokeCard.Open }, card: model.CardRevoke},
+		}, state: func(m model.Model) any { return m.RevokeCard.Open }, card: model.CardRevoke, mode: model.ModeRevokeToken},
 		"daemon remove": {open: func() model.Model {
 			return model.Model{Cols: 160, DaemonRemove: model.DaemonRemoveState{Open: true}}
-		}, state: func(m model.Model) any { return m.DaemonRemove.Open }, card: model.CardDaemonRemove},
+		}, state: func(m model.Model) any { return m.DaemonRemove.Open }, card: model.CardDaemonRemove, mode: model.ModeDaemonRemove},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -365,7 +365,7 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 			if m.TopCard() != c.card {
 				t.Fatalf("top card %v, want %v", m.TopCard(), c.card)
 			}
-			if c.mode != "" && m.CurrentMode() != c.mode {
+			if m.CurrentMode() != c.mode {
 				t.Fatalf("mode %s, want the question's %s", m.CurrentMode(), c.mode)
 			}
 			esc, _ := updated(m, model.KeyMsg{Chord: "escape"})

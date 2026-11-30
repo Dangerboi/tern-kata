@@ -24,7 +24,7 @@ func Equal(a, b string, caseInsensitive bool) bool {
 	return a == b || caseInsensitive && strings.EqualFold(a, b)
 }
 
-// Without returns environ without the entries that name one of names, in a new slice. The slice has room for two more entries, which is what callers append to it.
+// Without returns environ without the entries that name one of names, in a new slice. The slice has room for two more entries, which fits the close-transcript entries ompext.WithCloseTranscript appends; other callers grow it as needed.
 func Without(environ []string, caseInsensitive bool, names ...string) []string {
 	env := make([]string, 0, len(environ)+2)
 	for _, entry := range environ {
