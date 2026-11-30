@@ -32,15 +32,26 @@ func Step(seconds int64) (time.Duration, bool) {
 	return time.Duration(seconds) * time.Second, true
 }
 
-// Zone splits a cron trigger into its zone and bare expression: the trigger's timezone, else an embedded TZ= or CRON_TZ=
-// directive, else UTC. A directive naming another zone than a non-empty timezone never wins: Cron refuses that trigger, and
-// this reports the timezone, the zone kata's contract gives a portable cron trigger.
+// Zone splits a cron trigger into its zone and bare expression as kata's adapter jobs read it: an embedded TZ= or CRON_TZ=
+// directive wins, else the trigger's timezone, else UTC. A native job instead requires the two to agree (see NativeZoneConflict).
 func Zone(expression, timezone string) (zone, bare string) {
 	directive, bare := directiveOf(expression)
-	if timezone != "" {
-		return timezone, bare
+	return cmp.Or(directive, timezone, "UTC"), bare
+}
+
+// Directive is the zone an expression's leading CRON_TZ= or TZ= directive names, "" when it has none.
+func Directive(expression string) string {
+	zone, _ := directiveOf(expression)
+	return zone
+}
+
+// NativeZoneConflict is the refusal of a native job's cron trigger whose directive names another zone than its non-empty
+// timezone: kata's recurring delivery requires the two to agree, where an adapter job's directive wins. It is nil otherwise.
+func NativeZoneConflict(expression, timezone string) error {
+	if directive := Directive(expression); directive != "" && timezone != "" && directive != timezone {
+		return &ZoneConflictError{Directive: directive, Timezone: timezone}
 	}
-	return cmp.Or(directive, "UTC"), bare
+	return nil
 }
 
 func directiveOf(expression string) (zone, bare string) {
@@ -94,15 +105,11 @@ func Interval(seconds int64, anchor time.Time) (Schedule, error) {
 	return Schedule{step: step, anchor: anchor.UTC()}, nil
 }
 
-// Cron reads a cron expression in its zone as kata does, except that a directive naming another zone than a non-empty
-// timezone is an error, not a winner: kata's portable cron triggers use the trigger's timezone, and its native recurring jobs
-// require the two to agree. An @every expression is an interval anchored at createdAt, the
-// job's creation, when that is known; with the zero time it stays the parser's own schedule, which a native job's
-// delivery uses.
+// Cron reads a cron expression in its zone as kata reads an adapter job's: a directive wins over the timezone (adapterCronSchedule),
+// which only applies when the expression has none. A native job's trigger must also pass NativeZoneConflict. An @every
+// expression is an interval anchored at createdAt, the job's creation, when that is known; with the zero time it stays the
+// parser's own schedule, which a native job's delivery uses.
 func Cron(expression, timezone string, createdAt time.Time) (Schedule, error) {
-	if directive, _ := directiveOf(expression); directive != "" && timezone != "" && directive != timezone {
-		return Schedule{}, &ZoneConflictError{Directive: directive, Timezone: timezone}
-	}
 	zone, bare := Zone(expression, timezone)
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
@@ -148,8 +155,8 @@ func requireOccurrence(schedule cron.Schedule) error {
 
 var hashExtension = regexp.MustCompile(`(?i)(^|,)H($|[(/,])`)
 
-// explainCron words a parser refusal after kata: its detail, with a hint for the syntax kata never enables. The hints are the
-// Pane's own wording, not kata's: kata's five-fields text opens "Kata uses", where this one's follows a semicolon. The parser says
+// explainCron words a parser refusal after kata: its detail, with a hint for the syntax kata never enables. The hints are kata's
+// own text, joined to the parser's detail with a semicolon and with the five-fields hint's "Kata" in lower case. The parser says
 // which option would enable L, W, # and H; kata enables none, so the hint replaces that text.
 func explainCron(spec string, err error) error {
 	fields := strings.Fields(spec)

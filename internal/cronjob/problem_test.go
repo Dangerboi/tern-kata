@@ -38,7 +38,7 @@ func TestProblem(t *testing.T) {
 		{"a clean notify job", notifying(job(cronjob.ActionNotify, existingIssue(), hourly), "alice"), "", false},
 		{"a clean notify job on an Issue date", notifying(job(cronjob.ActionNotify, nil, deadline), "alice"), "", false},
 		{"a cron expression that does not parse", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "nope"})), unschedulable, true},
-		{"a cron directive naming another zone than the timezone", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Timezone: "Europe/Berlin"})), "its cron expression names zone Asia/Tokyo but the trigger's timezone is Europe/Berlin", false},
+		{"a cron directive naming another zone than the timezone wins, as kata runs an adapter job", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Timezone: "Europe/Berlin"})), "", false},
 		{"a cron directive agreeing with the timezone", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Europe/Berlin 0 7 * * *", Timezone: "Europe/Berlin"})), "", false},
 		{"a cron date the calendar lacks", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 0 30 2 *"})), unschedulable + "cron expression never fires: its day of month does not occur in its months", false},
 		{"a dormant cron descriptor", prompt(job(cronjob.ActionExecute, perRun(), cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "@manual"})), unschedulable + "cron expression never fires", false},

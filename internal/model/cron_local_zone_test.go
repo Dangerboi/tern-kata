@@ -45,8 +45,7 @@ func TestALocalJobKataRefusesIsNotListedInTheDaemonsZone(t *testing.T) {
 				t.Errorf("%s: Upcoming lists the job as in the daemon's zone", name)
 			}
 		}
-		facts := nextRunsFacts(cronJob(true, trigger, nil))
-		for _, f := range facts {
+		for _, f := range nextRunsFactsOf(namedJob("a", "job", trigger)) {
 			if f.Value == "runs in the daemon's time zone" {
 				t.Errorf("%s: the inspector says the job runs in the daemon's zone", name)
 			}
@@ -92,7 +91,8 @@ func nextRunsFactsOf(job model.CronJob) []model.JobFact {
 // 19:00 on the 7th at the latest, so progress an hour back with that occurrence ahead can still owe it, and a yearly 1 January
 // one cannot.
 func TestADaemonZoneJobReadsMissedUnknownOnlyWhereAnOccurrenceCouldHaveFallenInTheSpan(t *testing.T) {
-	progress := &cronjob.Progress{Through: timelineEpoch.Add(-time.Hour)}
+	// An hour and seven minutes back is no occurrence of any of these at a UTC offset in 15-minute steps, so any offset is possible.
+	progress := &cronjob.Progress{Through: timelineEpoch.Add(-67 * time.Minute)}
 	for cron, want := range map[string]bool{
 		"0 9 7 11 *": true,
 		"0 9 * * *":  true,
@@ -219,5 +219,57 @@ func TestAnEveryExpressionInLocalIsStillTimedFromCreation(t *testing.T) {
 		if f.Value == "runs in the daemon's time zone" {
 			t.Error("an @every job in Local is said to run in the daemon's zone")
 		}
+	}
+}
+
+// Progress is an occurrence the daemon delivered, so only the offsets at which it is one count: a daily job delivered a minute
+// ago owes nothing at any of them, and one delivered three days ago owes at most three runs.
+func TestADaemonZoneJobsMissedBoundKeepsOnlyTheOffsetsAtWhichProgressIsAnOccurrence(t *testing.T) {
+	now := timelineEpoch
+	daily := func(through time.Time) model.CronJob {
+		job := namedJob("a", "job", localCron("0 9 * * *", "Local"))
+		job.Parent.Progress = &cronjob.Progress{Through: through}
+		return job
+	}
+	fresh := daily(now) // 09:00 at an offset of +3h, delivered a minute before the clock below
+	later := now.Add(time.Minute)
+	if n := fresh.MissedAtMost(later); n != 0 || fresh.MissedUnknown(later) {
+		t.Errorf("delivered a minute ago: at most %d, unknown %v, want none", n, fresh.MissedUnknown(later))
+	}
+	for _, f := range (model.Model{Jobs: model.JobsState{Jobs: []model.CronJob{fresh}, Selected: "a"}}).JobFacts(later) {
+		if f.Label == "Missed" {
+			t.Errorf("a daily job delivered a minute ago shows a Missed row %q", f.Value)
+		}
+	}
+	old := daily(now.Add(-72 * time.Hour))
+	if n := old.MissedAtMost(now); n < 2 || n > 3 {
+		t.Errorf("delivered three days ago: at most %d, want 2 or 3", n)
+	}
+	off := daily(now.Add(-67 * time.Minute))
+	if n := off.MissedAtMost(now); n == 0 {
+		t.Error("progress that is no occurrence at any offset counted none: the wide window must apply")
+	}
+}
+
+func TestAnAdapterJobsPrefixNamingAnotherZoneThanItsTimezoneIsAValidSchedule(t *testing.T) {
+	job := cronJob(true, localCron("CRON_TZ=Europe/Berlin 0 9 * * *", "UTC"), nil)
+	var schedule string
+	for _, f := range nextRunsFactsOf(job) {
+		if f.Label == "Schedule" {
+			schedule = f.Value
+		}
+	}
+	if strings.HasPrefix(schedule, "Not a valid schedule") || !strings.Contains(schedule, "Europe/Berlin") {
+		t.Errorf("Schedule row %q, want the prefix's zone and no refusal", schedule)
+	}
+	native := namedJob("n", "native", localCron("CRON_TZ=Europe/Berlin 0 9 * * *", "UTC"))
+	schedule = ""
+	for _, f := range nextRunsFactsOf(native) {
+		if f.Label == "Schedule" {
+			schedule = f.Value
+		}
+	}
+	if !strings.HasPrefix(schedule, "Not a valid schedule: ") {
+		t.Errorf("a native job's Schedule row %q, want kata's refusal of its conflicting zones", schedule)
 	}
 }

@@ -43,7 +43,12 @@ func (j Job) TriggerError() error {
 		}
 		var err error
 		if t.Kind == TriggerCron {
-			_, err = Cron(t.Cron, t.Timezone, time.Time{})
+			if j.Native() {
+				err = NativeZoneConflict(t.Cron, t.Timezone)
+			}
+			if err == nil {
+				_, err = Cron(t.Cron, t.Timezone, time.Time{})
+			}
 		} else {
 			_, err = Interval(t.IntervalSeconds, time.Time{})
 		}
@@ -92,9 +97,6 @@ func (j Job) Problem() string {
 		return j.ActionProblem()
 	}
 	if err := j.TriggerError(); err != nil {
-		if conflict := (*ZoneConflictError)(nil); errors.As(err, &conflict) {
-			return err.Error()
-		}
 		return "its trigger cannot be scheduled: " + err.Error()
 	}
 	d := j.Definition

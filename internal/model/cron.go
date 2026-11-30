@@ -99,7 +99,7 @@ func (r PauseReason) StateText() string {
 // again. It is zero for an adapter job, a job with no readable progress, a trigger with no occurrences and a job in the
 // daemon's own zone, whose occurrences the Pane cannot place (see MissedUnknown).
 func (j CronJob) Missed(now time.Time) int {
-	if !j.hasProgress() || inDaemonZone(j.Definition.Trigger) {
+	if !j.hasProgress() || jobInDaemonZone(j.Job) {
 		return 0
 	}
 	schedule, ok := j.schedule()
@@ -115,17 +115,22 @@ func (j CronJob) hasProgress() bool {
 
 // MissedUnknown reports a native job with readable progress that fires in the daemon's own zone, which is not the Pane
 // machine's, when some occurrence could have fallen after its progress and up to now: the Pane cannot count the runs, only
-// that there may be some. It is false once no occurrence can fall in that span in any zone (see MissedAtMost).
+// that there may be some. It is false once no occurrence can fall in that span in the zone the job can have (see MissedAtMost).
 func (j CronJob) MissedUnknown(now time.Time) bool {
-	return j.hasProgress() && inDaemonZone(j.Definition.Trigger) && j.MissedAtMost(now) > 0
+	return j.hasProgress() && jobInDaemonZone(j.Job) && j.missedAtMost(now, 1) > 0
 }
 
-// MissedAtMost is the most occurrences of a job in the daemon's own zone that can fall after its progress and up to now,
-// whatever that zone's offset from UTC (-12h to +14h). Read as wall-clock times in UTC, an occurrence at offset o lies at
-// the instant W-o, so the ones that can count are those whose wall-clock time lies in (Through-12h, now+14h]. It is zero for
-// any other job, and no more than the cap.
-func (j CronJob) MissedAtMost(now time.Time) int {
-	if !j.hasProgress() || !inDaemonZone(j.Definition.Trigger) {
+// MissedAtMost is the most occurrences of a job in the daemon's own zone that can fall after its progress and up to now. The
+// progress is the time of an occurrence the daemon delivered, so the zone's UTC offset o is one at which it is an occurrence of
+// the expression: read as wall-clock times in UTC, that is the instant Through plus o. Only such offsets (in 15-minute steps,
+// -12h to +14h) are kept, and the count is the most among them of the occurrences in (Through+o, now+o]. When no offset fits
+// (progress the expression never produced, as after an edit of it), any offset is possible and the window is the widest one,
+// (Through-12h, now+14h]. It is zero for any other job, and no more than the cap.
+func (j CronJob) MissedAtMost(now time.Time) int { return j.missedAtMost(now, maxMissedCount) }
+
+// missedAtMost is MissedAtMost counting no further than limit.
+func (j CronJob) missedAtMost(now time.Time, limit int) int {
+	if !j.hasProgress() || !jobInDaemonZone(j.Job) {
 		return 0
 	}
 	through := j.Parent.Progress.Through
@@ -138,13 +143,26 @@ func (j CronJob) MissedAtMost(now time.Time) int {
 	if err != nil {
 		return 0
 	}
-	return schedule.Between(through.Add(-westernmostOffset), now.Add(easternmostOffset), maxMissedCount)
+	fitted, most := false, 0
+	for offset := -westernmostOffset; offset <= easternmostOffset && most < limit; offset += offsetStep {
+		wall := through.Add(offset)
+		if !schedule.Next(wall.Add(-time.Nanosecond)).Equal(wall) {
+			continue
+		}
+		fitted = true
+		most = max(most, schedule.Between(wall, now.Add(offset), limit))
+	}
+	if !fitted {
+		return schedule.Between(through.Add(-westernmostOffset), now.Add(easternmostOffset), limit)
+	}
+	return most
 }
 
-// The farthest offsets from UTC a zone has.
+// The farthest offsets from UTC a zone has, and the step between the offsets in use.
 const (
 	westernmostOffset = 12 * time.Hour
 	easternmostOffset = 14 * time.Hour
+	offsetStep        = 15 * time.Minute
 )
 
 // maxMissedCount stops counting missed cron occurrences: a count beyond it only needs to read as large.
@@ -160,7 +178,7 @@ func (j CronJob) NextRun(now time.Time, projectArchived bool) (time.Time, bool) 
 	if t := j.Definition.Trigger; t.Kind == cronjob.TriggerOnce {
 		at, err := time.Parse(time.RFC3339, t.At)
 		return at, err == nil && at.After(now)
-	} else if inDaemonZone(t) {
+	} else if jobInDaemonZone(j.Job) {
 		return time.Time{}, false
 	}
 	schedule, ok := j.schedule()
@@ -185,10 +203,28 @@ func (j CronJob) deliveryAnchor() time.Time {
 // daemonZoneWords is what the Pane says of a cron job that runs in the daemon's own zone, whose clock times it cannot tell.
 const daemonZoneWords = "in the daemon's time zone"
 
+// jobInDaemonZone is inDaemonZone for a job: a native job whose cron directive names another zone than its timezone is one kata
+// refuses, so it is no schedule in any zone.
+func jobInDaemonZone(j cronjob.Job) bool {
+	t := j.Definition.Trigger
+	if j.Native() && cronjob.NativeZoneConflict(t.Cron, t.Timezone) != nil {
+		return false
+	}
+	return inDaemonZone(t)
+}
+
+// jobTriggerWords is triggerWords for a job: empty for a native job whose zones conflict, which kata refuses.
+func jobTriggerWords(j cronjob.Job) string {
+	if j.Native() && cronjob.NativeZoneConflict(j.Definition.Trigger.Cron, j.Definition.Trigger.Timezone) != nil {
+		return ""
+	}
+	return triggerWords(j.Definition.Trigger)
+}
+
 // inDaemonZone reports a cron trigger kept in zone Local, by its timezone or its CRON_TZ=/TZ= prefix: kata fires it in the
 // daemon's own zone (the worker host's, for an adapter job), which is not the Pane machine's, so the Pane lists no clock times
 // for it. An @every expression counts from the job's creation whatever the zone, so it is not one, and an expression kata
-// refuses (one that does not parse, never fires or conflicts with its timezone) is no schedule in any zone.
+// refuses (one that does not parse or never fires) is no schedule in any zone.
 func inDaemonZone(t cronjob.Trigger) bool {
 	if t.Kind != cronjob.TriggerCron {
 		return false

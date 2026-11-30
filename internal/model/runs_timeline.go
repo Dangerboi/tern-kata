@@ -239,7 +239,7 @@ func (m Model) upcoming(now time.Time) []UpcomingRun {
 		}
 		if next, ok := job.NextRun(now, m.Jobs.ProjectArchived); ok {
 			native = append(native, UpcomingRun{Job: job, Next: m.Calendar.Read(next, now), at: next})
-		} else if inDaemonZone(job.Definition.Trigger) {
+		} else if jobInDaemonZone(job.Job) {
 			untimed = append(untimed, UpcomingRun{Job: job, InDaemonZone: true})
 		}
 	}

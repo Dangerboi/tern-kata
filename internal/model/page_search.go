@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -110,18 +111,16 @@ func pageSearchEscape(m Model) (Model, []Cmd) {
 }
 
 func (m Model) jobSearchWords(job CronJob) []string {
-	return []string{job.Name, m.JobPause(job).StateText(), job.Kind(), triggerWords(job.Definition.Trigger), storedZone(job.Definition.Trigger), job.Definition.Profile, m.lastActivity(job, m.Now)}
+	return []string{job.Name, m.JobPause(job).StateText(), job.Kind(), jobTriggerWords(job.Job), storedZone(job.Definition.Trigger), job.Definition.Profile, m.lastActivity(job, m.Now)}
 }
 
-// storedZone is the zone a cron trigger names, by its timezone or its CRON_TZ=/TZ= prefix and never the UTC it defaults to, so a search for "Local" finds a job whose words say "in the daemon's time zone".
+// storedZone is the zone a cron trigger names, by its CRON_TZ=/TZ= prefix or its timezone and never the UTC it defaults to, so
+// a search for "Local" finds a job whose words say "in the daemon's time zone".
 func storedZone(t cronjob.Trigger) string {
 	if t.Kind != cronjob.TriggerCron {
 		return ""
 	}
-	if zone, _ := cronjob.Zone(t.Cron, t.Timezone); zone != "" && (t.Timezone != "" || strings.HasPrefix(strings.TrimSpace(t.Cron), "CRON_TZ=") || strings.HasPrefix(strings.TrimSpace(t.Cron), "TZ=")) {
-		return zone
-	}
-	return ""
+	return cmp.Or(cronjob.Directive(t.Cron), t.Timezone)
 }
 
 func runSearchWords(row RunRow) []string {

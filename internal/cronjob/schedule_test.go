@@ -53,13 +53,13 @@ func TestIntervalRefusesAStepKataDoesNotAccept(t *testing.T) {
 	}
 }
 
-func TestZoneIsTheTimezoneThenTheDirectiveThenUTC(t *testing.T) {
+func TestZoneIsTheDirectiveThenTheTimezoneThenUTC(t *testing.T) {
 	cases := []struct {
 		name, expression, timezone string
 		zone, bare                 string
 	}{
-		{"a directive naming another zone does not win over the timezone", "CRON_TZ=Asia/Tokyo 0 7 * * *", "Europe/Berlin", "Europe/Berlin", "0 7 * * *"},
-		{"a TZ directive naming another zone does not win either", "TZ=America/New_York 0 7 * * *", "Europe/Berlin", "Europe/Berlin", "0 7 * * *"},
+		{"a directive naming another zone wins over the timezone", "CRON_TZ=Asia/Tokyo 0 7 * * *", "Europe/Berlin", "Asia/Tokyo", "0 7 * * *"},
+		{"a TZ directive naming another zone wins too", "TZ=America/New_York 0 7 * * *", "Europe/Berlin", "America/New_York", "0 7 * * *"},
 		{"a directive that agrees with the timezone", "CRON_TZ=Europe/Berlin 0 7 * * *", "Europe/Berlin", "Europe/Berlin", "0 7 * * *"},
 		{"embedded directive with no timezone", "CRON_TZ=Asia/Tokyo @daily", "", "Asia/Tokyo", "@daily"},
 		{"surrounding space is dropped", "  CRON_TZ=Asia/Tokyo   0 7 * * *  ", "", "Asia/Tokyo", "0 7 * * *"},
@@ -114,11 +114,24 @@ func TestCronReadsTheZoneTheDirectiveOrTheTimezoneNames(t *testing.T) {
 	}
 }
 
-func TestCronRefusesADirectiveNamingAnotherZoneThanTheTimezone(t *testing.T) {
+// kata's adapterCronSchedule applies the trigger's timezone only when the expression has no directive of its own.
+func TestCronRunsADirectiveNamingAnotherZoneThanTheTimezoneInTheDirectivesZone(t *testing.T) {
 	for _, expression := range []string{"CRON_TZ=Asia/Tokyo 0 7 * * *", "TZ=Asia/Tokyo 0 7 * * *"} {
-		_, err := cronjob.Cron(expression, "Europe/Berlin", time.Time{})
+		s, err := cronjob.Cron(expression, "Europe/Berlin", time.Time{})
+		if err != nil {
+			t.Fatalf("Cron(%q) = %v, want the directive's zone to win", expression, err)
+		}
+		if got, want := s.Next(at(t, "2026-10-08T00:00:00Z")), at(t, "2026-10-08T22:00:00Z"); !got.Equal(want) {
+			t.Errorf("Cron(%q) next = %s, want %s", expression, got, want)
+		}
+	}
+}
+
+func TestANativeJobsDirectiveNamingAnotherZoneThanItsTimezoneIsRefused(t *testing.T) {
+	for _, expression := range []string{"CRON_TZ=Asia/Tokyo 0 7 * * *", "TZ=Asia/Tokyo 0 7 * * *"} {
+		err := cronjob.NativeZoneConflict(expression, "Europe/Berlin")
 		if err == nil {
-			t.Fatalf("Cron(%q) ran in a zone", expression)
+			t.Fatalf("NativeZoneConflict(%q) accepted", expression)
 		}
 		if want := "its cron expression names zone Asia/Tokyo but the trigger's timezone is Europe/Berlin"; err.Error() != want {
 			t.Errorf("error = %q, want %q", err, want)
@@ -478,5 +491,24 @@ func TestCronSaysWhetherKataHintedAtTheRefusal(t *testing.T) {
 		if !ok || parse.Hinted != tc.hinted {
 			t.Errorf("Cron(%q) error = %v, want an ExpressionError with Hinted %v", tc.expression, err, tc.hinted)
 		}
+	}
+}
+
+func TestANativeJobWhoseZonesConflictHasNoScheduleWhereAnAdapterJobDoes(t *testing.T) {
+	trigger := cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "CRON_TZ=Europe/Berlin 0 9 * * *", Timezone: "UTC"}
+	native := cronjob.NewNative(time.Time{}, trigger)
+	if _, ok := native.Schedule(time.Time{}); ok {
+		t.Error("a native job whose directive and timezone disagree has a schedule")
+	}
+	if err := native.TriggerError(); err == nil || !strings.Contains(err.Error(), "names zone Europe/Berlin but the trigger's timezone is UTC") {
+		t.Errorf("TriggerError = %v, want the zone conflict", err)
+	}
+	adapter := cronjob.Job{Definition: cronjob.Definition{Trigger: trigger}}
+	s, ok := adapter.Schedule(time.Time{})
+	if !ok {
+		t.Fatalf("an adapter job whose directive names another zone has no schedule: %v", adapter.TriggerError())
+	}
+	if got, want := s.Next(at(t, "2026-10-08T00:00:00Z")), at(t, "2026-10-08T07:00:00Z"); !got.Equal(want) {
+		t.Errorf("next = %s, want %s: the directive's zone wins", got, want)
 	}
 }
