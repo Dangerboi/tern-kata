@@ -2,6 +2,7 @@ package model_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -289,46 +290,60 @@ func TestOutsideOnTheWorkerCardClosesOnceAnEditorSaveWasWritten(t *testing.T) {
 	}
 }
 
-// Esc on the restart question answers "leave it running" and closes the card, so a stray outside press does nothing. Esc on the stop
-// question only dismisses it and keeps supervision, so outside does the same.
-func TestOutsideOnTheWorkerCardAnswersNoQuestion(t *testing.T) {
-	m := workerCardModel()
-	m, _ = model.Update(m, model.WorkerSetupLoaded{Setup: model.WorkerSetup{Project: "work", Checkout: "/repo", Path: "/cfg/worker.toml", Exists: true, Lists: true}})
-	m.Worker.Running = true
-	m.WorkerCard.Saving = true
-	m, _ = updated(m, model.WorkerEdited{Text: "executor = \"b\"\n"})
-	if !m.WorkerCard.Restart {
-		t.Fatal("a running worker's save did not ask how to restart")
+// On a question card the click gives Esc's answer: the same card, and the same question state, as Esc leaves.
+func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
+	worker := func(f func(*model.Model)) func() model.Model {
+		return func() model.Model {
+			m := workerCardModel()
+			f(&m)
+			return m
+		}
 	}
-	if kept := outside(m); kept.TopCard() != model.CardWorker || !kept.WorkerCard.Restart {
-		t.Fatalf("outside over the restart question: card %v, asking %v; want the question open", kept.TopCard(), kept.WorkerCard.Restart)
+	cases := map[string]struct {
+		open  func() model.Model
+		state func(model.Model) any
+		card  model.Card
+	}{
+		"worker restart": {worker(func(m *model.Model) { m.WorkerCard.Restart = true }), func(m model.Model) any { return m.WorkerCard.Restart }, model.CardWorker},
+		"worker stop":    {worker(func(m *model.Model) { m.WorkerCard.AskOff = true }), func(m model.Model) any { return m.WorkerCard.AskOff }, model.CardWorker},
+		"search by meaning ask": {func() model.Model {
+			return model.Model{Cols: 160, EmbeddingsCard: model.EmbeddingsCardState{Open: true, Asking: true}}
+		}, func(m model.Model) any { return m.EmbeddingsCard }, model.CardEmbeddings},
+		"search by meaning restart": {func() model.Model {
+			return model.Model{Cols: 160, EmbeddingsCard: model.EmbeddingsCardState{Open: true, AskingRestart: true}}
+		}, func(m model.Model) any { return m.EmbeddingsCard }, model.CardEmbeddings},
+		"revoke": {func() model.Model {
+			return model.Model{Cols: 160, Page: model.PageCredentials, RevokeCard: model.RevokeState{Open: true, Token: model.Credential{ID: 3}}}
+		}, func(m model.Model) any { return m.RevokeCard.Open }, model.CardRevoke},
+		"daemon remove": {func() model.Model {
+			return model.Model{Cols: 160, DaemonRemove: model.DaemonRemoveState{Open: true}}
+		}, func(m model.Model) any { return m.DaemonRemove.Open }, model.CardDaemonRemove},
 	}
-	m.WorkerCard.Restart, m.WorkerCard.AskOff = false, true
-	esc, _ := updated(m, model.KeyMsg{Chord: "escape"})
-	out := outside(m)
-	if out.TopCard() != esc.TopCard() || out.WorkerCard.AskOff != esc.WorkerCard.AskOff || out.WorkerCard.AskOff {
-		t.Fatalf("outside over the stop question: card %v, asking %v; want what Esc does (card %v, asking %v), the question dismissed", out.TopCard(), out.WorkerCard.AskOff, esc.TopCard(), esc.WorkerCard.AskOff)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := c.open()
+			if m.TopCard() != c.card {
+				t.Fatalf("top card %v, want %v", m.TopCard(), c.card)
+			}
+			esc, _ := updated(m, model.KeyMsg{Chord: "escape"})
+			out := outside(m)
+			if out.TopCard() != esc.TopCard() || !reflect.DeepEqual(c.state(out), c.state(esc)) {
+				t.Fatalf("outside: card %v, state %+v; want what Esc does (card %v, state %+v)", out.TopCard(), c.state(out), esc.TopCard(), c.state(esc))
+			}
+			if out.TopCard() == m.TopCard() && reflect.DeepEqual(c.state(out), c.state(m)) {
+				t.Fatalf("outside left the question as it was (card %v)", out.TopCard())
+			}
+		})
 	}
 }
 
-// Esc on the Search by meaning card's restart and turn-on questions declines and closes the card; outside does nothing.
-func TestOutsideOnTheSearchByMeaningCardAnswersNoQuestion(t *testing.T) {
-	for name, state := range map[string]model.EmbeddingsCardState{
-		"restart": {Open: true, AskingRestart: true},
-		"turn on": {Open: true, Asking: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			m := model.Model{Cols: 160, EmbeddingsCard: state}
-			if m.TopCard() != model.CardEmbeddings {
-				t.Fatalf("top card %v, want the Search by meaning card", m.TopCard())
-			}
-			if kept := outside(m); kept.TopCard() != model.CardEmbeddings || kept.EmbeddingsCard != state {
-				t.Fatalf("outside over the %s question: card %v, state %+v; want it untouched", name, kept.TopCard(), kept.EmbeddingsCard)
-			}
-			if esc, _ := updated(m, model.KeyMsg{Chord: "escape"}); esc.TopCard() == model.CardEmbeddings {
-				t.Fatalf("Esc on the %s question kept the card; the rule assumes it declines and closes", name)
-			}
-		})
+// A question on a card that holds an edited field keeps the card: the click does nothing, as on any card holding input.
+func TestOutsideOnTheWorkerStopQuestionAfterAFieldEditDoesNothing(t *testing.T) {
+	m := typed(workerCardModel(), "x")
+	m.WorkerCard.AskOff = true
+	kept := outside(m)
+	if kept.TopCard() != model.CardWorker || !kept.WorkerCard.AskOff {
+		t.Fatalf("outside over the stop question after an edit: card %v, asking %v; want it untouched", kept.TopCard(), kept.WorkerCard.AskOff)
 	}
 }
 
