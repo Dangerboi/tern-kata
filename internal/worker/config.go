@@ -54,8 +54,8 @@ func DefaultDirs() (Dirs, error) {
 	return Dirs{Config: config, State: filepath.Join(state, "tern-kata")}, nil
 }
 
-// fileExists reports whether path exists, whatever it is; the Dirs helpers and the pin scan use it.
-func fileExists(path string) bool {
+// FileExists reports whether path exists, whatever it is; the Dirs helpers and the pin scan use it.
+func FileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
@@ -89,7 +89,7 @@ func (d Dirs) pinFiles() []string {
 	var files []string
 	for _, e := range entries {
 		if e.IsDir() {
-			if path := d.Pin(e.Name()); fileExists(path) {
+			if path := d.Pin(e.Name()); FileExists(path) {
 				files = append(files, path)
 			}
 		}

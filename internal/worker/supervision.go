@@ -31,12 +31,12 @@ const SupervisionOffWords = ManualFileName + " beside " + ConfigFileName
 func (d Dirs) ManualPath() string { return filepath.Join(d.Config, ManualFileName) }
 
 // ManualPresent is whether the marker exists, whatever else is there: the Worker card's read.
-func (d Dirs) ManualPresent() bool { return fileExists(d.ManualPath()) }
+func (d Dirs) ManualPresent() bool { return FileExists(d.ManualPath()) }
 
 // SupervisionOn is whether the plugin starts and restarts the worker: worker.toml exists and the marker does not. The one
 // place the rule is decided: the host half (host.luau) asks `tern-kata worker supervised`, which answers from here.
 func (d Dirs) SupervisionOn() bool {
-	return fileExists(d.ConfigPath()) && !d.ManualPresent()
+	return FileExists(d.ConfigPath()) && !d.ManualPresent()
 }
 
 const supervisedConfigMaxBytes = 1 << 20
