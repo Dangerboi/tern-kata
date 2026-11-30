@@ -37,6 +37,7 @@ Agents that start with `S`, `T` or `G` share one checkout, so one agent switchin
   5. Close the Issue with `--commit <the merged sha>`.
 
   If the fast-forward fails because the upstream moved, the agent rebases, checks and tries once more. It never pushes, and never stashes, resets, forces or switches branches in the checkout. The close line in the Contract defers to the worktree section's: the evidence stays `--commit`, never invented.
+  A worktree with no upstream (a stray worktree whose repository records no base for its branch, with a checkout on a detached HEAD), git or ovnfs, is told it has no branch to merge into: the finish is to commit, then hand off, with no rebase, merge or land.
 - **When it cannot merge.** The agent hands the Issue off through the Contract's usual handoff: a comment, `work.attention needs-human`, `work.attention_msg`, then `ready-for-human` in place of `ready-for-agent`. The message names the branch and the reason: the checkout no longer has the upstream checked out, the rebase has conflicts the agent cannot settle, the checks fail, or git refuses (including a fast-forward refused because of uncommitted changes in the checkout). The branch and its worktree stay for you.
 - **Issue checkout that is an ovnfs checkout.** When the checkout's git config has `ovnfs.checkout`, the merge lands in that ovnfs checkout, not your real folder. The start's Notice and the prompt say "the merge lands in ovnfs checkout <name>; ovnfs land <name> brings it to <folder>", where `<folder>` is the source `ovnfs ls --json` lists for it. When `ovnfs` is not on `PATH`, the note names the checkout only.
 
@@ -62,7 +63,7 @@ The backend is chosen on each start: ovnfs when `ovnfs` is on the Pane's `PATH` 
   2. `git fetch <folder> <upstream> && git rebase FETCH_HEAD`; where another agent's uncommitted changes make git refuse it, wait or hand off.
   3. Rerun the project's checks.
   4. Confirm `<folder>` still has the upstream checked out.
-  5. `ovnfs land <name> --skip-dirty`, without `--rebase`: it lands the agent's commits and leaves the uncommitted files in the checkout (the binding copy, another agent's changes) where they are. If it refuses because the folder moved, fetch and rebase once more, then hand off.
+  5. `ovnfs land <name> --skip-dirty`, without `--rebase`: it lands the agent's commits and leaves the uncommitted files in the checkout (the binding copy, another agent's changes) where they are. Before closing, the agent runs `git status --short` in its checkout and checks that only the binding copy and other agents' changes remain. If it refuses because the folder moved, fetch and rebase once more, then hand off.
   6. Close the Issue with `--commit <the landed sha>`.
 
   `ovnfs land` keeps the folder's own uncommitted edits. Handoff is the same as on git.

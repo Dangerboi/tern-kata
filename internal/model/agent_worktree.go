@@ -229,14 +229,14 @@ func askFreshWorktree(m Model, uid string) (Model, []Cmd) {
 	return m, []Cmd{ask}
 }
 
-// issueWorktreeRead keeps the newest answer. A read that found the Issue's lock busy (Busy) keeps what the Pane last knew of that
-// Issue's worktree and marks it busy: a lock held means a start or removal is under way, which is no news that the worktree is gone. It
-// is followed, when the answer is the newest, by one read that waits for the lock to free (askFreshWorktree), whose answer is the final
-// state of the card; an answer that is not the newest asks no waiting read, since a newer read is on its way, except the one the
-// refusal below asks for. The
-// answer a `w` on a closed Issue waits for opens the card when the Issue has a worktree and refuses when it has none (as a closed Issue
-// always did) or when its worktree is busy. It is dropped when the Pane has moved on since `w`: another mode (a search, a card, a
-// question, the help sheet) or another Issue selected. When the Issue has been reopened it opens the card as `w` on an open Issue does.
+// issueWorktreeRead keeps the newest answer. A read that found the Issue's lock busy (Busy) keeps what the Pane last knew of that Issue's
+// worktree and marks it busy: a lock held means a start or removal is under way, which is no news that the worktree is gone. It is
+// followed, when the answer is the newest, by one read that waits for the lock to free (askFreshWorktree), whose answer is the final
+// state of the card; an answer that is not the newest asks no waiting read, since a newer read is on its way, except the one the refusal
+// below asks for. The answer a `w` on a closed Issue waits for opens the card when the Issue has a worktree and refuses when it has none
+// (as a closed Issue always did) or when its worktree is busy. It is dropped when the Pane has moved on since `w`: another mode (a
+// search, a card, a question, the help sheet) or another Issue selected. When the Issue has been reopened it opens the card as `w` on an
+// open Issue does.
 func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 	current := m.IssueWorktrees.reads.IsCurrent(msg.Request)
 	opening := m.IssueWorktrees.opening == msg.IssueUID && m.IssueWorktrees.openingRequest == msg.Request

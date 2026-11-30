@@ -555,6 +555,21 @@ func TestTheAgentPromptIsStable(t *testing.T) {
 		Upstream: "main", Checkout: "/work/demo"}
 	check("testdata/agent_prompt_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in, EarlierContract))
 	check("testdata/agent_prompt_guide_worktree.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, in, GuideContract))
+	// A worktree with no branch to merge into is told to commit and hand off: no rebase, no merge, no empty branch name in a command.
+	baseless := *in
+	baseless.Upstream = ""
+	noBase := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &baseless, EarlierContract)
+	check("testdata/agent_prompt_worktree_no_upstream.golden", noBase)
+	for _, text := range []string{"''", "``", "tracking", "git rebase", "--ff-only", "branch --show-current"} {
+		if strings.Contains(noBase, text) {
+			t.Errorf("a worktree with no upstream names %q:\n%s", text, noBase)
+		}
+	}
+	baselessOvnfs := *in
+	baselessOvnfs.Backend, baselessOvnfs.Name, baselessOvnfs.Upstream = worktree.BackendOvnfs, "demo-omp-ab12-fix-the-crash-now", ""
+	if noBase := AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, &baselessOvnfs, EarlierContract); strings.Contains(noBase, "ovnfs land") || strings.Contains(noBase, "FETCH_HEAD") {
+		t.Errorf("an ovnfs checkout with no upstream is told to land:\n%s", noBase)
+	}
 	checkout := &worktree.Result{Backend: worktree.BackendOvnfs, Name: "demo-omp-ab12-fix-the-crash-now", Path: "/home/dana/checkouts/demo-omp-ab12-fix-the-crash-now",
 		Branch: "omp/ab12-fix-the-crash-now", Upstream: "main", Checkout: "/work/demo"}
 	check("testdata/agent_prompt_ovnfs_checkout.golden", AgentPrompt("demo#ab12", title, "dana", nil, model.TeamRole{}, checkout, EarlierContract))

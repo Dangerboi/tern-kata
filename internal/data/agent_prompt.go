@@ -93,8 +93,8 @@ func oneLine(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
-// writeWorktreeSection tells an agent where it works and how it finishes. The tree is fresh, so what git ignores is absent; the checkout is the person's, and
-// other agents on the Issue may share the worktree.
+// writeWorktreeSection tells an agent where it works and how it finishes. The tree is fresh, so what git ignores is absent; the checkout
+// is the person's, and other agents on the Issue may share the worktree.
 func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\n# Your worktree\n\n")
 	ovnfs := wt.Backend.IsOvnfs()
@@ -103,7 +103,11 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	} else {
 		b.WriteString("You work in a git worktree that belongs to this Issue, not in the shared checkout.\n\n")
 	}
-	fmt.Fprintf(b, "- Worktree: %s\n- Branch: %s, tracking %s\n- The checkout that has %s checked out: %s\n\n", codeSpan(wt.Path), codeSpan(wt.Branch), codeSpan(wt.Upstream), codeSpan(wt.Upstream), codeSpan(wt.Checkout))
+	if wt.Upstream == "" {
+		fmt.Fprintf(b, "- Worktree: %s\n- Branch: %s, which has no branch to merge into: its repository records no base for it and the checkout %s has no branch checked out\n\n", codeSpan(wt.Path), codeSpan(wt.Branch), codeSpan(wt.Checkout))
+	} else {
+		fmt.Fprintf(b, "- Worktree: %s\n- Branch: %s, tracking %s\n- The checkout that has %s checked out: %s\n\n", codeSpan(wt.Path), codeSpan(wt.Branch), codeSpan(wt.Upstream), codeSpan(wt.Upstream), codeSpan(wt.Checkout))
+	}
 	fmt.Fprintf(b, "- Stay on %s: never switch branches, here or in %s. Never stash, reset, clean or force anything in %s: it holds the person's own work.\n", codeSpan(wt.Branch), codeSpan(wt.Checkout), codeSpan(wt.Checkout))
 	if ovnfs {
 		fmt.Fprintf(b, "- Your ovnfs checkout is a view of %s as it was when it opened, ignored files included: the kata binding, local settings, dependencies and build output are already here.\n", codeSpan(wt.Checkout))
@@ -111,9 +115,12 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 		b.WriteString("- The tree is fresh: files git ignores (dependencies, build output, local settings) are absent. Run the project's own setup when you need it.\n")
 	}
 	b.WriteString("- Other agents on this Issue may share this worktree. Commit only your own changes: stage them by path, never everything, and leave other changes as they are.\n")
-	if ovnfs {
+	switch {
+	case wt.Upstream == "":
+		writeHandOffFinish(b, ref, wt)
+	case ovnfs:
 		writeOvnfsFinish(b, ref, wt)
-	} else {
+	default:
 		writeGitFinish(b, ref, wt)
 	}
 	switch {
@@ -122,6 +129,15 @@ func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	case wt.OvnfsName != "":
 		fmt.Fprintf(b, "\nThe checkout %s is itself an ovnfs checkout: %s. Taking it further is the person's step, not yours.\n", codeSpan(wt.Checkout), ovnfsNote(wt))
 	}
+}
+
+// writeHandOffFinish is how an agent finishes in a worktree whose branch has nothing to merge into (no recorded base, and a checkout on no
+// branch): it commits and hands the Issue off, with no rebase and no merge.
+func writeHandOffFinish(b *strings.Builder, ref string, wt worktree.Result) {
+	b.WriteString("\nThis worktree has no branch to merge into, so you do not merge or land it. When the work is done and verified, in this order:\n\n")
+	writeCommitStep(b)
+	fmt.Fprintf(b, "2. Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order). Its `work.attention_msg` names the branch %s and says it has no branch to merge into. Do not close %s.\n\n", codeSpan(wt.Branch), ref)
+	b.WriteString("- Never rebase onto anything, merge or push.\n")
 }
 
 // writeCommitStep and writeChecksStep are steps 1 and 3 of both finishes; writeConfirmCheckoutStep is step 4, which the git finish
@@ -136,8 +152,8 @@ func writeConfirmCheckoutStep(b *strings.Builder, wt worktree.Result, then strin
 	fmt.Fprintf(b, "4. Confirm that %s still has %s checked out (%s); if it does not, hand off.%s\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), codeSpan("git -C "+quoteArg(wt.Checkout)+" branch --show-current"), then)
 }
 
-// writeGitFinish is how an agent in a git worktree finishes: it merges its own branch into the upstream in the checkout, never pushes, and hands the
-// Issue off through the Contract's handoff when it cannot merge safely.
+// writeGitFinish is how an agent in a git worktree finishes: it merges its own branch into the upstream in the checkout, never pushes,
+// and hands the Issue off through the Contract's handoff when it cannot merge safely.
 func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, merge your own branch. In this order:\n\n")
 	writeCommitStep(b)
@@ -151,15 +167,15 @@ func writeGitFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	writeHandOffBullet(b, ref, wt, "git refuses", "merged")
 }
 
-// writeOvnfsFinish is how an agent in an ovnfs checkout finishes: it rebases onto the folder's branch, lands its commits there with `ovnfs land`,
-// never pushes, and hands the Issue off through the Contract's handoff when it cannot land safely.
+// writeOvnfsFinish is how an agent in an ovnfs checkout finishes: it rebases onto the folder's branch, lands its commits there with
+// `ovnfs land`, never pushes, and hands the Issue off through the Contract's handoff when it cannot land safely.
 func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\nWhen the work is done and verified, land your own branch. In this order:\n\n")
 	writeCommitStep(b)
 	fmt.Fprintf(b, "2. %s in your ovnfs checkout. If git refuses because another agent has uncommitted changes in your ovnfs checkout, wait for them to commit and try again, or hand off; never stash, reset or discard another agent's changes.\n", codeSpan("git fetch "+quoteArg(wt.Checkout)+" "+quoteArg(wt.Upstream)+" && git rebase FETCH_HEAD"))
 	writeChecksStep(b)
 	writeConfirmCheckoutStep(b, wt, "")
-	fmt.Fprintf(b, "5. %s, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent. Before closing, check that the paths ovnfs lists as still changed hold only the binding copy and changes of other agents sharing the checkout; commit anything else of yours and land again.\n", codeSpan("ovnfs land "+wt.Name+" --skip-dirty"))
+	fmt.Fprintf(b, "5. %s, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent. Before closing, run `git status --short` in your ovnfs checkout and check that only the copy of the kata binding and changes of other agents sharing the checkout remain; commit anything else of yours and land again.\n", codeSpan("ovnfs land "+wt.Name+" --skip-dirty"))
 	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit %s prints after the land.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If `ovnfs land` refuses because %s moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")
