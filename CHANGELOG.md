@@ -13,9 +13,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- A click on the dimmed area outside the Popup card on top closes it as `Esc` does, on Tern 0.9.38 or newer, and never drops what you typed.
-  - A card with nothing typed or changed closes. The Create, Edit Issue body and Workflow cards ask to discard their text, and a second click keeps it; any other card with typed or changed text stays open.
-  - An open select menu or calendar closes alone; the next click closes the card. In the Menu the click goes back a level as `Esc` does.
+- A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer, except that it never drops what you typed or chose.
+  - A card with nothing typed or chosen since it opened closes. The Create card, the Draft editor and the Workflow card ask to discard their text; any other card holding input stays open.
+  - An open select menu or calendar closes alone, and in the Menu the click goes back a level as `Esc` does.
 
 ### Changed
 
@@ -23,7 +23,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - omp agents that the Pane and the worker start attach their session when they run `kata close`, or close without a warning when they have none, through kata's `auto` close-transcript mode on a kata CLI v0.24.0 or newer.
   - An older kata CLI keeps the previous behaviour, and agents other than omp are left alone.
-  - Your own `KATA_CLOSE_TRANSCRIPT_ENABLED`, or an `enabled` key in kata's `[close.transcript]` (or, on kata v0.24.0 or newer, in one of its Project entries), still wins.
+  - Your own `KATA_CLOSE_TRANSCRIPT_ENABLED`, or an `enabled` key in kata's `[close.transcript]` or one of its Project entries, still wins; only a kata CLI known to be older than v0.24.0 ignores Project entries.
 
 ### Fixed
 
