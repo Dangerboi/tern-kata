@@ -19,8 +19,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - An Issue worktree start that fails part way removes everything it made: a failed branch record no longer leaves the new branch behind, and a binding copy a git hook made no longer keeps the worktree.
 - A worktree whose branch has no recorded base counts as not merged, instead of being compared with whatever the Issue's checkout has checked out.
 - A detached git worktree no longer reads as merged, or is removed, while it holds commits that only its HEAD or its HEAD reflog keep and whose change neither the base nor the Issue's branch has.
-  - A commit counts until the paths it touched read exactly the same in the base or the branch, so a rebased or squashed series that was merged is removable.
-  - Work a detached series undid still counts, unless a later commit of the series wrote the same paths again.
+  - A series of such commits counts until the paths its whole change touched read exactly the same in the base or the branch, so a rebased or squashed series that was merged is removable.
+  - Work a series added and then undid still counts, unless the series' whole change touches the same paths.
   - When neither the base nor the branch holds that content any more, the worktree stays; remove it by hand.
 - Removing an Issue worktree, discarding a failed start and reading a worktree's changes get the same 10-minute limit as making one, so a large repository is not cut off half way.
 - An Issue moved to a Project on another repository keeps its git worktree: the card shows it, `Shift+W` removes it, and a later start, `Shift` starts included, uses it instead of making a second one.
