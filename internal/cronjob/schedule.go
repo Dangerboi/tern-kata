@@ -45,11 +45,22 @@ func Directive(expression string) string {
 	return zone
 }
 
-// NativeZoneConflict is the refusal of a native job's cron trigger whose directive names another zone than its non-empty
-// timezone: kata's recurring delivery requires the two to agree, where an adapter job's directive wins. It is nil otherwise.
+// NativeZoneConflict is the refusal of a native job's cron trigger by kata's rule (recurringNext): a leading TZ= or CRON_TZ=
+// directive, taken raw (quotes and all, and empty when nothing follows the "="), must equal the timezone, an empty one being
+// UTC. An adapter job's directive wins instead. A directive with no expression after it is no conflict here: the expression is
+// refused as one that does not parse. It is nil otherwise.
 func NativeZoneConflict(expression, timezone string) error {
-	if directive := Directive(expression); directive != "" && timezone != "" && directive != timezone {
-		return &ZoneConflictError{Directive: directive, Timezone: timezone}
+	expression = strings.TrimSpace(expression)
+	if !strings.HasPrefix(expression, "TZ=") && !strings.HasPrefix(expression, "CRON_TZ=") {
+		return nil
+	}
+	directive, _, hasExpression := strings.Cut(expression, " ")
+	if !hasExpression {
+		return nil
+	}
+	_, zone, _ := strings.Cut(directive, "=")
+	if want := cmp.Or(timezone, "UTC"); zone != want {
+		return &ZoneConflictError{Directive: zone, Timezone: want}
 	}
 	return nil
 }

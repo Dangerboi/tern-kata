@@ -325,7 +325,7 @@ var cronJobTrigger = jobTrigger{
 		case expression == "":
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "enter 5 fields like 0 9 * * 1-5, or a descriptor like @daily.")
 		case strings.HasPrefix(expression, "TZ=") || strings.HasPrefix(expression, "CRON_TZ="):
-			return cronjob.Trigger{}, prefixedCronError(expression)
+			return cronjob.Trigger{}, prefixedCronError(expression, zone, f.kind().id == nativeJobKind.id)
 		case strings.HasPrefix(expression, "@every"):
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "use the Interval trigger instead of @every.")
 		}
@@ -352,13 +352,19 @@ func triggerZone(field string) (string, error) {
 // prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix, in kata's order after the Time zone
 // field's own validity: the prefix's zone, which the card never accepts as Local, and whether the expression ever fires, in
 // kata's words, which do not depend on the zone. kata runs an adapter job in the prefix's zone, so a prefix that disagrees with
-// the Time zone field is no conflict; the card still keeps the zone in its own field.
-func prefixedCronError(expression string) error {
+// the Time zone field is no conflict there; a native job's must agree with it, and kata's refusal is worded as 0.18.0 did. The
+// card still keeps the zone in its own field. zone is the Time zone field's, already checked.
+func prefixedCronError(expression, zone string, native bool) error {
 	if cronjob.Directive(expression) == localZone {
 		return fieldError(JobFieldCron, "%q: unknown time zone %q.", expression, localZone)
 	}
 	if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
 		return cronExpressionError(expression, err)
+	}
+	if native {
+		if err := cronjob.NativeZoneConflict(expression, zone); err != nil {
+			return fieldError(JobFieldCron, "%q: %s.", expression, err)
+		}
 	}
 	return fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
 }

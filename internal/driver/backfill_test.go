@@ -380,7 +380,7 @@ func TestALocalZoneJobWithNothingThatCouldBeOwedOrCatchingUpWithLatestAsksNothin
 func TestAdailyLocalZoneJobDeliveredAMinuteAgoAsksNothing(t *testing.T) {
 	job := disabled(owingLocal("J1", "all"))
 	delivered := now.Add(-time.Minute)
-	job.Parent.Progress.Through = delivered
+	job.Parent.Progress.Through = delivered.Add(7 * time.Second) // the sweep that delivered it, a few seconds after
 	job.Definition.Trigger.Cron = strconv.Itoa(delivered.Minute()) + " " + strconv.Itoa(delivered.Hour()) + " * * *"
 	if job.MissedAtMost(now) != 0 || job.MissedUnknown(now) {
 		t.Fatalf("a daily job delivered a minute ago may owe %d runs, unknown %v", job.MissedAtMost(now), job.MissedUnknown(now))
@@ -454,7 +454,7 @@ func TestRestoringAnArchivedLocalZoneJobAloneAndBesideAUTCJobAsksWithTheLocalCou
 	wantText(t, "card", backfillText(t, s), "Weekly J2 missed 4 runs")
 }
 
-func TestSavingAPausedLocalZoneJobAsEnabledThroughTheJobCardAsksAboutItsUnknownBackfillOnceItsZoneIsSavable(t *testing.T) {
+func TestSavingAPausedLocalZoneJobAsEnabledThroughTheJobCardIsRefusedUntilItsZoneIsSavableThenAsksHowManyRunsItMissed(t *testing.T) {
 	job := disabled(owingLocal("J1", "all"))
 	s := step(t, jobsPane(t, 160, job), key("e")).State
 	s = choose(t, s, model.JobFieldEnabled, 1)

@@ -118,8 +118,8 @@ func TestMissedRunsOfADaemonZoneJobAreNotCountedInThePanesZone(t *testing.T) {
 	progress := &cronjob.Progress{Through: timelineEpoch.Add(-72 * time.Hour)}
 	for name, trigger := range map[string]cronjob.Trigger{
 		"timezone Local": localCron("0 9 * * *", "Local"),
-		"CRON_TZ=Local":  localCron("CRON_TZ=Local 0 9 * * *", ""),
-		"TZ=Local":       localCron("TZ=Local 0 9 * * *", ""),
+		"CRON_TZ=Local":  localCron("CRON_TZ=Local 0 9 * * *", "Local"),
+		"TZ=Local":       localCron("TZ=Local 0 9 * * *", "Local"),
 	} {
 		job := namedJob("a", "job", trigger)
 		job.Parent.Progress = progress
@@ -177,8 +177,8 @@ func TestSearchingForUTCFindsOnlyAJobStoredInUTC(t *testing.T) {
 
 func TestSearchingLocalFindsAJobWhoseZoneIsAPrefix(t *testing.T) {
 	m := jobsPage(t,
-		namedJob("a", "cron tz", localCron("CRON_TZ=Local 0 9 * * *", "")),
-		namedJob("b", "tz", localCron("TZ=Local 0 9 * * *", "")),
+		namedJob("a", "cron tz", localCron("CRON_TZ=Local 0 9 * * *", "Local")),
+		namedJob("b", "tz", localCron("TZ=Local 0 9 * * *", "Local")),
 		namedJob("c", "other", localCron("0 9 * * *", "UTC")))
 	m.PageSearch.Text = "Local"
 	var got []string
@@ -193,7 +193,7 @@ func TestSearchingLocalFindsAJobWhoseZoneIsAPrefix(t *testing.T) {
 func TestTheScheduleWordsNameTheDaemonsZoneOfALocalJobExceptForAnInterval(t *testing.T) {
 	m := jobsPage(t,
 		namedJob("a", "daily", localCron("0 9 * * *", "Local")),
-		namedJob("b", "tz", localCron("TZ=Local 0 9 * * *", "")),
+		namedJob("b", "tz", localCron("TZ=Local 0 9 * * *", "Local")),
 		namedJob("c", "every", localCron("@every 15m", "Local")))
 	want := map[string]string{
 		"a": "every day at 09:00 in the daemon's time zone",
@@ -222,8 +222,9 @@ func TestAnEveryExpressionInLocalIsStillTimedFromCreation(t *testing.T) {
 	}
 }
 
-// Progress is an occurrence the daemon delivered, so only the offsets at which it is one count: a daily job delivered a minute
-// ago owes nothing at any of them, and one delivered three days ago owes at most three runs.
+// Progress is the clock of the sweep that delivered an occurrence, a few seconds after it, so only the offsets at which an
+// occurrence fell just before it count: a daily job delivered a minute ago owes nothing at any of them, and one delivered three
+// days ago owes at most three runs.
 func TestADaemonZoneJobsMissedBoundKeepsOnlyTheOffsetsAtWhichProgressIsAnOccurrence(t *testing.T) {
 	now := timelineEpoch
 	daily := func(through time.Time) model.CronJob {
@@ -231,7 +232,8 @@ func TestADaemonZoneJobsMissedBoundKeepsOnlyTheOffsetsAtWhichProgressIsAnOccurre
 		job.Parent.Progress = &cronjob.Progress{Through: through}
 		return job
 	}
-	fresh := daily(now) // 09:00 at an offset of +3h, delivered a minute before the clock below
+	const sweepLag = 7 * time.Second
+	fresh := daily(now.Add(sweepLag)) // 09:00 at an offset of +3h, swept a few seconds after it
 	later := now.Add(time.Minute)
 	if n := fresh.MissedAtMost(later); n != 0 || fresh.MissedUnknown(later) {
 		t.Errorf("delivered a minute ago: at most %d, unknown %v, want none", n, fresh.MissedUnknown(later))
@@ -241,7 +243,7 @@ func TestADaemonZoneJobsMissedBoundKeepsOnlyTheOffsetsAtWhichProgressIsAnOccurre
 			t.Errorf("a daily job delivered a minute ago shows a Missed row %q", f.Value)
 		}
 	}
-	old := daily(now.Add(-72 * time.Hour))
+	old := daily(now.Add(-72*time.Hour + sweepLag))
 	if n := old.MissedAtMost(now); n < 2 || n > 3 {
 		t.Errorf("delivered three days ago: at most %d, want 2 or 3", n)
 	}
