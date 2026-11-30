@@ -74,7 +74,7 @@ kata tui's `Shift+X` (in the list, the detail, the Inbox and a detail opened fro
 
 ## Closing with an attachment
 
-Since v0.24, kata tui can cite an Attachment when closing: `V` opens its close form, and a `done` close on an Issue with Attachments has an Attachment row that cites one file as evidence. Its undo form that completes an Issue as done offers the same row, and its events tab names a cited Attachment. tern-kata's Close card (`X`) cites one or more of the Issue's Attachments in one close, and the Events tab names each cited one. See [Attachments](attachments.md#citing-an-attachment-when-closing).
+Since v0.24, kata tui can cite an Attachment when closing: `V` opens its close form on any daemon, and a `done` close on an Issue with Attachments has an Attachment row that cites one file as evidence. Its undo form that completes an Issue as done offers the same row, and its events tab names a cited Attachment. tern-kata's Close card (`X`) cites one or more of the Issue's Attachments in one close, and the Events tab names each cited one. See [Attachments](attachments.md#citing-an-attachment-when-closing).
 
 ## Undo
 

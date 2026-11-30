@@ -114,9 +114,9 @@ const archivedHintFloor = "v0.24.0"
 const restoreCommand = "kata projects restore"
 
 // projectArchived tells apart the two reasons a Project's cron routes answer "project not found": the Project is archived, or
-// it is gone. It reports true only when the Project's own state says archived; any other failure is err as it came. A daemon from
+// it is gone. It reports true only when kata says the Project is archived; any other failure is err as it came. A daemon from
 // kata v0.24.0 says so in the error's hint, so nothing is read; a caller kata would not let read the Project gets no hint and
-// sees it as gone. An older daemon is asked for its Projects, archived ones included.
+// sees it as gone. An older daemon is asked for its Projects, archived ones included, and the Project's own state decides.
 func (c *Client) projectArchived(ctx context.Context, projectID int64, err error) (bool, error) {
 	envelope, ok := errors.AsType[g.ErrorEnvelope](err)
 	if !ok || envelope.ErrorData.Code != "project_not_found" {
