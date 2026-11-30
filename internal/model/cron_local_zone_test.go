@@ -91,7 +91,6 @@ func nextRunsFactsOf(job model.CronJob) []model.JobFact {
 // 19:00 on the 7th at the latest, so progress an hour back with that occurrence ahead can still owe it, and a yearly 1 January
 // one cannot.
 func TestADaemonZoneJobReadsMissedUnknownOnlyWhereAnOccurrenceCouldHaveFallenInTheSpan(t *testing.T) {
-	// An hour and seven minutes back is no occurrence of any of these at a UTC offset in 15-minute steps, so any offset is possible.
 	progress := &cronjob.Progress{Through: timelineEpoch.Add(-67 * time.Minute)}
 	for cron, want := range map[string]bool{
 		"0 9 7 11 *": true,
@@ -222,34 +221,32 @@ func TestAnEveryExpressionInLocalIsStillTimedFromCreation(t *testing.T) {
 	}
 }
 
-// Progress is the clock of the sweep that delivered an occurrence, a few seconds after it, so only the offsets at which an
-// occurrence fell just before it count: a daily job delivered a minute ago owes nothing at any of them, and one delivered three
-// days ago owes at most three runs.
-func TestADaemonZoneJobsMissedBoundKeepsOnlyTheOffsetsAtWhichProgressIsAnOccurrence(t *testing.T) {
+// Progress is the clock of a daemon sweep (or the creation time), which an outage or a paged sweep can make late and which is no
+// occurrence of the expression, so no offset can be read from it: every daily Local job asks, however recent its progress,
+// and a job with no occurrence in the widest window reads none.
+func TestADaemonZoneJobsMissedBoundUsesTheWidestWindowWhateverItsProgress(t *testing.T) {
 	now := timelineEpoch
-	daily := func(through time.Time) model.CronJob {
-		job := namedJob("a", "job", localCron("0 9 * * *", "Local"))
+	job := func(cron string, through time.Time) model.CronJob {
+		job := namedJob("a", "job", localCron(cron, "Local"))
 		job.Parent.Progress = &cronjob.Progress{Through: through}
 		return job
 	}
-	const sweepLag = 7 * time.Second
-	fresh := daily(now.Add(sweepLag)) // 09:00 at an offset of +3h, swept a few seconds after it
-	later := now.Add(time.Minute)
-	if n := fresh.MissedAtMost(later); n != 0 || fresh.MissedUnknown(later) {
-		t.Errorf("delivered a minute ago: at most %d, unknown %v, want none", n, fresh.MissedUnknown(later))
-	}
-	for _, f := range (model.Model{Jobs: model.JobsState{Jobs: []model.CronJob{fresh}, Selected: "a"}}).JobFacts(later) {
-		if f.Label == "Missed" {
-			t.Errorf("a daily job delivered a minute ago shows a Missed row %q", f.Value)
+	for name, through := range map[string]time.Time{
+		"a sweep a few seconds after an occurrence": now.Add(7 * time.Second),
+		"a sweep hours after an occurrence":         now.Add(-4*time.Hour - 5*time.Second),
+		"the creation time, between occurrences":    now.Add(-67 * time.Minute),
+	} {
+		daily := job("0 9 * * *", through)
+		if !daily.MissedUnknown(now.Add(time.Minute)) || daily.MissedAtMost(now.Add(time.Minute)) == 0 {
+			t.Errorf("%s: a daily job reads none, want unknown", name)
 		}
 	}
-	old := daily(now.Add(-72*time.Hour + sweepLag))
-	if n := old.MissedAtMost(now); n < 2 || n > 3 {
-		t.Errorf("delivered three days ago: at most %d, want 2 or 3", n)
+	if old := job("0 9 * * *", now.Add(-72*time.Hour)); old.MissedAtMost(now) < 3 {
+		t.Errorf("delivered three days ago: at most %d, want at least 3", old.MissedAtMost(now))
 	}
-	off := daily(now.Add(-67 * time.Minute))
-	if n := off.MissedAtMost(now); n == 0 {
-		t.Error("progress that is no occurrence at any offset counted none: the wide window must apply")
+	monthly := job("0 9 1 * *", now.Add(-time.Minute))
+	if n := monthly.MissedAtMost(now); n != 0 || monthly.MissedUnknown(now) {
+		t.Errorf("a monthly job with no first of the month in the window: at most %d, unknown %v, want none", n, monthly.MissedUnknown(now))
 	}
 }
 

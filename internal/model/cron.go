@@ -115,18 +115,15 @@ func (j CronJob) hasProgress() bool {
 
 // MissedUnknown reports a native job with readable progress that fires in the daemon's own zone, which is not the Pane
 // machine's, when some occurrence could have fallen after its progress and up to now: the Pane cannot count the runs, only
-// that there may be some. It is false once no occurrence can fall in that span in the zone the job can have (see MissedAtMost).
+// that there may be some. It is false once no occurrence can fall in the widest window a zone allows (see MissedAtMost).
 func (j CronJob) MissedUnknown(now time.Time) bool {
 	return j.hasProgress() && jobInDaemonZone(j.Job) && j.missedAtMost(now, 1) > 0
 }
 
 // MissedAtMost is the most occurrences of a job in the daemon's own zone that can fall after its progress and up to now. The
-// progress is the instant of the daemon's sweep that last delivered the job (or the job's creation), not of an occurrence, so the
-// zone's UTC offset o is one at which an occurrence of the expression fell within sweepTolerance before it: read as wall-clock
-// times in UTC, the instant Through plus o. Only such offsets (in 15-minute steps, -12h to +14h) are kept, and the count is the
-// most among them of the occurrences in (Through+o, now+o]. When no offset fits (progress the expression never produced nearby,
-// as after an edit of it or a job created between occurrences), any offset is possible and the window is the widest one,
-// (Through-12h, now+14h]. It is zero for any other job, and no more than the cap.
+// progress is the instant of a daemon sweep (or the job's creation), not of an occurrence, and may trail the occurrence it
+// delivered by an outage or a paged sweep, so no UTC offset can be inferred from it: the window is the widest one any zone
+// allows, (Through-12h, now+14h]. It is zero for any other job, and no more than the cap.
 func (j CronJob) MissedAtMost(now time.Time) int { return j.missedAtMost(now, maxMissedCount) }
 
 // missedAtMost is MissedAtMost counting no further than limit.
@@ -144,31 +141,13 @@ func (j CronJob) missedAtMost(now time.Time, limit int) int {
 	if err != nil {
 		return 0
 	}
-	fitted, most := false, 0
-	for offset := -westernmostOffset; offset <= easternmostOffset && most < limit; offset += offsetStep {
-		wall := through.Add(offset)
-		if next := schedule.Next(wall.Add(-sweepTolerance - time.Nanosecond)); next.IsZero() || next.After(wall) {
-			continue
-		}
-		fitted = true
-		most = max(most, schedule.Between(wall, now.Add(offset), limit))
-	}
-	if !fitted {
-		return schedule.Between(through.Add(-westernmostOffset), now.Add(easternmostOffset), limit)
-	}
-	return most
+	return schedule.Between(through.Add(-westernmostOffset), now.Add(easternmostOffset), limit)
 }
 
-// sweepTolerance is how long after an occurrence kata's checkpoint can sit: the daemon's recurring sweep runs every 30 seconds
-// (daemon_cmd.go, v0.24.0) and stores its own clock as the checkpoint, so it trails the occurrence it delivered by up to a
-// sweep, or more while a sweep is late.
-const sweepTolerance = 2 * time.Minute
-
-// The farthest offsets from UTC a zone has, and the step between the offsets in use.
+// The farthest offsets from UTC a zone has.
 const (
 	westernmostOffset = 12 * time.Hour
 	easternmostOffset = 14 * time.Hour
-	offsetStep        = 15 * time.Minute
 )
 
 // maxMissedCount stops counting missed cron occurrences: a count beyond it only needs to read as large.

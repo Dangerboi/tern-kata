@@ -160,7 +160,7 @@ type jobSchedule struct {
 	trig     trigger
 	why      string // the definition's trigger can't be scheduled
 	// aside is set while the job is, or by its checkpoint was, set aside: its checkpoint never advanced then, so the job
-	// starts at now when it becomes schedulable, as a job enabled again does.
+	// starts at now when it becomes schedulable, as a job enabled again does. The checkpoint keeps it across a restart.
 	aside   bool
 	through time.Time
 	date    time.Time // the instant an Issue-date trigger last fired at, the zero time when its Issue has none
@@ -206,14 +206,15 @@ type checkpoint struct {
 	Pending            []time.Time `json:"pending,omitempty"`
 	Parked             []time.Time `json:"parked,omitempty"` // the pending occurrences that waited for the job's Issue
 	Paused             bool        `json:"paused,omitempty"` // the job was disabled: its time off is never caught up
-	// Scheduled says the job had a schedule when this was saved. A checkpoint without it was saved while the job was set
-	// aside, or by a version that did not say.
+	// Scheduled says the job had a schedule when this was saved, SetAside that it was set aside. A checkpoint with
+	// neither was saved by a version that did not say.
 	Scheduled bool `json:"scheduled,omitempty"`
+	SetAside  bool `json:"set_aside,omitempty"`
 }
 
 // setAsideBeforeScheduled is a job whose directive names another zone than its timezone: 0.18.0 set it aside, saving a
-// checkpoint that never advanced, and a job that reads the directive first runs it. Its checkpoint without Scheduled is
-// one of those.
+// checkpoint that never advanced, and a job that reads the directive first runs it. A checkpoint that says nothing of
+// either (see checkpoint) was saved by 0.18.0 or earlier, and is one of those when the job is.
 func setAsideBeforeScheduled(job cronjob.Job) bool {
 	t := job.Definition.Trigger
 	directive := cronjob.Directive(t.Cron)
@@ -289,7 +290,7 @@ type projectSchedule struct {
 
 // save writes the job's state as its checkpoint, which never carries the pause mark: a saved job is scheduled.
 func (s *projectSchedule) save(jobUID string, st *jobSchedule) {
-	s.store.Save(jobUID, checkpoint{DefinitionEventUID: st.defEvent, Through: st.through, Date: st.date, DateSeen: st.dateSeen, Pending: st.pending, Parked: st.parked, Scheduled: st.trig != nil})
+	s.store.Save(jobUID, checkpoint{DefinitionEventUID: st.defEvent, Through: st.through, Date: st.date, DateSeen: st.dateSeen, Pending: st.pending, Parked: st.parked, Scheduled: st.trig != nil, SetAside: st.aside})
 }
 
 func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
@@ -396,7 +397,7 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 		if c, ok := s.store.Load(job.UID); ok {
 			st.defEvent, st.through, st.date, st.pending = c.DefinitionEventUID, c.Through, c.Date, c.Pending
 			st.parked = c.Parked
-			st.aside = !c.Scheduled && !c.Paused && setAsideBeforeScheduled(job)
+			st.aside = c.SetAside || !c.Scheduled && !c.Paused && setAsideBeforeScheduled(job)
 			st.dateSeen = c.DateSeen || !c.Date.IsZero()
 			if c.Paused { // it was disabled: scheduling starts again now, and the first date read after it is the baseline
 				st.through = maxTime(now, job.CreatedAt)
@@ -448,6 +449,9 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 		st.trig, err = newTrigger(job, st.date)
 		st.why = ""
 		if err != nil {
+			if !st.aside {
+				changed = true
+			}
 			st.why, st.aside = err.Error(), true
 			s.log("job %s is not scheduled: %s", job.Name, st.why)
 		} else if st.aside {

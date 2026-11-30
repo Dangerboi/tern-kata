@@ -2,7 +2,6 @@ package driver_test
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -377,16 +376,15 @@ func TestALocalZoneJobWithNothingThatCouldBeOwedOrCatchingUpWithLatestAsksNothin
 	}
 }
 
-func TestAdailyLocalZoneJobDeliveredAMinuteAgoAsksNothing(t *testing.T) {
+func TestADailyLocalZoneJobDeliveredByALateSweepAsksWithItsCountUnknown(t *testing.T) {
 	job := disabled(owingLocal("J1", "all"))
-	delivered := now.Add(-time.Minute)
-	job.Parent.Progress.Through = delivered.Add(7 * time.Second) // the sweep that delivered it, a few seconds after
-	job.Definition.Trigger.Cron = strconv.Itoa(delivered.Minute()) + " " + strconv.Itoa(delivered.Hour()) + " * * *"
-	if job.MissedAtMost(now) != 0 || job.MissedUnknown(now) {
-		t.Fatalf("a daily job delivered a minute ago may owe %d runs, unknown %v", job.MissedAtMost(now), job.MissedUnknown(now))
+	job.Parent.Progress.Through = now.Add(-4*time.Hour - 5*time.Second) // a sweep hours after the occurrence it delivered
+	job.Definition.Trigger.Cron = "0 9 * * *"
+	if !job.MissedUnknown(now) {
+		t.Fatal("a daily job whose progress is a late sweep reads none")
 	}
-	if out := step(t, jobsPane(t, 160, job), key("p")); backfillOpen(out.State) {
-		t.Error("a Local job delivered a minute ago asked about a Backfill")
+	if out := step(t, jobsPane(t, 160, job), key("p")); !backfillOpen(out.State) {
+		t.Error("a Local job that may have missed a run asked nothing about a Backfill")
 	}
 }
 
