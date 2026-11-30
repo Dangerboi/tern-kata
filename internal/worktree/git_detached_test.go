@@ -312,3 +312,101 @@ func TestAContentFixupAutosquashedThenMergedIsRemovableAfterTheDetach(t *testing
 	gitIn(t, made.Path, "checkout", "-q", "--detach")
 	removable(t, made, lookup)
 }
+
+func TestADetachedCommitIsRefusedWithTheNoRefKeepsThemText(t *testing.T) {
+	_, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "a.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "no branch, tag or remote keeps them") {
+		t.Errorf("Remove: %v, want a refusal saying no branch, tag or remote keeps the commits", err)
+	}
+}
+
+func TestADetachedCommitIsRefusedWhateverMergeDefaultThePersonSets(t *testing.T) {
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, "notes.txt"), "base\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "notes")
+	gitIn(t, repo, "config", "merge.default", "keep")
+	gitIn(t, repo, "config", "merge.keep.driver", "true")
+	made, lookup := ensured(t, repo)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	write(t, filepath.Join(made.Path, "notes.txt"), "mine\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "-m", "mine")
+	write(t, filepath.Join(repo, "notes.txt"), "theirs\n")
+	gitIn(t, repo, "commit", "-q", "-a", "-m", "theirs")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestADetachedEditOfAPathMainRenamedIntoAMergeAttributedOneIsRefused(t *testing.T) {
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, ".gitattributes"), "moved.txt merge=keep\n")
+	write(t, filepath.Join(repo, "notes.txt"), "line one\nline two\nline three\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "notes")
+	gitIn(t, repo, "config", "merge.keep.driver", "true")
+	made, lookup := ensured(t, repo)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	write(t, filepath.Join(made.Path, "notes.txt"), "line one\nline two edited\nline three\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "-m", "edit")
+	gitIn(t, repo, "mv", "notes.txt", "moved.txt")
+	gitIn(t, repo, "commit", "-q", "-m", "rename")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestARebasedSeriesOfABinaryAttributedPathThenFastForwardedIsRemovable(t *testing.T) {
+	repo := repoFixture(t)
+	write(t, filepath.Join(repo, ".gitattributes"), "*.png binary\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "attributes")
+	made, lookup := ensured(t, repo)
+	write(t, filepath.Join(made.Path, "a.png"), "one\n")
+	gitIn(t, made.Path, "add", "a.png")
+	gitIn(t, made.Path, "commit", "-q", "-m", "A")
+	write(t, filepath.Join(made.Path, "a.png"), "two\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "-m", "B")
+	commitIn(t, repo, "unrelated.txt")
+	gitIn(t, made.Path, "rebase", "-q", "main")
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	removable(t, made, lookup)
+}
+
+func TestWorkAddedThenRevertedOnADetachedHeadIsRefused(t *testing.T) {
+	_, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "a.txt")
+	gitIn(t, made.Path, "revert", "--no-edit", "HEAD")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestWorkAddedThenRemovedOnADetachedHeadIsRefused(t *testing.T) {
+	_, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "a.txt")
+	gitIn(t, made.Path, "rm", "-q", "a.txt")
+	gitIn(t, made.Path, "commit", "-q", "-m", "remove")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestARebasedSeriesWhoseFileMainEditedAgainIsRefused(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	write(t, filepath.Join(made.Path, "x.txt"), "x=1\n")
+	gitIn(t, made.Path, "add", "x.txt")
+	gitIn(t, made.Path, "commit", "-q", "-m", "A")
+	write(t, filepath.Join(made.Path, "x.txt"), "x=2\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "-m", "B")
+	commitIn(t, repo, "unrelated.txt")
+	gitIn(t, made.Path, "rebase", "-q", "main")
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	write(t, filepath.Join(repo, "x.txt"), "x=3\n")
+	gitIn(t, repo, "commit", "-q", "-a", "-m", "later")
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	gitIn(t, repo, "branch", "-q", "-f", made.Branch, "main")
+	removalRefusedFor(t, lookup, "2")
+}
