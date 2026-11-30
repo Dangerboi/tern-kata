@@ -134,3 +134,14 @@ func TestGroupHeadingsAreStrong(t *testing.T) {
 		t.Errorf("group heading = %v", got)
 	}
 }
+
+func TestSpanMonoCSSRestoresMonoFace(t *testing.T) {
+	for _, selector := range []string{".sf-t-mono", ".sf-t-num", ".sf-t-path", ".sf-tbl-c.mono"} {
+		if !strings.Contains(view.SpanMonoCSS, selector) {
+			t.Errorf("SpanMonoCSS has no %s selector", selector)
+		}
+	}
+	if !strings.Contains(view.CSS, view.SpanMonoCSS) {
+		t.Error("the style sheet does not carry SpanMonoCSS")
+	}
+}
