@@ -17,6 +17,9 @@ const ICONS = new Set(["bell", "branch", "check", "clock", "columns", "copy", "c
 const GLYPHS = { warn: "⚠", "slash-circle": "⊘", dot: "•" };
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+// An anchored overlay's width when its size gives none, and its gap from the press that opened it, in px.
+const MENU_WIDTH = 420;
+const PRESS_GAP = 6;
 // Issue list cell boxes, in characters (internal/view/stripes.go cellBoxCSS and view.go): the gap before a cell and the widths
 // of the fixed columns. The id, owner and date widths come in the row's role.
 const CELL_GAP = 2;
@@ -499,7 +502,8 @@ export class Renderer {
           .children(cols.map((c) => cell(c, r.cells?.[c.id])));
         if (r.id === p.selected) row = row.bg(t.selected);
         else row = row.hover((s) => s.bg(this.v.shade(0.12)));
-        if (r.disabled || this.inert) return r.disabled ? row.opacity(0.5) : row;
+        if (r.disabled) return row.opacity(0.5);
+        if (this.inert) return row;
         row = row.cursor_pointer().on_click((e, cx) => {
           this.send({ ev: e.click_count >= 2 ? "activate" : "select", id: n.id, item: r.id ?? String(i) });
         });
@@ -538,14 +542,20 @@ export class Renderer {
     const body = v_flex().min_h(0).gap(8).children(this.children(n, t, skip));
     panel = panel.child(fixed ? body.flex_1() : body);
     if (foot) panel = panel.child(h_flex().pt(8).border_t_1().border_color(t.border).child(this.node(foot, t)));
-    // An overlay anchored at a node (a card's More menu) opens at the press that opened it; the layer still covers the Pane,
-    // so a press outside the panel is the outside press.
-    const anchored = !p.side && typeof p.anchor === "object" && !!p.anchor?.node;
+    // An overlay anchored at a node (a card's More menu) opens at the press that opened it, below it or, low in the Pane, above
+    // it (the view records that press when the overlay first shows); else it is centred. The layer still covers the Pane, so a
+    // press outside the panel is the outside press.
+    const at = !p.side && typeof p.anchor === "object" && p.anchor?.node ? this.v.overlayAt.get(n.id) : null;
     let layer = div().absolute().top(0).left(0).size_full().flex();
-    if (anchored) {
-      const w = typeof width === "number" ? width : 420;
-      const at = this.v.lastPress;
-      layer = layer.child(div().absolute().top(at.y + 6).left(Math.max(0, at.x - w)).child(panel));
+    if (at) {
+      const zoom = settings().zoom || 1;
+      const x = at.x / zoom;
+      const y = at.y / zoom;
+      const height = (this.v.size?.height ?? 0) / zoom;
+      const w = typeof width === "number" ? width : MENU_WIDTH;
+      const spot = div().absolute().left(Math.max(0, x - w));
+      const below = y < height * 0.6;
+      layer = layer.child((below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP))).child(panel));
     } else {
       if (p.side === "right") layer = layer.justify_end();
       else if (p.side === "left") layer = layer.justify_start();
@@ -571,7 +581,8 @@ export class Renderer {
       .when(!!current?.icon, (e) => e.child(this.icon(current.icon, t, 13)))
       .child(div().flex_1().min_w(0).truncate().text_color(current ? t.foreground : t.dim).child(current?.label ?? current?.value ?? p.placeholder ?? "Select…"))
       .child(this.icon("chev", t, 12, t.muted));
-    if (disabled || this.inert) return disabled ? trigger.opacity(0.5) : trigger;
+    if (disabled) return trigger.opacity(0.5);
+    if (this.inert) return trigger;
     trigger = trigger.cursor_pointer().on_click(() => this.send({ ev: "toggle", id: n.id, open: !p.open }));
     let groups = [];
     let last = null;
@@ -597,7 +608,7 @@ export class Renderer {
 
   switchControl(n, t) {
     const p = n.p;
-    const flip = () => !p.disabled && this.send({ ev: "change", id: n.id, value: !p.on });
+    const flip = () => !p.disabled && !this.inert && this.send({ ev: "change", id: n.id, value: !p.on });
     if (p.variant === "segment") {
       const labels = p.labels ?? ["Off", "On"];
       return h_flex().id(n.id).rounded(6).border_1().border_color(t.border).p(1).gap(1)
@@ -624,7 +635,7 @@ export class Renderer {
         let el = h_flex().id(`${n.id}.${tab.id}`).gap(4).items_center().h(24).px(segmented ? 8 : 2).cursor_pointer()
           .children(this.spans(tab.label ?? tab.id, t))
           .when(tab.count != null, (e) => e.child(div().text_size(11).text_color(t.muted).child(String(tab.count))))
-          .on_click(() => { if (!on) this.send({ ev: "change", id: n.id, value: tab.id }); });
+          .on_click(() => { if (!on && !this.inert) this.send({ ev: "change", id: n.id, value: tab.id }); });
         if (segmented) el = el.rounded(5).when(on, (e) => e.bg(t.selected)).when(!on, (e) => e.text_color(t.muted));
         else el = el.when(on, (e) => e.border_b_2().border_color(t.accent)).when(!on, (e) => e.text_color(t.muted));
         return el;
@@ -639,7 +650,7 @@ export class Renderer {
         .child(div().child(str(p.text)))
         .when(!!p.sub, (e) => e.child(div().font_family(settings().font_family).text_size(11.5).text_color(t.muted).child(p.sub)))
         .when(!!p.action, (e) => e.child(div().id(`${n.id}.act`).px(8).rounded(5).border_1().border_color(t.border).cursor_pointer()
-          .on_click((_e, cx) => { this.v.toastGone.add(n.id); this.action(n, p.action); cx.notify(); })
+          .on_click((_e, cx) => { if (this.inert) return; this.v.toastGone.add(n.id); this.action(n, p.action); cx.notify(); })
           .child(p.label ?? p.action.split("=")[0]))));
   }
 
@@ -682,7 +693,7 @@ export class Renderer {
       else if (iso === p.cursor) cell = cell.border_1().border_color(t.accent);
       else if (iso === today) cell = cell.border_1().border_color(t.border);
       if (out) cell = cell.opacity(0.35);
-      else cell = cell.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => this.send({ ev: "change", id: n.id, value: iso }));
+      else if (!this.inert) cell = cell.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => this.send({ ev: "change", id: n.id, value: iso }));
       cells.push(cell);
     }
     const weeks = [];

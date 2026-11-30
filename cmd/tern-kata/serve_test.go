@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 // serveEnv restores what runServe unsets from the test process's environment.
 func serveEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP", "TERN_PANE", "TERN_WINDOW_SOCKET"} {
+	for _, name := range serveUnsetEnv {
 		t.Setenv(name, os.Getenv(name))
 	}
 }
@@ -48,9 +49,10 @@ func TestServeEndpointLockAndHandshake(t *testing.T) {
 	if ep.Protocol != serveProtocol || ep.Token == "" || !strings.HasPrefix(ep.URL, "ws://127.0.0.1:") {
 		t.Fatalf("endpoint = %+v", ep)
 	}
+	own := strconv.Itoa(serveProtocol)
 	for name, query := range map[string]string{
-		"wrong token":    "?token=nope&protocol=1",
-		"wrong protocol": "?token=" + ep.Token + "&protocol=2",
+		"wrong token":    "?token=nope&protocol=" + own,
+		"wrong protocol": "?token=" + ep.Token + "&protocol=" + strconv.Itoa(serveProtocol+1),
 		"no protocol":    "?token=" + ep.Token,
 	} {
 		if ws, err := websocket.Dial(ep.URL+query, "", "http://localhost/"); err == nil {
@@ -86,11 +88,11 @@ func TestServeArguments(t *testing.T) {
 	if err := runServe(context.Background(), []string{"--help"}, &out); err != nil || !strings.HasPrefix(out.String(), "usage: tern-kata serve") {
 		t.Fatalf("--help: %v, %q", err, out.String())
 	}
-	file, help, rest, err := serveArgs([]string{"--as", "bob", "--endpoint-file=/x/e.json", "--issue", "p#abcd"})
-	if err != nil || help || file != "/x/e.json" || strings.Join(rest, " ") != "--as bob --issue p#abcd" {
+	file, help, rest, err := serveArgs([]string{"--as", "bob", "--endpoint-file=/x/e.json", "--issue", "demo/ab12"})
+	if err != nil || help || file != "/x/e.json" || strings.Join(rest, " ") != "--as bob --issue demo/ab12" {
 		t.Fatalf("serveArgs = %q, %v, %q, %v", file, help, rest, err)
 	}
-	for _, args := range [][]string{{"--endpoint-file"}, {"p#abcd"}, {"worker", "status"}, {"--", "--wide"}} {
+	for _, args := range [][]string{{"--endpoint-file"}, {"--endpoint-file="}, {"--endpoint-file", "--as", "bob"}, {"demo/ab12"}, {"worker", "status"}, {"--", "--wide"}} {
 		err := runServe(context.Background(), args, &bytes.Buffer{})
 		if _, refused := errors.AsType[usageError](err); !refused {
 			t.Errorf("serve %q: %v, want a usage error", args, err)

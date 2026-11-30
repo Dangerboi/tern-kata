@@ -1,6 +1,6 @@
 // A minimal TSP host: the half of the Tern Surface Protocol that Tern plays. It reads the program's output (TSP messages
 // among other bytes), keeps each surface's node tree, acks frames, and encodes events and keys as program input.
-// No Herdr or GPUI imports, so it also runs under Bun against a live serve.
+// No Herdr or GPUI imports: the protocol stays apart from drawing.
 
 const ESC = 0x1b;
 
@@ -74,7 +74,6 @@ export class TspHost {
     this.surfaces = new Map(); // id -> { id, open, nodes: Map, root: node }
     this.sheets = {};
     this.focus = null;
-    this.reveals = [];
     this.errors = []; // the last ops the tree could not apply, newest last
     this.everOpened = false; // whether the program opened a surface on this connection
     this.title = null;
@@ -256,8 +255,6 @@ export class TspHost {
         this.focus = a;
         return;
       case "reveal":
-        this.reveals.push({ id: a, at: b });
-        return;
       case "scroll":
       case "settle":
       case "suspend":

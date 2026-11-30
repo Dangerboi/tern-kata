@@ -35,19 +35,19 @@ import (
 // connecting. Raise it with any change a client of the old version would draw or send wrong.
 const serveProtocol = 1
 
-const serveUsage = `usage: tern-kata serve [--endpoint-file <path>] [--as <actor>] [--issue <ref>]
+const serveUsage = `usage: tern-kata serve [--endpoint-file <path>] [--as <actor>] [--issue <project>/<short_id>]
 
 Runs tern-kata's Pane for a client that is not Tern (the Herdr mod), over a websocket on 127.0.0.1. One serve runs per
 endpoint file; the default is ~/.cache/tern-kata/serve.json.
 `
 
-const (
-	// serveHelloTimeout is how long the Pane waits for its client's hello reply. Tern answers over a pty within the SDK's default
-	// second; a mod answers from a script that may still be loading when the socket opens, so it gets longer.
-	serveHelloTimeout = 10 * time.Second
-	// serveWriteTimeout bounds one write to a client, so a client that stopped reading cannot hold up serve's shutdown.
-	serveWriteTimeout = 10 * time.Second
-)
+// serveHelloTimeout is how long the Pane waits for its client's hello reply. Tern answers over a pty within the SDK's default
+// second; a mod answers from a script that may still be loading when the socket opens, so it gets longer.
+const serveHelloTimeout = 10 * time.Second
+
+// serveUnsetEnv are the variables serve clears: the SDK probes the first five for the process terminal, and the Pane reads
+// TERN_PANE and TERN_WINDOW_SOCKET to reach a Tern window; a serve session has neither.
+var serveUnsetEnv = []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP", "TERN_PANE", "TERN_WINDOW_SOCKET"}
 
 // serveEndpoint is what serve writes to its endpoint file: where to connect, the token to connect with, and the protocol and
 // tern-kata version it serves.
@@ -73,21 +73,17 @@ func defaultEndpointFile() (string, error) {
 // serveArgs splits serve's own flags from the Pane's: --endpoint-file and --help are serve's, the rest goes to PlanLaunch. A
 // bare word other than a flag's value is refused: a Pane reads the Issue to open from --issue only (a positional is kata tui's).
 func serveArgs(args []string) (endpointFile string, help bool, rest []string, err error) {
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
+	for i := 0; i < len(args); i++ { //nolint:intrange // parseFlagValue moves i past a flag's value through &i
+		arg := args[i]
 		switch {
 		case arg == "--":
-			return endpointFile, help, append(append(rest, arg), args...), nil
+			return endpointFile, help, append(rest, args[i:]...), nil
 		case arg == "-h" || arg == "--help":
 			help = true
-		case arg == "--endpoint-file":
-			if len(args) == 0 {
-				return "", false, nil, errors.New("serve: --endpoint-file needs a path")
+		case arg == "--endpoint-file" || strings.HasPrefix(arg, "--endpoint-file="):
+			if endpointFile, err = parseFlagValue(args, &i, "--endpoint-file", "a path", false); err != nil {
+				return "", false, nil, fmt.Errorf("serve: %w", err)
 			}
-			endpointFile, args = args[0], args[1:]
-		case strings.HasPrefix(arg, "--endpoint-file="):
-			endpointFile = strings.TrimPrefix(arg, "--endpoint-file=")
 		case !strings.HasPrefix(arg, "-") && (len(rest) == 0 || rest[len(rest)-1] != "--as" && rest[len(rest)-1] != "--issue"):
 			return "", false, nil, fmt.Errorf("serve: unexpected argument %q; name the Issue with --issue", arg)
 		default:
@@ -120,9 +116,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
-	// The SDK probes these for the process terminal, and the Pane reads TERN_PANE and TERN_WINDOW_SOCKET to reach a Tern
-	// window; a serve session has neither.
-	for _, name := range []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP", "TERN_PANE", "TERN_WINDOW_SOCKET"} {
+	for _, name := range serveUnsetEnv {
 		os.Unsetenv(name)
 	}
 	if err := os.MkdirAll(filepath.Dir(endpointFile), 0o700); err != nil {
@@ -166,6 +160,9 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		listener.Close()
 		return err
 	}
+	// Each Pane ends with ctx, which ends below too when Serve fails on its own, so the wait cannot outlast the listener.
+	ctx, stopPanes := context.WithCancel(ctx)
+	defer stopPanes()
 	var panes serveTracker
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: websocket.Server{
 		Handshake: func(_ *websocket.Config, r *http.Request) error {
@@ -195,8 +192,9 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		server.Close()
 	}()
 	err = server.Serve(listener)
-	// server.Close leaves hijacked websockets to their handlers; ctx has ended each Pane, so wait for them to close their
-	// surfaces and gateways (a Docbank switch's restore, the agents' Attention clears).
+	stopPanes()
+	// server.Close leaves hijacked websockets to their handlers: wait for each Pane to close its gateway (a Docbank switch's
+	// restore, the agents' Attention clears).
 	panes.wait()
 	if !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -233,6 +231,9 @@ func (t *serveTracker) wait() {
 
 // servePane runs one Pane for the client on ws until either side ends it. cwd is the client's folder, which must be absolute;
 // empty is serve's own folder.
+//
+// How the connection ends tells the client why: the Pane's surface close (x) before it means the Pane quit; a connection
+// cut without one means serve stopped or the Pane failed, and the client may start serve again.
 func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd string) error {
 	if cwd == "" {
 		var err error
@@ -243,6 +244,9 @@ func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd str
 	if !filepath.IsAbs(cwd) {
 		return fmt.Errorf("client folder %q is not absolute", cwd)
 	}
+	// A serve that stops cuts the connection at once: the client reads no surface close, and a write blocked on a client that
+	// stopped reading returns, so the Pane closes its gateway without waiting on the client.
+	defer context.AfterFunc(ctx, func() { ws.Close() })()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ws.PayloadType = websocket.BinaryFrame
@@ -291,16 +295,17 @@ func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd str
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text, Err: errors.New("no $EDITOR outside Tern yet")}, nil
 	}
-	return runPane(ctx, plan, term, cwd, "", quitAtOnce, edit)
+	if err := runPane(ctx, plan, term, cwd, "", quitAtOnce, edit); err != nil {
+		ws.Close() // no surface close: the client must not read a failed Pane as a quit
+		return err
+	}
+	return nil
 }
 
 // socketWriter sends each write as one binary message.
 type socketWriter struct{ ws *websocket.Conn }
 
 func (w socketWriter) Write(p []byte) (int, error) {
-	if err := w.ws.SetWriteDeadline(time.Now().Add(serveWriteTimeout)); err != nil {
-		return 0, err
-	}
 	if err := websocket.Message.Send(w.ws, p); err != nil {
 		return 0, err
 	}

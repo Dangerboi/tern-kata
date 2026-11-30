@@ -34,7 +34,7 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 	if g.defaultLocate == nil || !g.defaultDaemonSelected(ctx) {
 		return ""
 	}
-	c, err := connectLocated(ctx, g.defaultLocate, "")
+	c, err := connectLocated(ctx, g.defaultLocate, g.workspace)
 	// connectLocated discovers again, so a `kata daemon use` since defaultDaemonSelected may have moved discovery to a remote daemon.
 	// The located target tells remote from local and no more: a switch to a local profile in that window is not seen (shortcut: kata's
 	// public client exposes only Remote of the daemon it chose).
@@ -54,7 +54,7 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 	return docbankProbeWords(response.JSON200.Reachable, response.JSON200.KeyAccepted, response.JSON200.HTTPStatus)
 }
 
-// defaultDaemonSelected says kata's discovery, run from the Pane's working directory with no switch, lands on the home's default
+// defaultDaemonSelected says kata's discovery, run from the Pane's folder with no switch, lands on the home's default
 // local daemon: no KATA_SERVER, no .kata.local.toml pin, and no active_daemon naming a remote or a local profile. Discovery then
 // yields the daemon whose config.toml the Docbank row reads; kata's public client has no way to ask for that daemon alone. A
 // catalog or a pin that cannot be read decides nothing here, so each counts as not selected. A pin naming the default local entry
