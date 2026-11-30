@@ -13,8 +13,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer, except that it never drops what you typed or chose.
-  - A card with nothing typed or chosen since it opened closes, and so do a Token card that made its token and a Worker card that wrote `worker.toml` and asks nothing more. The Create card, the Draft editor and the Workflow card ask to discard their text; any other card holding input stays open.
+- A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer, except that it never drops what you typed or chose and never answers a card's question.
+  - A card with nothing typed or chosen since it opened closes, and so do a Token card that made its token and a Worker card that wrote `worker.toml`. The Create card, the Draft editor and the Workflow card ask to discard their text; any other card holding input stays open, and so does a card asking a question that `Esc` would answer, such as the Worker card's restart question.
   - An open select menu or calendar closes alone, and in the Menu the click goes back a level as `Esc` does.
 
 ### Changed
@@ -25,15 +25,15 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - An older kata CLI keeps the previous behaviour. Agents other than omp get no close-transcript setting from tern-kata, and drop one that tern-kata set for an omp agent whose shell started them.
   - Your own `KATA_CLOSE_TRANSCRIPT_ENABLED`, or an `enabled` key in kata's `[close.transcript]` or one of its Project entries, still wins; only a kata CLI known to be older than v0.24.0 ignores Project entries.
 
-#### Daemons and Federation
-
-- A kata daemon built from source after a release tag (`v0.24.0-3-gabc`, `v0.24.0-dirty`) counts as that release for every feature that needs a newer daemon, instead of as an older one.
-
 ### Fixed
 
 #### Issues and Pages
 
 - Issue refs, times, versions and other mono text are in the mono face again on Tern 0.9.38 and newer, which had started drawing them in the sans face.
+
+#### Daemons and Federation
+
+- A kata daemon built from source (`v0.24.0-3-gabc`, `v0.24.0-dirty`) or a pre-release counts as its release, in the Pane and the worker alike: it passes the minimum kata version and gets every feature of that release, where it used to count as older.
 
 ## [0.18.1] - 2026-11-30
 
