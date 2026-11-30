@@ -45,6 +45,9 @@ endpoint file; the default is ~/.cache/tern-kata/serve.json.
 // second; a mod answers from a script that may still be loading when the socket opens, so it gets longer.
 const serveHelloTimeout = 10 * time.Second
 
+// serveFailTimeout bounds the message that tells a client why its Pane failed.
+const serveFailTimeout = 2 * time.Second
+
 // serveUnsetEnv are the variables serve clears: the SDK probes the first five for the process terminal, and the Pane reads
 // TERN_PANE and TERN_WINDOW_SOCKET to reach a Tern window; a serve session has neither.
 var serveUnsetEnv = []string{"TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP", "TERN_PANE", "TERN_WINDOW_SOCKET"}
@@ -150,12 +153,13 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		listener.Close()
 		return err
 	}
-	defer func() {
-		// The lock makes this serve the file's only writer; check anyway, so a stale serve never removes a live endpoint.
+	// The lock makes this serve the file's only writer; check anyway, so a stale serve never removes a live endpoint.
+	removeEndpoint := sync.OnceFunc(func() {
 		if now, err := os.ReadFile(endpointFile); err == nil && string(now) == string(text) {
 			os.Remove(endpointFile)
 		}
-	}()
+	})
+	defer removeEndpoint()
 	if _, err := fmt.Fprintf(out, "tern-kata serve: protocol %d, endpoint in %s\n", serveProtocol, endpointFile); err != nil {
 		listener.Close()
 		return err
@@ -193,6 +197,8 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	}()
 	err = server.Serve(listener)
 	stopPanes()
+	// Clients stop finding this serve now; the lock stays until it returns, so a new serve starts once this one is gone.
+	removeEndpoint()
 	// server.Close leaves hijacked websockets to their handlers: wait for each Pane to close its gateway (a Docbank switch's
 	// restore, the agents' Attention clears).
 	panes.wait()
@@ -232,9 +238,34 @@ func (t *serveTracker) wait() {
 // servePane runs one Pane for the client on ws until either side ends it. cwd is the client's folder, which must be absolute;
 // empty is serve's own folder.
 //
-// How the connection ends tells the client why: the Pane's surface close (x) before it means the Pane quit; a connection
-// cut without one means serve stopped or the Pane failed, and the client may start serve again.
+// How the connection ends tells the client why: the Pane's surface close (x) before it means the Pane quit; a text message
+// before a cut names why the Pane failed; a cut with neither means serve stopped, and the client may start serve again.
 func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd string) error {
+	defer context.AfterFunc(ctx, func() { cutConnection(ws) })()
+	err := runServedPane(ctx, plan, ws, cwd)
+	if err != nil {
+		failConnection(ws, err)
+	}
+	return err
+}
+
+// cutConnection ends the connection without a close handshake: the deadline first, because a close waits on a write blocked
+// on a client that stopped reading, and the deadline ends that write.
+func cutConnection(ws *websocket.Conn) {
+	ws.SetDeadline(time.Now()) //nolint:errcheck // the close below ends the connection either way
+	ws.Close()
+}
+
+// failConnection tells the client why its Pane failed, as one text message, then cuts the connection; a connection cut
+// already takes no message.
+func failConnection(ws *websocket.Conn, err error) {
+	if ws.SetWriteDeadline(time.Now().Add(serveFailTimeout)) == nil {
+		websocket.Message.Send(ws, err.Error()) //nolint:errcheck // best effort: the cut below is what the client acts on
+	}
+	cutConnection(ws)
+}
+
+func runServedPane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd string) error {
 	if cwd == "" {
 		var err error
 		if cwd, err = os.Getwd(); err != nil {
@@ -244,9 +275,6 @@ func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd str
 	if !filepath.IsAbs(cwd) {
 		return fmt.Errorf("client folder %q is not absolute", cwd)
 	}
-	// A serve that stops cuts the connection at once: the client reads no surface close, and a write blocked on a client that
-	// stopped reading returns, so the Pane closes its gateway without waiting on the client.
-	defer context.AfterFunc(ctx, func() { ws.Close() })()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ws.PayloadType = websocket.BinaryFrame
@@ -296,7 +324,7 @@ func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd str
 		return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text, Err: errors.New("no $EDITOR outside Tern yet")}, nil
 	}
 	if err := runPane(ctx, plan, term, cwd, "", quitAtOnce, edit); err != nil {
-		ws.Close() // no surface close: the client must not read a failed Pane as a quit
+		failConnection(ws, err) // before term.Close: the client must not read a failed Pane as a quit
 		return err
 	}
 	return nil

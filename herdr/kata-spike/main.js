@@ -20,6 +20,15 @@ const KINDS = ["col", "row", "card", "section", "text", "md", "code", "badge", "
 // in-place doc, so tern-kata.doc is not listed and the Pane sends the body as Markdown.
 const FEATURES = ["tern-kata.hidden-menu-items", "tern-kata.outside"];
 const SERVE_NAME = "tern-kata-serve";
+// A Pane that ran this long before its connection dropped reconnects at once; one that drops sooner backs off.
+const STEADY_MS = 10000;
+// A press this recent opened the overlay that shows now (the More button), so the overlay opens at it.
+const FRESH_PRESS_MS = 1000;
+// An edit the Pane has not echoed this long after it was sent is taken as echoed: the Pane coalesced it into a later frame.
+const ECHO_MS = 3000;
+// Chords a native field keeps for its own editing (copy, paste, select all, undo, redo); every other Ctrl and platform chord,
+// cut included (the Pane binds Ctrl+X in the step editor), goes to the Pane, as from Tern.
+const FIELD_CHORDS = new Set(["c", "v", "a", "z", "y"]);
 
 // serve's default endpoint file (cmd/tern-kata/serve.go defaultEndpointFile), passed to serve explicitly as well.
 function endpointPath() {
@@ -42,7 +51,8 @@ export default class KataSpike extends View {
     this.reopen = null; // resolves the wait after a quit or a refusal: a key or a click opens the Pane again
     this.sentDark = null;
     this.origin = { x: 0, y: 0 };
-    this.lastPress = { x: 0, y: 0 };
+    this.lastPress = { x: 0, y: 0 }; // in window px, from the view's origin
+    this.lastPressAt = 0;
     this.renderer = new Renderer(this);
     this.fields = new Map();
     this.resetSession();
@@ -73,9 +83,9 @@ export default class KataSpike extends View {
   }
 
   async close() {
-    await this.closeSocket();
     for (const f of this.fields.values()) f.state.release();
     this.fields.clear();
+    await this.closeSocket();
   }
 
   /** Forgets what belonged to the last Pane: a new connection is a new Pane, whose node ids and toast keys start over. */
@@ -108,15 +118,16 @@ export default class KataSpike extends View {
   }
 
   // Connection: find or start serve and connect. A dropped connection (serve stopped or gone) reconnects on its own; a Pane
-  // that quit or never opened, a serve that does not start, and a serve of another protocol wait for a key or a click.
+  // that quit or failed, a serve that does not start, and a serve of another protocol wait for a key or a click.
 
   async run(cx) {
     for (let attempt = 0; ; attempt++) {
       let ended;
+      const began = Date.now();
       try {
         const sock = await this.connect(cx);
         ended = sock ? await this.serve(cx, sock) : "refused";
-        if (sock) attempt = 0;
+        if (Date.now() - began > STEADY_MS) attempt = 0;
       } catch (e) {
         this.status = `${e?.message ?? e}`;
         ended = e?.unstarted ? "unstarted" : "dropped";
@@ -131,9 +142,9 @@ export default class KataSpike extends View {
         cx.notify();
         continue;
       }
-      if (ended === "quit") this.status = "tern-kata quit.";
-      else if (ended === "failed") this.status = `tern-kata could not open its Pane (${this.status}).`;
-      this.status += " Press a key or click to open it again.";
+      if (ended === "quit") this.status = "tern-kata quit";
+      else if (ended === "failed") this.status = `tern-kata's Pane failed: ${this.status}`;
+      this.status = `${this.status.replace(/[.\s]+$/, "")}. Press a key or click to open it again.`;
       cx.notify();
       await new Promise((resolve) => { this.reopen = resolve; });
       this.reopen = null;
@@ -171,7 +182,7 @@ export default class KataSpike extends View {
   /** A socket to serve, or null when a running serve speaks another protocol (the status says why). */
   async connect(cx) {
     let started = null;
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 100; i++) {
       const ep = await this.endpoint();
       if (ep) {
         if (ep.protocol !== PROTOCOL) {
@@ -188,7 +199,9 @@ export default class KataSpike extends View {
           }
         }
       }
-      if (!started) {
+      // A start fails while a stopping serve still closes its Panes (it holds the hc name and the lock), so a failed start is
+      // tried again each second.
+      if (!started || (started.error && i % 5 === 0)) {
         this.status = "starting tern-kata serve";
         cx.notify();
         // hc keeps live terminal names unique, so a second start while one serve runs fails here instead of racing it; --rm
@@ -207,7 +220,10 @@ export default class KataSpike extends View {
     return WebSocket.connect(`${ep.url}?token=${ep.token}&protocol=${PROTOCOL}&cwd=${encodeURIComponent(this.folder())}`);
   }
 
-  /** Runs one Pane on sock and says how it ended: "quit" (it closed its surface), "failed" (it never opened one) or "dropped". */
+  /**
+   * Runs one Pane on sock and says how it ended: "quit" (it closed its surface), "failed" (serve sent why) or "dropped" (a
+   * cut with neither: serve stopped or is gone). cmd/tern-kata/serve.go servePane ends the connection these ways.
+   */
   async serve(cx, sock) {
     this.sock = sock;
     const { cols, rows } = this.grid();
@@ -220,21 +236,26 @@ export default class KataSpike extends View {
     this.write("r", String(rows));
     this.status = "connected";
     cx.notify();
+    let failure = null;
     for (;;) {
       let m;
       try {
         m = await sock.read();
       } catch (e) {
-        // serve cuts the connection without the surface close when it stops or the Pane fails (cmd/tern-kata/serve.go servePane).
-        if (!this.host.everOpened) {
-          this.status = `${e?.message ?? "the connection closed"}; serve's own output says why`;
+        if (failure) {
+          this.status = failure;
           return "failed";
         }
-        if (this.host.surfaces.size === 0) return "quit";
+        if (this.host.everOpened && this.host.surfaces.size === 0) return "quit";
         this.status = `${e?.message ?? e}`;
         return "dropped";
       }
-      if (this.host.feed(typeof m === "string" ? utf8(m) : m)) {
+      // serve's output is binary; its one text message names why the Pane failed.
+      if (typeof m === "string") {
+        failure = m;
+        continue;
+      }
+      if (this.host.feed(m)) {
         this.afterFrame(cx);
         cx.notify();
       }
@@ -278,6 +299,7 @@ export default class KataSpike extends View {
   afterFrame(cx) {
     this.resized(); // a width change while the surface was opening goes out now
     const live = new Set();
+    const overlays = new Set();
     for (const n of this.host.nodes()) {
       if (n.k === "list") {
         let handle = this.scrolls.get(n.id);
@@ -304,12 +326,17 @@ export default class KataSpike extends View {
           cx.notify();
         });
       }
-      if (n.k === "overlay" && !this.overlayAt.has(n.id)) {
-        // An anchored overlay opens at the press that opened it, when one just did (the More button); else centred.
-        const fresh = this.lastPressAt && Date.now() - this.lastPressAt < 1000;
-        this.overlayAt.set(n.id, fresh ? { ...this.lastPress } : null);
+      if (n.k === "overlay") {
+        overlays.add(n.id);
+        if (!this.overlayAt.has(n.id)) {
+          // An anchored overlay opens at the press that opened it, when one just did (the More button); else centred.
+          const fresh = Date.now() - this.lastPressAt < FRESH_PRESS_MS;
+          this.overlayAt.set(n.id, fresh ? { ...this.lastPress } : null);
+        }
       }
     }
+    // An overlay that closed opens again where its next press is: every card's menu has the same id.
+    for (const id of this.overlayAt.keys()) if (!overlays.has(id)) this.overlayAt.delete(id);
     let lostKeyboard = false;
     for (const [id, f] of this.fields) {
       if (!live.has(id)) {
@@ -322,12 +349,20 @@ export default class KataSpike extends View {
       }
     }
     // Move the keyboard between the Pane and its focused field only while this view has it: a frame never takes the keyboard
-    // from another pane.
+    // from another pane. A field under a modal overlay is drawn, not edited, so the view takes the keyboard meanwhile.
     if (this.handle.is_focused() || this.fieldKeyboard || lostKeyboard) {
-      const f = this.host.focus && this.fields.get(this.host.focus);
+      const f = this.host.focus && this.editable(this.host.focus) && this.fields.get(this.host.focus);
       if (f && this.fieldKeyboard !== this.host.focus) f.state.focus();
       else if (!f && (this.fieldKeyboard || lostKeyboard)) this.handle.focus();
     }
+  }
+
+  /** Whether the field with this id takes edits now: always, unless a modal overlay shows and the field is not on it. */
+  editable(id) {
+    const layer = this.host.region("layer");
+    if (!layer?.c.some((n) => !n.p.hidden && n.p.modal)) return true;
+    const on = (n) => n.id === id || (n.c ?? []).some(on);
+    return on(layer);
   }
 
   // Native fields. A field without a mode takes Tern's native editing (the Pane announces the edit feature): GPUI edits the
@@ -363,18 +398,17 @@ export default class KataSpike extends View {
     // than what was typed since.
     if (text === f.paneText) return;
     f.paneText = text;
-    // The Pane echoes each edit back as the field's text. Text equal to what the field shows means the Pane has caught up with
-    // every edit; an echo of a value already typed past is not applied, or it would undo the keys typed since.
-    if (text === f.state.value()) {
-      f.pending = [];
-      return;
-    }
-    const echo = f.pending.indexOf(text);
+    // The Pane echoes each edit back as the field's text, in order: an echo of a value already typed past is not applied, or
+    // it would undo the keys typed since. Edits it coalesced into a frame never echo, so old ones stop counting.
+    const now = Date.now();
+    f.pending = f.pending.filter((e) => now - e.at < ECHO_MS);
+    const echo = f.pending.findIndex((e) => e.text === text);
     if (echo >= 0) {
       f.pending.splice(0, echo + 1);
       return;
     }
     f.pending = [];
+    if (text === f.state.value()) return;
     f.applying = true;
     f.state.set_value(text); // the Pane changed the text itself (a clear, an undo)
     this.place(f, n);
@@ -393,7 +427,7 @@ export default class KataSpike extends View {
     const f = this.fields.get(id);
     if (!f || !this.host || f.applying) return;
     const now = f.state.value();
-    const old = f.pending.length ? f.pending[f.pending.length - 1] : f.paneText;
+    const old = f.pending.length ? f.pending[f.pending.length - 1].text : f.paneText;
     if (now === old) return;
     let from = 0;
     while (from < old.length && from < now.length && old[from] === now[from]) from++;
@@ -404,7 +438,7 @@ export default class KataSpike extends View {
     if (tail > 0 && isLow(old.charCodeAt(old.length - tail))) tail--;
     const cursor = f.state.selected_range().end;
     this.renderer.send({ ev: "edit", id, from, to: old.length - tail, text: now.slice(from, now.length - tail), cursor, len: old.length });
-    f.pending.push(now);
+    f.pending.push({ text: now, at: Date.now() });
   }
 
   field(n, t) {
@@ -457,11 +491,11 @@ export default class KataSpike extends View {
     });
   }
 
-  // Keys go to the Pane as pty input, as Tern sends them. While a native field has the keyboard it edits the text itself,
-  // editing chords (copy, cut, paste, select all, undo, redo) included; the keys the Pane acts on around a field (Escape, Tab,
-  // other Ctrl and platform chords, Enter in a one-line field) still go to the Pane. Outside a field, copy, cut and select-all
-  // on the platform key stay with Herdr, and paste (platform+V, Ctrl+Shift+V) goes to the Pane as a bracketed paste, which is
-  // how Tern delivers one.
+  // Keys go to the Pane as pty input, as Tern sends them. While a native field has the keyboard it edits the text itself and
+  // keeps its editing chords (FIELD_CHORDS); the keys the Pane acts on around a field (Escape, Tab, other Ctrl and platform
+  // chords, Enter in a one-line field) still go to the Pane. Outside a field, copy, cut and select-all on the platform key
+  // stay with Herdr, and paste (platform+V, Ctrl+Shift+V) goes to the Pane as a bracketed paste, which is how Tern delivers
+  // one.
   key(e, cx) {
     if (this.reopen) {
       this.reopen();
@@ -478,7 +512,7 @@ export default class KataSpike extends View {
     if (m.platform && (k === "c" || k === "x" || k === "a")) return;
     const f = this.fieldKeyboard && this.fields.get(this.fieldKeyboard);
     if (f) {
-      const editing = (m.control || m.platform) && ["c", "x", "v", "a", "z", "y"].includes(k);
+      const editing = (m.control || m.platform) && FIELD_CHORDS.has(k);
       const pass = !editing && (e.key === "escape" || e.key === "tab" || m.control || m.platform || (e.key === "enter" && !f.multi));
       if (!pass) return;
     }
@@ -531,7 +565,8 @@ export default class KataSpike extends View {
       for (const sub of item.items ?? []) entry(sub, depth + 1);
     };
     for (const en of menu.entries) entry(en, 0);
-    return div().absolute().top(menu.y).left(menu.x).child(
+    const zoom = settings().zoom || 1; // the press is in window px
+    return div().absolute().top(menu.y / zoom).left(menu.x / zoom).child(
       v_flex().id("menu").min_w(200).p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover).text_size(12.5)
         .on_mouse_down("left", () => this.pressedInside.add("menu"))
         .children(rows));

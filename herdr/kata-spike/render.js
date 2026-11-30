@@ -20,6 +20,8 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 // An anchored overlay's width when its size gives none, and its gap from the press that opened it, in px.
 const MENU_WIDTH = 420;
 const PRESS_GAP = 6;
+// An anchored overlay opens above its press when the press is below this fraction of the Pane's height.
+const LOW_PRESS = 0.6;
 // Issue list cell boxes, in characters (internal/view/stripes.go cellBoxCSS and view.go): the gap before a cell and the widths
 // of the fixed columns. The id, owner and date widths come in the row's role.
 const CELL_GAP = 2;
@@ -554,7 +556,7 @@ export class Renderer {
       const height = (this.v.size?.height ?? 0) / zoom;
       const w = typeof width === "number" ? width : MENU_WIDTH;
       const spot = div().absolute().left(Math.max(0, x - w));
-      const below = y < height * 0.6;
+      const below = y < height * LOW_PRESS;
       layer = layer.child((below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP))).child(panel));
     } else {
       if (p.side === "right") layer = layer.justify_end();
@@ -606,22 +608,26 @@ export class Renderer {
     return this.box(Popup.new(`${n.id}.popup`, trigger).anchor("bottom_left").when(!!p.open, (e) => e.content(menu)), p);
   }
 
+  // Interactive nodes decide at draw time whether they take presses (this.inert is reset before any press arrives): under a
+  // modal overlay they get no handler and no pointer.
+
   switchControl(n, t) {
     const p = n.p;
-    const flip = () => !p.disabled && !this.inert && this.send({ ev: "change", id: n.id, value: !p.on });
+    const live = !p.disabled && !this.inert;
+    const flip = () => this.send({ ev: "change", id: n.id, value: !p.on });
     if (p.variant === "segment") {
       const labels = p.labels ?? ["Off", "On"];
       return h_flex().id(n.id).rounded(6).border_1().border_color(t.border).p(1).gap(1)
         .children(labels.map((label, i) => {
           const on = (i === 1) === !!p.on;
           return div().id(`${n.id}.${i}`).px(8).h(22).flex().items_center().rounded(5)
-            .when(on, (e) => e.bg(t.selected).text_color(t.foreground)).when(!on, (e) => e.text_color(t.muted).cursor_pointer())
-            .on_click(() => { if (!on) flip(); }).child(label);
+            .when(on, (e) => e.bg(t.selected).text_color(t.foreground)).when(!on, (e) => e.text_color(t.muted))
+            .when(!on && live, (e) => e.cursor_pointer().on_click(flip)).child(label);
         }));
     }
     const knob = div().size(14).rounded(7).bg(t.foreground);
     const track = h_flex().w(30).h(18).p(2).rounded(9).bg(p.on ? t.accent : t.border).when(!!p.on, (e) => e.justify_end()).child(knob);
-    return h_flex().id(n.id).gap(8).items_center().cursor_pointer().on_click(flip)
+    return h_flex().id(n.id).gap(8).items_center().when(live, (e) => e.cursor_pointer().on_click(flip))
       .when(!!p.label, (e) => e.child(v_flex().flex_1().child(p.label).when(!!p.hint, (x) => x.child(div().text_size(11.5).text_color(t.muted).child(p.hint)))))
       .child(track);
   }
@@ -632,10 +638,10 @@ export class Renderer {
     return h_flex().id(n.id).gap(segmented ? 1 : 12).when(segmented, (e) => e.p(1).rounded(6).border_1().border_color(t.border))
       .children((p.items ?? []).map((tab) => {
         const on = tab.id === p.active;
-        let el = h_flex().id(`${n.id}.${tab.id}`).gap(4).items_center().h(24).px(segmented ? 8 : 2).cursor_pointer()
+        let el = h_flex().id(`${n.id}.${tab.id}`).gap(4).items_center().h(24).px(segmented ? 8 : 2)
           .children(this.spans(tab.label ?? tab.id, t))
           .when(tab.count != null, (e) => e.child(div().text_size(11).text_color(t.muted).child(String(tab.count))))
-          .on_click(() => { if (!on && !this.inert) this.send({ ev: "change", id: n.id, value: tab.id }); });
+          .when(!on && !this.inert, (e) => e.cursor_pointer().on_click(() => this.send({ ev: "change", id: n.id, value: tab.id })));
         if (segmented) el = el.rounded(5).when(on, (e) => e.bg(t.selected)).when(!on, (e) => e.text_color(t.muted));
         else el = el.when(on, (e) => e.border_b_2().border_color(t.accent)).when(!on, (e) => e.text_color(t.muted));
         return el;
@@ -649,8 +655,8 @@ export class Renderer {
       h_flex().id(n.id).gap(8).items_center().px(12).py(8).rounded(8).border_1().border_color(tone(t, p.tone) ?? t.border).bg(t.popover)
         .child(div().child(str(p.text)))
         .when(!!p.sub, (e) => e.child(div().font_family(settings().font_family).text_size(11.5).text_color(t.muted).child(p.sub)))
-        .when(!!p.action, (e) => e.child(div().id(`${n.id}.act`).px(8).rounded(5).border_1().border_color(t.border).cursor_pointer()
-          .on_click((_e, cx) => { if (this.inert) return; this.v.toastGone.add(n.id); this.action(n, p.action); cx.notify(); })
+        .when(!!p.action, (e) => e.child(div().id(`${n.id}.act`).px(8).rounded(5).border_1().border_color(t.border)
+          .when(!this.inert, (x) => x.cursor_pointer().on_click((_e, cx) => { this.v.toastGone.add(n.id); this.action(n, p.action); cx.notify(); }))
           .child(p.label ?? p.action.split("=")[0]))));
   }
 
