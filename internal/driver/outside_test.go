@@ -199,6 +199,38 @@ func TestAnOutsidePressIsDroppedOnlyRightAfterTheSelectCloseOfThePress(t *testin
 	})
 }
 
+// The mark of a closed select applies only to the very next Tern input: after a close by the select's own button (no outside comes),
+// a key, another card on top or a new surface ends it, and the user's press outside then acts.
+func TestTheSelectCloseMarkDoesNotOutliveItsPress(t *testing.T) {
+	menu := "layer.recurrence.frequency.control"
+	closed := func(t *testing.T) driver.State {
+		s := step(t, projectPane(t, 160, withDates("a", "", "")), key("shift+o")).State
+		s = step(t, s, &tern.Toggle{ID: menu, Open: true}).State
+		return step(t, s, &tern.Toggle{ID: menu, Open: false}).State
+	}
+	for name, then := range map[string]func(*testing.T, driver.State) driver.State{
+		"a key":    func(t *testing.T, s driver.State) driver.State { return step(t, s, key("tab")).State },
+		"a resize": func(t *testing.T, s driver.State) driver.State { return step(t, s, &tern.Resize{Cols: 160}).State },
+		"another card opened": func(t *testing.T, s driver.State) driver.State {
+			// A daemon-side change of the card on top, not a Tern input: the mark must go with the card it was set on.
+			s = step(t, s, model.KeyMsg{Chord: "escape"}).State
+			return step(t, s, model.KeyMsg{Chord: "d"}).State
+		},
+		"a new surface": func(t *testing.T, s driver.State) driver.State { return s.Fresh() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := then(t, closed(t))
+			if s.Model.TopCard() == model.NoCard {
+				t.Fatalf("%s closed every card", name)
+			}
+			top := s.Model.TopCard()
+			if after := pressOutside(t, s); after.Model.TopCard() == top {
+				t.Fatalf("a press outside after %s left card %v on top, want it acted on", name, top)
+			}
+		})
+	}
+}
+
 // An outside action names the layer it belongs to; one from a layer that is gone must not run Esc on what shows now.
 func TestALateOutsideFromAGoneLayerIsIgnored(t *testing.T) {
 	pane := projectPane(t, 160, withDates("a", "", ""))

@@ -40,6 +40,8 @@ const (
 var tokenTable = fieldTable[TokenFormState]{
 	form: func(m *Model) *TokenFormState { return &m.TokenForm },
 	busy: func(f TokenFormState) bool { return f.Saving || f.Done },
+	// Once the token is made the form's values are saved, and Esc closes the card.
+	settled: func(f TokenFormState) bool { return f.Done },
 	fields: []formField[TokenFormState]{
 		textField(TokenActor, func(f *TokenFormState) *string { return &f.Values.Actor }),
 		textField(TokenName, func(f *TokenFormState) *string { return &f.Values.Name }),

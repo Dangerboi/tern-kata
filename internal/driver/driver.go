@@ -37,18 +37,19 @@ type State struct {
 	// HeldOps are the ops the Pane kept back while it held its frames (the SDK sends an op as a frame, which ends a doc edit), in
 	// order and with only the last focus; the step that releases the hold sends them after its view.
 	HeldOps []tern.Op
-	// selectClosed says the last user input closed an open select menu and no other has come since. Tern sends a press outside a
-	// menu as the close and then the press's outside action, back to back and with no other input between them (no focus event
-	// either), so an outside that is the next user input belongs to that press and closes only the menu. The Pane measures no
-	// time: a late step cannot make it the user's own press. A select closed by a click on itself sends no outside, so the
-	// user's next press outside after it is dropped once, and the one after closes the card.
+	// selectClosed says the last Tern input closed an open select menu. Tern sends a press outside a menu as the close and then the
+	// press's outside action, back to back and with no other input between them (no focus event either), so an outside that is the
+	// very next Tern input belongs to that press and closes only the menu. Any other Tern input, a change of the card on top and a
+	// new surface clear the mark, so it never outlives its press. The Pane measures no time: a late step cannot make it the user's
+	// own press. A select closed by a click on its own button or on blank space in the card sends no outside, so the user's next
+	// press outside after it is dropped once, and the one after acts.
 	selectClosed bool
 }
 
 // Fresh is the state after the surface was replaced: Tern holds no caret, so
 // the next step sends the text focus again.
 func (s State) Fresh() State {
-	s.Focus, s.standing, s.recent, s.HeldOps = "", nil, nil, nil
+	s.Focus, s.standing, s.recent, s.HeldOps, s.selectClosed = "", nil, nil, nil, false
 	return s
 }
 
@@ -89,7 +90,7 @@ func Step(s State, in any, now time.Time) Output {
 			s.Model = s.Model.EndDocGuard() // the pointer acted, or the user changed a value or the body: they know where they are
 		}
 		closedMenu := s.selectClosed
-		if userInput(in) {
+		if !isStatesRelay(in) {
 			s.selectClosed = false
 		}
 		msg = decode(in)
@@ -113,6 +114,9 @@ func Step(s State, in any, now time.Time) Output {
 	m, cmds := model.Update(s.Model, msg)
 	if editingOn && m.HoldsFrames() && s.frameWithinRace(now) {
 		m = m.FramedBeforeEditing()
+	}
+	if m.TopCard() != s.Model.TopCard() {
+		s.selectClosed = false
 	}
 	s.Model = m
 	if m.Quitting {
@@ -216,6 +220,13 @@ func userInput(in tern.Input) bool {
 		return in.Act != string(model.AgentStatesAction)
 	}
 	return false
+}
+
+// isStatesRelay reports whether in is the window half's agent-states relay, which comes on every agent state event whatever the
+// user does and so says nothing about whose press an outside is.
+func isStatesRelay(in tern.Input) bool {
+	act, ok := in.(*tern.Action)
+	return ok && act.Act == string(model.AgentStatesAction)
 }
 
 // route turns the step's Cmds into ops and the Output's Cmds and Editor. Its ops go ahead of the step's focus op: a menu the

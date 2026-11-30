@@ -145,14 +145,10 @@ func TestOutsideClosesAJobCardOnceItsPickersAnswered(t *testing.T) {
 	if kept := outside(typed(m, "x")); kept.TopCard() != model.CardJob {
 		t.Fatalf("outside over a typed Job name left card %v on top", kept.TopCard())
 	}
-	if kept := outside(updatedOne(m, model.ChooseMsg{Field: model.JobFieldEnabled, Index: 0})); kept.TopCard() != model.CardJob {
+	switched, _ := updated(m, model.ChooseMsg{Field: model.JobFieldEnabled, Index: 0})
+	if kept := outside(switched); kept.TopCard() != model.CardJob {
 		t.Fatalf("outside over a switched Enabled left card %v on top", kept.TopCard())
 	}
-}
-
-func updatedOne(m model.Model, msg model.Msg) model.Model {
-	m, _ = model.Update(m, msg)
-	return m
 }
 
 func TestOutsideIgnoresCursorMovesAndFailedSavesButNotTypedOrChosenInput(t *testing.T) {
@@ -194,5 +190,84 @@ func TestOutsideOnTheAgentCardKeepsTeamChoicesItsEscWouldDrop(t *testing.T) {
 		if got := outside(changed); got.AgentCard.Team != changed.AgentCard.Team {
 			t.Fatalf("after %q: dialog %+v became %+v; want it left as it was", key, changed.AgentCard.Team, got.AgentCard.Team)
 		}
+	}
+}
+
+func workerCardModel() model.Model {
+	m, _ := loadFirst(model.Model{Cols: 160, Workspace: "/repo", Host: "laptop", Actor: "dana"}, model.ProjectLoaded{Project: model.Project{UID: "p", Name: "work"}}, model.SnapshotLoaded{})
+	m, _ = clickPress(m, "2", "shift+w")
+	m, _ = model.Update(m, model.WorkerSetupLoaded{Setup: model.WorkerSetup{Project: "work", Checkout: "/repo", Path: "/cfg/worker.toml"}})
+	return m
+}
+
+// A refused $EDITOR save keeps its text in the card ("Your text is kept."), outside the fields; Esc drops it, so outside leaves the
+// card. Once worker.toml is written Esc drops nothing and outside closes the card, typed values or not.
+func TestOutsideOnTheWorkerCardKeepsARefusedEditorTextAndClosesOnceSaved(t *testing.T) {
+	opened := workerCardModel()
+	if closed := outside(opened); closed.TopCard() != model.NoCard {
+		t.Fatalf("outside left card %v over an untouched Worker card", closed.TopCard())
+	}
+
+	refused := opened
+	refused.WorkerCard.Saving = true
+	refused, _ = updated(refused, model.WorkerEdited{Text: "executor = \"x\"", Err: errors.New("boom")})
+	if refused.WorkerCard.EditText == "" {
+		t.Fatal("a refused edit kept no text")
+	}
+	if kept := outside(refused); kept.TopCard() != model.CardWorker || kept.WorkerCard.EditText != refused.WorkerCard.EditText {
+		t.Fatalf("outside after a refused editor save: card %v, kept text %q; want the card open with its text", kept.TopCard(), kept.WorkerCard.EditText)
+	}
+
+	written := typed(opened, "x")
+	if kept := outside(written); kept.TopCard() != model.CardWorker {
+		t.Fatalf("outside over a typed executor left card %v on top", kept.TopCard())
+	}
+	written.WorkerCard.Saving = true
+	written, _ = updated(written, model.WorkerSetupSaved{})
+	if written.WorkerCard.Saved == "" {
+		t.Fatal("the save answer did not mark the card written")
+	}
+	if closed := outside(written); closed.TopCard() != model.NoCard {
+		t.Fatalf("outside after worker.toml was written left card %v open, where Esc closes it", closed.TopCard())
+	}
+}
+
+func TestOutsideOnTheTokenCardClosesOnceTheTokenIsCreated(t *testing.T) {
+	m := model.Model{Cols: 160, Page: model.PageCredentials, Credentials: model.CredentialsState{Available: true}}
+	m, _ = clickPress(m, "n")
+	m, _ = updated(m, model.FocusFieldMsg{Field: model.TokenName})
+	m = typed(m, "ci")
+	if kept := outside(m); kept.TopCard() != model.CardToken {
+		t.Fatalf("outside over a typed token name left card %v on top", kept.TopCard())
+	}
+	m.TokenForm.Saving = true
+	m, _ = updated(m, model.TokenCreated{ID: 7, File: "/tmp/token"})
+	if !m.TokenForm.Done {
+		t.Fatal("the answer did not mark the token made")
+	}
+	if closed := outside(m); closed.TopCard() != model.NoCard {
+		t.Fatalf("outside after Token 7 was created left card %v open, where Esc closes it", closed.TopCard())
+	}
+}
+
+// The Job card keeps its own record under its Backfill card: outside cancels the Backfill card, and the Job card, holding what was
+// typed, stays.
+func TestOutsideOnABackfillCardOverATypedJobCardCancelsOnlyTheBackfill(t *testing.T) {
+	m, _ := clickPress(clickAt(model.ColumnList), "shift+j")
+	m, _ = updated(m,
+		model.WorkerPickersLoaded{Pickers: model.WorkerPickers{}},
+		model.JobWorkflowsLoaded{ProjectID: m.JobForm.ProjectID, Workflows: []model.Workflow{{UID: "w1", Name: "Review"}}},
+		model.FocusFieldMsg{Field: model.JobFieldName})
+	m = typed(m, "x")
+	m.Backfill = model.BackfillState{Open: true, For: model.BackfillSave, Jobs: []model.BackfillJob{{Job: model.CronJob{UID: "J", Name: "Weekly"}, Missed: 3}}}
+	if m.TopCard() != model.CardBackfill {
+		t.Fatalf("top card %v, want the Backfill card over the Job card", m.TopCard())
+	}
+	over := outside(m)
+	if over.Backfill.Open || over.TopCard() != model.CardJob {
+		t.Fatalf("outside on Backfill: open %v, top card %v; want it cancelled with the Job card on top", over.Backfill.Open, over.TopCard())
+	}
+	if kept := outside(over); kept.TopCard() != model.CardJob || kept.JobForm.Name != "x" {
+		t.Fatalf("outside on the typed Job card: top card %v; want it kept with its name", kept.TopCard())
 	}
 }

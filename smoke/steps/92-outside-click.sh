@@ -1,7 +1,8 @@
 # A press outside the popup card on top does what Esc does there, but never drops typed text. An untouched card closes; a card
 # that asks before discarding asks (a second press stays, with the text); a card with typed text and no question stays as it is;
 # an open calendar closes alone, leaving its card; the press that closes a select's menu does not also close the card, and the
-# next one closes an untouched card; a card beneath another keeps what was typed in it while the other one was open. Needs Tern 0.9.38, which sends a modal's backdrop press as the outside action. Own Issue; it stays open.
+# next one closes an untouched card; a card beneath another keeps what was typed in it while the other one was open. Needs Tern
+# 0.9.38, which sends a modal's backdrop press as the outside action. Own Issue; it stays open.
 if ! tern_at_least 0.9.38; then
   echo "skipped: this Tern does not send a press on a modal's backdrop"
 else

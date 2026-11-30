@@ -23,6 +23,10 @@ type fieldTable[F any] struct {
 	// edit of its text.
 	dismissErr bool
 	fields     []formField[F]
+	// kept renders input the card holds outside its fields (the text a refused editor save left); empty for none. settled says
+	// the card's input is saved, so its Esc drops nothing.
+	kept    func(F) string
+	settled func(F) bool
 }
 
 // formField is one field of a fieldTable, in tab order. A field with text takes typed text; a field without it is a
@@ -262,7 +266,13 @@ func (t *fieldTable[F]) fill(e *cardEntry) {
 			input.WriteString(t.value(f, field.name))
 			input.WriteByte(0)
 		}
+		if t.kept != nil {
+			input.WriteString(t.kept(f))
+		}
 		return input.String()
+	}
+	if t.settled != nil {
+		e.settled = func(m Model) bool { return t.settled(*t.form(&m)) }
 	}
 	e.erased = func(m Model, _ Action, changed bool) Model {
 		if changed {

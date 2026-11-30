@@ -116,6 +116,9 @@ type cardEntry struct {
 	// typed renders what the user has typed or chosen in the card, so two renderings are equal exactly when nothing was edited
 	// between them; nil for a card that holds no input (a list or a question). A form card with a table gets it from the table.
 	typed func(Model) string
+	// settled says the card's input is saved or kept elsewhere, so its Esc drops nothing and a press outside may run it whatever was
+	// typed; nil for a card whose input is lost whenever it closes.
+	settled func(Model) bool
 }
 
 // asks says the card's own Esc asks before it drops typed text (it has a ModeDiscard), so an outside click may do what Esc does there

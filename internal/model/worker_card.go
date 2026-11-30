@@ -54,6 +54,9 @@ var workerTable = fieldTable[WorkerCardState]{
 	form:   func(m *Model) *WorkerCardState { return &m.WorkerCard },
 	busy:   func(f WorkerCardState) bool { return f.Saving || f.Stopping || f.Switching || f.Restart || f.AskOff },
 	hidden: func(m Model, name Field) bool { return !m.WorkerCardShows(name) },
+	// A refused editor save leaves its text in EditText, which Esc drops; once worker.toml is written the fields are saved.
+	kept:    func(f WorkerCardState) string { return f.EditText },
+	settled: func(f WorkerCardState) bool { return f.Saved != "" },
 	fields: []formField[WorkerCardState]{
 		textField(WorkerFieldExecutor, func(f *WorkerCardState) *string { return &f.Executor }),
 		textField(WorkerFieldActor, func(f *WorkerCardState) *string { return &f.Actor }),
