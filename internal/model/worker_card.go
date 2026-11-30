@@ -54,12 +54,10 @@ var workerTable = fieldTable[WorkerCardState]{
 	form:   func(m *Model) *WorkerCardState { return &m.WorkerCard },
 	busy:   func(f WorkerCardState) bool { return f.Saving || f.Stopping || f.Switching || f.Restart || f.AskOff },
 	hidden: func(m Model, name Field) bool { return !m.WorkerCardShows(name) },
-	// A refused editor save leaves its text in EditText, which Esc drops; once worker.toml is written the fields are saved, unless
-	// that text is still held (a Serve-kind save leaves it).
+	// A refused editor save leaves its text in EditText, which Esc drops; once worker.toml is written the fields are saved and
+	// no text is held (a save that succeeds clears it).
 	kept:    func(f WorkerCardState) string { return f.EditText },
-	settled: func(f WorkerCardState) bool { return f.Saved != "" && f.EditText == "" },
-	// The restart and stop questions: Esc answers "leave it running".
-	questioned: func(f WorkerCardState) bool { return f.Restart || f.AskOff },
+	settled: func(f WorkerCardState) bool { return f.Saved != "" },
 	fields: []formField[WorkerCardState]{
 		textField(WorkerFieldExecutor, func(f *WorkerCardState) *string { return &f.Executor }),
 		textField(WorkerFieldActor, func(f *WorkerCardState) *string { return &f.Actor }),
@@ -442,7 +440,7 @@ func workerSetupSaved(m Model, msg WorkerSetupSaved) (Model, []Cmd) {
 		}
 		return m, nil
 	}
-	f.Err, f.Trusted = nil, false
+	f.Err, f.Trusted, f.EditText = nil, false, "" // the held text was built on the file as it was before this save
 	return m.workerWritten("worker.toml written.")
 }
 

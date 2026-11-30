@@ -119,10 +119,16 @@ type cardEntry struct {
 	// settled says the card's input is saved or kept elsewhere, so its Esc drops nothing and a press outside may run it whatever was
 	// typed; nil for a card whose input is lost whenever it closes.
 	settled func(Model) bool
-	// questioned says the card asks a question (not a discard one) whose Esc is an answer, such as "leave it running"; a press
-	// outside then does nothing; nil for a card with no such question.
-	questioned func(Model) bool
 }
+
+// escAnswers lists the question modes whose Esc closes the card with a decision: leave the worker running, not now to the daemon
+// restart, not now to turning embeddings on. A press outside must not answer for the user, so it does nothing there. The other
+// question modes (stop or forget an agent, remove a worktree, revoke a token, remove a daemon, stop a recurrence, confirm a move,
+// stop supervising a worker) have an Esc that only dismisses the question and keeps the card, and ModeDiscard's keeps the draft.
+var escAnswers = []Mode{ModeWorkerRestart, ModeEmbeddingsAsk, ModeEmbeddingsRestart}
+
+// answers says the card is in a mode whose Esc answers its question, so an outside press does nothing.
+func (e cardEntry) answers(m Model) bool { return slices.Contains(escAnswers, e.mode(m)) }
 
 // asks says the card's own Esc asks before it drops typed text (it has a ModeDiscard), so an outside click may do what Esc does there
 // whatever was typed.

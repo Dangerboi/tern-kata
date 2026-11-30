@@ -201,7 +201,8 @@ func TestAnOutsidePressIsDroppedOnlyRightAfterTheSelectCloseOfThePress(t *testin
 }
 
 // The mark of a closed select applies only to the very next Tern input: after a close by the select's own button (no outside comes),
-// a key, another card on top or a new surface ends it (a theme event or a resize does not), and the user's press outside then acts.
+// any user input (a key, a pointer action, a select, a focus, a toggle, a comment, a change, a body Edit or Undo), another card on top
+// or a new surface ends it (a theme event, the agent-states relay or a resize does not), and the user's press outside then acts.
 func TestTheSelectCloseMarkDoesNotOutliveItsPress(t *testing.T) {
 	menu := "layer.recurrence.frequency.control"
 	closed := func(t *testing.T) driver.State {
@@ -211,6 +212,13 @@ func TestTheSelectCloseMarkDoesNotOutliveItsPress(t *testing.T) {
 	}
 	for name, then := range map[string]func(*testing.T, driver.State) driver.State{
 		"a key": func(t *testing.T, s driver.State) driver.State { return step(t, s, key("tab")).State },
+		// Edit and Undo reach the model as body edits, or as nothing for a body no card owns; either way the user typed.
+		"a body edit": func(t *testing.T, s driver.State) driver.State {
+			return step(t, s, &tern.Edit{ID: "layer.nowhere.body", Text: "hi", Cursor: 2}).State
+		},
+		"an undo": func(t *testing.T, s driver.State) driver.State {
+			return step(t, s, &tern.Undo{ID: "layer.nowhere.body"}).State
+		},
 		"another card opened": func(t *testing.T, s driver.State) driver.State {
 			// Esc and a key reach the model as messages, not Tern inputs: the mark must go with the card it was set on.
 			s = step(t, s, model.KeyMsg{Chord: "escape"}).State

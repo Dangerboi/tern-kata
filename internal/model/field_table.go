@@ -27,8 +27,6 @@ type fieldTable[F any] struct {
 	// the card's input is saved, so its Esc drops nothing.
 	kept    func(F) string
 	settled func(F) bool
-	// questioned says the card asks a question of its own whose Esc is an answer, so a press outside answers nothing.
-	questioned func(F) bool
 }
 
 // formField is one field of a fieldTable, in tab order. A field with text takes typed text; a field without it is a
@@ -275,9 +273,6 @@ func (t *fieldTable[F]) fill(e *cardEntry) {
 	}
 	if t.settled != nil {
 		e.settled = func(m Model) bool { return t.settled(*t.form(&m)) }
-	}
-	if t.questioned != nil {
-		e.questioned = func(m Model) bool { return t.questioned(*t.form(&m)) }
 	}
 	e.erased = func(m Model, _ Action, changed bool) Model {
 		if changed {

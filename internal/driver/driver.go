@@ -39,9 +39,10 @@ type State struct {
 	HeldOps []tern.Op
 	// selectClosed says the last Tern input closed an open select menu. Tern sends a press outside a menu as the close and then the
 	// press's outside action, back to back and with no user input between them (no focus event either), so an outside that comes
-	// before any other user input belongs to that press and closes only the menu. A key or any other user input (see userInput), a
-	// change of the card on top and a new surface clear the mark, so it never outlives its press. Events that are not the user
-	// acting (the agent-states relay, a theme, visibility or checkout change, a feature or unknown event) and daemon or model
+	// before any other user input belongs to that press and closes only the menu. Every input the user makes ends the mark (see
+	// userActed: a key, a pointer action, a select, a focus, a toggle, a comment, a change, and a body Edit or Undo), and so do a
+	// change of the card on top and a new surface, so it never outlives its press. Events that are not the user acting (the
+	// agent-states relay, a theme, visibility or checkout change, a feature or unknown event) and daemon or model
 	// messages, a resize included (the Pane turns it into a model message), leave it. The Pane measures no time: a late step
 	// cannot make it the user's own press. A select closed by a click on its own button or on blank space in the card sends no outside, so the user's next
 	// press outside after it is dropped once, and the one after acts.
@@ -92,7 +93,7 @@ func Step(s State, in any, now time.Time) Output {
 			s.Model = s.Model.EndDocGuard() // the pointer acted, or the user changed a value or the body: they know where they are
 		}
 		closedMenu := s.selectClosed
-		if _, isKey := in.(tern.Key); isKey || userInput(in) {
+		if userActed(in) {
 			s.selectClosed = false
 		}
 		msg = decode(in)
@@ -200,8 +201,8 @@ func isFocusOp(op tern.Op) bool { return len(op) > 0 && op[0] == "focus" }
 // it, and a pointer action, a focus, a comment or a change elsewhere is not the doc's own typing.
 func leavesDoc(in tern.Input) bool {
 	switch in := in.(type) {
-	case tern.Key:
-		return true
+	case *tern.Edit, *tern.Undo:
+		return false
 	case *tern.Change:
 		return !view.IsBodyDoc(in.ID)
 	case *tern.Select:
@@ -209,23 +210,27 @@ func leavesDoc(in tern.Input) bool {
 	case *tern.Focus:
 		return !view.IsBodyDoc(in.ID)
 	}
-	return userInput(in)
+	return userActed(in)
 }
 
 // userInput reports whether in is the user acting, not the window half relaying what it saw: the agent-states relay comes on every
-// agent state event, whatever the user does.
+// agent state event, whatever the user does. A body Edit or Undo is the user typing.
 func userInput(in tern.Input) bool {
 	switch in := in.(type) {
-	case *tern.Select, *tern.Focus, *tern.Toggle, *tern.Comment, *tern.Change:
+	case *tern.Select, *tern.Focus, *tern.Toggle, *tern.Comment, *tern.Change, *tern.Edit, *tern.Undo:
 		return true
 	case *tern.Action:
-		return !isStatesRelay(in)
+		return in.Act != string(model.AgentStatesAction)
 	}
 	return false
 }
 
-// isStatesRelay reports whether act is the window half's agent-states relay.
-func isStatesRelay(act *tern.Action) bool { return act.Act == string(model.AgentStatesAction) }
+// userActed reports whether in is a key or other user input: what ends the select-close mark, and what shows the user is outside
+// the doc they edit (apart from the doc's own typing, which leavesDoc leaves out).
+func userActed(in tern.Input) bool {
+	_, isKey := in.(tern.Key)
+	return isKey || userInput(in)
+}
 
 // route turns the step's Cmds into ops and the Output's Cmds and Editor. Its ops go ahead of the step's focus op: a menu the
 // pointer opened stayed open when its close came behind a focus op (tab moving to the next field).
