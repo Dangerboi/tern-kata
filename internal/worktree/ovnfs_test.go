@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,16 +30,22 @@ func TestTheCheckoutNameIsTheProjectAndBranchInOvnfsNameRuleCutTo64(t *testing.T
 	}
 }
 
-// fakeOvnfs stands in for ovnfs: `new` copies the folder (with its branches) into mount, `ls` lists what exists, `rm` deletes one. A
-// checkout is hidden from `ls` until it has been asked for hideFor times.
+// fakeOvnfs stands in for ovnfs, with the layout and the refusals the real ovnfs v0.11 has (read off the real tool): `new` makes a
+// checkout in mount whose `.git` is a file that points at a git folder of its own under state, outside the checkout, with the
+// folder's objects reached as an alternate, no worktree records and an empty HEAD reflog, all the folder's branches as local
+// branches, and `ovnfs.checkout` in its configuration; `ls` lists what exists; `rm` deletes one; and `land` refuses a checkout with
+// any change in its files unless it is given --skip-dirty. A checkout is hidden from `ls` until it has been asked for hideFor times.
 type fakeOvnfs struct {
 	t       *testing.T
 	mount   string
+	state   string
 	list    []ovnfsCheckout
 	newErr  error
 	hideFor int
 	asked   int
 	ran     []string
+	// lands are the arguments of every land.
+	lands [][]string
 	// prepare runs on a new checkout before `new` returns, to put in it what a real copy would carry.
 	prepare func(path string)
 	// landPending makes a land dry run report commits to land.
@@ -52,18 +59,35 @@ func newFakeOvnfs(t *testing.T) *fakeOvnfs {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fakeOvnfs{t: t, mount: root}
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fakeOvnfs{t: t, mount: root, state: state}
 }
 
-// copyOf clones source into the mount as a copy would be: the branches of source are local branches of the copy.
-func (f *fakeOvnfs) copyOf(source, name string) string {
+// copyOf makes a checkout of source as ovnfs does: the branches of source are local branches of the copy, and HEAD is rev (the
+// branch source has out when empty).
+func (f *fakeOvnfs) copyOf(source, name string, rev ...string) string {
 	f.t.Helper()
 	path := filepath.Join(f.mount, name)
-	gitIn(f.t, f.mount, "clone", "-q", source, path)
+	gitdir := filepath.Join(f.state, "git", name)
+	if err := os.MkdirAll(filepath.Dir(gitdir), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	gitIn(f.t, f.mount, "clone", "-q", "--shared", "--separate-git-dir", gitdir, source, path)
 	for _, b := range strings.Fields(gitIn(f.t, source, "branch", "--format=%(refname:short)")) {
 		if _, err := exec.Command("git", "-C", path, "rev-parse", "--verify", "-q", "refs/heads/"+b).Output(); err != nil {
 			gitIn(f.t, path, "branch", "--no-track", b, "origin/"+b)
 		}
+	}
+	if len(rev) > 0 && rev[0] != "" {
+		gitIn(f.t, path, "checkout", "-q", rev[0])
+	}
+	gitIn(f.t, path, "remote", "remove", "origin")
+	gitIn(f.t, path, "config", "ovnfs.checkout", name)
+	if err := os.RemoveAll(filepath.Join(gitdir, "logs")); err != nil {
+		f.t.Fatal(err)
 	}
 	return path
 }
@@ -82,23 +106,38 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 		if f.newErr != nil {
 			return nil, f.newErr
 		}
-		var name string
-		for _, a := range args {
+		var name, rev string
+		for i, a := range args {
 			if v, ok := strings.CutPrefix(a, "--name="); ok {
 				name = v
 			}
+			if a == "--rev" && i+1 < len(args) {
+				rev = args[i+1]
+			}
 		}
 		source := args[len(args)-1]
-		c := ovnfsCheckout{Name: name, Path: f.copyOf(source, name), Source: source}
+		c := ovnfsCheckout{Name: name, Path: f.copyOf(source, name, rev), Source: source}
 		if f.prepare != nil {
 			f.prepare(c.Path)
 		}
 		f.list = append(f.list, c)
 		return json.Marshal(map[string]any{"checkout": c})
 	case "rm":
-		return []byte("{}"), os.RemoveAll(filepath.Join(f.mount, args[len(args)-1]))
+		name := args[len(args)-1]
+		return []byte("{}"), errors.Join(os.RemoveAll(filepath.Join(f.mount, name)), os.RemoveAll(filepath.Join(f.state, "git", name)))
 	case "land":
 		// Only the dry run: it reports a change to land when landPending says so.
+		f.lands = append(f.lands, args)
+		for _, c := range f.list {
+			if _, err := gitRaw(c.Source, "symbolic-ref", "-q", "HEAD"); c.Name == args[1] && err != nil {
+				return nil, errors.New("conflict: HEAD is detached in " + c.Source + ", so there is no branch to land on")
+			}
+		}
+		if !slices.Contains(args, "--skip-dirty") {
+			if out, _ := gitRaw(filepath.Join(f.mount, args[1]), "status", "--porcelain", "--untracked-files=all"); strings.TrimSpace(out) != "" {
+				return nil, errors.New("conflict: checkout " + args[1] + " has uncommitted source changes in " + strings.Fields(out)[1] + "; commit them there, then land again")
+			}
+		}
 		if f.landPending {
 			return []byte(`{"commit":"b","old":"a"}`), nil
 		}
