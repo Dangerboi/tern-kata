@@ -32,21 +32,49 @@ func TestOutsideDoesWhatEscDoes(t *testing.T) {
 	}
 }
 
-func TestOutsideAfterTheSelectMenuClosedItselfIsDropped(t *testing.T) {
-	m := filterCardOn(5, model.FilterProject)
-	m, _ = model.Update(m, model.DropdownToggleMsg{Field: model.FilterProject, Open: true})
-	if !m.OpenDropdown(model.CardFilter, model.FilterProject).Open {
-		t.Fatal("the pointer opened no dropdown")
+func TestOutsideOnTheDraftEditorAndTheWorkflowCardAsksBeforeDroppingText(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		open func() model.Model
+		asks func(model.Model) bool
+	}{
+		{"Draft editor", openedDraft, func(m model.Model) bool { d, _ := m.ActiveDraft(); return d.DiscardConfirm }},
+		{"Workflow", openedWorkflow, func(m model.Model) bool { return m.Workflows.Card.DiscardConfirm }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			untouched := tt.open()
+			if closed := outside(untouched); closed.TopCard() != model.NoCard {
+				t.Fatalf("outside left card %v open over an untouched card", closed.TopCard())
+			}
+			written := typed(untouched, "x")
+			asked := outside(written)
+			if asked.TopCard() != untouched.TopCard() || !tt.asks(asked) {
+				t.Fatalf("outside over typed text: card %v, asking %v; want the card open, asking to discard", asked.TopCard(), tt.asks(asked))
+			}
+			if kept := outside(asked); kept.TopCard() != untouched.TopCard() || tt.asks(kept) {
+				t.Fatalf("a second outside: card %v, asking %v; want the card kept", kept.TopCard(), tt.asks(kept))
+			}
+		})
 	}
-	// Tern closes the menu on a press outside it, then sends the press's outside action.
-	m, _ = model.Update(m, model.DropdownToggleMsg{Field: model.FilterProject, Open: false})
-	m = outside(m)
-	if m.TopCard() != model.CardFilter {
-		t.Fatalf("outside right after a select menu closed left card %v on top, want the Filter card still open", m.TopCard())
+}
+
+func TestOutsideOnAFilterCardClosesItOnlyUntilItHoldsTypedText(t *testing.T) {
+	m := filterCardOn(5, model.FilterOwner)
+	if closed := outside(m); closed.TopCard() != model.NoCard {
+		t.Fatalf("outside left card %v open over an untouched Filter card", closed.TopCard())
 	}
-	// The next press is its own: nothing closed a menu before it.
-	if m = outside(m); m.TopCard() != model.NoCard {
-		t.Fatalf("a later outside left card %v open", m.TopCard())
+	m = typed(m, "z")
+	if kept := outside(m); kept.TopCard() != model.CardFilter || kept.FilterForm.Values.Owner != "z" {
+		t.Fatalf("outside over typed text: card %v, owner %q; want the card kept with its text", kept.TopCard(), kept.FilterForm.Values.Owner)
+	}
+}
+
+func TestOutsideStillClosesACardWhoseTypedTextIsUnderTheHelpSheet(t *testing.T) {
+	m := typed(filterCardOn(5, model.FilterOwner), "z")
+	m, _ = model.Update(m, model.KeyMsg{Chord: "?"})
+	m, _ = model.Update(m, model.KeyMsg{Chord: "?"})
+	if kept := outside(m); kept.TopCard() != model.CardFilter {
+		t.Fatalf("after the help sheet closed, outside over typed text left card %v on top, want the Filter card", kept.TopCard())
 	}
 }
 

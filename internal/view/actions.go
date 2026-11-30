@@ -58,7 +58,7 @@ func click(act, value string) string { return act + "=" + value }
 
 func KeyClick(chord string) string { return click(keyAct, chord) }
 
-// OutsideClick is the press outside a popup card's topmost floating node: the model treats it as Esc.
+// OutsideClick is the press outside a popup card's topmost floating node: the model treats it as Esc where Esc loses no typed text.
 const OutsideClick = outsideAct
 
 // LegendClick is the tap on the keys chip: it unfolds the legend or folds it again.

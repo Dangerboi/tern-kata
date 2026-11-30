@@ -1,6 +1,9 @@
 package model
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // fieldTable is a form card's fields declared once: which of them take text, which are choices, where the focus and
 // caret live and the one busy condition. fill derives from it everything a card entry needs about its fields, so a card
@@ -238,6 +241,15 @@ func (t *fieldTable[F]) fill(e *cardEntry) {
 	e.text = func(m *Model) (*string, *Caret) {
 		f := t.form(m)
 		return t.textAt(f, *t.focusOf(f)), t.caretOf(f)
+	}
+	e.typed = func(m Model) string {
+		f := *t.form(&m)
+		if shell, shelled := any(&f).(cardShell); shelled {
+			// Where the focus sits, the caret and the error are not input.
+			c := shell.card()
+			c.Field, c.Caret, c.Err = "", Caret{}, nil
+		}
+		return fmt.Sprintf("%+v", f)
 	}
 	e.erased = func(m Model, _ Action, changed bool) Model {
 		if changed {

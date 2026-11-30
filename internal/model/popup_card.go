@@ -113,6 +113,12 @@ type cardEntry struct {
 	// focused field takes none. Nil for a card whose keys never delete or clear text.
 	text   func(*Model) (*string, *Caret)
 	erased func(m Model, action Action, changed bool) Model
+	// asks says the card's own Esc asks before it drops typed text (it holds a DiscardConfirm), so an outside click may do what Esc
+	// does there whatever was typed.
+	asks bool
+	// typed renders what the user has typed or chosen in the card, so two renderings are equal exactly when nothing was edited
+	// between them; nil for a card that holds no input (a list or a question). A form card with a table gets it from the table.
+	typed func(Model) string
 }
 
 // fieldEditing is one keymap mode's declaration of the shared field-editing actions: NextField, PreviousField, NextChoice,
@@ -208,7 +214,7 @@ func draftBusy(m Model) bool {
 func buildCards() []cardEntry {
 	list := []cardEntry{
 		{
-			card: CardCreate, name: "create", open: func(m Model) bool { return m.Create.Open },
+			card: CardCreate, name: "create", open: func(m Model) bool { return m.Create.Open }, asks: true,
 			modes: []Mode{ModeCreate, ModeDiscard, ModeCalendar},
 			mode: func(m Model) Mode {
 				if m.DateCalendar.Open && m.DateCalendar.Card == CardCreate {
@@ -232,7 +238,7 @@ func buildCards() []cardEntry {
 			},
 		},
 		{
-			card: CardDraft, name: "editor", open: func(m Model) bool { _, ok := m.ActiveDraft(); return ok },
+			card: CardDraft, name: "editor", open: func(m Model) bool { _, ok := m.ActiveDraft(); return ok }, asks: true,
 			modes:  []Mode{ModeEditor, ModeDiscard, ModeConflict},
 			mode:   Model.EditorMode,
 			key:    draftCard.key,
@@ -250,7 +256,7 @@ func buildCards() []cardEntry {
 			},
 		},
 		{
-			card: CardWorkflow, name: "workflow", open: func(m Model) bool { return m.Workflows.Card.Open },
+			card: CardWorkflow, name: "workflow", open: func(m Model) bool { return m.Workflows.Card.Open }, asks: true,
 			modes:   []Mode{ModeWorkflowForm, ModeDiscard, ModeConflict},
 			mode:    workflowMode,
 			key:     workflowCardKey,
@@ -269,6 +275,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardField, name: "fields", open: func(m Model) bool { return m.FieldForm.Open },
+			typed:  func(m Model) string { return m.FieldForm.Value },
 			modes:  []Mode{ModeFieldForm},
 			key:    updateFieldKey,
 			busy:   func(m Model) bool { return m.FieldForm.Saving },
@@ -334,6 +341,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardMove, name: "move", open: func(m Model) bool { return m.MoveProject.Open },
+			typed: func(m Model) string { return m.MoveProject.Filter + "\x00" + m.MoveProject.Target.UID },
 			modes: []Mode{ModeMoveProject, ModeMoveConfirm}, mode: Model.MoveCardMode,
 			key:    moveProjectKey,
 			busy:   func(m Model) bool { return m.MoveProject.Sending || m.MoveProject.Target.UID != "" },
@@ -350,6 +358,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardAgentMessage, name: "agent-message", open: func(m Model) bool { return m.AgentMessage.Open },
+			typed: func(m Model) string { return m.AgentMessage.Text },
 			modes: []Mode{ModeAgentMessage, ModeAgentMessageReplace, ModeAgentQuickReply, ModeAgentBroadcastOutcome}, mode: Model.AgentMessageMode,
 			key: agentMessageKey,
 			busy: func(m Model) bool {
@@ -374,6 +383,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardFederationAdopt, name: "federation-adopt", open: func(m Model) bool { return m.Federation.Adopting },
+			typed:  func(m Model) string { return m.Federation.AdoptInput },
 			modes:  []Mode{ModeFederationAdopt},
 			key:    federationAdoptKey,
 			busy:   func(Model) bool { return false },
@@ -384,6 +394,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardFederationName, name: "federation-name", open: func(m Model) bool { return m.Federation.Name.Open },
+			typed:  func(m Model) string { return m.Federation.Name.Input },
 			modes:  []Mode{ModeFederationName},
 			key:    federationNameKey,
 			busy:   func(m Model) bool { return m.Federation.Name.Saving },
@@ -431,6 +442,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardProject, name: "project", open: func(m Model) bool { return m.ProjectForm.Open },
+			typed:  func(m Model) string { return m.ProjectForm.Name },
 			modes:  []Mode{ModeProjectForm},
 			key:    updateProjectFormKey,
 			busy:   func(m Model) bool { return m.ProjectForm.Saving },
@@ -498,6 +510,7 @@ func buildCards() []cardEntry {
 		},
 		{
 			card: CardPicker, name: "collections", open: func(m Model) bool { return m.Picker.Open },
+			typed: func(m Model) string { return m.Picker.Filter },
 			modes: []Mode{ModePicker, ModeDeleteView}, mode: func(m Model) Mode {
 				if m.Views.Deleting != "" {
 					return ModeDeleteView
@@ -596,6 +609,11 @@ func (m Model) topEntry() (cardEntry, bool) {
 	if m.HelpOpen {
 		return cardEntry{}, false
 	}
+	return m.openEntry()
+}
+
+// openEntry is the first open card in the order of cards, the help sheet or not.
+func (m Model) openEntry() (cardEntry, bool) {
 	for _, entry := range cards {
 		if entry.open(m) {
 			return entry, true
@@ -603,13 +621,6 @@ func (m Model) topEntry() (cardEntry, bool) {
 	}
 	return cardEntry{}, false
 }
-
-// OutsideMsg is a press outside the popup card on top (or outside the calendar drawn beside it). It does what Esc does there: the
-// card closes, a card with typed text asks first, and an open calendar or select menu closes alone. A press that closed a select
-// menu is already answered by that close and is dropped.
-type OutsideMsg struct{}
-
-func (OutsideMsg) msg() {}
 
 // TopCard is the one popup card that takes the keys, is drawn on top and holds the text caret: the
 // first open card in the order of cards. The help sheet covers every card, so none is on top while

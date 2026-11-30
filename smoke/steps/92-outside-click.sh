@@ -1,7 +1,7 @@
-# A press outside the popup card on top does what Esc does there. An untouched card closes; a card with typed text asks to
-# discard (a second press stays, with the text); an open calendar closes alone, leaving its card; the press that closes a select's
-# menu does not also close the card, and the next one does. Needs Tern 0.9.38, which sends a modal's backdrop press as the outside
-# action. Own Issue; it stays open.
+# A press outside the popup card on top does what Esc does there, but never drops typed text. An untouched card closes; a card
+# that asks before discarding asks (a second press stays, with the text); a card with typed text and no question stays as it is;
+# an open calendar closes alone, leaving its card; the press that closes a select's menu does not also close the card, and the
+# next one does. Needs Tern 0.9.38, which sends a modal's backdrop press as the outside action. Own Issue; it stays open.
 if ! tern_at_least 0.9.38; then
   echo "skipped: this Tern does not send a press on a modal's backdrop"
 else
@@ -60,6 +60,17 @@ else
   expect_tree "$(oc_card create)" '.ok and .count == 1'
   ctl key Escape
   expect_tree "$(oc_card create)" '.ok and .count == 0'
+
+  # A card with typed text that does not ask to discard: the press leaves it, with the text.
+  ctl key d
+  expect_tree "$(oc_card dates)" '.ok and .count == 1'
+  ctl type 2031
+  expect_tree "$(oc_card dates)" '.ok and (.. | strings | contains("2031"))'
+  oc_press dates
+  oc_not_asking
+  expect_tree "$(oc_card dates)" '.ok and .count == 1'
+  ctl key Escape
+  expect_tree "$(oc_card dates)" '.ok and .count == 0'
 
   # A select's open menu: the press closes the menu and keeps the card, the next press closes the card.
   ctl key O

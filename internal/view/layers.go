@@ -41,13 +41,28 @@ var layerDraws = map[model.Card]func(model.Model, time.Time) tern.Element{
 	model.CardPicker:          func(m model.Model, _ time.Time) tern.Element { return pickerLayer(m) },
 }
 
-// topLayer draws the popup card on top, if any. A press outside its topmost floating node runs Esc there: on the card it closes
-// the card where Esc does (a card with typed text asks first), and on a calendar drawn beside the card it closes only the calendar.
+// topLayer draws the popup card on top, if any. A press outside its topmost floating node runs Esc there unless Esc would drop
+// typed text (see model.OutsideMsg): on the card it closes the card where Esc does, and on a calendar drawn beside the card it
+// closes only the calendar.
 func topLayer(m model.Model, now time.Time) tern.Element {
 	if draw := layerDraws[m.TopCard()]; draw != nil {
 		return withOutside(draw(m, now))
 	}
 	return nil
+}
+
+// OutsideTarget is the id of the node whose outside action the Pane draws now: the calendar's layer while one is open beside the
+// card on top, else the card's own layer; "" when no card is on top. An outside action from any other node came late (the layer it
+// belonged to is gone) and must not run Esc on whatever shows now.
+func OutsideTarget(m model.Model) string {
+	card := m.TopCard()
+	switch shown, open := m.ShownCalendar(); {
+	case card == model.NoCard:
+		return ""
+	case open && shown.Card == card:
+		return "layer." + calendarLayerKey(card)
+	}
+	return LayerID(card)
 }
 
 // withOutside gives the last overlay of layer, the one drawn on top, the outside action. Only that node gets it: a press on the

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -31,6 +32,16 @@ func pressOutside(t *testing.T, s driver.State) driver.State {
 		t.Fatalf("outside runs on %v, want exactly one node", ids)
 	}
 	return step(t, s, click(ids[0], view.OutsideClick)).State
+}
+
+// stepAt is Step at the time at.
+func stepAt(t *testing.T, s driver.State, in any, at time.Time) driver.State {
+	t.Helper()
+	out := driver.Step(s, in, at)
+	if out.Err != nil {
+		t.Fatalf("%T: fatal error %v", in, out.Err)
+	}
+	return out.State
 }
 
 func TestAPressOutsideTheTopCardClosesItWhereEscDoes(t *testing.T) {
@@ -73,20 +84,131 @@ func TestAPressOutsideAnOpenCalendarClosesOnlyTheCalendar(t *testing.T) {
 	}
 }
 
-func TestAPressOutsideThatClosedASelectMenuLeavesTheCardOpen(t *testing.T) {
-	s := step(t, projectPane(t, 160, withDates("a", "", "")), key("shift+o")).State
+// An untouched card closes on a press outside; a card with typed text that does not ask to discard is left as it is, so no text
+// is lost; a card that asks, asks.
+func TestAPressOutsideNeverDropsTypedTextOnAnyCard(t *testing.T) {
+	asks := map[string]bool{"Create": true, "Draft editor": true}
+	for _, c := range popups() {
+		t.Run(c.name, func(t *testing.T) {
+			base := browsing(t, 160)
+			untouched := c.open(t, base)
+			closes := pressOutside(t, driver.State{Model: untouched})
+			if esc := step(t, driver.State{Model: untouched}, key("escape")).State; closes.Model.TopCard() != esc.Model.TopCard() {
+				t.Fatalf("a press outside an untouched card left card %v on top, where Esc leaves %v", closes.Model.TopCard(), esc.Model.TopCard())
+			}
+
+			if c.name != "View" && closes.Model.TopCard() != model.NoCard {
+				t.Fatalf("a press outside an untouched card left card %v open", closes.Model.TopCard())
+			}
+
+			open := driver.State{Model: untouched}
+			written := step(t, open, tern.Key{Name: "z", Text: "z"}).State
+			if keysOnlyModes[c.mode] {
+				if got := pressOutside(t, written); got.Model.TopCard() != model.NoCard {
+					t.Fatalf("a card with no input stayed open: %v", got.Model.TopCard())
+				}
+				return
+			}
+			if !strings.Contains(c.typed(written.Model), "z") {
+				t.Fatalf("typing reached no field of %s", c.name)
+			}
+			after := pressOutside(t, written)
+			if after.Model.TopCard() != written.Model.TopCard() || !strings.Contains(c.typed(after.Model), "z") {
+				t.Fatalf("a press outside typed text: card %v, text %q; want the card open with its text", after.Model.TopCard(), c.typed(after.Model))
+			}
+			if asks[c.name] != (after.Model.CurrentMode() == model.ModeDiscard) {
+				t.Fatalf("mode %s after the press outside; asks to discard = %v", after.Model.CurrentMode(), asks[c.name])
+			}
+		})
+	}
+}
+
+// Esc on the Menu goes back a level before it closes; so does a press outside, and a filter typed into it is not lost.
+func TestAPressOutsideTheMenuGoesBackALevelLikeEsc(t *testing.T) {
+	s := feed(t, browsing(t, 160), openMenu, key("down"), key("enter")).State
+	if s.Model.Picker.Level == model.MenuTop {
+		t.Fatal("enter on the Views row stayed on the top level")
+	}
+	s = pressOutside(t, s)
+	if !s.Model.Picker.Open || s.Model.Picker.Level != model.MenuTop {
+		t.Fatalf("outside on a Menu level: open %v, level %v; want the Menu open on its top level", s.Model.Picker.Open, s.Model.Picker.Level)
+	}
+	if s = pressOutside(t, s); s.Model.Picker.Open {
+		t.Fatal("outside on the top level left the Menu open")
+	}
+
+	s = feed(t, browsing(t, 160), openMenu, key("z")).State
+	if s = pressOutside(t, s); !s.Model.Picker.Open || s.Model.Picker.Filter != "z" {
+		t.Fatalf("outside over a typed filter: open %v, filter %q; want it kept", s.Model.Picker.Open, s.Model.Picker.Filter)
+	}
+}
+
+// Tern closes a select menu on a press outside it and then sends that press's outside action: the pair closes the menu only.
+// A close by a click on the select itself sends no outside, so the user's own press outside later is not that press's.
+func TestAnOutsidePressIsDroppedOnlyRightAfterTheSelectCloseOfThePress(t *testing.T) {
 	menu := "layer.recurrence.frequency.control"
-	s = step(t, s, &tern.Toggle{ID: menu, Open: true}).State
-	if !s.Model.OpenDropdown(model.CardRecurrence, model.RecurrenceFrequency).Open {
-		t.Fatal("the pointer opened no select menu")
+	opened := func(t *testing.T) driver.State {
+		s := step(t, projectPane(t, 160, withDates("a", "", "")), key("shift+o")).State
+		s = step(t, s, &tern.Toggle{ID: menu, Open: true}).State
+		if !s.Model.OpenDropdown(model.CardRecurrence, model.RecurrenceFrequency).Open {
+			t.Fatal("the pointer opened no select menu")
+		}
+		return s
 	}
-	// Tern closes the menu on the press, then sends the press's outside action.
-	s = step(t, s, &tern.Toggle{ID: menu, Open: false}).State
-	s = step(t, s, click("layer.recurrence", view.OutsideClick)).State
-	if s.Model.TopCard() != model.CardRecurrence {
-		t.Fatalf("the press that closed the menu left card %v on top, want the Recurrence card", s.Model.TopCard())
+	t0 := now.Add(time.Hour)
+	outside := click("layer.recurrence", view.OutsideClick)
+
+	t.Run("same press", func(t *testing.T) {
+		s := stepAt(t, opened(t), &tern.Toggle{ID: menu, Open: false}, t0)
+		s = stepAt(t, s, outside, t0.Add(5*time.Millisecond))
+		if s.Model.TopCard() != model.CardRecurrence {
+			t.Fatalf("the press that closed the menu left card %v on top", s.Model.TopCard())
+		}
+		if s = stepAt(t, s, outside, t0.Add(time.Second)); s.Model.TopCard() != model.NoCard {
+			t.Fatalf("the next press outside left card %v open", s.Model.TopCard())
+		}
+	})
+	t.Run("an answer lands between the close and its outside", func(t *testing.T) {
+		s := stepAt(t, opened(t), &tern.Toggle{ID: menu, Open: false}, t0)
+		s = stepAt(t, s, model.ResizeMsg{Cols: 160}, t0.Add(time.Millisecond))
+		s = stepAt(t, s, outside, t0.Add(5*time.Millisecond))
+		if s.Model.TopCard() != model.CardRecurrence {
+			t.Fatalf("an answer between the close and its outside let the outside close card %v", model.CardRecurrence)
+		}
+	})
+	t.Run("closed by a click on the select", func(t *testing.T) {
+		s := stepAt(t, opened(t), &tern.Toggle{ID: menu, Open: false}, t0)
+		if s = stepAt(t, s, outside, t0.Add(10*time.Second)); s.Model.TopCard() != model.NoCard {
+			t.Fatalf("a later press outside left card %v open", s.Model.TopCard())
+		}
+	})
+	t.Run("another input between", func(t *testing.T) {
+		s := stepAt(t, opened(t), &tern.Toggle{ID: menu, Open: false}, t0)
+		s = stepAt(t, s, &tern.Focus{ID: "layer.recurrence.zone"}, t0.Add(time.Millisecond))
+		if s = stepAt(t, s, outside, t0.Add(2*time.Millisecond)); s.Model.TopCard() != model.NoCard {
+			t.Fatalf("a press outside after another input left card %v open", s.Model.TopCard())
+		}
+	})
+}
+
+// An outside action names the layer it belongs to; one from a layer that is gone must not run Esc on what shows now.
+func TestALateOutsideFromAGoneLayerIsIgnored(t *testing.T) {
+	pane := projectPane(t, 160, withDates("a", "", ""))
+	late := click("layer.create", view.OutsideClick)
+	if s := step(t, pane, late).State; s.Model.Picker.Open || s.Model.TopCard() != model.NoCard {
+		t.Fatalf("a late outside with no card open opened the Menu (open %v)", s.Model.Picker.Open)
 	}
-	if s = step(t, s, click("layer.recurrence", view.OutsideClick)).State; s.Model.TopCard() != model.NoCard {
-		t.Fatalf("the next press outside left card %v open", s.Model.TopCard())
+	dates := step(t, pane, key("d")).State
+	if s := step(t, dates, late).State; s.Model.TopCard() != model.CardDates {
+		t.Fatalf("an outside from the Create layer closed card %v", s.Model.TopCard())
+	}
+	cal := step(t, dates, key("ctrl+d")).State
+	if _, shown := cal.Model.ShownCalendar(); !shown {
+		t.Fatal("ctrl+d showed no calendar")
+	}
+	if s := step(t, cal, click("layer.dates", view.OutsideClick)).State; s.Model.TopCard() != model.CardDates {
+		t.Fatalf("the card's own outside, late while its calendar shows, closed card %v", s.Model.TopCard())
+	} else if _, shown := s.Model.ShownCalendar(); !shown {
+		t.Fatal("the card's own outside closed the calendar")
 	}
 }

@@ -195,9 +195,9 @@ type Model struct {
 	Dropdown       Dropdown
 	// shownSelect is the select the Pane draws open (showSelect); zero when it draws none open.
 	shownSelect selectRef
-	// outsideGuard is set when a pointer press closed an open select menu: Tern sends that close and then the press's outside
-	// action, and the second must not close the card as well. Any other message clears it.
-	outsideGuard   bool
+	// typedCard is the popup card whose input typedAt records as it stood when the card opened (see noteTyped).
+	typedCard      Card
+	typedAt        string
 	Focus          Column
 	Groups         []IssueGroup
 	Calendar       PaneCalendar
@@ -253,10 +253,8 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	if _, ok := msg.(ToggleLegendMsg); ok {
 		return toggleLegend(m), nil
 	}
-	guarded := m.outsideGuard
-	m.outsideGuard = false
 	if _, ok := msg.(OutsideMsg); ok {
-		if guarded {
+		if !m.outsideIsEsc() {
 			return m, nil
 		}
 		msg = KeyMsg{Chord: "escape"}
@@ -294,7 +292,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	next = next.recordWrite(msg).noteWrites(cmds)
 	next = next.cancelPending(m, msg).settleDropdown()
 	next, cmds = next.showSelect(prev, pointer, cmds)
-	return foldLegend(msg, next.settleCalendar().withCollectionRows()), cmds
+	return foldLegend(msg, next.settleCalendar().withCollectionRows().noteTyped()), cmds
 }
 
 // staleConnection reports an answer asked of a daemon the Pane has since switched away from: it changes nothing.
