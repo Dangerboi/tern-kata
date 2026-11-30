@@ -20,7 +20,8 @@ const KINDS = ["col", "row", "card", "section", "text", "md", "code", "badge", "
 // in-place doc, so tern-kata.doc is not listed and the Pane sends the body as Markdown.
 const FEATURES = ["tern-kata.hidden-menu-items", "tern-kata.outside"];
 const SERVE_NAME = "tern-kata-serve";
-// A connection that dropped after this long reconnects after BACKOFF_MS; one that drops sooner waits twice as long as the last.
+// A connection that ran this long before it dropped reconnects after BACKOFF_MS; a brief drop waits 2 s, the next 4 s, and
+// the BRIEF_LIMIT-th waits for a key.
 const STEADY_MS = 10000;
 const BACKOFF_MS = 1000;
 // Serve cuts a Pane that sends nothing for a while (cmd/tern-kata/serve.go serveSilence); the heartbeat says the mod is still
