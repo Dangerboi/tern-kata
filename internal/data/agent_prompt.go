@@ -183,8 +183,8 @@ func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	writeHandOffBullet(b, ref, wt, "ovnfs refuses the land twice", "landed")
 }
 
-// writeHandOffBullet is the last bullet of the git and ovnfs finishes: when an agent hands the Issue off instead of closing it. refusal is what
-// the backend's last step can refuse, and done what the branch must be before the Issue closes.
+// writeHandOffBullet is the last bullet of the git and ovnfs finishes: when an agent hands the Issue off instead of closing it.
+// refusal is what the backend's last step can refuse, and done what the branch must be before the Issue closes.
 func writeHandOffBullet(b *strings.Builder, ref string, wt worktree.Result, refusal, done string) {
 	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when %s. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a %s branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), refusal, codeSpan(wt.Branch), ref, done)
 }

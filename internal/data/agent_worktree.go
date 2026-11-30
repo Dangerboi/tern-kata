@@ -443,7 +443,8 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 //
 // Every leaving entry is recorded in the state folder (worktree-leaving) until its cleanup has decided, so an entry whose lock was busy,
 // whose removal failed, or whose cleanup could not ask Tern is tried again at a reconcile of any Pane on this host once its next try is
-// due (a failed removal waits longer after each failure), also after a restart (retryBusyLeaving). Until then it is a leftover on the Agent card, which Shift+W removes.
+// due (a failed removal waits longer after each failure), also after a restart (retryBusyLeaving). Until then it is a leftover on the
+// Agent card, which Shift+W removes.
 //
 // Whoever holds a leaving entry's lock decides about its worktree: two Panes that reconcile at once may be the one that holds the lock
 // and the one whose write drops the entry, and the one that holds the lock is the only one that may remove the worktree.
