@@ -174,6 +174,7 @@ func TestAgentsJSONRoundTripsAndEveryChangeStartsFromTheFileAsItIs(t *testing.T)
 func agentGateway(t *testing.T) (*Gateway, worker.Dirs) {
 	t.Helper()
 	// The git runner reads the environment when the Gateway is made: the developer's own git configuration must not reach it.
+	t.Setenv("OVNFS_MOUNT", "") // a Pane without ovnfs finds checkouts in the machine's mount otherwise
 	gittest.Isolate(t)
 	dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
 	g := NewGateway(nil)

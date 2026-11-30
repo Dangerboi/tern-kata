@@ -38,6 +38,10 @@ func (a Auto) Check(ctx context.Context, req Request) error {
 func (a Auto) Find(ctx context.Context, req Request) (Result, bool) {
 	if a.OnPath() {
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
+			// A start in an ovnfs checkout needs the ovnfs that can land it, as making one does.
+			if err := a.Ovnfs.supported(ctx); err != nil {
+				found.Refusal = err.Error()
+			}
 			return a.Ovnfs.nested(ctx, found), true
 		}
 	} else if found, _, ok := a.onDisk(ctx, req); ok {
@@ -70,6 +74,9 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 		made, err = a.Git.Ensure(ctx, req)
 	default:
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
+			if err := a.Ovnfs.supported(ctx); err != nil {
+				return Result{}, err
+			}
 			made, err = a.adopt(ctx, req, found)
 		} else {
 			made, err = a.Git.Ensure(ctx, req)
@@ -83,23 +90,19 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 
 // adopt is the worktree the other backend's Find found, which that backend's Ensure never saw (or which a person made by hand), with
 // the checkout branch it was made from recorded, an upstream set as a reuse by its own backend does, and the Issue's marker. Find
-// reports no base for a worktree that has none recorded; adopting is a start, so it gets the branch req.Dir's checkout has checked
-// out, as Git.Ensure records.
+// reports the base the worktree's own repository has for it, else the branch that repository has checked out; a worktree with neither
+// has no upstream, and none is made up from this repository's branch (as Git.joinStray does).
 func (a Auto) adopt(ctx context.Context, req Request, found Result) (Result, error) {
 	dir := found.Checkout
 	if found.Backend.IsOvnfs() {
 		dir = found.Path
 	}
-	if found.Upstream == "" {
-		_, _, current, err := a.Git.locate(ctx, req.Dir)
-		if err != nil {
+	up := found.Upstream
+	if up != "" {
+		var err error
+		if up, err = a.Git.track(ctx, dir, found.Branch, up); err != nil {
 			return Result{}, err
 		}
-		found.Upstream = current
-	}
-	up, err := a.Git.track(ctx, dir, found.Branch, found.Upstream)
-	if err != nil {
-		return Result{}, err
 	}
 	if err := a.Git.markWorktree(ctx, found.Path, found.Branch, req.IssueUID); err != nil {
 		return Result{}, err
@@ -242,8 +245,8 @@ func (a Auto) RemoveIfDone(ctx context.Context, req Lookup) (bool, error) {
 		return done, err
 	}
 	// An ovnfs checkout is not this Pane's to decide: another Pane, with ovnfs, does, and a git removal here would only fail or
-	// answer "not done" in its place.
-	if recorded, err := a.Ovnfs.git.out(ctx, req.Dir, "config", "--local", "--get", "ovnfs.checkout"); err == nil && strings.TrimSpace(recorded) != "" {
+	// answer "not done" in its place. A git worktree made from one is git's: it reads the checkout's configuration too.
+	if a.Ovnfs.isCheckout(ctx, req.Dir) {
 		return false, ErrNeedsOvnfs
 	}
 	return a.Git.RemoveIfDone(ctx, req)
