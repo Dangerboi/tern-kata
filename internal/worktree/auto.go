@@ -75,7 +75,6 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 	default:
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
 			if err := a.Ovnfs.supported(ctx); err != nil {
-				// Not a CheckoutError: it would pause a whole Team, and the next Issue's start may not find a checkout of its own.
 				return Result{}, adviseOvnfs(err, true)
 			}
 			made, err = a.adopt(ctx, req, found)
