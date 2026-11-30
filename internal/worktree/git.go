@@ -1207,11 +1207,12 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 //
 // "A change is in a target" is an exact test on paths, which reads no merge driver, attribute, rename detection, submodule ignore
 // setting or external diff of the person's: the paths the change touched all have, in the target, exactly the content the change gave
-// them (a submodule's commit included), or are absent from both. Work a series undid counts unless the series' whole change (from before its first commit to its tip) touches those paths and that final content is in a target. A later change to the same paths on the target therefore keeps the
-// commit counted, unless the other target (the Issue's branch) still holds the content.
+// them (a submodule's commit included), or are absent from both. Work a series undid counts unless the series' whole change (from before its first commit to its tip) touches those paths and that final content is in a target.
+// A later change to the same paths on one target no longer leaves that content there, so the commit stays counted, unless the other
+// target (the Issue's branch) still holds the content. A tip that is a merge covers no series: its judged commits are judged one by one.
 //
 // The git calls are bounded: four fixed ones (reflog, HEAD, branch, rev-list), then per tip of the judged commits and per target at
-// most three (merge-base, changed paths, comparison), and per judged commit that no covered tip covers one more (its changed paths)
+// most two (changed paths, comparison), and per judged commit that no covered tip covers one more (its changed paths)
 // plus a comparison per target; and, per ancestor of a covered tip, one changed-paths call. The changed paths of a pair of commits are
 // asked once: two targets with one fork, or an ancestor and the judgement of it, find the cache answering; a tip of a single commit whose fork is its parent has its judgement made by then and
 // asks nothing more. A comparison takes one more call per 256 paths. Status calls this under the worktree lock, so the work is not
@@ -1258,7 +1259,7 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 		}
 	}
 	// A tip is a judged commit no other judged commit has as a parent. A tip whose whole change since before its oldest judged commit is
-	// in that target covers the judged history below it that only touched paths of that change, though a later commit rewrote an
+	// in a target (base or branch) covers the judged history below it that only touched paths of that change, though a later commit rewrote an
 	// earlier one's lines (a rebased series, a squash, a fixup folded in). An ancestor that touched a path the tip's whole change
 	// does not (work added and then reverted) is judged by itself, so the reverted work counts. A tip whose whole change is nothing
 	// proves nothing: its commits are judged one by one.
@@ -1284,7 +1285,9 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 	covered := map[string]bool{}
 	refused := map[string]bool{}
 	for _, tip := range judged {
-		if hasChild[tip] || covered[tip] {
+		// A merge covers nothing: its second parent brings in commits no one judged as part of the series, so its change since the
+		// fork says nothing about what the series undid. Its judged commits are judged one by one and the merge itself stays counted.
+		if hasChild[tip] || covered[tip] || len(parents[tip]) > 1 {
 			continue
 		}
 		// The series' whole change is measured from before its oldest judged commit, as the detached HEAD made it: the commits a target
