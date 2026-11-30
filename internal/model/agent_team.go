@@ -90,8 +90,8 @@ func pauseTeam(m Model) (Model, []Cmd) {
 	return m, []Cmd{SetTeamPaused{ParentUID: t.ParentUID, ParentRef: t.ParentRef, Paused: t.State == TeamRunning}}
 }
 
-// SetTeamPaused asks the gateway to pause the team on ParentUID (Paused) or resume it. The gateway writes it through
-// UpdateTeams and refuses a team that is gone, stopping or ending.
+// SetTeamPaused asks the gateway to pause the team on ParentUID (Paused) or resume it. The gateway writes it to
+// teams.json and refuses a team that is gone, stopping or ending.
 type SetTeamPaused struct {
 	ParentUID string
 	ParentRef string
@@ -114,7 +114,11 @@ func (TeamPausedSet) msg() {}
 
 func teamPausedSet(m Model, msg TeamPausedSet) (Model, []Cmd) {
 	if msg.Err != nil {
-		return m.fail(Cannot(map[bool]string{true: "pause", false: "resume"}[msg.Paused], "the team on "+msg.ParentRef, msg.Err)), nil
+		text := Cannot(map[bool]string{true: "pause", false: "resume"}[msg.Paused], "the team on "+msg.ParentRef, msg.Err)
+		if msg.Note != "" {
+			text += " " + msg.Note
+		}
+		return m.fail(text), nil
 	}
 	m.Teams = msg.Teams
 	done := "Resumed"
