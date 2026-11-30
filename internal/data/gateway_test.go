@@ -870,6 +870,8 @@ func TestGatewayVersionGate(t *testing.T) {
 		{"dev", `cannot verify kata daemon version "dev"; tern-kata requires v0.21.0 or newer`},
 		{"g1a2b3c", `cannot verify kata daemon version "g1a2b3c"; tern-kata requires v0.21.0 or newer`},
 		{"v0.21.0", ""},
+		{"v0.21.0-4-gabc1234-dirty", ""},
+		{"v0.20.3-4-gabc1234", "kata daemon v0.20.3-4-gabc1234 is too old; tern-kata requires v0.21.0 or newer; upgrade kata"},
 		{"1.2.0", ""},
 	} {
 		t.Run(tt.version, func(t *testing.T) {

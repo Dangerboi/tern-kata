@@ -102,7 +102,7 @@ func readVersion(ctx context.Context, c *client.Client) (string, error) {
 	if !semver.IsValid(normalized) {
 		return "", versionRefused{fmt.Errorf("cannot verify kata daemon version %q; tern-kata requires %s or newer", version, worker.MinKataVersion)}
 	}
-	if semver.Compare(normalized, worker.MinKataVersion) < 0 {
+	if semver.Compare(model.BaseVersion(normalized), worker.MinKataVersion) < 0 {
 		return "", versionRefused{fmt.Errorf("kata daemon %s is too old; tern-kata requires %s or newer; upgrade kata", version, worker.MinKataVersion)}
 	}
 	return normalized, nil
@@ -129,14 +129,16 @@ func (c *Client) daemonVersion() string {
 	return c.version
 }
 
-// atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with. A
-// version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
+// atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with. The
+// version counts by its base release (model.BaseVersion): a build after a tag (v0.24.0-3-gabc) counts as that tag. A version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
 // reads an unknown version as new, since it refuses a daemon for its age only when that age is known.
 func (c *Client) atLeast(floor string) bool {
-	return semver.Compare(c.daemonVersion(), floor) >= 0
+	base := model.BaseVersion(c.daemonVersion())
+	return base != "" && semver.Compare(base, floor) >= 0
 }
 
-// daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with. A daemon
+// daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with, counted by
+// its base release as atLeast does. A daemon
 // that cannot be reached or whose version is unknown counts as older, so the prompt keeps the wording every supported daemon
 // accepts (model.DaemonOlderThan reads an unknown version as new, to refuse a daemon only for a known age).
 func (g *Gateway) daemonAtLeast(ctx context.Context, workspace, floor string) bool {
