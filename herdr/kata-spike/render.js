@@ -32,8 +32,9 @@ const EMPTY_PX = 36;
 /**
  * Where a panel opens at a press (window px, from the view's origin) in a view of size (window px): on the side of the press
  * with more room. An "end" panel (a card's More menu, w px wide) ends at the press. A "start" panel (a context menu, at least
- * w px wide) starts at the press, or ends there when less than w is left to its right, so however wide it grows it stays
- * inside the view. spot is the absolute box to put the panel in; room is the height the panel may take there.
+ * w px wide) opens toward the wider side of the press, starting or ending there, moved in so its least width fits; it stays
+ * inside the view while it is no wider than that side. spot is the absolute box to put the panel in; room is the height the
+ * panel may take there.
  */
 export function pressSpot(at, size, w, edge) {
   const zoom = settings().zoom || 1;
@@ -43,7 +44,8 @@ export function pressSpot(at, size, w, edge) {
   const height = (size?.height ?? 0) / zoom;
   let spot = div().absolute();
   if (edge === "end") spot = spot.left(Math.max(0, x - w));
-  else spot = width - x >= w ? spot.left(x) : spot.right(Math.max(0, width - x));
+  else if (width - x >= x) spot = spot.left(Math.max(0, Math.min(x, width - w)));
+  else spot = spot.right(Math.max(0, Math.min(width - x, width - w)));
   const below = height - y >= y;
   return {
     spot: below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP)),
