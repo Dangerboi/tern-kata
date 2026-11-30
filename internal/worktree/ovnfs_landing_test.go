@@ -543,3 +543,27 @@ func TestAnOvnfsTooOldForTheIssuesExistingCheckoutIsOnlyToldToUpdateAndPausesNoT
 		t.Errorf("ensure refused the whole checkout: %v", err)
 	}
 }
+
+func TestAnOldOvnfsIsAdvisedToUpdateOnlyWhereTheIssueHasACheckout(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	f.version = "v0.10.1"
+	o := NewOvnfs(NewGit(), f.run)
+	_, err := o.Ensure(t.Context(), ovnfsRequest(repo))
+	if _, ofCheckout := errors.AsType[CheckoutError](err); !ofCheckout || !strings.Contains(err.Error(), "isolation") {
+		t.Errorf("no checkout: %v, want the checkout's refusal that also names isolation", err)
+	}
+
+	f.version = "v0.11.0"
+	if _, err := o.Ensure(t.Context(), ovnfsRequest(repo)); err != nil {
+		t.Fatal(err)
+	}
+	f.version = "v0.10.1"
+	_, err = NewOvnfs(NewGit(), f.run).Ensure(t.Context(), ovnfsRequest(repo))
+	if err == nil || !strings.Contains(err.Error(), "update ovnfs") || strings.Contains(err.Error(), "isolation") {
+		t.Errorf("existing checkout: %v, want advice to update ovnfs only", err)
+	}
+	if _, ofCheckout := errors.AsType[CheckoutError](err); ofCheckout {
+		t.Errorf("existing checkout: %v refused the whole checkout", err)
+	}
+}

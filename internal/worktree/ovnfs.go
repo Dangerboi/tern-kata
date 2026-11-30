@@ -48,11 +48,30 @@ type versionCheck struct {
 	ok bool
 }
 
-// supported is the refusal of an ovnfs older than minimumOvnfs, which cannot land the agent's commits as the hand-off asks. A
-// version that cannot be read (a development build) is taken as recent enough. It is the checkout's refusal, not one Issue's: every
-// start on this Pane would meet it. A start that finds the Issue's ovnfs checkout (existing) is advised only to update ovnfs: git
-// worktrees do not help, since the start still finds the checkout.
-func (o Ovnfs) supported(ctx context.Context, existing bool) error {
+// oldOvnfsError is the refusal of an ovnfs older than minimumOvnfs. It carries no advice: what to do about it depends on whether the
+// Issue already has an ovnfs checkout, which supported does not know (see adviseOvnfs).
+type oldOvnfsError struct{ version string }
+
+func (e oldOvnfsError) Error() string {
+	return fmt.Sprintf("ovnfs %s is older than %s, the first release whose land has --skip-dirty", e.version, minimumOvnfs)
+}
+
+// adviseOvnfs adds to an oldOvnfsError what to do about it, and leaves any other error as it is. A start that finds the Issue's ovnfs
+// checkout (existing) is advised only to update ovnfs: git worktrees do not help, since the start still finds the checkout.
+func adviseOvnfs(err error, existing bool) error {
+	if _, old := errors.AsType[oldOvnfsError](err); !old {
+		return err
+	}
+	if existing {
+		return fmt.Errorf("%w: update ovnfs", err)
+	}
+	return fmt.Errorf("%w: update ovnfs, or set isolation = \"worktree\" to make git worktrees", err)
+}
+
+// supported is the refusal of an ovnfs older than minimumOvnfs (an oldOvnfsError), which cannot land the agent's commits as the
+// hand-off asks. A version that cannot be read (a development build) is taken as recent enough. It is the checkout's refusal, not one
+// Issue's: every start on this Pane would meet it. Its errors are plain: the caller makes them a CheckoutError where that is right.
+func (o Ovnfs) supported(ctx context.Context) error {
 	if o.checked != nil {
 		o.checked.mu.Lock()
 		defer o.checked.mu.Unlock()
@@ -62,22 +81,18 @@ func (o Ovnfs) supported(ctx context.Context, existing bool) error {
 	}
 	out, err := o.run(ctx, []string{"version"})
 	if err != nil {
-		return CheckoutError{fmt.Errorf("ovnfs does not answer: %w", err)}
+		return fmt.Errorf("ovnfs does not answer: %w", err)
 	}
 	var reported struct {
 		Version string `json:"version"`
 	}
 	if err := json.Unmarshal(out, &reported); err != nil {
-		return CheckoutError{fmt.Errorf("ovnfs version: %w", err)}
+		return fmt.Errorf("ovnfs version: %w", err)
 	}
 	have, known := releaseOf(reported.Version)
 	want, _ := releaseOf(minimumOvnfs)
 	if known && slices.Compare(have[:], want[:]) < 0 {
-		advice := "update ovnfs, or set isolation = \"worktree\" to make git worktrees"
-		if existing {
-			advice = "update ovnfs"
-		}
-		return CheckoutError{fmt.Errorf("ovnfs %s is older than %s, the first release whose land has --skip-dirty: %s", reported.Version, minimumOvnfs, advice)}
+		return oldOvnfsError{reported.Version}
 	}
 	if o.checked != nil {
 		o.checked.ok = true
@@ -324,7 +339,10 @@ func (o Ovnfs) Check(ctx context.Context, req Request) error {
 	if _, err := o.list(ctx); err != nil {
 		return CheckoutError{fmt.Errorf("ovnfs does not answer: %w", err)}
 	}
-	return o.supported(ctx, false)
+	if err := o.supported(ctx); err != nil {
+		return CheckoutError{adviseOvnfs(err, false)}
+	}
+	return nil
 }
 
 // nested adds to r what is known of an Issue checkout that is itself an ovnfs checkout: its git config holds `ovnfs.checkout`, the
@@ -480,8 +498,18 @@ func (o Ovnfs) Ensure(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := o.supported(ctx, false); err != nil {
-		return Result{}, err
+	// Before anything is made or changed: an old ovnfs is refused with the advice that fits whether the Issue has a checkout.
+	_, existing, err := o.resolve(ctx, Lookup{Dir: top, WorkBranch: req.startBranch(), Project: req.Project})
+	if err != nil {
+		return Result{}, CheckoutError{err}
+	}
+	if err := o.supported(ctx); err != nil {
+		err = adviseOvnfs(err, existing)
+		if _, old := errors.AsType[oldOvnfsError](err); old && existing {
+			// Not a CheckoutError: it would pause a whole Team, and the next Issue's start may not find a checkout of its own.
+			return Result{}, err
+		}
+		return Result{}, CheckoutError{err}
 	}
 	result, err := o.git.openStart(ctx, BackendOvnfs, req, top, prefix, upstream)
 	if err != nil {
@@ -680,8 +708,8 @@ type landing struct {
 // that lets the agent reach kata) as uncommitted source changes, and the asking is only made of a checkout whose files hold no
 // work (see work), so what it skips is the copies and files the folder ignores. ovnfs also refuses, with the conflict kind it gives
 // every land that cannot be applied as it is, a folder whose branch holds commits the checkout is not based on (a fresh checkout
-// once the person commits in the folder, or work that was landed): moved answers for any conflict, and for every dry run that finds something to land, by the commits. Any other failure
-// is the answer's error.
+// once the person commits in the folder, or work that was landed): moved answers for any conflict, and for every dry run that finds
+// something to land, by the commits. Any other failure is the answer's error.
 func (o Ovnfs) landing(ctx context.Context, c ovnfsCheckout, branch string) (landing, error) {
 	out, err := o.run(ctx, []string{"land", c.Name, "--dry-run", "--skip-dirty"})
 	if err != nil {
@@ -720,29 +748,26 @@ func conflictExit(err error) bool {
 	return strings.HasPrefix(text, "conflict: ") || strings.Contains(text, ": conflict: ")
 }
 
-// moved is the landing of a checkout whose land ovnfs refused as a conflict, in particular when the folder's branch moved on past what
-// the checkout is based on: nothing is left to land when the tip of the checkout's branch is reachable from a branch of the folder
-// (any of them: the person may have switched the folder to another branch, and a landed commit keeps its id) or from the base the
-// checkout recorded, else the checkout has commits to land, after the rebase the agent's hand-off does. A tip the folder does not
-// have at all is such a commit.
+// moved is the landing of a checkout whose land ovnfs refused as a conflict, or whose dry run would apply commits, in particular when the
+// folder's branch moved on past what the checkout is based on: nothing is left to land when the tip of the checkout's branch is
+// reachable from a branch of the folder (any of them: the person may have switched the folder to another branch, and a landed commit
+// keeps its id), else the checkout has commits to land, after the rebase the agent's hand-off does. A tip the folder does not have at
+// all is such a commit.
 func (o Ovnfs) moved(ctx context.Context, c ovnfsCheckout, branch string) (landing, error) {
 	tip, err := o.git.out(ctx, c.Path, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
 	if err != nil {
 		return landing{}, err
 	}
-	heads, err := o.git.out(ctx, c.Source, "for-each-ref", "--format=%(refname)", "refs/heads")
-	if err != nil {
-		return landing{}, err
-	}
-	for _, ref := range strings.Fields(heads) {
-		_, err := o.git.out(ctx, c.Source, "merge-base", "--is-ancestor", tip, ref)
-		switch {
-		case err == nil:
+	holders, err := o.git.out(ctx, c.Source, "for-each-ref", "--contains", tip, "--count=1", "--format=%(refname)", "refs/heads")
+	switch {
+	case err == nil:
+		if strings.TrimSpace(holders) != "" {
 			return landing{}, nil
-		case gitcmd.IsExitCode(err, 1), gitcmd.IsExitCode(err, 128):
-		default:
-			return landing{}, err
 		}
+	case gitcmd.IsExitCode(err, 129):
+		// git does not know the commit: the folder has not got it.
+	default:
+		return landing{}, err
 	}
 	return landing{Pending: true}, nil
 }
