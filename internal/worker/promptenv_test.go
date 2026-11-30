@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"os"
 	"slices"
 	"strings"
@@ -81,12 +82,12 @@ func TestPromptEnv(t *testing.T) {
 func TestChildEnvDropsInheritedIssueBinding(t *testing.T) {
 	t.Setenv("KATA_REF", "abcd")
 	t.Setenv("KATA_HOME", "/k")
-	for _, kv := range childEnv("ann", nil, nil) {
+	for _, kv := range childEnv(t.Context(), "claude", "ann", nil, nil) {
 		if strings.HasPrefix(kv, "KATA_REF=") {
 			t.Fatalf("childEnv kept %q", kv)
 		}
 	}
-	if !slices.Contains(childEnv("ann", nil, nil), "KATA_HOME=/k") {
+	if !slices.Contains(childEnv(t.Context(), "claude", "ann", nil, nil), "KATA_HOME=/k") {
 		t.Error("childEnv dropped KATA_HOME")
 	}
 }
@@ -94,10 +95,12 @@ func TestChildEnvDropsInheritedIssueBinding(t *testing.T) {
 func TestChildEnvReplacesAnInheritedCloseTranscriptVariableAndHonoursTheEnvironmentSwitch(t *testing.T) {
 	for _, c := range []struct {
 		name, switchEnv, kata string
+		program               string   // "omp" when empty
 		want                  []string // the close-transcript entries the step's environment holds
 	}{
 		{name: "no file, kata that reads auto", kata: "v0.24.0", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto"}},
 		{name: "no file, older kata", kata: "v0.23.0", want: []string{"TERN_KATA_CLOSE_TRANSCRIPT=on"}},
+		{name: "another agent gets neither", program: "claude", kata: "v0.24.0"},
 		{name: "switch in the environment", kata: "v0.24.0", switchEnv: "true", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=true"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -108,7 +111,7 @@ func TestChildEnvReplacesAnInheritedCloseTranscriptVariableAndHonoursTheEnvironm
 				os.Unsetenv("KATA_CLOSE_TRANSCRIPT_ENABLED") // a session that sets the switch must not decide the no-file case
 			}
 			var got []string
-			for _, kv := range childEnvForKata("ann", nil, nil, func() string { return c.kata }) {
+			for _, kv := range childEnvWithKataVersion(cmp.Or(c.program, "omp"), "ann", nil, nil, func() string { return c.kata }) {
 				if strings.HasPrefix(kv, "TERN_KATA_CLOSE_TRANSCRIPT=") || strings.HasPrefix(kv, "KATA_CLOSE_TRANSCRIPT_ENABLED=") {
 					got = append(got, kv)
 				}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -241,17 +242,19 @@ func (stubSurface) Close() error           { return nil }
 func TestCloseTranscriptEnvReplacesAnInheritedValueAndHonoursTheEnvironmentSwitch(t *testing.T) {
 	for _, c := range []struct {
 		name, kata string
+		program    string // "omp" when empty
 		extra      []string
 		want       []string // appended to the environment without TERN_KATA_CLOSE_TRANSCRIPT
 	}{
 		{name: "no file, kata that reads auto", kata: "v0.24.0", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto"}},
 		{name: "no file, older kata", kata: "v0.23.0", want: []string{"TERN_KATA_CLOSE_TRANSCRIPT=on"}},
+		{name: "another agent gets neither", program: "claude", kata: "v0.24.0"},
 		{name: "switch in the environment", kata: "v0.24.0", extra: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=true"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()
 			environ := append([]string{"PATH=/bin", "KATA_HOME=" + home, "TERN_KATA_CLOSE_TRANSCRIPT=inherited"}, c.extra...)
-			got := closeTranscriptEnv(environ, false, func() string { return c.kata })
+			got := closeTranscriptEnv(cmp.Or(c.program, "omp"), environ, false, func() string { return c.kata })
 			want := append(append([]string{"PATH=/bin", "KATA_HOME=" + home}, c.extra...), c.want...)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("closeTranscriptEnv = %q, want %q", got, want)

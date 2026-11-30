@@ -66,7 +66,7 @@ func (g *Gateway) WithExecutable(path string) *Gateway {
 }
 
 const (
-	// versionRunTimeout bounds a program's answer to --version or `version --json`.
+	// versionRunTimeout bounds a program's answer to --version (ompext holds the twin bound for `kata version --json`).
 	versionRunTimeout = 10 * time.Second
 	// releaseCheckTimeout bounds `kata update --check`, which asks GitHub.
 	releaseCheckTimeout = 30 * time.Second
@@ -141,17 +141,12 @@ func (w *versionWatch) kataVersion(ctx context.Context, kata string) string {
 	if w.kata.path == kata && w.kata.stamp == stamp {
 		return w.kata.version
 	}
-	if version, ran := kataCLIVersion(ctx, kata); ran {
+	if version, ran := ompext.KataCLIVersion(ctx, kata); ran {
 		w.kata = probed{path: kata, stamp: stamp, version: version}
 	} else if w.kata.path != kata {
 		return ""
 	}
 	return w.kata.version
-}
-
-// kataCLIVersion is the version `kata version --json` names, "" when it names none; ran is false when the run itself failed.
-func kataCLIVersion(ctx context.Context, kata string) (version string, ran bool) {
-	return ompext.KataCLIVersion(ctx, kata, versionRunTimeout)
 }
 
 // releaseCheck is the hourly kata release check's last time and answer: Latest is the newer release it found, "" when none.

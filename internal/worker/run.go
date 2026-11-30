@@ -305,15 +305,15 @@ var promptKeptKata = map[string]bool{
 // childEnv is the worker's environment for a prompt step (ADR-0009): without TERN_KATA_ internals, every KATA_*
 // except the routing and credential names and the variables the [secrets] env sources read, plus the actor and the
 // step's secrets.
-func childEnv(actor string, secrets map[string]string, hidden map[string]bool) []string {
-	return childEnvForKata(actor, secrets, hidden, ompext.PathKataVersion)
+func childEnv(ctx context.Context, program, actor string, secrets map[string]string, hidden map[string]bool) []string {
+	return childEnvWithKataVersion(program, actor, secrets, hidden, func() string { return ompext.PathKataVersion(ctx) })
 }
 
-// childEnvForKata is childEnv with kataVersion naming the kata CLI the step runs, which decides how close transcripts are left on
-// (ompext.WithCloseTranscript).
-func childEnvForKata(actor string, secrets map[string]string, hidden map[string]bool, kataVersion func() string) []string {
+// childEnvWithKataVersion is childEnv with the version lookup passed in: kataVersion names the kata CLI the step runs, which
+// decides how close transcripts are left on (ompext.WithCloseTranscript, for an omp program only).
+func childEnvWithKataVersion(program, actor string, secrets map[string]string, hidden map[string]bool, kataVersion func() string) []string {
 	environ := os.Environ()
-	return ompext.WithCloseTranscript(promptEnv(environ, actor, secrets, hidden, envname.CaseInsensitive), environ, envname.CaseInsensitive, kataVersion)
+	return ompext.WithCloseTranscript(program, promptEnv(environ, actor, secrets, hidden, envname.CaseInsensitive), environ, envname.CaseInsensitive, kataVersion)
 }
 
 // reservedEnvName reports whether name is one the worker keeps for itself: TERN_KATA_* and KATA_*. Names compare
@@ -417,7 +417,7 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	}
 	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension)...)
 	cmd.Dir = cwd
-	cmd.Env = childEnv(j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive))
+	cmd.Env = childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive))
 	cmd.Stdin = nil // /dev/null: omp reads an open stdin to EOF as prompt text
 	cmd.WaitDelay = 5 * time.Second
 	isolate(cmd)

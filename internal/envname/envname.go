@@ -4,6 +4,7 @@ package envname
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -21,4 +22,16 @@ func Key(name string, caseInsensitive bool) string {
 // Equal reports whether a and b name the same variable.
 func Equal(a, b string, caseInsensitive bool) bool {
 	return a == b || caseInsensitive && strings.EqualFold(a, b)
+}
+
+// Without returns environ without the entries that name one of names, in a new slice.
+func Without(environ []string, caseInsensitive bool, names ...string) []string {
+	env := make([]string, 0, len(environ)+2)
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if !slices.ContainsFunc(names, func(dropped string) bool { return Equal(name, dropped, caseInsensitive) }) {
+			env = append(env, entry)
+		}
+	}
+	return env
 }

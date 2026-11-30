@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kit/consolewindow"
 
+	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -24,7 +25,7 @@ import (
 var kataRunTimeout = 2 * time.Minute
 
 // kataRunWaitDelay is how long a killed kata's output pipes may stay open before the run gives up on them.
-const kataRunWaitDelay = 2 * time.Second
+const kataRunWaitDelay = ompext.KataRunWaitDelay
 
 // RestartDaemon restarts the local kata daemon the Pane is connected to for workspace: `kata daemon restart` with that daemon's
 // KATA_HOME, the Pane's environment otherwise. kata keeps the replacement's listen address and flags (it re-executes the daemon

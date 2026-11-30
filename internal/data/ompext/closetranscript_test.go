@@ -1,6 +1,7 @@
 package ompext
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,9 @@ func TestCloseTranscriptOpenIsOpenOnlyWhenKatasConfigAndEnvironmentLeaveTheChoic
 	}{
 		{name: "enabled = true", config: new("[close.transcript]\nenabled = true\n")},
 		{name: "enabled = false", config: new("[close.transcript]\nenabled = false\n")},
+		{name: "a Project's enabled key", config: new("[close.transcript.project.demo]\nenabled = false\n")},
+		{name: "a Project's enabled key beside others' without one", config: new("[close.transcript.project.a]\nagentsview_url = \"http://x\"\n[close.transcript.project.b]\nenabled = \"auto\"\n")},
+		{name: "Projects without an enabled key", config: new("[close.transcript.project.demo]\nagentsview_url = \"http://x\"\n"), want: true},
 		{name: "no key", config: new("[close.transcript]\nagentsview_url = \"http://x\"\n"), want: true},
 		{name: "other sections only", config: new("[tui]\nconfirm_quit = false\n"), want: true},
 		{name: "no file", want: true},
@@ -41,7 +45,7 @@ func TestCloseTranscriptOpenIsOpenOnlyWhenKatasConfigAndEnvironmentLeaveTheChoic
 			}
 			environ := append([]string{"KATA_HOME=" + home}, c.environ...)
 			if got := CloseTranscriptOpen(environ, false); got != c.want {
-				t.Errorf("CloseTranscriptOpen = %v, want %v", got, c.want)
+				t.Errorf("CloseTranscriptOpen = %v (open), want %v", got, c.want)
 			}
 		})
 	}
@@ -61,7 +65,7 @@ func TestCloseTranscriptOpenReadsTheDefaultHomeWithoutKataHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	if CloseTranscriptOpen(nil, false) {
-		t.Error("enabled = false in ~/.kata: want off")
+		t.Error("enabled = false in ~/.kata: the choice should count as decided")
 	}
 }
 
@@ -72,6 +76,7 @@ func TestWithCloseTranscriptDecidesTheVariableAfresh(t *testing.T) {
 	version := func(v string) func() string { return func() string { return v } }
 	cases := []struct {
 		name            string
+		program         string // "omp" when empty
 		env, decideFrom []string
 		kata            string
 		caseInsensitive bool
@@ -86,12 +91,16 @@ func TestWithCloseTranscriptDecidesTheVariableAfresh(t *testing.T) {
 		{name: "a blank switch is replaced", env: []string{KataSwitch + "= ", "A=1"}, decideFrom: []string{KataSwitch + "= "}, kata: "v0.24.0", want: []string{"A=1", auto}},
 		{name: "the user's switch stays and adds nothing", env: []string{CloseTranscriptEnv + "=on", KataSwitch + "=false", "A=1"}, decideFrom: []string{KataSwitch + "=false"}, kata: "v0.24.0", want: []string{KataSwitch + "=false", "A=1"}},
 		{name: "off drops it and adds nothing", env: []string{CloseTranscriptEnv + "=on", "A=1"}, decideFrom: []string{KataSwitch + "=false"}, kata: "v0.23.0", want: []string{"A=1"}},
+		{name: "another agent gets neither, and loses an inherited toggle", program: "claude", env: []string{CloseTranscriptEnv + "=on", "A=1"}, kata: "v0.24.0", want: []string{"A=1"}},
+		{name: "another agent on an older kata gets neither", program: "/usr/bin/codex", env: []string{"A=1"}, kata: "v0.23.0", want: []string{"A=1"}},
+		{name: "omp by path", program: "/opt/bin/omp", env: []string{"A=1"}, kata: "v0.24.0", want: []string{"A=1", auto}},
 		{name: "a lower-case name is the same one on Windows", env: []string{"tern_kata_close_transcript=on"}, decideFrom: []string{"kata_close_transcript_enabled=1"}, caseInsensitive: true, want: nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			program := cmp.Or(c.program, "omp")
 			decide := append([]string{"KATA_HOME=" + home}, c.decideFrom...)
-			got := WithCloseTranscript(c.env, decide, c.caseInsensitive, version(c.kata))
+			got := WithCloseTranscript(program, c.env, decide, c.caseInsensitive, version(c.kata))
 			if !slices.Equal(got, c.want) {
 				t.Fatalf("env %q, want %q", got, c.want)
 			}
@@ -102,11 +111,11 @@ func TestWithCloseTranscriptDecidesTheVariableAfresh(t *testing.T) {
 func TestWithCloseTranscriptAsksForTheVersionOnlyWhenTheChoiceIsOpen(t *testing.T) {
 	asked := false
 	ask := func() string { asked = true; return "v0.24.0" }
-	WithCloseTranscript(nil, []string{KataSwitch + "=true"}, false, ask)
+	WithCloseTranscript("omp", nil, []string{KataSwitch + "=true"}, false, ask)
 	if asked {
 		t.Error("the user's choice should not start a kata run")
 	}
-	WithCloseTranscript(nil, []string{"KATA_HOME=" + t.TempDir()}, false, ask)
+	WithCloseTranscript("omp", nil, []string{"KATA_HOME=" + t.TempDir()}, false, ask)
 	if !asked {
 		t.Error("an open choice should ask for the version")
 	}
@@ -122,4 +131,9 @@ func TestHasFlagMatchesAFlagWithOrWithoutAValue(t *testing.T) {
 	if !HasFlag(args, "--trusted-extension", "--profile") {
 		t.Error("any of several flags should match")
 	}
+}
+
+func TestWithCloseTranscriptDoesNotAskAnotherAgentForTheVersion(t *testing.T) {
+	ask := func() string { t.Error("a non-omp agent should not start a kata run"); return "v0.24.0" }
+	WithCloseTranscript("claude", nil, []string{"KATA_HOME=" + t.TempDir()}, false, ask)
 }

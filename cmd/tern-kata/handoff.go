@@ -2,11 +2,12 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
+	"os/signal"
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
@@ -17,22 +18,11 @@ import (
 	"github.com/stencil-hq/tern-sdk/go/tern"
 )
 
-func envWithout(environ []string, caseInsensitive bool, names ...string) []string {
-	env := make([]string, 0, len(environ)+2)
-	for _, entry := range environ {
-		name, _, _ := strings.Cut(entry, "=")
-		if !slices.ContainsFunc(names, func(dropped string) bool { return envname.Equal(name, dropped, caseInsensitive) }) {
-			env = append(env, entry)
-		}
-	}
-	return env
-}
-
 func childEnv(environ []string, actor string, caseInsensitive bool) []string {
 	if actor == "" {
 		return environ
 	}
-	return append(envWithout(environ, caseInsensitive, "KATA_AUTHOR"), "KATA_AUTHOR="+actor)
+	return append(envname.Without(environ, caseInsensitive, "KATA_AUTHOR"), "KATA_AUTHOR="+actor)
 }
 
 // routedEnv returns environ with the agent's kata daemon set from route: the names route.Env drops are removed (names compare
@@ -50,16 +40,25 @@ func routedEnv(environ []string, route data.AgentRoute, caseInsensitive bool) ([
 	if len(unset) == 0 {
 		return environ, nil
 	}
-	return append(envWithout(environ, caseInsensitive, unset...), set...), nil
+	return append(envname.Without(environ, caseInsensitive, unset...), set...), nil
 }
 
 // closeTranscriptEnv returns environ with the close-transcript decision made for this launch (ompext.WithCloseTranscript): when
-// kata's config and the environment leave the choice open, KATA_CLOSE_TRANSCRIPT_ENABLED=auto for a kata CLI that reads it, else
+// program is omp and kata's config and the environment leave the choice open, KATA_CLOSE_TRANSCRIPT_ENABLED=auto for a kata CLI that reads it, else
 // TERN_KATA_CLOSE_TRANSCRIPT=on, which the agent's omp extension turns into the switch with the names of its session. An
-// inherited TERN_KATA_CLOSE_TRANSCRIPT is dropped first, so only this launch decides. environ is the route's: its KATA_HOME is the
+// inherited TERN_KATA_CLOSE_TRANSCRIPT is dropped first, so only this launch decides; any other agent gets neither variable. environ is the route's: its KATA_HOME is the
 // home the agent's kata commands use. kataVersion names the kata CLI those commands run.
-func closeTranscriptEnv(environ []string, caseInsensitive bool, kataVersion func() string) []string {
-	return ompext.WithCloseTranscript(environ, environ, caseInsensitive, kataVersion)
+func closeTranscriptEnv(program string, environ []string, caseInsensitive bool, kataVersion func() string) []string {
+	return ompext.WithCloseTranscript(program, environ, environ, caseInsensitive, kataVersion)
+}
+
+// launchEnv is the environment the agent plan starts with: environ with the close-transcript decision made (closeTranscriptEnv)
+// and agentEnv applied. The kata version lookup ends on Ctrl+C, so an interrupt during it is not held back for its timeout.
+func launchEnv(plan LaunchPlan, environ []string) []string {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	withTranscript := closeTranscriptEnv(plan.Operands[0], environ, envname.CaseInsensitive, func() string { return ompext.PathKataVersion(ctx) })
+	return agentEnv(withTranscript, plan, envname.CaseInsensitive)
 }
 
 // agentEnv returns environ for the agent plan runs: KATA_AUTHOR set to plan.Actor as childEnv does (left as inherited when it is
@@ -84,7 +83,7 @@ func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string 
 		dropped = append(dropped, "KATA_OMP_LIVE_INBOX", "TERN_KATA_FORWARD_COMMENTS", "TERN_KATA_COORDINATOR", "TERN_KATA_COORDINATING")
 		block = strings.TrimSpace(envValue(environ, "TERN_PANE", caseInsensitive))
 	}
-	env := envWithout(environ, caseInsensitive, dropped...)
+	env := envname.Without(environ, caseInsensitive, dropped...)
 	if plan.Actor != "" {
 		env = append(env, "KATA_AUTHOR="+plan.Actor)
 	}
