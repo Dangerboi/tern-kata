@@ -424,12 +424,13 @@ export class Renderer {
     if (p.grow || roles(p).includes("tern-kata.fill")) el = el.flex_1();
     else if (rows > 1 && !cards) {
       const tall = n.c.reduce((h, c) => h + (c.p.hidden ? 0 : c.k === "rule" && !c.p.label ? 1 : ITEM_PX), 0);
-      el = el.h(tall > 0 ? Math.min(tall, rows * ITEM_PX) : EMPTY_PX);
+      if (tall > 0 || p.empty) el = el.h(tall > 0 ? Math.min(tall, rows * ITEM_PX) : EMPTY_PX);
     }
     if (handle) el = el.track_scroll(handle);
     if (cards) el = el.gap(6);
-    if (n.c.length === 0 && p.empty) return el.child(h_flex().p(6).text_color(t.muted).children(this.spans(p.empty, t)));
-    return el.children(n.c.filter((c) => !c.p.hidden).map((c) => (c.k === "item" ? this.item(c, t, c.id === p.selected, n) : this.node(c, t))));
+    const shown = n.c.filter((c) => !c.p.hidden);
+    if (shown.length === 0 && p.empty) return el.child(h_flex().p(6).text_color(t.muted).children(this.spans(p.empty, t)));
+    return el.children(shown.map((c) => (c.k === "item" ? this.item(c, t, c.id === p.selected, n) : this.node(c, t))));
   }
 
   /** The minimum widths of an Issue list row's cells, from its role (tern-kata.row, id<N>, ow<N>, dt<N>, no*). */
@@ -560,8 +561,8 @@ export class Renderer {
     const body = v_flex().min_h(0).gap(8).children(this.children(n, t, skip));
     panel = panel.child(fixed ? body.flex_1() : body);
     if (foot) panel = panel.child(h_flex().pt(8).border_t_1().border_color(t.border).child(this.node(foot, t)));
-    // An overlay anchored at a node (a card's More menu) opens at the press that opened it, below it or, low in the Pane, above
-    // it (the view records that press when the overlay first shows); else it is centred. The layer still covers the Pane, so a
+    // An overlay anchored at a node (a card's More menu) opens at the press that opened it, on the side of it with more room
+    // (the view records that press when the overlay first shows); else it is centred. The layer still covers the Pane, so a
     // press outside the panel is the outside press.
     const at = !p.side && typeof p.anchor === "object" && p.anchor?.node ? this.v.overlayAt.get(n.id) : null;
     let layer = div().absolute().top(0).left(0).size_full().flex();

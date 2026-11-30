@@ -20,11 +20,9 @@ const KINDS = ["col", "row", "card", "section", "text", "md", "code", "badge", "
 // in-place doc, so tern-kata.doc is not listed and the Pane sends the body as Markdown.
 const FEATURES = ["tern-kata.hidden-menu-items", "tern-kata.outside"];
 const SERVE_NAME = "tern-kata-serve";
-// A Pane that ran this long before its connection dropped reconnects at once; one that drops sooner backs off, from
-// BACKOFF_MS doubling up to BACKOFF_MAX_MS.
+// A connection that dropped after this long reconnects after BACKOFF_MS; one that drops sooner waits twice as long as the last.
 const STEADY_MS = 10000;
 const BACKOFF_MS = 1000;
-const BACKOFF_MAX_MS = 10000;
 // Serve cuts a Pane that sends nothing for a while (cmd/tern-kata/serve.go serveSilence); the heartbeat says the mod is still
 // here. A Herdr reload stops the old build's timers, so the old Pane ends without a close().
 const HEARTBEAT_MS = 15000;
@@ -141,38 +139,36 @@ export default class KataSpike extends View {
 
   async run(cx) {
     let brief = 0;
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       let ended;
-      let ran = 0;
+      let began = 0;
       try {
         const sock = await this.connect(cx);
-        const began = Date.now();
+        began = Date.now();
         ended = sock ? await this.serve(cx, sock) : "refused";
-        ran = Date.now() - began;
       } catch (e) {
         this.status = `${e?.message ?? e}`;
         ended = e?.unstarted ? "unstarted" : "dropped";
       }
-      if (ran > STEADY_MS) attempt = 0;
+      const ran = began ? Date.now() - began : 0;
       brief = ended === "dropped" && ran <= STEADY_MS ? brief + 1 : 0;
       await this.closeSocket();
       this.host = null;
       this.resetSession();
       if (ended === "dropped" && brief < BRIEF_LIMIT) {
         cx.notify();
-        await this.sleep(cx, Math.min(BACKOFF_MAX_MS, BACKOFF_MS * 2 ** Math.min(attempt, 4)));
+        await this.sleep(cx, BACKOFF_MS * 2 ** brief);
         this.status = `reconnecting (${this.status})`;
         cx.notify();
         continue;
       }
       if (ended === "quit") this.status = "tern-kata quit";
       else if (ended === "failed") this.status = `tern-kata's Pane failed: ${this.status}`;
-      else if (ended === "dropped") this.status = `tern-kata serve dropped the connection ${brief} times in a row soon after it opened (${this.status})`;
+      else if (ended === "dropped") this.status = `the connection to tern-kata serve dropped ${brief} times in a row soon after it opened (${this.status})`;
       this.status = `${this.status.replace(/[.\s]+$/, "")}. Press a key or click to open it again.`;
       cx.notify();
       await new Promise((resolve) => { this.reopen = resolve; });
       this.reopen = null;
-      attempt = -1;
       brief = 0;
     }
   }
@@ -518,9 +514,10 @@ export default class KataSpike extends View {
   }
 
   // Keys go to the Pane as pty input, as Tern sends them. While a native field has the keyboard it edits the text itself and
-  // keeps its editing chords (FIELD_CHORDS); the keys the Pane acts on around a field (Escape, Tab, other Ctrl chords, Enter in
-  // a one-line field) still go to the Pane. Copy, cut and select-all on the platform key stay with Herdr everywhere, and
-  // outside a field paste (platform+V, Ctrl+Shift+V) goes to the Pane as a bracketed paste, which is how Tern delivers one.
+  // keeps its editing chords (FIELD_CHORDS); the keys the Pane acts on around a field (Escape, Tab, other Ctrl and platform
+  // chords, Enter in a one-line field) still go to the Pane. Copy, cut and select-all on the platform key stay with Herdr
+  // everywhere, and outside a field paste (platform+V, Ctrl+Shift+V) goes to the Pane as a bracketed paste, which is how Tern
+  // delivers one.
   key(e, cx) {
     if (this.reopen) {
       this.reopen();
