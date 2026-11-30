@@ -314,15 +314,13 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 // kata v0.24 has no zone-conflict check for a cron job: a prefix's zone wins and an expression that never fires is refused,
 // in any valid Time zone field. A bad Time zone field is refused first, whatever the expression is, in the Pane's words; a
 // prefix zone that does not exist is refused next, naming the zone, and so is Local, which the card never saves. A prefixed
-// expression is then refused in kata's words, and only then by the worker's rule about a prefix that names another zone than
-// the one the card saves (blank is UTC).
+// expression is then refused in kata's words, and only then with the advice to keep the zone in the Time zone field, whether the
+// prefix agrees with that field (blank is UTC) or not: kata runs an adapter job in the prefix's zone.
 func TestJobCardRefusesABadZoneOrAPrefixedExpressionKataRefusesInKatasOrder(t *testing.T) {
 	never := func(expression string) string {
 		return `Cron expression: "` + expression + `": cron expression never fires.`
 	}
-	conflict := func(expression, zone string) string {
-		return `Cron expression: "` + expression + `": its cron expression names zone ` + zone + ` but the trigger's timezone is UTC.`
-	}
+	advice := `Cron expression: put the zone in the Time zone field, not in a TZ= prefix.`
 	zoneField := `Time zone: unknown time zone "Nowhere/Land"; use an IANA name like Europe/Berlin or UTC.`
 	localField := `Time zone: unknown time zone "Local"; use an IANA name like Europe/Berlin or UTC.`
 	badPrefix := func(expression, zone string) string {
@@ -337,8 +335,8 @@ func TestJobCardRefusesABadZoneOrAPrefixedExpressionKataRefusesInKatasOrder(t *t
 		{"CRON_TZ=UTC @none", "", never("CRON_TZ=UTC @none"), model.JobFieldCron},
 		{"TZ=Europe/Berlin @manual", "Europe/Berlin", never("TZ=Europe/Berlin @manual"), model.JobFieldCron},
 		{"CRON_TZ=Asia/Tokyo @none", "UTC", never("CRON_TZ=Asia/Tokyo @none"), model.JobFieldCron},
-		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "UTC", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo"), model.JobFieldCron},
-		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "", conflict("CRON_TZ=Asia/Tokyo 0 7 * * *", "Asia/Tokyo"), model.JobFieldCron},
+		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "UTC", advice, model.JobFieldCron},
+		{"CRON_TZ=Asia/Tokyo 0 7 * * *", "", advice, model.JobFieldCron},
 		{"CRON_TZ=UTC @none", "Nowhere/Land", zoneField, model.JobFieldZone},
 		{"0 7 * * *", "Local", localField, model.JobFieldZone},
 		{"CRON_TZ=UTC @none", "Local", localField, model.JobFieldZone},

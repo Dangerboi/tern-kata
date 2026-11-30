@@ -185,7 +185,7 @@ func (m Model) JobRows(now time.Time) []JobRow {
 	rows := make([]JobRow, len(jobs))
 	for i, job := range jobs {
 		pause := m.JobPause(job)
-		row := JobRow{Job: job, Pause: pause, State: pause.StateText(), Kind: job.Kind(), Schedule: triggerWords(job.Definition.Trigger), Profile: job.Definition.Profile, Unsupported: m.workerUnsupported(job.UID), WorkerPause: m.workerPauseWords(job.UID)}
+		row := JobRow{Job: job, Pause: pause, State: pause.StateText(), Kind: job.Kind(), Schedule: jobTriggerWords(job.Job), Profile: job.Definition.Profile, Unsupported: m.workerUnsupported(job.UID), WorkerPause: m.workerPauseWords(job.UID)}
 		if next, ok := job.NextRun(now, m.Jobs.ProjectArchived); ok && pause != PauseFailedRuns {
 			row.Next = m.Calendar.Read(next, now)
 		}
@@ -332,10 +332,9 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 	add("Worker", m.workerPauseWords(job.UID))
 	add("Set aside", m.workerUnsupported(job.UID))
 	add("Kind", job.Kind())
-	schedule := triggerWords(t)
+	schedule := jobTriggerWords(job.Job)
 	if schedule == "" && t.Kind == cronjob.TriggerCron {
-		_, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{})
-		add("Schedule", "Not a valid schedule: "+Reason(err))
+		add("Schedule", "Not a valid schedule: "+Reason(job.TriggerError()))
 	} else {
 		add("Schedule", schedule)
 	}

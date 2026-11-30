@@ -75,7 +75,7 @@ func (m Model) cronItems() []DetailItem {
 		}
 		pause := m.parentPause(job, issue)
 		items = append(items, DetailItem{Kind: RowCron, Key: "cron-jobs:" + job.UID, JobUID: job.UID,
-			Cron: CronRow{Property: cronJobsProperty, Name: job.Name, State: pause.StateText(), Schedule: triggerWords(job.Definition.Trigger)}})
+			Cron: CronRow{Property: cronJobsProperty, Name: job.Name, State: pause.StateText(), Schedule: jobTriggerWords(job.Job)}})
 	}
 	return items
 }

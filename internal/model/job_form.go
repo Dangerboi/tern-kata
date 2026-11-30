@@ -325,7 +325,7 @@ var cronJobTrigger = jobTrigger{
 		case expression == "":
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "enter 5 fields like 0 9 * * 1-5, or a descriptor like @daily.")
 		case strings.HasPrefix(expression, "TZ=") || strings.HasPrefix(expression, "CRON_TZ="):
-			return cronjob.Trigger{}, prefixedCronError(expression, zone)
+			return cronjob.Trigger{}, prefixedCronError(expression)
 		case strings.HasPrefix(expression, "@every"):
 			return cronjob.Trigger{}, fieldError(JobFieldCron, "use the Interval trigger instead of @every.")
 		}
@@ -351,19 +351,14 @@ func triggerZone(field string) (string, error) {
 
 // prefixedCronError is the refusal of an expression that opens with a TZ= or CRON_TZ= prefix, in kata's order after the Time zone
 // field's own validity: the prefix's zone, which the card never accepts as Local, and whether the expression ever fires, in
-// kata's words, which do not depend on the zone. Only then does the worker's own rule apply, which sets aside a job whose prefix
-// names another zone than the one the card saves. zone is the Time zone field's, already checked.
-func prefixedCronError(expression, zone string) error {
-	if prefix, _ := cronjob.Zone(expression, ""); prefix == localZone {
+// kata's words, which do not depend on the zone. kata runs an adapter job in the prefix's zone, so a prefix that disagrees with
+// the Time zone field is no conflict; the card still keeps the zone in its own field.
+func prefixedCronError(expression string) error {
+	if cronjob.Directive(expression) == localZone {
 		return fieldError(JobFieldCron, "%q: unknown time zone %q.", expression, localZone)
 	}
 	if _, err := cronjob.Cron(expression, "", time.Time{}); err != nil {
 		return cronExpressionError(expression, err)
-	}
-	if _, err := cronjob.Cron(expression, zone, time.Time{}); err != nil {
-		if _, conflict := errors.AsType[*cronjob.ZoneConflictError](err); conflict {
-			return fieldError(JobFieldCron, "%q: %s.", expression, err)
-		}
 	}
 	return fieldError(JobFieldCron, "put the zone in the Time zone field, not in a TZ= prefix.")
 }
@@ -739,7 +734,7 @@ func openEditJob(m Model) (Model, []Cmd) {
 	}
 	f, editable := changeJobForm(m.Jobs.ProjectID, job)
 	if !editable {
-		return refuse(m, Cannot("edit", "the job", fmt.Errorf("the card does not edit a %s job that runs %s", job.Kind(), triggerWords(job.Definition.Trigger))))
+		return refuse(m, Cannot("edit", "the job", fmt.Errorf("the card does not edit a %s job that runs %s", job.Kind(), jobTriggerWords(job.Job))))
 	}
 	m.JobForm = f
 	return m, jobChoiceCmds(m, m.Jobs.ProjectID)
@@ -909,7 +904,7 @@ func (m Model) NextRuns(job CronJob, now time.Time) (runs []string, reason strin
 	case cronjob.TriggerIssueScheduled, cronjob.TriggerIssueDeadline:
 		return nil, "unavailable: follows the Issue's date"
 	}
-	if inDaemonZone(t) {
+	if jobInDaemonZone(job.Job) {
 		return nil, "runs " + daemonZoneWords
 	}
 	if t.Kind == cronjob.TriggerOnce {

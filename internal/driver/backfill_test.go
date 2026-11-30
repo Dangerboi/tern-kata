@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -336,8 +337,11 @@ func TestSavingAPausedJobThatStaysPausedOrCatchesUpWithLatestAsksNothing(t *test
 
 // owingLocal is a Local-zone job whose parent progress stopped three days before now: the Pane cannot count its runs, only that
 // some may be owed.
-func owingLocal(uid string, catchup string) model.CronJob {
-	job := owing(uid, "open", catchup)
+func owingLocal(uid string, catchup string) model.CronJob { return owingLocalIn(uid, "open", catchup) }
+
+// owingLocalIn is owingLocal under a parent in the given state.
+func owingLocalIn(uid, parent, catchup string) model.CronJob {
+	job := owing(uid, parent, catchup)
 	job.Parent.Progress.Through = now.Add(-72 * time.Hour)
 	job.Definition.Trigger = cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 9 * * *", Timezone: "Local"}
 	return job
@@ -371,4 +375,97 @@ func TestALocalZoneJobWithNothingThatCouldBeOwedOrCatchingUpWithLatestAsksNothin
 	if out := step(t, jobsPane(t, 160, disabled(owingLocal("J2", "latest"))), key("p")); backfillOpen(out.State) {
 		t.Error("a Local job catching up with latest asked about a Backfill")
 	}
+}
+
+func TestAdailyLocalZoneJobDeliveredAMinuteAgoAsksNothing(t *testing.T) {
+	job := disabled(owingLocal("J1", "all"))
+	delivered := now.Add(-time.Minute)
+	job.Parent.Progress.Through = delivered
+	job.Definition.Trigger.Cron = strconv.Itoa(delivered.Minute()) + " " + strconv.Itoa(delivered.Hour()) + " * * *"
+	if job.MissedAtMost(now) != 0 || job.MissedUnknown(now) {
+		t.Fatalf("a daily job delivered a minute ago may owe %d runs, unknown %v", job.MissedAtMost(now), job.MissedUnknown(now))
+	}
+	if out := step(t, jobsPane(t, 160, job), key("p")); backfillOpen(out.State) {
+		t.Error("a Local job delivered a minute ago asked about a Backfill")
+	}
+}
+
+func TestReopeningAParentWithALocalZoneJobAsksWithItsCountUnknown(t *testing.T) {
+	local := owingLocalIn("J1", "closed", "all")
+	asked := pressReopen(t, closedParentPane(t, local), local)
+	if len(asked.Cmds) != 0 || !backfillOpen(asked.State) {
+		t.Fatalf("after the read: cmds %#v, card on top %v", asked.Cmds, backfillOpen(asked.State))
+	}
+	text := backfillText(t, asked.State)
+	wantText(t, "card", text, "Create the missed Issues?", "Weekly J1", "missed runs unknown", "Only the latest")
+	if strings.Contains(text, "Create 3") || strings.Contains(text, "missed 0") {
+		t.Errorf("the card states a count: %s", text)
+	}
+	latest := step(t, asked.State, key("l"))
+	save, ok := savedJob(latest.Cmds)
+	if !ok || save.UID != "J1" || save.Definition.Catchup != model.CatchupLatest {
+		t.Fatalf("only the latest sent %#v", latest.Cmds)
+	}
+	if _, reopened := sentReopen(latest.Cmds); reopened {
+		t.Fatal("reopened before the Local job was switched")
+	}
+}
+
+func TestReopeningAParentWithALocalZoneJobBesideAUTCJobSwitchesBothBeforeReopening(t *testing.T) {
+	jobs := []model.CronJob{owingLocalIn("J1", "closed", "all"), owing("J2", "closed", "all")}
+	asked := pressReopen(t, closedParentPane(t, jobs...), jobs...)
+	wantText(t, "card", backfillText(t, asked.State), "Weekly J1", "missed runs unknown", "Weekly J2", "missed 4 runs")
+	out := step(t, asked.State, key("l"))
+	for _, uid := range []string{"J1", "J2"} {
+		save, ok := savedJob(out.Cmds)
+		if !ok || save.UID != uid || save.Definition.Catchup != model.CatchupLatest {
+			t.Fatalf("write for %s: %#v", uid, out.Cmds)
+		}
+		if _, reopened := sentReopen(out.Cmds); reopened {
+			t.Fatalf("reopened before %s was switched", uid)
+		}
+		job := owing(uid, "closed", "latest")
+		job.Definition, job.DefinitionEventUID = save.Definition, "EV2"
+		out = step(t, out.State, model.JobWritten{ProjectID: 7, UID: uid, Op: model.JobReplaced, Job: &job})
+	}
+	if _, ok := sentReopen(out.Cmds); !ok || backfillOpen(out.State) {
+		t.Fatalf("after both writes: cmds %#v", out.Cmds)
+	}
+}
+
+func TestRestoringAnArchivedLocalZoneJobAloneAndBesideAUTCJobAsksWithTheLocalCountUnknown(t *testing.T) {
+	alone := step(t, archivedJobsPane(t, archived(owingLocal("J1", "all"))), key("x"))
+	if len(alone.Cmds) != 0 || !backfillOpen(alone.State) {
+		t.Fatalf("x: cmds %#v, card on top %v", alone.Cmds, backfillOpen(alone.State))
+	}
+	wantText(t, "card", backfillText(t, alone.State), "Create the missed Issues?", "Weekly J1 may have missed runs", "Only the latest")
+	latest := step(t, alone.State, key("l"))
+	if save, ok := savedJob(latest.Cmds); !ok || save.Definition.Catchup != model.CatchupLatest || len(latest.Cmds) != 1 {
+		t.Fatalf("switch to latest sent %#v", latest.Cmds)
+	}
+
+	s := archivedJobsPane(t, archived(owingLocal("J1", "all")), archived(owing("J2", "open", "all")))
+	both := step(t, s, key("x"))
+	if len(both.Cmds) != 0 || !backfillOpen(both.State) {
+		t.Fatalf("x on the Local job: cmds %#v, card on top %v", both.Cmds, backfillOpen(both.State))
+	}
+	wantText(t, "card", backfillText(t, both.State), "Weekly J1 may have missed runs")
+	s = step(t, archivedJobsPane(t, archived(owing("J2", "open", "all")), archived(owingLocal("J1", "all"))), key("x")).State
+	wantText(t, "card", backfillText(t, s), "Weekly J2 missed 4 runs")
+}
+
+func TestSavingAPausedLocalZoneJobAsEnabledThroughTheJobCardAsksAboutItsUnknownBackfillOnceItsZoneIsSavable(t *testing.T) {
+	job := disabled(owingLocal("J1", "all"))
+	s := step(t, jobsPane(t, 160, job), key("e")).State
+	s = choose(t, s, model.JobFieldEnabled, 1)
+	refused := step(t, s, key("ctrl+o"))
+	if len(refused.Cmds) != 0 || backfillOpen(refused.State) || refused.State.Model.JobForm.Err == nil {
+		t.Fatalf("saving with zone Local sent %#v, Backfill card on top %v, error %v", refused.Cmds, backfillOpen(refused.State), refused.State.Model.JobForm.Err)
+	}
+	s = set(t, s, model.JobFieldZone, "Europe/Berlin")
+	out := step(t, s, key("ctrl+o"))
+	if len(out.Cmds) != 0 || !backfillOpen(out.State) {
+		t.Fatalf("saving sent %#v, Backfill card on top %v", out.Cmds, backfillOpen(out.State))
+	}
+	wantText(t, "card", backfillText(t, out.State), "Weekly J1 missed 3 runs")
 }

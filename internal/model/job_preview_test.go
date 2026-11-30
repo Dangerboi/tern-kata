@@ -112,8 +112,8 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 		t.Errorf("a zone prefix on a valid expression: error %v, want the advice about the Time zone field", prefixed.Err)
 	}
 	conflicting := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
-	if conflicting.Err == nil || !strings.Contains(conflicting.Err.Error(), "names zone Asia/Tokyo but the trigger's timezone is UTC") {
-		t.Errorf("a prefix that conflicts with the Time zone field: error %v, want the refusal naming the prefix's zone and the field's", conflicting.Err)
+	if conflicting.Err == nil || !strings.Contains(conflicting.Err.Error(), "TZ= prefix") {
+		t.Errorf("a prefix that disagrees with the Time zone field: error %v, want the advice about the Time zone field", conflicting.Err)
 	}
 	p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "0 0 29 2 *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
 	if p.Err != nil || len(p.Runs) == 0 {
@@ -122,8 +122,7 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 }
 
 // A bad Time zone field is refused first (blank is UTC), whatever the expression. A prefixed expression is then refused in kata's
-// order: the prefix's zone, whether the expression fires, and only then the worker's rule about a prefix that names another zone
-// than the field.
+// order: the prefix's zone, whether the expression fires, and only then the card's advice to keep the zone in its own field.
 func TestThePreviewRefusesABadZoneOrAPrefixedCronExpressionInKatasOrder(t *testing.T) {
 	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct{ name, expression, zone, want, absent string }{
@@ -133,7 +132,7 @@ func TestThePreviewRefusesABadZoneOrAPrefixedCronExpressionInKatasOrder(t *testi
 		{"bad zone field before @every", "@every 5m", "Nowhere/Land", `unknown time zone "Nowhere/Land"; use an IANA name`, "Interval"},
 		{"bad prefix zone before never fires", "CRON_TZ=Nowhere/Land @none", "UTC", `unknown time zone "Nowhere/Land".`, "never fires"},
 		{"bad prefix zone gets no field advice", "CRON_TZ=Nowhere/Land 0 7 * * *", "UTC", `unknown time zone "Nowhere/Land"`, "use 5 fields"},
-		{"prefix zone conflict", "CRON_TZ=Asia/Tokyo 0 7 * * *", "", "names zone Asia/Tokyo but the trigger's timezone is UTC", ""},
+		{"prefix zone disagreeing with the field", "CRON_TZ=Asia/Tokyo 0 7 * * *", "", "put the zone in the Time zone field", ""},
 		{"Local zone field", "0 7 * * *", "Local", `unknown time zone "Local"; use an IANA name`, ""},
 		{"Local prefix zone", "CRON_TZ=Local 0 7 * * *", "UTC", `unknown time zone "Local".`, "TZ= prefix"},
 		{"Local TZ prefix zone", "TZ=Local 0 7 * * *", "UTC", `unknown time zone "Local".`, "TZ= prefix"},
