@@ -9,7 +9,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Attachments
 
 - The Config Page's Docbank row says whether Docbank answers and accepts kata's key, refuses it, answers as something other than Docbank, or is not reachable, on a kata v0.24.0 or newer default local daemon.
-  - The row adds nothing when `KATA_SERVER`, a `.kata.local.toml` pin or `active_daemon` points kata at another daemon.
+  - The row adds nothing when `KATA_SERVER` is set, a `.kata.local.toml` pin applies (including one tern-kata cannot read), or `active_daemon` names a remote or a local profile.
 
 #### Issues and Pages
 
@@ -21,9 +21,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- omp agents the Pane and the worker start attach their session when they run `kata close`, or close without a warning when they have none, through kata's `auto` close-transcript mode on a kata CLI v0.24.0 or newer.
+- omp agents that the Pane and the worker start attach their session when they run `kata close`, or close without a warning when they have none, through kata's `auto` close-transcript mode on a kata CLI v0.24.0 or newer.
   - An older kata CLI keeps the previous behaviour, and agents other than omp are left alone.
-  - Your own `KATA_CLOSE_TRANSCRIPT_ENABLED`, or an `enabled` key in kata's `[close.transcript]` or one of its Project entries, still wins.
+  - Your own `KATA_CLOSE_TRANSCRIPT_ENABLED`, or an `enabled` key in kata's `[close.transcript]` (or, on kata v0.24.0 or newer, in one of its Project entries), still wins.
 
 ### Fixed
 
