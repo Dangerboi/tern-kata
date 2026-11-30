@@ -1263,7 +1263,7 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 	// in a target (base or branch) covers the judged history below it that only touched paths of that change, though a later commit rewrote an
 	// earlier one's lines (a rebased series, a squash, a fixup folded in). An ancestor that touched a path the tip's whole change
 	// does not (work added and then reverted) is judged by itself, so the reverted work counts. A tip whose whole change is nothing
-	// proves nothing: its commits are judged one by one.
+	// proves nothing: its commits stay counted unless their own change, or another tip that covers them, is in a target.
 	hasChild := map[string]bool{}
 	for _, c := range judged {
 		for _, p := range parents[c] {
@@ -1290,8 +1290,8 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 			continue
 		}
 		// A tip covers nothing when it or any judged commit below it is a merge: a merge's second parent brings in commits no one judged
-		// as part of the series, so the change since the fork says nothing about what the series undid. Those commits are judged one by
-		// one and each merge stays counted.
+		// as part of the series, so the change since the fork says nothing about what the series undid. Those commits stay counted unless
+		// their own change, or another merge-free tip that covers them, is in a target; each merge stays counted.
 		below := judgedBelow(tip, parents)
 		if slices.ContainsFunc(below, func(c string) bool { return len(parents[c]) > 1 }) {
 			continue
