@@ -464,8 +464,9 @@ func (g *Gateway) forget(workspace string, c *Client) {
 }
 
 // refreshVersion reads the daemon's version again for c, within the connect deadline, and reports the release now held. A daemon
-// that answers with a release the Pane cannot use drops the connection, so the next call connects again and reports why; any other failure (a dial that failed, a cancelled or slow ping, a 5xx or 401) leaves the connection alone and
-// reaches the caller as the Pane shows daemon failures.
+// that answers with a release the Pane cannot use drops the connection, so the next call connects again and reports why; any other
+// failure (a dial that failed, a cancelled or slow ping, a 5xx or 401) leaves the connection alone and reaches the caller as the
+// Pane shows daemon failures.
 func (g *Gateway) refreshVersion(ctx context.Context, workspace string, c *Client) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.deadline)
 	defer cancel()

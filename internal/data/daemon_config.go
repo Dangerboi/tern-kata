@@ -41,9 +41,15 @@ var (
 	tableHeader     = regexp.MustCompile(`^\s*\[\[?\s*` + tomlKey + `(\s*\.\s*` + tomlKey + `)*\s*\]\]?\s*(#.*)?$`)
 	tomlCommentLine = regexp.MustCompile(`^\s*#`)
 	// managedKey and tokenKeyLine match a key bare, "basic" or 'literal': TOML reads "token_file" as the key token_file.
-	managedKey   = regexp.MustCompile(`^\s*(?:name|local|url|token|token_env|token_file|allow_insecure|"(?:name|local|url|token|token_env|token_file|allow_insecure)"|'(?:name|local|url|token|token_env|token_file|allow_insecure)')\s*=`)
-	tokenKeyLine = regexp.MustCompile(`^\s*(?:token|token_env|token_file|"(?:token|token_env|token_file)"|'(?:token|token_env|token_file)')\s*=`)
+	managedKey   = keyLine("name", "local", "url", "token", "token_env", "token_file", "allow_insecure")
+	tokenKeyLine = keyLine("token", "token_env", "token_file")
 )
+
+// keyLine matches a line assigning one of keys, each spelled bare, "basic" or 'literal'.
+func keyLine(keys ...string) *regexp.Regexp {
+	alt := strings.Join(keys, "|")
+	return regexp.MustCompile(`^\s*(?:` + alt + `|"(?:` + alt + `)"|'(?:` + alt + `)')\s*=`)
+}
 
 // tomlString is s as a TOML basic string. Control characters are refused by the caller, so quoting only escapes quotes and
 // backslashes.
@@ -247,6 +253,9 @@ func replaceDaemonText(path, text, old string, d DaemonSpec) (string, error) {
 // token line the line matching missed (a key spelled in a way it does not know) would otherwise stay beside the new one and win. A
 // kept token is the one the entry had.
 func checkSavedToken(path, text string, d DaemonSpec, before CatalogEntry) error {
+	if _, err := parseCatalog(path, []byte(text)); err != nil {
+		return nil // updateCatalog reports a text kata would refuse, without the file's path
+	}
 	_, saved, _, err := entryBlock(path, text, d.Name)
 	if err != nil {
 		return err
