@@ -194,7 +194,10 @@ type Model struct {
 	AttachmentCopy AttachmentCopyState
 	Dropdown       Dropdown
 	// shownSelect is the select the Pane draws open (showSelect); zero when it draws none open.
-	shownSelect    selectRef
+	shownSelect selectRef
+	// outsideGuard is set when a pointer press closed an open select menu: Tern sends that close and then the press's outside
+	// action, and the second must not close the card as well. Any other message clears it.
+	outsideGuard   bool
 	Focus          Column
 	Groups         []IssueGroup
 	Calendar       PaneCalendar
@@ -249,6 +252,14 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	}
 	if _, ok := msg.(ToggleLegendMsg); ok {
 		return toggleLegend(m), nil
+	}
+	guarded := m.outsideGuard
+	m.outsideGuard = false
+	if _, ok := msg.(OutsideMsg); ok {
+		if guarded {
+			return m, nil
+		}
+		msg = KeyMsg{Chord: "escape"}
 	}
 	if key, ok := msg.(KeyMsg); ok && m.docKeyGuarded(key) {
 		m = m.fail(deadEditNotice)

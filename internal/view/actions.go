@@ -45,6 +45,7 @@ const (
 	cardMenuAct        = "card-menu"
 	cardMenuCloseAct   = "card-menu-close"
 	showLaneAct        = "show-lane"
+	outsideAct         = "outside"
 )
 
 const (
@@ -56,6 +57,9 @@ const (
 func click(act, value string) string { return act + "=" + value }
 
 func KeyClick(chord string) string { return click(keyAct, chord) }
+
+// OutsideClick is the press outside a popup card's topmost floating node: the model treats it as Esc.
+const OutsideClick = outsideAct
 
 // LegendClick is the tap on the keys chip: it unfolds the legend or folds it again.
 func LegendClick() string { return legendAct }
@@ -160,6 +164,8 @@ func DecodeAction(id, act, value string) model.Msg {
 		return model.ToggleLegendMsg{}
 	case keyAct:
 		return model.KeyMsg{Chord: value}
+	case outsideAct:
+		return model.OutsideMsg{}
 	case clearAct:
 		return model.ButtonPressMsg{Chord: "ctrl+u"}
 	case buttonAct:

@@ -604,6 +604,13 @@ func (m Model) topEntry() (cardEntry, bool) {
 	return cardEntry{}, false
 }
 
+// OutsideMsg is a press outside the popup card on top (or outside the calendar drawn beside it). It does what Esc does there: the
+// card closes, a card with typed text asks first, and an open calendar or select menu closes alone. A press that closed a select
+// menu is already answered by that close and is dropped.
+type OutsideMsg struct{}
+
+func (OutsideMsg) msg() {}
+
 // TopCard is the one popup card that takes the keys, is drawn on top and holds the text caret: the
 // first open card in the order of cards. The help sheet covers every card, so none is on top while
 // it is open. The mode, key dispatch, the view and the Pane driver all read this one order.

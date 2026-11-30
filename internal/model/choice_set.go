@@ -263,6 +263,7 @@ func switchField(m Model, name Field, on bool) (Model, []Cmd) {
 func toggleDropdown(m Model, name Field, open bool) Model {
 	if !open {
 		if m.Dropdown.Field == name {
+			m.outsideGuard = m.Dropdown.Open
 			m.Dropdown = Dropdown{}
 		}
 		return m

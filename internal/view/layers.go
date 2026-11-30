@@ -1,10 +1,12 @@
 package view
 
 import (
+	"slices"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern-sdk/go/tern/ui"
 )
 
 // layerDraws is what draws each popup card's layer. The model's card table decides which cards exist, their order and their
@@ -39,11 +41,41 @@ var layerDraws = map[model.Card]func(model.Model, time.Time) tern.Element{
 	model.CardPicker:          func(m model.Model, _ time.Time) tern.Element { return pickerLayer(m) },
 }
 
+// topLayer draws the popup card on top, if any. A press outside its topmost floating node runs Esc there: on the card it closes
+// the card where Esc does (a card with typed text asks first), and on a calendar drawn beside the card it closes only the calendar.
 func topLayer(m model.Model, now time.Time) tern.Element {
 	if draw := layerDraws[m.TopCard()]; draw != nil {
-		return draw(m, now)
+		return withOutside(draw(m, now))
 	}
 	return nil
+}
+
+// withOutside gives the last overlay of layer, the one drawn on top, the outside action. Only that node gets it: a press on the
+// card under an open calendar is outside the calendar, and it must not also close the card.
+func withOutside(layer tern.Element) tern.Element {
+	switch layer := layer.(type) {
+	case ui.Overlay:
+		return outsideOverlay(layer)
+	case tern.Nodes:
+		for i := len(layer) - 1; i >= 0; i-- {
+			if overlay, ok := layer[i].(ui.Overlay); ok {
+				nodes := slices.Clone(layer)
+				nodes[i] = outsideOverlay(overlay)
+				return nodes
+			}
+		}
+	}
+	return layer
+}
+
+func outsideOverlay(overlay ui.Overlay) ui.Overlay {
+	actions := ui.Actions{}
+	if overlay.Actions != nil {
+		actions = *overlay.Actions
+	}
+	actions.Outside = OutsideClick
+	overlay.Actions = &actions
+	return overlay
 }
 
 const inputLeaf = "input"
