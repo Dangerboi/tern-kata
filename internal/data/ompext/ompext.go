@@ -24,6 +24,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/envname"
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // Source is tern-kata.ts: in an omp agent it names the session to `kata close` (KATA_TRANSCRIPT_AGENT and
@@ -193,11 +194,11 @@ const (
 // autoFloorReached, and v0.23.2-3-gabc as autoFloorOlder. The Project-entry decision (CloseTranscriptOpen) and the choice between
 // AutoValue and the toggling variable (WithCloseTranscript) both read it, so they agree on every version.
 func compareToAutoFloor(version string) autoFloorOrder {
-	if !semver.IsValid(version) {
+	base := kataversion.Base(version)
+	if base == "" {
 		return autoFloorUnknown
 	}
-	core := strings.TrimSuffix(strings.TrimSuffix(version, semver.Build(version)), semver.Prerelease(version))
-	if semver.Compare(core, closeTranscriptAutoFloor) < 0 {
+	if semver.Compare(base, closeTranscriptAutoFloor) < 0 {
 		return autoFloorOlder
 	}
 	return autoFloorReached
@@ -221,11 +222,7 @@ func KataCLIVersion(ctx context.Context, kata string) (version string, ran bool)
 	if json.Unmarshal(out, &answer) != nil {
 		return "", true
 	}
-	// The twin of model.Semver, which this package cannot import (an import cycle).
-	if v := "v" + strings.TrimPrefix(strings.TrimSpace(answer.Version), "v"); semver.IsValid(v) {
-		return v, true
-	}
-	return "", true
+	return kataversion.Semver(answer.Version), true
 }
 
 // PathKataVersion is the version of the `kata` on the PATH tern-kata starts the agent with, "" when there is none or it names

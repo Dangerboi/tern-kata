@@ -318,3 +318,12 @@ func TestUpdateDoesNotStopTheWorkerAfterForcingPastAPreflightThatCouldNotRun(t *
 		t.Error("the worker was stopped")
 	}
 }
+
+func TestPreflightCountsABuildAfterATagAsThatTag(t *testing.T) {
+	for version, warns := range map[string]bool{"0.23.0-3-gabc": false, "0.22.1-3-gabc": true} {
+		answer, status := preflightOf(t, daemonAt(t, version), "")
+		if status != 0 || len(answer.Refusals) != 0 || (len(answer.Warnings) == 1) != warns {
+			t.Errorf("daemon %s: status %d, answer %+v, want a warning: %t", version, status, answer, warns)
+		}
+	}
+}

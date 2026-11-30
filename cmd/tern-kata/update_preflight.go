@@ -15,6 +15,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -88,7 +89,7 @@ func preflightAnswerFor(ctx context.Context, env preflightEnv) preflightAnswer {
 		answer.Warnings = append(answer.Warnings, fmt.Sprintf("%sit did not answer within %s", uncheckedPrefix, timeout))
 	case err != nil:
 		answer.Warnings = append(answer.Warnings, uncheckedPrefix+firstLine(err.Error()))
-	case semver.Compare(version, featuresKataVersion) < 0:
+	case semver.Compare(kataversion.Base(version), featuresKataVersion) < 0:
 		answer.Warnings = append(answer.Warnings, fmt.Sprintf(
 			"this machine's kata daemon is %s: attachments and search by meaning need kata %s or newer", version, featuresKataVersion))
 	}

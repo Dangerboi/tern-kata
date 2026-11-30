@@ -362,3 +362,15 @@ func TestTheWorkerRefusesAKataV019DaemonAndNamesTheMinimum(t *testing.T) {
 		t.Fatalf("got %v, want %q", err, want)
 	}
 }
+
+func TestPingAcceptsABuildAfterTheMinimumTag(t *testing.T) {
+	d := workertest.StartKata(t)
+	d.Intercept(func(r *http.Request) bool { return r.URL.Path == "/api/v1/ping" },
+		func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": worker.MinKataVersion + "-dev"})
+		})
+	if _, err := d.Kata.Ping(context.Background()); err != nil {
+		t.Fatalf("a dev build of %s was refused: %v", worker.MinKataVersion, err)
+	}
+}

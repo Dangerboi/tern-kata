@@ -15,6 +15,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/filelock"
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
@@ -220,7 +221,7 @@ func askKataRelease(ctx context.Context, kata string) (string, bool) {
 	if !answer.UpdateAvailable {
 		return "", true
 	}
-	return model.Semver(answer.LatestVersion), true
+	return kataversion.Semver(answer.LatestVersion), true
 }
 
 // daemonVersion is the version the daemon for workspace says now, "" when it cannot be asked.

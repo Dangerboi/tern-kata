@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -146,7 +147,7 @@ func parseTernVersion(text string) (string, error) {
 	if len(fields) < 2 || fields[0] != "tern" {
 		return "", fmt.Errorf("tern --version printed %q, not `tern <version>`", strings.TrimSpace(text))
 	}
-	version := model.Semver(fields[1])
+	version := kataversion.Semver(fields[1])
 	if version == "" {
 		return "", fmt.Errorf("tern --version names %q, which is no version", fields[1])
 	}

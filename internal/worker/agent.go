@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"golang.org/x/mod/semver"
+
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // AgentResult is what omp's `--mode json` output says about a run (ADR-0009). omp prints one JSON object per line;
@@ -245,6 +248,12 @@ func agentArgs(p Profile, runDir, promptFile, resume, extension string) []string
 
 // AgentGuideFloor is the first kata daemon whose agent guide the run contract and the Pane's agent prompt follow.
 const AgentGuideFloor = "v0.24.0"
+
+// guideDaemon reports whether a daemon of this version (as Kata.Ping returns it) follows the agent guide: a build after
+// AgentGuideFloor's tag, such as v0.24.0-3-gabc, does.
+func guideDaemon(version string) bool {
+	return semver.Compare(kataversion.Base(version), AgentGuideFloor) >= 0
+}
 
 // MaxPromptBytes bounds the expanded prompt (ADR-0009).
 const MaxPromptBytes = 256 << 10

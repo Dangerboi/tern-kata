@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 const (
@@ -146,7 +148,7 @@ func (m Model) dateDay(label, text string) (string, error) {
 	}
 	if _, zone := splitDateZone(day); zone != "" {
 		if DaemonOlderThan(m.Daemon.Version, zonedDatesFloor) {
-			return "", fmt.Errorf("%s must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is %s.", label, Semver(m.Daemon.Version))
+			return "", fmt.Errorf("%s must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is %s.", label, kataversion.Semver(m.Daemon.Version))
 		}
 	}
 	return day, nil

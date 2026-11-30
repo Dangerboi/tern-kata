@@ -17,6 +17,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/cronjobclient"
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // Limits on the worker's calls (ADR-0004): at most four one-shot kata calls at once across Projects, each with a
@@ -167,7 +168,7 @@ func (k *Kata) Ping(ctx context.Context) (string, error) {
 	if !semver.IsValid(v) {
 		return "", fmt.Errorf("cannot verify kata daemon version %q; the worker requires %s or newer", r.JSON200.Version, MinKataVersion)
 	}
-	if semver.Compare(v, MinKataVersion) < 0 {
+	if semver.Compare(kataversion.Base(v), MinKataVersion) < 0 {
 		return "", &KataTooOldError{Version: r.JSON200.Version}
 	}
 	return v, nil
