@@ -19,13 +19,35 @@ const ICONS = new Set(["bell", "branch", "check", "clock", "columns", "copy", "c
 const GLYPHS = { warn: "⚠", "slash-circle": "⊘", dot: "•" };
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-// An anchored overlay's width when its size gives none, and its gap from the press that opened it, in px.
+// An anchored overlay's width when its size gives none, a context menu's least width, and their gap from the press that
+// opened them, in px.
 const MENU_WIDTH = 420;
+export const CONTEXT_MENU_WIDTH = 200;
 const PRESS_GAP = 6;
-// The least height an anchored overlay gets, in px, however close to the edge its press was.
+// The least height a panel opened at a press gets, in px, however close to the edge the press was.
 const MIN_ROOM = 120;
 // The height of a capped list's empty text (Loading…, Nothing matches), in px.
 const EMPTY_PX = 36;
+
+/**
+ * Where a panel w px wide opens at a press (window px, from the view's origin) in a view of size (window px): on the side of
+ * the press with more room, its left edge at the press ("start", a context menu) or its right edge ("end", a card's More
+ * menu), kept inside the view. spot is the absolute box to put the panel in; room is the height the panel may take there.
+ */
+export function pressSpot(at, size, w, edge) {
+  const zoom = settings().zoom || 1;
+  const x = at.x / zoom;
+  const y = at.y / zoom;
+  const width = (size?.width ?? 0) / zoom;
+  const height = (size?.height ?? 0) / zoom;
+  const left = edge === "end" ? x - w : Math.min(x, width - w);
+  const below = height - y >= y;
+  const spot = div().absolute().left(Math.max(0, left));
+  return {
+    spot: below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP)),
+    room: Math.max(MIN_ROOM, (below ? height - y : y) - PRESS_GAP),
+  };
+}
 // Issue list cell boxes, in characters (internal/view/stripes.go cellBoxCSS and view.go): the gap before a cell and the widths
 // of the fixed columns. The id, owner and date widths come in the row's role.
 const CELL_GAP = 2;
@@ -567,16 +589,9 @@ export class Renderer {
     const at = !p.side && typeof p.anchor === "object" && p.anchor?.node ? this.v.overlayAt.get(n.id) : null;
     let layer = div().absolute().top(0).left(0).size_full().flex();
     if (at) {
-      const zoom = settings().zoom || 1;
-      const x = at.x / zoom;
-      const y = at.y / zoom;
-      const height = (this.v.size?.height ?? 0) / zoom;
-      const w = typeof width === "number" ? width : MENU_WIDTH;
-      const spot = div().absolute().left(Math.max(0, x - w));
-      const below = height - y >= y; // the side with more room
       // The layer has no height for a percentage to resolve against, so the panel gets the room on its side in px.
-      const room = Math.max(MIN_ROOM, below ? height - y - PRESS_GAP : y - PRESS_GAP);
-      layer = layer.child((below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP))).child(panel.max_h(room)));
+      const { spot, room } = pressSpot(at, this.v.size, typeof width === "number" ? width : MENU_WIDTH, "end");
+      layer = layer.child(spot.child(panel.max_h(room)));
     } else {
       if (p.side === "right") layer = layer.justify_end();
       else if (p.side === "left") layer = layer.justify_start();

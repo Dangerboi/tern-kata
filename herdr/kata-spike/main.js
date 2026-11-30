@@ -6,7 +6,7 @@ import { v_flex, h_flex, ScrollHandle, InputState, Input, TextareaState, Textare
 import { exec, focused, home, nextCommand, props, readTextFile, settings, spaces, theme, checking } from "herdr";
 import { WebSocket } from "websocket";
 import { TspHost, encodeKey, utf8 } from "./tsp.js";
-import { Renderer, str, tone } from "./render.js";
+import { Renderer, str, tone, pressSpot, CONTEXT_MENU_WIDTH } from "./render.js";
 import { dropEvent } from "./logic.js";
 
 // PROTOCOL is the serve protocol this mod speaks: the endpoint file and the connection carry serve's, and a mismatch stops
@@ -42,8 +42,6 @@ const ECHO_MS = 3000;
 // Chords a native field keeps for its own editing (copy, paste, select all, undo, redo); every other Ctrl chord, Ctrl+X
 // included (the Pane binds it in the step editor), goes to the Pane, as from Tern.
 const FIELD_CHORDS = new Set(["c", "v", "a", "z", "y"]);
-// The least height a context menu gets, in px, however close to the edge its press was.
-const MENU_MIN_ROOM = 120;
 
 // serve's default endpoint file (cmd/tern-kata/serve.go defaultEndpointFile), passed to serve explicitly as well.
 function endpointPath() {
@@ -560,17 +558,17 @@ export default class KataSpike extends View {
     const rows = [];
     const entry = (en, depth) => {
       if (en === "-" || en?.sep) {
-        rows.push(div().h(1).my(3).bg(t.border));
+        rows.push(div().flex_none().h(1).my(3).bg(t.border));
         return;
       }
       if (typeof en === "object" && en?.header) {
-        rows.push(div().px(8).pt(4).text_size(11).text_color(t.dim).child(str(en.header)));
+        rows.push(div().flex_none().px(8).pt(4).text_size(11).text_color(t.dim).child(str(en.header)));
         return;
       }
       const item = typeof en === "string" ? { id: en, label: en } : en;
       if (item.hidden) return;
       const disabled = !!item.disabled;
-      let row = h_flex().id(`menu.${rows.length}`).gap(8).items_center().h(24).pl(8 + depth * 12).pr(8).rounded(5)
+      let row = h_flex().id(`menu.${rows.length}`).flex_none().gap(8).items_center().h(24).pl(8 + depth * 12).pr(8).rounded(5)
         .when(item.checked != null, (e) => e.child(div().w(12).child(item.checked ? "✓" : "")))
         .when(!!item.icon, (e) => e.child(this.renderer.icon(item.icon, t, 13)))
         .child(div().flex_1().whitespace_nowrap().text_color(item.danger ? t.ansi1 : t.foreground).child(item.label ?? item.id))
@@ -590,16 +588,11 @@ export default class KataSpike extends View {
       for (const sub of item.items ?? []) entry(sub, depth + 1);
     };
     for (const en of menu.entries) entry(en, 0);
-    // Like an anchored overlay (render.js overlay): on the side of the press with more room, at most that tall (a scroll area
-    // here would size to nothing, as an auto-height one does).
-    const zoom = settings().zoom || 1; // the press is in window px
-    const x = menu.x / zoom;
-    const y = menu.y / zoom;
-    const height = (this.size?.height ?? 0) / zoom;
-    const below = height - y >= y;
-    const spot = div().absolute().left(x);
-    return (below ? spot.top(y) : spot.bottom(Math.max(0, height - y))).child(
-      v_flex().id("menu").min_w(200).max_h(Math.max(MENU_MIN_ROOM, below ? height - y : y)).overflow_hidden()
+    // Opened at the press like an anchored overlay (render.js pressSpot), at most as tall as the room there: a scroll area
+    // would size to nothing, as an auto-height one does.
+    const { spot, room } = pressSpot(menu, this.size, CONTEXT_MENU_WIDTH, "start");
+    return spot.child(
+      v_flex().id("menu").min_w(CONTEXT_MENU_WIDTH).max_h(room).overflow_hidden()
         .p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover).text_size(12.5)
         .on_mouse_down("left", () => this.pressedInside.add("menu"))
         .children(rows));
