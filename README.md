@@ -168,7 +168,7 @@ The Pane's top bar shows a muted facts line at the right: `local · kata v0.23.0
 
 - **tern-kata vX is available**: the binary the Pane started from was replaced (`tern-kata update`, or a build copied over it). Reopen the Pane to run the new one. A build without a stamped version, such as one from `go install`, never claims this.
 - **kata daemon vX is older than kata vY**: `kata update` installed a newer kata but the local daemon still runs the old one. The Menu entry restarts the daemon after asking, as setting up search by meaning does; a remote daemon is restarted on its own machine.
-- **kata vX is available**: a newer kata release exists; run `kata update`. The Pane asks `kata update --check` at most once an hour per machine (the time is kept in `kata-release-check.json` in tern-kata's config folder, so other Panes and restarts don't ask again), and a failed check is silent and counts. `TERN_KATA_NO_UPDATE_CHECK` turns this check off too. The Pane never checks for tern-kata releases; that is the window plugin's release check above.
+- **kata vX is available**: a newer kata release exists; run `kata update`. kata versions compare by release: a pre-release or a build after a tag counts as that release. The Pane asks `kata update --check` at most once an hour per machine (the time is kept in `kata-release-check.json` in tern-kata's config folder, so other Panes and restarts don't ask again), and a failed check is silent and counts. `TERN_KATA_NO_UPDATE_CHECK` turns this check off too. The Pane never checks for tern-kata releases; that is the window plugin's release check above.
 
 ### What's new
 

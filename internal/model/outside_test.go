@@ -335,12 +335,13 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 		open  func() model.Model
 		state func(model.Model) any
 		card  model.Card
+		mode  model.Mode // the question's mode, when the card has one
 	}{
-		"worker restart":        {open: restart, state: func(m model.Model) any { return m.WorkerCard }, card: model.CardWorker},
-		"worker stop":           {open: worker(func(m *model.Model) { m.WorkerCard.AskOff = true }), state: func(m model.Model) any { return m.WorkerCard.AskOff }, card: model.CardWorker},
-		"agent stop":            {open: agent(local(), "x"), state: agentState, card: model.CardAgent},
-		"agent forget":          {open: agent(remote(), "f"), state: agentState, card: model.CardAgent},
-		"agent worktree remove": {open: worktreeAsk, state: agentState, card: model.CardAgent},
+		"worker restart":        {open: restart, state: func(m model.Model) any { return m.WorkerCard }, card: model.CardWorker, mode: model.ModeWorkerRestart},
+		"worker stop":           {open: worker(func(m *model.Model) { m.WorkerCard.AskOff = true }), state: func(m model.Model) any { return m.WorkerCard.AskOff }, card: model.CardWorker, mode: model.ModeWorkerOff},
+		"agent stop":            {open: agent(local(), "x"), state: agentState, card: model.CardAgent, mode: model.ModeAgentCardStop},
+		"agent forget":          {open: agent(remote(), "f"), state: agentState, card: model.CardAgent, mode: model.ModeAgentCardForget},
+		"agent worktree remove": {open: worktreeAsk, state: agentState, card: model.CardAgent, mode: model.ModeAgentCardWorktreeRemove},
 		"recurrence stop": {open: func() model.Model {
 			m, _ := model.Update(openRecurrenceCard(recurring("FREQ=DAILY;INTERVAL=1")), model.KeyMsg{Chord: "ctrl+x"})
 			return m
@@ -364,6 +365,9 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 			if m.TopCard() != c.card {
 				t.Fatalf("top card %v, want %v", m.TopCard(), c.card)
 			}
+			if c.mode != "" && m.CurrentMode() != c.mode {
+				t.Fatalf("mode %s, want the question's %s", m.CurrentMode(), c.mode)
+			}
 			esc, _ := updated(m, model.KeyMsg{Chord: "escape"})
 			out := outside(m)
 			if out.TopCard() != esc.TopCard() || !reflect.DeepEqual(c.state(out), c.state(esc)) {
@@ -378,7 +382,17 @@ func TestOutsideOnAQuestionCardDoesWhatEscDoes(t *testing.T) {
 
 // The Move card is in its question only with a chosen target, which is input Esc would drop, so the click does nothing.
 func TestOutsideOnTheMoveConfirmWithAChosenTargetDoesNothing(t *testing.T) {
-	m := model.Model{Cols: 160, MoveProject: model.MoveProjectState{Open: true, UID: "i1", ShortID: "a1", Target: model.Project{UID: "p2", Name: "other"}}}
+	m := cardModel()
+	m.Cols = 160
+	m.Snapshot.Catalog = []model.CatalogProject{{Project: model.Project{ID: 8, UID: "p2", Name: "other"}}}
+	m, _ = updated(m, model.KeyMsg{Chord: "shift+m"})
+	if m.CurrentMode() != model.ModeMoveProject {
+		t.Fatalf("mode %s, want the move card's project list", m.CurrentMode())
+	}
+	m, _ = updated(m, model.MoveTargetSelected{Key: "p2"}, model.ProjectMoveAnswer{UID: m.MoveProject.UID, ToProjectUID: "p2", DryRun: true})
+	if m.MoveProject.Sending || !m.MoveProject.Previewed {
+		t.Fatalf("move state %+v, want the preview answered", m.MoveProject)
+	}
 	if m.CurrentMode() != model.ModeMoveConfirm {
 		t.Fatalf("mode %s, want the move question", m.CurrentMode())
 	}
