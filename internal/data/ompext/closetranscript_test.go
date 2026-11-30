@@ -120,6 +120,8 @@ func TestWithCloseTranscriptDecidesTheVariableAfresh(t *testing.T) {
 		{name: "another agent keeps a user's switch without the marker", program: "claude", env: []string{KataSwitch + "=auto", "A=1"}, want: []string{KataSwitch + "=auto", "A=1"}},
 		{name: "omp keeps the names", env: []string{"KATA_TRANSCRIPT_AGENT=omp", "KATA_TRANSCRIPT_SESSION_ID=abc"}, kata: "v0.24.0", want: []string{"KATA_TRANSCRIPT_AGENT=omp", "KATA_TRANSCRIPT_SESSION_ID=abc", auto, autoMark}},
 		{name: "Windows names compare case-insensitively for the session names", program: "claude", env: []string{"kata_transcript_agent=omp", "Kata_Transcript_Session_Id=abc"}, caseInsensitive: true, want: nil},
+		{name: "a lower-case marked switch is dropped on Windows", program: "claude", env: []string{"kata_close_transcript_enabled=auto", "A=1"}, decideFrom: []string{"tern_kata_close_transcript=auto", "kata_close_transcript_enabled=auto"}, caseInsensitive: true, want: []string{"A=1"}},
+		{name: "omp decides afresh from a lower-case marked switch on Windows", env: []string{"kata_close_transcript_enabled=true", "A=1"}, decideFrom: []string{"tern_kata_close_transcript=on", "kata_close_transcript_enabled=true"}, caseInsensitive: true, kata: "v0.23.0", want: []string{"A=1", on}},
 		{name: "omp by path", program: "/opt/bin/omp", env: []string{"A=1"}, kata: "v0.24.0", want: []string{"A=1", auto, autoMark}},
 		{name: "a lower-case name is the same one on Windows", env: []string{"tern_kata_close_transcript=on"}, decideFrom: []string{"kata_close_transcript_enabled=1"}, caseInsensitive: true, want: nil},
 	}

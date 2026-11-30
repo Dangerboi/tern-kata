@@ -173,7 +173,7 @@ func CloseTranscriptOpen(environ []string, caseInsensitive bool, kataVersion fun
 	}
 	for _, project := range doc.Close.Transcript.Project {
 		if project.Enabled != nil {
-			return compareToAutoFloor(kataVersion()) == versionOlder
+			return compareToAutoFloor(kataVersion()) == autoFloorOlder
 		}
 	}
 	return true
@@ -183,24 +183,24 @@ func CloseTranscriptOpen(environ []string, caseInsensitive bool, kataVersion fun
 type autoFloorOrder int
 
 const (
-	versionUnknown autoFloorOrder = iota // not a version (empty or unparsable)
-	versionOlder                         // a release before closeTranscriptAutoFloor
-	versionReady                         // closeTranscriptAutoFloor or later, as a release, pre-release or build
+	autoFloorUnknown autoFloorOrder = iota // not a version (empty or unparsable)
+	autoFloorOlder                         // a release before closeTranscriptAutoFloor
+	autoFloorReached                       // closeTranscriptAutoFloor or later, as a release, pre-release or build
 )
 
 // compareToAutoFloor places version against closeTranscriptAutoFloor by its base version alone, pre-release and build parts
 // stripped, so v0.24.0-rc.1 and a build after the release (v0.24.0-7-gf6d2aaeb, kata's `git describe`) both count as
-// versionReady, and v0.23.2-3-gabc as versionOlder. The Project-entry decision (CloseTranscriptOpen) and the choice between
+// autoFloorReached, and v0.23.2-3-gabc as autoFloorOlder. The Project-entry decision (CloseTranscriptOpen) and the choice between
 // AutoValue and the toggling variable (WithCloseTranscript) both read it, so they agree on every version.
 func compareToAutoFloor(version string) autoFloorOrder {
 	if !semver.IsValid(version) {
-		return versionUnknown
+		return autoFloorUnknown
 	}
 	core := strings.TrimSuffix(strings.TrimSuffix(version, semver.Build(version)), semver.Prerelease(version))
 	if semver.Compare(core, closeTranscriptAutoFloor) < 0 {
-		return versionOlder
+		return autoFloorOlder
 	}
-	return versionReady
+	return autoFloorReached
 }
 
 // KataCLIVersion is the version `kata version --json` of the kata at path names, "" when it names none; ran is false when the
@@ -271,7 +271,7 @@ func WithCloseTranscript(program string, env, decideFrom []string, caseInsensiti
 	if !CloseTranscriptOpen(decideFrom, caseInsensitive, once) {
 		return out
 	}
-	if compareToAutoFloor(once()) == versionReady {
+	if compareToAutoFloor(once()) == autoFloorReached {
 		return append(envname.Without(out, caseInsensitive, KataSwitch), KataSwitch+"="+AutoValue, CloseTranscriptEnv+"="+AutoValue)
 	}
 	return append(out, CloseTranscriptEnv+"="+CloseTranscriptOnValue)
