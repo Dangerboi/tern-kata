@@ -40,7 +40,7 @@ func (a Auto) Find(ctx context.Context, req Request) (Result, bool) {
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
 			// A start in an ovnfs checkout needs the ovnfs that can land it, as making one does.
 			if err := a.Ovnfs.supported(ctx); err != nil {
-				found.Refusal = adviseOvnfs(err, true).Error()
+				found.Refusal = updateOvnfsAdvice(err).Error()
 			}
 			return a.Ovnfs.nested(ctx, found), true
 		}
@@ -77,10 +77,7 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 			if err := a.Ovnfs.supported(ctx); err != nil {
 				// This start needs no ovnfs, only the Issue's existing checkout does: the refusal is this Issue's, and a CheckoutError
 				// would pause a whole Team whose next Issue starts in git.
-				if _, old := errors.AsType[oldOvnfsError](err); old {
-					err = fmt.Errorf("%w: update ovnfs", err)
-				}
-				return Result{}, fmt.Errorf("the Issue's ovnfs checkout cannot be used: %w", err)
+				return Result{}, fmt.Errorf("the Issue's ovnfs checkout cannot be used: %w", updateOvnfsAdvice(err))
 			}
 			made, err = a.adopt(ctx, req, found)
 		} else {

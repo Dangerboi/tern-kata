@@ -1212,8 +1212,8 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 //
 // The git calls are bounded: four fixed ones (reflog, HEAD, branch, rev-list), then per tip of the judged commits and per target at
 // most three (merge-base, changed paths, comparison), and per judged commit that no covered tip covers one more (its changed paths)
-// plus a comparison per target. The changed paths of a pair of commits are asked once, though two targets with one fork, or an
-// ancestor and the judgement of it, ask again; a tip of a single commit whose fork is its parent has its judgement made by then and
+// plus a comparison per target; and, per ancestor of a covered tip, one changed-paths call. The changed paths of a pair of commits are
+// asked once: two targets with one fork, or an ancestor and the judgement of it, find the cache answering; a tip of a single commit whose fork is its parent has its judgement made by then and
 // asks nothing more. A comparison takes one more call per 256 paths. Status calls this under the worktree lock, so the work is not
 // repeated per question.
 func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int, error) {

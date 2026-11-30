@@ -105,14 +105,37 @@ func TestADetachedCommitOfMoreFilesThanOneComparisonHoldsIsRefusedWhenMainDiffer
 	removalRefusedFor(t, lookup, "1")
 }
 
-func TestALaterChangeOnMainKeepsTheWorktreeOnlyWhenTheBranchLacksTheContentToo(t *testing.T) {
-	repo, made, lookup := detachedFixture(t)
+// laterChangeFixture leaves a worktree detached on a commit A of x=1 that nothing but the worktree keeps; the Issue's branch holds the
+// same change as a cherry-pick of A (a different commit), main has it by a fast-forward to the branch, and main then sets x=2.
+func laterChangeFixture(t *testing.T) (repo string, made Result, lookup Lookup, branch string) {
+	t.Helper()
+	repo, made, lookup = detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
 	write(t, filepath.Join(made.Path, "x.txt"), "x=1\n")
 	gitIn(t, made.Path, "add", "x.txt")
 	gitIn(t, made.Path, "commit", "-q", "-m", "A")
+	detached := gitIn(t, made.Path, "rev-parse", "HEAD")
+	gitIn(t, made.Path, "checkout", "-q", made.Branch)
+	gitIn(t, made.Path, "cherry-pick", "-x", detached)
+	return repo, made, lookup, detached
+}
+
+func TestALaterChangeOnMainLeavesADetachedCommitRemovableWhenTheBranchHoldsItsContent(t *testing.T) {
+	repo, made, lookup, detached := laterChangeFixture(t)
 	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
 	write(t, filepath.Join(repo, "x.txt"), "x=2\n")
 	gitIn(t, repo, "commit", "-q", "-a", "-m", "later")
-	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", detached)
 	removable(t, made, lookup)
+}
+
+func TestALaterChangeOnMainKeepsADetachedCommitWhenTheBranchChangedTheContentToo(t *testing.T) {
+	repo, made, lookup, detached := laterChangeFixture(t)
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	write(t, filepath.Join(repo, "x.txt"), "x=2\n")
+	gitIn(t, repo, "commit", "-q", "-a", "-m", "later")
+	write(t, filepath.Join(made.Path, "x.txt"), "x=3\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "-m", "branch changes it too")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", detached)
+	removalRefusedFor(t, lookup, "1")
 }
