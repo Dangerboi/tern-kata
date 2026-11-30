@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -27,10 +26,9 @@ type DaemonSpec struct {
 	AllowInsecure bool
 	// KeepToken leaves the entry's token lines (token, token_env and token_file) as they are, for an edit that does not retype the secret.
 	KeepToken bool
-	// KeepTokenFile, with KeepToken, requires the entry to hold a token_file when the file is rewritten: the card chose to keep a token file
-	// it saw when it opened, and another writer may have replaced it since. A rewrite that finds none is refused, so no other token is kept
-	// under that choice.
-	KeepTokenFile bool
+	// OpenedTokenSig, with KeepToken, is the entry's TokenSig as the card saw it when it opened. A rewrite that finds another token
+	// (a kind added, replaced or removed, or a token_file pointing elsewhere) is refused, so only the token the card showed is kept.
+	OpenedTokenSig string
 }
 
 // tomlKey is one key of a table header: bare, "basic" or 'literal'.
@@ -44,7 +42,6 @@ var (
 	tomlCommentLine = regexp.MustCompile(`^\s*#`)
 	managedKey      = regexp.MustCompile(`^\s*(name|local|url|token|token_env|token_file|allow_insecure)\s*=`)
 	tokenKeyLine    = regexp.MustCompile(`^\s*(token|token_env|token_file)\s*=`)
-	tokenFileLine   = regexp.MustCompile(`^\s*token_file\s*=`)
 )
 
 // tomlString is s as a TOML basic string. Control characters are refused by the caller, so quoting only escapes quotes and
@@ -186,19 +183,19 @@ func joinLines(lines []string) string {
 }
 
 // entryBlock is the block of the entry called name, from the order the decoded catalog lists the entries in.
-func entryBlock(path, text, name string) (block, []string, error) {
+func entryBlock(path, text, name string) (block, CatalogEntry, []string, error) {
 	cat, err := parseCatalog(path, []byte(text))
 	if err != nil {
-		return block{}, nil, err
+		return block{}, CatalogEntry{}, nil, err
 	}
 	lines := splitLines(text)
 	blocks := daemonBlocks(lines)
 	for i, e := range cat.Daemons {
 		if e.Name == name && i < len(blocks) {
-			return blocks[i], lines, nil
+			return blocks[i], e, lines, nil
 		}
 	}
-	return block{}, nil, fmt.Errorf("daemon %q is not in the daemon catalog", name)
+	return block{}, CatalogEntry{}, nil, fmt.Errorf("daemon %q is not in the daemon catalog", name)
 }
 
 // addDaemonText is text with the entry appended as a new [[daemon]] table after a blank line.
@@ -215,12 +212,12 @@ func addDaemonText(text string, d DaemonSpec) string {
 // replaceDaemonText is text with the managed keys of the entry called old replaced by d's. Comments, home, instance_uid and any
 // other line of the entry stay, and so does the entry's token when d.KeepToken.
 func replaceDaemonText(path, text, old string, d DaemonSpec) (string, error) {
-	b, lines, err := entryBlock(path, text, old)
+	b, entry, lines, err := entryBlock(path, text, old)
 	if err != nil {
 		return "", err
 	}
-	if d.KeepToken && d.KeepTokenFile && !slices.ContainsFunc(lines[b.start:b.end], tokenFileLine.MatchString) {
-		return "", errors.New("the entry no longer has a token file: another writer changed its token; open the card again")
+	if d.KeepToken && entry.TokenSig() != d.OpenedTokenSig {
+		return "", errors.New("the entry's token changed since the card opened: another writer changed it; open the card again")
 	}
 	kept := make([]string, 0, b.end-b.start)
 	for _, line := range lines[b.start:b.end] {
@@ -243,7 +240,7 @@ func replaceDaemonText(path, text, old string, d DaemonSpec) (string, error) {
 
 // removeDaemonText is text without the entry called name: its header, its comments and its keys.
 func removeDaemonText(path, text, name string) (string, error) {
-	b, lines, err := entryBlock(path, text, name)
+	b, _, lines, err := entryBlock(path, text, name)
 	if err != nil {
 		return "", err
 	}

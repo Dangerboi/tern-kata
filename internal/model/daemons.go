@@ -22,6 +22,8 @@ type DaemonEntry struct {
 	InlineToken   bool
 	// TokenFile says its token is in a file its token_file names; the card keeps the line and the path is never read into the Pane.
 	TokenFile bool
+	// TokenSig is an opaque digest of the entry's token keys, which a save compares with the file's to refuse keeping a token the card never showed.
+	TokenSig string
 }
 
 // LoadDaemons asks for the catalog. Request numbers the asks: an answer to an older one is dropped. Workspace is the one whose

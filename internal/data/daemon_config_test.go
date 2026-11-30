@@ -97,9 +97,20 @@ func TestEditingChangesOnlyTheEntrysKeysAndKeepsItsComments(t *testing.T) {
 	}
 }
 
+// openedWith is the token digest the card carries for the entry called name in text.
+func openedWith(t *testing.T, text, name string) string {
+	t.Helper()
+	cat, err := parseCatalog("config.toml", []byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := cat.Entry(name)
+	return e.TokenSig()
+}
+
 func TestEditingWithKeepTokenLeavesTheTokenLines(t *testing.T) {
 	path := configHome(t, sampleConfig)
-	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, AllowInsecure: true}); err != nil {
+	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, OpenedTokenSig: openedWith(t, sampleConfig, "lab"), AllowInsecure: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := configText(t, path); !strings.Contains(got, `token_env = "LAB_TOKEN"`) || strings.Count(got, "token_env") != 1 {
@@ -107,28 +118,48 @@ func TestEditingWithKeepTokenLeavesTheTokenLines(t *testing.T) {
 	}
 }
 
-// A File save finds the entry's token as the file holds it when the save runs: a token_file another writer replaced with another
-// kind is not kept under the File choice, and the file stays as it was.
-func TestKeepingATokenFileIsRefusedWhenTheFileNoLongerHoldsOne(t *testing.T) {
-	for name, text := range map[string]string{
-		"an inline token":         "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken = \"s3cret\"\n",
-		"an environment variable": "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken_env = \"LAB_TOKEN\"\n",
-		"no token":                "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n",
+// Every keep path compares the token the file holds when the save runs with the one the card opened with: a kind replaced, added
+// beside it, removed, or a token_file pointing at another file is refused, and the file stays as it was.
+func TestKeepingATokenIsRefusedWhenTheFilesTokenIsNotTheOneTheCardOpenedWith(t *testing.T) {
+	const head = "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n"
+	file := head + "token_file = \"/home/u/lab-token\"\n"
+	for name, tc := range map[string]struct{ opened, now string }{
+		"file replaced by an inline token":      {file, head + "token = \"s3cret\"\n"},
+		"file replaced by an environment name":  {file, head + "token_env = \"LAB_TOKEN\"\n"},
+		"file removed":                          {file, head},
+		"an inline token added beside the file": {file, file + "token = \"s3cret\"\n"},
+		"an env name added beside the file":     {file, file + "token_env = \"LAB_TOKEN\"\n"},
+		"file pointed at another path":          {file, head + "token_file = \"/home/u/other\"\n"},
+		"inline token changed":                  {head + "token = \"a\"\n", head + "token = \"b\"\n"},
+		"a token added to an entry without one": {head, head + "token = \"s3cret\"\n"},
+		"a quoted key replaced by another kind": {head + "\"token_file\" = \"/p\"\n", head + "token_env = \"LAB_TOKEN\"\n"},
 	} {
-		path := configHome(t, text)
-		err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, KeepTokenFile: true})
-		if err == nil || !strings.Contains(err.Error(), "no longer has a token file") {
-			t.Errorf("%s: error %v, want the refusal naming the missing token file", name, err)
+		path := configHome(t, tc.now)
+		err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, OpenedTokenSig: openedWith(t, tc.opened, "lab")})
+		if err == nil || !strings.Contains(err.Error(), "token changed since the card opened") {
+			t.Errorf("%s: error %v, want the refusal naming the changed token", name, err)
 		}
-		if got := configText(t, path); got != text {
+		if got := configText(t, path); got != tc.now {
 			t.Errorf("%s: a refused save changed the file:\n%s", name, got)
 		}
 	}
 }
 
+// A token_file under a quoted key is the entry's token file to the card, so keeping it is not refused.
+func TestKeepingATokenFileUnderAQuotedKeyIsAccepted(t *testing.T) {
+	text := "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n\"token_file\" = \"/p\"\n"
+	path := configHome(t, text)
+	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, OpenedTokenSig: openedWith(t, text, "lab")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := configText(t, path); !strings.Contains(got, `"token_file" = "/p"`) || !strings.Contains(got, "https://lab.example:7474") {
+		t.Errorf("the quoted token_file line was not kept:\n%s", got)
+	}
+}
+
 func TestEditingWithKeepTokenLeavesATokenFileLine(t *testing.T) {
 	path := configHome(t, "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken_file = \"/home/u/lab-token\"\n")
-	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true}); err != nil {
+	if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example:7474", KeepToken: true, OpenedTokenSig: openedWith(t, "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\ntoken_file = \"/home/u/lab-token\"\n", "lab")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := configText(t, path); !strings.Contains(got, `token_file = "/home/u/lab-token"`) || !strings.Contains(got, "https://lab.example:7474") {

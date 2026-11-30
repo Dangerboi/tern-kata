@@ -66,6 +66,8 @@ type DaemonFormState struct {
 	Old      string
 	Current  bool
 	HadToken string
+	// TokenSig is the digest of the token keys the entry had when the card opened.
+	TokenSig string
 }
 
 // Editing says the card changes an entry that exists.
@@ -235,8 +237,8 @@ type SaveDaemonCmd struct {
 	Local, AllowInsecure bool
 	TokenEnv, Token      string
 	KeepToken            bool
-	// KeepTokenFile says the kept token is the entry's token_file: the save is refused when the file no longer holds one.
-	KeepTokenFile bool
+	// OpenedTokenSig is the entry's token digest as the card saw it; with KeepToken the save is refused when the file's differs.
+	OpenedTokenSig string
 }
 
 func (SaveDaemonCmd) cmd() {}
@@ -298,7 +300,7 @@ func editDaemonForm(m Model) (Model, []Cmd) {
 	case entry.TokenEnv != "":
 		v.Auth, v.Secret, had = AuthEnv, entry.TokenEnv, AuthEnv
 	}
-	m.DaemonForm = DaemonFormState{formCard: formCard{Open: true, Field: DaemonName}, Values: v, Old: entry.Name, Current: entry.Current, HadToken: had}
+	m.DaemonForm = DaemonFormState{formCard: formCard{Open: true, Field: DaemonName}, Values: v, Old: entry.Name, Current: entry.Current, HadToken: had, TokenSig: entry.TokenSig}
 	return m, nil
 }
 
@@ -319,7 +321,7 @@ func askRemoveDaemon(m Model) (Model, []Cmd) {
 func (m Model) daemonRequest() (SaveDaemonCmd, error) {
 	f := m.DaemonForm
 	v := f.Values
-	cmd := SaveDaemonCmd{Old: f.Old, Name: strings.TrimSpace(v.Name), Local: v.Where == WhereLocal}
+	cmd := SaveDaemonCmd{Old: f.Old, Name: strings.TrimSpace(v.Name), Local: v.Where == WhereLocal, OpenedTokenSig: f.TokenSig}
 	if cmd.Name == "" {
 		return cmd, errors.New("the name is required")
 	}
@@ -344,7 +346,7 @@ func (m Model) daemonRequest() (SaveDaemonCmd, error) {
 	secret := strings.TrimSpace(v.Secret)
 	switch v.Auth {
 	case AuthFile:
-		cmd.KeepToken, cmd.KeepTokenFile = true, true
+		cmd.KeepToken = true
 	case AuthEnv:
 		if secret == "" {
 			return cmd, errors.New("name the variable that holds the token")
@@ -429,7 +431,10 @@ func updateDaemonWrites(m Model, msg Msg) (Model, []Cmd, bool) {
 		}
 		if msg.Err != nil {
 			f.Saving, f.Err = false, cardFailure("save", "the daemon", msg.Err)
-			return m, nil, true
+			// The file may have changed under the card (a refused keep of a token another writer replaced): read it again so
+			// opening the card anew shows it as it is, with the cursor kept on the entry.
+			next, cmds := reloadDaemons(m, f.Old)
+			return next, cmds, true
 		}
 		m.DaemonForm = DaemonFormState{}
 		next, cmds := reloadDaemons(m.say("Saved "+msg.Name+"."), msg.Name)
