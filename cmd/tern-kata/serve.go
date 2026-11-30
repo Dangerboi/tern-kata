@@ -3,8 +3,9 @@ package main
 // tern-kata serve runs Panes for a client that is not Tern: a Herdr mod connects over a websocket on 127.0.0.1 and speaks
 // TSP to the Pane, as Tern does over a pty, so the model, view and driver run unchanged.
 //
-// Wire: every binary message from the server is pty output (TSP messages, mode sequences). Every message from the client starts
-// with a tag byte: 'i' and pty input after it (TSP replies and events, key bytes), or 'r' and the Pane's rows in decimal.
+// Wire: every binary message from the server is pty output (TSP messages, mode sequences); one text message before a cut names
+// why the Pane failed. Every message from the client starts with a tag byte: 'i' and pty input after it (TSP replies and
+// events, key bytes), 'r' and the Pane's rows in decimal, or 'p' alone, the heartbeat (serveSilence).
 
 import (
 	"context"
@@ -45,8 +46,9 @@ endpoint file; the default is ~/.cache/tern-kata/serve.json.
 // second; a mod answers from a script that may still be loading when the socket opens, so it gets longer.
 const serveHelloTimeout = 10 * time.Second
 
-// serveFailTimeout bounds the message that tells a client why its Pane failed, and the close handshake after a quit.
-const serveFailTimeout = 2 * time.Second
+// serveEndTimeout bounds the last write to a client: the message that tells it why its Pane failed, or the close frame after a
+// quit.
+const serveEndTimeout = 2 * time.Second
 
 // serveSilence is how long a client may send nothing before serve takes it for gone. A client sends a heartbeat ('p') well
 // within it: a Herdr reload stops the old build's timers without closing its socket, so the old Pane ends here.
@@ -258,23 +260,23 @@ func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd str
 // endConnection ends a connection the Pane did not end with its surface close: with the reason first when the Pane failed,
 // or with a bare cut when serve stopped, whatever error the stop caused.
 func endConnection(ctx context.Context, ws *websocket.Conn, err error) {
-	if err != nil && ctx.Err() == nil && ws.SetWriteDeadline(time.Now().Add(serveFailTimeout)) == nil {
+	if err != nil && ctx.Err() == nil && ws.SetWriteDeadline(time.Now().Add(serveEndTimeout)) == nil {
 		websocket.Message.Send(ws, strings.ToValidUTF8(err.Error(), "\uFFFD")) //nolint:errcheck // best effort: the cut below is what the client acts on
 	}
 	cutConnection(ws)
 }
 
-// cutConnection ends the connection without a close handshake: the deadline first, because a close waits on a write blocked
-// on a client that stopped reading, and the deadline ends that write.
+// cutConnection ends the connection without a close frame: the deadline first, because a close waits on a write blocked on a
+// client that stopped reading, and the deadline ends that write.
 func cutConnection(ws *websocket.Conn) {
 	ws.SetDeadline(time.Now()) //nolint:errcheck // the close below ends the connection either way
 	ws.Close()
 }
 
-// closeConnection closes the connection with its handshake, which a client that stopped reading holds up for serveFailTimeout
-// at most.
+// closeConnection sends the close frame and closes the connection; a client that stopped reading holds it up for
+// serveEndTimeout at most.
 func closeConnection(ws *websocket.Conn) {
-	ws.SetDeadline(time.Now().Add(serveFailTimeout)) //nolint:errcheck // the close below ends the connection either way
+	ws.SetDeadline(time.Now().Add(serveEndTimeout)) //nolint:errcheck // the close below ends the connection either way
 	ws.Close()
 }
 

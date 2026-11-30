@@ -22,10 +22,10 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 // An anchored overlay's width when its size gives none, and its gap from the press that opened it, in px.
 const MENU_WIDTH = 420;
 const PRESS_GAP = 6;
-// An anchored overlay opens above its press when the press is below this fraction of the Pane's height.
-const LOW_PRESS = 0.6;
 // The least height an anchored overlay gets, in px, however close to the edge its press was.
 const MIN_ROOM = 120;
+// The height of a capped list's empty text (Loading…, Nothing matches), in px.
+const EMPTY_PX = 36;
 // Issue list cell boxes, in characters (internal/view/stripes.go cellBoxCSS and view.go): the gap before a cell and the widths
 // of the fixed columns. The id, owner and date widths come in the row's role.
 const CELL_GAP = 2;
@@ -418,12 +418,13 @@ export class Renderer {
     const cards = n.c.some((c) => c.k === "card");
     let el = this.box(v_flex().id(n.id).min_h(0).overflow_y_scrollbar(), { ...p, max: undefined });
     // A list capped at some rows (max.lines, one per item) gets that height outright: a scroll area that sizes to its
-    // content lays out at zero.
-    const rows = typeof p.max === "number" ? p.max : p.max?.lines;
+    // content lays out at zero. An empty one keeps room for its empty text. A number in max is a fraction of the window
+    // (MaxFrac), which only lists that fill use.
+    const rows = p.max?.lines;
     if (p.grow || roles(p).includes("tern-kata.fill")) el = el.flex_1();
     else if (rows > 1 && !cards) {
       const tall = n.c.reduce((h, c) => h + (c.p.hidden ? 0 : c.k === "rule" && !c.p.label ? 1 : ITEM_PX), 0);
-      if (tall > 0) el = el.h(Math.min(tall, rows * ITEM_PX)); // an empty list shows its empty text at its own height
+      el = el.h(tall > 0 ? Math.min(tall, rows * ITEM_PX) : EMPTY_PX);
     }
     if (handle) el = el.track_scroll(handle);
     if (cards) el = el.gap(6);
@@ -571,7 +572,7 @@ export class Renderer {
       const height = (this.v.size?.height ?? 0) / zoom;
       const w = typeof width === "number" ? width : MENU_WIDTH;
       const spot = div().absolute().left(Math.max(0, x - w));
-      const below = y < height * LOW_PRESS;
+      const below = height - y >= y; // the side with more room
       // The layer has no height for a percentage to resolve against, so the panel gets the room on its side in px.
       const room = Math.max(MIN_ROOM, below ? height - y - PRESS_GAP : y - PRESS_GAP);
       layer = layer.child((below ? spot.top(y + PRESS_GAP) : spot.bottom(Math.max(0, height - y + PRESS_GAP))).child(panel.max_h(room)));

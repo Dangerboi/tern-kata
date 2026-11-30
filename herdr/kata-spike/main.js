@@ -20,17 +20,21 @@ const KINDS = ["col", "row", "card", "section", "text", "md", "code", "badge", "
 // in-place doc, so tern-kata.doc is not listed and the Pane sends the body as Markdown.
 const FEATURES = ["tern-kata.hidden-menu-items", "tern-kata.outside"];
 const SERVE_NAME = "tern-kata-serve";
-// A Pane that ran this long before its connection dropped reconnects at once; one that drops sooner backs off.
+// A Pane that ran this long before its connection dropped reconnects at once; one that drops sooner backs off, from
+// BACKOFF_MS doubling up to BACKOFF_MAX_MS.
 const STEADY_MS = 10000;
-// Serve cuts a Pane after 45 s without a word from it (cmd/tern-kata/serve.go serveSilence); the heartbeat says the mod is
-// still here. A Herdr reload stops the old build's timers, so the old Pane ends without a close().
+const BACKOFF_MS = 1000;
+const BACKOFF_MAX_MS = 10000;
+// Serve cuts a Pane that sends nothing for a while (cmd/tern-kata/serve.go serveSilence); the heartbeat says the mod is still
+// here. A Herdr reload stops the old build's timers, so the old Pane ends without a close().
 const HEARTBEAT_MS = 15000;
 // How long connect waits for a serve it started, and how often a start that failed (an old serve still closing its Panes
 // holds the hc name and the lock) is tried again.
 const START_WAIT_MS = 20000;
 const START_RETRY_MS = 1000;
-// A serve that stops this many times in a row before its Pane opens is left stopped until a key or a click.
-const UNOPENED_LIMIT = 3;
+// A connection that drops within STEADY_MS this many times in a row (a serve or Pane that fails the same way each time) is
+// left down until a key or a click.
+const BRIEF_LIMIT = 3;
 // A press this recent opened the overlay that shows now (the More button), so the overlay opens at it.
 const FRESH_PRESS_MS = 1000;
 // Edits the Pane has not echoed once nothing was typed in the field for this long are taken as echoed: the Pane coalesced
@@ -63,6 +67,7 @@ export default class KataSpike extends View {
     this.origin = { x: 0, y: 0 };
     this.lastPress = { x: 0, y: 0 }; // in window px, from the view's origin
     this.lastPressAt = 0;
+    this.heartbeat = null; // the timer task of the open socket's heartbeat
     this.renderer = new Renderer(this);
     this.fields = new Map();
     this.resetSession();
@@ -102,7 +107,7 @@ export default class KataSpike extends View {
   resetSession() {
     if (this.fieldKeyboard) this.handle.focus(); // the field that had the keyboard is released below
     for (const f of this.fields.values()) f.state.release();
-    this.fields.clear(); // node id -> { state, multi, paneText, pending } for natively edited fields
+    this.fields.clear(); // node id -> { state, multi, paneText, pending, lastEditAt } for natively edited fields
     this.fieldKeyboard = null; // the native field that has the keyboard
     this.scrolls = new Map();
     this.selected = new Map(); // list id -> the selected item last scrolled to
@@ -113,6 +118,7 @@ export default class KataSpike extends View {
     this.overlayAt = new Map(); // anchored overlay id -> where it opens, null for centred
     this.pressedInside = new Set();
     this.drag = null;
+    this.dragAt = null;
     this.dragMoved = false;
     this.dropOver = null;
     this.dropClaimed = false;
@@ -130,11 +136,11 @@ export default class KataSpike extends View {
   }
 
   // Connection: find or start serve and connect. A dropped connection (serve stopped or gone) reconnects on its own; a Pane
-  // that quit or failed, a serve that does not start or keeps stopping before its Pane opens, and a serve of another protocol
-  // wait for a key or a click.
+  // that quit or failed, a serve that does not start, a connection that keeps dropping soon after it opens, and a serve of
+  // another protocol wait for a key or a click.
 
   async run(cx) {
-    let unopened = 0;
+    let brief = 0;
     for (let attempt = 0; ; attempt++) {
       let ended;
       let ran = 0;
@@ -148,26 +154,26 @@ export default class KataSpike extends View {
         ended = e?.unstarted ? "unstarted" : "dropped";
       }
       if (ran > STEADY_MS) attempt = 0;
-      unopened = ended === "unopened" ? unopened + 1 : 0;
+      brief = ended === "dropped" && ran <= STEADY_MS ? brief + 1 : 0;
       await this.closeSocket();
       this.host = null;
       this.resetSession();
-      if (ended === "dropped" || (ended === "unopened" && unopened < UNOPENED_LIMIT)) {
+      if (ended === "dropped" && brief < BRIEF_LIMIT) {
         cx.notify();
-        await this.sleep(cx, Math.min(10000, 1000 * 2 ** Math.min(attempt, 4)));
+        await this.sleep(cx, Math.min(BACKOFF_MAX_MS, BACKOFF_MS * 2 ** Math.min(attempt, 4)));
         this.status = `reconnecting (${this.status})`;
         cx.notify();
         continue;
       }
       if (ended === "quit") this.status = "tern-kata quit";
       else if (ended === "failed") this.status = `tern-kata's Pane failed: ${this.status}`;
-      else if (ended === "unopened") this.status = `tern-kata serve stopped ${unopened} times before its Pane opened (${this.status})`;
+      else if (ended === "dropped") this.status = `tern-kata serve dropped the connection ${brief} times in a row soon after it opened (${this.status})`;
       this.status = `${this.status.replace(/[.\s]+$/, "")}. Press a key or click to open it again.`;
       cx.notify();
       await new Promise((resolve) => { this.reopen = resolve; });
       this.reopen = null;
       attempt = -1;
-      unopened = 0;
+      brief = 0;
     }
   }
 
@@ -240,9 +246,8 @@ export default class KataSpike extends View {
   }
 
   /**
-   * Runs one Pane on sock and says how it ended: "quit" (it closed its surface), "failed" (serve sent why), "dropped" (a cut
-   * with neither: serve stopped or is gone) or "unopened" (such a cut before the Pane opened its surface).
-   * cmd/tern-kata/serve.go servePane ends the connection these ways.
+   * Runs one Pane on sock and says how it ended: "quit" (it closed its surface), "failed" (serve sent why) or "dropped" (a
+   * cut with neither: serve stopped or is gone). cmd/tern-kata/serve.go servePane ends the connection these ways.
    */
   async serve(cx, sock) {
     this.sock = sock;
@@ -268,8 +273,7 @@ export default class KataSpike extends View {
           return "failed";
         }
         this.status = `${e?.message ?? e}`;
-        if (!this.host.everOpened) return "unopened";
-        return this.host.surfaces.size === 0 ? "quit" : "dropped";
+        return this.host.everOpened && this.host.surfaces.size === 0 ? "quit" : "dropped";
       }
       // serve's output is binary; its one text message names why the Pane failed.
       if (typeof m === "string") {
@@ -514,10 +518,9 @@ export default class KataSpike extends View {
   }
 
   // Keys go to the Pane as pty input, as Tern sends them. While a native field has the keyboard it edits the text itself and
-  // keeps its editing chords (FIELD_CHORDS); the keys the Pane acts on around a field (Escape, Tab, other Ctrl and platform
-  // chords, Enter in a one-line field) still go to the Pane. Outside a field, copy, cut and select-all on the platform key
-  // stay with Herdr, and paste (platform+V, Ctrl+Shift+V) goes to the Pane as a bracketed paste, which is how Tern delivers
-  // one.
+  // keeps its editing chords (FIELD_CHORDS); the keys the Pane acts on around a field (Escape, Tab, other Ctrl chords, Enter in
+  // a one-line field) still go to the Pane. Copy, cut and select-all on the platform key stay with Herdr everywhere, and
+  // outside a field paste (platform+V, Ctrl+Shift+V) goes to the Pane as a bracketed paste, which is how Tern delivers one.
   key(e, cx) {
     if (this.reopen) {
       this.reopen();
@@ -677,6 +680,7 @@ export default class KataSpike extends View {
         if (!this.drag) return;
         if (e.pressed_button !== "left") {
           this.drag = null;
+          this.dragAt = null;
           this.dragMoved = false;
           cx.notify();
           return;
