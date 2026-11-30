@@ -8,7 +8,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Attachments
 
-- The Config Page's Docbank row says whether Docbank answers and accepts kata's key, refuses it, or is not reachable, on a kata v0.24.0 or newer default daemon.
+- The Config Page's Docbank row says whether Docbank answers and accepts kata's key, refuses it, answers as something other than Docbank, or is not reachable, on a kata v0.24.0 or newer default local daemon.
+  - The row adds nothing when `KATA_SERVER`, a `.kata.local.toml` pin or `active_daemon` points kata at another daemon.
+
+#### Issues and Pages
+
+- A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer.
+  - A card with nothing typed closes; a card with typed or changed text asks to discard, and a second click keeps it.
+  - An open select menu or calendar closes alone; the next click closes the card.
 
 ### Changed
 
