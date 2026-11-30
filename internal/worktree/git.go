@@ -1207,7 +1207,7 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 //
 // "A change is in a target" is an exact test on paths, which reads no merge driver, attribute, rename detection, submodule ignore
 // setting or external diff of the person's: the paths the change touched all have, in the target, exactly the content the change gave
-// them (a submodule's commit included), or are absent from both. A later change to the same paths on the target therefore keeps the
+// them (a submodule's commit included), or are absent from both. Work a series undid counts unless the series' whole change (from before its first commit to its tip) touches those paths and that final content is in a target. A later change to the same paths on the target therefore keeps the
 // commit counted, unless the other target (the Issue's branch) still holds the content.
 //
 // The git calls are bounded: four fixed ones (reflog, HEAD, branch, rev-list), then per tip of the judged commits and per target at
@@ -1257,7 +1257,7 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 			judged = append(judged, f[0])
 		}
 	}
-	// A tip is a judged commit no other judged commit has as a parent. A tip whose whole change since its merge base with a target is
+	// A tip is a judged commit no other judged commit has as a parent. A tip whose whole change since before its oldest judged commit is
 	// in that target covers the judged history below it that only touched paths of that change, though a later commit rewrote an
 	// earlier one's lines (a rebased series, a squash, a fixup folded in). An ancestor that touched a path the tip's whole change
 	// does not (work added and then reverted) is judged by itself, so the reverted work counts. A tip whose whole change is nothing
@@ -1287,17 +1287,21 @@ func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int,
 		if hasChild[tip] || covered[tip] {
 			continue
 		}
-		// A tip of a single commit whose fork with every target is its parent is judged here exactly as it would be by itself.
-		decided := len(parents[tip]) == 1
+		// The series' whole change is measured from before its oldest judged commit, as the detached HEAD made it: the commits a target
+		// or branch already keeps are not part of it, so they cannot widen the paths and cover work that was undone.
+		var roots []string
+		for _, c := range judgedBelow(tip, parents) {
+			if !slices.ContainsFunc(parents[c], func(p string) bool { _, ok := parents[p]; return ok }) {
+				roots = append(roots, c)
+			}
+		}
+		if len(roots) != 1 || len(parents[roots[0]]) == 0 {
+			continue
+		}
+		fork := parents[roots[0]][0]
+		// A tip of a single commit is judged here exactly as it would be by itself.
+		decided := len(parents[tip]) == 1 && fork == parents[tip][0]
 		for _, t := range targets {
-			fork, err := g.out(ctx, path, "merge-base", tip, t)
-			if err != nil {
-				decided = false
-				continue
-			}
-			if decided && fork != parents[tip][0] {
-				decided = false
-			}
 			changed, err := changedBetween(fork, tip)
 			if err != nil {
 				return 0, err

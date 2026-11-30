@@ -105,16 +105,16 @@ func TestADetachedCommitOfMoreFilesThanOneComparisonHoldsIsRefusedWhenMainDiffer
 	removalRefusedFor(t, lookup, "1")
 }
 
-// laterChangeFixture leaves a worktree detached on a commit A of x=1 that nothing but the worktree keeps; the Issue's branch holds the
-// same change as a cherry-pick of A (a different commit), main has it by a fast-forward to the branch, and main then sets x=2.
-func laterChangeFixture(t *testing.T) (repo string, made Result, lookup Lookup, branch string) {
+// laterChangeFixture makes a commit A of x=1 on a detached HEAD that nothing but the worktree keeps, then puts the worktree back on the
+// Issue's branch with a cherry-pick of A (a different commit). It returns A's hash; the caller moves main on and detaches at A again.
+func laterChangeFixture(t *testing.T) (repo string, made Result, lookup Lookup, detached string) {
 	t.Helper()
 	repo, made, lookup = detachedFixture(t)
 	gitIn(t, made.Path, "checkout", "-q", "--detach")
 	write(t, filepath.Join(made.Path, "x.txt"), "x=1\n")
 	gitIn(t, made.Path, "add", "x.txt")
 	gitIn(t, made.Path, "commit", "-q", "-m", "A")
-	detached := gitIn(t, made.Path, "rev-parse", "HEAD")
+	detached = gitIn(t, made.Path, "rev-parse", "HEAD")
 	gitIn(t, made.Path, "checkout", "-q", made.Branch)
 	gitIn(t, made.Path, "cherry-pick", "-x", detached)
 	return repo, made, lookup, detached
@@ -137,5 +137,19 @@ func TestALaterChangeOnMainKeepsADetachedCommitWhenTheBranchChangedTheContentToo
 	write(t, filepath.Join(made.Path, "x.txt"), "x=3\n")
 	gitIn(t, made.Path, "commit", "-q", "-a", "-m", "branch changes it too")
 	gitIn(t, made.Path, "checkout", "-q", "--detach", detached)
+	removalRefusedFor(t, lookup, "1")
+}
+
+// Work a detached series wrote into a file and reverted stays counted when the branch already keeps the commit that made the file: that
+// commit is not part of the series' change, so it cannot widen the paths the squash of the branch covers.
+func TestAnUndoneSecretOnADetachedSeriesIsRefusedWhenTheBranchKeepsAnEarlierCommit(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	commitIn(t, made.Path, "kept.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	write(t, filepath.Join(made.Path, "kept.txt"), "hunter2\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "-m", "A")
+	gitIn(t, made.Path, "revert", "--no-edit", "HEAD")
+	gitIn(t, repo, "merge", "-q", "--squash", made.Branch)
+	gitIn(t, repo, "commit", "-q", "-m", "squash")
 	removalRefusedFor(t, lookup, "1")
 }
