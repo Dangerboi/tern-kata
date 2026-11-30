@@ -15,7 +15,7 @@ func dirDevice(path string) (uint64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	defer syscall.CloseHandle(h)
+	defer func() { _ = syscall.CloseHandle(h) }()
 	var info syscall.ByHandleFileInformation
 	if syscall.GetFileInformationByHandle(h, &info) != nil {
 		return 0, false

@@ -77,8 +77,8 @@ type AgentEntry struct {
 	Coordinator string `json:"coordinator,omitempty"`
 	// Worktree, Branch and Backend say where an agent started in an Issue worktree works: the worktree folder, its branch and the
 	// backend that made it (`git` or `ovnfs`); "" for an agent in the shared checkout and in an entry written before they were kept.
-	Worktree string `json:"worktree,omitempty"`
-	Branch   string `json:"branch,omitempty"`
+	Worktree string        `json:"worktree,omitempty"`
+	Branch   string        `json:"branch,omitempty"`
 	Backend  worktree.Kind `json:"backend,omitempty"`
 	// WorktreeCheckout is the Issue's checkout the worktree was made from; "" in an entry written before it was kept, and in one an older
 	// Pane rewrote agents.json without (it does not know the key and drops it). The cleanup then finds the ovnfs worktree by its name and

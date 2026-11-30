@@ -31,9 +31,9 @@ const (
 
 // IssueWorktree is the Issue worktree on this host as the backend reports it. Found is false for an Issue that has none.
 type IssueWorktree struct {
-	Found                           bool
-	Backend                         worktree.Kind
-	Path, Branch, Upstream          string
+	Found                  bool
+	Backend                worktree.Kind
+	Path, Branch, Upstream string
 	// Ahead is how many commits the branch has that its upstream lacks.
 	Ahead       int
 	Uncommitted bool

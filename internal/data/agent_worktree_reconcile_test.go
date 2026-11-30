@@ -241,7 +241,7 @@ func TestAnOvnfsCheckoutThatThisPaneCannotDecideAboutKeepsItsLeavingRecordWithou
 	}
 	g.worktrees = needsOvnfs{Backend: g.worktrees}
 	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7"), nil }})
-	for range leavingMaxFailures + 2 {
+	for range 3 {
 		if got := as[model.AgentsPruned](t, run(t, g, model.PruneAgents{Workspace: repo, PaneBlock: "7"})); got.Err != nil {
 			t.Fatalf("prune %+v", got)
 		}
@@ -253,7 +253,7 @@ func TestAnOvnfsCheckoutThatThisPaneCannotDecideAboutKeepsItsLeavingRecordWithou
 	if len(left) != 1 {
 		t.Fatalf("the record is gone or doubled: %v", left)
 	}
-	if rec, ok := readLeavingRecord(filepath.Join(state, "worktree-leaving", left[0].Name())); !ok || rec.Failures != 0 {
+	if rec, ok := readLeavingRecord(filepath.Join(state, "worktree-leaving", left[0].Name())); !ok || !rec.FirstFailure.IsZero() {
 		t.Errorf("the record %+v, %v: a Pane that cannot decide counted a failure", rec, ok)
 	}
 }
