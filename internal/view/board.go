@@ -37,7 +37,7 @@ func SelectedRowID(m model.Model) string {
 
 // laneOrderHead is what a Lane's head shows when the Lane has a custom order: the muted label that says so, and the Reset
 // order entry on the head's menu and hold. Tern's Copy has nothing worth copying on a head, so both menus hide it on a Tern that
-// reads `hidden` (0.9.38+). An older Tern would draw that item as a second Copy row, so it gets the one entry and keeps its Copy.
+// reads `hidden` (0.9.38+). An older Tern does not read `hidden`, so it is not sent the item: it gets the one entry and keeps its Copy.
 func laneOrderHead(m model.Model, lane string) (tern.Element, *ui.Actions) {
 	reset := []ui.MenuEntry{ui.MenuItem{ID: ResetLaneOrderClick(lane), Label: "Reset order"}}
 	if m.HidesMenuItems {

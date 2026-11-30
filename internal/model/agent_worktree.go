@@ -228,7 +228,8 @@ func askFreshWorktree(m Model, uid string) (Model, []Cmd) {
 
 // issueWorktreeRead keeps the newest answer. A read that found the Issue's lock busy (Busy) keeps what the Pane last knew of that
 // Issue's worktree and marks it busy: a lock held means a start or removal is under way, which is no news that the worktree is gone. It
-// is followed by one read that waits for the lock to free (askFreshWorktree), whose answer is the final state of the card. The
+// is followed, when the answer is the newest, by one read that waits for the lock to free (askFreshWorktree), whose answer is the final
+// state of the card; an answer that is not the newest asks none, except the refusal below, since a newer read is on its way. The
 // answer a `w` on a closed Issue waits for opens the card when the Issue has a worktree and refuses when it has none (as a closed Issue
 // always did) or when its worktree is busy. It is dropped when the Pane has moved on since `w`: another mode (a search, a card, a
 // question, the help sheet) or another Issue selected. When the Issue has been reopened it opens the card as `w` on an open Issue does.
@@ -252,7 +253,7 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 		m.IssueWorktrees.IssueUID, m.IssueWorktrees.Worktree = msg.IssueUID, w
 	}
 	var reread []Cmd
-	if msg.Busy && !msg.Waited {
+	if current && msg.Busy && !msg.Waited {
 		m, reread = askFreshWorktree(m, msg.IssueUID)
 	}
 	if !opening {
@@ -266,6 +267,9 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 	}
 	if IssueRefusal(*issue, OpenAgentCardAction) != "" && !w.Found {
 		if w.Busy {
+			if msg.Busy && !msg.Waited && !current {
+				m, reread = askFreshWorktree(m, msg.IssueUID)
+			}
 			return m.fail(Refused("start", "an agent on "+m.RefOf(issue.QualifiedID), Clause(WorktreeBusyReason))), reread
 		}
 		return refuseClosedAgentCard(m, *issue)

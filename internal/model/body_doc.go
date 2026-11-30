@@ -15,8 +15,8 @@ const ternDocFloor = "v0.9.26"
 // is older than the floor; a version that cannot be read is not enough.
 func TernDrawsDoc(version string) bool { return TernAtLeast(version, ternDocFloor) }
 
-// ternHiddenMenuFloor is the first Tern that reads `hidden = true` on a menu item. An older Tern ignores the field and draws the item
-// as an ordinary row labelled from its id, beside its own Copy.
+// ternHiddenMenuFloor is the first Tern that reads `hidden = true` on a menu item. An older Tern does not read the field, so the item
+// is not sent to it.
 const ternHiddenMenuFloor = "v0.9.38"
 
 // TernHidesMenuItems reports whether a Tern of this version (as the hello reply names it) hides a menu item that says `hidden`.

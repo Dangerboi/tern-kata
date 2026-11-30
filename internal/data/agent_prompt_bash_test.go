@@ -60,9 +60,9 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 	for _, backend := range []worktree.Kind{worktree.BackendGit, worktree.BackendOvnfs} {
 		t.Run(string(backend), func(t *testing.T) {
 			wt := &worktree.Result{Backend: backend, Name: "demo-omp-ab12", Path: "/work/my demo-worktrees/omp `ab12`", Branch: "omp/ab`12-fix", Upstream: "ma`in",
-				Checkout: "/work/my demo/it's $HOME `x`"}
-			spans := codeSpans(AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, false))
-			for _, want := range []string{wt.Path, wt.Branch, wt.Upstream, wt.Checkout} {
+				Checkout: "/work/my demo/it's $HOME `x`", OvnfsName: "demo-main", OvnfsFolder: "/home/dana/my `demo`"}
+			spans := codeSpans(AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, EarlierContract))
+			for _, want := range []string{wt.Path, wt.Branch, wt.Upstream, wt.Checkout, wt.OvnfsFolder, "ovnfs land " + wt.OvnfsName} {
 				if !containsString(spans, want) {
 					t.Errorf("no code span holds %q exactly; spans %q", want, spans)
 				}
@@ -92,6 +92,9 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 				}
 				got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 				exp := want[prefix]
+				if span == "ovnfs land "+wt.OvnfsName {
+					exp = []string{"ovnfs", "land", wt.OvnfsName}
+				}
 				if prefix == "git -C " {
 					exp = []string{"git", "-C", wt.Checkout}
 					switch {

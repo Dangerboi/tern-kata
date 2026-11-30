@@ -665,11 +665,11 @@ func TestTheNoticeSaysTheMergeLandsInTheOvnfsCheckoutTheIssueCheckoutIs(t *testi
 		}
 		return []byte(`{"checkouts":[{"name":"other","source":"/x"},{"name":"demo-main","source":"/home/dana/Code/demo"}]}`), nil
 	})
-	if got.Err != nil || got.Note != "the merge lands in ovnfs checkout demo-main; ovnfs land demo-main brings it to /home/dana/Code/demo" {
+	if got.Err != nil || got.Note != "the merge lands in ovnfs checkout demo-main; `ovnfs land demo-main` brings it to `/home/dana/Code/demo`" {
 		t.Fatalf("start: %+v", got)
 	}
 	prompt, err := os.ReadFile(got.Entry.PromptFile)
-	if err != nil || !strings.Contains(string(prompt), "the merge lands in ovnfs checkout demo-main; ovnfs land demo-main brings it to /home/dana/Code/demo") {
+	if err != nil || !strings.Contains(string(prompt), "the merge lands in ovnfs checkout demo-main; `ovnfs land demo-main` brings it to `/home/dana/Code/demo`") {
 		t.Errorf("prompt %q, %v", prompt, err)
 	}
 }
