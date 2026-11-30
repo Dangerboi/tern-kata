@@ -614,8 +614,8 @@ func configEditLabel(m Model) string {
 	return "Edit"
 }
 
-// askDocbankProbe reads the Docbank probe again. The ask supersedes any read out; the words of the last answer stay on the row until
-// the new one comes.
+// askDocbankProbe asks for the Docbank probe. The ask supersedes any read out. enterConfig builds a fresh state, so the row has no
+// probe words until this ask's answer comes.
 func askDocbankProbe(m *Model) Cmd {
 	return LoadDocbankProbe{Request: m.ConfigPage.probes.Ask()}
 }

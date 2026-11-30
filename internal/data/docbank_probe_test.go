@@ -24,6 +24,13 @@ func probeLineOn(t *testing.T, config, server, version string, status int, body 
 	kata := startKata(t, version) // sets KATA_HOME and KATA_SERVER itself, so the Pane's are set after it
 	t.Setenv("KATA_HOME", catalogHome(t, config))
 	t.Setenv("KATA_SERVER", server)
+	return askProbe(t, kata, false, status, body)
+}
+
+// askProbe runs the Docbank probe through a locator that answers with kata, read as a remote daemon when remote, and reports
+// whether kata's probe route was asked.
+func askProbe(t *testing.T, kata *kataServer, remote bool, status int, body string) (line string, asked bool) {
+	t.Helper()
 	hook := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != "/api/v1/docbank/probe" {
 			return false
@@ -35,7 +42,9 @@ func probeLineOn(t *testing.T, config, server, version string, status int, body 
 		return true
 	}
 	kata.intercept.Store(&hook)
-	g := NewGateway(newLocator(kata.target()).locate)
+	target := kata.target()
+	target.Remote = remote
+	g := NewGateway(newLocator(target).locate)
 	got := as[model.DocbankProbeLoaded](t, run(t, g, model.LoadDocbankProbe{Request: 7}))
 	if got.Request != 7 {
 		t.Errorf("request %d, want 7", got.Request)
@@ -122,41 +131,47 @@ func writePin(t *testing.T, content string) {
 	t.Chdir(dir)
 }
 
-func TestDocbankProbeIsNotAskedWhenAPinPointsKataElsewhereOrCannotBeRead(t *testing.T) {
+func TestDocbankProbeFollowsWhereAPinPointsKata(t *testing.T) {
 	const working = `{"reachable":true,"key_accepted":true}`
-	for name, pin := range map[string]string{
-		"url pin":                       "version = 1\n[server]\nurl = \"http://127.0.0.1:1\"\n",
-		"daemon pin":                    "version = 1\n[server]\ndaemon = \"work\"\n",
-		"daemon pin naming the default": "version = 1\n[server]\ndaemon = \"mine\"\n",
-		"unparsable pin":                "version = \n",
+	for name, tc := range map[string]struct {
+		pin  string
+		want bool
+	}{
+		"project only pin":              {"version = 1\n[project]\nname = \"demo\"\n", true},
+		"url pin":                       {"version = 1\n[server]\nurl = \"http://127.0.0.1:1\"\n", false},
+		"daemon pin":                    {"version = 1\n[server]\ndaemon = \"work\"\n", false},
+		"daemon pin naming a profile":   {"version = 1\n[server]\ndaemon = \"side\"\n", false},
+		"daemon pin naming the default": {"version = 1\n[server]\ndaemon = \"mine\"\n", false},
+		"unparsable pin":                {"version = \n", false},
 	} {
-		line, asked := probeLineInPin(t, pin, working)
-		if asked || line != "" {
-			t.Errorf("%s: asked %v, line %q, want no ask and no line", name, asked, line)
-		}
+		t.Run(name, func(t *testing.T) {
+			line, asked := probeLineInPin(t, tc.pin, working)
+			if asked != tc.want || (line != "") != tc.want {
+				t.Errorf("asked %v, line %q, want asked %v", asked, line, tc.want)
+			}
+		})
 	}
 }
 
-// probeLineInPin is probeLineOn with a .kata.local.toml of pin in the working directory.
+func TestDocbankProbeAddsNothingWhenDiscoveryLandedOnARemoteDaemon(t *testing.T) {
+	t.Chdir(t.TempDir())
+	kata := startKata(t, "v0.24.0")
+	t.Setenv("KATA_HOME", catalogHome(t, ""))
+	t.Setenv("KATA_SERVER", "")
+	if line, asked := askProbe(t, kata, true, 200, `{"reachable":true,"key_accepted":true}`); asked || line != "" {
+		t.Errorf("a remote daemon was asked (%v) and gave %q, want no ask and no line", asked, line)
+	}
+}
+
+// probeLineInPin is probeLineOn with a .kata.local.toml of pin in the working directory, over a catalog that holds the plain local
+// entry "mine" as active_daemon and the local profile "side".
 func probeLineInPin(t *testing.T, pin, body string) (string, bool) {
 	t.Helper()
-	config := "active_daemon = \"mine\"\n[[daemon]]\nname = \"mine\"\nlocal = true\n"
-	asked := false
+	config := "active_daemon = \"mine\"\n[[daemon]]\nname = \"mine\"\nlocal = true\n" +
+		"[[daemon]]\nname = \"side\"\nlocal = true\nhome = \"/elsewhere/.kata\"\ninstance_uid = \"01HZZZZZZZZZZZZZZZZZZZZZZZ\"\n"
 	kata := startKata(t, "v0.24.0")
 	t.Setenv("KATA_HOME", catalogHome(t, config))
 	t.Setenv("KATA_SERVER", "")
 	writePin(t, pin)
-	hook := func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path != "/api/v1/docbank/probe" {
-			return false
-		}
-		asked = true
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-		return true
-	}
-	kata.intercept.Store(&hook)
-	g := NewGateway(newLocator(kata.target()).locate)
-	got := as[model.DocbankProbeLoaded](t, run(t, g, model.LoadDocbankProbe{Request: 1}))
-	return got.Line, asked
+	return askProbe(t, kata, false, 200, body)
 }

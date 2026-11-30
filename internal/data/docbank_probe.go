@@ -35,7 +35,10 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 		return ""
 	}
 	c, err := connectLocated(ctx, g.defaultLocate, "")
-	if err != nil || !c.atLeast(docbankProbeFloor) {
+	// connectLocated discovers again, so a `kata daemon use` since defaultDaemonSelected may have moved discovery to a remote daemon.
+	// The located target tells remote from local and no more: a switch to a local profile in that window is not seen (shortcut: kata's
+	// public client exposes only Remote of the daemon it chose).
+	if err != nil || c.kind == model.DaemonRemote || !c.atLeast(docbankProbeFloor) {
 		return ""
 	}
 	response, err := c.ProbeDocbankWithResponse(ctx)
@@ -54,9 +57,9 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 // defaultDaemonSelected says kata's discovery, run from the Pane's working directory with no switch, lands on the home's default
 // local daemon: no KATA_SERVER, no .kata.local.toml pin, and no active_daemon naming a remote or a local profile. Discovery then
 // yields the daemon whose config.toml the Docbank row reads; kata's public client has no way to ask for that daemon alone. A
-// catalog or a pin that cannot be read decides nothing here, so each counts as not selected. A pin that names the default local
-// daemon counts as selecting a daemon too: kata resolves a pinned name through the catalog, and that path is not shown to give the
-// same daemon as no pin.
+// catalog or a pin that cannot be read decides nothing here, so each counts as not selected. A pin naming the default local entry
+// is no case of its own: kata v0.24.0 refuses it (server.daemon requires an explicit local profile with home and instance_uid), so
+// discovery fails and nothing is asked.
 func (g *Gateway) defaultDaemonSelected(ctx context.Context) bool {
 	if os.Getenv("KATA_SERVER") != "" {
 		return false
