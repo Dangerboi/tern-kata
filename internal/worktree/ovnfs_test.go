@@ -33,7 +33,7 @@ func TestTheCheckoutNameIsTheProjectAndBranchInOvnfsNameRuleCutTo64(t *testing.T
 // fakeOvnfs stands in for ovnfs, with the layout and the refusals the real ovnfs v0.11 has (read off the real tool): `new` makes a
 // checkout in mount whose `.git` is a file that points at a git folder of its own under state, outside the checkout, with the
 // folder's objects reached as an alternate, no worktree records and an empty HEAD reflog, all the folder's branches as local
-// branches, the folder's local git configuration (all but `core`), the folder's ignored files, and `ovnfs.checkout` in its
+// branches, the folder's local git configuration (`core` too, with the keys ovnfs sets for itself), the folder's ignored files, and `ovnfs.checkout` in its
 // configuration; `ls` lists what exists; `rm` refuses a checkout that holds a commit no branch of its folder reaches; and `land`
 // works from the commits: it refuses a folder whose branch the checkout is not based on, and a checkout with any change in its
 // files (one that only the checkout's own `info/exclude` hides included) that the folder does not ignore unless it is given --skip-dirty. A checkout is hidden from
@@ -99,7 +99,9 @@ func (f *fakeOvnfs) copyOf(source, name string, rev ...string) string {
 	return path
 }
 
-// copyConfig gives the checkout at path the local git configuration of source, as ovnfs does, but its `core` section.
+// copyConfig gives the checkout at path the local git configuration of source, as ovnfs does: all of it, `core` included (a hooksPath
+// or autocrlf of the folder stays), then the `core` keys ovnfs sets itself for a checkout. The remote of the folder is written as it
+// stands, without a fetch.
 func (f *fakeOvnfs) copyConfig(source, path string) {
 	f.t.Helper()
 	list, err := gitRaw(source, "config", "--local", "-z", "--list")
@@ -108,10 +110,16 @@ func (f *fakeOvnfs) copyConfig(source, path string) {
 	}
 	for entry := range strings.SplitSeq(list, "\x00") {
 		key, value, _ := strings.Cut(entry, "\n")
-		if key == "" || strings.HasPrefix(key, "core.") {
-			continue
+		switch {
+		case key == "":
+		case strings.HasPrefix(key, "core."):
+			gitIn(f.t, path, "config", "--replace-all", key, value)
+		default:
+			gitIn(f.t, path, "config", "--add", key, value)
 		}
-		gitIn(f.t, path, "config", "--add", key, value)
+	}
+	for _, kv := range [][2]string{{"core.checkstat", "minimal"}, {"core.trustctime", "false"}, {"core.untrackedcache", "false"}, {"core.fsmonitor", "false"}} {
+		gitIn(f.t, path, "config", kv[0], kv[1])
 	}
 }
 

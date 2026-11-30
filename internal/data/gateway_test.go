@@ -144,6 +144,8 @@ func newGateway(t testing.TB, l *locator) *Gateway {
 	// A start makes git worktrees unless a test puts a fake ovnfs on the PATH; the machine's own ovnfs is never run.
 	gateway.ovnfsOnPath = func() bool { return false }
 	// A test run from a Tern Pane must not ask that Tern to open what a test downloads.
+	// A test must not look for checkouts in the mount of the machine it runs on.
+	t.Setenv("OVNFS_MOUNT", "")
 	t.Setenv("TERN_PANE", "")
 	t.Setenv("TERN_WINDOW_SOCKET", "")
 	state := t.TempDir()

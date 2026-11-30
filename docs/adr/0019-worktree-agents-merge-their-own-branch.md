@@ -39,3 +39,13 @@ This builds on [ADR-0017](0017-a-team-is-a-coordinator-agent-and-a-queue-of-chil
 - A git worktree is fresh: ignored files (dependencies, build output, `.env`) are absent, and the agent runs the project's setup.
 - Nothing in tern-kata confirms that Tern reuses a block's working directory when it reopens a chat, so cleanup runs only after the block is gone.
 - The lock is a file on this host: a shared worktree folder that another host's Pane joins is outside what a rollback or a removal can know.
+
+## Amendments
+
+### 2026-12-01: an ovnfs checkout is still found by its name first, but not by its name alone
+
+The Decisions above say an ovnfs checkout "is found by its name, not by folder or marker", is on a detached HEAD only when its reflog shows it left the branch, and that a start whose `ovnfs new` fails on a taken name "is refused for that Issue alone, whoever holds the name". Three things changed, because the name alone proved too weak or too strict:
+
+- **A marker finds a checkout under another Project's name.** Renaming the Project changes the name a start derives, so a name-only lookup made a second checkout for the same branch. A checkout whose name fits the branch (it ends in the branch's part of the name, or in the hash of a cut name) is the Issue's when it carries the marker of the branch (as git worktrees do), has the branch checked out and was made from this folder. A checkout of a person's that only has a fitting name is still never taken.
+- **A detached HEAD needs evidence that names the branch.** The reflog entry must name the branch (a move off it, or a finished rebase back onto it), or the checkout must carry the branch's marker. A rebase of some other branch is no evidence: before checkouts were hashed, long branches that share their first 64 characters shared one name, and a detached checkout of one was taken for another's.
+- **A leftover of a failed `ovnfs new` is taken over.** A checkout of the name that nothing has touched since ovnfs made it (empty reflog, no work, no marker of another Issue or branch) is what a killed `new` leaves, and it is the start's own: refusing it made every later start of the Issue fail. A checkout of that name that anyone has used, or another Issue has marked, still refuses that Issue alone.

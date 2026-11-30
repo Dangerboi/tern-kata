@@ -15,29 +15,83 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-// fakeOvnfs stands in for ovnfs: `new` clones the folder into the mount, `ls` lists what was made, `land --dry-run` answers dry and `rm`
-// deletes the clone. It records every command, which must carry --json.
+// fakeOvnfs stands in for ovnfs, with the refusals of the real ovnfs v0.11: `new` clones the folder into the mount, `ls` lists what was
+// made, `land --dry-run` is read off the commits (it refuses a detached folder and a folder whose branch the checkout is not based
+// on, as conflicts) and `rm` refuses, as a conflict, a checkout that holds a commit no branch of its folder reaches unless it is
+// given --force. It records every command, which must carry --json.
 type fakeOvnfs struct {
 	t      *testing.T
 	mount  string
 	calls  [][]string
 	list   []map[string]string
-	dry    string
 	newErr error
 }
-
-const (
-	landedNothing = `{"source":"/x","applied":[],"merged":[],"conflicts":[],"branch":"main","commit":"c1","old":"c1"}`
-	landsSome     = `{"source":"/x","applied":[{"path":"b.txt","status":"A"}],"merged":[],"conflicts":[],"branch":"main","commit":"c2","old":"c1"}`
-)
 
 // ovnfsHost puts a fake ovnfs on g's PATH.
 func ovnfsHost(t *testing.T, g *Gateway) *fakeOvnfs {
 	t.Helper()
-	f := &fakeOvnfs{t: t, mount: t.TempDir(), dry: landedNothing}
+	f := &fakeOvnfs{t: t, mount: t.TempDir()}
 	g.runOvnfs = f.run
 	g.ovnfsOnPath = func() bool { return true }
 	return f
+}
+
+// gitTry runs git in dir for a command that is meant to fail, returning its output and error.
+func gitTry(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-c", "user.name=Dana", "-c", "user.email=dana@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// checkout is the listed checkout of that name.
+func (f *fakeOvnfs) checkout(name string) (map[string]string, bool) {
+	for _, c := range f.list {
+		if c["name"] == name {
+			return c, true
+		}
+	}
+	return nil, false
+}
+
+// refuseRm is real ovnfs's refusal to remove a checkout that holds commits no branch of its folder reaches.
+func (f *fakeOvnfs) refuseRm(c map[string]string) error {
+	tips, err := gitTry(c["source"], "for-each-ref", "--format=%(objectname)")
+	if err != nil {
+		return errors.New(tips)
+	}
+	count, err := gitTry(c["path"], append([]string{"rev-list", "--count", "--branches", "HEAD", "--not"}, strings.Fields(tips)...)...)
+	if err != nil {
+		return errors.New(count)
+	}
+	if count != "0" {
+		return errors.New("conflict: checkout " + c["name"] + " holds " + count + " commit that no branch of " + c["source"] + " reaches; `ovnfs rm " + c["name"] + " --force` discards it")
+	}
+	return nil
+}
+
+// land is real ovnfs's `land --dry-run --skip-dirty` of the checkout c, read off v0.11.
+func (f *fakeOvnfs) land(c map[string]string) ([]byte, error) {
+	ref, err := gitTry(c["source"], "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return nil, errors.New("conflict: HEAD is detached in " + c["source"] + ", so there is no branch to land on")
+	}
+	old, err := gitTry(c["source"], "rev-parse", ref)
+	if err != nil {
+		return nil, errors.New(old)
+	}
+	tip, err := gitTry(c["path"], "rev-parse", "HEAD")
+	if err != nil {
+		return nil, errors.New(tip)
+	}
+	if _, err := gitTry(c["path"], "merge-base", "--is-ancestor", old, tip); err != nil {
+		return nil, errors.New("conflict: " + strings.TrimPrefix(ref, "refs/heads/") + " in " + c["source"] + " holds commits the checkout's are not based on; use `ovnfs land " + c["name"] + " --rebase` for a clean checkout")
+	}
+	applied := []map[string]string{}
+	if tip != old {
+		applied = append(applied, map[string]string{"path": "x", "status": "A"})
+	}
+	return json.Marshal(map[string]any{"source": c["source"], "applied": applied, "merged": []string{}, "conflicts": []string{}, "branch": strings.TrimPrefix(ref, "refs/heads/"), "commit": tip, "old": old})
 }
 
 func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
@@ -74,12 +128,24 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 	case "version":
 		return []byte(`{"version":"v0.11.0"}`), nil
 	case "land":
-		return []byte(f.dry), nil
+		c, ok := f.checkout(args[1])
+		if !ok {
+			return nil, errors.New("not_found: no checkout " + args[1])
+		}
+		return f.land(c)
 	case "rm":
 		name := args[len(args)-1]
+		c, ok := f.checkout(name)
+		if !ok {
+			return nil, errors.New("not_found: no checkout " + name)
+		}
+		if !slices.Contains(args, "--force") {
+			if err := f.refuseRm(c); err != nil {
+				return nil, err
+			}
+		}
 		f.list = slices.DeleteFunc(f.list, func(c map[string]string) bool { return c["name"] == name })
-		_ = os.RemoveAll(filepath.Join(f.mount, name))
-		return []byte("{}"), nil
+		return []byte("{}"), os.RemoveAll(filepath.Join(f.mount, name))
 	}
 	f.t.Errorf("ovnfs ran %q", args)
 	return nil, errors.New("unknown")
@@ -351,14 +417,13 @@ func commitIn(t *testing.T, path, file string) {
 }
 
 func TestTheStatusOfAnOvnfsCheckoutNamesItsBackendAndPathAndCountsWhatIsNotLanded(t *testing.T) {
-	g, f, repo, started := ovnfsStart(t)
+	g, _, repo, started := ovnfsStart(t)
 	path := started.Entry.Worktree
 	if got := readWorktree(t, g, repo, worktreeBranch); got.Err != nil || got.Worktree != (model.IssueWorktree{Found: true, Backend: "ovnfs", Path: path, Branch: worktreeBranch, Upstream: "main", Merged: true}) {
 		t.Fatalf("a fresh checkout: %+v", got)
 	}
 	commitIn(t, path, "one.txt")
 	commitIn(t, path, "two.txt")
-	f.dry = landsSome
 	if w := readWorktree(t, g, repo, worktreeBranch).Worktree; w.Backend != "ovnfs" || w.Ahead != 2 || w.Uncommitted || w.Merged {
 		t.Errorf("two commits not landed: %+v", w)
 	}
@@ -381,7 +446,6 @@ func TestTheRemovalOfAnOvnfsCheckoutRefusesUncommittedChangesAndCommitsNotLanded
 	}
 	gitOutput(t, path, "add", ".")
 	gitOutput(t, path, "commit", "-q", "-m", "work")
-	f.dry = landsSome
 	if got := removal(t, g, repo); got.Err == nil || !strings.Contains(got.Err.Error(), "1 commit not landed") {
 		t.Fatalf("an unlanded commit: %+v", got)
 	}
@@ -426,7 +490,6 @@ func TestStoppingTheLastAgentRemovesALandedCleanOvnfsCheckoutAndLeavesTheOthers(
 	}
 	gitOutput(t, path, "add", ".")
 	gitOutput(t, path, "commit", "-q", "-m", "work")
-	f.dry = landsSome
 	ternScript(g, splitReplies())
 	again := worktreeStart(repoOf(t, f))
 	again.WorkBranch = worktreeBranch
@@ -437,7 +500,10 @@ func TestStoppingTheLastAgentRemovesALandedCleanOvnfsCheckoutAndLeavesTheOthers(
 	if _, err := os.Stat(path); err != nil || len(f.ran("rm")) != 0 {
 		t.Fatalf("a checkout with a commit not landed went: %v", err)
 	}
-	f.dry = landedNothing
+	// The agent lands its commits: the folder's branch now holds them, with their ids.
+	repo := repoOf(t, f)
+	gitOutput(t, repo, "fetch", "-q", path, worktreeBranch)
+	gitOutput(t, repo, "merge", "-q", "--no-edit", "FETCH_HEAD")
 	ternScript(g, splitReplies())
 	if got := as[model.AgentStarted](t, run(t, g, again)); got.Err != nil {
 		t.Fatalf("start: %+v", got)
@@ -526,9 +592,9 @@ func realOvnfs(t *testing.T) (mount string) {
 }
 
 func TestRealOvnfsLandKeepsTheFoldersEditsRmDropsUncommittedOnesAndALandDryRunReportsNothingOnceLanded(t *testing.T) {
-	mount := realOvnfs(t)
 	plainRoute(t)
 	g, _ := agentGateway(t)
+	mount := realOvnfs(t)
 	g.ovnfsOnPath = ovnfsOnPath
 	repo := worktreeRepo(t)
 	ternScript(g, splitReplies())

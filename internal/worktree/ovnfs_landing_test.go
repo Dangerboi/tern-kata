@@ -53,7 +53,7 @@ func TestAFoldersCommitsAfterTheCheckoutWasMadeDoNotBreakItsStatusOrRemoval(t *t
 	}
 }
 
-func TestALandRefusalThatIsAConflictStaysAnError(t *testing.T) {
+func TestALandRefusalThatIsNotAConflictStaysAnErrorAndAConflictOfAnyWordsIsReadByTheCommits(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
 	o := f.backend()
@@ -61,15 +61,172 @@ func TestALandRefusalThatIsAConflictStaysAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conflict := errors.New("conflict: a.txt differs in the folder's uncommitted edits")
+	refusal := errors.New("not_found: no checkout " + made.Name)
 	o.run = func(ctx context.Context, args []string) ([]byte, error) {
 		if args[0] == "land" {
-			return nil, conflict
+			return nil, refusal
 		}
 		return f.run(ctx, args)
 	}
-	if _, _, err := o.Status(t.Context(), Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo", Path: made.Path}); !errors.Is(err, conflict) {
-		t.Errorf("status: %v, want the conflict", err)
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo", Path: made.Path}
+	if _, _, err := o.Status(t.Context(), lookup); !errors.Is(err, refusal) {
+		t.Errorf("status: %v, want the refusal", err)
+	}
+
+	// ovnfs words its conflicts as it likes: any of them is answered by what the commits say.
+	o.run = func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] == "land" {
+			return nil, errors.New("exit status 1: conflict: the folder's branch moved in a way nothing here matches")
+		}
+		return f.run(ctx, args)
+	}
+	if status, found, err := o.Status(t.Context(), lookup); err != nil || !found || !status.Merged {
+		t.Errorf("a fresh checkout: %+v, %v, %v", status, found, err)
+	}
+	commitIn(t, made.Path, "work.txt")
+	if status, found, err := o.Status(t.Context(), lookup); err != nil || !found || status.Merged || status.Ahead != 1 {
+		t.Errorf("a checkout with a commit: %+v, %v, %v", status, found, err)
+	}
+}
+
+func TestAFreshCheckoutIsLandedWhenTheFolderWasSwitchedToABranchThatLacksItsBase(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	o := f.backend()
+	made, err := o.Ensure(t.Context(), ovnfsRequest(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The person starts a branch that shares nothing with main: main's tip, which the checkout holds, is on no commit of it.
+	gitIn(t, repo, "checkout", "-q", "--orphan", "fresh")
+	gitIn(t, repo, "rm", "-rfq", ".")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "fresh")
+	lookup := Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo", Path: made.Path}
+	if status, found, err := o.Status(t.Context(), lookup); err != nil || !found || !status.Merged || status.Ahead != 0 {
+		t.Fatalf("a fresh checkout, the folder on another branch: %+v, %v, %v", status, found, err)
+	}
+	commitIn(t, made.Path, "work.txt")
+	if status, found, err := o.Status(t.Context(), lookup); err != nil || !found || status.Merged || status.Ahead != 1 {
+		t.Errorf("a checkout with a commit: %+v, %v, %v", status, found, err)
+	}
+}
+
+func TestAnEarlierCutNameOfOneLongBranchNeverGivesItsDetachedCheckoutToAnother(t *testing.T) {
+	tail := strings.Repeat("a", 70)
+	one, two := "feature/"+tail+"-one", "feature/"+tail+"-two"
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	old := legacyCheckoutName("demo", one)
+	path := f.copyOf(repo, old)
+	gitIn(t, path, "checkout", "-q", "-b", one)
+	commitIn(t, path, "work.txt")
+	gitIn(t, path, "rebase", "-q", "--force-rebase", "main")
+	gitIn(t, path, "checkout", "-q", "--detach")
+	f.list = []ovnfsCheckout{{Name: old, Path: path, Source: repo}}
+	o := f.backend()
+	lookupOne, lookupTwo := Lookup{Dir: repo, WorkBranch: one, Project: "demo"}, Lookup{Dir: repo, WorkBranch: two, Project: "demo"}
+	if c, found, err := o.resolve(t.Context(), lookupTwo); found || err != nil {
+		t.Errorf("the other long branch took the detached checkout: %+v, %v", c, err)
+	}
+	if c, found, err := o.resolve(t.Context(), lookupOne); !found || err != nil || c.state != "detached" {
+		t.Errorf("the branch it was made for: %+v, %v, %v", c, found, err)
+	}
+	pane := Auto{Git: NewGit(), Ovnfs: Ovnfs{git: NewGit(), run: noOvnfs}, OnPath: func() bool { return false }, Mount: f.mount}
+	if found, ok := pane.Find(t.Context(), Request{Dir: repo, Project: "demo", WorkBranch: two}); ok {
+		t.Errorf("a Pane without ovnfs gave the checkout to the other long branch: %+v", found)
+	}
+	if found, ok := pane.Find(t.Context(), Request{Dir: repo, Project: "demo", WorkBranch: one}); !ok || found.Name != old {
+		t.Errorf("a Pane without ovnfs: %+v, %v", found, ok)
+	}
+	// The marker of a branch is evidence as well, for a reflog that says nothing of it.
+	if err := o.git.markWorktree(t.Context(), path, two, issueUID); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := o.resolve(t.Context(), lookupTwo); !found || err != nil {
+		t.Errorf("a detached checkout that carries the branch's marker: %v, %v", found, err)
+	}
+}
+
+func TestADetachedCheckoutIsReadThroughItsReflogWhenAFileIsNamedHEAD(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	name := CheckoutName("demo", issueBranch)
+	path := f.copyOf(repo, name)
+	f.list = []ovnfsCheckout{{Name: name, Path: path, Source: repo}}
+	gitIn(t, path, "checkout", "-q", "-b", issueBranch)
+	commitIn(t, path, "HEAD")
+	gitIn(t, path, "checkout", "-q", "--detach")
+	if c, found, err := f.backend().resolve(t.Context(), Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"}); !found || err != nil || c.state != "detached" {
+		t.Errorf("resolve: %+v, %v, %v", c, found, err)
+	}
+	// A checkout ovnfs just made has an empty reflog, and a file named HEAD does not make it look used.
+	fresh := f.copyOf(repo, "demo-fresh")
+	if !f.backend().unfinished(t.Context(), ovnfsCheckout{Name: "demo-fresh", Path: fresh, Source: repo}, repo, issueBranch, issueUID) {
+		t.Error("a fresh checkout was not taken for an unfinished one")
+	}
+	write(t, filepath.Join(fresh, "HEAD"), "x\n")
+	gitIn(t, fresh, "add", "HEAD")
+	gitIn(t, fresh, "commit", "-q", "-m", "a file named HEAD")
+	if f.backend().unfinished(t.Context(), ovnfsCheckout{Name: "demo-fresh", Path: fresh, Source: repo}, repo, issueBranch, issueUID) {
+		t.Error("a checkout with a commit was taken for an unfinished one")
+	}
+}
+
+func TestAPaneWithoutOvnfsLeavesAGitWorktreeOfAnOvnfsCheckoutToGit(t *testing.T) {
+	auto, repo, _, made := paneWithoutOvnfs(t)
+	nested := filepath.Join(filepath.Dir(made.Path), "nested-worktree")
+	gitIn(t, made.Path, "worktree", "add", "-q", "-b", "side", nested)
+	if got := gitIn(t, nested, "config", "--local", "--get", "ovnfs.checkout"); got == "" {
+		t.Fatal("the linked worktree does not read the checkout's configuration")
+	}
+	if _, err := auto.RemoveIfDone(t.Context(), Lookup{Dir: nested, WorkBranch: "side", Project: "demo", Checkout: made.Path}); errors.Is(err, ErrNeedsOvnfs) {
+		t.Errorf("a git worktree was answered as an ovnfs checkout: %v", err)
+	}
+	if _, err := auto.RemoveIfDone(t.Context(), Lookup{Dir: made.Path, WorkBranch: issueBranch, Project: "demo", Checkout: repo}); !errors.Is(err, ErrNeedsOvnfs) {
+		t.Errorf("the checkout itself: %v", err)
+	}
+}
+
+func TestAnOvnfsOlderThanTheFirstWithSkipDirtyRefusesAStartInAnExistingCheckoutToo(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	if _, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo)); err != nil {
+		t.Fatal(err)
+	}
+	f.version = "v0.10.1"
+	auto := Auto{Git: NewGit(), Ovnfs: NewOvnfs(NewGit(), f.run), OnPath: func() bool { return true }}
+	found, ok := auto.Find(t.Context(), ovnfsRequest(repo))
+	if !ok || !strings.Contains(found.Refusal, "v0.10.1") || !strings.Contains(found.Refusal, minimumOvnfs) {
+		t.Errorf("a plain start: %+v, %v", found, ok)
+	}
+	req := ovnfsRequest(repo)
+	req.GitOnly = true
+	if _, err := auto.Ensure(t.Context(), req); err == nil || !strings.Contains(err.Error(), "v0.10.1") {
+		t.Errorf("a start that forces git: %v", err)
+	}
+	f.version = "v0.11.0"
+	auto.Ovnfs = NewOvnfs(NewGit(), f.run)
+	if found, ok := auto.Find(t.Context(), ovnfsRequest(repo)); !ok || found.Refusal != "" {
+		t.Errorf("a recent ovnfs: %+v, %v", found, ok)
+	}
+}
+
+func TestAStrayWorktreeAdoptedByAnOvnfsStartGetsNoUpstreamOfThisRepository(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo, made, _ := detachedFixture(t)
+	for _, key := range []string{baseKey, "remote", "merge"} {
+		gitIn(t, repo, "config", "--unset", "branch."+made.Branch+"."+key)
+	}
+	gitIn(t, repo, "checkout", "-q", "--detach", "main")
+	other := otherRepoFixture(t, repo)
+	gitIn(t, other, "branch", "-m", "trunk")
+	auto := Auto{Git: NewGit(), Ovnfs: f.backend(), OnPath: func() bool { return true }}
+	got, err := auto.Ensure(t.Context(), Request{Dir: other, WorkBranch: made.Branch, IssueUID: issueUID})
+	if err != nil || got.Upstream != "" || got.Path != made.Path {
+		t.Fatalf("Ensure = %+v, %v, want the worktree with no upstream", got, err)
+	}
+	if list := gitIn(t, repo, "config", "--local", "--list"); strings.Contains(list, "trunk") {
+		t.Errorf("the other repository's branch was set to track trunk:\n%s", list)
 	}
 }
 
@@ -251,6 +408,8 @@ func TestTheFakeOvnfsDoesWhatTheRealOvnfsDoes(t *testing.T) {
 	repo := repoFixture(t)
 	gitIn(t, repo, "config", "user.name", "Folder Person")
 	gitIn(t, repo, "config", "branch.main.ternkata-base", "main")
+	gitIn(t, repo, "config", "core.hooksPath", ".hooks")
+	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/demo.git")
 	write(t, filepath.Join(repo, ".git", "info", "exclude"), "*.cache\n")
 	write(t, filepath.Join(repo, "folder.cache"), "kept\n")
 	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
@@ -260,6 +419,11 @@ func TestTheFakeOvnfsDoesWhatTheRealOvnfsDoes(t *testing.T) {
 	t.Run("new copies the folder's local configuration and ignored files", func(t *testing.T) {
 		if got := gitIn(t, made.Path, "config", "--local", "user.name"); got != "Folder Person" {
 			t.Errorf("user.name %q", got)
+		}
+		for key, want := range map[string]string{"core.hookspath": ".hooks", "core.checkstat": "minimal", "core.trustctime": "false", "core.fsmonitor": "false", "remote.origin.url": "https://example.invalid/demo.git"} {
+			if got := gitIn(t, made.Path, "config", "--local", key); got != want {
+				t.Errorf("%s %q, want %q", key, got, want)
+			}
 		}
 		if got := gitIn(t, made.Path, "config", "--local", "branch.main.ternkata-base"); got != "main" {
 			t.Errorf("branch.main.ternkata-base %q", got)
