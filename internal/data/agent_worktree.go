@@ -23,10 +23,16 @@ import (
 
 // worktreeLockWait is how long a start or a removal waits for another that holds the same Issue worktree's lock on this host, which is as
 // long as the holder can take: a start holds the lock from before it finds or makes the worktree until its agents.json entry is written,
-// so across the worktree's make (the module's add timeout, which bounds the slowest backend), the rollback's removal (ovnfsTimeout), and
-// the `tern` calls that launch the agent (a background start asks tern up to four times), with a minute for the git calls around them. A
-// start that waits that long is not refused for a start that is merely slow.
-var worktreeLockWait = worktree.AddTimeout() + ovnfsTimeout + 4*ternTimeout + time.Minute
+// and a removal from before it looks at the worktree until it is gone. The slowest holder is bound by the git side (gitHoldBound), one
+// `ovnfs` call (ovnfsTimeout), and the `tern` calls that launch the agent (a background start asks tern up to four times). A start that
+// waits that long is not refused for a start that is merely slow. A caller that is cancelled stops waiting at once.
+var worktreeLockWait = gitHoldBound() + ovnfsTimeout + 4*ternTimeout
+
+// gitHoldBound is the longest the git calls of one holder of the lock take: three calls that touch every file of the tree (each the
+// module's add timeout: a make's add and, when it fails, its discard; a make and then the rollback's status and removal after a launch
+// that failed; or a removal's status and `git worktree remove`) and twelve of the short ones around them (30 seconds each).
+// Once the worktree module exports this bound (worktree.HoldTimeout), this function is `return worktree.HoldTimeout()`.
+func gitHoldBound() time.Duration { return 3*worktree.AddTimeout() + 12*30*time.Second }
 
 // worktreeReadWait is how long the card's read of the Issue worktree waits for the lock: it only needs a state that is not half way
 // through a removal, and a card that waits out an `ovnfs new` is worse than one that says the worktree is busy.
@@ -59,27 +65,32 @@ func worktreeLockExists(state, branch string) bool {
 	return err == nil
 }
 
-// lockWorktree takes the lock of the Issue worktree on branch, waiting up to wait (0 tries once), and makes the lock file when there is
-// none. The file is the one at its path now: a removal that deleted the file while this waited left it a lock nobody else contends for,
-// so the lock is taken again on the file that is there.
-func lockWorktree(state, branch string, wait time.Duration) (*worktreeLock, error) {
-	return lockWorktreeFile(state, branch, wait, true)
+// lockWorktree takes the lock of the Issue worktree on branch, waiting up to wait (0 tries once) or until ctx ends, and makes the lock
+// file when there is none. The file is the one at its path now: a removal that deleted the file while this waited left it a lock nobody
+// else contends for, so the lock is taken again on the file that is there.
+func lockWorktree(ctx context.Context, state, branch string, wait time.Duration) (*worktreeLock, error) {
+	return lockWorktreeFile(ctx, state, branch, wait, true)
 }
 
 // lockExistingWorktree is lockWorktree for a caller that only needs the Issue's worktree to be in a settled state: it makes no lock file.
 // It answers no lock (and no error) when there is no file, or when the removal it waited on deleted it, since an Issue with no lock file
 // has nothing under way.
-func lockExistingWorktree(state, branch string, wait time.Duration) (*worktreeLock, error) {
-	return lockWorktreeFile(state, branch, wait, false)
+func lockExistingWorktree(ctx context.Context, state, branch string, wait time.Duration) (*worktreeLock, error) {
+	return lockWorktreeFile(ctx, state, branch, wait, false)
 }
 
-func lockWorktreeFile(state, branch string, wait time.Duration, create bool) (*worktreeLock, error) {
+// lockWorktreeFile never deletes a lock file whose lock it does not hold: a file this call made may have been opened by another by the
+// time its wait ends, and the one that holds the lock deletes it (forget) when the worktree goes.
+func lockWorktreeFile(ctx context.Context, state, branch string, wait time.Duration, create bool) (*worktreeLock, error) {
 	path := worktreeLockPath(state, branch)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(wait)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		created := false
 		f, err := os.OpenFile(path, os.O_RDWR, 0o600)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -95,11 +106,11 @@ func lockWorktreeFile(state, branch string, wait time.Duration, create bool) (*w
 		if err != nil {
 			return nil, err
 		}
-		if err := filelock.Wait(f, max(time.Until(deadline), 0)); err != nil {
+		if lockFileOpened != nil {
+			lockFileOpened()
+		}
+		if err := waitFileLock(ctx, f, deadline); err != nil {
 			_ = f.Close()
-			if created {
-				_ = os.Remove(path)
-			}
 			return nil, err
 		}
 		held, heldErr := f.Stat()
@@ -111,6 +122,33 @@ func lockWorktreeFile(state, branch string, wait time.Duration, create bool) (*w
 		_ = f.Close()
 	}
 }
+
+// waitFileLock is filelock.Wait that also ends when ctx does. It tries the lock once before it looks at either, so a free lock is taken
+// whatever the deadline.
+func waitFileLock(ctx context.Context, f *os.File, deadline time.Time) error {
+	for {
+		err := filelock.TryLock(f)
+		if !errors.Is(err, filelock.ErrLocked) {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return filelock.ErrTimeout
+		}
+		timer := time.NewTimer(min(left, lockPollEvery))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+const lockPollEvery = 5 * time.Millisecond
 
 // release lets the lock go; it may be called more than once, and on no lock.
 func (l *worktreeLock) release() {
@@ -136,6 +174,9 @@ func (l *worktreeLock) forget() {
 type worktreeHold struct {
 	Worktree string    `json:"worktree"`
 	At       time.Time `json:"at"`
+	// Marker is worktreeMarker of the worktree when it was held, which says whether the folder at the path is still the one an agent may
+	// run in; nil for a hold that did not read one (the folder had no git entry, or an earlier version wrote the hold).
+	Marker *int64 `json:"marker,omitempty"`
 }
 
 func worktreeHoldFile(state, path string) string {
@@ -143,26 +184,42 @@ func worktreeHoldFile(state, path string) string {
 	return filepath.Join(state, "worktree-holds", hex.EncodeToString(sum[:8])+".json")
 }
 
+// worktreeMarker is the modification time of the worktree's own git entry: the `.git` file of a linked worktree, written once when git
+// makes it, or the `config` of a checkout that has a `.git` folder. A worktree removed and made again at the same path has another one.
+func worktreeMarker(path string) (int64, bool) {
+	dotgit := filepath.Join(path, ".git")
+	info, err := os.Lstat(dotgit)
+	if err == nil && info.IsDir() {
+		info, err = os.Lstat(filepath.Join(dotgit, "config"))
+	}
+	if err != nil {
+		return 0, false
+	}
+	return info.ModTime().UnixNano(), true
+}
+
 // holdWorktree marks the worktree at path as held: a start whose launch may have made an agent (it timed out, or tern did not name the
 // block) has no agents.json entry to say so, and the worktree must not go from under an agent that may run. The cleanup after an agent's
-// exit and `Shift+W` refuse a held worktree until the hold ends: worktreeHoldTTL after it was made, or when the worktree is removed. The
-// Pane cannot tell that the agent was closed, so the person closes it by hand and waits.
+// exit and `Shift+W` refuse a held worktree until the hold ends: worktreeHoldTTL after it was made, when the worktree is removed, or
+// when the folder at the path is no longer the one that was held (removed and made again outside a start of this Pane). The Pane cannot
+// tell that the agent was closed, so the person closes it by hand and waits.
 func (g *Gateway) holdWorktree(state, path string) error {
-	text, err := json.Marshal(worktreeHold{Worktree: path, At: g.now().UTC()})
+	hold := worktreeHold{Worktree: path, At: g.now().UTC()}
+	if marker, ok := worktreeMarker(path); ok {
+		hold.Marker = &marker
+	}
+	text, err := json.Marshal(hold)
 	if err != nil {
 		return err
 	}
 	return atomicfile.Write(worktreeHoldFile(state, path), text, atomicfile.Options{Mode: 0o600, DirMode: 0o700})
 }
 
-// held says a start left the worktree at path held that has not ended yet. A hold that cannot be read counts as held.
+// held says a start left the worktree at path held that has not ended yet. A hold that cannot be read counts as held. A hold ends when
+// the worktree is not at path while the folder around it is (removed by hand: an agent cannot run in a folder that is not there; a
+// path that is missing because its folder, an ovnfs mount, is down says nothing), and when the folder at path has another marker.
 func (g *Gateway) held(state, path string) bool {
 	file := worktreeHoldFile(state, path)
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		// The worktree is gone (removed by hand): no agent of the start runs in a folder that is not there.
-		_ = os.Remove(file)
-		return false
-	}
 	text, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false
@@ -171,9 +228,23 @@ func (g *Gateway) held(state, path string) bool {
 		return true
 	}
 	var hold worktreeHold
-	if json.Unmarshal(text, &hold) == nil && g.now().Sub(hold.At) >= worktreeHoldTTL {
+	parsed := json.Unmarshal(text, &hold) == nil
+	if parsed && g.now().Sub(hold.At) >= worktreeHoldTTL {
 		_ = os.Remove(file)
 		return false
+	}
+	_, err = os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if _, parent := os.Lstat(filepath.Dir(path)); parent == nil {
+			_ = os.Remove(file)
+			return false
+		}
+	case err == nil && parsed && hold.Marker != nil:
+		if now, ok := worktreeMarker(path); ok && now != *hold.Marker {
+			_ = os.Remove(file)
+			return false
+		}
 	}
 	return true
 }
@@ -247,7 +318,7 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 			if cmd.Wait {
 				wait = worktreeLockWait
 			}
-			lock, err := lockExistingWorktree(state, key, wait)
+			lock, err := lockExistingWorktree(ctx, state, key, wait)
 			if errors.Is(err, filelock.ErrTimeout) {
 				out.Busy = true
 				return out
@@ -323,7 +394,7 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 		out.Err = err
 		return out
 	}
-	lock, err := lockWorktree(state, cmd.WorkBranch, worktreeLockWait)
+	lock, err := lockWorktree(ctx, state, cmd.WorkBranch, worktreeLockWait)
 	if err != nil {
 		out.Err = err
 		return out
@@ -357,39 +428,51 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 // leavingLocks are the worktree locks of the agents that are about to leave agents.json, by branch, taken before the write that drops them
 // and held until the cleanup after it has decided. Another Pane's read of the worktree takes the same lock, so it sees the final state:
 // the worktree gone, or still there with no agent. A lock is taken without waiting: the refresh or stop that drops the entries must not
-// wait for a start or removal that is under way (minutes, across an `ovnfs new`), so an entry whose lock is busy is not cleaned up now;
-// it is kept in busy and the next reconcile of this Pane tries again (retryBusyLeaving). Until then it is a leftover on the Agent card,
-// which Shift+W removes.
+// wait for a start or removal that is under way (minutes, across an `ovnfs new`), so an entry whose lock is busy is not cleaned up now.
+//
+// Every leaving entry is recorded in the state folder (worktree-leaving) until its cleanup has decided, so an entry whose lock was busy,
+// whose removal failed, or whose cleanup could not ask Tern is tried again at the next reconcile of any Pane on this host, also after a
+// restart (retryBusyLeaving). Until then it is a leftover on the Agent card, which Shift+W removes.
 //
 // Whoever holds a leaving entry's lock decides about its worktree: two Panes that reconcile at once may be the one that holds the lock
 // and the one whose write drops the entry, and the one that holds the lock is the only one that may remove the worktree.
 type leavingLocks struct {
+	// locks are the held locks by branch; a nil lock is a branch with no lock file, whose Issue has no worktree under way.
 	locks map[string]*worktreeLock
 	// entries are the leaving entries whose branch's lock is held.
 	entries []model.AgentEntry
-	// busy are the leaving entries whose branch's lock another holder had.
-	busy []model.AgentEntry
 }
 
-func (g *Gateway) lockLeaving(entries []model.AgentEntry) leavingLocks {
+// lockLeaving takes the locks of the worktrees entries leave, none of them waited for and none made: a start always makes the lock file
+// of an Issue it gave a worktree, so a missing file means a removal already ran and deleted it.
+func (g *Gateway) lockLeaving(ctx context.Context, entries []model.AgentEntry) leavingLocks {
 	l := leavingLocks{locks: map[string]*worktreeLock{}}
 	state, err := g.stateDir()
 	if err != nil {
 		return l
 	}
+	busy := map[string]bool{}
 	for _, e := range entries {
 		if e.Worktree == "" || e.Branch == "" {
 			continue
 		}
-		if l.locks[e.Branch] == nil {
-			lock, err := lockWorktree(state, e.Branch, 0)
-			if err != nil {
-				l.busy = append(l.busy, e)
-				continue
+		lock, seen := l.locks[e.Branch]
+		if !seen && !busy[e.Branch] {
+			if lock, err = lockExistingWorktree(ctx, state, e.Branch, 0); err != nil {
+				busy[e.Branch] = true
+			} else {
+				l.locks[e.Branch] = lock
 			}
-			l.locks[e.Branch] = lock
 		}
-		l.entries = append(l.entries, e)
+		switch {
+		case busy[e.Branch]:
+			recordLeaving(state, e)
+		case lock == nil:
+			clearLeaving(state, e)
+		default:
+			recordLeaving(state, e)
+			l.entries = append(l.entries, e)
+		}
 	}
 	return l
 }
@@ -401,12 +484,11 @@ func (l leavingLocks) release() {
 }
 
 // removeFinishedWorktrees runs RemoveIfDone for each Issue worktree of the leaving entries whose lock the caller holds (locks) that no
-// agent uses, whichever write dropped the entries. A removal that fails leaves the worktree. agents.json is read again under the lock
-// (worktreeInUse), and only that read decides: a snapshot taken at the write may still hold an agent another Pane has since dropped, and
-// a start that found the worktree and has not yet written its entry is not undercut. The entries whose lock was busy are queued for
-// the next reconcile.
+// agent uses, whichever write dropped the entries. agents.json is read again under the lock (worktreeInUse), and only that read
+// decides: a snapshot taken at the write may still hold an agent another Pane has since dropped, and a start that found the worktree and
+// has not yet written its entry is not undercut. An entry whose cleanup decided is no longer recorded; one whose removal failed, or
+// whose check could not ask Tern, stays for the next reconcile.
 func (g *Gateway) removeFinishedWorktrees(ctx context.Context, locks leavingLocks) {
-	g.queueBusyLeaving(locks.busy)
 	state, err := g.stateDir()
 	if err != nil {
 		return
@@ -421,43 +503,125 @@ func (g *Gateway) removeFinishedWorktrees(ctx context.Context, locks leavingLock
 	}
 }
 
-// queueBusyLeaving remembers leaving entries whose worktree could not be looked at because its lock was busy.
-func (g *Gateway) queueBusyLeaving(busy []model.AgentEntry) {
-	if len(busy) == 0 {
+// retryBusyLeaving cleans up the worktrees whose entries left agents.json and were not decided about: the same decision as at the write,
+// taken again with a lock that is free by now. One whose lock is still busy stays recorded.
+func (g *Gateway) retryBusyLeaving(ctx context.Context) {
+	state, err := g.stateDir()
+	if err != nil {
 		return
 	}
-	g.busyMu.Lock()
-	defer g.busyMu.Unlock()
-	for _, e := range busy {
-		if !slices.ContainsFunc(g.busyLeaving, func(q model.AgentEntry) bool {
-			return worktree.SamePath(q.Worktree, e.Worktree) && q.Branch == e.Branch
-		}) {
-			g.busyLeaving = append(g.busyLeaving, e)
-		}
-	}
-}
-
-// retryBusyLeaving cleans up the worktrees whose entries left agents.json while their lock was busy: the same decision as at the
-// write, taken again with a lock that is free by now. One that is still busy stays queued.
-func (g *Gateway) retryBusyLeaving(ctx context.Context) {
-	g.busyMu.Lock()
-	pending := g.busyLeaving
-	g.busyLeaving = nil
-	g.busyMu.Unlock()
+	pending := pendingLeaving(state)
 	if len(pending) == 0 {
 		return
 	}
-	locks := g.lockLeaving(pending)
+	locks := g.lockLeaving(ctx, pending)
 	defer locks.release()
 	g.removeFinishedWorktrees(ctx, locks)
 }
 
 func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e model.AgentEntry, lock *worktreeLock) {
-	if reason, err := g.worktreeInUse(ctx, state, e.Worktree); err != nil || reason != "" {
+	reason, err := g.worktreeInUse(ctx, state, e.Worktree)
+	if err != nil || reason == worktreeTernSilentReason {
 		return
 	}
-	if done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch, Checkout: e.WorktreeCheckout}); err == nil && done {
+	if reason != "" {
+		// A running agent or a hold keeps the worktree; the agent's own entry decides when it goes.
+		clearLeaving(state, e)
+		return
+	}
+	done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch, Checkout: e.WorktreeCheckout})
+	if err != nil {
+		failLeaving(state, e)
+		return
+	}
+	clearLeaving(state, e)
+	if done {
 		forgetHold(state, e.Worktree)
 		lock.forget()
 	}
 }
+
+// leavingMaxFailures is how many removals of a worktree may fail before its record is dropped: a removal git refuses every time must
+// not be run again at every reconcile for ever.
+const leavingMaxFailures = 5
+
+// leavingRecord is a leaving entry whose worktree is not decided about yet.
+type leavingRecord struct {
+	Entry    model.AgentEntry `json:"entry"`
+	Failures int              `json:"failures,omitempty"`
+}
+
+func leavingFolder(state string) string { return filepath.Join(state, "worktree-leaving") }
+
+func leavingRecordFile(state string, e model.AgentEntry) string {
+	sum := sha256.Sum256([]byte(e.Branch + "\x00" + filepath.ToSlash(filepath.Clean(e.Worktree))))
+	return filepath.Join(leavingFolder(state), hex.EncodeToString(sum[:8])+".json")
+}
+
+func readLeavingRecord(file string) (leavingRecord, bool) {
+	text, err := os.ReadFile(file)
+	if err != nil {
+		return leavingRecord{}, false
+	}
+	var rec leavingRecord
+	if json.Unmarshal(text, &rec) != nil || rec.Entry.Worktree == "" || rec.Entry.Branch == "" {
+		return leavingRecord{}, false
+	}
+	return rec, true
+}
+
+func writeLeavingRecord(file string, rec leavingRecord) {
+	if text, err := json.Marshal(rec); err == nil {
+		// A record that cannot be written costs the retry after a restart, nothing else.
+		_ = atomicfile.Write(file, text, atomicfile.Options{Mode: 0o600, DirMode: 0o700})
+	}
+}
+
+// recordLeaving remembers e until its cleanup has decided; a record that is there stays as it is, with its failures.
+func recordLeaving(state string, e model.AgentEntry) {
+	if file := leavingRecordFile(state, e); !fileExists(file) {
+		writeLeavingRecord(file, leavingRecord{Entry: e})
+	}
+}
+
+func clearLeaving(state string, e model.AgentEntry) { _ = os.Remove(leavingRecordFile(state, e)) }
+
+// failLeaving counts a failed removal of e's worktree and drops the record after leavingMaxFailures.
+func failLeaving(state string, e model.AgentEntry) {
+	file := leavingRecordFile(state, e)
+	rec, ok := readLeavingRecord(file)
+	if !ok {
+		rec = leavingRecord{Entry: e}
+	}
+	if rec.Failures++; rec.Failures >= leavingMaxFailures {
+		_ = os.Remove(file)
+		return
+	}
+	writeLeavingRecord(file, rec)
+}
+
+// pendingLeaving is the entries recorded as leaving whose cleanup has not decided; a record that cannot be read is deleted.
+func pendingLeaving(state string) []model.AgentEntry {
+	files, err := os.ReadDir(leavingFolder(state))
+	if err != nil {
+		return nil
+	}
+	var pending []model.AgentEntry
+	for _, f := range files {
+		file := filepath.Join(leavingFolder(state), f.Name())
+		if rec, ok := readLeavingRecord(file); ok {
+			pending = append(pending, rec.Entry)
+		} else {
+			_ = os.Remove(file)
+		}
+	}
+	return pending
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// lockFileOpened, when set, runs once a lock file is open and before its lock is tried: a test's way to act at that point.
+var lockFileOpened func()

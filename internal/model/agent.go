@@ -78,7 +78,9 @@ type AgentEntry struct {
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
 	Backend  string `json:"backend,omitempty"`
-	// WorktreeCheckout is the Issue's checkout the worktree was made from; "" in an entry written before it was kept.
+	// WorktreeCheckout is the Issue's checkout the worktree was made from; "" in an entry written before it was kept, and in one an older
+	// Pane rewrote agents.json without (it does not know the key and drops it). The cleanup then finds the ovnfs worktree by its name and
+	// branch alone, without the test that it was made from the Issue's checkout.
 	WorktreeCheckout string `json:"worktree_checkout,omitempty"`
 }
 

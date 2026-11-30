@@ -1,11 +1,14 @@
 package data
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/Dangerboi/tern-kata/internal/filelock"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
@@ -24,22 +27,38 @@ func TestAShiftStartRefusedAtTheWorktreeLeavesNoLockFile(t *testing.T) {
 	}
 }
 
+// lockFileOpenedSignal makes lockFileOpened tell the test (once) that a lock file was opened and its lock not yet tried.
+func lockFileOpenedSignal(t *testing.T) <-chan struct{} {
+	t.Helper()
+	opened := make(chan struct{}, 1)
+	lockFileOpened = func() {
+		select {
+		case opened <- struct{}{}:
+		default:
+		}
+	}
+	t.Cleanup(func() { lockFileOpened = nil })
+	return opened
+}
+
 func TestAWaitingReadMakesNoLockFileWhenTheRemovalItWaitedOnDeletedIt(t *testing.T) {
 	state := t.TempDir()
-	first, err := lockWorktree(state, worktreeBranch, time.Second)
+	first, err := lockWorktree(t.Context(), state, worktreeBranch, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	opened := lockFileOpenedSignal(t)
 	type result struct {
 		lock *worktreeLock
 		err  error
 	}
 	done := make(chan result)
 	go func() {
-		l, err := lockExistingWorktree(state, worktreeBranch, 10*time.Second)
+		l, err := lockExistingWorktree(t.Context(), state, worktreeBranch, 10*time.Second)
 		done <- result{l, err}
 	}()
-	// The reader is waiting once it holds the open file: give it the lock only after the file is gone.
+	// The reader holds the open file: the removal deletes it only now, and gives the reader the lock after that.
+	<-opened
 	first.forget()
 	first.release()
 	got := <-done
@@ -51,9 +70,120 @@ func TestAWaitingReadMakesNoLockFileWhenTheRemovalItWaitedOnDeletedIt(t *testing
 	}
 }
 
+func TestAFailedWaitDoesNotDeleteAFileAnotherHolderLocksNow(t *testing.T) {
+	state := t.TempDir()
+	var other *os.File
+	// Between this call's making the file and its try of the lock, another process opens the file and locks it.
+	lockFileOpened = func() {
+		f, err := os.OpenFile(worktreeLockPath(state, worktreeBranch), os.O_RDWR, 0o600)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := filelock.TryLock(f); err != nil {
+			t.Error(err)
+		}
+		other = f
+	}
+	t.Cleanup(func() { lockFileOpened = nil })
+	if l, err := lockWorktree(t.Context(), state, worktreeBranch, 0); err == nil {
+		l.release()
+		t.Fatal("the lock was taken from its holder")
+	}
+	defer other.Close()
+	if !worktreeLockExists(state, worktreeBranch) {
+		t.Error("the call that gave up deleted the file whose lock the other holds")
+	}
+}
+
+func TestACancelledCallerStopsWaitingForTheLock(t *testing.T) {
+	state := t.TempDir()
+	first, err := lockWorktree(t.Context(), state, worktreeBranch, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.release()
+	opened := lockFileOpenedSignal(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := lockWorktree(ctx, state, worktreeBranch, time.Hour)
+		done <- err
+	}()
+	<-opened
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("the wait ended with %v, want the cancellation", err)
+	}
+}
+
+func TestALeavingEntryOfAnIssueWithNoLockFileMakesNoLockFileAndIsNotRecorded(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	state, err := g.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A removal already ran for the Issue and deleted its lock file.
+	if err := os.Remove(worktreeLockPath(state, worktreeBranch)); err != nil {
+		t.Fatal(err)
+	}
+	ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7"), nil }})
+	if got := as[model.AgentsPruned](t, run(t, g, model.PruneAgents{Workspace: repo, PaneBlock: "7"})); got.Err != nil || len(got.Agents) != 0 {
+		t.Fatalf("prune %+v", got)
+	}
+	if worktreeLockExists(state, worktreeBranch) {
+		t.Error("the cleanup made a lock file for an Issue that has none")
+	}
+	if left, _ := os.ReadDir(filepath.Join(state, "worktree-leaving")); len(left) != 0 {
+		t.Errorf("an entry with nothing to decide about is recorded: %v", left)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the worktree went with no lock held: %v", err)
+	}
+}
+
+// vanishingFind finds the worktree once and then no longer: it was removed between a start's two looks.
+type vanishingFind struct {
+	worktree.Backend
+	finds *int
+}
+
+func (v vanishingFind) Find(ctx context.Context, req worktree.Request) (worktree.Result, bool) {
+	if *v.finds++; *v.finds > 1 {
+		return worktree.Result{}, false
+	}
+	return v.Backend.Find(ctx, req)
+}
+
+func TestAPlainStartWhoseWorktreeVanishedUnderItsLockLeavesNoLockFile(t *testing.T) {
+	g, repo, _ := madeWorktree(t)
+	state, err := g.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A worktree with no lock file (made by hand): the plain start makes the file for its second look.
+	if err := os.Remove(worktreeLockPath(state, worktreeBranch)); err != nil {
+		t.Fatal(err)
+	}
+	var finds int
+	g.worktrees = vanishingFind{Backend: g.worktrees, finds: &finds}
+	ternScript(g, splitReplies())
+	plain := worktreeStart(repo)
+	plain.Worktree = false
+	if got := as[model.AgentStarted](t, run(t, g, plain)); got.Err != nil {
+		t.Fatalf("start %+v", got)
+	}
+	if finds != 2 {
+		t.Fatalf("the start looked %d times, want 2", finds)
+	}
+	if worktreeLockExists(state, worktreeBranch) {
+		t.Error("the start left a lock file for an Issue with no worktree")
+	}
+}
+
 func TestALockFileOfAnIssueWithNoWorktreeIsNotMadeByAnExistingLock(t *testing.T) {
 	state := t.TempDir()
-	if l, err := lockExistingWorktree(state, worktreeBranch, 0); l != nil || err != nil {
+	if l, err := lockExistingWorktree(t.Context(), state, worktreeBranch, 0); l != nil || err != nil {
 		t.Fatalf("lock %v, %v", l, err)
 	}
 	if worktreeLockExists(state, worktreeBranch) {
@@ -102,8 +232,53 @@ func TestAStartThatMakesAWorktreeAtAHeldPathStartsUnheld(t *testing.T) {
 	}
 }
 
-func TestTheLockWaitCoversTheSlowestHolder(t *testing.T) {
-	if worktreeLockWait < worktree.AddTimeout()+ovnfsTimeout+4*ternTimeout {
-		t.Fatalf("a start waits %v for the lock, less than an add, its rollback and the launch's tern calls can take", worktreeLockWait)
+func TestTheLockWaitCoversTheSlowestHolderOfEveryKind(t *testing.T) {
+	add, short := worktree.AddTimeout(), 30*time.Second
+	holders := map[string]time.Duration{
+		"a make whose add fails and whose discard runs":   2*add + 2*short,
+		"a make, a launch that fails and the rollback":    add + 4*ternTimeout + 2*add + ovnfsTimeout + 6*short,
+		"Shift+W: the status and the removal of the tree": 2*add + ovnfsTimeout + 6*short,
+	}
+	for name, took := range holders {
+		if worktreeLockWait < took {
+			t.Errorf("a start waits %v for the lock, less than %s can hold it (%v)", worktreeLockWait, name, took)
+		}
+	}
+}
+
+func TestAHoldEndsWhenTheWorktreeAtItsPathIsAnotherOne(t *testing.T) {
+	g, dirs := agentGateway(t)
+	path := t.TempDir()
+	dotgit := filepath.Join(path, ".git")
+	if err := os.WriteFile(dotgit, []byte("gitdir: /repo/.git/worktrees/one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.holdWorktree(dirs.State, path); err != nil {
+		t.Fatal(err)
+	}
+	if !g.held(dirs.State, path) {
+		t.Fatal("the worktree is not held")
+	}
+	// Removed and made again outside a start of this Pane: git wrote a new `.git` file.
+	if err := os.Chtimes(dotgit, time.Now(), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if g.held(dirs.State, path) {
+		t.Error("the hold of the worktree that was removed outlived it")
+	}
+}
+
+func TestAHoldStaysWhenItsWorktreeIsMissingBecauseTheFolderAroundItIsToo(t *testing.T) {
+	g, dirs := agentGateway(t)
+	path := filepath.Join(t.TempDir(), "mount", "wt")
+	// The folder around the worktree is not there (an ovnfs mount that is down): nothing says the worktree is gone.
+	if err := g.holdWorktree(dirs.State, path); err != nil {
+		t.Fatal(err)
+	}
+	if !g.held(dirs.State, path) {
+		t.Error("a mount that is down ended the hold")
+	}
+	if _, err := os.Stat(worktreeHoldFile(dirs.State, path)); err != nil {
+		t.Errorf("the hold file went: %v", err)
 	}
 }

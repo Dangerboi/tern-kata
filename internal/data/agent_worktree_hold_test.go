@@ -46,7 +46,20 @@ func TestALaunchThatMayHaveMadeAnAgentKeepsItsFilesAndWorktreeAndHoldsTheWorktre
 		if rm := remove(); rm.Err == nil || !strings.Contains(rm.Err.Error(), "did not finish") {
 			t.Errorf("%s: Shift+W on a held worktree: %+v", name, rm)
 		}
-		finishWorktrees(t.Context(), g, []model.AgentEntry{{Worktree: path, Branch: worktreeBranch}})
+		// An entry of an agent whose block is gone leaves agents.json; the cleanup that follows must leave the held worktree.
+		file, err := g.agentsFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
+			return append(list, model.AgentEntry{IssueUID: "U1", IssueRef: "demo#ab12", Block: "99", PaneBlock: "7", Worktree: path, Branch: worktreeBranch})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ternScript(g, map[string]func() ([]byte, error){"ls": func() ([]byte, error) { return lsOf("7"), nil }})
+		if got := as[model.AgentsPruned](t, run(t, g, model.PruneAgents{Workspace: repo, PaneBlock: "7"})); got.Err != nil || len(got.Agents) != 0 {
+			t.Fatalf("%s: prune %+v", name, got)
+		}
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("%s: the cleanup took a held worktree: %v", name, err)
 		}
@@ -94,9 +107,6 @@ func TestTheCoordinatorNeverJoinsAnIssueWorktreeAndItsPromptHasNoWorktreeSection
 }
 
 func TestTwoStartsOnOneIssueMakeOneOvnfsCheckoutAndTheSecondWaitsForTheSlowNew(t *testing.T) {
-	if worktreeLockWait < ovnfsTimeout+4*ternTimeout {
-		t.Fatalf("a start waits %v for the lock, less than an ovnfs new and `tern` calls of a launch can take", worktreeLockWait)
-	}
 	plainRoute(t)
 	g, _ := agentGateway(t)
 	f := ovnfsHost(t, g)
