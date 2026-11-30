@@ -66,8 +66,6 @@ func (g *Gateway) WithExecutable(path string) *Gateway {
 }
 
 const (
-	// versionRunTimeout bounds a program's answer to --version (ompext holds the twin bound for `kata version --json`).
-	versionRunTimeout = 10 * time.Second
 	// releaseCheckTimeout bounds `kata update --check`, which asks GitHub.
 	releaseCheckTimeout = 30 * time.Second
 	// releaseCheckEvery is how often a machine asks for a new kata release.
@@ -120,7 +118,7 @@ func (w *versionWatch) installed(ctx context.Context) string {
 // ternKataVersion is what `<exe> --version` names ("tern-kata v0.16.0"), "" when it names none; ran is false when the run
 // itself failed.
 func ternKataVersion(ctx context.Context, exe string) (version string, ran bool) {
-	out, err := runVersion(ctx, versionRunTimeout, exe, "--version")
+	out, err := runVersion(ctx, ompext.VersionRunTimeout, exe, "--version")
 	if err != nil {
 		return "", false
 	}
@@ -245,7 +243,7 @@ func runVersion(ctx context.Context, timeout time.Duration, exe string, args ...
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.WaitDelay = kataRunWaitDelay
+	cmd.WaitDelay = ompext.KataRunWaitDelay
 	consolewindow.Hide(cmd)
 	return cmd.Output()
 }

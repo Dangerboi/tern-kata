@@ -1,5 +1,7 @@
 // Package ompext holds tern-kata's omp extension, tern-kata.ts, and the one rule for loading it: the Pane's agents and the
-// worker's runs both ask here whether a program is omp, which flag loads the extension, and where the file goes.
+// worker's runs both ask here whether a program is omp, which flag loads the extension, and where the file goes. It also makes
+// the close-transcript decision for an agent's environment (WithCloseTranscript), which needs the version of the kata CLI on
+// the PATH (PathKataVersion, KataCLIVersion); the Pane's version watch runs the same lookup.
 package ompext
 
 import (
@@ -87,6 +89,13 @@ const CloseTranscriptEnv = "TERN_KATA_CLOSE_TRANSCRIPT"
 // CloseTranscriptOnValue is the value CloseTranscriptEnv carries when the decision is on.
 const CloseTranscriptOnValue = "on"
 
+// transcriptAgentEnv and transcriptSessionEnv are the variables kata reads for the session a close cites; tern-kata.ts sets them
+// in an omp agent's environment.
+const (
+	transcriptAgentEnv   = "KATA_TRANSCRIPT_AGENT"
+	transcriptSessionEnv = "KATA_TRANSCRIPT_SESSION_ID"
+)
+
 // KataSwitch is kata's own variable for the same decision, which a user may set; CloseTranscriptOpen leaves the choice to it.
 const KataSwitch = "KATA_CLOSE_TRANSCRIPT_ENABLED"
 
@@ -101,16 +110,20 @@ const closeTranscriptAutoFloor = "v0.24.0"
 // KataRunWaitDelay is how long a killed kata's output pipes may stay open before a run gives up on them.
 const KataRunWaitDelay = 2 * time.Second
 
-// versionRunTimeout bounds `kata version --json`.
-const versionRunTimeout = 10 * time.Second
+// VersionRunTimeout bounds a program's answer to a version query: `kata version --json` here, and `--version` for the Pane's
+// version watch in the data package.
+const VersionRunTimeout = 10 * time.Second
 
 // CloseTranscriptOpen reports whether the user left the choice open for the agent whose environment is environ: the choice stays
 // with the user when the environment sets KATA_CLOSE_TRANSCRIPT_ENABLED to a non-blank value (kata reads a blank one as unset) or
-// the config.toml of its kata home (KATA_HOME, else ~/.kata) has an `enabled` key under [close.transcript] or under any
-// [close.transcript.project.<name>] (kata's environment override replaces every Project's mode, so a Project's own choice would
-// be lost). No such file means open; an unreadable or invalid file means decided, so the file stays in charge and kata warns
+// the config.toml of its kata home (KATA_HOME, else ~/.kata) has an `enabled` key (named in any letter case, as kata reads it)
+// under [close.transcript], or under any [close.transcript.project.<name>] when the kata CLI reads Project entries (kata's
+// environment override replaces every Project's mode, so a Project's own choice would be lost). Project entries came with
+// kata v0.24.0 (closeTranscriptAutoFloor); an older CLI reads only the top-level key, so there they do not count, and
+// kataVersion, asked only when a Project entry is the one thing that would decide, says which CLI that is ("" counts as
+// older). No such file means open; an unreadable or invalid file means decided, so the file stays in charge and kata warns
 // about it on its own.
-func CloseTranscriptOpen(environ []string, caseInsensitive bool) bool {
+func CloseTranscriptOpen(environ []string, caseInsensitive bool, kataVersion func() string) bool {
 	home := ""
 	for _, kv := range environ {
 		name, value, _ := strings.Cut(kv, "=")
@@ -141,26 +154,36 @@ func CloseTranscriptOpen(environ []string, caseInsensitive bool) bool {
 	var doc struct {
 		Close struct {
 			Transcript struct {
-				Enabled any                       `toml:"enabled"`
-				Project map[string]map[string]any `toml:"project"`
+				Enabled any `toml:"enabled"`
+				Project map[string]struct {
+					Enabled any `toml:"enabled"`
+				} `toml:"project"`
 			} `toml:"transcript"`
 		} `toml:"close"`
 	}
 	if err := toml.Unmarshal(text, &doc); err != nil {
 		return false
 	}
+	if doc.Close.Transcript.Enabled != nil {
+		return false
+	}
 	for _, project := range doc.Close.Transcript.Project {
-		if _, set := project["enabled"]; set {
-			return false
+		if project.Enabled != nil {
+			return !readsAuto(kataVersion())
 		}
 	}
-	return doc.Close.Transcript.Enabled == nil
+	return true
+}
+
+// readsAuto reports whether the kata CLI at version is closeTranscriptAutoFloor or newer: it reads AutoValue and Project entries.
+func readsAuto(version string) bool {
+	return version != "" && semver.Compare(version, closeTranscriptAutoFloor) >= 0
 }
 
 // KataCLIVersion is the version `kata version --json` of the kata at path names, "" when it names none; ran is false when the
-// run itself failed (a timeout among them). The Pane's version watch runs it too, so there is one exec.
+// run itself failed (a timeout among them). The Pane's version watch runs it too (data.Gateway), so the two share this one run.
 func KataCLIVersion(ctx context.Context, kata string) (version string, ran bool) {
-	ctx, cancel := context.WithTimeout(ctx, versionRunTimeout)
+	ctx, cancel := context.WithTimeout(ctx, VersionRunTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, kata, "version", "--json")
 	cmd.WaitDelay = KataRunWaitDelay
@@ -199,15 +222,27 @@ func PathKataVersion(ctx context.Context) string {
 // the user left the choice open for decideFrom (the environment the child's kata commands will read) the child gets
 // KataSwitch=AutoValue if kataVersion() is closeTranscriptAutoFloor or newer, so kata itself decides per close, else
 // CloseTranscriptEnv=CloseTranscriptOnValue, which has the extension toggle the switch with the session id. Any other agent
-// gets neither: it names no session through tern-kata, and a switch would make kata record whatever session its own
-// environment names. A version that cannot be read counts as older, which is today's behaviour. kataVersion runs only when
-// the choice is open.
+// gets neither, and loses an inherited KATA_TRANSCRIPT_AGENT and KATA_TRANSCRIPT_SESSION_ID (the extension of an omp agent it
+// was started from set them, never its user): it names no session through tern-kata, and a switch would make kata record
+// whatever session its environment names. KataSwitch itself is left as inherited, for it may be the user's. A version that
+// cannot be read counts as older, which is today's behaviour. kataVersion runs at most once, and only when the choice is
+// open or a Project entry in kata's config could decide it.
 func WithCloseTranscript(program string, env, decideFrom []string, caseInsensitive bool, kataVersion func() string) []string {
 	out := envname.Without(env, caseInsensitive, CloseTranscriptEnv)
-	if !IsOmp(program) || !CloseTranscriptOpen(decideFrom, caseInsensitive) {
+	if !IsOmp(program) {
+		return envname.Without(out, caseInsensitive, transcriptAgentEnv, transcriptSessionEnv)
+	}
+	version, asked := "", false
+	once := func() string {
+		if !asked {
+			version, asked = kataVersion(), true
+		}
+		return version
+	}
+	if !CloseTranscriptOpen(decideFrom, caseInsensitive, once) {
 		return out
 	}
-	if v := kataVersion(); v != "" && semver.Compare(v, closeTranscriptAutoFloor) >= 0 {
+	if readsAuto(once()) {
 		return append(envname.Without(out, caseInsensitive, KataSwitch), KataSwitch+"="+AutoValue)
 	}
 	return append(out, CloseTranscriptEnv+"="+CloseTranscriptOnValue)

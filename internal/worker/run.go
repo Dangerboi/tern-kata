@@ -296,7 +296,7 @@ func (w *Worker) secrets(j *Journal) (map[string]string, error) {
 
 // promptKeptKata are the kata variables a prompt step keeps: the routing and credential names kata's CLI needs to reach
 // the worker's daemon, and KATA_CLOSE_TRANSCRIPT_ENABLED, the user's own choice for close transcripts (ompext.CloseTranscriptOpen
-// leaves it to them). Every other KATA_* name (kata-plugin's steering variables among them) is dropped.
+// leaves it to them; an omp step whose choice is open gets `auto`, ompext.WithCloseTranscript). Every other KATA_* name (kata-plugin's steering variables among them) is dropped.
 var promptKeptKata = map[string]bool{
 	"KATA_HOME": true, "KATA_SERVER": true, "KATA_DAEMON": true, "KATA_AUTH_TOKEN": true, "KATA_AUTH_TOKEN_FILE": true,
 	"KATA_TRUST_PRIVATE_NETWORK": true, "KATA_ALLOW_INSECURE": true, ompext.KataSwitch: true,
@@ -418,6 +418,9 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension)...)
 	cmd.Dir = cwd
 	cmd.Env = childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive))
+	if err := ctx.Err(); err != nil {
+		return err // the worker stopped while the kata version was looked up: start nothing, the journal is still unmarked
+	}
 	cmd.Stdin = nil // /dev/null: omp reads an open stdin to EOF as prompt text
 	cmd.WaitDelay = 5 * time.Second
 	isolate(cmd)

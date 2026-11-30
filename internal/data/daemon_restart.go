@@ -24,9 +24,6 @@ import (
 // mid-run. A var so tests can shorten it.
 var kataRunTimeout = 2 * time.Minute
 
-// kataRunWaitDelay is how long a killed kata's output pipes may stay open before the run gives up on them.
-const kataRunWaitDelay = ompext.KataRunWaitDelay
-
 // RestartDaemon restarts the local kata daemon the Pane is connected to for workspace: `kata daemon restart` with that daemon's
 // KATA_HOME, the Pane's environment otherwise. kata keeps the replacement's listen address and flags (it re-executes the daemon
 // with its own arguments), restarts only the daemon of that home, and refuses --daemon, so a catalog profile is reached through its
@@ -224,7 +221,7 @@ func runKata(ctx context.Context, kataHome string, env []string, args ...string)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Env = append(env, "KATA_HOME="+kataHome)
-	cmd.WaitDelay = kataRunWaitDelay
+	cmd.WaitDelay = ompext.KataRunWaitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	consolewindow.Hide(cmd)

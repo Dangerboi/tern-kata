@@ -239,7 +239,7 @@ func (stubSurface) Render(tern.View) error { return nil }
 func (stubSurface) Send(...tern.Op) error  { return nil }
 func (stubSurface) Close() error           { return nil }
 
-func TestCloseTranscriptEnvReplacesAnInheritedValueAndHonoursTheEnvironmentSwitch(t *testing.T) {
+func TestLaunchEnvReplacesAnInheritedValueAndHonoursTheEnvironmentSwitch(t *testing.T) {
 	for _, c := range []struct {
 		name, kata string
 		program    string // "omp" when empty
@@ -254,10 +254,10 @@ func TestCloseTranscriptEnvReplacesAnInheritedValueAndHonoursTheEnvironmentSwitc
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()
 			environ := append([]string{"PATH=/bin", "KATA_HOME=" + home, "TERN_KATA_CLOSE_TRANSCRIPT=inherited"}, c.extra...)
-			got := closeTranscriptEnv(cmp.Or(c.program, "omp"), environ, false, func() string { return c.kata })
+			got := launchEnvWith(LaunchPlan{Operands: []string{cmp.Or(c.program, "omp")}}, environ, func() string { return c.kata })
 			want := append(append([]string{"PATH=/bin", "KATA_HOME=" + home}, c.extra...), c.want...)
 			if !reflect.DeepEqual(got, want) {
-				t.Errorf("closeTranscriptEnv = %q, want %q", got, want)
+				t.Errorf("launchEnvWith = %q, want %q", got, want)
 			}
 		})
 	}

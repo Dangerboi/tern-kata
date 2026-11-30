@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
@@ -43,21 +42,17 @@ func routedEnv(environ []string, route data.AgentRoute, caseInsensitive bool) ([
 	return append(envname.Without(environ, caseInsensitive, unset...), set...), nil
 }
 
-// closeTranscriptEnv returns environ with the close-transcript decision made for this launch (ompext.WithCloseTranscript): when
-// program is omp and kata's config and the environment leave the choice open, KATA_CLOSE_TRANSCRIPT_ENABLED=auto for a kata CLI that reads it, else
-// TERN_KATA_CLOSE_TRANSCRIPT=on, which the agent's omp extension turns into the switch with the names of its session. An
-// inherited TERN_KATA_CLOSE_TRANSCRIPT is dropped first, so only this launch decides; any other agent gets neither variable. environ is the route's: its KATA_HOME is the
-// home the agent's kata commands use. kataVersion names the kata CLI those commands run.
-func closeTranscriptEnv(program string, environ []string, caseInsensitive bool, kataVersion func() string) []string {
-	return ompext.WithCloseTranscript(program, environ, environ, caseInsensitive, kataVersion)
+// launchEnv is the environment the agent plan starts with: environ with the close-transcript decision made for this launch
+// (ompext.WithCloseTranscript) and agentEnv applied. The decision looks at the kata CLI on the PATH, which takes a moment;
+// Ctrl+C during it ends tern-kata by Go's default, as before, and the lookup is bounded by ompext.VersionRunTimeout.
+func launchEnv(plan LaunchPlan, environ []string) []string {
+	return launchEnvWith(plan, environ, func() string { return ompext.PathKataVersion(context.Background()) })
 }
 
-// launchEnv is the environment the agent plan starts with: environ with the close-transcript decision made (closeTranscriptEnv)
-// and agentEnv applied. The kata version lookup ends on Ctrl+C, so an interrupt during it is not held back for its timeout.
-func launchEnv(plan LaunchPlan, environ []string) []string {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	withTranscript := closeTranscriptEnv(plan.Operands[0], environ, envname.CaseInsensitive, func() string { return ompext.PathKataVersion(ctx) })
+// launchEnvWith is launchEnv with the version lookup passed in: kataVersion names the kata CLI the agent's commands run. In
+// environ the route's KATA_HOME is the home they use.
+func launchEnvWith(plan LaunchPlan, environ []string, kataVersion func() string) []string {
+	withTranscript := ompext.WithCloseTranscript(plan.Operands[0], environ, environ, envname.CaseInsensitive, kataVersion)
 	return agentEnv(withTranscript, plan, envname.CaseInsensitive)
 }
 
