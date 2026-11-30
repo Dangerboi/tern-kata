@@ -17,6 +17,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Agents the Pane and the worker start close with their session attached, or without a warning when they have none, through kata's `auto` close-transcript mode on a kata CLI v0.24.0 or newer.
   - An older kata CLI keeps the previous behaviour, and your own `KATA_CLOSE_TRANSCRIPT_ENABLED` or `enabled` setting still wins.
 
+### Fixed
+
+#### Issues and Pages
+
+- Issue refs, times, versions and other mono text are in the mono face again on Tern 0.9.38 and newer, which had started drawing them in the sans face.
+
 ## [0.18.1] - 2026-11-30
 
 ### Changed
