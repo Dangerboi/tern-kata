@@ -76,6 +76,9 @@ func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 }
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		return runServe(os.Args[2:])
+	}
 	plan, err := PlanLaunch(os.Args[1:], lookupEnv, buildVersion())
 	if err != nil {
 		return err
@@ -139,15 +142,24 @@ func run() error {
 		session.Close()
 		return err
 	}
-	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce))
+	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
 	defer term.Close()
 	workspace, err := os.Getwd()
 	if err != nil {
 		return err
 	}
+	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
+		return editInTerminal(term, draft, editorCommand)
+	}
+	return runPane(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit)
+}
+
+// runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
+// editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern.
+func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, paneBlock string, quitAtOnce bool, edit func(model.OpenDraftEditor) (model.DraftEditorClosed, error)) error {
 	host := data.HostName()
-	size := paneSize(term.Caps().Cols)
-	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: os.Getenv("TERN_PANE"), QuitAtOnce: quitAtOnce, InPlaceBody: model.TernDrawsDoc(term.Caps().Ver), HidesMenuItems: model.TernHidesMenuItems(term.Caps().Ver), SendsOutside: model.TernSendsOutside(term.Caps().Ver),
+	size := paneSize(term.Caps().Cols, term.rows.Rows())
+	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: model.TernDrawsDoc(term.Caps().Ver), HidesMenuItems: model.TernHidesMenuItems(term.Caps().Ver), SendsOutside: model.TernSendsOutside(term.Caps().Ver),
 		Versions: model.Versions{Running: buildVersion()}}}
 	results := make(chan model.Msg)
 	gateway := data.NewGateway(data.LocateWithKata).WithHost(host)
@@ -183,7 +195,7 @@ func run() error {
 				go gateway.Run(ctx, cmd, results)
 			}
 			if out.Editor != nil {
-				closed, err := editInTerminal(term, *out.Editor, editorCommand)
+				closed, err := edit(*out.Editor)
 				if err != nil {
 					return err
 				}

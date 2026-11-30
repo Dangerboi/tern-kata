@@ -92,7 +92,7 @@ func TestEditInTerminalPicksVisualThenEditorThenVi(t *testing.T) {
 				ran = editor
 				return exec.Command("/bin/sh", "-c", `printf edited > "$1"`, "fake", file)
 			}
-			got, err := editInTerminal(newTerminal(ctx, stubSession{}, stubSurface{}, resume), model.OpenDraftEditor{UID: "w", Text: "original"}, build)
+			got, err := editInTerminal(newTerminal(ctx, stubSession{}, stubSurface{}, resume, ttyRows{}), model.OpenDraftEditor{UID: "w", Text: "original"}, build)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -279,7 +279,7 @@ func TestEditInTerminalKeepsTextWhenResumeFails(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	fail := func(context.Context) (paneSession, paneSurface, error) { return nil, nil, errors.New("tern gone") }
-	term := newTerminal(ctx, stubSession{}, stubSurface{}, fail)
+	term := newTerminal(ctx, stubSession{}, stubSurface{}, fail, ttyRows{})
 	_, err := editInTerminal(term, model.OpenDraftEditor{Text: "original"}, fakeEditor(`printf edited > "$1"`))
 	if err == nil || !strings.Contains(err.Error(), "tern gone") {
 		t.Fatalf("err = %v", err)
@@ -302,7 +302,7 @@ func TestEditInTerminalRemovesFileWhenResumeWorks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ok := func(context.Context) (paneSession, paneSurface, error) { return stubSession{}, stubSurface{}, nil }
-	term := newTerminal(ctx, stubSession{}, stubSurface{}, ok)
+	term := newTerminal(ctx, stubSession{}, stubSurface{}, ok, ttyRows{})
 	got, err := editInTerminal(term, model.OpenDraftEditor{Text: "original"}, fakeEditor(`printf edited > "$1"`))
 	if err != nil || got.Text != "edited" {
 		t.Fatalf("got %q, %v", got.Text, err)

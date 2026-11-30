@@ -25,14 +25,15 @@ type terminal struct {
 	session     paneSession
 	surface     paneSurface
 	reconnect   reconnect
+	rows        paneRows
 	stopInput   func()
 	inputs      chan any
 	inputErrors chan error
 }
 
-func newTerminal(ctx context.Context, session paneSession, surface paneSurface, reconnect reconnect) *terminal {
-	t := &terminal{ctx: ctx, session: session, surface: surface, reconnect: reconnect, inputs: make(chan any), inputErrors: make(chan error, 1)}
-	t.stopInput = startInputReader(ctx, session, t.inputs, t.inputErrors)
+func newTerminal(ctx context.Context, session paneSession, surface paneSurface, reconnect reconnect, rows paneRows) *terminal {
+	t := &terminal{ctx: ctx, session: session, surface: surface, reconnect: reconnect, rows: rows, inputs: make(chan any), inputErrors: make(chan error, 1)}
+	t.stopInput = startInputReader(ctx, session, rows, t.inputs, t.inputErrors)
 	return t
 }
 
@@ -62,7 +63,7 @@ func (t *terminal) Suspend(run func()) error {
 		return err
 	}
 	t.session, t.surface = session, surface
-	t.stopInput = startInputReader(t.ctx, session, t.inputs, t.inputErrors)
+	t.stopInput = startInputReader(t.ctx, session, t.rows, t.inputs, t.inputErrors)
 	return nil
 }
 

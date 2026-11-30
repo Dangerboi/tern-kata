@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    { "title": "kata (spike): open tern-kata's Pane", "command": "tab.new", "args": { "mod": "kata-spike" }, "words": "kata issues tern-kata" }
+  ]
+}
