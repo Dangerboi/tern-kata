@@ -1203,139 +1203,77 @@ func (g Git) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	return status, true, nil
 }
 
-// detachedAhead is how many commits the worktree at path holds that base lacks and that only the worktree keeps: its HEAD and the
-// commits it made while HEAD was detached (detachedCommits), less what branch keeps and less the commits whose change base or branch
-// has (a commit rewritten after the detach, an amend or a rebase, whose rewrite was merged; one that changed content is lost work
-// still). What the worktree did on the branch before HEAD left it (an amend, a rebase, a reset) is not counted: the card calls such a
-// branch Merged, and a removal that kept refusing would be wrong.
+// detachedAhead is how many commits the worktree at path holds that only the worktree keeps and whose change neither base nor branch
+// has. A commit is a candidate when it is HEAD or in the worktree's own HEAD reflog (a linked worktree's reflog covers only its own
+// life) and neither base nor branch reaches it. A candidate whose change base or branch already has is dropped (changeIsIn); the rest
+// are lost work, counted. No reflog subject is read: whatever moved HEAD (a detach, a rebase quit half way, an amend), every commit
+// that was ever at HEAD is judged by what it changed. A commit that changed content and never reached base counts even when it was
+// replaced by an amend: refusing is the safe error.
 func (g Git) detachedAhead(ctx context.Context, path, base, branch string) (int, error) {
-	log, err := g.revCall(ctx, path, nil, []string{"reflog", "show", "--format=%H%x00%gs"}, "HEAD")
+	log, err := g.revCall(ctx, path, nil, []string{"reflog", "show", "--format=%H"}, "HEAD")
 	if err != nil {
 		return 0, err
 	}
-	revs := []string{"HEAD"}
-	exists, err := g.branchExists(ctx, path, branch)
+	head, err := g.out(ctx, path, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return 0, err
 	}
-	if exists {
-		revs = append(revs, "^"+branch)
-	}
-	commits, err := g.listRevs(ctx, path, strings.NewReader(detachedCommits(log, branch)), append(revs, "^"+base)...)
-	if err != nil {
-		return 0, err
+	seen := map[string]bool{}
+	var candidates []string
+	for _, h := range append([]string{head}, strings.Fields(log)...) {
+		if !seen[h] {
+			seen[h] = true
+			candidates = append(candidates, h)
+		}
 	}
 	keeps := []string{base}
-	if exists {
+	if exists, err := g.branchExists(ctx, path, branch); err != nil {
+		return 0, err
+	} else if exists {
 		keeps = append(keeps, branch)
 	}
-	return len(g.withoutKeptPatches(ctx, path, keeps, commits)), nil
-}
-
-// patchConfig makes git's diff output the same whatever the person's configuration says (prefixes, context, colour), so the patch ids
-// of two commits compare.
-var patchConfig = []string{"-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.context=3", "-c", "color.ui=never",
-	"-c", "color.diff=never"}
-
-// withoutKeptPatches is the commits whose change (git's patch id) no commit of keeps made since they diverged. A merge has no patch id
-// and stays. When git cannot compare, every commit stays: a commit is dropped only on proof.
-func (g Git) withoutKeptPatches(ctx context.Context, dir string, keeps, commits []string) []string {
-	if len(commits) == 0 {
-		return nil
-	}
-	mine, err := g.patchIDs(ctx, dir, strings.Join(commits, "\n")+"\n")
-	if err != nil {
-		return commits
-	}
-	var walk strings.Builder
+	revs := make([]string, 0, len(keeps))
 	for _, k := range keeps {
-		walk.WriteString(k + "\n")
+		revs = append(revs, "^"+k)
 	}
-	for _, c := range commits {
-		walk.WriteString("^" + c + "\n")
-	}
-	kept, err := g.listRevs(ctx, dir, strings.NewReader(walk.String()), "--no-merges")
+	// rev-list walks the ancestors of the candidates too; only the candidates themselves are asked about.
+	reached, err := g.listRevs(ctx, path, strings.NewReader(strings.Join(candidates, "\n")+"\n"), revs...)
 	if err != nil {
-		return commits
+		return 0, err
 	}
-	theirs := map[string]string{}
-	if len(kept) > 0 {
-		if theirs, err = g.patchIDs(ctx, dir, strings.Join(kept, "\n")+"\n"); err != nil {
-			return commits
+	reachedSet := map[string]bool{}
+	for _, h := range reached {
+		reachedSet[h] = true
+	}
+	lost := 0
+	for _, c := range candidates {
+		if reachedSet[c] && !g.changeIsIn(ctx, path, keeps, c) {
+			lost++
 		}
 	}
-	inKept := map[string]bool{}
-	for _, id := range theirs {
-		inKept[id] = true
-	}
-	var left []string
-	for _, c := range commits {
-		if id := mine[c]; id == "" || !inKept[id] {
-			left = append(left, c)
-		}
-	}
-	return left
+	return lost, nil
 }
 
-// patchIDs is the patch id of each commit listed on stdin (one per line), by plumbing that reads none of the person's diff settings:
-// `git diff-tree --stdin -p` gives its patches to `git patch-id --stable`. The result maps each commit to its patch id.
-func (g Git) patchIDs(ctx context.Context, dir, stdin string) (map[string]string, error) {
-	args := append(slices.Clone(patchConfig), "diff-tree", "--stdin", "-p", "--root", "--no-color", "--no-ext-diff", "--no-textconv", "-U3")
-	patches, err := g.revCall(ctx, dir, strings.NewReader(stdin), args)
-	if err != nil {
-		return nil, err
+// changeIsIn says some target already has the change commit c made: merging c onto the target, from c's first parent, gives the
+// target's own tree. A root commit and a merge are never proven so, and neither is a commit when merge-tree fails (conflicts, or a git
+// older than 2.40, which has no --merge-base): the commit stays counted rather than lose work.
+func (g Git) changeIsIn(ctx context.Context, dir string, targets []string, c string) bool {
+	parents, err := g.revCall(ctx, dir, nil, []string{"log", "-1", "--format=%P"}, c)
+	if err != nil || len(strings.Fields(parents)) != 1 {
+		return false
 	}
-	out, err := g.runWith(ctx, gitTimeout, dir, strings.NewReader(patches), "patch-id", "--stable")
-	if err != nil {
-		return nil, err
-	}
-	ids := map[string]string{}
-	for line := range strings.SplitSeq(out, "\n") {
-		if id, commit, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
-			ids[commit] = id
-		}
-	}
-	return ids, nil
-}
-
-// detachedCommits is the commits, one per line, that the HEAD reflog records while HEAD was detached. log is the reflog as
-// `git reflog show --format=%H%x00%gs HEAD` prints it, newest first, one entry a line: the commit and the entry's subject, split by a
-// NUL. The worktree starts on its branch, and the entries are read oldest first, each with the state HEAD was in before it:
-//   - `checkout: moving from ... to <y>` puts HEAD on the branch when y is the branch and off it otherwise; it made no commit.
-//   - A rebase's `(start)` entry (rebase, rebase -i, pull --rebase) leaves the state as it was: its picks belong to the state the
-//     rebase began in, and a rebase that is then quit leaves HEAD where the state said it was. Its `finish: returning to
-//     refs/heads/<branch>` puts HEAD on the branch.
-//   - Every other entry (a commit, an amend, a cherry-pick, a merge, a reset, an abort) keeps the state, and the commit it made is
-//     counted when the state is off the branch.
-func detachedCommits(log, branch string) string {
-	lines := strings.Split(log, "\n")
-	slices.Reverse(lines)
-	var hashes strings.Builder
-	onBranch := true
-	for _, line := range lines {
-		hash, subject, ok := strings.Cut(strings.TrimSpace(line), "\x00")
-		if !ok || hash == "" {
+	parent := strings.Fields(parents)[0]
+	for _, target := range targets {
+		tree, err := g.out(ctx, dir, "merge-tree", "--write-tree", "--merge-base="+parent, target, c)
+		if err != nil {
 			continue
 		}
-		if moved, ok := strings.CutPrefix(subject, "checkout: moving from "); ok {
-			_, to, _ := strings.Cut(moved, " to ")
-			onBranch = to == branch
-			continue
-		}
-		if strings.Contains(subject, "rebase") {
-			switch {
-			case strings.Contains(subject, " (start): checkout "):
-				continue
-			case strings.HasSuffix(subject, " (finish): returning to refs/heads/"+branch):
-				onBranch = true
-				continue
-			}
-		}
-		if !onBranch {
-			hashes.WriteString(hash + "\n")
+		own, err := g.out(ctx, dir, "rev-parse", "--verify", "--end-of-options", target+"^{tree}")
+		if err == nil && strings.TrimSpace(tree) == own {
+			return true
 		}
 	}
-	return hashes.String()
+	return false
 }
 
 // Remove removes the Issue worktree req names with a plain `git worktree remove`, never forced, once the Pane's own reading of the tree
@@ -1366,7 +1304,7 @@ func (g Git) Remove(ctx context.Context, req Lookup) (Removed, error) {
 			return Removed{}, err
 		}
 		if lost > 0 {
-			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits that %s lacks, in its HEAD or in the reflog that goes with the worktree", lost, base)
+			return Removed{}, fmt.Errorf("the worktree is on a detached HEAD with %d commits whose change %s lacks, and they live only in the worktree's HEAD reflog", lost, base)
 		}
 	}
 	work, copies, err := g.tree(ctx, path)

@@ -126,3 +126,81 @@ func TestAMessageOnlyAmendWhileDetachedIsMergedWhateverDiffSettingsThePersonHas(
 		})
 	}
 }
+
+func TestAMessageOnlyAmendOnTheBranchBeforeTheDetachIsRemovableAfterTheMerge(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	commitIn(t, made.Path, "work.txt")
+	gitIn(t, made.Path, "commit", "-q", "--amend", "-m", "work, reworded")
+	gitIn(t, repo, "merge", "-q", "--ff-only", made.Branch)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	removable(t, made, lookup)
+}
+
+func TestACommitDetachedThenLeftBehindByCheckoutOfMainIsRefused(t *testing.T) {
+	_, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "mine.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestAQuitRebaseBegunOnTheBranchThenACommitThenTheDetachIsRefused(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	write(t, filepath.Join(made.Path, "f.txt"), "mine\n")
+	gitIn(t, made.Path, "add", "f.txt")
+	gitIn(t, made.Path, "commit", "-q", "-m", "mine")
+	write(t, filepath.Join(repo, "f.txt"), "theirs\n")
+	gitIn(t, repo, "add", "f.txt")
+	gitIn(t, repo, "commit", "-q", "-m", "theirs")
+	if err := gitWith(t, made.Path, nil, "rebase", "main"); err == nil {
+		t.Fatal("the rebase did not conflict")
+	}
+	gitIn(t, made.Path, "rebase", "--quit")
+	gitIn(t, made.Path, "checkout", "-q", "-f", "--detach", "HEAD")
+	commitIn(t, made.Path, "after.txt")
+	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
+	// The rebased-away commit is on the branch, which keeps it; the commit made after the quit is on no branch.
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestADetachOfTheBranchThenACommitThenADetachOfMainIsRefused(t *testing.T) {
+	_, made, lookup := detachedFixture(t)
+	commitIn(t, made.Path, "one.txt")
+	gitIn(t, made.Path, "switch", "-q", "--detach", made.Branch)
+	commitIn(t, made.Path, "two.txt")
+	gitIn(t, made.Path, "switch", "-q", "--detach", "main")
+	removalRefusedFor(t, lookup, "1")
+}
+
+func TestAWorktreeMadeDetachedThenACommitThenABranchIsNotMerged(t *testing.T) {
+	_, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "mine.txt")
+	gitIn(t, made.Path, "branch", "-q", "-D", made.Branch)
+	gitIn(t, made.Path, "switch", "-q", "-c", made.Branch)
+	if status, ok, err := NewGit().Status(t.Context(), lookup); err != nil || !ok || status.Merged {
+		t.Errorf("Status = %+v, %v, %v, want a tree that is not merged", status, ok, err)
+	}
+}
+
+func TestSquashedDetachedCommitsThenFastForwardMergedAreRemovable(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "one.txt")
+	commitIn(t, made.Path, "two.txt")
+	gitIn(t, made.Path, "reset", "-q", "--soft", "main")
+	gitIn(t, made.Path, "commit", "-q", "-m", "squashed")
+	gitIn(t, repo, "merge", "-q", "--ff-only", gitIn(t, made.Path, "rev-parse", "HEAD"))
+	// Each commit before the squash has its change in the squash.
+	removable(t, made, lookup)
+}
+
+func TestAContentAmendWhileDetachedThatNeverReachedBaseIsRefused(t *testing.T) {
+	repo, made, lookup := detachedFixture(t)
+	gitIn(t, made.Path, "checkout", "-q", "--detach")
+	commitIn(t, made.Path, "work.txt")
+	write(t, filepath.Join(made.Path, "work.txt"), "amended\n")
+	gitIn(t, made.Path, "commit", "-q", "-a", "--amend", "-m", "work")
+	gitIn(t, repo, "merge", "-q", "--ff-only", gitIn(t, made.Path, "rev-parse", "HEAD"))
+	removalRefusedFor(t, lookup, "1")
+}
