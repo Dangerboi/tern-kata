@@ -13,8 +13,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer, except that it never drops what you typed or chose and never answers a card's question.
-  - A card with nothing typed or chosen since it opened closes, and so do a Token card that made its token and a Worker card that wrote `worker.toml`. The Create card, the Draft editor and the Workflow card ask to discard their text; any other card holding input stays open, and so does a card asking a question that `Esc` would answer, such as the Worker card's restart question.
+- A click on the dimmed area outside the Popup card on top does what `Esc` does there, on Tern 0.9.38 or newer, except that it never drops what you typed or chose.
+  - A card with nothing typed or chosen since it opened closes, and so do a Token card that made its token and a Worker card that wrote `worker.toml`.
+  - The Create card, the Draft editor and the Workflow card ask to discard their text; any other card holding input stays open.
+  - A card asking a question gets `Esc`'s answer: keep, cancel or not now.
   - An open select menu or calendar closes alone, and in the Menu the click goes back a level as `Esc` does.
 
 ### Changed
@@ -33,7 +35,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Daemons and Federation
 
-- A kata daemon built from source (`v0.24.0-3-gabc`, `v0.24.0-dirty`) or a pre-release counts as its release, in the Pane and the worker alike: it passes the minimum kata version and gets every feature of that release, where it used to count as older.
+- A kata daemon or kata CLI built from source (`v0.24.0-3-gabc`, `v0.24.0-dirty`) or a pre-release counts as its release, in the Pane, the worker and `tern-kata update` alike: it passes the minimum kata version, gets every feature of that release and no longer reads as older in the version notices.
 
 ## [0.18.1] - 2026-11-30
 
