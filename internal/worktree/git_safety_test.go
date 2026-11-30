@@ -178,6 +178,7 @@ func TestATopLevelWorktreeDirGivesEachRepositoryItsOwnFolder(t *testing.T) {
 		t.Errorf("path %q, want a folder in %q (the repository's name and a hash of its path)", got.Path, want)
 	}
 	own := request(repoFixture(t))
+	own.IssueUID = "01HZISSUETWO"
 	own.WorktreeDir = shared
 	again, err := NewGit().Ensure(t.Context(), own)
 	if err != nil {

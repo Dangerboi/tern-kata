@@ -214,8 +214,8 @@ func (g *Gateway) issueCheckout(workspace, project string) (issueSite, error) {
 
 // lookup names the Issue worktree of an Issue: its work.branch, else the name a start would give its branch from ref and title
 // (neither when ref is ""); the folders it can be in are the one a start makes and the one a marker in the worktree's own git folder names for the branch.
-func (s issueSite) lookup(project, workBranch, ref, title string) worktree.Lookup {
-	lookup := worktree.Lookup{Dir: s.dir, WorkBranch: workBranch, Project: project, Placement: s.settings.placement()}
+func (s issueSite) lookup(project, workBranch, issueUID, ref, title string) worktree.Lookup {
+	lookup := worktree.Lookup{Dir: s.dir, WorkBranch: workBranch, IssueUID: issueUID, Project: project, Placement: s.settings.placement()}
 	if ref != "" {
 		lookup.Derived = worktree.DerivedBranch(s.settings.Name, shortIDOf(ref), title)
 	}
@@ -234,7 +234,7 @@ func (g *Gateway) readIssueWorktree(ctx context.Context, cmd model.ReadIssueWork
 		out.Err = err
 		return out
 	}
-	lookup := site.lookup(cmd.ProjectName, cmd.WorkBranch, cmd.IssueRef, cmd.IssueTitle)
+	lookup := site.lookup(cmd.ProjectName, cmd.WorkBranch, cmd.IssueUID, cmd.IssueRef, cmd.IssueTitle)
 	if key := cmp.Or(lookup.WorkBranch, lookup.Derived); key != "" {
 		state, err := g.stateDir()
 		if err != nil {
@@ -330,7 +330,7 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 	}
 	defer lock.release()
 	// Only the worktree the card showed (cmd.Path) is removed, never another that has the branch checked out.
-	lookup := site.lookup(cmd.ProjectName, cmd.WorkBranch, "", "")
+	lookup := site.lookup(cmd.ProjectName, cmd.WorkBranch, cmd.IssueUID, "", "")
 	lookup.Path = cmd.Path
 	status, found, err := g.worktrees.Status(ctx, lookup)
 	if err != nil {
@@ -456,7 +456,7 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 	if reason, err := g.worktreeInUse(ctx, state, e.Worktree); err != nil || reason != "" {
 		return
 	}
-	if done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch, Checkout: e.WorktreeCheckout}); err == nil && done {
+	if done, err := g.worktrees.RemoveIfDone(ctx, worktree.Lookup{Dir: e.Worktree, WorkBranch: e.Branch, IssueUID: e.IssueUID, Checkout: e.WorktreeCheckout}); err == nil && done {
 		forgetHold(state, e.Worktree)
 		lock.forget()
 	}

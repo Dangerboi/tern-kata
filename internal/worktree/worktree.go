@@ -49,6 +49,9 @@ type Request struct {
 	// WorkBranch is the Issue's `work.branch` as the Pane last read it, "" when the Issue has none. It decides which worktree is
 	// the Issue's.
 	WorkBranch string
+	// IssueUID is the Issue's uid, "" when the caller has none. A start writes it in the marker of a git worktree, and it is what
+	// finds a worktree of another repository (the Issue moved to a Project there): another Issue may use the same branch name.
+	IssueUID string
 	Placement
 	// GitOnly is agent.toml's `isolation = "worktree"`: a worktree this start makes is a git one even where ovnfs is on the PATH. A
 	// worktree the Issue has already, of either kind, is used as it is.
@@ -147,6 +150,8 @@ func (e CheckoutError) Unwrap() error { return e.Err }
 // `work.branch`, which finds it. With no WorkBranch, Derived, the name a start would give the Issue's branch, finds it ("" finds none).
 type Lookup struct {
 	Dir, WorkBranch, Derived string
+	// IssueUID is the Issue's uid, "" when the caller has none: with none, no worktree of another repository is taken for the Issue's.
+	IssueUID string
 	// Project is the Issue's Project's name, which finds an ovnfs checkout by its name; "" when the caller has only the worktree's folder
 	// in Dir, which finds one by its path.
 	Project string
