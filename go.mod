@@ -12,6 +12,7 @@ require (
 	github.com/stencil-hq/tern-sdk/go/tern v0.2.1-0.20261128214341-f327341f4da2
 	go.kenn.io/kata v0.24.0
 	go.kenn.io/kit v0.60.0
+	go.yaml.in/yaml/v4 v4.0.0-rc.6
 	golang.org/x/mod v0.43.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
@@ -80,7 +81,6 @@ require (
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	go.yaml.in/yaml/v4 v4.0.0-rc.6 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect

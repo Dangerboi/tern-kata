@@ -74,7 +74,7 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 				"git rebase ":     {"git", "rebase", wt.Upstream},
 				"git -C ":         nil,
 				"git fetch ":      {"git", "fetch", wt.Checkout, wt.Upstream, "git", "rebase", "FETCH_HEAD"},
-				"ovnfs land demo": {"ovnfs", "land", wt.Name},
+				"ovnfs land demo": {"ovnfs", "land", wt.Name, "--skip-dirty"},
 			}
 			ran := 0
 			for _, span := range spans {

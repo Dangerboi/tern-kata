@@ -20,8 +20,8 @@ const (
 	BackendOvnfs Kind = "ovnfs"
 )
 
-// Ovnfs says k is an ovnfs checkout, the one kind that is not a git linked worktree.
-func (k Kind) Ovnfs() bool { return k == BackendOvnfs }
+// IsOvnfs says k is an ovnfs checkout, the one kind that is not a git linked worktree.
+func (k Kind) IsOvnfs() bool { return k == BackendOvnfs }
 
 // Placement is agent.toml's worktree_dir, which only the git backend reads: where a git worktree goes. The ovnfs backend makes its
 // checkouts in ovnfs's own mount and ignores it.
@@ -106,6 +106,9 @@ type Result struct {
 	// OvnfsName is the name of the ovnfs checkout that Checkout is itself, "" when it is not one; OvnfsFolder is the folder that checkout
 	// was made from, "" when ovnfs could not say. The merge lands in the ovnfs checkout and `ovnfs land` takes it on to the folder.
 	OvnfsName, OvnfsFolder string
+	// Refusal is why no start may use the worktree, "" when one may: Find sets it for the Issue's ovnfs checkout that a Pane without
+	// ovnfs on its PATH found on disk, which it can show but not work in.
+	Refusal string
 }
 
 // Backend makes and finds Issue worktrees of one kind.

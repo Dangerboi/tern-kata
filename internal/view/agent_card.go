@@ -281,7 +281,7 @@ func worktreeBranch(m model.Model) string {
 // worktreeRemoveDetail says what removing the Issue worktree does, in the words of its backend. Both refuse while a rebase is in
 // progress in the worktree.
 func worktreeRemoveDetail(m model.Model) string {
-	if w, ok := m.AgentCardWorktree(); ok && worktree.Kind(w.Backend).Ovnfs() {
+	if w, ok := m.AgentCardWorktree(); ok && worktree.Kind(w.Backend).IsOvnfs() {
 		return "The checkout goes with ovnfs's plain remove; it is refused while it has uncommitted changes, commits not landed or a rebase in progress."
 	}
 	return "The folder goes with git's plain remove; a tree with uncommitted changes, a rebase in progress or a detached HEAD with commits its base lacks stays, and an unmerged branch is kept."

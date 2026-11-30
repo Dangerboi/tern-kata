@@ -97,7 +97,7 @@ func oneLine(s string) string {
 // other agents on the Issue may share the worktree.
 func writeWorktreeSection(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("\n# Your worktree\n\n")
-	ovnfs := wt.Backend.Ovnfs()
+	ovnfs := wt.Backend.IsOvnfs()
 	if ovnfs {
 		b.WriteString("You work in an ovnfs checkout that belongs to this Issue, not in the shared checkout.\n\n")
 	} else {
@@ -159,7 +159,7 @@ func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	writeChecksStep(b)
 	writeConfirmCheckoutStep(b, wt)
 	b.WriteString("\n")
-	fmt.Fprintf(b, "5. %s, without `--rebase`. It refuses your ovnfs checkout while it has uncommitted changes: when another agent's are the cause, wait for them to commit and land again, or hand off; never commit, stash or discard them for that agent.\n", codeSpan("ovnfs land "+wt.Name))
+	fmt.Fprintf(b, "5. %s, without `--rebase`. `--skip-dirty` lands your commits and leaves the uncommitted changes in your ovnfs checkout where they are: the copy of the kata binding, or another agent's; never commit, stash or discard them for that agent.\n", codeSpan("ovnfs land "+wt.Name+" --skip-dirty"))
 	fmt.Fprintf(b, "6. Close the Issue as the Contract says, with `--commit <the landed sha>`: the commit %s prints after the land.\n\n", codeSpan("git -C "+quoteArg(wt.Checkout)+" rev-parse HEAD"))
 	fmt.Fprintf(b, "- If `ovnfs land` refuses because %s moved, fetch and rebase as in step 2, check and land once more; if it refuses again, hand off.\n", codeSpan(wt.Upstream))
 	b.WriteString("- Never push.\n")

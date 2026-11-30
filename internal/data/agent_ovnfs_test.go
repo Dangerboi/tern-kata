@@ -65,7 +65,8 @@ func (f *fakeOvnfs) run(_ context.Context, args []string) ([]byte, error) {
 			}
 		}
 		source, path := args[len(args)-1], filepath.Join(f.mount, name)
-		gitOutput(f.t, f.mount, "clone", "-q", "--branch", rev, source, path)
+		gitOutput(f.t, f.mount, "clone", "-q", "--shared", "--branch", rev, source, path)
+		gitOutput(f.t, path, "config", "ovnfs.checkout", name)
 		entry := map[string]string{"name": name, "path": path, "source": source}
 		f.list = append(f.list, entry)
 		out, _ := json.Marshal(map[string]any{"checkout": entry})
@@ -281,6 +282,29 @@ func TestALaterStartFindsTheOvnfsCheckoutByItsNameAndSourceAndMakesNoSecond(t *t
 	other.Worktree, other.WorkBranch = false, worktreeBranch
 	if got := as[model.AgentStarted](t, run(t, g, other)); got.Err != nil || got.Entry.Worktree != "" {
 		t.Errorf("a checkout of another folder was used: %+v", got)
+	}
+}
+
+func TestAPaneWithoutOvnfsShowsTheOvnfsCheckoutAndRefusesEveryStartOnTheIssue(t *testing.T) {
+	g, f, repo, _ := ovnfsStart(t)
+	t.Setenv("OVNFS_MOUNT", f.mount)
+	g.ovnfsOnPath = func() bool { return false }
+	if status := readWorktree(t, g, repo, worktreeBranch).Worktree; status.Backend != "ovnfs" || !status.Found {
+		t.Errorf("the card reads %+v", status)
+	}
+	plain := worktreeStart(repo)
+	plain.Worktree, plain.WorkBranch = false, worktreeBranch
+	shift := worktreeStart(repo)
+	shift.WorkBranch = worktreeBranch
+	for label, cmd := range map[string]model.StartAgent{"plain": plain, "shift": shift} {
+		ternScript(g, splitReplies())
+		got := as[model.AgentStarted](t, run(t, g, cmd))
+		if got.Err == nil || !strings.Contains(got.Err.Error(), "not on the PATH") || got.Entry.Worktree != "" {
+			t.Errorf("%s start %+v", label, got)
+		}
+	}
+	if n := worktreesOf(t, repo); n != 1 || len(f.ran("new")) != 1 {
+		t.Errorf("a second worktree was made: %d git worktrees, %d ovnfs new", n, len(f.ran("new")))
 	}
 }
 
