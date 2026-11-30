@@ -111,3 +111,5 @@ expect_tree "[data-id^='layer.agent']" '.ok and .count == 0'
 quit_app
 wa_stop
 trap cleanup EXIT
+ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke
