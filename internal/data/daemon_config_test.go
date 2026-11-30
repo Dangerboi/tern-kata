@@ -313,3 +313,35 @@ func TestAMultilineArrayEndingInAQuotedKeyLookalikeStaysInItsEntry(t *testing.T)
 		}
 	}
 }
+
+func TestSavingATokenReplacesTokenLinesWhateverTheirKeyQuoting(t *testing.T) {
+	for _, key := range []string{`"token_file"`, `'token_file'`, `"token"`, `'token_env'`} {
+		path := configHome(t, "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n"+key+" = \"/home/u/lab-token\"\n")
+		if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example", TokenEnv: "LAB_TOKEN"}); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if got := configText(t, path); strings.Contains(got, "lab-token") || !strings.Contains(got, `token_env = "LAB_TOKEN"`) {
+			t.Errorf("%s: the quoted token line stayed beside the new one:\n%s", key, got)
+		}
+		if err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example", Token: "pasted"}); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if got := configText(t, path); strings.Contains(got, "LAB_TOKEN") || !strings.Contains(got, `token = "pasted"`) {
+			t.Errorf("%s: an inline token did not replace the env one:\n%s", key, got)
+		}
+	}
+}
+
+// A token key spelled so the line matching cannot know it (an escape inside the quotes) would stay and win over the new token;
+// the save is refused instead of reporting a token kata does not read.
+func TestSavingATokenRefusesAnEntryWhoseTokenLineItCannotRecognise(t *testing.T) {
+	text := "[[daemon]]\nname = \"lab\"\nurl = \"https://lab.example\"\n\"token\\u005ffile\" = \"/home/u/lab-token\"\n"
+	path := configHome(t, text)
+	err := UpdateDaemon("lab", DaemonSpec{Name: "lab", URL: "https://lab.example", TokenEnv: "LAB_TOKEN"})
+	if err == nil || !strings.Contains(err.Error(), "token") {
+		t.Fatalf("err %v, want a refusal", err)
+	}
+	if configText(t, path) != text {
+		t.Error("a refused save changed the file")
+	}
+}

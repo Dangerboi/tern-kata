@@ -140,6 +140,9 @@ func waitForReplacement(ctx context.Context, c *Client, old string, deadline tim
 		case err == nil && health.JSON200 != nil && old != "" && health.JSON200.StartedAt.UTC().Format(time.RFC3339Nano) != old:
 			return nil
 		}
+		if err := restartHelperFailure(ctx, c, deadline); err != nil {
+			return err
+		}
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("the kata daemon did not restart within %s", restartWait)
 		}
@@ -147,6 +150,23 @@ func waitForReplacement(ctx context.Context, c *Client, old string, deadline tim
 			return ctx.Err()
 		}
 	}
+}
+
+// restartHelperFailure is kata's reason when the restart it answered 202 to has failed: its helper (which runs the startup check
+// on the new configuration) ended with an error, which kata leaves on the setup job, back at the restart it owes and no longer
+// restarting. The daemon is still the old one then and stays so, so waiting for it to be replaced would only run out the clock.
+// Nil while the status cannot be read or shows no such failure.
+func restartHelperFailure(ctx context.Context, c *Client, deadline time.Time) error {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	loaded, err := c.EmbeddingsStatus(ctx, model.LoadEmbeddingsStatus{})
+	if err != nil {
+		return nil
+	}
+	if s := loaded.Status; s.RestartOwed() && !s.RestartInProgress && s.Job.Error != "" {
+		return errors.New(oneLine(s.Job.Error))
+	}
+	return nil
 }
 
 // sleepContext waits d and reports false when ctx ended first.

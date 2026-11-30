@@ -40,8 +40,9 @@ var (
 	// while a line of a multi-line array (quotes around values, commas) does not read as one.
 	tableHeader     = regexp.MustCompile(`^\s*\[\[?\s*` + tomlKey + `(\s*\.\s*` + tomlKey + `)*\s*\]\]?\s*(#.*)?$`)
 	tomlCommentLine = regexp.MustCompile(`^\s*#`)
-	managedKey      = regexp.MustCompile(`^\s*(name|local|url|token|token_env|token_file|allow_insecure)\s*=`)
-	tokenKeyLine    = regexp.MustCompile(`^\s*(token|token_env|token_file)\s*=`)
+	// managedKey and tokenKeyLine match a key bare, "basic" or 'literal': TOML reads "token_file" as the key token_file.
+	managedKey   = regexp.MustCompile(`^\s*(?:name|local|url|token|token_env|token_file|allow_insecure|"(?:name|local|url|token|token_env|token_file|allow_insecure)"|'(?:name|local|url|token|token_env|token_file|allow_insecure)')\s*=`)
+	tokenKeyLine = regexp.MustCompile(`^\s*(?:token|token_env|token_file|"(?:token|token_env|token_file)"|'(?:token|token_env|token_file)')\s*=`)
 )
 
 // tomlString is s as a TOML basic string. Control characters are refused by the caller, so quoting only escapes quotes and
@@ -235,7 +236,35 @@ func replaceDaemonText(path, text, old string, d DaemonSpec) (string, error) {
 	out := append([]string{}, lines[:b.start]...)
 	out = append(out, next...)
 	out = append(out, lines[b.end:]...)
-	return joinLines(out), nil
+	saved := joinLines(out)
+	if err := checkSavedToken(path, saved, d, entry); err != nil {
+		return "", err
+	}
+	return saved, nil
+}
+
+// checkSavedToken refuses a rewrite whose entry, read back the way kata reads it, does not carry the token the save asked for: a
+// token line the line matching missed (a key spelled in a way it does not know) would otherwise stay beside the new one and win. A
+// kept token is the one the entry had.
+func checkSavedToken(path, text string, d DaemonSpec, before CatalogEntry) error {
+	_, saved, _, err := entryBlock(path, text, d.Name)
+	if err != nil {
+		return err
+	}
+	want := before
+	switch {
+	case d.KeepToken:
+	case d.TokenEnv != "":
+		want = CatalogEntry{TokenEnv: d.TokenEnv}
+	case d.Token != "":
+		want = CatalogEntry{InlineToken: d.Token}
+	default:
+		want = CatalogEntry{}
+	}
+	if saved.TokenSig() != want.TokenSig() {
+		return errors.New("the entry's token could not be rewritten: it holds a token key the Pane does not recognise; edit the file by hand")
+	}
+	return nil
 }
 
 // removeDaemonText is text without the entry called name: its header, its comments and its keys.

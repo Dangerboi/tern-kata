@@ -64,6 +64,7 @@ func TestGatewaySwitchesBetweenTwoInProcessDaemons(t *testing.T) {
 		t.Fatalf("before the switch the gateway served %v", got)
 	}
 	opened, done := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 1})
+	as[model.DaemonVersionRead](t, receive(t, opened))
 	as[model.StreamOpened](t, receive(t, opened))
 
 	answer := switched(t, gateway, workspace, "beta")
@@ -83,6 +84,7 @@ func TestGatewaySwitchesBetweenTwoInProcessDaemons(t *testing.T) {
 		t.Fatalf("after the switch the gateway served %v", got)
 	}
 	events, _ := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 2})
+	as[model.DaemonVersionRead](t, receive(t, events))
 	as[model.StreamOpened](t, receive(t, events))
 	createIssue(t, betaGateway, workspace, betaProject, "Live on beta")
 	for {

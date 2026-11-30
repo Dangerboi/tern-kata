@@ -452,6 +452,7 @@ func TestARestartAfterTheStreamResubscribedToAnOlderDaemonRunsKata(t *testing.T)
 	workspace, _ := project(t, f.g, "demo")
 
 	first, _ := stream(t, f.g, model.Subscribe{Workspace: workspace, Generation: 1})
+	as[model.DaemonVersionRead](t, receive(t, first))
 	as[model.StreamOpened](t, receive(t, first))
 	if !f.g.daemonAtLeast(t.Context(), workspace, restartRouteFloor) {
 		t.Fatal("the daemon is not new enough before it is replaced")
@@ -497,17 +498,17 @@ func TestRefreshVersionDropsTheConnectionOnlyForAReleaseItCannotUse(t *testing.T
 	}
 
 	fail.Store(1)
-	if _, _, err := g.refreshVersion(t.Context(), workspace, c); err == nil || err.Error() != "still starting" || !cached() {
+	if _, err := g.refreshVersion(t.Context(), workspace, c); err == nil || err.Error() != "still starting" || !cached() {
 		t.Errorf("a 503 gave %v (cached %t), want kata's message and the connection kept", err, cached())
 	}
 	fail.Store(0)
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := g.refreshVersion(cancelled, workspace, c); err == nil || !cached() {
+	if _, err := g.refreshVersion(cancelled, workspace, c); err == nil || !cached() {
 		t.Errorf("a cancelled read gave %v (cached %t), want an error and the connection kept", err, cached())
 	}
 	server.replace("0.1.0")
-	if _, _, err := g.refreshVersion(t.Context(), workspace, c); err == nil || !strings.Contains(err.Error(), "too old") || cached() {
+	if _, err := g.refreshVersion(t.Context(), workspace, c); err == nil || !strings.Contains(err.Error(), "too old") || cached() {
 		t.Errorf("a release below the floor gave %v (cached %t), want that it is too old and the connection dropped", err, cached())
 	}
 }
@@ -525,5 +526,38 @@ func TestTheMinuteVersionCheckUpdatesTheConnectionToo(t *testing.T) {
 	server.replace("0.23.0")
 	if got := g.daemonVersion(t.Context(), workspace); got != "v0.23.0" || c.daemonVersion() != "v0.23.0" {
 		t.Errorf("check read %q and the connection holds %q, want v0.23.0 in both", got, c.daemonVersion())
+	}
+}
+
+// kata's restart helper can fail after the route answered 202 (its startup check rejects the new configuration): kata leaves the
+// reason on the setup job, and the daemon stays the old one. The wait ends with that reason instead of running out its budget.
+func TestRestartThroughTheRouteEndsWithKatasReasonWhenItsHelperFails(t *testing.T) {
+	setRestartTiming(t, time.Millisecond, time.Minute)
+	server := startKata(t, "0.24.0")
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		status := map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": false, "can_restart": true,
+			"job": map[string]any{"state": "restart", "downloaded": 0, "total": 0, "error": "startup check failed: bad embeddings config"}}
+		switch {
+		case r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+			return true
+		case r.URL.Path == "/api/v1/embeddings/local" && r.Method == http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(status)
+			return true
+		}
+		return false
+	}
+	server.intercept.Store(&hook)
+	g := newGateway(t, newLocator(server.target()))
+	start := time.Now()
+	done := as[model.KataDaemonRestarted](t, run(t, g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true}))
+	if done.Err == nil || done.Err.Error() != "startup check failed: bad embeddings config" {
+		t.Errorf("error %v, want kata's reason", done.Err)
+	}
+	if time.Since(start) > 30*time.Second {
+		t.Error("the wait ran out its budget")
 	}
 }

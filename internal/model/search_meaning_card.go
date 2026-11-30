@@ -341,7 +341,7 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	m.Embeddings.restartOut = false
 	if msg.Err == nil {
 		m.Embeddings.Restarting, m.Embeddings.returning, m.Embeddings.restartAsked = true, true, true
-		return m, []Cmd{askEmbeddings(&m, 0)}
+		return m, []Cmd{askVersions(&m, 0), askEmbeddings(&m, 0)}
 	}
 	m.Embeddings.Restarting = false
 	m = m.withEmbeddingsRow()

@@ -1008,6 +1008,7 @@ func TestGatewayStreamsEventsAndReportsOneDrop(t *testing.T) {
 	workspace, demo := project(t, gateway, "demo")
 
 	messages, done := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 1})
+	as[model.DaemonVersionRead](t, receive(t, messages))
 	if opened := as[model.StreamOpened](t, receive(t, messages)); opened.Generation != 1 {
 		t.Fatalf("opened %+v", opened)
 	}
@@ -1041,9 +1042,11 @@ func TestGatewayStreamResumesAfterTheGivenEvent(t *testing.T) {
 
 	all, _ := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 1})
 	receive(t, all)
+	receive(t, all)
 	first := as[model.StreamEvent](t, receive(t, all))
 
 	resumed, _ := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 2, AfterID: first.ID})
+	receive(t, resumed)
 	receive(t, resumed)
 	next := as[model.StreamEvent](t, receive(t, resumed))
 	if next.ID <= first.ID {
@@ -1058,11 +1061,13 @@ func TestGatewayNewerSubscriptionReplacesTheRunningStream(t *testing.T) {
 
 	oldMessages, oldDone := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 1})
 	receive(t, oldMessages)
+	receive(t, oldMessages)
 	// The stream starts after event 0, so it replays the Project's creation; read it before the newer subscription.
 	if replayed := as[model.StreamEvent](t, receive(t, oldMessages)); replayed.Type != "project.created" {
 		t.Fatalf("replayed %+v", replayed)
 	}
 	newMessages, _ := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 2})
+	as[model.DaemonVersionRead](t, receive(t, newMessages))
 	if opened := as[model.StreamOpened](t, receive(t, newMessages)); opened.Generation != 2 {
 		t.Fatalf("opened %+v", opened)
 	}
@@ -2213,5 +2218,38 @@ func TestGatewayReadsTheDaemonVersionAgainWhenTheStreamSubscribes(t *testing.T) 
 	}
 	if gateway.daemonAtLeast(t.Context(), workspace, "v0.24.0") {
 		t.Error("the connection still reports v0.24.0 after the daemon was replaced by v0.23.0")
+	}
+}
+
+// A stream that dropped because its daemon went away, and subscribes again after another release came up at the address, reports
+// that release first: the new connection was made by the reconnect itself, so it has no earlier version to differ from.
+func TestGatewayResubscribingAfterADroppedStreamReportsTheVersionOfTheDaemonThatCameUp(t *testing.T) {
+	old := startKata(t, "0.24.0")
+	next := startKata(t, "0.23.0")
+	locate := newLocator(old.target())
+	gateway := newGateway(t, locate)
+	workspace, _ := project(t, gateway, "demo")
+
+	messages, done := stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 1})
+	as[model.DaemonVersionRead](t, receive(t, messages))
+	as[model.StreamOpened](t, receive(t, messages))
+	old.CloseClientConnections()
+	old.Server.Close()
+	var dropped model.StreamDropped
+	for msg := receive(t, messages); ; msg = receive(t, messages) {
+		if d, ok := msg.(model.StreamDropped); ok {
+			dropped = d
+			break
+		}
+	}
+	if dropped.Generation != 1 {
+		t.Fatalf("dropped %+v", dropped)
+	}
+	<-done
+	locate.target.Store(&Target{Client: next.target().Client})
+
+	messages, _ = stream(t, gateway, model.Subscribe{Workspace: workspace, Generation: 2})
+	if read := as[model.DaemonVersionRead](t, receive(t, messages)); read.Generation != 2 || read.Version != "v0.23.0" {
+		t.Fatalf("version read %+v, want v0.23.0 for generation 2", read)
 	}
 }
