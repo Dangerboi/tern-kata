@@ -68,8 +68,8 @@ type StreamDropped struct {
 
 func (StreamDropped) msg() {}
 
-// DaemonVersionRead is the version the daemon answered with when a subscription began, sent when it differs from the one the
-// connection held: a daemon replaced at the same address. Generation is the subscription's.
+// DaemonVersionRead is the version the daemon answered with when a subscription began, sent for every subscription. Generation is
+// the subscription's.
 type DaemonVersionRead struct {
 	Generation int64
 	Version    string

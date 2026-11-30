@@ -242,7 +242,7 @@ func askKataRelease(ctx context.Context, kata string) (string, bool) {
 // daemonVersion is the version the daemon for workspace says now, "" when it cannot be asked.
 func (g *Gateway) daemonVersion(ctx context.Context, workspace string) string {
 	read, err := callAs(g, ctx, workspace, func(ctx context.Context, c *Client) (model.VersionsChecked, error) {
-		version, _, err := g.refreshVersion(ctx, workspace, c)
+		version, err := g.refreshVersion(ctx, workspace, c)
 		if err != nil {
 			return model.VersionsChecked{}, err
 		}

@@ -112,6 +112,9 @@ func TestYSendsExactlyOneRestartAndItsSuccessReadsTheStatusAgain(t *testing.T) {
 	if read := lastRead(t, done.Cmds); read.After != 0 {
 		t.Errorf("read after %v, want at once", read.After)
 	}
+	if check, ok := askedVersions(done.Cmds); !ok || check.After != 0 {
+		t.Errorf("the restart's answer sent %#v, want a version check at once: the replacement may be another release", done.Cmds)
+	}
 	if !done.State.Model.Embeddings.Restarting {
 		t.Error("the restart stopped counting as out before the status read after it answered")
 	}
