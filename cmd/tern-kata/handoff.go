@@ -53,12 +53,13 @@ func routedEnv(environ []string, route data.AgentRoute, caseInsensitive bool) ([
 	return append(envWithout(environ, caseInsensitive, unset...), set...), nil
 }
 
-// closeTranscriptEnv returns environ with TERN_KATA_CLOSE_TRANSCRIPT=on when kata's config and the environment leave the choice
-// to tern-kata (ompext.CloseTranscriptOn), which the agent's omp extension reads to set KATA_CLOSE_TRANSCRIPT_ENABLED with the
-// names of its session. An inherited value is dropped first, so only this launch decides. environ is the route's: its
-// KATA_HOME is the home the agent's kata commands use.
-func closeTranscriptEnv(environ []string, caseInsensitive bool) []string {
-	return ompext.WithCloseTranscript(environ, environ, caseInsensitive)
+// closeTranscriptEnv returns environ with the close-transcript decision made for this launch (ompext.WithCloseTranscript): when
+// kata's config and the environment leave the choice open, KATA_CLOSE_TRANSCRIPT_ENABLED=auto for a kata CLI that reads it, else
+// TERN_KATA_CLOSE_TRANSCRIPT=on, which the agent's omp extension turns into the switch with the names of its session. An
+// inherited TERN_KATA_CLOSE_TRANSCRIPT is dropped first, so only this launch decides. environ is the route's: its KATA_HOME is the
+// home the agent's kata commands use. kataVersion names the kata CLI those commands run.
+func closeTranscriptEnv(environ []string, caseInsensitive bool, kataVersion func() string) []string {
+	return ompext.WithCloseTranscript(environ, environ, caseInsensitive, kataVersion)
 }
 
 // agentEnv returns environ for the agent plan runs: KATA_AUTHOR set to plan.Actor as childEnv does (left as inherited when it is

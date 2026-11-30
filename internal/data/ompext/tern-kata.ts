@@ -657,7 +657,11 @@ export interface ExtensionApi {
 /** kata's rule for the session id of an agent other than claude and codex (its internal/transcript). */
 const TRANSCRIPT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-/** The environment variable Go sets (CloseTranscriptEnv in this folder's ompext.go) when kata's config leaves the transcript choice open. */
+/**
+ * The environment variable Go sets (CloseTranscriptEnv in this folder's ompext.go) when kata's config leaves the transcript choice
+ * open and the agent's kata CLI predates KATA_CLOSE_TRANSCRIPT_ENABLED=auto. A newer CLI gets `auto` from Go and this extension
+ * leaves the switch alone.
+ */
 export const CLOSE_TRANSCRIPT_ENV = "TERN_KATA_CLOSE_TRANSCRIPT";
 
 /** The environments whose KATA_CLOSE_TRANSCRIPT_ENABLED this extension set, so it never removes one a person set. */
@@ -665,7 +669,8 @@ const switchSet = new WeakSet<Record<string, string | undefined>>();
 
 /**
  * Names the main session to `kata close`, which reads KATA_TRANSCRIPT_AGENT and KATA_TRANSCRIPT_SESSION_ID when
- * [close.transcript] is enabled in kata's config. With TERN_KATA_CLOSE_TRANSCRIPT=on it sets KATA_CLOSE_TRANSCRIPT_ENABLED=true
+ * [close.transcript] is enabled in kata's config, or KATA_CLOSE_TRANSCRIPT_ENABLED=auto (which Go sets for a kata CLI that reads
+ * it, and which this function never touches). With TERN_KATA_CLOSE_TRANSCRIPT=on, for a kata CLI older than that, it sets KATA_CLOSE_TRANSCRIPT_ENABLED=true
  * with the names (kata warns on every close when the switch is on and no session is named), unless a non-blank value is already
  * there (kata reads a blank one as unset).
  * A session id kata would refuse unsets the names and the switch it set, so a close never cites the session before a switch.

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestCloseTranscriptOnIsOnOnlyWhenKatasConfigAndEnvironmentLeaveTheChoiceOpen(t *testing.T) {
+func TestCloseTranscriptOpenIsOpenOnlyWhenKatasConfigAndEnvironmentLeaveTheChoiceOpen(t *testing.T) {
 	cases := []struct {
 		name    string
 		config  *string // nil: no file
@@ -40,18 +40,18 @@ func TestCloseTranscriptOnIsOnOnlyWhenKatasConfigAndEnvironmentLeaveTheChoiceOpe
 				}
 			}
 			environ := append([]string{"KATA_HOME=" + home}, c.environ...)
-			if got := CloseTranscriptOn(environ, false); got != c.want {
-				t.Errorf("CloseTranscriptOn = %v, want %v", got, c.want)
+			if got := CloseTranscriptOpen(environ, false); got != c.want {
+				t.Errorf("CloseTranscriptOpen = %v, want %v", got, c.want)
 			}
 		})
 	}
 }
 
-func TestCloseTranscriptOnReadsTheDefaultHomeWithoutKataHome(t *testing.T) {
+func TestCloseTranscriptOpenReadsTheDefaultHomeWithoutKataHome(t *testing.T) {
 	user := t.TempDir()
 	t.Setenv("HOME", user)
 	t.Setenv("USERPROFILE", user)
-	if !CloseTranscriptOn(nil, false) {
+	if !CloseTranscriptOpen(nil, false) {
 		t.Error("no ~/.kata/config.toml: want on")
 	}
 	if err := os.MkdirAll(filepath.Join(user, ".kata"), 0o700); err != nil {
@@ -60,33 +60,55 @@ func TestCloseTranscriptOnReadsTheDefaultHomeWithoutKataHome(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(user, ".kata", "config.toml"), []byte("[close.transcript]\nenabled = false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if CloseTranscriptOn(nil, false) {
+	if CloseTranscriptOpen(nil, false) {
 		t.Error("enabled = false in ~/.kata: want off")
 	}
 }
 
 func TestWithCloseTranscriptDecidesTheVariableAfresh(t *testing.T) {
-	home := t.TempDir() // no config.toml: on
+	home := t.TempDir() // no config.toml: the choice is open
 	on := CloseTranscriptEnv + "=" + CloseTranscriptOnValue
+	auto := KataSwitch + "=" + AutoValue
+	version := func(v string) func() string { return func() string { return v } }
 	cases := []struct {
 		name            string
 		env, decideFrom []string
+		kata            string
 		caseInsensitive bool
 		want            []string
 	}{
-		{name: "adds on", env: []string{"A=1"}, want: []string{"A=1", on}},
-		{name: "drops an inherited value", env: []string{CloseTranscriptEnv + "=off", "A=1"}, want: []string{"A=1", on}},
-		{name: "off drops it and adds nothing", env: []string{CloseTranscriptEnv + "=on", "A=1"}, decideFrom: []string{KataSwitch + "=false"}, want: []string{"A=1"}},
+		{name: "a kata CLI that reads auto gets the switch", env: []string{"A=1"}, kata: "v0.24.0", want: []string{"A=1", auto}},
+		{name: "a newer one does too", env: []string{"A=1"}, kata: "v0.30.2", want: []string{"A=1", auto}},
+		{name: "an older one gets the toggle variable", env: []string{"A=1"}, kata: "v0.23.0", want: []string{"A=1", on}},
+		{name: "a pre-release of the first one is older", env: []string{"A=1"}, kata: "v0.24.0-rc.1", want: []string{"A=1", on}},
+		{name: "an unreadable version counts as older", env: []string{"A=1"}, want: []string{"A=1", on}},
+		{name: "drops an inherited value", env: []string{CloseTranscriptEnv + "=off", "A=1"}, kata: "v0.24.0", want: []string{"A=1", auto}},
+		{name: "a blank switch is replaced", env: []string{KataSwitch + "= ", "A=1"}, decideFrom: []string{KataSwitch + "= "}, kata: "v0.24.0", want: []string{"A=1", auto}},
+		{name: "the user's switch stays and adds nothing", env: []string{CloseTranscriptEnv + "=on", KataSwitch + "=false", "A=1"}, decideFrom: []string{KataSwitch + "=false"}, kata: "v0.24.0", want: []string{KataSwitch + "=false", "A=1"}},
+		{name: "off drops it and adds nothing", env: []string{CloseTranscriptEnv + "=on", "A=1"}, decideFrom: []string{KataSwitch + "=false"}, kata: "v0.23.0", want: []string{"A=1"}},
 		{name: "a lower-case name is the same one on Windows", env: []string{"tern_kata_close_transcript=on"}, decideFrom: []string{"kata_close_transcript_enabled=1"}, caseInsensitive: true, want: nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			decide := append([]string{"KATA_HOME=" + home}, c.decideFrom...)
-			got := WithCloseTranscript(c.env, decide, c.caseInsensitive)
+			got := WithCloseTranscript(c.env, decide, c.caseInsensitive, version(c.kata))
 			if !slices.Equal(got, c.want) {
 				t.Fatalf("env %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestWithCloseTranscriptAsksForTheVersionOnlyWhenTheChoiceIsOpen(t *testing.T) {
+	asked := false
+	ask := func() string { asked = true; return "v0.24.0" }
+	WithCloseTranscript(nil, []string{KataSwitch + "=true"}, false, ask)
+	if asked {
+		t.Error("the user's choice should not start a kata run")
+	}
+	WithCloseTranscript(nil, []string{"KATA_HOME=" + t.TempDir()}, false, ask)
+	if !asked {
+		t.Error("an open choice should ask for the version")
 	}
 }
 

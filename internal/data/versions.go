@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kit/consolewindow"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
+	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/filelock"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -150,17 +151,7 @@ func (w *versionWatch) kataVersion(ctx context.Context, kata string) string {
 
 // kataCLIVersion is the version `kata version --json` names, "" when it names none; ran is false when the run itself failed.
 func kataCLIVersion(ctx context.Context, kata string) (version string, ran bool) {
-	out, err := runVersion(ctx, versionRunTimeout, kata, "version", "--json")
-	if err != nil {
-		return "", false
-	}
-	var answer struct {
-		Version string `json:"version"`
-	}
-	if json.Unmarshal(out, &answer) != nil {
-		return "", true
-	}
-	return model.Semver(answer.Version), true
+	return ompext.KataCLIVersion(ctx, kata, versionRunTimeout)
 }
 
 // releaseCheck is the hourly kata release check's last time and answer: Latest is the newer release it found, "" when none.

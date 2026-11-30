@@ -295,7 +295,7 @@ func (w *Worker) secrets(j *Journal) (map[string]string, error) {
 }
 
 // promptKeptKata are the kata variables a prompt step keeps: the routing and credential names kata's CLI needs to reach
-// the worker's daemon, and KATA_CLOSE_TRANSCRIPT_ENABLED, the user's own choice for close transcripts (ompext.CloseTranscriptOn
+// the worker's daemon, and KATA_CLOSE_TRANSCRIPT_ENABLED, the user's own choice for close transcripts (ompext.CloseTranscriptOpen
 // leaves it to them). Every other KATA_* name (kata-plugin's steering variables among them) is dropped.
 var promptKeptKata = map[string]bool{
 	"KATA_HOME": true, "KATA_SERVER": true, "KATA_DAEMON": true, "KATA_AUTH_TOKEN": true, "KATA_AUTH_TOKEN_FILE": true,
@@ -306,8 +306,14 @@ var promptKeptKata = map[string]bool{
 // except the routing and credential names and the variables the [secrets] env sources read, plus the actor and the
 // step's secrets.
 func childEnv(actor string, secrets map[string]string, hidden map[string]bool) []string {
+	return childEnvForKata(actor, secrets, hidden, ompext.PathKataVersion)
+}
+
+// childEnvForKata is childEnv with kataVersion naming the kata CLI the step runs, which decides how close transcripts are left on
+// (ompext.WithCloseTranscript).
+func childEnvForKata(actor string, secrets map[string]string, hidden map[string]bool, kataVersion func() string) []string {
 	environ := os.Environ()
-	return ompext.WithCloseTranscript(promptEnv(environ, actor, secrets, hidden, envname.CaseInsensitive), environ, envname.CaseInsensitive)
+	return ompext.WithCloseTranscript(promptEnv(environ, actor, secrets, hidden, envname.CaseInsensitive), environ, envname.CaseInsensitive, kataVersion)
 }
 
 // reservedEnvName reports whether name is one the worker keeps for itself: TERN_KATA_* and KATA_*. Names compare

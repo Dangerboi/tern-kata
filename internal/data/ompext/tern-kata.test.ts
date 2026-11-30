@@ -1233,7 +1233,7 @@ describe("extension factory", () => {
     }
   });
 
-  test("with the close-transcript variable on, session events set kata's switch with the names", () => {
+  test("with the close-transcript variable on (a kata CLI without auto), session events set kata's switch with the names", () => {
     const env: Record<string, string | undefined> = { TERN_KATA_CLOSE_TRANSCRIPT: "on" };
     const w = wire(env);
     for (const [event, id] of [["session_start", "first"], ["session_switch", "second"], ["session_branch", "third"]]) {
@@ -1271,6 +1271,16 @@ describe("extension factory", () => {
     const env: Record<string, string | undefined> = { TERN_KATA_CLOSE_TRANSCRIPT: "on", KATA_CLOSE_TRANSCRIPT_ENABLED: " " };
     wire(env).handlers.get("session_start")?.({}, session("good"));
     expect(env.KATA_CLOSE_TRANSCRIPT_ENABLED).toBe("true");
+  });
+
+  test("a KATA_CLOSE_TRANSCRIPT_ENABLED=auto is left alone whatever the session id", () => {
+    const env: Record<string, string | undefined> = { KATA_CLOSE_TRANSCRIPT_ENABLED: "auto" };
+    const w = wire(env);
+    for (const ctx of [session("good"), session("has space"), {}, session("again")]) {
+      w.handlers.get("session_switch")?.({}, ctx);
+      expect(env.KATA_CLOSE_TRANSCRIPT_ENABLED).toBe("auto");
+    }
+    expect(env.KATA_TRANSCRIPT_SESSION_ID).toBe("again");
   });
 
   test("with the variable off, no switch is set", () => {

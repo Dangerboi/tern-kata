@@ -93,11 +93,12 @@ func TestChildEnvDropsInheritedIssueBinding(t *testing.T) {
 
 func TestChildEnvReplacesAnInheritedCloseTranscriptVariableAndHonoursTheEnvironmentSwitch(t *testing.T) {
 	for _, c := range []struct {
-		name, switchEnv string
-		want            bool
+		name, switchEnv, kata string
+		want                  []string // the close-transcript entries the step's environment holds
 	}{
-		{name: "no file", want: true},
-		{name: "switch in the environment", switchEnv: "true"},
+		{name: "no file, kata that reads auto", kata: "v0.24.0", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=auto"}},
+		{name: "no file, older kata", kata: "v0.23.0", want: []string{"TERN_KATA_CLOSE_TRANSCRIPT=on"}},
+		{name: "switch in the environment", kata: "v0.24.0", switchEnv: "true", want: []string{"KATA_CLOSE_TRANSCRIPT_ENABLED=true"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
@@ -106,17 +107,14 @@ func TestChildEnvReplacesAnInheritedCloseTranscriptVariableAndHonoursTheEnvironm
 			if c.switchEnv == "" {
 				os.Unsetenv("KATA_CLOSE_TRANSCRIPT_ENABLED") // a session that sets the switch must not decide the no-file case
 			}
-			env := childEnv("ann", nil, nil)
-			if got := slices.Contains(env, "TERN_KATA_CLOSE_TRANSCRIPT=on"); got != c.want {
-				t.Errorf("variable on = %v, want %v", got, c.want)
-			}
-			if c.switchEnv != "" && !slices.Contains(env, "KATA_CLOSE_TRANSCRIPT_ENABLED="+c.switchEnv) {
-				t.Errorf("the user's KATA_CLOSE_TRANSCRIPT_ENABLED=%s did not reach the prompt step", c.switchEnv)
-			}
-			for _, kv := range env {
-				if strings.HasPrefix(kv, "TERN_KATA_CLOSE_TRANSCRIPT=") && kv != "TERN_KATA_CLOSE_TRANSCRIPT=on" {
-					t.Errorf("kept %q", kv)
+			var got []string
+			for _, kv := range childEnvForKata("ann", nil, nil, func() string { return c.kata }) {
+				if strings.HasPrefix(kv, "TERN_KATA_CLOSE_TRANSCRIPT=") || strings.HasPrefix(kv, "KATA_CLOSE_TRANSCRIPT_ENABLED=") {
+					got = append(got, kv)
 				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("close-transcript entries %q, want %q", got, c.want)
 			}
 		})
 	}
