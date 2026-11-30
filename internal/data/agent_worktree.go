@@ -442,8 +442,8 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 // wait for a start or removal that is under way (minutes, across an `ovnfs new`), so an entry whose lock is busy is not cleaned up now.
 //
 // Every leaving entry is recorded in the state folder (worktree-leaving) until its cleanup has decided, so an entry whose lock was busy,
-// whose removal failed, or whose cleanup could not ask Tern is tried again at the next reconcile of any Pane on this host, also after a
-// restart (retryBusyLeaving). Until then it is a leftover on the Agent card, which Shift+W removes.
+// whose removal failed, or whose cleanup could not ask Tern is tried again at a reconcile of any Pane on this host once its next try is due (a failed removal waits longer after each failure),
+// also after a restart (retryBusyLeaving). Until then it is a leftover on the Agent card, which Shift+W removes.
 //
 // Whoever holds a leaving entry's lock decides about its worktree: two Panes that reconcile at once may be the one that holds the lock
 // and the one whose write drops the entry, and the one that holds the lock is the only one that may remove the worktree.
@@ -521,7 +521,7 @@ func (g *Gateway) retryBusyLeaving(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	pending := pendingLeaving(state)
+	pending := pendingLeaving(state, g.now())
 	if len(pending) == 0 {
 		return
 	}
@@ -536,7 +536,7 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 		return
 	}
 	if reason != "" {
-		// A running agent or a hold keeps the worktree; the worktree goes when its agent's entry leaves agents.json, or by `Shift+W` for a hold.
+		// A running agent or a hold keeps the worktree: it goes once the hold ends, or by `Shift+W`.
 		clearLeaving(state, e)
 		return
 	}
@@ -556,16 +556,27 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 	}
 }
 
-// leavingGiveUp is how long a worktree's removals may keep failing, counted from the first failure, before its record is dropped: a
-// removal git refuses every time must not be run again at every reconcile for ever, and refreshes follow each other too fast for a
-// count of them to tell a short ovnfs outage from a refusal.
-const leavingGiveUp = 24 * time.Hour
+// A removal that fails is tried again after a wait that doubles from leavingRetryFirst to leavingRetryMax, and its record is dropped only
+// once removals have failed leavingGiveUpFailures times and leavingGiveUpAfter has passed since the first: a removal git refuses every
+// time must not run at every reconcile for ever, a short ovnfs outage must not use the record up, and neither a Pane that was closed for
+// days nor a burst of refreshes may drop it alone. A try that is not a failure (busy, Tern silent, not this Pane's to decide) counts
+// neither way.
+const (
+	leavingRetryFirst     = time.Minute
+	leavingRetryMax       = time.Hour
+	leavingGiveUpFailures = 5
+	leavingGiveUpAfter    = 24 * time.Hour
+)
 
 // leavingRecord is a leaving entry whose worktree is not decided about yet.
 type leavingRecord struct {
 	Entry model.AgentEntry `json:"entry"`
 	// FirstFailure is when a removal first failed; zero while none has.
 	FirstFailure time.Time `json:"first_failure,omitzero"`
+	// Failures is how many removals have failed.
+	Failures int `json:"failures,omitempty"`
+	// NextTry is the earliest time the record is tried again; zero when it may be tried now.
+	NextTry time.Time `json:"next_try,omitzero"`
 }
 
 func leavingFolder(state string) string { return filepath.Join(state, "worktree-leaving") }
@@ -603,7 +614,17 @@ func recordLeaving(state string, e model.AgentEntry) {
 
 func clearLeaving(state string, e model.AgentEntry) { _ = os.Remove(leavingRecordFile(state, e)) }
 
-// failLeaving notes a failed removal of e's worktree at now and drops the record once removals have failed for leavingGiveUp.
+// leavingBackoff is the wait after the failures-th failed removal.
+func leavingBackoff(failures int) time.Duration {
+	wait := leavingRetryFirst
+	for i := 1; i < failures && wait < leavingRetryMax; i++ {
+		wait *= 2
+	}
+	return min(wait, leavingRetryMax)
+}
+
+// failLeaving notes a failed removal of e's worktree at now, sets when it is tried next, and drops the record once it has failed
+// leavingGiveUpFailures times over leavingGiveUpAfter.
 func failLeaving(state string, e model.AgentEntry, now time.Time) {
 	file := leavingRecordFile(state, e)
 	rec, ok := readLeavingRecord(file)
@@ -612,16 +633,19 @@ func failLeaving(state string, e model.AgentEntry, now time.Time) {
 	}
 	if rec.FirstFailure.IsZero() {
 		rec.FirstFailure = now.UTC()
-	} else if now.Sub(rec.FirstFailure) >= leavingGiveUp {
+	}
+	rec.Failures++
+	if rec.Failures >= leavingGiveUpFailures && now.Sub(rec.FirstFailure) >= leavingGiveUpAfter {
 		_ = os.Remove(file)
 		return
 	}
+	rec.NextTry = now.Add(leavingBackoff(rec.Failures)).UTC()
 	writeLeavingRecord(file, rec)
 }
 
-// pendingLeaving is the entries recorded as leaving whose cleanup has not decided; a `.json` file that cannot be read is deleted. Any
+// pendingLeaving is the entries recorded as leaving whose cleanup has not decided and whose next try is due at now; a `.json` file that cannot be read is deleted. Any
 // other file is left alone: it is another Pane's record while it is written (atomicfile's `.tmp-` file).
-func pendingLeaving(state string) []model.AgentEntry {
+func pendingLeaving(state string, now time.Time) []model.AgentEntry {
 	files, err := os.ReadDir(leavingFolder(state))
 	if err != nil {
 		return nil
@@ -633,7 +657,9 @@ func pendingLeaving(state string) []model.AgentEntry {
 		}
 		file := filepath.Join(leavingFolder(state), f.Name())
 		if rec, ok := readLeavingRecord(file); ok {
-			pending = append(pending, rec.Entry)
+			if !now.Before(rec.NextTry) {
+				pending = append(pending, rec.Entry)
+			}
 		} else {
 			_ = os.Remove(file)
 		}

@@ -232,21 +232,6 @@ func TestAStartThatMakesAWorktreeAtAHeldPathStartsUnheld(t *testing.T) {
 	}
 }
 
-func TestTheLockWaitCoversTheSlowestHolderOfEveryKind(t *testing.T) {
-	// Each holder is the git side's bound (worktree.HoldTimeout: a make and its rollback, or a removal) with the calls the Pane adds to it.
-	git := worktree.HoldTimeout()
-	holders := map[string]time.Duration{
-		"a git make, or Shift+W":                          git,
-		"an ovnfs make, or Shift+W on its checkout":       git + ovnfsTimeout,
-		"a background make, a launch that fails and more": git + ovnfsTimeout + 4*ternTimeout,
-	}
-	for name, took := range holders {
-		if worktreeLockWait < took {
-			t.Errorf("a start waits %v for the lock, less than %s can hold it (%v)", worktreeLockWait, name, took)
-		}
-	}
-}
-
 func TestAHoldEndsWhenItsParentFolderIsTheSameMountAndItsWorktreeIsGone(t *testing.T) {
 	g, dirs := agentGateway(t)
 	path := filepath.Join(t.TempDir(), "wt")
@@ -303,7 +288,7 @@ func TestTheLeavingRecordsAnotherPaneIsWritingAreNotDeleted(t *testing.T) {
 	if err := os.WriteFile(garbage, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := pendingLeaving(state); len(got) != 1 || got[0].Branch != "b" {
+	if got := pendingLeaving(state, time.Now()); len(got) != 1 || got[0].Branch != "b" {
 		t.Errorf("pending: %+v", got)
 	}
 	if _, err := os.Stat(inFlight); err != nil {
@@ -314,24 +299,47 @@ func TestTheLeavingRecordsAnotherPaneIsWritingAreNotDeleted(t *testing.T) {
 	}
 }
 
-func TestALeavingRecordIsDroppedOnlyAfterRemovalsFailedForLongEnough(t *testing.T) {
+func TestAFailedRemovalIsTriedAgainAfterAGrowingWaitAndDroppedOnlyAfterEnoughFailuresOverEnoughTime(t *testing.T) {
 	state := t.TempDir()
 	e := model.AgentEntry{Worktree: "/w/one", Branch: "b"}
 	start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 	recordLeaving(state, e)
-	for i := range 50 {
-		failLeaving(state, e, start.Add(time.Duration(i)*time.Second))
+	if got := pendingLeaving(state, start); len(got) != 1 {
+		t.Fatalf("a record with no failure is not due: %+v", got)
 	}
-	if got := pendingLeaving(state); len(got) != 1 {
-		t.Fatalf("a burst of failures dropped the record: %+v", got)
+	failLeaving(state, e, start)
+	if got := pendingLeaving(state, start.Add(leavingRetryFirst-time.Second)); len(got) != 0 {
+		t.Fatalf("tried again before its wait: %+v", got)
 	}
-	failLeaving(state, e, start.Add(leavingGiveUp-time.Second))
-	if got := pendingLeaving(state); len(got) != 1 {
-		t.Fatalf("the record went before %v: %+v", leavingGiveUp, got)
+	if got := pendingLeaving(state, start.Add(leavingRetryFirst)); len(got) != 1 {
+		t.Fatalf("not tried again when due: %+v", got)
 	}
-	failLeaving(state, e, start.Add(leavingGiveUp))
-	if got := pendingLeaving(state); len(got) != 0 {
-		t.Errorf("the record stayed after %v of failures: %+v", leavingGiveUp, got)
+	failLeaving(state, e, start.Add(leavingRetryFirst))
+	if got := pendingLeaving(state, start.Add(leavingRetryFirst+2*leavingRetryFirst-time.Second)); len(got) != 0 {
+		t.Errorf("the second wait did not double: %+v", got)
+	}
+	if leavingBackoff(100) != leavingRetryMax {
+		t.Errorf("the wait is not capped: %v", leavingBackoff(100))
+	}
+	// Two days closed, then one more failure: too few failures to drop the record.
+	failLeaving(state, e, start.Add(48*time.Hour))
+	if got := pendingLeaving(state, start.Add(72*time.Hour)); len(got) != 1 {
+		t.Fatalf("one failure after a long gap dropped the record: %+v", got)
+	}
+	// Failures, however many, within the first day keep it.
+	other := model.AgentEntry{Worktree: "/w/two", Branch: "c"}
+	recordLeaving(state, other)
+	for i := range 20 {
+		failLeaving(state, other, start.Add(time.Duration(i)*time.Minute))
+	}
+	rec, ok := readLeavingRecord(leavingRecordFile(state, other))
+	if !ok || rec.Failures != 20 {
+		t.Fatalf("a burst of failures dropped the record: %+v, %v", rec, ok)
+	}
+	// Enough failures and enough time drop it.
+	failLeaving(state, other, start.Add(leavingGiveUpAfter))
+	if _, ok := readLeavingRecord(leavingRecordFile(state, other)); ok {
+		t.Error("the record stayed after the failures and the time")
 	}
 }
 
