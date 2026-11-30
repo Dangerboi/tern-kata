@@ -429,6 +429,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			}
 			found, ok = g.worktrees.Find(ctx, req)
 		}
+		if ok && found.Refusal != "" {
+			return failed(errors.New(found.Refusal))
+		}
 		if ok {
 			wt, dir = &found, found.StartDir
 		} else {

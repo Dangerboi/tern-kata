@@ -3,19 +3,26 @@ package worktree
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // Auto is the Backend the gateway holds: it makes an ovnfs checkout when ovnfs is on the PATH and the start does not force git, and a
 // git worktree otherwise. It chooses once per start. An Issue worktree that exists already is used as it is, whichever backend made
-// it, so the Issue keeps one worktree; and once ovnfs is chosen its failure is the start's, never a reason to use git.
+// it, so the Issue keeps one worktree; and once ovnfs is chosen its failure is the start's, never a reason to use git. A Pane without
+// ovnfs on its PATH that finds the Issue's ovnfs checkout on disk shows it but starts nothing in it, and makes no second worktree.
 type Auto struct {
 	Git   Git
 	Ovnfs Ovnfs
 	// OnPath says ovnfs is on the PATH now.
 	OnPath func() bool
-	// Mount is the folder ovnfs makes its checkouts in, for the lookup that runs without ovnfs; empty is ovnfs's own default.
+	// Mount is the folder ovnfs makes its checkouts in, for the lookup that runs without ovnfs; empty is ovnfs's own order (see
+	// ovnfsMount).
 	Mount string
 }
 
@@ -35,6 +42,8 @@ func (a Auto) Find(ctx context.Context, req Request) (Result, bool) {
 		if found, ok := a.Ovnfs.Find(ctx, req); ok {
 			return a.Ovnfs.nested(ctx, found), true
 		}
+	} else if found, _, ok := a.onDisk(ctx, req); ok {
+		return a.Ovnfs.nested(ctx, found), true
 	}
 	found, ok := a.Git.Find(ctx, req)
 	if !ok {
@@ -49,17 +58,23 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 		err  error
 	)
 	switch {
-	case !a.preferOvnfs(req):
-		if found, ok := a.ovnfsFind(ctx, req); ok {
-			made, err = a.adopt(ctx, req, found)
-		} else {
-			made, err = a.Git.Ensure(ctx, req)
-		}
-	default:
+	case a.preferOvnfs(req):
 		if found, ok := a.Git.Find(ctx, req); ok {
 			made, err = a.adopt(ctx, req, found)
 		} else {
 			made, err = a.Ovnfs.Ensure(ctx, req)
+		}
+	case !a.OnPath():
+		// The Issue's ovnfs checkout is its one worktree, and a start here cannot run ovnfs in it, so the start is refused.
+		if found, _, ok := a.onDisk(ctx, req); ok {
+			return Result{}, errors.New(found.Refusal)
+		}
+		made, err = a.Git.Ensure(ctx, req)
+	default:
+		if found, ok := a.Ovnfs.Find(ctx, req); ok {
+			made, err = a.adopt(ctx, req, found)
+		} else {
+			made, err = a.Git.Ensure(ctx, req)
 		}
 	}
 	if err != nil {
@@ -69,11 +84,12 @@ func (a Auto) Ensure(ctx context.Context, req Request) (Result, error) {
 }
 
 // adopt is the worktree the other backend's Find found, which that backend's Ensure never saw (or which a person made by hand), with
-// the checkout branch it was made from recorded and an upstream set as a reuse by its own backend does. Find reports no base for a
-// worktree that has none recorded; adopting is a start, so it gets the branch req.Dir's checkout has checked out, as Git.Ensure records.
+// the checkout branch it was made from recorded, an upstream set as a reuse by its own backend does, and the Issue's marker. Find
+// reports no base for a worktree that has none recorded; adopting is a start, so it gets the branch req.Dir's checkout has checked
+// out, as Git.Ensure records.
 func (a Auto) adopt(ctx context.Context, req Request, found Result) (Result, error) {
 	dir := found.Checkout
-	if found.Backend == BackendOvnfs {
+	if found.Backend.IsOvnfs() {
 		dir = found.Path
 	}
 	if found.Upstream == "" {
@@ -87,17 +103,16 @@ func (a Auto) adopt(ctx context.Context, req Request, found Result) (Result, err
 	if err != nil {
 		return Result{}, err
 	}
-	if found.Backend == BackendGit {
-		if err := a.Git.markWorktree(ctx, found.Path, found.Branch); err != nil {
-			return Result{}, err
-		}
+	if err := a.Git.markWorktree(ctx, found.Path, found.Branch); err != nil {
+		return Result{}, err
 	}
 	found.Upstream = up
 	return found, nil
 }
 
-// ovnfsMount is the folder ovnfs makes its checkouts in: Auto.Mount, or what ovnfs itself defaults to (OVNFS_MOUNT, else
-// ~/checkouts). A mount set only in ovnfs's own config file is not seen here.
+// ovnfsMount is the folder ovnfs makes its checkouts in, in the order ovnfs reads it: Auto.Mount, then OVNFS_MOUNT, then `mount` in
+// ~/.o2/ovnfs.yml, then ~/checkouts. Where ovnfs picks a free drive letter (Windows) none is known and the answer is "". A `--mount`
+// that one ovnfs command was given is not seen here.
 func (a Auto) ovnfsMount() string {
 	if a.Mount != "" {
 		return a.Mount
@@ -109,18 +124,40 @@ func (a Auto) ovnfsMount() string {
 	if err != nil {
 		return ""
 	}
+	if text, err := os.ReadFile(filepath.Join(home, ".o2", "ovnfs.yml")); err == nil {
+		var config struct {
+			Mount string `yaml:"mount"`
+		}
+		if yaml.Unmarshal(text, &config) == nil && config.Mount != "" {
+			if rest, ok := strings.CutPrefix(config.Mount, "~/"); ok {
+				return filepath.Join(home, rest)
+			}
+			return config.Mount
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return ""
+	}
 	return filepath.Join(home, "checkouts")
 }
 
-func (a Auto) ovnfsFind(ctx context.Context, req Request) (Result, bool) {
-	if !a.OnPath() {
-		return a.Ovnfs.findOnDisk(ctx, req, a.ovnfsMount())
+// onDisk is the Issue's ovnfs checkout found without running ovnfs, for a Pane that has none on its PATH. The Result says why no
+// start may use it (Result.Refusal).
+func (a Auto) onDisk(ctx context.Context, req Request) (Result, ovnfsCheckout, bool) {
+	found, c, ok := a.Ovnfs.findOnDisk(ctx, req, a.ovnfsMount())
+	if ok {
+		found.Refusal = fmt.Sprintf("the Issue's worktree is the ovnfs checkout %s, and ovnfs is not on the PATH: a start there needs ovnfs, and no second worktree is made beside it", found.Path)
 	}
-	return a.Ovnfs.Find(ctx, req)
+	return found, c, ok
+}
+
+// onDiskFor is onDisk for the worktree a Lookup names.
+func (a Auto) onDiskFor(ctx context.Context, req Lookup) (Result, ovnfsCheckout, bool) {
+	return a.onDisk(ctx, Request{Dir: req.Dir, Project: req.Project, WorkBranch: req.branch()})
 }
 
 func (a Auto) Undo(ctx context.Context, r Result) error {
-	if r.Backend == BackendOvnfs {
+	if r.Backend.IsOvnfs() {
 		return a.Ovnfs.Undo(ctx, r)
 	}
 	return a.Git.Undo(ctx, r)
@@ -144,10 +181,17 @@ func orGit(lookupErr, err error) error {
 	return err
 }
 
+// Status reads the ovnfs checkout the card shows (req.Path) and, without ovnfs on the PATH, the one on disk, with git's own counts.
 func (a Auto) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	c, found, lookupErr := a.ovnfsCheckout(ctx, req)
 	if found {
 		if status, owned, err := a.Ovnfs.statusOf(ctx, req, c); owned {
+			return status, err == nil, err
+		}
+	}
+	if !a.OnPath() {
+		if _, c, ok := a.onDiskFor(ctx, req); ok && owns(c, req) {
+			status, err := a.Ovnfs.state(ctx, c, req.branch(), false)
 			return status, err == nil, err
 		}
 	}
@@ -158,10 +202,17 @@ func (a Auto) Status(ctx context.Context, req Lookup) (Status, bool, error) {
 	return status, found, err
 }
 
+// Remove removes the ovnfs checkout the card shows, or git's worktree when the ovnfs checkout is not the one req.Path names, as Status
+// reads it. A Pane without ovnfs does not remove an ovnfs checkout.
 func (a Auto) Remove(ctx context.Context, req Lookup) (Removed, error) {
 	c, found, lookupErr := a.ovnfsCheckout(ctx, req)
-	if found {
+	if found && owns(c, req) {
 		return a.Ovnfs.removeFound(ctx, req, c)
+	}
+	if !a.OnPath() {
+		if found, c, ok := a.onDiskFor(ctx, req); ok && owns(c, req) {
+			return Removed{}, errors.New(found.Refusal)
+		}
 	}
 	removed, err := a.Git.Remove(ctx, req)
 	return removed, orGit(lookupErr, err)
