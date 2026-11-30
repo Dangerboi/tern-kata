@@ -333,7 +333,12 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 	add("Set aside", m.workerUnsupported(job.UID))
 	add("Kind", job.Kind())
 	schedule := triggerWords(t)
-	add("Schedule", schedule)
+	if schedule == "" && t.Kind == cronjob.TriggerCron {
+		_, err := cronjob.Cron(t.Cron, t.Timezone, time.Time{})
+		add("Schedule", "Not a valid schedule: "+Reason(err))
+	} else {
+		add("Schedule", schedule)
+	}
 	if runs, reason := m.NextRuns(*job, now); reason != "" {
 		add("Next runs", strings.TrimPrefix(reason, "none: "))
 	} else {
@@ -422,7 +427,7 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 		}
 		if missed := job.Missed(now); missed > 0 {
 			add("Missed", strconv.Itoa(missed))
-		} else if job.MissedUnknown() {
+		} else if job.MissedUnknown(now) {
 			add("Missed", "unknown: runs "+daemonZoneWords)
 		}
 	}

@@ -1,6 +1,8 @@
 package model_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +35,8 @@ func TestALocalJobKataRefusesIsNotListedInTheDaemonsZone(t *testing.T) {
 		"never fires":            localCron("0 0 30 2 *", "Local"),
 		"conflicting prefix":     localCron("CRON_TZ=UTC 0 9 * * *", "Local"),
 		"prefix conflict, other": localCron("TZ=Local 0 9 * * *", "UTC"),
+		"Local, TZ=UTC":          localCron("TZ=UTC 0 9 * * *", "Local"),
+		"Local, CRON_TZ=Berlin":  localCron("CRON_TZ=Europe/Berlin 0 9 * * *", "Local"),
 	} {
 		m := runsPageInTimeline(t, nil)
 		m.Jobs = model.JobsState{ProjectID: 7, Jobs: []model.CronJob{namedJob("a", "job", trigger)}}
@@ -50,6 +54,67 @@ func TestALocalJobKataRefusesIsNotListedInTheDaemonsZone(t *testing.T) {
 	}
 }
 
+// The positive control: the same loop does list a valid Local job as in the daemon's zone, so the refusals above are not
+// passing because every row is dropped.
+func TestAValidLocalJobIsListedInTheDaemonsZone(t *testing.T) {
+	m := runsPageInTimeline(t, nil)
+	m.Jobs = model.JobsState{ProjectID: 7, Jobs: []model.CronJob{namedJob("a", "job", localCron("0 9 * * *", "Local"))}}
+	rows := m.Timeline(timelineEpoch).Upcoming
+	if len(rows) != 1 || !rows[0].InDaemonZone {
+		t.Fatalf("Upcoming %+v, want the Local job listed in the daemon's zone", rows)
+	}
+}
+
+func TestAnInvalidCronJobSaysItIsNotAValidScheduleInTheInspector(t *testing.T) {
+	for name, trigger := range map[string]cronjob.Trigger{
+		"Local": localCron("garbage", "Local"),
+		"UTC":   localCron("garbage", "UTC"),
+	} {
+		var schedule string
+		for _, f := range nextRunsFactsOf(cronJob(true, trigger, nil)) {
+			if f.Label == "Schedule" {
+				schedule = f.Value
+			}
+		}
+		if !strings.HasPrefix(schedule, "Not a valid schedule: ") {
+			t.Errorf("%s: Schedule row %q, want it said not to be a valid schedule", name, schedule)
+		}
+	}
+}
+
+func nextRunsFactsOf(job model.CronJob) []model.JobFact {
+	job.UID = "J"
+	m := model.Model{Jobs: model.JobsState{Jobs: []model.CronJob{job}, Selected: "J"}}
+	return m.JobFacts(timelineEpoch)
+}
+
+// Run at 06:00 UTC on 7 Nov: a zone from -12h to +14h puts "9 o'clock on 7 November" at 21:00 on the 6th at the earliest and
+// 19:00 on the 7th at the latest, so progress an hour back with that occurrence ahead can still owe it, and a yearly 1 January
+// one cannot.
+func TestADaemonZoneJobReadsMissedUnknownOnlyWhereAnOccurrenceCouldHaveFallenInTheSpan(t *testing.T) {
+	progress := &cronjob.Progress{Through: timelineEpoch.Add(-time.Hour)}
+	for cron, want := range map[string]bool{
+		"0 9 7 11 *": true,
+		"0 9 * * *":  true,
+		"0 9 1 1 *":  false,
+		"0 9 1 * *":  false,
+	} {
+		job := namedJob("a", "job", localCron(cron, "Local"))
+		job.Parent.Progress = progress
+		if got := job.MissedUnknown(timelineEpoch); got != want {
+			t.Errorf("%s: MissedUnknown %v, want %v", cron, got, want)
+		}
+		var shown bool
+		for _, f := range nextRunsFactsOf(job) {
+			shown = shown || f.Label == "Missed"
+		}
+		if shown != want {
+			t.Errorf("%s: Missed row shown %v, want %v", cron, shown, want)
+		}
+	}
+}
+
+
 func TestMissedRunsOfADaemonZoneJobAreNotCountedInThePanesZone(t *testing.T) {
 	progress := &cronjob.Progress{Through: timelineEpoch.Add(-72 * time.Hour)}
 	for name, trigger := range map[string]cronjob.Trigger{
@@ -62,7 +127,7 @@ func TestMissedRunsOfADaemonZoneJobAreNotCountedInThePanesZone(t *testing.T) {
 		if n := job.Missed(timelineEpoch); n != 0 {
 			t.Errorf("%s: Missed %d, want none counted", name, n)
 		}
-		if !job.MissedUnknown() {
+		if !job.MissedUnknown(timelineEpoch) {
 			t.Errorf("%s: the missed count is not reported unknown", name)
 		}
 		var missed string
@@ -78,8 +143,8 @@ func TestMissedRunsOfADaemonZoneJobAreNotCountedInThePanesZone(t *testing.T) {
 	}
 	utc := namedJob("b", "utc", localCron("0 9 * * *", "UTC"))
 	utc.Parent.Progress = progress
-	if n := utc.Missed(timelineEpoch); n != 3 || utc.MissedUnknown() {
-		t.Errorf("UTC job: Missed %d, unknown %v, want 3 counted", n, utc.MissedUnknown())
+	if n := utc.Missed(timelineEpoch); n != 3 || utc.MissedUnknown(timelineEpoch) {
+		t.Errorf("UTC job: Missed %d, unknown %v, want 3 counted", n, utc.MissedUnknown(timelineEpoch))
 	}
 }
 
@@ -91,6 +156,38 @@ func TestSearchingLocalFindsALocalCronJob(t *testing.T) {
 	rows := m.JobRows(timelineEpoch)
 	if len(rows) != 1 || rows[0].Job.UID != "a" {
 		t.Fatalf("rows %+v, want the Local job alone", rows)
+	}
+}
+
+func TestSearchingForUTCFindsOnlyAJobStoredInUTC(t *testing.T) {
+	m := jobsPage(t,
+		namedJob("a", "explicit", localCron("0 9 * * *", "UTC")),
+		namedJob("b", "prefixed", localCron("CRON_TZ=UTC 0 9 * * *", "")),
+		namedJob("c", "bare, worded as UTC", localCron("0 9 * * *", "")),
+		namedJob("d", "every", localCron("@every 15m", "")),
+		namedJob("e", "berlin", localCron("0 9 * * *", "Europe/Berlin")))
+	m.PageSearch.Text = "UTC"
+	var got []string
+	for _, row := range m.JobRows(timelineEpoch) {
+		got = append(got, row.Job.UID)
+	}
+	if !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("rows %v, want the jobs whose words or stored zone say UTC, not the @every or Berlin ones", got)
+	}
+}
+
+func TestSearchingLocalFindsAJobWhoseZoneIsAPrefix(t *testing.T) {
+	m := jobsPage(t,
+		namedJob("a", "cron tz", localCron("CRON_TZ=Local 0 9 * * *", "")),
+		namedJob("b", "tz", localCron("TZ=Local 0 9 * * *", "")),
+		namedJob("c", "other", localCron("0 9 * * *", "UTC")))
+	m.PageSearch.Text = "Local"
+	var got []string
+	for _, row := range m.JobRows(timelineEpoch) {
+		got = append(got, row.Job.UID)
+	}
+	if !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("rows %v, want both prefixed Local jobs", got)
 	}
 }
 

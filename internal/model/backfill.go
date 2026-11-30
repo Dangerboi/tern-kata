@@ -9,7 +9,9 @@ import (
 // A Backfill is what kata's daemon creates at once when a native job with catch-up "all" runs again after a pause: one child
 // Issue for every occurrence it missed. Reopening the parent, resuming the job and restoring the job each end a pause, so each
 // first asks, in the Backfill card, whether the children should be made. The count is worked out here from the trigger, its
-// zone and the parent's progress; nothing is asked when none were missed or the job catches up with "latest" or "skip".
+// zone and the parent's progress; nothing is asked when none were missed or the job catches up with "latest" or "skip". A job in
+// the daemon's own zone is asked about with its count unknown, since the Pane cannot place its runs, unless none can have fallen
+// in the span in any zone.
 
 const ModeBackfill Mode = "backfill"
 
@@ -31,9 +33,12 @@ const (
 	BackfillSave BackfillFor = "save"
 )
 
+// A BackfillJob is a job that owes a Backfill. Missed is how many runs it missed; where Unknown is set the Pane cannot count them
+// (the job runs in the daemon's own zone) and Missed is the most there can be.
 type BackfillJob struct {
-	Job    CronJob
-	Missed int
+	Job     CronJob
+	Missed  int
+	Unknown bool
 }
 
 // BackfillState is the Backfill card. Issue is the closed parent a reopen is for. While reading is set the Pane reads the
@@ -59,13 +64,22 @@ func (b BackfillState) Total() int {
 	return total
 }
 
+// Unknown says some job's missed runs could not be counted.
+func (b BackfillState) Unknown() bool {
+	return slices.ContainsFunc(b.Jobs, func(j BackfillJob) bool { return j.Unknown })
+}
+
 // backfillOwed is how many children delivery creates at once when job runs again with its parent open: zero unless the job is
-// native, catches up with every missed run and has progress to count from.
-func (m Model) backfillOwed(job CronJob) int {
+// native, catches up with every missed run and has progress to count from. For a job in the daemon's own zone the count is the
+// most there can be, and unknown says so.
+func (m Model) backfillOwed(job CronJob) (n int, unknown bool) {
 	if !job.Native() || job.Definition.Catchup != CatchupAll || job.Parent == nil || job.Parent.Deleted {
-		return 0
+		return 0, false
 	}
-	return job.Missed(m.Now)
+	if job.MissedUnknown(m.Now) {
+		return job.MissedAtMost(m.Now), true
+	}
+	return job.Missed(m.Now), false
 }
 
 func parentOpen(job CronJob) bool {
@@ -75,8 +89,8 @@ func parentOpen(job CronJob) bool {
 func (m Model) askBackfill(kind BackfillFor, issue Issue, jobs ...CronJob) (Model, bool) {
 	var owed []BackfillJob
 	for _, job := range jobs {
-		if n := m.backfillOwed(job); n > 0 {
-			owed = append(owed, BackfillJob{Job: job, Missed: n})
+		if n, unknown := m.backfillOwed(job); n > 0 {
+			owed = append(owed, BackfillJob{Job: job, Missed: n, Unknown: unknown})
 		}
 	}
 	if len(owed) == 0 {
@@ -282,6 +296,14 @@ func MissedWords(n int) string {
 	return "missed " + RunWords(n)
 }
 
+// MissedWords is the row's count for the job: unknown where the job runs in the daemon's own zone.
+func (j BackfillJob) MissedWords() string {
+	if j.Unknown {
+		return "missed runs unknown: runs " + daemonZoneWords
+	}
+	return MissedWords(j.Missed)
+}
+
 // RunWords is a number of runs in words; at the cap the real count is unknown, so it reads "or more".
 func RunWords(n int) string {
 	if n >= maxMissedCount {
@@ -305,6 +327,9 @@ func (b BackfillState) Verb() string {
 
 // Head is the card's question: how many child Issues answering "create" makes at once.
 func (b BackfillState) Head() string {
+	if b.Unknown() {
+		return "Create the missed Issues?"
+	}
 	n := b.Total()
 	if n >= maxMissedCount {
 		return "Create " + strconv.Itoa(maxMissedCount) + " or more missed Issues?"
@@ -319,13 +344,16 @@ func (m Model) BackfillSentence() string {
 	verb := b.Verb()
 	if b.For == BackfillReopen {
 		ref := m.RefName(b.Issue.ProjectName, b.Issue.ShortID)
-		if b.Total() == 1 {
+		if b.Total() == 1 && !b.Unknown() {
 			return verb + " " + ref + " creates the Issue its job missed."
 		}
 		return verb + " " + ref + " creates the Issues its jobs missed, all of them or only the latest of each."
 	}
 	if len(b.Jobs) == 1 {
 		job := b.Jobs[0]
+		if job.Unknown {
+			return fmt.Sprintf("%s may have missed runs, which the Pane cannot count: it runs %s. %s creates all of them now, or only the latest.", job.Job.Name, daemonZoneWords, verb)
+		}
 		if job.Missed == 1 {
 			return fmt.Sprintf("%s missed 1 run. %s creates it now.", job.Job.Name, verb)
 		}

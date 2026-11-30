@@ -333,3 +333,42 @@ func TestSavingAPausedJobThatStaysPausedOrCatchesUpWithLatestAsksNothing(t *test
 		t.Fatal("a catch-up of latest asked about a Backfill")
 	}
 }
+
+// owingLocal is a Local-zone job whose parent progress stopped three days before now: the Pane cannot count its runs, only that
+// some may be owed.
+func owingLocal(uid string, catchup string) model.CronJob {
+	job := owing(uid, "open", catchup)
+	job.Parent.Progress.Through = now.Add(-72 * time.Hour)
+	job.Definition.Trigger = cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 9 * * *", Timezone: "Local"}
+	return job
+}
+
+func TestResumingALocalZoneJobAsksWithItsCountUnknownAndOnlyTheLatestAppliesToIt(t *testing.T) {
+	s := jobsPane(t, 160, disabled(owingLocal("J1", "all")))
+	out := step(t, s, key("p"))
+	if len(out.Cmds) != 0 || !backfillOpen(out.State) {
+		t.Fatalf("p: cmds %#v, card on top %v", out.Cmds, backfillOpen(out.State))
+	}
+	text := backfillText(t, out.State)
+	wantText(t, "card", text, "Create the missed Issues?", "Weekly J1 may have missed runs", "Resuming creates all of them now, or only the latest.", "Only the latest")
+	if strings.Contains(text, "missed 0") || strings.Contains(text, "Create 3") {
+		t.Errorf("the card states a count: %s", text)
+	}
+	latest := step(t, out.State, key("l"))
+	save, ok := savedJob(latest.Cmds)
+	if !ok || save.Definition.Catchup != model.CatchupLatest || !save.Definition.Enabled {
+		t.Fatalf("only the latest sent %#v", latest.Cmds)
+	}
+}
+
+func TestALocalZoneJobWithNothingThatCouldBeOwedOrCatchingUpWithLatestAsksNothing(t *testing.T) {
+	yearly := disabled(owingLocal("J1", "all"))
+	yearly.Parent.Progress.Through = now.Add(-time.Minute)
+	yearly.Definition.Trigger.Cron = "0 9 1 1 *"
+	if out := step(t, jobsPane(t, 160, yearly), key("p")); backfillOpen(out.State) {
+		t.Error("a Local job that cannot have missed a run asked about a Backfill")
+	}
+	if out := step(t, jobsPane(t, 160, disabled(owingLocal("J2", "latest"))), key("p")); backfillOpen(out.State) {
+		t.Error("a Local job catching up with latest asked about a Backfill")
+	}
+}

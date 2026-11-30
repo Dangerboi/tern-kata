@@ -18,7 +18,7 @@ func backfillLayer(m model.Model) tern.Element {
 	if len(b.Jobs) > 1 || b.For == model.BackfillReopen {
 		for i, j := range b.Jobs {
 			name := ui.Text{Common: ui.Common{Key: "name", Grow: 1, Min: &ui.Bounds{W: ui.Ch(0)}}, Text: j.Job.Name}
-			count := toneText("count", ui.ToneMuted, model.MissedWords(j.Missed))
+			count := toneText("count", ui.ToneMuted, j.MissedWords())
 			count.Shrink = new(float64)
 			count.Wrap = ui.WrapNone
 			children = append(children, ui.Row{Common: ui.Common{Key: fmt.Sprintf("job%d", i)}, Gap: ui.GapMD, Align: ui.AlignStart, Children: ui.Nodes(name, count)})
