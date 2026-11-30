@@ -105,7 +105,9 @@ type TeamPausedSet struct {
 	ParentRef string
 	Paused    bool
 	Teams     []Team
-	Err       error
+	// Note is worded for a Notice: something that went wrong after the record was written and stopped nothing.
+	Note string
+	Err  error
 }
 
 func (TeamPausedSet) msg() {}
@@ -115,10 +117,18 @@ func teamPausedSet(m Model, msg TeamPausedSet) (Model, []Cmd) {
 		return m.fail(Cannot(map[bool]string{true: "pause", false: "resume"}[msg.Paused], "the team on "+msg.ParentRef, msg.Err)), nil
 	}
 	m.Teams = msg.Teams
+	done := "Resumed"
 	if msg.Paused {
-		return m.say(fmt.Sprintf("Paused the team on %s.", msg.ParentRef)), nil
+		done = "Paused"
 	}
-	m = m.say(fmt.Sprintf("Resumed the team on %s.", msg.ParentRef))
+	text := fmt.Sprintf("%s the team on %s.", done, msg.ParentRef)
+	if msg.Note != "" {
+		text += " " + msg.Note
+	}
+	if msg.Paused {
+		return m.say(text), nil
+	}
+	m = m.say(text)
 	m, cmds := driveTeams(m, true)
 	return restartAgentSessions(m, cmds)
 }
