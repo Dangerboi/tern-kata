@@ -26,9 +26,9 @@ const (
 // role adds the team section to an agent a message reaches: the coordinator's or a child's. wt, when set, adds the worktree section: the
 // agent works in an Issue worktree, not the shared checkout; nil leaves the text as it is without one. The Coordinator stays in the
 // checkout, so its prompt never has the worktree section, whatever wt is. contract is GuideContract when the Issue's daemon is kata
-// v0.24 or newer: the contract then follows kata's agent guide of that release (comment only findings, keep status in work.attention_msg, an
-// open PR keeps the Issue open, renew a long claim) and a coordinator learns what an expired claim means. An older daemon keeps the
-// earlier wording.
+// v0.24 or newer: the contract then follows kata's agent guide of that release (comment only findings, keep status in
+// work.attention_msg, an open PR keeps the Issue open, renew a long claim) and a coordinator learns what an expired claim means. An
+// older daemon keeps the earlier wording.
 func AgentPrompt(ref, title, sender string, messageFrom []string, role model.TeamRole, wt *worktree.Result, contract PromptContract) string {
 	if role.Coordinating {
 		wt = nil
@@ -140,8 +140,8 @@ func writeHandOffFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	b.WriteString("- Never rebase onto anything, merge or push.\n")
 }
 
-// writeCommitStep and writeChecksStep are steps 1 and 3 of both finishes; writeConfirmCheckoutStep is step 4, which the git finish
-// completes with the merge (its then). Each writes whole lines.
+// writeCommitStep is step 1 of all three finishes; writeChecksStep is step 3 of the git and ovnfs finishes; writeConfirmCheckoutStep is
+// step 4 of those two, which the git finish completes with the merge (its then). Each writes whole lines.
 func writeCommitStep(b *strings.Builder) {
 	b.WriteString("1. Commit your own changes, staged by path.\n")
 }
@@ -183,7 +183,7 @@ func writeOvnfsFinish(b *strings.Builder, ref string, wt worktree.Result) {
 	writeHandOffBullet(b, ref, wt, "ovnfs refuses the land twice", "landed")
 }
 
-// writeHandOffBullet is the last bullet of both finishes: when an agent hands the Issue off instead of closing it. refusal is what
+// writeHandOffBullet is the last bullet of the git and ovnfs finishes: when an agent hands the Issue off instead of closing it. refusal is what
 // the backend's last step can refuse, and done what the branch must be before the Issue closes.
 func writeHandOffBullet(b *strings.Builder, ref string, wt worktree.Result, refusal, done string) {
 	fmt.Fprintf(b, "- Hand off, with the handoff in the Contract (comment, `work.attention needs-human`, `work.attention_msg`, then the label swap, in that order), when %s no longer has %s checked out, when the rebase has conflicts you cannot settle, when the checks fail, or when %s. Its `work.attention_msg` names the branch %s and the reason. Closing %s is only for a %s branch.\n", codeSpan(wt.Checkout), codeSpan(wt.Upstream), refusal, codeSpan(wt.Branch), ref, done)

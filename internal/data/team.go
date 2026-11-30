@@ -194,11 +194,6 @@ func ReadTeams(path string) ([]model.Team, error) {
 // cleaned up after the write is not an error: teams.json is written, and a later update drops the line: that of a team no longer on
 // file once it is older than model.TeamPendingMaxAge: the failure comes back as note. The line's age is read on the Gateway's clock.
 func (g *Gateway) updateTeams(path string, change func([]model.Team) []model.Team) (next []model.Team, note, err error) {
-	return updateTeamsAt(path, g.now, change)
-}
-
-// updateTeamsAt is updateTeams on clock.
-func updateTeamsAt(path string, clock func() time.Time, change func([]model.Team) []model.Team) (next []model.Team, note, err error) {
 	var current []model.Team
 	err = updateJSONDoc(path, func(token guardedfile.Token) (teamsDoc, error) {
 		doc, err := jsonDoc[teamsDoc](path, token)
@@ -210,7 +205,7 @@ func updateTeamsAt(path string, clock func() time.Time, change func([]model.Team
 		}
 		current = cloneTeams(doc.Teams)
 		next = change(cloneTeams(doc.Teams))
-		if err := recordTeamSidecar(path, clock(), next); err != nil {
+		if err := recordTeamSidecar(path, g.now(), next); err != nil {
 			return teamsDoc{}, err
 		}
 		return teamsDoc{Teams: next}, nil
@@ -218,7 +213,7 @@ func updateTeamsAt(path string, clock func() time.Time, change func([]model.Team
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := pruneTeamSidecar(path, clock(), current, next); err != nil {
+	if err := pruneTeamSidecar(path, g.now(), current, next); err != nil {
 		note = err
 	}
 	return next, note, nil
@@ -593,7 +588,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		stopRenewing()
 		if started.Err != nil {
 			failed = true
-			out.Failures = append(out.Failures, fmt.Sprintf("Cannot start an agent on %s for the team on %s: %s", c.QualifiedID, t.ParentRef, started.Err))
+			out.Failures = append(out.Failures, model.Cannot("start", "an agent on "+c.QualifiedID+" for the team on "+t.ParentRef, started.Err))
 			// The claim stays: it expires after model.TeamPendingMaxAge, so a failing start is not retried on every event.
 			if _, refused := errors.AsType[checkoutRefusal](started.Err); refused {
 				// The checkout cannot host any child's worktree (a detached HEAD, not git, git or ovnfs failing): pause the team instead of
@@ -603,7 +598,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 				noteTeamWrite(out, note)
 				if err != nil {
 					if _, gone := errors.AsType[teamRefused](err); !gone {
-						out.Failures = append(out.Failures, fmt.Sprintf("Cannot pause the team on %s: %s", t.ParentRef, err))
+						out.Failures = append(out.Failures, model.Cannot("pause", "the team on "+t.ParentRef, err))
 					}
 				}
 				break

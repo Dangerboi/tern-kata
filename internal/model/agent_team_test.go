@@ -286,6 +286,14 @@ func TestADriveNoteIsShownBesideAFailure(t *testing.T) {
 	}
 }
 
+func TestADriveNoteIsShownBesideAnErrorToo(t *testing.T) {
+	m := drivingModel(t)
+	m, _ = model.Update(m, model.TeamsDriven{Err: errors.New("ovnfs does not answer: dial unix /run/ovnfs.sock"), Note: "Wrote the teams, but teams-sidecar.json was not cleaned up: busy."})
+	if want := "Cannot drive the teams: ovnfs does not answer: dial unix /run/ovnfs.sock. Wrote the teams, but teams-sidecar.json was not cleaned up: busy."; m.Notice != want {
+		t.Errorf("notice %q, want %q", m.Notice, want)
+	}
+}
+
 func TestARefusedPauseKeepsTheNoteOfAFailedCleanUp(t *testing.T) {
 	m := drivingModel(t)
 	m, _ = model.Update(m, model.TeamsDriven{})

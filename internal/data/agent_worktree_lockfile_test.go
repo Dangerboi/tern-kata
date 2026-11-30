@@ -326,6 +326,20 @@ func TestAFailedRemovalIsTriedAgainAfterAGrowingWaitAndDroppedOnlyAfterEnoughFai
 	if got := pendingLeaving(state, start.Add(72*time.Hour)); len(got) != 1 {
 		t.Fatalf("one failure after a long gap dropped the record: %+v", got)
 	}
+	// The first five failures come within 15 minutes; two days closed and one more still leave the record: only failures at the capped
+	// wait count toward giving it up.
+	quick := model.AgentEntry{Worktree: "/w/three", Branch: "d"}
+	recordLeaving(state, quick)
+	at := start
+	for range 5 {
+		failLeaving(state, quick, at)
+		rec, _ := readLeavingRecord(leavingRecordFile(state, quick))
+		at = rec.NextTry
+	}
+	failLeaving(state, quick, start.Add(48*time.Hour))
+	if _, ok := readLeavingRecord(leavingRecordFile(state, quick)); !ok {
+		t.Fatal("five quick failures and one after two days dropped the record")
+	}
 	// Failures, however many, within the first day keep it.
 	other := model.AgentEntry{Worktree: "/w/two", Branch: "c"}
 	recordLeaving(state, other)
@@ -336,46 +350,42 @@ func TestAFailedRemovalIsTriedAgainAfterAGrowingWaitAndDroppedOnlyAfterEnoughFai
 	if !ok || rec.Failures != 20 {
 		t.Fatalf("a burst of failures dropped the record: %+v, %v", rec, ok)
 	}
-	// Enough failures and enough time drop it.
-	failLeaving(state, other, start.Add(leavingGiveUpAfter))
-	if _, ok := readLeavingRecord(leavingRecordFile(state, other)); ok {
-		t.Error("the record stayed after the failures and the time")
+	// Enough failures at the capped wait, over enough time, drop it: tries are made as they fall due.
+	steady := model.AgentEntry{Worktree: "/w/four", Branch: "e"}
+	recordLeaving(state, steady)
+	at = start
+	for i := 0; ; i++ {
+		failLeaving(state, steady, at)
+		rec, ok := readLeavingRecord(leavingRecordFile(state, steady))
+		if !ok {
+			if at.Sub(start) < leavingGiveUpAfter {
+				t.Fatalf("dropped after %v, before %v", at.Sub(start), leavingGiveUpAfter)
+			}
+			break
+		}
+		if i > 100 {
+			t.Fatal("the record never went")
+		}
+		at = rec.NextTry
 	}
 }
 
-func TestAHoldEndsWhenTheWorktreeAtItsPathIsAnotherOne(t *testing.T) {
-	g, dirs := agentGateway(t)
-	path := t.TempDir()
-	dotgit := filepath.Join(path, ".git")
-	if err := os.WriteFile(dotgit, []byte("gitdir: /repo/.git/worktrees/one\n"), 0o644); err != nil {
+func TestAStartThatUsesAWorktreeClearsTheLeavingRecordOfAnEarlierAgentThere(t *testing.T) {
+	g, repo, path := madeWorktree(t)
+	state, err := g.stateDir()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.holdWorktree(dirs.State, path); err != nil {
-		t.Fatal(err)
+	left := model.AgentEntry{Worktree: path, Branch: worktreeBranch, Block: "9"}
+	recordLeaving(state, left)
+	failLeaving(state, left, time.Now())
+	if _, ok := readLeavingRecord(leavingRecordFile(state, left)); !ok {
+		t.Fatal("no record to clear")
 	}
-	if !g.held(dirs.State, path) {
-		t.Fatal("the worktree is not held")
+	if started := as[model.AgentStarted](t, run(t, g, worktreeStart(repo))); started.Err != nil || started.Entry.Worktree != path {
+		t.Fatalf("start: %+v", started)
 	}
-	// Removed and made again outside a start of this Pane: git wrote a new `.git` file.
-	if err := os.Chtimes(dotgit, time.Now(), time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if g.held(dirs.State, path) {
-		t.Error("the hold of the worktree that was removed outlived it")
-	}
-}
-
-func TestAHoldStaysWhenItsWorktreeIsMissingBecauseTheFolderAroundItIsToo(t *testing.T) {
-	g, dirs := agentGateway(t)
-	path := filepath.Join(t.TempDir(), "mount", "wt")
-	// The folder around the worktree is not there (an ovnfs mount that is down): nothing says the worktree is gone.
-	if err := g.holdWorktree(dirs.State, path); err != nil {
-		t.Fatal(err)
-	}
-	if !g.held(dirs.State, path) {
-		t.Error("a mount that is down ended the hold")
-	}
-	if _, err := os.Stat(worktreeHoldFile(dirs.State, path)); err != nil {
-		t.Errorf("the hold file went: %v", err)
+	if _, ok := readLeavingRecord(leavingRecordFile(state, left)); ok {
+		t.Error("the next agent in the worktree inherits the earlier agent's failed removals")
 	}
 }

@@ -298,13 +298,24 @@ func updateCatalog(change func(path, text string) (string, error)) error {
 	return guardedfile.Update(path, 0o700, func(token guardedfile.Token) ([]byte, error) {
 		next, err := change(path, token.Text())
 		if err != nil {
-			return nil, err
+			return nil, withoutCatalogPath(path, err)
 		}
 		if _, err := parseCatalog(path, []byte(next)); err != nil {
-			return nil, errors.New(strings.TrimPrefix(err.Error(), path+": "))
+			return nil, withoutCatalogPath(path, err)
 		}
 		return []byte(next), nil
 	})
+}
+
+// withoutCatalogPath is err without the config.toml path parseCatalog put in front of its reason, whichever way it did, so a refused
+// save names no file.
+func withoutCatalogPath(path string, err error) error {
+	text := err.Error()
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(text, "parse "+path+": "), path+": ")
+	if trimmed == text {
+		return err
+	}
+	return errors.New(trimmed)
 }
 
 // AddDaemon appends the entry to the catalog.

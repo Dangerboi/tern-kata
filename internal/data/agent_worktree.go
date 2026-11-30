@@ -442,8 +442,8 @@ func (g *Gateway) removeIssueWorktree(ctx context.Context, cmd model.RemoveIssue
 // wait for a start or removal that is under way (minutes, across an `ovnfs new`), so an entry whose lock is busy is not cleaned up now.
 //
 // Every leaving entry is recorded in the state folder (worktree-leaving) until its cleanup has decided, so an entry whose lock was busy,
-// whose removal failed, or whose cleanup could not ask Tern is tried again at a reconcile of any Pane on this host once its next try is due (a failed removal waits longer after each failure),
-// also after a restart (retryBusyLeaving). Until then it is a leftover on the Agent card, which Shift+W removes.
+// whose removal failed, or whose cleanup could not ask Tern is tried again at a reconcile of any Pane on this host once its next try is
+// due (a failed removal waits longer after each failure), also after a restart (retryBusyLeaving). Until then it is a leftover on the Agent card, which Shift+W removes.
 //
 // Whoever holds a leaving entry's lock decides about its worktree: two Panes that reconcile at once may be the one that holds the lock
 // and the one whose write drops the entry, and the one that holds the lock is the only one that may remove the worktree.
@@ -557,10 +557,11 @@ func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e mo
 }
 
 // A removal that fails is tried again after a wait that doubles from leavingRetryFirst to leavingRetryMax, and its record is dropped only
-// once removals have failed leavingGiveUpFailures times and leavingGiveUpAfter has passed since the first: a removal git refuses every
-// time must not run at every reconcile for ever, a short ovnfs outage must not use the record up, and neither a Pane that was closed for
-// days nor a burst of refreshes may drop it alone. A try that is not a failure (busy, Tern silent, not this Pane's to decide) counts
-// neither way.
+// once leavingGiveUpFailures removals have failed at the capped wait and leavingGiveUpAfter has passed since the first failure: a removal
+// git refuses every time must not run at every reconcile for ever, a short ovnfs outage must not use the record up, and neither a Pane
+// that was closed for days nor a burst of refreshes may drop it alone. Only a due try that follows a capped wait counts: the early
+// failures come within minutes of each other, so counting them would let one failure after a closed Pane finish a record. A try that is
+// not a failure (busy, Tern silent, not this Pane's to decide) counts neither way.
 const (
 	leavingRetryFirst     = time.Minute
 	leavingRetryMax       = time.Hour
@@ -575,6 +576,8 @@ type leavingRecord struct {
 	FirstFailure time.Time `json:"first_failure,omitzero"`
 	// Failures is how many removals have failed.
 	Failures int `json:"failures,omitempty"`
+	// CappedFailures is how many of them were due tries made after the wait had reached leavingRetryMax.
+	CappedFailures int `json:"capped_failures,omitempty"`
 	// NextTry is the earliest time the record is tried again; zero when it may be tried now.
 	NextTry time.Time `json:"next_try,omitzero"`
 }
@@ -623,8 +626,8 @@ func leavingBackoff(failures int) time.Duration {
 	return min(wait, leavingRetryMax)
 }
 
-// failLeaving notes a failed removal of e's worktree at now, sets when it is tried next, and drops the record once it has failed
-// leavingGiveUpFailures times over leavingGiveUpAfter.
+// failLeaving notes a failed removal of e's worktree at now, sets when it is tried next, and drops the record once leavingGiveUpFailures
+// failures at the capped wait have come over leavingGiveUpAfter.
 func failLeaving(state string, e model.AgentEntry, now time.Time) {
 	file := leavingRecordFile(state, e)
 	rec, ok := readLeavingRecord(file)
@@ -634,8 +637,11 @@ func failLeaving(state string, e model.AgentEntry, now time.Time) {
 	if rec.FirstFailure.IsZero() {
 		rec.FirstFailure = now.UTC()
 	}
+	if rec.Failures > 0 && leavingBackoff(rec.Failures) == leavingRetryMax && !now.Before(rec.NextTry) {
+		rec.CappedFailures++
+	}
 	rec.Failures++
-	if rec.Failures >= leavingGiveUpFailures && now.Sub(rec.FirstFailure) >= leavingGiveUpAfter {
+	if rec.CappedFailures >= leavingGiveUpFailures && now.Sub(rec.FirstFailure) >= leavingGiveUpAfter {
 		_ = os.Remove(file)
 		return
 	}
@@ -643,8 +649,8 @@ func failLeaving(state string, e model.AgentEntry, now time.Time) {
 	writeLeavingRecord(file, rec)
 }
 
-// pendingLeaving is the entries recorded as leaving whose cleanup has not decided and whose next try is due at now; a `.json` file that cannot be read is deleted. Any
-// other file is left alone: it is another Pane's record while it is written (atomicfile's `.tmp-` file).
+// pendingLeaving is the entries recorded as leaving whose cleanup has not decided and whose next try is due at now; a `.json` file that
+// cannot be read is deleted. Any other file is left alone: it is another Pane's record while it is written (atomicfile's `.tmp-` file).
 func pendingLeaving(state string, now time.Time) []model.AgentEntry {
 	files, err := os.ReadDir(leavingFolder(state))
 	if err != nil {

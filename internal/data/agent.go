@@ -517,7 +517,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		}
 		return abort(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
 	}
-	// The entry is written: a removal that looks now finds the worktree in use.
+	// The entry is written: a removal that looks now finds the worktree in use. An earlier agent's leaving record for it goes, under the
+	// lock still, so its failed removals are not counted against this agent's worktree.
+	if wt != nil {
+		clearLeaving(dirs.State, entry)
+	}
 	lock.release()
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
 	var notes []string

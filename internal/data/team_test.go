@@ -827,6 +827,8 @@ func TestAChildRefusedForItsWorktreePausesTheTeamAndKeepsItsClaim(t *testing.T) 
 	}
 	if f := driven.Failures[0]; !strings.HasPrefix(f, "Cannot start an agent on demo#") || !strings.Contains(f, " for the team on demo#parent: ") || !strings.Contains(f, "no branch checked out") {
 		t.Errorf("failure %q", f)
+	} else if !strings.HasSuffix(f, ".") {
+		t.Errorf("failure %q does not end in a period, so a Notice that adds the note after it runs two sentences together", f)
 	}
 	team := h.team()
 	if team.State != model.TeamPaused || len(team.Children) != 1 || team.Children[0].Block != "" {
@@ -1077,7 +1079,7 @@ func TestATeamIsWrittenWhenOnlyTheSidecarCleanUpFails(t *testing.T) {
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	next, note, err := updateTeamsAt(path, time.Now, func([]model.Team) []model.Team { return nil })
+	next, note, err := (&Gateway{now: time.Now}).updateTeams(path, func([]model.Team) []model.Team { return nil })
 	if err != nil || note == nil || len(next) != 0 {
 		t.Fatalf("updateTeams = %+v, note %v, err %v", next, note, err)
 	}
@@ -1120,7 +1122,7 @@ func TestASidecarLineOfNoTeamIsDroppedOnceOlderThanTheClaimWindowButNotBefore(t 
 	now := func() time.Time { return clock }
 	p := model.Team{ParentUID: "P", CoordinatorBlock: "5", Limit: 2, State: model.TeamRunning, Worktree: true, Children: []model.TeamChild{}}
 	q := model.Team{ParentUID: "Q", CoordinatorBlock: "6", Limit: 2, State: model.TeamRunning, Children: []model.TeamChild{}}
-	if _, _, err := updateTeamsAt(path, now, func(l []model.Team) []model.Team { return append(l, p, q) }); err != nil {
+	if _, _, err := (&Gateway{now: now}).updateTeams(path, func(l []model.Team) []model.Team { return append(l, p, q) }); err != nil {
 		t.Fatal(err)
 	}
 	// An older Pane ends the team on P, and the line stays; another Pane has recorded a line for R and not yet written teams.json.
@@ -1133,7 +1135,7 @@ func TestASidecarLineOfNoTeamIsDroppedOnceOlderThanTheClaimWindowButNotBefore(t 
 	}
 	touch := func() {
 		t.Helper()
-		if _, _, err := updateTeamsAt(path, now, func(l []model.Team) []model.Team { return l }); err != nil {
+		if _, _, err := (&Gateway{now: now}).updateTeams(path, func(l []model.Team) []model.Team { return l }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1209,7 +1211,7 @@ func TestPausingATeamSaysWhenOnlyTheSidecarCleanUpFailed(t *testing.T) {
 
 // updateTeamsNow is the update on the wall clock, for tests that care for nothing else.
 func updateTeamsNow(path string, change func([]model.Team) []model.Team) ([]model.Team, error) {
-	next, _, err := updateTeamsAt(path, time.Now, change)
+	next, _, err := (&Gateway{now: time.Now}).updateTeams(path, change)
 	return next, err
 }
 
