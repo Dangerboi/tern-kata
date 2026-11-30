@@ -123,6 +123,14 @@ func TestAChildTheDriveStartedIsMappedAndAFailureIsTheNotice(t *testing.T) {
 	}
 }
 
+func TestADriveNoteIsShownAsAnInfoNoticeAndNoTeamIsLost(t *testing.T) {
+	m := drivingModel(t)
+	m, _ = model.Update(m, model.TeamsDriven{Teams: []model.Team{{ParentUID: "a"}}, Note: "Wrote the teams, but the sidecar was not cleaned up: busy."})
+	if m.Notice != "Wrote the teams, but the sidecar was not cleaned up: busy." || m.NoticeKind != model.NoticeInfo || len(m.Teams) != 1 {
+		t.Errorf("notice %q (kind %v), teams %+v", m.Notice, m.NoticeKind, m.Teams)
+	}
+}
+
 func TestATeamThatStartedIsMappedAndDrivenAtOnce(t *testing.T) {
 	m := drivingModel(t)
 	m, _ = model.Update(m, model.TeamsDriven{})

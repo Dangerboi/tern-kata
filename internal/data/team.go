@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -24,68 +25,149 @@ type teamsDoc struct {
 	Teams []model.Team `json:"teams"`
 }
 
-// TeamModesFile is beside teams.json and lists the parents of the teams in worktree mode. A Pane of an older tern-kata rewrites
-// teams.json with the fields it knows and drops a Team's worktree mode; it never reads this file, so the mode survives, and the next
-// read or update of a newer Pane puts it back (applyTeamModes).
-const TeamModesFile = "teams-worktree.json"
+// TeamSidecarFile is beside teams.json and keeps what a Pane of an older tern-kata drops when it rewrites teams.json with the fields it
+// knows: a team's worktree mode and the renewals of its children's claims. It never reads this file, so both survive, and the next
+// read or update of a newer Pane puts them back (applyTeamSidecar). A line belongs to one team instance, the parent and the
+// coordinator's block, so a line an older Pane left behind never reaches a later team on the same parent.
+const TeamSidecarFile = "teams-sidecar.json"
 
-type teamModesDoc struct {
-	Parents []string `json:"parent_uids"`
+type teamSidecarDoc struct {
+	Teams []teamSidecarLine `json:"teams"`
 }
 
-func teamModesPath(teamsPath string) string {
-	return filepath.Join(filepath.Dir(teamsPath), TeamModesFile)
+type teamSidecarLine struct {
+	ParentUID        string        `json:"parent_uid"`
+	CoordinatorBlock string        `json:"coordinator_block"`
+	Worktree         bool          `json:"worktree,omitempty"`
+	Renewals         []teamRenewal `json:"renewals,omitempty"`
 }
 
-// applyTeamModes sets the worktree mode of the teams the modes file names; a mode already in the record stays.
-func applyTeamModes(path string, teams []model.Team) error {
-	doc, err := readJSONDoc[teamModesDoc](teamModesPath(path))
+// teamRenewal is the last renewal of the claim a child's start holds, the child named by its Issue and the start's time.
+type teamRenewal struct {
+	UID       string    `json:"uid"`
+	StartedAt time.Time `json:"started_at"`
+	RenewedAt time.Time `json:"renewed_at"`
+}
+
+func teamSidecarPath(teamsPath string) string {
+	return filepath.Join(filepath.Dir(teamsPath), TeamSidecarFile)
+}
+
+func (l teamSidecarLine) isTeam(t model.Team) bool {
+	return l.ParentUID == t.ParentUID && l.CoordinatorBlock == t.CoordinatorBlock
+}
+
+func (r teamRenewal) isStartOf(c model.TeamChild) bool {
+	return r.UID == c.UID && r.StartedAt.Equal(c.StartedAt)
+}
+
+// applyTeamSidecar restores from the sidecar the worktree mode and the claim renewals of the teams it has a line for; what the
+// record holds stays.
+func applyTeamSidecar(path string, teams []model.Team) error {
+	doc, err := readJSONDoc[teamSidecarDoc](teamSidecarPath(path))
 	if err != nil {
 		return err
 	}
 	for i := range teams {
-		if slices.Contains(doc.Parents, teams[i].ParentUID) {
-			teams[i].Worktree = true
+		t := &teams[i]
+		k := slices.IndexFunc(doc.Teams, func(l teamSidecarLine) bool { return l.isTeam(*t) })
+		if k < 0 {
+			continue
+		}
+		line := doc.Teams[k]
+		t.Worktree = t.Worktree || line.Worktree
+		for j := range t.Children {
+			c := &t.Children[j]
+			if r := slices.IndexFunc(line.Renewals, func(r teamRenewal) bool { return r.isStartOf(*c) }); r >= 0 && c.Block == "" && line.Renewals[r].RenewedAt.After(c.RenewedAt) {
+				c.RenewedAt = line.Renewals[r].RenewedAt
+			}
 		}
 	}
 	return nil
 }
 
-// writeTeamModes brings the modes file in line with a change of the team list from current to next: a team that is new in next is
-// recorded with its mode (so a stale line of an older team on the same parent goes), a team that is in worktree mode is recorded, and,
-// when afterWrite, a team that left the list is forgotten. The adds come before teams.json is written and the removals after, so the
-// file never lacks the mode of a team the record holds.
-func writeTeamModes(path string, current, next []model.Team, afterWrite bool) error {
-	modes := teamModesPath(path)
-	known, err := readJSONDoc[teamModesDoc](modes)
+// editTeamSidecar applies edit to the sidecar as the guarded write finds it, so what another Pane wrote between is kept. A file that
+// edit leaves as it is is not written.
+func editTeamSidecar(path string, edit func(*teamSidecarDoc)) error {
+	sidecar := teamSidecarPath(path)
+	edited := func(token guardedfile.Token) (before, after teamSidecarDoc, err error) {
+		if before, err = jsonDoc[teamSidecarDoc](sidecar, token); err != nil {
+			return before, after, err
+		}
+		after, err = jsonDoc[teamSidecarDoc](sidecar, token)
+		if err != nil {
+			return before, after, err
+		}
+		edit(&after)
+		after.Teams = slices.DeleteFunc(after.Teams, func(l teamSidecarLine) bool { return !l.Worktree && len(l.Renewals) == 0 })
+		slices.SortFunc(after.Teams, func(a, b teamSidecarLine) int {
+			return cmp.Or(cmp.Compare(a.ParentUID, b.ParentUID), cmp.Compare(a.CoordinatorBlock, b.CoordinatorBlock))
+		})
+		return before, after, nil
+	}
+	token, err := guardedfile.Read(sidecar)
 	if err != nil {
 		return err
 	}
-	want := map[string]bool{}
-	for _, uid := range known.Parents {
-		want[uid] = true
+	before, after, err := edited(token)
+	if err != nil || reflect.DeepEqual(before.Teams, after.Teams) {
+		return err
 	}
-	for _, t := range next {
-		isNew := teamIndex(current, t.ParentUID) < 0
-		if t.Worktree && !afterWrite {
-			want[t.ParentUID] = true
-		}
-		if isNew && !t.Worktree && !afterWrite {
-			delete(want, t.ParentUID)
-		}
+	return updateJSONDoc(sidecar, func(token guardedfile.Token) (teamSidecarDoc, error) {
+		_, after, err := edited(token)
+		return after, err
+	})
+}
+
+// lineOf is the sidecar line of t, made when it has none; a line of another instance on the same parent goes.
+func (d *teamSidecarDoc) lineOf(t model.Team) *teamSidecarLine {
+	d.Teams = slices.DeleteFunc(d.Teams, func(l teamSidecarLine) bool { return l.ParentUID == t.ParentUID && !l.isTeam(t) })
+	if k := slices.IndexFunc(d.Teams, func(l teamSidecarLine) bool { return l.isTeam(t) }); k >= 0 {
+		return &d.Teams[k]
 	}
-	if afterWrite {
-		for _, t := range current {
-			if teamIndex(next, t.ParentUID) < 0 {
-				delete(want, t.ParentUID)
+	d.Teams = append(d.Teams, teamSidecarLine{ParentUID: t.ParentUID, CoordinatorBlock: t.CoordinatorBlock})
+	return &d.Teams[len(d.Teams)-1]
+}
+
+// recordTeamSidecar adds to the sidecar what the teams of next hold: the worktree mode and the renewed claims of their children. It
+// runs before teams.json is written, so the sidecar never lacks what the record holds.
+func recordTeamSidecar(path string, next []model.Team) error {
+	return editTeamSidecar(path, func(doc *teamSidecarDoc) {
+		for _, t := range next {
+			line := doc.lineOf(t)
+			line.Worktree = t.Worktree
+			for _, c := range t.Children {
+				if c.Block != "" || c.RenewedAt.IsZero() {
+					continue
+				}
+				if r := slices.IndexFunc(line.Renewals, func(r teamRenewal) bool { return r.isStartOf(c) }); r < 0 {
+					line.Renewals = append(line.Renewals, teamRenewal{UID: c.UID, StartedAt: c.StartedAt, RenewedAt: c.RenewedAt})
+				} else if c.RenewedAt.After(line.Renewals[r].RenewedAt) {
+					line.Renewals[r].RenewedAt = c.RenewedAt
+				}
 			}
 		}
-	}
-	parents := slices.Sorted(maps.Keys(want))
-	if slices.Equal(parents, slices.Sorted(slices.Values(known.Parents))) {
-		return nil
-	}
-	return updateJSONDoc(modes, func(guardedfile.Token) (teamModesDoc, error) { return teamModesDoc{Parents: parents}, nil })
+	})
+}
+
+// pruneTeamSidecar drops from the sidecar what teams.json no longer holds once next is written: the line of a team that left
+// the list from current, and the renewals of children that have a block or are gone.
+func pruneTeamSidecar(path string, current, next []model.Team) error {
+	return editTeamSidecar(path, func(doc *teamSidecarDoc) {
+		doc.Teams = slices.DeleteFunc(doc.Teams, func(l teamSidecarLine) bool {
+			return slices.ContainsFunc(current, l.isTeam) && !slices.ContainsFunc(next, l.isTeam)
+		})
+		for i := range doc.Teams {
+			line := &doc.Teams[i]
+			k := slices.IndexFunc(next, line.isTeam)
+			if k < 0 {
+				continue
+			}
+			line.Renewals = slices.DeleteFunc(line.Renewals, func(r teamRenewal) bool {
+				return !slices.ContainsFunc(next[k].Children, func(c model.TeamChild) bool { return c.Block == "" && r.isStartOf(c) })
+			})
+		}
+	})
 }
 
 func ReadTeams(path string) ([]model.Team, error) {
@@ -93,38 +175,52 @@ func ReadTeams(path string) ([]model.Team, error) {
 	if err != nil {
 		return doc.Teams, err
 	}
-	return doc.Teams, applyTeamModes(path, doc.Teams)
+	return doc.Teams, applyTeamSidecar(path, doc.Teams)
 }
 
 // UpdateTeams reads teams.json again, lets change return the new list, and writes it only while the file is still what was read,
 // as UpdateAgents does for agents.json: when another Pane changed the file in between, the whole change runs again on the new
 // list, so change must tolerate being called more than once and must start its own results afresh. A file that keeps changing is
-// an error wrapping guardedfile.ErrChanged. The fields of a record this binary does not know are written back as they were, and the
-// worktree mode an older Pane dropped is restored from TeamModesFile.
+// an error wrapping guardedfile.ErrChanged. The fields of a record this binary does not know are written back as they were, and
+// the worktree mode and claim renewals an older Pane dropped are restored from TeamSidecarFile. A sidecar that could not be
+// cleaned up after the write is not an error: teams.json is written, and the line is dropped by a later update.
 func UpdateTeams(path string, change func([]model.Team) []model.Team) ([]model.Team, error) {
-	var current, next []model.Team
-	err := updateJSONDoc(path, func(token guardedfile.Token) (teamsDoc, error) {
+	next, _, err := updateTeams(path, change)
+	return next, err
+}
+
+// updateTeams is UpdateTeams that also returns the failure of the clean-up of the sidecar after a successful write, as note.
+func updateTeams(path string, change func([]model.Team) []model.Team) (next []model.Team, note, err error) {
+	var current []model.Team
+	err = updateJSONDoc(path, func(token guardedfile.Token) (teamsDoc, error) {
 		doc, err := jsonDoc[teamsDoc](path, token)
 		if err != nil {
 			return teamsDoc{}, err
 		}
-		if err := applyTeamModes(path, doc.Teams); err != nil {
+		if err := applyTeamSidecar(path, doc.Teams); err != nil {
 			return teamsDoc{}, err
 		}
 		current = cloneTeams(doc.Teams)
 		next = change(cloneTeams(doc.Teams))
-		if err := writeTeamModes(path, current, next, false); err != nil {
+		if err := recordTeamSidecar(path, next); err != nil {
 			return teamsDoc{}, err
 		}
 		return teamsDoc{Teams: next}, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := writeTeamModes(path, current, next, true); err != nil {
-		return nil, err
+	if err := pruneTeamSidecar(path, current, next); err != nil {
+		note = err
 	}
-	return next, nil
+	return next, note, nil
+}
+
+// noteTeamWrite puts the sidecar clean-up that failed after teams.json was written, if it did, in out as the Notice to show.
+func noteTeamWrite(out *model.TeamsDriven, note error) {
+	if note != nil {
+		out.Note = fmt.Sprintf("Wrote the teams, but %s was not cleaned up: %s.", TeamSidecarFile, model.Reason(note))
+	}
 }
 
 func cloneTeams(list []model.Team) []model.Team {
@@ -378,7 +474,7 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 	}
 	switch t.State {
 	case model.TeamStopping:
-		_, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+		_, note, err := updateTeams(teamsFile, func(list []model.Team) []model.Team {
 			i := teamIndex(list, uid)
 			if i < 0 || list[i].State != model.TeamStopping {
 				return list
@@ -388,13 +484,14 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			}
 			return slices.Delete(list, i, i+1)
 		})
+		noteTeamWrite(out, note)
 		return err
 	case model.TeamEnding, model.TeamRunning:
 		if !own {
 			return nil
 		}
 		if t.State == model.TeamEnding {
-			return g.writeEndMessage(ctx, cmd, teamsFile, uid)
+			return g.writeEndMessage(ctx, cmd, teamsFile, uid, out)
 		}
 		return g.queueTeam(ctx, cmd, teamsFile, agentsFile, t, entries, out)
 	}
@@ -513,7 +610,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 	if n, err := runningChildren(agentsFile, cmd.Exited, after[i], g.now()); err != nil || n > 0 {
 		return err
 	}
-	return g.endTeam(ctx, cmd, teamsFile, t.ParentUID)
+	return g.endTeam(ctx, cmd, teamsFile, t.ParentUID, out)
 }
 
 // claimChild records c as started by the team, before its agent starts, so two Panes never start the same child. claimed is false
@@ -604,7 +701,7 @@ func setChildBlock(teamsFile, parentUID, childUID, block string) error {
 	return err
 }
 
-func (g *Gateway) endTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, uid string) error {
+func (g *Gateway) endTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, uid string, out *model.TeamsDriven) error {
 	claimed := false
 	if _, err := UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
 		claimed = false
@@ -616,13 +713,13 @@ func (g *Gateway) endTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, 
 	}); err != nil || !claimed {
 		return err
 	}
-	return g.writeEndMessage(ctx, cmd, teamsFile, uid)
+	return g.writeEndMessage(ctx, cmd, teamsFile, uid, out)
 }
 
 // writeEndMessage writes the end message of an ending team to its coordinator's address, from the Pane's actor with no teammate, and
 // removes the record once it is written. A message the coordinator has not cleared is never replaced: the record stays ending
 // and a later drive writes the message once the address is clear.
-func (g *Gateway) writeEndMessage(ctx context.Context, cmd model.DriveTeams, teamsFile, uid string) error {
+func (g *Gateway) writeEndMessage(ctx context.Context, cmd model.DriveTeams, teamsFile, uid string, out *model.TeamsDriven) error {
 	teams, err := ReadTeams(teamsFile)
 	if err != nil {
 		return err
@@ -645,12 +742,13 @@ func (g *Gateway) writeEndMessage(ctx context.Context, cmd model.DriveTeams, tea
 	if err != nil || sent.Held != "" {
 		return nil //nolint:nilerr // the next drive tries again
 	}
-	_, err = UpdateTeams(teamsFile, func(list []model.Team) []model.Team {
+	_, note, err := updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		if i := teamIndex(list, uid); i >= 0 && list[i].State == model.TeamEnding {
 			return slices.Delete(list, i, i+1)
 		}
 		return list
 	})
+	noteTeamWrite(out, note)
 	return err
 }
 

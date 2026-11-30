@@ -43,19 +43,29 @@ type TeamChild struct {
 	StartedAt time.Time `json:"started_at"`
 	// RenewedAt is when the Pane that is starting the child last said the start goes on, while its worktree is made; zero when it never did.
 	RenewedAt time.Time `json:"renewed_at,omitzero"`
+	// Extra holds the fields of the child this binary does not know, so that rewriting teams.json keeps what a newer Pane wrote.
+	Extra map[string]json.RawMessage `json:"-"`
 }
+
+// teamChildRecord is TeamChild without its JSON methods.
+type teamChildRecord TeamChild
+
+func (c *TeamChild) UnmarshalJSON(raw []byte) error {
+	extra, err := unmarshalKeepingExtra(raw, (*teamChildRecord)(c), teamChildFields())
+	c.Extra = extra
+	return err
+}
+
+func (c TeamChild) MarshalJSON() ([]byte, error) { return marshalWithExtra(teamChildRecord(c), c.Extra) }
 
 // ClaimExpired says the child was recorded without a block for TeamPendingMaxAge or longer without its start being renewed: a Pane
 // died between the record and the start, so the child counts as neither running nor started.
 func (c TeamChild) ClaimExpired(now time.Time) bool {
-	return c.Block == "" && now.Sub(latest(c.StartedAt, c.RenewedAt)) >= TeamPendingMaxAge
-}
-
-func latest(a, b time.Time) time.Time {
-	if !b.IsZero() && b.After(a) {
-		return b
+	live := c.StartedAt
+	if !c.RenewedAt.IsZero() && c.RenewedAt.After(live) {
+		live = c.RenewedAt
 	}
-	return a
+	return c.Block == "" && now.Sub(live) >= TeamPendingMaxAge
 }
 
 type TeamChildRef struct{ Ref, Title string }
@@ -94,9 +104,8 @@ type Team struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// teamFields are the JSON names the Team struct itself carries.
-var teamFields = sync.OnceValue(func() map[string]bool {
-	t := reflect.TypeFor[teamRecord]()
+// jsonFieldNames are the JSON names the struct type t carries.
+func jsonFieldNames(t reflect.Type) map[string]bool {
 	known := make(map[string]bool, t.NumField())
 	for f := range t.Fields() {
 		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
@@ -104,47 +113,63 @@ var teamFields = sync.OnceValue(func() map[string]bool {
 		}
 	}
 	return known
-})
+}
 
-// teamRecord is Team without its JSON methods.
-type teamRecord Team
+var (
+	teamFields      = sync.OnceValue(func() map[string]bool { return jsonFieldNames(reflect.TypeFor[teamRecord]()) })
+	teamChildFields = sync.OnceValue(func() map[string]bool { return jsonFieldNames(reflect.TypeFor[teamChildRecord]()) })
+)
 
-func (t *Team) UnmarshalJSON(raw []byte) error {
-	if err := json.Unmarshal(raw, (*teamRecord)(t)); err != nil {
-		return err
+// unmarshalKeepingExtra decodes raw into record (a pointer to a struct type without JSON methods) and returns the fields of raw
+// whose names are not in known.
+func unmarshalKeepingExtra(raw []byte, record any, known map[string]bool) (map[string]json.RawMessage, error) {
+	if err := json.Unmarshal(raw, record); err != nil {
+		return nil, err
 	}
 	var all map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &all); err != nil {
-		return err
+		return nil, err
 	}
-	t.Extra = nil
+	var extra map[string]json.RawMessage
 	for name, value := range all {
-		if !teamFields()[name] {
-			if t.Extra == nil {
-				t.Extra = map[string]json.RawMessage{}
+		if !known[name] {
+			if extra == nil {
+				extra = map[string]json.RawMessage{}
 			}
-			t.Extra[name] = value
+			extra[name] = value
 		}
 	}
-	return nil
+	return extra, nil
 }
 
-func (t Team) MarshalJSON() ([]byte, error) {
-	raw, err := json.Marshal(teamRecord(t))
-	if err != nil || len(t.Extra) == 0 {
+// marshalWithExtra encodes record and adds the extra fields whose names record does not write.
+func marshalWithExtra(record any, extra map[string]json.RawMessage) ([]byte, error) {
+	raw, err := json.Marshal(record)
+	if err != nil || len(extra) == 0 {
 		return raw, err
 	}
 	var all map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &all); err != nil {
 		return nil, err
 	}
-	for name, value := range t.Extra {
+	for name, value := range extra {
 		if _, known := all[name]; !known {
 			all[name] = value
 		}
 	}
 	return json.Marshal(all)
 }
+
+// teamRecord is Team without its JSON methods.
+type teamRecord Team
+
+func (t *Team) UnmarshalJSON(raw []byte) error {
+	extra, err := unmarshalKeepingExtra(raw, (*teamRecord)(t), teamFields())
+	t.Extra = extra
+	return err
+}
+
+func (t Team) MarshalJSON() ([]byte, error) { return marshalWithExtra(teamRecord(t), t.Extra) }
 
 func (t Team) Started(uid string) bool {
 	return slices.ContainsFunc(t.Children, func(c TeamChild) bool { return c.UID == uid })
@@ -200,11 +225,13 @@ type DriveTeams struct {
 func (DriveTeams) cmd() {}
 
 // TeamsDriven answers DriveTeams: the records as they stand now, the agents it started (Background children) and what went
-// wrong. Err is teams.json or agents.json failing; Failures are children that could not start, each worded for a Notice.
+// wrong. Err is teams.json or agents.json failing; Failures are children that could not start, each worded for a Notice. Note is
+// worded for a Notice too, for something that went wrong after the record was written and stopped nothing.
 type TeamsDriven struct {
 	Teams    []Team
 	Started  []AgentEntry
 	Failures []string
+	Note     string
 	Err      error
 }
 
@@ -252,6 +279,8 @@ func teamsDriven(m Model, msg TeamsDriven) (Model, []Cmd) {
 		m = m.fail(msg.Failures[0])
 	case msg.Err != nil:
 		m = m.fail(Cannot("drive", "the teams", msg.Err))
+	case msg.Note != "":
+		m = m.say(msg.Note)
 	}
 	var cmds []Cmd
 	if m.teamDrive.again {
