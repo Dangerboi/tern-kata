@@ -4,6 +4,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+#### Issues and Pages
+
+- On a narrow Issues list or Board Lane view, a long owner (a claim with its expiry) no longer squeezes every title: the Owner column narrows to leave titles room, and goes where even its least width doesn't fit.
+
 ## [0.19.0] - 2026-12-01
 
 ### Added

@@ -75,12 +75,8 @@ func btoi(b bool) int {
 	return 0
 }
 
-// fitDate drops the Date column when the list is too narrow to keep minTitleCells for the title beside it. width is the list's
-// width in cells.
-func (c *listColumns) fitDate(width int) {
-	if c.date == 0 {
-		return
-	}
+// fixedCells is the room, in cells, a row's cells take besides its title, the Owner and Date columns left out.
+func (c listColumns) fixedCells() int {
 	fixed := rowPadding + itemDetailWidth + c.id + displayWidth(cellGap) + updatedWidth + 1
 	if c.prioShown {
 		fixed += displayWidth(cellGap) + prioWidth
@@ -91,6 +87,31 @@ func (c *listColumns) fitDate(width int) {
 	if c.kidsShown {
 		fixed += kidsWidth
 	}
+	return fixed
+}
+
+// fitOwner narrows the Owner column, down to ownerWidth, where the list is too narrow to keep minTitleCells for the title
+// beside it, and drops the column below that: owners are cut to the column, so one long owner (a claim with its expiry)
+// cannot squeeze every row's title. width is the list's width in cells.
+func (c *listColumns) fitOwner(width int) {
+	if !c.ownerShown {
+		return
+	}
+	room := width - c.fixedCells() - displayWidth(cellGap) - minTitleCells
+	if room < ownerWidth {
+		c.ownerShown = false
+		return
+	}
+	c.owner = min(c.owner, room)
+}
+
+// fitDate drops the Date column when the list is too narrow to keep minTitleCells for the title beside it. width is the list's
+// width in cells.
+func (c *listColumns) fitDate(width int) {
+	if c.date == 0 {
+		return
+	}
+	fixed := c.fixedCells()
 	if c.ownerShown {
 		fixed += displayWidth(cellGap) + c.owner
 	}

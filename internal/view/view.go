@@ -126,6 +126,7 @@ func issues(m model.Model, now time.Time) tern.Element {
 	if slices.Contains(columns, model.ColumnList) && slices.Contains(columns, model.ColumnDetail) {
 		cols.ownerShown = false
 	}
+	cols.fitOwner(lookups.width)
 	cols.fitDate(lookups.width)
 	items := make([]tern.Element, 0, len(rows)+len(m.Groups))
 	groups := make(map[string]model.IssueGroup, len(m.Issues))

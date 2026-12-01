@@ -113,6 +113,29 @@ func TestLayoutTwoLineHoldsTheDateChildrenAndOwnerAtTheEnd(t *testing.T) {
 	}
 }
 
+// A long owner (a claim with its expiry) narrows the Owner column on a narrow list, down to its least width, so every title
+// keeps minTitleCells; with less room the column goes. A wide list keeps the owner whole.
+func TestFitOwnerGivesWayToTheTitle(t *testing.T) {
+	cols := rowCols()
+	cols.ownerShown, cols.owner = true, 32
+	wide := cols
+	wide.fitOwner(200)
+	if !wide.ownerShown || wide.owner != 32 {
+		t.Errorf("a wide list cut its Owner column: %v %d", wide.ownerShown, wide.owner)
+	}
+	room := cols.fixedCells() + displayWidth(cellGap) + minTitleCells
+	narrow := cols
+	narrow.fitOwner(room + 12)
+	if !narrow.ownerShown || narrow.owner != 12 {
+		t.Errorf("a list with room for 12 owner cells: %v %d", narrow.ownerShown, narrow.owner)
+	}
+	tight := cols
+	tight.fitOwner(room + ownerWidth - 1)
+	if tight.ownerShown {
+		t.Errorf("a list with no room for the least Owner column still shows one of %d", tight.owner)
+	}
+}
+
 // A narrow list drops the Date column, so one dated row cannot squeeze every other row's title and cells; the badge then follows
 // its own row's title and is the first flag to go when that row is too wide.
 func TestFitDateDropsTheColumnWhereTheTitleWouldBeSqueezed(t *testing.T) {
