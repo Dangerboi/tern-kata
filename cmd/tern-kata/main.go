@@ -195,7 +195,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 		gateway = gateway.WithExecutable(exe)
 	}
 	defer gateway.Close()
-	input := any(model.Start{Workspace: workspace, IssueRef: plan.IssueRef, Nonce: rand.Text()})
+	input := any(model.Start{Workspace: workspace, IssueRef: plan.IssueRef, Nonce: rand.Text(), Page: plan.StartPage})
 	loopErr := func() error {
 		for {
 			if ctx.Err() != nil { // a stop signal that arrived while an editor ran

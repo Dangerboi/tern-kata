@@ -24,8 +24,8 @@ func serveEnv(t *testing.T) {
 	}
 }
 
-// A serve writes its endpoint, refuses a client with the wrong token or protocol, keeps a second serve of the same endpoint
-// file out, and removes its endpoint when it stops.
+// A serve writes its endpoint, refuses a client with the wrong token or protocol, tells a client why it cannot open the Pane
+// the client asked for, keeps a second serve of the same endpoint file out, and removes its endpoint when it stops.
 func TestServeEndpointLockAndHandshake(t *testing.T) {
 	serveEnv(t)
 	file := filepath.Join(t.TempDir(), "serve.json")
@@ -58,6 +58,24 @@ func TestServeEndpointLockAndHandshake(t *testing.T) {
 		if ws, err := websocket.Dial(ep.URL+query, "", "http://localhost/"); err == nil {
 			ws.Close()
 			t.Errorf("%s: connected, want refused", name)
+		}
+	}
+	for query, reason := range map[string]string{
+		"&cwd=relative":                  `client folder "relative" is not absolute`,
+		"&cwd=/tmp&page=jobs":            `not "jobs"`,
+		"&cwd=/tmp&issue=demo%23ab12":    "<project>/<short_id>",
+		"&cwd=/tmp&issue=demo/ab12&page": "\x1b_tsp;q;", // a valid ask opens a Pane: its hello, no reason
+	} {
+		ws, err := websocket.Dial(ep.URL+"?token="+ep.Token+"&protocol="+own+query, "", "http://localhost/")
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		var got string
+		ws.SetReadDeadline(time.Now().Add(2 * time.Second)) //nolint:errcheck // the read below fails either way
+		err = websocket.Message.Receive(ws, &got)
+		ws.Close()
+		if err != nil || !strings.Contains(got, reason) {
+			t.Errorf("%s: %q, %v, want a message with %q", query, got, err, reason)
 		}
 	}
 

@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,7 +35,7 @@ import (
 // serveProtocol is the version of this wire and of the TSP subset serve's clients draw. A client names the one it speaks when
 // it connects and serve refuses another; the endpoint file carries it too, so a client can say what to update before
 // connecting. Raise it with any change a client of the old version would draw or send wrong.
-const serveProtocol = 2
+const serveProtocol = 3
 
 const serveUsage = `usage: tern-kata serve [--endpoint-file <path>] [--as <actor>] [--issue <project>/<short_id>]
 
@@ -191,8 +192,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 				return
 			}
 			defer panes.done()
-			cwd := ws.Request().URL.Query().Get("cwd")
-			if err := servePane(ctx, plan, ws, cwd); err != nil {
+			if err := servePane(ctx, plan, ws, ws.Request().URL.Query()); err != nil {
 				fmt.Fprintln(os.Stderr, "tern-kata serve:", err)
 			}
 		},
@@ -241,16 +241,15 @@ func (t *serveTracker) wait() {
 	t.running.Wait()
 }
 
-// servePane runs one Pane for the client on ws until either side ends it. cwd is the client's folder, which must be absolute;
-// empty is serve's own folder.
+// servePane runs one Pane for the client on ws until either side ends it, as the client asks in query (clientPane).
 //
 // How the connection ends tells the client why: the Pane's surface close (x) before it means the Pane quit; a text message
 // before a cut names why the Pane failed; a cut with neither means serve stopped, and the client may start serve again.
-func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd string) error {
+func servePane(ctx context.Context, plan LaunchPlan, ws *websocket.Conn, query url.Values) error {
 	defer context.AfterFunc(ctx, func() { cutConnection(ws) })()
 	var once sync.Once
 	end := func(err error) { once.Do(func() { endConnection(ctx, ws, err) }) }
-	err := runServedPane(ctx, plan, ws, cwd, end)
+	err := runServedPane(ctx, plan, ws, query, end)
 	if err != nil {
 		end(err)
 	}
@@ -280,17 +279,41 @@ func closeConnection(ws *websocket.Conn) {
 	ws.Close()
 }
 
-// runServedPane runs the Pane; end, which runs once, ends the connection before the Pane's surface close when the Pane failed
-// or serve stopped.
-func runServedPane(serveCtx context.Context, plan LaunchPlan, ws *websocket.Conn, cwd string, end func(error)) error {
+// clientPane is what the client asks of its own Pane, read from its connection's query: cwd is its folder, which must be
+// absolute (empty is serve's own folder); issue (<project>/<short_id>) the Issue the Pane opens on, in place of serve's
+// --issue; page the Page or Collection it opens on (model.StartBoard or model.StartInbox).
+func clientPane(plan LaunchPlan, query url.Values) (LaunchPlan, string, error) {
+	cwd := query.Get("cwd")
 	if cwd == "" {
 		var err error
 		if cwd, err = os.Getwd(); err != nil {
-			return err
+			return plan, "", err
 		}
 	}
 	if !filepath.IsAbs(cwd) {
-		return fmt.Errorf("client folder %q is not absolute", cwd)
+		return plan, "", fmt.Errorf("client folder %q is not absolute", cwd)
+	}
+	if issue := query.Get("issue"); issue != "" {
+		if _, _, err := model.ParseIssueRef(issue); err != nil {
+			return plan, "", err
+		}
+		plan.IssueRef = issue
+	}
+	switch page := query.Get("page"); page {
+	case "", model.StartBoard, model.StartInbox:
+		plan.StartPage = page
+	default:
+		return plan, "", fmt.Errorf("serve opens a Pane on page %q or %q, not %q", model.StartBoard, model.StartInbox, page)
+	}
+	return plan, cwd, nil
+}
+
+// runServedPane runs the Pane; end, which runs once, ends the connection before the Pane's surface close when the Pane failed
+// or serve stopped.
+func runServedPane(serveCtx context.Context, plan LaunchPlan, ws *websocket.Conn, query url.Values, end func(error)) error {
+	plan, cwd, err := clientPane(plan, query)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(serveCtx)
 	defer cancel()

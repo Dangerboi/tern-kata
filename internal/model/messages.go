@@ -3,8 +3,15 @@ package model
 type Msg interface{ msg() }
 type Cmd interface{ cmd() }
 
-// Start opens the Pane; Nonce is random per run and prefixes the idempotency keys the model mints.
-type Start struct{ Workspace, IssueRef, Nonce string }
+// Start opens the Pane; Nonce is random per run and prefixes the idempotency keys the model mints. Page, when set, is where the
+// Pane opens once its Project has loaded: StartBoard or StartInbox.
+type Start struct{ Workspace, IssueRef, Nonce, Page string }
+
+// The Pages and Collections a Pane can open on (Start.Page).
+const (
+	StartBoard = "board"
+	StartInbox = "inbox"
+)
 
 func (Start) msg() {}
 

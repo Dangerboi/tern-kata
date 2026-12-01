@@ -246,6 +246,8 @@ type Model struct {
 	nonce      string
 	keys       int
 	collection collectionRows
+	// startPage is Start.Page until the first Project load applies it.
+	startPage string
 }
 
 func Update(m Model, msg Msg) (Model, []Cmd) {
@@ -431,6 +433,7 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case Start:
 		m.Workspace = msg.Workspace
 		m.nonce = msg.Nonce
+		m.startPage = msg.Page
 		m = m.openRequested(msg.IssueRef)
 		m.Loading = true
 		m.Err = nil

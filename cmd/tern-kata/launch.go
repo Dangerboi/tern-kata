@@ -16,7 +16,9 @@ const gitUserNameKey = "git config user.name"
 
 type LaunchPlan struct {
 	IssueRef string
-	Actor    string
+	// StartPage is the Page or Collection the Pane opens on (model.Start.Page); only a serve client sets it.
+	StartPage string
+	Actor     string
 	// InboxUser is KATA_INBOX_USER, trimmed: the address the Attention Page reads when not blank, else the actor's.
 	InboxUser    string
 	Version      string

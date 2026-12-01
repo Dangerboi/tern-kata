@@ -17,5 +17,17 @@ func updateProject(m Model, msg ProjectLoaded) (Model, []Cmd) {
 	}
 	m.Loading = true
 	m.Err = nil
+	start := m.startPage
+	m.startPage = ""
+	switch start {
+	case StartInbox:
+		m.Collection = InboxCollection()
+	case StartBoard:
+		if m.Bound {
+			m, cmds := switchPage(m, PageBoard)
+			m, more := snapshotChanged(m)
+			return m, append(cmds, more...)
+		}
+	}
 	return snapshotChanged(m)
 }
