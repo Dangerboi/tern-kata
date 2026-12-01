@@ -250,3 +250,14 @@ func TestTimedClaimNarrowsTheOwnerColumnOnANarrowList(t *testing.T) {
 		}
 	}
 }
+
+// A two-line row has room for the claim on its own line: under 60 columns the owner keeps its expiry.
+func TestTwoLineRowsKeepTheClaimsExpiry(t *testing.T) {
+	m, _ := model.Update(ownerFixture(t), model.ResizeMsg{Cols: 50})
+	nodes := render(t, m)
+	for uid, want := range map[string]string{"today": "dana until 22:30", "later": "dana until 2026-10-09 12:30"} {
+		if meta := text(nodes[view.IssueID(uid)+".line.meta"]); !strings.Contains(meta, want) {
+			t.Errorf("two-line %s row meta %q lacks %q", uid, meta, want)
+		}
+	}
+}

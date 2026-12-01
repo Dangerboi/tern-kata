@@ -115,10 +115,11 @@ func issues(m model.Model, now time.Time) tern.Element {
 	// A column is drawn only while some visible row has a value for it; Status is the Lane view's own Lane, so it is left out there.
 	cols := listColumns{statusShown: !m.LaneViewShown(), id: 2, owner: ownerWidth}
 	owners := make([]string, len(rows))
-	names := 0 // the widest owner name without a claim's expiry
+	names := make([]string, len(rows)) // each owner's name without a claim's expiry
+	widest := 0
 	for i, row := range rows {
-		owners[i] = listOwner(m, row, now)
-		names = max(names, displayWidth(m.OwnerText(row.Owner, row.AssignmentExpiresOn, now).Name))
+		owners[i], names[i] = listOwner(m, row, now)
+		widest = max(widest, displayWidth(names[i]))
 		cols.fit(displayWidth(idCell(row)), displayWidth(owners[i]), displayWidth(rowDate(lookups.today, row).T))
 		cols.prioShown = cols.prioShown || row.Priority != nil
 		cols.kidsShown = cols.kidsShown || row.TotalKids > 0
@@ -128,12 +129,13 @@ func issues(m model.Model, now time.Time) tern.Element {
 	if slices.Contains(columns, model.ColumnList) && slices.Contains(columns, model.ColumnDetail) {
 		cols.ownerShown = false
 	}
-	cols.fitOwner(lookups.width, names)
+	cols.fitOwner(lookups.width, widest)
 	cols.fitDate(lookups.width)
-	// A claim too wide for a narrowed column shows its owner's name alone: the expiry goes before the name is cut.
-	for i, row := range rows {
-		if displayWidth(owners[i]) > cols.owner {
-			owners[i] = cell(m.OwnerText(row.Owner, row.AssignmentExpiresOn, now).Name, min(cols.owner, ownerMaxWidth))
+	// On one-line rows a claim too wide for a narrowed column shows its owner's name alone: the expiry goes before the name is
+	// cut. Two-line rows carry the owner on their own line, whole.
+	for i := range rows {
+		if !lookups.twoLine && displayWidth(owners[i]) > cols.owner {
+			owners[i] = names[i]
 		}
 	}
 	items := make([]tern.Element, 0, len(rows)+len(m.Groups))
@@ -708,12 +710,14 @@ func headerRow(cols listColumns) tern.Element {
 	return ui.Item{Common: ui.Common{Key: "header", Role: cols.role(), Tone: ui.ToneMuted}, Label: ui.Spans(header.label...), Detail: ui.T(" "), Value: ui.Spans(header.value...)}
 }
 
-func listOwner(m model.Model, row model.IssueRow, now time.Time) string {
+// listOwner is a row's owner as the list shows it, and the owner's name alone (cut to ownerMaxWidth), which a narrowed Owner
+// column shows in place of a claim that does not fit.
+func listOwner(m model.Model, row model.IssueRow, now time.Time) (text, name string) {
 	owner := m.OwnerText(row.Owner, row.AssignmentExpiresOn, now)
 	if displayWidth(owner.Name) <= ownerMaxWidth {
-		return owner.String()
+		return owner.String(), owner.Name
 	}
-	return cell(owner.Name, ownerMaxWidth) + owner.Until
+	return cell(owner.Name, ownerMaxWidth) + owner.Until, cut(owner.Name, ownerMaxWidth)
 }
 
 func issueTitle(issue model.Issue) string {
