@@ -3,9 +3,10 @@ package main
 // tern-kata serve runs Panes for a client that is not Tern: a Herdr mod connects over a websocket on 127.0.0.1 and speaks
 // TSP to the Pane, as Tern does over a pty, so the model, view and driver run unchanged.
 //
-// Wire: every binary message from the server is pty output (TSP messages, mode sequences); one text message before a cut names
-// why the Pane failed. Every message from the client starts with a tag byte: 'i' and pty input after it (TSP replies and
-// events, key bytes), 'r' and the Pane's rows in decimal, or 'p' alone, the heartbeat (serveSilence).
+// Wire: a client connects with the query token, protocol and its Pane's cwd, issue and page (clientPane). Every binary message
+// from the server is pty output (TSP messages, mode sequences); one text message before a cut names why the Pane failed. Every
+// message from the client, text or binary, starts with a tag byte: 'i' and pty input after it (TSP replies and events, key
+// bytes), 'r' and the Pane's rows in decimal, or 'p' alone, the heartbeat (serveSilence).
 
 import (
 	"context"

@@ -2,6 +2,7 @@ package view_test
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -201,5 +202,31 @@ func TestLongOwnerIsCutWithoutAnExpiryAndKeepsItsUntilWithOne(t *testing.T) {
 	}
 	if row := text(nodes[view.IssueID("timed")]); !strings.Contains(row, "smoke-owner-l… until 22:30") {
 		t.Errorf("timed long owner row %q: want smoke-owner-l… until 22:30", row)
+	}
+}
+
+// On a narrow list a timed claim no longer sets the Owner column to its whole width: the column narrows, never below a short
+// owner's, so the titles keep their room. A wide list keeps the whole claim.
+func TestTimedClaimNarrowsTheOwnerColumnOnANarrowList(t *testing.T) {
+	ownerColumn := func(m model.Model) int {
+		t.Helper()
+		role, _ := render(t, m)[view.IssueID("later")].P["role"].(string)
+		for _, token := range strings.Fields(role) {
+			if n, ok := strings.CutPrefix(token, view.ListOwnerRole); ok {
+				width, _ := strconv.Atoi(n)
+				return width
+			}
+		}
+		t.Fatalf("row role %q names no Owner column", role)
+		return 0
+	}
+	claim := len("dana until 2026-10-09 12:30")
+	m := ownerFixture(t)
+	if got := ownerColumn(m); got != claim {
+		t.Errorf("Owner column at 160 columns = %d, want the whole claim, %d", got, claim)
+	}
+	m, _ = model.Update(m, model.ResizeMsg{Cols: 72})
+	if got := ownerColumn(m); got >= claim || got < len("dana") {
+		t.Errorf("Owner column at 72 columns = %d, want it narrowed below %d and still wide enough for a short owner", got, claim)
 	}
 }

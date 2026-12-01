@@ -65,6 +65,8 @@ func TestServeEndpointLockAndHandshake(t *testing.T) {
 		"&cwd=/tmp&page=jobs":            `not "jobs"`,
 		"&cwd=/tmp&issue=demo%23ab12":    "<project>/<short_id>",
 		"&cwd=/tmp&issue=demo/ab12&page": "\x1b_tsp;q;", // a valid ask opens a Pane: its hello, no reason
+		"&cwd=/tmp&page=board":           "\x1b_tsp;q;",
+		"&cwd=/tmp&page=inbox":           "\x1b_tsp;q;",
 	} {
 		ws, err := websocket.Dial(ep.URL+"?token="+ep.Token+"&protocol="+own+query, "", "http://localhost/")
 		if err != nil {

@@ -19,15 +19,15 @@ func updateProject(m Model, msg ProjectLoaded) (Model, []Cmd) {
 	m.Err = nil
 	start := m.startPage
 	m.startPage = ""
-	switch start {
-	case StartInbox:
+	if start == StartInbox {
 		m.Collection = InboxCollection()
-	case StartBoard:
-		if m.Bound {
-			m, cmds := switchPage(m, PageBoard)
-			m, more := snapshotChanged(m)
-			return m, append(cmds, more...)
-		}
 	}
-	return snapshotChanged(m)
+	// A Page the person opened while the Project loaded stays. Without a Project the Board says it needs one and opens
+	// Projects, as its key does.
+	if start != StartBoard || m.Page != PageIssues {
+		return snapshotChanged(m)
+	}
+	m, cmds := switchPage(m, PageBoard)
+	m, more := snapshotChanged(m)
+	return m, append(cmds, more...)
 }

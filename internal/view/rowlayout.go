@@ -36,8 +36,9 @@ func (c *listColumns) fit(id, owner, date int) {
 	c.date = min(max(c.date, date), maxDateWidth)
 }
 
-// minTitleCells is the room a row's title keeps before the Date column gives way: below it the Date badge leaves its column and
-// follows the title as a flag instead (see layoutRow), so one dated row cannot squeeze every other row's title and cells.
+// minTitleCells is the room a row's title keeps before the Owner column narrows (fitOwner) and the Date column gives way: below
+// it the Date badge leaves its column and follows the title as a flag instead (see layoutRow), so one dated row cannot squeeze
+// every other row's title and cells.
 const minTitleCells = 30
 
 // minFlaggedTitle is the least title, in cells, a row keeps beside its Date badge. A row too narrow for that much title and the
@@ -91,18 +92,12 @@ func (c listColumns) fixedCells() int {
 }
 
 // fitOwner narrows the Owner column, down to ownerWidth, where the list is too narrow to keep minTitleCells for the title
-// beside it, and drops the column below that: owners are cut to the column, so one long owner (a claim with its expiry)
-// cannot squeeze every row's title. width is the list's width in cells.
+// beside it: owners are cut to the column, so one long owner (a timed claim) cannot squeeze every row's title, while a short
+// owner keeps the column it always had. width is the list's width in cells.
 func (c *listColumns) fitOwner(width int) {
-	if !c.ownerShown {
-		return
+	if c.ownerShown {
+		c.owner = max(ownerWidth, min(c.owner, width-c.fixedCells()-displayWidth(cellGap)-minTitleCells))
 	}
-	room := width - c.fixedCells() - displayWidth(cellGap) - minTitleCells
-	if room < ownerWidth {
-		c.ownerShown = false
-		return
-	}
-	c.owner = min(c.owner, room)
 }
 
 // fitDate drops the Date column when the list is too narrow to keep minTitleCells for the title beside it. width is the list's

@@ -58,7 +58,7 @@
 
 **Primary checkout**: The main worktree of a git repository, the parent of git's common directory; every linked worktree shares it.
 
-**Board Page**: The **Page** that shows one Project's Issues as a Board instead of the list (Board mode before Pages existed). It is Pane state that is not saved, the Pane starts on the Issues Page, and it ends when the Collection is not a Project. It acts on the Pane's Project: the current Project Collection, else the Binding. A Pane narrower than the side-by-side width shows the Lane view in place of the Board. In code and on the help sheet "focus" already means the focused column, so no Board Page term uses it.
+**Board Page**: The **Page** that shows one Project's Issues as a Board instead of the list (Board mode before Pages existed). It is Pane state that is not saved, the Pane starts on the Issues Page (a kata-herdr Board block asks `tern-kata serve` to start it on the Board once the Project loads), and it ends when the Collection is not a Project. It acts on the Pane's Project: the current Project Collection, else the Binding. A Pane narrower than the side-by-side width shows the Lane view in place of the Board. In code and on the help sheet "focus" already means the focused column, so no Board Page term uses it.
 
 **Board**: All Lanes side by side, in place of the list column, with the Issue detail column hidden: No lane, one Lane per Lane label, then Done. Each Issue is a card; the selected card shows its full title and one muted row of facts and a `…` button that opens the card's menu. On Tern 0.9.32 and later a card can be dragged onto another Lane (a **Move**); the Lane under the pointer lights up while it is. The Lane view has no drag.
 
