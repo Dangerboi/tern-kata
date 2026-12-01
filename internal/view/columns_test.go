@@ -234,6 +234,11 @@ func TestTimedClaimNarrowsTheOwnerColumnOnANarrowList(t *testing.T) {
 	if row := text(nodes[view.IssueID("later")]); !strings.Contains(row, "dana") || strings.Contains(row, "dana u") {
 		t.Errorf("narrowed claim row %q: want the owner's name without a cut expiry", row)
 	}
+	// Where the later claim gives way but today's short claim fits, the column takes the room of what it shows, no more.
+	m, _ = model.Update(m, model.ResizeMsg{Cols: 84})
+	if got, want := ownerColumn(render(t, m)), len("dana until 22:30"); got != want {
+		t.Errorf("Owner column at 84 columns = %d, want %d, the widest owner it shows", got, want)
+	}
 	// A nine-letter owner beside a claim keeps its whole name at widths where the claim is narrowed.
 	long := "dangerboi"
 	issues := slices.Clone(m.Issues)
@@ -251,7 +256,8 @@ func TestTimedClaimNarrowsTheOwnerColumnOnANarrowList(t *testing.T) {
 	}
 }
 
-// A two-line row has room for the claim on its own line: under 60 columns the owner keeps its expiry.
+// A two-line row's first line holds the owner after its id and status, sized by no Owner column: under 60 columns the owner
+// keeps its claim's expiry.
 func TestTwoLineRowsKeepTheClaimsExpiry(t *testing.T) {
 	m, _ := model.Update(ownerFixture(t), model.ResizeMsg{Cols: 50})
 	nodes := render(t, m)

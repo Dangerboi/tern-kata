@@ -130,14 +130,20 @@ func issues(m model.Model, now time.Time) tern.Element {
 		cols.ownerShown = false
 	}
 	cols.fitOwner(lookups.width, widest)
-	cols.fitDate(lookups.width)
 	// On one-line rows a claim too wide for a narrowed column shows its owner's name alone: the expiry goes before the name is
-	// cut. Two-line rows carry the owner on their own line, whole.
-	for i := range rows {
-		if !lookups.twoLine && displayWidth(owners[i]) > cols.owner {
-			owners[i] = names[i]
+	// cut, and the column then takes only the room of what it shows, so the Date column and the titles get the rest. A two-line
+	// row's first line holds the owner after its id and status, and the Owner column does not size it.
+	if !lookups.twoLine && cols.ownerShown {
+		shown := ownerWidth
+		for i := range rows {
+			if displayWidth(owners[i]) > cols.owner {
+				owners[i] = names[i]
+			}
+			shown = max(shown, displayWidth(owners[i]))
 		}
+		cols.owner = min(cols.owner, shown)
 	}
+	cols.fitDate(lookups.width)
 	items := make([]tern.Element, 0, len(rows)+len(m.Groups))
 	groups := make(map[string]model.IssueGroup, len(m.Issues))
 	for _, group := range m.Groups {
