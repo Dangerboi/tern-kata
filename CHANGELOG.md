@@ -4,6 +4,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Command line
+
+- `tern-kata serve` runs the Pane for [kata-herdr](https://github.com/Dangerboi/kata-herdr), which draws it natively in Herdr. kata-herdr starts serve itself, so serve stays out of `tern-kata --help`.
+  - Each connection names its own folder, and may name an Issue or the Board or Inbox to open on.
+
 ### Fixed
 
 #### Issues and Pages
