@@ -10,13 +10,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - `tern-kata serve` runs the Pane for [kata-herdr](https://github.com/Dangerboi/kata-herdr), which draws it natively in Herdr.
   - kata-herdr starts serve itself, so serve stays out of `tern-kata --help`.
-  - Each kata-herdr Pane has its own folder, and can open on an Issue, on the Board (once the folder has a Project) or on the Inbox.
+  - Each kata-herdr Pane has its own folder, and can open on an Issue, on the Board or on the Inbox. A Board start in a folder with no Project says the Board needs one.
 
 ### Fixed
 
 #### Issues and Pages
 
-- On a narrow Issues Page or Lane view, a timed claim no longer squeezes every title: the Owner column narrows to leave titles their room, never below the width a short owner takes.
+- On a narrow Issues Page or Lane view, an owner's claim with its expiry no longer squeezes every title: the Owner column narrows to leave titles their room, showing the owner's name without the expiry, and never cuts a name the list showed whole.
 
 ## [0.19.0] - 2026-12-01
 

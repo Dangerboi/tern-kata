@@ -205,12 +205,13 @@ func TestLongOwnerIsCutWithoutAnExpiryAndKeepsItsUntilWithOne(t *testing.T) {
 	}
 }
 
-// On a narrow list a timed claim no longer sets the Owner column to its whole width: the column narrows, never below a short
-// owner's, so the titles keep their room. A wide list keeps the whole claim.
+// On a narrow list a claim with its expiry no longer sets the Owner column to its whole width: the column narrows, never below
+// the widest owner name, so the titles keep their room, and a claim too wide for it shows its owner's name without the expiry.
+// A wide list keeps the whole claim.
 func TestTimedClaimNarrowsTheOwnerColumnOnANarrowList(t *testing.T) {
-	ownerColumn := func(m model.Model) int {
+	ownerColumn := func(nodes map[string]tern.WireNode) int {
 		t.Helper()
-		role, _ := render(t, m)[view.IssueID("later")].P["role"].(string)
+		role, _ := nodes[view.IssueID("later")].P["role"].(string)
 		for _, token := range strings.Fields(role) {
 			if n, ok := strings.CutPrefix(token, view.ListOwnerRole); ok {
 				width, _ := strconv.Atoi(n)
@@ -220,13 +221,32 @@ func TestTimedClaimNarrowsTheOwnerColumnOnANarrowList(t *testing.T) {
 		t.Fatalf("row role %q names no Owner column", role)
 		return 0
 	}
-	claim := len("dana until 2026-10-09 12:30")
+	claim := "dana until 2026-10-09 12:30"
 	m := ownerFixture(t)
-	if got := ownerColumn(m); got != claim {
-		t.Errorf("Owner column at 160 columns = %d, want the whole claim, %d", got, claim)
+	if got := ownerColumn(render(t, m)); got != len(claim) {
+		t.Errorf("Owner column at 160 columns = %d, want the whole claim, %d", got, len(claim))
 	}
 	m, _ = model.Update(m, model.ResizeMsg{Cols: 72})
-	if got := ownerColumn(m); got >= claim || got < len("dana") {
-		t.Errorf("Owner column at 72 columns = %d, want it narrowed below %d and still wide enough for a short owner", got, claim)
+	nodes := render(t, m)
+	if got := ownerColumn(nodes); got >= len(claim) || got < len("dana") {
+		t.Errorf("Owner column at 72 columns = %d, want it narrowed below %d and still wide enough for the name", got, len(claim))
+	}
+	if row := text(nodes[view.IssueID("later")]); !strings.Contains(row, "dana") || strings.Contains(row, "dana u") {
+		t.Errorf("narrowed claim row %q: want the owner's name without a cut expiry", row)
+	}
+	// A nine-letter owner beside a claim keeps its whole name at widths where the claim is narrowed.
+	long := "dangerboi"
+	issues := slices.Clone(m.Issues)
+	for i := range issues {
+		if issues[i].UID == "plain" {
+			issues[i].Owner = &long
+		}
+	}
+	m.Issues = issues
+	for _, cols := range []int{60, 64, 68} {
+		m, _ = model.Update(m, model.ResizeMsg{Cols: cols})
+		if row := text(render(t, m)[view.IssueID("plain")]); !strings.Contains(row, long) {
+			t.Errorf("at %d columns the plain row %q cuts %q", cols, row, long)
+		}
 	}
 }

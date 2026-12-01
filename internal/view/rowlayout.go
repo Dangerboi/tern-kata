@@ -91,12 +91,12 @@ func (c listColumns) fixedCells() int {
 	return fixed
 }
 
-// fitOwner narrows the Owner column, down to ownerWidth, where the list is too narrow to keep minTitleCells for the title
-// beside it: owners are cut to the column, so one long owner (a timed claim) cannot squeeze every row's title, while a short
-// owner keeps the column it always had. width is the list's width in cells.
-func (c *listColumns) fitOwner(width int) {
+// fitOwner narrows the Owner column where the list is too narrow to keep minTitleCells for the title beside it, down to names,
+// the widest owner name without a claim's expiry (at most ownerMaxWidth): a claim with its expiry cannot squeeze every row's
+// title, while every name keeps the room it always had. width is the list's width in cells.
+func (c *listColumns) fitOwner(width, names int) {
 	if c.ownerShown {
-		c.owner = max(ownerWidth, min(c.owner, width-c.fixedCells()-displayWidth(cellGap)-minTitleCells))
+		c.owner = max(ownerWidth, min(names, ownerMaxWidth), min(c.owner, width-c.fixedCells()-displayWidth(cellGap)-minTitleCells))
 	}
 }
 

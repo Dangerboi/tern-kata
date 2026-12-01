@@ -115,8 +115,10 @@ func issues(m model.Model, now time.Time) tern.Element {
 	// A column is drawn only while some visible row has a value for it; Status is the Lane view's own Lane, so it is left out there.
 	cols := listColumns{statusShown: !m.LaneViewShown(), id: 2, owner: ownerWidth}
 	owners := make([]string, len(rows))
+	names := 0 // the widest owner name without a claim's expiry
 	for i, row := range rows {
 		owners[i] = listOwner(m, row, now)
+		names = max(names, displayWidth(m.OwnerText(row.Owner, row.AssignmentExpiresOn, now).Name))
 		cols.fit(displayWidth(idCell(row)), displayWidth(owners[i]), displayWidth(rowDate(lookups.today, row).T))
 		cols.prioShown = cols.prioShown || row.Priority != nil
 		cols.kidsShown = cols.kidsShown || row.TotalKids > 0
@@ -126,8 +128,14 @@ func issues(m model.Model, now time.Time) tern.Element {
 	if slices.Contains(columns, model.ColumnList) && slices.Contains(columns, model.ColumnDetail) {
 		cols.ownerShown = false
 	}
-	cols.fitOwner(lookups.width)
+	cols.fitOwner(lookups.width, names)
 	cols.fitDate(lookups.width)
+	// A claim too wide for a narrowed column shows its owner's name alone: the expiry goes before the name is cut.
+	for i, row := range rows {
+		if displayWidth(owners[i]) > cols.owner {
+			owners[i] = cell(m.OwnerText(row.Owner, row.AssignmentExpiresOn, now).Name, min(cols.owner, ownerMaxWidth))
+		}
+	}
 	items := make([]tern.Element, 0, len(rows)+len(m.Groups))
 	groups := make(map[string]model.IssueGroup, len(m.Issues))
 	for _, group := range m.Groups {

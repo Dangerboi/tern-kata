@@ -113,29 +113,28 @@ func TestLayoutTwoLineHoldsTheDateChildrenAndOwnerAtTheEnd(t *testing.T) {
 	}
 }
 
-// A long owner (a timed claim) narrows the Owner column on a narrow list so every title keeps minTitleCells, down to the
-// column's least width, which a short owner keeps however narrow the list. A wide list keeps the owner whole.
+// A claim with its expiry narrows the Owner column on a narrow list so every title keeps minTitleCells, down to the widest
+// owner name (at most ownerMaxWidth, at least ownerWidth), which keeps its room however narrow the list. A wide list keeps
+// the whole claim.
 func TestFitOwnerGivesWayToTheTitle(t *testing.T) {
 	cols := rowCols()
 	cols.ownerShown, cols.owner = true, 32
 	wide := cols
-	wide.fitOwner(200)
+	wide.fitOwner(200, 4)
 	if wide.owner != 32 {
 		t.Errorf("a wide list cut its Owner column to %d", wide.owner)
 	}
 	room := cols.fixedCells() + displayWidth(cellGap) + minTitleCells
 	narrow := cols
-	narrow.fitOwner(room + 12)
+	narrow.fitOwner(room+12, 4)
 	if narrow.owner != 12 {
 		t.Errorf("a list with room for 12 owner cells has an Owner column of %d", narrow.owner)
 	}
-	tight := cols
-	tight.fitOwner(room)
-	short := rowCols()
-	short.ownerShown = true
-	short.fitOwner(room)
-	if !tight.ownerShown || tight.owner != ownerWidth || !short.ownerShown || short.owner != ownerWidth {
-		t.Errorf("a list with no room past the title: long owner %v %d, short owner %v %d, want both %d", tight.ownerShown, tight.owner, short.ownerShown, short.owner, ownerWidth)
+	for names, want := range map[int]int{4: ownerWidth, 9: 9, 40: ownerMaxWidth} {
+		tight := cols
+		if tight.fitOwner(room, names); tight.owner != want {
+			t.Errorf("no room past the title, widest name %d: Owner column %d, want %d", names, tight.owner, want)
+		}
 	}
 }
 
