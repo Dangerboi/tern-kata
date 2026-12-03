@@ -136,7 +136,7 @@ func (m Model) workflowSearchWords(w Workflow) []string {
 		words = append(words, job.Name)
 	}
 	if run, ok := m.LatestWorkflowRun(w.UID); ok {
-		words = append(words, string(run.Status))
+		words = append(words, string(run.Shown()))
 	}
 	return words
 }

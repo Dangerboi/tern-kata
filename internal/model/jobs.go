@@ -203,7 +203,7 @@ func (m Model) lastActivityParts(job CronJob, now time.Time) (cronjob.RunStatus,
 	activity := m.Jobs.Activity[job.UID]
 	switch {
 	case len(activity.Runs) > 0:
-		return activity.Runs[0].Status, m.runWords(activity.Runs[0], now)
+		return activity.Runs[0].Shown(), m.runWords(activity.Runs[0], now)
 	case len(activity.Children) > 0:
 		c := activity.Children[0]
 		return "", "Last Issue " + c.Words() + " · " + m.Calendar.Read(c.When(), now)
@@ -352,7 +352,7 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 	for i, r := range runs {
 		recent[i] = m.runWords(r, now)
 	}
-	addList("Recent runs", recent, func(i int) cronjob.RunStatus { return runs[i].Status })
+	addList("Recent runs", recent, func(i int) cronjob.RunStatus { return runs[i].Shown() })
 	recent = nil
 	for _, c := range activity.Children[:min(len(activity.Children), JobActivityShown)] {
 		recent = append(recent, c.Words()+" · "+m.Calendar.Read(c.When(), now))

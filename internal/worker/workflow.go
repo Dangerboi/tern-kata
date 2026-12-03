@@ -44,6 +44,8 @@ type PlanStep struct {
 	Retries     int              `json:"retries,omitempty"`
 	ProfileName string           `json:"profile_name,omitempty"`
 	Profile     Profile          `json:"profile,omitempty"`
+	// SkipExit is a command step's options.skip_exit, 0 when it has none: the exit code that closes its gate.
+	SkipExit int `json:"skip_exit,omitempty"`
 }
 
 // StepRecord is what the journal knows of one step. Launch and Exit are the start record and receipt of the step's
@@ -67,6 +69,8 @@ type StepRecord struct {
 	InputTokens  *int64   `json:"input_tokens,omitempty"`
 	OutputTokens *int64   `json:"output_tokens,omitempty"`
 	CostUSD      *float64 `json:"cost_usd,omitempty"`
+	// Gate is set on a command step skipped because it exited with its skip_exit: it ran, and the steps after it are skipped.
+	Gate bool `json:"gate,omitempty"`
 }
 
 func terminalStep(state string) bool {
@@ -84,6 +88,17 @@ func (j *Journal) activeStep() int {
 func (j *Journal) activeIsCommand() bool {
 	i := j.activeStep()
 	return i >= 0 && stepKind(j, i) == cronjob.StepCommand
+}
+
+// gateClosed says the current attempt is a command step's that exited by itself with the step's skip_exit: the step is
+// skipped, so are the steps after it, and the run does not fail.
+func (j *Journal) gateClosed() bool {
+	i, e := j.activeStep(), j.Exit
+	if i < 0 || e == nil || e.TimedOut || e.Signal != "" {
+		return false
+	}
+	skip := j.Workflow.Steps[i].SkipExit
+	return skip != 0 && e.Code == skip
 }
 
 func (w *Worker) attemptDir(j *Journal) string {
@@ -124,9 +139,10 @@ type WorkflowCheck struct {
 
 // CheckWorkflow is ADR-0008's refusals of a definition, then the prompt budget: the herdr-kata extensions this design rejects
 // (on_fail, on_failure "park", a profile on a command step), which are refused rather than ignored because ignoring one changes
-// what the author asked for, and a count of prompts its prompt steps and their retries may send above maxPrompts. A nil
-// maxPrompts is a limit nobody could read (no worker.toml): the budget is left unchecked and the check says so. The definition
-// is taken to have passed cronjob.ValidateWorkflow. The planning of a run and the job problem report use this same function.
+// what the author asked for, a skip_exit that is not an exit code from 1 to 255 or sits on a prompt step, and a count of
+// prompts its prompt steps and their retries may send above maxPrompts. A nil maxPrompts is a limit nobody could read (no
+// worker.toml): the budget is left unchecked and the check says so. The definition is taken to have passed
+// cronjob.ValidateWorkflow. The planning of a run and the job problem report use this same function.
 func CheckWorkflow(d cronjob.WorkflowDefinition, maxPrompts *int) WorkflowCheck {
 	var check WorkflowCheck
 	if why := unsupportedOption(d.Options); why != "" {
@@ -139,6 +155,11 @@ func CheckWorkflow(d cronjob.WorkflowDefinition, maxPrompts *int) WorkflowCheck 
 		}
 		if _, ok := optionMap(s.Options)["profile"]; ok && s.Kind == cronjob.StepCommand {
 			check.Refusals = append(check.Refusals, fmt.Sprintf("command step %q names a profile, which only prompt steps use", s.Key))
+		}
+		if skip, err := s.SkipExit(); err != nil {
+			check.Refusals = append(check.Refusals, fmt.Sprintf("step %q: %v", s.Key, err))
+		} else if skip != 0 && s.Kind == cronjob.StepPrompt {
+			check.Refusals = append(check.Refusals, fmt.Sprintf("prompt step %q names options.%s, which only command steps use", s.Key, cronjob.SkipExitKey))
 		}
 		if s.Kind == cronjob.StepPrompt {
 			prompts += 1 + int(s.RetryCount())
@@ -191,6 +212,7 @@ func (w *Worker) planWorkflow(ctx context.Context, ps *projectState, job cronjob
 	plan := &WorkflowPlan{UID: wf.UID, EventUID: wf.DefinitionEventUID, Name: wf.Name, About: wf.About}
 	for _, s := range wf.Steps {
 		step := PlanStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Prompt: s.Prompt, After: s.After, Retries: int(s.RetryCount())}
+		step.SkipExit, _ = s.SkipExit() // workflowFit refused a value that is not an exit code
 		if s.Kind == cronjob.StepPrompt {
 			step.ProfileName = stepProfile(s, jobProfile)
 			step.Profile = w.opt.Config.Profiles[step.ProfileName]
@@ -303,10 +325,11 @@ func (w *Worker) workflowStep(ctx context.Context, j *Journal) error {
 }
 
 // skipBlocked marks every pending step that depends on a failed or skipped step as skipped: it never runs, while
-// steps that do not depend on the failure still do (ADR-0008).
+// steps that do not depend on it still do (ADR-0008).
 func (w *Worker) skipBlocked(j *Journal) (*Journal, error) {
-	blocked := func(j *Journal) []int {
-		var out []int
+	// blocked is each step to skip, with why.
+	blocked := func(j *Journal) map[int]string {
+		out := map[int]string{}
 		state := map[string]string{}
 		for i, r := range j.Steps {
 			state[r.Key] = r.State
@@ -315,7 +338,10 @@ func (w *Worker) skipBlocked(j *Journal) (*Journal, error) {
 			}
 			for _, dep := range j.Workflow.Steps[i].After {
 				if s := state[dep]; s == StepFailed || s == StepSkipped {
-					out = append(out, i)
+					out[i] = "skipped: a step it runs after did not succeed"
+					if s == StepSkipped {
+						out[i] = "skipped: a step it runs after was skipped"
+					}
 					state[r.Key] = StepSkipped
 					break
 				}
@@ -327,8 +353,8 @@ func (w *Worker) skipBlocked(j *Journal) (*Journal, error) {
 		return j, nil
 	}
 	return w.store.Update(j.RunUID, "steps-skipped", func(j *Journal) error {
-		for _, i := range blocked(j) {
-			j.Steps[i].State, j.Steps[i].Summary = StepSkipped, "skipped: a step it runs after did not succeed"
+		for i, why := range blocked(j) {
+			j.Steps[i].State, j.Steps[i].Summary = StepSkipped, why
 		}
 		return nil
 	})
@@ -377,17 +403,15 @@ func workflowSummary(j *Journal, status cronjob.RunStatus) string {
 		if r.State == StepFailed {
 			limit = 1500
 		}
-		if s := strings.TrimSpace(r.Summary); s != "" && r.State != StepSkipped {
+		// A step that closed its gate says how it exited; any other skipped step says why it did not run.
+		if s := strings.TrimSpace(r.Summary); s != "" && (r.State != StepSkipped || r.Gate) {
 			text := truncate(s, limit)
 			if r.State != StepFailed {
 				text, _, _ = strings.Cut(text, "\n")
 			}
 			b.WriteString("\n   " + strings.ReplaceAll(text, "\n", "\n   "))
 		} else if r.State == StepSkipped {
-			b.WriteString(" (a step it runs after did not succeed)")
-			if strings.Contains(r.Summary, "timed out") {
-				b.WriteString(" - the run timed out")
-			}
+			b.WriteString(" (" + cmp.Or(strings.TrimPrefix(s, "skipped: "), "a step it runs after did not succeed") + ")")
 		}
 	}
 	return b.String()
@@ -466,22 +490,21 @@ func (w *Worker) runCommand(ctx context.Context, j *Journal, sp attemptSpec) err
 	return w.conclude(ctx, j)
 }
 
+// classifyCommand is how a command step's attempt ended. A closed gate succeeds here; concludeStep records the step skipped.
 func classifyCommand(j *Journal, tail string) *Outcome {
 	e := j.Exit
-	var reason string
+	o := &Outcome{Status: cronjob.RunFailed}
 	switch {
 	case e.TimedOut:
-		reason = fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
+		o.Summary = fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	case e.Signal != "":
-		reason = "the command was ended by " + e.Signal
+		o.Summary = "the command was ended by " + e.Signal
+	case j.gateClosed():
+		o.Status, o.Summary = cronjob.RunSucceeded, fmt.Sprintf("the command exited with status %d, its %s: the steps after it are skipped", e.Code, cronjob.SkipExitKey)
 	case e.Code != 0:
-		reason = fmt.Sprintf("the command exited with status %d", e.Code)
-	}
-	o := &Outcome{}
-	if reason == "" {
+		o.Summary = fmt.Sprintf("the command exited with status %d", e.Code)
+	default:
 		o.Status, o.Summary = cronjob.RunSucceeded, "the command exited with status 0"
-	} else {
-		o.Status, o.Summary = cronjob.RunFailed, reason
 	}
 	if tail != "" {
 		o.Summary += "\n\n" + tail

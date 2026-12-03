@@ -10,6 +10,10 @@ import (
 // stores it as text and checks nothing.
 const reasonPrefix = "reason: "
 
+// ReasonGateClosed leads the summary of a succeeded workflow Run in which a command step exited with its skip_exit, so the
+// steps after it were skipped. herdr-kata reports the same skip with this code.
+const ReasonGateClosed = "gate_closed"
+
 // legacyHoldCodes are the hold reasons tern-kata's worker wrote as "<code>: <detail>" before it followed kata's convention.
 // ReadReason still reads that shape for them, so earlier runs (and journals) keep their reason. The list never grows: a new
 // code is only ever written in the convention's shape.

@@ -24,6 +24,20 @@ func ReadRunStatus(s string) RunStatus {
 	return RunUnknown
 }
 
+// RunSkipped is no status kata records: it is how the worker and the Pane show a succeeded Run whose summary leads with
+// ReasonGateClosed, a workflow a command step's skip_exit ended early. The worker never sends it to kata.
+const RunSkipped RunStatus = "skipped"
+
+// ShownStatus is the status a Run with this status and summary shows: kata's, or RunSkipped for a closed gate.
+func ShownStatus(status RunStatus, summary string) RunStatus {
+	if code, _ := ReadReason(summary); status == RunSucceeded && code == ReasonGateClosed {
+		return RunSkipped
+	}
+	return status
+}
+
+func (r Run) Shown() RunStatus { return ShownStatus(r.Status, r.Summary) }
+
 // Run is kata's record of one execution of a Cron job or Workflow, as the Pane and the Worker both read it. A value kata leaves
 // out is empty (or nil for a count and an instant).
 type Run struct {

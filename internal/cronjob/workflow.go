@@ -54,6 +54,23 @@ func (s WorkflowStep) RetryCount() int64 {
 	return *s.Retries
 }
 
+// SkipExitKey is a command step's option naming the exit code that closes its gate: the steps after it are skipped and
+// the run does not fail.
+const SkipExitKey = "skip_exit"
+
+// SkipExit is the step's options.skip_exit, 0 when it has none; an error says the value is not an exit code from 1 to 255.
+func (s WorkflowStep) SkipExit() (int, error) {
+	options, _ := s.Options.(map[string]any)
+	v, ok := options[SkipExitKey]
+	if !ok {
+		return 0, nil
+	}
+	if n, err := wholeNumber(v); err == nil && n >= 1 && n <= 255 {
+		return n, nil
+	}
+	return 0, fmt.Errorf("options.%s must be an exit code from 1 to 255", SkipExitKey)
+}
+
 type WorkflowRule string
 
 const (

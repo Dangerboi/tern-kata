@@ -1,6 +1,10 @@
 package worker
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
+)
 
 // The Run lifecycle (ADR-0005, ADR-0006, ADR-0007): every question the Worker asks about a Run is answered here, from
 // its Journal and, where liveness matters, from the group proof of its process. Nothing outside this file (and the
@@ -88,7 +92,7 @@ func (j *Journal) stateName() string {
 	case j.held():
 		return "held: " + j.Outcome.Hold
 	case j.Outcome != nil:
-		return string(j.Outcome.Status)
+		return string(cronjob.ShownStatus(j.Outcome.Status, j.Outcome.Summary))
 	case j.Cancel != nil:
 		return "cancelling"
 	case j.Phase == PhaseStarted, j.Phase == PhaseLaunching:

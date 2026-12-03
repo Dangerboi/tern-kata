@@ -26,3 +26,21 @@ func TestReadRunStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyASucceededRunWithAClosedGateShowsAsSkipped(t *testing.T) {
+	cases := []struct {
+		status  cronjob.RunStatus
+		summary string
+		want    cronjob.RunStatus
+	}{
+		{cronjob.RunSucceeded, "reason: gate_closed\nWorkflow \"w\" skipped", cronjob.RunSkipped},
+		{cronjob.RunSucceeded, "Workflow \"w\" succeeded", cronjob.RunSucceeded},
+		{cronjob.RunFailed, "reason: gate_closed\nWorkflow \"w\" failed", cronjob.RunFailed},
+		{cronjob.RunUnknown, "reason: interrupted\nthe worker stopped", cronjob.RunUnknown},
+	}
+	for _, tc := range cases {
+		if got := (cronjob.Run{Status: tc.status, Summary: tc.summary}).Shown(); got != tc.want {
+			t.Errorf("a %s Run with summary %q shows as %q, want %q", tc.status, tc.summary, got, tc.want)
+		}
+	}
+}

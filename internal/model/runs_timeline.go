@@ -96,10 +96,10 @@ func (g RunGroup) Latest() Run { return g.Runs[0] }
 // Counts words the folded Runs by status, "3 succeeded, 1 cancelled".
 func (g RunGroup) Counts() string {
 	var parts []string
-	for _, status := range []cronjob.RunStatus{cronjob.RunSucceeded, cronjob.RunFailed, cronjob.RunCancelled, cronjob.RunUnknown} {
+	for _, status := range []cronjob.RunStatus{cronjob.RunSucceeded, cronjob.RunSkipped, cronjob.RunFailed, cronjob.RunCancelled, cronjob.RunUnknown} {
 		n := 0
 		for _, run := range g.Runs {
-			if run.Status == status {
+			if run.Shown() == status {
 				n++
 			}
 		}

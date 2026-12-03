@@ -40,6 +40,8 @@ func HoldWords(code string) string {
 		return "Create rejected"
 	case "secret_unavailable":
 		return "Secret unavailable"
+	case "gate_closed":
+		return "Gate closed"
 	}
 	return code
 }

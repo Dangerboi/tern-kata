@@ -758,10 +758,16 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	}
 	switch j.Outcome.Status {
 	case cronjob.RunSucceeded:
-		if quietSuccess(j) {
-			break // every step was a command that exited 0 on an existing Issue: the Run says it all
+		skipped := cronjob.ShownStatus(j.Outcome.Status, j.Outcome.Summary) == cronjob.RunSkipped
+		if quietSuccess(j) || skipped && j.Issue.Existing {
+			break // every step was a command that exited 0, or a gate closed, on an existing Issue: the Run says it all
 		}
 		if j.Issue.Existing || issueOpen {
+			if skipped { // the run's own Issue says why nothing was done; nobody needs to review it
+				_, detail := cronjob.ReadReason(j.Outcome.Summary)
+				intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("skipped"), Text: detail})
+				break
+			}
 			intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("succeeded"), Text: j.Outcome.Summary})
 			if !j.Issue.Existing {
 				intents = append(intents,

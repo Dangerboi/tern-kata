@@ -182,6 +182,8 @@ func (j *Journal) concludeStep(outcome *Outcome, at time.Time) error {
 	r.addUsage(outcome)
 	timedOut := j.Exit != nil && j.Exit.TimedOut
 	switch {
+	case j.gateClosed():
+		r.State, r.LastFailure, r.Gate = StepSkipped, "", true
 	case outcome.Status == cronjob.RunSucceeded:
 		r.State, r.LastFailure = StepSucceeded, ""
 	case timedOut:
@@ -217,17 +219,28 @@ func (o *Outcome) sumSteps(steps []StepRecord) {
 	o.CostUSD = sumStepCost(steps)
 }
 
+// finishWorkflow ends a Run with no step left to run: failed when a step failed, else succeeded, its summary led by
+// ReasonGateClosed when a command step closed its gate, so the Run shows as skipped.
 func (j *Journal) finishWorkflow(at time.Time) error {
 	if err := j.needs("finish a workflow", PhaseAdmitted); err != nil {
 		return err
 	}
-	status := cronjob.RunSucceeded
+	status, gate := cronjob.RunSucceeded, false
 	for _, r := range j.Steps {
-		if r.State == StepFailed {
+		switch {
+		case r.State == StepFailed:
 			status = cronjob.RunFailed
+		case r.Gate:
+			gate = true
 		}
 	}
-	o := &Outcome{Status: status, Summary: truncate(workflowSummary(j, status), maxSummaryBytes), At: at}
+	var summary string
+	if status == cronjob.RunSucceeded && gate {
+		summary = cronjob.ReasonMessage(cronjob.ReasonGateClosed, workflowSummary(j, cronjob.RunSkipped))
+	} else {
+		summary = workflowSummary(j, status)
+	}
+	o := &Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes), At: at}
 	o.sumSteps(j.Steps)
 	j.Outcome, j.Phase = o, PhaseFinished
 	return nil

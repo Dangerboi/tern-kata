@@ -150,6 +150,95 @@ func TestAFailingStepIsRetriedThenFailsTheRunAndOnlyDependentStepsAreSkipped(t *
 	}
 }
 
+func TestACommandStepExitingWithItsSkipExitSkipsTheStepsAfterItWithoutFailingTheRun(t *testing.T) {
+	h := newHarness(t)
+	_, job := h.workflowJob("nightly",
+		workertest.Step{Key: "gate", Command: "echo gate >> order.txt; echo 'no open PRs'; exit 7", Retries: 2, Options: map[string]any{"skip_exit": 7}},
+		workertest.Step{Key: "review", Command: "echo review >> order.txt", After: []string{"gate"}},
+		workertest.Step{Key: "publish", Command: "echo publish >> order.txt", After: []string{"review"}},
+		workertest.Step{Key: "notes", Command: "echo notes >> order.txt"},
+	)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	run := h.settled(uid)
+
+	if run.Status != cronjob.RunSucceeded || run.Shown() != cronjob.RunSkipped || !strings.HasPrefix(run.Summary, "reason: gate_closed\n") {
+		t.Fatalf("run is %q (shown %q): %q, want succeeded with the gate_closed reason", run.Status, run.Shown(), run.Summary)
+	}
+	if got := strings.Join(h.lines("order.txt"), ","); got != "gate,notes" {
+		t.Fatalf("steps that ran: %q; a closed gate is not retried, the steps after it never run, an independent one still does", got)
+	}
+	for _, want := range []string{`Workflow "nightly" skipped (1 of 4 steps succeeded)`, "1. gate [command]: skipped\n   the command exited with status 7, its skip_exit: the steps after it are skipped",
+		"2. review [command]: skipped (a step it runs after was skipped)", "3. publish [command]: skipped (a step it runs after was skipped)", "4. notes [command]: succeeded"} {
+		if !strings.Contains(run.Summary, want) {
+			t.Errorf("summary lacks %q:\n%s", want, run.Summary)
+		}
+	}
+	if s, ok := h.runStatus(r, uid); !ok || s.State != "skipped" {
+		t.Errorf("worker status shows the run as %+v, want skipped", s)
+	}
+	d := h.ask(worker.Request{Op: "run-detail", Run: uid}).Detail
+	if d == nil || len(d.Steps) != 4 || d.Steps[0].State != "skipped" || d.Steps[0].Attempt != 1 || d.Steps[0].ExitCode == nil || *d.Steps[0].ExitCode != 7 {
+		t.Fatalf("detail %+v: want the gate skipped after one attempt with exit 7", d)
+	}
+	h.eventually("the skip to be commented on the Issue", func() bool { return len(h.issueOf(run).Comments) > 0 })
+	issue := h.issueOf(run)
+	if len(issue.Comments) != 1 || !strings.HasPrefix(issue.Comments[0], `Workflow "nightly" skipped`) || contains(issue.Labels, "needs-review") {
+		t.Fatalf("Issue comments %q, labels %q: want the summary without its reason line and no needs-review label", issue.Comments, issue.Labels)
+	}
+}
+
+func TestACommandStepExitingWithAnotherCodeThanItsSkipExitFails(t *testing.T) {
+	h := newHarness(t)
+	_, job := h.workflowJob("nightly",
+		workertest.Step{Key: "gate", Command: "exit 3", Options: map[string]any{"skip_exit": 7}},
+		workertest.Step{Key: "review", Command: "echo review >> order.txt", After: []string{"gate"}},
+	)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runWorkflow(r, job))
+
+	if run.Status != cronjob.RunFailed || run.Shown() != cronjob.RunFailed {
+		t.Fatalf("run is %q (shown %q): %q, want failed", run.Status, run.Shown(), run.Summary)
+	}
+	for _, want := range []string{"1. gate [command]: failed", "the command exited with status 3", "2. review [command]: skipped (a step it runs after did not succeed)"} {
+		if !strings.Contains(run.Summary, want) {
+			t.Errorf("summary lacks %q:\n%s", want, run.Summary)
+		}
+	}
+	if got := h.lines("order.txt"); len(got) != 0 {
+		t.Fatalf("the step after a failed gate ran: %v", got)
+	}
+}
+
+func TestSkipExitIsAnExitCodeFrom1To255OnACommandStep(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		kind   cronjob.StepKind
+		value  any
+		refuse string
+	}{
+		{"lowest", cronjob.StepCommand, 1.0, ""},
+		{"highest", cronjob.StepCommand, 255.0, ""},
+		{"zero", cronjob.StepCommand, 0.0, "options.skip_exit must be an exit code from 1 to 255"},
+		{"above 255", cronjob.StepCommand, 256.0, "options.skip_exit must be an exit code from 1 to 255"},
+		{"negative", cronjob.StepCommand, -1.0, "options.skip_exit must be an exit code from 1 to 255"},
+		{"fraction", cronjob.StepCommand, 7.5, "options.skip_exit must be an exit code from 1 to 255"},
+		{"text", cronjob.StepCommand, "7", "options.skip_exit must be an exit code from 1 to 255"},
+		{"prompt step", cronjob.StepPrompt, 7.0, `prompt step "gate" names options.skip_exit, which only command steps use`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			step := cronjob.WorkflowStep{Key: "gate", Kind: c.kind, Options: map[string]any{"skip_exit": c.value}}
+			check := worker.CheckWorkflow(cronjob.WorkflowDefinition{Version: 1, Steps: []cronjob.WorkflowStep{step}}, nil)
+			got := strings.Join(check.Refusals, "; ")
+			if c.refuse == "" && got != "" || c.refuse != "" && !strings.Contains(got, c.refuse) {
+				t.Fatalf("refusals %q, want %q", got, c.refuse)
+			}
+		})
+	}
+}
+
 func TestARetriedStepThatThenSucceedsDoesNotFailTheRun(t *testing.T) {
 	h := newHarness(t, "--stub-fail-once-when", "FLAKY", "--stub-text", "Fixed on the second go.")
 	_, job := h.workflowJob("recovering",

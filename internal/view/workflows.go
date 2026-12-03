@@ -102,7 +102,7 @@ func workflowCard(m model.Model, w model.Workflow, selected bool, now time.Time)
 	}
 	if run, ok := m.LatestWorkflowRun(w.UID); ok {
 		body = append(body, ui.Text{Common: ui.Common{Key: "latest"}, Spans: []ui.Span{
-			{T: string(run.Status), S: toneStyle(runStateTone(string(run.Status)))},
+			{T: string(run.Shown()), S: toneStyle(runStateTone(string(run.Shown())))},
 			{T: " · ", S: "muted"},
 			timeSpan(m.Calendar.Read(run.Started(), now)),
 		}})
@@ -386,7 +386,7 @@ func workflowRuns(m model.Model, w model.Workflow, now time.Time) []tern.Element
 	}
 	parts := []tern.Element{sectionHead("runs-title", "Runs", len(runs))}
 	for _, r := range runs[:min(len(runs), model.WorkflowRunsShown)] {
-		spans := []ui.Span{{T: string(r.Status), S: toneStyle(runStateTone(string(r.Status)))}, {T: " · ", S: "muted"}, timeSpan(m.Calendar.Stamp(r.Started()))}
+		spans := []ui.Span{{T: string(r.Shown()), S: toneStyle(runStateTone(string(r.Shown())))}, {T: " · ", S: "muted"}, timeSpan(m.Calendar.Stamp(r.Started()))}
 		if d, ok := r.Duration(now); ok {
 			spans = append(spans, ui.Span{T: " · ", S: "muted"}, timeSpan(model.ShortDuration(d)))
 		}

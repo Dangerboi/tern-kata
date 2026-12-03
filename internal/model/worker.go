@@ -88,7 +88,7 @@ type LocalRun struct {
 
 func (r LocalRun) Settled() bool {
 	switch r.State {
-	case "succeeded", "failed", "cancelled", "unknown":
+	case "succeeded", "skipped", "failed", "cancelled", "unknown":
 		return true
 	}
 	return false
@@ -627,7 +627,7 @@ func (m Model) localFacts(run Run) (state, rest runFacts) {
 	if !ok {
 		return nil, nil
 	}
-	if !local.Held && local.State != string(run.Status) {
+	if !local.Held && local.State != string(run.Shown()) {
 		state.add("Worker", local.State)
 	}
 	if local.Attempt > 1 {

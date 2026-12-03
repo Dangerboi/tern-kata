@@ -214,7 +214,7 @@ func (m Model) RunRows(now time.Time) []RunRow {
 func (m Model) allRunRows(now time.Time) []RunRow {
 	rows := make([]RunRow, len(m.Runs.Runs))
 	for i, run := range m.Runs.Runs {
-		row := RunRow{Run: run, Name: run.Name(), Executor: ActorName(run.Executor()), Start: m.Calendar.Read(run.Started(), now), State: string(run.Status)}
+		row := RunRow{Run: run, Name: run.Name(), Executor: ActorName(run.Executor()), Start: m.Calendar.Read(run.Started(), now), State: string(run.Shown())}
 		row.IssueRef, row.IssueTitle = run.IssueRefTitle()
 		code, detail := run.Reason()
 		if local, ok := m.LocalRunOf(run.UID); ok && m.IsLocalRun(run) && local.Held {
@@ -299,7 +299,7 @@ func (m Model) RunFacts(now time.Time) []RunFact {
 	}
 	code, detail := run.Reason()
 	summary := strings.TrimSpace(detail)
-	status := string(run.Status)
+	status := string(run.Shown())
 	local, isLocal := m.LocalRunOf(run.UID)
 	held := isLocal && m.IsLocalRun(*run) && local.Held
 	if held {
