@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -141,6 +142,11 @@ func TestAFailingStepIsRetriedThenFailsTheRunAndOnlyDependentStepsAreSkipped(t *
 	if issue := h.issueOf(run); !issue.Open() || len(issue.Comments) != 1 || !strings.Contains(issue.Comments[0], "The run failed:") {
 		t.Fatalf("Issue %+v: want one failure comment and the Issue left open", issue)
 	}
+	h.eventually("the failure to ask for attention", func() bool {
+		issue := h.issueOf(run)
+		_, msg, ok := h.kata.InboxRequest(t, h.proj, issue.UID, cmp.Or(issue.Owner, issue.Author))
+		return ok && strings.Contains(msg, `failed: Workflow "flaky" failed (2 of 4 steps succeeded)`)
+	})
 	resp := h.ask(worker.Request{Op: "run-detail", Run: uid})
 	states := []string{}
 	for _, s := range resp.Detail.Steps {
@@ -148,6 +154,35 @@ func TestAFailingStepIsRetriedThenFailsTheRunAndOnlyDependentStepsAreSkipped(t *
 	}
 	if strings.Join(states, ",") != "succeeded,failed,skipped,succeeded" {
 		t.Fatalf("step states %v", states)
+	}
+}
+
+func TestAFailedRunOnAnExistingIssueAsksItsOwnerForAttentionOnce(t *testing.T) {
+	h := newHarness(t)
+	issue := h.kata.Issue(t, h.proj, "Nightly checks")
+	h.kata.EditIssue(t, h.proj, issue.UID, "Nightly checks", "ann")
+	wf := h.kata.CreateWorkflow(t, h.proj, "checks", workertest.Step{Key: "lint", Command: "echo 'lint broke'; exit 2"})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "checks job", Workflow: wf.UID, Checkout: "repo", ExistingUID: issue.UID})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runWorkflow(r, job))
+	if run.Status != cronjob.RunFailed {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
+	}
+	h.eventually("ann to be asked for attention", func() bool {
+		_, _, ok := h.kata.InboxRequest(t, h.proj, issue.UID, "ann")
+		return ok
+	})
+	from, msg, _ := h.kata.InboxRequest(t, h.proj, issue.UID, "ann")
+	if from != "robot" || !strings.Contains(msg, run.UID) || !strings.Contains(msg, `"checks job"`) || !strings.Contains(msg, "failed:") {
+		t.Fatalf("request from %q: %q, want the worker naming the run, its job and that it failed", from, msg)
+	}
+	r.stop()
+	restarted := h.start(worker.Hooks{})
+	h.admitting(restarted)
+	h.eventually("the restarted worker to settle nothing more", func() bool { s, ok := h.runStatus(restarted, run.UID); return !ok || s.Pending == "" })
+	if got := h.issueOf(run); len(got.Comments) != 1 {
+		t.Fatalf("the Issue has comments %q after a restart, want the one failure comment", got.Comments)
 	}
 }
 

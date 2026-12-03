@@ -17,7 +17,7 @@ This builds on [ADR-0011](0011-scheduling-triggers-and-catch-up.md) (set aside i
 
 - **Writing the reports through the run journals:** a journal reserves a slot, may close a gate and is recovered as a run; a report is none of these.
 - **A report per dropped occurrence:** an every-minute job blocked by a long run would write a Run a minute for each.
-- **herdr-kata's failure alerts on a daily carrier Issue** for existing-Issue jobs: a separate feature, left out of this decision.
+- **herdr-kata's failure alerts on a daily carrier Issue** for existing-Issue jobs. herdr-kata needs the carrier because it never writes to a job's existing Issue; tern-kata already comments there and notifies held runs on it (ADR-0005). Instead a failed run sends an Attention request on its own Issue, per-run or existing, to the Issue's owner or author, through the same journaled notify intent a held run uses: no Issue per job per failing day.
 
 ## Consequences
 

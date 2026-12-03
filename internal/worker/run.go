@@ -776,7 +776,9 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			}
 		}
 	case cronjob.RunFailed:
-		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + j.Outcome.Summary})
+		intents = append(intents,
+			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + j.Outcome.Summary},
+			Intent{Kind: IntentNotify, Text: failedNotice(j)})
 	case cronjob.RunUnknown:
 		intents = append(intents,
 			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + resumeOrAbandon(j.RunUID)},
@@ -843,6 +845,13 @@ func heldNotice(j *Journal) string {
 // the same words.
 func reviewNotice(j *Journal) string {
 	return truncate(fmt.Sprintf("Run %s of %q succeeded but left %s open: it needs review.", j.RunUID, j.JobName, j.Issue.Ref), maxNotifyBytes)
+}
+
+// failedNotice is the Attention request for a failed run, saved in its intent so a retry sends the same words: the run,
+// its job and Issue, and the first line of why.
+func failedNotice(j *Journal) string {
+	why, _, _ := strings.Cut(strings.TrimSpace(j.Outcome.Summary), "\n")
+	return truncate(fmt.Sprintf("Run %s of %q on %s failed: %s", j.RunUID, j.JobName, j.Issue.Ref, why), maxNotifyBytes)
 }
 
 // resolveRecipient reads the Issue and saves who its owner or author is in the notify intent, once: from then on a

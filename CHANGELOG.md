@@ -20,6 +20,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A changed job, workflow or reason reports again; a restart does not.
 - Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence.
 - Both reports have no Issue and send no notification. The worker saves them before sending and retries them as saved, so a restart neither repeats nor loses one; `worker status` counts the ones not yet in kata and names any kata refused.
+- A failed run sends an Attention request to its Issue's owner, else its author, naming the run and the first line of why, on per-run and existing Issues alike.
 
 ## [0.20.0] - 2026-12-02
 
