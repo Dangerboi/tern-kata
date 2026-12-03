@@ -40,6 +40,22 @@ func HoldWords(code string) string {
 		return "Create rejected"
 	case "secret_unavailable":
 		return "Secret unavailable"
+	case "occupant_changed":
+		return "Terminal changed"
+	case "agent_lost":
+		return "Agent lost"
+	case "no_result":
+		return "No result from the agent"
+	case "no_activity":
+		return "Agent never started"
+	case "agent_error":
+		return "Agent error"
+	case "launch_ambiguous":
+		return "Launch ambiguous"
+	case "needs_human":
+		return "Needs a person"
+	case "timeout":
+		return "Timeout not confirmed"
 	case "gate_closed":
 		return "Gate closed"
 	case "unsupported":

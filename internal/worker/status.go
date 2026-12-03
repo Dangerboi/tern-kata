@@ -91,6 +91,10 @@ type RunStatus struct {
 	Abandonable   bool
 	StartedAt     time.Time
 	EndedAt       time.Time
+
+	// Terminal is the hc address of the terminal a running or held hc run's agent is in, empty for any other run:
+	// `hc attach <address>` watches it. TerminalSession is the hc session it lives in.
+	Terminal, TerminalSession string
 }
 
 func (w *Worker) Status() Status {
@@ -144,11 +148,22 @@ func (w *Worker) Status() Status {
 // runStatus is runStatus plus what depends on this worker: whether a resume or an abandon would be accepted.
 func (w *Worker) runStatus(j *Journal) RunStatus {
 	r := runStatus(j)
+	life := w.life(j)
+	if group := life.HCGroup; group != nil { // hc is asked once per run for this listing, not once per verb
+		var proof GroupProof
+		var asked bool
+		life.HCGroup = func(rec *HCRecord) GroupProof {
+			if !asked {
+				proof, asked = group(rec), true
+			}
+			return proof
+		}
+	}
 	if j.held() {
-		r.ResumeRefusal = w.life(j).mayResume(j)
+		r.ResumeRefusal = life.mayResume(j)
 		r.Resumable = r.ResumeRefusal == ""
 	}
-	r.Abandonable = w.life(j).mayAbandon(j) == "" // a running run can be asked to stop
+	r.Abandonable = life.mayAbandon(j) == "" // a running run can be asked to stop
 	return r
 }
 
@@ -176,6 +191,9 @@ func runStatus(j *Journal) RunStatus {
 	r.Pending = strings.Join(pending, ", ")
 	r.Inspect = j.Inspections()
 	r.Unrecorded = j.outputLoss()
+	if h := j.HC; h != nil && h.Address != "" && (j.held() || j.Outcome == nil) {
+		r.Terminal, r.TerminalSession = h.Address, h.Session
+	}
 	return r
 }
 
@@ -276,6 +294,9 @@ func (s Status) String() string {
 			b.WriteString("\n    needs inspection: " + why)
 		}
 		b.WriteString("\n")
+		if r.Terminal != "" {
+			fmt.Fprintf(&b, "    terminal: %s  (%s)\n", r.Terminal, hcAttachCommand(r.TerminalSession, r.Terminal))
+		}
 		if r.Held {
 			fmt.Fprintf(&b, "    %s\n", r.Detail)
 			switch {

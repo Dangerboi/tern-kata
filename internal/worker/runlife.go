@@ -58,6 +58,9 @@ const (
 	driveReopen
 	driveLaunch
 	driveReport
+	// driveWatch: an hc attempt launching or started, whose terminal the worker finds again and watches; the terminal
+	// outlives the worker, so a restart simply continues here.
+	driveWatch
 	// driveRecover: a launching or started Run, which only recovery may classify.
 	driveRecover
 )
@@ -74,6 +77,10 @@ func (j *Journal) driveStep() driveStep {
 		return driveReport
 	case PhaseSettled:
 		return driveNone
+	case PhaseLaunching, PhaseStarted:
+		if j.HC != nil {
+			return driveWatch
+		}
 	}
 	return driveRecover
 }
@@ -121,11 +128,12 @@ func (j *Journal) mayCancel() string {
 	return ""
 }
 
-// lifecycle answers the questions that need an outside fact. Group is the group proof of a launch, SessionKnown whether
-// the held attempt left an omp session to continue and FinishedTurn whether its saved agent output shows a finished
-// turn; a probe a question never needs may be nil.
+// lifecycle answers the questions that need an outside fact. Group is the group proof of a launch (HCGroup the one of an
+// hc attempt's terminal), SessionKnown whether the held attempt left an omp session to continue and FinishedTurn whether
+// its saved agent output shows a finished turn; a probe a question never needs may be nil.
 type lifecycle struct {
 	Group        func(*LaunchRecord) GroupProof
+	HCGroup      func(*HCRecord) GroupProof
 	SessionKnown func(*Journal) bool
 	FinishedTurn func(*Journal) bool
 }
@@ -138,6 +146,7 @@ func (w *Worker) life(j *Journal) lifecycle {
 			w.noteGroup(j.RunUID, l, proof)
 			return proof
 		},
+		HCGroup:      func(r *HCRecord) GroupProof { return w.proveHCGroup(j.RunUID, r) },
 		SessionKnown: func(j *Journal) bool { return w.sessionID(j) != "" },
 		FinishedTurn: w.finishedItsTurn,
 	}
@@ -152,13 +161,36 @@ func (l lifecycle) mayBeAlive(j *Journal) bool {
 }
 
 // groupAnswer is mayBeAlive with the group proof it rests on: a Run with no start record has no proof to show (the
-// zero GroupProof), a started one has the platform's answer, which may be that the group cannot be checked.
+// zero GroupProof), a started one has the platform's answer, which may be that the group cannot be checked. An hc attempt
+// is started once its terminal's address is saved, and its proof is the terminal's.
 func (l lifecycle) groupAnswer(j *Journal) (alive bool, proof GroupProof) {
+	if j.HC != nil && j.HC.Address != "" {
+		proof = l.HCGroup(j.HC)
+		return !proof.Gone(), proof
+	}
 	if j.Launch == nil {
-		return j.Phase == PhaseLaunching || (j.Outcome != nil && j.Outcome.Hold == HoldLaunchUnproven), GroupProof{}
+		return j.Phase == PhaseLaunching || (j.Outcome != nil && (j.Outcome.Hold == HoldLaunchUnproven || j.Outcome.Hold == HoldLaunchAmbiguous)), GroupProof{}
 	}
 	proof = l.Group(j.Launch)
 	return !proof.Gone(), proof
+}
+
+// hasProcess is whether the attempt has a start record to prove gone: an omp process group, or an hc terminal whose
+// address is saved.
+func (j *Journal) hasProcess() bool {
+	return j.Launch != nil || j.HC != nil && j.HC.Address != ""
+}
+
+// processLine is the sentence for why the attempt's process is not proven gone: its group for an omp attempt, its
+// terminal for an hc one.
+func (j *Journal) processLine(who string, proof GroupProof) string {
+	if j.HC == nil {
+		return groupLine(who, j.Launch.PGID, proof)
+	}
+	if proof.State == GroupUnchecked {
+		return fmt.Sprintf("%s's terminal %s cannot be checked: %s", who, j.HC.Address, proof.Reason)
+	}
+	return fmt.Sprintf("%s's terminal %s is still live", who, j.HC.Address)
 }
 
 // groupLine says why a Run's group is not proven gone, for the sentence a refusal or hold detail builds around it:
@@ -201,7 +233,8 @@ func (l lifecycle) occupiesSlot(j *Journal) bool {
 	}
 	if j.Outcome != nil {
 		switch j.Outcome.Hold {
-		case HoldLaunchUnproven, HoldInterrupted, HoldNoReceipt, HoldGroupUnproven:
+		case HoldLaunchUnproven, HoldInterrupted, HoldNoReceipt, HoldGroupUnproven,
+			HoldOccupantChanged, HoldAgentLost, HoldNoResult, HoldNoActivity, HoldAgentError, HoldLaunchAmbiguous, HoldNeedsHuman, HoldTimeout:
 			return l.mayBeAlive(j)
 		}
 	}
@@ -220,14 +253,16 @@ func (l lifecycle) mayResume(j *Journal) string {
 	}
 	if alive, proof := l.groupAnswer(j); alive {
 		switch {
-		case j.Launch == nil:
+		case !j.hasProcess():
 			return "the worker cannot prove the agent was never started, so it will not start another on this run; abandon it"
 		case proof.State == GroupUnchecked:
-			return groupLine("the agent", j.Launch.PGID, proof) + "; " + uncheckedKeeps + ", so it cannot be resumed until then"
+			return j.processLine("the agent", proof) + "; " + uncheckedKeeps + ", so it cannot be resumed until then"
+		case j.HC != nil:
+			return fmt.Sprintf("the agent's terminal %s is still live; the worker never stops a process to make a resume possible: finish it or `hc kill` it first", j.HC.Address)
 		}
 		return fmt.Sprintf("the agent's process group %d is still present; the worker never stops a process to make a resume possible", j.Launch.PGID)
 	}
-	if !j.activeIsCommand() && !l.SessionKnown(j) {
+	if j.HC == nil && !j.activeIsCommand() && !l.SessionKnown(j) {
 		return fmt.Sprintf("there is no omp session to continue (%s); only abandon remains", j.Outcome.Hold)
 	}
 	return ""
@@ -242,12 +277,15 @@ func (l lifecycle) mayAbandon(j *Journal) string {
 	if !j.settled() {
 		return "its hold is still being reported to kata; try again in a moment"
 	}
-	if j.Launch == nil {
+	if !j.hasProcess() {
 		return ""
 	}
 	if alive, proof := l.groupAnswer(j); alive {
 		if proof.State == GroupUnchecked {
-			return groupLine("the agent", j.Launch.PGID, proof) + "; " + uncheckedKeeps + ", so it cannot be abandoned until then"
+			return j.processLine("the agent", proof) + "; " + uncheckedKeeps + ", so it cannot be abandoned until then"
+		}
+		if j.HC != nil {
+			return fmt.Sprintf("the agent's terminal %s is still live; stop it first: finish it or `hc kill` it", j.HC.Address)
 		}
 		return fmt.Sprintf("the agent's process group %d is still present; stop it first", j.Launch.PGID)
 	}
@@ -284,6 +322,8 @@ func (l lifecycle) recover(j *Journal) recovery {
 		what = "command"
 	}
 	switch {
+	case j.HC != nil && (j.Phase == PhaseLaunching || j.Phase == PhaseStarted):
+		return recovery{Step: recoverContinue} // the watch finds the terminal again (driveWatch)
 	case j.Phase == PhaseLaunching:
 		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", so it may have started"}
 	case j.Phase != PhaseStarted:

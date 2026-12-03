@@ -276,6 +276,9 @@ type PromptInput struct {
 	Guide bool
 	// Step is set for a workflow's prompt step; a prompt job's single step needs none.
 	Step *StepInput
+	// ReportBin is set for an attempt run in an hc terminal: the absolute path of the tern-kata binary the agent reports
+	// its result through. The prompt then ends with a section saying how.
+	ReportBin string
 }
 
 // StepInput is where a prompt step sits in its workflow, and why it runs again when a failed attempt came before it.
@@ -357,6 +360,15 @@ func BuildPrompt(in PromptInput) (string, error) {
 	b.WriteString("- If the task failed or needs a person, say so plainly in your final message. Never pad or invent evidence.\n")
 	b.WriteString("- Your final message is recorded as this run's summary: make it say what happened.\n")
 	b.WriteString("- Other runs may be working in this checkout at the same time: don't switch branches, reset, stash or clean it unless your task says to. If your task needs a tree of its own, make a git worktree.\n")
+	if in.ReportBin != "" {
+		bin := shellQuote(in.ReportBin)
+		b.WriteString("\n# Report your result\n\n")
+		b.WriteString("You are running in a terminal, so there is no final message to record. When you finish, report how the work ended as your last action, exactly once:\n\n")
+		fmt.Fprintf(&b, "- `%s worker report --status succeeded --summary \"<what happened>\"` when the work is done and verified,\n", bin)
+		fmt.Fprintf(&b, "- `%s worker report --status failed --summary \"<why it failed>\"` when it could not be done,\n", bin)
+		fmt.Fprintf(&b, "- `%s worker report --status needs-human --summary \"<what you need from a person>\"` when it needs a person before it can go on.\n\n", bin)
+		b.WriteString("Use `--summary -` to read a longer summary from standard input through a quoted heredoc. The summary is recorded as this run's summary: make it say what happened. The run is not complete until you have reported, and it never ends from your final message alone.\n")
+	}
 	out := b.String()
 	if len(out) > MaxPromptBytes {
 		return "", fmt.Errorf("the prompt is %d bytes, over the %d limit", len(out), MaxPromptBytes)

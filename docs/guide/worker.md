@@ -112,7 +112,7 @@ Each `[[projects]]` block lists its own checkout only, so a job in `acme-shop` c
 `tern-kata worker stop` asks the running worker to stop. It is how a change to `worker.toml` takes effect: the plugin then starts a fresh worker that reads the file. The Pane sends the same request from the restart choice.
 
 - **By default** (when idle) the worker admits nothing new, lets its runs in flight finish and report to kata, and exits with status 0. `tern-kata worker status` says it is stopping and how many runs it waits for.
-- **`--now`** ends it at once. The runs it interrupts are held `interrupted` and resumable, as after a terminate signal. A `--now` during a drain upgrades the drain.
+- **`--now`** ends it at once. The runs it interrupts are held `interrupted` and resumable, as after a terminate signal. A run of an [hc profile](worker-reference.md#hc-profiles) is not interrupted: its terminal keeps running and the next worker watches it again. A `--now` during a drain upgrades the drain.
 
 The command prints the mode, the runs in flight and whether a fresh worker follows: it does when the plugin supervises this worker; a worker you started by hand, or one under `worker.manual`, stays stopped. The [reference](worker-reference.md#stopping-the-worker) has the refusals and what is kept.
 
@@ -134,7 +134,7 @@ When that worker ends, the host half starts a new one. On Tern 0.9.16 and later 
 
 ### Turning supervision off
 
-Create an empty `worker.manual` next to `worker.toml`, or press `S` on the Worker card, which does it for you. The host half then starts no worker and looks again every 10 seconds. Deleting `worker.toml` has the same effect. Use it to run the worker from a service of your own (a systemd user unit, a launchd agent).
+Create an empty `worker.manual` next to `worker.toml`, or press `S` on the Worker card, which does it for you. The host half then starts no worker and looks again every 10 seconds. Deleting `worker.toml` has the same effect. Use it to run the worker from a service of your own: on Linux and macOS, `tern-kata worker service install` writes and loads a systemd user unit or a launchd agent for you (see [Running the worker as an OS service](worker-reference.md#running-the-worker-as-an-os-service)).
 
 The marker cannot stop a worker that already runs: create it first, or the host half starts a new one, then run `tern-kata worker stop`. The card writes the marker before the stop request and asks how the running worker stops (when idle or now). Removing the marker, or `S` again, turns supervision on, and the plugin starts the worker within 10 seconds. The card and the line under the Jobs Page's head show the state.
 
@@ -160,9 +160,10 @@ tern-kata worker status      # what it serves, runs and refuses; held runs with 
 tern-kata worker             # runs in the foreground; `Ctrl+C` stops it (a supervised worker needs no start)
 tern-kata worker stop [--now]
 tern-kata run <job-uid>      # run an adapter prompt job now
-tern-kata worker resume <run-uid>    # continue a held run in its omp session
+tern-kata worker resume <run-uid>    # continue a held run in its omp session (an hc profile's run starts a new terminal)
 tern-kata worker resume <job>        # lift the pause after repeated failed runs (job uid or name; `worker status` names the paused jobs)
 tern-kata worker abandon <run-uid>   # give up a held run (kata records it cancelled), stop a running one, or settle one whose local state is lost
+tern-kata worker service install|uninstall|status   # run the worker as a systemd user unit or launchd agent instead
 ```
 
 `tern-kata worker --takeover` moves a Project's lease on purpose (see [state and leases](worker-reference.md#state-and-leases)). `tern-kata --help` lists every command.

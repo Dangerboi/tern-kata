@@ -21,6 +21,19 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence.
 - Both reports have no Issue and send no notification. The worker saves them before sending and retries them as saved, so a restart neither repeats nor loses one; `worker status` counts the ones not yet in kata and names any kata refused.
 - A failed run sends an Attention request to its Issue's owner, else its author, naming the run and the first line of why, on per-run and existing Issues alike.
+- A profile with `kind = "hc"` runs each prompt attempt as a terminal in an hc (herdr-core) session, so any agent CLI (codex, claude, pi, omp) can run a job and you can attach to watch it.
+  - `argv` names the agent's command line, and `model_flag` the flag `model` follows; the optional `[hc]` table names the `session` and the `bin`.
+  - The agent ends by running `tern-kata worker report`; its summary becomes the run's summary.
+  - `worker status` names each running or held hc run's terminal with the `hc attach` command; `worker doctor` checks that hc answers.
+  - The terminal outlives the worker: `worker stop --now`, a crash or a restart leaves it running and the next worker watches it again.
+  - An agent that shows no work within 2 minutes is stopped and its attempt recorded failed with the reason `agent_not_started`; a timeout interrupts the terminal and kills it after 10 seconds.
+  - New hold reasons cover what only a terminal can do: `needs_human`, `no_result`, `no_activity`, `agent_error`, `agent_lost`, `occupant_changed`, `launch_ambiguous` and `timeout`; the Runs Page and the worker widget show them in words, such as Needs a person and Timeout not confirmed.
+  - Secrets reach the agent through a private file, never its command line. Command steps still run through `sh -c`, and hc profiles are refused on Windows.
+
+#### Command line
+
+- `tern-kata worker service install|uninstall|status` runs the worker as a systemd user unit on Linux or a launchd agent on macOS, restarted when it fails, for a machine where Tern does not supervise it.
+  - `install` warns while Tern's supervision is also on; create `worker.manual` to leave the worker to the service.
 
 ## [0.20.0] - 2026-12-02
 

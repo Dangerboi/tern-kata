@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/hc"
 )
 
 type Check struct {
@@ -65,6 +66,8 @@ type DoctorOptions struct {
 	Actor   string
 	// Omp is where omp's plugins and extensions are looked for; the zero value skips that check.
 	Omp OmpEnv
+	// HC answers the hc server check when a profile is of kind "hc"; nil builds the client from worker.toml's [hc] table.
+	HC hc.Client
 }
 
 // Doctor checks the config, the machine and kata, and says what is missing and how to fix it. It writes nothing.
@@ -106,7 +109,26 @@ func Doctor(ctx context.Context, o DoctorOptions) Report {
 	}
 	omp := o.Omp
 	omp.Checkouts = slices.Concat(omp.Checkouts, slices.Sorted(maps.Values(cfg.Checkouts)))
+	if cfg.usesHC() {
+		client := o.HC
+		if client == nil {
+			client = hc.New(cfg.HC.bin(), cfg.HC.session())
+		}
+		if info, err := client.Info(ctx); err != nil {
+			add("FAIL", "hc", fmt.Sprintf("session %q: %v", cfg.HC.session(), err), "Check that hc runs (`hc server status`) or fix [hc] in worker.toml; profiles of kind \"hc\" need it.")
+		} else {
+			add("ok", "hc", fmt.Sprintf("session %q: server %s (core %s)", cfg.HC.session(), cmp.Or(info.Version, "unknown version"), info.CoreID), "")
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
+		if profile := cfg.Profiles[name]; profile.isHC() {
+			if path, err := exec.LookPath(profile.Argv[0]); err != nil {
+				add("FAIL", "profile "+name, fmt.Sprintf("argv[0] %q was not found", profile.Argv[0]), "Install it, or set the profile's argv[0] to an absolute path.")
+			} else {
+				add("ok", "profile "+name, path+" (hc)", "")
+			}
+			continue
+		}
 		command := cfg.Profiles[name].command()
 		if path, err := exec.LookPath(command); err != nil {
 			add("FAIL", "profile "+name, fmt.Sprintf("command %q was not found", command), "Install it, or set the profile's command to an absolute path.")

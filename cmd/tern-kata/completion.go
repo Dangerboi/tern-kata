@@ -8,7 +8,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-var workerForms = []string{"init", "add", "edit", "upgrade", "status", "stop", "supervised", "doctor", "resume", "abandon"}
+var workerForms = []string{"init", "add", "edit", "upgrade", "status", "stop", "supervised", "doctor", "service", "resume", "abandon", "report"}
 
 var viewsForms = []string{"show", "add", "rm"}
 

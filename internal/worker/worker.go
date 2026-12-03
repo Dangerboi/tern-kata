@@ -20,6 +20,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/hc"
 )
 
 type Options struct {
@@ -39,6 +40,8 @@ type Options struct {
 	Supervisor string
 	// Log receives one line per notable event; nil discards.
 	Log func(format string, args ...any)
+	// HC is the client of the hc session that profiles of kind "hc" run in; nil builds one from the config's [hc] table.
+	HC hc.Client
 }
 
 type Worker struct {
@@ -71,6 +74,7 @@ type Worker struct {
 	commits   keyedMutex
 	unchecked uncheckedLog             // the last reason each run group could not be checked, so the log says it once
 	cancels   map[string]*cancelSignal // guarded by mu: wakes the goroutine supervising a run that was asked to stop
+	hcli      hc.Client
 }
 
 type projectState struct {
@@ -151,6 +155,9 @@ func New(opts Options) (*Worker, error) {
 	}
 	w := &Worker{opt: opts, clock: opts.Clock, store: NewStore(opts.Dirs, opts.Hooks), ready: make(chan struct{}), pid: os.Getpid(), starting: make(chan struct{}, startingProjects),
 		flight: map[string]flight{}, cancels: map[string]*cancelSignal{}}
+	if w.hcli = opts.HC; w.hcli == nil {
+		w.hcli = hc.New(opts.Config.HC.bin(), opts.Config.HC.session())
+	}
 	for _, p := range opts.Config.Projects {
 		cfg, _ := opts.Config.project(p.Name)
 		actor := cmp.Or(cfg.Actor, opts.Config.Actor, opts.Actor)

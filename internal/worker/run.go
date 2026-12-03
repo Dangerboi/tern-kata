@@ -100,6 +100,8 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			err = w.reopen(ctx, j)
 		case driveLaunch:
 			err = w.launch(ctx, j)
+		case driveWatch:
+			err = w.watchHC(ctx, j)
 		case driveReport:
 			err = w.report(ctx, ps, j)
 		case driveNone:
@@ -163,6 +165,7 @@ func (w *Worker) endAttempt(j *Journal, o *Outcome) error {
 // hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005).
 func (w *Worker) hold(j *Journal, reason, detail string) error {
 	detail = maskSecrets(detail, w.secretValues(j))
+	defer w.dropHCEnv(j) // a held attempt's hc-exec will not consume it, and it holds the run's secrets
 	return w.record(j.RunUID, "held", func(j *Journal, at time.Time) error {
 		if err := j.hold(reason, detail, at); err != nil {
 			return err
@@ -390,6 +393,13 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	if version, err := w.opt.Kata.Ping(ctx); err == nil {
 		in.Guide = guideDaemon(version)
 	}
+	var self string // the tern-kata binary an hc agent reports its result through
+	if sp.profile.isHC() {
+		if self, err = os.Executable(); err != nil {
+			return w.failAttempt(j, "cannot start the agent: the tern-kata binary cannot be found: "+err.Error())
+		}
+		in.ReportBin = self
+	}
 	prompt, err := BuildPrompt(in)
 	if err != nil {
 		return w.hold(j, HoldInvalidPrompt, err.Error())
@@ -397,6 +407,9 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	promptFile := filepath.Join(sp.dir, "prompt.md")
 	if err := replaceFile(promptFile, []byte(prompt)); err != nil {
 		return w.hold(j, HoldInvalidPrompt, "the prompt could not be written: "+err.Error())
+	}
+	if sp.profile.isHC() {
+		return w.runHC(ctx, j, sp, in.Attempt, promptFile, self, secrets)
 	}
 	cwd := cmp.Or(j.Checkout, w.store.RunDir(j.RunUID))
 	program, err := exec.LookPath(sp.profile.command())

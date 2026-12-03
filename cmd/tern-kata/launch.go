@@ -41,6 +41,8 @@ type LaunchPlan struct {
 	ViewFlags map[string]string
 	Replace   bool
 	InitFlags map[string]string
+	// ReportFlags are `worker report --status` and `--summary`.
+	ReportFlags map[string]string
 	// Force and Pause are `update --force` and `update --pause`. Preflight is `update --preflight`, the check one release
 	// runs of another, and PreflightText its `--text` form for the install scripts; neither is for people, so usage and
 	// completion leave them out.
@@ -159,7 +161,9 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 	}
 	switch sub {
 	case "worker":
-		matched, err = parseInitFlag(args, i, plan)
+		if matched, err = parseInitFlag(args, i, plan); !matched && err == nil {
+			matched, err = parseNamedFlag(args, i, reportFlagNames, &plan.ReportFlags, false)
+		}
 	case "recur":
 		matched, err = parseRecurFlag(args, i, plan)
 	case "views":
@@ -386,8 +390,10 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return LaunchPlan{}, fmt.Errorf("recur: --stop takes no schedule flags")
 	case plan.Subcommand == "run" && len(operands) != 1:
 		return LaunchPlan{}, fmt.Errorf("usage: tern-kata run <job-uid>")
-	case plan.Subcommand == "worker" && !settlesHeldRun(operands, plan.Takeover) && (len(operands) > 1 || len(operands) == 1 && (!slices.Contains(workerForms, operands[0]) || slices.Contains(heldRunForms, operands[0]))):
-		return LaunchPlan{}, fmt.Errorf("usage: tern-kata worker [--takeover] | tern-kata worker init | tern-kata worker add | tern-kata worker edit | tern-kata worker upgrade | tern-kata worker status [--json] | tern-kata worker stop [--now] | tern-kata worker supervised | tern-kata worker doctor | tern-kata worker resume <run-uid> | tern-kata worker abandon <run-uid>")
+	case workerHCFormError(plan, operands) != nil:
+		return LaunchPlan{}, workerHCFormError(plan, operands)
+	case plan.Subcommand == "worker" && !isHCExecForm(operands) && !settlesHeldRun(operands, plan.Takeover) && !(len(operands) == 2 && operands[0] == "service") && (len(operands) > 1 || len(operands) == 1 && (!slices.Contains(workerForms, operands[0]) || slices.Contains(heldRunForms, operands[0]))):
+		return LaunchPlan{}, fmt.Errorf("usage: tern-kata worker [--takeover] | tern-kata worker init | tern-kata worker add | tern-kata worker edit | tern-kata worker upgrade | tern-kata worker status [--json] | tern-kata worker stop [--now] | tern-kata worker supervised | tern-kata worker doctor | tern-kata worker service install|uninstall|status | tern-kata worker resume <run-uid> | tern-kata worker abandon <run-uid>")
 	case plan.Subcommand == "worker" && plan.Now && !slices.Equal(operands, []string{"stop"}):
 		return LaunchPlan{}, fmt.Errorf("worker: --now applies to `tern-kata worker stop` only")
 	case len(plan.InitFlags) > 0 && !slices.Equal(operands, []string{"init"}):
@@ -534,9 +540,11 @@ Usage:
   tern-kata worker stop [--now]
   tern-kata worker supervised
   tern-kata worker doctor [--as <actor>]
+  tern-kata worker service install|uninstall|status
   tern-kata worker resume <run-uid> [--as <actor>]
   tern-kata worker resume <job-uid>
   tern-kata worker abandon <run-uid> [--as <actor>]
+  tern-kata worker report --status succeeded|failed|needs-human --summary <text|->
   tern-kata update [--force] [--pause]
   tern-kata agents [--issue <ref>]
   tern-kata team <ref>
@@ -639,6 +647,9 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 and the run's slot and overlap gate are freed. A running run is stopped
                                 first (SIGTERM, SIGKILL after 10 s); a run this machine lost the state of
                                 is recorded unknown ("local state lost"), a quarantined one acknowledged
+  worker report --status S --summary T
+                                for an agent in a worker's hc terminal: write the attempt's result
+                                (S is succeeded, failed or needs-human; T - reads stdin)
   update [--force] [--pause]    bring this machine's tern-kata to the latest release: reads
                                 version.txt, downloads this OS's archive and checks its SHA-256
                                 against checksums.txt, then swaps the running binary (on Windows

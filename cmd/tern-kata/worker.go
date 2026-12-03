@@ -56,6 +56,9 @@ func askWorker(ctx context.Context, dirs worker.Dirs, req worker.Request) (worke
 }
 
 func runWorkerCommand(ctx context.Context, plan LaunchPlan, env workerEnv, out io.Writer) error {
+	if handled, err := runWorkerHCForm(plan, os.Stdin, out); handled {
+		return err
+	}
 	switch {
 	case plan.Subcommand == "run":
 		return runJobNow(ctx, plan, env, out)
@@ -82,6 +85,8 @@ func runWorkerCommand(ctx context.Context, plan LaunchPlan, env workerEnv, out i
 		return stopWorker(ctx, plan, env, out)
 	case len(plan.Operands) == 1 && plan.Operands[0] == "supervised":
 		return printSupervised(ctx, env, out)
+	case len(plan.Operands) > 0 && plan.Operands[0] == "service":
+		return runWorkerService(ctx, plan.Operands, env, out)
 	case len(plan.Operands) == 2:
 		return settleHeldRun(ctx, plan, env, out)
 	case len(plan.Operands) == 1:
@@ -181,7 +186,7 @@ func writeStopAnswer(out io.Writer, a *worker.StopAnswer) error {
 	case a.Mode == worker.StopNow && a.InFlight == 0:
 		_, err = fmt.Fprintf(out, "Stopping now: the worker is ending; %s.", runs)
 	case a.Mode == worker.StopNow:
-		_, err = fmt.Fprintf(out, "Stopping now: the worker ends at once; its %s will be held interrupted and can be resumed once a worker runs again.", runs)
+		_, err = fmt.Fprintf(out, "Stopping now: the worker ends at once; its %s will be held interrupted and can be resumed once a worker runs again, except a run in an hc terminal, which keeps running and the next worker watches again.", runs)
 	case a.InFlight == 0:
 		_, err = fmt.Fprintf(out, "Stopping when idle: %s, so the worker exits now.", runs)
 	default:

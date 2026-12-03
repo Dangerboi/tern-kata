@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -117,6 +118,8 @@ type Config struct {
 	Checkouts map[string]string       `toml:"checkouts"`
 	Profiles  map[string]Profile      `toml:"profiles"`
 	Secrets   map[string]SecretSource `toml:"secrets"`
+	// HC names the hc (herdr-core) session that profiles of kind "hc" run their agents in.
+	HC HCConfig `toml:"hc"`
 }
 
 // Limits are the worker-wide limits; zero values mean the defaults of ADR-0007 and ADR-0010.
@@ -145,7 +148,17 @@ type ProjectConfig struct {
 // DefaultCommand is the agent program a Profile runs when its Command is blank, and the one `worker init` writes.
 const DefaultCommand = ompext.Program
 
+// Profile kinds: a profile with no kind is an omp profile, a headless omp child of the worker. An "hc" profile runs any
+// agent CLI as a terminal in an hc session, where a person can attach to watch it.
+const (
+	ProfileKindOmp = "omp"
+	ProfileKindHC  = "hc"
+)
+
 type Profile struct {
+	// Kind is "omp" (also what a missing key means) or "hc". An hc profile takes Argv, Model and ModelFlag only; an omp
+	// profile takes everything else.
+	Kind     string   `toml:"kind" json:",omitempty"`
 	Command  string   `toml:"command"`
 	Model    string   `toml:"model"`
 	Thinking string   `toml:"thinking"`
@@ -153,6 +166,71 @@ type Profile struct {
 	// Extensions picks which omp extensions the profile's runs load: "none" (the default when the key is missing),
 	// "ambient" (omp's own discovery) or a list of absolute paths (ADR-0010).
 	Extensions Extensions `toml:"extensions"`
+	// Argv is the agent command line of an hc profile; its first element is resolved to an absolute path when a run is
+	// prepared. ModelFlag is the flag the profile's Model follows: the run appends `<model_flag> <model>`.
+	Argv      []string `toml:"argv" json:",omitempty"`
+	ModelFlag string   `toml:"model_flag" json:",omitempty"`
+}
+
+// isHC reports whether the profile runs its agent in an hc terminal.
+func (p Profile) isHC() bool { return p.Kind == ProfileKindHC }
+
+// validateKind is the strict decoding of kind and of the keys each kind takes (ADR-0010).
+func (p Profile) validateKind(name string) error {
+	switch p.Kind {
+	case "", ProfileKindOmp:
+		if len(p.Argv) > 0 || p.ModelFlag != "" {
+			return fmt.Errorf("profiles.%s: argv and model_flag belong to kind = \"hc\" profiles", name)
+		}
+	case ProfileKindHC:
+		switch {
+		case runtime.GOOS == "windows":
+			return fmt.Errorf("profiles.%s: kind = \"hc\" is not supported on Windows", name)
+		case p.Command != "" || p.Thinking != "" || len(p.Args) > 0 || p.Extensions.Mode != "" || p.Extensions.bad != "":
+			return fmt.Errorf("profiles.%s: command, thinking, args and extensions belong to omp profiles; an hc profile takes argv, model and model_flag", name)
+		case len(p.Argv) == 0 || p.Argv[0] == "":
+			return fmt.Errorf("profiles.%s: an hc profile needs argv, the agent's command line", name)
+		case strings.ContainsAny(p.Argv[0], `/\`) && !filepath.IsAbs(p.Argv[0]):
+			return &FieldError{FieldCommand, fmt.Errorf("profiles.%s: argv[0] %q must be absolute or a name on PATH", name, p.Argv[0])}
+		case slices.ContainsFunc(p.Argv, func(a string) bool { return strings.ContainsAny(a, "\x00\r\n") }):
+			return fmt.Errorf("profiles.%s: argv holds a line break or NUL", name)
+		case p.Model != "" && p.ModelFlag == "":
+			return fmt.Errorf("profiles.%s: model needs model_flag, the flag the agent takes its model with", name)
+		case p.ModelFlag != "" && p.Model == "":
+			return fmt.Errorf("profiles.%s: model_flag needs model", name)
+		}
+	default:
+		return fmt.Errorf("profiles.%s: kind %q is not \"omp\" or \"hc\"", name, p.Kind)
+	}
+	return nil
+}
+
+// HCConfig is worker.toml's [hc] table.
+type HCConfig struct {
+	// Session is the hc session the agents' terminals live in; default "default".
+	Session string `toml:"session"`
+	// Bin is the hc program, looked up on PATH when it is a bare name; default "hc".
+	Bin string `toml:"bin"`
+}
+
+var hcSessionName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+func (h HCConfig) validate() error {
+	if h.Session != "" && !hcSessionName.MatchString(h.Session) {
+		return errors.New("hc: session is 1 to 64 of A-Z a-z 0-9 . _ -")
+	}
+	if strings.ContainsAny(h.Bin, "\x00\r\n") || h.Bin != "" && strings.ContainsAny(h.Bin, `/\`) && !filepath.IsAbs(h.Bin) {
+		return fmt.Errorf("hc: bin %q must be absolute or a name on PATH", h.Bin)
+	}
+	return nil
+}
+
+func (h HCConfig) session() string { return cmp.Or(h.Session, "default") }
+func (h HCConfig) bin() string     { return cmp.Or(h.Bin, "hc") }
+
+// usesHC reports whether any profile runs its agent through hc.
+func (c Config) usesHC() bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(c.Profiles)), Profile.isHC)
 }
 
 const (
@@ -375,7 +453,16 @@ func (c *Config) validate() error {
 	if _, ok := c.Profiles["default"]; !ok {
 		return errors.New("profiles.default is required")
 	}
+	if err := c.HC.validate(); err != nil {
+		return err
+	}
 	for name, p := range c.Profiles {
+		if err := p.validateKind(name); err != nil {
+			return err
+		}
+		if p.isHC() {
+			continue
+		}
 		if why := p.Extensions.validate(); why != "" {
 			return fmt.Errorf("profiles.%s: extensions: %s", name, why)
 		}

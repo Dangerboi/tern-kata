@@ -48,5 +48,6 @@ func (w *Worker) cancelRunning(ps *projectState, uid, by string) (*Journal, erro
 // concludeCancel ends a cancelled run: its outcome is `cancelled` and the steps that never ran are skipped. The
 // tokens the stopped attempt and its resumed predecessors used are kept.
 func (w *Worker) concludeCancel(j *Journal) error {
+	defer w.dropHCEnv(j)
 	return w.record(j.RunUID, "cancelled", (*Journal).concludeCancel)
 }

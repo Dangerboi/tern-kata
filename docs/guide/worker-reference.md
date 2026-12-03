@@ -24,6 +24,8 @@ The file is decoded strictly (an unknown key is an error) and read once at start
 | `[[projects]]` `commands` | `true` lets the Project's workflows run command steps (`sh -c`); default `false`. A job whose workflow has a command step is set aside without it. `tern-kata worker upgrade` adds it when a workflow has one. |
 | `[checkouts]` | A job's `checkout_key` mapped to an absolute directory. |
 | `[profiles.<name>]` | A job's `options.profile` (default `default`); `default` is required. Keys: `command`, `model`, `thinking`, `args`, `extensions`. `extensions` picks the omp extensions a run loads: `"none"` (default when the key is missing: `--no-extensions`), `"ambient"` (omp's own discovery, no flag; opt in) or a list of absolute paths (`--trusted-extension` for each; a relative path, an empty list, or a list beside `-e`, `--extension` or `--hook` in `args` is refused at load, naming the profile). `--no-extensions` turns off omp's native extension modules, ambient hook files (`~/.omp/agent/hooks` and project hooks) and installed plugins (marketplace and npm); skills, rules and MCP servers are unaffected, and explicit `-e`, `--hook` and `--trusted-extension` paths in `args` still load. A run that needs an extension or hook lists it (`extensions = ["/abs/path/ext.ts"]`) or sets `extensions = "ambient"`. With kata-plugin installed, an `"ambient"` run gets its todo takeover (issues for each task, up to 3 extra turns from its stop reminder); `worker doctor` warns of it for such a profile and suggests removing `extensions = "ambient"` or setting `"none"`; it looks where omp does (honouring `OMP_PROFILE`, `PI_PROFILE`, `PI_CONFIG_DIR`, `XDG_DATA_HOME` and a `--profile` in the profile's `args`), finds kata-plugin's extension under `@dangerboi/kata-omp` as well as `kata-omp`, checks the user's plugins and each checkout's project plugins (the project root found as omp finds it) and a run with no checkout, and says nothing for a profile whose `args` already hold `--no-extensions` or `--trusted-extension`. It also says nothing when omp would not load the extension: a lock entry without `enabled: true`, a package without an omp manifest, a name a checkout's `plugin-overrides.json` disables (in `.omp`, `.claude`, `.codex` or `.gemini`), or one in omp's `disabledExtensions` setting. Whatever the key says, a profile whose `command` is omp also loads tern-kata's own extension from the run's folder, which names the run's session to the agent's `kata close` (see [Transcript links on closes](agents.md#transcript-links-on-closes)). |
+| `[profiles.<name>]` `kind` | `"omp"` (default) or `"hc"`. An hc profile runs its agent as a terminal in an hc session and takes only `argv` (required: the agent's command line, `argv[0]` absolute or a name on `PATH`), `model` and `model_flag` (each needs the other: the run appends `<model_flag> <model>`); an omp profile refuses `argv` and `model_flag`. See [hc profiles](#hc-profiles). |
+| `[hc]` | Optional. `session`: the hc session hc profiles run in, 1 to 64 of `A-Z a-z 0-9 . _ -`, default `default`. `bin`: the hc program, absolute or a name on `PATH`, default `hc`. |
 | `[secrets]` | A job's `secret_refs` name mapped to where the value lives; never a literal. |
 
 <details>
@@ -105,9 +107,26 @@ github-review = { file = "~/.config/tern-kata/github-review" }   # a private (06
 `tern-kata worker stop [--now]` and the Worker card's restart choice send one `stop` request over the worker's control socket.
 
 - **When idle (default).** The worker stops admitting: scheduled occurrences, `run` requests and resumes are refused with "the worker is stopping". It lets the runs in flight finish and report to kata, then exits with status 0. Held runs do not count as in flight, and `worker abandon` is still accepted, since it ends a run instead of starting one. `worker status` shows the stopping state and how many runs it waits for.
-- **`--now`.** It ends at once. A run whose agent was running is held `interrupted` and is resumable, exactly as after a terminate signal. Sent during a drain, it upgrades the drain.
+- **`--now`.** It ends at once. A run whose agent was running is held `interrupted` and is resumable, exactly as after a terminate signal. A run of an [hc profile](#hc-profiles) is the exception: its terminal keeps running and the next worker watches it again. Sent during a drain, it upgrades the drain.
 - **Leases.** A stopped worker does not release its Projects' leases; its next start renews them.
 - **A fresh worker.** The command prints the mode, the runs in flight and whether one follows: only the plugin's supervision starts it, so a worker started by hand, or one with `worker.manual` beside `worker.toml`, stays stopped. With no worker running the command says so and exits 1.
+
+## Running the worker as an OS service
+
+Where Tern's [supervision](worker.md#supervision) is not wanted, `tern-kata worker service` hands the worker to the OS supervisor, on Linux and macOS:
+
+```sh
+tern-kata worker service install     # write the unit or agent, load it and start the worker
+tern-kata worker service status      # the file, the program it runs and the supervisor's state
+tern-kata worker service uninstall   # stop it and remove the file
+```
+
+- **Linux** writes the systemd user unit `tern-kata-worker.service` in `$XDG_CONFIG_HOME/systemd/user` (else `~/.config/systemd/user`), runs `systemctl --user daemon-reload` and `enable --now`, and restarts the worker 5 seconds after a failure. A user unit stops when you log out: `loginctl enable-linger $USER` keeps it running, as `install` reminds you.
+- **macOS** writes the launchd agent `~/Library/LaunchAgents/io.github.dangerboi.tern-kata-worker.plist`, loads it with `launchctl bootstrap` (booting out a loaded one first), starts the worker at load and restarts it unless it exited cleanly. Its output goes to `worker.log` in the state folder.
+- Both run `tern-kata worker` in the foreground from this binary's resolved path, with the `PATH` of the shell that ran `install`, so a profile's command found there is found by the service. Run `install` again after changing `PATH`.
+- A clean exit is not restarted, so `tern-kata worker stop` ends a service worker until you start it again (`systemctl --user start tern-kata-worker`, or `launchctl kickstart gui/$UID/io.github.dangerboi.tern-kata-worker`).
+- Tern's supervision and the service would both start a worker, and only one gets `worker.lock`. `install` warns while supervision is on: create `worker.manual` beside `worker.toml` (see [Turning supervision off](worker.md#turning-supervision-off)).
+- On any other system, Windows included, the command refuses: Tern starts and restarts the worker there.
 
 ## Route checks
 
@@ -189,6 +208,8 @@ A run whose agent may have started, and whose outcome the worker cannot prove, b
 | `agent_login`, `agent_quota` | omp ended the turn with a provider answer of 401/403 (log in again) or 429 (wait for the usage limit to reset) |
 | `secret_unavailable`, `invalid_prompt`, `execution_error` | nothing was started: a secret could not be read, the prompt is over 256 KiB, or the worker failed inside its own code (read its log: the `tern-kata worker:` lines in Tern's daemon log for a worker Tern supervises on Tern 0.9.24 or later; for one a plugin reload left running, or on older Tern, only its last line is there, in the exit message; a worker you started by hand logs to its terminal) |
 | `admission_rejected`, `create_rejected` | held before kata saw the run (the lease moved, or kata refused the run's Issue): nothing was written to kata |
+
+Runs of [hc profiles](#hc-profiles) have holds of their own, listed there.
 
 A run that is not uncertain is never held: a nonzero exit, a timeout and a spawn error are recorded `failed` with the cause. On a timeout the process group is stopped and proven gone: SIGTERM, then SIGKILL after 10 seconds, until nothing of it is left. A command step that the worker stops, by a timeout or an abandon, is stopped the same way, however its children treat SIGTERM; only a command that exited by itself and left a process behind is held.
 
@@ -279,6 +300,65 @@ A job whose action is a workflow runs its steps one at a time, in the order the 
 - **Held runs.** A held run stops at its uncertain step: `worker resume` continues an omp step in its session and runs a held command step's command again, and the steps before it are never repeated.
 - **Refused workflows.** The worker refuses workflows that use `options.on_fail` loops or `options.on_failure: "park"`, name a profile that differs from the job's, give a command step a profile, give `options.skip_exit` a value that is not an exit code from 1 to 255 or put it on a prompt step, or could send more prompts than `max_run_prompts` (prompt steps plus their retries).
 
+## hc profiles
+
+A profile of kind `hc` runs each prompt attempt as a terminal in an hc (herdr-core) session instead of a headless omp child, so any agent CLI that takes its prompt as its last argument can run a job, and you can attach to watch it. Command steps are unchanged: still `sh -c` children of the worker.
+
+```toml
+[profiles.codex]
+kind       = "hc"
+argv       = ["codex"]          # the agent's command line; argv[0] absolute or on PATH
+model      = "gpt-5.5"          # optional, with model_flag
+model_flag = "--model"          # the run appends --model gpt-5.5
+
+[hc]                            # optional
+session = "default"
+bin     = "hc"
+```
+
+A job picks it with `options.profile = "codex"`. `worker doctor` checks that `hc server status` answers for the session and that each hc profile's `argv[0]` is found.
+
+### How an attempt runs
+
+- **Launch.** The worker writes `prompt.md` with a closing section on how to report, and `hc-env.json` (mode 0600) with the environment an omp attempt would get (the job's secrets, `KATA_AUTHOR` and the rest, but no `TERM`, `COLORTERM`, `TERM_PROGRAM*`, `PWD` or `HC_*`) plus `TERN_KATA_RESULT`, `TERN_KATA_RUN`, `TERN_KATA_STEP`, `TERN_KATA_ATTEMPT` and `TERN_KATA_NONCE`. It saves a launch intent with a random nonce, then runs `hc run` in the job's checkout (else the run's folder), labelled `tern-kata.executor`, `tern-kata.run`, `tern-kata.attempt` and `tern-kata.nonce` and named `tk-<hex>`, with the argv `tern-kata worker hc-exec <hc-env.json> -- <argv> [<model_flag> <model>] "Read <prompt.md> and do what it says."`. `hc-exec` reads the file, deletes it and becomes the agent with the file's variables plus the terminal's own `TERM`, `COLORTERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `PWD`, `OSC7577_TOKEN` and `HC_*`; nothing else of the hc server's environment reaches the agent, and no secret shows in `hc ls`. The worker removes the file when the attempt is held, cancelled or settled, in case the agent never started.
+- **Report.** The agent ends by running `tern-kata worker report --status succeeded|failed|needs-human --summary <text>` (`--summary -` reads standard input). It writes `result.json` in the attempt's folder, at most 64 KiB, with the launch's nonce, and refuses when the `TERN_KATA_*` variables are missing. The worker takes only a result carrying the nonce of the terminal it launched. A later report replaces an earlier one. The summary becomes the run's summary.
+- **Watch.** `worker status` shows a running or held hc run's terminal with the command to attach, `hc attach <address>`, prefixed with `HC_SESSION=<session>` when the session recorded at launch is not `default` (`Terminal` and `TerminalSession` in `worker status --json`). The worker looks at the terminal every 2 seconds. Before each look and each interrupt, kill or removal it checks that the terminal is still the one it started (hc server, creation time, pid and nonce).
+- **A launch hc did not confirm.** When `hc run` fails, or the worker stopped before it saved the terminal's address, the worker looks for the terminal by its nonce, and takes "none" as an answer only from 20 seconds after the launch. Then a failed `hc run` is recorded `failed` "cannot start the agent: …" (a workflow step with retries left is retried), and a launch cut short by a stop is started again; once the run's timeout has passed, the run is held `timeout` instead.
+- **Worker stop and restart.** A stop, `--now` included, or a crash leaves the terminal running. The next worker finds it from the journal and goes on watching.
+- **Changing `[hc]`.** A worker that now asks another hc server (another `session` or `bin`) cannot check the terminals it started before: their runs are held `agent_lost` and keep their slots, and resume and abandon are refused until the old server answers again.
+
+### How it settles
+
+hc follows some agents (it reports their status and turns) and not others. The run settles when:
+
+- **An agent hc follows** ends a turn (idle or done, turn 1 or later) with a valid result: at once.
+- **An agent hc does not follow** has written a valid result that stays unchanged for 30 seconds.
+- **The terminal exits** by itself with a valid result.
+
+A `succeeded` or `failed` result records the run so; the worker then interrupts, kills and removes the terminal. A `needs-human` result holds the run and keeps the terminal.
+
+- **Startup.** A terminal that shows no work (a working status, a turn or a valid result) within 2 minutes of its launch is stopped and the attempt recorded `failed` with `reason: agent_not_started`. A workflow step with retries left is retried. An agent hc does not follow must report within that time.
+- **Timeout and abandon of a running run.** The worker saves the last 200 lines of the screen to `output.log` (secrets masked), interrupts the terminal and kills it after 10 seconds. Once the same terminal has finished, a timeout is recorded `failed` "timed out" (unless the agent wrote a result meanwhile) and an abandon `cancelled`. A terminal that cannot be proven finished holds the run.
+- **hc not answering.** A run waits in admitted, and a running one is watched again once hc answers; the worker logs it once.
+
+### Holds of hc runs
+
+| Reason | What happened |
+|---|---|
+| `needs_human` | the agent reported `needs-human`; the summary says what it needs |
+| `no_result` | an agent hc follows ended a turn and wrote no result within 10 seconds |
+| `no_activity` | an agent hc follows sat idle on turn 0 for 5 minutes |
+| `agent_error` | hc reports the agent in an error state |
+| `agent_lost` | the terminal is gone or finished without a valid result, or the hc server answering is not the one that started it (the terminal then cannot be checked) |
+| `occupant_changed` | another terminal stands at the recorded address; the worker leaves it alone |
+| `launch_ambiguous` | the terminal hc started does not match the launch, or several terminals carry its nonce |
+| `launch_unproven` | the launch's terminal cannot be found and the hc server is no longer the one asked |
+| `timeout` | a timeout, abandon or startup stop could not prove the terminal finished, the agent reported while it was being stopped, or the run's timeout passed while a launch was unconfirmed |
+
+The Runs Page and the worker widget show them as Needs a person, No result from the agent, Agent never started, Agent error, Agent lost, Terminal changed, Launch ambiguous, Launch not confirmed and Timeout not confirmed.
+
+A held hc run keeps its terminal, and its slot while the terminal is live or cannot be checked. Resume and abandon are refused until the terminal has finished or is gone: the worker never stops it for you, so finish it or `hc kill` it first. A resume starts a new terminal with the resume prompt; there is no agent session to continue.
+
 ## On Windows
 
 A run's processes are a Job Object instead of a process group.
@@ -287,3 +367,4 @@ A run's processes are a Job Object instead of a process group.
 - The job ends its processes when the worker's handle to it closes, so a worker that dies takes its running agent with it (on Linux the parent-death signal does the same), and the next start finds that run `interrupted`.
 - Windows has no SIGTERM for these processes: a timeout, a `Shift+A` or a worker stop ends the job at once rather than after a 10-second grace.
 - Command steps still run through `sh -c`, so `sh` must be on the worker's `PATH`. Install [Git for Windows](https://gitforwindows.org/); it has one in `C:\Program Files\Git\bin`.
+- hc profiles are refused at load, and `tern-kata worker service` refuses.

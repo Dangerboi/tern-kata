@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/hc"
 )
 
 // The Run lifecycle's transitions (ADR-0005, ADR-0006): the only code that writes a Journal's Phase or its Outcome.
@@ -22,6 +23,9 @@ import (
 //	markLaunching                from admitted
 //	markStarted                  from launching
 //	markExited                   from started
+//	markLaunchingHC              from admitted
+//	markHCStarted                from launching
+//	abortHCLaunch                from launching
 //	settle                       from finished
 //	acceptResume                 from a settled hold that may resume (mayResume)
 //	abandon                      from a settled hold that may be abandoned (mayAbandon)
@@ -84,7 +88,7 @@ func (j *Journal) markLaunching() error {
 		return errRunCancelled
 	}
 	j.Phase = PhaseLaunching
-	j.Launch = nil
+	j.Launch, j.HC = nil, nil
 	return nil
 }
 
@@ -94,6 +98,40 @@ func (j *Journal) markStarted(launch *LaunchRecord) error {
 	}
 	j.Phase = PhaseStarted
 	j.Launch = launch
+	return nil
+}
+
+// markLaunchingHC is markLaunching for an hc attempt, with the launch intent saved in the same write: the nonce and name
+// that find the terminal again if the worker stops before it learns the terminal's address.
+func (j *Journal) markLaunchingHC(rec *HCRecord) error {
+	if err := j.markLaunching(); err != nil {
+		return err
+	}
+	j.HC = rec
+	return nil
+}
+
+// markHCStarted records the terminal an hc launch is proven to have started: its address and the identity the worker
+// checks before trusting or touching it.
+func (j *Journal) markHCStarted(t hc.Terminal) error {
+	if err := j.needs("be started", PhaseLaunching); err != nil {
+		return err
+	}
+	if j.HC == nil {
+		return errors.New("an hc launch has no launch intent")
+	}
+	j.Phase = PhaseStarted
+	j.HC.Address, j.HC.CreatedMs, j.HC.PID = t.Address, t.CreatedMs, t.PID
+	j.HC.TaskStarted = t.Status == "working" || t.Turn > 0
+	return nil
+}
+
+// abortHCLaunch returns an hc launch that provably started no terminal to admitted, so the run launches again.
+func (j *Journal) abortHCLaunch() error {
+	if err := j.needs("abort a launch", PhaseLaunching); err != nil {
+		return err
+	}
+	j.Phase, j.HC = PhaseAdmitted, nil
 	return nil
 }
 
@@ -195,7 +233,7 @@ func (j *Journal) concludeStep(outcome *Outcome, at time.Time) error {
 	default:
 		r.State = StepFailed
 	}
-	j.Launch, j.Exit, j.Result, j.Resume = nil, nil, nil, nil
+	j.Launch, j.HC, j.Exit, j.Result, j.Resume = nil, nil, nil, nil, nil
 	j.CarriedInput, j.CarriedOutput, j.CarriedCost = nil, nil, nil
 	j.Phase = PhaseAdmitted
 	return nil

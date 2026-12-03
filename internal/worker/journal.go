@@ -47,6 +47,19 @@ const (
 	// user logs in again (401, 403) or the usage limit resets (429). Resume continues the session afterwards.
 	HoldAgentLogin = "agent_login"
 	HoldAgentQuota = "agent_quota"
+	// The hc holds (a profile of kind "hc"): the terminal at the recorded address is no longer the one the worker
+	// launched (HoldOccupantChanged), is gone or ended with no valid result (HoldAgentLost), the agent finished its turn
+	// without a result (HoldNoResult), sat idle and never started (HoldNoActivity), reports an error (HoldAgentError),
+	// asked for a person (HoldNeedsHuman) or could not be proven stopped at its timeout (HoldTimeout); HoldLaunchAmbiguous
+	// is a launch whose terminal cannot be found by its nonce or matches more than one.
+	HoldOccupantChanged = "occupant_changed"
+	HoldAgentLost       = "agent_lost"
+	HoldNoResult        = "no_result"
+	HoldNoActivity      = "no_activity"
+	HoldAgentError      = "agent_error"
+	HoldLaunchAmbiguous = "launch_ambiguous"
+	HoldNeedsHuman      = "needs_human"
+	HoldTimeout         = "timeout"
 )
 
 type IntentKind string
@@ -129,11 +142,16 @@ type Journal struct {
 	// Resume describes the latest accepted resume; nil for a run never resumed.
 	Resume *ResumeRecord `json:"resume,omitempty"`
 
-	Launch  *LaunchRecord `json:"launch,omitempty"`
-	Exit    *ExitRecord   `json:"exit,omitempty"`
-	Result  *AgentResult  `json:"result,omitempty"`
-	Outcome *Outcome      `json:"outcome,omitempty"`
-	Intents []Intent      `json:"intents,omitempty"`
+	Launch *LaunchRecord `json:"launch,omitempty"`
+
+	// HC is the hc terminal of the current attempt when its profile is of kind "hc": saved with a nonce before the
+	// terminal is started, so a restart finds it again. Launch stays nil for such an attempt.
+	HC *HCRecord `json:"hc,omitempty"`
+
+	Exit    *ExitRecord  `json:"exit,omitempty"`
+	Result  *AgentResult `json:"result,omitempty"`
+	Outcome *Outcome     `json:"outcome,omitempty"`
+	Intents []Intent     `json:"intents,omitempty"`
 	// IntentsPartial is set while only the final observation is planned: the Issue read that decides the comment and
 	// label failed, so the rest is planned once it succeeds.
 	IntentsPartial bool `json:"intents_partial,omitempty"`

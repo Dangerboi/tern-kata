@@ -13,7 +13,7 @@ The heading reads `Runs 5`, with scope clauses `· job Nightly triage` while the
 - a muted line with the reason in words and the first line of its summary, as in `Quota reached · the provider answered 429`; a held run shows its hold the same way, and a running run shows no summary line;
 - when it started (`18:21`, or the date when it was not today) and how long it took (so far, while it runs).
 
-Reason codes show as words: Quota reached, Login required, Interrupted, Launch not confirmed, No receipt from the agent, Process group not confirmed, Invalid prompt, Execution error, Admission rejected, Create rejected and Secret unavailable; a code a newer kata sends shows as it is. There are no `reason:` or `held:` prefixes.
+Reason codes show as words: Quota reached, Login required, Interrupted, Launch not confirmed, No receipt from the agent, Process group not confirmed, Invalid prompt, Execution error, Admission rejected, Create rejected and Secret unavailable, and for runs of [hc profiles](worker-reference.md#holds-of-hc-runs) Needs a person, No result from the agent, Agent never started, Agent error, Agent lost, Terminal changed, Launch ambiguous and Timeout not confirmed; a code a newer kata sends shows as it is. There are no `reason:` or `held:` prefixes.
 
 ## Skipped occurrences
 
