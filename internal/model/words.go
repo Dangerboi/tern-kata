@@ -42,6 +42,12 @@ func HoldWords(code string) string {
 		return "Secret unavailable"
 	case "gate_closed":
 		return "Gate closed"
+	case "unsupported":
+		return "Unsupported"
+	case "overlap_skipped":
+		return "Overlap skipped"
+	case "catchup_missed":
+		return "Catch-up missed"
 	}
 	return code
 }

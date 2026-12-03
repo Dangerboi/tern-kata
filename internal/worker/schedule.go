@@ -286,11 +286,24 @@ type projectSchedule struct {
 	// checkCommits is the New commits check (skip: why nothing is new, blocked: why it cannot be told); nil for a
 	// schedule built without it.
 	checkCommits func(ctx context.Context, jobUID, checkoutKey string, folders []string) (skip, blocked string)
+	// reportDrops saves the reports of the occurrences a plan dropped, with the job's checkpoint after the drop, before
+	// that checkpoint is saved (ADR-0020); dropCheckpoint is the checkpoint the newest such report of a job carries, which
+	// a first load prefers when it is newer than the job's own. gateClosed says the job's own run holds its overlap gate,
+	// setAside that the worker sets the job aside (its unsupported report says so already). All four are nil for a
+	// schedule that reports nothing.
+	reportDrops    func(job cronjob.Job, groups []dropGroup, after checkpoint) error
+	dropCheckpoint func(jobUID string) (checkpoint, bool)
+	gateClosed     func(jobUID string) bool
+	setAside       func(jobUID string) bool
+}
+
+func (st *jobSchedule) checkpoint() checkpoint {
+	return checkpoint{DefinitionEventUID: st.defEvent, Through: st.through, Date: st.date, DateSeen: st.dateSeen, Pending: st.pending, Parked: st.parked, Scheduled: st.trig != nil, SetAside: st.aside}
 }
 
 // save writes the job's state as its checkpoint, which never carries the pause mark: a saved job is scheduled.
 func (s *projectSchedule) save(jobUID string, st *jobSchedule) {
-	s.store.Save(jobUID, checkpoint{DefinitionEventUID: st.defEvent, Through: st.through, Date: st.date, DateSeen: st.dateSeen, Pending: st.pending, Parked: st.parked, Scheduled: st.trig != nil, SetAside: st.aside})
+	s.store.Save(jobUID, st.checkpoint())
 }
 
 func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
@@ -299,6 +312,7 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 		w.opt.Log("Project %s: "+format, append([]any{name}, args...)...)
 	}
 	ledger := &runLedger{scan: w.store.Scan, projectUID: ps.project.UID}
+	var drops map[string]checkpoint // the reports' checkpoints, read on the first load
 	return &projectSchedule{
 		store: fileCheckpoints{dir: filepath.Join(w.opt.Dirs.ProjectDir(ps.project.UID), "schedule"), log: log},
 		admit: func(ctx context.Context, jobUID string, at time.Time) (string, bool, error) {
@@ -317,6 +331,25 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 		now:           w.clock.Now,
 		checkCommits: func(ctx context.Context, jobUID, checkoutKey string, folders []string) (string, string) {
 			return w.commitGate(ctx, ps, jobUID, checkoutKey, folders)
+		},
+		reportDrops: func(job cronjob.Job, groups []dropGroup, after checkpoint) error {
+			return w.reportDrops(ps, job, groups, after)
+		},
+		dropCheckpoint: func(jobUID string) (checkpoint, bool) {
+			if drops == nil {
+				drops = w.reportsOf(ps).dropCheckpoints()
+			}
+			c, ok := drops[jobUID]
+			return c, ok
+		},
+		gateClosed: func(jobUID string) bool {
+			earlier, err := w.gateClosed(jobUID, ps.project.UID)
+			return err == nil && earlier != ""
+		},
+		setAside: func(jobUID string) bool {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID })
 		},
 	}
 }
@@ -337,8 +370,8 @@ func (w *Worker) kick(ps *projectState) { poke(ps.kick) }
 // out), so a long park never turns `skip` into `all`. When an occurrence is on time while a parked one waits, the
 // parked one is dropped and the newest on time inherits the mark; a missed one that takes over from it inherits the
 // mark too, which is the returned stillParked. Nothing older than 7 days is kept, and at most 100 (the oldest
-// overflow is dropped).
-func selectOccurrences(cands []time.Time, now time.Time, catchup string, grace time.Duration, parked []time.Time) (keep, stillParked []time.Time, dropped int) {
+// overflow is dropped). dropped is the candidates not kept, in their order.
+func selectOccurrences(cands []time.Time, now time.Time, catchup string, grace time.Duration, parked []time.Time) (keep, stillParked, dropped []time.Time) {
 	var onTime, missed []time.Time
 	for _, c := range cands {
 		switch lateness := now.Sub(c); {
@@ -385,16 +418,25 @@ func selectOccurrences(cands []time.Time, now time.Time, catchup string, grace t
 	} else {
 		stillParked = slices.DeleteFunc(stillParked, func(t time.Time) bool { return !slices.ContainsFunc(keep, t.Equal) })
 	}
-	return keep, stillParked, len(cands) - len(keep)
+	dropped = slices.DeleteFunc(slices.Clone(cands), func(t time.Time) bool { return slices.ContainsFunc(keep, t.Equal) })
+	return keep, stillParked, dropped
 }
 
 func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 	st := s.jobs[job.UID]
-	resumed := false
+	resumed, adopted := false, false
 	if st == nil {
 		st = &jobSchedule{}
 		s.jobs[job.UID] = st
-		if c, ok := s.store.Load(job.UID); ok {
+		c, ok := s.store.Load(job.UID)
+		if s.dropCheckpoint != nil {
+			// A crash after a dropped report was saved and before the checkpoint was: the report's checkpoint is the
+			// decision already made, so the same occurrences are not dropped (and reported) again.
+			if after, found := s.dropCheckpoint(job.UID); found && (!ok || after.Through.After(c.Through)) {
+				c, ok, adopted = after, true, true
+			}
+		}
+		if ok {
 			st.defEvent, st.through, st.date, st.pending = c.DefinitionEventUID, c.Through, c.Date, c.Pending
 			st.parked = c.Parked
 			st.aside = c.SetAside || !c.Scheduled && !c.Paused && setAsideBeforeScheduled(job)
@@ -411,7 +453,7 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 		st.zone = job.Definition.Trigger.Location()
 		st.checkoutKey = job.Definition.CheckoutKey
 	}
-	changed := resumed
+	changed := resumed || adopted
 	firstSight := st.through.IsZero()
 	if firstSight { // first sight: work starts at the later of now and the job's creation
 		st.through, changed = maxTime(now, job.CreatedAt), true
@@ -469,8 +511,15 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 	if st.through.After(now) { // the clock ran ahead and was corrected back: occurrences in the wrong-clock span are not invented
 		st.through, changed = now, true
 	}
+	var truncated int
+	var firstTruncated, lastTruncated, clipped time.Time
 	if now.After(st.through) {
 		from := maxTime(st.through, now.Add(-catchupWindow))
+		if from.After(st.through) {
+			if at := st.trig.next(st.through); !at.IsZero() && !at.After(from) {
+				clipped = from // occurrences before the catch-up window are never enumerated, so never counted
+			}
+		}
 		var fresh []time.Time
 		for range enumerateMax {
 			at := st.trig.next(from)
@@ -478,6 +527,10 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 				break
 			}
 			if len(fresh) == catchupMax*2 {
+				if firstTruncated.IsZero() {
+					firstTruncated = fresh[0]
+				}
+				truncated, lastTruncated = truncated+catchupMax, fresh[catchupMax-1]
 				fresh = fresh[catchupMax:] // only the newest can survive the bound
 			}
 			fresh = append(fresh, at)
@@ -488,20 +541,59 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 	}
 	d := job.Definition
 	st.catchup = d.Catchup
+	waited := st.pending
 	keep, parked, dropped := selectOccurrences(cands, now, d.Catchup, time.Duration(d.GraceSeconds)*time.Second, st.parked)
 	if !slices.EqualFunc(parked, st.parked, time.Time.Equal) {
 		st.parked, changed = parked, true
 	}
-	if dropped > 0 {
-		s.log("job %s (catchup %s): %d missed occurrence(s) not run", job.Name, cmp.Or(d.Catchup, "skip"), dropped)
+	if n := len(dropped) + truncated; n > 0 {
+		s.log("job %s (catchup %s): %d missed occurrence(s) not run", job.Name, cmp.Or(d.Catchup, "skip"), n)
 	}
 	if !slices.Equal(keep, st.pending) {
 		st.pending, changed = keep, true
+	}
+	if groups := s.dropGroups(job, waited, dropped, truncated, firstTruncated, lastTruncated, clipped); len(groups) > 0 {
+		if err := s.reportDrops(job, groups, st.checkpoint()); err != nil {
+			s.log("the report of the occurrences job %s dropped cannot be saved: %v", job.Name, err)
+		}
 	}
 	st.next = st.trig.next(now)
 	if changed {
 		s.save(job.UID, st)
 	}
+}
+
+// dropGroups sorts what a plan of job dropped by why, for its dropped reports (ADR-0020): an occurrence that was
+// already waiting while the job's own run held its overlap gate is overlap_skipped, every other one catchup_missed,
+// including the truncated ones the scan discarded before selection (all older than any it kept). None for a schedule
+// that reports nothing, or for a job set aside, whose unsupported report already says why nothing runs.
+func (s *projectSchedule) dropGroups(job cronjob.Job, waited, dropped []time.Time, truncated int, firstTruncated, lastTruncated, clipped time.Time) []dropGroup {
+	if s.reportDrops == nil || len(dropped)+truncated == 0 || s.setAside != nil && s.setAside(job.UID) {
+		return nil
+	}
+	gate := job.Definition.Overlap == "forbid" && s.gateClosed != nil && s.gateClosed(job.UID)
+	overlap := dropGroup{reason: reasonOverlapSkipped}
+	catchup := dropGroup{reason: reasonCatchupMissed, count: truncated, first: firstTruncated, last: lastTruncated, clipped: clipped}
+	for _, at := range dropped {
+		g := &catchup
+		if gate && slices.ContainsFunc(waited, at.Equal) {
+			g = &overlap
+		}
+		if g.first.IsZero() || at.Before(g.first) {
+			g.first = at
+		}
+		if at.After(g.last) {
+			g.last = at
+		}
+		g.count++
+	}
+	var groups []dropGroup
+	for _, g := range []dropGroup{overlap, catchup} {
+		if g.count > 0 {
+			groups = append(groups, g)
+		}
+	}
+	return groups
 }
 
 // tick evaluates one Project's schedule and returns when the next occurrence of any of its jobs is due, the zero time
@@ -538,6 +630,7 @@ func (w *Worker) tick(ctx context.Context, ps *projectState, issueEvent bool) ti
 		}
 		ps.sched.admitDue(ctx)
 	}
+	w.deliverReports(ctx, ps)
 	sum := ps.sched.summary(now)
 	w.mu.Lock()
 	for i := range sum.waiting {

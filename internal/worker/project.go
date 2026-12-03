@@ -249,12 +249,19 @@ func (w *Worker) refreshEvery(ps *projectState) time.Duration {
 }
 
 // refreshJobs re-reads the Project's live jobs. Native jobs stay in the cache (so a run request can name them in its
-// refusal) but are never run.
+// refusal) but are never run. While the worker holds the Project's lease, each job it sets aside is reported to kata as
+// unsupported, once per cause (ADR-0020).
 func (w *Worker) refreshJobs(ctx context.Context, ps *projectState) error {
 	jobs, err := w.opt.Kata.Jobs(ctx, ps.project.ID)
 	var aside, warnings []JobNote
+	var unsupported []unsupportedJob
 	if err == nil {
-		aside, warnings = definitionNotes(ctx, w.opt.Kata, w.opt.Config, ps.cfg, ps.project.ID, jobs, w.clock.Now())
+		aside, warnings, unsupported = definitionNotes(ctx, w.opt.Kata, w.opt.Config, ps.cfg, ps.project.ID, jobs, w.clock.Now())
+		if w.leaseHeld(ps) {
+			for _, u := range unsupported {
+				w.reportUnsupported(ps, u)
+			}
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

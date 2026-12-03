@@ -254,6 +254,15 @@ A job's `options` can hold **conditions**: what a due scheduled run must meet, o
 - **Seeing skips.** `tern-kata worker status` lists, per job, how many skips are on record and the latest reason; the same fields are in `worker status --json` (`Skipped`, and `Blocked` for the blocked jobs).
 - **Which worker holds the lease matters.** The conditions are read by the worker that holds the Project's lease. A worker on another machine that does not know them runs the job anyway, as it does for any option it does not read: a worker that does not know conditions ignores them. Skip records are local to the machine that held the lease.
 
+## Reports of work not done
+
+Two things the worker does not run are written to kata as Runs, so they show from any machine, in `kata tui` and to agents reading runs. Neither has an Issue, sends a notification or takes a slot.
+
+- **A job set aside** gets one `failed` Run whose summary starts `reason: unsupported`, with the reason on the next line (the one `worker status` gives). It is written once per job version, workflow version and reason: fixing the job or `worker.toml` stops it, and a new cause writes a new one. Jobs keyed to another adapter, disabled jobs and a workflow kata could not be read for a passing reason get none.
+- **Dropped occurrences** get one `cancelled` Run per job and reason for each pass of the schedule that drops some. The summary starts `reason: overlap_skipped` for occurrences that waited while the job's own run held its `forbid` gate, or `reason: catchup_missed` for the ones catch-up dropped (the policy, grace, or the 7-day and 100-occurrence bounds); the next line is the count with the first and last occurrence, and says when occurrences before the week were not counted. Its occurrence key is the oldest. Waiting work a changed definition or a moved Issue date supersedes is not a drop, and a job set aside reports none.
+- **Delivery.** Each report is saved first in `projects/<project uid>/reports/` and sent on the next schedule tick while the worker holds the Project's lease, as saved, until kata takes it: a worker restart neither repeats nor loses one. A report kata refuses is kept and not sent again; `worker status` counts the reports still waiting ("2 reports of jobs set aside or occurrences dropped not yet in kata") and names each refused one with its file (`ReportsPending` and `ReportsRefused` in `worker status --json`). To have a refused unsupported report made again, stop the worker and delete that file.
+- **Seeing them.** The Runs Page shows them with their reason in words: Unsupported, Overlap skipped, Catch-up missed. A job's last run on the Jobs Page can be one.
+
 ## Workflow runs
 
 A job whose action is a workflow runs its steps one at a time, in the order the workflow lists them (kata requires `after` to name earlier steps).

@@ -326,9 +326,12 @@ func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cro
 	msg := o.Message
 	body := &g.ObserveCronRunBody{
 		Actor: &o.Actor, JobUID: &o.JobUID, DefinitionEventUID: &o.DefinitionEventUID, OccurrenceKey: &o.OccurrenceKey,
-		IssueUID: &o.IssueUID, ExecutorLabel: &o.Executor, Status: g.ObserveCronRunBodyStatus(o.Status),
+		ExecutorLabel: &o.Executor, Status: g.ObserveCronRunBodyStatus(o.Status),
 		Summary:   g.Summary{Version: 1, Message: &msg, InputTokens: o.InputTokens, OutputTokens: o.OutputTokens},
 		StartedAt: &o.StartedAt, EndedAt: o.EndedAt, ExpectedRevision: o.ExpectedRevision,
+	}
+	if o.IssueUID != "" { // a report of work not done has no Issue (ADR-0020)
+		body.IssueUID = &o.IssueUID
 	}
 	if o.WorkflowUID != "" {
 		body.WorkflowUID, body.WorkflowDefinitionEventUID = &o.WorkflowUID, &o.WorkflowDefinitionEventUID

@@ -6,12 +6,20 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Added
 
+#### Issues and Pages
+
+- The Runs Page words the new reasons: Unsupported, Overlap skipped and Catch-up missed.
+
 #### Jobs and worker
 
 - A workflow's command step can name `options.skip_exit`, an exit code from 1 to 255: when the command exits with it, the steps after it are skipped and the run does not fail, on scheduled runs and Run now alike.
   - Kata records the run as succeeded with the reason `gate_closed`; `worker status` and the Runs, Jobs and Workflows Pages show it as skipped.
   - The run's Issue gets no `needs-review` label or Attention request.
   - The worker refuses a workflow whose `skip_exit` is not an exit code from 1 to 255 or sits on a prompt step.
+- A job the worker sets aside is reported to kata as a failed Run with the reason `unsupported` and why, once per cause, so it shows from any machine and to agents reading runs.
+  - A changed job, workflow or reason reports again; a restart does not.
+- Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence.
+- Both reports have no Issue and send no notification. The worker saves them before sending and retries them as saved, so a restart neither repeats nor loses one; `worker status` counts the ones not yet in kata and names any kata refused.
 
 ## [0.20.0] - 2026-12-02
 

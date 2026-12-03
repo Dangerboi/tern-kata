@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -46,21 +47,57 @@ func (h *harness) fire(r *running, prev time.Time) time.Time {
 	return at
 }
 
-// jobRuns is what kata holds of the job's runs, oldest occurrence first.
+// jobRuns is what kata holds of the job's runs the worker executed, oldest occurrence first; its reports of work not
+// done are jobReports.
 func (h *harness) jobRuns(job cronjob.Job) []cronjob.Run {
 	h.t.Helper()
-	runs, err := h.kata.Kata.Runs(context.Background(), h.proj.ID)
+	runs, _ := h.jobRunsAndReports(job)
+	return runs
+}
+
+// jobReports is what kata holds of the worker's reports on the job (unsupported, overlap_skipped, catchup_missed),
+// oldest occurrence first.
+func (h *harness) jobReports(job cronjob.Job) []cronjob.Run {
+	h.t.Helper()
+	_, reports := h.jobRunsAndReports(job)
+	return reports
+}
+
+func (h *harness) jobRunsAndReports(job cronjob.Job) (runs, reports []cronjob.Run) {
+	h.t.Helper()
+	all, err := h.kata.Kata.Runs(context.Background(), h.proj.ID)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	var out []cronjob.Run
-	for _, run := range runs {
-		if run.JobUID == job.UID {
-			out = append(out, run)
+	for _, run := range all {
+		if run.JobUID != job.UID {
+			continue
+		}
+		switch code, _ := run.Reason(); code {
+		case "unsupported", "overlap_skipped", "catchup_missed":
+			reports = append(reports, run)
+		default:
+			runs = append(runs, run)
 		}
 	}
-	slices.SortFunc(out, func(a, b cronjob.Run) int { return strings.Compare(a.OccurrenceKey, b.OccurrenceKey) })
-	return out
+	byKey := func(a, b cronjob.Run) int { return strings.Compare(a.OccurrenceKey, b.OccurrenceKey) }
+	slices.SortFunc(runs, byKey)
+	slices.SortFunc(reports, byKey)
+	return runs, reports
+}
+
+// waitReport waits for kata to hold the job's one report and returns it.
+func (h *harness) waitReport(job cronjob.Job) cronjob.Run {
+	h.t.Helper()
+	var reports []cronjob.Run
+	h.eventually("kata to hold the report on "+job.Name, func() bool {
+		reports = h.jobReports(job)
+		return len(reports) > 0
+	})
+	if len(reports) != 1 {
+		h.t.Fatalf("kata holds %d reports on %s, want 1: %v", len(reports), job.Name, reports)
+	}
+	return reports[0]
 }
 
 func (h *harness) waitRuns(job cronjob.Job, n int) []cronjob.Run {
@@ -333,6 +370,13 @@ func TestForbiddenOverlapWithSkipDropsWhatItCouldNotRun(t *testing.T) {
 	if runs[1].OccurrenceKey != worker.OccurrenceKey(next) {
 		t.Fatalf("keys %v, want only the first and the new occurrence %s", occurrenceKeys(runs), next)
 	}
+	// What the gate and catch-up dropped is in kata as cancelled reports without an Issue, never as runs.
+	h.eventually("the dropped occurrences to be reported", func() bool { return len(h.jobReports(job)) > 0 })
+	for _, report := range h.jobReports(job) {
+		if code, _ := report.Reason(); report.Status != cronjob.RunCancelled || report.IssueUID != "" || code != "overlap_skipped" && code != "catchup_missed" {
+			t.Fatalf("report %+v, want a cancelled overlap_skipped or catchup_missed run without an Issue", report)
+		}
+	}
 }
 
 func TestAllowedOverlapRunsTogetherUpToCapacityAndQueuesTheRestOldestFirst(t *testing.T) {
@@ -367,11 +411,12 @@ func TestCatchupAcrossADowntimeGap(t *testing.T) {
 		catchup string
 		grace   int64
 		want    []int // hours after the job's creation of the runs that follow the restart
+		dropped int   // the newest dropped occurrence, in hours after creation; the oldest is always the first hour
 	}{
-		{"all runs every missed occurrence in order", "all", 0, []int{1, 2, 3, 4, 5}},
-		{"latest runs only the newest", "latest", 0, []int{5}},
-		{"skip runs the newest within grace", "skip", 3600, []int{5}},
-		{"skip with a shorter grace runs nothing missed", "skip", 600, nil},
+		{"all runs every missed occurrence in order", "all", 0, []int{1, 2, 3, 4, 5}, 0},
+		{"latest runs only the newest", "latest", 0, []int{5}, 4},
+		{"skip runs the newest within grace", "skip", 3600, []int{5}, 4},
+		{"skip with a shorter grace runs nothing missed", "skip", 600, nil, 5},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,6 +440,20 @@ func TestCatchupAcrossADowntimeGap(t *testing.T) {
 			h.quiet(job, len(want))
 			if got := occurrenceKeys(h.jobRuns(job)); !slices.Equal(got, want) {
 				t.Fatalf("runs %v, want %v", got, want)
+			}
+			at := func(hours int) string {
+				return worker.OccurrenceKey(job.CreatedAt.Add(time.Duration(hours) * time.Hour))
+			}
+			if tc.dropped == 0 {
+				if reports := h.jobReports(job); len(reports) != 0 {
+					t.Fatalf("nothing was dropped, but kata holds reports %v", reports)
+				}
+			} else {
+				report := h.waitReport(job)
+				want := fmt.Sprintf("reason: catchup_missed\n%d occurrences from %s to %s", tc.dropped, at(1), at(tc.dropped))
+				if report.Status != cronjob.RunCancelled || report.Summary != want || report.IssueUID != "" || report.OccurrenceKey != at(1) {
+					t.Fatalf("report %+v, want a cancelled run without an Issue saying %q", report, want)
+				}
 			}
 			// The next occurrence still runs on time.
 			next := h.fire(restarted, time.Time{})
@@ -423,6 +482,10 @@ func TestCatchupKeepsAtMostAWeekAndAHundredOccurrences(t *testing.T) {
 	key, err := time.Parse(time.RFC3339Nano, runs[0].OccurrenceKey)
 	if err != nil || key.Before(oldest) {
 		t.Fatalf("the oldest admitted occurrence is %s, want one within the last week (after %s)", runs[0].OccurrenceKey, oldest)
+	}
+	report := h.waitReport(job)
+	if !strings.HasPrefix(report.Summary, "reason: catchup_missed\n") || !strings.Contains(report.Summary, "are not counted") {
+		t.Fatalf("report %q, want the missed occurrences counted and the ones before the week said to be uncounted", report.Summary)
 	}
 }
 

@@ -29,7 +29,10 @@ type JobNote struct {
 
 // definitionNotes reads the Project's adapter jobs against the worker's config: the jobs it sets aside with their
 // reason and the warnings. A workflow a job runs is read from kata, so a failure to read it is itself the reason.
-func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig, projectID int64, jobs []cronjob.Job, now time.Time) (aside, warnings []JobNote) {
+// unsupported is the jobs set aside that the worker would run but for their definition or its config: those its
+// unsupported report names (ADR-0020). A job that is not the worker's to run, or whose workflow could not be read for
+// a reason other than kata not holding it, is not among them.
+func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig, projectID int64, jobs []cronjob.Job, now time.Time) (aside, warnings []JobNote, unsupported []unsupportedJob) {
 	workflows := map[string]*Workflow{}
 	workflowErrs := map[string]error{}
 	for _, job := range jobs {
@@ -56,6 +59,13 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 		if why, upgrade := jobProblem(cfg, pc, job, wf, wfErr); why != "" {
 			note.Text, note.Upgrade = why, upgrade
 			aside = append(aside, note)
+			if schedulable(job) && (wfErr == nil || errors.Is(wfErr, ErrNotFound)) {
+				u := unsupportedJob{job: job, why: why}
+				if wf != nil && !wf.Deleted {
+					u.workflowUID, u.wfEvent = wf.UID, wf.DefinitionEventUID
+				}
+				unsupported = append(unsupported, u)
+			}
 			continue
 		}
 		if text := cronjob.HighRateWarning(job.IssuesPerDay(now)); text != "" {
@@ -66,7 +76,7 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 	byName := func(a, b JobNote) int { return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.UID, b.UID)) }
 	slices.SortFunc(aside, byName)
 	slices.SortFunc(warnings, byName)
-	return aside, warnings
+	return aside, warnings, unsupported
 }
 
 // jobProblem is why the worker will not run an adapter job as defined, empty when it will: a definition problem of the

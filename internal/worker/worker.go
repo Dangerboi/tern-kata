@@ -129,6 +129,11 @@ type projectState struct {
 	// aside and warnings are the jobs the worker sets aside with their reasons, and the per-run Issue jobs that create
 	// many Issues a day, as of the last definition refresh (guarded by Worker.mu).
 	aside, warnings []JobNote
+	// reports is the Project's reports folder; reportsPending counts the reports not yet in kata and reportsRefused
+	// lists the ones kata refused, as of the last delivery (guarded by Worker.mu).
+	reports        *reportStore
+	reportsPending int
+	reportsRefused []JobNote
 }
 
 func New(opts Options) (*Worker, error) {

@@ -224,7 +224,7 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 		add("ok", subject, "the lease is free", "")
 	}
 	if jobs, err := o.Kata.Jobs(ctx, p.ID); err == nil {
-		aside, warnings := definitionNotes(ctx, o.Kata, cfg, pc, p.ID, jobs, o.Clock.Now())
+		aside, warnings, _ := definitionNotes(ctx, o.Kata, cfg, pc, p.ID, jobs, o.Clock.Now())
 		for _, n := range aside {
 			add("FAIL", subject, fmt.Sprintf("job %q is set aside: %s", n.Name, n.Text), "Edit the job, or worker.toml, so the worker can run it.")
 			upgrade = upgrade || n.Upgrade

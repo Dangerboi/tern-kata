@@ -47,6 +47,9 @@ local HOLD_WORDS: { [string]: string } = {
     create_rejected = "Create rejected",
     secret_unavailable = "Secret unavailable",
     gate_closed = "Gate closed",
+    unsupported = "Unsupported",
+    overlap_skipped = "Overlap skipped",
+    catchup_missed = "Catch-up missed",
 }
 
 -- A hold as the worker reports it is its code, or its code and its sentence ("agent_quota: out of tokens"): the code

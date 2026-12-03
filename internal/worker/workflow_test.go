@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -368,8 +369,8 @@ func TestAWorkflowTheWorkerDoesNotRunIsRefusedWithItsReason(t *testing.T) {
 			t.Errorf("workflow %s: ok=%v %q, want a refusal naming %q", name, resp.OK, resp.Error, want)
 		}
 	}
-	if runs, _ := h.kata.Kata.Runs(context.Background(), h.proj.ID); len(runs) != 0 {
-		t.Fatalf("a refused workflow recorded %d runs", len(runs))
+	if runs, _ := h.kata.Kata.Runs(context.Background(), h.proj.ID); slices.ContainsFunc(runs, func(r cronjob.Run) bool { code, _ := r.Reason(); return code != "unsupported" }) {
+		t.Fatalf("a refused workflow recorded a run other than its unsupported report: %v", runs)
 	}
 }
 

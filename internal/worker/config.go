@@ -102,6 +102,11 @@ func (d Dirs) Skips(projectUID string) string {
 	return filepath.Join(d.ProjectDir(projectUID), "skips.json")
 }
 
+// Reports is the Project's reports folder: the unsupported and dropped reports the worker writes to kata (ADR-0020).
+func (d Dirs) Reports(projectUID string) string {
+	return filepath.Join(d.ProjectDir(projectUID), "reports")
+}
+
 // Config is worker.toml, strictly decoded (ADR-0010). It names what the worker may serve and holds no secret value.
 type Config struct {
 	// Executor labels this worker's runs and its Project leases; unique and stable, at most 256 bytes, no whitespace.

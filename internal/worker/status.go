@@ -57,6 +57,10 @@ type ProjectStatus struct {
 	Skipped []JobSkips
 	// Spent lists the spend in each window of the jobs that have a spend limit; only what omp reported counts.
 	Spent []JobSpend
+	// ReportsPending counts the unsupported and dropped reports not yet in kata; ReportsRefused lists the ones kata
+	// refused, which are not sent again (ADR-0020).
+	ReportsPending int
+	ReportsRefused []JobNote
 }
 
 type RunStatus struct {
@@ -108,6 +112,7 @@ func (w *Worker) Status() Status {
 		}
 		p.Aside, p.Warnings, p.Waiting = slices.Clone(ps.aside), slices.Clone(ps.warnings), slices.Clone(ps.waiting)
 		p.Blocked, p.Skipped, p.Spent = slices.Clone(ps.blockedJobs), slices.Clone(ps.skipped), slices.Clone(ps.spent)
+		p.ReportsPending, p.ReportsRefused = ps.reportsPending, slices.Clone(ps.reportsRefused)
 		s.Projects = append(s.Projects, p)
 	}
 	w.mu.Unlock()
@@ -238,6 +243,16 @@ func (s Status) String() string {
 		}
 		for _, n := range p.Warnings {
 			fmt.Fprintf(&b, "  Job %q %s\n", n.Name, n.Text)
+		}
+		if p.ReportsPending > 0 {
+			fmt.Fprintf(&b, "  %d %s of jobs set aside or occurrences dropped not yet in kata\n", p.ReportsPending, plural(p.ReportsPending, "report", "reports"))
+		}
+		for _, n := range p.ReportsRefused {
+			if n.Name == "" { // a report file that cannot be read names no job
+				fmt.Fprintf(&b, "  %s\n", n.Text)
+				continue
+			}
+			fmt.Fprintf(&b, "  Job %q: %s\n", n.Name, n.Text)
 		}
 	}
 	for _, p := range s.Paused {
