@@ -33,11 +33,6 @@ const (
 	reportDone    = "done"
 	reportRefused = "refused"
 
-	// The reason codes of the reports, shared with herdr-kata.
-	reasonUnsupported    = "unsupported"
-	reasonOverlapSkipped = "overlap_skipped"
-	reasonCatchupMissed  = "catchup_missed"
-
 	// maxReportReasonBytes bounds an unsupported report's reason line.
 	maxReportReasonBytes = 4096
 )
@@ -90,6 +85,41 @@ func (s *reportStore) add(name string, r report) (bool, error) {
 	r.Version, r.State = 1, reportPending
 	s.idle, s.scannedAt = false, time.Time{} // a pass reading the folder now may have missed it
 	return true, saveJSON(s.path(name), r)
+}
+
+// namedReport is a report and the name it is saved under.
+type namedReport struct {
+	name string
+	r    report
+}
+
+// addAll saves every report as add does, all or none: when one fails to save, the ones this call saved are removed again.
+// The lock is held throughout, so no read of the folder sees a part of the set.
+func (s *reportStore) addAll(items []namedReport) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idle, s.scannedAt = false, time.Time{}
+	var saved []string
+	for _, it := range items {
+		if _, err := os.Stat(s.path(it.name)); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return s.undo(saved, err)
+		}
+		it.r.Version, it.r.State = 1, reportPending
+		saved = append(saved, s.path(it.name)) // before the save: a failed save may leave a partial file
+		if err := saveJSON(s.path(it.name), it.r); err != nil {
+			return s.undo(saved, err)
+		}
+	}
+	return nil
+}
+
+func (s *reportStore) undo(paths []string, err error) error {
+	for _, p := range paths {
+		os.Remove(p)
+	}
+	return err
 }
 
 // due says a delivery pass must read the folder, and marks it read at now when it must.
@@ -194,7 +224,7 @@ func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
 		RunUID: RunUID(u.job.UID, "unsupported:"+name, now), JobUID: u.job.UID, DefinitionEventUID: u.job.DefinitionEventUID,
 		WorkflowUID: u.workflowUID, WorkflowDefinitionEventUID: u.wfEvent, OccurrenceKey: "unsupported:" + u.job.DefinitionEventUID,
 		Executor: w.opt.Config.Executor, Actor: ps.actor, Status: cronjob.RunFailed,
-		Message: truncate(cronjob.ReasonMessage(reasonUnsupported, why), maxReportReasonBytes), StartedAt: now, EndedAt: &now,
+		Message: truncate(cronjob.ReasonMessage(cronjob.ReasonUnsupported, why), maxReportReasonBytes), StartedAt: now, EndedAt: &now,
 	}
 	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Observation: obs, CreatedAt: now})
 	switch {
@@ -231,24 +261,26 @@ func (g dropGroup) message() string {
 	return cronjob.ReasonMessage(g.reason, detail)
 }
 
-// reportDrops saves one dropped report per group, carrying the job's checkpoint after the drop. A report already saved
-// for the same job, reason and first occurrence (a plan repeated after a crash) is not saved again.
+// reportDrops saves one dropped report per group, carrying the job's checkpoint after the drop, all or none: a restart
+// adopts that checkpoint, so a part saved would lose the rest. A report already saved for the same job, reason and first
+// occurrence (a plan repeated after a crash) is not saved again.
 func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGroup, after checkpoint) error {
 	now := w.clock.Now().UTC()
 	after.Version = 1
+	items := make([]namedReport, 0, len(groups))
 	for _, g := range groups {
-		name := reportName(reportDropped, job.UID, g.reason, OccurrenceKey(g.first))
 		obs := Observation{
 			RunUID: RunUID(job.UID, "dropped:"+g.reason+":"+OccurrenceKey(g.first), g.first), JobUID: job.UID,
 			DefinitionEventUID: job.DefinitionEventUID, OccurrenceKey: OccurrenceKey(g.first), Executor: w.opt.Config.Executor,
 			Actor: ps.actor, Status: cronjob.RunCancelled, Message: g.message(), StartedAt: now, EndedAt: &now,
 		}
 		cp := after
-		if _, err := w.reportsOf(ps).add(name, report{Kind: reportDropped, JobUID: job.UID, JobName: job.Name, Observation: obs, Checkpoint: &cp, CreatedAt: now}); err != nil {
-			return err
-		}
+		items = append(items, namedReport{
+			name: reportName(reportDropped, job.UID, g.reason, OccurrenceKey(g.first)),
+			r:    report{Kind: reportDropped, JobUID: job.UID, JobName: job.Name, Observation: obs, Checkpoint: &cp, CreatedAt: now},
+		})
 	}
-	return nil
+	return w.reportsOf(ps).addAll(items)
 }
 
 func (w *Worker) reportsOf(ps *projectState) *reportStore {
@@ -280,12 +312,8 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	for i := range reports {
 		r := &reports[i]
 		switch {
-		case r.State == reportDone && r.Kind == reportDropped && r.CreatedAt.Before(now.Add(-retentionAge)):
-			if store.remove(*r) == nil {
-				r.State = ""
-			}
-			continue
-		case r.State == reportDone && r.Kind == reportUnsupported && w.causeGone(ps, r.JobUID):
+		case r.State == reportDone && (r.Kind == reportDropped && r.CreatedAt.Before(now.Add(-retentionAge)) ||
+			r.Kind == reportUnsupported && w.causeGone(ps, r.JobUID)):
 			if store.remove(*r) == nil {
 				r.State = ""
 			}

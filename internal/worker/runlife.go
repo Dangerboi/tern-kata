@@ -50,6 +50,18 @@ func (j *Journal) closesGate() bool { return !j.settled() || j.holdClass() == ho
 
 func (j *Journal) reportDue() bool { return j.Phase == PhaseFinished }
 
+// admitted is whether the Run is admitted and its attempt not yet launched: a wake still looking for its target is here.
+func (j *Journal) admitted() bool { return j.Phase == PhaseAdmitted }
+
+// attemptLive is whether the Run's attempt is launching or started, so a watch still has work on it.
+func (j *Journal) attemptLive() bool { return j.Phase == PhaseLaunching || j.Phase == PhaseStarted }
+
+// hcWatched is whether the Run is an hc attempt whose terminal is still to be watched.
+func (j *Journal) hcWatched() bool { return j.HC != nil && j.attemptLive() }
+
+// wakeWatched is whether the Run is a wake attempt whose agent is still to be watched.
+func (j *Journal) wakeWatched() bool { return j.Wake != nil && j.attemptLive() }
+
 type driveStep int
 
 const (
@@ -342,9 +354,9 @@ func (l lifecycle) recover(j *Journal) recovery {
 		what = "command"
 	}
 	switch {
-	case j.HC != nil && (j.Phase == PhaseLaunching || j.Phase == PhaseStarted):
+	case j.hcWatched():
 		return recovery{Step: recoverContinue} // the watch finds the terminal again (driveWatch)
-	case j.Wake != nil && (j.Phase == PhaseLaunching || j.Phase == PhaseStarted):
+	case j.wakeWatched():
 		return recovery{Step: recoverContinue} // the wake watch confirms or doubts the delivery (driveWatch)
 	case j.Phase == PhaseLaunching:
 		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", so it may have started"}

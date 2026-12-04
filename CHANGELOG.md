@@ -18,9 +18,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The worker refuses a workflow whose `skip_exit` is not an exit code from 1 to 255 or sits on a prompt step.
 - A job the worker sets aside is reported to kata as a failed Run with the reason `unsupported` and why, once per cause, so it shows from any machine and to agents reading runs.
   - A changed job, workflow or reason reports again; a restart does not.
-- Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence. Occurrences lost only to the 7-day catch-up window get a `catchup_missed` report naming the span.
-- Both reports have no Issue and send no notification. The worker saves them before sending and retries them as saved, so a restart neither repeats nor loses one; `worker status` counts the ones not yet in kata and names any kata refused.
-- A failed run sends an Attention request to its Issue's owner, else its author, naming the run and why (`<code>: <detail>` for a run with a reason), on per-run and existing Issues alike. When the failure paused the job, it says so and names the `tern-kata worker resume` command.
+  - The report has no Issue and sends no notification.
+  - The worker saves it before sending and retries it as saved, so a restart neither repeats nor loses one; `worker status` counts the reports not yet in kata and names any kata refused.
+- Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence.
+  - Occurrences lost only to the 7-day catch-up window get a `catchup_missed` report naming the span.
+  - Like the report of a job set aside, it has no Issue, sends no notification and is saved before it is sent.
+- A failed run sends an Attention request to its Issue's owner, else its author, naming the run and why (`<code>: <detail>` for a run with a reason), on per-run and existing Issues alike.
+  - When the failure paused the job, it says so and names the `tern-kata worker resume` command.
 - A profile with `kind = "hc"` runs each prompt attempt as a terminal in an hc (herdr-core) session, so any agent CLI (codex, claude, pi, omp) can run a job and you can attach to watch it.
   - `argv` names the agent's command line, and `model_flag` the flag `model` follows; the optional `[hc]` table names the `session` and the `bin`.
   - The agent ends by running `tern-kata worker report`; its summary becomes the run's summary.

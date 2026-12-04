@@ -8,12 +8,12 @@ A Run is kata's record of one execution of a Cron job or workflow, written by wh
 
 The heading reads `Runs 5`, with scope clauses `· job Nightly triage` while the list is narrowed to a job and `· older runs not shown` while `M` has more to read. With none, the Page reads "No runs" / "Runs from jobs and workflows appear here."; narrowed to a job it reads "No runs" / "This job has not run yet." with an **All runs** button. Each card has:
 
-- a status badge, the job's or workflow's name and, muted, the executor (its label, else the actor); the badge is `running`, `succeeded`, `failed`, `cancelled`, `held` or `unknown`;
+- a status badge, the job's or workflow's name and, muted, the executor (its label, else the actor); the badge is `running`, `succeeded`, `skipped` (a run whose command step closed its gate, which kata records as succeeded), `failed`, `cancelled`, `held` or `unknown`;
 - the Issue the run is for, as a link ref (mono) and its title;
 - a muted line with the reason in words and the first line of its summary, as in `Quota reached · the provider answered 429`; a held run shows its hold the same way, and a running run shows no summary line;
 - when it started (`18:21`, or the date when it was not today) and how long it took (so far, while it runs).
 
-Reason codes show as words: Quota reached, Login required, Interrupted, Launch not confirmed, No receipt from the agent, Process group not confirmed, Invalid prompt, Execution error, Admission rejected, Create rejected and Secret unavailable, for runs of [hc profiles](worker-reference.md#holds-of-hc-runs) Needs a person, No result from the agent, Agent never started, Agent error, Agent lost, Terminal changed, Launch ambiguous and Timeout not confirmed, and for runs that [wake an agent already running](worker-reference.md#waking-an-agent-already-running) Wake not confirmed and Not delivered; a code a newer kata sends shows as it is. There are no `reason:` or `held:` prefixes.
+Reason codes show as words: Quota reached, Login required, Interrupted, Launch not confirmed, No receipt from the agent, Process group not confirmed, Invalid prompt, Execution error, Admission rejected, Create rejected and Secret unavailable, for runs of [hc profiles](worker-reference.md#holds-of-hc-runs) Needs a person, No result from the agent, Agent never started, Agent did not start, Agent error, Agent lost, Terminal changed, Launch ambiguous and Timeout not confirmed, for runs that [wake an agent already running](worker-reference.md#waking-an-agent-already-running) Wake not confirmed and Not delivered, Gate closed for a run whose [command step closed its gate](worker-reference.md#workflow-runs), and for the worker's [reports of work not done](worker-reference.md#reports-of-work-not-done) Unsupported, Overlap skipped and Catch-up missed; a code a newer kata sends shows as it is. There are no `reason:` or `held:` prefixes.
 
 ## Skipped occurrences
 

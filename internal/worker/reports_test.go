@@ -1,6 +1,9 @@
 package worker
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,9 +15,13 @@ import (
 type dropRecorder struct {
 	groups []dropGroup
 	after  map[string]checkpoint
+	fail   error // the next reports fail with it, saving nothing
 }
 
 func (d *dropRecorder) report(job cronjob.Job, groups []dropGroup, after checkpoint) error {
+	if d.fail != nil {
+		return d.fail
+	}
 	d.groups = append(d.groups, groups...)
 	d.after[job.UID] = after
 	return nil
@@ -172,7 +179,7 @@ func TestAJobProblemNamesTheFirstUnavailableSecretWhateverTheMapOrder(t *testing
 }
 
 func TestTheNotCountedNoteNamesTheSpanWhenSomeOccurrencesWereCounted(t *testing.T) {
-	g := dropGroup{reason: reasonCatchupMissed, count: 1, first: time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC),
+	g := dropGroup{reason: cronjob.ReasonCatchupMissed, count: 1, first: time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC),
 		firstClipped: time.Date(2026, 1, 1, 6, 0, 0, 0, time.UTC), clipped: time.Date(2026, 1, 4, 1, 0, 0, 0, time.UTC)}
 	want := "reason: catchup_missed\n1 occurrence at 2026-01-01T05:00:00Z; occurrences from 2026-01-01T06:00:00Z to before 2026-01-04T01:00:00Z are not counted"
 	if got := g.message(); got != want {
@@ -213,7 +220,7 @@ func TestAParkedOccurrenceThatAgesOutOfTheCatchupWindowIsReported(t *testing.T) 
 		t.Fatalf("pending %v, want the occurrence waiting on the parked Issue", s.jobs[job.UID].pending)
 	}
 	s.planAll([]cronjob.Job{job}, nil, created.Add(38*24*time.Hour))
-	if len(drops.groups) != 1 || drops.groups[0].reason != reasonCatchupMissed || drops.groups[0].count != 1 {
+	if len(drops.groups) != 1 || drops.groups[0].reason != cronjob.ReasonCatchupMissed || drops.groups[0].count != 1 {
 		t.Fatalf("groups %+v, want one catchup_missed report of the occurrence that aged out", drops.groups)
 	}
 }
@@ -232,11 +239,54 @@ func TestParkedOccurrencesOverflowingACatchupAllBacklogAreReported(t *testing.T)
 	}
 	n := 0
 	for _, g := range drops.groups {
-		if g.reason == reasonCatchupMissed {
+		if g.reason == cronjob.ReasonCatchupMissed {
 			n += g.count
 		}
 	}
 	if n != 5 {
 		t.Fatalf("%d occurrences reported missed (%+v), want the 5 that overflowed the backlog", n, drops.groups)
+	}
+}
+
+func TestADropThatCannotBeReportedLeavesTheCheckpointBehindSoTheNextPlanReportsIt(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	job := pausedHourlyJob(created, "skip")
+	drops := &dropRecorder{after: map[string]checkpoint{}}
+	gate := false
+	store := &memCheckpoints{saved: map[string]checkpoint{}}
+	s := reportingSchedule(store, drops, &gate)
+	s.planAll([]cronjob.Job{job}, nil, created)
+	before := store.saved[job.UID]
+
+	drops.fail = errors.New("disk full")
+	s.planAll([]cronjob.Job{job}, nil, created.Add(3*time.Hour))
+	if got := store.saved[job.UID]; !got.Through.Equal(before.Through) {
+		t.Fatalf("the checkpoint moved to %s past occurrences whose report was not saved, want %s", got.Through, before.Through)
+	}
+
+	drops.fail = nil
+	s.planAll([]cronjob.Job{job}, nil, created.Add(3*time.Hour))
+	if len(drops.groups) != 1 || drops.groups[0].reason != cronjob.ReasonCatchupMissed || drops.groups[0].count != 2 {
+		t.Fatalf("groups %+v, want one catchup_missed report of the 2 occurrences dropped before", drops.groups)
+	}
+	if got := store.saved[job.UID]; !got.Through.Equal(created.Add(3 * time.Hour)) {
+		t.Fatalf("the checkpoint is at %s after the report was saved", got.Through)
+	}
+}
+
+func TestAGroupOfReportsIsSavedAllOrNone(t *testing.T) {
+	s := &reportStore{dir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(s.dir, "sub.json"), nil, 0o600); err != nil { // a name below a file cannot be saved
+		t.Fatal(err)
+	}
+	err := s.addAll([]namedReport{{name: "a", r: report{Kind: reportDropped}}, {name: "sub.json/b", r: report{Kind: reportDropped}}})
+	if err == nil {
+		t.Fatal("the second save did not fail")
+	}
+	if _, statErr := os.Stat(s.path("a")); !os.IsNotExist(statErr) {
+		t.Fatalf("the first report was left behind: %v", statErr)
+	}
+	if reports, _ := s.all(); len(reports) != 0 {
+		t.Fatalf("reports %+v, want none", reports)
 	}
 }

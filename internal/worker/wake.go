@@ -3,8 +3,6 @@ package worker
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,9 +35,6 @@ const (
 	wakeSending   = "sending"
 	wakeDelivered = "delivered"
 
-	// ReasonNotDelivered leads the summary of a wake run that failed because no target could be bound before its deadline.
-	ReasonNotDelivered = "not_delivered"
-
 	// hcLabelAgent labels the terminal of a persistent agent with its name.
 	hcLabelAgent = "tern-kata.agent"
 
@@ -68,7 +63,7 @@ type WakeRecord struct {
 	// Text is the one line sent to the agent.
 	Text   string    `json:"text"`
 	State  string    `json:"state"`
-	SentAt time.Time `json:"sent_at,omitempty"`
+	SentAt time.Time `json:"sent_at,omitzero"`
 	// TurnEndedAt times the wait for a result after an hc agent ended its turn.
 	TurnEndedAt *time.Time `json:"turn_ended_at,omitempty"`
 
@@ -87,7 +82,7 @@ type WakeRecord struct {
 	AgentActor string    `json:"agent_actor,omitempty"`
 	AgentFrom  []string  `json:"agent_message_from,omitempty"`
 	Recipient  string    `json:"recipient,omitempty"`
-	StartedAt  time.Time `json:"started_at,omitempty"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
 }
 
 // target is what two jobs that name the same agent share: they take turns on it.
@@ -172,14 +167,10 @@ func (w *Worker) runWake(ctx context.Context, j *Journal, sp attemptSpec) error 
 		return w.hold(j, HoldExecutionError, err.Error())
 	}
 	resultPath := hcResultFile(dir)
-	if err := os.Remove(resultPath); err != nil && !errors.Is(err, os.ErrNotExist) { // an earlier attempt's result is not this one's
-		return w.hold(j, HoldExecutionError, "an earlier result could not be removed: "+err.Error())
-	}
-	var entropy [8]byte
-	if _, err := rand.Read(entropy[:]); err != nil {
+	nonce, err := freshResult(resultPath)
+	if err != nil {
 		return w.hold(j, HoldExecutionError, err.Error())
 	}
-	nonce := hex.EncodeToString(entropy[:])
 	in, _ := w.promptInput(ctx, j, sp)
 	in.Wake = &WakeNote{Command: wakeReportCommand(self, resultPath, j.RunUID, j.attempt(), nonce)}
 	prompt, err := BuildPrompt(in)
@@ -208,7 +199,7 @@ func (w *Worker) bindWake(ctx context.Context, uid string, rec *WakeRecord) erro
 		if err != nil {
 			return err
 		}
-		if j.Phase != PhaseAdmitted {
+		if !j.admitted() {
 			return nil
 		}
 		if j.Cancel != nil {
@@ -216,7 +207,7 @@ func (w *Worker) bindWake(ctx context.Context, uid string, rec *WakeRecord) erro
 		}
 		if !w.clock.Now().Before(rec.Deadline) {
 			return w.endAttempt(j, j.withCarried(&Outcome{Status: cronjob.RunFailed,
-				Summary: cronjob.ReasonMessage(ReasonNotDelivered, "the run's deadline passed before the prompt could be delivered: "+cmp.Or(why, "no agent could be bound"))}))
+				Summary: cronjob.ReasonMessage(cronjob.ReasonNotDelivered, "the run's deadline passed before the prompt could be delivered: "+cmp.Or(why, "no agent could be bound"))}))
 		}
 		proceed, found, err := w.tryWake(ctx, j, rec)
 		if err != nil {
@@ -255,7 +246,7 @@ func (w *Worker) tryWake(ctx context.Context, j *Journal, rec *WakeRecord) (proc
 	if why != "" {
 		return false, why, nil
 	}
-	if plan.Backend == wakeBackendHC && plan.ifStatus == "done" { // hc cannot guard a send to a done terminal, so look again right before binding
+	if plan.Backend == wakeBackendHC && plan.ifStatus == agentDone { // hc cannot guard a send to a done terminal, so look again right before binding
 		if why := w.recheckDoneTerminal(ctx, &plan); why != "" {
 			return false, why, ctx.Err()
 		}
@@ -333,11 +324,11 @@ func (w *Worker) probeHCWake(ctx context.Context, rec *WakeRecord) (plan WakeRec
 	switch {
 	case err != nil:
 		return plan, fmt.Sprintf("terminal %s cannot be read: %v", addrs[0], err)
-	case t.State != "live":
+	case t.State != termLive:
 		return plan, fmt.Sprintf("terminal %s is not live", t.Address)
 	case !t.Reported:
 		return plan, fmt.Sprintf("terminal %s has not reported its status to hc", t.Address)
-	case t.Status != "idle" && t.Status != "done":
+	case !agentAtRest(t.Status):
 		return plan, fmt.Sprintf("the agent in terminal %s is busy (%s)", t.Address, cmp.Or(t.Status, "no status"))
 	case t.ForegroundPID == 0:
 		return plan, fmt.Sprintf("terminal %s shows no foreground process", t.Address)
@@ -369,8 +360,8 @@ func (w *Worker) recheckDoneTerminal(ctx context.Context, plan *WakeRecord) (why
 	if err != nil {
 		return fmt.Sprintf("terminal %s cannot be read again before the send: %v", plan.Address, err)
 	}
-	if t.State != "live" || !t.Reported || t.Labels[hcLabelAgent] != plan.Name || t.CreatedMs != plan.CreatedMs || t.PID != plan.PID ||
-		t.ForegroundPID != plan.ForegroundPID || t.Status != "done" || t.Turn != plan.Turn {
+	if t.State != termLive || !t.Reported || t.Labels[hcLabelAgent] != plan.Name || t.CreatedMs != plan.CreatedMs || t.PID != plan.PID ||
+		t.ForegroundPID != plan.ForegroundPID || t.Status != agentDone || t.Turn != plan.Turn {
 		return fmt.Sprintf("terminal %s changed before the prompt was sent", plan.Address)
 	}
 	return ""
@@ -475,14 +466,7 @@ func (w *Worker) sendOMPWake(ctx context.Context, j *Journal, plan *WakeRecord) 
 
 // putWake changes the attempt's WakeRecord, but only while the attempt is still in flight.
 func (w *Worker) putWake(uid, point string, change func(*WakeRecord)) error {
-	_, err := w.store.Update(uid, point, func(j *Journal) error {
-		if j.Wake == nil || j.Phase != PhaseLaunching && j.Phase != PhaseStarted {
-			return errUnchanged
-		}
-		change(j.Wake)
-		return nil
-	})
-	return err
+	return w.putWatched(uid, point, (*Journal).wakeWatched, func(j *Journal) { change(j.Wake) })
 }
 
 // stepWake is one look at a wake attempt. A journal that still says "sending" means the worker stopped mid-send: the
@@ -509,7 +493,7 @@ func (w *Worker) stepWake(ctx context.Context, j *Journal) (hcStep, error) {
 // sameWakeOccupant is whether the terminal is the one the wake bound: its creation time and pid, and, while it is idle or
 // done, its foreground process.
 func sameWakeOccupant(t hc.Terminal, r *WakeRecord) bool {
-	return t.CreatedMs == r.CreatedMs && t.PID == r.PID && ((t.Status != "idle" && t.Status != "done") || t.ForegroundPID == r.ForegroundPID)
+	return t.CreatedMs == r.CreatedMs && t.PID == r.PID && (!agentAtRest(t.Status) || t.ForegroundPID == r.ForegroundPID)
 }
 
 func (w *Worker) stepHCWake(ctx context.Context, j *Journal, r *WakeRecord, now time.Time, result hc.Result, resultErr error) (hcStep, error) {
@@ -517,40 +501,40 @@ func (w *Worker) stepHCWake(ctx context.Context, j *Journal, r *WakeRecord, now 
 		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
 			return w.wakeSettle(j, result)
 		}
-		return w.holdWake(j, HoldTimeout, fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words()))
+		return w.holdAttempt(j, HoldTimeout, fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words()))
 	}
 	info, err := w.hcli.Info(ctx)
 	if err != nil {
 		return hcWait, hcErr(err)
 	}
 	if info.CoreID != r.CoreID {
-		return w.holdWake(j, HoldAgentLost, fmt.Sprintf("the hc server is not the one %s was on", r.words()))
+		return w.holdAttempt(j, HoldAgentLost, fmt.Sprintf("the hc server is not the one %s was on", r.words()))
 	}
 	t, err := w.hcli.Get(ctx, r.Address)
 	if errors.Is(err, hc.ErrNotFound) {
-		return w.holdWake(j, HoldAgentLost, fmt.Sprintf("%s no longer exists", r.words()))
+		return w.holdAttempt(j, HoldAgentLost, fmt.Sprintf("%s no longer exists", r.words()))
 	}
 	if err != nil {
 		return hcWait, hcErr(err)
 	}
 	switch {
 	case !sameWakeOccupant(t, r):
-		return w.holdWake(j, HoldOccupantChanged, fmt.Sprintf("the terminal %s is no longer the one that was woken; the worker leaves it alone", r.Address))
-	case t.State != "live":
-		return w.holdWake(j, HoldAgentLost, fmt.Sprintf("%s ended (%s)", r.words(), cmp.Or(t.Reason, "no reason given")))
+		return w.holdAttempt(j, HoldOccupantChanged, fmt.Sprintf("the terminal %s is no longer the one that was woken; %s", r.Address, leavesAlone))
+	case t.State != termLive:
+		return w.holdAttempt(j, HoldAgentLost, fmt.Sprintf("%s ended (%s)", r.words(), cmp.Or(t.Reason, "no reason given")))
 	}
-	turnEnded := t.Turn > r.Turn && (t.Status == "idle" || t.Status == "done")
+	turnEnded := t.Turn > r.Turn && agentAtRest(t.Status)
 	if turnEnded && resultErr == nil {
 		return w.wakeSettle(j, result)
 	}
-	if t.Status == "error" {
-		return w.holdWake(j, HoldAgentError, fmt.Sprintf("hc reports %s in an error state", r.words()))
+	if t.Status == agentError {
+		return w.holdAttempt(j, HoldAgentError, fmt.Sprintf("hc reports %s in an error state", r.words()))
 	}
 	switch {
 	case turnEnded && r.TurnEndedAt == nil:
 		return hcWait, w.putWake(j.RunUID, "wake-watch", func(r *WakeRecord) { r.TurnEndedAt = &now })
 	case turnEnded && now.Sub(*r.TurnEndedAt) >= wakeNoResultWait:
-		return w.holdWake(j, HoldNoResult, fmt.Sprintf("%s finished its turn without writing a result", r.words()))
+		return w.holdAttempt(j, HoldNoResult, fmt.Sprintf("%s finished its turn without writing a result", r.words()))
 	case !turnEnded && r.TurnEndedAt != nil:
 		return hcWait, w.putWake(j.RunUID, "wake-watch", func(r *WakeRecord) { r.TurnEndedAt = nil })
 	}
@@ -562,7 +546,7 @@ func (w *Worker) stepOMPWake(ctx context.Context, j *Journal, r *WakeRecord, now
 		return w.wakeSettle(j, result)
 	}
 	if !now.Before(r.Deadline) {
-		return w.holdWake(j, HoldTimeout, fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words()))
+		return w.holdAttempt(j, HoldTimeout, fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words()))
 	}
 	issue, err := w.opt.Kata.ShowIssue(ctx, j.ProjectID, j.Issue.UID)
 	if err != nil {
@@ -573,32 +557,21 @@ func (w *Worker) stepOMPWake(ctx context.Context, j *Journal, r *WakeRecord, now
 			continue
 		}
 		if a.Address != r.Recipient || !a.StartedAt.Equal(r.StartedAt) {
-			return w.holdWake(j, HoldOccupantChanged, fmt.Sprintf("the Agent record of %s now names another agent; the worker leaves it alone", r.words()))
+			return w.holdAttempt(j, HoldOccupantChanged, fmt.Sprintf("the Agent record of %s now names another agent; %s", r.words(), leavesAlone))
 		}
 		return hcWait, nil
 	}
-	return w.holdWake(j, HoldAgentLost, fmt.Sprintf("the Agent record of %s is gone from %s", r.words(), j.Issue.Ref))
-}
-
-// holdWake holds the run and ends the watch.
-func (w *Worker) holdWake(j *Journal, reason, detail string) (hcStep, error) {
-	w.releaseWake(j)
-	return hcDone, w.hold(j, reason, detail)
+	return w.holdAttempt(j, HoldAgentLost, fmt.Sprintf("the Agent record of %s is gone from %s", r.words(), j.Issue.Ref))
 }
 
 // wakeSettle ends the attempt with the agent's reported result. A needs-human result holds the run; the agent is left
 // as it is either way.
 func (w *Worker) wakeSettle(j *Journal, res hc.Result) (hcStep, error) {
 	if res.Status == "needs-human" {
-		return w.holdWake(j, HoldNeedsHuman, cmp.Or(strings.TrimSpace(res.Summary), "the agent asked for a person"))
+		return w.holdAttempt(j, HoldNeedsHuman, cmp.Or(strings.TrimSpace(res.Summary), "the agent asked for a person"))
 	}
 	status, summary := resultOutcome(res)
-	code := 0
-	if status != cronjob.RunSucceeded {
-		code = 1
-	}
-	o := j.withCarried(&Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes)})
-	o.Summary = maskSecrets(o.Summary, w.secretValues(j))
+	o, code := w.settledOutcome(j, status, summary)
 	w.releaseWake(j)
 	return hcDone, w.record(j.RunUID, "finished", func(j *Journal, at time.Time) error {
 		j.Exit = &ExitRecord{Code: code, At: at}

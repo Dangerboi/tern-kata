@@ -131,8 +131,8 @@ func renderPlist(exe, path, log string) string {
 	return b.String()
 }
 
-// runWorkerService is `tern-kata worker service install|uninstall|status`: it sets up the OS supervisor that Tern is
-// not there to be on Herdr (ADR-0012 covers Tern's own supervision).
+// runWorkerService is `tern-kata worker service install|uninstall|status`: it sets up an OS service (launchd or systemd)
+// that runs the worker when Tern is not running, for example on Herdr. ADR-0012 covers Tern's own supervision.
 func runWorkerService(ctx context.Context, operands []string, env workerEnv, out io.Writer) error {
 	if len(operands) != 2 {
 		return subcommandError{errors.New(serviceUsage)}

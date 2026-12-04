@@ -14,6 +14,21 @@ const reasonPrefix = "reason: "
 // steps after it were skipped. herdr-kata reports the same skip with this code.
 const ReasonGateClosed = "gate_closed"
 
+// The reason codes of the worker's reports and failed runs (ADR-0020, ADR-0021, ADR-0022), shared with herdr-kata where it
+// writes the same ones.
+const (
+	// ReasonUnsupported leads the report of a job the worker sets aside.
+	ReasonUnsupported = "unsupported"
+	// ReasonOverlapSkipped leads the report of occurrences dropped while the job's own run held its overlap gate.
+	ReasonOverlapSkipped = "overlap_skipped"
+	// ReasonCatchupMissed leads the report of occurrences its catch-up policy dropped.
+	ReasonCatchupMissed = "catchup_missed"
+	// ReasonNotDelivered leads the summary of a wake run that failed because no target could be bound before its deadline.
+	ReasonNotDelivered = "not_delivered"
+	// ReasonAgentNotStarted leads the summary of a run whose agent showed no sign of work after its terminal started.
+	ReasonAgentNotStarted = "agent_not_started"
+)
+
 // legacyHoldCodes are the hold reasons tern-kata's worker wrote as "<code>: <detail>" before it followed kata's convention.
 // ReadReason still reads that shape for them, so earlier runs (and journals) keep their reason. The list never grows: a new
 // code is only ever written in the convention's shape.

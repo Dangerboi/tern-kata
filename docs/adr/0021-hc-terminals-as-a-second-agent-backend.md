@@ -22,7 +22,7 @@ It builds on [ADR-0005](0005-held-runs-and-their-reasons.md) (held runs), [ADR-0
 
 ## Considered and rejected
 
-- **Running herdr-kata beside tern-kata for hc jobs**, or a second adapter process: two leases and two schedulers per Project, as above.
+- **Running herdr-kata beside tern-kata for the jobs of hc profiles**, or a second adapter process: two leases and two schedulers per Project, as above.
 - **Passing the environment as `env K=V` in argv or exporting it from a wrapper shell:** the values would show in `hc ls`, and a shell adds quoting rules and profile files the agent should not see.
 - **Interrupting hc terminals on a worker stop**, as omp children are: it throws away an interactive agent's turn on every config change and would hide nothing, since the terminal can be found again.
 - **Classifying `agent_login` and `agent_quota` for hc agents:** herdr-kata reads Codex and Claude session files for it; tern-kata has only what hc reports, so a provider failure is the agent's own `failed` or `needs-human` report, or a hold.
