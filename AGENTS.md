@@ -27,6 +27,10 @@ Commands, smoke options and the Windows dev install: `docs/guide/development.md`
 - Stop only the smoke servers you started; other agents run theirs beside yours.
 - Before you ask the user to try a change, merge it and run `scripts/dev-install.sh` from the primary checkout: it installs the build here and on the Windows window machine, which runs its own plugin copy.
 
+## Branches
+
+`main` is protected: work lands through a pull request whose `static` and `test` checks pass on a branch up to date with `main`; no approval is needed, and only an admin can merge past a red check. Branch from `main`, push the branch, open the PR with `gh pr create`, and merge it once the checks pass.
+
 ## Changelog
 
 Every user-visible change adds its line under `## [Unreleased]` in `CHANGELOG.md`, in the commit that closes its spec or ticket. Entry rules and release steps: `docs/agents/changelog.md`.
