@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
@@ -342,6 +343,8 @@ type Store struct {
 	seen    map[string]struct{}
 	// wakers holds, per wake target, the runs that have bound it and still hold it (Journal.wakeTarget).
 	wakers map[string]map[string]struct{}
+	// killed is set once a test's AfterSave hook killed the worker: like a crash, nothing is saved after that point.
+	killed atomic.Bool
 }
 
 func gateKey(projectUID, jobUID string) string { return projectUID + "/" + jobUID }
@@ -529,6 +532,9 @@ func (s *Store) Update(uid, point string, change func(*Journal) error) (*Journal
 }
 
 func (s *Store) write(j *Journal, point string) error {
+	if s.killed.Load() {
+		return fmt.Errorf("%w: no save at %s after it", ErrKilled, point) // a crashed worker saves nothing more
+	}
 	raw, err := json.MarshalIndent(j, "", " ")
 	if err != nil {
 		return err
@@ -555,6 +561,7 @@ func (s *Store) write(j *Journal, point string) error {
 	}
 	if s.hooks.AfterSave != nil {
 		if err := s.hooks.AfterSave(point, j); err != nil {
+			s.killed.Store(true)
 			return fmt.Errorf("%w at %s: %w", ErrKilled, point, err)
 		}
 	}
