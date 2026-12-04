@@ -56,6 +56,10 @@ func HoldWords(code string) string {
 		return "Needs a person"
 	case "timeout":
 		return "Timeout not confirmed"
+	case "wake_uncertain":
+		return "Wake not confirmed"
+	case "not_delivered":
+		return "Not delivered"
 	case "gate_closed":
 		return "Gate closed"
 	case "unsupported":

@@ -359,6 +359,70 @@ The Runs Page and the worker widget show them as Needs a person, No result from 
 
 A held hc run keeps its terminal, and its slot while the terminal is live or cannot be checked. Resume and abandon are refused until the terminal has finished or is gone: the worker never stops it for you, so finish it or `hc kill` it first. A resume starts a new terminal with the resume prompt; there is no agent session to continue.
 
+## Waking an agent already running
+
+A prompt job can hand its task to an agent that is already running, instead of starting one: set `options.persistent_agent` to the agent's name. The agent keeps what it knows of its session, does the task, and reports how it ended. The job's profile says which kind of agent it is: a profile of [kind `hc`](#hc-profiles) wakes an hc terminal, any other profile an omp agent a Pane started on the job's Issue. Nothing else of the profile is used.
+
+```json
+{"name": "Morning review",
+ "definition": {"version": 1, "kind": "job", "enabled": true,
+  "trigger": {"kind": "cron", "cron": "0 9 * * 1-5", "timezone": "Europe/Oslo"},
+  "action": {"kind": "execute", "prompt": "Review what was merged since yesterday and comment what needs a person."},
+  "issue": {"kind": "existing", "uid": "<Issue ULID>"},
+  "options": {"adapter": "tern-kata", "profile": "codex", "persistent_agent": "reviewer"},
+  "overlap": "forbid", "catchup": "latest", "timeout_seconds": 3600}}
+```
+
+The worker sets the job aside, saying why in `worker status`, on the Jobs Page and in its unsupported report, and refuses Run now, unless:
+
+- `persistent_agent` is 1 to 32 characters from `a-z`, `0-9` and `-`, starting with a letter or digit;
+- the action is a prompt, not a workflow;
+- `overlap` is `forbid`, so two wakes of one agent never run at once;
+- `catchup` is not `all`, so missed occurrences do not flood the agent;
+- `issue` is an existing Issue, which is where the agent is found.
+
+### Setting up the agent
+
+- **hc.** Start the agent in a terminal of the `[hc]` session, then claim it: `hc label <terminal> tern-kata.agent=reviewer`. `hc label <terminal> tern-kata.agent=` releases it. The worker wakes exactly one live terminal with that label that has reported its status to hc (an agent hc follows), is idle or done, and shows its foreground process.
+- **omp.** Start the agent on the job's Issue from the [Agent card](agents.md#the-agent-card-and-starting-agents) (`W`) of a Pane on this machine, with `name = "reviewer"` in `agent.toml` (the name defaults to the program's, `omp`). The worker finds it by its [Agent record](agents.md#agents-on-other-hosts) on that Issue: the one record with that name, made on this machine (by its `host-id`), with an Agent address; the record goes when the agent exits. It writes the prompt there as an Attention request from the run's actor, which the agent's tern-kata extension delivers as a message from that actor. The agent acts on it only when that actor is its own or, on a daemon in identity mode, one of its `message_from` actors (see [Who may message an agent](agents.md#who-may-message-an-agent)); `worker status` warns when the run's actor (`actor` in `worker.toml`) is neither the agent's actor nor one of its `message_from`.
+
+### What the agent is sent
+
+The worker writes `prompt.md` in the run's folder and sends the agent the one line "Read <prompt.md> and do what it says.". The prompt says this is a scheduled wake of the agent's existing session, gives the task, asks it to report for this exact run and to leave the Issue open, and names the report command in full, since the agent has none of the run's variables:
+
+```sh
+env TERN_KATA_RESULT='<run folder>/result.json' TERN_KATA_RUN='<run uid>' TERN_KATA_STEP='' TERN_KATA_ATTEMPT=1 TERN_KATA_NONCE='<nonce>' '<path to tern-kata>' worker report --status succeeded --summary "<what happened>"
+```
+
+with `failed` or `needs-human` in place of `succeeded`. The worker takes only a result that carries this attempt's nonce, and its summary becomes the run's summary.
+
+### How a wake runs
+
+- **Waiting for the agent.** Every 2 seconds the worker looks for the agent. It waits while there is none, while there are several, while the hc agent is busy, and while the omp agent's address already holds a request (an earlier one, or one someone else left: the wake goes in once it is cleared). It also waits while another run of this worker, in any Project, holds the same agent: jobs naming one agent take turns. The run occupies a slot meanwhile. `worker status` shows "waiting to wake agent "reviewer"", and the worker logs why each time the reason changes.
+- **Not delivered.** When the run's timeout (counted from the start of the attempt) passes before the prompt was sent, the run is recorded `failed` with `reason: not_delivered` and what was missing. It counts toward [pausing the job](#paused-jobs), like any failed run.
+- **Sending.** The worker saves which agent it bound before it sends, and sends once. An hc terminal is sent the line with `hc send --if idle`, or, when it is done, after one more look shows it unchanged; when hc refuses (the terminal is no longer idle, is blocked or is gone), nothing was typed and the worker looks again. An omp agent gets the Attention request, written only while its address holds none: when a request got there first, nothing is written and the wake waits again. A send whose outcome is unknown holds the run `wake_uncertain`, and the prompt is never sent again.
+- **Settling.** A `succeeded` or `failed` report records the run so; `needs-human` holds it. An hc agent's report counts once hc shows a turn past the one the send started and the terminal idle or done again; an omp agent's counts as soon as it is written. When the run's timeout passes after delivery the run is held `timeout`; for an hc agent this holds even when hc does not answer, and a report written after the timeout no longer settles the run. Once an omp wake settles, is held or is cancelled, the worker clears its own request from the agent's address (only while it still holds what the worker wrote), so the next wake can go in.
+- **The agent is never stopped.** A timeout, a cancel, an abandon, `worker stop` and a restart leave the agent running and untouched.
+- **Restart.** A wake already delivered is watched again by the next worker. A wake the worker stopped in the middle of sending is held `wake_uncertain`. A run still waiting for its agent goes on waiting.
+
+`worker status` names the agent of each running or held wake run: "sending the prompt to agent "reviewer" (hc terminal t3)" while it sends, "woke agent "reviewer" (Agent address dana/omp-18494129176579)" once it sent or is held, "waiting to wake agent "reviewer"" before it bound one, and a `warning:` line when the agent may ignore the run's actor. `worker status --json` carries them as `Wake` and `WakeNote`.
+
+### Holds of wake runs
+
+| Reason | What happened |
+|---|---|
+| `wake_uncertain` | the send failed in a way that may have reached the agent, or the worker stopped while sending |
+| `needs_human` | the agent reported `needs-human` |
+| `no_result` | the hc agent finished its turn and wrote no result within 10 seconds |
+| `agent_error` | hc reports the agent in an error state |
+| `timeout` | the run's timeout passed after the prompt was delivered; the agent is left running |
+| `agent_lost` | the hc terminal ended or is gone, the hc server answering is not the one it was on, or the agent's Agent record left the Issue |
+| `occupant_changed` | the terminal at the address is not the one woken (another creation time, pid or foreground process), or the Agent record of that Pane block names another agent |
+
+The Runs Page and the worker widget show `wake_uncertain` as Wake not confirmed and `not_delivered` as Not delivered.
+
+A held wake run gives up its slot once its hold is reported to kata, since the worker started no process. A run held `wake_uncertain` keeps the agent, so other jobs naming it wait, until you abandon it; its resume is refused, because the worker cannot tell whether the agent has the prompt (send it yourself if it does not). A run held for any other reason gives the agent back, and its resume is a fresh wake: it finds the agent again and sends the resume prompt.
+
 ## On Windows
 
 A run's processes are a Job Object instead of a process group.

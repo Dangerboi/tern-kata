@@ -279,7 +279,15 @@ type PromptInput struct {
 	// ReportBin is set for an attempt run in an hc terminal: the absolute path of the tern-kata binary the agent reports
 	// its result through. The prompt then ends with a section saying how.
 	ReportBin string
+	// Wake is set when the prompt goes to an agent that is already running (options.persistent_agent). The prompt then
+	// says it is a scheduled wake of an existing session and names the report command with the environment it needs,
+	// because that agent carries none of the run's variables. ReportBin is unused for a wake.
+	Wake *WakeNote
 }
+
+// WakeNote is what a wake's prompt tells the agent about reporting: Command is the whole report command up to its
+// subcommand, the environment prefix and the tern-kata binary, each word already quoted for a shell.
+type WakeNote struct{ Command string }
 
 // StepInput is where a prompt step sits in its workflow, and why it runs again when a failed attempt came before it.
 type StepInput struct {
@@ -323,6 +331,10 @@ func BuildPrompt(in PromptInput) (string, error) {
 	if body := strings.TrimSpace(in.IssueBody); body != "" && !in.ExistingIssue {
 		fmt.Fprintf(&b, "\nIssue body:\n\n%s\n", body)
 	}
+	if in.Wake != nil {
+		b.WriteString("\n# Scheduled wake\n\n")
+		b.WriteString("This is a scheduled wake of your existing session: a job woke you with the task below, and you are not a new agent. Do the task using what you already know of this session, report for this exact run (the report command below carries this run's identity), and leave the Issue open.\n")
+	}
 	if in.Resumed != nil {
 		b.WriteString("\n# Resumed run\n\n")
 		fmt.Fprintf(&b, "This run was held (%s) and a person resumed it. Your previous turn in this session was cut short and may have partly run: a command, an edit or a kata write may have happened without you seeing its result. Before redoing anything, check the checkout and this run's Issue (its comments, labels and status) for work already done, and carry on from there rather than starting over. The task and the run contract below still apply in full.\n", in.Resumed.Hold)
@@ -360,10 +372,15 @@ func BuildPrompt(in PromptInput) (string, error) {
 	b.WriteString("- If the task failed or needs a person, say so plainly in your final message. Never pad or invent evidence.\n")
 	b.WriteString("- Your final message is recorded as this run's summary: make it say what happened.\n")
 	b.WriteString("- Other runs may be working in this checkout at the same time: don't switch branches, reset, stash or clean it unless your task says to. If your task needs a tree of its own, make a git worktree.\n")
-	if in.ReportBin != "" {
+	if in.ReportBin != "" || in.Wake != nil {
 		bin := shellQuote(in.ReportBin)
 		b.WriteString("\n# Report your result\n\n")
-		b.WriteString("You are running in a terminal, so there is no final message to record. When you finish, report how the work ended as your last action, exactly once:\n\n")
+		if in.Wake != nil {
+			bin = in.Wake.Command
+			b.WriteString("Your final message is not recorded as this run's result. When you finish, report how the work ended as your last action, exactly once, with this command unchanged (its environment prefix ties the result to this run):\n\n")
+		} else {
+			b.WriteString("You are running in a terminal, so there is no final message to record. When you finish, report how the work ended as your last action, exactly once:\n\n")
+		}
 		fmt.Fprintf(&b, "- `%s worker report --status succeeded --summary \"<what happened>\"` when the work is done and verified,\n", bin)
 		fmt.Fprintf(&b, "- `%s worker report --status failed --summary \"<why it failed>\"` when it could not be done,\n", bin)
 		fmt.Fprintf(&b, "- `%s worker report --status needs-human --summary \"<what you need from a person>\"` when it needs a person before it can go on.\n\n", bin)

@@ -22,8 +22,15 @@ var ErrNotFound = errors.New("terminal not found")
 // ErrLive is hc refusing to remove a terminal that is still running.
 var ErrLive = errors.New("terminal still live")
 
-// callTimeout bounds every hc call.
+// ErrNotSent is hc send refusing the text: the status was not the one asked for, the program is blocked, or the
+// terminal is gone or finished. Nothing was typed.
+var ErrNotSent = errors.New("terminal did not accept send")
+
+// callTimeout bounds every hc call except send.
 const callTimeout = 10 * time.Second
+
+// sendTimeout bounds hc send, which waits up to a minute for a person's unfinished draft.
+const sendTimeout = 75 * time.Second
 
 // Launched is what `hc run` answers: the new terminal's address, name and state.
 type Launched struct{ Address, Name, State string }
@@ -46,6 +53,10 @@ type Terminal struct {
 	Labels    map[string]string `json:"labels"`
 	ExitCode  *int              `json:"exit_code"`
 	Signal    *int              `json:"signal"`
+	// ForegroundPID and ForegroundArgv describe the process in the foreground of the terminal, from the nested
+	// "foreground" object; zero and nil when hc reports none.
+	ForegroundPID  uint32   `json:"-"`
+	ForegroundArgv []string `json:"-"`
 }
 
 // RunSpec is a terminal to start: its name, working folder, labels and argv.
@@ -73,6 +84,10 @@ type Client interface {
 	Interrupt(ctx context.Context, address string) error
 	Kill(ctx context.Context, address string) error
 	Remove(ctx context.Context, address string) error
+	// Send types text and Enter into a live terminal and returns the turn that send started. ifStatus is "idle"
+	// (only if hc sees the terminal idle) or "done" (no status guard; the caller has checked it). Any other value,
+	// and a terminal that is blocked, gone, finished or in another status, returns ErrNotSent with nothing typed.
+	Send(ctx context.Context, address, text, ifStatus string) (turn uint64, err error)
 	// Info fails when the server answers without a core id.
 	Info(ctx context.Context) (ServerInfo, error)
 }
@@ -84,7 +99,11 @@ type cli struct{ bin, session string }
 func New(bin, session string) Client { return &cli{bin, session} }
 
 func (c *cli) call(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	limit := callTimeout
+	if args[0] == "send" {
+		limit = sendTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, args...)
 	for _, e := range os.Environ() {
@@ -99,11 +118,16 @@ func (c *cli) call(ctx context.Context, args ...string) ([]byte, error) {
 	if err == nil {
 		return out, nil
 	}
+	var body struct{ Error struct{ Kind string } }
+	if args[0] == "send" && json.Unmarshal(stderr.Bytes(), &body) == nil &&
+		slices.Contains([]string{"status_mismatch", "blocked", "not_found", "finished"}, body.Error.Kind) {
+		return nil, ErrNotSent
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 3 {
 		return nil, ErrNotFound
 	}
-	var body struct{ Error struct{ Kind string } }
+	body.Error.Kind = ""
 	if json.Unmarshal(stderr.Bytes(), &body) == nil && body.Error.Kind == "live" {
 		return nil, ErrLive
 	}
@@ -137,6 +161,24 @@ func (c *cli) Run(ctx context.Context, s RunSpec) (Launched, error) {
 	return v, err
 }
 
+func (c *cli) Send(ctx context.Context, address, text, ifStatus string) (uint64, error) {
+	args := []string{"send", "--json"}
+	switch ifStatus {
+	case "idle":
+		args = append(args, "--if", "idle")
+	case "done":
+	default:
+		return 0, ErrNotSent
+	}
+	b, err := c.call(ctx, append(args, address, text)...)
+	if err != nil {
+		return 0, err
+	}
+	var v struct{ Turn uint64 }
+	err = json.Unmarshal(b, &v)
+	return v.Turn, err
+}
+
 func (c *cli) Get(ctx context.Context, address string) (Terminal, error) {
 	b, err := c.call(ctx, "get", "--json", address)
 	if err != nil {
@@ -144,7 +186,11 @@ func (c *cli) Get(ctx context.Context, address string) (Terminal, error) {
 	}
 	var wire struct {
 		Terminal
-		Status *struct{ State, App string } `json:"status"`
+		Status     *struct{ State, App string } `json:"status"`
+		Foreground *struct {
+			PID  uint32
+			Argv []string
+		} `json:"foreground"`
 	}
 	if err = json.Unmarshal(b, &wire); err != nil {
 		return Terminal{}, err
@@ -152,6 +198,10 @@ func (c *cli) Get(ctx context.Context, address string) (Terminal, error) {
 	if wire.Status != nil {
 		wire.Terminal.Status = wire.Status.State
 		wire.Terminal.App = wire.Status.App
+	}
+	if wire.Foreground != nil {
+		wire.Terminal.ForegroundPID = wire.Foreground.PID
+		wire.Terminal.ForegroundArgv = wire.Foreground.Argv
 	}
 	return wire.Terminal, nil
 }

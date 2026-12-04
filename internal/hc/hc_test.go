@@ -69,7 +69,7 @@ func TestHCListArgs(t *testing.T) {
 }
 
 func TestHCGetParsesNestedStatus(t *testing.T) {
-	bin, log := fakeHC(t, `echo '{"address":"s:1","name":"n","state":"finished","reason":"exited","turn":3,"reported":true,"created_ms":99,"pid":7,"argv":["a","b"],"labels":{"x":"y"},"exit_code":0,"status":{"state":"idle","app":"codex"}}'`)
+	bin, log := fakeHC(t, `echo '{"address":"s:1","name":"n","state":"finished","reason":"exited","turn":3,"reported":true,"created_ms":99,"pid":7,"argv":["a","b"],"labels":{"x":"y"},"exit_code":0,"status":{"state":"idle","app":"codex"},"foreground":{"pid":42,"argv":["codex","--x"]}}'`)
 	got, err := New(bin, "d").Get(context.Background(), "s:1")
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +77,9 @@ func TestHCGetParsesNestedStatus(t *testing.T) {
 	if got.Status != "idle" || got.App != "codex" || got.Reason != "exited" || got.Turn != 3 || !got.Reported ||
 		got.CreatedMs != 99 || got.PID != 7 || got.Labels["x"] != "y" || got.ExitCode == nil || *got.ExitCode != 0 || got.Signal != nil {
 		t.Fatalf("terminal %+v", got)
+	}
+	if got.ForegroundPID != 42 || len(got.ForegroundArgv) != 2 || got.ForegroundArgv[0] != "codex" {
+		t.Fatalf("foreground %+v", got)
 	}
 	if out := calls(t, log); !strings.Contains(out, "ARGS get --json s:1") {
 		t.Fatal(out)
@@ -104,6 +107,47 @@ func TestHCOtherFailureCarriesStderr(t *testing.T) {
 	bin, _ := fakeHC(t, `echo 'server down' >&2; exit 1`)
 	err := New(bin, "d").Kill(context.Background(), "s:1")
 	if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "server down") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestHCSendArgs(t *testing.T) {
+	bin, log := fakeHC(t, `echo '{"turn":5}'`)
+	c := New(bin, "d")
+	turn, err := c.Send(context.Background(), "s:1", "hello there", "idle")
+	if err != nil || turn != 5 {
+		t.Fatalf("turn %d err %v", turn, err)
+	}
+	if _, err = c.Send(context.Background(), "s:1", "again", "done"); err != nil {
+		t.Fatal(err)
+	}
+	out := calls(t, log)
+	if !strings.Contains(out, "ARGS send --json --if idle s:1 hello there") || !strings.Contains(out, "ARGS send --json s:1 again") {
+		t.Fatal(out)
+	}
+}
+
+func TestHCSendOtherStatusNotExecuted(t *testing.T) {
+	bin, log := fakeHC(t, `echo '{"turn":5}'`)
+	for _, status := range []string{"working", "", "blocked"} {
+		if _, err := New(bin, "d").Send(context.Background(), "s:1", "x", status); !errors.Is(err, ErrNotSent) {
+			t.Fatalf("%q: got %v", status, err)
+		}
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Fatal("hc ran")
+	}
+}
+
+func TestHCSendRefusalKinds(t *testing.T) {
+	for _, kind := range []string{"status_mismatch", "blocked", "not_found", "finished"} {
+		bin, _ := fakeHC(t, `echo '{"error":{"kind":"`+kind+`"}}' >&2; exit 1`)
+		if _, err := New(bin, "d").Send(context.Background(), "s:1", "x", "idle"); !errors.Is(err, ErrNotSent) {
+			t.Fatalf("%s: got %v", kind, err)
+		}
+	}
+	bin, _ := fakeHC(t, `echo '{"error":{"kind":"internal"}}' >&2; exit 1`)
+	if _, err := New(bin, "d").Send(context.Background(), "s:1", "x", "idle"); err == nil || errors.Is(err, ErrNotSent) {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -61,6 +61,9 @@ const (
 	// driveWatch: an hc attempt launching or started, whose terminal the worker finds again and watches; the terminal
 	// outlives the worker, so a restart simply continues here.
 	driveWatch
+	// driveWake: a wake attempt that bound its target, whose delivery the worker finishes confirming and whose agent it
+	// then watches; the agent outlives the worker, so a restart simply continues here.
+	driveWake
 	// driveRecover: a launching or started Run, which only recovery may classify.
 	driveRecover
 )
@@ -80,6 +83,9 @@ func (j *Journal) driveStep() driveStep {
 	case PhaseLaunching, PhaseStarted:
 		if j.HC != nil {
 			return driveWatch
+		}
+		if j.Wake != nil {
+			return driveWake
 		}
 	}
 	return driveRecover
@@ -158,6 +164,23 @@ func (w *Worker) life(j *Journal) lifecycle {
 func (l lifecycle) mayBeAlive(j *Journal) bool {
 	alive, _ := l.groupAnswer(j)
 	return alive
+}
+
+// wakeTarget is the target a wake attempt holds, empty when the run holds none. A run holds its target from the save
+// that binds it until it is settled, or held for a reason that says the prompt reached the agent or the agent is gone;
+// an uncertain delivery keeps it, since the agent may be working on the prompt.
+func (j *Journal) wakeTarget() string {
+	switch {
+	case j.Wake == nil:
+		return ""
+	case j.held():
+		if j.Outcome.Hold != HoldWakeUncertain {
+			return ""
+		}
+	case j.Outcome != nil || j.settled():
+		return ""
+	}
+	return j.Wake.target()
 }
 
 // groupAnswer is mayBeAlive with the group proof it rests on: a Run with no start record has no proof to show (the
@@ -251,6 +274,9 @@ func (l lifecycle) mayResume(j *Journal) string {
 	case !j.settled():
 		return "its hold is still being reported to kata; try again in a moment"
 	}
+	if j.Wake != nil && j.Outcome.Hold == HoldWakeUncertain {
+		return "the worker cannot tell whether the prompt reached the agent and never sends it twice; abandon the run, or send the prompt yourself"
+	}
 	if alive, proof := l.groupAnswer(j); alive {
 		switch {
 		case !j.hasProcess():
@@ -262,7 +288,7 @@ func (l lifecycle) mayResume(j *Journal) string {
 		}
 		return fmt.Sprintf("the agent's process group %d is still present; the worker never stops a process to make a resume possible", j.Launch.PGID)
 	}
-	if j.HC == nil && !j.activeIsCommand() && !l.SessionKnown(j) {
+	if j.HC == nil && j.PersistentAgent == "" && !j.activeIsCommand() && !l.SessionKnown(j) {
 		return fmt.Sprintf("there is no omp session to continue (%s); only abandon remains", j.Outcome.Hold)
 	}
 	return ""
@@ -324,6 +350,8 @@ func (l lifecycle) recover(j *Journal) recovery {
 	switch {
 	case j.HC != nil && (j.Phase == PhaseLaunching || j.Phase == PhaseStarted):
 		return recovery{Step: recoverContinue} // the watch finds the terminal again (driveWatch)
+	case j.Wake != nil && (j.Phase == PhaseLaunching || j.Phase == PhaseStarted):
+		return recovery{Step: recoverContinue} // the wake watch confirms or doubts the delivery (driveWake)
 	case j.Phase == PhaseLaunching:
 		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", so it may have started"}
 	case j.Phase != PhaseStarted:

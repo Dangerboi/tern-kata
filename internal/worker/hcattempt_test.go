@@ -36,7 +36,13 @@ type fakeHC struct {
 	interrupted       []string
 	killed            []string
 	removed           []string
+	notSent           bool  // Send refuses everything with hc.ErrNotSent
+	sendErr           error // Send fails with this after typing the text (a reply that was lost)
+	sends             []sentText
 }
+
+// sentText is one text Send typed into a terminal.
+type sentText struct{ address, text, ifStatus string }
 
 func newFakeHC() *fakeHC { return &fakeHC{core: "core-1", terms: map[string]*hc.Terminal{}} }
 
@@ -143,6 +149,31 @@ func (f *fakeHC) Remove(_ context.Context, address string) error {
 	delete(f.terms, address)
 	f.removed = append(f.removed, address)
 	return nil
+}
+
+// Send types text into a live terminal whose status is the one asked for, as hc send does: the agent starts a new turn.
+func (f *fakeHC) Send(_ context.Context, address, text, ifStatus string) (uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return 0, errHCDown
+	}
+	t := f.terms[address]
+	if t == nil || f.notSent || t.State != "live" || (ifStatus != "idle" && ifStatus != "done") || ifStatus == "idle" && t.Status != "idle" {
+		return 0, hc.ErrNotSent
+	}
+	f.sends = append(f.sends, sentText{address, text, ifStatus})
+	if f.sendErr != nil {
+		return 0, f.sendErr
+	}
+	t.Status = "working" // hc counts finished turns: the agent's turn ends when the test calls agentIdle
+	return t.Turn, nil
+}
+
+func (f *fakeHC) sent() []sentText {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sends)
 }
 
 func (f *fakeHC) Info(context.Context) (hc.ServerInfo, error) {

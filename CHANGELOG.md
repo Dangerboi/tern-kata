@@ -29,6 +29,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - An agent that shows no work within 2 minutes is stopped and its attempt recorded failed with the reason `agent_not_started`; a timeout interrupts the terminal and kills it after 10 seconds.
   - New hold reasons cover what only a terminal can do: `needs_human`, `no_result`, `no_activity`, `agent_error`, `agent_lost`, `occupant_changed`, `launch_ambiguous` and `timeout`; the Runs Page and the worker widget show them in words, such as Needs a person and Timeout not confirmed.
   - Secrets reach the agent through a private file, never its command line. Command steps still run through `sh -c`, and hc profiles are refused on Windows.
+- A prompt job can wake an agent that is already running instead of starting one: `options.persistent_agent` names it, and the run's prompt goes to that agent, which reports with `tern-kata worker report`.
+  - With an hc profile the agent is the terminal you label `tern-kata.agent=<name>` (`hc label <terminal> tern-kata.agent=<name>`); with an omp profile it is the agent a Pane started on the job's Issue whose `agent.toml` name matches, reached through its Agent address.
+  - The job needs a prompt, `overlap` `forbid`, a `catchup` other than `all` and an existing Issue; otherwise the worker sets it aside and says why.
+  - The worker waits while the agent is busy or another job is waking it, sends once, and never stops the agent. A run that could not deliver before its timeout fails with the reason `not_delivered`; a send that may have arrived is held `wake_uncertain` and can only be abandoned. The Runs Page and the worker widget show them as Not delivered and Wake not confirmed.
+  - `worker status` names the woken agent, and warns when the run's actor is neither an omp agent's own actor nor one of its `message_from`, so the agent may ignore the wake.
 
 #### Command line
 

@@ -228,18 +228,20 @@ func (d *Daemon) Project(t *testing.T, name string) worker.Project {
 
 // Job describes a prompt job to create. Zero values give an enabled manual-trigger job with a per-run Issue.
 type Job struct {
-	Name        string
-	Prompt      string
-	Workflow    string
-	Profile     string
-	Adapter     string
-	Conditions  map[string]any
-	Checkout    string
-	IssueTitle  string
-	ExistingUID string // an Issue the job reports to, instead of a per-run Issue
-	Overlap     string
-	Timeout     int64
-	Secrets     map[string]string
+	Name     string
+	Prompt   string
+	Workflow string
+	Profile  string
+	Adapter  string
+	// PersistentAgent is options.persistent_agent: the name of a running agent to wake instead of starting one.
+	PersistentAgent string
+	Conditions      map[string]any
+	Checkout        string
+	IssueTitle      string
+	ExistingUID     string // an Issue the job reports to, instead of a per-run Issue
+	Overlap         string
+	Timeout         int64
+	Secrets         map[string]string
 	// Trigger defaults to manual.
 	Trigger cronjob.Trigger
 	// Catchup defaults to skip; GraceSeconds to 60.
@@ -297,7 +299,7 @@ func (j Job) definition() g.CronJobDefinition {
 	if j.Workflow != "" {
 		def.Action = g.Action{Kind: "execute", WorkflowUID: &j.Workflow}
 	}
-	for key, value := range map[string]string{"profile": j.Profile, "adapter": j.Adapter} {
+	for key, value := range map[string]string{"profile": j.Profile, "adapter": j.Adapter, "persistent_agent": j.PersistentAgent} {
 		if value == "" {
 			continue
 		}
@@ -400,6 +402,17 @@ func (d *Daemon) patchIssueDate(t *testing.T, p worker.Project, issueUID, field 
 		PathParams: &g.PatchIssueMetadataPath{ProjectID: p.ID, Ref: issueUID}, Body: &g.PatchIssueMetadataBody{Actor: &actor, Patch: map[string]any{field: value}},
 	}); err != nil {
 		t.Fatalf("setting %s of %s: %v", field, issueUID, err)
+	}
+}
+
+// PatchIssueMetadata writes patch into the Issue's metadata as a person's command would; a nil value removes its key.
+func (d *Daemon) PatchIssueMetadata(t *testing.T, p worker.Project, issueUID string, patch map[string]any) {
+	t.Helper()
+	actor := "tester"
+	if _, err := d.Client.PatchIssueMetadataWithResponse(context.Background(), &g.PatchIssueMetadataRequestOptions{
+		PathParams: &g.PatchIssueMetadataPath{ProjectID: p.ID, Ref: issueUID}, Body: &g.PatchIssueMetadataBody{Actor: &actor, Patch: patch},
+	}); err != nil {
+		t.Fatalf("patching the metadata of %s: %v", issueUID, err)
 	}
 }
 

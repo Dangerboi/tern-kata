@@ -23,6 +23,8 @@ import (
 //	markLaunching                from admitted
 //	markStarted                  from launching
 //	markExited                   from started
+//	markLaunchingWake            from admitted
+//	markWakeDelivered, abortWake from launching
 //	markLaunchingHC              from admitted
 //	markHCStarted                from launching
 //	abortHCLaunch                from launching
@@ -88,7 +90,42 @@ func (j *Journal) markLaunching() error {
 		return errRunCancelled
 	}
 	j.Phase = PhaseLaunching
-	j.Launch, j.HC = nil, nil
+	j.Launch, j.HC, j.Wake = nil, nil, nil
+	return nil
+}
+
+// markLaunchingWake is markLaunching for a wake attempt: the binding of the target and the "sending" state are saved
+// before the prompt is delivered, so a worker that stops in between never sends it again (it holds wake_uncertain).
+func (j *Journal) markLaunchingWake(rec *WakeRecord) error {
+	if err := j.markLaunching(); err != nil {
+		return err
+	}
+	j.Wake = rec
+	return nil
+}
+
+// markWakeDelivered records that the prompt reached the target; the worker watches for the agent's result from here.
+func (j *Journal) markWakeDelivered(at time.Time, turn uint64) error {
+	if err := j.needs("be delivered", PhaseLaunching); err != nil {
+		return err
+	}
+	if j.Wake == nil {
+		return errors.New("a wake has no binding")
+	}
+	j.Phase = PhaseStarted
+	j.Wake.State, j.Wake.SentAt, j.Wake.Turn = wakeDelivered, at, turn
+	return nil
+}
+
+// abortWake returns a wake whose send provably typed nothing to admitted, so the run binds a target again.
+func (j *Journal) abortWake() error {
+	if err := j.needs("abort a wake", PhaseLaunching); err != nil {
+		return err
+	}
+	if j.Wake == nil || j.Wake.State != wakeSending {
+		return errors.New("a wake that was not being sent cannot be aborted")
+	}
+	j.Phase, j.Wake = PhaseAdmitted, nil
 	return nil
 }
 
@@ -329,6 +366,7 @@ func (l lifecycle) acceptResume(j *Journal, t resumeTerms) error {
 		j.Steps[i].StderrTail = "" // the resumed attempt writes its own
 	}
 	j.Outcome, j.Exit, j.Result, j.Intents = nil, nil, nil, nil
+	j.Wake = nil   // the resumed attempt binds again
 	j.Cancel = nil // a cancel set before the hold is answered by the person's resume
 	j.Phase = PhaseResuming
 	return nil

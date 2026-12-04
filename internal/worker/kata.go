@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
 	"golang.org/x/mod/semver"
@@ -451,6 +453,59 @@ func (k *Kata) Notify(ctx context.Context, projectID int64, actor, issueUID, rec
 		return k.c.PatchIssueMetadataWithResponse(ctx, &g.PatchIssueMetadataRequestOptions{
 			PathParams: &g.PatchIssueMetadataPath{ProjectID: projectID, Ref: issueUID},
 			Body:       &g.PatchIssueMetadataBody{Actor: &actor, Patch: map[string]any{inboxSlot(recipient): value}},
+		})
+	})
+	return apiError(err)
+}
+
+// ErrSlotHeld is a guarded inbox write that found the recipient's slot already holding a request: nothing was written.
+var ErrSlotHeld = errors.New("the inbox slot already holds a request")
+
+const guardFailed = "metadata_guard_failed"
+
+// NotifyIfAbsent is Notify guarded on the recipient's slot holding nothing, as a person's message to an agent is: a
+// request another actor wrote since the slot was read is never overwritten (ErrSlotHeld, nothing written). The request
+// carries no teammate, so the agent reads it as the sender's own message and not as one from a peer agent.
+func (k *Kata) NotifyIfAbsent(ctx context.Context, projectID int64, actor, issueUID, recipient, message string) error {
+	key := inboxSlot(recipient)
+	err := k.patchSlot(ctx, projectID, actor, issueUID, key, map[string]any{"from": actor, "message": message},
+		runtime.NewEitherFromB[g.MetadataPatchGuard_OneOf_0, g.MetadataPatchGuard_OneOf_1](g.MetadataPatchGuard_OneOf_1{Key: key, IfAbsent: g.True}))
+	if e, ok := errors.AsType[*APIError](err); ok && e.Code == guardFailed {
+		return ErrSlotHeld
+	}
+	return err
+}
+
+// ClearInboxRequest removes the recipient's inbox request while it is still the one from from with message: a request
+// that is gone, or a newer one, is left alone.
+func (k *Kata) ClearInboxRequest(ctx context.Context, projectID int64, actor, issueUID, recipient, from, message string) error {
+	issue, err := k.ShowIssue(ctx, projectID, issueUID)
+	if err != nil {
+		return err
+	}
+	key := inboxSlot(recipient)
+	slot, _ := issue.Metadata[key].(map[string]any)
+	if f, _ := slot["from"].(string); slot == nil || f != from || slot["message"] != message {
+		return nil
+	}
+	raw, err := json.Marshal(slot)
+	if err != nil {
+		return err
+	}
+	err = k.patchSlot(ctx, projectID, actor, issueUID, key, nil,
+		runtime.NewEitherFromA[g.MetadataPatchGuard_OneOf_0, g.MetadataPatchGuard_OneOf_1](g.MetadataPatchGuard_OneOf_0{Key: key, IfValue: string(raw)}))
+	if e, ok := errors.AsType[*APIError](err); ok && e.Code == guardFailed {
+		return nil
+	}
+	return err
+}
+
+func (k *Kata) patchSlot(ctx context.Context, projectID int64, actor, issueUID, key string, value any, guard runtime.Either[g.MetadataPatchGuard_OneOf_0, g.MetadataPatchGuard_OneOf_1]) error {
+	_, err := call(ctx, k, false, func(ctx context.Context) (*g.PatchIssueMetadataResp, error) {
+		return k.c.PatchIssueMetadataWithResponse(ctx, &g.PatchIssueMetadataRequestOptions{
+			PathParams: &g.PatchIssueMetadataPath{ProjectID: projectID, Ref: issueUID},
+			Body: &g.PatchIssueMetadataBody{Actor: &actor, Patch: map[string]any{key: value},
+				Guard: &g.MetadataPatchGuard{MetadataPatchGuard_OneOf: &g.MetadataPatchGuard_OneOf{Either: guard}}},
 		})
 	})
 	return apiError(err)

@@ -95,6 +95,10 @@ type RunStatus struct {
 	// Terminal is the hc address of the terminal a running or held hc run's agent is in, empty for any other run:
 	// `hc attach <address>` watches it. TerminalSession is the hc session it lives in.
 	Terminal, TerminalSession string
+
+	// Wake names the agent a running or held wake run delivered its prompt to, or is waiting to deliver it to; WakeNote is
+	// a warning about it: the agent acts only on messages from its own actor, and this run's actor is another.
+	Wake, WakeNote string
 }
 
 func (w *Worker) Status() Status {
@@ -193,6 +197,18 @@ func runStatus(j *Journal) RunStatus {
 	r.Unrecorded = j.outputLoss()
 	if h := j.HC; h != nil && h.Address != "" && (j.held() || j.Outcome == nil) {
 		r.Terminal, r.TerminalSession = h.Address, h.Session
+	}
+	if j.PersistentAgent != "" && (j.held() || j.Outcome == nil) {
+		r.Wake = fmt.Sprintf("waiting to wake agent %q", j.PersistentAgent)
+		if rec := j.Wake; rec != nil {
+			r.Wake = "woke " + rec.words()
+			if rec.State == wakeSending && !j.held() {
+				r.Wake = "sending the prompt to " + rec.words()
+			}
+			if rec.AgentActor != "" && rec.AgentActor != j.Actor && !slices.Contains(rec.AgentFrom, j.Actor) {
+				r.WakeNote = fmt.Sprintf("the agent acts only on messages from its own actor %s, or from the actors in its message_from when kata's identity mode is on; this run's actor is %s, so it may ignore the wake", rec.AgentActor, j.Actor)
+			}
+		}
 	}
 	return r
 }
@@ -296,6 +312,12 @@ func (s Status) String() string {
 		b.WriteString("\n")
 		if r.Terminal != "" {
 			fmt.Fprintf(&b, "    terminal: %s  (%s)\n", r.Terminal, hcAttachCommand(r.TerminalSession, r.Terminal))
+		}
+		if r.Wake != "" {
+			fmt.Fprintf(&b, "    %s\n", r.Wake)
+		}
+		if r.WakeNote != "" {
+			fmt.Fprintf(&b, "    warning: %s\n", r.WakeNote)
 		}
 		if r.Held {
 			fmt.Fprintf(&b, "    %s\n", r.Detail)

@@ -102,6 +102,8 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			err = w.launch(ctx, j)
 		case driveWatch:
 			err = w.watchHC(ctx, j)
+		case driveWake:
+			err = w.watchWake(ctx, j.RunUID)
 		case driveReport:
 			err = w.report(ctx, ps, j)
 		case driveNone:
@@ -370,13 +372,10 @@ func (w *Worker) failAttempt(j *Journal, reason string) error {
 	return w.endAttempt(j, j.withCarried(&Outcome{Status: cronjob.RunFailed, Summary: reason}))
 }
 
-func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) error {
-	secrets, err := w.secrets(j)
-	if err != nil {
-		return w.hold(j, HoldSecretUnavailable, err.Error())
-	}
-	attempt, resumeID := j.attempt(), ""
-	in := PromptInput{
+// promptInput is what the attempt's prompt is built from, and the session a resumed attempt asks omp to continue.
+func (w *Worker) promptInput(ctx context.Context, j *Journal, sp attemptSpec) (in PromptInput, resumeID string) {
+	attempt := j.attempt()
+	in = PromptInput{
 		Actor: j.Actor, IssueRef: j.Issue.Ref, IssueTitle: j.Issue.Title, IssueBody: j.Issue.Body, ExistingIssue: j.Issue.Existing,
 		JobName: j.JobName, RunUID: j.RunUID, Occurrence: OccurrenceKey(j.Occurrence), Task: sp.task, Attempt: attempt, NewCommits: j.NewCommits,
 	}
@@ -393,6 +392,18 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	if version, err := w.opt.Kata.Ping(ctx); err == nil {
 		in.Guide = guideDaemon(version)
 	}
+	return in, resumeID
+}
+
+func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) error {
+	if j.PersistentAgent != "" {
+		return w.runWake(ctx, j, sp)
+	}
+	secrets, err := w.secrets(j)
+	if err != nil {
+		return w.hold(j, HoldSecretUnavailable, err.Error())
+	}
+	in, resumeID := w.promptInput(ctx, j, sp)
 	var self string // the tern-kata binary an hc agent reports its result through
 	if sp.profile.isHC() {
 		if self, err = os.Executable(); err != nil {

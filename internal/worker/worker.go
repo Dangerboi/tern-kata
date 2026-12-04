@@ -59,6 +59,8 @@ type Worker struct {
 	halted   atomic.Bool            // set when a test hook killed the worker: no run work happens after it
 	scanErr  atomic.Pointer[string] // the last journal scan error retryPending logged, so an unchanged one is logged once
 	mu       sync.Mutex             // guards every projectState field
+	// wakeMu makes the check that no other run holds a wake target and the save that binds it one step.
+	wakeMu   sync.Mutex
 	projects []*projectState
 	runs     sync.WaitGroup
 	// starting limits how many Projects resolve and recover at the same time (ADR-0004).

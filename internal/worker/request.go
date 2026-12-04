@@ -220,6 +220,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 	var profileName, checkout string
 	var profile Profile
 	var timeout time.Duration
+	var persistentAgent string
 	if d.Action.Kind == cronjob.ActionNotify {
 		var err error
 		if notify, issuePolicy, err = notifyPlan(job); err != nil {
@@ -228,6 +229,10 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 	} else {
 		if why := job.ActionProblem(); why != "" {
 			return nil, false, fmt.Errorf("job %q %s", job.Name, why)
+		}
+		var why string
+		if persistentAgent, why = wakeProblem(job); why != "" {
+			return nil, false, fmt.Errorf("job %q: %s", job.Name, why)
 		}
 		issuePolicy = *d.Issue
 		profileName = profileOf(d)
@@ -342,7 +347,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 		Version: 1, RunUID: uid, JournalID: newJournalID(), Executor: w.opt.Config.Executor, Actor: ps.actor, Generation: generation,
 		ProjectUID: ps.project.UID, ProjectID: ps.project.ID, ProjectName: ps.project.Name,
 		JobUID: job.UID, JobName: job.Name, DefinitionEventUID: job.DefinitionEventUID, Prompt: d.Action.Prompt, IssuePolicy: issuePolicy, Notify: notify, Workflow: workflow,
-		SecretRefs: d.SecretRefs, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second),
+		SecretRefs: d.SecretRefs, PersistentAgent: persistentAgent, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second),
 		OccurrenceKey: occurrenceKey, Occurrence: occurrence.UTC(), Manual: manual, StartCommit: startCommit, NewCommits: newCommitList,
 		Steps:     stepsFor(workflow),
 		ExpiresAt: workflowExpiry(workflow, w.clock.Now().UTC(), timeout),

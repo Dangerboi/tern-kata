@@ -105,6 +105,9 @@ func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfE
 			return fmt.Sprintf("it names checkout %q, which is not available to Project %s in worker.toml", key, pc.Name), false
 		}
 	}
+	if _, why := wakeProblem(job); why != "" {
+		return why, false
+	}
 	for env, name := range d.SecretRefs {
 		switch _, ok := cfg.Secrets[name]; {
 		case reservedEnvName(env, envname.CaseInsensitive):

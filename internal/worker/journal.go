@@ -60,6 +60,9 @@ const (
 	HoldLaunchAmbiguous = "launch_ambiguous"
 	HoldNeedsHuman      = "needs_human"
 	HoldTimeout         = "timeout"
+	// HoldWakeUncertain is a wake whose delivery may or may not have happened: the worker never sends the same attempt
+	// again, so only abandon is offered.
+	HoldWakeUncertain = "wake_uncertain"
 )
 
 type IntentKind string
@@ -147,6 +150,12 @@ type Journal struct {
 	// HC is the hc terminal of the current attempt when its profile is of kind "hc": saved with a nonce before the
 	// terminal is started, so a restart finds it again. Launch stays nil for such an attempt.
 	HC *HCRecord `json:"hc,omitempty"`
+
+	// PersistentAgent is the job's options.persistent_agent as it was when the run was prepared: the name of an agent
+	// that is already running, which the run's prompt goes to instead of starting one. Wake is the target and delivery
+	// of the current attempt, saved before the prompt is sent.
+	PersistentAgent string      `json:"persistent_agent,omitempty"`
+	Wake            *WakeRecord `json:"wake,omitempty"`
 
 	Exit    *ExitRecord  `json:"exit,omitempty"`
 	Result  *AgentResult `json:"result,omitempty"`
@@ -321,6 +330,8 @@ type Store struct {
 	// closing holds, per job, the runs that close its overlap gate; seen is every run the index has a state for.
 	closing map[string]map[string]struct{}
 	seen    map[string]struct{}
+	// wakers holds, per wake target, the runs that have bound it and still hold it (Journal.wakeTarget).
+	wakers map[string]map[string]struct{}
 }
 
 func gateKey(projectUID, jobUID string) string { return projectUID + "/" + jobUID }
@@ -335,8 +346,10 @@ func (s *Store) noteGateLocked(j *Journal) {
 	if s.seen == nil {
 		s.seen = map[string]struct{}{}
 		s.closing = map[string]map[string]struct{}{}
+		s.wakers = map[string]map[string]struct{}{}
 	}
 	s.seen[j.RunUID] = struct{}{}
+	s.noteWakerLocked(j)
 	key := gateKey(j.ProjectUID, j.JobUID)
 	if j.closesGate() {
 		if s.closing[key] == nil {
@@ -351,6 +364,40 @@ func (s *Store) noteGateLocked(j *Journal) {
 			delete(s.closing, key)
 		}
 	}
+}
+
+// noteWakerLocked keeps the wake-target index of j: the run holds its target while it has bound it and is neither
+// settled nor held for another reason than an uncertain delivery.
+func (s *Store) noteWakerLocked(j *Journal) {
+	target := j.wakeTarget()
+	for key, set := range s.wakers {
+		if key != target {
+			delete(set, j.RunUID)
+			if len(set) == 0 {
+				delete(s.wakers, key)
+			}
+		}
+	}
+	if target == "" {
+		return
+	}
+	if s.wakers[target] == nil {
+		s.wakers[target] = map[string]struct{}{}
+	}
+	s.wakers[target][j.RunUID] = struct{}{}
+}
+
+// TargetHolder names a run other than except that holds the wake target, empty when none does. It reads no file.
+func (s *Store) TargetHolder(target, except string) string {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	var first string
+	for uid := range s.wakers[target] {
+		if uid != except && (first == "" || uid < first) {
+			first = uid
+		}
+	}
+	return first
 }
 
 // SeedGates adds journals read from disk to the overlap index. A run the index already knows keeps its state: a save
@@ -630,6 +677,12 @@ func (s *Store) dropFromGates(uid string) {
 		delete(set, uid)
 		if len(set) == 0 {
 			delete(s.closing, key)
+		}
+	}
+	for key, set := range s.wakers {
+		delete(set, uid)
+		if len(set) == 0 {
+			delete(s.wakers, key)
 		}
 	}
 }
