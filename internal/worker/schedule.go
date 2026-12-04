@@ -555,7 +555,7 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 	if !slices.Equal(keep, st.pending) {
 		st.pending, changed = keep, true
 	}
-	if groups := s.dropGroups(job, waited, parkedBefore, dropped, truncated, firstTruncated, lastTruncated, firstClipped, clipped); len(groups) > 0 {
+	if groups := s.dropGroups(job, waited, parkedBefore, keep, dropped, truncated, firstTruncated, lastTruncated, firstClipped, clipped); len(groups) > 0 {
 		if err := s.reportDrops(job, groups, st.checkpoint()); err != nil {
 			s.log("the report of the occurrences job %s dropped cannot be saved: %v", job.Name, err)
 		}
@@ -569,8 +569,10 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 // dropGroups sorts what a plan of job dropped by why, for its dropped reports (ADR-0020): an occurrence that was
 // already waiting while the job's own run held its overlap gate is overlap_skipped, every other one catchup_missed,
 // including the truncated ones the scan discarded before selection (all older than any it kept). None for a schedule
-// that reports nothing, or for a job set aside, whose unsupported report already says why nothing runs.
-func (s *projectSchedule) dropGroups(job cronjob.Job, waited, parkedBefore, dropped []time.Time, truncated int, firstTruncated, lastTruncated, firstClipped, clipped time.Time) []dropGroup {
+// that reports nothing, or for a job set aside, whose unsupported report already says why nothing runs. A dropped
+// occurrence that waited on a parked Issue is not reported when keep holds a newer one that takes over the wait, unless
+// the job catches up all: then every occurrence runs on its own, and one dropped is one lost.
+func (s *projectSchedule) dropGroups(job cronjob.Job, waited, parkedBefore, keep, dropped []time.Time, truncated int, firstTruncated, lastTruncated, firstClipped, clipped time.Time) []dropGroup {
 	if s.reportDrops == nil || len(dropped)+truncated == 0 && clipped.IsZero() || s.setAside != nil && s.setAside(job.UID) {
 		return nil
 	}
@@ -578,7 +580,7 @@ func (s *projectSchedule) dropGroups(job cronjob.Job, waited, parkedBefore, drop
 	overlap := dropGroup{reason: reasonOverlapSkipped}
 	catchup := dropGroup{reason: reasonCatchupMissed, count: truncated, first: firstTruncated, last: lastTruncated, firstClipped: firstClipped, clipped: clipped}
 	for _, at := range dropped {
-		if slices.ContainsFunc(parkedBefore, at.Equal) {
+		if job.Definition.Catchup != "all" && slices.ContainsFunc(parkedBefore, at.Equal) && slices.ContainsFunc(keep, at.Before) {
 			continue // a wait for the job's Issue replaced by a newer occurrence: the wait still runs once, nothing was missed
 		}
 		g := &catchup

@@ -150,6 +150,9 @@ type Journal struct {
 	Attempt int `json:"attempt,omitempty"`
 	// Resume describes the latest accepted resume; nil for a run never resumed.
 	Resume *ResumeRecord `json:"resume,omitempty"`
+	// HeldRecipient is who the run's hold request went to, kept when a resume or an abandon resets the intents, so the
+	// request is cleared from that slot even if the Issue changed owner during the hold.
+	HeldRecipient string `json:"held_recipient,omitempty"`
 
 	Launch *LaunchRecord `json:"launch,omitempty"`
 
@@ -793,4 +796,13 @@ func (s *Store) forgetGate(uid string) {
 	s.gateMu.Lock()
 	defer s.gateMu.Unlock()
 	delete(s.seen, uid)
+}
+
+// rememberHeldRecipient saves who the hold's request went to before the intents are reset.
+func (j *Journal) rememberHeldRecipient() {
+	for _, it := range j.Intents {
+		if it.Kind == IntentNotify && it.Recipient != "" {
+			j.HeldRecipient = it.Recipient
+		}
+	}
 }

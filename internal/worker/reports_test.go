@@ -197,3 +197,46 @@ func TestAParkedOccurrenceReplacedByANewerOneIsNotReportedAsMissed(t *testing.T)
 		t.Fatalf("occurrences that only replaced a parked one were reported: %+v", drops.groups)
 	}
 }
+
+func TestAParkedOccurrenceThatAgesOutOfTheCatchupWindowIsReported(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	job := pausedHourlyJob(created, "skip")
+	job.Definition.Trigger = cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 30 * 86400}
+	drops := &dropRecorder{after: map[string]checkpoint{}}
+	gate := false
+	s := reportingSchedule(&memCheckpoints{saved: map[string]checkpoint{}}, drops, &gate)
+
+	s.planAll([]cronjob.Job{job}, nil, created)
+	s.planAll([]cronjob.Job{job}, nil, created.Add(30*24*time.Hour))
+	s.jobs[job.UID].parked = append([]time.Time(nil), s.jobs[job.UID].pending...)
+	if len(s.jobs[job.UID].parked) != 1 {
+		t.Fatalf("pending %v, want the occurrence waiting on the parked Issue", s.jobs[job.UID].pending)
+	}
+	s.planAll([]cronjob.Job{job}, nil, created.Add(38*24*time.Hour))
+	if len(drops.groups) != 1 || drops.groups[0].reason != reasonCatchupMissed || drops.groups[0].count != 1 {
+		t.Fatalf("groups %+v, want one catchup_missed report of the occurrence that aged out", drops.groups)
+	}
+}
+
+func TestParkedOccurrencesOverflowingACatchupAllBacklogAreReported(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	job := pausedHourlyJob(created, "all")
+	drops := &dropRecorder{after: map[string]checkpoint{}}
+	gate := false
+	s := reportingSchedule(&memCheckpoints{saved: map[string]checkpoint{}}, drops, &gate)
+
+	s.planAll([]cronjob.Job{job}, nil, created)
+	for h := 1; h <= 105; h++ {
+		s.planAll([]cronjob.Job{job}, nil, created.Add(time.Duration(h)*time.Hour))
+		s.jobs[job.UID].parked = append([]time.Time(nil), s.jobs[job.UID].pending...)
+	}
+	n := 0
+	for _, g := range drops.groups {
+		if g.reason == reasonCatchupMissed {
+			n += g.count
+		}
+	}
+	if n != 5 {
+		t.Fatalf("%d occurrences reported missed (%+v), want the 5 that overflowed the backlog", n, drops.groups)
+	}
+}

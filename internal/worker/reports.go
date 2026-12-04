@@ -264,7 +264,8 @@ func (w *Worker) reportsOf(ps *projectState) *reportStore {
 // cannot hold up the rest. A report kata takes, or already holds as sent, is done; one kata refuses is refused, kept
 // and listed by `worker status`, and never sent again. Any other failure leaves it pending and ends the pass: kata is
 // most likely out of reach. A done dropped report is removed once its checkpoint is long saved, after the run journals'
-// retention; a done unsupported report stays, since it is what stops the same report being made again.
+// retention; a done unsupported report is removed once its job is no longer set aside, so a cause that comes back is
+// reported again.
 func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	store := w.reportsOf(ps)
 	now := w.clock.Now()

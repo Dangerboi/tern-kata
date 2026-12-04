@@ -3,6 +3,8 @@ package worker_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -197,4 +199,51 @@ func TestAStillHeldRunsRequestIsNotReplacedByAnotherRunsFailure(t *testing.T) {
 	if _, m, _ := h.kata.InboxRequest(t, h.proj, issueUID, "carol"); !strings.HasPrefix(m, "Run "+uid+" ") || !strings.Contains(m, "is held") {
 		t.Fatalf("carol's request is %q, want the still-held run's", m)
 	}
+}
+
+func TestAnAbandonedRunsLeftoverRequestWhoseJournalRetentionRemovedDoesNotBlockANewFailure(t *testing.T) {
+	h := newHarness(t, "--stub-fail-when", "BREAK")
+	r, uid, issueUID := heldOnExistingIssue(t, h)
+	workerActor, _, _ := h.kata.InboxRequest(t, h.proj, issueUID, "carol")
+	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
+		t.Fatalf("abandon: %q", resp.Error)
+	}
+	h.eventually("the run to settle", func() bool { s, ok := h.runStatus(r, uid); return ok && !s.Held && s.Pending == "" })
+	h.eventually("the held request to be cleared", func() bool {
+		_, _, ok := h.kata.InboxRequest(t, h.proj, issueUID, "carol")
+		return !ok
+	})
+	if err := h.kata.Kata.Notify(context.Background(), h.proj.ID, workerActor, issueUID, "carol", "", "Run "+uid+" is held. Resume it."); err != nil {
+		t.Fatal(err)
+	}
+	// settled and free: the worker writes nothing more into the run folder, so the removal cannot race it
+	h.journalSettled(uid)
+	h.eventually("the run's slot to be free", func() bool { return r.w.Status().Projects[0].InUse == 0 })
+	if err := os.RemoveAll(filepath.Join(h.dirs.Runs(), uid)); err != nil {
+		t.Fatal(err)
+	}
+
+	failing := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "failing", Prompt: "BREAK it.", ExistingUID: issueUID, Checkout: "repo"})
+	if resp := h.ask(worker.Request{Op: "run", Job: failing.UID}); !resp.OK {
+		t.Fatalf("run: %q", resp.Error)
+	}
+	h.eventually("carol to be told of the failure", func() bool {
+		_, m, _ := h.kata.InboxRequest(t, h.proj, issueUID, "carol")
+		return strings.Contains(m, "failed")
+	})
+}
+
+func TestAHeldRequestIsClearedFromTheOwnerItWentToWhenTheIssueChangedOwnerDuringTheHold(t *testing.T) {
+	h := newHarness(t, "--stub-text", "All done.")
+	r, uid, issueUID := heldOnExistingIssue(t, h)
+	h.kata.EditIssue(t, h.proj, issueUID, "", "dave")
+
+	if resp := h.ask(worker.Request{Op: "resume", Run: uid}); !resp.OK {
+		t.Fatalf("resume: %q", resp.Error)
+	}
+	h.eventually("the run to settle", func() bool { s, ok := h.runStatus(r, uid); return ok && s.State == "succeeded" && s.Pending == "" })
+	h.eventually("carol's held request to be cleared", func() bool {
+		_, _, ok := h.kata.InboxRequest(t, h.proj, issueUID, "carol")
+		return !ok
+	})
 }

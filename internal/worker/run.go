@@ -811,7 +811,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	}
 	if heldBefore := j.attempt() > 1 || j.Outcome.Status == cronjob.RunCancelled; heldBefore && !slices.ContainsFunc(intents, func(it Intent) bool { return it.Kind == IntentNotify }) {
 		// the run's hold put a request in the owner's slot; this outcome sends none to replace it, so the hold's goes
-		intents = append(intents, Intent{Kind: IntentClearNotify})
+		intents = append(intents, Intent{Kind: IntentClearNotify, Recipient: j.HeldRecipient})
 	}
 	return intents, nil
 }
@@ -967,7 +967,7 @@ func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, messa
 	}
 	var werr error
 	if from, text, ok := issue.InboxRequest(recipient); ok {
-		if from != j.Actor || !(strings.HasPrefix(text, "Run "+j.RunUID+" ") || w.staleRunRequest(text)) {
+		if from != j.Actor || !(strings.HasPrefix(text, "Run "+j.RunUID+" ") || w.staleRunRequest(ctx, j.ProjectID, text)) {
 			w.opt.Log("run %s: %s already has a request on %s; the notice was not sent over it", j.RunUID, recipient, j.Issue.Ref)
 			return nil
 		}
@@ -987,7 +987,7 @@ func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, messa
 
 // staleRunRequest reports whether text is a "Run <uid> " request of another run this worker has settled and not held:
 // the run is over, so nothing will clear its request (an older worker never did), and it must not block new ones.
-func (w *Worker) staleRunRequest(text string) bool {
+func (w *Worker) staleRunRequest(ctx context.Context, projectID int64, text string) bool {
 	rest, ok := strings.CutPrefix(text, "Run ")
 	if !ok {
 		return false
@@ -997,6 +997,19 @@ func (w *Worker) staleRunRequest(text string) bool {
 		return false
 	}
 	other, err := w.store.Load(uid)
+	if errors.Is(err, ErrNoJournal) {
+		// retention removes only finished runs' journals, so a run with none is over; kata's record decides for a run
+		// that was another machine's or was quarantined
+		run, serr := w.opt.Kata.ShowRun(ctx, projectID, uid)
+		if serr != nil {
+			return false
+		}
+		switch run.Status {
+		case cronjob.RunSucceeded, cronjob.RunFailed, cronjob.RunCancelled:
+			return true
+		}
+		return run.ExecutorLabel == w.opt.Config.Executor
+	}
 	return err == nil && other.settled() && !other.held()
 }
 

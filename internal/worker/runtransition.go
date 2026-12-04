@@ -367,6 +367,7 @@ func (l lifecycle) acceptResume(j *Journal, t resumeTerms) error {
 	if i := j.activeStep(); i >= 0 {
 		j.Steps[i].StderrTail = "" // the resumed attempt writes its own
 	}
+	j.rememberHeldRecipient()
 	j.Outcome, j.Exit, j.Result, j.Intents = nil, nil, nil, nil
 	j.Wake = nil   // the resumed attempt binds again
 	j.Cancel = nil // a cancel set before the hold is answered by the person's resume
@@ -386,6 +387,7 @@ func (l lifecycle) abandon(j *Journal, by string, at time.Time) error {
 	beforeAdmission := j.holdClass() == holdBeforeAdmission
 	held := j.Outcome
 	j.Outcome = &Outcome{Status: cronjob.RunCancelled, Summary: fmt.Sprintf("abandoned by %s (was held: %s)", by, held.holdLine()), At: at, CostUSD: held.CostUSD}
+	j.rememberHeldRecipient()
 	j.Intents = nil
 	j.Phase = PhaseFinished
 	if beforeAdmission {
