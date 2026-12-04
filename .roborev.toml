@@ -7,4 +7,5 @@ Terms follow GLOSSARY.md. A UI change that renames or removes an id, class or
 text must update every smoke step naming it. User-visible changes add a line
 under ## [Unreleased] in CHANGELOG.md. Don't flag same-user filesystem access
 or trusted kata data as injection.
+When .agents/REVIEW.md exists, read it and apply its cases.
 """
