@@ -27,7 +27,7 @@ func TestReadRunStatus(t *testing.T) {
 	}
 }
 
-func TestOnlyASucceededRunWithAClosedGateShowsAsSkipped(t *testing.T) {
+func TestOnlyASucceededRunWhoseStepSkipExitedShowsAsSkipped(t *testing.T) {
 	cases := []struct {
 		status  cronjob.RunStatus
 		summary string

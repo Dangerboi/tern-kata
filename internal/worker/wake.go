@@ -501,7 +501,7 @@ func (w *Worker) stepHCWake(ctx context.Context, j *Journal, r *WakeRecord, now 
 		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
 			return w.wakeSettle(j, result)
 		}
-		return w.holdAttempt(j, HoldTimeout, deadlineDetail(r))
+		return w.holdAttempt(j, HoldTimeout, wakeDeadlineDetail(r))
 	}
 	info, err := w.hcli.Info(ctx)
 	if err != nil {
@@ -546,7 +546,7 @@ func (w *Worker) stepOMPWake(ctx context.Context, j *Journal, r *WakeRecord, now
 		return w.wakeSettle(j, result)
 	}
 	if !now.Before(r.Deadline) {
-		return w.holdAttempt(j, HoldTimeout, deadlineDetail(r))
+		return w.holdAttempt(j, HoldTimeout, wakeDeadlineDetail(r))
 	}
 	issue, err := w.opt.Kata.ShowIssue(ctx, j.ProjectID, j.Issue.UID)
 	if err != nil {
@@ -586,7 +586,7 @@ func (w *Worker) resultWrittenBefore(j *Journal, t time.Time) bool {
 	return err == nil && info.ModTime().Before(t)
 }
 
-// deadlineDetail is the hold detail for a wake whose run deadline passed before the agent reported.
-func deadlineDetail(r *WakeRecord) string {
+// wakeDeadlineDetail is the hold detail for a wake whose run deadline passed before the agent reported.
+func wakeDeadlineDetail(r *WakeRecord) string {
 	return fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words())
 }

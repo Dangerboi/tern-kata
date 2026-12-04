@@ -71,7 +71,7 @@ const (
 	IntentComment IntentKind = "comment"
 	IntentLabel   IntentKind = "label"
 	IntentFinal   IntentKind = "final-observation"
-	// IntentClose closes the run's own Issue when a gate closed: nothing was done, so there is nothing to review.
+	// IntentClose closes the run's own Issue when a command step exited with its skip exit: nothing was done, so there is nothing to review.
 	IntentClose IntentKind = "close"
 	// IntentNotify is the Attention request a held run, or a succeeded run that left its Issue open, owes the Issue's owner
 	// or author (ADR-0005, ADR-0009). Its Recipient is read

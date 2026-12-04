@@ -159,7 +159,7 @@ func (j *Journal) markHCStarted(t hc.Terminal) error {
 	}
 	j.Phase = PhaseStarted
 	j.HC.Address, j.HC.CreatedMs, j.HC.PID = t.Address, t.CreatedMs, t.PID
-	j.HC.TaskStarted = t.Status == "working" || t.Turn > 0
+	j.HC.TaskStarted = t.Status == hc.StatusWorking || t.Turn > 0
 	return nil
 }
 
@@ -257,8 +257,8 @@ func (j *Journal) concludeStep(outcome *Outcome, at time.Time) error {
 	r.addUsage(outcome)
 	timedOut := j.Exit != nil && j.Exit.TimedOut
 	switch {
-	case j.gateClosed():
-		r.State, r.LastFailure, r.Gate = StepSkipped, "", true
+	case j.skipExited():
+		r.State, r.LastFailure, r.SkipExited = StepSkipped, "", true
 	case outcome.Status == cronjob.RunSucceeded:
 		r.State, r.LastFailure = StepSucceeded, ""
 	case timedOut:
@@ -300,19 +300,19 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 	if err := j.needs("finish a workflow", PhaseAdmitted); err != nil {
 		return err
 	}
-	status, gate, prompted := cronjob.RunSucceeded, false, false
+	status, skipExited, prompted := cronjob.RunSucceeded, false, false
 	for i, r := range j.Steps {
 		switch {
 		case r.State == StepFailed:
 			status = cronjob.RunFailed
-		case r.Gate:
-			gate = true
+		case r.SkipExited:
+			skipExited = true
 		case r.State == StepSucceeded && stepKind(j, i) == cronjob.StepPrompt:
 			prompted = true // an independent prompt step did work: the run has something to review
 		}
 	}
 	var summary string
-	if status == cronjob.RunSucceeded && gate && !prompted {
+	if status == cronjob.RunSucceeded && skipExited && !prompted {
 		summary = cronjob.ReasonMessage(cronjob.ReasonGateClosed, workflowSummary(j, cronjob.RunSkipped))
 	} else {
 		summary = workflowSummary(j, status)

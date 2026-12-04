@@ -71,7 +71,7 @@ func TestClosingAnIssueSomebodyClosedMeanwhileCountsAsClosed(t *testing.T) {
 	h := newHarness(t)
 	issue := h.kata.Issue(t, h.proj, "Closed meanwhile")
 	h.kata.CloseIssue(t, h.proj, issue.UID)
-	msg := "The workflow's gate closed and no prompt step did any work, so nothing needed doing."
+	msg := "The workflow's skip exit ended it and no prompt step did any work, so nothing needed doing."
 	if err := h.kata.Kata.Close(context.Background(), h.proj.ID, "robot", issue.UID, "k-"+issue.UID, msg); err != nil {
 		t.Fatalf("closing an already closed Issue: %v", err)
 	}

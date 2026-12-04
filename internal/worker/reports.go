@@ -97,23 +97,24 @@ func (s *reportStore) addAll(items []namedReport) (int, error) {
 		if _, err := os.Stat(s.path(it.name)); err == nil {
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return 0, removeFiles(saved, err)
+			removeSavedReports(saved)
+			return 0, err
 		}
 		it.r.Version, it.r.State = 1, reportPending
 		saved = append(saved, s.path(it.name)) // before the save: a failed save may leave a partial file
 		if err := saveJSON(s.path(it.name), it.r); err != nil {
-			return 0, removeFiles(saved, err)
+			removeSavedReports(saved)
+			return 0, err
 		}
 	}
 	return len(saved), nil
 }
 
-// removeFiles deletes paths, best effort, and returns err so a failing caller can roll back and return in one line.
-func removeFiles(paths []string, err error) error {
+// removeSavedReports deletes the report files of a batch that failed part way, best effort.
+func removeSavedReports(paths []string) {
 	for _, p := range paths {
 		os.Remove(p)
 	}
-	return err
 }
 
 // due says a delivery pass must read the folder, and marks it read at now when it must.

@@ -70,9 +70,9 @@ const (
 	StatusError   = "error"
 )
 
-// Terminal is one terminal as `hc get --json` describes it. State is "live" or "finished"; Reason says how a finished
-// one ended ("exited", "killed", "signal"). Status comes from the agent status hc detects ("working", "idle",
-// "done", "blocked", "error", or empty).
+// Terminal is one terminal as `hc get --json` describes it. State is StateLive or StateFinished; Reason, for a finished
+// one, is ReasonExited, ReasonKilled or ReasonSignal. Status is the agent status hc detects (a Status constant, or "blocked"
+// or empty, which have none).
 type Terminal struct {
 	Address   string            `json:"address"`
 	Name      string            `json:"name"`

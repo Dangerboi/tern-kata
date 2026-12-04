@@ -69,8 +69,8 @@ type StepRecord struct {
 	InputTokens  *int64   `json:"input_tokens,omitempty"`
 	OutputTokens *int64   `json:"output_tokens,omitempty"`
 	CostUSD      *float64 `json:"cost_usd,omitempty"`
-	// Gate is set on a command step skipped because it exited with its skip_exit: it ran, and the steps after it are skipped.
-	Gate bool `json:"gate,omitempty"`
+	// SkipExited is set on a command step skipped because it exited with its skip_exit: it ran, and the steps after it are skipped.
+	SkipExited bool `json:"skip_exited,omitempty"`
 }
 
 func terminalStep(state string) bool {
@@ -90,9 +90,9 @@ func (j *Journal) activeIsCommand() bool {
 	return i >= 0 && stepKind(j, i) == cronjob.StepCommand
 }
 
-// gateClosed says the current attempt is a command step's that exited by itself with the step's skip_exit: the step is
+// skipExited says the current attempt is a command step's that exited by itself with the step's skip_exit: the step is
 // skipped, so are the steps after it, and the run does not fail.
-func (j *Journal) gateClosed() bool {
+func (j *Journal) skipExited() bool {
 	i, e := j.activeStep(), j.Exit
 	if i < 0 || e == nil || e.TimedOut || e.Signal != "" {
 		return false
@@ -404,7 +404,7 @@ func workflowSummary(j *Journal, status cronjob.RunStatus) string {
 			limit = 1500
 		}
 		// A step that exited with its skip exit says how it exited; any other skipped step says why it did not run.
-		if s := strings.TrimSpace(r.Summary); s != "" && (r.State != StepSkipped || r.Gate) {
+		if s := strings.TrimSpace(r.Summary); s != "" && (r.State != StepSkipped || r.SkipExited) {
 			text := truncate(s, limit)
 			if r.State != StepFailed {
 				text, _, _ = strings.Cut(text, "\n")
@@ -499,7 +499,7 @@ func classifyCommand(j *Journal, tail string) *Outcome {
 		o.Summary = fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	case e.Signal != "":
 		o.Summary = "the command was ended by " + e.Signal
-	case j.gateClosed():
+	case j.skipExited():
 		o.Status, o.Summary = cronjob.RunSucceeded, fmt.Sprintf("the command exited with status %d, its %s: the steps after it are skipped", e.Code, cronjob.SkipExitKey)
 	case e.Code != 0:
 		o.Summary = fmt.Sprintf("the command exited with status %d", e.Code)
