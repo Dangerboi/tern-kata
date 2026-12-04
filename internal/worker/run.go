@@ -809,12 +809,16 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunCancelled:
 		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("cancelled"), Text: "The run was abandoned: " + j.Outcome.Summary})
 	}
+	if heldBefore := j.Resume != nil || j.Outcome.Status == cronjob.RunCancelled; heldBefore && !slices.ContainsFunc(intents, func(it Intent) bool { return it.Kind == IntentNotify }) {
+		// the run's hold put a request in the owner's slot; this outcome sends none to replace it, so the hold's goes
+		intents = append(intents, Intent{Kind: IntentClearNotify})
+	}
 	return intents, nil
 }
 
 func (w *Worker) deliver(ctx context.Context, j *Journal, i int) (*Journal, error) {
 	var err error
-	if it := j.Intents[i]; it.Kind == IntentNotify && it.Recipient == "" {
+	if it := j.Intents[i]; (it.Kind == IntentNotify || it.Kind == IntentClearNotify) && it.Recipient == "" {
 		if j, err = w.resolveRecipient(ctx, j, i); err == nil && j.Intents[i].Done {
 			return j, nil // the Issue names nobody to tell
 		}
@@ -934,6 +938,8 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 		return 0, w.opt.Kata.Close(ctx, j.ProjectID, j.Actor, j.Issue.UID, it.Key, it.Text)
 	case IntentNotify:
 		return 0, w.sendRunNotice(ctx, j, it.Recipient, it.Text)
+	case IntentClearNotify:
+		return 0, w.opt.Kata.ClearRunInboxRequest(ctx, j.ProjectID, j.Actor, j.Issue.UID, it.Recipient, j.Actor, j.RunUID)
 	}
 	obs := w.observation(j, j.Outcome.Status, j.Outcome.Summary, j.Revision)
 	end := j.Outcome.At

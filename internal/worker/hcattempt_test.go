@@ -549,6 +549,51 @@ func TestHCAnAgentThatReportedInTimeSettlesWhenTheDeadlinePassedBeforeTheWorkerL
 	h.settledAs(uid, "succeeded", "done in time")
 }
 
+func TestHCAnAgentThatReportedAfterTheDeadlineIsHeldAsTimedOutWhileTheTerminalIsLive(t *testing.T) {
+	h := newHCHarness(t)
+	h.hc.set(func(f *fakeHC) { f.stubborn = true })
+	_, uid, addr := h.launched(60)
+	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
+	h.pump(2 * time.Second)
+	h.report(uid, 1, "succeeded", "too late")
+	lateAt := h.clock.Now().Add(10 * time.Minute)
+	if err := os.Chtimes(filepath.Join(h.dirs.Runs(), uid, "result.json"), lateAt, lateAt); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(61 * time.Second)
+	h.settledAs(uid, "unknown", "reason: timeout")
+}
+
+func TestHCAnAgentThatReportedAfterTheDeadlineIsHeldAsTimedOutWhenItsTerminalHasExited(t *testing.T) {
+	h := newHCHarness(t)
+	_, uid, addr := h.launched(60)
+	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
+	h.pump(2 * time.Second)
+	h.report(uid, 1, "succeeded", "too late")
+	lateAt := h.clock.Now().Add(10 * time.Minute)
+	if err := os.Chtimes(filepath.Join(h.dirs.Runs(), uid, "result.json"), lateAt, lateAt); err != nil {
+		t.Fatal(err)
+	}
+	h.hc.edit(addr, func(t *hc.Terminal) { t.State, t.Reason = "finished", "exited" })
+	h.clock.Advance(61 * time.Second)
+	h.settledAs(uid, "unknown", "reason: timeout")
+}
+
+func TestHCAnAgentThatReportedInTimeAndExitedSettlesWhenTheDeadlinePassedBeforeTheWorkerLooked(t *testing.T) {
+	h := newHCHarness(t)
+	_, uid, addr := h.launched(60)
+	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
+	h.pump(2 * time.Second)
+	h.report(uid, 1, "succeeded", "done in time")
+	reportedAt := h.clock.Now()
+	if err := os.Chtimes(filepath.Join(h.dirs.Runs(), uid, "result.json"), reportedAt, reportedAt); err != nil {
+		t.Fatal(err)
+	}
+	h.hc.edit(addr, func(t *hc.Terminal) { t.State, t.Reason = "finished", "exited" })
+	h.clock.Advance(61 * time.Second)
+	h.settledAs(uid, "succeeded", "done in time")
+}
+
 func TestHCATimeoutThatCannotBeProvenHoldsTheRunAndKeepsTheTerminal(t *testing.T) {
 	h := newHCHarness(t)
 	h.hc.set(func(f *fakeHC) { f.stubborn = true })

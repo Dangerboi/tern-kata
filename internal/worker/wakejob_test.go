@@ -713,6 +713,42 @@ func TestWakeOMPTimeoutAfterDeliveryHoldsTheRunAndLeavesTheAgentAlone(t *testing
 	}
 }
 
+func TestWakeOMPAResultWrittenAfterTheDeadlineHoldsTheRunAsTimedOut(t *testing.T) {
+	a := newOMPAgent(t)
+	r1 := a.start(worker.Hooks{})
+	a.admitting(r1)
+	uid := a.wakeRun(a.job("nightly", 60))
+	a.eventually("the delivery to be saved", func() bool { return a.hasDelivered(uid) })
+	r1.stop()
+	a.wakeReport(uid, "succeeded", "too late")
+	lateAt := a.clock.Now().Add(10 * time.Minute)
+	if err := os.Chtimes(filepath.Join(a.dirs.Runs(), uid, "result.json"), lateAt, lateAt); err != nil {
+		t.Fatal(err)
+	}
+	a.clock.Advance(2 * time.Minute)
+	r2 := a.start(worker.Hooks{})
+	a.admitting(r2)
+	a.settledAs(uid, "unknown", "reason: timeout")
+}
+
+func TestWakeOMPAnAgentThatReportedInTimeSettlesWhenTheWorkerWasDownAcrossTheDeadline(t *testing.T) {
+	a := newOMPAgent(t)
+	r1 := a.start(worker.Hooks{})
+	a.admitting(r1)
+	uid := a.wakeRun(a.job("nightly", 60))
+	a.eventually("the delivery to be saved", func() bool { return a.hasDelivered(uid) })
+	r1.stop()
+	a.wakeReport(uid, "succeeded", "done in time")
+	reportedAt := a.clock.Now()
+	if err := os.Chtimes(filepath.Join(a.dirs.Runs(), uid, "result.json"), reportedAt, reportedAt); err != nil {
+		t.Fatal(err)
+	}
+	a.clock.Advance(2 * time.Minute)
+	r2 := a.start(worker.Hooks{})
+	a.admitting(r2)
+	a.settledAs(uid, "succeeded", "done in time")
+}
+
 func (a *ompAgent) recordsOnIssue() int {
 	a.t.Helper()
 	issue, err := a.kata.Kata.ShowIssue(context.Background(), a.proj.ID, a.issue.UID)

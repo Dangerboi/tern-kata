@@ -505,7 +505,7 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 	case reason != "":
 	case j.Cancel != nil:
 		reason = "cancel"
-	case term.State == "live" && !now.Before(r.Deadline):
+	case !now.Before(r.Deadline) && (term.State == "live" || resultErr == nil):
 		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
 			return w.hcAccept(j, result, "interrupt")
 		}

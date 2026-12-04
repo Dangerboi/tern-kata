@@ -558,7 +558,7 @@ func (w *Worker) stepHCWake(ctx context.Context, j *Journal, r *WakeRecord, now 
 }
 
 func (w *Worker) stepOMPWake(ctx context.Context, j *Journal, r *WakeRecord, now time.Time, result hc.Result, resultErr error) (hcStep, error) {
-	if resultErr == nil {
+	if resultErr == nil && (now.Before(r.Deadline) || w.resultWrittenBefore(j, r.Deadline)) { // a result written after the deadline does not settle
 		return w.wakeSettle(j, result)
 	}
 	if !now.Before(r.Deadline) {

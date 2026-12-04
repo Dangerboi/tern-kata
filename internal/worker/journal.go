@@ -77,6 +77,10 @@ const (
 	// or author (ADR-0005, ADR-0009). Its Recipient is read
 	// from the Issue once and saved before the request is sent, so a retry never recomputes it.
 	IntentNotify IntentKind = "notify"
+	// IntentClearNotify removes the run's own earlier request (its hold) from the owner's or author's slot when the run's
+	// outcome sends no request of its own: a resumed run that succeeded quietly, or a run abandoned from a hold. The
+	// slot is cleared only while it is still that request. Its Recipient is resolved like IntentNotify's.
+	IntentClearNotify IntentKind = "clear-notify"
 )
 
 // Intent is one owed kata write, saved with its exact payload before it is sent; a retry reuses it.
