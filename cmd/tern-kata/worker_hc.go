@@ -11,17 +11,6 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/hc"
 )
 
-// The variables an hc agent terminal carries, set by the worker from the attempt it launches: the result file's absolute
-// path, the run, the step (empty for a prompt job) and the attempt number. `worker report` reads them.
-const (
-	envResultPath = "TERN_KATA_RESULT"
-	envRunUID     = "TERN_KATA_RUN"
-	envStep       = "TERN_KATA_STEP"
-	envAttempt    = "TERN_KATA_ATTEMPT"
-	// envNonce is the launch nonce, when the worker sets one; report copies it into the result.
-	envNonce = "TERN_KATA_NONCE"
-)
-
 var reportFlagNames = []string{"status", "summary"}
 
 const (
@@ -70,10 +59,10 @@ func runWorkerHCForm(plan LaunchPlan, stdin io.Reader, out io.Writer) (handled b
 // reportResult is `worker report`: it writes the result file the worker's attempt named in its environment.
 func reportResult(status, summary string, lookup func(string) (string, bool), stdin io.Reader, out io.Writer) error {
 	get := func(name string) string { v, _ := lookup(name); return v }
-	path, run := get(envResultPath), get(envRunUID)
-	attempt, convErr := strconv.Atoi(get(envAttempt))
+	path, run := get(hc.EnvResult), get(hc.EnvRun)
+	attempt, convErr := strconv.Atoi(get(hc.EnvAttempt))
 	if path == "" || run == "" || convErr != nil || attempt < 1 {
-		return subcommandError{fmt.Errorf("worker report runs inside an agent terminal the worker started: %s, %s and %s are not all set", envResultPath, envRunUID, envAttempt)}
+		return subcommandError{fmt.Errorf("worker report runs inside an agent terminal the worker started: %s, %s and %s are not all set", hc.EnvResult, hc.EnvRun, hc.EnvAttempt)}
 	}
 	if summary == "-" {
 		raw, err := io.ReadAll(io.LimitReader(stdin, hc.MaxResultBytes+1))
@@ -82,7 +71,7 @@ func reportResult(status, summary string, lookup func(string) (string, bool), st
 		}
 		summary = string(raw)
 	}
-	r := hc.Result{RunUID: run, Step: get(envStep), Attempt: attempt, Status: status, Summary: summary, Nonce: get(envNonce)}
+	r := hc.Result{RunUID: run, Step: get(hc.EnvStep), Attempt: attempt, Status: status, Summary: summary, Nonce: get(hc.EnvNonce)}
 	if err := hc.WriteResult(path, r); err != nil {
 		return subcommandError{fmt.Errorf("worker report: %w", err)}
 	}

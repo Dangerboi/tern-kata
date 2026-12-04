@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/hc"
+	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
 )
@@ -432,6 +434,7 @@ func TestWakeOptionsThatCannotWakeAnAgentSetTheJobAside(t *testing.T) {
 		{"overlap allows", workertest.Job{Overlap: "allow", PersistentAgent: "bob", ExistingUID: issue.UID}, `needs overlap "forbid"`},
 		{"catch up all", workertest.Job{Overlap: "forbid", Catchup: "all", PersistentAgent: "bob", ExistingUID: issue.UID, Trigger: cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 3600}}, `catchup "all"`},
 		{"per-run Issue", workertest.Job{Overlap: "forbid", PersistentAgent: "bob"}, "existing Issue"},
+		{"secrets", workertest.Job{Overlap: "forbid", PersistentAgent: "bob", ExistingUID: issue.UID, Secrets: map[string]string{"TOKEN": "token"}}, "the job's secrets cannot reach it"},
 		{"bad name", workertest.Job{Overlap: "forbid", PersistentAgent: "Bob_1", ExistingUID: issue.UID}, "1 to 32 characters"},
 		{"name too long", workertest.Job{Overlap: "forbid", PersistentAgent: strings.Repeat("a", 33), ExistingUID: issue.UID}, "1 to 32 characters"},
 	} {
@@ -465,37 +468,50 @@ func TestWakeOptionsThatCannotWakeAnAgentSetTheJobAside(t *testing.T) {
 
 // ---- omp ----
 
-const wakeHostID = "hosta"
-
 // ompAgent is a harness with this machine's Host id, a job Issue and the Agent record of the agent "bob" on it.
 type ompAgent struct {
 	*harness
-	issue worker.Issue
-	addr  string
+	issue  worker.Issue
+	addr   string
+	hostID string
 }
 
 func newOMPAgent(t *testing.T) *ompAgent {
 	t.Helper()
 	t.Parallel()
 	h := buildHarness(t)
-	if err := os.MkdirAll(h.dirs.State, 0o700); err != nil {
+	hostID, err := data.ReadHostID(h.dirs.State)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h.dirs.State, "host-id"), []byte(wakeHostID+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a := &ompAgent{harness: h, issue: h.kata.Issue(t, h.proj, "Standing review"), addr: "bob@box:1"}
-	a.record("b1", "bob", wakeHostID, a.addr)
+	a := &ompAgent{harness: h, issue: h.kata.Issue(t, h.proj, "Standing review"), addr: "bob@box:1", hostID: hostID}
+	a.record("b1", "bob", hostID, a.addr)
 	return a
 }
 
 // record publishes an Agent record on the Issue, as the Pane that started the agent does.
 func (a *ompAgent) record(block, name, host, addr string) {
 	a.t.Helper()
-	a.kata.PatchIssueMetadata(a.t, a.proj, a.issue.UID, map[string]any{"tern-kata.agent." + host + "-" + block: map[string]any{
-		"address": addr, "host": "box", "host_id": host, "block": block, "name": name, "actor": "robot",
-		"started_at": "2026-12-01T10:00:00Z", "no_address": "", "message_from": []string{},
-	}})
+	a.recordFor(block, name, host, addr, "robot")
+}
+
+// recordFor is record for an agent the Pane started as another actor.
+func (a *ompAgent) recordFor(block, name, host, addr, actor string) {
+	a.t.Helper()
+	raw, err := json.Marshal(model.AgentRecord{
+		Address: addr, Host: "box", HostID: host, Block: block, Name: name, Actor: actor,
+		StartedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), MessageFrom: []string{},
+	})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.kata.PatchIssueMetadata(a.t, a.proj, a.issue.UID, map[string]any{model.AgentRecordKey(host, block): json.RawMessage(raw)})
+}
+
+// removeRecord takes the Agent record of this host's block off the Issue, as the Pane does when the agent ends.
+func (a *ompAgent) removeRecord(block string) {
+	a.t.Helper()
+	a.kata.PatchIssueMetadata(a.t, a.proj, a.issue.UID, map[string]any{model.AgentRecordKey(a.hostID, block): nil})
 }
 
 func (a *ompAgent) slotKey() string {
@@ -575,9 +591,9 @@ func TestWakeOMPNoAgentOnThisHostUntilTheDeadlineFailsTheRunNotDelivered(t *test
 	a := newOMPAgent(t)
 	// Bob's own record is gone; a record of that name from another host, and one of this host without an address, are not
 	// agents this worker may wake.
-	a.kata.PatchIssueMetadata(t, a.proj, a.issue.UID, map[string]any{"tern-kata.agent." + wakeHostID + "-b1": nil})
+	a.removeRecord("b1")
 	a.record("b9", "bob", "hostb", "bob@elsewhere:2")
-	a.record("b2", "bob", wakeHostID, "")
+	a.record("b2", "bob", a.hostID, "")
 	other := a.job("elsewhere", 60)
 	r := a.start(worker.Hooks{})
 	a.admitting(r)
@@ -705,7 +721,7 @@ func (a *ompAgent) recordsOnIssue() int {
 	}
 	var n int
 	for key := range issue.Metadata {
-		if strings.HasPrefix(key, "tern-kata.agent.") {
+		if strings.HasPrefix(key, model.AgentRecordPrefix) {
 			n++
 		}
 	}
@@ -718,7 +734,7 @@ func TestWakeOMPAnAgentWhoseRecordIsGoneIsLost(t *testing.T) {
 	a.admitting(r)
 	uid := a.wakeRun(a.job("nightly", 0))
 	a.eventually("the delivery to be saved", func() bool { return a.hasDelivered(uid) })
-	a.kata.PatchIssueMetadata(t, a.proj, a.issue.UID, map[string]any{"tern-kata.agent." + wakeHostID + "-b1": nil})
+	a.removeRecord("b1")
 	a.settledAs(uid, "unknown", "reason: agent_lost")
 }
 
@@ -744,10 +760,7 @@ func TestWakeOMPJobsNamingTheSameAgentTakeTurns(t *testing.T) {
 
 func TestWakeOMPStatusWarnsWhenTheAgentActsForAnotherActor(t *testing.T) {
 	a := newOMPAgent(t)
-	a.kata.PatchIssueMetadata(t, a.proj, a.issue.UID, map[string]any{"tern-kata.agent." + wakeHostID + "-b1": map[string]any{
-		"address": a.addr, "host": "box", "host_id": wakeHostID, "block": "b1", "name": "bob", "actor": "ann",
-		"started_at": "2026-12-01T10:00:00Z", "no_address": "", "message_from": []string{},
-	}})
+	a.recordFor("b1", "bob", a.hostID, a.addr, "ann")
 	r := a.start(worker.Hooks{})
 	a.admitting(r)
 	uid := a.wakeRun(a.job("nightly", 0))
@@ -836,4 +849,56 @@ func TestWakeHCAnHCThatStopsAnsweringAfterDeliveryStillEndsTheWakeAtItsDeadline(
 	h.hc.set(func(f *fakeHC) { f.down = true })
 	h.clock.Advance(2 * time.Minute)
 	h.settledAs(uid, "unknown", "reason: timeout")
+}
+
+func TestWakeHCAnAgentThatReportedInTimeSettlesWhenTheWorkerWasDownAcrossTheDeadline(t *testing.T) {
+	h := newHCHarness(t)
+	h.agentTerminal("bob", "idle")
+	job := h.wakeJob("nightly", "bob", "agent", h.kata.Issue(t, h.proj, "Standing review"), 60)
+	r1 := h.startHC(worker.Hooks{})
+	h.admitting(r1)
+	uid := h.wakeRun(job)
+	h.eventually("the delivery to be saved", func() bool { return h.hasDelivered(uid) })
+	h.wakeReport(uid, "succeeded", "done in time")
+	reportedAt := h.clock.Now()
+	if err := os.Chtimes(filepath.Join(h.dirs.Runs(), uid, "result.json"), reportedAt, reportedAt); err != nil {
+		t.Fatal(err)
+	}
+	r1.stop()
+	h.hc.set(func(f *fakeHC) { f.down = true }) // the settlement needs no answer from hc
+	h.clock.Advance(2 * time.Minute)
+	r2 := h.startHC(worker.Hooks{})
+	h.admitting(r2)
+	h.settledAs(uid, "succeeded", "done in time")
+}
+
+func TestWakeHCAResumedTimedOutWakeSendsAgainWithANewNonceAndSettles(t *testing.T) {
+	h := newHCHarness(t)
+	addr := h.agentTerminal("bob", "idle")
+	job := h.wakeJob("nightly", "bob", "agent", h.kata.Issue(t, h.proj, "Standing review"), 60)
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.wakeRun(job)
+	h.eventually("the delivery to be saved", func() bool { return h.hasDelivered(uid) })
+	first := h.wakeNonce(uid)
+	h.clock.Advance(2 * time.Minute)
+	h.settledAs(uid, "unknown", "reason: timeout")
+	h.eventually("the hold to be resumable", func() bool { return h.runState(uid).Resumable })
+	h.agentIdle(addr) // the agent finished the turn the first prompt started
+	if resp := h.ask(worker.Request{Op: "resume", Run: uid}); resp.Error != "" {
+		t.Fatal(resp.Error)
+	}
+	h.eventually("the prompt to be sent again", func() bool { return len(h.hc.sent()) == 2 })
+	h.eventually("kata to show the run running again", func() bool { return h.kataRun(uid).Status == "running" })
+	second := h.wakeNonce(uid)
+	if second == first {
+		t.Fatalf("the resumed attempt kept the nonce %q", first)
+	}
+	err := hc.WriteResult(filepath.Join(h.dirs.Runs(), uid, "result.json"), hc.Result{RunUID: uid, Attempt: 2, Status: "succeeded", Summary: "second try worked", Nonce: second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.agentIdle(addr)
+	h.settledAs(uid, "succeeded", "second try worked")
+	h.untouched(addr)
 }

@@ -512,12 +512,12 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 		st.through, changed = now, true
 	}
 	var truncated int
-	var firstTruncated, lastTruncated, clipped time.Time
+	var firstTruncated, lastTruncated, firstClipped, clipped time.Time
 	if now.After(st.through) {
 		from := maxTime(st.through, now.Add(-catchupWindow))
 		if from.After(st.through) {
 			if at := st.trig.next(st.through); !at.IsZero() && !at.After(from) {
-				clipped = from // occurrences before the catch-up window are never enumerated, so never counted
+				firstClipped, clipped = at, from // occurrences before the catch-up window are never enumerated, so never counted
 			}
 		}
 		var fresh []time.Time
@@ -549,10 +549,13 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 	if n := len(dropped) + truncated; n > 0 {
 		s.log("job %s (catchup %s): %d missed occurrence(s) not run", job.Name, cmp.Or(d.Catchup, "skip"), n)
 	}
+	if !clipped.IsZero() {
+		s.log("job %s: occurrences from %s to before %s are older than the catch-up window and are not counted", job.Name, OccurrenceKey(firstClipped), OccurrenceKey(clipped))
+	}
 	if !slices.Equal(keep, st.pending) {
 		st.pending, changed = keep, true
 	}
-	if groups := s.dropGroups(job, waited, dropped, truncated, firstTruncated, lastTruncated, clipped); len(groups) > 0 {
+	if groups := s.dropGroups(job, waited, dropped, truncated, firstTruncated, lastTruncated, firstClipped, clipped); len(groups) > 0 {
 		if err := s.reportDrops(job, groups, st.checkpoint()); err != nil {
 			s.log("the report of the occurrences job %s dropped cannot be saved: %v", job.Name, err)
 		}
@@ -567,13 +570,13 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 // already waiting while the job's own run held its overlap gate is overlap_skipped, every other one catchup_missed,
 // including the truncated ones the scan discarded before selection (all older than any it kept). None for a schedule
 // that reports nothing, or for a job set aside, whose unsupported report already says why nothing runs.
-func (s *projectSchedule) dropGroups(job cronjob.Job, waited, dropped []time.Time, truncated int, firstTruncated, lastTruncated, clipped time.Time) []dropGroup {
-	if s.reportDrops == nil || len(dropped)+truncated == 0 || s.setAside != nil && s.setAside(job.UID) {
+func (s *projectSchedule) dropGroups(job cronjob.Job, waited, dropped []time.Time, truncated int, firstTruncated, lastTruncated, firstClipped, clipped time.Time) []dropGroup {
+	if s.reportDrops == nil || len(dropped)+truncated == 0 && clipped.IsZero() || s.setAside != nil && s.setAside(job.UID) {
 		return nil
 	}
 	gate := job.Definition.Overlap == "forbid" && s.gateClosed != nil && s.gateClosed(job.UID)
 	overlap := dropGroup{reason: reasonOverlapSkipped}
-	catchup := dropGroup{reason: reasonCatchupMissed, count: truncated, first: firstTruncated, last: lastTruncated, clipped: clipped}
+	catchup := dropGroup{reason: reasonCatchupMissed, count: truncated, first: firstTruncated, last: lastTruncated, firstClipped: firstClipped, clipped: clipped}
 	for _, at := range dropped {
 		g := &catchup
 		if gate && slices.ContainsFunc(waited, at.Equal) {
@@ -589,7 +592,10 @@ func (s *projectSchedule) dropGroups(job cronjob.Job, waited, dropped []time.Tim
 	}
 	var groups []dropGroup
 	for _, g := range []dropGroup{overlap, catchup} {
-		if g.count > 0 {
+		if g.count == 0 && !g.clipped.IsZero() {
+			g.first = g.firstClipped // nothing counted: the report is identified by the first occurrence lost to the window
+		}
+		if g.count > 0 || !g.clipped.IsZero() {
 			groups = append(groups, g)
 		}
 	}

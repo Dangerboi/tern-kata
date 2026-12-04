@@ -3,6 +3,7 @@ package worker_test
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -218,10 +219,58 @@ func TestACommandStepExitingWithItsSkipExitSkipsTheStepsAfterItWithoutFailingThe
 	if d == nil || len(d.Steps) != 4 || d.Steps[0].State != "skipped" || d.Steps[0].Attempt != 1 || d.Steps[0].ExitCode == nil || *d.Steps[0].ExitCode != 7 {
 		t.Fatalf("detail %+v: want the gate skipped after one attempt with exit 7", d)
 	}
-	h.eventually("the skip to be commented on the Issue", func() bool { return len(h.issueOf(run).Comments) > 0 })
+	h.eventually("the run's own Issue to be closed", func() bool { return !h.issueOf(run).Open() })
 	issue := h.issueOf(run)
-	if len(issue.Comments) != 1 || !strings.HasPrefix(issue.Comments[0], `Workflow "nightly" skipped`) || contains(issue.Labels, "needs-review") {
-		t.Fatalf("Issue comments %q, labels %q: want the summary without its reason line and no needs-review label", issue.Comments, issue.Labels)
+	if contains(issue.Labels, "needs-review") {
+		t.Fatalf("Issue labels %q: a closed gate leaves nothing to review", issue.Labels)
+	}
+	for _, who := range []string{"tester", "robot"} {
+		if _, _, ok := h.kata.InboxRequest(t, h.proj, issue.UID, who); ok {
+			t.Fatalf("%s was asked to review a skipped run", who)
+		}
+	}
+}
+
+func TestAClosedGateWithAnIndependentPromptStepThatRanStillNeedsReview(t *testing.T) {
+	h := newHarness(t, "--stub-text", "All done.")
+	_, job := h.workflowJob("nightly",
+		workertest.Step{Key: "gate", Command: "echo 'no open PRs'; exit 7", Options: map[string]any{"skip_exit": 7}},
+		workertest.Step{Key: "review", Command: "echo review >> order.txt", After: []string{"gate"}},
+		workertest.Step{Key: "notes", Prompt: "Write the notes."},
+	)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runWorkflow(r, job))
+	if run.Status != cronjob.RunSucceeded || run.Shown() != cronjob.RunSucceeded || strings.Contains(run.Summary, cronjob.ReasonGateClosed) {
+		t.Fatalf("run is %q (shown %q): %q, want a plain success: the prompt step did work", run.Status, run.Shown(), run.Summary)
+	}
+	h.eventually("the Issue to be labelled for review", func() bool { return contains(h.issueOf(run).Labels, "needs-review") })
+	issue := h.issueOf(run)
+	if !issue.Open() {
+		t.Fatalf("Issue %+v was closed though a prompt step ran", issue)
+	}
+	h.eventually("the owner to be asked to review", func() bool {
+		_, msg, ok := h.kata.InboxRequest(t, h.proj, issue.UID, cmp.Or(issue.Owner, issue.Author))
+		return ok && strings.Contains(msg, "needs review")
+	})
+}
+
+func TestAFailedRunDoesNotOverwriteARequestAPersonLeftInTheOwnersSlot(t *testing.T) {
+	h := newHarness(t)
+	issue := h.kata.Issue(t, h.proj, "Nightly checks")
+	h.kata.EditIssue(t, h.proj, issue.UID, "Nightly checks", "ann")
+	slot := "notify." + base64.RawURLEncoding.EncodeToString([]byte("ann"))
+	h.kata.PatchIssueMetadata(t, h.proj, issue.UID, map[string]any{slot: map[string]any{"from": "carol", "message": "look at the release first"}})
+	wf := h.kata.CreateWorkflow(t, h.proj, "checks", workertest.Step{Key: "lint", Command: "exit 2"})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "checks job", Workflow: wf.UID, Checkout: "repo", ExistingUID: issue.UID})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runWorkflow(r, job))
+	h.eventually("the failure to be commented", func() bool { return len(h.issueOf(run).Comments) > 0 })
+	h.eventually("the run to finish reporting", func() bool { s, ok := h.runStatus(r, run.UID); return !ok || s.Pending == "" })
+	from, msg, ok := h.kata.InboxRequest(t, h.proj, issue.UID, "ann")
+	if !ok || from != "carol" || msg != "look at the release first" {
+		t.Fatalf("ann's slot holds %q from %q (found %v), want carol's request untouched", msg, from, ok)
 	}
 }
 

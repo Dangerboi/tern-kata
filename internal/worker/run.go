@@ -100,10 +100,8 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			err = w.reopen(ctx, j)
 		case driveLaunch:
 			err = w.launch(ctx, j)
-		case driveWatch:
+		case driveWatch, driveWake:
 			err = w.watchHC(ctx, j)
-		case driveWake:
-			err = w.watchWake(ctx, j.RunUID)
 		case driveReport:
 			err = w.report(ctx, ps, j)
 		case driveNone:
@@ -787,9 +785,9 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			break // every step was a command that exited 0, or a gate closed, on an existing Issue: the Run says it all
 		}
 		if j.Issue.Existing || issueOpen {
-			if skipped { // the run's own Issue says why nothing was done; nobody needs to review it
+			if skipped { // the run's own Issue was made for this run and nothing was done: it closes with the why as its reason
 				_, detail := cronjob.ReadReason(j.Outcome.Summary)
-				intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("skipped"), Text: detail})
+				intents = append(intents, Intent{Kind: IntentClose, Key: j.commentKey("closed"), Text: detail})
 				break
 			}
 			intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("succeeded"), Text: j.Outcome.Summary})
@@ -802,7 +800,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunFailed:
 		intents = append(intents,
 			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + j.Outcome.Summary},
-			Intent{Kind: IntentNotify, Text: failedNotice(j)})
+			Intent{Kind: IntentNotify, Text: failedNotice(j, w.pausedBy(j))})
 	case cronjob.RunUnknown:
 		intents = append(intents,
 			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + resumeOrAbandon(j.RunUID)},
@@ -873,9 +871,26 @@ func reviewNotice(j *Journal) string {
 
 // failedNotice is the Attention request for a failed run, saved in its intent so a retry sends the same words: the run,
 // its job and Issue, and the first line of why.
-func failedNotice(j *Journal) string {
-	why, _, _ := strings.Cut(strings.TrimSpace(j.Outcome.Summary), "\n")
-	return truncate(fmt.Sprintf("Run %s of %q on %s failed: %s", j.RunUID, j.JobName, j.Issue.Ref, why), maxNotifyBytes)
+func failedNotice(j *Journal, paused *PausedJob) string {
+	code, detail := cronjob.ReadReason(strings.TrimSpace(j.Outcome.Summary))
+	why, _, _ := strings.Cut(strings.TrimSpace(detail), "\n")
+	if code != "" {
+		why = code + ": " + why
+	}
+	msg := fmt.Sprintf("Run %s of %q on %s failed: %s", j.RunUID, j.JobName, j.Issue.Ref, truncate(why, maxNotifyBytes/2))
+	if paused != nil {
+		msg += fmt.Sprintf(" The job is now paused after %d failed %s in a row; resume it with `tern-kata worker resume %s`.", paused.Failed, plural(paused.Failed, "run", "runs"), paused.JobUID)
+	}
+	return truncate(msg, maxNotifyBytes)
+}
+
+// pausedBy is the pause this failed run brought on, nil when the job is not paused or this run did not count toward it.
+func (w *Worker) pausedBy(j *Journal) *PausedJob {
+	s, err := w.loadStreak(j.ProjectUID, j.JobUID)
+	if err != nil || !s.Paused || !slices.Contains(s.Seen, j.RunUID) {
+		return nil
+	}
+	return &PausedJob{JobUID: j.JobUID, Failed: s.Failed}
 }
 
 // resolveRecipient reads the Issue and saves who its owner or author is in the notify intent, once: from then on a
@@ -906,8 +921,10 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 		return 0, w.opt.Kata.Comment(ctx, j.ProjectID, j.Actor, j.Issue.UID, it.Key, it.Text)
 	case IntentLabel:
 		return 0, w.opt.Kata.AddLabel(ctx, j.ProjectID, j.Actor, j.Issue.UID, it.Text)
+	case IntentClose:
+		return 0, w.opt.Kata.Close(ctx, j.ProjectID, j.Actor, j.Issue.UID, it.Key, it.Text)
 	case IntentNotify:
-		return 0, w.sendNotice(ctx, j, it.Recipient, it.Text)
+		return 0, w.sendRunNotice(ctx, j, it.Recipient, it.Text)
 	}
 	obs := w.observation(j, j.Outcome.Status, j.Outcome.Summary, j.Revision)
 	end := j.Outcome.At
@@ -924,6 +941,25 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 		return current.Revision, nil
 	}
 	return 0, &inspectError{fmt.Sprintf("kata holds this run as %s at revision %d, not at the revision %d this worker last wrote; the final %s observation was not sent over it", current.Status, current.Revision, j.Revision, j.Outcome.Status)}
+}
+
+// sendRunNotice is a run's own notice to the Issue's owner or author: written only into an empty slot, so a request a
+// person left there is never overwritten. A held slot counts as delivered; the comment on the Issue records the outcome.
+func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, message string) error {
+	issue, err := w.opt.Kata.ShowIssue(ctx, j.ProjectID, j.Issue.UID)
+	if err != nil {
+		return err
+	}
+	if from, text, ok := issue.InboxRequest(recipient); ok {
+		if from != j.Actor || text != message {
+			w.opt.Log("run %s: %s already has a request on %s; the notice was not sent over it", j.RunUID, recipient, j.Issue.Ref)
+		}
+		return nil
+	}
+	if err := w.opt.Kata.NotifyIfAbsent(ctx, j.ProjectID, j.Actor, j.Issue.UID, recipient, message); err != nil && !errors.Is(err, ErrSlotHeld) {
+		return err
+	}
+	return nil
 }
 
 // sendNotice puts an inbox request on the run's Issue. The write is a read-back class (ADR-0006): the Issue is read

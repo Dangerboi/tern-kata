@@ -511,6 +511,26 @@ func (k *Kata) patchSlot(ctx context.Context, projectID int64, actor, issueUID, 
 	return apiError(err)
 }
 
+// Close closes the Issue as done under key: kata replays a close it already stored under that key, so a retry adds
+// nothing, and an Issue somebody closed meanwhile counts as closed. message is the close reason; the evidence is the
+// audit that nothing needed doing, which is what a closed gate says.
+func (k *Kata) Close(ctx context.Context, projectID int64, actor, issueUID, key, message string) error {
+	reason := g.CloseActionRequestBodyReason("audit-no-change")
+	protocol := g.CloseActionRequestBodyRetryProtocol("close-v1")
+	_, err := call(ctx, k, false, func(ctx context.Context) (*g.CloseIssueResp, error) {
+		return k.c.CloseIssueWithResponse(ctx, &g.CloseIssueRequestOptions{
+			PathParams: &g.CloseIssuePath{ProjectID: projectID, Ref: issueUID},
+			Header:     &g.CloseIssueHeaders{IdempotencyKey: &key},
+			Body: &g.CloseIssueBody{Actor: &actor, Reason: &reason, RetryProtocol: &protocol, Message: &message,
+				Evidence: []g.Evidence{{Type: "no-change-audit", Rationale: &message}}},
+		})
+	})
+	if e, ok := errors.AsType[*APIError](err); ok && e.Code == "issue_already_closed" {
+		return nil
+	}
+	return apiError(err)
+}
+
 // Comment adds a keyed comment, so a retry within kata's window adds nothing.
 func (k *Kata) Comment(ctx context.Context, projectID int64, actor, issueUID, key, text string) error {
 	_, err := call(ctx, k, false, func(ctx context.Context) (*g.CreateCommentResp, error) {

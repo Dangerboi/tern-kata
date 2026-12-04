@@ -201,14 +201,18 @@ func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
 // dropGroup is the occurrences of one job one plan dropped for one reason: how many, the first and last, and whether
 // older ones went uncounted because the scan stops at the catch-up window.
 type dropGroup struct {
-	reason      string
-	count       int
-	first, last time.Time
-	clipped     time.Time
+	reason       string
+	count        int
+	first, last  time.Time
+	clipped      time.Time
+	firstClipped time.Time
 }
 
 func (g dropGroup) message() string {
 	var detail string
+	if g.count == 0 {
+		return cronjob.ReasonMessage(g.reason, fmt.Sprintf("occurrences from %s to before %s are not counted", OccurrenceKey(g.firstClipped), OccurrenceKey(g.clipped)))
+	}
 	if g.count == 1 {
 		detail = "1 occurrence at " + OccurrenceKey(g.first)
 	} else {

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -107,5 +108,65 @@ func TestReportStoreMakesEachReportOnce(t *testing.T) {
 	reports, bad := s.all()
 	if len(reports) != 1 || len(bad) != 0 || reports[0].State != reportPending || reports[0].Observation.Message != r.Observation.Message {
 		t.Fatalf("reports %+v bad %v, want the one pending report as saved", reports, bad)
+	}
+}
+
+func TestOccurrencesLostOnlyToTheCatchupWindowAreStillReported(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		trigger cronjob.Trigger
+		now     time.Time
+		want    string
+	}{
+		{"a daily job off ten days", cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 86400},
+			created.Add(10*24*time.Hour + time.Hour),
+			"reason: catchup_missed\noccurrences from 2026-01-02T00:00:00Z to before 2026-01-04T01:00:00Z are not counted"},
+		{"a monthly job missed nine days ago", cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 0 1 * *", Timezone: "UTC"},
+			time.Date(2026, 2, 10, 0, 0, 0, 0, time.UTC),
+			"reason: catchup_missed\noccurrences from 2026-02-01T00:00:00Z to before 2026-02-03T00:00:00Z are not counted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := pausedHourlyJob(created, "all")
+			job.Definition.Trigger = tc.trigger
+			drops := &dropRecorder{after: map[string]checkpoint{}}
+			gate := false
+			s := reportingSchedule(&memCheckpoints{saved: map[string]checkpoint{}}, drops, &gate)
+			s.planAll([]cronjob.Job{job}, nil, created)
+			s.planAll([]cronjob.Job{job}, nil, tc.now)
+			if len(drops.groups) != 1 || drops.groups[0].count != 0 {
+				t.Fatalf("groups %+v, want one report of the span lost to the window", drops.groups)
+			}
+			if got := drops.groups[0].message(); got != tc.want {
+				t.Fatalf("report %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAJobProblemNamesTheFirstUnavailableSecretWhateverTheMapOrder(t *testing.T) {
+	cfg := Config{
+		Profiles: map[string]Profile{"default": {}},
+		Secrets:  map[string]SecretSource{"a": {}, "b": {}, "c": {}},
+	}
+	pc := ProjectConfig{Name: "demo"}
+	job := cronjob.Job{CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Definition: cronjob.Definition{
+		Enabled:    true,
+		Trigger:    cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 60},
+		Action:     cronjob.Action{Kind: cronjob.ActionExecute, Prompt: "Do it."},
+		Issue:      &cronjob.IssuePolicy{Kind: cronjob.IssuePerRun},
+		SecretRefs: map[string]string{"Z_ONE": "c", "A_ONE": "b", "M_ONE": "a"},
+	}}
+	first, _ := jobProblem(cfg, pc, job, nil, nil)
+	if first == "" {
+		t.Fatal("a job naming secrets its Project does not list was not set aside")
+	}
+	for range 30 {
+		if got, _ := jobProblem(cfg, pc, job, nil, nil); got != first {
+			t.Fatalf("reason %q, then %q for the same job", first, got)
+		}
+	}
+	if want := `it names secret "b"`; !strings.HasPrefix(first, want) {
+		t.Fatalf("reason %q, want it to name the secret of the first env name, %q", first, want)
 	}
 }

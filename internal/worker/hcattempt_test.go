@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ type fakeHC struct {
 	core              string
 	down              bool
 	runLost           bool // Run starts the terminal and answers with an error
+	runFails          bool // Run creates nothing and answers with an error
 	noList            bool // List does not answer, so a lost launch cannot be looked up
 	finishOnInterrupt bool
 	stubborn          bool // interrupt and kill change nothing
@@ -55,6 +57,9 @@ func (f *fakeHC) Run(_ context.Context, s hc.RunSpec) (hc.Launched, error) {
 		return hc.Launched{}, errHCDown
 	}
 	f.runs++
+	if f.runFails {
+		return hc.Launched{}, errors.New("hc refused to run")
+	}
 	f.next++
 	addr := fmt.Sprintf("term-%d", f.next)
 	f.terms[addr] = &hc.Terminal{Address: addr, Name: s.Name, State: "live", Argv: slices.Clone(s.Argv), Labels: maps.Clone(s.Labels),
@@ -62,7 +67,7 @@ func (f *fakeHC) Run(_ context.Context, s hc.RunSpec) (hc.Launched, error) {
 	if f.runLost {
 		return hc.Launched{}, errors.New("connection lost")
 	}
-	return hc.Launched{Address: addr, Name: s.Name, State: "live"}, nil
+	return hc.Launched{Address: addr}, nil
 }
 
 func (f *fakeHC) Get(_ context.Context, address string) (hc.Terminal, error) {
@@ -790,5 +795,54 @@ func TestHCAHeldAttemptLeavesNoEnvironmentFile(t *testing.T) {
 	h.settledAs(uid, "unknown", "reason: agent_lost")
 	if _, err := os.Stat(envFile); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the environment file outlived the held attempt: %v", err)
+	}
+}
+
+func TestHCAnHCRunThatCreatesNothingFailsTheRunWithoutAnEnvironmentFile(t *testing.T) {
+	h := newHCHarness(t)
+	h.hc.set(func(f *fakeHC) { f.runFails = true })
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "agent", Prompt: "Do the thing.", Profile: "agent", Checkout: "repo"})
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("hc to have been asked", func() bool { _, runs := h.hc.count(); return runs == 1 })
+	for range 20 { // the watch looks for the terminal again once the client's own bound has passed
+		h.clock.Advance(2 * time.Second)
+		time.Sleep(15 * time.Millisecond)
+	}
+	h.settledAs(uid, "failed", "cannot start the agent")
+	if _, runs := h.hc.count(); runs != 1 {
+		t.Errorf("hc run was called %d times, want 1", runs)
+	}
+	if _, err := os.Stat(filepath.Join(h.dirs.Runs(), uid, "hc-env.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the environment file outlived the failed launch: %v", err)
+	}
+}
+
+func TestHCAWorkflowPromptStepOnAnHCProfileReportsWithItsStepKeyAndSucceeds(t *testing.T) {
+	h := newHCHarness(t)
+	wf := h.kata.CreateWorkflow(t, h.proj, "review", workertest.Step{Key: "look", Prompt: "Look at it."})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review job", Workflow: wf.UID, Checkout: "repo", Profile: "agent"})
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	addr := h.terminal()
+	term, _ := h.hc.Get(context.Background(), addr)
+	env := h.envOf(term)
+	if env[hc.EnvStep] != "look" || env[hc.EnvRun] != uid {
+		t.Fatalf("the step agent's report names: %v", env)
+	}
+	attempt, err := strconv.Atoi(env[hc.EnvAttempt])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.reported(addr)
+	err = hc.WriteResult(env[hc.EnvResult], hc.Result{RunUID: uid, Step: "look", Attempt: attempt, Status: "succeeded", Summary: "looked fine", Nonce: env[hc.EnvNonce]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := h.settled(uid)
+	if run.Status != "succeeded" || !strings.Contains(run.Summary, "looked fine") {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
 	}
 }

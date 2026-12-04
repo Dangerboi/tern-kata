@@ -16,7 +16,7 @@ func envMap(m map[string]string) func(string) (string, bool) {
 
 func TestHCReportWritesResult(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "result.json")
-	env := envMap(map[string]string{envResultPath: path, envRunUID: "r1", envStep: "", envAttempt: "2"})
+	env := envMap(map[string]string{hc.EnvResult: path, hc.EnvRun: "r1", hc.EnvStep: "", hc.EnvAttempt: "2"})
 	var out strings.Builder
 	if err := reportResult("failed", "-", env, strings.NewReader("it broke\n"), &out); err != nil {
 		t.Fatal(err)
@@ -30,8 +30,8 @@ func TestHCReportWritesResult(t *testing.T) {
 func TestHCReportOutsideAnAttemptIsRefused(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"empty":       {},
-		"no result":   {envRunUID: "r", envAttempt: "1"},
-		"bad attempt": {envResultPath: "/tmp/x", envRunUID: "r", envAttempt: "zero"},
+		"no result":   {hc.EnvRun: "r", hc.EnvAttempt: "1"},
+		"bad attempt": {hc.EnvResult: "/tmp/x", hc.EnvRun: "r", hc.EnvAttempt: "zero"},
 	} {
 		err := reportResult("succeeded", "ok", envMap(env), strings.NewReader(""), &strings.Builder{})
 		if err == nil || !strings.Contains(err.Error(), "agent terminal the worker started") {
@@ -41,7 +41,7 @@ func TestHCReportOutsideAnAttemptIsRefused(t *testing.T) {
 }
 
 func TestHCReportRefusesBadStatus(t *testing.T) {
-	env := envMap(map[string]string{envResultPath: filepath.Join(t.TempDir(), "r.json"), envRunUID: "r", envAttempt: "1"})
+	env := envMap(map[string]string{hc.EnvResult: filepath.Join(t.TempDir(), "r.json"), hc.EnvRun: "r", hc.EnvAttempt: "1"})
 	if err := reportResult("great", "x", env, strings.NewReader(""), &strings.Builder{}); err == nil {
 		t.Fatal("bad status accepted")
 	}
@@ -71,7 +71,7 @@ func TestHCReportAndExecParse(t *testing.T) {
 
 func TestHCReportCarriesNonce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "r.json")
-	env := envMap(map[string]string{envResultPath: path, envRunUID: "r", envAttempt: "1", envNonce: "n1"})
+	env := envMap(map[string]string{hc.EnvResult: path, hc.EnvRun: "r", hc.EnvAttempt: "1", hc.EnvNonce: "n1"})
 	if err := reportResult("succeeded", "ok", env, strings.NewReader(""), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestHCReportCarriesNonce(t *testing.T) {
 
 func TestHCResultFileShape(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "r.json")
-	if err := reportResult("needs-human", "q?", envMap(map[string]string{envResultPath: path, envRunUID: "r", envStep: "s", envAttempt: "1"}), strings.NewReader(""), &strings.Builder{}); err != nil {
+	if err := reportResult("needs-human", "q?", envMap(map[string]string{hc.EnvResult: path, hc.EnvRun: "r", hc.EnvStep: "s", hc.EnvAttempt: "1"}), strings.NewReader(""), &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(path)

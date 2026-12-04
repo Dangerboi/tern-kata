@@ -13,25 +13,25 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - A workflow's command step can name `options.skip_exit`, an exit code from 1 to 255: when the command exits with it, the steps after it are skipped and the run does not fail, on scheduled runs and Run now alike.
-  - Kata records the run as succeeded with the reason `gate_closed`; `worker status` and the Runs, Jobs and Workflows Pages show it as skipped.
-  - The run's Issue gets no `needs-review` label or Attention request.
+  - When no prompt step succeeded, kata records the run as succeeded with the reason `gate_closed`; `worker status` and the Runs, Jobs and Workflows Pages show it as skipped.
+  - Nobody is asked to review it: a per-run Issue is closed as needing no change, with why as the close message, and an existing Issue is left as it is. A prompt step that does not depend on the gate and succeeds makes it an ordinary run.
   - The worker refuses a workflow whose `skip_exit` is not an exit code from 1 to 255 or sits on a prompt step.
 - A job the worker sets aside is reported to kata as a failed Run with the reason `unsupported` and why, once per cause, so it shows from any machine and to agents reading runs.
   - A changed job, workflow or reason reports again; a restart does not.
-- Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence.
+- Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence. Occurrences lost only to the 7-day catch-up window get a `catchup_missed` report naming the span.
 - Both reports have no Issue and send no notification. The worker saves them before sending and retries them as saved, so a restart neither repeats nor loses one; `worker status` counts the ones not yet in kata and names any kata refused.
-- A failed run sends an Attention request to its Issue's owner, else its author, naming the run and the first line of why, on per-run and existing Issues alike.
+- A failed run sends an Attention request to its Issue's owner, else its author, naming the run and why (`<code>: <detail>` for a run with a reason), on per-run and existing Issues alike. When the failure paused the job, it says so and names the `tern-kata worker resume` command.
 - A profile with `kind = "hc"` runs each prompt attempt as a terminal in an hc (herdr-core) session, so any agent CLI (codex, claude, pi, omp) can run a job and you can attach to watch it.
   - `argv` names the agent's command line, and `model_flag` the flag `model` follows; the optional `[hc]` table names the `session` and the `bin`.
   - The agent ends by running `tern-kata worker report`; its summary becomes the run's summary.
-  - `worker status` names each running or held hc run's terminal with the `hc attach` command; `worker doctor` checks that hc answers.
+  - `worker status` names each running or held hc run's terminal with the command to attach to it, using `[hc] bin`; `worker doctor` checks that hc answers, and warns when the hc server is only seconds old, which suggests `[hc] session` names the wrong session.
   - The terminal outlives the worker: `worker stop --now`, a crash or a restart leaves it running and the next worker watches it again.
   - An agent that shows no work within 2 minutes is stopped and its attempt recorded failed with the reason `agent_not_started`; a timeout interrupts the terminal and kills it after 10 seconds.
   - New hold reasons cover what only a terminal can do: `needs_human`, `no_result`, `no_activity`, `agent_error`, `agent_lost`, `occupant_changed`, `launch_ambiguous` and `timeout`; the Runs Page and the worker widget show them in words, such as Needs a person and Timeout not confirmed.
   - Secrets reach the agent through a private file, never its command line. Command steps still run through `sh -c`, and hc profiles are refused on Windows.
 - A prompt job can wake an agent that is already running instead of starting one: `options.persistent_agent` names it, and the run's prompt goes to that agent, which reports with `tern-kata worker report`.
   - With an hc profile the agent is the terminal you label `tern-kata.agent=<name>` (`hc label <terminal> tern-kata.agent=<name>`); with an omp profile it is the agent a Pane started on the job's Issue whose `agent.toml` name matches, reached through its Agent address.
-  - The job needs a prompt, `overlap` `forbid`, a `catchup` other than `all` and an existing Issue; otherwise the worker sets it aside and says why.
+  - The job needs a prompt, `overlap` `forbid`, a `catchup` other than `all`, no secrets and an existing Issue; otherwise the worker sets it aside and says why.
   - The worker waits while the agent is busy or another job is waking it, sends once, and never stops the agent. A run that could not deliver before its timeout fails with the reason `not_delivered`; a send that may have arrived is held `wake_uncertain` and can only be abandoned. The Runs Page and the worker widget show them as Not delivered and Wake not confirmed.
   - `worker status` names the woken agent, and warns when the run's actor is neither an omp agent's own actor nor one of its `message_from`, so the agent may ignore the wake.
 
@@ -39,6 +39,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - `tern-kata worker service install|uninstall|status` runs the worker as a systemd user unit on Linux or a launchd agent on macOS, restarted when it fails, for a machine where Tern does not supervise it.
   - `install` warns while Tern's supervision is also on; create `worker.manual` to leave the worker to the service.
+  - Running `install` again restarts a running worker on Linux, so a changed unit takes effect.
+
+### Fixed
+
+#### Jobs and worker
+
+- The worker's Attention request for a run that needs review or is held no longer replaces a request already waiting for the Issue's owner (or author); the run's comment on the Issue still records it.
 
 ## [0.20.0] - 2026-12-02
 

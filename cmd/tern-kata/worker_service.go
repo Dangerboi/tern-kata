@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
@@ -164,10 +165,7 @@ func (e serviceEnv) file() string {
 }
 
 func (e serviceEnv) write(path, text string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(text), 0o600)
+	return atomicfile.Write(path, []byte(text), atomicfile.Options{Mode: 0o600, DirMode: 0o750})
 }
 
 func (e serviceEnv) install(ctx context.Context, out io.Writer) error {
@@ -194,7 +192,8 @@ func (e serviceEnv) install(ctx context.Context, out io.Writer) error {
 	if err := e.write(path, renderUnit(e.Exe, e.Path)); err != nil {
 		return err
 	}
-	for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", "--now", serviceUnitName}} {
+	// enable --now starts a stopped unit but leaves a running one on its old definition; restart does both.
+	for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", serviceUnitName}, {"--user", "restart", serviceUnitName}} {
 		if o, err := e.Run(ctx, "systemctl", args...); err != nil {
 			return fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, o)
 		}

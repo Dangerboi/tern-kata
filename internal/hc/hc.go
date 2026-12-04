@@ -26,17 +26,37 @@ var ErrLive = errors.New("terminal still live")
 // terminal is gone or finished. Nothing was typed.
 var ErrNotSent = errors.New("terminal did not accept send")
 
-// callTimeout bounds every hc call except send.
-const callTimeout = 10 * time.Second
+// CallTimeout bounds every hc call except send.
+const CallTimeout = 10 * time.Second
+
+// The variables the worker sets in an agent terminal's environment: the result file's absolute path, the run, the step
+// (empty for a prompt job), the attempt number and the launch nonce. `worker report` reads them.
+const (
+	EnvResult  = "TERN_KATA_RESULT"
+	EnvRun     = "TERN_KATA_RUN"
+	EnvStep    = "TERN_KATA_STEP"
+	EnvAttempt = "TERN_KATA_ATTEMPT"
+	EnvNonce   = "TERN_KATA_NONCE"
+)
+
+// IsTerminalEnv reports whether name is one hc sets for the terminal it starts: TERM, COLORTERM, TERM_PROGRAM,
+// TERM_PROGRAM_VERSION, PWD, OSC7577_TOKEN and every HC_* name.
+func IsTerminalEnv(name string) bool {
+	switch name {
+	case "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "PWD", "OSC7577_TOKEN":
+		return true
+	}
+	return strings.HasPrefix(name, "HC_")
+}
 
 // sendTimeout bounds hc send, which waits up to a minute for a person's unfinished draft.
 const sendTimeout = 75 * time.Second
 
-// Launched is what `hc run` answers: the new terminal's address, name and state.
-type Launched struct{ Address, Name, State string }
+// Launched is what `hc run` answers: the new terminal's address.
+type Launched struct{ Address string }
 
 // Terminal is one terminal as `hc get --json` describes it. State is "live" or "finished"; Reason says how a finished
-// one ended ("exited", "killed", "signal"). Status and App come from the agent status hc detects ("working", "idle",
+// one ended ("exited", "killed", "signal"). Status comes from the agent status hc detects ("working", "idle",
 // "done", "blocked", "error", or empty).
 type Terminal struct {
 	Address   string            `json:"address"`
@@ -44,19 +64,15 @@ type Terminal struct {
 	State     string            `json:"state"`
 	Reason    string            `json:"reason"`
 	Status    string            `json:"-"`
-	App       string            `json:"-"`
 	Turn      uint64            `json:"turn"`
 	Reported  bool              `json:"reported"`
 	CreatedMs int64             `json:"created_ms"`
 	PID       uint32            `json:"pid"`
 	Argv      []string          `json:"argv"`
 	Labels    map[string]string `json:"labels"`
-	ExitCode  *int              `json:"exit_code"`
-	Signal    *int              `json:"signal"`
-	// ForegroundPID and ForegroundArgv describe the process in the foreground of the terminal, from the nested
-	// "foreground" object; zero and nil when hc reports none.
-	ForegroundPID  uint32   `json:"-"`
-	ForegroundArgv []string `json:"-"`
+	// ForegroundPID is the process in the foreground of the terminal, from the nested "foreground" object; zero when
+	// hc reports none.
+	ForegroundPID uint32 `json:"-"`
 }
 
 // RunSpec is a terminal to start: its name, working folder, labels and argv.
@@ -69,7 +85,6 @@ type RunSpec struct {
 // ServerInfo is `hc server status --json`.
 type ServerInfo struct {
 	CoreID, Version string
-	PID             int
 	UptimeMs        int64
 }
 
@@ -99,7 +114,7 @@ type cli struct{ bin, session string }
 func New(bin, session string) Client { return &cli{bin, session} }
 
 func (c *cli) call(ctx context.Context, args ...string) ([]byte, error) {
-	limit := callTimeout
+	limit := CallTimeout
 	if args[0] == "send" {
 		limit = sendTimeout
 	}
@@ -186,22 +201,17 @@ func (c *cli) Get(ctx context.Context, address string) (Terminal, error) {
 	}
 	var wire struct {
 		Terminal
-		Status     *struct{ State, App string } `json:"status"`
-		Foreground *struct {
-			PID  uint32
-			Argv []string
-		} `json:"foreground"`
+		Status     *struct{ State string } `json:"status"`
+		Foreground *struct{ PID uint32 }   `json:"foreground"`
 	}
 	if err = json.Unmarshal(b, &wire); err != nil {
 		return Terminal{}, err
 	}
 	if wire.Status != nil {
 		wire.Terminal.Status = wire.Status.State
-		wire.Terminal.App = wire.Status.App
 	}
 	if wire.Foreground != nil {
 		wire.Terminal.ForegroundPID = wire.Foreground.PID
-		wire.Terminal.ForegroundArgv = wire.Foreground.Argv
 	}
 	return wire.Terminal, nil
 }
@@ -263,12 +273,11 @@ func (c *cli) Info(ctx context.Context) (ServerInfo, error) {
 	var v struct {
 		Core     struct{ ID string }
 		Version  string
-		PID      int
 		UptimeMs int64 `json:"uptime_ms"`
 	}
 	err = json.Unmarshal(b, &v)
 	if err == nil && v.Core.ID == "" {
 		err = errors.New("hc status has no core id")
 	}
-	return ServerInfo{CoreID: v.Core.ID, Version: v.Version, PID: v.PID, UptimeMs: v.UptimeMs}, err
+	return ServerInfo{CoreID: v.Core.ID, Version: v.Version, UptimeMs: v.UptimeMs}, err
 }

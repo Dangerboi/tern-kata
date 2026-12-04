@@ -44,9 +44,6 @@ const (
 	hcInterruptGrace = 10 * time.Second
 	// hcCaptureLines is how much of the terminal's screen a stop keeps in output.log.
 	hcCaptureLines = 200
-	// hcCallBound is the longest one hc call takes (the client's own bound), and so how long a lookup that answered
-	// "nothing" may still be overtaken by a terminal hc is just creating.
-	hcCallBound = 10 * time.Second
 )
 
 // HCRecord is an hc attempt's state in the journal: the launch intent saved before `hc run`, the terminal adopted from it
@@ -169,16 +166,7 @@ func (w *Worker) hcAttemptOf(j *Journal) (dir, step string, attempt int) {
 	return dir, step, attempt
 }
 
-// hcOwnEnv is a name that belongs to the terminal hc makes (or to the hc session the worker itself may run in): the
-// file never carries it, so the agent gets its own terminal's values and never the worker's.
-func hcOwnEnv(name string) bool {
-	switch name {
-	case "TERM", "COLORTERM", "PWD":
-		return true
-	}
-	return strings.HasPrefix(name, "HC_") || strings.HasPrefix(name, "TERM_PROGRAM")
-}
-
+// hcEnvFile and hcResultFile are the attempt's environment file and result file in its folder.
 func hcEnvFile(dir string) string    { return filepath.Join(dir, "hc-env.json") }
 func hcResultFile(dir string) string { return filepath.Join(dir, "result.json") }
 
@@ -232,7 +220,7 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 	vars := make(map[string]string, len(env)+4)
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		if hcOwnEnv(k) {
+		if hc.IsTerminalEnv(k) {
 			continue
 		}
 		vars[k] = v
@@ -242,8 +230,8 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 		return w.hold(j, HoldExecutionError, err.Error())
 	}
 	nonce := hex.EncodeToString(entropy[:])
-	vars["TERN_KATA_RESULT"], vars["TERN_KATA_RUN"], vars["TERN_KATA_STEP"], vars["TERN_KATA_ATTEMPT"] = resultPath, j.RunUID, step, strconv.Itoa(attempt)
-	vars["TERN_KATA_NONCE"] = nonce
+	vars[hc.EnvResult], vars[hc.EnvRun], vars[hc.EnvStep], vars[hc.EnvAttempt] = resultPath, j.RunUID, step, strconv.Itoa(attempt)
+	vars[hc.EnvNonce] = nonce
 	if err := saveJSON(envPath, vars); err != nil {
 		_ = os.Remove(envPath)
 		return w.hold(j, HoldExecutionError, "the agent's environment could not be written: "+err.Error())
@@ -316,10 +304,10 @@ func hcMatches(t hc.Terminal, r *HCRecord) bool {
 	return true
 }
 
-// watchHC supervises the journal's hc attempt until it ends, is held or is aborted back to admitted, polling every hcPoll
-// on the worker's clock. A worker that stops (ctx) returns ctx's error and leaves the terminal running and the journal
-// as it is; an hc that does not answer is waited out. A cancel request ends the attempt through the same guarded stop as
-// a timeout.
+// watchHC supervises the journal's hc attempt, or its wake attempt, until it ends, is held, is cancelled or is aborted
+// back to admitted, polling every hcPoll on the worker's clock. A worker that stops (ctx) returns ctx's error and leaves
+// the terminal or agent running and the journal as it is; a backend that does not answer is waited out. A cancel request
+// ends an hc attempt through the same guarded stop as a timeout, and a wake attempt without touching the agent.
 func (w *Worker) watchHC(ctx context.Context, j *Journal) error {
 	uid := j.RunUID
 	cancel := w.cancelSignalOf(uid).ch
@@ -329,17 +317,22 @@ func (w *Worker) watchHC(ctx context.Context, j *Journal) error {
 		if err != nil {
 			return err
 		}
-		if j.HC == nil || j.Phase != PhaseLaunching && j.Phase != PhaseStarted {
+		if j.HC == nil && j.Wake == nil || j.Phase != PhaseLaunching && j.Phase != PhaseStarted {
 			return nil
 		}
-		step, err := w.stepHC(ctx, j)
+		var step hcStep
+		if j.Wake != nil {
+			step, err = w.stepWake(ctx, j)
+		} else {
+			step, err = w.stepHC(ctx, j)
+		}
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return ctx.Err()
 		case err != nil && isUnreachable(err):
 			if msg := err.Error(); msg != unreachable {
 				unreachable = msg
-				w.opt.Log("run %s: hc does not answer: %v; waiting", uid, err)
+				w.opt.Log("run %s: the agent cannot be looked at: %v; waiting", uid, err)
 			}
 		case err != nil:
 			return err
@@ -396,7 +389,7 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 	switch {
 	case len(found) == 0 && info.CoreID == r.CoreID:
 		now := w.clock.Now()
-		if now.Sub(r.LaunchedAt) < 2*hcCallBound {
+		if now.Sub(r.LaunchedAt) < 2*hc.CallTimeout {
 			return hcWait, nil // hc may still be creating the terminal: look again after the client's own bound
 		}
 		if !now.Before(r.Deadline) {
@@ -406,8 +399,7 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 			return hcDone, err
 		}
 		if r.LaunchError != "" {
-			dir, _, _ := w.hcAttemptOf(j)
-			_ = os.Remove(hcEnvFile(dir))
+			w.dropHCEnv(j)
 			return hcDone, w.failAttempt(j, "cannot start the agent: "+r.LaunchError)
 		}
 		return hcDone, nil
@@ -461,7 +453,7 @@ func (w *Worker) hcGuarded(ctx context.Context, r *HCRecord) (hc.Terminal, error
 // proveHCGroup is the group proof of an hc attempt (ADR-0006 "Settlement proof"): the terminal, identity-checked, is
 // finished or not there (gone), live (present), or hc cannot say (cannot be checked).
 func (w *Worker) proveHCGroup(runUID string, r *HCRecord) GroupProof {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*hcCallBound)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*hc.CallTimeout)
 	defer cancel()
 	t, err := w.hcGuarded(ctx, r)
 	var proof GroupProof
@@ -499,7 +491,7 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 	term, err := w.hcli.Get(ctx, r.Address)
 	if errors.Is(err, hc.ErrNotFound) {
 		if j.Cancel != nil {
-			return hcDone, w.concludeHCCancel(j)
+			return hcDone, w.concludeCancel(j)
 		}
 		return w.holdHC(j, HoldAgentLost, fmt.Sprintf("the agent's terminal %s no longer exists", r.Address))
 	}
@@ -596,14 +588,9 @@ func (w *Worker) hcAccept(j *Journal, res hc.Result, stage string) (hcStep, erro
 	if res.Status == "needs-human" {
 		return w.holdHC(j, HoldNeedsHuman, cmp.Or(strings.TrimSpace(res.Summary), "the agent asked for a person"))
 	}
+	status, summary := resultOutcome(res)
 	r := *j.HC
-	s := &HCSettlement{Status: cronjob.RunSucceeded, Summary: strings.TrimSpace(res.Summary)}
-	if res.Status != "succeeded" {
-		s.Status = cronjob.RunFailed
-		s.Summary = cmp.Or(s.Summary, "the agent reported that it failed")
-	} else if s.Summary == "" {
-		s.Summary = "(the agent gave no summary)"
-	}
+	s := &HCSettlement{Status: status, Summary: summary}
 	r.Settlement, r.Cleanup = s, stage
 	if err := w.putHC(j.RunUID, "hc-settling", r); err != nil {
 		return hcWait, err
@@ -675,7 +662,7 @@ func (w *Worker) hcStop(ctx context.Context, j *Journal, reason string, now time
 			return t, true, w.hold(j, HoldOccupantChanged, fmt.Sprintf("the hc server answering is not the one that started the terminal %s, so the worker cannot tell whether it still runs", r.Address))
 		case errors.Is(err, hc.ErrNotFound) || errors.Is(err, errOccupantChanged):
 			if reason == "cancel" {
-				return t, true, w.concludeHCCancel(j) // the terminal is not there: the cancel is proven
+				return t, true, w.concludeCancel(j) // the terminal is not there: the cancel is proven
 			}
 			if errors.Is(err, hc.ErrNotFound) {
 				return t, true, w.hold(j, HoldAgentLost, fmt.Sprintf("the agent's terminal %s no longer exists", r.Address))
@@ -794,10 +781,17 @@ func (w *Worker) dropHCEnv(j *Journal) {
 	_ = os.Remove(hcEnvFile(dir))
 }
 
-// concludeHCCancel ends a cancelled run whose attempt is proven stopped, removing the environment file the agent may
-// not have consumed.
-func (w *Worker) concludeHCCancel(j *Journal) error {
-	return w.concludeCancel(j)
+// resultOutcome is what an agent's reported result (anything but needs-human, which the callers hold on) settles the
+// run as: its status and summary, with the words a missing summary gets.
+func resultOutcome(res hc.Result) (status cronjob.RunStatus, summary string) {
+	summary = strings.TrimSpace(res.Summary)
+	switch {
+	case res.Status != "succeeded":
+		return cronjob.RunFailed, cmp.Or(summary, "the agent reported that it failed")
+	case summary == "":
+		return cronjob.RunSucceeded, "(the agent gave no summary)"
+	}
+	return cronjob.RunSucceeded, summary
 }
 
 // hcFinish ends the attempt of a settled, cleaned-up terminal: a run asked to cancel ends cancelled, any other attempt
@@ -805,11 +799,10 @@ func (w *Worker) concludeHCCancel(j *Journal) error {
 // finishes).
 func (w *Worker) hcFinish(j *Journal) error {
 	if j.Cancel != nil {
-		return w.concludeHCCancel(j)
+		return w.concludeCancel(j)
 	}
 	s := j.HC.Settlement
-	dir, _, _ := w.hcAttemptOf(j)
-	_ = os.Remove(hcEnvFile(dir)) // consumed by hc-exec unless the agent never started
+	w.dropHCEnv(j) // consumed by hc-exec unless the agent never started
 	o := j.withCarried(&Outcome{Status: s.Status, Summary: truncate(s.Summary, maxSummaryBytes)})
 	o.Summary = maskSecrets(o.Summary, w.secretValues(j))
 	code := 0
@@ -840,10 +833,12 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// hcAttachCommand is the command that attaches to an hc terminal, naming the session when it is not hc's default.
-func hcAttachCommand(session, address string) string {
+// hcAttachCommand is the command that attaches to an hc terminal: the configured hc program, naming the session when
+// it is not hc's default.
+func hcAttachCommand(bin, session, address string) string {
+	bin = shellQuote(cmp.Or(bin, "hc"))
 	if session != "" && session != "default" {
-		return "HC_SESSION=" + shellQuote(session) + " hc attach " + shellQuote(address)
+		return "HC_SESSION=" + shellQuote(session) + " " + bin + " attach " + shellQuote(address)
 	}
-	return "hc attach " + shellQuote(address)
+	return bin + " attach " + shellQuote(address)
 }

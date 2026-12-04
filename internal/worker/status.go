@@ -95,6 +95,8 @@ type RunStatus struct {
 	// Terminal is the hc address of the terminal a running or held hc run's agent is in, empty for any other run:
 	// `hc attach <address>` watches it. TerminalSession is the hc session it lives in.
 	Terminal, TerminalSession string
+	// TerminalBin is the configured hc program the attach command runs.
+	TerminalBin string
 
 	// Wake names the agent a running or held wake run delivered its prompt to, or is waiting to deliver it to; WakeNote is
 	// a warning about it: the agent acts only on messages from its own actor, and this run's actor is another.
@@ -152,16 +154,18 @@ func (w *Worker) Status() Status {
 // runStatus is runStatus plus what depends on this worker: whether a resume or an abandon would be accepted.
 func (w *Worker) runStatus(j *Journal) RunStatus {
 	r := runStatus(j)
+	if r.Terminal != "" {
+		r.TerminalBin = w.opt.Config.HC.bin()
+	}
 	life := w.life(j)
-	if group := life.HCGroup; group != nil { // hc is asked once per run for this listing, not once per verb
-		var proof GroupProof
-		var asked bool
-		life.HCGroup = func(rec *HCRecord) GroupProof {
-			if !asked {
-				proof, asked = group(rec), true
-			}
-			return proof
+	group := life.HCGroup // hc is asked once per run for this listing, not once per verb
+	var proof GroupProof
+	var asked bool
+	life.HCGroup = func(rec *HCRecord) GroupProof {
+		if !asked {
+			proof, asked = group(rec), true
 		}
+		return proof
 	}
 	if j.held() {
 		r.ResumeRefusal = life.mayResume(j)
@@ -311,7 +315,7 @@ func (s Status) String() string {
 		}
 		b.WriteString("\n")
 		if r.Terminal != "" {
-			fmt.Fprintf(&b, "    terminal: %s  (%s)\n", r.Terminal, hcAttachCommand(r.TerminalSession, r.Terminal))
+			fmt.Fprintf(&b, "    terminal: %s  (%s)\n", r.Terminal, hcAttachCommand(r.TerminalBin, r.TerminalSession, r.Terminal))
 		}
 		if r.Wake != "" {
 			fmt.Fprintf(&b, "    %s\n", r.Wake)

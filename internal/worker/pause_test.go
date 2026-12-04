@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"os"
@@ -125,6 +126,24 @@ func TestASucceededRunResetsTheCountOfFailures(t *testing.T) {
 	h.runOnce(r, job.UID)
 	if p := r.w.Status().Paused; len(p) != 1 {
 		t.Fatalf("not paused after three failures since the success: %+v", p)
+	}
+}
+
+func TestTheFailureThatPausesAJobTellsTheOwnerHowToResumeIt(t *testing.T) {
+	h := newHarness(t, "--stub-exit", "3")
+	h.limitsOf("pause_after_failures = 1")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flaky", Prompt: "Do it.", Checkout: "repo"})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runOnce(r, job.UID))
+	issue := h.issueOf(run)
+	h.eventually("the owner to be told", func() bool {
+		_, _, ok := h.kata.InboxRequest(t, h.proj, issue.UID, cmp.Or(issue.Owner, issue.Author))
+		return ok
+	})
+	_, msg, _ := h.kata.InboxRequest(t, h.proj, issue.UID, cmp.Or(issue.Owner, issue.Author))
+	if want := "resume it with `tern-kata worker resume " + job.UID + "`"; !strings.Contains(msg, want) {
+		t.Fatalf("request %q lacks %q", msg, want)
 	}
 }
 

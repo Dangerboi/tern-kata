@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -108,7 +109,8 @@ func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfE
 	if _, why := wakeProblem(job); why != "" {
 		return why, false
 	}
-	for env, name := range d.SecretRefs {
+	for _, env := range slices.Sorted(maps.Keys(d.SecretRefs)) {
+		name := d.SecretRefs[env]
 		switch _, ok := cfg.Secrets[name]; {
 		case reservedEnvName(env, envname.CaseInsensitive):
 			return fmt.Sprintf("secret %q would set %s, a reserved name", name, env), false

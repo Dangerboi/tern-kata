@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/Dangerboi/tern-kata/internal/hc"
 )
 
 // readHCEnvFile reads the environment file `worker hc-exec` is given and deletes it: a regular file, mode 0600, owned by
@@ -48,23 +50,13 @@ func readHCEnvFile(path string) ([]string, error) {
 	return env, nil
 }
 
-// hcTerminalEnv reports whether an inherited variable is one hc sets for the terminal it starts: TERM, COLORTERM,
-// TERM_PROGRAM and TERM_PROGRAM_VERSION, PWD, OSC7577_TOKEN and every HC_* name.
-func hcTerminalEnv(name string) bool {
-	switch name {
-	case "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "PWD", "OSC7577_TOKEN":
-		return true
-	}
-	return strings.HasPrefix(name, "HC_")
-}
-
 // mergeHCEnv is the environment of the agent: of the inherited NAME=value entries (the hc server's, as it started the
-// terminal) it keeps only the ones hc sets for the terminal (hcTerminalEnv), drops the rest, then overlays the file's
+// terminal) it keeps only the ones hc sets for the terminal (hc.IsTerminalEnv), drops the rest, then overlays the file's
 // entries, which win. The result is sorted.
 func mergeHCEnv(inherited, file []string) []string {
 	vars := map[string]string{}
 	for _, e := range inherited {
-		if name, value, ok := strings.Cut(e, "="); ok && hcTerminalEnv(name) {
+		if name, value, ok := strings.Cut(e, "="); ok && hc.IsTerminalEnv(name) {
 			vars[name] = value
 		}
 	}

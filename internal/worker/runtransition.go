@@ -295,22 +295,24 @@ func (o *Outcome) sumSteps(steps []StepRecord) {
 }
 
 // finishWorkflow ends a Run with no step left to run: failed when a step failed, else succeeded, its summary led by
-// ReasonGateClosed when a command step closed its gate, so the Run shows as skipped.
+// ReasonGateClosed when a command step closed its gate and no prompt step did any work, so the Run shows as skipped.
 func (j *Journal) finishWorkflow(at time.Time) error {
 	if err := j.needs("finish a workflow", PhaseAdmitted); err != nil {
 		return err
 	}
-	status, gate := cronjob.RunSucceeded, false
-	for _, r := range j.Steps {
+	status, gate, prompted := cronjob.RunSucceeded, false, false
+	for i, r := range j.Steps {
 		switch {
 		case r.State == StepFailed:
 			status = cronjob.RunFailed
 		case r.Gate:
 			gate = true
+		case r.State == StepSucceeded && stepKind(j, i) == cronjob.StepPrompt:
+			prompted = true // an independent prompt step did work: the run has something to review
 		}
 	}
 	var summary string
-	if status == cronjob.RunSucceeded && gate {
+	if status == cronjob.RunSucceeded && gate && !prompted {
 		summary = cronjob.ReasonMessage(cronjob.ReasonGateClosed, workflowSummary(j, cronjob.RunSkipped))
 	} else {
 		summary = workflowSummary(j, status)

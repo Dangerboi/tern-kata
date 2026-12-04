@@ -80,7 +80,7 @@ func TestServiceInstallLinux(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "ExecStart=") {
 		t.Fatalf("unit not written under XDG_CONFIG_HOME: %v", err)
 	}
-	want := []string{"systemctl --user daemon-reload", "systemctl --user enable --now tern-kata-worker.service"}
+	want := []string{"systemctl --user daemon-reload", "systemctl --user enable tern-kata-worker.service", "systemctl --user restart tern-kata-worker.service"}
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %q", f.calls)
 	}
@@ -102,7 +102,7 @@ func TestServiceInstallWarnsWhenTernSupervises(t *testing.T) {
 	if err := serviceCommand(context.Background(), "install", se, dirs, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "note: Tern also supervises") || len(f.calls) != 2 {
+	if !strings.Contains(out.String(), "note: Tern also supervises") || len(f.calls) != 3 {
 		t.Errorf("out=%q calls=%q", out.String(), f.calls)
 	}
 }
