@@ -809,11 +809,25 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunCancelled:
 		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("cancelled"), Text: "The run was abandoned: " + j.Outcome.Summary})
 	}
-	if heldBefore := j.attempt() > 1 || j.Outcome.Status == cronjob.RunCancelled; heldBefore && !slices.ContainsFunc(intents, func(it Intent) bool { return it.Kind == IntentNotify }) {
-		// the run's hold put a request in the owner's slot; this outcome sends none to replace it, so the hold's goes
-		intents = append(intents, Intent{Kind: IntentClearNotify, Recipient: j.HeldRecipient})
+	return j.withHoldClears(intents), nil
+}
+
+// withHoldClears puts a clear of each of the run's earlier hold requests before the outcome's first request, so no
+// retried clear can come after the new request is written. A clear removes only that exact text, and one whose words
+// the delivered new request to the same recipient repeats is not sent (see send).
+func (j *Journal) withHoldClears(intents []Intent) []Intent {
+	var clears []Intent
+	for _, h := range j.HeldRequests {
+		clears = append(clears, Intent{Kind: IntentClearNotify, Recipient: h.Recipient, Text: h.Text})
 	}
-	return intents, nil
+	if len(clears) == 0 {
+		return intents
+	}
+	at := slices.IndexFunc(intents, func(it Intent) bool { return it.Kind == IntentNotify })
+	if at < 0 {
+		at = len(intents)
+	}
+	return slices.Concat(intents[:at:at], clears, intents[at:])
 }
 
 func (w *Worker) deliver(ctx context.Context, j *Journal, i int) (*Journal, error) {
@@ -939,7 +953,12 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 	case IntentNotify:
 		return 0, w.sendRunNotice(ctx, j, it.Recipient, it.Text)
 	case IntentClearNotify:
-		return 0, w.opt.Kata.ClearRunInboxRequest(ctx, j.ProjectID, j.Actor, j.Issue.UID, it.Recipient, j.Actor, j.RunUID)
+		if slices.ContainsFunc(j.Intents, func(n Intent) bool {
+			return n.Kind == IntentNotify && n.Done && n.Text == it.Text && n.Recipient == it.Recipient
+		}) {
+			return 0, nil // the slot now holds this run's new request, which repeats the hold's words
+		}
+		return 0, w.opt.Kata.ClearInboxRequest(ctx, j.ProjectID, j.Actor, j.Issue.UID, it.Recipient, j.Actor, it.Text)
 	}
 	obs := w.observation(j, j.Outcome.Status, j.Outcome.Summary, j.Revision)
 	end := j.Outcome.At
@@ -967,7 +986,13 @@ func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, messa
 	}
 	var werr error
 	if from, text, ok := issue.InboxRequest(recipient); ok {
-		if from != j.Actor || !(strings.HasPrefix(text, "Run "+j.RunUID+" ") || w.staleRunRequest(ctx, j.ProjectID, text)) {
+		stale := false
+		if from == j.Actor && !strings.HasPrefix(text, "Run "+j.RunUID+" ") {
+			if stale, err = w.staleRunRequest(ctx, j.ProjectID, text); err != nil {
+				return err
+			}
+		}
+		if from != j.Actor || !(stale || strings.HasPrefix(text, "Run "+j.RunUID+" ")) {
 			w.opt.Log("run %s: %s already has a request on %s; the notice was not sent over it", j.RunUID, recipient, j.Issue.Ref)
 			return nil
 		}
@@ -987,30 +1012,36 @@ func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, messa
 
 // staleRunRequest reports whether text is a "Run <uid> " request of another run this worker has settled and not held:
 // the run is over, so nothing will clear its request (an older worker never did), and it must not block new ones.
-func (w *Worker) staleRunRequest(ctx context.Context, projectID int64, text string) bool {
+func (w *Worker) staleRunRequest(ctx context.Context, projectID int64, text string) (bool, error) {
 	rest, ok := strings.CutPrefix(text, "Run ")
 	if !ok {
-		return false
+		return false, nil
 	}
 	uid, _, ok := strings.Cut(rest, " ")
-	if !ok || uid == "" {
-		return false
+	if !ok {
+		return false, nil
+	}
+	if !validUID(uid) {
+		return false, nil // not a run uid
 	}
 	other, err := w.store.Load(uid)
 	if errors.Is(err, ErrNoJournal) {
 		// retention removes only finished runs' journals, so a run with none is over; kata's record decides for a run
 		// that was another machine's or was quarantined
 		run, serr := w.opt.Kata.ShowRun(ctx, projectID, uid)
+		if errors.Is(serr, ErrNotFound) {
+			return false, nil
+		}
 		if serr != nil {
-			return false
+			return false, serr // the notice stays pending and is retried
 		}
 		switch run.Status {
 		case cronjob.RunSucceeded, cronjob.RunFailed, cronjob.RunCancelled:
-			return true
+			return true, nil
 		}
-		return run.ExecutorLabel == w.opt.Config.Executor
+		return run.ExecutorLabel == w.opt.Config.Executor, nil
 	}
-	return err == nil && other.settled() && !other.held()
+	return err == nil && other.settled() && !other.held(), nil
 }
 
 // sendNotice puts an inbox request on the run's Issue. The write is a read-back class (ADR-0006): the Issue is read

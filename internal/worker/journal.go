@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -150,9 +151,9 @@ type Journal struct {
 	Attempt int `json:"attempt,omitempty"`
 	// Resume describes the latest accepted resume; nil for a run never resumed.
 	Resume *ResumeRecord `json:"resume,omitempty"`
-	// HeldRecipient is who the run's hold request went to, kept when a resume or an abandon resets the intents, so the
-	// request is cleared from that slot even if the Issue changed owner during the hold.
-	HeldRecipient string `json:"held_recipient,omitempty"`
+	// HeldRequests are the hold requests the run put in inboxes, one per hold, kept when a resume or an abandon resets
+	// the intents, so each is cleared from the slot it went to even if the Issue changed owner during the hold.
+	HeldRequests []HeldRequest `json:"held_requests,omitempty"`
 
 	Launch *LaunchRecord `json:"launch,omitempty"`
 
@@ -798,11 +799,21 @@ func (s *Store) forgetGate(uid string) {
 	delete(s.seen, uid)
 }
 
-// rememberHeldRecipient saves who the hold's request went to before the intents are reset.
-func (j *Journal) rememberHeldRecipient() {
+// HeldRequest is a hold's inbox request: its exact words and who it went to ("" when it never found a recipient).
+type HeldRequest struct {
+	Recipient string `json:"recipient,omitempty"`
+	Text      string `json:"text"`
+}
+
+// rememberHeldRequests saves the hold's request before the intents are reset.
+func (j *Journal) rememberHeldRequests() {
 	for _, it := range j.Intents {
-		if it.Kind == IntentNotify && it.Recipient != "" {
-			j.HeldRecipient = it.Recipient
+		if it.Kind != IntentNotify {
+			continue
+		}
+		h := HeldRequest{Recipient: it.Recipient, Text: it.Text}
+		if !slices.Contains(j.HeldRequests, h) {
+			j.HeldRequests = append(j.HeldRequests, h)
 		}
 	}
 }

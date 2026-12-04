@@ -507,14 +507,6 @@ func (k *Kata) ClearInboxRequest(ctx context.Context, projectID int64, actor, is
 	return k.clearInboxRequestIf(ctx, projectID, actor, issueUID, recipient, func(f, m string) bool { return f == from && m == message })
 }
 
-// ClearRunInboxRequest removes the recipient's inbox request while it is still one the run runUID wrote as from: its
-// words start "Run <runUID> ". A request that is gone, or anybody else's, is left alone.
-func (k *Kata) ClearRunInboxRequest(ctx context.Context, projectID int64, actor, issueUID, recipient, from, runUID string) error {
-	return k.clearInboxRequestIf(ctx, projectID, actor, issueUID, recipient, func(f, m string) bool {
-		return f == from && strings.HasPrefix(m, "Run "+runUID+" ")
-	})
-}
-
 func (k *Kata) clearInboxRequestIf(ctx context.Context, projectID int64, actor, issueUID, recipient string, mine func(from, message string) bool) error {
 	issue, err := k.ShowIssue(ctx, projectID, issueUID)
 	if err != nil {
