@@ -3,9 +3,12 @@ package worker_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -79,4 +82,36 @@ func TestAnUnsupportedReportKataCannotTakeWaitsAndIsSentOnceAfterARestart(t *tes
 	if run := h.jobReports(job)[0]; run.Status != cronjob.RunFailed {
 		t.Fatalf("run %+v, want the failed unsupported report", run)
 	}
+}
+
+func TestACauseThatReturnsAfterItWasFixedInWorkerTomlIsReportedAgain(t *testing.T) {
+	h := buildHarness(t)
+	t.Setenv("TK_REPORT_SECRET", "v")
+	unlisted := h.config + "[secrets]\ntoken = { env = \"TK_REPORT_SECRET\" }\n"
+	listed := strings.Replace(unlisted, "name = \"demo\"\n", "name = \"demo\"\nsecrets = [\"token\"]\n", 1)
+	write := func(config string) {
+		t.Helper()
+		if err := os.WriteFile(h.dirs.ConfigPath(), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "needs secret", Prompt: "Do it.", Secrets: map[string]string{"STUB_SECRET": "token"}})
+	cycle := func(config string, want int) {
+		t.Helper()
+		write(config)
+		r := h.start(worker.Hooks{})
+		h.admitting(r)
+		h.eventually("the reports of the job to number as expected", func() bool {
+			return len(h.jobReports(job)) == want && h.status(r).ReportsPending == 0
+		})
+		r.stop()
+	}
+	cycle(unlisted, 1)
+	h.clock.Advance(time.Minute)
+	cycle(listed, 1) // the cause is gone: the delivered report is dropped, nothing new is written
+	if files, _ := filepath.Glob(filepath.Join(h.dirs.Reports(h.proj.UID), "*.json")); len(files) != 0 {
+		t.Fatalf("the report of a cause that is gone stays: %v", files)
+	}
+	h.clock.Advance(time.Minute)
+	cycle(unlisted, 2) // the cause is back: it reports again
 }

@@ -47,7 +47,7 @@ func TestRenderUnit(t *testing.T) {
 
 func TestRenderUnitEscapesDollar(t *testing.T) {
 	u := renderUnit("/opt/my $HOME/tern-kata", "/usr/bin:/a$b")
-	for _, want := range []string{`ExecStart="/opt/my $$HOME/tern-kata" worker`, `Environment="PATH=/usr/bin:/a$$b"`} {
+	for _, want := range []string{`ExecStart="/opt/my $$HOME/tern-kata" worker`, `Environment="PATH=/usr/bin:/a$b"`} {
 		if !strings.Contains(u, want) {
 			t.Errorf("unit lacks %q:\n%s", want, u)
 		}

@@ -114,6 +114,14 @@ func TestRunDetailCarriesStepsOutputTailAndWhereToResume(t *testing.T) {
 	}
 }
 
+func TestRunDetailOfARunWithoutAJournalIsNoRunNotAFailure(t *testing.T) {
+	dirs, _ := fakeWorker(t, map[string]worker.Response{"run-detail": {Error: "this worker has no run R1"}})
+	got := as[model.LocalRunLoaded](t, run(t, workerGateway(dirs), model.LoadLocalRun{UID: "R1"}))
+	if !got.NoRun || got.Err != nil {
+		t.Fatalf("got %+v, want NoRun without an error", got)
+	}
+}
+
 func TestOpeningASessionRunsTernNewTabInTheRunsFolderWithTheSessionResumed(t *testing.T) {
 	var ran []string
 	g := NewGateway(nil)

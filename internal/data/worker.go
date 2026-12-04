@@ -52,6 +52,9 @@ func (g *Gateway) loadLocalRun(ctx context.Context, cmd model.LoadLocalRun) mode
 	if err == nil && resp.Detail == nil {
 		err = errors.New("the worker answered no detail")
 	}
+	if err != nil && worker.AnsweredNoSuchRun(err) {
+		return model.LocalRunLoaded{UID: cmd.UID, NoRun: true}
+	}
 	if err != nil {
 		return model.LocalRunLoaded{UID: cmd.UID, Err: err}
 	}

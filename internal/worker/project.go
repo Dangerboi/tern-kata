@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -264,12 +265,21 @@ func (w *Worker) refreshJobs(ctx context.Context, ps *projectState) error {
 		}
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	ps.jobsAt = w.clock.Now()
 	if err != nil {
 		ps.jobsErr = err.Error()
+		w.mu.Unlock()
 		return fmt.Errorf("listing jobs: %w", err)
 	}
+	freed := slices.ContainsFunc(ps.aside, func(o JobNote) bool {
+		return !slices.ContainsFunc(aside, func(n JobNote) bool { return n.UID == o.UID })
+	})
+	defer func() {
+		w.mu.Unlock()
+		if freed { // a job no longer set aside: the next delivery pass reads the folder to drop its done unsupported report
+			w.reportsOf(ps).rescan()
+		}
+	}()
 	// Only a listing that answered counts: a failed one leaves an event's dirty job list dirty, so it is tried again.
 	ps.jobsReads++
 	ps.jobs = make(map[string]cronjob.Job, len(jobs))

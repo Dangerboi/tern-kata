@@ -175,7 +175,7 @@ func TestHCReadAndInterrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := calls(t, log)
-	if !strings.Contains(out, "ARGS read --json --lines 200 s:1") || !strings.Contains(out, "ARGS interrupt --json s:1") {
+	if !strings.Contains(out, "ARGS read --json --lines 200 s:1") || !strings.Contains(out, "ARGS interrupt --json --timeout 5 s:1") {
 		t.Fatal(out)
 	}
 }

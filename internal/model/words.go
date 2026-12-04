@@ -60,6 +60,8 @@ func HoldWords(code string) string {
 		return "Wake not confirmed"
 	case "not_delivered":
 		return "Not delivered"
+	case "agent_not_started":
+		return "Agent did not start"
 	case "gate_closed":
 		return "Gate closed"
 	case "unsupported":

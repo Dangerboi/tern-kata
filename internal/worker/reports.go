@@ -103,6 +103,13 @@ func (s *reportStore) due(now time.Time) bool {
 	return true
 }
 
+// rescan makes the next delivery pass read the folder.
+func (s *reportStore) rescan() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idle = false
+}
+
 // settled marks the folder idle when the pass that read it left nothing pending.
 func (s *reportStore) settled(pending int, readAt time.Time) {
 	s.mu.Lock()
@@ -277,6 +284,11 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 				r.State = ""
 			}
 			continue
+		case r.State == reportDone && r.Kind == reportUnsupported && w.causeGone(ps, r.JobUID):
+			if store.remove(*r) == nil {
+				r.State = ""
+			}
+			continue
 		case r.State != reportPending || stopped || ctx.Err() != nil:
 			continue
 		}
@@ -312,6 +324,15 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	ps.reportsPending, ps.reportsRefused = pending, refusals
 	w.mu.Unlock()
 	store.settled(pending, now)
+}
+
+// causeGone says a job's unsupported cause is over on this worker: its jobs were read and the job is not set aside.
+// Its done report is then removed, so the cause returning reports again. Another machine's report of the same cause
+// is not seen here (ADR-0020).
+func (w *Worker) causeGone(ps *projectState, jobUID string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return ps.jobsReads > 0 && !slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID })
 }
 
 // sendReport sends a report's frozen observation. A conflict is read back: kata holding the same status and summary

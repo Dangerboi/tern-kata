@@ -179,3 +179,21 @@ func TestTheNotCountedNoteNamesTheSpanWhenSomeOccurrencesWereCounted(t *testing.
 		t.Fatalf("report %q, want %q", got, want)
 	}
 }
+
+func TestAParkedOccurrenceReplacedByANewerOneIsNotReportedAsMissed(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	job := pausedHourlyJob(created, "skip")
+	drops := &dropRecorder{after: map[string]checkpoint{}}
+	gate := false
+	s := reportingSchedule(&memCheckpoints{saved: map[string]checkpoint{}}, drops, &gate)
+
+	s.planAll([]cronjob.Job{job}, nil, created)
+	for h := 1; h <= 4; h++ {
+		s.planAll([]cronjob.Job{job}, nil, created.Add(time.Duration(h)*time.Hour))
+		// admission found the job's Issue parked and marked the waiting occurrence
+		s.jobs[job.UID].parked = append([]time.Time(nil), s.jobs[job.UID].pending...)
+	}
+	if len(drops.groups) != 0 {
+		t.Fatalf("occurrences that only replaced a parked one were reported: %+v", drops.groups)
+	}
+}

@@ -140,9 +140,12 @@ type LocalRunDetail struct {
 	Cwd, SessionDir, SessionID string
 }
 
+// LocalRunLoaded answers LoadLocalRun. NoRun is the worker's answer that it keeps no journal for the run (a report Run, or one
+// past the journal's retention): the Run has no local details, which is not a failure.
 type LocalRunLoaded struct {
 	UID    string
 	Detail LocalRunDetail
+	NoRun  bool
 	Err    error
 }
 
@@ -291,6 +294,9 @@ func (m Model) settleLocalRun() (Model, []Cmd) {
 }
 
 func localRunLoaded(m Model, msg LocalRunLoaded) Model {
+	if msg.NoRun {
+		return m
+	}
 	if msg.Err != nil {
 		if msg.UID == m.Runs.Selected {
 			m = m.fail(Cannot("read", "the run from the worker", msg.Err))

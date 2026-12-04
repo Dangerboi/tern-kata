@@ -153,6 +153,18 @@ func TestRunsPageShowsAHeldRunWithItsReasonAndOtherExecutorsRunsAsKataHoldsThem(
 	}
 }
 
+func TestRunsPageShowsNoErrorForARunTheWorkerKeepsNoJournalFor(t *testing.T) {
+	report := heldKataRun("R1")
+	out := localRunsPane(t, servingWorker(), report)
+	if _, ok := askedLocalRun(out.Cmds); !ok {
+		t.Fatalf("cmds %#v, want the run's detail asked for", out.Cmds)
+	}
+	s := step(t, out.State, model.LocalRunLoaded{UID: "R1", NoRun: true}).State
+	if s.Model.Notice != "" {
+		t.Errorf("notice %q, want none", s.Model.Notice)
+	}
+}
+
 func askedLocalRun(cmds []model.Cmd) (model.LoadLocalRun, bool) {
 	for _, cmd := range cmds {
 		if load, ok := cmd.(model.LoadLocalRun); ok {

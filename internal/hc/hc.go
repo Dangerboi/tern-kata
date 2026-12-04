@@ -251,7 +251,7 @@ func (c *cli) Read(ctx context.Context, address string, lines int) (string, bool
 }
 
 func (c *cli) Interrupt(ctx context.Context, address string) error {
-	_, err := c.call(ctx, "interrupt", "--json", address)
+	_, err := c.call(ctx, "interrupt", "--json", "--timeout", "5", address)
 	return err
 }
 

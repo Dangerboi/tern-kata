@@ -128,3 +128,73 @@ func TestAHeldRunThatIsAbandonedClearsItsHeldRequestSoTheNextRunsFailureIsDelive
 		return strings.Contains(m, "failed")
 	})
 }
+
+func TestAHeldWorkflowRunThatSucceedsAfterAResumeClearsItsHeldRequest(t *testing.T) {
+	h := newHarness(t, "--stub-text", "All done.")
+	issue := h.kata.Issue(t, h.proj, "Weekly report")
+	h.kata.EditIssue(t, h.proj, issue.UID, "", "carol")
+	wf := h.kata.CreateWorkflow(t, h.proj, "flow", workertest.Step{Key: "agent", Prompt: "Do it."}, workertest.Step{Key: "after", Command: "true"})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flow on issue", Workflow: wf.UID, ExistingUID: issue.UID, Checkout: "repo"})
+	uid, _ := h.killedAt("session", job)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the hold to be resumable", func() bool { s, ok := h.runStatus(r, uid); return ok && s.Resumable })
+	h.eventually("carol to be told of the hold", func() bool {
+		_, m, ok := h.kata.InboxRequest(t, h.proj, issue.UID, "carol")
+		return ok && strings.Contains(m, "is held")
+	})
+
+	if resp := h.ask(worker.Request{Op: "resume", Run: uid}); !resp.OK {
+		t.Fatalf("resume: %q", resp.Error)
+	}
+	h.eventually("the run to settle", func() bool { s, ok := h.runStatus(r, uid); return ok && s.State == "succeeded" && s.Pending == "" })
+	h.eventually("the held request to be cleared", func() bool {
+		_, _, ok := h.kata.InboxRequest(t, h.proj, issue.UID, "carol")
+		return !ok
+	})
+}
+
+func TestASettledRunsLeftoverHeldRequestDoesNotBlockANewRunsFailure(t *testing.T) {
+	h := newHarness(t, "--stub-fail-when", "BREAK")
+	r, uid, issueUID := heldOnExistingIssue(t, h)
+	workerActor, _, _ := h.kata.InboxRequest(t, h.proj, issueUID, "carol")
+	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
+		t.Fatalf("abandon: %q", resp.Error)
+	}
+	h.eventually("the run to settle", func() bool { s, ok := h.runStatus(r, uid); return ok && !s.Held && s.Pending == "" })
+	h.eventually("the held request to be cleared", func() bool {
+		_, _, ok := h.kata.InboxRequest(t, h.proj, issueUID, "carol")
+		return !ok
+	})
+	// what a worker that never cleared a hold left behind
+	if err := h.kata.Kata.Notify(context.Background(), h.proj.ID, workerActor, issueUID, "carol", "", "Run "+uid+" is held. Resume it."); err != nil {
+		t.Fatal(err)
+	}
+
+	failing := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "failing", Prompt: "BREAK it.", ExistingUID: issueUID, Checkout: "repo"})
+	if resp := h.ask(worker.Request{Op: "run", Job: failing.UID}); !resp.OK {
+		t.Fatalf("run: %q", resp.Error)
+	}
+	h.eventually("carol to be told of the failure", func() bool {
+		_, m, _ := h.kata.InboxRequest(t, h.proj, issueUID, "carol")
+		return strings.Contains(m, "failed")
+	})
+}
+
+func TestAStillHeldRunsRequestIsNotReplacedByAnotherRunsFailure(t *testing.T) {
+	h := newHarness(t, "--stub-fail-when", "BREAK")
+	r, uid, issueUID := heldOnExistingIssue(t, h)
+
+	failing := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "failing", Prompt: "BREAK it.", ExistingUID: issueUID, Checkout: "repo"})
+	resp := h.ask(worker.Request{Op: "run", Job: failing.UID})
+	if !resp.OK || resp.Run == nil {
+		t.Fatalf("run: %q", resp.Error)
+	}
+	h.eventually("the failing run to settle", func() bool {
+		s, ok := h.runStatus(r, resp.Run.RunUID)
+		return ok && s.State == "failed" && s.Pending == ""
+	})
+	if _, m, _ := h.kata.InboxRequest(t, h.proj, issueUID, "carol"); !strings.HasPrefix(m, "Run "+uid+" ") || !strings.Contains(m, "is held") {
+		t.Fatalf("carol's request is %q, want the still-held run's", m)
+	}
+}

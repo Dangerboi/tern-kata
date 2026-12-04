@@ -56,6 +56,7 @@ local HOLD_WORDS: { [string]: string } = {
     timeout = "Timeout not confirmed",
     wake_uncertain = "Wake not confirmed",
     not_delivered = "Not delivered",
+    agent_not_started = "Agent did not start",
     gate_closed = "Gate closed",
     unsupported = "Unsupported",
     overlap_skipped = "Overlap skipped",

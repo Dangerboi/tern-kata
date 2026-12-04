@@ -80,10 +80,22 @@ func (e serviceEnv) plistPath() string {
 
 func (e serviceEnv) domain() string { return "gui/" + strconv.Itoa(e.UID) }
 
-// systemdQuote quotes one word of an Environment= or ExecStart= line; % and $ are doubled because systemd expands specifiers and environment variables in these lines.
+// systemdQuote quotes one word of an ExecStart= line; systemd expands % specifiers and $ variables there, so both are doubled.
 func systemdQuote(s string) string {
-	s = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "$", "$$").Replace(s)
-	return `"` + s + `"`
+	return systemdQuoteWith(s, true)
+}
+
+// systemdQuoteEnv quotes an Environment= assignment: specifiers (%) are expanded there but $ is literal, so only % is doubled.
+func systemdQuoteEnv(s string) string {
+	return systemdQuoteWith(s, false)
+}
+
+func systemdQuoteWith(s string, dollar bool) string {
+	pairs := []string{`\`, `\\`, `"`, `\"`, "%", "%%"}
+	if dollar {
+		pairs = append(pairs, "$", "$$")
+	}
+	return `"` + strings.NewReplacer(pairs...).Replace(s) + `"`
 }
 
 // renderUnit is the systemd user unit that runs `tern-kata worker` in the foreground and restarts it on failure.
@@ -92,7 +104,7 @@ func renderUnit(exe, path string) string {
 	b.WriteString("[Unit]\nDescription=tern-kata worker\nAfter=network-online.target\nWants=network-online.target\n\n")
 	b.WriteString("[Service]\nType=simple\n")
 	fmt.Fprintf(&b, "ExecStart=%s worker\n", systemdQuote(exe))
-	fmt.Fprintf(&b, "Environment=%s\n", systemdQuote("PATH="+path))
+	fmt.Fprintf(&b, "Environment=%s\n", systemdQuoteEnv("PATH="+path))
 	b.WriteString("Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 	return b.String()
 }

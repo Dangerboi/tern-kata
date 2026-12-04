@@ -809,7 +809,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunCancelled:
 		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("cancelled"), Text: "The run was abandoned: " + j.Outcome.Summary})
 	}
-	if heldBefore := j.Resume != nil || j.Outcome.Status == cronjob.RunCancelled; heldBefore && !slices.ContainsFunc(intents, func(it Intent) bool { return it.Kind == IntentNotify }) {
+	if heldBefore := j.attempt() > 1 || j.Outcome.Status == cronjob.RunCancelled; heldBefore && !slices.ContainsFunc(intents, func(it Intent) bool { return it.Kind == IntentNotify }) {
 		// the run's hold put a request in the owner's slot; this outcome sends none to replace it, so the hold's goes
 		intents = append(intents, Intent{Kind: IntentClearNotify})
 	}
@@ -967,7 +967,7 @@ func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, messa
 	}
 	var werr error
 	if from, text, ok := issue.InboxRequest(recipient); ok {
-		if from != j.Actor || !strings.HasPrefix(text, "Run "+j.RunUID+" ") {
+		if from != j.Actor || !(strings.HasPrefix(text, "Run "+j.RunUID+" ") || w.staleRunRequest(text)) {
 			w.opt.Log("run %s: %s already has a request on %s; the notice was not sent over it", j.RunUID, recipient, j.Issue.Ref)
 			return nil
 		}
@@ -983,6 +983,21 @@ func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, messa
 		return werr
 	}
 	return nil
+}
+
+// staleRunRequest reports whether text is a "Run <uid> " request of another run this worker has settled and not held:
+// the run is over, so nothing will clear its request (an older worker never did), and it must not block new ones.
+func (w *Worker) staleRunRequest(text string) bool {
+	rest, ok := strings.CutPrefix(text, "Run ")
+	if !ok {
+		return false
+	}
+	uid, _, ok := strings.Cut(rest, " ")
+	if !ok || uid == "" {
+		return false
+	}
+	other, err := w.store.Load(uid)
+	return err == nil && other.settled() && !other.held()
 }
 
 // sendNotice puts an inbox request on the run's Issue. The write is a read-back class (ADR-0006): the Issue is read
