@@ -74,7 +74,6 @@ type DoctorOptions struct {
 const hcFreshServerMs = 10_000
 
 // Doctor checks the config, the machine and kata, and says what is missing and how to fix it. It writes nothing.
-
 func Doctor(ctx context.Context, o DoctorOptions) Report {
 	var r Report
 	add := func(level, subject, detail, fix string) {
@@ -122,7 +121,7 @@ func Doctor(ctx context.Context, o DoctorOptions) Report {
 			add("FAIL", "hc", fmt.Sprintf("session %q: %v", cfg.HC.session(), err), "Check that hc runs (`hc server status`) or fix [hc] in worker.toml; profiles of kind \"hc\" need it.")
 		} else {
 			add("ok", "hc", fmt.Sprintf("session %q: server %s (core %s)", cfg.HC.session(), cmp.Or(info.Version, "unknown version"), info.CoreID), "")
-			if info.UptimeMs >= 0 && info.UptimeMs < hcFreshServerMs {
+			if info.UptimeMs < hcFreshServerMs {
 				add("warn", "hc", fmt.Sprintf("session %q: the server has been up for only %d s, so this check probably just started it", cfg.HC.session(), info.UptimeMs/1000), "Check that [hc] session in worker.toml names the session you meant; a wrong name starts an empty session.")
 			}
 		}

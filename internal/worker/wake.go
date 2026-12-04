@@ -455,7 +455,7 @@ func (w *Worker) probeOMPWake(ctx context.Context, j *Journal, rec *WakeRecord) 
 // sendOMPWake puts the prompt in the agent's inbox, once. A write that failed is read back: a request with these words
 // from this actor is there, so the prompt was delivered; anything else leaves the delivery in doubt.
 func (w *Worker) sendOMPWake(ctx context.Context, j *Journal, plan *WakeRecord) (proceed bool, why string, err error) {
-	nerr := w.opt.Kata.NotifyIfAbsent(ctx, j.ProjectID, j.Actor, j.Issue.UID, plan.Recipient, plan.Text)
+	nerr := w.opt.Kata.NotifyIfAbsent(ctx, j.ProjectID, j.Actor, j.Issue.UID, plan.Recipient, "", plan.Text)
 	if nerr == nil {
 		return true, "", w.confirmWake(j.RunUID, 0)
 	}

@@ -58,12 +58,9 @@ const (
 	driveReopen
 	driveLaunch
 	driveReport
-	// driveWatch: an hc attempt launching or started, whose terminal the worker finds again and watches; the terminal
-	// outlives the worker, so a restart simply continues here.
+	// driveWatch: an hc or wake attempt launching or started, whose terminal the worker finds again and watches; the
+	// terminal outlives the worker, so a restart simply continues here.
 	driveWatch
-	// driveWake: a wake attempt that bound its target, whose delivery the worker finishes confirming and whose agent it
-	// then watches; the agent outlives the worker, so a restart simply continues here.
-	driveWake
 	// driveRecover: a launching or started Run, which only recovery may classify.
 	driveRecover
 )
@@ -81,11 +78,8 @@ func (j *Journal) driveStep() driveStep {
 	case PhaseSettled:
 		return driveNone
 	case PhaseLaunching, PhaseStarted:
-		if j.HC != nil {
+		if j.HC != nil || j.Wake != nil {
 			return driveWatch
-		}
-		if j.Wake != nil {
-			return driveWake
 		}
 	}
 	return driveRecover
@@ -351,7 +345,7 @@ func (l lifecycle) recover(j *Journal) recovery {
 	case j.HC != nil && (j.Phase == PhaseLaunching || j.Phase == PhaseStarted):
 		return recovery{Step: recoverContinue} // the watch finds the terminal again (driveWatch)
 	case j.Wake != nil && (j.Phase == PhaseLaunching || j.Phase == PhaseStarted):
-		return recovery{Step: recoverContinue} // the wake watch confirms or doubts the delivery (driveWake)
+		return recovery{Step: recoverContinue} // the wake watch confirms or doubts the delivery (driveWatch)
 	case j.Phase == PhaseLaunching:
 		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", so it may have started"}
 	case j.Phase != PhaseStarted:

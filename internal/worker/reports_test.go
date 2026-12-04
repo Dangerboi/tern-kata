@@ -170,3 +170,12 @@ func TestAJobProblemNamesTheFirstUnavailableSecretWhateverTheMapOrder(t *testing
 		t.Fatalf("reason %q, want it to name the secret of the first env name, %q", first, want)
 	}
 }
+
+func TestTheNotCountedNoteNamesTheSpanWhenSomeOccurrencesWereCounted(t *testing.T) {
+	g := dropGroup{reason: reasonCatchupMissed, count: 1, first: time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC),
+		firstClipped: time.Date(2026, 1, 1, 6, 0, 0, 0, time.UTC), clipped: time.Date(2026, 1, 4, 1, 0, 0, 0, time.UTC)}
+	want := "reason: catchup_missed\n1 occurrence at 2026-01-01T05:00:00Z; occurrences from 2026-01-01T06:00:00Z to before 2026-01-04T01:00:00Z are not counted"
+	if got := g.message(); got != want {
+		t.Fatalf("report %q, want %q", got, want)
+	}
+}

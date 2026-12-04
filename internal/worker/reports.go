@@ -219,7 +219,7 @@ func (g dropGroup) message() string {
 		detail = fmt.Sprintf("%d occurrences from %s to %s", g.count, OccurrenceKey(g.first), OccurrenceKey(g.last))
 	}
 	if !g.clipped.IsZero() {
-		detail += "; occurrences before " + OccurrenceKey(g.clipped) + " are not counted"
+		detail += "; occurrences from " + OccurrenceKey(g.firstClipped) + " to before " + OccurrenceKey(g.clipped) + " are not counted"
 	}
 	return cronjob.ReasonMessage(g.reason, detail)
 }

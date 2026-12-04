@@ -498,19 +498,22 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 	if err != nil {
 		return hcWait, hcErr(err)
 	}
+	dir, step, attempt := w.hcAttemptOf(j)
+	result, raw, resultErr := hcReadResult(hcResultFile(dir), j.RunUID, step, attempt, r.Nonce)
 	reason := r.StopReason
 	switch {
 	case reason != "":
 	case j.Cancel != nil:
 		reason = "cancel"
 	case term.State == "live" && !now.Before(r.Deadline):
+		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
+			return w.hcAccept(j, result, "interrupt")
+		}
 		reason = "timeout"
 	}
 	if reason != "" {
 		return w.hcStop(ctx, j, reason, now)
 	}
-	dir, step, attempt := w.hcAttemptOf(j)
-	result, raw, resultErr := hcReadResult(hcResultFile(dir), j.RunUID, step, attempt, r.Nonce)
 	if term.CreatedMs != r.CreatedMs || term.PID != r.PID || term.Labels[hcLabelNonce] != r.Nonce {
 		return w.holdHC(j, HoldOccupantChanged, fmt.Sprintf("the terminal %s is no longer the one the worker started; the worker leaves it alone", r.Address))
 	}

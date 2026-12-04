@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -311,4 +312,27 @@ func TestAnUnreadableFailureCountDoesNotRefuseTheJobsRuns(t *testing.T) {
 	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); resp.Error != "" {
 		t.Fatalf("a run was refused over an unreadable failure count: %s", resp.Error)
 	}
+}
+
+func TestTheFailureThatPausesAJobOnAnExistingIssueSaysSoInItsComment(t *testing.T) {
+	h := newHarness(t, "--stub-exit", "3")
+	h.limitsOf("pause_after_failures = 2")
+	issue := h.kata.Issue(t, h.proj, "Nightly")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flaky", Prompt: "Do it.", Checkout: "repo", ExistingUID: issue.UID})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.runOnce(r, job.UID)
+	h.runOnce(r, job.UID) // the first failure's request still holds the owner's slot, so only the comment can say it
+	h.eventually("the pausing failure to be commented", func() bool {
+		i, err := h.kata.Kata.ShowIssue(context.Background(), h.proj.ID, issue.UID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range i.Comments {
+			if strings.Contains(c, "resume it with `tern-kata worker resume "+job.UID+"`") {
+				return true
+			}
+		}
+		return false
+	})
 }

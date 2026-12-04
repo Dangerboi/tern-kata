@@ -535,6 +535,20 @@ func TestHCATimeoutStopProvenFailsTheRunAsTimedOut(t *testing.T) {
 	}
 }
 
+func TestHCAnAgentThatReportedInTimeSettlesWhenTheDeadlinePassedBeforeTheWorkerLooked(t *testing.T) {
+	h := newHCHarness(t)
+	_, uid, addr := h.launched(60)
+	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
+	h.pump(2 * time.Second) // the watch sees the work
+	h.report(uid, 1, "succeeded", "done in time")
+	reportedAt := h.clock.Now()
+	if err := os.Chtimes(filepath.Join(h.dirs.Runs(), uid, "result.json"), reportedAt, reportedAt); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(61 * time.Second)
+	h.settledAs(uid, "succeeded", "done in time")
+}
+
 func TestHCATimeoutThatCannotBeProvenHoldsTheRunAndKeepsTheTerminal(t *testing.T) {
 	h := newHCHarness(t)
 	h.hc.set(func(f *fakeHC) { f.stubborn = true })

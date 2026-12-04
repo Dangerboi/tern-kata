@@ -872,6 +872,27 @@ func TestWakeHCAnAgentThatReportedInTimeSettlesWhenTheWorkerWasDownAcrossTheDead
 	h.settledAs(uid, "succeeded", "done in time")
 }
 
+func TestWakeHCAResultWrittenAfterTheDeadlineStillHoldsTheRunAsTimedOut(t *testing.T) {
+	h := newHCHarness(t)
+	h.agentTerminal("bob", "idle")
+	job := h.wakeJob("nightly", "bob", "agent", h.kata.Issue(t, h.proj, "Standing review"), 60)
+	r1 := h.startHC(worker.Hooks{})
+	h.admitting(r1)
+	uid := h.wakeRun(job)
+	h.eventually("the delivery to be saved", func() bool { return h.hasDelivered(uid) })
+	h.wakeReport(uid, "succeeded", "too late")
+	lateAt := h.clock.Now().Add(10 * time.Minute)
+	if err := os.Chtimes(filepath.Join(h.dirs.Runs(), uid, "result.json"), lateAt, lateAt); err != nil {
+		t.Fatal(err)
+	}
+	r1.stop()
+	h.hc.set(func(f *fakeHC) { f.down = true })
+	h.clock.Advance(2 * time.Minute)
+	r2 := h.startHC(worker.Hooks{})
+	h.admitting(r2)
+	h.settledAs(uid, "unknown", "reason: timeout")
+}
+
 func TestWakeHCAResumedTimedOutWakeSendsAgainWithANewNonceAndSettles(t *testing.T) {
 	h := newHCHarness(t)
 	addr := h.agentTerminal("bob", "idle")

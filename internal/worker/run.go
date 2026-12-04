@@ -100,7 +100,7 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			err = w.reopen(ctx, j)
 		case driveLaunch:
 			err = w.launch(ctx, j)
-		case driveWatch, driveWake:
+		case driveWatch:
 			err = w.watchHC(ctx, j)
 		case driveReport:
 			err = w.report(ctx, ps, j)
@@ -798,9 +798,10 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			}
 		}
 	case cronjob.RunFailed:
+		paused := w.pausedBy(j)
 		intents = append(intents,
-			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + j.Outcome.Summary},
-			Intent{Kind: IntentNotify, Text: failedNotice(j, w.pausedBy(j))})
+			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + j.Outcome.Summary + pausedSentence(paused)},
+			Intent{Kind: IntentNotify, Text: failedNotice(j, paused)})
 	case cronjob.RunUnknown:
 		intents = append(intents,
 			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + resumeOrAbandon(j.RunUID)},
@@ -879,9 +880,17 @@ func failedNotice(j *Journal, paused *PausedJob) string {
 	}
 	msg := fmt.Sprintf("Run %s of %q on %s failed: %s", j.RunUID, j.JobName, j.Issue.Ref, truncate(why, maxNotifyBytes/2))
 	if paused != nil {
-		msg += fmt.Sprintf(" The job is now paused after %d failed %s in a row; resume it with `tern-kata worker resume %s`.", paused.Failed, plural(paused.Failed, "run", "runs"), paused.JobUID)
+		msg += pausedSentence(paused)
 	}
 	return truncate(msg, maxNotifyBytes)
+}
+
+// pausedSentence is the sentence that tells a reader the failure paused the job and how to resume it, empty when it did not.
+func pausedSentence(paused *PausedJob) string {
+	if paused == nil {
+		return ""
+	}
+	return fmt.Sprintf(" The job is now paused after %d failed %s in a row; resume it with `tern-kata worker resume %s`.", paused.Failed, plural(paused.Failed, "run", "runs"), paused.JobUID)
 }
 
 // pausedBy is the pause this failed run brought on, nil when the job is not paused or this run did not count toward it.
@@ -950,14 +959,22 @@ func (w *Worker) sendRunNotice(ctx context.Context, j *Journal, recipient, messa
 	if err != nil {
 		return err
 	}
+	var werr error
 	if from, text, ok := issue.InboxRequest(recipient); ok {
-		if from != j.Actor || text != message {
+		if from != j.Actor || !strings.HasPrefix(text, "Run "+j.RunUID+" ") {
 			w.opt.Log("run %s: %s already has a request on %s; the notice was not sent over it", j.RunUID, recipient, j.Issue.Ref)
+			return nil
 		}
-		return nil
+		if text == message {
+			return nil
+		}
+		// this run's own earlier request (its hold): the run has moved on, so the new one replaces it
+		werr = w.opt.Kata.ReplaceInboxRequest(ctx, j.ProjectID, j.Actor, j.Issue.UID, recipient, w.opt.Config.Executor, message, issue)
+	} else {
+		werr = w.opt.Kata.NotifyIfAbsent(ctx, j.ProjectID, j.Actor, j.Issue.UID, recipient, w.opt.Config.Executor, message)
 	}
-	if err := w.opt.Kata.NotifyIfAbsent(ctx, j.ProjectID, j.Actor, j.Issue.UID, recipient, message); err != nil && !errors.Is(err, ErrSlotHeld) {
-		return err
+	if werr != nil && !errors.Is(werr, ErrSlotHeld) {
+		return werr
 	}
 	return nil
 }

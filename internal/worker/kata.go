@@ -464,12 +464,37 @@ var ErrSlotHeld = errors.New("the inbox slot already holds a request")
 const guardFailed = "metadata_guard_failed"
 
 // NotifyIfAbsent is Notify guarded on the recipient's slot holding nothing, as a person's message to an agent is: a
-// request another actor wrote since the slot was read is never overwritten (ErrSlotHeld, nothing written). The request
-// carries no teammate, so the agent reads it as the sender's own message and not as one from a peer agent.
-func (k *Kata) NotifyIfAbsent(ctx context.Context, projectID int64, actor, issueUID, recipient, message string) error {
+// request another actor wrote since the slot was read is never overwritten (ErrSlotHeld, nothing written). teammate
+// names the sending worker; the wake passes "" so the agent reads its request as the sender's own message and not as
+// one from a peer agent.
+func (k *Kata) NotifyIfAbsent(ctx context.Context, projectID int64, actor, issueUID, recipient, teammate, message string) error {
 	key := inboxSlot(recipient)
-	err := k.patchSlot(ctx, projectID, actor, issueUID, key, map[string]any{"from": actor, "message": message},
+	return k.writeSlot(ctx, projectID, actor, issueUID, key, inboxValue(actor, teammate, message),
 		runtime.NewEitherFromB[g.MetadataPatchGuard_OneOf_0, g.MetadataPatchGuard_OneOf_1](g.MetadataPatchGuard_OneOf_1{Key: key, IfAbsent: g.True}))
+}
+
+// ReplaceInboxRequest overwrites the recipient's request with a new one, but only while the slot still holds the value
+// read in issue: a request written since is never overwritten (ErrSlotHeld, nothing written).
+func (k *Kata) ReplaceInboxRequest(ctx context.Context, projectID int64, actor, issueUID, recipient, teammate, message string, issue Issue) error {
+	key := inboxSlot(recipient)
+	raw, err := json.Marshal(issue.Metadata[key])
+	if err != nil {
+		return err
+	}
+	return k.writeSlot(ctx, projectID, actor, issueUID, key, inboxValue(actor, teammate, message),
+		runtime.NewEitherFromA[g.MetadataPatchGuard_OneOf_0, g.MetadataPatchGuard_OneOf_1](g.MetadataPatchGuard_OneOf_0{Key: key, IfValue: string(raw)}))
+}
+
+func inboxValue(actor, teammate, message string) map[string]any {
+	value := map[string]any{"from": actor, "message": message}
+	if teammate != "" {
+		value["teammate"] = teammate
+	}
+	return value
+}
+
+func (k *Kata) writeSlot(ctx context.Context, projectID int64, actor, issueUID, key string, value any, guard runtime.Either[g.MetadataPatchGuard_OneOf_0, g.MetadataPatchGuard_OneOf_1]) error {
+	err := k.patchSlot(ctx, projectID, actor, issueUID, key, value, guard)
 	if e, ok := errors.AsType[*APIError](err); ok && e.Code == guardFailed {
 		return ErrSlotHeld
 	}
@@ -525,10 +550,11 @@ func (k *Kata) Close(ctx context.Context, projectID int64, actor, issueUID, key,
 				Evidence: []g.Evidence{{Type: "no-change-audit", Rationale: &message}}},
 		})
 	})
+	err = apiError(err)
 	if e, ok := errors.AsType[*APIError](err); ok && e.Code == "issue_already_closed" {
 		return nil
 	}
-	return apiError(err)
+	return err
 }
 
 // Comment adds a keyed comment, so a retry within kata's window adds nothing.
