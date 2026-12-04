@@ -28,7 +28,7 @@ func ReadRunStatus(s string) RunStatus {
 // ReasonGateClosed, a workflow a command step's skip_exit ended early. The worker never sends it to kata.
 const RunSkipped RunStatus = "skipped"
 
-// ShownStatus is the status a Run with this status and summary shows: kata's, or RunSkipped for a closed gate.
+// ShownStatus is the status a Run with this status and summary shows: kata's, or RunSkipped for a skip exit.
 func ShownStatus(status RunStatus, summary string) RunStatus {
 	if code, _ := ReadReason(summary); status == RunSucceeded && code == ReasonGateClosed {
 		return RunSkipped

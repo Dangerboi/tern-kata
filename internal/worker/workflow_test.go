@@ -204,7 +204,7 @@ func TestACommandStepExitingWithItsSkipExitSkipsTheStepsAfterItWithoutFailingThe
 		t.Fatalf("run is %q (shown %q): %q, want succeeded with the gate_closed reason", run.Status, run.Shown(), run.Summary)
 	}
 	if got := strings.Join(h.lines("order.txt"), ","); got != "gate,notes" {
-		t.Fatalf("steps that ran: %q; a closed gate is not retried, the steps after it never run, an independent one still does", got)
+		t.Fatalf("steps that ran: %q; a skip exit is not retried, the steps after it never run, an independent one still does", got)
 	}
 	for _, want := range []string{`Workflow "nightly" skipped (1 of 4 steps succeeded)`, "1. gate [command]: skipped\n   the command exited with status 7, its skip_exit: the steps after it are skipped",
 		"2. review [command]: skipped (a step it runs after was skipped)", "3. publish [command]: skipped (a step it runs after was skipped)", "4. notes [command]: succeeded"} {
@@ -222,7 +222,7 @@ func TestACommandStepExitingWithItsSkipExitSkipsTheStepsAfterItWithoutFailingThe
 	h.eventually("the run's own Issue to be closed", func() bool { return !h.issueOf(run).Open() })
 	issue := h.issueOf(run)
 	if contains(issue.Labels, "needs-review") {
-		t.Fatalf("Issue labels %q: a closed gate leaves nothing to review", issue.Labels)
+		t.Fatalf("Issue labels %q: a skip exit leaves nothing to review", issue.Labels)
 	}
 	for _, who := range []string{"tester", "robot"} {
 		if _, _, ok := h.kata.InboxRequest(t, h.proj, issue.UID, who); ok {

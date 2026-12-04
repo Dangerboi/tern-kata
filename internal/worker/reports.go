@@ -75,16 +75,8 @@ func (s *reportStore) path(name string) string { return filepath.Join(s.dir, nam
 // add saves r as a pending report named name, unless a report of that name exists: then it returns false and writes
 // nothing.
 func (s *reportStore) add(name string, r report) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, err := os.Stat(s.path(name)); err == nil {
-		return false, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, err
-	}
-	r.Version, r.State = 1, reportPending
-	s.idle, s.scannedAt = false, time.Time{} // a pass reading the folder now may have missed it
-	return true, saveJSON(s.path(name), r)
+	added, err := s.addAll([]namedReport{{name: name, r: r}})
+	return added > 0, err
 }
 
 // namedReport is a report and the name it is saved under.
@@ -93,29 +85,31 @@ type namedReport struct {
 	r    report
 }
 
-// addAll saves every report as add does, all or none: when one fails to save, the ones this call saved are removed again.
-// The lock is held throughout, so no read of the folder sees a part of the set.
-func (s *reportStore) addAll(items []namedReport) error {
+// addAll saves every report whose name is not taken yet, all or none: when one fails to save, the ones this call saved
+// are removed again and the count is 0. The lock is held throughout, so no read of the folder sees a part of the set.
+// It returns how many reports it saved.
+func (s *reportStore) addAll(items []namedReport) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.idle, s.scannedAt = false, time.Time{}
+	s.idle, s.scannedAt = false, time.Time{} // a pass reading the folder now may have missed them
 	var saved []string
 	for _, it := range items {
 		if _, err := os.Stat(s.path(it.name)); err == nil {
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return s.undo(saved, err)
+			return 0, removeFiles(saved, err)
 		}
 		it.r.Version, it.r.State = 1, reportPending
 		saved = append(saved, s.path(it.name)) // before the save: a failed save may leave a partial file
 		if err := saveJSON(s.path(it.name), it.r); err != nil {
-			return s.undo(saved, err)
+			return 0, removeFiles(saved, err)
 		}
 	}
-	return nil
+	return len(saved), nil
 }
 
-func (s *reportStore) undo(paths []string, err error) error {
+// removeFiles deletes paths, best effort, and returns err so a failing caller can roll back and return in one line.
+func removeFiles(paths []string, err error) error {
 	for _, p := range paths {
 		os.Remove(p)
 	}
@@ -280,7 +274,8 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 			r:    report{Kind: reportDropped, JobUID: job.UID, JobName: job.Name, Observation: obs, Checkpoint: &cp, CreatedAt: now},
 		})
 	}
-	return w.reportsOf(ps).addAll(items)
+	_, err := w.reportsOf(ps).addAll(items)
+	return err
 }
 
 func (w *Worker) reportsOf(ps *projectState) *reportStore {

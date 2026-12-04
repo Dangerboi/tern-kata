@@ -393,7 +393,7 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 	case hcErr != nil:
 		return LaunchPlan{}, hcErr
 	case plan.Subcommand == "worker" && !isHCExecForm(operands) && !settlesHeldRun(operands, plan.Takeover) && !(len(operands) == 2 && operands[0] == "service") && (len(operands) > 1 || len(operands) == 1 && (!slices.Contains(workerForms, operands[0]) || slices.Contains(heldRunForms, operands[0]))):
-		return LaunchPlan{}, fmt.Errorf("usage: tern-kata worker [--takeover] | tern-kata worker init | tern-kata worker add | tern-kata worker edit | tern-kata worker upgrade | tern-kata worker status [--json] | tern-kata worker stop [--now] | tern-kata worker supervised | tern-kata worker doctor | tern-kata worker service install|uninstall|status | tern-kata worker resume <run-uid> | tern-kata worker abandon <run-uid> | tern-kata worker report --status succeeded|failed|needs-human --summary <text|->")
+		return LaunchPlan{}, fmt.Errorf("usage: tern-kata worker [--takeover] | tern-kata worker init | tern-kata worker add | tern-kata worker edit | tern-kata worker upgrade | tern-kata worker status [--json] | tern-kata worker stop [--now] | tern-kata worker supervised | tern-kata worker doctor | tern-kata worker service install|uninstall|status | tern-kata worker resume <run-uid> | tern-kata worker abandon <run-uid> | %s", strings.TrimPrefix(reportUsage, "usage: "))
 	case plan.Subcommand == "worker" && plan.Now && !slices.Equal(operands, []string{"stop"}):
 		return LaunchPlan{}, fmt.Errorf("worker: --now applies to `tern-kata worker stop` only")
 	case len(plan.InitFlags) > 0 && !slices.Equal(operands, []string{"init"}):

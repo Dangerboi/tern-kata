@@ -14,13 +14,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - A workflow's command step can name `options.skip_exit`, an exit code from 1 to 255: when the command exits with it, the steps after it are skipped and the run does not fail, on scheduled runs and Run now alike.
   - When no prompt step succeeded, kata records the run as succeeded with the reason `gate_closed`; `worker status` and the Runs, Jobs and Workflows Pages show it as skipped.
-  - Nobody is asked to review it: a per-run Issue is closed as needing no change, with why as the close message, and an existing Issue is left as it is. A prompt step that does not depend on the gate and succeeds makes it an ordinary run.
+  - Nobody is asked to review it: a per-run Issue is closed as needing no change, with why as the close message, and an existing Issue is left as it is. A prompt step that does not depend on the step with the skip exit and succeeds makes it an ordinary run.
   - The worker refuses a workflow whose `skip_exit` is not an exit code from 1 to 255 or sits on a prompt step.
 - A job the worker sets aside is reported to kata as a failed Run with the reason `unsupported` and why, once per cause, so it shows from any machine and to agents reading runs.
   - A changed job, workflow or reason reports again; a restart does not.
   - The report has no Issue and sends no notification.
   - The worker saves it before sending and retries it as saved, so a restart neither repeats nor loses one; `worker status` counts the reports not yet in kata and names any kata refused.
-- Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence.
+- Scheduled occurrences the worker drops are reported to kata as one cancelled Run per job and reason: `overlap_skipped` when the job's own run held its overlap gate, `catchup_missed` when catch-up dropped them, with the count and the first and last occurrence.
   - Occurrences lost only to the 7-day catch-up window get a `catchup_missed` report naming the span.
   - Like the report of a job set aside, it has no Issue, sends no notification and is saved before it is sent.
 - A failed run sends an Attention request to its Issue's owner, else its author, naming the run and why (`<code>: <detail>` for a run with a reason), on per-run and existing Issues alike.

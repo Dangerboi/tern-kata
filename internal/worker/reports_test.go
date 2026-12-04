@@ -279,7 +279,7 @@ func TestAGroupOfReportsIsSavedAllOrNone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.dir, "sub.json"), nil, 0o600); err != nil { // a name below a file cannot be saved
 		t.Fatal(err)
 	}
-	err := s.addAll([]namedReport{{name: "a", r: report{Kind: reportDropped}}, {name: "sub.json/b", r: report{Kind: reportDropped}}})
+	_, err := s.addAll([]namedReport{{name: "a", r: report{Kind: reportDropped}}, {name: "sub.json/b", r: report{Kind: reportDropped}}})
 	if err == nil {
 		t.Fatal("the second save did not fail")
 	}

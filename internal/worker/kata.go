@@ -552,7 +552,7 @@ func (k *Kata) patchSlot(ctx context.Context, projectID int64, actor, issueUID, 
 
 // Close closes the Issue as done under key: kata replays a close it already stored under that key, so a retry adds
 // nothing, and an Issue somebody closed meanwhile counts as closed. message is the close reason; the evidence is the
-// audit that nothing needed doing, which is what a closed gate says.
+// audit that nothing needed doing, which is what a skip exit says.
 func (k *Kata) Close(ctx context.Context, projectID int64, actor, issueUID, key, message string) error {
 	reason := g.CloseActionRequestBodyReason("audit-no-change")
 	protocol := g.CloseActionRequestBodyRetryProtocol("close-v1")

@@ -110,25 +110,12 @@ const (
 	hcLabelNonce    = "tern-kata.nonce"
 )
 
-// The words hc uses for a terminal's State and an agent's Status that the worker decides on.
-const (
-	termLive     = "live"
-	termFinished = "finished"
-	agentWorking = "working"
-	agentIdle    = "idle"
-	agentDone    = "done"
-	agentError   = "error"
-)
-
 // agentAtRest is whether an agent's status says it is idle or done: it is waiting, not working.
-func agentAtRest(status string) bool { return status == agentIdle || status == agentDone }
-
-// leavesAlone ends the detail of a hold on a terminal or agent that is not the one the worker started or woke.
-const leavesAlone = "the worker leaves it alone"
+func agentAtRest(status string) bool { return status == hc.StatusIdle || status == hc.StatusDone }
 
 // occupantChangedDetail is the hold detail for an hc terminal at the recorded address that is not the one the worker started.
 func occupantChangedDetail(address string) string {
-	return fmt.Sprintf("the terminal %s is no longer the one the worker started; %s", address, leavesAlone)
+	return fmt.Sprintf("the terminal %s is no longer the one the worker started; the worker leaves it alone", address)
 }
 
 // freshResult makes the attempt's result file's place and nonce ready: an earlier attempt's result is not this one's, so
@@ -498,7 +485,7 @@ func (w *Worker) proveHCGroup(runUID string, r *HCRecord) GroupProof {
 	case errors.Is(err, hc.ErrNotFound), errors.Is(err, errOccupantChanged):
 	case err != nil:
 		proof = GroupProof{State: GroupUnchecked, Reason: err.Error()}
-	case t.State != termFinished:
+	case t.State != hc.StateFinished:
 		proof.State = GroupPresent
 	}
 	if w.unchecked.changed(runUID, proof) {
@@ -542,7 +529,7 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 	case reason != "":
 	case j.Cancel != nil:
 		reason = "cancel"
-	case !now.Before(r.Deadline) && (term.State == termLive || resultErr == nil):
+	case !now.Before(r.Deadline) && (term.State == hc.StateLive || resultErr == nil):
 		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
 			return w.hcAccept(j, result, "interrupt")
 		}
@@ -554,20 +541,20 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 	if term.CreatedMs != r.CreatedMs || term.PID != r.PID || term.Labels[hcLabelNonce] != r.Nonce {
 		return w.holdAttempt(j, HoldOccupantChanged, occupantChangedDetail(r.Address))
 	}
-	if !r.TaskStarted && (term.Status == agentWorking || term.Turn > 0 || resultErr == nil) {
+	if !r.TaskStarted && (term.Status == hc.StatusWorking || term.Turn > 0 || resultErr == nil) {
 		r.TaskStarted = true
 		return hcAgain, w.putHC(j.RunUID, "hc-watch", r)
 	}
-	if term.State == termLive && !r.TaskStarted && !now.Before(r.LaunchedAt.Add(hcStartupWait)) {
+	if term.State == hc.StateLive && !r.TaskStarted && !now.Before(r.LaunchedAt.Add(hcStartupWait)) {
 		return w.hcStop(ctx, j, cronjob.ReasonAgentNotStarted, now)
 	}
-	if term.State == termFinished {
-		if term.Reason != "exited" || resultErr != nil {
+	if term.State == hc.StateFinished {
+		if term.Reason != hc.ReasonExited || resultErr != nil {
 			return w.holdAttempt(j, HoldAgentLost, fmt.Sprintf("the agent's terminal %s ended (%s) without a valid result", r.Address, cmp.Or(term.Reason, "no reason given")))
 		}
 		return w.hcAccept(j, result, "remove")
 	}
-	if term.Status == agentError {
+	if term.Status == hc.StatusError {
 		return w.holdAttempt(j, HoldAgentError, fmt.Sprintf("hc reports the agent in terminal %s is in an error state", r.Address))
 	}
 	if !term.Reported {
@@ -588,7 +575,7 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 		}
 		return hcWait, nil
 	}
-	if term.Turn == 0 && term.Status == agentIdle {
+	if term.Turn == 0 && term.Status == hc.StatusIdle {
 		if r.IdleSince == nil {
 			r.IdleSince = new(now)
 			return hcWait, w.putHC(j.RunUID, "hc-watch", r)
@@ -654,7 +641,7 @@ func (w *Worker) hcCleanup(ctx context.Context, j *Journal) (hcStep, error) {
 	case err != nil:
 		return hcWait, err
 	}
-	if term.State == termFinished && r.Cleanup != "remove" {
+	if term.State == hc.StateFinished && r.Cleanup != "remove" {
 		r.Cleanup = "remove"
 		return hcAgain, w.putHC(j.RunUID, "hc-settling", r)
 	}
@@ -671,7 +658,7 @@ func (w *Worker) hcCleanup(ctx context.Context, j *Journal) (hcStep, error) {
 		}
 		return hcWait, nil // the terminal finishes (or is killed again) by the next poll; "remove" follows once it has ended
 	case "remove":
-		if term.State == termLive {
+		if term.State == hc.StateLive {
 			r.Cleanup = "kill"
 			return hcWait, w.putHC(j.RunUID, "hc-settling", r)
 		}
@@ -720,7 +707,7 @@ func (w *Worker) hcStop(ctx context.Context, j *Journal, reason string, now time
 		if r.StopReason != "" || reason != cronjob.ReasonAgentNotStarted {
 			return false, nil
 		}
-		active := term.Status == agentWorking || term.Turn > 0
+		active := term.Status == hc.StatusWorking || term.Turn > 0
 		if !active {
 			_, _, e := hcReadResult(hcResultFile(dir), j.RunUID, step, attempt, r.Nonce)
 			active = e == nil
@@ -756,31 +743,31 @@ func (w *Worker) hcStop(ctx context.Context, j *Journal, reason string, now time
 		if err := w.putHC(j.RunUID, "hc-stop", r); err != nil {
 			return hcWait, err
 		}
-		if term.State == termLive {
+		if term.State == hc.StateLive {
 			if _, done, err = check(); done || err != nil {
 				return hcOr(done), err
 			}
 			return hcWait, hcErr(w.hcli.Interrupt(ctx, r.Address))
 		}
 	}
-	if term.State == termLive {
+	if term.State == hc.StateLive {
 		if now.Before(r.ExpiringAt.Add(hcInterruptGrace)) {
 			return hcWait, nil
 		}
 		if term, done, err = check(); done || err != nil {
 			return hcOr(done), err
 		}
-		if term.State == termLive {
+		if term.State == hc.StateLive {
 			_ = w.hcli.Kill(ctx, r.Address) // a lost kill reply is settled by the finished row the recheck reads
 			if term, done, err = check(); done || err != nil {
 				return hcOr(done), err
 			}
 		}
 	}
-	if term.State != termFinished {
+	if term.State != hc.StateFinished {
 		return w.holdAttempt(j, HoldTimeout, fmt.Sprintf("the agent's terminal %s could not be proven stopped after %s", r.Address, hcStopWords(reason)))
 	}
-	if term.Reason != "exited" && term.Reason != "killed" && term.Reason != "signal" {
+	if term.Reason != hc.ReasonExited && term.Reason != hc.ReasonKilled && term.Reason != hc.ReasonSignal {
 		return w.holdAttempt(j, HoldAgentLost, fmt.Sprintf("the agent's terminal %s ended (%s) while it was being stopped", r.Address, cmp.Or(term.Reason, "no reason given")))
 	}
 	if reason != "cancel" {

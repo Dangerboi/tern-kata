@@ -47,7 +47,7 @@ func HoldWords(code string) string {
 	case "no_result":
 		return "No result from the agent"
 	case "no_activity":
-		return "Agent never started"
+		return "No activity"
 	case "agent_error":
 		return "Agent error"
 	case "launch_ambiguous":
@@ -63,7 +63,7 @@ func HoldWords(code string) string {
 	case "agent_not_started":
 		return "Agent did not start"
 	case "gate_closed":
-		return "Gate closed"
+		return "Skip exit"
 	case "unsupported":
 		return "Unsupported"
 	case "overlap_skipped":

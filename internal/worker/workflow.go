@@ -44,7 +44,7 @@ type PlanStep struct {
 	Retries     int              `json:"retries,omitempty"`
 	ProfileName string           `json:"profile_name,omitempty"`
 	Profile     Profile          `json:"profile,omitempty"`
-	// SkipExit is a command step's options.skip_exit, 0 when it has none: the exit code that closes its gate.
+	// SkipExit is a command step's options.skip_exit, 0 when it has none: its skip exit code.
 	SkipExit int `json:"skip_exit,omitempty"`
 }
 
@@ -403,7 +403,7 @@ func workflowSummary(j *Journal, status cronjob.RunStatus) string {
 		if r.State == StepFailed {
 			limit = 1500
 		}
-		// A step that closed its gate says how it exited; any other skipped step says why it did not run.
+		// A step that exited with its skip exit says how it exited; any other skipped step says why it did not run.
 		if s := strings.TrimSpace(r.Summary); s != "" && (r.State != StepSkipped || r.Gate) {
 			text := truncate(s, limit)
 			if r.State != StepFailed {
@@ -490,7 +490,7 @@ func (w *Worker) runCommand(ctx context.Context, j *Journal, sp attemptSpec) err
 	return w.conclude(ctx, j)
 }
 
-// classifyCommand is how a command step's attempt ended. A closed gate succeeds here; concludeStep records the step skipped.
+// classifyCommand is how a command step's attempt ended. A skip exit succeeds here; concludeStep records the step skipped.
 func classifyCommand(j *Journal, tail string) *Outcome {
 	e := j.Exit
 	o := &Outcome{Status: cronjob.RunFailed}

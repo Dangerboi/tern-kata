@@ -54,7 +54,7 @@ func (s WorkflowStep) RetryCount() int64 {
 	return *s.Retries
 }
 
-// SkipExitKey is a command step's option naming the exit code that closes its gate: the steps after it are skipped and
+// SkipExitKey is a command step's option naming its skip exit code: the steps after it are skipped and
 // the run does not fail.
 const SkipExitKey = "skip_exit"
 

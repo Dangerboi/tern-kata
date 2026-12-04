@@ -246,7 +246,7 @@ func (w *Worker) tryWake(ctx context.Context, j *Journal, rec *WakeRecord) (proc
 	if why != "" {
 		return false, why, nil
 	}
-	if plan.Backend == wakeBackendHC && plan.ifStatus == agentDone { // hc cannot guard a send to a done terminal, so look again right before binding
+	if plan.Backend == wakeBackendHC && plan.ifStatus == hc.StatusDone { // hc cannot guard a send to a done terminal, so look again right before binding
 		if why := w.recheckDoneTerminal(ctx, &plan); why != "" {
 			return false, why, ctx.Err()
 		}
@@ -324,7 +324,7 @@ func (w *Worker) probeHCWake(ctx context.Context, rec *WakeRecord) (plan WakeRec
 	switch {
 	case err != nil:
 		return plan, fmt.Sprintf("terminal %s cannot be read: %v", addrs[0], err)
-	case t.State != termLive:
+	case t.State != hc.StateLive:
 		return plan, fmt.Sprintf("terminal %s is not live", t.Address)
 	case !t.Reported:
 		return plan, fmt.Sprintf("terminal %s has not reported its status to hc", t.Address)
@@ -360,8 +360,8 @@ func (w *Worker) recheckDoneTerminal(ctx context.Context, plan *WakeRecord) (why
 	if err != nil {
 		return fmt.Sprintf("terminal %s cannot be read again before the send: %v", plan.Address, err)
 	}
-	if t.State != termLive || !t.Reported || t.Labels[hcLabelAgent] != plan.Name || t.CreatedMs != plan.CreatedMs || t.PID != plan.PID ||
-		t.ForegroundPID != plan.ForegroundPID || t.Status != agentDone || t.Turn != plan.Turn {
+	if t.State != hc.StateLive || !t.Reported || t.Labels[hcLabelAgent] != plan.Name || t.CreatedMs != plan.CreatedMs || t.PID != plan.PID ||
+		t.ForegroundPID != plan.ForegroundPID || t.Status != hc.StatusDone || t.Turn != plan.Turn {
 		return fmt.Sprintf("terminal %s changed before the prompt was sent", plan.Address)
 	}
 	return ""
@@ -501,7 +501,7 @@ func (w *Worker) stepHCWake(ctx context.Context, j *Journal, r *WakeRecord, now 
 		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
 			return w.wakeSettle(j, result)
 		}
-		return w.holdAttempt(j, HoldTimeout, fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words()))
+		return w.holdAttempt(j, HoldTimeout, deadlineDetail(r))
 	}
 	info, err := w.hcli.Info(ctx)
 	if err != nil {
@@ -519,15 +519,15 @@ func (w *Worker) stepHCWake(ctx context.Context, j *Journal, r *WakeRecord, now 
 	}
 	switch {
 	case !sameWakeOccupant(t, r):
-		return w.holdAttempt(j, HoldOccupantChanged, fmt.Sprintf("the terminal %s is no longer the one that was woken; %s", r.Address, leavesAlone))
-	case t.State != termLive:
+		return w.holdAttempt(j, HoldOccupantChanged, fmt.Sprintf("the terminal %s is no longer the one that was woken; the worker leaves it alone", r.Address))
+	case t.State != hc.StateLive:
 		return w.holdAttempt(j, HoldAgentLost, fmt.Sprintf("%s ended (%s)", r.words(), cmp.Or(t.Reason, "no reason given")))
 	}
 	turnEnded := t.Turn > r.Turn && agentAtRest(t.Status)
 	if turnEnded && resultErr == nil {
 		return w.wakeSettle(j, result)
 	}
-	if t.Status == agentError {
+	if t.Status == hc.StatusError {
 		return w.holdAttempt(j, HoldAgentError, fmt.Sprintf("hc reports %s in an error state", r.words()))
 	}
 	switch {
@@ -546,7 +546,7 @@ func (w *Worker) stepOMPWake(ctx context.Context, j *Journal, r *WakeRecord, now
 		return w.wakeSettle(j, result)
 	}
 	if !now.Before(r.Deadline) {
-		return w.holdAttempt(j, HoldTimeout, fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words()))
+		return w.holdAttempt(j, HoldTimeout, deadlineDetail(r))
 	}
 	issue, err := w.opt.Kata.ShowIssue(ctx, j.ProjectID, j.Issue.UID)
 	if err != nil {
@@ -557,7 +557,7 @@ func (w *Worker) stepOMPWake(ctx context.Context, j *Journal, r *WakeRecord, now
 			continue
 		}
 		if a.Address != r.Recipient || !a.StartedAt.Equal(r.StartedAt) {
-			return w.holdAttempt(j, HoldOccupantChanged, fmt.Sprintf("the Agent record of %s now names another agent; %s", r.words(), leavesAlone))
+			return w.holdAttempt(j, HoldOccupantChanged, fmt.Sprintf("the Agent record of %s now names another agent; the worker leaves it alone", r.words()))
 		}
 		return hcWait, nil
 	}
@@ -584,4 +584,9 @@ func (w *Worker) resultWrittenBefore(j *Journal, t time.Time) bool {
 	dir, _, _ := w.hcAttemptOf(j)
 	info, err := os.Stat(hcResultFile(dir))
 	return err == nil && info.ModTime().Before(t)
+}
+
+// deadlineDetail is the hold detail for a wake whose run deadline passed before the agent reported.
+func deadlineDetail(r *WakeRecord) string {
+	return fmt.Sprintf("%s did not report before the run's deadline; the worker leaves it running", r.words())
 }

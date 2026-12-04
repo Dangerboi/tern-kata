@@ -782,7 +782,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunSucceeded:
 		skipped := cronjob.ShownStatus(j.Outcome.Status, j.Outcome.Summary) == cronjob.RunSkipped
 		if quietSuccess(j) || skipped && j.Issue.Existing {
-			break // every step was a command that exited 0, or a gate closed, on an existing Issue: the Run says it all
+			break // every step was a command that exited 0, or a skip exit, on an existing Issue: the Run says it all
 		}
 		if j.Issue.Existing || issueOpen {
 			if skipped { // the run's own Issue was made for this run and nothing was done: it closes with the why as its reason

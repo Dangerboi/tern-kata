@@ -295,7 +295,7 @@ func (o *Outcome) sumSteps(steps []StepRecord) {
 }
 
 // finishWorkflow ends a Run with no step left to run: failed when a step failed, else succeeded, its summary led by
-// ReasonGateClosed when a command step closed its gate and no prompt step did any work, so the Run shows as skipped.
+// ReasonGateClosed when a command step exited with its skip exit and no prompt step did any work, so the Run shows as skipped.
 func (j *Journal) finishWorkflow(at time.Time) error {
 	if err := j.needs("finish a workflow", PhaseAdmitted); err != nil {
 		return err

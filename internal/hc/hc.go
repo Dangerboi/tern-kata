@@ -55,6 +55,21 @@ const sendTimeout = 75 * time.Second
 // Launched is what `hc run` answers: the new terminal's address.
 type Launched struct{ Address string }
 
+// The words hc uses for a terminal's State, how a finished one ended (Reason), and an agent's Status.
+const (
+	StateLive     = "live"
+	StateFinished = "finished"
+
+	ReasonExited = "exited"
+	ReasonKilled = "killed"
+	ReasonSignal = "signal"
+
+	StatusWorking = "working"
+	StatusIdle    = "idle"
+	StatusDone    = "done"
+	StatusError   = "error"
+)
+
 // Terminal is one terminal as `hc get --json` describes it. State is "live" or "finished"; Reason says how a finished
 // one ended ("exited", "killed", "signal"). Status comes from the agent status hc detects ("working", "idle",
 // "done", "blocked", "error", or empty).
@@ -179,9 +194,9 @@ func (c *cli) Run(ctx context.Context, s RunSpec) (Launched, error) {
 func (c *cli) Send(ctx context.Context, address, text, ifStatus string) (uint64, error) {
 	args := []string{"send", "--json"}
 	switch ifStatus {
-	case "idle":
-		args = append(args, "--if", "idle")
-	case "done":
+	case StatusIdle:
+		args = append(args, "--if", StatusIdle)
+	case StatusDone:
 	default:
 		return 0, ErrNotSent
 	}
