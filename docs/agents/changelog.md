@@ -14,9 +14,9 @@
 
 ## Releasing vX.Y.Z
 
-Push the work and its `[Unreleased]` entries first, then the release commit: a release section holds only entries that the base's `[Unreleased]` already has (the base is the merge base with your fetched `origin/main`). No hook checks this; compare the two sections yourself before committing the release.
+Merge the work and its `[Unreleased]` entries first, then the release commit: a release section holds only entries that the base's `[Unreleased]` already has (the base is the merge base with your fetched `origin/main`). No hook checks this; compare the two sections yourself before committing the release.
 
 1. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and put a new empty `## [Unreleased]` above it. At the end of the file, point `[Unreleased]` at `compare/vX.Y.Z...HEAD` and add `[X.Y.Z]` comparing the previous tag with `vX.Y.Z`.
 2. Set `version = "X.Y.Z"` in `plugin.toml`.
 3. Run `scripts/release-notes.sh vX.Y.Z` to read the notes and `scripts/release.sh vX.Y.Z` to build; both fail when the changelog or `plugin.toml` does not match the tag.
-4. Commit and push `main`; then tag `vX.Y.Z` and push the tag. The release workflow publishes.
+4. Commit on a branch, open a PR and merge it once its checks pass (`main` takes no direct push). Then tag the merged commit on `main` as `vX.Y.Z` and push the tag. The release workflow publishes.
