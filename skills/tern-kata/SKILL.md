@@ -53,7 +53,7 @@ tern-kata team <ref>                                 # the team on a parent Issu
 
 ## The worker
 
-The tern-kata plugin supervises `tern-kata worker` once `worker.toml` exists: it runs kata's prompt jobs and workflows on this machine (through omp, or any agent CLI in a terminal with an hc profile) and records each run in kata. Never start `tern-kata worker` yourself, and never `--takeover`: it would claim the Projects from another live worker. Defining jobs: the `kata` skill's `worker-jobs.md`.
+The tern-kata plugin supervises `tern-kata worker` once `worker.toml` exists: it runs kata's prompt jobs and workflows on this machine (prompts through omp, or any agent CLI in a terminal with an hc profile) and records each run in kata. Never start `tern-kata worker` yourself, and never `--takeover`: it would claim the Projects from another live worker. Defining jobs: the `kata` skill's `worker-jobs.md`.
 
 ```bash
 tern-kata worker status [--json]              # what it serves and runs, jobs set aside and why, held runs with their next step
