@@ -37,9 +37,9 @@ Anything the typed flags don't cover goes through `--file`, the whole definition
 
 ## If the worker started you
 
-Your prompt names your issue (`<project>#<id>`), the job, the run uid and occurrence, the task, then a **Run contract**: follow it; it decides when you comment, close or only comment, and how you report. A started run works as the worker's actor in the job's checkout; a scheduled wake of an agent already running keeps that agent's own actor and directory. No one answers questions during a run, so decide or hand off.
+Your prompt names your issue (`<project>#<id>`), the job, the run uid and occurrence, the task, then a **Run contract**: follow it; it decides when you comment, close or only comment, and how you report. A started run works as the worker's actor, in the job's checkout (or a run folder when the job has none); a scheduled wake of an agent already running keeps that agent's own actor and directory. No one answers questions during a run, so decide or hand off.
 
 - Your final message is the run's summary in kata (unless the prompt says to report with `tern-kata worker report`): say plainly what happened, and say so when it failed or needs a person.
 - If a run that succeeded leaves its per-run issue open, the worker comments your final message on it and labels it `needs-review`. A failed run gets a "The run failed:" comment and an Attention request to the owner instead.
 - An untimed claim held by your actor may belong to a live session: leave it and name it in your final message.
-- Never run `tern-kata worker` or `tern-kata run` from inside a run.
+- From inside a run, the only `tern-kata worker` command you run is the `worker report` your prompt gives, exactly as given; never start, stop or reconfigure the worker, and never `tern-kata run`.

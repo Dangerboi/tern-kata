@@ -53,7 +53,7 @@ tern-kata team <ref>                                 # the team on a parent Issu
 
 ## The worker
 
-The tern-kata plugin supervises `tern-kata worker` once `worker.toml` exists: it runs kata's prompt jobs and workflows through omp on this machine and records each run in kata. Never start `tern-kata worker` yourself, and never `--takeover`: it would claim the Projects from another live worker. Defining jobs: the `kata` skill's `worker-jobs.md`.
+The tern-kata plugin supervises `tern-kata worker` once `worker.toml` exists: it runs kata's prompt jobs and workflows on this machine (through omp, or any agent CLI in a terminal with an hc profile) and records each run in kata. Never start `tern-kata worker` yourself, and never `--takeover`: it would claim the Projects from another live worker. Defining jobs: the `kata` skill's `worker-jobs.md`.
 
 ```bash
 tern-kata worker status [--json]              # what it serves and runs, jobs set aside and why, held runs with their next step
@@ -90,7 +90,7 @@ tern-kata worker resume <job>         # lift a pause after repeated failures (jo
 
 Attachments are kata's (`kata docbank attachments`, in the `kata` skill); `tern-kata attach` and `detach` are gone. Never run `tern-kata migrate-attachments` unasked: it uploads files, clears the old `{host, path}` keys and deletes local copies, once per machine.
 
-Setting Docbank up is kata's `kata docbank setup`, with its traps in the `kata` skill's Attachments section. An install set up by tern-kata 0.10 has a loopback `url` in `[docbank]` that kata never starts: the user removes that section and runs `kata docbank setup`.
+Setting Docbank up is kata's `kata docbank setup`, with its traps (including the old loopback `url` an install set up by tern-kata 0.10 left) in the `kata` skill's Attachments section.
 
 ## Update
 
