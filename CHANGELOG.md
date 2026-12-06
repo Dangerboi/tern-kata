@@ -46,6 +46,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - `install` warns while Tern's supervision is also on; create `worker.manual` to leave the worker to the service.
   - Running `install` again restarts a running worker on Linux, so a changed unit takes effect.
 
+### Changed
+
+#### Agents
+
+- The `kata` agent skill is a third of its size and the `tern-kata` skill half: they keep the everyday commands, the traps `--help` doesn't warn about and the safety rules, and point to `--help` for the rest.
+  - The `kata` skill moves scheduling and cron jobs, jobs for the worker (with what a run the worker started must do), and coordinating subagents into files beside it, which an agent reads when its work gets there.
+
 ### Fixed
 
 #### Jobs and worker
