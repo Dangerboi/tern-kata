@@ -13,7 +13,7 @@ kata-plugin ([Dangerboi/kata-plugin](https://github.com/Dangerboi/kata-plugin)) 
    ref=$(kata create "<slice>" --parent <epic> --meta work.branch=<branch> \
          --idempotency-key <epic>-<slice> --body-file /tmp/slice.md --json | jq -r .issue.short_id)
    ```
-2. Hand each subagent its ref and a name. It claims only its own child and is the only writer of that child's `work.*` keys; the coordinator reads them. Environment variables don't reach subagents, so it passes `--teammate <name>` on every kata write.
+2. Hand each subagent its ref and a name. It claims only its own child and is the only writer of that child's `work.*` keys; the coordinator reads them. Your environment variables may not reach a subagent (on omp they don't), so it passes `--teammate <name>` on every kata write.
 3. Before yielding, each subagent closes its child or sets `work.attention` and `work.attention_msg` to a hand-off.
 4. Join:
    ```bash
@@ -44,4 +44,3 @@ kata wait <ref> --until reply --timeout 30m --agent
 ```
 
 - The addressee's typed reply (`kata comment --reply`, `--confirm`, `--refute`, `--supersede`) clears the request and notifies you; `wait` then returns with reason `reply`. Requests already in your inbox are the baseline.
-- A typed reply already notifies the comment's author: never send a second `notify` for it.

@@ -3,7 +3,7 @@ name: kata
 description: "Kata issue tracker CLI. Use when a repo has `.kata.toml` or names Kata as its tracker: any work on issues (tickets), working a ready queue, parking, scheduling or recurring issues, jobs for the tern-kata worker, being a run the worker started, or coordinating subagents through issues."
 ---
 
-Kata is a daemon-backed issue ledger shared by humans and agents; this skill is written against kata v0.24. It holds the everyday commands and the traps `--help` doesn't warn about. Every flag is in `kata <cmd> --help`; `kata cli search "<task>"` finds the command for a task. Repo specifics (project name, extra labels, human gates) live in that repo's `AGENTS.md`.
+Kata is a daemon-backed issue ledger shared by humans and agents; this skill is written against kata v0.24. It holds the everyday commands and the traps `--help` doesn't warn about. Every flag is in `kata <cmd> --help`; `kata cli search "<task>"` finds the command for a task, and a host with kata's MCP server (`kata mcp serve`) has the same actions as tools. Repo specifics (project name, extra labels, human gates) live in that repo's `AGENTS.md`.
 
 Read a sibling file when the work reaches it:
 - [`scheduling.md`](scheduling.md): parking an issue until a date or indefinitely, deadlines, recurring issues, kata's own cron jobs.
@@ -91,7 +91,7 @@ kata meta set <ref> work.branch <branch>          # once, if the work has its ow
 - End every session with a close or a truthful `work.attention`. kata sets `needs-human` with "claim expired without hand-off" or "session ended without hand-off" when a session didn't.
 - To hand off: commit the partial work, then set `needs-human` or `stuck` with a `work.attention_msg` that is one concrete question, the options named ("Keep the v1 endpoint for old clients, or remove it in this release?").
 - `meta set` stores a string; `--json-value` stores JSON. `meta get` on a missing key succeeds with an empty value.
-- `kata whoami --agent` prints your actor (`$KATA_AUTHOR`, else `$USER`, else git). `--as ""` is refused, so never pass `--as "$VAR"` when the variable may be unset.
+- `kata whoami --agent` prints your actor (`$KATA_AUTHOR`, else `$USER`, else git); a daemon with authenticated actors may record another, which `kata status <ref>` shows. `--as ""` is refused, so never pass `--as "$VAR"` when the variable may be unset.
 
 ## Close
 
@@ -106,7 +106,6 @@ kata close <ref> --audit-no-change --evidence "no-change-audit:<what you checked
 - A close is a completion claim: the message names this issue's change and its verification, 40+ characters for `--done` (60+ for `--wontfix`). Evidence (`--commit`, `--pr`, `--test`, `--reviewed <path>`) repeats; never invent it. `--dry` validates without closing.
 - Work waiting on a review or an unmerged PR stays open with the `needs-review` label; the close removes it.
 - Closing a parent's last open child prints a hint; the parent stays open until someone closes it.
-- Only `--done` creates a recurring issue's next occurrence.
 - `kata reopen <ref> --comment "<why>"` undoes a close.
 
 ## Work a ready queue
@@ -121,12 +120,12 @@ kata meta get <ref> --agent                  # work.attention, work.attention_ms
 - Build the queue from both `ready` lists: earlier sessions ran as the same actor, so their unfinished claims show only under `--owner`. Use `ready`, not `next`: `next` keeps returning the issue you skipped.
 - Take a parent only after its open children.
 - Read `work.attention` before taking an issue:
-  - `needs-human` with "claim expired without hand-off" or "session ended without hand-off": the agent went quiet. Claim it, set `work.attention` to `ok`, `kata meta unset <ref> work.attention_msg`, then read its comments and `work.branch`.
+  - `needs-human` with "claim expired without hand-off" or "session ended without hand-off": the agent went quiet. Claim it (`--ttl 2h`, without `--if-unowned` when your actor still holds it), set `work.attention` to `ok`, `kata meta unset <ref> work.attention_msg`, then read its comments and `work.branch`.
   - Any other `needs-human`, and every `stuck`: a hand-off to a person. Skip it.
   - `ok` or unset on an issue your actor holds: another live session may be on it (tern-kata agents and other sessions' subagents claim as your actor). With `assignment_expires_on` in `kata status`, leave it: a dead session stops renewing and kata flags the issue at expiry. An untimed claim never expires: check `tern-kata agents --issue <ref>` and the issue's last activity, then ask the user before taking it; a headless run leaves it and names it in its final message.
 - Claim with `--if-unowned --ttl 2h`, then set `work.attention` to `ok`; on exit 5 take the next issue.
 - Stop when neither list has an issue you may take, and report the ones you left and why.
-- Under kata-plugin (a `<kata_todo>` block in your context), also follow its queue rules: https://github.com/Dangerboi/kata-plugin/blob/main/docs/how-to/work-a-ready-queue.md
+- Under kata-plugin (how to tell: [`coordination.md`](coordination.md)), also follow its queue rules, which resume its `needs-review` hand-backs: https://github.com/Dangerboi/kata-plugin/blob/main/docs/how-to/work-a-ready-queue.md
 
 ## Attachments
 
@@ -136,6 +135,7 @@ kata docbank attachments get <ref> <id> -o <path>     # <id> may be a unique suf
 kata docbank attachments add <ref> <file>... --agent  # prints each attachment id
 ```
 
-- `docbank_not_configured` means the daemon has no Docbank: tell the user that is what's missing. Setting it up is theirs; when they ask, the `tern-kata` skill has the command and its traps.
+- `docbank_not_configured` means the daemon has no Docbank: tell the user that is what's missing.
+- Setting it up only when the user asks: `kata docbank setup` (Docbank on this machine) or `kata docbank setup --url <https url> --key-file <file>` (someone else's). The key goes only in a file only the user can read, never on a command line. It restarts the kata daemon, which interrupts the user's open Panes, and without `--yes` it asks y/N on a terminal: get their agreement to the restart, then pass `--yes`. Plain HTTP to a Docbank on a trusted private network needs `trust_private_network = true` in the daemon's `[docbank]` section, which the user sets.
 - Attach the evidence behind a bug, finding or close, then cite the attachment's name and id. Adding a name the issue already has makes a second attachment; `rm` unlinks and keeps the bytes.
-- Older issues may carry `tern-kata.attachment.<name>` or `attachment.<name>` keys holding `{"host", "path"}`: read the file at `path` when `host` matches `hostname`, and never write those keys.
+- Older issues may carry `tern-kata.attachment.<name>` or `attachment.<name>` keys holding `{"host", "path"}`: read the file at `path` when `host` matches `hostname` (any case), otherwise tell the user where the file is. Never write those keys.

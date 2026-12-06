@@ -14,7 +14,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Attachments
 
-Files on Issues are kata's native Docbank attachments: reading them, reading the old `tern-kata.attachment.<name>` and `attachment.<name>` keys holding `{host, path}`, and attaching evidence are in `skills/kata/SKILL.md`. Their migration (`tern-kata migrate-attachments`) and Docbank setup are in `skills/tern-kata/SKILL.md`.
+Files on Issues are kata's native Docbank attachments: reading them, reading the old `tern-kata.attachment.<name>` and `attachment.<name>` keys holding `{host, path}`, attaching evidence and Docbank setup are in `skills/kata/SKILL.md`. Migrating the old keys (`tern-kata migrate-attachments`) is in `skills/tern-kata/SKILL.md`.
 
 ## Checks
 

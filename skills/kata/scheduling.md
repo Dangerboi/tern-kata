@@ -1,6 +1,6 @@
 # Parking, deadlines and recurring work
 
-Every flag is in `kata schedule --help`, `kata deadline --help` and `kata cron job create --help` (which carries full JSON examples).
+Every flag is in `kata schedule --help`, `kata deadline --help` and `kata cron job create --help` (which carries full JSON examples); the job format is in kata's [cron reference](https://www.katatracker.com/docs/reference/cron/).
 
 ## Park and set deadlines
 
@@ -49,5 +49,5 @@ kata cron job show <job-uid> --json
 - On a retry after an uncertain response, pass the printed uid with `--uid` and check `kata cron job show <uid>` first, so the job isn't created twice.
 - `update`, `delete` and `restore` need the current `.job.definition_event_uid` from `show` (`--expected-event-uid <uid>`). `update` takes the whole definition again (`--file`) and fails without `--parent <ref>`. `kata cron job edit` opens an editor: leave it to people.
 - Children carry `cron.occurrence` metadata and the parent `cron.progress.<job uid>`; kata refuses writes to both. Treat each child as that period's instance, not one-off work.
-- Closing or deleting the parent, disabling the job or archiving the project pauses the job, silently. Reopening the parent with `catchup: "all"` creates every run missed meanwhile at once (about 30 for a daily job paused a month), so switch the job to `latest` or `skip` first unless that backlog is wanted.
+- Closing or deleting the parent, disabling or pausing the job (`kata cron job pause`) or archiving the project stops runs, silently. Reopening the parent or resuming the job with `catchup: "all"` creates every run missed meanwhile at once (about 30 for a daily job paused a month), so switch the job to `latest` or `skip` first unless that backlog is wanted.
 - The daemon delivers runs, so it must be running.
