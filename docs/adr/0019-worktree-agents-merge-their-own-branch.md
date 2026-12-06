@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Worktree agents merge their own branch"
+description: "An agent started from the Pane can run in its Issue's own git worktree or ovnfs checkout on its own branch, merges that branch itself, and the Pane removes only a clean, merged worktree."
+status: stable
+---
+
 # Worktree agents merge their own branch
 
 Every agent started on an Issue runs in the same checkout: the Binding's workspace, else the Project's `checkout`, else the first checkout `worker.toml` lists. Two agents on one Project (two starts on the **Agent card**, or a **Team**'s children) trip over each other's branches, stashes, builds and commits, and the person's own uncommitted edits sit in that checkout too. An agent that makes a git worktree itself leaves the Pane blind to where the work is, and nobody cleans it up.

@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Work a job's author expected and did not get is reported to kata as a Run"
+description: "A job the worker sets aside gets a failed Run and dropped scheduled occurrences a cancelled Run, delivered from a durable outbox, so work that did not happen shows in kata."
+status: stable
+---
+
 # Work a job's author expected and did not get is reported to kata as a Run
 
 A job the worker sets aside, and scheduled occurrences its overlap gate or catch-up drops, used to be visible only on the worker's machine: in `worker status`, `worker doctor`, its log and that machine's Jobs Page. From another machine, from `kata tui` or to an agent reading runs, a job that cannot run looked like one that is not due. The worker now writes both to kata as Runs, the way herdr-kata does (its jobs.md "Dropped occurrences" and "Unsupported definitions", operations.md "Unsupported report delivery").

@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Conditions live in a job's options, and a skip is a worker skip record that settles its occurrence"
+description: "Start conditions such as new commits and limits live in a job's options, and a run that fails one is skipped with a worker skip record instead of a kata Run."
+status: stable
+---
+
 # Conditions live in a job's options, and a skip is a worker skip record that settles its occurrence
 
 A due adapter-job run can be made to start only when conditions in the job's definition say yes. The first conditions are new commits and limits. A run that fails a condition is skipped: the worker writes no kata Run for it and records the skip in its own state.

@@ -6,9 +6,27 @@ How the engineering skills should consume this repo's domain documentation when 
 
 - **`GLOSSARY.md`** at the repo root, or
 - **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- **`docs/adr/`**: start at `docs/adr/index.md`, which lists every ADR with a one-line description, and read the ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+
+## ADR frontmatter
+
+`docs/adr/` is an [Open Knowledge Format](https://okf.md/spec/) v0.3 bundle. Every ADR starts with this frontmatter, then `# <title>`:
+
+```yaml
+---
+type: Architecture Decision Record
+title: "<the ADR's heading, without the #>"
+description: "<one sentence: what was decided>"
+status: stable
+---
+```
+
+- `title` and `description` are one double-quoted line each, without `"` or `\`.
+- An ADR that a later one replaces gets `status: deprecated` and `superseded_by: <file name of the replacing ADR>`. An ADR that only amends another stays `stable` and says so in its text.
+- A key of your own starts with `x-tern-kata-`; any other unknown key fails the check.
+- After adding or changing an ADR, run `scripts/adr-index.sh` to rewrite `docs/adr/index.md`. `scripts/check.sh static` runs it with `--check`.
 
 ## File structure
 

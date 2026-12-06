@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "tern-kata updates from its own releases: the binary swaps itself, the plugin comes from the release, and only the window half checks"
+description: "`tern-kata update` swaps the binary for the newest release after the new binary's pre-flight, reinstalls installed plugin copies from that release, and only the window half checks for new versions."
+status: stable
+---
+
 # tern-kata updates from its own releases: the binary swaps itself, the plugin comes from the release, and only the window half checks
 
 Before this, updating meant running the install one-liner again on every machine. The binary came from the latest release. The plugin came from `tern plugin install github.com/…`, which clones `main`, so between releases it could be newer than the binary it launches. On a split setup the window machine's copy was always a separate, manual step. `tern-kata update` and an Update palette command replace that with one path covering the session host and the window machine.

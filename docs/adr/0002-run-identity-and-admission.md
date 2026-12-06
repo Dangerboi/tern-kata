@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "A run's identity is derived; an observation is its admission fence"
+description: "A Run's uid is derived from its job and occurrence, and nothing launches until kata accepts a running observation for that uid."
+status: stable
+---
+
 # A run's identity is derived; an observation is its admission fence
 
 A Run's uid is a ULID built from the occurrence time and a hash of the Cron job and the occurrence, so a rebuilt schedule finds the same Run. The worker launches nothing until a revision-0 `running` observation for that uid has been accepted by kata. Existing evidence in kata vetoes a launch; local state loss never permits a replacement.

@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Triggers follow kata's contract; catch-up is computed from a local checkpoint"
+description: "The worker schedules `execute` and `notify` adapter jobs by kata's trigger contract and applies overlap, catch-up and grace from a per-job local checkpoint."
+status: stable
+---
+
 # Triggers follow kata's contract; catch-up is computed from a local checkpoint
 
 The worker schedules enabled adapter jobs: `execute` jobs and `notify` jobs on existing Issues. It never schedules native recurring-child jobs (`notify` with a per-run Issue policy). For each job it keeps a checkpoint of what it has handled and applies `overlap`, `catchup`, `grace_seconds` and `timeout_seconds` when it admits work.

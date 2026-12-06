@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "A workflow is one run whose steps execute serially, each in its own process"
+description: "A workflow job is one Run whose steps execute one at a time in dependency order, each step its own process and attempt."
+status: stable
+---
+
 # A workflow is one run whose steps execute serially, each in its own process
 
 A workflow job is recorded as one Run. Its steps run one at a time in dependency order; a prompt step is one fresh `omp` process, a command step is one `sh -c` process, and each step is its own attempt with its own session and output. Failure and retry rules follow kata's workflow format and herdr-kata's reading of it. Extensions herdr-kata adds to that format are rejected.

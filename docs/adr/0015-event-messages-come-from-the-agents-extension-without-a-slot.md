@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Event messages reach an agent from its own extension, with no slot"
+description: "Messages that follow from kata events, such as a blocking Issue closing, come from the agent's own extension with no notification slot."
+status: stable
+---
+
 # Event messages reach an agent from its own extension, with no slot
 
 Some messages to an omp agent are not written by anyone: they follow from something that happens in kata, such as an Issue that blocks the agent's Issue closing. tern-kata's omp extension delivers these itself, from the events it already follows, and writes no notification slot for them.

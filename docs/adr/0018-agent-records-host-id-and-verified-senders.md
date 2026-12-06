@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Agents on other hosts are found through Agent records, and messages are trusted by verified sender"
+description: "Each Pane writes an Agent record with its host id on the agent's Issue so agents on other hosts can be found, and a message from another host or actor is trusted only from a verified sender."
+status: stable
+---
+
 # Agents on other hosts are found through Agent records, and messages are trusted by verified sender
 
 A person who runs kata Panes on two machines against one kata daemon cannot reach the agents running on the other machine: every list of agents (the Agent card, the badge, `m`, `S`, the wrap-up, `tern-kata agents`, `tern-kata message`) reads this host's **Agent mapping**. Delivery already works across machines, since the extension follows kata's event stream and a slot written anywhere reaches it. What is missing is finding the agent, and a rule for whom an agent may believe.

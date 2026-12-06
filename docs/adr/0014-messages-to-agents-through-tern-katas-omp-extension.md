@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Messages reach a running agent through tern-kata's own omp extension"
+description: "A person's message to an omp agent is a kata Attention request on the agent's Issue, delivered by an omp extension tern-kata embeds and loads into every agent it starts."
+status: stable
+---
+
 # Messages reach a running agent through tern-kata's own omp extension
 
 A person can message an omp agent the Pane started from the Attention Page. The message is a kata Attention request written to the agent's own Agent address on its Issue, and tern-kata delivers it into the agent through a small omp extension of its own, which it embeds in its binary, writes to its state folder and loads into every omp agent it starts with `-e`.
