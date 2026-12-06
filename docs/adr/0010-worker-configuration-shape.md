@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "The worker's config is one strict TOML file that names what it may serve and holds no secret values"
+description: "`worker.toml` is one strict TOML file, read at start only, listing the Projects served and the checkouts, profiles, secret sources and limits jobs may name, with no credential in it."
+status: stable
+---
+
 # The worker's config is one strict TOML file that names what it may serve and holds no secret values
 
 `worker.toml`, in tern-kata's user config folder beside `lanes.toml`, lists the Projects the worker serves and the local things jobs may name: checkouts, agent profiles, secret sources and limits. The worker reads it at start only; a change takes effect by restarting it ([ADR-0012](0012-worker-stop-and-config-by-restart.md)). Nothing in it is a credential, and nothing is written to it by the worker.

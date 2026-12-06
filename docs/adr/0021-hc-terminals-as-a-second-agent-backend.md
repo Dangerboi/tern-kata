@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker"
+description: "A profile of kind `hc` runs a prompt attempt as a terminal in an hc session that a person can attach to, which the worker observes and identity-checks before every look and action."
+status: stable
+---
+
 # A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker
 
 Until now every prompt attempt was a headless omp child of the worker ([ADR-0009](0009-prompt-construction-and-run-agent-contract.md)). That ties jobs to one agent CLI and leaves nothing a person can watch. hc (herdr-core) runs any program as a named terminal that a person can attach to, and reports, for the agents it follows, whether they are working, idle or done and how many turns they took. herdr-kata v2 already runs its prompts this way (its jobs.md "Startup and timeouts", operations.md "Held runs"); this ADR records what tern-kata takes from it (Dangerboi/tern-kata#6).

@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "The worker follows one event stream per Project and reconciles on a slow, jittered timer"
+description: "The worker follows one event stream per Project and re-reads kata on a slow, jittered timer, treating the stream cursor as a hint only."
+status: stable
+---
+
 # The worker follows one event stream per Project and reconciles on a slow, jittered timer
 
 The worker keeps one Server-Sent Events stream per served Project, uses it to learn that definitions or Issues changed, and re-reads from kata on a slow timer in case it missed something. The stream cursor is a hint, never evidence that work was admitted or done.

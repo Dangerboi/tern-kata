@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Each run has one journal, written before its side effects, and recovery continues it"
+description: "Each run has one JSON journal written before its side effects, and after a crash the worker continues saved work without inferring a rerun from kata."
+status: stable
+---
+
 # Each run has one journal, written before its side effects, and recovery continues it
 
 The worker keeps one JSON journal per run. Every transition, and every kata write the run still owes, is saved there before it happens. After a crash or restart the worker reads the journals, reconciles them with kata, and continues saved work; it never infers a new attempt from kata's run status, and a missing journal never permits a rerun.

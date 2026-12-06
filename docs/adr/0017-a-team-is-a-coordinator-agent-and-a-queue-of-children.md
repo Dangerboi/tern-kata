@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "A team is a coordinator agent on a parent Issue and a queue of agents on its children"
+description: "A Team puts a Coordinator agent on a parent Issue in charge of agents on its children and starts the next ready child as running ones finish."
+status: stable
+---
+
 # A team is a coordinator agent on a parent Issue and a queue of agents on its children
 
 A spec Issue with five ready children means five agents to start by hand and a person who relays every question between them. A **Team** puts one agent, the **Coordinator**, in charge of the agents on the parent's children, and keeps the next ready child starting as the running ones finish.

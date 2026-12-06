@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "The worker stops through its control socket, and a config change takes effect by restarting it"
+description: "A running worker never rereads `worker.toml`; `tern-kata worker stop` ends it and the plugin's host half starts a fresh one on the new file."
+status: stable
+---
+
 # The worker stops through its control socket, and a config change takes effect by restarting it
 
 A running worker never rereads `worker.toml`. A change reaches it by a restart, and `tern-kata worker stop` is how a restart starts: the user (or the Pane) stops the worker and the plugin's host half, which starts a worker again whenever one exits, brings up a fresh one on the new file. This amends [ADR-0010](0010-worker-configuration-shape.md), whose consequence "the worker reads the file once; whether the plugin host restarts it on change belongs to the supervision ticket" is now settled: the host half does not watch the file, and nothing reloads it in place.

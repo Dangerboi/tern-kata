@@ -1,0 +1,33 @@
+---
+okf_version: "0.3"
+title: "tern-kata architecture decisions"
+description: "Why tern-kata's worker, Pane and agents work the way they do. Read the decisions that touch the area you change."
+license: MIT
+---
+
+<!-- Written by scripts/adr-index.sh from each ADR's frontmatter: run it after adding or changing an ADR. -->
+
+# Decisions
+
+* [Talk to the kata daemon; never embed kata](0001-daemon-client-not-embedded.md) - tern-kata reads and writes kata only through the running daemon's HTTP API with its typed client, never by embedding the kata module.
+* [A run's identity is derived; an observation is its admission fence](0002-run-identity-and-admission.md) - A Run's uid is derived from its job and occurrence, and nothing launches until kata accepts a running observation for that uid.
+* [One worker per Project, held by a lease in the Project's metadata](0003-one-worker-per-project-lease.md) - A worker admits runs for a Project only while it holds the lease in the Project's metadata, and one worker per machine takes a lock file.
+* [The worker follows one event stream per Project and reconciles on a slow, jittered timer](0004-event-stream-and-reconciliation.md) - The worker follows one event stream per Project and re-reads kata on a slow, jittered timer, treating the stream cursor as a hint only.
+* [A run whose outcome is uncertain is held, and the reason says what to check](0005-held-runs-and-their-reasons.md) - A run whose outcome is uncertain is held until the user resumes or abandons it, its reason says what to check, and no prompt that may have reached the agent is repeated.
+* [Each run has one journal, written before its side effects, and recovery continues it](0006-crash-recovery-and-journals.md) - Each run has one JSON journal written before its side effects, and after a crash the worker continues saved work without inferring a rerun from kata.
+* [Slots are reserved before preparation and held runs keep them until their process is gone](0007-capacity-and-overlap.md) - Each Project has run slots, reserved before preparation and kept by a held run until its process is gone, and a job's overlap gate is separate from them.
+* [A workflow is one run whose steps execute serially, each in its own process](0008-workflow-step-execution.md) - A workflow job is one Run whose steps execute one at a time in dependency order, each step its own process and attempt.
+* [The run agent is told its Issue and how to leave a record; the worker checks it did](0009-prompt-construction-and-run-agent-contract.md) - A prompt step tells the omp agent its Issue and how to leave a record, and the worker comments and labels `needs-review` when the agent did not close the Issue.
+* [The worker's config is one strict TOML file that names what it may serve and holds no secret values](0010-worker-configuration-shape.md) - `worker.toml` is one strict TOML file, read at start only, listing the Projects served and the checkouts, profiles, secret sources and limits jobs may name, with no credential in it.
+* [Triggers follow kata's contract; catch-up is computed from a local checkpoint](0011-scheduling-triggers-and-catch-up.md) - The worker schedules `execute` and `notify` adapter jobs by kata's trigger contract and applies overlap, catch-up and grace from a per-job local checkpoint.
+* [The worker stops through its control socket, and a config change takes effect by restarting it](0012-worker-stop-and-config-by-restart.md) - A running worker never rereads `worker.toml`; `tern-kata worker stop` ends it and the plugin's host half starts a fresh one on the new file.
+* [tern-kata updates from its own releases: the binary swaps itself, the plugin comes from the release, and only the window half checks](0013-updates-from-releases.md) - `tern-kata update` swaps the binary for the newest release after the new binary's pre-flight, reinstalls installed plugin copies from that release, and only the window half checks for new versions.
+* [Messages reach a running agent through tern-kata's own omp extension](0014-messages-to-agents-through-tern-katas-omp-extension.md) - A person's message to an omp agent is a kata Attention request on the agent's Issue, delivered by an omp extension tern-kata embeds and loads into every agent it starts.
+* [Event messages reach an agent from its own extension, with no slot](0015-event-messages-come-from-the-agents-extension-without-a-slot.md) - Messages that follow from kata events, such as a blocking Issue closing, come from the agent's own extension with no notification slot.
+* [Conditions live in a job's options, and a skip is a worker skip record that settles its occurrence](0016-conditions-in-job-options-and-skip-records.md) - Start conditions such as new commits and limits live in a job's options, and a run that fails one is skipped with a worker skip record instead of a kata Run.
+* [A team is a coordinator agent on a parent Issue and a queue of agents on its children](0017-a-team-is-a-coordinator-agent-and-a-queue-of-children.md) - A Team puts a Coordinator agent on a parent Issue in charge of agents on its children and starts the next ready child as running ones finish.
+* [Agents on other hosts are found through Agent records, and messages are trusted by verified sender](0018-agent-records-host-id-and-verified-senders.md) - Each Pane writes an Agent record with its host id on the agent's Issue so agents on other hosts can be found, and a message from another host or actor is trusted only from a verified sender.
+* [Worktree agents merge their own branch](0019-worktree-agents-merge-their-own-branch.md) - An agent started from the Pane can run in its Issue's own git worktree or ovnfs checkout on its own branch, merges that branch itself, and the Pane removes only a clean, merged worktree.
+* [Work a job's author expected and did not get is reported to kata as a Run](0020-reports-of-work-not-done.md) - A job the worker sets aside gets a failed Run and dropped scheduled occurrences a cancelled Run, delivered from a durable outbox, so work that did not happen shows in kata.
+* [A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker](0021-hc-terminals-as-a-second-agent-backend.md) - A profile of kind `hc` runs a prompt attempt as a terminal in an hc session that a person can attach to, which the worker observes and identity-checks before every look and action.
+* [A job can wake an agent that is already running, instead of starting one](0022-a-job-can-wake-an-agent-already-running.md) - A job with `options.persistent_agent` sends its prompt to an agent already running on the Issue, an hc terminal or an omp agent, instead of starting a new one.

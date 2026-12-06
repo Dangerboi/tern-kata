@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "The run agent is told its Issue and how to leave a record; the worker checks it did"
+description: "A prompt step tells the omp agent its Issue and how to leave a record, and the worker comments and labels `needs-review` when the agent did not close the Issue."
+status: stable
+---
+
 # The run agent is told its Issue and how to leave a record; the worker checks it did
 
 A prompt step runs `omp -p --mode json` in the job's checkout. The prompt is the job's task text with context ahead of it and a short contract after it: which Issue this run is, to comment its result and close it with evidence, and to say what it did in its final message. When omp exits, the worker reads the Issue. If the agent did not close it, the worker posts the final message as a comment and labels the Issue `needs-review`.

@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "One worker per Project, held by a lease in the Project's metadata"
+description: "A worker admits runs for a Project only while it holds the lease in the Project's metadata, and one worker per machine takes a lock file."
+status: stable
+---
+
 # One worker per Project, held by a lease in the Project's metadata
 
 Across machines, a worker admits runs for a Project only while it holds that Project's lease. The lease is the `tern_kata.lease` key of the Project's own metadata, written with a conditional write against the Project's revision. Locally, one worker per machine takes a lock file.

@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "A run whose outcome is uncertain is held, and the reason says what to check"
+description: "A run whose outcome is uncertain is held until the user resumes or abandons it, its reason says what to check, and no prompt that may have reached the agent is repeated."
+status: stable
+---
+
 # A run whose outcome is uncertain is held, and the reason says what to check
 
 A held run stops automatic execution and waits for the user, who resumes it or abandons it. The worker never repeats a prompt that may have reached the agent. Holds are only for uncertainty; an outcome the worker can prove is recorded as `succeeded` or `failed` instead.

@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "A job can wake an agent that is already running, instead of starting one"
+description: "A job with `options.persistent_agent` sends its prompt to an agent already running on the Issue, an hc terminal or an omp agent, instead of starting a new one."
+status: stable
+---
+
 # A job can wake an agent that is already running, instead of starting one
 
 Every prompt attempt so far started an agent of its own: a headless omp child ([ADR-0009](0009-prompt-construction-and-run-agent-contract.md)) or a terminal of an hc profile ([ADR-0021](0021-hc-terminals-as-a-second-agent-backend.md)), which knows nothing of the work before it. A person who keeps a long-lived agent on an Issue (a reviewer that has read the codebase, a coordinator that knows the plan) wants a schedule to hand that agent the next task rather than start a stranger. herdr-kata does this with `options.persistent_agent` (its jobs.md "Wake an existing session"); this ADR records what tern-kata takes from it (Dangerboi/tern-kata#7).

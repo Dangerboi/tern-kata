@@ -1,3 +1,10 @@
+---
+type: Architecture Decision Record
+title: "Slots are reserved before preparation and held runs keep them until their process is gone"
+description: "Each Project has run slots, reserved before preparation and kept by a held run until its process is gone, and a job's overlap gate is separate from them."
+status: stable
+---
+
 # Slots are reserved before preparation and held runs keep them until their process is gone
 
 Each served Project has a number of run slots (default 3). A slot is reserved before a run is prepared and stays reserved while the run is prepared, admitted, running, or held with a process that may still be alive. A job's overlap gate is separate and stays closed until its earlier run settles or is abandoned.
