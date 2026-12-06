@@ -181,7 +181,7 @@ func (w *Worker) runWake(ctx context.Context, j *Journal, sp attemptSpec) error 
 	if err := replaceFile(promptFile, []byte(prompt)); err != nil {
 		return w.hold(j, HoldInvalidPrompt, "the prompt could not be written: "+err.Error())
 	}
-	rec := &WakeRecord{Backend: wakeBackendOMP, Name: j.PersistentAgent, Nonce: nonce, Deadline: wakeDeadline(j), Text: hcPrompt(promptFile)}
+	rec := &WakeRecord{Backend: wakeBackendOMP, Name: j.PersistentAgent, Nonce: nonce, Deadline: wakeDeadline(j), Text: "Read " + promptFile + " and do what it says."}
 	if j.Profile.isHC() {
 		rec.Backend, rec.Session = wakeBackendHC, w.opt.Config.HC.session()
 	}

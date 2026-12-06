@@ -418,7 +418,7 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 		return w.hold(j, HoldInvalidPrompt, "the prompt could not be written: "+err.Error())
 	}
 	if sp.profile.isHC() {
-		return w.runHC(ctx, j, sp, in.Attempt, promptFile, self, secrets)
+		return w.runHC(ctx, j, sp, in.Attempt, prompt, self, secrets)
 	}
 	cwd := cmp.Or(j.Checkout, w.store.RunDir(j.RunUID))
 	program, err := exec.LookPath(sp.profile.command())
