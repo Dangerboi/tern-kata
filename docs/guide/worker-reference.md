@@ -320,7 +320,7 @@ bin     = "hc"
 
 A job picks it with `options.profile = "codex"`. `worker doctor` checks that `hc server status` answers for the session and that each hc profile's `argv[0]` is found. It warns when the server has been up for under 10 seconds: asking a session starts it, so a server that young was most likely started by the check itself, and `[hc] session` may name a session nothing runs in.
 
-**Claude Code** asks before it works in a folder it has not trusted and before each shell command, and the worker never answers a dialog: such a run waits until its timeout. Start `claude` in the checkout once and trust it, and allow its shell tool so it can run `tern-kata worker report` (`argv = ["claude", "--allowedTools", "Bash"]`).
+**Claude Code** asks before it works in a folder it has not trusted and before each shell command, and the worker never answers a dialog: such a run waits until its timeout. Start `claude` in the checkout once and trust it, and allow its shell tool so it can run `tern-kata worker report`: `argv = ["claude", "--allowedTools=Bash"]`. The prompt follows `argv` (or `<model_flag> <model>`) as the next argument, so an option that takes a list, such as `--allowedTools`, must be written with `=`: `"--allowedTools", "Bash"` would take the prompt as a second tool and start Claude with no task.
 
 ### How an attempt runs
 
