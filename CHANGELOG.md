@@ -28,7 +28,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A profile with `kind = "hc"` runs each prompt attempt as a terminal in an hc (herdr-core) session, so any agent CLI (codex, claude, pi, omp) can run a job and you can attach to watch it.
   - `argv` names the agent's command line, and `model_flag` the flag `model` follows; the optional `[hc]` table names the `session` and the `bin`.
   - The agent ends by running `tern-kata worker report`; its summary becomes the run's summary.
-  - The agent gets its prompt as its last argument, so an agent that asks before reading outside its checkout, such as Claude Code, starts without a question; a prompt over 120 KiB is held with the reason `invalid_prompt`.
+  - The agent gets its prompt as its last argument, so an agent that asks before reading outside its checkout, such as Claude Code, starts without a question; a prompt over 120 KiB is held with the reason `invalid_prompt`, and a job whose task alone is over it is set aside.
   - `worker status` names each running or held hc run's terminal with the command to attach to it, using `[hc] bin`; `worker doctor` checks that hc answers, and warns when the hc server is only seconds old, which suggests `[hc] session` names the wrong session.
   - The terminal outlives the worker: `worker stop --now`, a crash or a restart leaves it running and the next worker watches it again.
   - An agent that shows no work within 2 minutes is stopped and its attempt recorded failed with the reason `agent_not_started`; a timeout interrupts the terminal and kills it after 10 seconds.

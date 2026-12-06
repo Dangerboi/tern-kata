@@ -178,6 +178,24 @@ func TestAJobProblemNamesTheFirstUnavailableSecretWhateverTheMapOrder(t *testing
 	}
 }
 
+func TestAJobPromptTooLongForAnHCCommandLineIsSetAsideOnlyOnAnHCProfile(t *testing.T) {
+	pc := ProjectConfig{Name: "demo"}
+	job := cronjob.Job{CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Definition: cronjob.Definition{
+		Enabled: true,
+		Trigger: cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 60},
+		Action:  cronjob.Action{Kind: cronjob.ActionExecute, Prompt: strings.Repeat("x", MaxHCPromptBytes+1)},
+		Issue:   &cronjob.IssuePolicy{Kind: cronjob.IssuePerRun},
+	}}
+	hc := Config{Profiles: map[string]Profile{"default": {Kind: ProfileKindHC, Argv: []string{"claude"}}}}
+	if why, _ := jobProblem(hc, pc, job, nil, nil); !strings.Contains(why, "the most an hc agent takes") {
+		t.Fatalf("hc profile: reason %q", why)
+	}
+	omp := Config{Profiles: map[string]Profile{"default": {}}}
+	if why, _ := jobProblem(omp, pc, job, nil, nil); why != "" {
+		t.Fatalf("omp profile set the job aside: %q", why)
+	}
+}
+
 func TestTheNotCountedNoteNamesTheSpanWhenSomeOccurrencesWereCounted(t *testing.T) {
 	g := dropGroup{reason: cronjob.ReasonCatchupMissed, count: 1, first: time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC),
 		firstClipped: time.Date(2026, 1, 1, 6, 0, 0, 0, time.UTC), clipped: time.Date(2026, 1, 4, 1, 0, 0, 0, time.UTC)}
