@@ -16,6 +16,7 @@ fail() { problems+=("$f: $*"); }
 for f in "$dir"/*.md; do
   name=${f##*/}
   [[ $name == index.md ]] && continue
+  [[ -s $f ]] || { fail 'is empty'; continue; }
   type= title= description= status= superseded_by= heading=
   state=start
   while IFS= read -r line; do
