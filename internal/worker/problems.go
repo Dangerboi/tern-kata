@@ -106,8 +106,13 @@ func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfE
 			return fmt.Sprintf("it names checkout %q, which is not available to Project %s in worker.toml", key, pc.Name), false
 		}
 	}
-	if _, why := wakeProblem(job); why != "" {
+	wake, why := wakeProblem(job)
+	if why != "" {
 		return why, false
+	}
+	// A wake sends a line naming the prompt file; any other hc attempt carries the prompt as one argument (MaxHCPromptBytes).
+	if wake == "" && cfg.Profiles[profile].isHC() && len(d.Action.Prompt) > MaxHCPromptBytes {
+		return fmt.Sprintf("its prompt is over %d KiB, the most an hc agent takes on its command line", MaxHCPromptBytes>>10), false
 	}
 	for _, env := range slices.Sorted(maps.Keys(d.SecretRefs)) {
 		name := d.SecretRefs[env]

@@ -198,16 +198,18 @@ func hcTerminalName(executor, run, step string, attempt int, nonce string) strin
 	return "tk-" + hex.EncodeToString(sum[:])[:29]
 }
 
-// hcPrompt is the line the agent is started with: its whole prompt is in the file.
-func hcPrompt(promptFile string) string {
-	return "Read " + promptFile + " and do what it says."
-}
+// MaxHCPromptBytes bounds the prompt of an attempt in an hc terminal. The prompt is the agent's last argument, and Linux
+// takes at most 128 KiB in one argument (MAX_ARG_STRLEN); the cap stays below it.
+const MaxHCPromptBytes = 120 << 10
 
 // runHC starts the attempt's terminal and watches it until the attempt ends or the worker stops. It writes the
 // environment file (the child environment of an omp attempt plus the names `worker report` reads), saves the launch
 // intent with a fresh nonce before hc is asked to run anything, and adopts the terminal it started only when its name,
 // labels and argv are the ones the intent named.
-func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt int, promptFile, self string, secrets map[string]string) error {
+func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt int, prompt, self string, secrets map[string]string) error {
+	if len(prompt) > MaxHCPromptBytes {
+		return w.hold(j, HoldInvalidPrompt, fmt.Sprintf("the prompt is %d bytes, over the %d an hc agent takes on its command line", len(prompt), MaxHCPromptBytes))
+	}
 	cwd := cmp.Or(j.Checkout, w.store.RunDir(j.RunUID))
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 		return w.failAttempt(j, fmt.Sprintf("cannot start the agent: checkout %s is not a directory", cwd))
@@ -228,9 +230,6 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 		step = sp.plan.Key
 	}
 	if dir, err = filepath.Abs(dir); err != nil {
-		return w.hold(j, HoldExecutionError, err.Error())
-	}
-	if promptFile, err = filepath.Abs(promptFile); err != nil {
 		return w.hold(j, HoldExecutionError, err.Error())
 	}
 	resultPath, envPath := hcResultFile(dir), hcEnvFile(dir)
@@ -263,7 +262,7 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 	if sp.profile.Model != "" {
 		argv = append(argv, sp.profile.ModelFlag, sp.profile.Model)
 	}
-	argv = append(argv, hcPrompt(promptFile))
+	argv = append(argv, prompt)
 	spec := HCSpec{Cwd: cwd, Argv: argv, Labels: map[string]string{
 		hcLabelExecutor: w.opt.Config.Executor, hcLabelRun: j.RunUID, hcLabelAttempt: strconv.Itoa(attempt), hcLabelNonce: nonce,
 	}}

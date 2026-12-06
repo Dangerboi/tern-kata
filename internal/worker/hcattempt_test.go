@@ -350,6 +350,18 @@ func (h *hcHarness) settledAs(uid, status, summaryStart string) {
 	}
 }
 
+func TestHCAPromptTooLongForOneArgumentIsHeldWithNoTerminal(t *testing.T) {
+	h := newHCHarness(t)
+	job := h.kata.CreateJob(h.t, h.proj, workertest.Job{Name: "agent", Prompt: strings.Repeat("x ", worker.MaxHCPromptBytes/2), Profile: "agent", Checkout: "repo"})
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("the run to be held", func() bool { return h.runState(uid).Hold == worker.HoldInvalidPrompt })
+	if got := h.hc.addresses(); len(got) != 0 {
+		t.Fatalf("terminals %q started for a prompt hc cannot take", got)
+	}
+}
+
 func TestHCASucceededResultSettlesTheRunAndRemovesTheTerminal(t *testing.T) {
 	h := newHCHarness(t)
 	r, uid, addr := h.launched(0)
@@ -361,8 +373,13 @@ func TestHCASucceededResultSettlesTheRunAndRemovesTheTerminal(t *testing.T) {
 		t.Fatalf("argv %q", term.Argv)
 	}
 	tail := term.Argv[5:]
-	if tail[0] != h.stub || tail[1] != "--fake" || tail[2] != "--model" || tail[3] != "m1" ||
-		tail[4] != "Read "+filepath.Join(runDir, "prompt.md")+" and do what it says." {
+	prompt, err := os.ReadFile(filepath.Join(runDir, "prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The prompt itself is the last argument, so an agent that asks before reading outside its checkout never stops for it.
+	if tail[0] != h.stub || tail[1] != "--fake" || tail[2] != "--model" || tail[3] != "m1" || tail[4] != string(prompt) ||
+		!strings.HasPrefix(tail[4], "# This run\n") {
 		t.Fatalf("agent argv %q", tail)
 	}
 	for k, want := range map[string]string{"tern-kata.executor": "laptop", "tern-kata.run": uid, "tern-kata.attempt": "1"} {
@@ -383,9 +400,8 @@ func TestHCASucceededResultSettlesTheRunAndRemovesTheTerminal(t *testing.T) {
 	if info, err := os.Stat(term.Argv[3]); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("env file: %v, %v", info, err)
 	}
-	prompt, err := os.ReadFile(filepath.Join(runDir, "prompt.md"))
-	if err != nil || !strings.Contains(string(prompt), self+" worker report --status succeeded") {
-		t.Errorf("prompt lacks the report section naming %s: %v\n%s", self, err, prompt)
+	if !strings.Contains(string(prompt), self+" worker report --status succeeded") {
+		t.Errorf("prompt lacks the report section naming %s:\n%s", self, prompt)
 	}
 
 	rs := h.runState(uid)
