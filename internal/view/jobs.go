@@ -45,9 +45,17 @@ func jobs(m model.Model, now time.Time) tern.Element {
 	if m.Jobs.Loading {
 		loading = "loading…"
 	}
-	children := ui.Nodes(pageHead("heading", "Jobs", strconv.Itoa(len(rows)), hidden, loading))
+	head := pageHead("heading", "Jobs", strconv.Itoa(len(rows)), hidden, loading).(ui.Row)
+	if m.Jobs.CronPause != nil {
+		// pageHead draws every fact muted, so the pause is its own warning-toned text beside them.
+		head.Children = append(head.Children, ui.Text{Common: ui.Common{Key: "paused", Tone: ui.ToneWarning}, Text: "cron paused in kata", Wrap: ui.WrapNone})
+	}
+	children := ui.Nodes(head)
 	if banner := m.WorkerBanner(); !banner.Empty() && m.Jobs.Err == nil {
 		children = append(children, workerBanner(banner))
+	}
+	if notice := m.CronPauseNotice(now); notice != "" && m.Jobs.Err == nil {
+		children = append(children, toneText("cron-paused", ui.ToneWarning, notice))
 	}
 	if m.Jobs.ProjectArchived {
 		children = append(children, toneText("archived-project", ui.ToneWarning, "This Project is archived: kata answers none of its jobs, so those held here are paused."))

@@ -6,9 +6,9 @@ A Run is kata's record of one execution of a Cron job or workflow, written by wh
 
 ![The Runs Page with runs as cards, newest first, each with its status, and the selected run's facts beside them](../images/runs.png)
 
-The heading reads `Runs 5`, with scope clauses `· job Nightly triage` while the list is narrowed to a job and `· older runs not shown` while `M` has more to read. With none, the Page reads "No runs" / "Runs from jobs and workflows appear here."; narrowed to a job it reads "No runs" / "This job has not run yet." with an **All runs** button. Each card has:
+The heading reads `Runs 5`, with scope clauses `· job Nightly triage` while the list is narrowed to a job, `· status failed` while `T` narrows it to a status and `· older runs not shown` while `M` has more to read. On a kata v0.25 or newer daemon it also says how the Project's runs have gone over the last 30 days: `· 88% succeeded in 30 days` and, while the newest runs failed, `· 2 failed in a row` (narrowed to a job, that job's). The facts are left out when kata does not answer them. With none, the Page reads "No runs" / "Runs from jobs and workflows appear here."; narrowed to a job it reads "No runs" / "This job has not run yet." with an **All runs** button. Each card has:
 
-- a status badge, the job's or workflow's name and, muted, the executor (its label, else the actor); the badge is `running`, `succeeded`, `skipped` (a run whose command step exited with its [skip exit](worker-reference.md#workflow-runs), which kata records as succeeded), `failed`, `cancelled`, `held` or `unknown`;
+- a status badge, the job's or workflow's name and, muted, the executor (its label, else the actor); the badge is `running`, `succeeded`, `skipped` (a run kata records as skipped: an occurrence that was dropped or skipped by a condition, or a run whose command step exited with its [skip exit](worker-reference.md#workflow-runs)), `failed`, `cancelled`, `held` or `unknown`. A running run that kata marks stale, because its executor stopped reporting, also has a warning `stale` badge, and its detail says `Stale since <time>`;
 - the Issue the run is for, as a link ref (mono) and its title;
 - a muted line with the reason in words and the first line of its summary, as in `Quota reached · the provider answered 429`; a held run shows its hold the same way, and a running run shows no summary line;
 - when it started (`18:21`, or the date when it was not today) and how long it took (so far, while it runs).
@@ -29,6 +29,7 @@ The row is not a Run. It cannot be selected or opened, and `Enter`, `I`, `O`, `U
 | Esc or Tab | Back to the list (on the list, Esc first ends a search) |
 | `I` | Open the run's Issue on the Issues Page, from the list or the detail (a run with no Issue leaves a Notice) |
 | `F` | Narrow the list to the selected run's job, or show every run again |
+| `T` | Narrow the list to one status, stepping through running, failed, skipped, succeeded, cancelled and unknown, then every status again. A kata v0.25 or newer daemon filters the read itself; an older one is read as before and the Pane keeps the matching runs of each page |
 | `M` | Read the next older 100 runs |
 | `/` | Search the loaded runs: type to keep the runs whose status, name, Issue, executor, start, duration, reason, hold or summary holds the text (case-insensitive); Enter keeps the search and returns to the list, Esc ends it and brings every run back. An empty result says so under the search |
 | `Ctrl+R` | Read the newest page again |
@@ -51,7 +52,7 @@ In the mode the list has two halves around a **Now** line:
 
 The heading reads `Runs 6 · new since 2026-11-17 09:00` (with `· job <name>` while filtered). With nothing new the top half is one line, "Nothing new since 2026-11-17 09:00." (the time of the last mark, as `09:00` when it was today).
 
-`S` marks the runs read so far as seen: the highlighted runs leave the list and the mark moves to the end of the newest ended run among them, not to the clock, so a run that ended before the key but was not read yet, or whose executor's clock is behind, still shows as new. With no ended run read the mark stays. While a job filter or the Page search is on, `S` does nothing but say "Cannot mark runs seen: clear the job filter and the search first, or it would also cover runs not shown.", because the mark is per Project and would also cover runs the list does not show. The mark is per machine, as kata has nowhere to keep it, so two machines disagree. It is `seen.toml` in tern-kata's config folder, beside `filters.toml`: one table per Project UID.
+`S` marks the runs read so far as seen: the highlighted runs leave the list and the mark moves to the end of the newest ended run among them, not to the clock, so a run that ended before the key but was not read yet, or whose executor's clock is behind, still shows as new. With no ended run read the mark stays. While a job filter, a status filter or the Page search is on, `S` does nothing but say "Cannot mark runs seen: clear the job filter, the status filter and the search first, or it would also cover runs not shown.", because the mark is per Project and would also cover runs the list does not show. The mark is per machine, as kata has nowhere to keep it, so two machines disagree. It is `seen.toml` in tern-kata's config folder, beside `filters.toml`: one table per Project UID.
 
 ```toml
 ["01JABC..."]

@@ -191,7 +191,7 @@ const (
 func undoBoundary(cmd Cmd) (string, bool) {
 	switch cmd := cmd.(type) {
 	case UICmd, LoadDetail, SaveFilters, LoadSeen, SaveSeen, SaveAgentStates, LoadViews, SaveView, DeleteView, LoadWorkerPickers,
-		LoadJobWorkflows, LoadJobs, LoadRuns, ShowRun, LoadRecurTarget, LoadFieldLabels, LoadProject, ReadSnapshot, Subscribe,
+		LoadJobWorkflows, LoadJobs, LoadRuns, LoadRunStats, ValidateJob, ShowRun, LoadRecurTarget, LoadFieldLabels, LoadProject, ReadSnapshot, Subscribe,
 		WakeAt, OpenIssue, LookupSearchID, SearchByMeaning, LoadWorkflows, ReadWorkflowText, LoadWorker, LoadWorkerSetup, SaveWorkerSetup,
 		SaveWorkerEdit, StopWorker, SetWorkerSupervision, LoadLocalRun, RunJobNow, RequestJobRun, RequestRunCancel, ResumeJob, ResumeLocalRun, AbandonLocalRun,
 		OpenRunSession, StartAgent, StartTeam, DriveTeams, PruneAgents, RefreshAgents, ReadAgentSessions, WaitAgentSessions, WaitToast, WaitAttention, WaitDocGuard, FocusAgent, OpenAgent, SendAgentBack, SetAgentOpen, CloseAgent, StopAgent, HandOffAgent, InterruptAgent, ReadAgentIssue, ReadSweepComments, RaiseAgentAttention, ClearAgentAttention, ClearAgentAddress, CreateProject, BindProject, LookupDeleted, LoadDaemons, SwitchDaemon, SaveDaemonCmd, RemoveDaemonCmd, LoadConfigFiles, LoadDocbankProbe, LoadEmbeddingsStatus, TurnOnEmbeddings, LoadAttention, LoadAuthCapabilities, OpenAttachment,

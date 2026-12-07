@@ -39,6 +39,8 @@ func resetRuns(m Model, uid string) Model {
 	m.Runs = RunsState{
 		ProjectUID: uid,
 		reads:      m.Runs.reads.Discarded(),
+		stats:      m.Runs.stats.Discarded(),
+		statsStale: true,
 		stale:      true,
 	}
 	return m

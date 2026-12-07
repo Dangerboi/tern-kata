@@ -24,37 +24,9 @@ const cronConflict = "cron_conflict"
 // is no second job; a replace is guarded by the definition_event_uid the card read, which kata carries in the body. A guard that
 // moved writes nothing and comes back as the current job in Changed.
 func (c *Client) SaveJob(ctx context.Context, cmd model.SaveJobCmd) (model.JobWritten, error) {
-	def := cmd.Definition
-	if cmd.ParentRef != "" {
-		parent, err := c.resolveIssue(ctx, cmd.ProjectID, cmd.ParentRef, "Parent")
-		if err != nil {
-			return model.JobWritten{}, err
-		}
-		policy := cronjob.IssuePolicy{Kind: cronjob.IssuePerRun}
-		if def.Issue != nil {
-			policy = *def.Issue
-		}
-		policy.ParentUID = parent
-		def.Issue = &policy
-	}
-	if cmd.IssueRef != "" {
-		issue, err := c.resolveIssue(ctx, cmd.ProjectID, cmd.IssueRef, "Target Issue")
-		if err != nil {
-			return model.JobWritten{}, err
-		}
-		def.Trigger.IssueUID = ""
-		if model.DateTrigger(def.Trigger.Kind) {
-			def.Trigger.IssueUID = issue
-		}
-		// Kata makes a job that executes report to the Issue its trigger fires on.
-		reportTo(&def, issue)
-	}
-	if cmd.ReportRef != "" && def.Issue != nil && def.Issue.Kind == cronjob.IssueExisting {
-		issue, err := c.resolveIssue(ctx, cmd.ProjectID, cmd.ReportRef, "Notified Issue")
-		if err != nil {
-			return model.JobWritten{}, err
-		}
-		reportTo(&def, issue)
+	def, err := c.resolveJobRefs(ctx, cmd)
+	if err != nil {
+		return model.JobWritten{}, err
 	}
 	body := g.PutCronJobBody{Actor: &cmd.Actor, Name: cmd.Name, Definition: wireDefinition(def)}
 	op := model.JobCreated
@@ -80,6 +52,43 @@ func (c *Client) SaveJob(ctx context.Context, cmd model.SaveJobCmd) (model.JobWr
 	return c.writtenJob(ctx, cmd.ProjectID, op, response.JSON200, parents)
 }
 
+// resolveJobRefs is the definition of cmd with the Issues its refs name resolved to the uids the definition holds.
+func (c *Client) resolveJobRefs(ctx context.Context, cmd model.SaveJobCmd) (cronjob.Definition, error) {
+	def := cmd.Definition
+	if cmd.ParentRef != "" {
+		parent, err := c.resolveIssue(ctx, cmd.ProjectID, cmd.ParentRef, "Parent")
+		if err != nil {
+			return cronjob.Definition{}, err
+		}
+		policy := cronjob.IssuePolicy{Kind: cronjob.IssuePerRun}
+		if def.Issue != nil {
+			policy = *def.Issue
+		}
+		policy.ParentUID = parent
+		def.Issue = &policy
+	}
+	if cmd.IssueRef != "" {
+		issue, err := c.resolveIssue(ctx, cmd.ProjectID, cmd.IssueRef, "Target Issue")
+		if err != nil {
+			return cronjob.Definition{}, err
+		}
+		def.Trigger.IssueUID = ""
+		if model.DateTrigger(def.Trigger.Kind) {
+			def.Trigger.IssueUID = issue
+		}
+		// Kata makes a job that executes report to the Issue its trigger fires on.
+		reportTo(&def, issue)
+	}
+	if cmd.ReportRef != "" && def.Issue != nil && def.Issue.Kind == cronjob.IssueExisting {
+		issue, err := c.resolveIssue(ctx, cmd.ProjectID, cmd.ReportRef, "Notified Issue")
+		if err != nil {
+			return cronjob.Definition{}, err
+		}
+		reportTo(&def, issue)
+	}
+	return def, nil
+}
+
 // reportTo points an IssueExisting policy of def at the Issue uid, on a copy so the card's definition is untouched. Any other
 // policy is left as it is.
 func reportTo(def *cronjob.Definition, uid string) {
@@ -89,6 +98,48 @@ func reportTo(def *cronjob.Definition, uid string) {
 	policy := *def.Issue
 	policy.UID = uid
 	def.Issue = &policy
+}
+
+// ValidateJob asks kata to check the definition the Job card would save, without writing it. Its errors name the stage that found
+// them. The Issues the card names are resolved first, as a save does, so a mistaken ref is the answer's Err.
+func (c *Client) ValidateJob(ctx context.Context, cmd model.ValidateJob) (model.JobValidated, error) {
+	def, err := c.resolveJobRefs(ctx, model.SaveJobCmd{ProjectID: cmd.ProjectID, Definition: cmd.Definition, ParentRef: cmd.ParentRef, IssueRef: cmd.IssueRef, ReportRef: cmd.ReportRef})
+	if err != nil {
+		return model.JobValidated{}, err
+	}
+	raw, err := json.Marshal(wireDefinition(def))
+	if err != nil {
+		return model.JobValidated{}, err
+	}
+	body := &g.ValidateCronJobBody{Definition: raw, Name: &cmd.Name, UID: &cmd.UID}
+	if cmd.ExpectedEventUID != "" {
+		body.ExpectedEventUID = &cmd.ExpectedEventUID
+	}
+	response, err := c.ValidateCronJobWithResponse(ctx, &g.ValidateCronJobRequestOptions{PathParams: &g.ValidateCronJobPath{ProjectID: cmd.ProjectID}, Body: body})
+	if err != nil {
+		return model.JobValidated{}, daemonError(err)
+	}
+	result := response.JSON200
+	validated := model.JobValidated{UID: cmd.UID, Valid: result.Valid}
+	for _, e := range result.Errors {
+		if e.Stage == "revision" && e.Code == cronConflict {
+			// The job changed since the card opened, or a create that landed is sent again: the save's own handling answers that.
+			validated.Conflict = true
+			continue
+		}
+		validated.Errors = append(validated.Errors, e.Stage+": "+e.Message)
+	}
+	for _, w := range result.Warnings {
+		validated.Warnings = append(validated.Warnings, w.Message)
+	}
+	if result.Schedule != nil && result.Schedule.Collisions != nil {
+		for _, item := range result.Schedule.Collisions.Items {
+			validated.Collisions += int(item.Occurrences * item.PeerCount)
+		}
+		// Skipped groups and a truncated list both leave runs uncounted.
+		validated.CollisionsAtLeast = result.Schedule.Collisions.Truncated || result.Schedule.Collisions.Skipped > 0
+	}
+	return validated, nil
 }
 
 // ArchiveJob archives the job guarded on the definition_event_uid the Pane read, which kata sends as a DELETE with a body.

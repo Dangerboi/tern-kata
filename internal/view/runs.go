@@ -1,6 +1,8 @@
 package view
 
 import (
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +31,9 @@ func runs(m model.Model, now time.Time) tern.Element {
 	var scope []string
 	if m.Runs.JobUID != "" {
 		scope = append(scope, runsJobWords(m))
+	}
+	if m.Runs.Status != "" {
+		scope = append(scope, "status "+string(m.Runs.Status))
 	}
 	children := runsHeading(m, strconv.Itoa(len(rows)), scope...)
 	children = append(children, runsNotices(m)...)
@@ -62,6 +67,14 @@ func runsJobWords(m model.Model) string {
 // loading marker while a read is in flight.
 func runsHeading(m model.Model, count string, scope ...string) []tern.Element {
 	facts := append([]string{count}, scope...)
+	if stats := m.Runs.Stats; stats != nil {
+		if stats.SuccessRate != nil {
+			facts = append(facts, strconv.Itoa(int(math.Round(*stats.SuccessRate*100)))+"% succeeded in 30 days")
+		}
+		if stats.ConsecutiveFailures > 0 {
+			facts = append(facts, strconv.FormatInt(stats.ConsecutiveFailures, 10)+" failed in a row")
+		}
+	}
 	if m.Runs.More != "" {
 		facts = append(facts, "older runs not shown")
 	}
@@ -94,6 +107,9 @@ func runCard(row model.RunRow, selected bool) tern.Element {
 		ui.Badge{Common: ui.Common{Key: "status", Tone: runStateTone(row.State)}, Text: row.State},
 		ui.Text{Common: ui.Common{Key: "name"}, Spans: []ui.Span{{T: row.Name, S: "strong"}}},
 	)
+	if row.Stale {
+		head.Children = slices.Insert(head.Children, 1, tern.Element(ui.Badge{Common: ui.Common{Key: "stale", Tone: ui.ToneWarning}, Text: "stale"}))
+	}
 	if row.Executor != "" {
 		head.Children = append(head.Children, ui.Text{Common: ui.Common{Key: "executor"}, Spans: []ui.Span{{T: row.Executor, S: "muted"}}})
 	}
@@ -149,6 +165,8 @@ func runInspector(m model.Model, now time.Time) tern.Element {
 		switch {
 		case fact.Label == "Status":
 			lines[i].Style = toneStyle(runStateTone(fact.Value))
+		case fact.Label == "Stale since":
+			lines[i].Style = toneStyle(ui.ToneWarning)
 		case fact.Detail != "":
 			lines[i].Spans = []ui.Span{{T: fact.Value}, {T: " · " + fact.Detail, S: "muted"}}
 		case isTimeFact(fact.Label):
@@ -171,6 +189,9 @@ func runsTimeline(m model.Model, now time.Time) tern.Element {
 	}
 	if m.Runs.JobUID != "" {
 		scope = append(scope, runsJobWords(m))
+	}
+	if m.Runs.Status != "" {
+		scope = append(scope, "status "+string(m.Runs.Status))
 	}
 	children := runsHeading(m, strconv.Itoa(t.RunCount), scope...)
 	children = append(children, runsNotices(m)...)

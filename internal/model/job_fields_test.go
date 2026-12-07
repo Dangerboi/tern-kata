@@ -13,7 +13,7 @@ func TestJobCardTabSkipsTheFieldsThatDoNotApplyAndStepsItsChoices(t *testing.T) 
 	var m model.Model
 	m.JobForm = model.JobFormState{Kind: "native", Trigger: cronjob.TriggerCron, Enabled: true, Catchup: model.CatchupLatest}
 	m.JobForm.Open, m.JobForm.Field = true, model.JobFieldKind
-	want := []model.Field{model.JobFieldKind, model.JobFieldName, model.JobFieldTrigger, model.JobFieldCron, model.JobFieldZone, model.JobFieldParent,
+	want := []model.Field{model.JobFieldKind, model.JobFieldName, model.JobFieldTrigger, model.JobFieldPreset, model.JobFieldCron, model.JobFieldZone, model.JobFieldParent,
 		model.JobFieldTitle, model.JobFieldBody, model.JobFieldRecipient, model.JobFieldMessage, model.JobFieldCatchup, model.JobFieldEnabled}
 	var visited []model.Field
 	for range want {

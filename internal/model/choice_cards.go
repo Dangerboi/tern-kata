@@ -78,7 +78,7 @@ func viewChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 
 func jobControl(name Field, n int) Control {
 	switch name {
-	case JobFieldKind, JobFieldTrigger, JobFieldPolicy, JobFieldOverlap, JobFieldCatchup:
+	case JobFieldKind, JobFieldTrigger, JobFieldPreset, JobFieldPolicy, JobFieldOverlap, JobFieldCatchup:
 		return ControlSelect
 	}
 	return segmentedOrSelect(n)

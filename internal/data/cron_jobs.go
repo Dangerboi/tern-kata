@@ -37,6 +37,9 @@ func (c *Client) ListJobs(ctx context.Context, cmd model.LoadJobs) (model.JobsLo
 		}
 	}
 	loaded := model.JobsLoaded{Request: cmd.Request, Jobs: jobs}
+	if p := response.JSON200.ProjectPause; p != nil {
+		loaded.CronPause = &model.CronPause{Reason: p.Reason, By: derefString(p.PausedBy), At: timeOrZero(p.PausedAt), Invalid: p.Invalid != nil && *p.Invalid}
+	}
 	if cmd.Activity {
 		if loaded.Activity, err = c.jobActivity(ctx, cmd.ProjectID, jobs, parents); err != nil {
 			return model.JobsLoaded{}, err

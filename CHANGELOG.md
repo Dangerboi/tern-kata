@@ -6,10 +6,24 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Added
 
+#### Issues and Pages
+
+- `T` on the Runs Page narrows the list to one status (running, failed, skipped, succeeded, cancelled or unknown) and then back to every status.
+  - A kata v0.25 daemon filters the read itself; older daemons keep the matching runs of the pages read.
+  - A running run that kata marks stale shows a `stale` badge, and its detail says since when.
+  - The heading adds the share of runs that succeeded in the last 30 days and how many failed in a row, on kata v0.25 and newer.
+- The Jobs Page says when the Project's cron is paused in kata, with who paused it, since when and why, and Run now is refused meanwhile.
+- The Job card has a **Preset** for a cron trigger (Hourly, Daily 09:00, Weekdays 09:00, Mondays 09:00, Fridays 17:00) that fills the Cron expression.
+- On kata v0.25 and newer, the Job card has kata check the definition before it saves it: a definition kata refuses stays in the card with kata's error, and the saved Notice adds kata's notes and how many other job runs fall at the same times in the next 7 days (at least that many when kata cut its list short).
+
 #### Jobs and worker
 
 - The worker answers kata's run and cancel requests (`kata cron job request-run`, `kata cron run request-cancel`) while it holds the Project's lease: the run starts for the job as asked, and a cancel ends the run when this worker holds it. A job that is off, set aside or changed since the request is not run.
 - Runs record the omp sessions they used, so kata's run list and agents reading it can find them; a run that also used an hc terminal or another agent says the list is incomplete.
+
+#### Daemons and Federation
+
+- A spoke's detail on the Federation Page shows the error responses its hub sent in the last failed sync, each with its code and message and the hub's hint.
 
 ### Changed
 

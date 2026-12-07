@@ -23,7 +23,13 @@ type jobsFixture struct {
 
 func newJobsFixture(t *testing.T) *jobsFixture {
 	t.Helper()
-	kata := startKata(t, "0.21.0")
+	return newJobsFixtureAt(t, "0.21.0")
+}
+
+// newJobsFixtureAt is newJobsFixture for a daemon that answers its ping with version.
+func newJobsFixtureAt(t *testing.T, version string) *jobsFixture {
+	t.Helper()
+	kata := startKata(t, version)
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace, demo := project(t, gateway, "demo")
 	return &jobsFixture{gateway: gateway, client: kata.target().Client, workspace: workspace, demo: demo}
