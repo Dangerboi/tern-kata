@@ -74,7 +74,7 @@ func (h *harness) jobRunsAndReports(job cronjob.Job) (runs, reports []cronjob.Ru
 			continue
 		}
 		switch code, _ := run.Reason(); code {
-		case "unsupported", "overlap_skipped", "catchup_missed":
+		case "unsupported", "overlap_skipped", "catchup_missed", "condition_skipped":
 			reports = append(reports, run)
 		default:
 			runs = append(runs, run)
@@ -370,11 +370,11 @@ func TestForbiddenOverlapWithSkipDropsWhatItCouldNotRun(t *testing.T) {
 	if runs[1].OccurrenceKey != worker.OccurrenceKey(next) {
 		t.Fatalf("keys %v, want only the first and the new occurrence %s", occurrenceKeys(runs), next)
 	}
-	// What the gate and catch-up dropped is in kata as cancelled reports without an Issue, never as runs.
+	// What the gate and catch-up dropped is in kata as skipped reports without an Issue, never as runs.
 	h.eventually("the dropped occurrences to be reported", func() bool { return len(h.jobReports(job)) > 0 })
 	for _, report := range h.jobReports(job) {
-		if code, _ := report.Reason(); report.Status != cronjob.RunCancelled || report.IssueUID != "" || code != "overlap_skipped" && code != "catchup_missed" {
-			t.Fatalf("report %+v, want a cancelled overlap_skipped or catchup_missed run without an Issue", report)
+		if code, _ := report.Reason(); report.Status != cronjob.RunSkipped || report.IssueUID != "" || code != "overlap_skipped" && code != "catchup_missed" {
+			t.Fatalf("report %+v, want a skipped overlap_skipped or catchup_missed run without an Issue", report)
 		}
 	}
 }
@@ -451,8 +451,8 @@ func TestCatchupAcrossADowntimeGap(t *testing.T) {
 			} else {
 				report := h.waitReport(job)
 				want := fmt.Sprintf("reason: catchup_missed\n%d occurrences from %s to %s", tc.dropped, at(1), at(tc.dropped))
-				if report.Status != cronjob.RunCancelled || report.Summary != want || report.IssueUID != "" || report.OccurrenceKey != at(1) {
-					t.Fatalf("report %+v, want a cancelled run without an Issue saying %q", report, want)
+				if report.Status != cronjob.RunSkipped || report.Summary != want || report.IssueUID != "" || report.OccurrenceKey != at(1) {
+					t.Fatalf("report %+v, want a skipped run without an Issue saying %q", report, want)
 				}
 			}
 			// The next occurrence still runs on time.

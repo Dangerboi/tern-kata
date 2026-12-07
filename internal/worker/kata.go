@@ -414,7 +414,14 @@ type Observation struct {
 	StartedAt                  time.Time
 	EndedAt                    *time.Time
 	ExpectedRevision           int64
+	// Sessions are the agent sessions the run used and SessionsIncomplete says some attempt ran under an agent whose
+	// session the worker cannot name; both go to a daemon that records them (cron_run_sessions_v1).
+	Sessions           []cronjob.RunSession
+	SessionsIncomplete bool
 }
+
+// maxRunSessions is how many sessions kata takes in one Run summary.
+const maxRunSessions = 64
 
 func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cronjob.Run, error) {
 	msg := o.Message
@@ -424,6 +431,7 @@ func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cro
 		Summary: g.Summary{Version: 1, Message: &msg, InputTokens: o.InputTokens, OutputTokens: o.OutputTokens},
 		EndedAt: o.EndedAt, ExpectedRevision: o.ExpectedRevision,
 	}
+	body.Summary.Sessions, body.Summary.SessionsIncomplete = sessionsWire(o.Sessions, o.SessionsIncomplete)
 	if !o.StartedAt.IsZero() { // a skipped Run never started
 		body.StartedAt = &o.StartedAt
 	}
@@ -691,7 +699,13 @@ type Event struct {
 // changesCronControl reports whether a project.metadata_updated event may have changed a cron control (a key under
 // `cron.`): the Project's pause, a discard cutoff or a run request. The lease and other keys do not. An event whose
 // changed keys cannot be read counts as one that did.
-func (e Event) changesCronControl() bool {
+func (e Event) changesCronControl() bool { return e.changesKeyUnder("cron.") }
+
+// changesCronRequest reports whether a project.metadata_updated event may have written a run or cancel request (a key
+// under `cron.request.`), counting one whose changed keys cannot be read.
+func (e Event) changesCronRequest() bool { return e.changesKeyUnder("cron.request.") }
+
+func (e Event) changesKeyUnder(prefix string) bool {
 	var frame struct {
 		Diff    map[string]json.RawMessage `json:"diff"`
 		Payload json.RawMessage            `json:"payload"`
@@ -718,7 +732,7 @@ func (e Event) changesCronControl() bool {
 		return true
 	}
 	for key := range diff {
-		if strings.HasPrefix(key, "cron.") {
+		if strings.HasPrefix(key, prefix) {
 			return true
 		}
 	}
@@ -836,4 +850,86 @@ func canonicalInput(raw json.RawMessage) (string, bool) {
 		return v.String(), true
 	}
 	return "", false
+}
+
+// CronRequest is a pending run or cancel request in kata (ADR-0023): a person asked for a run of a job (Kind "run", with
+// the job and the definition version they saw) or for a run to be cancelled (Kind "cancel", with the run).
+type CronRequest struct {
+	UID                string
+	Kind               string
+	JobUID             string
+	RunUID             string
+	DefinitionEventUID string
+	RequestedBy        string
+	RequestedAt        time.Time
+	ExpiresAt          time.Time
+}
+
+// Requests lists the Project's pending requests: unanswered and not expired.
+func (k *Kata) Requests(ctx context.Context, projectID int64) ([]CronRequest, error) {
+	state := g.ListCronRequestsQueryState("pending")
+	r, err := call(ctx, k, true, func(ctx context.Context) (*g.ListCronRequestsResp, error) {
+		return k.c.ListCronRequestsWithResponse(ctx, &g.ListCronRequestsRequestOptions{
+			PathParams: &g.ListCronRequestsPath{ProjectID: projectID}, Query: &g.ListCronRequestsQuery{State: &state}})
+	})
+	if err != nil {
+		return nil, apiError(err)
+	}
+	out := make([]CronRequest, 0, len(r.JSON200.Requests))
+	for _, q := range r.JSON200.Requests {
+		out = append(out, CronRequest{UID: q.UID, Kind: q.Kind, JobUID: cronjobclient.Str(q.JobUID), RunUID: cronjobclient.Str(q.RunUID),
+			DefinitionEventUID: cronjobclient.Str(q.DefinitionEventUID), RequestedBy: q.RequestedBy, RequestedAt: q.RequestedAt, ExpiresAt: q.ExpiresAt})
+	}
+	return out, nil
+}
+
+// PauseJob turns the job off in kata, guarded on the definition version the worker read, and returns the definition
+// version the pause wrote. ErrConflict means the job changed since.
+func (k *Kata) PauseJob(ctx context.Context, projectID int64, jobUID, expectedEventUID, actor string) (string, error) {
+	r, err := call(ctx, k, false, func(ctx context.Context) (*g.PauseCronJobResp, error) {
+		return k.c.PauseCronJobWithResponse(ctx, &g.PauseCronJobRequestOptions{
+			PathParams: &g.PauseCronJobPath{ProjectID: projectID, CronUID: jobUID},
+			Body:       &g.PauseCronJobBody{Actor: &actor, ExpectedEventUID: &expectedEventUID},
+		})
+	})
+	if err != nil {
+		return "", apiError(err)
+	}
+	return r.JSON200.Job.DefinitionEventUID, nil
+}
+
+// ResumeJob turns the job back on in kata without discarding what came due while it was off, guarded on the definition
+// version the worker read.
+func (k *Kata) ResumeJob(ctx context.Context, projectID int64, jobUID, expectedEventUID, actor string) error {
+	_, err := call(ctx, k, false, func(ctx context.Context) (*g.ResumeCronJobResp, error) {
+		return k.c.ResumeCronJobWithResponse(ctx, &g.ResumeCronJobRequestOptions{
+			PathParams: &g.ResumeCronJobPath{ProjectID: projectID, CronUID: jobUID},
+			Body:       &g.ResumeCronJobBody{Actor: &actor, ExpectedEventUID: &expectedEventUID},
+		})
+	})
+	return apiError(err)
+}
+
+// sessionsWire is the sessions as kata's summary carries them: each (agent, session id) once, at most maxRunSessions, and
+// the incomplete flag only when set. Nil sessions are sent as none.
+func sessionsWire(sessions []cronjob.RunSession, incomplete bool) ([]g.Session, *bool) {
+	var out []g.Session
+	seen := map[[2]string]bool{}
+	for _, s := range sessions {
+		key := [2]string{s.Agent, s.SessionID}
+		if s.Agent == "" || s.SessionID == "" || seen[key] || len(out) >= maxRunSessions {
+			continue
+		}
+		seen[key] = true
+		ws := g.Session{Agent: s.Agent, SessionID: s.SessionID}
+		if s.Step != "" {
+			ws.Step = &s.Step
+		}
+		out = append(out, ws)
+	}
+	var flag *bool
+	if incomplete {
+		flag = &incomplete
+	}
+	return out, flag
 }

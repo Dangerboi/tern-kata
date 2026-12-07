@@ -140,7 +140,11 @@ func (w *Worker) Abandon(ctx context.Context, uid, by string) (RunTransition, er
 	}
 	by = cmp.Or(by, ps.actor)
 	if reason := w.life(j).mayAbandon(j); reason != "" {
-		return RunTransition{}, fmt.Errorf("run %s cannot be abandoned: %s", uid, reason)
+		err := fmt.Errorf("run %s cannot be abandoned: %s", uid, reason)
+		if w.life(j).abandonWaits(j) {
+			err = &retryLaterError{err}
+		}
+		return RunTransition{}, err
 	}
 	if !j.held() {
 		updated, err := w.cancelRunning(ps, uid, by)

@@ -33,7 +33,7 @@ The agent profile is in the inspector, not on the card. A schedule that can't be
 | `/` | Search the jobs: type to keep the jobs whose name, state, kind, schedule, profile or last run holds the text (case-insensitive); Enter keeps the search and returns to the list, Esc ends it and brings every job back. An empty result says so under the search |
 | `Ctrl+R` | Read the jobs again; they also reload when the daemon reports a change |
 | `R` | Open the Runs Page filtered to the selected job (see [Runs](runs.md)) |
-| `Shift+R` | Ask the worker to run the selected adapter job now |
+| `Shift+R` | Ask for a run of the selected adapter job now (through kata on v0.25, else the worker) |
 | `U` | Resume the selected job this machine's worker paused after repeated failed runs |
 | `Shift+W` | Open the [Worker card](worker.md#from-the-pane-the-worker-card): this machine's worker; set it up, serve the Project, edit, restart or stop it |
 
@@ -75,13 +75,13 @@ The banner names no key; the footer shows `Shift+W`. Adapter jobs run only when 
 
 ### Run now
 
-`Shift+R` asks the worker to run the selected **adapter** job now, under the same lease, overlap and capacity rules as a scheduled run. It is refused with the reason on a recurring-child job (kata runs those, not the worker), on an archived job, when no worker runs on this machine, when the worker does not serve the Project, and with the worker's own words when it declines (a full Project, a closed overlap gate). On success the Notice names the new run, which shows on the [Runs Page](runs.md).
+`Shift+R` asks for a run of the selected **adapter** job now, under the same lease, overlap and capacity rules as a scheduled run. On a kata v0.25 daemon it files a **run request** with kata for an execute job (a notify job, and a daemon whose version is not known yet, use the worker's socket below), which the worker holding the Project's lease answers from any machine: the Notice says `Asked the worker to run "<name>". It shows on the Runs Page when it starts.`, and kata's refusal (a job that is off, too many requests waiting) is shown as it is. On an older daemon it asks this machine's worker over its socket. Both are refused with the reason on a recurring-child job (kata runs those, not the worker) and on an archived job; the socket path is also refused when no worker runs on this machine, when the worker does not serve the Project, and with the worker's own words when it declines (a full Project, a closed overlap gate), and on success its Notice names the new run, which shows on the [Runs Page](runs.md).
 
 The Jobs Page needs a Project like the Board Page and ends when you switch to a Collection that is not a Project.
 
 ### Paused after failed runs
 
-After `pause_after_failures` runs of one adapter job in a row end `failed` (default 3; see the [worker reference](worker-reference.md#paused-jobs)) the worker stops admitting that job's runs. Its card reads "paused: failed runs" and says "This machine's worker: paused after 3 failed runs in a row", and the inspector adds a Worker line. This is the worker's own state, not kata's: the job stays enabled for every other executor and Pane, `P` neither shows nor lifts it, and `Shift+R` is refused with the same words. `U` asks the worker to resume the job; its failure count starts from none. It is refused with a Notice for a job the worker has not paused.
+After `pause_after_failures` runs of one adapter job in a row end `failed` (default 3; see the [worker reference](worker-reference.md#paused-jobs)) the worker stops admitting that job's runs. Its card reads "paused: failed runs" and says "This machine's worker: paused after 3 failed runs in a row", and the inspector adds a Worker line. On a kata v0.25 daemon the worker turns the job off in kata, so every Pane sees it as disabled (the card reads "disabled" there, and the worker's Jobs Page line still says it was paused after failed runs) and `P` turns it back on (the failure count then starts again; the occurrences missed meanwhile are not caught up). On an older daemon the pause is the worker's own state: the job stays enabled for every other executor and Pane, `P` neither shows nor lifts it, and `Shift+R` is refused with the same words. `U` asks the worker to resume the job; its failure count starts from none. It is refused with a Notice for a job the worker has not paused.
 
 ### Pause, archive and guarded writes
 
@@ -165,7 +165,7 @@ On the day a cron trigger's zone falls back, a time inside the repeated hour run
 
 ### Conditions
 
-An adapter `execute` job can start a scheduled run only when conditions in its `options` say yes: `options.conditions.runs_per_day` and `options.conditions.runs_per_week` cap how many runs of the job may start in a day or a week, and `spend_per_day` and `spend_per_week` cap what the runs may cost in US dollars (all counted in the zone of the job's trigger). A due occurrence that fails a condition is **skipped**: no kata Run, no per-run Issue and no slot. The worker records the skip with the reason in its own state, and `tern-kata worker status` shows each job's skips. A skipped occurrence is never caught up later, whatever the catch-up policy, and it does not close the job's overlap gate. The job runs again at its next occurrence, or with Run now.
+An adapter `execute` job can start a scheduled run only when conditions in its `options` say yes: `options.conditions.runs_per_day` and `options.conditions.runs_per_week` cap how many runs of the job may start in a day or a week, and `spend_per_day` and `spend_per_week` cap what the runs may cost in US dollars (all counted in the zone of the job's trigger). A due occurrence that fails a condition is **skipped**: no run, no per-run Issue and no slot (a kata v0.25 daemon holds one `skipped` Run per job, condition and day for them). The worker records the skip with the reason in its own state, and `tern-kata worker status` shows each job's skips. A skipped occurrence is never caught up later, whatever the catch-up policy, and it does not close the job's overlap gate. The job runs again at its next occurrence, or with Run now.
 
 ```json
 { "options": { "conditions": { "runs_per_day": 3, "spend_per_day": 2.50 } } }

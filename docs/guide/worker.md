@@ -161,7 +161,7 @@ tern-kata worker             # runs in the foreground; `Ctrl+C` stops it (a supe
 tern-kata worker stop [--now]
 tern-kata run <job-uid>      # run an adapter prompt job now
 tern-kata worker resume <run-uid>    # continue a held run in its omp session (an hc profile's run starts a new terminal)
-tern-kata worker resume <job>        # lift the pause after repeated failed runs (job uid or name; `worker status` names the paused jobs)
+tern-kata worker resume <job>        # lift the pause after repeated failed runs (job uid or name; turns the job back on in kata; `worker status` names the paused jobs)
 tern-kata worker abandon <run-uid>   # give up a held run (kata records it cancelled), stop a running one, or settle one whose local state is lost
 tern-kata worker service install|uninstall|status   # run the worker as a systemd user unit or launchd agent instead
 ```

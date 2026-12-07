@@ -133,7 +133,7 @@ func (w *Worker) handle(ctx context.Context, req Request) Response {
 		accepted, err := w.RequestRun(ctx, req.Job)
 		return answer(Response{Run: &accepted}, err)
 	case OpResumeJob:
-		p, err := w.ResumeJob(req.Job)
+		p, err := w.ResumeJob(ctx, req.Job, req.Actor)
 		return answer(Response{Resumed: &p}, err)
 	case OpStop:
 		a, err := w.Stop(req.Mode)

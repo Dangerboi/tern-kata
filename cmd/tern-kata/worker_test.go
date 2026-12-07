@@ -654,7 +654,7 @@ func TestWorkerResumeLiftsThePauseOfAJobByNameOrUid(t *testing.T) {
 	}
 	eventually(t, "status to name the pause", func() bool {
 		status, err := f.run(t, LaunchPlan{Subcommand: "worker", Operands: []string{"status"}})
-		return err == nil && strings.Contains(status, "paused after 1 failed run in a row; resume it with `tern-kata worker resume "+job.UID+"`")
+		return err == nil && strings.Contains(status, "paused in kata after 1 failed run in a row; turn it back on with p on the Jobs Page, `tern-kata worker resume "+job.UID+"`")
 	})
 	if _, err := f.run(t, LaunchPlan{Subcommand: "run", TargetRef: job.UID}); err == nil || !strings.Contains(err.Error(), "paused") {
 		t.Fatalf("a run of the paused job was answered %v", err)
@@ -663,7 +663,7 @@ func TestWorkerResumeLiftsThePauseOfAJobByNameOrUid(t *testing.T) {
 	if want := `Job "flaky" in Project demo resumed: the worker admits its runs again and counts failed runs from none.` + "\n"; err != nil || out != want {
 		t.Fatalf("resume printed %q, %v", out, err)
 	}
-	if status, _ := f.run(t, LaunchPlan{Subcommand: "worker", Operands: []string{"status"}}); strings.Contains(status, "paused after") {
+	if status, _ := f.run(t, LaunchPlan{Subcommand: "worker", Operands: []string{"status"}}); strings.Contains(status, "paused in kata after") {
 		t.Fatalf("status still names a pause:\n%s", status)
 	}
 	if _, err := f.run(t, LaunchPlan{Subcommand: "run", TargetRef: job.UID}); err != nil {
@@ -691,7 +691,7 @@ func TestWorkerResumeByNameRefusesWhenTwoProjectsPauseTheSameName(t *testing.T) 
 		if err != nil {
 			return -1
 		}
-		return strings.Count(status, "paused after 1 failed run in a row")
+		return strings.Count(status, "paused in kata after 1 failed run in a row")
 	}
 	eventually(t, "status to name both pauses", func() bool { return pauses() == 2 })
 

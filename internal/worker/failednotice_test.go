@@ -24,6 +24,14 @@ func TestFailedNoticeLeadsWithTheReasonCodeAndItsFirstDetailLine(t *testing.T) {
 	}
 }
 
+func TestFailedNoticeNamesAKataPauseAndHowToTurnItBackOn(t *testing.T) {
+	got := failedNotice(failedJournal("suite broke"), &PausedJob{JobUID: "job9", Failed: 3, InKata: true})
+	want := "The job is now paused in kata after 3 failed runs in a row; turn it back on with p on the Jobs Page, `tern-kata worker resume job9` or `kata cron job resume job9`."
+	if !strings.HasSuffix(got, want) {
+		t.Fatalf("notice %q lacks %q", got, want)
+	}
+}
+
 func TestFailedNoticeNamesThePauseAndHowToResume(t *testing.T) {
 	got := failedNotice(failedJournal("suite broke"), &PausedJob{JobUID: "job9", Failed: 3})
 	want := "The job is now paused after 3 failed runs in a row; resume it with `tern-kata worker resume job9`."

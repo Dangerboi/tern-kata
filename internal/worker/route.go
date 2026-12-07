@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -96,6 +97,30 @@ func (w *Worker) offersCronControls(ps *projectState) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(ps.route.controls) > 0
+}
+
+// The cron features and controls the worker's v0.25 duties wait on: the daemon records skipped Runs and agent sessions,
+// and offers run and cancel requests and job pauses.
+const (
+	featureRunSkipped  = "cron_run_skipped_v1"
+	featureRunSessions = "cron_run_sessions_v1"
+	controlRunRequest  = "run_request"
+	controlCancelReq   = "cancel_request"
+	controlJobPause    = "job_pause"
+)
+
+// hasFeature reports whether the Project's daemon advertised the cron feature at the last route check.
+func (w *Worker) hasFeature(ps *projectState, name string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Contains(ps.route.features, name)
+}
+
+// hasControl reports whether the Project's daemon advertised the cron control at the last route check.
+func (w *Worker) hasControl(ps *projectState, name string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Contains(ps.route.controls, name)
 }
 
 func (w *Worker) executionPolicy(ps *projectState) *ExecutionPolicy {

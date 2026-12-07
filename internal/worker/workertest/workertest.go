@@ -442,6 +442,53 @@ func (d *Daemon) ResumeJob(t *testing.T, p worker.Project, job cronjob.Job, disc
 	}
 }
 
+// RequestRun asks kata for a run of the job, as `kata cron job request-run` does, and returns the request's uid.
+func (d *Daemon) RequestRun(t *testing.T, p worker.Project, job cronjob.Job) string {
+	t.Helper()
+	id, err := client.NewCronUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := "tester"
+	if _, err := d.Client.RequestCronJobRunWithResponse(context.Background(), &g.RequestCronJobRunRequestOptions{
+		PathParams: &g.RequestCronJobRunPath{ProjectID: p.ID, CronUID: job.UID}, Body: &g.CronRequestBody{Actor: &actor, UID: id},
+	}); err != nil {
+		t.Fatalf("requesting a run of job %s: %v", job.Name, err)
+	}
+	return id
+}
+
+// RequestCancel asks kata to cancel a running run, as `kata cron run request-cancel` does, and returns the request's uid.
+func (d *Daemon) RequestCancel(t *testing.T, p worker.Project, runUID string) string {
+	t.Helper()
+	id, err := client.NewCronUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := "tester"
+	if _, err := d.Client.RequestCronRunCancelWithResponse(context.Background(), &g.RequestCronRunCancelRequestOptions{
+		PathParams: &g.RequestCronRunCancelPath{ProjectID: p.ID, RunUID: runUID}, Body: &g.CronRequestBody{Actor: &actor, UID: id},
+	}); err != nil {
+		t.Fatalf("requesting the cancel of run %s: %v", runUID, err)
+	}
+	return id
+}
+
+// RequestState is kata's state of a request ("pending", "answered", "expired"), empty when kata lists none.
+func (d *Daemon) RequestState(t *testing.T, p worker.Project, requestUID string) string {
+	t.Helper()
+	r, err := d.Client.ListCronRequestsWithResponse(context.Background(), &g.ListCronRequestsRequestOptions{PathParams: &g.ListCronRequestsPath{ProjectID: p.ID}})
+	if err != nil {
+		t.Fatalf("listing requests: %v", err)
+	}
+	for _, q := range r.JSON200.Requests {
+		if q.UID == requestUID && q.State != nil {
+			return *q.State
+		}
+	}
+	return ""
+}
+
 func (d *Daemon) PlanningDates(t *testing.T, p worker.Project, issueUID string) (scheduled, deadline time.Time) {
 	t.Helper()
 	r, err := d.Client.IssuePlanningDatesWithResponse(context.Background(), &g.IssuePlanningDatesRequestOptions{PathParams: &g.IssuePlanningDatesPath{ProjectID: p.ID, Ref: issueUID}})

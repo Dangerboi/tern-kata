@@ -17,7 +17,7 @@ Reason codes show as words: Quota reached, Login required, Interrupted, Launch n
 
 ## Skipped occurrences
 
-A job with [conditions](jobs.md#conditions) that skipped due occurrences shows them as **one row** at the top of the list, in both views: a warning badge with how many occurrences were skipped (`2 skips`, however many there are), a line with the latest skip's condition in words and its reason (`Daily run limit · <reason>`; the conditions read `No new commits`, `Daily run limit` and `Weekly run limit`), and `Not run · 18:26` for when that skip happened. The row comes from this machine's worker status (`tern-kata worker status` lists the same skips), not from kata: a skipped occurrence makes no Run, so the count is the skips the worker still holds, bounded by how long it keeps its run journals.
+On a kata v0.25 daemon those skips are also `skipped` Runs, one per job, condition and day (reason Condition skipped), which show in the list like any run. A job with [conditions](jobs.md#conditions) that skipped due occurrences shows them as **one row** at the top of the list, in both views: a warning badge with how many occurrences were skipped (`2 skips`, however many there are), a line with the latest skip's condition in words and its reason (`Daily run limit · <reason>`; the conditions read `No new commits`, `Daily run limit` and `Weekly run limit`), and `Not run · 18:26` for when that skip happened. The row comes from this machine's worker status (`tern-kata worker status` lists the same skips), not from kata: the worker keeps the skip records locally and a skipped occurrence starts no run (a v0.25 daemon gets one `skipped` Run per job, condition and day, nothing on an older one), so the count is the skips the worker still holds, bounded by how long it keeps its run journals.
 
 The row is not a Run. It cannot be selected or opened, and `Enter`, `I`, `O`, `U` and `Shift+A` leave it alone; `J` and `K` move through the runs below it. The job filter (`F`, or `R` from the Jobs Page) narrows it to its job like the runs, and `/` matches it by job, condition and reason. With no worker running on this machine, or one that does not serve the Project, the Page shows runs only.
 
@@ -34,7 +34,7 @@ The row is not a Run. It cannot be selected or opened, and `Enter`, `I`, `O`, `U
 | `Ctrl+R` | Read the newest page again |
 | `O` | Open the omp session of a finished or held run of this machine in a new Tern tab |
 | `U` | Resume the selected held run through the worker |
-| `Shift+A` | Abandon a held run, or cancel a run still running on this machine |
+| `Shift+A` | Abandon a held run, or cancel a run still running (on kata v0.25, through kata's cancel request; Run now of a notify job, or on a daemon of unknown version, uses the worker's socket) |
 | `N` | Switch to the [since-you-last-looked mode](#since-you-last-looked), or back to the list of every run |
 | `S` | In that mode, mark the runs that ended so far as seen (offered only once `seen.toml` was read without error) |
 
@@ -88,6 +88,6 @@ A run whose executor label is this machine's worker's is also read from the work
 ### Open the session, resume, abandon
 
 - `O` opens the omp session of a finished or held run of this machine in a new Tern tab: `tern new tab --cwd <the run's checkout> -- omp --resume <session id> --session-dir <the run's session folder>`. The tab opens in Tern's session daemon and is not focused; the Notice says it opened. It is refused for a run still running, a run with no session, and a run of another machine. Needs `tern` and `omp` on the Pane's `PATH`.
-- `U` resumes the selected **held** run through the worker and `Shift+A` abandons it, or cancels a run still running on this machine (the worker stops its agent's process group and records the run cancelled), like `tern-kata worker resume` and `abandon`. The worker's refusal (its Project's lease is held elsewhere, no free slot, the agent's process group is still present) is shown as the Notice, in the form "Cannot resume the run: <reason>." (the same for abandoning, running a job now and opening a session). Both are refused for a run that is not held and for a run of another executor.
+- `U` resumes the selected **held** run through the worker and `Shift+A` abandons it, or cancels a run still running (on a kata v0.25 daemon it asks kata to cancel it, which the worker holding the run answers by stopping its agent's process group and recording the run cancelled, from any machine's Pane; on an older daemon, or one whose version is not known yet, only a run of this machine, through the worker's socket; Run now of a notify job also goes through the socket), like `tern-kata worker resume` and `abandon`. The worker's refusal (its Project's lease is held elsewhere, no free slot, the agent's process group is still present) is shown as the Notice, in the form "Cannot resume the run: <reason>." (the same for abandoning, running a job now and opening a session). Both are refused for a run that is not held and for a run of another executor.
 
 The Runs Page needs a Project like the Board Page and ends when you switch to a Collection that is not a Project.

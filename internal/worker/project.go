@@ -52,6 +52,9 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 		nextRoute     time.Time
 		// issueEvent is set when the loop woke for an Issue event: only that tick may reuse a young job listing.
 		issueEvent bool
+		// requestsDue is set when a request may be waiting; nextRequests is the latest the Project's requests are read.
+		requestsDue  bool
+		nextRequests time.Time
 	)
 	// dirtyDue is when events that dirtied the job list may refresh it: after a short settle and dirtyWait.
 	dirtyDue := func() time.Time {
@@ -182,6 +185,16 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 			}
 		}
 		issueEvent = false
+		if w.leaseHeld(ps) && (requestsDue || !now.Before(nextRequests)) {
+			requestsDue = false
+			nextRequests = w.clock.Now().Add(requestsEvery)
+			if again := w.pollRequests(ctx, ps); again {
+				nextRequests = w.clock.Now().Add(requestsRetry)
+			}
+		}
+		if !nextRequests.IsZero() && w.leaseHeld(ps) {
+			wake = minTime(wake, nextRequests)
+		}
 		if !nextDefs.IsZero() && w.leaseHeld(ps) {
 			wake = minTime(wake, nextDefs)
 		}
@@ -199,6 +212,8 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 		case <-ps.kick:
 		case <-ps.issueKick:
 			issueEvent = true
+		case <-ps.requestKick:
+			requestsDue = true
 		case <-w.clock.After(max(wake.Sub(w.clock.Now()), time.Millisecond)):
 		}
 	}
@@ -253,6 +268,14 @@ func (w *Worker) refreshEvery(ps *projectState) time.Duration {
 // refusal) but are never run. While the worker holds the Project's lease, each job it sets aside is reported to kata as
 // unsupported, once per cause (ADR-0020).
 func (w *Worker) refreshJobs(ctx context.Context, ps *projectState) error {
+	err := w.readJobs(ctx, ps)
+	if err == nil {
+		w.syncPauses(ctx, ps)
+	}
+	return err
+}
+
+func (w *Worker) readJobs(ctx context.Context, ps *projectState) error {
 	list, err := w.opt.Kata.Jobs(ctx, ps.project.ID)
 	jobs := list.Jobs
 	var aside, warnings []JobNote
@@ -325,6 +348,9 @@ func (w *Worker) follow(ctx context.Context, ps *projectState) {
 			}
 			if unknown || e.Type == "project.metadata_updated" && e.changesCronControl() {
 				poke(ps.wake) // a Project pause or resume is written to the Project's metadata
+			}
+			if unknown || e.Type == "project.metadata_updated" && e.changesCronRequest() {
+				poke(ps.requestKick)
 			}
 			if unknown || strings.HasPrefix(e.Type, "cron.job.") || strings.HasPrefix(e.Type, "cron.workflow.") {
 				w.writeCursor(ps.project.UID, cursor)

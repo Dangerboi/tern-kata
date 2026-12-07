@@ -159,3 +159,44 @@ func TestOnceLaunchedARunIsNeverTheFirstLaunchAgain(t *testing.T) {
 		t.Fatal("a later resume made it the first launch again")
 	}
 }
+
+func TestSessionsOfAWorkflowUseEachPromptStepsOwnProfileAndKeepAResume(t *testing.T) {
+	omp := Profile{Command: "omp"}
+	hcp := Profile{Kind: ProfileKindHC, Argv: []string{"agent"}}
+	j := &Journal{
+		Profile: omp,
+		Workflow: &WorkflowPlan{Steps: []PlanStep{
+			{Key: "write", Kind: cronjob.StepPrompt, ProfileName: "default", Profile: omp},
+			{Key: "review", Kind: cronjob.StepPrompt, ProfileName: "agent", Profile: hcp},
+		}},
+		Steps: []StepRecord{
+			{Key: "write", Launch: &LaunchRecord{SessionID: "s1"}, Exit: &ExitRecord{}},
+			{Key: "review", Launch: &LaunchRecord{}, Exit: &ExitRecord{}},
+		},
+		Resume: &ResumeRecord{SessionID: "s1"},
+	}
+	got, incomplete := sessionsOf(j)
+	if !incomplete || len(got) != 2 || got[0] != (cronjob.RunSession{Agent: "omp", SessionID: "s1", Step: "write"}) || got[1].Step != "" {
+		t.Fatalf("sessions %+v incomplete %v, want write's omp session, the resume, and incomplete for the hc step", got, incomplete)
+	}
+}
+
+func TestAnUpsertNeverMakesAReportKataRefusedPendingAgain(t *testing.T) {
+	s := &reportStore{dir: t.TempDir()}
+	made := func() report { return report{Kind: reportSkipped, Count: 1} }
+	bump := func(r *report) { r.Count++ }
+	if err := s.upsert("skipped-x", made, bump); err != nil {
+		t.Fatal(err)
+	}
+	r := report{Kind: reportSkipped, Count: 1, Version: 1, State: reportRefused, name: "skipped-x"}
+	if err := s.save(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.upsert("skipped-x", made, bump); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.all()
+	if len(got) != 1 || got[0].State != reportRefused || got[0].Count != 1 {
+		t.Fatalf("reports %+v, want the refused one untouched", got)
+	}
+}

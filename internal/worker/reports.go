@@ -28,6 +28,7 @@ import (
 const (
 	reportUnsupported = "unsupported"
 	reportDropped     = "dropped"
+	reportSkipped     = "skipped"
 
 	reportPending = "pending"
 	reportDone    = "done"
@@ -53,6 +54,13 @@ type report struct {
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	TriedAt   time.Time `json:"tried_at,omitzero"`
+	// Count, First, Last and Revision belong to a skipped report, which one job and condition share for a UTC day: how
+	// many occurrences the condition skipped, the first and last of them, and the revision kata holds the Run at (0
+	// before it was sent), which the next update expects.
+	Count    int       `json:"count,omitempty"`
+	First    time.Time `json:"first,omitzero"`
+	Last     time.Time `json:"last,omitzero"`
+	Revision int64     `json:"revision,omitempty"`
 
 	name string
 }
@@ -108,6 +116,32 @@ func (s *reportStore) addAll(items []namedReport) (int, error) {
 		}
 	}
 	return len(saved), nil
+}
+
+// upsert saves the report make builds as a pending report named name when none exists; otherwise it applies update to
+// the saved one and makes it pending again, so the changed evidence is sent.
+func (s *reportStore) upsert(name string, make func() report, update func(*report)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idle, s.scannedAt = false, time.Time{}
+	var r report
+	raw, err := readFile(s.path(name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		r = make()
+	case err != nil:
+		return err
+	default:
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return err
+		}
+		if r.State == reportRefused { // kata refused it: it stays refused and is never sent again (ADR-0020)
+			return nil
+		}
+		update(&r)
+	}
+	r.Version, r.State, r.Error = 1, reportPending, ""
+	return saveJSON(s.path(name), r)
 }
 
 // removeSavedReports deletes the report files of a batch that failed part way, best effort.
@@ -263,11 +297,15 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 	now := w.clock.Now().UTC()
 	after.Version = 1
 	items := make([]namedReport, 0, len(groups))
+	skipped := w.hasFeature(ps, featureRunSkipped)
 	for _, g := range groups {
 		obs := Observation{
 			RunUID: RunUID(job.UID, "dropped:"+g.reason+":"+OccurrenceKey(g.first), g.first), JobUID: job.UID,
 			DefinitionEventUID: job.DefinitionEventUID, OccurrenceKey: OccurrenceKey(g.first), Executor: w.opt.Config.Executor,
 			Actor: ps.actor, Status: cronjob.RunCancelled, Message: g.message(), StartedAt: now, EndedAt: &now,
+		}
+		if skipped { // kata's skipped Run never started
+			obs.Status, obs.StartedAt = cronjob.RunSkipped, time.Time{}
 		}
 		cp := after
 		items = append(items, namedReport{
@@ -277,6 +315,50 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 	}
 	_, err := w.reportsOf(ps).addAll(items)
 	return err
+}
+
+// reportSkip records a condition's skip of one occurrence in the job's skipped report of the skip's UTC day, one per job
+// and condition (ADR-0016): the first skip creates it, each later one updates it in place with the count and the last
+// instant. A daemon without skipped Runs gets nothing. An occurrence at or before the report's last one was counted
+// already (a crash replayed it), so it changes nothing.
+func (w *Worker) reportSkip(ps *projectState, jobUID string, st *jobSchedule, skip Skip) error {
+	if !w.hasFeature(ps, featureRunSkipped) {
+		return nil
+	}
+	at := skip.Occurrence.UTC()
+	date := at.Format("2006-01-02")
+	name := reportName(reportSkipped, jobUID, skip.Condition, date)
+	now := w.clock.Now().UTC()
+	build := func(r *report) {
+		r.Observation.Message = skippedMessage(skip.Condition, r.Count, r.First, r.Last, skip.Reason)
+		end := r.Last
+		r.Observation.EndedAt = &end
+	}
+	return w.reportsOf(ps).upsert(name, func() report {
+		r := report{Kind: reportSkipped, JobUID: jobUID, JobName: st.name, CreatedAt: now, Count: 1, First: at, Last: at,
+			Observation: Observation{
+				RunUID: RunUID(jobUID, "skipped:"+skip.Condition+":"+date, at), JobUID: jobUID, DefinitionEventUID: st.defEvent,
+				OccurrenceKey: OccurrenceKey(at), Executor: w.opt.Config.Executor, Actor: ps.actor, Status: cronjob.RunSkipped,
+			}}
+		build(&r)
+		return r
+	}, func(r *report) {
+		if !at.After(r.Last) {
+			return
+		}
+		r.Count, r.Last = r.Count+1, at
+		build(r)
+	})
+}
+
+// skippedMessage words a skipped report: the condition, how many occurrences it skipped from when to when, and the
+// reason of the latest.
+func skippedMessage(condition string, count int, first, last time.Time, latest string) string {
+	detail := condition + ": 1 occurrence at " + OccurrenceKey(first)
+	if count > 1 {
+		detail = fmt.Sprintf("%s: %d occurrences from %s to %s", condition, count, OccurrenceKey(first), OccurrenceKey(last))
+	}
+	return cronjob.ReasonMessage(cronjob.ReasonConditionSkipped, detail+"; latest: "+latest)
 }
 
 func (w *Worker) reportsOf(ps *projectState) *reportStore {
@@ -308,7 +390,7 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	for i := range reports {
 		r := &reports[i]
 		switch {
-		case r.State == reportDone && (r.Kind == reportDropped && r.CreatedAt.Before(now.Add(-retentionAge)) ||
+		case r.State == reportDone && ((r.Kind == reportDropped || r.Kind == reportSkipped) && r.CreatedAt.Before(now.Add(-retentionAge)) ||
 			r.Kind == reportUnsupported && w.causeGone(ps, r.JobUID)):
 			if store.remove(*r) == nil {
 				r.State = ""
@@ -317,12 +399,14 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 		case r.State != reportPending || stopped || ctx.Err() != nil:
 			continue
 		}
-		err := w.sendReport(ctx, ps, *r)
+		err := w.sendReport(ctx, ps, r)
 		r.TriedAt = w.clock.Now().UTC()
 		var inspect *inspectError
 		switch {
 		case err == nil:
 			r.State, r.Error = reportDone, ""
+		case errors.Is(err, errReportResync):
+			r.Error = "" // kata holds a newer revision of the Run, read back: the next pass sends the report on top of it
 		case errors.As(err, &inspect) || refused(err):
 			r.State, r.Error = reportRefused, err.Error()
 			w.opt.Log("Project %s: kata refused the %s report of job %q; it is not sent again: %v", ps.cfg.Name, r.Kind, r.JobName, err)
@@ -360,10 +444,23 @@ func (w *Worker) causeGone(ps *projectState, jobUID string) bool {
 	return ps.jobsReads > 0 && !slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID })
 }
 
+// errReportResync says a skipped report's revision was behind kata's, and is now the one kata holds: send it again.
+var errReportResync = errors.New("the report's revision was read again")
+
 // sendReport sends a report's frozen observation. A conflict is read back: kata holding the same status and summary
-// means it was sent before; anything else is someone else's evidence, never written over.
-func (w *Worker) sendReport(ctx context.Context, ps *projectState, r report) error {
-	_, err := w.opt.Kata.Observe(ctx, ps.project.ID, r.Observation)
+// means it was sent before; anything else is someone else's evidence, never written over, except for a skipped report,
+// which is updated in place: it expects the revision of its last send, and on a conflict takes the one kata holds and
+// is sent again on the next pass.
+func (w *Worker) sendReport(ctx context.Context, ps *projectState, r *report) error {
+	obs := r.Observation
+	obs.ExpectedRevision = r.Revision
+	run, err := w.opt.Kata.Observe(ctx, ps.project.ID, obs)
+	if err == nil {
+		if r.Kind == reportSkipped {
+			r.Revision = run.Revision
+		}
+		return nil
+	}
 	if !errors.Is(err, ErrConflict) {
 		return err
 	}
@@ -371,8 +468,13 @@ func (w *Worker) sendReport(ctx context.Context, ps *projectState, r report) err
 	if serr != nil {
 		return err
 	}
-	if current.Status == r.Observation.Status && current.Summary == r.Observation.Message {
+	switch {
+	case current.Status == r.Observation.Status && current.Summary == r.Observation.Message:
+		r.Revision = current.Revision
 		return nil
+	case r.Kind == reportSkipped && current.Status == cronjob.RunSkipped:
+		r.Revision = current.Revision
+		return errReportResync
 	}
 	return &inspectError{fmt.Sprintf("kata holds run %s as %s with another summary", r.Observation.RunUID, current.Status)}
 }

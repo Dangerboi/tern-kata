@@ -248,7 +248,65 @@ func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message strin
 	if j.Workflow != nil {
 		o.WorkflowUID, o.WorkflowDefinitionEventUID = j.Workflow.UID, j.Workflow.EventUID
 	}
+	if ps := w.projectNamed(j.ProjectName); ps != nil && w.hasFeature(ps, featureRunSessions) {
+		o.Sessions, o.SessionsIncomplete = sessionsOf(j)
+	}
 	return o
+}
+
+// sessionsOf is the agent sessions a run used, as its journal records them, for kata's record of what ran: the omp
+// session of a prompt job and of each prompt step of a workflow (a step in flight shows the run's own launch record),
+// and the session a resume continued. incomplete says an attempt ran under an agent whose session the worker cannot name
+// (an hc terminal, or a program that is not omp), so the list is not all of what ran.
+func sessionsOf(j *Journal) (sessions []cronjob.RunSession, incomplete bool) {
+	if j.Notify != nil {
+		return nil, false
+	}
+	isOmp := func(p Profile) bool { return !p.isHC() && ompext.IsOmp(p.command()) }
+	omp := isOmp(j.Profile)
+	add := func(id, step string) {
+		if id != "" {
+			sessions = append(sessions, cronjob.RunSession{Agent: ompext.Program, SessionID: id, Step: step})
+		}
+	}
+	if j.Workflow == nil {
+		if j.Launch != nil || j.Exit != nil || j.Resume != nil || j.Outcome != nil {
+			if !omp {
+				return nil, true
+			}
+			if j.Resume != nil {
+				add(j.Resume.SessionID, "")
+			}
+			add(j.Launch.session(), "")
+		}
+		return sessions, false
+	}
+	active := j.activeStep()
+	for i, r := range j.Steps {
+		if stepKind(j, i) != cronjob.StepPrompt {
+			continue
+		}
+		launch := r.Launch
+		if i == active {
+			launch = j.Launch
+		}
+		if launch == nil && r.Exit == nil && i != active {
+			continue // a prompt step that never ran
+		}
+		p := j.Workflow.Steps[i].Profile
+		if j.Workflow.Steps[i].ProfileName == "" {
+			p = j.Profile
+		}
+		if !isOmp(p) {
+			incomplete = true
+			continue
+		}
+		add(launch.session(), r.Key)
+	}
+	if j.Resume != nil && omp {
+		add(j.Resume.SessionID, "") // after the steps, so a session a step already names keeps its step
+	}
+	return sessions, incomplete
 }
 
 // resolveIssue creates the per-run Issue with the idempotency key tern-kata:<run uid>, force_new and the run marker, or reads the job's existing one.
@@ -940,6 +998,9 @@ func pausedSentence(paused *PausedJob) string {
 	if paused == nil {
 		return ""
 	}
+	if paused.InKata {
+		return fmt.Sprintf(" The job is now paused in kata after %d failed %s in a row; turn it back on with p on the Jobs Page, `tern-kata worker resume %s` or `kata cron job resume %s`.", paused.Failed, plural(paused.Failed, "run", "runs"), paused.JobUID, paused.JobUID)
+	}
 	return fmt.Sprintf(" The job is now paused after %d failed %s in a row; resume it with `tern-kata worker resume %s`.", paused.Failed, plural(paused.Failed, "run", "runs"), paused.JobUID)
 }
 
@@ -949,7 +1010,7 @@ func (w *Worker) pausedBy(j *Journal) *PausedJob {
 	if err != nil || !s.Paused || !slices.Contains(s.Seen, j.RunUID) {
 		return nil
 	}
-	return &PausedJob{JobUID: j.JobUID, Failed: s.Failed}
+	return &PausedJob{JobUID: j.JobUID, Failed: s.Failed, InKata: s.InKata}
 }
 
 // resolveRecipient reads the Issue and saves who its owner or author is in the notify intent, once: from then on a
