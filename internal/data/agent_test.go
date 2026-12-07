@@ -1635,6 +1635,15 @@ func routeEnv(t *testing.T, env map[string]string) {
 	}
 	t.Setenv("HOME", t.TempDir()) // the default kata home is <HOME>/.kata
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	stubLocate(t, "", "", errors.New("no locate answer"))
+}
+
+// stubLocate replaces the `kata daemon locate` call that routes a local catalog entry by its socket.
+func stubLocate(t *testing.T, network, address string, err error) {
+	t.Helper()
+	old := locateDaemon
+	t.Cleanup(func() { locateDaemon = old })
+	locateDaemon = func(context.Context, string, string) (string, string, error) { return network, address, err }
 }
 
 func startRoutedAgent(t *testing.T, g *Gateway, dirs worker.Dirs, ternErr error) (ran []string, got model.AgentStarted) {
@@ -2468,5 +2477,32 @@ func TestAnAgentPromptFollowsTheKataGuideOnlyFromV024(t *testing.T) {
 				t.Fatalf("prompt %q, %v", text, err)
 			}
 		})
+	}
+}
+
+func TestAgentRouteOfALocalEntryUsesItsSocketWhenKataLocatesOne(t *testing.T) {
+	local := catalogHome(t, "[[daemon]]\nname = \"mine\"\nlocal = true\n")
+	route := AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db"}
+
+	stubLocate(t, "unix", "unix:///tmp/x.sock", nil)
+	set, _, err := route.Env("")
+	if want := []string{"KATA_SERVER=unix:///tmp/x.sock"}; err != nil || !slices.Equal(set, want) {
+		t.Errorf("set %q, err %v; want %q (no KATA_HOME, no KATA_DB)", set, err, want)
+	}
+
+	// A pin naming another daemon wins over KATA_HOME, but not over a socket address.
+	checkout(t, "version = 1\n[server]\ndaemon = \"other\"\n")
+	if _, _, err := route.Env(""); err != nil {
+		t.Errorf("a pinned checkout was refused although the entry has a socket: %v", err)
+	}
+
+	stubLocate(t, "tcp", "127.0.0.1:7777", nil)
+	if _, _, err := route.Env(""); err == nil {
+		t.Error("a TCP answer must keep the KATA_HOME route and its pin refusal")
+	}
+	checkout(t, "")
+	set, _, err = route.Env("")
+	if want := []string{"KATA_HOME=" + local, "KATA_DB=/pane.db"}; err != nil || !slices.Equal(set, want) {
+		t.Errorf("TCP answer: set %q, err %v; want %q", set, err, want)
 	}
 }

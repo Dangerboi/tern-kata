@@ -3,14 +3,20 @@ package data
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/kit/consolewindow"
+
+	"github.com/Dangerboi/tern-kata/internal/data/ompext"
+	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
 // AgentRoute is the kata daemon the Pane talks to, as far as it differs from what a block Tern starts would pick by itself. Tern's
@@ -337,8 +343,9 @@ func blockID(s string) bool {
 //
 // KATA_SERVER outranks a checkout's .kata.local.toml pin in kata's resolution (`kata --help`: "KATA_SERVER, workspace,
 // active_daemon, local"), so a remote route wins over the pin of the agent's checkout: the agent talks to the Pane's daemon, the one
-// its KATA_REF names. kata has no environment variable that names a local daemon, and KATA_SERVER takes only http(s), so a local
-// entry is expressed by KATA_HOME alone: the entry's own home when it has one, else the current home, which must already select that
+// its KATA_REF names. From kata v0.25 KATA_SERVER also takes unix:///path, and a local entry whose daemon `kata daemon locate --daemon
+// <name>` reports on a socket is routed by that address, which no pin outranks. Otherwise kata has no variable that names a local
+// daemon, so the entry is expressed by KATA_HOME alone: the entry's own home when it has one, else the current home, which must already select that
 // entry. Such a route is refused when the checkout's pin would win over it (a url, a daemon that is not this profile, or a daemon pin
 // at all for an entry with no home, which kata rejects), and when the home's active_daemon selects another daemon. A pin that names
 // the profile itself already selects it in the Pane's home, which then stays. A remote entry with no token of its own is refused when
@@ -459,6 +466,18 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 		}
 		return set, unset, nil
 	}
+	if network, address, err := locateDaemon(context.Background(), cmp.Or(entry.Home, home), entry.Name); err == nil && network == "unix" && address != "" {
+		if token == "" {
+			if token, err = entry.Token(); err != nil {
+				return nil, nil, err
+			}
+		}
+		set = []string{"KATA_SERVER=" + address}
+		if token != "" {
+			set = append(set, "KATA_AUTH_TOKEN="+token)
+		}
+		return set, unset, nil
+	}
 	pinned, err := checkLocalRoute(catalog, entry, home, dir)
 	if err != nil {
 		return nil, nil, err
@@ -471,6 +490,40 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 	}
 	credential()
 	return set, unset, nil
+}
+
+// locateMinKata is the first kata whose `daemon locate` names a daemon by --daemon and reports a Unix socket as unix:///path.
+const locateMinKata = "v0.25.0"
+
+// locateDaemon asks the kata on PATH where the local catalog entry name listens, with KATA_HOME=home: network is "unix" for a socket
+// and address its unix:/// URL. An error means no answer (no kata, one older than locateMinKata, a stopped daemon, unreadable output),
+// and the caller keeps the KATA_HOME route. Tests replace it.
+var locateDaemon = func(ctx context.Context, home, name string) (network, address string, err error) {
+	kata := kataExecutable()
+	if kata == "" {
+		return "", "", errors.New("kata is not on PATH")
+	}
+	if version, _ := ompext.KataCLIVersion(ctx, kata); version == "" || model.DaemonOlderThan(version, locateMinKata) {
+		return "", "", fmt.Errorf("kata %q is older than %s", version, locateMinKata)
+	}
+	ctx, cancel := context.WithTimeout(ctx, connectDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, kata, "daemon", "locate", "--daemon", name, "--json")
+	cmd.Env = append(os.Environ(), "KATA_HOME="+home)
+	cmd.WaitDelay = ompext.KataRunWaitDelay
+	consolewindow.Hide(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", err
+	}
+	var answer struct {
+		Network string `json:"network"`
+		Address string `json:"address"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil {
+		return "", "", err
+	}
+	return answer.Network, answer.Address, nil
 }
 
 // checkLocalRoute refuses a local route that a variable cannot express: the checkout's pin would win over it, or the home's
