@@ -1100,3 +1100,60 @@ func TestUndoOfABodyEditWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(
 		t.Fatalf("body %q, want the edit still in place", body)
 	}
 }
+
+// follow applies what the model's history does with an entry's Peers: older entries on a peer Issue move along.
+func follow(peers []model.PeerRevision, older ...*model.UndoEntry) {
+	for _, e := range older {
+		for _, p := range peers {
+			if e.UID == p.UID && e.Revision == p.Before {
+				e.Revision = p.After
+			}
+		}
+	}
+}
+
+func (f *undoFixture) peer(e model.UndoEntry, uid string) model.PeerRevision {
+	f.t.Helper()
+	for _, p := range e.Peers {
+		if p.UID == uid {
+			return p
+		}
+	}
+	f.t.Fatalf("entry %s has peers %+v, want one for %s", e.Kind, e.Peers, uid)
+	return model.PeerRevision{}
+}
+
+func TestALinkTheUndoMadeLeavesTheFarEndsOlderChangeUndoable(t *testing.T) {
+	for _, action := range []model.Action{model.SetParentAction, model.AddBlockerAction, model.AddRelatedAction} {
+		t.Run(string(action), func(t *testing.T) {
+			f := newUndoFixtureAt(t, "0.25.0")
+			near, far := f.issue("Near"), f.issue("Far")
+			priority := f.entry(f.field(far, model.PriorityAction, "1"))
+			link := f.entry(f.field(near, action, f.detail(far).Issue.ShortID))
+			p := f.peer(link, far)
+			if p.Before != priority.Revision || p.After <= p.Before {
+				t.Fatalf("peer %+v, priority entry at %d", p, priority.Revision)
+			}
+			follow(link.Peers, &priority)
+			undone := f.restores(link)
+			f.peer(model.UndoEntry{Kind: link.Kind, Peers: undone.Peers}, far)
+			follow(undone.Peers, &priority)
+			f.restores(priority)
+			if got := f.detail(far).Issue.Priority; got != nil {
+				t.Fatalf("priority %v, want it cleared", *got)
+			}
+		})
+	}
+}
+
+func TestALinkOnAnOlderDaemonRecordsNoPeers(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	near, far := f.issue("Near"), f.issue("Far")
+	link := f.entry(f.field(near, model.AddBlockerAction, f.detail(far).Issue.ShortID))
+	if link.Peers != nil {
+		t.Fatalf("peers %+v, want none", link.Peers)
+	}
+	if got := f.restores(link); got.Peers != nil {
+		t.Fatalf("undo peers %+v, want none", got.Peers)
+	}
+}

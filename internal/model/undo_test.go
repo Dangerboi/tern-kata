@@ -106,3 +106,22 @@ func TestAWriteWithAnInverseDoesNotClearTheHistory(t *testing.T) {
 		t.Fatalf("u says %q after a label, want it to start an undo", got)
 	}
 }
+
+func TestALinkMovesOlderEntriesOnItsFarEndAlong(t *testing.T) {
+	m := editorModel()
+	older := model.UndoEntry{Kind: model.UndoPriority, UID: "far", ProjectID: 2, ShortID: "farr", InstanceUID: "i", Revision: 5}
+	other := model.UndoEntry{Kind: model.UndoPriority, UID: "other", ProjectID: 2, ShortID: "othr", InstanceUID: "i", Revision: 5}
+	link := model.UndoEntry{Kind: model.UndoLinkAdd, UID: "near", ProjectID: 2, ShortID: "near", InstanceUID: "i", Revision: 9,
+		Link: &model.UndoLink{ID: 1, Type: "blocks", FromUID: "near", ToUID: "far"}, Peers: []model.PeerRevision{{UID: "far", Before: 5, After: 6}}}
+	for _, e := range []model.UndoEntry{other, older, link} {
+		m, _ = model.Update(m, model.FieldWritten{UID: e.UID, Record: model.WriteRecord{Entry: &e}})
+	}
+	m, cmds := model.Update(m, model.KeyMsg{Chord: "u"})
+	undo := cmds[0].(model.UndoChange)
+	m, _ = model.Update(m, model.ChangeUndone{EntryID: undo.Entry.ID, Result: model.UndoChanged, FromRevision: 9, ToRevision: 10,
+		Peers: []model.PeerRevision{{UID: "far", Before: 6, After: 7}}})
+	_, cmds = model.Update(m, model.KeyMsg{Chord: "u"})
+	if got := cmds[0].(model.UndoChange).Entry; got.UID != "far" || got.Revision != 7 {
+		t.Fatalf("next undo %+v, want the far end's entry moved along to 7", got)
+	}
+}
