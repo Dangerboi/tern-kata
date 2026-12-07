@@ -1101,25 +1101,26 @@ func TestUndoOfABodyEditWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(
 	}
 }
 
-// follow applies what the model's history does with an entry's Peers: older entries on a peer Issue move along.
-func follow(peers []model.PeerRevision, older ...*model.UndoEntry) {
+// follow applies what the model's history does with an entry's Peers to older entries.
+func follow(instance string, peers []model.PeerRevision, older ...*model.UndoEntry) {
+	h := model.UndoHistory{}
 	for _, e := range older {
-		for _, p := range peers {
-			if e.UID == p.UID && e.Revision == p.Before {
-				e.Revision = p.After
-			}
-		}
+		h.Entries = append(h.Entries, *e)
+	}
+	h = h.MovedAlong(instance, peers)
+	for i, e := range older {
+		*e = h.Entries[i]
 	}
 }
 
-func (f *undoFixture) peer(e model.UndoEntry, uid string) model.PeerRevision {
+func (f *undoFixture) peer(peers []model.PeerRevision, uid string) model.PeerRevision {
 	f.t.Helper()
-	for _, p := range e.Peers {
+	for _, p := range peers {
 		if p.UID == uid {
 			return p
 		}
 	}
-	f.t.Fatalf("entry %s has peers %+v, want one for %s", e.Kind, e.Peers, uid)
+	f.t.Fatalf("peers %+v, want one for %s", peers, uid)
 	return model.PeerRevision{}
 }
 
@@ -1130,20 +1131,56 @@ func TestALinkTheUndoMadeLeavesTheFarEndsOlderChangeUndoable(t *testing.T) {
 			near, far := f.issue("Near"), f.issue("Far")
 			priority := f.entry(f.field(far, model.PriorityAction, "1"))
 			link := f.entry(f.field(near, action, f.detail(far).Issue.ShortID))
-			p := f.peer(link, far)
-			if p.Before != priority.Revision || p.After <= p.Before {
+			if p := f.peer(link.Peers, far); p.After != priority.Revision+1 {
 				t.Fatalf("peer %+v, priority entry at %d", p, priority.Revision)
 			}
-			follow(link.Peers, &priority)
+			follow(link.InstanceUID, link.Peers, &priority)
 			undone := f.restores(link)
-			f.peer(model.UndoEntry{Kind: link.Kind, Peers: undone.Peers}, far)
-			follow(undone.Peers, &priority)
+			f.peer(undone.Peers, far)
+			follow(link.InstanceUID, undone.Peers, &priority)
 			f.restores(priority)
 			if got := f.detail(far).Issue.Priority; got != nil {
 				t.Fatalf("priority %v, want it cleared", *got)
 			}
 		})
 	}
+}
+
+func TestALinkToAnotherProjectsIssueMovesItsOlderChangeAlong(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	_, other := project(t, f.gateway, "infra")
+	far := createIssue(t, f.gateway, f.workspace, other, "Far")
+	near := f.issue("Near")
+	f.rival(far, func(c *Client) {
+		if _, err := c.writeField(context.Background(), model.WriteField{UID: far, ProjectID: other.ID, Actor: "tester", Action: model.PriorityAction, Value: "1"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var rev int64
+	f.rival(far, func(c *Client) {
+		r, err := c.ShowIssueByUIDWithResponse(context.Background(), &g.ShowIssueByUIDRequestOptions{PathParams: &g.ShowIssueByUIDPath{UID: far}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev = r.JSON200.Issue.Revision
+	})
+	link := f.entry(f.field(near, model.AddRelatedAction, far))
+	if p := f.peer(link.Peers, far); p.After != rev+1 {
+		t.Fatalf("peer %+v, far end was at %d", p, rev)
+	}
+}
+
+func TestAnotherActorsWriteBetweenTheLinkAndItsRecordLeavesTheOlderEntryRefused(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	near, far := f.issue("Near"), f.issue("Far")
+	priority := f.entry(f.field(far, model.PriorityAction, "1"))
+	link := f.entry(f.field(near, model.AddBlockerAction, f.detail(far).Issue.ShortID))
+	f.rivalField(far, model.PriorityAction, "3")
+	// The record was read before the rival wrote; a later read would stand at +2.
+	p := f.peer(link.Peers, far)
+	p.After++
+	follow(link.InstanceUID, []model.PeerRevision{p}, &priority)
+	f.refuses(far, priority, "issue priority changed since the action")
 }
 
 func TestALinkOnAnOlderDaemonRecordsNoPeers(t *testing.T) {

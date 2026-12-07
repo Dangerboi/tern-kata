@@ -105,15 +105,11 @@ func (c *Client) WriteFieldRecorded(ctx context.Context, cmd model.WriteField) (
 		_, e := c.writeField(ctx, cmd)
 		return model.WriteRecord{Unknown: ambiguousWrite(e)}, daemonError(e)
 	}
-	var peers *peerRevisions
-	if kind == model.UndoLinkAdd {
-		peers = c.peersBeforeLink(ctx, cmd)
-	}
 	done := c.recorder(ctx, kind, cmd.ProjectID, cmd.UID, cmd.Actor)
 	res, e := c.writeField(ctx, cmd)
 	return done(res, ambiguousWrite(e), func(entry *model.UndoEntry) {
 		entry.Label = cmd.Value
-		entry.Peers = peers.after(ctx, c)
+		entry.Peers = c.linkPeer(ctx, entry.UID, entry.Link)
 	}), daemonError(e)
 }
 

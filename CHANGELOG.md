@@ -56,6 +56,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+#### Issues and Pages
+
+- On kata v0.25, undoing an earlier change on the Issue at the other end of a link the Pane made no longer refuses.
+
 #### Jobs and worker
 
 - The worker's Attention request for a run that needs review or is held no longer replaces a request already waiting for the Issue's owner (or author); the run's comment on the Issue still records it.

@@ -46,11 +46,11 @@ type UndoLink struct {
 	Type, FromUID, ToUID string
 }
 
-// PeerRevision is the revision of another Issue that a link write moved: kata v0.25 raises both ends of a link, and the old parent
-// when a parent is replaced. Older changes the Pane made to that Issue stay undoable by following it from Before to After.
+// PeerRevision is the revision another Issue stands at after a link write or its undo: kata v0.25 raises both ends of a link by one.
+// An older entry on that Issue at one less stays undoable, so the history moves it along.
 type PeerRevision struct {
-	UID           string
-	Before, After int64
+	UID   string
+	After int64
 }
 
 // UndoEntry is one completed change, with what the gateway needs to take it back and to refuse when the world moved on.
@@ -128,16 +128,16 @@ func (h UndoHistory) pushed(e UndoEntry) UndoHistory {
 	return h
 }
 
-// movedAlong moves the older entries on the Issues a change raised the revision of, as an undo does for entries on its own Issue:
-// an entry whose revision is the one the change started from now stands at the one it left.
-func (h UndoHistory) movedAlong(instance string, peers []PeerRevision) UndoHistory {
+// MovedAlong moves the entries of the daemon instance on the Issues a change raised the revision of: an entry at one less than the
+// revision a peer stands at now moves to it. Any other write in between leaves a larger gap, and that entry is refused as before.
+func (h UndoHistory) MovedAlong(instance string, peers []PeerRevision) UndoHistory {
 	if len(peers) == 0 {
 		return h
 	}
 	entries := slices.Clone(h.Entries)
 	for i := range entries {
 		for _, p := range peers {
-			if entries[i].InstanceUID == instance && entries[i].UID == p.UID && entries[i].Revision == p.Before {
+			if entries[i].InstanceUID == instance && entries[i].UID == p.UID && entries[i].Revision == p.After-1 {
 				entries[i].Revision = p.After
 			}
 		}
@@ -283,7 +283,7 @@ func (m Model) recordWrite(msg Msg) Model {
 	case record.Boundary != "":
 		m.Undo = m.Undo.cleared(record.Boundary)
 	case record.Entry != nil:
-		m.Undo = m.Undo.pushed(*record.Entry).movedAlong(record.Entry.InstanceUID, record.Entry.Peers)
+		m.Undo = m.Undo.pushed(*record.Entry).MovedAlong(record.Entry.InstanceUID, record.Entry.Peers)
 	}
 	return m
 }
@@ -431,7 +431,7 @@ func undoDone(m Model, msg ChangeUndone) (Model, []Cmd) {
 		m = m.say(target + " is already restored.")
 		return refreshAfterUndo(m, entry)
 	}
-	m.Undo = h.without(entry.ID).movedAlong(entry.InstanceUID, msg.Peers)
+	m.Undo = h.without(entry.ID).MovedAlong(entry.InstanceUID, msg.Peers)
 	if msg.FromRevision == entry.Revision {
 		entries := slices.Clone(m.Undo.Entries)
 		for i := range entries {

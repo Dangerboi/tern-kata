@@ -402,10 +402,6 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 		out.Result = model.UndoNeedsEvidence
 		return out
 	}
-	var peers *peerRevisions
-	if e.Kind == model.UndoLinkAdd && e.Link != nil {
-		peers = c.peersBefore(ctx, farEnd(e.UID, e.Link))
-	}
 	res, err := c.invert(ctx, cmd, account, shown)
 	if err != nil {
 		if revisionConflict(err) {
@@ -432,7 +428,9 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 		return out
 	}
 	out.Result = model.UndoChanged
-	out.Peers = peers.after(ctx, c)
+	if e.Kind == model.UndoLinkAdd {
+		out.Peers = c.linkPeer(ctx, e.UID, e.Link)
+	}
 	if res.Issue != nil {
 		out.ToRevision = res.Issue.Revision
 	}
