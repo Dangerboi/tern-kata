@@ -4,6 +4,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-07
+
 ### Added
 
 #### Agents
@@ -2244,7 +2246,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Text written in `$EDITOR` is kept in a file, and its path is printed, when Tern cannot be reached after the editor closes.
 - `--as` and `--issue` refuse a value that is another flag, so `--as --issue x` no longer starts tern-kata as the actor `--issue`.
 
-[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/Dangerboi/tern-kata/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Dangerboi/tern-kata/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Dangerboi/tern-kata/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Dangerboi/tern-kata/compare/v0.18.0...v0.18.1
