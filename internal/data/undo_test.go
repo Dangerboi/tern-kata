@@ -392,7 +392,10 @@ func TestALaneMoveTheDaemonRefusesLeavesTheLabelsAsTheyWere(t *testing.T) {
 	}
 }
 
-func TestUndoOfALaneMoveCompletesAfterTheSecondLabelWriteFailed(t *testing.T) {
+// The fixture's daemon reports 0.21.0, so the Pane writes one label at a time, but it is kata v0.25, whose label writes move the
+// revision: the failed undo's first write leaves the Issue at a revision the retry cannot tell from someone else's, and it refuses.
+// The retry a pre-v0.24 daemon accepts is TestARetriedLaneMoveUndoIsAcceptedFromThePartialState.
+func TestUndoOfALaneMoveRefusesARetryAfterTheSecondLabelWriteFailed(t *testing.T) {
 	f := newUndoFixture(t)
 	uid := f.issue("On the Board")
 	f.field(uid, model.AddLabelAction, "lane:todo")
@@ -416,9 +419,31 @@ func TestUndoOfALaneMoveCompletesAfterTheSecondLabelWriteFailed(t *testing.T) {
 	if labels := f.detail(uid).Issue.Labels; !slices.Contains(labels, "lane:doing") || !slices.Contains(labels, "lane:todo") {
 		t.Fatalf("labels %v, want only the first label write applied", labels)
 	}
-	f.restores(e)
-	if labels := f.detail(uid).Issue.Labels; !slices.Contains(labels, "lane:todo") || slices.Contains(labels, "lane:doing") {
-		t.Fatalf("labels %v, want the card back in todo", labels)
+	f.refuses(uid, e, "issue changed since the Lane move")
+}
+
+// On a pre-v0.24 daemon a label write leaves the revision alone, so after an undo whose second label write failed the Issue is still
+// at the move's revision with the old Lane label back and the new one still on: the retry is accepted and removes only the new one.
+func TestARetriedLaneMoveUndoIsAcceptedFromThePartialState(t *testing.T) {
+	for _, labels := range [][]string{{"lane:doing"}, nil} {
+		e := model.UndoEntry{Kind: model.UndoLaneMove, Revision: 5, Labels: labels, Added: []string{"lane:doing"}, Removed: []string{"lane:todo"}}
+		shown := &g.ShowIssueResponseBody{Issue: g.ShowIssueOut{Revision: 5, Labels: []string{"lane:doing", "lane:todo"}}}
+		if restored(e, shown) {
+			t.Fatalf("labels %v: restored, want the undo still to do", labels)
+		}
+		if reason := moved(e, shown); reason != "" {
+			t.Fatalf("labels %v: refused with %q, want the retry accepted", labels, reason)
+		}
+		if add := labelsWhere(e.Removed, shown.Issue.Labels, false); len(add) != 0 {
+			t.Fatalf("labels %v: adds %v again, want nothing added", labels, add)
+		}
+		if remove := labelsWhere(e.Added, shown.Issue.Labels, true); !slices.Equal(remove, []string{"lane:doing"}) {
+			t.Fatalf("labels %v: removes %v, want only lane:doing", labels, remove)
+		}
+		shown.Issue.Revision = 6
+		if moved(e, shown) == "" {
+			t.Fatalf("labels %v: accepted at a later revision, want it refused", labels)
+		}
 	}
 }
 
@@ -1073,5 +1098,99 @@ func TestUndoOfABodyEditWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(
 	f.kata.intercept.Store(nil)
 	if body := f.detail(uid).Issue.Body; body != "mine" {
 		t.Fatalf("body %q, want the edit still in place", body)
+	}
+}
+
+// follow applies what the model's history does with an entry's Peers to older entries.
+func follow(instance string, peers []model.PeerRevision, older ...*model.UndoEntry) {
+	h := model.UndoHistory{}
+	for _, e := range older {
+		h.Entries = append(h.Entries, *e)
+	}
+	h = h.MovedAlong(instance, peers)
+	for i, e := range older {
+		*e = h.Entries[i]
+	}
+}
+
+func (f *undoFixture) peer(peers []model.PeerRevision, uid string) model.PeerRevision {
+	f.t.Helper()
+	for _, p := range peers {
+		if p.UID == uid {
+			return p
+		}
+	}
+	f.t.Fatalf("peers %+v, want one for %s", peers, uid)
+	return model.PeerRevision{}
+}
+
+func TestALinkTheUndoMadeLeavesTheFarEndsOlderChangeUndoable(t *testing.T) {
+	for _, action := range []model.Action{model.SetParentAction, model.AddBlockerAction, model.AddRelatedAction} {
+		t.Run(string(action), func(t *testing.T) {
+			f := newUndoFixtureAt(t, "0.25.0")
+			near, far := f.issue("Near"), f.issue("Far")
+			priority := f.entry(f.field(far, model.PriorityAction, "1"))
+			link := f.entry(f.field(near, action, f.detail(far).Issue.ShortID))
+			if p := f.peer(link.Peers, far); p.After != priority.Revision+1 {
+				t.Fatalf("peer %+v, priority entry at %d", p, priority.Revision)
+			}
+			follow(link.InstanceUID, link.Peers, &priority)
+			undone := f.restores(link)
+			f.peer(undone.Peers, far)
+			follow(link.InstanceUID, undone.Peers, &priority)
+			f.restores(priority)
+			if got := f.detail(far).Issue.Priority; got != nil {
+				t.Fatalf("priority %v, want it cleared", *got)
+			}
+		})
+	}
+}
+
+func TestALinkToAnotherProjectsIssueMovesItsOlderChangeAlong(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	_, other := project(t, f.gateway, "infra")
+	far := createIssue(t, f.gateway, f.workspace, other, "Far")
+	near := f.issue("Near")
+	f.rival(far, func(c *Client) {
+		if _, err := c.writeField(context.Background(), model.WriteField{UID: far, ProjectID: other.ID, Actor: "tester", Action: model.PriorityAction, Value: "1"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var rev int64
+	f.rival(far, func(c *Client) {
+		r, err := c.ShowIssueByUIDWithResponse(context.Background(), &g.ShowIssueByUIDRequestOptions{PathParams: &g.ShowIssueByUIDPath{UID: far}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev = r.JSON200.Issue.Revision
+	})
+	link := f.entry(f.field(near, model.AddRelatedAction, far))
+	if p := f.peer(link.Peers, far); p.After != rev+1 {
+		t.Fatalf("peer %+v, far end was at %d", p, rev)
+	}
+}
+
+func TestAnotherActorsWriteBetweenTheLinkAndItsRecordLeavesTheOlderEntryRefused(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	near, far := f.issue("Near"), f.issue("Far")
+	priority := f.entry(f.field(far, model.PriorityAction, "1"))
+	link := f.entry(f.field(near, model.AddBlockerAction, f.detail(far).Issue.ShortID))
+	f.rivalField(far, model.PriorityAction, "3")
+	// The record was read before the rival wrote; a later read would stand at +2.
+	p := f.peer(link.Peers, far)
+	p.After++
+	follow(link.InstanceUID, []model.PeerRevision{p}, &priority)
+	f.refuses(far, priority, "issue priority changed since the action")
+}
+
+func TestALinkOnAnOlderDaemonRecordsNoPeers(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	near, far := f.issue("Near"), f.issue("Far")
+	link := f.entry(f.field(near, model.AddBlockerAction, f.detail(far).Issue.ShortID))
+	if link.Peers != nil {
+		t.Fatalf("peers %+v, want none", link.Peers)
+	}
+	if got := f.restores(link); got.Peers != nil {
+		t.Fatalf("undo peers %+v, want none", got.Peers)
 	}
 }

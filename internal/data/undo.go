@@ -303,13 +303,14 @@ func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
 			return "issue body changed since the action"
 		}
 	case model.UndoLabelAdd, model.UndoLabelRemove:
-		// Label edits do not move the revision, and the undo touches only its own label: restored has already answered when
-		// that label was changed by someone else, so any state left here is as the change left it.
+		// The revision is not compared, and the undo touches only its own label: restored has already answered when that label was
+		// changed by someone else, so any state left here is as the change left it.
 	case model.UndoLaneMove:
-		// Label edits do not move the revision, so any other write does. An undo whose second label write was refused leaves the
-		// card with its old Lane labels back and the new ones still on (the inverse adds before it removes), so a retry is accepted
-		// from there. A Lane label gone with the old ones not all back is not a state the inverse passes through: someone else
-		// moved the card on.
+		// Below kata v0.24 a Lane move and its undo write one label at a time, and those writes do not move the revision, so any
+		// other write does: an undo whose second label write was refused leaves the card with its old Lane labels back and the new
+		// ones still on (the inverse adds before it removes), and a retry is accepted from there. From v0.24 the inverse is one label
+		// request, so there is no partial state. A Lane label gone with the old ones not all back is not a state the inverse passes
+		// through: someone else moved the card on.
 		if e.Labels != nil {
 			if !atRevision || !laneMoveReachable(e, i.Labels) {
 				return "issue changed since the Lane move"
@@ -427,6 +428,9 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 		return out
 	}
 	out.Result = model.UndoChanged
+	if e.Kind == model.UndoLinkAdd {
+		out.Peers = c.linkPeer(ctx, e.UID, e.Link)
+	}
 	if res.Issue != nil {
 		out.ToRevision = res.Issue.Revision
 	}

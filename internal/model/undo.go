@@ -46,6 +46,13 @@ type UndoLink struct {
 	Type, FromUID, ToUID string
 }
 
+// PeerRevision is the revision another Issue stands at after a link write or its undo: kata v0.25 raises both ends of a link by one.
+// An older entry on that Issue at one less stays undoable, so the history moves it along.
+type PeerRevision struct {
+	UID   string
+	After int64
+}
+
 // UndoEntry is one completed change, with what the gateway needs to take it back and to refuse when the world moved on.
 // Principal is the account the daemon said the change ran as, kept as the daemon wrote it.
 type UndoEntry struct {
@@ -59,9 +66,12 @@ type UndoEntry struct {
 	Revision                 int64
 	Label                    string
 	Link                     *UndoLink
-	Added, Removed           []string
-	Labels                   []string
-	Dates                    []DateChange
+	// Peers are the other Issues the change moved the revision of (the far end of a link); nil for every other change
+	// and for a daemon older than kata v0.25.
+	Peers          []PeerRevision
+	Added, Removed []string
+	Labels         []string
+	Dates          []DateChange
 	// Partial says a Lane move found part of its change already made by someone else (a label it added was on, or one it removed was
 	// off), so the labels it left are not its alone and its undo reports a conflict.
 	Partial bool
@@ -118,6 +128,24 @@ func (h UndoHistory) pushed(e UndoEntry) UndoHistory {
 	return h
 }
 
+// MovedAlong moves the entries of the daemon instance on the Issues a change raised the revision of: an entry at one less than the
+// revision a peer stands at now moves to it. Any other write in between leaves a larger gap, and that entry is refused as before.
+func (h UndoHistory) MovedAlong(instance string, peers []PeerRevision) UndoHistory {
+	if len(peers) == 0 {
+		return h
+	}
+	entries := slices.Clone(h.Entries)
+	for i := range entries {
+		for _, p := range peers {
+			if entries[i].InstanceUID == instance && entries[i].UID == p.UID && entries[i].Revision == p.After-1 {
+				entries[i].Revision = p.After
+			}
+		}
+	}
+	h.Entries = entries
+	return h
+}
+
 // without drops the entry with id, wherever it sits: another change may have landed on top of it while its undo was out.
 func (h UndoHistory) without(id uint64) UndoHistory {
 	h.Entries = slices.DeleteFunc(slices.Clone(h.Entries), func(e UndoEntry) bool { return e.ID == id })
@@ -150,7 +178,9 @@ type ChangeUndone struct {
 	Result                   UndoResult
 	Conflict, Ref            string
 	FromRevision, ToRevision int64
-	Err                      error
+	// Peers are the other Issues the undo moved the revision of (the far end of a removed link).
+	Peers []PeerRevision
+	Err   error
 }
 
 func (ChangeUndone) msg() {}
@@ -253,7 +283,7 @@ func (m Model) recordWrite(msg Msg) Model {
 	case record.Boundary != "":
 		m.Undo = m.Undo.cleared(record.Boundary)
 	case record.Entry != nil:
-		m.Undo = m.Undo.pushed(*record.Entry)
+		m.Undo = m.Undo.pushed(*record.Entry).MovedAlong(record.Entry.InstanceUID, record.Entry.Peers)
 	}
 	return m
 }
@@ -401,7 +431,7 @@ func undoDone(m Model, msg ChangeUndone) (Model, []Cmd) {
 		m = m.say(target + " is already restored.")
 		return refreshAfterUndo(m, entry)
 	}
-	m.Undo = h.without(entry.ID)
+	m.Undo = h.without(entry.ID).MovedAlong(entry.InstanceUID, msg.Peers)
 	if msg.FromRevision == entry.Revision {
 		entries := slices.Clone(m.Undo.Entries)
 		for i := range entries {
