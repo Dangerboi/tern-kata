@@ -3,6 +3,7 @@ package data
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -41,7 +42,7 @@ func (f *undoFixture) listed(uid string) bool {
 
 func (f *undoFixture) lookup(ref string, projectID int64, byUID bool) model.DeletedLooked {
 	f.t.Helper()
-	return as[model.DeletedLooked](f.t, run(f.t, f.gateway, model.LookupDeleted{Workspace: f.workspace, Typed: ref, Ref: ref, ProjectID: projectID, ByUID: byUID}))
+	return as[model.DeletedLooked](f.t, run(f.t, f.gateway, model.LookupDeleted{Workspace: f.workspace, Typed: ref, Ref: ref, ProjectID: projectID, ByUID: byUID, Actor: "tester"}))
 }
 
 func (f *undoFixture) restore(uid string) model.IssueRestored {
@@ -336,5 +337,123 @@ func TestUndoOfADeleteRefusesAnotherAccount(t *testing.T) {
 	}
 	if f.listed(uid) {
 		t.Fatal("a refused undo restored the Issue")
+	}
+}
+
+func TestDeleteOnANewDaemonSendsTheReasonToKataAndPostsNoComment(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	uid := f.issue("Gone for good")
+	if got := f.deleteIssue(uid, " dup "); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if bodies := f.commentBodies(uid); len(bodies) != 0 {
+		t.Errorf("comments %q, want none: kata records the reason", bodies)
+	}
+	got := f.lookup(uid, 0, true).Issue
+	if !got.Deleted || got.DeletedBy != "tester" || got.DeleteReason != "dup" || got.DeletedAt.IsZero() {
+		t.Errorf("Restore card record %+v, want who, when and the reason from the delete event", got)
+	}
+}
+
+func TestTheRestoreCardOfADeleteWithoutAReasonNamesWhoAndWhenOnly(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	uid := f.issue("Quiet")
+	if got := f.deleteIssue(uid, ""); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	got := f.lookup(uid, 0, true).Issue
+	if got.DeletedBy != "tester" || got.DeleteReason != "" {
+		t.Errorf("Restore card record %+v, want who and no reason", got)
+	}
+}
+
+func TestTheRestoreCardOnAV024DaemonNamesWhoAndWhenWithTheReasonFromTheComment(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.24.0")
+	uid := f.issue("Old daemon")
+	if got := f.deleteIssue(uid, "dup"); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if got := f.lookup(uid, 0, true).Issue; !got.Deleted || got.DeletedBy != "tester" || got.DeletedAt.IsZero() || got.DeleteReason != "dup" {
+		t.Errorf("Restore card record %+v, want who, when and the comment's reason", got)
+	}
+}
+
+func TestTheRestoreCardBeforeKataReadsDeletedHistoryAsksNothing(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.23.0")
+	uid := f.issue("Older daemon")
+	if got := f.deleteIssue(uid, "dup"); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if got := f.lookup(uid, 0, true).Issue; !got.Deleted || got.DeletedBy != "" || got.DeleteReason != "" {
+		t.Errorf("Restore card record %+v, want none", got)
+	}
+}
+
+func (f *undoFixture) patchMetadata(uid string, n int) {
+	f.t.Helper()
+	for i := range n {
+		_, err := f.kata.target().Client.PatchIssueMetadataWithResponse(context.Background(), &g.PatchIssueMetadataRequestOptions{
+			PathParams: &g.PatchIssueMetadataPath{ProjectID: f.project.ID, Ref: uid},
+			Body:       &g.PatchIssueMetadataBody{Actor: new("tester"), Patch: map[string]any{"k": i}},
+		})
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+func (f *undoFixture) oldStyleReason(uid, reason string) {
+	f.t.Helper()
+	_, err := f.kata.target().Client.CreateCommentWithResponse(context.Background(), &g.CreateCommentRequestOptions{
+		PathParams: &g.CreateCommentPath{ProjectID: fmt.Sprint(f.project.ID), Ref: uid},
+		Body:       &g.CreateCommentBody{Body: deleteReasonPrefix + reason, Actor: new("tester")},
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestTheRestoreCardFindsTheDeleteAfterMoreThanOnePageOfHistory(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	uid := f.issue("Busy")
+	f.patchMetadata(uid, 120)
+	if got := f.deleteIssue(uid, "late reason"); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	got := f.lookup(uid, 0, true).Issue
+	if got.DeletedBy != "tester" || got.DeleteReason != "late reason" {
+		t.Errorf("Restore card record %+v, want the delete at the end of a long history", got)
+	}
+}
+
+func TestADeleteReasonCommentFromBeforeARestoreIsNotTheLaterDeletesReason(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	uid := f.issue("Twice")
+	f.oldStyleReason(uid, "first time")
+	for range 2 {
+		if got := f.deleteIssue(uid, ""); got.Err != nil {
+			t.Fatal(got.Err)
+		}
+		if got := f.restore(uid); got.Err != nil {
+			t.Fatal(got.Err)
+		}
+	}
+	if got := f.deleteIssue(uid, ""); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if got := f.lookup(uid, 0, true).Issue; got.DeleteReason != "" {
+		t.Errorf("reason %q, want none: the comment predates a restore", got.DeleteReason)
+	}
+}
+
+func TestADeleteReasonCommentWrittenForTheCurrentDeleteIsTheFallbackReason(t *testing.T) {
+	f := newUndoFixtureAt(t, "0.25.0")
+	uid := f.issue("Commented")
+	f.oldStyleReason(uid, "dup")
+	if got := f.deleteIssue(uid, ""); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if got := f.lookup(uid, 0, true).Issue; got.DeleteReason != "dup" {
+		t.Errorf("reason %q, want the comment's", got.DeleteReason)
 	}
 }

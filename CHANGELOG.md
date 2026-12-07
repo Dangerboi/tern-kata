@@ -59,6 +59,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The `kata` skill moves scheduling and cron jobs, jobs for the worker (with what a run the worker started must do), and coordinating subagents into files beside it, which an agent reads when its work gets there.
   - The kata-plugin rules a lead needs for delegating and for a ready queue are written in the `kata` skill instead of linked to kata-plugin's pages on GitHub.
 
+#### Issues and Pages
+
+- On kata v0.25 and newer, a delete's reason is recorded by kata on the delete itself instead of as a `Deleted: <reason>` comment; older daemons keep the comment.
+- The Restore card shows who deleted the Issue, when and why, from kata v0.24 on (the reason from the `Deleted: <reason>` comment before v0.25).
+- On kata v0.25 and newer, a message to an agent is sent so that kata itself keeps a request the agent has not cleared yet, and the Pane reports it as held; kata's own refusal of the message falls back to the guarded write. Older daemons keep the guarded write.
+
 ### Fixed
 
 #### Issues and Pages

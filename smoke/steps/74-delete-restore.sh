@@ -49,6 +49,8 @@ kata --workspace "$dl_dir" show "$dl_uid" --json | jq -e '.issue.deleted_at == n
 ctl click "$dl_row"
 ctl key X
 ctl type "\"$dl_ref\""
+ctl key tab
+ctl type '"smoke second delete"'
 ctl key enter
 expect_tree "[data-id='layer.delete']" '.ok and .count == 0'
 expect_tree "$dl_row" '.ok and .count == 0'
@@ -61,6 +63,12 @@ ctl type "\"$dl_ref\""
 ctl key enter
 expect_tree "[data-id='layer.fields.found']" '.ok and .count == 1 and (.nodes[0].text | contains("Smoke delete Issue"))'
 expect_tree "[data-id='layer.fields.found-state']" '.ok and .count == 1 and (.nodes[0].text | contains("is deleted"))'
+# kata v0.24 reads a deleted Issue's history (who and when, the reason from the comment); v0.25 records the reason itself.
+dl_kata=$(kata version 2>/dev/null | sed -n 's/^kata v\{0,1\}\([0-9][0-9.]*\).*/\1/p' | head -n1)
+if [[ -n $dl_kata && $(printf '%s\n%s\n' "$dl_kata" 0.24.0 | sort -V | sed -n 1p) == 0.24.0 ]]; then
+  expect_tree "[data-id='layer.fields.found-who']" '.ok and .count == 1 and (.nodes[0].text | startswith("Deleted by "))'
+  expect_tree "[data-id='layer.fields.found-reason']" '.ok and .count == 1 and (.nodes[0].text == "Why: smoke second delete")'
+fi
 ctl key enter
 expect_tree "[data-id='layer.fields']" '.ok and .count == 0'
 expect_tree "$dl_notice" ".ok and .count == 1 and (.nodes[0].text == \"Restored #$dl_short.\")"

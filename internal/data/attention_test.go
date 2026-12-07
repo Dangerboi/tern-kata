@@ -639,3 +639,89 @@ func TestRaiseAgentAttentionOnAClosedIssueIsNothingToRaise(t *testing.T) {
 		t.Fatalf("requests: %+v", left)
 	}
 }
+
+func TestAMessageToAnAgentOnANewDaemonKeepsAnUnreadRequestAndReportsIt(t *testing.T) {
+	kata := startKata(t, "0.25.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	work, workP := project(t, gateway, "work")
+	f := attentionFixture{kata: kata, gateway: gateway, work: work, workP: workP}
+	uid := createIssue(t, gateway, work, workP, "Agent at work")
+	const agent = "dana/omp-31"
+	send := func(message string) model.AgentMessageSent {
+		t.Helper()
+		return as[model.AgentMessageSent](t, run(t, gateway, model.SendAgentMessage{Workspace: work, ProjectID: workP.ID, UID: uid, Actor: "dana", Address: agent, Message: message}))
+	}
+	if got := send("use the second table"); got.Err != nil || got.Held != "" {
+		t.Fatalf("first message: %+v", got)
+	}
+	first := f.read(t, agent).Requests
+	if len(first) != 1 || first[0].Slot.Message != "use the second table" {
+		t.Fatalf("slot after the first message: %+v", first)
+	}
+	held := send("no, the third")
+	if held.Err != nil || held.Held != first[0].Slot.Raw || held.Unread != "use the second table" || held.UnreadFrom != "dana" {
+		t.Fatalf("second message over an unread one: %+v", held)
+	}
+	if got := f.read(t, agent).Requests; len(got) != 1 || got[0].Slot.Message != "use the second table" {
+		t.Fatalf("the unread request was replaced: %+v", got)
+	}
+}
+
+func TestAMessageToAnAgentOnANewDaemonIsStillSentOnAClosedIssue(t *testing.T) {
+	kata := startKata(t, "0.25.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	work, workP := project(t, gateway, "work")
+	uid := createIssue(t, gateway, work, workP, "Done already")
+	reason := g.CloseActionRequestBodyReason("done")
+	protocol := g.CloseActionRequestBodyRetryProtocol("close-v1")
+	source := g.CloseActionRequestBodySource("tui")
+	actor, key := "tester", "close-"+uid
+	if _, err := kata.target().Client.CloseIssueWithResponse(context.Background(), &g.CloseIssueRequestOptions{
+		PathParams: &g.CloseIssuePath{ProjectID: workP.ID, Ref: uid}, Header: &g.CloseIssueHeaders{IdempotencyKey: &key},
+		Body: &g.CloseIssueBody{Actor: &actor, Reason: &reason, RetryProtocol: &protocol, Source: &source},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const agent = "dana/omp-31"
+	got := as[model.AgentMessageSent](t, run(t, gateway, model.SendAgentMessage{Workspace: work, ProjectID: workP.ID, UID: uid, Actor: "dana", Address: agent, Message: "one more thing"}))
+	if got.Err != nil || got.Held != "" {
+		t.Fatalf("message on a closed Issue: %+v", got)
+	}
+	client, err := gateway.client(context.Background(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, held, err := client.readSlot(context.Background(), workP.ID, uid, model.NotificationKey(agent))
+	if err != nil || !held || !strings.Contains(raw, "one more thing") {
+		t.Fatalf("slot %q held=%v err=%v, want the message", raw, held, err)
+	}
+}
+
+func TestAMessageTheNotifyRouteRefusesAsInvalidIsSentByTheGuardedWrite(t *testing.T) {
+	kata := startKata(t, "0.25.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	work, workP := project(t, gateway, "work")
+	uid := createIssue(t, gateway, work, workP, "Picky")
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/notifications") {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"status":400,"error":{"code":"validation","message":"teammate is not a valid name"}}`))
+		return true
+	}
+	kata.intercept.Store(&hook)
+	const agent = "dana/omp-31"
+	got := as[model.AgentMessageSent](t, run(t, gateway, model.SendAgentMessage{Workspace: work, ProjectID: workP.ID, UID: uid, Actor: "dana", Address: agent, Message: "hello", Teammate: "dana@laptop"}))
+	if got.Err != nil || got.Held != "" {
+		t.Fatalf("send: %+v", got)
+	}
+	client, err := gateway.client(context.Background(), work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, held, err := client.readSlot(context.Background(), workP.ID, uid, model.NotificationKey(agent)); err != nil || !held || !strings.Contains(raw, "hello") {
+		t.Fatalf("slot %q held=%v err=%v, want the message", raw, held, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 )
@@ -26,6 +27,12 @@ type DeletedIssue struct {
 	Title       string
 	QualifiedID string
 	Deleted     bool
+
+	// DeletedBy, DeletedAt and DeleteReason are who deleted the Issue, when and why, from the deleted Issue's history (kata v0.24
+	// on; the reason from v0.25, else the delete's comment); empty when the daemon is older or does not say.
+	DeletedBy    string
+	DeletedAt    time.Time
+	DeleteReason string
 }
 
 // LookupDeleted reads an Issue with deleted Issues included. Typed is the reference as the user typed it and Ref the part kata
@@ -34,6 +41,8 @@ type LookupDeleted struct {
 	Workspace, Typed, Ref string
 	ProjectID             int64
 	ByUID                 bool
+	// Actor is the Pane's actor, which kata asks for to read a deleted Issue's history.
+	Actor string
 }
 
 func (LookupDeleted) cmd() {}
@@ -82,7 +91,7 @@ func openRestore(m Model) Model {
 // lookupDeleted turns the typed reference into the read: project#id and a bare short id name their Project (a bare one the
 // bound Project), a ULID needs none.
 func (m Model) lookupDeleted(ref string) (LookupDeleted, error) {
-	cmd := LookupDeleted{Workspace: m.Workspace, Typed: ref, Ref: ref}
+	cmd := LookupDeleted{Workspace: m.Workspace, Typed: ref, Ref: ref, Actor: m.Actor}
 	name, short, qualified := strings.Cut(ref, "#")
 	if qualified {
 		if short == "" {
