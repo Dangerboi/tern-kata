@@ -392,8 +392,9 @@ func TestALaneMoveTheDaemonRefusesLeavesTheLabelsAsTheyWere(t *testing.T) {
 	}
 }
 
-// kata v0.25 moves the revision on a label write, so the first label write of a failed undo moves it past the one the move left:
-// a retry can no longer tell that write from someone else's and refuses.
+// The fixture's daemon reports 0.21.0, so the Pane writes one label at a time, but it is kata v0.25, whose label writes move the
+// revision: the failed undo's first write leaves the Issue at a revision the retry cannot tell from someone else's, and it refuses.
+// The retry a pre-v0.24 daemon accepts is TestARetriedLaneMoveUndoIsAcceptedFromThePartialState.
 func TestUndoOfALaneMoveRefusesARetryAfterTheSecondLabelWriteFailed(t *testing.T) {
 	f := newUndoFixture(t)
 	uid := f.issue("On the Board")
@@ -419,6 +420,31 @@ func TestUndoOfALaneMoveRefusesARetryAfterTheSecondLabelWriteFailed(t *testing.T
 		t.Fatalf("labels %v, want only the first label write applied", labels)
 	}
 	f.refuses(uid, e, "issue changed since the Lane move")
+}
+
+// On a pre-v0.24 daemon a label write leaves the revision alone, so after an undo whose second label write failed the Issue is still
+// at the move's revision with the old Lane label back and the new one still on: the retry is accepted and removes only the new one.
+func TestARetriedLaneMoveUndoIsAcceptedFromThePartialState(t *testing.T) {
+	for _, labels := range [][]string{{"lane:doing"}, nil} {
+		e := model.UndoEntry{Kind: model.UndoLaneMove, Revision: 5, Labels: labels, Added: []string{"lane:doing"}, Removed: []string{"lane:todo"}}
+		shown := &g.ShowIssueResponseBody{Issue: g.ShowIssueOut{Revision: 5, Labels: []string{"lane:doing", "lane:todo"}}}
+		if restored(e, shown) {
+			t.Fatalf("labels %v: restored, want the undo still to do", labels)
+		}
+		if reason := moved(e, shown); reason != "" {
+			t.Fatalf("labels %v: refused with %q, want the retry accepted", labels, reason)
+		}
+		if add := labelsWhere(e.Removed, shown.Issue.Labels, false); len(add) != 0 {
+			t.Fatalf("labels %v: adds %v again, want nothing added", labels, add)
+		}
+		if remove := labelsWhere(e.Added, shown.Issue.Labels, true); !slices.Equal(remove, []string{"lane:doing"}) {
+			t.Fatalf("labels %v: removes %v, want only lane:doing", labels, remove)
+		}
+		shown.Issue.Revision = 6
+		if moved(e, shown) == "" {
+			t.Fatalf("labels %v: accepted at a later revision, want it refused", labels)
+		}
+	}
 }
 
 func TestUndoOfALaneMoveRefusesWhenAnotherActorMovedTheCardOn(t *testing.T) {
