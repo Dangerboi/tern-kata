@@ -52,7 +52,7 @@ func Job(j g.CronJob) cronjob.Job {
 
 // Run is kata's Run as the cronjob package holds it. A status kata adds later reads as cronjob.RunUnknown.
 func Run(w g.CronRun) cronjob.Run {
-	return cronjob.Run{
+	run := cronjob.Run{
 		UID: w.UID, JobUID: Str(w.JobUID), DefinitionEventUID: Str(w.DefinitionEventUID),
 		WorkflowUID: Str(w.WorkflowUID), WorkflowDefinitionEventUID: Str(w.WorkflowDefinitionEventUID),
 		OccurrenceKey: Str(w.OccurrenceKey), IssueUID: Str(w.IssueUID),
@@ -61,6 +61,14 @@ func Run(w g.CronRun) cronjob.Run {
 		InputTokens: w.Summary.InputTokens, OutputTokens: w.Summary.OutputTokens,
 		Revision: w.Revision, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, StartedAt: w.StartedAt, EndedAt: w.EndedAt,
 	}
+	if s := w.Staleness; s != nil && s.Stale {
+		run.Stale, run.StaleAt = true, s.StaleAt
+	}
+	for _, s := range w.Summary.Sessions {
+		run.Sessions = append(run.Sessions, cronjob.RunSession{Agent: s.Agent, SessionID: s.SessionID, Step: Str(s.Step)})
+	}
+	run.SessionsIncomplete = w.Summary.SessionsIncomplete != nil && *w.Summary.SessionsIncomplete
+	return run
 }
 
 // WorkflowDefinition is kata's Workflow definition as the cronjob package holds it, ready for cronjob.ValidateWorkflow.

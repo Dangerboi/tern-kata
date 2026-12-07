@@ -15,6 +15,7 @@ func TestReadRunStatus(t *testing.T) {
 		{"succeeded", cronjob.RunSucceeded},
 		{"failed", cronjob.RunFailed},
 		{"cancelled", cronjob.RunCancelled},
+		{"skipped", cronjob.RunSkipped},
 		{"unknown", cronjob.RunUnknown},
 		{"paused", cronjob.RunUnknown},
 		{"Succeeded", cronjob.RunUnknown},

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,164 @@ type JobNote struct {
 	// Upgrade is set when the job is set aside only for a secret its Project does not list or a command step its
 	// Project does not allow, which `worker upgrade` can add.
 	Upgrade bool
+	// NoReport is set for a job set aside because of the daemon's execution policy: kata would refuse an unsupported
+	// report for it with the same 403, so none is sent.
+	NoReport bool
+	// Policy is set when the cause is the daemon's execution policy or kata's refusal under it.
+	Policy bool
+	// Fix is what to do about it when that is not the usual edit of the job or worker.toml.
+	Fix string
+}
+
+// cutoffProblem is why a job whose discard cutoff kata holds in a form the worker cannot read is set aside.
+const cutoffProblem = "its discard cutoff in kata is unreadable; discard missed runs again to repair it"
+
+// refusedJob is a job kata refused to run with `cron_execution_not_enabled`: the worker sets it aside until the job's
+// definition or the daemon's execution policy is no longer what was refused.
+type refusedJob struct {
+	definitionEventUID string
+	policy             string
+	text               string
+}
+
+func policyKey(p *ExecutionPolicy) string {
+	if p == nil {
+		return ""
+	}
+	return p.Mode + "/" + p.MemberActor
+}
+
+// isExecutionNotEnabled reports kata's 403 for a job the daemon does not execute for this member.
+func isExecutionNotEnabled(err error) bool {
+	e, ok := errors.AsType[*APIError](err)
+	return ok && e.Status == http.StatusForbidden && e.Code == "cron_execution_not_enabled"
+}
+
+// isStaleDefinition tells kata's "definition missing or outdated on this daemon" variants of the 403 from the policy's own
+// refusal, by kata's message text.
+func isStaleDefinition(err error) bool {
+	e, ok := errors.AsType[*APIError](err)
+	return ok && (strings.Contains(e.Message, "definition was not found on this daemon") || strings.Contains(e.Message, "definition revision is outdated on this daemon"))
+}
+
+// closeRefusedIssue comments on and closes the per-run Issue a refused run created, so it is not left open with nothing
+// to say; an existing Issue is not the run's to touch.
+func (w *Worker) closeRefusedIssue(ctx context.Context, j *Journal, why string) error {
+	if j.Issue == nil || j.Issue.Existing {
+		return nil
+	}
+	text := "The run did not start: kata refused it. " + why
+	// A refusal by kata is final: it is logged and the hold goes on. Only a transport failure is tried again.
+	for _, step := range []struct {
+		what string
+		do   func() error
+	}{
+		{"comment", func() error {
+			return w.opt.Kata.Comment(ctx, j.ProjectID, j.Actor, j.Issue.UID, j.commentKey("refused"), text)
+		}},
+		{"close", func() error {
+			return w.opt.Kata.Close(ctx, j.ProjectID, j.Actor, j.Issue.UID, j.commentKey("refused-close"), text)
+		}},
+	} {
+		if err := step.do(); err != nil {
+			if !refused(err) {
+				return err
+			}
+			w.opt.Log("run %s: kata refused the %s on its Issue %s that records the refusal: %v", j.RunUID, step.what, j.Issue.Ref, err)
+		}
+	}
+	return nil
+}
+
+// executionRefusal is kata's message for that 403 with the mode it names.
+func executionRefusal(err error) string {
+	msg := err.Error()
+	if e, ok := errors.AsType[*APIError](err); ok {
+		if mode, _ := e.Data["mode"].(string); mode != "" {
+			msg += " (mode " + mode + ")"
+		}
+	}
+	return msg
+}
+
+// refuseJob records kata's refusal of a job and sets the job aside at once, so its next occurrence is not admitted.
+func (w *Worker) refuseJob(ps *projectState, jobUID, definitionEventUID, text string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if ps.refusedJobs == nil {
+		ps.refusedJobs = map[string]refusedJob{}
+	}
+	ps.refusedJobs[jobUID] = refusedJob{definitionEventUID: definitionEventUID, policy: policyKey(ps.route.execution), text: text}
+	name := jobUID
+	if j, ok := ps.jobs[jobUID]; ok {
+		name = j.Name
+	}
+	if !slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID }) {
+		ps.aside = append(ps.aside, JobNote{UID: jobUID, Name: name, Text: text, NoReport: true, Policy: true})
+	}
+}
+
+// withRefusedLocked adds to aside the jobs kata refused with `cron_execution_not_enabled` that are still what was
+// refused (and forgets the others: a job gone, its definition changed or the daemon's policy changed), and the jobs
+// whose discard cutoff in kata is unreadable. The caller holds Worker.mu.
+func (w *Worker) withRefusedLocked(ps *projectState, jobs []cronjob.Job, aside []JobNote) []JobNote {
+	for uid, r := range ps.refusedJobs {
+		i := slices.IndexFunc(jobs, func(j cronjob.Job) bool { return j.UID == uid })
+		if i < 0 || jobs[i].DefinitionEventUID != r.definitionEventUID || policyKey(ps.route.execution) != r.policy {
+			delete(ps.refusedJobs, uid)
+			continue
+		}
+		if !slices.ContainsFunc(aside, func(n JobNote) bool { return n.UID == uid }) {
+			aside = append(aside, JobNote{UID: uid, Name: jobs[i].Name, Text: r.text, NoReport: true, Policy: true})
+		}
+	}
+	return withCutoffNotes(jobs, ps.passovers, aside)
+}
+
+// withCutoffNotes adds to aside the jobs whose discard cutoff kata holds unreadably, sorted by name.
+func withCutoffNotes(jobs []cronjob.Job, passovers map[string]Passover, aside []JobNote) []JobNote {
+	for _, j := range jobs {
+		if passovers[j.UID].Invalid && !j.Archived() && !j.Native() && !slices.ContainsFunc(aside, func(n JobNote) bool { return n.UID == j.UID }) {
+			aside = append(aside, JobNote{UID: j.UID, Name: j.Name, Text: cutoffProblem, NoReport: true, Fix: "Discard missed runs again in kata to repair it."})
+		}
+	}
+	slices.SortFunc(aside, func(a, b JobNote) int { return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.UID, b.UID)) })
+	return aside
+}
+
+// executionBlock is why the daemon's execution policy keeps the job from running here: the policy itself, or kata's
+// refusal of this very definition under this very policy.
+func (w *Worker) executionBlock(ps *projectState, job cronjob.Job) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if why := executionProblem(ps.route.execution, job, nil); why != "" {
+		return why
+	}
+	if ps.passovers[job.UID].Invalid {
+		return cutoffProblem
+	}
+	if r, ok := ps.refusedJobs[job.UID]; ok && r.definitionEventUID == job.DefinitionEventUID && r.policy == policyKey(ps.route.execution) {
+		return r.text
+	}
+	return ""
+}
+
+// executionProblem is why the daemon's execution policy keeps an adapter job from running here, empty when it does not.
+// Like kata, it exempts a notify job (its definition here is the current one) and, under `owned`, also checks the author
+// of the workflow the job runs, when wf is known.
+func executionProblem(p *ExecutionPolicy, job cronjob.Job, wf *Workflow) string {
+	if p == nil || job.Definition.Action.Kind == cronjob.ActionNotify {
+		return ""
+	}
+	switch {
+	case p.Mode == "none":
+		return "this kata daemon runs no replicated cron jobs here (replica_execute is none); ask its owner to set [cron].replica_execute or a [[cron.project]] execute entry, or run the job on the hub"
+	case p.Mode == "owned" && job.Author != p.MemberActor:
+		return fmt.Sprintf("this kata daemon runs only jobs created by %s here (replica_execute is owned)", p.MemberActor)
+	case p.Mode == "owned" && wf != nil && wf.Author != p.MemberActor:
+		return fmt.Sprintf("this kata daemon runs only workflows created by %s here (replica_execute is owned)", p.MemberActor)
+	}
+	return ""
 }
 
 // definitionNotes reads the Project's adapter jobs against the worker's config: the jobs it sets aside with their
@@ -33,7 +192,7 @@ type JobNote struct {
 // unsupported is the jobs set aside that the worker would run but for their definition or its config: those its
 // unsupported report names (ADR-0020). A job that is not the worker's to run, or whose workflow could not be read for
 // a reason other than kata not holding it, is not among them.
-func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig, projectID int64, jobs []cronjob.Job, now time.Time) (aside, warnings []JobNote, unsupported []unsupportedJob) {
+func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig, projectID int64, jobs []cronjob.Job, now time.Time, exec *ExecutionPolicy) (aside, warnings []JobNote, unsupported []unsupportedJob) {
 	workflows := map[string]*Workflow{}
 	workflowErrs := map[string]error{}
 	for _, job := range jobs {
@@ -57,10 +216,12 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 		}
 		note := JobNote{UID: job.UID, Name: job.Name}
 		wf, wfErr := workflows[job.Definition.Action.WorkflowUID], workflowErrs[job.Definition.Action.WorkflowUID]
-		if why, upgrade := jobProblem(cfg, pc, job, wf, wfErr); why != "" {
+		if why, upgrade := jobProblem(cfg, pc, job, wf, wfErr, exec); why != "" {
 			note.Text, note.Upgrade = why, upgrade
+			note.Policy = executionProblem(exec, job, wf) == why
+			note.NoReport = note.Policy
 			aside = append(aside, note)
-			if schedulable(job) && (wfErr == nil || errors.Is(wfErr, ErrNotFound)) {
+			if schedulable(job) && !note.NoReport && (wfErr == nil || errors.Is(wfErr, ErrNotFound)) {
 				u := unsupportedJob{job: job, why: why}
 				if wf != nil && !wf.Deleted {
 					u.workflowUID, u.wfEvent = wf.UID, wf.DefinitionEventUID
@@ -83,9 +244,12 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 // jobProblem is why the worker will not run an adapter job as defined, empty when it will: a definition problem of the
 // module, a profile, checkout or secret worker.toml does not map, a timeout or prompt over its bound, or a workflow it
 // does not run (ADR-0008). wf is the job's workflow when it runs one, wfErr why it was not read.
-func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfErr error) (why string, upgrade bool) {
+func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfErr error, exec *ExecutionPolicy) (why string, upgrade bool) {
 	d := job.Definition
 	if why := otherAdapterProblem(job); why != "" {
+		return why, false
+	}
+	if why := executionProblem(exec, job, wf); why != "" {
 		return why, false
 	}
 	if why := job.Problem(); why != "" {

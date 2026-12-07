@@ -236,12 +236,15 @@ type Job struct {
 	// PersistentAgent is options.persistent_agent: the name of a running agent to wake instead of starting one.
 	PersistentAgent string
 	Conditions      map[string]any
-	Checkout        string
-	IssueTitle      string
-	ExistingUID     string // an Issue the job reports to, instead of a per-run Issue
-	Overlap         string
-	Timeout         int64
-	Secrets         map[string]string
+	// Inputs and InputValues are options.inputs (name to declaration) and options.input_values.
+	Inputs      map[string]any
+	InputValues map[string]any
+	Checkout    string
+	IssueTitle  string
+	ExistingUID string // an Issue the job reports to, instead of a per-run Issue
+	Overlap     string
+	Timeout     int64
+	Secrets     map[string]string
 	// Trigger defaults to manual.
 	Trigger cronjob.Trigger
 	// Catchup defaults to skip; GraceSeconds to 60.
@@ -314,6 +317,15 @@ func (j Job) definition() g.CronJobDefinition {
 		}
 		def.Options["conditions"] = j.Conditions
 	}
+	for key, value := range map[string]map[string]any{"inputs": j.Inputs, "input_values": j.InputValues} {
+		if value == nil {
+			continue
+		}
+		if def.Options == nil {
+			def.Options = map[string]any{}
+		}
+		def.Options[key] = value
+	}
 	if j.Checkout != "" {
 		def.CheckoutKey = &j.Checkout
 	}
@@ -356,17 +368,78 @@ func (d *Daemon) ReplaceJob(t *testing.T, p worker.Project, found cronjob.Job, j
 
 func (d *Daemon) findJob(t *testing.T, p worker.Project, name string) cronjob.Job {
 	t.Helper()
-	jobs, err := d.Kata.Jobs(context.Background(), p.ID)
+	list, err := d.Kata.Jobs(context.Background(), p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, found := range jobs {
+	for _, found := range list.Jobs {
 		if found.Name == name {
 			return found
 		}
 	}
 	t.Fatalf("job %s not listed", name)
 	return cronjob.Job{}
+}
+
+// PauseProject pauses the Project's cron in kata with reason, as `kata cron pause` does.
+func (d *Daemon) PauseProject(t *testing.T, p worker.Project, reason string) {
+	t.Helper()
+	actor := "tester"
+	if _, err := d.Client.PauseCronProjectWithResponse(context.Background(), &g.PauseCronProjectRequestOptions{
+		PathParams: &g.PauseCronProjectPath{ProjectID: p.ID},
+		Body:       &g.PauseCronProjectBody{Actor: &actor, Reason: &reason},
+		Header:     &g.PauseCronProjectHeaders{IfMatch: d.projectETag(t, p)},
+	}); err != nil {
+		t.Fatalf("pausing Project %s: %v", p.Name, err)
+	}
+}
+
+// ResumeProject resumes the Project's cron; discardMissed drops the occurrences that came due while it was paused.
+func (d *Daemon) ResumeProject(t *testing.T, p worker.Project, discardMissed bool) {
+	t.Helper()
+	actor := "tester"
+	if _, err := d.Client.ResumeCronProjectWithResponse(context.Background(), &g.ResumeCronProjectRequestOptions{
+		PathParams: &g.ResumeCronProjectPath{ProjectID: p.ID},
+		Query:      &g.ResumeCronProjectQuery{DiscardMissed: &discardMissed},
+		Body:       &g.ResumeCronProjectBody{Actor: &actor},
+		Header:     &g.ResumeCronProjectHeaders{IfMatch: d.projectETag(t, p)},
+	}); err != nil {
+		t.Fatalf("resuming Project %s: %v", p.Name, err)
+	}
+}
+
+func (d *Daemon) projectETag(t *testing.T, p worker.Project) *string {
+	t.Helper()
+	fresh, err := d.Kata.Project(context.Background(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag := `"rev-` + strconv.FormatInt(fresh.Revision, 10) + `"`
+	return &etag
+}
+
+// PauseJob turns a job off in kata, as `kata cron job pause` does.
+func (d *Daemon) PauseJob(t *testing.T, p worker.Project, job cronjob.Job) {
+	t.Helper()
+	actor := "tester"
+	if _, err := d.Client.PauseCronJobWithResponse(context.Background(), &g.PauseCronJobRequestOptions{
+		PathParams: &g.PauseCronJobPath{ProjectID: p.ID, CronUID: job.UID},
+		Body:       &g.PauseCronJobBody{Actor: &actor},
+	}); err != nil {
+		t.Fatalf("pausing job %s: %v", job.Name, err)
+	}
+}
+
+// ResumeJob turns a job back on in kata; discardMissed drops the occurrences that came due while it was off.
+func (d *Daemon) ResumeJob(t *testing.T, p worker.Project, job cronjob.Job, discardMissed bool) {
+	t.Helper()
+	actor := "tester"
+	if _, err := d.Client.ResumeCronJobWithResponse(context.Background(), &g.ResumeCronJobRequestOptions{
+		PathParams: &g.ResumeCronJobPath{ProjectID: p.ID, CronUID: job.UID},
+		Body:       &g.ResumeCronJobBody{Actor: &actor, DiscardMissed: &discardMissed},
+	}); err != nil {
+		t.Fatalf("resuming job %s: %v", job.Name, err)
+	}
 }
 
 func (d *Daemon) PlanningDates(t *testing.T, p worker.Project, issueUID string) (scheduled, deadline time.Time) {
@@ -589,8 +662,14 @@ type Step struct {
 
 func (d *Daemon) CreateWorkflow(t *testing.T, p worker.Project, name string, steps ...Step) worker.Workflow {
 	t.Helper()
+	return d.CreateWorkflowWithOptions(t, p, name, nil, steps...)
+}
+
+// CreateWorkflowWithOptions is CreateWorkflow with the workflow's options (its typed inputs, for one).
+func (d *Daemon) CreateWorkflowWithOptions(t *testing.T, p worker.Project, name string, options map[string]any, steps ...Step) worker.Workflow {
+	t.Helper()
 	actor := "tester"
-	def := g.CronWorkflowDefinition{Version: 1, About: ptr("workflow about")}
+	def := g.CronWorkflowDefinition{Version: 1, About: ptr("workflow about"), Options: options}
 	for _, s := range steps {
 		step := g.CronWorkflowStep{Key: s.Key, Kind: "prompt", Prompt: optional(s.Prompt), After: s.After, Options: s.Options}
 		if s.Command != "" {

@@ -61,6 +61,7 @@ func TestJobsPageSaysWhetherThisMachinesWorkerRunsAndServesTheProject(t *testing
 		{"no worker", nil, "none is running on this machine"},
 		{"serving", servingWorker(), "1 of 2 slots in use"},
 		{"not served", &model.WorkerStatus{Executor: "laptop", Projects: []model.WorkerProject{{Name: "other", Admitting: true}}}, "does not serve work"},
+		{"cron paused in kata", &model.WorkerStatus{Executor: "laptop", Projects: []model.WorkerProject{{Name: "work", Admitting: true, CronPaused: "Project work's cron is paused in kata by ann: freeze"}}}, "admits nothing: Project work's cron is paused in kata by ann: freeze"},
 		{"lease held elsewhere", &model.WorkerStatus{Executor: "laptop", Projects: []model.WorkerProject{{Name: "work", Why: "its lease is held by worker desktop"}}}, "admits nothing: its lease is held by worker desktop"},
 	}
 	for _, c := range cases {

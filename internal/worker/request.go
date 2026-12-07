@@ -118,8 +118,8 @@ func (w *Worker) findJob(ctx context.Context, jobUID string) (*projectState, err
 			if w.projectNamed(p.Name) != nil {
 				continue
 			}
-			if jobs, err := w.opt.Kata.Jobs(ctx, p.ID); err == nil {
-				for _, j := range jobs {
+			if list, err := w.opt.Kata.Jobs(ctx, p.ID); err == nil {
+				for _, j := range list.Jobs {
 					if j.UID == jobUID {
 						return nil, fmt.Errorf("job %s (%s) belongs to Project %s, which this worker does not serve; list it in worker.toml to serve it", jobUID, j.Name, p.Name)
 					}
@@ -208,10 +208,16 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 	if why := w.admitsNothing(ps); why != "" {
 		return nil, false, &transientError{fmt.Errorf("Project %s admits nothing: %s", ps.cfg.Name, why)}
 	}
+	if text := w.projectPaused(ps); text != "" {
+		return nil, false, &busyError{text, false}
+	}
 	if job.Native() {
 		return nil, false, fmt.Errorf("job %q is a native job: kata's daemon delivers it, the worker never runs it", job.Name)
 	}
 	if why := otherAdapterProblem(job); why != "" {
+		return nil, false, fmt.Errorf("job %q: %s", job.Name, why)
+	}
+	if why := w.executionBlock(ps, job); why != "" {
 		return nil, false, fmt.Errorf("job %q: %s", job.Name, why)
 	}
 	d := job.Definition
@@ -315,6 +321,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 			return nil, false, err
 		}
 	}
+	inputs := d.Action.Kind != cronjob.ActionNotify && w.offersCronControls(ps) && (declaresInputs(d.Options) || workflow != nil && workflow.inputs)
 	uid := ""
 	if manual {
 		uid = newManualUID(occurrence)
@@ -346,7 +353,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 	j := &Journal{
 		Version: 1, RunUID: uid, JournalID: newJournalID(), Executor: w.opt.Config.Executor, Actor: ps.actor, Generation: generation,
 		ProjectUID: ps.project.UID, ProjectID: ps.project.ID, ProjectName: ps.project.Name,
-		JobUID: job.UID, JobName: job.Name, DefinitionEventUID: job.DefinitionEventUID, Prompt: d.Action.Prompt, IssuePolicy: issuePolicy, Notify: notify, Workflow: workflow,
+		JobUID: job.UID, JobName: job.Name, DefinitionEventUID: job.DefinitionEventUID, Prompt: d.Action.Prompt, Inputs: inputs, IssuePolicy: issuePolicy, Notify: notify, Workflow: workflow,
 		SecretRefs: d.SecretRefs, PersistentAgent: persistentAgent, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second),
 		OccurrenceKey: occurrenceKey, Occurrence: occurrence.UTC(), Manual: manual, StartCommit: startCommit, NewCommits: newCommitList,
 		Steps:     stepsFor(workflow),

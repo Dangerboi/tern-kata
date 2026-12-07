@@ -26,6 +26,10 @@ type routeState struct {
 	err      string
 	retryAt  time.Time
 	backoff  time.Duration
+	// features, controls and execution are what the daemon advertised at the last passing check.
+	features  []string
+	controls  []string
+	execution *ExecutionPolicy
 }
 
 // checkRoute confirms the Project's route. force asks for a fresh probe even when a passing one is recent (a stream
@@ -44,45 +48,60 @@ func (w *Worker) checkRoute(ctx context.Context, ps *projectState, force bool) e
 		return nil
 	}
 	w.mu.Unlock()
-	err := w.probeRoute(ctx, project, instance)
+	caps, err := w.probeRoute(ctx, project, instance)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err == nil {
-		ps.route = routeState{passedAt: now}
+		ps.route = routeState{passedAt: now, features: caps.Features, controls: caps.Controls, execution: caps.Execution}
 		return nil
 	}
 	backoff := routeBackoffStart
 	if ps.route.backoff > 0 {
 		backoff = min(ps.route.backoff*2, routeBackoffMax)
 	}
-	ps.route = routeState{passedAt: ps.route.passedAt, err: err.Error(), backoff: backoff, retryAt: now.Add(jitter(backoff/2, backoff))}
+	ps.route = routeState{passedAt: ps.route.passedAt, err: err.Error(), backoff: backoff, retryAt: now.Add(jitter(backoff/2, backoff)),
+		features: ps.route.features, controls: ps.route.controls, execution: ps.route.execution}
 	return err
 }
 
-func (w *Worker) probeRoute(ctx context.Context, project Project, instance string) error {
+func (w *Worker) probeRoute(ctx context.Context, project Project, instance string) (Capabilities, error) {
 	caps, err := w.opt.Kata.Capabilities(ctx, project.ID)
 	switch {
 	case err != nil:
-		return fmt.Errorf("the kata daemon could not be asked for its cron capabilities: %w", err)
+		return caps, fmt.Errorf("the kata daemon could not be asked for its cron capabilities: %w", err)
 	case !caps.Has("cron_v1"):
-		return errors.New("the kata daemon no longer advertises cron_v1")
+		return caps, errors.New("the kata daemon no longer advertises cron_v1")
 	case caps.ProjectUID != project.UID:
-		return fmt.Errorf("the kata daemon answers for Project %s where %s was pinned", caps.ProjectUID, project.UID)
+		return caps, fmt.Errorf("the kata daemon answers for Project %s where %s was pinned", caps.ProjectUID, project.UID)
 	}
 	if instance == "" {
-		return nil
+		return caps, nil
 	}
 	got, err := w.opt.Kata.Instance(ctx)
 	switch {
 	case err != nil:
-		return fmt.Errorf("the kata daemon could not be asked for its instance: %w", err)
+		return caps, fmt.Errorf("the kata daemon could not be asked for its instance: %w", err)
 	case got.UID != instance:
-		return fmt.Errorf("the kata daemon is instance %s where %s was pinned", got.UID, instance)
+		return caps, fmt.Errorf("the kata daemon is instance %s where %s was pinned", got.UID, instance)
 	}
-	return nil
+	return caps, nil
+}
+
+// offersCronControls reports whether the Project's daemon advertised kata v0.25's cron controls at the last route check;
+// only such a daemon has the inputs route.
+func (w *Worker) offersCronControls(ps *projectState) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(ps.route.controls) > 0
+}
+
+func (w *Worker) executionPolicy(ps *projectState) *ExecutionPolicy {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return ps.route.execution
 }
 
 func (w *Worker) routeFailing(ps *projectState) (retryAt time.Time, failing bool) {

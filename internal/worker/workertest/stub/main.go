@@ -142,7 +142,7 @@ func main() {
 		case state = <-stdin:
 		case <-time.After(time.Second):
 		}
-		line, _ := json.Marshal(map[string]any{"args": os.Args[1:], "cwd": cwd, "author": os.Getenv("KATA_AUTHOR"), "secret": os.Getenv("STUB_SECRET"), "env_secret": os.Getenv("TK_TEST_SECRET"), "prompt": prompt, "stdin": state, "resume": resume})
+		line, _ := json.Marshal(map[string]any{"args": os.Args[1:], "cwd": cwd, "author": os.Getenv("KATA_AUTHOR"), "secret": os.Getenv("STUB_SECRET"), "env_secret": os.Getenv("TK_TEST_SECRET"), "input_target": os.Getenv("KATA_INPUT_TARGET"), "prompt": prompt, "stdin": state, "resume": resume})
 		if f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			_, _ = f.Write(append(line, '\n'))
 			_ = f.Close()

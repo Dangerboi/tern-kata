@@ -38,13 +38,16 @@ const (
 const (
 	HoldAdmissionRejected = "admission_rejected"
 	HoldCreateRejected    = "create_rejected"
-	HoldSecretUnavailable = "secret_unavailable"
-	HoldLaunchUnproven    = "launch_unproven"
-	HoldInterrupted       = "interrupted"
-	HoldNoReceipt         = "no_receipt"
-	HoldGroupUnproven     = "group_unproven"
-	HoldInvalidPrompt     = "invalid_prompt"
-	HoldExecutionError    = "execution_error"
+	// HoldExecutionNotEnabled: kata refused the run with `cron_execution_not_enabled` (403): this daemon does not
+	// execute the job for this member. Held before admission; the job is set aside until the policy or definition changes.
+	HoldExecutionNotEnabled = "execution_not_enabled"
+	HoldSecretUnavailable   = "secret_unavailable"
+	HoldLaunchUnproven      = "launch_unproven"
+	HoldInterrupted         = "interrupted"
+	HoldNoReceipt           = "no_receipt"
+	HoldGroupUnproven       = "group_unproven"
+	HoldInvalidPrompt       = "invalid_prompt"
+	HoldExecutionError      = "execution_error"
 	// HoldAgentLogin and HoldAgentQuota: omp ended a turn with a provider failure that a retry cannot fix until the
 	// user logs in again (401, 403) or the usage limit resets (429). Resume continues the session afterwards.
 	HoldAgentLogin = "agent_login"
@@ -112,16 +115,22 @@ type Journal struct {
 	ProjectName string `json:"project_name"`
 
 	// The job as it was when the run was prepared; later edits never change a prepared run.
-	JobUID             string              `json:"job_uid"`
-	JobName            string              `json:"job_name"`
-	DefinitionEventUID string              `json:"definition_event_uid"`
-	Prompt             string              `json:"prompt"`
-	IssuePolicy        cronjob.IssuePolicy `json:"issue_policy"`
-	SecretRefs         map[string]string   `json:"secret_refs,omitempty"`
-	ProfileName        string              `json:"profile_name"`
-	Profile            Profile             `json:"profile"`
-	Checkout           string              `json:"checkout,omitempty"`
-	TimeoutSeconds     int64               `json:"timeout_seconds"`
+	JobUID             string `json:"job_uid"`
+	JobName            string `json:"job_name"`
+	DefinitionEventUID string `json:"definition_event_uid"`
+	Prompt             string `json:"prompt"`
+	// Inputs is set when the job or its workflow declares typed inputs: the run resolves them at launch and their
+	// values are never stored (ADR-0023).
+	Inputs bool `json:"inputs,omitempty"`
+	// Launched is set when any attempt or step first reached launching, and never cleared: a later launch is then not the
+	// run's first, and its inputs are not checked strictly again.
+	Launched       bool                `json:"launched,omitempty"`
+	IssuePolicy    cronjob.IssuePolicy `json:"issue_policy"`
+	SecretRefs     map[string]string   `json:"secret_refs,omitempty"`
+	ProfileName    string              `json:"profile_name"`
+	Profile        Profile             `json:"profile"`
+	Checkout       string              `json:"checkout,omitempty"`
+	TimeoutSeconds int64               `json:"timeout_seconds"`
 	// Notify is set for a notify job's run instead of a prompt: the inbox request it sends and nothing else.
 	Notify *NotifySpec `json:"notify,omitempty"`
 	// Workflow is set for a workflow job's run instead of a prompt: the definition as it was when the run was prepared,

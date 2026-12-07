@@ -48,6 +48,9 @@ func (w *Worker) Resume(ctx context.Context, uid, by string) (RunTransition, err
 	if why := w.admitsNothing(ps); why != "" {
 		return RunTransition{}, fmt.Errorf("run %s cannot be resumed: Project %s admits nothing: %s", uid, ps.cfg.Name, why)
 	}
+	if text := w.projectPaused(ps); text != "" {
+		return RunTransition{}, fmt.Errorf("run %s cannot be resumed: %s", uid, text)
+	}
 	issue, err := w.opt.Kata.ShowIssue(ctx, j.ProjectID, j.Issue.UID)
 	if err != nil {
 		return RunTransition{}, fmt.Errorf("run %s cannot be resumed: its Issue could not be read: %w", uid, err)

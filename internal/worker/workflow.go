@@ -33,6 +33,8 @@ type WorkflowPlan struct {
 	Name     string     `json:"name"`
 	About    string     `json:"about,omitempty"`
 	Steps    []PlanStep `json:"steps"`
+	// inputs is set when the workflow's options declare typed inputs; the journal records it as Journal.Inputs.
+	inputs bool
 }
 
 type PlanStep struct {
@@ -206,10 +208,13 @@ func (w *Worker) planWorkflow(ctx context.Context, ps *projectState, job cronjob
 	refuse := func(why string) error {
 		return fmt.Errorf("job %q runs workflow %q, which the worker does not run: %s", job.Name, wf.Name, why)
 	}
+	if why := executionProblem(w.executionPolicy(ps), job, &wf); why != "" {
+		return nil, fmt.Errorf("job %q: %s", job.Name, why)
+	}
 	if why, _ := workflowFit(w.opt.Config, ps.cfg, wf, jobProfile); why != "" {
 		return nil, refuse(why)
 	}
-	plan := &WorkflowPlan{UID: wf.UID, EventUID: wf.DefinitionEventUID, Name: wf.Name, About: wf.About}
+	plan := &WorkflowPlan{UID: wf.UID, EventUID: wf.DefinitionEventUID, Name: wf.Name, About: wf.About, inputs: declaresInputs(wf.Options)}
 	for _, s := range wf.Steps {
 		step := PlanStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Prompt: s.Prompt, After: s.After, Retries: int(s.RetryCount())}
 		step.SkipExit, _ = s.SkipExit() // workflowFit refused a value that is not an exit code
@@ -296,6 +301,15 @@ func (w *Worker) workflowStep(ctx context.Context, j *Journal) error {
 	if !j.ExpiresAt.IsZero() && !w.clock.Now().Before(j.ExpiresAt) {
 		return w.record(j.RunUID, "finished", (*Journal).timeOutWorkflow)
 	}
+	if j.Inputs && j.firstLaunch() {
+		// The run's first launch is resolved and checked before the step is marked running, so a transport failure leaves
+		// the step pending and the next pass is still a first launch.
+		values, stop, err := w.inputsFor(ctx, j, true)
+		if stop || err != nil {
+			return err
+		}
+		ctx = withInputs(ctx, values)
+	}
 	if rec.State != StepRunning {
 		j, err = w.store.Update(j.RunUID, "step-started", func(j *Journal) error {
 			r := &j.Steps[i]
@@ -310,6 +324,14 @@ func (w *Worker) workflowStep(ctx context.Context, j *Journal) error {
 			return err
 		}
 		rec = j.Steps[i]
+	}
+	if j.Inputs {
+		// With the step marked running, a failure here ends that step properly; the first launch's values are cached.
+		values, stop, err := w.inputsFor(ctx, j, false)
+		if stop || err != nil {
+			return err
+		}
+		ctx = withInputs(ctx, values)
 	}
 	plan := j.Workflow.Steps[i]
 	sp := attemptSpec{dir: filepath.Join(w.store.RunDir(j.RunUID), rec.Dir), plan: &plan, index: i, tries: rec.Tries, failure: rec.LastFailure}
@@ -463,7 +485,7 @@ func (w *Worker) runCommand(ctx context.Context, j *Journal, sp attemptSpec) err
 	out := openHeadTail(w.store.hooks, filepath.Join(sp.dir, "output.log"), commandHead, commandTail)
 	cmd := exec.Command(program, "-c", sp.task)
 	cmd.Dir = cwd
-	cmd.Env = commandEnv(os.Environ(), j, runDir, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive), envname.CaseInsensitive)
+	cmd.Env = append(commandEnv(os.Environ(), j, runDir, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive), envname.CaseInsensitive), inputEnv(inputsOf(ctx))...)
 	cmd.Stdin = nil
 	cmd.WaitDelay = 5 * time.Second
 	isolate(cmd)

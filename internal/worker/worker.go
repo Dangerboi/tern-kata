@@ -51,6 +51,8 @@ type Worker struct {
 	started time.Time
 	ready   chan struct{}
 	pid     int
+	// inputCache holds the typed input values of runs in flight by run uid, in memory only (guarded by mu).
+	inputCache map[string][]InputValue
 
 	ctx    context.Context    // set by Run; every run goroutine ends with it
 	cancel context.CancelFunc // set by Run: ends ctx, which a stop now and a finished drain do
@@ -135,6 +137,14 @@ type projectState struct {
 	// aside and warnings are the jobs the worker sets aside with their reasons, and the per-run Issue jobs that create
 	// many Issues a day, as of the last definition refresh (guarded by Worker.mu).
 	aside, warnings []JobNote
+	// projectPause is the Project's cron pause in kata and passovers each job's discard cutoff, as of the last job
+	// listing (guarded by Worker.mu); pauseSaid is the pause text the Project loop last logged (the loop's own).
+	projectPause *ProjectPause
+	passovers    map[string]Passover
+	pauseSaid    string
+	// refusedJobs are the jobs kata answered `cron_execution_not_enabled` for: each is set aside until its definition or
+	// the daemon's execution policy changes (guarded by Worker.mu).
+	refusedJobs map[string]refusedJob
 	// reports is the Project's reports folder; reportsPending counts the reports not yet in kata and reportsRefused
 	// lists the ones kata refused, as of the last delivery (guarded by Worker.mu).
 	reports        *reportStore
@@ -320,7 +330,8 @@ func (w *Worker) resolve(ctx context.Context, ps *projectState) (blocked string,
 		return reason, nil
 	}
 	w.mu.Lock()
-	ps.project, ps.instanceUID, ps.route = p, instance.UID, routeState{passedAt: w.clock.Now()}
+	ps.project, ps.instanceUID = p, instance.UID
+	ps.route = routeState{passedAt: w.clock.Now(), features: caps.Features, controls: caps.Controls, execution: caps.Execution}
 	w.mu.Unlock()
 	return "", nil
 }

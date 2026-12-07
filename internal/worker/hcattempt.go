@@ -237,7 +237,7 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 	if err != nil {
 		return w.hold(j, HoldExecutionError, err.Error())
 	}
-	env := childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive))
+	env := append(childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive)), inputEnv(inputsOf(ctx))...)
 	vars := make(map[string]string, len(env)+4)
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")

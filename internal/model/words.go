@@ -38,6 +38,12 @@ func HoldWords(code string) string {
 		return "Admission rejected"
 	case "create_rejected":
 		return "Create rejected"
+	case "inputs_unavailable":
+		return "Inputs unavailable"
+	case "invalid_inputs":
+		return "Invalid inputs"
+	case "execution_not_enabled":
+		return "Not allowed to run here"
 	case "secret_unavailable":
 		return "Secret unavailable"
 	case "occupant_changed":

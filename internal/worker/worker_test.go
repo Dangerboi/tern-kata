@@ -289,8 +289,8 @@ func TestTheSameOccurrenceIsTheSameRunBeforeAndAfterARestart(t *testing.T) {
 	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "daily", Prompt: "Do it.", Checkout: "repo"})
 	r := h.start(worker.Hooks{})
 	h.admitting(r)
-	jobs, _ := h.kata.Kata.Jobs(context.Background(), h.proj.ID)
-	job := jobs[0]
+	list, _ := h.kata.Kata.Jobs(context.Background(), h.proj.ID)
+	job := list.Jobs[0]
 	occurrence := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 
 	uid, created, err := r.w.RunOccurrence(context.Background(), "demo", job.UID, occurrence)

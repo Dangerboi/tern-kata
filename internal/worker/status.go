@@ -33,11 +33,14 @@ type Status struct {
 }
 
 type ProjectStatus struct {
-	Name        string
-	Capacity    int
-	InUse       int
-	Admitting   bool
-	Why         string // set when it admits nothing
+	Name      string
+	Capacity  int
+	InUse     int
+	Admitting bool
+	Why       string // set when it admits nothing
+	// CronPaused is the Project's cron pause in kata in words, empty when it is not paused: the worker then starts nothing
+	// in the Project until it is resumed (ADR-0023).
+	CronPaused  string `json:",omitempty"`
 	AdapterJobs int
 	NativeJobs  int
 	Following   bool
@@ -112,6 +115,7 @@ func (w *Worker) Status() Status {
 		if p.Why = w.admitsNothingLocked(ps); p.Why == "" {
 			p.Admitting = true
 		}
+		p.CronPaused = w.projectPausedLocked(ps)
 		p.Scheduled, p.Queued, p.NextRun = ps.scheduled, ps.queued, ps.nextRun
 		for _, j := range ps.jobs {
 			if j.Native() {
@@ -257,6 +261,9 @@ func (s Status) String() string {
 			}
 		} else {
 			fmt.Fprintf(&b, "Project %s: admits nothing: %s\n", p.Name, p.Why)
+		}
+		if p.CronPaused != "" {
+			fmt.Fprintf(&b, "Project %s: %s\n", p.Name, p.CronPaused)
 		}
 		for _, n := range p.Aside {
 			fmt.Fprintf(&b, "  Job %q is set aside: %s\n", n.Name, n.Text)
