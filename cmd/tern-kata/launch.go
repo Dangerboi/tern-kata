@@ -717,7 +717,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 arguments passed on as typed and its exit status as ours;
                                 -- is required. --home sets KATA_HOME; --daemon names a catalog entry
                                 (its url and allow_insecure become KATA_SERVER and KATA_ALLOW_INSECURE,
-                                a local one its home or the current one, or --socket's unix:/// address as KATA_SERVER); --server and --allow-insecure
+                                a local one its home or the current one, or --socket's unix:///
+                                address as KATA_SERVER); --server and --allow-insecure
                                 set KATA_SERVER and KATA_ALLOW_INSECURE; --trust-private-network sets
                                 KATA_TRUST_PRIVATE_NETWORK; --token-file names a private file whose
                                 token becomes KATA_AUTH_TOKEN; --auth-file sets KATA_AUTH_TOKEN_FILE;

@@ -2552,3 +2552,14 @@ func TestPreflightKeepsThePinRefusalForAnEntryWithItsOwnHomeOrWhenLocateFindsNoS
 		t.Errorf("wrapper: err %v, calls %d", err, *calls)
 	}
 }
+
+func TestLocateFailureNamesTheFirstLineOfKatasStderr(t *testing.T) {
+	err := locateFailure(&exec.ExitError{Stderr: []byte("daemon \"mine\" is stopped\nrecover it with kata daemon recover\n")})
+	if err == nil || !strings.Contains(err.Error(), `daemon "mine" is stopped`) || strings.Contains(err.Error(), "recover it") {
+		t.Errorf("err = %v", err)
+	}
+	long := locateFailure(&exec.ExitError{Stderr: []byte(strings.Repeat("x", 500))})
+	if len(long.Error()) > 300 {
+		t.Errorf("an unbounded stderr line: %d bytes", len(long.Error()))
+	}
+}

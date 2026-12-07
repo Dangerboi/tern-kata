@@ -535,8 +535,12 @@ var locateDaemon = func(ctx context.Context, env []string, name string) (network
 	if kata == "" {
 		return "", "", errors.New("kata is not on PATH")
 	}
-	if version, _ := ompext.KataCLIVersion(ctx, kata); version == "" || model.DaemonOlderThan(version, locateMinKata) {
-		return "", "", fmt.Errorf("kata %q is older than %s", version, locateMinKata)
+	version, _ := ompext.KataCLIVersion(ctx, kata)
+	if version == "" {
+		return "", "", errors.New("could not read the kata version")
+	}
+	if model.DaemonOlderThan(version, locateMinKata) {
+		return "", "", fmt.Errorf("kata %s is older than %s", version, locateMinKata)
 	}
 	ctx, cancel := context.WithTimeout(ctx, connectDeadline)
 	defer cancel()
@@ -546,16 +550,35 @@ var locateDaemon = func(ctx context.Context, env []string, name string) (network
 	consolewindow.Hide(cmd)
 	out, err := cmd.Output()
 	if err != nil {
-		return "", "", err
+		return "", "", locateFailure(err)
 	}
 	var answer struct {
 		Network string `json:"network"`
 		Address string `json:"address"`
 	}
 	if err := json.Unmarshal(out, &answer); err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("unreadable locate answer: %w", err)
+	}
+	if answer.Network == "unix" && answer.Address == "" {
+		return "", "", errors.New("kata reported a Unix socket with no address")
 	}
 	return answer.Network, answer.Address, nil
+}
+
+// locateFailure is a failed `kata daemon locate` run's error with the first line of its stderr (at most 200 bytes), which says why.
+func locateFailure(err error) error {
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return err
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+	if len(line) > 200 {
+		line = strings.ToValidUTF8(line[:200], "") + "…"
+	}
+	if line == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, line)
 }
 
 // pinRefusal is checkLocalRoute's refusal because the checkout's pin would win over KATA_HOME.

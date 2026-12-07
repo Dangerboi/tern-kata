@@ -103,6 +103,7 @@ func TestPlanAgent(t *testing.T) {
 		"missing command":        {[]string{"agent", "--as", "bot", "--"}, "no command", "", nil},
 		"stray operand":          {[]string{"agent", "--as", "bot", "omp", "--", "omp"}, "unexpected argument omp", "", nil},
 		"unknown flag":           {[]string{"agent", "--as", "bot", "--json", "--", "omp"}, "unknown flag --json", "", nil},
+		"socket without daemon":  {[]string{"agent", "--socket", "unix:///tmp/x.sock", "--", "omp"}, "--socket needs --daemon", "", nil},
 		"empty address prefix":   {[]string{"agent", "--address-prefix=", "--", "omp"}, "--address-prefix must be non-empty", "", nil},
 		"missing address prefix": {[]string{"agent", "--address-prefix", "--", "omp"}, "--address-prefix requires", "", nil},
 	} {
