@@ -392,7 +392,9 @@ func TestALaneMoveTheDaemonRefusesLeavesTheLabelsAsTheyWere(t *testing.T) {
 	}
 }
 
-func TestUndoOfALaneMoveCompletesAfterTheSecondLabelWriteFailed(t *testing.T) {
+// kata v0.25 moves the revision on a label write, so the first label write of a failed undo moves it past the one the move left:
+// a retry can no longer tell that write from someone else's and refuses.
+func TestUndoOfALaneMoveRefusesARetryAfterTheSecondLabelWriteFailed(t *testing.T) {
 	f := newUndoFixture(t)
 	uid := f.issue("On the Board")
 	f.field(uid, model.AddLabelAction, "lane:todo")
@@ -416,10 +418,7 @@ func TestUndoOfALaneMoveCompletesAfterTheSecondLabelWriteFailed(t *testing.T) {
 	if labels := f.detail(uid).Issue.Labels; !slices.Contains(labels, "lane:doing") || !slices.Contains(labels, "lane:todo") {
 		t.Fatalf("labels %v, want only the first label write applied", labels)
 	}
-	f.restores(e)
-	if labels := f.detail(uid).Issue.Labels; !slices.Contains(labels, "lane:todo") || slices.Contains(labels, "lane:doing") {
-		t.Fatalf("labels %v, want the card back in todo", labels)
-	}
+	f.refuses(uid, e, "issue changed since the Lane move")
 }
 
 func TestUndoOfALaneMoveRefusesWhenAnotherActorMovedTheCardOn(t *testing.T) {
