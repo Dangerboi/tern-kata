@@ -22,13 +22,13 @@ Those Pages act on the Pane's Project: the current Project Collection, else the 
 
 The folder is bound by its `.kata.toml` to a Project the daemon doesn't know. The message names that Project, or the alias kata matched (`Alias "…"`), and adds kata's hint. Follow the hint, or switch to the daemon that holds the Project on the Daemons Page (`Shift+D`).
 
-### Why did moving a card change a label in kata?
+### Why did moving a card claim or release my Issue?
 
-A Lane is one kata label, so `<` and `>` swap labels. Moving into No lane removes the Lane labels and keeps every other label, and a Move never enters or leaves Done. See [Moving around and moving cards](pages-and-board.md#moving-around-and-moving-cards).
+The Board's columns are kata's own: In progress is an Issue with a live claim, so `>` from Open claims it for you and `<` back to Open releases it. Moving a card out of Needs attention also clears the signals that put it there. A card moved into Done opens the Close card, and no card moves into Needs attention. See [Moving around and moving cards](pages-and-board.md#moving-around-and-moving-cards).
 
-### Does editing the Lanes in the Lanes card change my Issues?
+### What happened to the Lanes and the Lanes card?
 
-No. Saving writes the Lane list file only and never changes a label in kata. See [The Lanes card](pages-and-board.md#the-lanes-card).
+The Board now uses kata's four columns (Open, In progress, Needs attention, Done), so the Lane list, the Lanes card, `lanes.toml`, custom card order and Lane colours are gone. An existing `lanes.toml` or `tern.lanes` metadata is left where it is and no longer read; delete it when you like.
 
 ### Where does the worker's configuration live, and how do I create it?
 

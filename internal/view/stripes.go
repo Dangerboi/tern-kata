@@ -46,7 +46,7 @@ const (
 
 // ColumnFillCSS makes each column's scrolling list fill its column and scroll inside it, so the Pane has nothing to scroll and
 // the top bar stays put. Tern has no fill for a list, only a cap, and a card's body sizes to its content: the rules stretch a
-// column card's body to the height the columns row gives the card, let its scrolling lists (a Board Lane's too) take the room
+// column card's body to the height the columns row gives the card, let its scrolling lists (a Board column's too) take the room
 // left, and lift their cap.
 // shortcut: .sf-card-body and .sf-list-scroll are Tern's inner classes; switch to a Tern prop for a list that fills its column
 // if one appears.

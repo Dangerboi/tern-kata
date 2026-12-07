@@ -16,17 +16,16 @@ import (
 // benchSizes are the Collection sizes the Pane is measured at: a small Project, a busy one, and a large one.
 var benchSizes = []int{50, 500, 2000}
 
-// benchIssues is a Project of n Issues shaped like a working one: most in a Lane, some with other labels, owners (some claims expiring), deadlines and
+// benchIssues is a Project of n Issues shaped like a working one: some labelled for review or stuck, some with other labels, owners (some claims expiring), deadlines and
 // priorities, a tenth closed in the last week, and a body of a few paragraphs.
 func benchIssues(n int) []model.Issue {
-	lanes := model.DefaultLanes()
 	body := strings.Repeat("A paragraph of the Issue body, long enough to wrap in the detail column. ", 6)
 	issues := make([]model.Issue, n)
 	for i := range issues {
 		uid := fmt.Sprintf("01K%023d", i)
 		labels := []string{}
-		if i%5 != 0 {
-			labels = append(labels, lanes[i%len(lanes)])
+		if i%13 == 0 {
+			labels = append(labels, "needs-review")
 		}
 		if i%3 == 0 {
 			labels = append(labels, "bug")
@@ -40,6 +39,9 @@ func benchIssues(n int) []model.Issue {
 			ProjectName: "work", ProjectID: 7, Labels: labels, Author: "tester",
 			CreatedAt: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Minute),
 			UpdatedAt: time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC).Add(-time.Duration(i) * time.Minute),
+		}
+		if i%11 == 0 {
+			issue.Metadata = map[string]any{"work.attention": "stuck", "work.attention_msg": "waiting on a decision"}
 		}
 		if i%3 == 1 {
 			owner := "agent"
@@ -117,7 +119,7 @@ func benchPane(b testing.TB, n int, page string) driver.State {
 	s = benchFeed(b, s, model.DetailLoaded{UID: issues[0].UID, Selected: benchDetail(issues[0], links)})
 	switch page {
 	case "board":
-		s = benchFeed(b, s, key("b"), newestLanes{ProjectUID: "p"})
+		s = benchFeed(b, s, key("b"))
 	case "detail":
 		s = benchFeed(b, s, key("tab"))
 	}
@@ -127,7 +129,7 @@ func benchPane(b testing.TB, n int, page string) driver.State {
 func benchFeed(b testing.TB, s driver.State, inputs ...any) driver.State {
 	b.Helper()
 	for _, in := range inputs {
-		out := driver.Step(s, answersNewestLanesRead(s, in), now)
+		out := driver.Step(s, in, now)
 		if out.Err != nil {
 			b.Fatalf("%T: %v", in, out.Err)
 		}

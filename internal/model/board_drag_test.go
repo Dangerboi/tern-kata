@@ -13,6 +13,12 @@ func dragCard(uid string, labels ...string) model.Issue {
 		UpdatedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
 }
 
+func dragOwned(uid, owner string) model.Issue {
+	issue := dragCard(uid)
+	issue.Owner = &owner
+	return issue
+}
+
 func dragClosed(uid string, labels ...string) model.Issue {
 	issue := dragCard(uid, labels...)
 	at := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
@@ -20,8 +26,7 @@ func dragClosed(uid string, labels ...string) model.Issue {
 	return issue
 }
 
-// dragBoard is a Pane on the Board's columns layout showing issues, with the default Lanes: column 0 is No lane, 1 Needs
-// triage, 2 Needs info, and the last is Done.
+// dragBoard is a Pane on the Board's columns layout showing issues: column 0 is Open, 1 In progress, 2 Needs attention and 3 Done.
 func dragBoard(t *testing.T, issues ...model.Issue) model.Model {
 	t.Helper()
 	m, _ := model.Update(model.Model{}, model.Start{Workspace: "/repo"})
@@ -30,7 +35,6 @@ func dragBoard(t *testing.T, issues ...model.Issue) model.Model {
 	m, _ = loadFirst(m, model.ProjectLoaded{Project: project},
 		model.SnapshotLoaded{Snapshot: model.Snapshot{Issues: issues, Catalog: []model.CatalogProject{{Project: project}}}, LocalDate: "2026-10-08", TimeZone: "UTC"})
 	m, _ = model.Update(m, model.KeyMsg{Chord: "b"})
-	m, _ = model.Update(m, model.LanesLoaded{ProjectUID: "p", Request: m.LanesRequest()})
 	if !m.BoardShown() {
 		t.Fatal("the Board's columns layout is not shown")
 	}
@@ -42,9 +46,9 @@ func columnOf(m model.Model, uid string) int {
 	return col
 }
 
-func moveCmds(cmds []model.Cmd) (moves []model.MoveIssueCmd) {
+func moveCmds(cmds []model.Cmd) (moves []model.MoveBoardCardCmd) {
 	for _, cmd := range cmds {
-		if move, ok := cmd.(model.MoveIssueCmd); ok {
+		if move, ok := cmd.(model.MoveBoardCardCmd); ok {
 			moves = append(moves, move)
 		}
 	}
@@ -60,21 +64,21 @@ func noWrites(t *testing.T, cmds []model.Cmd) {
 	}
 }
 
-// dropOn is drop with the Lane key the frame drew for its column, as the view fills it in.
+// dropOn is drop with the column id the frame drew for its column, as the view fills it in.
 func dropOn(m model.Model, drop model.CardDropped) model.CardDropped {
 	if columns := m.BoardColumns(); drop.Column >= 0 && drop.Column < len(columns) {
-		drop.Lane = columns[drop.Column].Lane
+		drop.Lane = columns[drop.Column].ID
 	}
 	return drop
 }
 
 func TestDropFromAStaleFrameChangesNothing(t *testing.T) {
-	m := dragBoard(t, dragCard("a"), dragCard("b", "needs-triage"))
+	m := dragBoard(t, dragCard("a"), dragOwned("b", "dana"))
 	start := m.BoardDragGen()
 	for name, drop := range map[string]model.CardDropped{
-		"another Lane's key": {UID: "a", Column: 1, Lane: "needs-info"},
-		"no key":             {UID: "a", Column: 2},
-		"reorder":            {UID: "b", Column: 1, Lane: "needs-info", Reorder: true, Index: 0},
+		"another column's id": {UID: "a", Column: 1, Lane: "attention"},
+		"no id":               {UID: "a", Column: 1},
+		"reorder":             {UID: "b", Column: 1, Lane: "in-progress", Reorder: true, Index: 0},
 	} {
 		next, cmds := model.Update(m, drop)
 		if len(cmds) != 0 || next.Moving != "" || columnOf(next, "a") != 0 || columnOf(next, "b") != 1 {
@@ -86,39 +90,47 @@ func TestDropFromAStaleFrameChangesNothing(t *testing.T) {
 	}
 }
 
-func TestDropOnAnotherLaneMovesTheCardAtOnce(t *testing.T) {
-	m := dragBoard(t, dragCard("a", "bug", "needs-triage"))
-	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 2}))
+func TestDropOnAnotherColumnSendsTheMovePlanAndSelectsTheCard(t *testing.T) {
+	m := dragBoard(t, dragCard("a", "bug"))
+	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 1}))
 	moves := moveCmds(cmds)
 	if len(cmds) != 1 || len(moves) != 1 {
 		t.Fatalf("cmds = %#v, want one Move", cmds)
 	}
-	want := model.MoveIssueCmd{Workspace: "/repo", UID: "a", ProjectID: 7, Actor: moves[0].Actor, Add: "needs-info", Remove: []string{"needs-triage"}}
+	want := model.MoveBoardCardCmd{Workspace: "/repo", UID: "a", ProjectID: 7, Actor: moves[0].Actor, Plan: model.BoardMovePlan{Claim: true}}
 	if !reflect.DeepEqual(moves[0], want) {
 		t.Errorf("Move = %#v, want %#v", moves[0], want)
 	}
-	if got := columnOf(m, "a"); got != 2 {
-		t.Errorf("card shows in column %d, want 2 (Needs info)", got)
+	if m.Moving != "a" || m.SelectedUID != "a" {
+		t.Errorf("moving %q, selected %q, want a for both", m.Moving, m.SelectedUID)
 	}
-	if m.SelectedUID != "a" {
-		t.Errorf("selected %q, want a", m.SelectedUID)
+	if got := columnOf(m, "a"); got != 0 {
+		t.Errorf("card shows in column %d before the daemon answers, want 0 (Open)", got)
 	}
 }
 
-func TestDropOnNoLaneRemovesTheLaneLabelsOnly(t *testing.T) {
-	m := dragBoard(t, dragCard("a", "needs-triage", "bug"))
-	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 0}))
+func TestDropOnOpenReleasesAnOwnedCard(t *testing.T) {
+	m := dragBoard(t, dragOwned("a", "dana"))
+	_, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 0}))
 	moves := moveCmds(cmds)
-	if len(moves) != 1 || moves[0].Add != "" || !reflect.DeepEqual(moves[0].Remove, []string{"needs-triage"}) {
-		t.Fatalf("Moves = %#v, want one removing needs-triage and adding nothing", moves)
+	if len(moves) != 1 || !reflect.DeepEqual(moves[0].Plan, model.BoardMovePlan{Release: true}) {
+		t.Fatalf("Moves = %#v, want one releasing the card", moves)
 	}
-	if got := columnOf(m, "a"); got != 0 {
-		t.Errorf("card shows in column %d, want 0", got)
+}
+
+func TestDropOnNeedsAttentionIsRefusedWithAToast(t *testing.T) {
+	m := dragBoard(t, dragCard("a"))
+	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 2}))
+	if len(moveCmds(cmds)) != 0 {
+		t.Errorf("a card was moved into Needs attention: %#v", cmds)
+	}
+	if m.Toast == nil || m.Toast.Text != "Cards can't be moved into Needs attention." {
+		t.Errorf("toast = %+v", m.Toast)
 	}
 }
 
 func TestDropSelectsTheDraggedCard(t *testing.T) {
-	m := dragBoard(t, dragCard("a"), dragCard("b", "needs-info"))
+	m := dragBoard(t, dragCard("a"), dragCard("b"))
 	m, _ = model.Update(m, dropOn(m, model.CardDropped{UID: "b", Column: 1}))
 	if m.SelectedUID != "b" {
 		t.Errorf("selected %q, want b", m.SelectedUID)
@@ -126,50 +138,46 @@ func TestDropSelectsTheDraggedCard(t *testing.T) {
 }
 
 func TestDropOnDoneOpensTheCloseCard(t *testing.T) {
-	m := dragBoard(t, dragCard("a", "needs-triage"), dragCard("b"))
-	done := len(m.BoardColumns()) - 1
-	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "b", Column: done}))
+	m := dragBoard(t, dragOwned("a", "dana"), dragCard("b"))
+	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "b", Column: 3}))
 	if !m.CloseForm.Open || m.CloseForm.UID != "b" {
 		t.Fatalf("Close card = %+v, want open for b", m.CloseForm)
 	}
 	noWrites(t, cmds)
 	if got := columnOf(m, "b"); got != 0 {
-		t.Errorf("card shows in column %d, want it still in No lane", got)
+		t.Errorf("card shows in column %d, want it still in Open", got)
 	}
 }
 
-func TestDropOnDoneOfARefusedIssueOpensNoCloseCard(t *testing.T) {
+func TestDropOnDoneWhileDisconnectedOpensNoCloseCard(t *testing.T) {
 	m := dragBoard(t, dragCard("a"))
 	m.Stale = true
-	done := len(m.BoardColumns()) - 1
-	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: done}))
+	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 3}))
 	if m.CloseForm.Open {
 		t.Errorf("Close card opened while disconnected, as the x key would not")
 	}
 	noWrites(t, cmds)
 }
 
-func TestClosedCardDroppedOnALaneOffersReopen(t *testing.T) {
+func TestAClosedCardDroppedOnOpenIsReopened(t *testing.T) {
 	m := dragBoard(t, dragClosed("d"))
-	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "d", Column: 1}))
-	if len(moveCmds(cmds)) != 0 {
-		t.Errorf("a closed card was moved: %#v", cmds)
+	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "d", Column: 0}))
+	moves := moveCmds(cmds)
+	if len(moves) != 1 || !reflect.DeepEqual(moves[0].Plan, model.BoardMovePlan{Reopen: true}) {
+		t.Fatalf("Moves = %#v, want one reopening the card", moves)
 	}
-	if m.Toast == nil || m.Toast.Text != "d is closed." || m.Toast.Label != "Reopen" || m.Toast.Chord != "r" || m.Toast.UID != "d" {
-		t.Errorf("toast = %+v, want the Reopen toast for d", m.Toast)
-	}
-	if got := columnOf(m, "d"); got != len(m.BoardColumns())-1 {
-		t.Errorf("closed card shows in column %d, want Done", got)
+	if got := columnOf(m, "d"); got != 3 {
+		t.Errorf("closed card shows in column %d until the daemon answers, want Done", got)
 	}
 }
 
-func TestReorderAndOwnLaneDropsChangeNothing(t *testing.T) {
+func TestReorderAndOwnColumnDropsChangeNothing(t *testing.T) {
 	for name, drop := range map[string]model.CardDropped{
-		"reorder":  {UID: "a", Column: 1, Reorder: true, Index: 0},
-		"own Lane": {UID: "a", Column: 1},
+		"reorder":    {UID: "a", Column: 0, Reorder: true, Index: 0},
+		"own column": {UID: "a", Column: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := dragBoard(t, dragCard("a", "needs-triage"), dragCard("b", "needs-triage"))
+			m := dragBoard(t, dragCard("a"), dragCard("b"))
 			before := m
 			m, cmds := model.Update(m, dropOn(m, drop))
 			if len(cmds) != 0 || m.Moving != "" || m.Toast != nil || m.Notice != "" || m.CloseForm.Open {
@@ -182,32 +190,7 @@ func TestReorderAndOwnLaneDropsChangeNothing(t *testing.T) {
 	}
 }
 
-func TestDropIgnoresAnUnknownCardOrColumn(t *testing.T) {
-	m := dragBoard(t, dragCard("a"))
-	for _, drop := range []model.CardDropped{{UID: "nope", Column: 1}, {UID: "a", Column: 99}, {UID: "a", Column: -1}} {
-		next, cmds := model.Update(m, dropOn(m, drop))
-		if len(cmds) != 0 || columnOf(next, "a") != 0 {
-			t.Errorf("%+v: cmds %#v, card in column %d", drop, cmds, columnOf(next, "a"))
-		}
-	}
-}
-
-func TestDropWhileAnotherMoveIsInFlightSendsNothing(t *testing.T) {
-	m := dragBoard(t, dragCard("a"), dragCard("b"))
-	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 1}))
-	if len(moveCmds(cmds)) != 1 {
-		t.Fatalf("first drop cmds = %#v", cmds)
-	}
-	m, cmds = model.Update(m, dropOn(m, model.CardDropped{UID: "b", Column: 2}))
-	if len(cmds) != 0 {
-		t.Errorf("second drop emitted %#v", cmds)
-	}
-	if got := columnOf(m, "b"); got != 0 {
-		t.Errorf("b shows in column %d, want it left in No lane", got)
-	}
-}
-
-func TestDropWhileDisconnectedFailsLikeTheKey(t *testing.T) {
+func TestDropWhileDisconnectedIsRefusedAndWritesNothing(t *testing.T) {
 	m := dragBoard(t, dragCard("a"))
 	m.Stale = true
 	m, cmds := model.Update(m, dropOn(m, model.CardDropped{UID: "a", Column: 1}))
@@ -217,18 +200,19 @@ func TestDropWhileDisconnectedFailsLikeTheKey(t *testing.T) {
 }
 
 func TestEveryDropCountsInTheDragGeneration(t *testing.T) {
-	m := dragBoard(t, dragCard("a", "needs-triage"))
+	m := dragBoard(t, dragCard("a"))
 	start := m.BoardDragGen()
 	for i, drop := range []model.CardDropped{
-		{UID: "a", Column: 1, Reorder: true},
+		{UID: "a", Column: 0, Reorder: true},
+		{UID: "a", Column: 0},
+		{UID: "nope", Column: 1},
 		{UID: "a", Column: 1},
-		{UID: "nope", Column: 2},
-		{UID: "a", Column: 2},
 	} {
 		m, _ = model.Update(m, dropOn(m, drop))
 		if got := m.BoardDragGen(); got != start+i+1 {
 			t.Errorf("after drop %d the generation is %d, want %d", i, got, start+i+1)
 		}
+		m.Moving = ""
 	}
 }
 

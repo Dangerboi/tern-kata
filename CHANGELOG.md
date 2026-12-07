@@ -4,6 +4,25 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+#### Issues and Pages
+
+- The Board shows kata's four columns, Open, In progress, Needs attention and Done, placed by kata's own rules.
+  - An Issue is in Done when closed, else in Needs attention when it has a reason (a stuck or needs-human signal, a request for you, or the `needs-review` label), else in In progress when its owner's claim is live, else in Open.
+  - `<` and `>` (and a drag, and the card menu's Move to rows) move a card as kata's web Board does: claiming, releasing, reopening and clearing attention signals, guarded by the Issue's revision. A move to Done opens the Close card, no move goes into Needs attention, and a card another client changed meanwhile stops the move with "changed since the Board showed it" (steps already applied stay, and the message says how far it got).
+  - Done is paged by a kata v0.25 daemon: it shows the newest 30 closed Issues, says "30 of 192", and **Show 30 more** reads 30 more, up to the newest 1,000. Older daemons keep every closed Issue and the button shows more locally.
+  - Cards sort by priority, then comments, then last update, and show all their labels.
+  - The Detail's Lane fact is now a Column fact.
+- The Attention Page lists kata's reasons, in kata's groups: Stuck, Needs a human, Requests and Needs review. Reply, confirm, refute and supersede notices no longer appear there, and **C** marks an Issue handled (clearing its signals) instead of clearing one request.
+
+### Removed
+
+#### Issues and Pages
+
+- **Breaking:** Lanes are gone: the Lane list, the Lanes card (`Shift+B`), `lanes.toml` and a Project's shared `tern.lanes`, custom card order, Lane colours and the undo of a Board move. The Board uses kata's columns instead; an existing `lanes.toml` or `tern.lanes` is left where it is and is no longer read.
+- The Config Page no longer lists `lanes.toml`.
+
 ## [0.21.0] - 2026-12-07
 
 ### Added

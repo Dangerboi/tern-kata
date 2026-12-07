@@ -132,11 +132,11 @@ func (AgentAddressCleared) msg() {}
 func (m Model) messageTarget(request AttentionRequest) (AgentEntry, string) {
 	var target AgentEntry
 	found := false
-	ours := request.Slot.Kind == "" && !request.Slot.Broadcast && (request.Slot.From == m.Actor || request.Slot.From == m.MessageActor())
+	ours := !request.Slot.Broadcast && (request.Slot.From == m.Actor || request.Slot.From == m.MessageActor())
 	if ours {
 		target, found = m.newestAgentOn(request.IssueUID, func(e AgentEntry) bool { return e.Teammate == request.Slot.Teammate })
 	}
-	if !found && request.Slot.Kind == "" && !request.Slot.Broadcast && request.Slot.Teammate != "" {
+	if !found && !request.Slot.Broadcast && request.Slot.Teammate != "" {
 		remote, ok := m.newestRemoteAgentOn(request.IssueUID, func(r RemoteAgent) bool { return r.Name == request.Slot.Teammate })
 		if ok {
 			return AgentEntry{Teammate: remote.Name, Address: remote.Address}, m.remoteMessageRefusal(remote)

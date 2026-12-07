@@ -124,8 +124,8 @@ func (r Relationships) HighlightsOf(uid string) []Highlight {
 	return out
 }
 
-// showCard selects the Board card of uid, in the Lane view switching to its Lane. An Issue the Board does not draw opens in the
-// detail beside the Lane view as a jump, so Esc comes back to the card.
+// showCard selects the Board card of uid, in the Column view switching to its column. An Issue the Board does not draw opens in the
+// detail beside the Column view as a jump, so Esc comes back to the card.
 func showCard(m Model, uid string) (Model, []Cmd) {
 	if !m.OnBoard() {
 		return m, nil
@@ -152,7 +152,7 @@ func (m Model) placeCard(uid string, jump bool) Model {
 		return m.focusDetail()
 	}
 	if m.LaneViewShown() {
-		m.Board.Lane = columns[col].Lane
+		m.Board.Column = columns[col].ID
 	}
 	m.SelectedUID, m.Focus = uid, ColumnList
 	return m

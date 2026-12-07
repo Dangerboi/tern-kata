@@ -1,6 +1,8 @@
 package view
 
 import (
+	"slices"
+
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/stencil-hq/tern-sdk/go/tern/ui"
 )
@@ -19,6 +21,9 @@ type contextMenuRow struct {
 type contextMenuKeys struct {
 	mode model.Mode
 	rows []contextMenuRow
+	// moves, set for a Board card's menu, gives the columns the Issue's card may move to; the menu then has a Move to row for each of
+	// Open and In progress. Moving to Done is the Close row.
+	moves func(model.Issue) []string
 }
 
 func newMenuKeys(mode model.Mode, rows []contextMenuRow) contextMenuKeys {
@@ -99,7 +104,7 @@ func menuEntries(lines []menuLine) []ui.MenuEntry {
 // issueLines are the rows of an Issue's own menu: Reopen only for a closed Issue.
 func (k contextMenuKeys) issueLines(issue model.Issue) []menuLine {
 	closed := model.IsClosed(issue)
-	return k.lines(issue.UID, "", func(action model.Action) string {
+	lines := k.lines(issue.UID, "", func(action model.Action) string {
 		if action == model.OpenAgentCardAction {
 			// The row acts as `w`, which asks for the Issue's worktree before it refuses a closed Issue.
 			return ""
@@ -107,6 +112,26 @@ func (k contextMenuKeys) issueLines(issue model.Issue) []menuLine {
 		return model.IssueRefusal(issue, action)
 	},
 		func(action model.Action) bool { return action == model.ReopenAction && !closed })
+	if k.moves == nil {
+		return lines
+	}
+	var moves []menuLine
+	for _, column := range k.moves(issue) {
+		if column == model.ColumnOpen || column == model.ColumnInProgress {
+			moves = append(moves, menuLine{act: CardMoveClick(issue.UID, column), label: "Move to " + model.ColumnTitle(column)})
+		}
+	}
+	// The Move to rows end the group that holds Close and Reopen: before its separator.
+	at, seen := len(lines), 0
+	for i, line := range lines {
+		if line.sep {
+			if seen++; seen == 2 {
+				at = i
+				break
+			}
+		}
+	}
+	return slices.Insert(lines, at, moves...)
 }
 
 func (k contextMenuKeys) of(issue model.Issue) []ui.MenuEntry {

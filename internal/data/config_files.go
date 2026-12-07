@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	lanesFileName   = "lanes.toml"
 	filtersFileName = "filters.toml"
 )
 
@@ -34,19 +33,6 @@ func (g *Gateway) loadConfigFiles(_ context.Context, cmd model.LoadConfigFiles) 
 	enter := []model.ConfigAction{model.ConfigOpen}
 	views := NewViewsStore(folder)
 	files := []model.ConfigFile{
-		configRow(model.ConfigLanes, lanesFileName, filepath.Join(folder, lanesFileName), "Every Project uses the default Lanes", enter, func(path string) (string, error) {
-			file, err := readLanes(path)
-			if err != nil {
-				return "", err
-			}
-			n := 0
-			for _, p := range file {
-				if len(cleanLanes(p.Labels)) > 0 {
-					n++
-				}
-			}
-			return model.Count(n, "Project", "Projects") + " with a Lane list", nil
-		}),
 		configRow(model.ConfigFilters, filtersFileName, filepath.Join(folder, filtersFileName), "No Project has a default filter", enter, func(path string) (string, error) {
 			file, err := readTables[filtersFile](path)
 			if err != nil {
@@ -143,7 +129,7 @@ func agentRow(path string) model.ConfigFile {
 }
 
 // saveAgentConfig replaces agent.toml with text an agent start accepts, when the file is still the base the edit began from. The
-// write takes the config folder's lock and replaces the file atomically (through a symlink, not over it), as the Lane, filter and
+// write takes the config folder's lock and replaces the file atomically (through a symlink, not over it), as the filter and
 // view files are written. A text that does not load is refused and a changed file is model.ErrAgentConfigChanged; nothing is
 // written in either case.
 func (g *Gateway) saveAgentConfig(cmd model.SaveAgentConfig) model.AgentConfigSaved {

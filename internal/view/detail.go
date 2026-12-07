@@ -336,7 +336,7 @@ func fact(key string, value ...tern.Element) tern.Element {
 }
 
 // properties is the facts panel: Status, Priority, Owner and Labels always, an empty one as a muted dash, then the facts an Issue
-// may have (Agent, Lane, dates, Parent, Children, Work attention, Recurring, Cron jobs), and who created the Issue and when it
+// may have (Agent, Column, dates, Parent, Children, Work attention, Recurring, Cron jobs), and who created the Issue and when it
 // last changed. The facts sit in two columns, in one when the Pane is narrow. The panel is laid out with Tern's own rows and
 // columns only; the style sheet adds a surface and a radius and never changes the layout.
 func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
@@ -359,15 +359,15 @@ func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
 	if len(issue.Labels) > 0 {
 		chips := make(tern.Nodes, len(issue.Labels))
 		for i, name := range issue.Labels {
-			chips[i] = labelChip(name, m.LaneList())
+			chips[i] = labelChip(name)
 		}
 		left = append(left, fact("Labels", ui.Row{Common: ui.Common{Key: "v"}, Gap: ui.GapSM, Wrap: true, Children: chips}))
 	} else {
 		left = append(left, fact("Labels", none()))
 	}
-	if lane := model.LaneOf(*issue, m.LaneList()); lane != model.LaneNone && lane != model.LaneDone {
-		// the Lane in its Board colour, as its label chip above it is
-		left = append(left, fact("Lane", ui.Badge{Common: ui.Common{Key: "v", Tone: laneTone(m.LaneList(), lane)}, Text: model.LaneTitle(lane)}))
+	if column := model.ColumnFor(*issue, m.BoardNow(), m.BoardViewer()); column == model.ColumnInProgress || column == model.ColumnAttention {
+		// the Board column the Issue sits in, in its colour
+		left = append(left, fact("Column", ui.Badge{Common: ui.Common{Key: "v", Tone: columnTone(column)}, Text: model.ColumnTitle(column)}))
 	}
 	scheduled, deadline := model.IssueDates(*issue)
 	// Dates are facts here, not warnings: the Board and list badges carry the urgency.

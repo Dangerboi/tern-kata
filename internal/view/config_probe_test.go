@@ -26,7 +26,7 @@ func configRows(t *testing.T, probe string) shown {
 		}
 	}
 	m = apply(m, model.ConfigFilesLoaded{Request: load.Request, Folder: "/cfg", Files: []model.ConfigFile{
-		{Key: model.ConfigLanes, Title: "Lanes", Summary: "Lane settings"},
+		{Key: model.ConfigFilters, Title: "Filters", Summary: "Filter settings"},
 		{Key: model.ConfigDocbank, Title: "Docbank", Summary: "On this machine"},
 	}})
 	if probe != "" {

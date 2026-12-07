@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	g "go.kenn.io/kata/pkg/client/generated"
-	"slices"
 	"strconv"
 )
 
@@ -119,101 +118,6 @@ func (c *Client) removeLink(ctx context.Context, projectID int64, uid, actor str
 		return issueWrite{}, e
 	}
 	return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
-}
-
-// movePartial says kata answered some label as already applied: someone else made that change, so the Move is not wholly its
-// own and undo refuses. changed has an entry per label request kata answered, true when the answer recorded the change; a request
-// that failed or was never sent is the Move's own failure and has none.
-func movePartial(changed []bool) bool {
-	return slices.Contains(changed, false)
-}
-
-func (c *Client) move(ctx context.Context, cmd model.MoveIssueCmd) (added, removed []string, changed []bool, last issueWrite, err error) {
-	write := model.WriteField{Workspace: cmd.Workspace, UID: cmd.UID, ProjectID: cmd.ProjectID, Actor: cmd.Actor}
-	step := func(action model.Action, label string) bool {
-		write.Action, write.Value = action, label
-		res, e := c.writeField(ctx, write)
-		if e != nil {
-			err = e
-			return false
-		}
-		changed = append(changed, res.Changed)
-		if res.Changed {
-			last = res
-			if action == model.AddLabelAction {
-				added = append(added, label)
-			} else {
-				removed = append(removed, label)
-			}
-		}
-		return true
-	}
-	if cmd.Add != "" && !step(model.AddLabelAction, cmd.Add) {
-		return
-	}
-	for _, label := range cmd.Remove {
-		if !step(model.RemoveLabelAction, label) {
-			return
-		}
-	}
-	return
-}
-
-func (c *Client) MoveRecorded(ctx context.Context, cmd model.MoveIssueCmd) (model.WriteRecord, error) {
-	done := c.recorder(ctx, model.UndoLaneMove, cmd.ProjectID, cmd.UID, cmd.Actor)
-	if c.updatesLabels() {
-		return c.moveAtomic(ctx, cmd, done)
-	}
-	added, removed, changed, last, err := c.move(ctx, cmd)
-	return done(last, ambiguousWrite(err), func(entry *model.UndoEntry) {
-		entry.Added, entry.Removed = added, removed
-		entry.Partial = movePartial(changed)
-		after := slices.Clone(entry.Labels)
-		for _, l := range added {
-			if !slices.Contains(after, l) {
-				after = append(after, l)
-			}
-		}
-		after = slices.DeleteFunc(after, func(l string) bool { return slices.Contains(removed, l) })
-		// The write answers carry no labels: read the Issue after the move so a label another actor added since the pre-move read
-		// is kept. A read that does not show the move's own result (a rival changed the Lane since the last write) is not the
-		// move's outcome, so the derived set stands and undo refuses.
-		now, e := c.showIssue(ctx, cmd.ProjectID, cmd.UID)
-		if e != nil {
-			// No read, so no verified set: the derived one could hold a label a rival changed since the pre-move read and make a
-			// legitimate undo refuse. Without a set, undo checks the labels the move itself added and removed.
-			entry.Labels = nil
-			return
-		}
-		if now.Issue.UID == entry.UID && now.Issue.ProjectID == cmd.ProjectID &&
-			!slices.ContainsFunc(added, func(l string) bool { return !slices.Contains(now.Issue.Labels, l) }) &&
-			!slices.ContainsFunc(removed, func(l string) bool { return slices.Contains(now.Issue.Labels, l) }) {
-			after = now.Issue.Labels
-		}
-		entry.Labels = append([]string{}, after...)
-	}), daemonError(err)
-}
-
-// moveAtomic is a Move as one label request: the Issue ends with every label change or none. What it added and removed is what
-// kata's answer records for this request, not a comparison of the labels before the write with the labels after it, which would
-// also count a label another actor changed between the read and the write.
-func (c *Client) moveAtomic(ctx context.Context, cmd model.MoveIssueCmd, done func(issueWrite, bool, ...func(*model.UndoEntry)) model.WriteRecord) (model.WriteRecord, error) {
-	var add []string
-	if cmd.Add != "" {
-		add = []string{cmd.Add}
-	}
-	res, change, err := c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, add, cmd.Remove)
-	return done(res, ambiguousWrite(err), func(entry *model.UndoEntry) {
-		entry.Added, entry.Removed = change.Added, change.Removed
-		entry.Partial = movePartial(atomicSteps(add, change.Added, cmd.Remove, change.Removed))
-		entry.Labels = slices.Clone(change.Labels)
-	}), daemonError(err)
-}
-
-// atomicSteps reads one answered label request as a step per label it asked for: true when kata's answer recorded that label's
-// change. The request applies fully or not at all, so every label has a step.
-func atomicSteps(add, added, remove, removed []string) []bool {
-	return append(membership(add, added), membership(remove, removed)...)
 }
 
 func (c *Client) FieldLabels(ctx context.Context, cmd model.LoadFieldLabels) (model.FieldLabelsLoaded, error) {

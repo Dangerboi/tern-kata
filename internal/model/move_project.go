@@ -10,7 +10,7 @@ import (
 // Projects without the Issue's own and the archived ones; Enter on one asks kata for a dry run, which kata checks and answers
 // without changing anything, and Enter again moves. kata assigns the new short id only when it really moves, so the preview
 // names the Project and not the id. kata moves an Issue with its descendants unless the card's "Only this Issue" switch is on,
-// and the preview names the descendants that move. (The Lane Move of a card is a different thing: see Move in the glossary.)
+// and the preview names the descendants that move. (The Move of a Board card between columns is a different thing: see Move in the glossary.)
 
 const (
 	ModeMoveProject Mode = "move-project"

@@ -45,18 +45,6 @@ func TestFieldCardRefusesWithAMessageWhenTheDaemonDropsMidEdit(t *testing.T) {
 	}
 }
 
-func TestLanesCardRefusesToShareWhileTheDaemonIsGone(t *testing.T) {
-	m, _ := loadFirst(model.Model{Cols: 160, Workspace: "/repo"}, model.ProjectLoaded{Project: model.Project{UID: "p", Name: "work"}}, model.SnapshotLoaded{})
-	m, _ = clickPress(m, "b")
-	m, _ = model.Update(m, model.LanesLoaded{ProjectUID: "p", Request: m.LanesRequest(), Lanes: []string{"triage"}, Shared: true, ProjectID: 7, Revision: 4})
-	m, _ = clickPress(m, "shift+b")
-	m.Stale = true
-	m, cmds := clickPress(m, "enter")
-	if len(cmds) != 0 || m.LanesForm.Saving || m.LanesForm.Err == nil || !strings.HasPrefix(m.LanesForm.Err.Error(), "Cannot ") {
-		t.Fatalf("cmds %#v saving %v err %v", cmds, m.LanesForm.Saving, m.LanesForm.Err)
-	}
-}
-
 func TestLateLabelLoadKeepsTheCardsError(t *testing.T) {
 	m := model.Model{SelectedUID: "i", Issues: []model.Issue{{UID: "i"}}, Create: model.CreateState{Open: true}}
 	m.Create.Err = errors.New("Title is required.")

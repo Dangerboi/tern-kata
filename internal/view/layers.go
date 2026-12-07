@@ -32,7 +32,6 @@ var layerDraws = map[model.Card]func(model.Model, time.Time) tern.Element{
 	model.CardJob:             func(m model.Model, now time.Time) tern.Element { return jobLayer(m, now) },
 	model.CardBackfill:        func(m model.Model, _ time.Time) tern.Element { return backfillLayer(m) },
 	model.CardProject:         func(m model.Model, _ time.Time) tern.Element { return projectLayer(m) },
-	model.CardLanes:           func(m model.Model, _ time.Time) tern.Element { return lanesLayer(m) },
 	model.CardWorker:          func(m model.Model, _ time.Time) tern.Element { return workerLayer(m) },
 	model.CardEmbeddings:      func(m model.Model, _ time.Time) tern.Element { return embeddingsLayer(m) },
 	model.CardAttachmentCopy:  func(m model.Model, _ time.Time) tern.Element { return attachmentCopyLayer(m) },

@@ -35,7 +35,6 @@ func cardOpeners() map[model.Card]func(*testing.T) driver.State {
 		model.CardRecurrence:      popupOpener("Recurrence"),
 		model.CardJob:             popupOpener("Job"),
 		model.CardProject:         popupOpener("New Project"),
-		model.CardLanes:           popupOpener("Lanes"),
 		model.CardFilter:          popupOpener("Filter form"),
 		model.CardView:            popupOpener("View"),
 		model.CardPicker:          popupOpener("Menu"),

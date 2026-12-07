@@ -29,7 +29,8 @@ func menuOf(t *testing.T, nodes shown, id string) []menuRow {
 			continue // a separator
 		}
 		row := menuRow{Label: fields["label"].(string), ID: fields["id"].(string)}
-		for _, key := range fields["keys"].([]any) {
+		keys, _ := fields["keys"].([]any) // a Move to row has no key
+		for _, key := range keys {
 			row.Keys = append(row.Keys, key.(string))
 		}
 		if reason, ok := fields["disabled"].(string); ok {
@@ -88,7 +89,7 @@ func TestIssueRowMenuListsTheKeysActionsAndDisablesWhatCannotRun(t *testing.T) {
 	}
 }
 
-func TestBoardCardAndLaneRowMenusPressTheirModesKeys(t *testing.T) {
+func TestBoardCardAndColumnRowMenusPressTheirModesKeys(t *testing.T) {
 	wide := apply(model.Model{},
 		model.Start{Workspace: "/repo"},
 		model.ResizeMsg{Cols: 160},
@@ -97,12 +98,14 @@ func TestBoardCardAndLaneRowMenusPressTheirModesKeys(t *testing.T) {
 	)
 	board := render(t, wide)
 	card := menuOf(t, board, "main.columns.list.board.lane0.cards."+alpha.UID)
-	if len(card) != 9 || card[0].Label != "Open" || card[0].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "enter") || card[6].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "shift+m") {
+	if len(card) != 10 || card[0].Label != "Open" || card[0].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "enter") ||
+		card[2].Label != "Move to In progress" || card[2].ID != view.CardMoveClick(alpha.UID, model.ColumnInProgress) ||
+		card[7].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "shift+m") {
 		t.Errorf("Board card menu: %+v", card)
 	}
 	lane := apply(wide, model.KeyMsg{Chord: "enter"})
 	rows := menuOf(t, render(t, lane), view.IssueID(alpha.UID))
 	if len(rows) != 9 || rows[0].ID != view.ContextMenuPickClick(alpha.UID, model.ModeLane, "", "enter") || rows[1].Label != "Close…" {
-		t.Errorf("Lane row menu: %+v", rows)
+		t.Errorf("Column view row menu: %+v", rows)
 	}
 }

@@ -1,4 +1,4 @@
-# A right-click on an Issue row, a Lane row and a Board card opens a menu of the Issue's keys; choosing a row selects that Issue,
+# A right-click on an Issue row, a Column view row and a Board card opens a menu of the Issue's keys; choosing a row selects that Issue,
 # then does what its key does (here x, the Close card). The menu is drawn in the page, so a row is chosen by a click on it. Own Issues; they stay open.
 cm_dir="$tmp/workspace"
 kata --workspace "$cm_dir" create "Smoke menu first" --json >"$tmp/cm-first.json"
@@ -36,7 +36,7 @@ cm_selected "$(cm_card "$cm_first")"
 cm_pick "$(cm_card "$cm_second")"
 cm_selected "$(cm_card "$cm_second")"
 
-# The Lane view's row.
+# The Column view row.
 ctl key Enter
 expect_tree "[data-id='main.columns.list.lane']" '.ok and .count == 1'
 ctl click "$(cm_row "$cm_first")"

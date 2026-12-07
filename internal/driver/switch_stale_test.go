@@ -46,7 +46,7 @@ func TestTheProjectOfADaemonSwitchedAwayFromIsDropped(t *testing.T) {
 }
 
 func TestAClearStartedOnADaemonSwitchedAwayFromTouchesNothing(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	clear := askedClear(step(t, s, key("c")).Cmds)[0]
 	out := switchedAnswer(t, step(t, s, key("c")).State)
 	reloaded := step(t, out.State, model.ProjectLoaded{Project: model.Project{ID: 7, UID: "p", Name: "work"}, Connection: out.State.Model.Connection})

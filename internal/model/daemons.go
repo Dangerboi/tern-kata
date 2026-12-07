@@ -156,7 +156,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m = m.leavePage()
 	m.Create, m.pending, m.etag, m.etagQuery = CreateState{}, "", "", SnapshotQuery{}
 	m.CloseForm, m.DatesForm, m.RecurrenceForm, m.JobForm, m.Backfill = CloseFormState{}, DatesFormState{}, RecurrenceFormState{}, JobFormState{}, BackfillState{}
-	m.FieldForm, m.MoveProject, m.afterMove, m.Moving = FieldFormState{}, MoveProjectState{}, nil, ""
+	m.FieldForm, m.MoveProject, m.afterMove, m.Moving, m.moveAnswered = FieldFormState{}, MoveProjectState{}, nil, "", false
 	m.DeleteForm, m.TokenForm, m.RevokeCard, m.AgentCard, m.AgentMessage = DeleteFormState{}, TokenFormState{}, RevokeState{}, AgentCardState{}, AgentMessageState{}
 	m.DaemonForm, m.DaemonRemove = DaemonFormState{}, DaemonRemoveState{}
 	m.Embeddings, m.EmbeddingsCard = m.Embeddings.forDaemon(), EmbeddingsCardState{}
@@ -169,13 +169,13 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m.Snapshot, m.Relationships, m.Issues, m.SelectedUID, m.Groups, m.ExpandedUIDs = Snapshot{}, nil, nil, "", nil, nil
 	m.Loading, m.Err = true, nil
 	m.Collection, m.Collections, m.CollectionCursor, m.SidebarLevel = InboxCollection(), nil, 0, MenuViews
-	m.Picker, m.ProjectForm, m.LanesForm = PickerState{}, ProjectFormState{}, LanesFormState{}
+	m.Picker, m.ProjectForm = PickerState{}, ProjectFormState{}
 	m.ViewForm, m.ActiveView, m.Views.Deleting = ViewFormState{}, ActiveView{}, "" // views.toml is the machine's, not the daemon's
 	m.Focus, m.HelpOpen, m.EditorUID = ColumnList, false, ""
 	m.Filters, m.DefaultFilters, m.Search, m.IDSearch, m.FilterForm = Filters{}, Filters{}, SearchState{}, IDSearch{}, FilterFormState{}
 	m = m.withoutRanked()
 	m.IssueDetail = m.IssueDetail.cleared()
-	m.Board = BoardState{reads: m.Board.reads.Discarded()}
+	m.Board = BoardState{}
 	for _, def := range pageDefs {
 		if def.reset != nil {
 			m = def.reset(m, "")

@@ -121,7 +121,7 @@ func updateLive(m Model, msg Msg) (Model, []Cmd) {
 		}
 		if attentionChangesTheCount(msg.Type) {
 			var counted []Cmd
-			m, counted = askAttention(m)
+			m, counted = askAttentionCount(m)
 			asked = append(asked, counted...)
 		}
 		if msg.Type == "sync.reset_required" {
@@ -131,11 +131,6 @@ func updateLive(m Model, msg Msg) (Model, []Cmd) {
 			m.Refreshing = false
 			m, more := snapshotChanged(m)
 			return m, append(asked, more...)
-		}
-		if msg.Type == "project.metadata_updated" || msg.Type == OversizedEvent { // it may be the Project's shared Lane list, even when the snapshot covers the event
-			var lanes []Cmd
-			m, lanes = m.lanesRefresh()
-			asked = append(asked, lanes...)
 		}
 		if msg.ID <= m.Cursor {
 			return m, asked

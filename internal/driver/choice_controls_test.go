@@ -15,7 +15,6 @@ func TestChoiceFieldsDrawTheirControl(t *testing.T) {
 	want := map[string][]model.Field{
 		"Recurrence": {model.RecurrenceFrequency, model.RecurrenceEnds},
 		"Job":        {model.JobFieldKind, model.JobFieldTrigger, model.JobFieldCatchup, model.JobFieldEnabled},
-		"Lanes":      {model.LanesShare},
 		"Worker":     {model.WorkerFieldTrust},
 		"Filter":     {model.FilterProject, model.FilterStatus, model.FilterRelationship},
 		"View":       {model.ViewBase, model.FilterProject, model.FilterStatus, model.FilterRelationship},
@@ -81,15 +80,16 @@ func TestControlEventsSetTheChoice(t *testing.T) {
 		}
 	})
 	t.Run("tab pick", func(t *testing.T) {
-		c := cards["Lanes"]
+		c := cards["Filter"]
 		s := c.open(t)
-		out := step(t, s, &tern.Select{ID: node(c, model.LanesShare), Item: "1"})
-		if !out.State.Model.LanesForm.Share {
-			t.Fatal("the Project tab did not set Save to")
+		before := s.Model.FilterForm.Values.Status
+		out := step(t, s, &tern.Select{ID: node(c, model.FilterStatus), Item: "1"})
+		if got := out.State.Model.FilterForm.Values.Status; got == before || got == "" {
+			t.Fatalf("status = %q after the second tab, want it changed from %q", got, before)
 		}
-		out = step(t, out.State, &tern.Select{ID: node(c, model.LanesShare), Item: "0"})
-		if out.State.Model.LanesForm.Share {
-			t.Fatal("the This machine tab did not set Save to")
+		out = step(t, out.State, &tern.Select{ID: node(c, model.FilterStatus), Item: "0"})
+		if got := out.State.Model.FilterForm.Values.Status; got != before {
+			t.Fatalf("status = %q after the first tab, want %q", got, before)
 		}
 	})
 	t.Run("switch flip", func(t *testing.T) {

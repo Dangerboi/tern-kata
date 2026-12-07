@@ -34,16 +34,16 @@ func TestTheBoardReadsWithoutTheStatusFilterAndTheIssuesPageWithIt(t *testing.T)
 	if got := out.State.Model.Filters.Status; got != "open" {
 		t.Errorf("the status filter is %q on the Board, want it kept", got)
 	}
-	board := feed(t, out.State, newestLanes{ProjectUID: "p"}).State
+	board := feed(t, out.State).State
 	board = step(t, board, model.SnapshotLoaded{Request: read.Request, Query: read.Query, Snapshot: model.Snapshot{Issues: []model.Issue{boardCard("a"), closed}}, LocalDate: boardToday, TimeZone: "UTC"}).State
-	wantLane(t, board, 6, "Done", "done1")
+	wantLane(t, board, 3, "Done", "done1")
 
 	lane := feed(t, board, key("right"), key("enter")).State
 	if !lane.Model.OnBoard() || lane.Model.Board.Mode != model.BoardLane {
-		t.Fatalf("not in the Lane view")
+		t.Fatalf("not in the Column view")
 	}
 	if q := lane.Model.SnapshotQuery(); q.Status != nil {
-		t.Errorf("the Lane view's query carries status %v", q.Status)
+		t.Errorf("the Column view's query carries status %v", q.Status)
 	}
 
 	back := step(t, board, key("b"))
@@ -56,7 +56,7 @@ func boardFilterCard(t *testing.T) driver.State {
 	t.Helper()
 	out := step(t, statusDefaultPane(t, boardCard("a")), key("b"))
 	loaded, _ := snapshotFor(out.Cmds, boardCard("a"))
-	return feed(t, out.State, loaded, newestLanes{ProjectUID: "p"}, key("f")).State
+	return feed(t, out.State, loaded, key("f")).State
 }
 
 func drawsStatusRow(t *testing.T, s driver.State) bool {
@@ -101,7 +101,7 @@ func TestTheBoardsFilterCardHasNoStatusRowButKeepsTheValue(t *testing.T) {
 }
 
 func TestTheBoardsFilterLineOmitsStatusAndKeepsDefault(t *testing.T) {
-	board := feed(t, statusDefaultPane(t, boardCard("a")), key("b"), newestLanes{ProjectUID: "p"}).State
+	board := feed(t, statusDefaultPane(t, boardCard("a")), key("b")).State
 	if got := filterLineText(t, board); strings.Contains(got, "Status") {
 		t.Errorf("the Board's filter line = %q, want no status", got)
 	}
@@ -118,9 +118,9 @@ func TestTheBoardsFilterLineOmitsStatusAndKeepsDefault(t *testing.T) {
 }
 
 func TestSDoesNothingOnTheBoardAndIsNotInItsFooter(t *testing.T) {
-	board := feed(t, statusDefaultPane(t, boardCard("a", "needs-triage")), key("b"), newestLanes{ProjectUID: "p"}).State
+	board := feed(t, statusDefaultPane(t, boardCard("a")), key("b")).State
 	lane := feed(t, board, key("right"), key("enter")).State
-	for name, s := range map[string]driver.State{"Board": board, "Lane view": lane} {
+	for name, s := range map[string]driver.State{"Board": board, "Column view": lane} {
 		out := step(t, s, key("s"))
 		if out.State.Model.Filters != s.Model.Filters || readsSnapshot(out) {
 			t.Errorf("%s: s changed filters to %#v or read", name, out.State.Model.Filters)

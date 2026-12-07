@@ -151,7 +151,7 @@ func init() {
 			moves:  pageMoves{mode: ModeWorkflows, noun: "workflow", move: moveWorkflow, sheet: [6]sheetLine{{sheetWorkflows, 1, "Go to the next workflow"}, {sheetWorkflows, 2, "Go to the previous workflow"}}},
 			keymap: []keySegment{pageMoveActions, rowsOf(workflowActions())}},
 		{page: PageBoard, id: "board", label: "Board", chord: "5", action: ShowBoardPage, needs: "Board", second: SecondIssueDetail, enter: enterBoard, clear: clearBoard,
-			mode: boardMode, update: updateBoard, moves: issueMoves(ModeLane),
+			mode: boardMode, moves: issueMoves(ModeLane),
 			keymap: []keySegment{pageMoveActions, rowsOf(listRows)}},
 		{page: PageAttention, id: "attention", label: "Attention", chord: "6", action: ShowAttentionPage, also: keys("shift+t", "⇧T"), second: SecondInspector, enter: askAttention,
 			mode: func(Model) Mode { return ModeAttention }, update: updateAttention, list: ListNodeAttention,

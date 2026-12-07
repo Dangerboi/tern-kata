@@ -263,7 +263,7 @@ func TestWithoutDocbankTableRefusesACutThatChangesAnythingElse(t *testing.T) {
 func TestConfigFilesDocbankRowOffersTheSwitchOnlyInTheOldPinnedForm(t *testing.T) {
 	f := newDocbankSwitchFixture(t, pinnedKataConfig, "exit 0\n")
 	row := func() model.ConfigFile {
-		return as[model.ConfigFilesLoaded](t, run(t, f.g, model.LoadConfigFiles{Request: 1})).Files[6]
+		return as[model.ConfigFilesLoaded](t, run(t, f.g, model.LoadConfigFiles{Request: 1})).Files[5]
 	}
 	if r := row(); r.Key != model.ConfigDocbank || !r.Has(model.ConfigSwitchDocbank) {
 		t.Errorf("pinned row %+v lacks the switch", r)

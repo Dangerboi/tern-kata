@@ -73,7 +73,7 @@ func ScrollTarget(m model.Model, c model.Column) string {
 		return node.id
 	}
 	if m.BoardShown() {
-		// Each Lane scrolls inside its own column; the Board has no one list node.
+		// Each column scrolls inside its own column; the Board has no one list node.
 		return ""
 	}
 	return IssueListID

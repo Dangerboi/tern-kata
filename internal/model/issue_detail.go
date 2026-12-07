@@ -28,7 +28,7 @@ type IssueDetail struct {
 	// recurrenceWanted is the Issue whose recurrence `O` waits for: the detail loads even while hidden, and the Recurrence card
 	// opens once the loaded detail has it.
 	recurrenceWanted string
-	// follow is a ticket of another Project being followed: it waits for that Project's snapshot (and Lane list on the Board).
+	// follow is a ticket of another Project being followed: it waits for that Project's snapshot .
 	follow *followState
 	// listJump keeps the jump history alive while the list has focus, as on the Board after a follow lands on a card.
 	listJump bool
@@ -46,7 +46,7 @@ func (d IssueDetail) OpenedIssueUID() string            { return d.openedUID }
 func (d IssueDetail) OpenIssueRef() string              { return d.openRef }
 
 func updateWithDetail(m Model, msg Msg) (Model, []Cmd) {
-	shown, tab, landing, boardWasOn := m.DetailIssueUID(), m.tab, m.landing, m.OnBoard()
+	shown, tab, landing := m.DetailIssueUID(), m.tab, m.landing
 	m, cmds := update(m, msg)
 	if _, ok := msg.(StreamEvent); ok {
 		switch {
@@ -62,8 +62,6 @@ func updateWithDetail(m Model, msg Msg) (Model, []Cmd) {
 	cmds = append(cmds, flowRuns...)
 	m, reading := m.settleWorkflowReading()
 	cmds = append(cmds, reading...)
-	m, load := m.lanesLoad(boardWasOn)
-	cmds = append(cmds, load...)
 	m, jobs := m.settleJobs()
 	cmds = append(cmds, jobs...)
 	m, runs := m.settleRuns()
@@ -328,7 +326,7 @@ func (m Model) jumpWithin(uid string, landing *jumpEntry) Model {
 }
 
 // jumpBack returns to the Issue, tab and row the last jump came from; a jump across Projects returns to its Project, Page,
-// Lane view and focus too, and reads that Project's snapshot.
+// Column view and focus too, and reads that Project's snapshot.
 func (m Model) jumpBack() (Model, []Cmd, bool) {
 	if len(m.back) == 0 {
 		return m, nil, false

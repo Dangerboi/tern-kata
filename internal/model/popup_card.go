@@ -45,7 +45,6 @@ const (
 	CardJob
 	CardBackfill
 	CardProject
-	CardLanes
 	CardWorker
 	CardFilter
 	CardPicker
@@ -460,14 +459,6 @@ func buildCards() []cardEntry {
 				}
 				return m
 			},
-		},
-		{
-			card: CardLanes, name: "lanes",
-			modes: []Mode{ModeLanesForm},
-			key:   updateLanesFormKey, cancel: LanesCancel,
-			table:   &lanesTable,
-			editing: []fieldEditing{{mode: ModeLanesForm, actions: []Action{NextField, PreviousField, NextChoice, PreviousChoice, DeleteInput, ClearInput}}},
-			choices: lanesChoiceSet,
 		},
 		{
 			card: CardWorker, name: "worker", open: func(m Model) bool { return m.WorkerCard.Open },

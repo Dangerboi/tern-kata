@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -189,5 +190,26 @@ func TestUpdateTablesOfAFileThatKeepsChangingIsRefusedWithAReason(t *testing.T) 
 	})
 	if err == nil || !strings.Contains(err.Error(), "kept changing") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestASaveThatCannotCompleteLeavesTheDefaultFilterFileAsItWas(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user cannot write to")
+	}
+	f := newConfigFixture(t)
+	filters := f.write(t, "filters.toml", "[\"p\"]\nname = \"old\"\nstatus = \"open\"\n")
+	if err := os.Chmod(f.folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.folder, 0o755) })
+	if saved := f.saveFilters(t, "p", "new", model.Filters{Status: "closed"}); saved.Err == nil {
+		t.Fatal("the save of the default filter succeeded in a folder that cannot be written")
+	}
+	if raw, _ := os.ReadFile(filters); string(raw) != "[\"p\"]\nname = \"old\"\nstatus = \"open\"\n" {
+		t.Errorf("%s holds %q", filters, raw)
+	}
+	if left, _ := os.ReadDir(f.folder); len(left) != 1 {
+		t.Errorf("stray files %v", left)
 	}
 }

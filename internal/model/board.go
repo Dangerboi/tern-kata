@@ -5,13 +5,18 @@ import (
 	"time"
 )
 
-// The Board Page shows one Project's Issues in Lanes. The Board holds the screen's list column and hides the
-// detail column, so the snapshot read carries no selected detail while it is shown. The Lane view is one Lane as the list's
-// rows beside the detail column.
+// The Board Page shows one Project's Issues in kata's four columns: Open, In progress, Needs attention and Done. The Board holds
+// the screen's list column and hides the detail column, so the snapshot read carries no selected detail while it is shown. The
+// Column view is one column as the list's rows beside the detail column.
 
 const (
-	DefaultDoneDays  = 14
-	DefaultDoneCards = 20
+	// DefaultDoneLimit is how many closed Issues the Done column starts with and grows by; MaxDoneLimit is the most the daemon
+	// keeps for one read.
+	DefaultDoneLimit = 30
+	MaxDoneLimit     = 1000
+
+	// closedLimitFloor is the first kata that pages the closed Issues of a snapshot (closed_limit, closed_total).
+	closedLimitFloor = "v0.25.0"
 )
 
 type BoardMode uint8
@@ -25,41 +30,12 @@ const (
 // Board Page is current; every way off the Board Page resets it to BoardColumns.
 type BoardState struct {
 	Mode BoardMode
-	// Lanes is the Project's Lane list; empty means the default.
-	Lanes []string
-	// DoneDays and DoneCards are the Project's own Done limits; zero means the default.
-	DoneDays, DoneCards int
-	// Shared says Lanes and the limits are the Project's shared list (its tern.lanes metadata), not the Lane list file's.
-	Shared bool
-	Lane   string
+	// Column is the column the Column view shows.
+	Column string
+	// DoneLimit is how many closed Issues the Done column holds; zero means DefaultDoneLimit.
+	DoneLimit int
 	// dragGen counts the cards dropped on the Board; see BoardDragGen.
 	dragGen int
-	// order is the Lanes' custom card orders as the Board shows them: stored with every change still pending laid over it; see
-	// LaneOrderCustom. stored is the orders as the last Lane list read or answer from the store gave them. pending are the
-	// changes not yet answered, oldest first, across Projects: a Project switch keeps them, so the oldest of each Project is out
-	// and the rest wait; order shows only the current Project's. pruneFailed is, by Lane, the prune that failed and is not sent again.
-	order, stored LaneOrders
-	pending       []SaveLaneOrder
-	pruneFailed   map[string]string
-	// fileErr is why the Lane list file could not be read; while it is set the file is never overwritten.
-	fileErr error
-	// projectID and revision are the Project as read with the list, which a shared write needs; projectID is 0 when it was not
-	// read, and sharedErr then or for a shared value that is not a Lane list says why. reported is the text of the last such
-	// error a Notice gave, so a refresh that finds it unchanged says nothing.
-	projectID, revision int64
-	sharedErr           error
-	archived            bool
-	reported            string
-	// loaded says the load for the current Project has answered; until then Lanes is the default, not the saved list.
-	loaded bool
-	// lanesAnswered says the Project's Lane list has answered once since the Board was built for it, so the source in use comes
-	// from an answer, not the default. An answer that could not read the Project leaves it open whether the list is shared; see
-	// orderBlock. Unlike loaded, a reload of the same Project does not clear it.
-	lanesAnswered bool
-	// asked is the Project whose Lane list was last asked for; empty when the Collection is not a Project.
-	asked string
-	// reads numbers the Lane list reads, so an answer sent before a save took effect is dropped.
-	reads Latest
 	// kept is the Issues Page selection the Board's own selection replaced on entry, and replaced is what it was replaced by;
 	// leaving the Board puts kept back unless the selection moved on.
 	kept, replaced string
@@ -67,7 +43,13 @@ type BoardState struct {
 	menu string
 }
 
-func (m Model) LanesRequest() int64 { return m.Board.reads.Newest() }
+// doneLimit is the number of closed Issues the Done column asks for.
+func (m Model) doneLimit() int {
+	if m.Board.DoneLimit <= 0 {
+		return DefaultDoneLimit
+	}
+	return m.Board.DoneLimit
+}
 
 func (m Model) OnBoard() bool { return m.Page == PageBoard }
 
@@ -76,7 +58,7 @@ func (m Model) BoardShown() bool { return m.Page == PageBoard && m.Board.Mode ==
 func (m Model) LaneViewShown() bool { return m.Page == PageBoard && m.Board.Mode == BoardLane }
 
 // CardMenuMsg opens (Open) or closes the menu of the selected Board card's … button. The Pane draws that menu itself, as a
-// floating panel beside the button, because Tern's own menu stays inside the Lane's scrolling list and is cut off there.
+// floating panel beside the button, because Tern's own menu stays inside the column's scrolling list and is cut off there.
 type CardMenuMsg struct {
 	UID  string
 	Open bool
@@ -117,74 +99,46 @@ func closeCardMenu(m Model, msg Msg) (Model, bool) {
 	return m, false
 }
 
-// ShowLaneMsg is a tap on a Lane's chip in the Lane view: that Lane shows, its first card selected.
+// ShowLaneMsg is a tap on a column's chip in the Column view: that column shows, its first card selected.
 type ShowLaneMsg struct{ Lane string }
 
 func (ShowLaneMsg) msg() {}
 
-// showLane shows lane in the Lane view. A Lane with no card is not shown, as the keys skip it.
+// showLane shows the column lane in the Column view. A column with no card is not shown, as the keys skip it.
 func showLane(m Model, lane string) Model {
-	if !m.LaneViewShown() || lane == m.Board.Lane {
+	if !m.LaneViewShown() || lane == m.Board.Column {
 		return m
 	}
 	for _, column := range m.BoardColumns() {
-		if column.Lane == lane && len(column.Cards) > 0 {
-			m.Board.Lane = lane
+		if column.ID == lane && len(column.Cards) > 0 {
+			m.Board.Column = lane
 			m.SelectedUID = column.Cards[0].Issue.UID
 		}
 	}
 	return m
 }
 
-func (m Model) DoneLimits() (days, cards int) {
-	days, cards = m.Board.DoneDays, m.Board.DoneCards
-	if days <= 0 {
-		days = DefaultDoneDays
-	}
-	if cards <= 0 {
-		cards = DefaultDoneCards
-	}
-	return days, cards
-}
-
-func (m Model) LaneList() []string {
-	if len(m.Board.Lanes) == 0 {
-		return DefaultLanes()
-	}
-	return m.Board.Lanes
-}
-
-func (m Model) LaneSource() string {
-	switch {
-	case m.Board.Shared:
-		return "the Project"
-	case len(m.Board.Lanes) > 0 || m.Board.DoneDays > 0 || m.Board.DoneCards > 0:
-		return "this machine"
-	}
-	return "the built-in list"
-}
-
 type BoardCard struct {
-	Issue  Issue
+	Issue Issue
+	// Labels are all of the Issue's labels.
 	Labels []string
-	// Also are the titles of the other Lanes an open Issue is labelled for, after the one that placed it.
-	Also   []string
-	Reopen string
 	// Relationships are the Issue's Relationships from the Collection snapshot's links, every linked Issue counted whether the Board draws it or not.
 	Relationships Relationships
 }
 
 type BoardColumn struct {
-	Lane  string
+	ID    string
 	Title string
 	Cards []BoardCard
-	// Total is how many cards qualify for Done, of which Cards holds the newest; zero in every other column.
+	// Total is how many Issues the column holds: the closed total of the daemon for Done, else the number of cards.
 	Total int
+	// ServerPaged says the daemon pages Done (it sent a closed total), so showing more reads the snapshot again.
+	ServerPaged bool
 }
 
-// BoardColumns are the Board's columns, left to right: No lane, one per Lane, Done. Cards follow the list's order, Done's
-// newest closed first. Done holds only Issues closed today or in the DoneLimits days before it, by the Pane calendar, at most DoneLimits cards.
-// On the Board Page the slice is shared with the kept columns; see collectionRows.
+// BoardColumns are the Board's columns, left to right: Open, In progress, Needs attention, Done. Open, In progress and Needs
+// attention sort by priority, comments and recency; Done by when the Issue closed, newest first. On the Board Page the slice is
+// shared with the kept columns; see collectionRows.
 func (m Model) BoardColumns() []BoardColumn {
 	if m.OnBoard() && m.collection.answers(m) {
 		return m.collection.columns
@@ -192,89 +146,84 @@ func (m Model) BoardColumns() []BoardColumn {
 	return m.boardColumns()
 }
 
-func (m Model) boardColumns() []BoardColumn {
-	lanes := m.LaneList()
-	doneDays, doneCards := m.DoneLimits()
-	keys := append([]string{LaneNone}, lanes...)
-	keys = append(keys, LaneDone)
-	columns := make([]BoardColumn, len(keys))
-	for i, key := range keys {
-		columns[i] = BoardColumn{Lane: key, Title: LaneTitle(key)}
+// BoardViewer is the viewer whose inbox and own requests decide which requests ask for attention: the Pane's actor, reading
+// its Inbox address. An address kata refuses matches no request.
+func (m Model) BoardViewer() *AttentionViewer {
+	inbox, err := m.InboxAddress()
+	return &AttentionViewer{Actor: m.Actor, Inbox: inbox, NoInbox: err != nil}
+}
+
+// boardMoves are the columns each card of columns may move to.
+func (m Model) boardMoves(columns []BoardColumn) map[string][]string {
+	moves := map[string][]string{}
+	viewer, now := m.BoardViewer(), m.boardNow()
+	for _, column := range columns {
+		for _, card := range column.Cards {
+			moves[card.Issue.UID] = MoveTargets(card.Issue, now, viewer)
+		}
 	}
+	return moves
+}
+
+// CardMoveTargets are the columns the card of issue may move to; on the Board they come from the rows kept with the columns.
+func (m Model) CardMoveTargets(issue Issue) []string {
+	if m.OnBoard() && m.collection.answers(m) {
+		return m.collection.moves[issue.UID]
+	}
+	return MoveTargets(issue, m.boardNow(), m.BoardViewer())
+}
+
+// serverPagedDone says Done follows the daemon's paging: the snapshot carries a closed total and nothing narrows the cards here
+// that the daemon did not apply (a search by id or meaning is dropped from the query, so its total would count every closed Issue).
+func (m Model) serverPagedDone() bool {
+	return m.OnBoard() && !m.searchNarrowsLocally()
+}
+
+// searchNarrowsLocally says a search is on that the query leaves out, so the cards it keeps are cut here.
+func (m Model) searchNarrowsLocally() bool {
+	return m.Filters.Search != "" && (m.idMatch() != "" || m.Search.Meaning || m.rankedShown())
+}
+
+// boardNow is the instant the Board's rules read, to the minute, so the columns drawn and the moves planned agree on which claims
+// have run out.
+func (m Model) boardNow() time.Time { return m.Now.Truncate(time.Minute) }
+
+func (m Model) boardColumns() []BoardColumn {
+	columns := make([]BoardColumn, len(BoardColumnOrder))
+	for i, id := range BoardColumnOrder {
+		columns[i] = BoardColumn{ID: id, Title: ColumnTitle(id)}
+	}
+	viewer := m.BoardViewer()
 	for _, issue := range m.Issues {
-		lane := LaneOf(issue, lanes)
-		if lane == LaneDone && !m.Calendar.closedWithin(issue, doneDays) {
-			continue
-		}
-		card := BoardCard{Issue: issue, Relationships: m.Relationships.Of(issue.UID)}
-		for _, label := range issue.Labels {
-			if !slices.Contains(lanes, label) {
-				card.Labels = append(card.Labels, label)
-			}
-		}
-		if lane == LaneDone {
-			card.Reopen = LaneTitle(LabelLane(issue, lanes))
-		} else {
-			if labelled := LaneLabels(issue, lanes); len(labelled) > 1 {
-				for _, label := range labelled[1:] {
-					card.Also = append(card.Also, LaneTitle(label))
-				}
-			}
-		}
-		i := slices.Index(keys, lane)
+		card := BoardCard{Issue: issue, Labels: issue.Labels, Relationships: m.Relationships.Of(issue.UID)}
+		i := slices.Index(BoardColumnOrder, ColumnFor(issue, m.boardNow(), viewer))
 		columns[i].Cards = append(columns[i].Cards, card)
 	}
 	for i := range columns {
-		if LaneOrderable(columns[i].Lane) {
-			columns[i].Cards = orderCards(columns[i].Cards, m.Board.order[columns[i].Lane])
+		columns[i].Total = len(columns[i].Cards)
+		if columns[i].ID != ColumnDone {
+			sortOpenCards(columns[i].Cards)
 		}
 	}
 	done := &columns[len(columns)-1]
-	slices.SortStableFunc(done.Cards, func(a, b BoardCard) int { return b.Issue.ClosedAt.Compare(*a.Issue.ClosedAt) })
-	done.Total = len(done.Cards)
-	done.Cards = done.Cards[:min(done.Total, doneCards)]
+	sortDoneCards(done.Cards)
+	if total := m.Snapshot.ClosedTotal; total != nil && m.serverPagedDone() {
+		done.Total, done.ServerPaged = max(int(*total), len(done.Cards)), true
+	} else {
+		done.Cards = done.Cards[:min(len(done.Cards), m.doneLimit())]
+	}
 	return columns
 }
 
-// orderCards puts a Lane's cards in its custom order: the cards the order does not name first, in the list's order, then the
-// named ones as the order has them. Uids of the order that are no card of the Lane are skipped.
-func orderCards(cards []BoardCard, order []string) []BoardCard {
-	if len(order) == 0 {
-		return cards
-	}
-	named := make(map[string]BoardCard, len(cards))
-	ordered := make([]BoardCard, 0, len(cards))
-	for _, card := range cards {
-		if slices.Contains(order, card.Issue.UID) {
-			named[card.Issue.UID] = card
-		} else {
-			ordered = append(ordered, card)
-		}
-	}
-	for _, uid := range order {
-		if card, ok := named[uid]; ok {
-			ordered = append(ordered, card)
-			delete(named, uid)
-		}
-	}
-	return ordered
-}
-
-// closedWithin says issue was closed on one of the last days days up to the calendar's date; without a date there is no window.
-func (c PaneCalendar) closedWithin(issue Issue, days int) bool {
-	today, err := time.Parse("2006-01-02", c.Date)
-	if err != nil || issue.ClosedAt == nil {
-		return false
-	}
-	return c.DayOf(*issue.ClosedAt) >= today.AddDate(0, 0, -days).Format("2006-01-02")
-}
+// BoardNow is boardNow for the view.
+func (m Model) BoardNow() time.Time { return m.boardNow() }
 
 func (m Model) boardRows() []IssueRow { return m.boardRowsOf(m.BoardColumns()) }
 
 func (m Model) boardRowsOf(columns []BoardColumn) []IssueRow {
 	var rows []IssueRow
 	for _, column := range columns {
-		if m.Board.Mode == BoardLane && column.Lane != m.Board.Lane {
+		if m.Board.Mode == BoardLane && column.ID != m.Board.Column {
 			continue
 		}
 		for _, card := range column.Cards {
@@ -292,7 +241,7 @@ func toggleBoard(m Model) (Model, []Cmd) {
 }
 
 // enterBoard is the Board Page's own work on entry (see switchPage). A Pane too narrow for the Board opens the
-// Lane view of the selected Issue's Lane.
+// Column view of the selected Issue's column.
 func enterBoard(m Model) (Model, []Cmd) {
 	m.Board.Mode = BoardColumns
 	before := m.SelectedUID
@@ -327,11 +276,11 @@ func neighbour(columns []BoardColumn, from, step int) int {
 
 func (m Model) laneView() Model {
 	columns := m.BoardColumns()
-	m.Board.Lane = LaneNone
+	m.Board.Column = ColumnOpen
 	if col, _ := CardAt(columns, m.SelectedUID); col >= 0 {
-		m.Board.Lane = columns[col].Lane
+		m.Board.Column = columns[col].ID
 	} else if col := neighbour(columns, -1, 1); col >= 0 {
-		m.Board.Lane = columns[col].Lane
+		m.Board.Column = columns[col].ID
 	}
 	m.Board.Mode = BoardLane
 	m.hidden = false
@@ -354,31 +303,16 @@ func laneBack(m Model) (Model, []Cmd) {
 
 func switchLane(m Model, step int) Model {
 	columns := m.BoardColumns()
-	at := slices.IndexFunc(columns, func(c BoardColumn) bool { return c.Lane == m.Board.Lane })
+	at := slices.IndexFunc(columns, func(c BoardColumn) bool { return c.ID == m.Board.Column })
 	col, row := CardAt(columns, m.SelectedUID)
 	if col != at {
 		row = 0
 	}
 	if c := neighbour(columns, at, step); at >= 0 && c >= 0 {
-		m.Board.Lane = columns[c].Lane
+		m.Board.Column = columns[c].ID
 		m.SelectedUID = columns[c].Cards[min(row, len(columns[c].Cards)-1)].Issue.UID
 	}
 	return m
-}
-
-func laneCardMove(dir int) func(Model) (Model, []Cmd) {
-	return func(m Model) (Model, []Cmd) {
-		at := slices.IndexFunc(m.boardRows(), func(row IssueRow) bool { return row.UID == m.SelectedUID })
-		moved, cmds := MoveCard(m, m.SelectedUID, dir)
-		if len(cmds) == 0 {
-			return moved, nil
-		}
-		moved.SelectedUID = ""
-		if rows := moved.boardRows(); len(rows) > 0 {
-			moved.SelectedUID = rows[min(at, len(rows)-1)].UID
-		}
-		return moved, cmds
-	}
 }
 
 func openLane(m Model) Model {
@@ -394,7 +328,6 @@ func clearBoard(m Model) Model {
 		m.SelectedUID = m.Board.kept
 	}
 	m.Board.kept, m.Board.replaced = "", ""
-	m.lanesWanted = false
 	return m
 }
 
@@ -445,16 +378,37 @@ func moveOnBoard(m Model, action Action) Model {
 	return m
 }
 
-func updateBoard(m Model, msg Msg) (Model, []Cmd, bool) {
-	switch msg := msg.(type) {
-	case LanesLoaded:
-		m, cmds := lanesLoaded(m, msg)
-		return m, cmds, true
-	case LanesSaved:
-		return lanesSaved(m, msg), nil, true
-	case LanesShared:
-		m, cmds := lanesShared(m, msg)
-		return m, cmds, true
+// keepColumn shows the first column that has a card when the Column view's column has none.
+func (m Model) keepColumn() Model {
+	if !m.LaneViewShown() || slices.ContainsFunc(m.BoardColumns(), func(c BoardColumn) bool { return c.ID == m.Board.Column && len(c.Cards) > 0 }) {
+		return m
 	}
-	return m, nil, false
+	return m.laneView()
+}
+
+// ShowMoreDoneMsg is the tap on Done's "Show more" button.
+type ShowMoreDoneMsg struct{}
+
+func (ShowMoreDoneMsg) msg() {}
+
+// showMoreDone shows DefaultDoneLimit more closed cards. A daemon that pages Done reads the snapshot again with the larger limit,
+// up to MaxDoneLimit; an older one sent every closed Issue, and the Board only shows more of them.
+func showMoreDone(m Model) (Model, []Cmd) {
+	if !m.OnBoard() {
+		return m, nil
+	}
+	columns := m.BoardColumns()
+	done := columns[len(columns)-1]
+	if len(done.Cards) >= done.Total {
+		return m, nil
+	}
+	if !done.ServerPaged {
+		m.Board.DoneLimit = m.doneLimit() + DefaultDoneLimit
+		return m, nil
+	}
+	if len(done.Cards) >= MaxDoneLimit {
+		return m, nil
+	}
+	m.Board.DoneLimit = min(m.doneLimit()+DefaultDoneLimit, MaxDoneLimit)
+	return snapshotChanged(m)
 }

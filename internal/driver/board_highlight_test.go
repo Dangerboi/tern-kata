@@ -20,7 +20,7 @@ func link(id int64, kind, from, to string) model.Link {
 func highlightBoard(t *testing.T) driver.State {
 	t.Helper()
 	issues := []model.Issue{boardCard("sel"), boardCard("par"), boardCard("kid"), boardCard("blocker"), boardCard("blocked"), boardCard("rel"),
-		boardCard("both"), closedAt("old", time.October, 7, "ready-for-human"), boardCard("stranger")}
+		boardCard("both"), closedAt("old", time.October, 7), boardCard("stranger")}
 	links := []model.Link{
 		link(1, "parent", "sel", "par"), link(2, "parent", "kid", "sel"), link(3, "blocks", "blocker", "sel"), link(4, "blocks", "sel", "blocked"),
 		link(5, "related", "sel", "rel"), link(6, "parent", "both", "sel"), link(7, "blocks", "both", "sel"), link(8, "related", "old", "sel"),
@@ -107,12 +107,12 @@ func TestTheHighlightFollowsTheSelectionAndNeedsOne(t *testing.T) {
 	}
 }
 
-func TestTheLaneViewDrawsNoHighlight(t *testing.T) {
+func TestTheColumnViewDrawsNoHighlight(t *testing.T) {
 	s := highlightBoard(t)
 	s.Model.Board.Mode = model.BoardLane
 	for _, n := range wireNodes(t, view.Render(s.Model, now)) {
 		if _, ok := n.P["head"]; ok || strings.Contains(n.ID, ".tag-") {
-			t.Errorf("the Lane view draws a highlight on %s", n.ID)
+			t.Errorf("the Column view draws a highlight on %s", n.ID)
 		}
 	}
 }

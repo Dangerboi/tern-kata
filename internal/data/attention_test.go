@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,7 @@ type attentionFixture struct {
 
 func newAttentionFixture(t *testing.T) attentionFixture {
 	t.Helper()
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	work, workP := project(t, gateway, "work")
 	other, otherP := project(t, gateway, "other")
@@ -48,7 +49,7 @@ func (f attentionFixture) put(t *testing.T, project model.Project, uid, address 
 
 func (f attentionFixture) read(t *testing.T, address string) model.AttentionLoaded {
 	t.Helper()
-	return as[model.AttentionLoaded](t, run(t, f.gateway, model.LoadAttention{Workspace: f.work, Address: address, Request: 5}))
+	return as[model.AttentionLoaded](t, run(t, f.gateway, model.LoadAttention{Workspace: f.work, Address: address, Actor: address, Request: 5}))
 }
 
 func TestLoadAttentionReturnsOnlyOpenIssuesHoldingTheAddressesSlotAcrossProjects(t *testing.T) {
@@ -67,7 +68,7 @@ func TestLoadAttentionReturnsOnlyOpenIssuesHoldingTheAddressesSlotAcrossProjects
 	}
 
 	got := f.read(t, "dana")
-	if got.Err != nil || got.Request != 5 || got.Skipped != 0 || len(got.Requests) != 2 {
+	if got.Err != nil || got.Request != 5 || len(got.Requests) != 2 {
 		t.Fatalf("answer %+v, want two requests of two Projects and the request number echoed", got)
 	}
 	byUID := map[string]model.AttentionRequest{}
@@ -79,48 +80,91 @@ func TestLoadAttentionReturnsOnlyOpenIssuesHoldingTheAddressesSlotAcrossProjects
 		a.Slot.From != "bob" || a.Slot.Message != "look at this\nsecond line" || a.Slot.Address != "dana" || !strings.Contains(a.Slot.Raw, `"look at this`) {
 		t.Errorf("work request %+v", a)
 	}
+	if a.Group != model.AttentionRequestKind || len(a.Reasons) != 1 || a.Reasons[0].Text != "Request to dana from bob: look at this\nsecond line" || a.Revision == 0 {
+		t.Errorf("work request group %q reasons %+v revision %d", a.Group, a.Reasons, a.Revision)
+	}
 	if b.ProjectName != "other" || b.ProjectID != f.otherP.ID || b.Sender() != "pip/scout" || !b.Slot.Broadcast || b.CommentHandle() != "c:vwxyz0" {
 		t.Errorf("other request %+v", b)
 	}
-	if got.Requests[0].IssueUID != theirs {
-		t.Errorf("the Issue written last is not first: %v then %v", got.Requests[0].QualifiedID(), got.Requests[1].QualifiedID())
-	}
-	if none := f.read(t, "nobody"); none.Err != nil || len(none.Requests) != 0 || none.Skipped != 0 {
+	if none := f.read(t, "nobody"); none.Err != nil || len(none.Requests) != 0 {
 		t.Errorf("an address with no slot: %+v", none)
 	}
 }
 
-func TestLoadAttentionCountsASlotThatDoesNotReadAsSkipped(t *testing.T) {
+func TestLoadAttentionListsWhatKatasRulesCountAndDropsMalformedSlots(t *testing.T) {
 	f := newAttentionFixture(t)
 	good := createIssue(t, f.gateway, f.work, f.workP, "Good")
 	noSender := createIssue(t, f.gateway, f.other, f.otherP, "No sender")
 	notObject := createIssue(t, f.gateway, f.other, f.otherP, "Not an object")
+	blank := createIssue(t, f.gateway, f.other, f.otherP, "Blank")
+	reply := createIssue(t, f.gateway, f.other, f.otherP, "Reply")
 	f.put(t, f.workP, good, "dana", map[string]any{"from": "bob", "message": "fine", "kind": 3})
 	f.put(t, f.otherP, noSender, "dana", map[string]any{"message": "who sent this"})
 	f.put(t, f.otherP, notObject, "dana", "just text")
+	f.put(t, f.otherP, blank, "dana", map[string]any{"from": "bob", "message": "  "})
+	f.put(t, f.otherP, reply, "dana", map[string]any{"from": "bob", "message": "answered", "kind": "confirm"})
 
 	got := f.read(t, "dana")
-	if got.Err != nil || got.Skipped != 2 || len(got.Requests) != 1 || got.Requests[0].IssueUID != good {
-		t.Fatalf("answer %+v, want the good request and two skipped", got)
+	var listed []string
+	for _, r := range got.Requests {
+		listed = append(listed, r.IssueUID)
 	}
-	if got.Requests[0].Tag() != "" {
-		t.Errorf("a malformed optional field kept in the tag: %q", got.Requests[0].Tag())
+	slices.Sort(listed)
+	want := []string{good, noSender}
+	slices.Sort(want)
+	if got.Err != nil || !slices.Equal(listed, want) {
+		t.Fatalf("answer %+v lists %v, want the readable request and the one with no sender", got, listed)
+	}
+	for _, r := range got.Requests {
+		if r.IssueUID == noSender && (r.Slot.From != "" || r.Sender() != "") {
+			t.Errorf("a slot with no sender reads as %+v", r.Slot)
+		}
 	}
 }
 
-func TestLoadAttentionOrdersNewestIssueUpdateFirst(t *testing.T) {
+func TestLoadAttentionGroupsStuckNeedsAHumanRequestsAndReviewInKatasOrder(t *testing.T) {
 	f := newAttentionFixture(t)
-	first := createIssue(t, f.gateway, f.work, f.workP, "First")
-	second := createIssue(t, f.gateway, f.other, f.otherP, "Second")
-	f.put(t, f.workP, first, "dana", map[string]any{"from": "bob", "message": "one"})
-	f.put(t, f.otherP, second, "dana", map[string]any{"from": "bob", "message": "two"})
-	if got := f.read(t, "dana"); len(got.Requests) != 2 || got.Requests[0].IssueUID != second {
-		t.Fatalf("order %+v, want the later write first", got.Requests)
+	review := createIssue(t, f.gateway, f.work, f.workP, "Review me")
+	request := createIssue(t, f.gateway, f.work, f.workP, "Request")
+	human := createIssue(t, f.gateway, f.work, f.workP, "Human")
+	stuck := createIssue(t, f.gateway, f.other, f.otherP, "Stuck")
+	closed := createIssue(t, f.gateway, f.work, f.workP, "Closed and stuck")
+	as[model.FieldWritten](t, run(t, f.gateway, model.WriteField{Workspace: f.work, UID: review, ProjectID: f.workP.ID, Action: model.AddLabelAction, Value: "needs-review", Actor: "tester"}))
+	f.put(t, f.workP, request, "dana", map[string]any{"from": "bob", "message": "decide"})
+	for _, w := range []struct {
+		p   model.Project
+		uid string
+		val string
+	}{{f.workP, human, "needs-human"}, {f.otherP, stuck, "stuck"}, {f.workP, closed, "stuck"}} {
+		if _, err := f.kata.target().Client.PatchIssueMetadataWithResponse(context.Background(), &g.PatchIssueMetadataRequestOptions{
+			PathParams: &g.PatchIssueMetadataPath{ProjectID: w.p.ID, Ref: w.uid},
+			Body:       &g.PatchIssueMetadataBody{Actor: new("tester"), Patch: map[string]any{"work.attention": w.val, "work.attention_msg": "because"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// Rewriting the older request moves its Issue's update time, so it comes first.
-	f.put(t, f.workP, first, "dana", map[string]any{"from": "bob", "message": "one again"})
+	if done := as[model.CloseResultMsg](t, run(t, f.gateway, model.CloseIssueCmd{Workspace: f.work, UID: closed, ProjectID: f.workP.ID, Actor: "tester", Quick: true, Key: "k-attention-group-closed"})); done.Err != nil {
+		t.Fatal(done.Err)
+	}
+	got := f.read(t, "dana")
+	var groups []string
+	for _, r := range got.Requests {
+		groups = append(groups, r.Group+":"+r.IssueUID)
+	}
+	want := []string{"stuck:" + stuck, "needs-human:" + human, "request:" + request, "needs-review:" + review}
+	if got.Err != nil || !slices.Equal(groups, want) {
+		t.Fatalf("groups %v, want %v", groups, want)
+	}
+}
+
+func TestLoadAttentionOrdersAGroupByPriorityThenTitle(t *testing.T) {
+	f := newAttentionFixture(t)
+	second := createIssue(t, f.gateway, f.work, f.workP, "Second")
+	first := createIssue(t, f.gateway, f.other, f.otherP, "First")
+	f.put(t, f.workP, second, "dana", map[string]any{"from": "bob", "message": "two"})
+	f.put(t, f.otherP, first, "dana", map[string]any{"from": "bob", "message": "one"})
 	if got := f.read(t, "dana"); len(got.Requests) != 2 || got.Requests[0].IssueUID != first {
-		t.Fatalf("order %+v, want the rewritten request first", got.Requests)
+		t.Fatalf("order %+v, want the Issue titled First before Second", got.Requests)
 	}
 }
 
@@ -146,26 +190,33 @@ func TestLoadAttentionWithNoDaemonAnswersWithTheRequestNumberAndTheError(t *test
 	}
 }
 
-func (f attentionFixture) clear(t *testing.T, project model.Project, uid, address, seen string) model.AttentionCleared {
+// clear marks the Issue handled the way the Page does: the clearing plan for target Open, at the revision read.
+func (f attentionFixture) clear(t *testing.T, project model.Project, request model.AttentionRequest) model.AttentionCleared {
 	t.Helper()
+	plan := model.ClearSignals(request.Issue(), model.ColumnOpen, &model.AttentionViewer{Actor: "dana", Inbox: "dana"})
 	return as[model.AttentionCleared](t, run(t, f.gateway, model.ClearAttention{
-		Workspace: f.work, ProjectID: project.ID, UID: uid, Key: model.NotificationKey(address), Seen: seen, Actor: "dana",
+		Workspace: f.work, ProjectID: project.ID, UID: request.IssueUID, Revision: request.Revision, Plan: plan, Actor: "dana",
 	}))
 }
 
-func TestClearAttentionWithTheSeenValueRemovesTheSlot(t *testing.T) {
+func (f attentionFixture) requestOf(t *testing.T, uid string) model.AttentionRequest {
+	t.Helper()
+	for _, r := range f.read(t, "dana").Requests {
+		if r.IssueUID == uid {
+			return r
+		}
+	}
+	t.Fatalf("no request for %s", uid)
+	return model.AttentionRequest{}
+}
+
+func TestClearAttentionAtTheReadRevisionRemovesTheSignalsAndKeepsOtherIssues(t *testing.T) {
 	f := newAttentionFixture(t)
 	ours := createIssue(t, f.gateway, f.work, f.workP, "Ours")
 	kept := createIssue(t, f.gateway, f.work, f.workP, "Kept")
 	f.put(t, f.workP, ours, "dana", map[string]any{"from": "bob", "message": "look at this"})
 	f.put(t, f.workP, kept, "dana", map[string]any{"from": "bob", "message": "and at this"})
-	seen := ""
-	for _, r := range f.read(t, "dana").Requests {
-		if r.IssueUID == ours {
-			seen = r.Slot.Raw
-		}
-	}
-	if got := f.clear(t, f.workP, ours, "dana", seen); got.Err != nil || got.Changed || got.UID != ours {
+	if got := f.clear(t, f.workP, f.requestOf(t, ours)); got.Err != nil || got.Changed || got.UID != ours {
 		t.Fatalf("clear: %+v", got)
 	}
 	if left := f.read(t, "dana").Requests; len(left) != 1 || left[0].IssueUID != kept {
@@ -173,14 +224,14 @@ func TestClearAttentionWithTheSeenValueRemovesTheSlot(t *testing.T) {
 	}
 }
 
-func TestClearAttentionAfterTheSlotChangedReportsItAndLeavesTheNewValue(t *testing.T) {
+func TestClearAttentionAfterTheIssueChangedReportsItAndLeavesItAlone(t *testing.T) {
 	f := newAttentionFixture(t)
 	ours := createIssue(t, f.gateway, f.work, f.workP, "Ours")
 	f.put(t, f.workP, ours, "dana", map[string]any{"from": "bob", "message": "first ask"})
-	seen := f.read(t, "dana").Requests[0].Slot.Raw
+	seen := f.requestOf(t, ours)
 	f.put(t, f.workP, ours, "dana", map[string]any{"from": "bob", "message": "a newer ask"})
 
-	if got := f.clear(t, f.workP, ours, "dana", seen); got.Err != nil || !got.Changed {
+	if got := f.clear(t, f.workP, seen); got.Err != nil || !got.Changed {
 		t.Fatalf("clear: %+v, want the conflict reported", got)
 	}
 	left := f.read(t, "dana").Requests
@@ -191,7 +242,8 @@ func TestClearAttentionAfterTheSlotChangedReportsItAndLeavesTheNewValue(t *testi
 
 func TestClearAttentionOfAnUnknownIssueAnswersWithTheDaemonsError(t *testing.T) {
 	f := newAttentionFixture(t)
-	got := f.clear(t, f.workP, "01JZZZZZZZZZZZZZZZZZZZZZZZ", "dana", `{"from":"bob","message":"m"}`)
+	missing := model.AttentionRequest{IssueUID: "01JZZZZZZZZZZZZZZZZZZZZZZZ", Revision: 1, Labels: []string{"needs-review"}}
+	got := f.clear(t, f.workP, missing)
 	if got.Err == nil || got.Changed {
 		t.Fatalf("clear: %+v, want an error", got)
 	}
@@ -414,15 +466,18 @@ func TestAMessageToAnAgentIsWrittenOnlyOverWhatThePersonAgreedToReplace(t *testi
 func TestAMessageAskingAnAgentToAnswerACommentCarriesTheCommentUIDInTheSlot(t *testing.T) {
 	f := newAttentionFixture(t)
 	uid := createIssue(t, f.gateway, f.work, f.workP, "Agent at work")
+	// kata v0.25's notify route refuses a comment the Issue does not have, so the message names a real one.
+	as[model.DraftSaved](t, run(t, f.gateway, model.SaveDraft{Workspace: f.work, UID: uid, ProjectID: f.workP.ID, BaseText: "body", Text: "the claim to check", Comment: true, Actor: "dana", ReplyKind: model.ReplyPlain}))
+	comment := as[model.DetailLoaded](t, run(t, f.gateway, model.LoadDetail{Workspace: f.work, UID: uid})).Selected.Comments[0].UID
 	const agent = "dana/omp-31"
 	sent := as[model.AgentMessageSent](t, run(t, f.gateway, model.SendAgentMessage{
-		Workspace: f.work, ProjectID: f.workP.ID, UID: uid, Actor: "dana", Address: agent, Message: "is this still true?", Re: "01JABCDEFGHJKMNPQRSTVWXYZ0",
+		Workspace: f.work, ProjectID: f.workP.ID, UID: uid, Actor: "dana", Address: agent, Message: "is this still true?", Re: comment,
 	}))
 	if sent.Err != nil || sent.Held != "" {
 		t.Fatalf("message about a comment: %+v", sent)
 	}
 	got := f.read(t, agent).Requests
-	if len(got) != 1 || got[0].Slot.Message != "is this still true?" || got[0].Slot.Re != "01JABCDEFGHJKMNPQRSTVWXYZ0" || got[0].CommentHandle() != "c:vwxyz0" {
+	if len(got) != 1 || got[0].Slot.Message != "is this still true?" || got[0].Slot.Re != comment || got[0].CommentHandle() != model.CommentHandle(comment) {
 		t.Fatalf("requests for the agent: %+v, want one naming the comment by its UID", got)
 	}
 }

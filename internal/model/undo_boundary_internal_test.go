@@ -66,7 +66,6 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{LoadFieldLabels{}, false},
 		{LoadJobs{}, false},
 		{LoadJobWorkflows{}, false},
-		{LoadLanes{}, false},
 		{LoadLocalRun{}, false},
 		{LoadProject{}, false},
 		{LoadRecurTarget{}, false},
@@ -80,7 +79,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{LoadWorkflows{}, false},
 		{LookupDeleted{}, false},
 		{LookupSearchID{}, false},
-		{MoveIssueCmd{}, false},
+		{MoveBoardCardCmd{}, true},
 		{MoveToProjectCmd{}, true},
 		{MigrateAttachments{}, true},
 		{OpenAgent{}, false},
@@ -96,6 +95,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{RemoveIssueWorktree{}, false},
 		{WaitAgentSessions{}, false},
 		{WaitToast{}, false},
+		{WaitAttention{}, false},
 		{WaitDocGuard{}, false},
 		{HandOffAgent{}, false},
 		{ReadSnapshot{}, false},
@@ -118,8 +118,6 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{LoadSeen{}, false},
 		{SaveSeen{}, false},
 		{SaveJobCmd{}, true},
-		{SaveLanes{}, false},
-		{SaveLaneOrder{}, false},
 		{SaveView{}, false},
 		{SaveWorkerEdit{}, false},
 		{SaveWorkerSetup{}, false},
@@ -131,7 +129,6 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{SetFederationSpokeName{}, true},
 		{SetWorkerSupervision{}, false},
 		{SearchByMeaning{}, false},
-		{ShareLanes{}, false},
 		{ShowRun{}, false},
 		{StartAgent{}, false},
 		{StopRecurrenceCmd{}, true},
@@ -227,4 +224,18 @@ func cmdTypeNames(t *testing.T) []string {
 		}
 	}
 	return names
+}
+
+func TestBoardMoveAndMarkHandledBoundariesSayWhy(t *testing.T) {
+	for _, tt := range []struct {
+		cmd  Cmd
+		want string
+	}{
+		{MoveBoardCardCmd{}, "moving a Board card cannot be undone"},
+		{ClearAttention{}, "marking an Issue handled cannot be undone"},
+	} {
+		if got, clears := undoBoundary(tt.cmd); !clears || got != tt.want {
+			t.Errorf("%T: reason %q (clears %v), want %q", tt.cmd, got, clears, tt.want)
+		}
+	}
 }

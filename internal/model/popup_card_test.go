@@ -314,20 +314,6 @@ func popupCards() []popupCard {
 			text:  func(model.Model, model.Field) string { return "" },
 		},
 		{
-			name: "Lanes", card: model.CardLanes,
-			states: []cardState{{"", func() model.Model {
-				m, _ := loadFirst(model.Model{Cols: 160, Workspace: "/repo"}, model.ProjectLoaded{Project: model.Project{UID: "p", Name: "work"}}, model.SnapshotLoaded{})
-				m, _ = clickPress(m, "b")
-				m, _ = model.Update(m, model.LanesLoaded{ProjectUID: "p", Request: m.LanesRequest()})
-				m, _ = clickPress(m, "shift+b", "ctrl+u")
-				return m
-			}, model.ModeLanesForm}},
-			graft: func(dst *model.Model, src model.Model) { dst.LanesForm = src.LanesForm },
-			busy:  func(m *model.Model) { m.LanesForm.Saving = true },
-			field: func(model.Model) model.Field { return "" },
-			text:  func(m model.Model, _ model.Field) string { return m.LanesForm.Text },
-		},
-		{
 			name: "Worker", card: model.CardWorker, textField: model.WorkerFieldExecutor,
 			tabOrder: []model.Field{model.WorkerFieldExecutor, model.WorkerFieldActor, model.WorkerFieldCommand, model.WorkerFieldModel, model.WorkerFieldThinking, model.WorkerFieldTrust},
 			states: []cardState{{"", func() model.Model {

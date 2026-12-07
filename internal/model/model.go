@@ -17,6 +17,7 @@ type Issue struct {
 	CronOccurrence      *CronOccurrence
 	DeadlineOnDate      *string
 	ID                  int64
+	CommentCount        int64
 	Labels              []string
 	Metadata            map[string]any
 	Owner               *string
@@ -58,9 +59,6 @@ type Project struct {
 type Model struct {
 	// Connection is the number of the daemon connection the Pane holds, stepped by each successful switch. Answers to ProjectLoaded, ClearAttention and token creation echo the number they were asked on, and an older one is dropped.
 	Connection int
-	// orderSeq numbers the custom order saves the Pane has sent, so an answer is matched to its change; a daemon switch leaves it
-	// counting, so an answer from the old daemon never matches a change made on the new one.
-	orderSeq int
 	// IssueScoped says the connection's credential is limited to one Issue, as the daemon's auth capabilities report. kata refuses
 	// delete and restore to such an account, so the Pane does not offer them. It stays false until the answer arrives, and when the read fails.
 	IssueScoped bool
@@ -185,7 +183,6 @@ type Model struct {
 	ViewForm         ViewFormState
 	ActiveView       ActiveView
 	ProjectForm      ProjectFormState
-	LanesForm        LanesFormState
 	WorkerCard       WorkerCardState
 	// Embeddings is the connected daemon's search by meaning status as last read, wherever it was asked for; EmbeddingsCard is the
 	// Search by meaning card that shows it.
@@ -232,16 +229,15 @@ type Model struct {
 	Daemons      DaemonsState
 	ConfigPage   ConfigPageState
 	letteredFrom Page
-	// lanesWanted is the Lanes card a Config Page jump waits for: it opens once the Lane list read for the Board answers, so the
-	// card starts on the source in use, and the wish ends when it opens or the Board is left.
-	lanesWanted bool
-	Worker      WorkerState
-	Workflows   WorkflowsState
+	Worker       WorkerState
+	Workflows    WorkflowsState
 	// Attention is the Attention Page's state, which no Project or Collection change resets.
 	Attention AttentionState
 	// Moving is the Issue whose Move is in flight; further Moves wait for its result.
 	Moving string
-	Undo   UndoHistory
+	// moveAnswered says the daemon has answered the move Moving names; the snapshot read after that answer ends Moving.
+	moveAnswered bool
+	Undo         UndoHistory
 	// nonce is the random per-run prefix of every idempotency key and keys counts the keys minted.
 	nonce      string
 	keys       int
@@ -305,6 +301,8 @@ func staleConnection(m Model, msg Msg) bool {
 	case ProjectLoaded:
 		return msg.Connection != m.Connection
 	case AttentionCleared:
+		return msg.Connection != m.Connection
+	case BoardCardMoved:
 		return msg.Connection != m.Connection
 	case TokenCreated:
 		return msg.Connection != m.Connection
@@ -408,14 +406,14 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 				m.FieldForm.Err = msg.Err
 			}
 		}
-	case MoveResultMsg:
-		return updateMove(m, msg)
+	case MoveCardMsg:
+		return moveCardPicked(m, msg)
+	case ShowMoreDoneMsg:
+		return showMoreDone(m)
+	case BoardCardMoved:
+		return updateBoardMoved(m, msg)
 	case CardDropped:
 		return cardDropped(m, msg)
-	case LaneOrderSaved:
-		return laneOrderSaved(m, msg)
-	case ResetLaneOrder:
-		return resetLaneOrder(m, msg)
 	case ChangeUndone:
 		return undoDone(m, msg)
 	case FieldWritten:

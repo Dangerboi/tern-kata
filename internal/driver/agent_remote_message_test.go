@@ -95,7 +95,7 @@ func remoteRequestPane(t *testing.T, verified bool, records ...model.AgentRecord
 	s := attentionPane(t)
 	s.Model.VerifiedSenders = verified
 	s = withRemoteRecords(s, "work-aa11", records...)
-	return answerAttention(t, step(t, s, key("6")), []model.AttentionRequest{agentRaised(t)}, 0)
+	return answerAttention(t, step(t, s, key("6")), []model.AttentionRequest{agentRaised(t)})
 }
 
 func TestMOnARequestNoLocalAgentRaisedReachesTheNewestRemoteAgentWithTheRequestsName(t *testing.T) {
@@ -143,7 +143,7 @@ func TestALocalAgentThatRaisedTheRequestWinsOverRemoteAgentsOfTheSameName(t *tes
 	s := attentionPane(t)
 	s = withRemoteRecords(s, "work-aa11", remoteRecord("desk", "b1b1b1b1", "8", "dana/omp-8", remoteAt))
 	s.Model.AgentMapping = []model.AgentEntry{ompAgent}
-	s = answerAttention(t, step(t, s, key("6")), []model.AttentionRequest{agentRaised(t)}, 0)
+	s = answerAttention(t, step(t, s, key("6")), []model.AttentionRequest{agentRaised(t)})
 	if open := step(t, s, key("m")); open.State.Model.AgentMessage.Address != "dana/omp-31" {
 		t.Errorf("address %q, want the local agent's dana/omp-31", open.State.Model.AgentMessage.Address)
 	}

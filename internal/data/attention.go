@@ -8,66 +8,60 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	g "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-// ListAttention reads every open Issue of the daemon, in every Project, that holds a request for cmd.Address, as kata's own TUI
-// does: one read of all Projects with the address's slot key as a presence filter and no limit. The slot is read with the model's
-// reader; one that does not read is counted, not listed. The requests come newest Issue update first.
+// ListAttention reads every open Issue of the daemon, in every Project, in one snapshot of the all-open view (metadata and labels
+// included, no limit) and keeps the Issues that need attention for the viewer: a stuck or needs-human signal, a request held for
+// the viewer's inbox, or the needs-review label. They come grouped as kata's web UI groups them. The first request's slot is
+// re-encoded from the decoded metadata and read with ReadNotificationSlot for its sender, teammate and comment.
 func (c *Client) ListAttention(ctx context.Context, cmd model.LoadAttention) (model.AttentionLoaded, error) {
-	key := model.NotificationKey(cmd.Address)
-	open, unlimited := g.ListAllIssuesQueryStatusOpen, int64(0)
-	listed, err := c.ListAllIssuesWithResponse(ctx, &g.ListAllIssuesRequestOptions{
-		Query: &g.ListAllIssuesQuery{Status: &open, Limit: &unlimited, Meta: []string{key}},
-	})
+	view := model.DetailDaemonView()
+	response, err := c.readUISnapshot(ctx, &g.ReadUISnapshotRequestOptions{Query: &g.ReadUISnapshotQuery{View: &view}})
 	if err != nil {
 		return model.AttentionLoaded{}, daemonError(err)
 	}
-	// The slot is read from the body as sent, so its raw value is what kata holds, not a re-encoding of a decoded one.
-	var body struct {
-		Issues []struct {
-			UID         string                     `json:"uid"`
-			ShortID     string                     `json:"short_id"`
-			Title       string                     `json:"title"`
-			Status      string                     `json:"status"`
-			ProjectID   int64                      `json:"project_id"`
-			ProjectName string                     `json:"project_name"`
-			UpdatedAt   time.Time                  `json:"updated_at"`
-			Metadata    map[string]json.RawMessage `json:"metadata"`
-		} `json:"issues"`
+	issues := make([]model.Issue, len(response.JSON200.Collection))
+	for i := range response.JSON200.Collection {
+		issues[i] = translateIssue(&response.JSON200.Collection[i])
 	}
-	if err := json.Unmarshal(listed.Body, &body); err != nil {
-		return model.AttentionLoaded{}, err
-	}
-	out := model.AttentionLoaded{Request: cmd.Request, Requests: make([]model.AttentionRequest, 0, len(body.Issues))}
-	for _, issue := range body.Issues {
-		raw, held := issue.Metadata[key]
-		if !held || issue.Status != "open" {
-			continue
+	viewer := &model.AttentionViewer{Actor: cmd.Actor, Inbox: cmd.Address}
+	out := model.AttentionLoaded{Request: cmd.Request}
+	for _, group := range model.AttentionGroups(issues, viewer) {
+		for _, issue := range group.Issues {
+			request := model.AttentionRequest{
+				IssueUID: issue.UID, ProjectID: issue.ProjectID, ProjectName: issue.ProjectName, ShortID: issue.ShortID, Title: issue.Title,
+				Updated: issue.UpdatedAt, Group: group.Kind, Reasons: model.AttentionReasons(issue, viewer), Priority: issue.Priority,
+				Labels: issue.Labels, Metadata: issue.Metadata, Revision: issue.Revision,
+			}
+			for _, reason := range request.Reasons {
+				if reason.Kind != model.AttentionRequestKind {
+					continue
+				}
+				value, _ := json.Marshal(issue.Metadata[reason.Key])
+				if slot, err := model.ReadNotificationSlot(reason.Key, string(value)); err == nil {
+					request.Slot = slot
+				}
+				break
+			}
+			out.Requests = append(out.Requests, request)
 		}
-		slot, err := model.ReadNotificationSlot(key, string(raw))
-		if err != nil {
-			out.Skipped++
-			continue
-		}
-		out.Requests = append(out.Requests, model.AttentionRequest{
-			IssueUID: issue.UID, ProjectID: issue.ProjectID, ProjectName: issue.ProjectName, ShortID: issue.ShortID,
-			Title: issue.Title, Updated: issue.UpdatedAt, Slot: slot,
-		})
 	}
-	model.OrderAttention(out.Requests)
 	return out, nil
 }
 
-// ClearAttention clears the request at cmd.Key through the guarded metadata patch the Dates card uses, guarded on the value the
-// Page showed, as the Pane's actor. A slot that no longer holds that value is left alone and reported as changed.
+// ClearAttention marks an Issue handled: the plan that clears its attention signals runs as a Board move does, guarded on the
+// revision the Page showed. An Issue that changed since is left as it is and reported as changed.
 func (c *Client) ClearAttention(ctx context.Context, cmd model.ClearAttention) (model.AttentionCleared, error) {
-	changed, err := c.clearSlot(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, cmd.Key, cmd.Seen)
-	return model.AttentionCleared{UID: cmd.UID, Changed: changed}, err
+	moved, err := c.applyPlan(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, cmd.Revision, cmd.Plan)
+	if err != nil && len(moved.Landed) > 0 {
+		// steps landed: answer with the failure rather than an error, so the gateway never replays the plan
+		return model.AttentionCleared{UID: cmd.UID, Changed: true, Err: err}, nil
+	}
+	return model.AttentionCleared{UID: cmd.UID, Changed: moved.Conflict}, err
 }
 
 // RaiseAgentAttention sends the request for cmd.Address on an Issue through kata's notify route, naming cmd.Actor as the sender and

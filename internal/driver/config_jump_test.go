@@ -16,7 +16,6 @@ import (
 func configAllRows() []model.ConfigFile {
 	enter := []model.ConfigAction{model.ConfigOpen}
 	return []model.ConfigFile{
-		{Key: model.ConfigLanes, Title: "lanes.toml", Path: "/cfg/tern-kata/lanes.toml", Actions: enter},
 		{Key: model.ConfigFilters, Title: "filters.toml", Path: "/cfg/tern-kata/filters.toml", Actions: enter},
 		{Key: model.ConfigViews, Title: "views.toml", Path: "/cfg/tern-kata/views.toml", Actions: enter},
 		{Key: model.ConfigSeen, Title: "seen.toml", Path: "/cfg/tern-kata/seen.toml", Actions: enter},
@@ -52,34 +51,6 @@ func equalCmds(a, b []model.Cmd) bool { return reflect.DeepEqual(a, b) }
 
 func hasCmd[T model.Cmd](cmds []model.Cmd) bool {
 	return slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(T); return ok })
-}
-
-func TestConfigEnterOnLanesOpensTheBoardPageThenTheLanesCardOnceTheListIsRead(t *testing.T) {
-	for name, s := range map[string]driver.State{"from Issues": projectPane(t, 160, boardCard("a")), "from the Board": boardPane(t, boardCard("a"))} {
-		out := step(t, configOn(t, s, configAllRows(), model.ConfigLanes), key("enter"))
-		m := out.State.Model
-		if m.Page != model.PageBoard || m.LanesForm.Open {
-			t.Fatalf("%s: page %v, card open %v; want the Board with the card waiting for the Lane list", name, m.Page, m.LanesForm.Open)
-		}
-		if !hasCmd[model.LoadLanes](out.Cmds) {
-			t.Fatalf("%s: no read of the Lane list: %#v", name, out.Cmds)
-		}
-		if again := step(t, out.State, key("shift+k")); !hasCmd[model.LoadConfigFiles](again.Cmds) {
-			t.Errorf("%s: K after the jump did not read the files again", name)
-		}
-		done := step(t, out.State, newestLanes{ProjectUID: "p", Lanes: []string{"todo", "doing"}}).State.Model
-		if !done.LanesForm.Open || done.LanesForm.Text != "todo, doing" || done.Page != model.PageBoard {
-			t.Errorf("%s: after the read: card open %v with %q on page %v", name, done.LanesForm.Open, done.LanesForm.Text, done.Page)
-		}
-	}
-}
-
-func TestConfigEnterOnLanesStartsTheCardOnTheSharedListWhenTheProjectHasOne(t *testing.T) {
-	out := step(t, configOn(t, projectPane(t, 160, boardCard("a")), configAllRows(), model.ConfigLanes), key("enter"))
-	done := step(t, out.State, newestLanes{ProjectUID: "p", Shared: true, Lanes: []string{"theirs"}, ProjectID: 7, Revision: 9}).State.Model
-	if !done.LanesForm.Open || !done.LanesForm.Share || done.LanesForm.Text != "theirs" {
-		t.Errorf("card open %v, shared %v, text %q; want the shared list", done.LanesForm.Open, done.LanesForm.Share, done.LanesForm.Text)
-	}
 }
 
 func TestConfigEnterOnFiltersOpensTheIssuesPageThenTheFilterCard(t *testing.T) {
@@ -147,17 +118,17 @@ func TestConfigJumpsThatNeedAProjectShowThePagesRefusalAndOpenNoCard(t *testing.
 		s.Model = loadFirst(s.Model, model.ProjectLoaded{}, model.SnapshotLoaded{Snapshot: model.Snapshot{Issues: []model.Issue{alpha}}})
 		return s
 	}
-	for key_, want := range map[model.ConfigFileKey]string{model.ConfigLanes: "Cannot open the Board: it needs a Project.", model.ConfigWorker: "Cannot open the Jobs Page: it needs a Project.", model.ConfigSeen: "Cannot open the Runs Page: it needs a Project."} {
+	for key_, want := range map[model.ConfigFileKey]string{model.ConfigWorker: "Cannot open the Jobs Page: it needs a Project.", model.ConfigSeen: "Cannot open the Runs Page: it needs a Project."} {
 		m := step(t, configOn(t, unbound(), configAllRows(), key_), key("enter")).State.Model
-		if m.Page != model.PageIssues || !strings.Contains(m.Notice, want) || m.LanesForm.Open || m.WorkerCard.Open {
-			t.Errorf("%s: page %v, notice %q, Lanes card %v, Worker card %v", key_, m.Page, m.Notice, m.LanesForm.Open, m.WorkerCard.Open)
+		if m.Page != model.PageIssues || !strings.Contains(m.Notice, want) || m.WorkerCard.Open {
+			t.Errorf("%s: page %v, notice %q, Worker card %v", key_, m.Page, m.Notice, m.WorkerCard.Open)
 		}
 	}
 }
 
 func TestConfigFooterAndHelpSheetNameWhatEnterOpensAndNothingForAgent(t *testing.T) {
 	labels := map[model.ConfigFileKey]string{
-		model.ConfigLanes: "Open Lanes", model.ConfigFilters: "Open filters", model.ConfigViews: "Open Saved views",
+		model.ConfigFilters: "Open filters", model.ConfigViews: "Open Saved views",
 		model.ConfigWorker: "Open worker", model.ConfigSeen: "Open Runs", model.ConfigKata: "Open Daemons",
 	}
 	enterHint := func(m model.Model) (string, bool) {
@@ -201,7 +172,7 @@ func TestConfigFooterAndHelpSheetNameWhatEnterOpensAndNothingForAgent(t *testing
 }
 
 func TestConfigClickOnARowsActionDoesWhatEnterDoes(t *testing.T) {
-	s := configOn(t, projectPane(t, 160, boardCard("a")), configAllRows(), model.ConfigLanes)
+	s := configOn(t, projectPane(t, 160, boardCard("a")), configAllRows(), model.ConfigFilters)
 	out := step(t, s, click(view.ConfigFileID(model.ConfigWorker)+".open", view.ConfigActClick(model.ConfigWorker, model.ConfigOpen)))
 	if m := out.State.Model; m.Page != model.PageJobs || !m.WorkerCard.Open {
 		t.Errorf("page %v, Worker card open %v after clicking the worker row's action", m.Page, m.WorkerCard.Open)
@@ -247,9 +218,9 @@ func TestConfigDocbankRowShowsEachFormsTextAndOffersNoS(t *testing.T) {
 }
 
 func TestConfigSDoesNothingOnOtherRows(t *testing.T) {
-	s := configOn(t, projectPane(t, 160, boardCard("a")), configAllRows(), model.ConfigLanes)
+	s := configOn(t, projectPane(t, 160, boardCard("a")), configAllRows(), model.ConfigFilters)
 	if out := step(t, s, key("s")); len(out.Cmds) != 0 {
-		t.Errorf("s on lanes.toml sent %#v", out.Cmds)
+		t.Errorf("s on filters.toml sent %#v", out.Cmds)
 	}
 }
 
@@ -358,7 +329,7 @@ func TestConfigFooterAndHelpSheetListSOnlyOnThePinnedDocbankRow(t *testing.T) {
 	if footer, sheet := offered(on, "s"); !footer || !sheet {
 		t.Errorf("on the pinned row: footer %v, help sheet %v, want both", footer, sheet)
 	}
-	for _, key_ := range []model.ConfigFileKey{model.ConfigLanes, model.ConfigAgent, model.ConfigKata} {
+	for _, key_ := range []model.ConfigFileKey{model.ConfigFilters, model.ConfigAgent, model.ConfigKata} {
 		if footer, sheet := offered(configOn(t, projectPane(t, 160, boardCard("a")), pinnedDocbankRows(), key_).Model, "s"); footer || sheet {
 			t.Errorf("on %s: footer %v, help sheet %v, want neither", key_, footer, sheet)
 		}

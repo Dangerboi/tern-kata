@@ -15,10 +15,10 @@ import (
 	"github.com/stencil-hq/tern-sdk/go/tern"
 )
 
-// dragPane is a Board with a in Needs triage, b in Needs info and c in No lane, with a selected.
+// dragPane is a Board with a in Open, b in In progress and c in Needs attention, with a selected.
 func dragPane(t *testing.T) driver.State {
 	t.Helper()
-	s := boardPane(t, boardCard("a", "needs-triage"), boardCard("b", "needs-info"), boardCard("c"))
+	s := boardPane(t, boardCard("a"), ownedBy(boardCard("b"), "dana"), stuck(boardCard("c"), "CI is red"))
 	return step(t, s, model.SelectMsg{UID: "a"}).State
 }
 
@@ -29,26 +29,26 @@ func roleWords(n tern.WireNode) []string {
 	return strings.Fields(role)
 }
 
-func TestEveryLaneColumnTakesDropsAndEveryCardListDrags(t *testing.T) {
+func TestEveryColumnTakesDropsAndEveryCardListDrags(t *testing.T) {
 	s := dragPane(t)
 	nodes := wireNodes(t, view.Render(s.Model, now))
 	for i, column := range s.Model.BoardColumns() {
 		lane := node(t, nodes, laneID(i))
-		if got, want := lane.P["drop"], "lane-drop:"+column.Lane; got != want {
+		if got, want := lane.P["drop"], "lane-drop:"+column.ID; got != want {
 			t.Errorf("column %d drop = %v, want %s", i, got, want)
 		}
 		if !containsWord(roleWords(lane), view.LaneRole) {
 			t.Errorf("column %d role = %v, want it to hold %s", i, lane.P["role"], view.LaneRole)
 		}
 		list := node(t, nodes, laneID(i)+".cards")
-		if got, want := list.P["drag"], "card-drag:"+column.Lane; got != want {
+		if got, want := list.P["drag"], "card-drag:"+column.ID; got != want {
 			t.Errorf("column %d card list drag = %v, want %s", i, got, want)
 		}
 		if !containsWord(roleWords(list), view.FillRole) {
 			t.Errorf("column %d card list role = %v, want it to keep %s", i, list.P["role"], view.FillRole)
 		}
 		if _, ok := list.P["drop"]; ok {
-			t.Errorf("column %d card list takes drops: the Lane is the only target", i)
+			t.Errorf("column %d card list takes drops: the column is the only target", i)
 		}
 	}
 }
@@ -64,10 +64,10 @@ func containsWord(words []string, want string) bool {
 
 func TestADropTheModelIgnoresStillChangesTheCardListNodeAndOnlyItsRole(t *testing.T) {
 	s := dragPane(t)
-	before := node(t, wireNodes(t, view.Render(s.Model, now)), laneID(1)+".cards")
-	// a is the only card of its Lane, so a Reorder is a drop the Board has nothing to do for.
-	after := step(t, s, model.CardDropped{UID: "a", Column: 1, Reorder: true, Index: 0}).State
-	changed := node(t, wireNodes(t, view.Render(after.Model, now)), laneID(1)+".cards")
+	before := node(t, wireNodes(t, view.Render(s.Model, now)), laneID(0)+".cards")
+	// a is the only card of its column, so a Reorder is a drop the Board has nothing to do for.
+	after := step(t, s, model.CardDropped{UID: "a", Column: 0, Reorder: true, Index: 0}).State
+	changed := node(t, wireNodes(t, view.Render(after.Model, now)), laneID(0)+".cards")
 	if reflect.DeepEqual(before.P["role"], changed.P["role"]) {
 		t.Errorf("card list role stayed %v after a drop, so Tern would not put the card back at once", before.P["role"])
 	}
