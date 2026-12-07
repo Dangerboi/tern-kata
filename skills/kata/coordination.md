@@ -4,7 +4,18 @@ Flags: `kata wait --help`, `kata notify --help`, `kata inbox --help`.
 
 ## Under kata-plugin
 
-kata-plugin ([Dangerboi/kata-plugin](https://github.com/Dangerboi/kata-plugin)) mirrors your todo plan into kata and binds subagents to it. It is running when a `<kata_todo>` block is in your context, or a todo or plan tool says it is backed by Kata (on some hosts the block appears only once a plan exists). Then delegate by its plan rules: no `kata create` per slice and no `kata claim` in a subagent; the plugin creates, claims and assigns. Host references: [oh-my-pi](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/oh-my-pi.md#delegates), [pi](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/pi.md), [OpenCode](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/opencode.md#delegates), [Claude Code](https://github.com/Dangerboi/kata-plugin/blob/main/docs/reference/claude-code.md#delegates).
+kata-plugin mirrors your todo plan into kata and binds subagents to it. It is running when a `<kata_todo>` block is in your context, or a todo or plan tool says it is backed by Kata (on some hosts the block appears only once a plan exists). What its block and its tool results say in your session comes first; the rules below are the ones a lead needs.
+
+Delegating:
+- No `kata create` per slice and no `kata claim` in a subagent: put the work in your plan, and the plugin creates, claims and assigns.
+- A subagent's task text names exactly one plan item (its exact title in quotes, or its ref) or one ticket, and nothing that names a sibling. A task that names nothing runs untracked, and its report goes on the plan parent. For an existing ticket, name its qualified ref (`<project>#<id>`); a plan item `<project>#<id>: <action>` tracks it in your plan too, except on pi, where subagents don't bind ticket items and only the ref in the task text counts. The plugin claims it for the subagent.
+- A bound subagent closes its own issue. One that leaves it open is handed back to you: a comment, the `needs-review` label, and `work.attention` `needs-human` with "Subagent <name> … without closing its issue; review its report and verification." Task text that says "leave the Kata issue open" makes a normal exit leave only the comment.
+
+Working a ready queue, on top of the kata skill's queue rules:
+- Leave plan tasks out of the unowned list: `kata ready --unowned --no-label kata-plan --agent`. Without the flag, other sessions' pending plan tasks look like free work.
+- Issues labelled `omp-session`, `pi-session`, `opencode-session` or `claude-session` are a session's automatic parent, not work: don't take them. Report one still open after its children closed.
+- Skip a plan task whose `todo.session` metadata names another session while the task is open, unless the user says that session crashed or was killed (on omp, the user's `/todo takeover <task>` moves it). Skip issues in your `--owner` list that a teammate of another live session holds.
+- Resume a hand-back instead of skipping it while its `work.attention_msg` is still the plugin's "Subagent … without closing its issue" sentence: read the delegate's report, then close the issue with your own evidence or delegate it again. On omp, first run `kata meta set <ref> work.attention ok` in your own shell, alone or as the last command of an `&&` chain (not after `;`, behind `||`, piped or in the background), then claim. If someone has since written a question there, leave it and report it.
 
 ## Fan-out / join without it
 
