@@ -80,11 +80,13 @@ A held run is `unknown` in kata with the reason first in its summary (`interrupt
 tern-kata worker resume <run-uid>     # a new attempt (an omp run continues its saved session)
 tern-kata worker abandon <run-uid>    # kata records it cancelled; stops it if it is running
 tern-kata worker resume <job>         # lift a pause after repeated failures (job uid or name)
+kata cron job resume <uid>            # lifts the same pause on kata v0.25+, where the pause is the job turned off in kata
 ```
 
 - Read the reason and the run's Issue comments first. Resume or abandon only when the user asked: resuming spends model usage and lets the agent act again; abandoning ends the run for good.
 - A refused resume or abandon names what blocks it; that is the answer. Never edit the journals under `~/.local/state/tern-kata` or delete a `quarantine/` folder to get past it.
-- Lift a paused job only when the user asks, after its cause is fixed.
+- Lift a paused job only when the user asks, after its cause is fixed. On kata v0.25+ the pause is the job turned off in kata: `worker resume`, `kata cron job resume` or `p` on the Jobs Page turn it back on and restart its failure count; what came due meanwhile is not caught up.
+- On kata v0.25+, occurrences the worker skips or drops show in kata as `skipped` runs (condition skips: one per job, condition and UTC day), not as failures; older daemons get `cancelled` drop reports and nothing for condition skips.
 
 ## Attachments
 
