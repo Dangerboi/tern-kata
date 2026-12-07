@@ -3,14 +3,20 @@ package data
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/kit/consolewindow"
+
+	"github.com/Dangerboi/tern-kata/internal/data/ompext"
+	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
 // AgentRoute is the kata daemon the Pane talks to, as far as it differs from what a block Tern starts would pick by itself. Tern's
@@ -46,6 +52,9 @@ type AgentRoute struct {
 	// names, and leaves for a reopen; removePrompt removes it. kata then scopes each token to its entry for the agent exactly as for the Pane, in whatever checkout the agent
 	// runs, which a single KATA_AUTH_TOKEN (kata sends it to every remote target) could not do.
 	Creds, EnvFile string
+	// Socket is the unix:/// address the Pane's preflight found for a local entry with no home of its own whose route the checkout's pin
+	// would refuse. The wrapper uses it as it is and never asks kata again, so a start the Pane accepted cannot be refused afterwards.
+	Socket string
 }
 
 func (r AgentRoute) IsZero() bool { return r == AgentRoute{} }
@@ -53,7 +62,7 @@ func (r AgentRoute) IsZero() bool { return r == AgentRoute{} }
 // Args is the wrapper's flags for the route, the secret files' last: none for a zero route.
 func (r AgentRoute) Args() []string {
 	var args []string
-	for _, f := range []struct{ flag, value string }{{"--home", r.Home}, {"--daemon", r.Daemon}, {"--server", r.Server}, {"--auth-file", r.AuthFile}, {"--db", r.DB}, {"--schema", r.Schema}} {
+	for _, f := range []struct{ flag, value string }{{"--home", r.Home}, {"--daemon", r.Daemon}, {"--server", r.Server}, {"--auth-file", r.AuthFile}, {"--db", r.DB}, {"--schema", r.Schema}, {"--socket", r.Socket}} {
 		if f.value != "" {
 			args = append(args, f.flag, f.value)
 		}
@@ -337,25 +346,35 @@ func blockID(s string) bool {
 //
 // KATA_SERVER outranks a checkout's .kata.local.toml pin in kata's resolution (`kata --help`: "KATA_SERVER, workspace,
 // active_daemon, local"), so a remote route wins over the pin of the agent's checkout: the agent talks to the Pane's daemon, the one
-// its KATA_REF names. kata has no environment variable that names a local daemon, and KATA_SERVER takes only http(s), so a local
-// entry is expressed by KATA_HOME alone: the entry's own home when it has one, else the current home, which must already select that
+// its KATA_REF names. From kata v0.25 KATA_SERVER also takes unix:///path, and a local entry whose daemon `kata daemon locate --daemon
+// <name>` reports on a socket is routed by that address, which no pin outranks. Otherwise kata has no variable that names a local
+// daemon, so the entry is expressed by KATA_HOME alone: the entry's own home when it has one, else the current home, which must already select that
 // entry. Such a route is refused when the checkout's pin would win over it (a url, a daemon that is not this profile, or a daemon pin
 // at all for an entry with no home, which kata rejects), and when the home's active_daemon selects another daemon. A pin that names
 // the profile itself already selects it in the Pane's home, which then stays. A remote entry with no token of its own is refused when
 // the home's [auth] section holds a credential, which kata sends to every KATA_SERVER and the Pane does not send to such an entry.
 func (r AgentRoute) Env(dir string) (set, unset []string, err error) {
-	return r.resolve(dir, true)
+	set, unset, _, err = r.resolve(context.Background(), dir, true, false)
+	return set, unset, err
 }
 
 // Preflight runs the refusals Env makes, for the Pane to report before it starts a block, without reading a token file.
-func (r AgentRoute) Preflight(dir string) error {
-	_, _, err := r.resolve(dir, false)
-	return err
+// Where the pin refuses a local entry with no home of its own and kata v0.25 locates its socket, the returned route carries that
+// address in Socket, for the wrapper to use without asking kata again.
+func (r AgentRoute) Preflight(ctx context.Context, dir string) (AgentRoute, error) {
+	_, _, socket, err := r.resolve(ctx, dir, false, true)
+	if err != nil {
+		return r, err
+	}
+	if socket != "" {
+		r.Socket = socket
+	}
+	return r, nil
 }
 
-func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err error) {
+func (r AgentRoute) resolve(ctx context.Context, dir string, wrapper, probe bool) (set, unset []string, socket string, err error) {
 	if r.IsZero() {
-		return nil, nil, nil
+		return nil, nil, "", nil
 	}
 	unset = slices.Clone(routeNames)
 	if r.Home != "" {
@@ -373,11 +392,11 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 	}
 	token, err := take(r.Token, r.TokenFile)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	dsn, err := take(r.DSN, r.DSNFile)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	storage := func() {
 		if r.DB != "" {
@@ -392,7 +411,7 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 	}
 	envText, err := take("", r.EnvFile)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	var creds []string
 	for _, line := range strings.Split(envText, "\n") {
@@ -423,31 +442,31 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 		if r.TrustPrivate {
 			set = append(set, "KATA_TRUST_PRIVATE_NETWORK=1")
 		}
-		return set, unset, nil
+		return set, unset, "", nil
 	}
 	home := r.Home
 	if home == "" {
 		if home, err = kataHome(); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 	}
 	catalog, err := ReadCatalogAt(home)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	entry, found := catalog.Entry(r.Daemon)
 	if !found {
-		return nil, nil, fmt.Errorf("daemon %q is not in the catalog of %s", r.Daemon, home)
+		return nil, nil, "", fmt.Errorf("daemon %q is not in the catalog of %s", r.Daemon, home)
 	}
 	if !entry.Local {
 		if token == "" {
 			if token, err = entry.Token(); err != nil {
-				return nil, nil, err
+				return nil, nil, "", err
 			}
 		}
 		if token == "" {
 			if credential, err := homeAuthCredential(home); err != nil || credential != "" {
-				return nil, nil, cmp.Or(err, fmt.Errorf("daemon %q carries no token, but %s has an [auth] %s that kata would send to it", entry.Name, filepath.Join(home, "config.toml"), credential))
+				return nil, nil, "", cmp.Or(err, fmt.Errorf("daemon %q carries no token, but %s has an [auth] %s that kata would send to it", entry.Name, filepath.Join(home, "config.toml"), credential))
 			}
 		}
 		set = append(set, "KATA_SERVER="+entry.URL)
@@ -457,11 +476,43 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 		if entry.AllowInsecure {
 			set = append(set, "KATA_ALLOW_INSECURE=1")
 		}
-		return set, unset, nil
+		return set, unset, "", nil
+	}
+	if r.Socket != "" && entry.Home == "" {
+		set = append(set, "KATA_SERVER="+r.Socket)
+		credential()
+		return set, unset, "", nil
 	}
 	pinned, err := checkLocalRoute(catalog, entry, home, dir)
+	if pin, isPin := errors.AsType[pinRefusal](err); isPin && probe && entry.Home == "" {
+		// The pin outranks KATA_HOME, but not KATA_SERVER: a socket kata locates for the entry (v0.25 and later) gets around it.
+		env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+			name, _, _ := strings.Cut(kv, "=")
+			return slices.Contains(routeNames, name) || name == "KATA_HOME"
+		})
+		env = append(env, "KATA_HOME="+home)
+		if r.DB != "" {
+			env = append(env, "KATA_DB="+r.DB)
+		}
+		if r.Schema != "" {
+			env = append(env, "KATA_POSTGRES_SCHEMA="+r.Schema)
+		}
+		if dsn != "" {
+			env = append(env, "KATA_DSN="+dsn)
+		}
+		network, address, lerr := locateDaemon(ctx, env, entry.Name)
+		if lerr == nil && network == "unix" && address != "" {
+			set = append(set, "KATA_SERVER="+address)
+			credential()
+			return set, unset, address, nil
+		}
+		if lerr != nil {
+			return nil, nil, "", fmt.Errorf("%w; kata daemon locate found no Unix socket for it either: %w", pin, lerr)
+		}
+		return nil, nil, "", fmt.Errorf("%w; kata daemon locate found no Unix socket for it either: it reported %s %s, not a Unix socket", pin, cmp.Or(network, "no network"), address)
+	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	if entry.Home != "" && !pinned {
 		creds = nil                               // that home's catalog is the one kata reads, not the Pane's: the Pane's token variables are none of its business
@@ -470,8 +521,70 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 		storage()
 	}
 	credential()
-	return set, unset, nil
+	return set, unset, "", nil
 }
+
+// locateMinKata is the first kata whose `daemon locate` names a daemon by --daemon and reports a Unix socket as unix:///path.
+const locateMinKata = "v0.25.0"
+
+// locateDaemon asks the kata on PATH where the local catalog entry name listens, in env: network is "unix" for a socket
+// and address its unix:/// URL. An error means no answer (no kata, one older than locateMinKata, a stopped daemon, unreadable output),
+// and the caller keeps the pin refusal. Tests replace it.
+var locateDaemon = func(ctx context.Context, env []string, name string) (network, address string, err error) {
+	kata := kataExecutable()
+	if kata == "" {
+		return "", "", errors.New("kata is not on PATH")
+	}
+	version, _ := ompext.KataCLIVersion(ctx, kata)
+	if version == "" {
+		return "", "", errors.New("could not read the kata version")
+	}
+	if model.DaemonOlderThan(version, locateMinKata) {
+		return "", "", fmt.Errorf("kata %s is older than %s", version, locateMinKata)
+	}
+	ctx, cancel := context.WithTimeout(ctx, connectDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, kata, "daemon", "locate", "--daemon", name, "--json")
+	cmd.Env = env
+	cmd.WaitDelay = ompext.KataRunWaitDelay
+	consolewindow.Hide(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", locateFailure(err)
+	}
+	var answer struct {
+		Network string `json:"network"`
+		Address string `json:"address"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil {
+		return "", "", fmt.Errorf("unreadable locate answer: %w", err)
+	}
+	if answer.Network == "unix" && answer.Address == "" {
+		return "", "", errors.New("kata reported a Unix socket with no address")
+	}
+	return answer.Network, answer.Address, nil
+}
+
+// locateFailure is a failed `kata daemon locate` run's error with the first line of its stderr (at most 200 bytes), which says why.
+func locateFailure(err error) error {
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return err
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+	if len(line) > 200 {
+		line = strings.ToValidUTF8(line[:200], "") + "…"
+	}
+	if line == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, line)
+}
+
+// pinRefusal is checkLocalRoute's refusal because the checkout's pin would win over KATA_HOME.
+type pinRefusal struct{ error }
+
+func (p pinRefusal) Unwrap() error { return p.error }
 
 // checkLocalRoute refuses a local route that a variable cannot express: the checkout's pin would win over it, or the home's
 // active_daemon selects another daemon than the entry. pinned reports that the checkout's pin names this profile, which the Pane's
@@ -485,7 +598,7 @@ func checkLocalRoute(catalog Catalog, entry CatalogEntry, home, dir string) (pin
 	}
 	pinned = pin.Daemon != "" && pin.Daemon == entry.Name && entry.Home != ""
 	if pin.URL != "" || pin.Daemon != "" && !pinned {
-		return false, fmt.Errorf("daemon %q is a local daemon, which kata names only through KATA_HOME, and this checkout's .kata.local.toml pins %s; the pin would win", entry.Name, cmp.Or(pin.URL, "daemon "+pin.Daemon))
+		return false, pinRefusal{fmt.Errorf("daemon %q is a local daemon, which kata names only through KATA_HOME, and this checkout's .kata.local.toml pins %s; the pin would win", entry.Name, cmp.Or(pin.URL, "daemon "+pin.Daemon))}
 	}
 	if !pinned && entry.Home == "" && catalog.Active != "" && catalog.Active != entry.Name {
 		if active, _ := catalog.Entry(catalog.Active); !active.Local || active.Home != "" {

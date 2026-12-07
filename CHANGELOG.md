@@ -6,8 +6,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Added
 
+#### Agents
+
+- An agent started in a checkout pinned to another daemon reaches a local catalog daemon with no home of its own by its socket when kata v0.25 `daemon locate` reports one, instead of being refused.
+
 #### Issues and Pages
 
+- Unix-socket kata daemons work for the Pane: `KATA_SERVER=unix:///abs/path` (or `.kata.local.toml` `[server].url`) selects that socket, `KATA_AUTH_TOKEN_FILE` works with it, and a missing socket fails without falling back or starting a daemon. Thanks to @aw1cks.
 - The Runs Page words the new reasons: Unsupported, Overlap skipped and Catch-up missed.
 
 #### Jobs and worker

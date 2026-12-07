@@ -8,7 +8,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data"
 )
 
-const agentSynopsis = "[--as <actor>] [--ref <ref>] [--address-prefix <actor>/<name> [--forward-comments] [--message-from <actor>]... [--coordinator <address> | --coordinating]] [--forked-from <block>] [--prompt-file <file>] [--home <dir>] [--db <file>] [--schema <name>] [--dsn-file <file>] [--env-file <file>] [--daemon <name> [--token-file <file>] [--auth-file <file>] | --server <url> [--token-file <file>] [--auth-file <file>] [--allow-insecure] [--trust-private-network]] -- <command> [args...]"
+const agentSynopsis = "[--as <actor>] [--ref <ref>] [--address-prefix <actor>/<name> [--forward-comments] [--message-from <actor>]... [--coordinator <address> | --coordinating]] [--forked-from <block>] [--prompt-file <file>] [--home <dir>] [--db <file>] [--schema <name>] [--dsn-file <file>] [--env-file <file>] [--daemon <name> [--socket <address>] [--token-file <file>] [--auth-file <file>] | --server <url> [--token-file <file>] [--auth-file <file>] [--allow-insecure] [--trust-private-network]] -- <command> [args...]"
 
 const agentUsage = "usage: tern-kata agent " + agentSynopsis
 
@@ -25,6 +25,7 @@ var routeFlags = slices.Concat([]tableFlag{
 	{"home", true, "a kata home folder", func(p *LaunchPlan, v string) { p.AgentRoute.Home = v }},
 	{"db", true, "the Pane's KATA_DB path", func(p *LaunchPlan, v string) { p.AgentRoute.DB = v }},
 	{"schema", true, "the Pane's KATA_POSTGRES_SCHEMA", func(p *LaunchPlan, v string) { p.AgentRoute.Schema = v }},
+	{"socket", true, "the Unix socket address the Pane's preflight found for the daemon", func(p *LaunchPlan, v string) { p.AgentRoute.Socket = v }},
 	{"daemon", true, "a daemon catalog name", func(p *LaunchPlan, v string) { p.AgentRoute.Daemon = v }},
 	{"server", true, "a kata server URL", func(p *LaunchPlan, v string) { p.AgentRoute.Server = v }},
 	{"auth-file", true, "the Pane's KATA_AUTH_TOKEN_FILE path", func(p *LaunchPlan, v string) { p.AgentRoute.AuthFile = v }},
@@ -111,6 +112,9 @@ func planAgent(args []string) (LaunchPlan, error) {
 	}
 	if route := plan.AgentRoute; route.Daemon != "" && (route.Server != "" || route.AllowInsecure || route.TrustPrivate) {
 		return LaunchPlan{}, fmt.Errorf("agent: --daemon takes its server and credential from the catalog entry, so it excludes --server, --allow-insecure and --trust-private-network; %s", agentUsage)
+	}
+	if route := plan.AgentRoute; route.Socket != "" && route.Daemon == "" {
+		return LaunchPlan{}, fmt.Errorf("agent: --socket needs --daemon, the local catalog entry the socket belongs to; %s", agentUsage)
 	}
 	if plan.AgentAddressPrefix == "" {
 		for _, f := range []struct {

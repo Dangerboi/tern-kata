@@ -178,6 +178,8 @@ The first tern-kata Pane of a new version on a machine opens that version's rele
 
 If the Pane cannot find a local kata daemon whose storage is PostgreSQL, check the storage DSN: when it uses routing options (the `host`, `port`, `dbname`, `service` or `servicefile` query options, or `PG*` environment variables filling in missing parts), discovery fails because the lean kata client cannot resolve them. Set `KATA_SERVER` to the address `kata daemon locate` prints.
 
+`KATA_SERVER=unix:///abs/path`, or `[server].url` in `.kata.local.toml`, selects that Unix socket, and `KATA_AUTH_TOKEN_FILE` works with it. A socket that does not exist fails the connection: the Pane neither falls back to another daemon nor starts one.
+
 ## Guides
 
 The [guide index](docs/guide/README.md) lists every page:
