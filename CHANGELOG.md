@@ -58,7 +58,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- On kata v0.25, undoing an earlier change on the Issue at the other end of a link the Pane made no longer refuses.
+- On kata v0.25, undoing an earlier change on the Issue at the other end of a link the Pane made no longer refuses when nobody else changed that Issue in between.
 
 #### Jobs and worker
 

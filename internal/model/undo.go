@@ -66,7 +66,7 @@ type UndoEntry struct {
 	Revision                 int64
 	Label                    string
 	Link                     *UndoLink
-	// Peers are the other Issues the change moved the revision of (the far end of a link, a replaced parent); nil for every other change
+	// Peers are the other Issues the change moved the revision of (the far end of a link); nil for every other change
 	// and for a daemon older than kata v0.25.
 	Peers          []PeerRevision
 	Added, Removed []string
