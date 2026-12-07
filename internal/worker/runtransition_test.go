@@ -44,6 +44,20 @@ func TestTransitionsFromEveryPhase(t *testing.T) {
 					t.Errorf("outcome = %+v", j.Outcome)
 				}
 			}},
+		{name: "holdBeforeAdmission, execution not enabled", legal: []Phase{PhasePrepared}, do: func(j *Journal) error { return j.holdBeforeAdmission(HoldExecutionNotEnabled, "why", at) }, want: PhaseSettled,
+			check: func(t *testing.T, j *Journal) {
+				if j.holdClass() != holdBeforeAdmission || j.Outcome.Summary != "reason: execution_not_enabled\nwhy" {
+					t.Errorf("outcome = %+v", j.Outcome)
+				}
+			}},
+		{name: "cancelBeforeLaunch", legal: []Phase{PhaseAdmitted}, edit: []func(*Journal){step}, do: func(j *Journal) error {
+			return j.cancelBeforeLaunch(cronjob.ReasonInvalidInputs, "why", at)
+		}, want: PhaseFinished,
+			check: func(t *testing.T, j *Journal) {
+				if j.Outcome.Status != cronjob.RunCancelled || j.Outcome.Summary != "reason: invalid_inputs\nwhy" || j.Steps[0].State != StepSkipped {
+					t.Errorf("outcome = %+v steps = %+v", j.Outcome, j.Steps)
+				}
+			}},
 		{name: "admit", legal: []Phase{PhasePrepared}, do: func(j *Journal) error { return j.admit(4) }, want: PhaseAdmitted,
 			check: func(t *testing.T, j *Journal) {
 				if j.Revision != 4 {
@@ -155,11 +169,11 @@ func TestTransitionsFromEveryPhase(t *testing.T) {
 // "<code>: <detail>" shape written before it.
 func TestEveryHoldReasonIsWrittenAsAReasonLine(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	for _, reason := range []string{HoldAdmissionRejected, HoldCreateRejected, HoldSecretUnavailable, HoldLaunchUnproven, HoldInterrupted,
+	for _, reason := range []string{HoldAdmissionRejected, HoldCreateRejected, HoldExecutionNotEnabled, HoldSecretUnavailable, HoldLaunchUnproven, HoldInterrupted,
 		HoldNoReceipt, HoldGroupUnproven, HoldInvalidPrompt, HoldExecutionError, HoldAgentLogin, HoldAgentQuota} {
 		j := &Journal{RunUID: "run", Phase: PhaseStarted}
 		hold := j.hold
-		if reason == HoldAdmissionRejected || reason == HoldCreateRejected {
+		if reason == HoldAdmissionRejected || reason == HoldCreateRejected || reason == HoldExecutionNotEnabled {
 			j.Phase, hold = PhasePrepared, j.holdBeforeAdmission
 		}
 		if err := hold(reason, "it said: no\nsecond line", at); err != nil {
@@ -168,8 +182,11 @@ func TestEveryHoldReasonIsWrittenAsAReasonLine(t *testing.T) {
 		if want := "reason: " + reason + "\nit said: no\nsecond line"; j.Outcome.Summary != want || j.Outcome.Hold != reason {
 			t.Errorf("%s: outcome %+v, want summary %q", reason, j.Outcome, want)
 		}
-		earlier := &Outcome{Hold: reason, Summary: reason + ": it said: no\nsecond line"}
-		for _, o := range []*Outcome{j.Outcome, earlier} {
+		outcomes := []*Outcome{j.Outcome}
+		if reason != HoldExecutionNotEnabled { // a code added after the "<code>: <detail>" shape was retired is never written in it
+			outcomes = append(outcomes, &Outcome{Hold: reason, Summary: reason + ": it said: no\nsecond line"})
+		}
+		for _, o := range outcomes {
 			if o.holdDetail() != "it said: no\nsecond line" || o.holdLine() != reason+": it said: no\nsecond line" {
 				t.Errorf("%s: %q reads as detail %q, line %q", reason, o.Summary, o.holdDetail(), o.holdLine())
 			}

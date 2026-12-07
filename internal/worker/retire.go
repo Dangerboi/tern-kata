@@ -67,7 +67,7 @@ func (w *Worker) retireOnce(ctx context.Context, served map[string]bool) (done b
 // then delivers the reports its finished runs still owe and releases its lease. False means the route failed or kata
 // could not be reached for one of them; nothing more is done and the whole is tried again.
 func (w *Worker) retire(ctx context.Context, p Project, instance string, journals []*Journal) bool {
-	if err := w.probeRoute(ctx, p, instance); err != nil {
+	if _, err := w.probeRoute(ctx, p, instance); err != nil {
 		if ctx.Err() == nil {
 			w.opt.Log("retired Project %s: not retired until the route holds: %v", p.Name, err)
 		}

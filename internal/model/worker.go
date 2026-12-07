@@ -30,7 +30,10 @@ type WorkerProject struct {
 	Name      string
 	Admitting bool
 	// Why is what stops it admitting, in words: its lease is held by another worker, a pause, and so on.
-	Why             string
+	Why string
+	// CronPaused is the Project's cron pause in kata in words, empty when it is not paused; the worker starts nothing
+	// meanwhile.
+	CronPaused      string
 	InUse, Capacity int
 	// Unsupported is why the worker sets each job aside, by job uid: a profile, checkout or secret worker.toml does not map, a
 	// workflow it does not run, and so on.
@@ -422,6 +425,9 @@ func (m Model) WorkerBanner() WorkerBanner {
 		}
 		if !p.Admitting {
 			return WorkerBanner{Badge: badge, Detail: "admits nothing: " + p.Why + manual}
+		}
+		if p.CronPaused != "" { // the worker runs but starts nothing until the Project's cron is resumed in kata
+			return WorkerBanner{Badge: badge, Detail: "admits nothing: " + p.CronPaused + manual}
 		}
 		return WorkerBanner{Badge: badge, Good: true, Detail: fmt.Sprintf("%d of %d slots in use", p.InUse, p.Capacity) + manual}
 	}

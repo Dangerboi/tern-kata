@@ -188,6 +188,8 @@ type jobSchedule struct {
 	zone              *time.Location
 	checkoutKey       string
 	blockedBy         string
+	// cutoffLogged is the discard cutoff last logged for the job.
+	cutoffLogged time.Time
 	// lastSkip is the condition and reason of the job's previous skip, so a repeated skip is logged once.
 	lastSkip string
 	// gateErr is the reason the gate last blocked the job and has not passed since; lastErr holds it while it is the
@@ -295,6 +297,8 @@ type projectSchedule struct {
 	dropCheckpoint func(jobUID string) (checkpoint, bool)
 	gateClosed     func(jobUID string) bool
 	setAside       func(jobUID string) bool
+	// passover is the job's discard cutoff in kata (ADR-0023); nil for a schedule built without one.
+	passover func(jobUID string) (Passover, bool)
 }
 
 func (st *jobSchedule) checkpoint() checkpoint {
@@ -346,6 +350,7 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 			earlier, err := w.gateClosed(jobUID, ps.project.UID)
 			return err == nil && earlier != ""
 		},
+		passover: func(jobUID string) (Passover, bool) { return w.passoverOf(ps, jobUID) },
 		setAside: func(jobUID string) bool {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -420,6 +425,14 @@ func selectOccurrences(cands []time.Time, now time.Time, catchup string, grace t
 	}
 	dropped = slices.DeleteFunc(slices.Clone(cands), func(t time.Time) bool { return slices.ContainsFunc(keep, t.Equal) })
 	return keep, stillParked, dropped
+}
+
+// cutoff is the job's discard cutoff in kata, none for a schedule built without a source of them.
+func (s *projectSchedule) cutoff(jobUID string) (Passover, bool) {
+	if s.passover == nil {
+		return Passover{}, false
+	}
+	return s.passover(jobUID)
 }
 
 func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
@@ -508,6 +521,19 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 		return
 	}
 	cands := slices.Clone(st.pending)
+	// A discard cutoff in kata is applied first, so what it covers is neither enumerated, counted as lost nor reported: a
+	// person discarded those occurrences. An unreadable cutoff sets the job aside instead (cutoffProblem).
+	var cutoff time.Time
+	if po, ok := s.cutoff(job.UID); ok && !po.Invalid {
+		cutoff = po.Through
+		if rest, n := discardThrough(cands, cutoff); n > 0 {
+			if !st.cutoffLogged.Equal(cutoff) {
+				st.cutoffLogged = cutoff
+				s.log("job %q: %d waiting occurrences at or before %s discarded in kata", job.Name, n, OccurrenceKey(cutoff))
+			}
+			cands = rest
+		}
+	}
 	if st.through.After(now) { // the clock ran ahead and was corrected back: occurrences in the wrong-clock span are not invented
 		st.through, changed = now, true
 	}
@@ -516,9 +542,17 @@ func (s *projectSchedule) plan(job cronjob.Job, now time.Time) {
 	var lost dropGroup
 	throughBefore, pendingBefore, parkedBefore := st.through, st.pending, st.parked
 	if now.After(st.through) {
-		from := maxTime(st.through, now.Add(-catchupWindow))
-		if from.After(st.through) {
-			if at := st.trig.next(st.through); !at.IsZero() && !at.After(from) {
+		base := st.through
+		if cutoff.After(base) {
+			base = cutoff
+			if !st.cutoffLogged.Equal(cutoff) { // said once per cutoff, not at every plan while it is ahead of now
+				st.cutoffLogged = cutoff
+				s.log("job %q: occurrences through %s discarded in kata", job.Name, OccurrenceKey(cutoff))
+			}
+		}
+		from := maxTime(base, now.Add(-catchupWindow))
+		if from.After(base) {
+			if at := st.trig.next(base); !at.IsZero() && !at.After(from) {
 				lost.firstClipped, lost.clipped = at, from // occurrences before the catch-up window are never enumerated, so never counted
 			}
 		}
@@ -622,6 +656,7 @@ func (w *Worker) tick(ctx context.Context, ps *projectState, issueEvent bool) ti
 	if ps.sched == nil {
 		ps.sched = w.newProjectSchedule(ps)
 	}
+	w.logPauseChange(ps)
 	if w.admitsNothing(ps) != "" {
 		// Nothing is planned or admitted, but a job disabled meanwhile is still noted, so that enabling it again never
 		// runs the time it was off.
@@ -630,24 +665,37 @@ func (w *Worker) tick(ctx context.Context, ps *projectState, issueEvent bool) ti
 	}
 	now := w.clock.Now()
 	w.refreshDates(ctx, ps)
-	if !w.planAll(ps, now) {
-		return time.Time{}
-	}
-	if ps.sched.anyPending() {
-		// Scheduled work never starts from a cached definition (ADR-0011): read the jobs again, replan, then admit.
-		// Only a tick caused by an Issue event reuses a listing younger than the refresh debounce, so a burst of
-		// Issue events lists the jobs once.
-		if w.jobsStale(ps, issueEvent) {
-			if err := w.refreshJobs(ctx, ps); err != nil {
-				w.opt.Log("Project %s: %v", ps.cfg.Name, err)
-				return time.Time{}
-			}
-			w.planAll(ps, now)
+	// A Project paused in kata plans nothing and admits nothing (ADR-0023): no occurrence is dropped or reported while it is
+	// paused, and after the resume each job's catch-up rule applies once, so the drops are one grouped report. A job
+	// disabled meanwhile is still noted.
+	paused := w.projectPaused(ps) != ""
+	if paused {
+		w.markDisabled(ps)
+	} else {
+		if !w.planAll(ps, now) {
+			return time.Time{}
 		}
-		ps.sched.admitDue(ctx)
+		if ps.sched.anyPending() {
+			// Scheduled work never starts from a cached definition (ADR-0011): read the jobs again, replan, then admit.
+			// Only a tick caused by an Issue event reuses a listing younger than the refresh debounce, so a burst of
+			// Issue events lists the jobs once.
+			if w.jobsStale(ps, issueEvent) {
+				if err := w.refreshJobs(ctx, ps); err != nil {
+					w.opt.Log("Project %s: %v", ps.cfg.Name, err)
+					return time.Time{}
+				}
+				w.planAll(ps, now)
+			}
+			if w.projectPaused(ps) == "" { // the listing just read may have found the pause
+				ps.sched.admitDue(ctx)
+			}
+		}
 	}
 	w.deliverReports(ctx, ps)
 	sum := ps.sched.summary(now)
+	if paused { // nothing is planned, so no next run is due: a stale one would spin the loop and read as overdue
+		sum.next, sum.wake = time.Time{}, time.Time{}
+	}
 	w.mu.Lock()
 	for i := range sum.waiting {
 		sum.waiting[i].Name = ps.jobs[sum.waiting[i].UID].Name
@@ -868,6 +916,13 @@ func (s *projectSchedule) admitDue(ctx context.Context) {
 	for _, d := range queue {
 		st := s.jobs[d.job]
 		if blocked[d.job] || ctx.Err() != nil || s.stopped() {
+			continue
+		}
+		if po, ok := s.cutoff(d.job); ok && !po.Invalid && !po.Through.IsZero() && !d.at.After(po.Through) {
+			// discarded in kata after it was planned: dropped, not admitted
+			st.pending = slices.DeleteFunc(st.pending, func(t time.Time) bool { return t.Equal(d.at) })
+			s.log("job %q: the occurrence at %s was discarded in kata", st.name, OccurrenceKey(d.at))
+			s.save(d.job, st)
 			continue
 		}
 		if at, ok := claimed[d.job]; ok {

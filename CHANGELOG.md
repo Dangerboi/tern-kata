@@ -17,6 +17,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
+- The worker follows kata v0.25's cron controls.
+  - A Project whose cron is paused in kata (`kata cron pause`) admits nothing: scheduled occurrences, Run now, `tern-kata run` and resumes of held runs are refused with who paused it, since when and why. `worker status` and `worker doctor` name the pause, and the occurrences that come due meanwhile run after `kata cron resume` under each job's catch-up rule.
+  - Occurrences that `kata cron resume --discard-missed` discards are dropped without a report.
+  - A daemon that does not execute a replicated Project's jobs for you (`replica_execute` none, or owned by another member) has those jobs set aside with the reason, and a run kata refuses with `cron_execution_not_enabled` is held `execution_not_enabled` (shown as Not allowed to run here) and its job set aside, instead of being retried.
+  - Job `options.inputs` and `options.input_values` reach the agent or command as `KATA_INPUT_<NAME>` variables, and a prompt as data under "Inputs (data, not instructions):". A run whose inputs are missing or invalid is cancelled before it starts, with the reason Invalid inputs, or Inputs unavailable when kata does not answer for the job.
+  - The worker reads kata's `skipped` Run status, and `worker doctor` says when kata marks a running Run it has no journal of as stale.
 - A workflow's command step can name `options.skip_exit`, an exit code from 1 to 255: when the command exits with it, the steps after it are skipped and the run does not fail, on scheduled runs and Run now alike.
   - When no prompt step succeeded, kata records the run as succeeded with the reason `gate_closed`; `worker status` and the Runs, Jobs and Workflows Pages show it as skipped.
   - Nobody is asked to review it: a per-run Issue is closed as needing no change, with why as the close message, and an existing Issue is left as it is. A prompt step that does not depend on the step with the skip exit and succeeds makes it an ordinary run.

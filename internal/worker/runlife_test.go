@@ -16,7 +16,7 @@ func journalAt(phase Phase, hold string, edit ...func(*Journal)) *Journal {
 	j := &Journal{RunUID: "run", Phase: phase}
 	if hold != "" {
 		j.Outcome = &Outcome{Status: cronjob.RunUnknown, Hold: hold, Summary: hold + ": why"}
-		if hold == HoldAdmissionRejected || hold == HoldCreateRejected {
+		if hold == HoldAdmissionRejected || hold == HoldCreateRejected || hold == HoldExecutionNotEnabled {
 			j.Outcome.Status = ""
 		}
 	}
@@ -65,6 +65,7 @@ func TestSettledHeldAndHoldClass(t *testing.T) {
 		{"settled without outcome", journalAt(PhaseSettled, ""), true, notHeld},
 		{"admission rejected", journalAt(PhaseSettled, HoldAdmissionRejected), true, holdBeforeAdmission},
 		{"create rejected", journalAt(PhaseSettled, HoldCreateRejected), true, holdBeforeAdmission},
+		{"execution not enabled", journalAt(PhaseSettled, HoldExecutionNotEnabled), true, holdBeforeAdmission},
 		{"secret unavailable", journalAt(PhaseSettled, HoldSecretUnavailable), true, holdUncertain},
 		{"interrupted, reporting", journalAt(PhaseFinished, HoldInterrupted), false, holdUncertain},
 		{"agent login", journalAt(PhaseSettled, HoldAgentLogin), true, holdUncertain},
@@ -120,6 +121,7 @@ func TestClosesGate(t *testing.T) {
 		{"settled cancelled closes none", journalAt(PhaseSettled, "", ended(cronjob.RunCancelled)), false},
 		{"pre-admission hold frees the gate at once", journalAt(PhaseSettled, HoldAdmissionRejected), false},
 		{"create rejected frees the gate at once", journalAt(PhaseSettled, HoldCreateRejected), false},
+		{"execution not enabled frees the gate at once", journalAt(PhaseSettled, HoldExecutionNotEnabled), false},
 		{"secret hold keeps it", journalAt(PhaseSettled, HoldSecretUnavailable), true},
 		{"invalid prompt hold keeps it", journalAt(PhaseSettled, HoldInvalidPrompt), true},
 		{"execution error hold keeps it", journalAt(PhaseSettled, HoldExecutionError), true},
@@ -158,6 +160,7 @@ func TestOccupiesSlot(t *testing.T) {
 
 		{"pre-admission hold frees the slot", journalAt(PhaseSettled, HoldAdmissionRejected), present, false},
 		{"create rejected frees the slot", journalAt(PhaseSettled, HoldCreateRejected), present, false},
+		{"execution not enabled frees the slot", journalAt(PhaseSettled, HoldExecutionNotEnabled), present, false},
 		{"secret hold frees the slot", journalAt(PhaseSettled, HoldSecretUnavailable), present, false},
 		{"invalid prompt hold frees the slot", journalAt(PhaseSettled, HoldInvalidPrompt), present, false},
 		{"execution error hold frees the slot", journalAt(PhaseSettled, HoldExecutionError, launched), present, false},

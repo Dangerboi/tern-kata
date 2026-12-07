@@ -104,7 +104,9 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
-	kind    error
+	// Data is the envelope's machine-readable detail for the code, nil when kata sent none.
+	Data map[string]any
+	kind error
 }
 
 func (e *APIError) Error() string { return e.Message }
@@ -135,7 +137,7 @@ func apiError(err error) error {
 	if text == "" {
 		text = http.StatusText(status)
 	}
-	e := &APIError{Status: status, Code: envelope.ErrorData.Code, Message: text}
+	e := &APIError{Status: status, Code: envelope.ErrorData.Code, Message: text, Data: envelope.ErrorData.Data}
 	switch {
 	case status == http.StatusNotFound && envelope.ErrorData.Code == "not_found":
 		e.kind, e.Message = ErrNotFound, ErrNotFound.Error()+": "+text
@@ -231,12 +233,47 @@ func (k *Kata) PatchProjectMetadata(ctx context.Context, id, revision int64, act
 	return nil
 }
 
+// ExecutionPolicy is what the daemon lets this member execute of a replicated Project's cron jobs (kata's
+// `cron_execution_not_enabled`): Mode is "all", "none" or "owned" (only jobs created by MemberActor).
+type ExecutionPolicy struct {
+	Mode        string
+	MemberActor string
+	Replica     bool
+}
+
+// ProjectPause is a Project's cron pause in kata. Invalid is set when kata holds a pause it cannot read.
+type ProjectPause struct {
+	Reason  string
+	By      string
+	At      time.Time
+	Invalid bool
+}
+
 type Capabilities struct {
-	Features   []string
-	ProjectUID string
+	Features     []string
+	ProjectUID   string
+	Controls     []string
+	Execution    *ExecutionPolicy
+	ProjectPause *ProjectPause
 }
 
 func (c Capabilities) Has(feature string) bool { return slices.Contains(c.Features, feature) }
+
+func projectPauseOf(reason string, by *string, at *time.Time, invalid *bool) *ProjectPause {
+	p := &ProjectPause{Reason: reason, By: cronjobclient.Str(by)}
+	if at != nil {
+		p.At = *at
+	}
+	p.Invalid = invalid != nil && *invalid
+	return p
+}
+
+func executionOf(e *g.CronExecutionPolicy) *ExecutionPolicy {
+	if e == nil {
+		return nil
+	}
+	return &ExecutionPolicy{Mode: string(e.Mode), MemberActor: cronjobclient.Str(e.MemberActor), Replica: e.Replica}
+}
 
 func (k *Kata) Capabilities(ctx context.Context, projectID int64) (Capabilities, error) {
 	r, err := call(ctx, k, true, func(ctx context.Context) (*g.GetCronCapabilitiesResp, error) {
@@ -245,7 +282,12 @@ func (k *Kata) Capabilities(ctx context.Context, projectID int64) (Capabilities,
 	if err != nil {
 		return Capabilities{}, apiError(err)
 	}
-	return Capabilities{Features: r.JSON200.EventFeatures, ProjectUID: r.JSON200.ProjectUID}, nil
+	b := r.JSON200
+	c := Capabilities{Features: b.EventFeatures, ProjectUID: b.ProjectUID, Controls: b.Controls, Execution: executionOf(b.Execution)}
+	if p := b.ProjectPause; p != nil {
+		c.ProjectPause = projectPauseOf(p.Reason, p.PausedBy, p.PausedAt, p.Invalid)
+	}
+	return c, nil
 }
 
 type Instance struct {
@@ -261,18 +303,52 @@ func (k *Kata) Instance(ctx context.Context) (Instance, error) {
 	return Instance{UID: r.JSON200.InstanceUID, Actor: cronjobclient.Str(r.JSON200.Auth.Actor)}, nil
 }
 
-func (k *Kata) Jobs(ctx context.Context, projectID int64) ([]cronjob.Job, error) {
+// Passover is a discard cutoff kata holds for a job: occurrences at or before Through were discarded by a person.
+// Invalid is set when kata holds a cutoff it cannot read.
+type Passover struct {
+	Through time.Time
+	Scope   string
+	Invalid bool
+}
+
+// JobList is a Project's live jobs with the cron controls kata offers, the Project's pause and each job's discard cutoff
+// (keyed by job uid).
+type JobList struct {
+	Jobs      []cronjob.Job
+	Controls  []string
+	Pause     *ProjectPause
+	Passovers map[string]Passover
+}
+
+func (k *Kata) Jobs(ctx context.Context, projectID int64) (JobList, error) {
 	r, err := call(ctx, k, true, func(ctx context.Context) (*g.ListCronJobsResp, error) {
 		return k.c.ListCronJobsWithResponse(ctx, &g.ListCronJobsRequestOptions{PathParams: &g.ListCronJobsPath{ProjectID: projectID}})
 	})
 	if err != nil {
-		return nil, apiError(err)
+		return JobList{}, apiError(err)
 	}
-	jobs := make([]cronjob.Job, len(r.JSON200.Jobs))
-	for i, j := range r.JSON200.Jobs {
-		jobs[i] = cronjobclient.Job(j)
+	b := r.JSON200
+	list := JobList{Jobs: make([]cronjob.Job, len(b.Jobs)), Controls: b.Controls}
+	for i, j := range b.Jobs {
+		list.Jobs[i] = cronjobclient.Job(j)
 	}
-	return jobs, nil
+	if p := b.ProjectPause; p != nil {
+		list.Pause = projectPauseOf(p.Reason, p.PausedBy, p.PausedAt, p.Invalid)
+	}
+	for uid, p := range b.Passovers {
+		if p == nil {
+			continue
+		}
+		if list.Passovers == nil {
+			list.Passovers = map[string]Passover{}
+		}
+		po := Passover{Scope: cronjobclient.Str(p.Scope), Invalid: p.Invalid != nil && *p.Invalid}
+		if p.Through != nil {
+			po.Through = *p.Through
+		}
+		list.Passovers[uid] = po
+	}
+	return list, nil
 }
 
 // ShowRun reads a Run; ErrNotFound means kata holds no evidence of it.
@@ -286,20 +362,36 @@ func (k *Kata) ShowRun(ctx context.Context, projectID int64, uid string) (cronjo
 	return cronjobclient.Run(r.JSON200.Run), nil
 }
 
-// Runs lists the newest runs of the Project (at most 100).
-func (k *Kata) Runs(ctx context.Context, projectID int64) ([]cronjob.Run, error) {
+// maxRunPages bounds a filtered read against a daemon that ignores the filter and would page through every run.
+const maxRunPages = 20
+
+// Runs lists the Project's runs, newest first. Without statuses it is the newest 100. With statuses it is every run
+// with any of them, read page by page, so a Project with more than 100 running runs is read whole (a daemon older
+// than kata v0.25 ignores the filter, so callers still check each run's status).
+func (k *Kata) Runs(ctx context.Context, projectID int64, statuses ...cronjob.RunStatus) ([]cronjob.Run, error) {
 	limit := int64(100)
-	r, err := call(ctx, k, true, func(ctx context.Context) (*g.ListCronRunsResp, error) {
-		return k.c.ListCronRunsWithResponse(ctx, &g.ListCronRunsRequestOptions{PathParams: &g.ListCronRunsPath{ProjectID: projectID}, Query: &g.ListCronRunsQuery{Limit: &limit}})
-	})
-	if err != nil {
-		return nil, apiError(err)
+	query := g.ListCronRunsQuery{Limit: &limit}
+	for _, s := range statuses {
+		query.Status = append(query.Status, g.ListCronRunsQueryStatus(s))
 	}
-	runs := make([]cronjob.Run, len(r.JSON200.Runs))
-	for i, run := range r.JSON200.Runs {
-		runs[i] = cronjobclient.Run(run)
+	var runs []cronjob.Run
+	for page := 1; ; page++ {
+		q := query
+		r, err := call(ctx, k, true, func(ctx context.Context) (*g.ListCronRunsResp, error) {
+			return k.c.ListCronRunsWithResponse(ctx, &g.ListCronRunsRequestOptions{PathParams: &g.ListCronRunsPath{ProjectID: projectID}, Query: &q})
+		})
+		if err != nil {
+			return nil, apiError(err)
+		}
+		for _, run := range r.JSON200.Runs {
+			runs = append(runs, cronjobclient.Run(run))
+		}
+		next := r.JSON200.NextBeforeUID
+		if len(statuses) == 0 || page >= maxRunPages || next == nil || *next == "" || len(r.JSON200.Runs) == 0 {
+			return runs, nil
+		}
+		query.BeforeUID = next
 	}
-	return runs, nil
 }
 
 // Observation is what the worker tells kata about a Run. Identity fields matter only at revision 0; kata refuses a
@@ -329,8 +421,11 @@ func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cro
 	body := &g.ObserveCronRunBody{
 		Actor: &o.Actor, JobUID: &o.JobUID, DefinitionEventUID: &o.DefinitionEventUID, OccurrenceKey: &o.OccurrenceKey,
 		ExecutorLabel: &o.Executor, Status: g.ObserveCronRunBodyStatus(o.Status),
-		Summary:   g.Summary{Version: 1, Message: &msg, InputTokens: o.InputTokens, OutputTokens: o.OutputTokens},
-		StartedAt: &o.StartedAt, EndedAt: o.EndedAt, ExpectedRevision: o.ExpectedRevision,
+		Summary: g.Summary{Version: 1, Message: &msg, InputTokens: o.InputTokens, OutputTokens: o.OutputTokens},
+		EndedAt: o.EndedAt, ExpectedRevision: o.ExpectedRevision,
+	}
+	if !o.StartedAt.IsZero() { // a skipped Run never started
+		body.StartedAt = &o.StartedAt
 	}
 	if o.IssueUID != "" { // a report of work not done has no Issue (ADR-0020)
 		body.IssueUID = &o.IssueUID
@@ -589,6 +684,45 @@ func (k *Kata) AddLabel(ctx context.Context, projectID int64, actor, issueUID, l
 type Event struct {
 	ID   int64
 	Type string
+	// Data is the frame's JSON, as kata sent it.
+	Data []byte
+}
+
+// changesCronControl reports whether a project.metadata_updated event may have changed a cron control (a key under
+// `cron.`): the Project's pause, a discard cutoff or a run request. The lease and other keys do not. An event whose
+// changed keys cannot be read counts as one that did.
+func (e Event) changesCronControl() bool {
+	var frame struct {
+		Diff    map[string]json.RawMessage `json:"diff"`
+		Payload json.RawMessage            `json:"payload"`
+	}
+	if json.Unmarshal(e.Data, &frame) != nil {
+		return true
+	}
+	diff := frame.Diff
+	if diff == nil && len(frame.Payload) > 0 {
+		var inner struct {
+			Diff map[string]json.RawMessage `json:"diff"`
+		}
+		raw := frame.Payload
+		var text string
+		if json.Unmarshal(raw, &text) == nil { // a payload kata sent as encoded text
+			raw = json.RawMessage(text)
+		}
+		if json.Unmarshal(raw, &inner) != nil {
+			return true
+		}
+		diff = inner.Diff
+	}
+	if diff == nil {
+		return true
+	}
+	for key := range diff {
+		if strings.HasPrefix(key, "cron.") {
+			return true
+		}
+	}
+	return false
 }
 
 // ResetRequired ends a stream whose cursor kata no longer holds (or whose replay was too long to send). The caller
@@ -611,7 +745,7 @@ func (k *Kata) Stream(ctx context.Context, projectID, after int64, opened func()
 		if e.Reset != nil {
 			return &ResetRequired{After: max(e.ID, 0)}
 		}
-		handle(Event{ID: e.ID, Type: e.Type})
+		handle(Event{ID: e.ID, Type: e.Type, Data: e.Data})
 	}
 	return nil
 }
@@ -623,6 +757,8 @@ type Workflow struct {
 	Name               string
 	DefinitionEventUID string
 	Deleted            bool
+	// Author is who created the workflow; kata's `owned` execution policy checks it.
+	Author string
 	cronjob.WorkflowDefinition
 }
 
@@ -634,5 +770,70 @@ func (k *Kata) Workflow(ctx context.Context, projectID int64, uid string) (Workf
 		return Workflow{}, apiError(err)
 	}
 	w := r.JSON200.Workflow
-	return Workflow{UID: w.UID, Name: w.Name, DefinitionEventUID: w.DefinitionEventUID, Deleted: w.DeletedAt != nil, WorkflowDefinition: cronjobclient.WorkflowDefinition(w.Definition)}, nil
+	return Workflow{UID: w.UID, Name: w.Name, DefinitionEventUID: w.DefinitionEventUID, Deleted: w.DeletedAt != nil, Author: w.Author, WorkflowDefinition: cronjobclient.WorkflowDefinition(w.Definition)}, nil
+}
+
+// InputValue is one resolved job input in its canonical text.
+type InputValue struct{ Name, Value string }
+
+// JobInputs is what kata resolved a job's typed inputs to (options.inputs with options.input_values and defaults).
+// Errors are kata's diagnostics, one line each; Values omit the inputs with no value.
+type JobInputs struct {
+	DefinitionEventUID string
+	// WorkflowDefinitionEventUID is the version of the job's workflow the inputs were declared for, empty for a prompt job.
+	WorkflowDefinitionEventUID string
+	Values                     []InputValue
+	Errors                     []string
+}
+
+// JobInputs asks kata to resolve a job's inputs; ErrNotFound means kata does not hold the job.
+func (k *Kata) JobInputs(ctx context.Context, projectID int64, jobUID string) (JobInputs, error) {
+	r, err := call(ctx, k, true, func(ctx context.Context) (*g.GetCronJobInputsResp, error) {
+		return k.c.GetCronJobInputsWithResponse(ctx, &g.GetCronJobInputsRequestOptions{PathParams: &g.GetCronJobInputsPath{ProjectID: projectID, CronUID: jobUID}})
+	})
+	if err != nil {
+		if _, ok := errors.AsType[g.ErrorEnvelope](err); !ok && client.StatusCode(err) == http.StatusNotFound {
+			return JobInputs{}, ErrNotFound // a daemon without the route answers a plain 404
+		}
+		return JobInputs{}, apiError(err)
+	}
+	out := JobInputs{DefinitionEventUID: r.JSON200.DefinitionEventUID, WorkflowDefinitionEventUID: cronjobclient.Str(r.JSON200.WorkflowDefinitionEventUID)}
+	for _, e := range r.JSON200.Errors {
+		text := e.Message
+		if n := cronjobclient.Str(e.Name); n != "" {
+			text = n + ": " + text
+		}
+		out.Errors = append(out.Errors, text)
+	}
+	for _, in := range r.JSON200.Inputs {
+		if in.Source == "unset" || in.Value == nil || in.Value.CronResolvedInput_Value_OneOf == nil {
+			continue
+		}
+		if v, ok := canonicalInput(in.Value.CronResolvedInput_Value_OneOf.Raw()); ok {
+			out.Values = append(out.Values, InputValue{Name: in.Name, Value: v})
+		}
+	}
+	return out, nil
+}
+
+// canonicalInput is an input's JSON value as text: a string as it is, a bool as true or false, an integer in decimal.
+func canonicalInput(raw json.RawMessage) (string, bool) {
+	var v any
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
+		return "", false
+	}
+	switch v := v.(type) {
+	case string:
+		return v, true
+	case bool:
+		return strconv.FormatBool(v), true
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return strconv.FormatInt(n, 10), true
+		}
+		return v.String(), true
+	}
+	return "", false
 }

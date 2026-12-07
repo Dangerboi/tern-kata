@@ -100,7 +100,7 @@ func SessionTabArgs(cmd model.OpenRunSession) []string {
 func translateWorkerStatus(s worker.Status) model.WorkerStatus {
 	out := model.WorkerStatus{Executor: s.Executor, PID: s.PID, Supervised: s.Supervisor != "", Stopping: s.Stopping, InFlight: s.InFlight}
 	for _, p := range s.Projects {
-		project := model.WorkerProject{Name: p.Name, Admitting: p.Admitting, Why: p.Why, InUse: p.InUse, Capacity: p.Capacity}
+		project := model.WorkerProject{Name: p.Name, Admitting: p.Admitting, Why: p.Why, CronPaused: p.CronPaused, InUse: p.InUse, Capacity: p.Capacity}
 		if len(p.Aside) > 0 {
 			project.Unsupported = make(map[string]string, len(p.Aside))
 			for _, n := range p.Aside {

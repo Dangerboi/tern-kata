@@ -12,23 +12,23 @@ const (
 	RunSucceeded RunStatus = "succeeded"
 	RunFailed    RunStatus = "failed"
 	RunCancelled RunStatus = "cancelled"
+	// RunSkipped is a Run kata records for work that was not done on purpose (a dropped occurrence, a skip condition);
+	// kata records it from v0.25.
+	RunSkipped RunStatus = "skipped"
 	// RunUnknown is a Run an executor could not settle (held, or lost track of), and any status this package does not know.
 	RunUnknown RunStatus = "unknown"
 )
 
 func ReadRunStatus(s string) RunStatus {
 	switch st := RunStatus(s); st {
-	case RunRunning, RunSucceeded, RunFailed, RunCancelled:
+	case RunRunning, RunSucceeded, RunFailed, RunCancelled, RunSkipped:
 		return st
 	}
 	return RunUnknown
 }
 
-// RunSkipped is no status kata records: it is how the worker and the Pane show a succeeded Run whose summary leads with
-// ReasonGateClosed, a workflow a command step's skip_exit ended early. The worker never sends it to kata.
-const RunSkipped RunStatus = "skipped"
-
-// ShownStatus is the status a Run with this status and summary shows: kata's, or RunSkipped for a skip exit.
+// ShownStatus is the status a Run with this status and summary shows: kata's, or RunSkipped for a succeeded Run whose
+// summary leads with ReasonGateClosed, a workflow a command step's skip_exit ended early.
 func ShownStatus(status RunStatus, summary string) RunStatus {
 	if code, _ := ReadReason(summary); status == RunSucceeded && code == ReasonGateClosed {
 		return RunSkipped
@@ -56,4 +56,14 @@ type Run struct {
 	Revision                  int64
 	CreatedAt, UpdatedAt      time.Time
 	StartedAt, EndedAt        *time.Time
+	// Stale is set when kata marks a running Run as having gone quiet, since StaleAt.
+	Stale   bool
+	StaleAt time.Time
+	// Sessions are the agent sessions the Run's executor recorded; SessionsIncomplete says some are missing.
+	Sessions           []RunSession
+	SessionsIncomplete bool
 }
+
+// RunSession is one agent session of a Run: the agent, its session id, and the workflow step it ran for (empty for a
+// prompt job).
+type RunSession struct{ Agent, SessionID, Step string }

@@ -30,10 +30,11 @@ type jobNeeds struct {
 // fails the whole call.
 func projectNeeds(ctx context.Context, k *Kata, p Project) (jobNeeds, error) {
 	needs := jobNeeds{secrets: map[string]bool{}}
-	jobs, err := k.Jobs(ctx, p.ID)
+	list, err := k.Jobs(ctx, p.ID)
 	if err != nil {
 		return needs, fmt.Errorf("cannot read the jobs of Project %s: %w", p.Name, err)
 	}
+	jobs := list.Jobs
 	workflows := map[string]*Workflow{}
 	for _, job := range jobs {
 		if job.Archived() || job.Native() || job.OtherAdapter() != "" {

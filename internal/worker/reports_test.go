@@ -164,12 +164,12 @@ func TestAJobProblemNamesTheFirstUnavailableSecretWhateverTheMapOrder(t *testing
 		Issue:      &cronjob.IssuePolicy{Kind: cronjob.IssuePerRun},
 		SecretRefs: map[string]string{"Z_ONE": "c", "A_ONE": "b", "M_ONE": "a"},
 	}}
-	first, _ := jobProblem(cfg, pc, job, nil, nil)
+	first, _ := jobProblem(cfg, pc, job, nil, nil, nil)
 	if first == "" {
 		t.Fatal("a job naming secrets its Project does not list was not set aside")
 	}
 	for range 30 {
-		if got, _ := jobProblem(cfg, pc, job, nil, nil); got != first {
+		if got, _ := jobProblem(cfg, pc, job, nil, nil, nil); got != first {
 			t.Fatalf("reason %q, then %q for the same job", first, got)
 		}
 	}
@@ -187,11 +187,11 @@ func TestAJobPromptTooLongForAnHCCommandLineIsSetAsideOnlyOnAnHCProfile(t *testi
 		Issue:   &cronjob.IssuePolicy{Kind: cronjob.IssuePerRun},
 	}}
 	hc := Config{Profiles: map[string]Profile{"default": {Kind: ProfileKindHC, Argv: []string{"claude"}}}}
-	if why, _ := jobProblem(hc, pc, job, nil, nil); !strings.Contains(why, "the most an hc agent takes") {
+	if why, _ := jobProblem(hc, pc, job, nil, nil, nil); !strings.Contains(why, "the most an hc agent takes") {
 		t.Fatalf("hc profile: reason %q", why)
 	}
 	omp := Config{Profiles: map[string]Profile{"default": {}}}
-	if why, _ := jobProblem(omp, pc, job, nil, nil); why != "" {
+	if why, _ := jobProblem(omp, pc, job, nil, nil, nil); why != "" {
 		t.Fatalf("omp profile set the job aside: %q", why)
 	}
 }

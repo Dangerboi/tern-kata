@@ -25,6 +25,10 @@ const (
 	ReasonCatchupMissed = "catchup_missed"
 	// ReasonNotDelivered leads the summary of a wake run that failed because no target could be bound before its deadline.
 	ReasonNotDelivered = "not_delivered"
+	// ReasonInputsUnavailable and ReasonInvalidInputs lead the summary of a run cancelled before its launch because kata
+	// did not answer the job's typed inputs, or answered that they are invalid or changed after the run was admitted.
+	ReasonInputsUnavailable = "inputs_unavailable"
+	ReasonInvalidInputs     = "invalid_inputs"
 	// ReasonAgentNotStarted leads the summary of a run whose agent showed no sign of work after its terminal started.
 	ReasonAgentNotStarted = "agent_not_started"
 )

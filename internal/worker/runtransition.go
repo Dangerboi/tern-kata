@@ -17,6 +17,7 @@ import (
 //
 //	hold, finish, concludeStep   from admitted, launching, started
 //	concludeCancel               from admitted, started
+//	cancelBeforeLaunch           from admitted
 //	finishWorkflow, timeOutWorkflow   from admitted
 //	holdBeforeAdmission, admit   from prepared
 //	reopen                       from resuming
@@ -90,6 +91,7 @@ func (j *Journal) markLaunching() error {
 		return errRunCancelled
 	}
 	j.Phase = PhaseLaunching
+	j.Launched = true
 	j.Launch, j.HC, j.Wake = nil, nil, nil
 	return nil
 }
@@ -234,6 +236,25 @@ func (j *Journal) concludeCancel(at time.Time) error {
 		o.sumSteps(j.Steps)
 	}
 	j.CarriedInput, j.CarriedOutput, j.CarriedCost = nil, nil, nil
+	j.Outcome, j.Phase = o, PhaseFinished
+	return nil
+}
+
+// cancelBeforeLaunch ends an admitted Run that never started anything: kata records it cancelled with a reason-led
+// summary. Its unfinished steps are skipped, as for a cancel request.
+func (j *Journal) cancelBeforeLaunch(code, detail string, at time.Time) error {
+	if err := j.needs("be cancelled before launch", PhaseAdmitted); err != nil {
+		return err
+	}
+	o := &Outcome{Status: cronjob.RunCancelled, Summary: cronjob.ReasonMessage(code, detail), At: at}
+	if j.Workflow != nil {
+		for i := range j.Steps {
+			if r := &j.Steps[i]; !terminalStep(r.State) {
+				r.State, r.Summary = StepSkipped, "skipped: the run was cancelled before it started"
+			}
+		}
+		o.sumSteps(j.Steps)
+	}
 	j.Outcome, j.Phase = o, PhaseFinished
 	return nil
 }

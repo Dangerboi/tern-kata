@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/hc"
@@ -192,12 +193,12 @@ func Doctor(ctx context.Context, o DoctorOptions) Report {
 		if served[p.Name] {
 			continue
 		}
-		jobs, err := o.Kata.Jobs(ctx, p.ID)
+		list, err := o.Kata.Jobs(ctx, p.ID)
 		if err != nil {
 			continue
 		}
 		n := 0
-		for _, j := range jobs {
+		for _, j := range list.Jobs {
 			if !j.Native() {
 				n++
 			}
@@ -251,10 +252,24 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 	default:
 		add("ok", subject, "the lease is free", "")
 	}
-	if jobs, err := o.Kata.Jobs(ctx, p.ID); err == nil {
-		aside, warnings, _ := definitionNotes(ctx, o.Kata, cfg, pc, p.ID, jobs, o.Clock.Now())
+	if e := caps.Execution; e != nil && e.Mode != "all" {
+		add("note", subject, fmt.Sprintf("kata runs %s replicated cron jobs here (member %s)", e.Mode, e.MemberActor), "")
+	}
+	if text := projectPauseText(p.Name, caps.ProjectPause); text != "" {
+		add("warn", subject, text, "Resume it with `kata cron resume`.")
+	}
+	if list, err := o.Kata.Jobs(ctx, p.ID); err == nil {
+		aside, warnings, _ := definitionNotes(ctx, o.Kata, cfg, pc, p.ID, list.Jobs, o.Clock.Now(), caps.Execution)
+		aside = withCutoffNotes(list.Jobs, list.Passovers, aside)
 		for _, n := range aside {
-			add("FAIL", subject, fmt.Sprintf("job %q is set aside: %s", n.Name, n.Text), "Edit the job, or worker.toml, so the worker can run it.")
+			fix := "Edit the job, or worker.toml, so the worker can run it."
+			if n.Fix != "" {
+				fix = n.Fix
+			}
+			if n.Policy {
+				fix = "Ask the daemon's owner to set [cron].replica_execute or [[cron.project]] execute, or run the job on the hub."
+			}
+			add("FAIL", subject, fmt.Sprintf("job %q is set aside: %s", n.Name, n.Text), fix)
 			upgrade = upgrade || n.Upgrade
 		}
 		for _, n := range warnings {
@@ -263,16 +278,20 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 	}
 	// Runs kata says are running for this executor with no local journal are never rerun.
 	store := NewStore(o.Dirs, Hooks{})
-	runs, err := o.Kata.Runs(ctx, p.ID)
+	runs, err := o.Kata.Runs(ctx, p.ID, cronjob.RunRunning)
 	if err != nil {
-		return
+		add("warn", subject, "cannot read the running runs: "+err.Error(), "")
 	}
 	for _, run := range runs {
 		if run.Status != cronjob.RunRunning || run.ExecutorLabel != cfg.Executor {
 			continue
 		}
 		if _, err := store.Load(run.UID); errors.Is(err, ErrNoJournal) && !store.IsQuarantined(run.UID) {
-			add("FAIL", subject, fmt.Sprintf("run %s is running in kata for this executor but this machine has no journal of it; it is never rerun", run.UID), "Record it as `unknown` (\"local state lost\") with `tern-kata worker abandon "+run.UID+"`; do not delete anything to unblock the job.")
+			detail := fmt.Sprintf("run %s is running in kata for this executor but this machine has no journal of it; it is never rerun", run.UID)
+			if run.Stale {
+				detail += fmt.Sprintf(" (kata marks it stale since %s)", run.StaleAt.UTC().Format(time.RFC3339))
+			}
+			add("FAIL", subject, detail, "Record it as `unknown` (\"local state lost\") with `tern-kata worker abandon "+run.UID+"`; do not delete anything to unblock the job.")
 		}
 	}
 	runDirs, _ := os.ReadDir(o.Dirs.Runs())

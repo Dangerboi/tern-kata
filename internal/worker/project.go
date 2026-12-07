@@ -253,11 +253,12 @@ func (w *Worker) refreshEvery(ps *projectState) time.Duration {
 // refusal) but are never run. While the worker holds the Project's lease, each job it sets aside is reported to kata as
 // unsupported, once per cause (ADR-0020).
 func (w *Worker) refreshJobs(ctx context.Context, ps *projectState) error {
-	jobs, err := w.opt.Kata.Jobs(ctx, ps.project.ID)
+	list, err := w.opt.Kata.Jobs(ctx, ps.project.ID)
+	jobs := list.Jobs
 	var aside, warnings []JobNote
 	var unsupported []unsupportedJob
 	if err == nil {
-		aside, warnings, unsupported = definitionNotes(ctx, w.opt.Kata, w.opt.Config, ps.cfg, ps.project.ID, jobs, w.clock.Now())
+		aside, warnings, unsupported = definitionNotes(ctx, w.opt.Kata, w.opt.Config, ps.cfg, ps.project.ID, jobs, w.clock.Now(), w.executionPolicy(ps))
 		if w.leaseHeld(ps) {
 			for _, u := range unsupported {
 				w.reportUnsupported(ps, u)
@@ -271,6 +272,8 @@ func (w *Worker) refreshJobs(ctx context.Context, ps *projectState) error {
 		w.mu.Unlock()
 		return fmt.Errorf("listing jobs: %w", err)
 	}
+	ps.projectPause, ps.passovers = list.Pause, list.Passovers
+	aside = w.withRefusedLocked(ps, jobs, aside)
 	freed := slices.ContainsFunc(ps.aside, func(o JobNote) bool {
 		return !slices.ContainsFunc(aside, func(n JobNote) bool { return n.UID == o.UID })
 	})
@@ -319,6 +322,9 @@ func (w *Worker) follow(ctx context.Context, ps *projectState) {
 			if unknown || strings.HasPrefix(e.Type, "issue.") {
 				ps.datesDirty.Store(true)
 				poke(ps.issueKick)
+			}
+			if unknown || e.Type == "project.metadata_updated" && e.changesCronControl() {
+				poke(ps.wake) // a Project pause or resume is written to the Project's metadata
 			}
 			if unknown || strings.HasPrefix(e.Type, "cron.job.") || strings.HasPrefix(e.Type, "cron.workflow.") {
 				w.writeCursor(ps.project.UID, cursor)

@@ -84,6 +84,9 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 		w.noteHook(err)
 		w.dropCancelSignal(uid)
 		if j, lerr := w.store.Load(uid); lerr == nil {
+			if j.Phase == PhaseFinished || j.Phase == PhaseSettled {
+				w.dropInputs(uid)
+			}
 			w.syncSlot(ps, j)
 		}
 		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
@@ -217,6 +220,16 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 	switch {
 	case errors.Is(err, ErrConflict):
 		return w.preAdmissionHold(j, HoldAdmissionRejected, "kata holds a different observation of this run: "+err.Error())
+	case isExecutionNotEnabled(err):
+		msg := executionRefusal(err)
+		if err := w.closeRefusedIssue(ctx, j, msg); err != nil {
+			return err // tried again: the comment and the close are keyed
+		}
+		if isStaleDefinition(err) { // kata lacks this definition (yet): not a policy, so the job is not set aside
+			return w.preAdmissionHold(j, HoldAdmissionRejected, msg)
+		}
+		w.refuseJob(ps, j.JobUID, j.DefinitionEventUID, msg)
+		return w.preAdmissionHold(j, HoldExecutionNotEnabled, msg)
 	case err != nil:
 		return err
 	}
@@ -355,6 +368,13 @@ func (w *Worker) launch(ctx context.Context, j *Journal) error {
 	if j.Cancel != nil {
 		return w.concludeCancel(j)
 	}
+	if j.Notify == nil && j.Workflow == nil && j.Inputs { // a workflow resolves them per step, once the step is marked running
+		values, stop, err := w.inputsFor(ctx, j, j.firstLaunch())
+		if stop || err != nil {
+			return err
+		}
+		ctx = withInputs(ctx, values)
+	}
 	switch {
 	case j.Notify != nil:
 		return w.notify(ctx, j)
@@ -376,6 +396,7 @@ func (w *Worker) promptInput(ctx context.Context, j *Journal, sp attemptSpec) (i
 	in = PromptInput{
 		Actor: j.Actor, IssueRef: j.Issue.Ref, IssueTitle: j.Issue.Title, IssueBody: j.Issue.Body, ExistingIssue: j.Issue.Existing,
 		JobName: j.JobName, RunUID: j.RunUID, Occurrence: OccurrenceKey(j.Occurrence), Task: sp.task, Attempt: attempt, NewCommits: j.NewCommits,
+		Inputs: inputsOf(ctx),
 	}
 	if sp.plan != nil {
 		in.Step = &StepInput{Workflow: j.Workflow.Name, About: j.Workflow.About, Key: sp.plan.Key, Number: sp.index + 1, Count: len(j.Workflow.Steps), Failure: sp.failure}
@@ -402,6 +423,9 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 		return w.hold(j, HoldSecretUnavailable, err.Error())
 	}
 	in, resumeID := w.promptInput(ctx, j, sp)
+	if sp.profile.isHC() {
+		in.Inputs = nil // an hc terminal gets its prompt as an argument, which hc and the process list show: inputs go by environment only
+	}
 	var self string // the tern-kata binary an hc agent reports its result through
 	if sp.profile.isHC() {
 		if self, err = os.Executable(); err != nil {
@@ -441,7 +465,7 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	}
 	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension)...)
 	cmd.Dir = cwd
-	cmd.Env = childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive))
+	cmd.Env = append(childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive)), inputEnv(inputsOf(ctx))...)
 	if err := ctx.Err(); err != nil {
 		return err // the worker stopped while the kata version was looked up: start nothing, the journal is still unmarked
 	}
@@ -807,7 +831,15 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + resumeOrAbandon(j.RunUID)},
 			Intent{Kind: IntentNotify, Text: heldNotice(j)})
 	case cronjob.RunCancelled:
-		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("cancelled"), Text: "The run was abandoned: " + j.Outcome.Summary})
+		text := "The run was abandoned: " + j.Outcome.Summary
+		if code, detail := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
+			words := map[string]string{cronjob.ReasonInvalidInputs: "Invalid inputs", cronjob.ReasonInputsUnavailable: "Inputs unavailable"}
+			text = "Not started: " + cmp.Or(words[code], code)
+			if d := strings.TrimSpace(detail); d != "" {
+				text += ": " + d
+			}
+		}
+		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("cancelled"), Text: text})
 	}
 	return j.withHoldClears(intents), nil
 }
@@ -1036,7 +1068,7 @@ func (w *Worker) staleRunRequest(ctx context.Context, projectID int64, text stri
 			return false, serr // the notice stays pending and is retried
 		}
 		switch run.Status {
-		case cronjob.RunSucceeded, cronjob.RunFailed, cronjob.RunCancelled:
+		case cronjob.RunSucceeded, cronjob.RunFailed, cronjob.RunCancelled, cronjob.RunSkipped:
 			return true, nil
 		}
 		return run.ExecutorLabel == w.opt.Config.Executor, nil
