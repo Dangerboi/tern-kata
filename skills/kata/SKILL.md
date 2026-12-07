@@ -121,11 +121,11 @@ kata meta get <ref> --agent                  # work.attention, work.attention_ms
 - Take a parent only after its open children.
 - Read `work.attention` before taking an issue:
   - `needs-human` with "claim expired without hand-off" or "session ended without hand-off": the agent went quiet. Take it with `kata meta set <ref> work.attention ok --if-value needs-human` (if another session took it first, this fails: move on), then claim it (`--ttl 2h`, without `--if-unowned` when your actor still holds it; exit 5 means someone else got it, so move on), `kata meta unset <ref> work.attention_msg`, and read its comments and `work.branch`.
-  - Any other `needs-human`, and every `stuck`: a hand-off to a person. Skip it.
+  - Any other `needs-human`, and every `stuck`: a hand-off to a person. Skip it; under kata-plugin, its own hand-backs are the exception (below).
   - `ok` or unset on an issue your actor holds: another live session may be on it (tern-kata agents and other sessions' subagents claim as your actor). With `assignment_expires_on` in `kata status`, leave it: a dead session stops renewing and kata flags the issue at expiry. An untimed claim never expires: check `tern-kata agents --issue <ref>` and the issue's last activity, then ask the user before taking it; a headless run leaves it and names it in its final message.
 - Claim with `--if-unowned --ttl 2h`, then set `work.attention` to `ok`; on exit 5 take the next issue.
 - Stop when neither list has an issue you may take, and report the ones you left and why.
-- Under kata-plugin (how to tell: [`coordination.md`](coordination.md)), also follow its queue rules, which resume its `needs-review` hand-backs: https://github.com/Dangerboi/kata-plugin/blob/main/docs/how-to/work-a-ready-queue.md
+- Under kata-plugin, also follow its queue rules in [`coordination.md`](coordination.md) ("Under kata-plugin"): they leave plan tasks and session parents alone and resume the plugin's `needs-review` hand-backs.
 
 ## Attachments
 
