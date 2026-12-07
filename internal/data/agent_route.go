@@ -466,16 +466,27 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 		}
 		return set, unset, nil
 	}
-	if network, address, err := locateDaemon(context.Background(), cmp.Or(entry.Home, home), entry.Name); err == nil && network == "unix" && address != "" {
-		if token == "" {
-			if token, err = entry.Token(); err != nil {
-				return nil, nil, err
-			}
+	// locate runs in the environment the agent's kata would have: the block's route variables dropped, the Pane's home, and for an
+	// entry with no home of its own the route's storage values.
+	locateEnv := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(routeNames, name) || name == "KATA_HOME"
+	})
+	locateEnv = append(locateEnv, "KATA_HOME="+home)
+	if entry.Home == "" {
+		if r.DB != "" {
+			locateEnv = append(locateEnv, "KATA_DB="+r.DB)
 		}
-		set = []string{"KATA_SERVER=" + address}
-		if token != "" {
-			set = append(set, "KATA_AUTH_TOKEN="+token)
+		if r.Schema != "" {
+			locateEnv = append(locateEnv, "KATA_POSTGRES_SCHEMA="+r.Schema)
 		}
+		if dsn != "" {
+			locateEnv = append(locateEnv, "KATA_DSN="+dsn)
+		}
+	}
+	if network, address, err := locateDaemon(context.Background(), locateEnv, entry.Name); err == nil && network == "unix" && address != "" {
+		set = append(set, "KATA_SERVER="+address)
+		credential()
 		return set, unset, nil
 	}
 	pinned, err := checkLocalRoute(catalog, entry, home, dir)
@@ -495,10 +506,10 @@ func (r AgentRoute) resolve(dir string, wrapper bool) (set, unset []string, err 
 // locateMinKata is the first kata whose `daemon locate` names a daemon by --daemon and reports a Unix socket as unix:///path.
 const locateMinKata = "v0.25.0"
 
-// locateDaemon asks the kata on PATH where the local catalog entry name listens, with KATA_HOME=home: network is "unix" for a socket
+// locateDaemon asks the kata on PATH where the local catalog entry name listens, in env: network is "unix" for a socket
 // and address its unix:/// URL. An error means no answer (no kata, one older than locateMinKata, a stopped daemon, unreadable output),
 // and the caller keeps the KATA_HOME route. Tests replace it.
-var locateDaemon = func(ctx context.Context, home, name string) (network, address string, err error) {
+var locateDaemon = func(ctx context.Context, env []string, name string) (network, address string, err error) {
 	kata := kataExecutable()
 	if kata == "" {
 		return "", "", errors.New("kata is not on PATH")
@@ -509,7 +520,7 @@ var locateDaemon = func(ctx context.Context, home, name string) (network, addres
 	ctx, cancel := context.WithTimeout(ctx, connectDeadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, kata, "daemon", "locate", "--daemon", name, "--json")
-	cmd.Env = append(os.Environ(), "KATA_HOME="+home)
+	cmd.Env = env
 	cmd.WaitDelay = ompext.KataRunWaitDelay
 	consolewindow.Hide(cmd)
 	out, err := cmd.Output()

@@ -1643,7 +1643,7 @@ func stubLocate(t *testing.T, network, address string, err error) {
 	t.Helper()
 	old := locateDaemon
 	t.Cleanup(func() { locateDaemon = old })
-	locateDaemon = func(context.Context, string, string) (string, string, error) { return network, address, err }
+	locateDaemon = func(context.Context, []string, string) (string, string, error) { return network, address, err }
 }
 
 func startRoutedAgent(t *testing.T, g *Gateway, dirs worker.Dirs, ternErr error) (ran []string, got model.AgentStarted) {
@@ -2486,8 +2486,8 @@ func TestAgentRouteOfALocalEntryUsesItsSocketWhenKataLocatesOne(t *testing.T) {
 
 	stubLocate(t, "unix", "unix:///tmp/x.sock", nil)
 	set, _, err := route.Env("")
-	if want := []string{"KATA_SERVER=unix:///tmp/x.sock"}; err != nil || !slices.Equal(set, want) {
-		t.Errorf("set %q, err %v; want %q (no KATA_HOME, no KATA_DB)", set, err, want)
+	if want := []string{"KATA_HOME=" + local, "KATA_SERVER=unix:///tmp/x.sock"}; err != nil || !slices.Equal(set, want) {
+		t.Errorf("set %q, err %v; want %q (no KATA_DB)", set, err, want)
 	}
 
 	// A pin naming another daemon wins over KATA_HOME, but not over a socket address.
@@ -2504,5 +2504,43 @@ func TestAgentRouteOfALocalEntryUsesItsSocketWhenKataLocatesOne(t *testing.T) {
 	set, _, err = route.Env("")
 	if want := []string{"KATA_HOME=" + local, "KATA_DB=/pane.db"}; err != nil || !slices.Equal(set, want) {
 		t.Errorf("TCP answer: set %q, err %v; want %q", set, err, want)
+	}
+}
+
+func TestAgentRouteSocketKeepsTheHomeAndCredentialsOfTheLocalRoute(t *testing.T) {
+	local := catalogHome(t, "[[daemon]]\nname = \"mine\"\nlocal = true\n")
+	route := AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db", AuthFile: "/run/t"}
+	stubLocate(t, "unix", "unix:///tmp/x.sock", nil)
+	set, _, err := route.Env("")
+	want := []string{"KATA_HOME=" + local, "KATA_SERVER=unix:///tmp/x.sock", "KATA_AUTH_TOKEN_FILE=/run/t"}
+	if err != nil || !slices.Equal(set, want) {
+		t.Errorf("set %q, err %v; want %q", set, err, want)
+	}
+}
+
+func TestAgentRouteLocatesInThePanesHomeWithTheRoutesStorageNotTheBlocks(t *testing.T) {
+	own := t.TempDir()
+	local := catalogHome(t, "[[daemon]]\nname = \"mine\"\nlocal = true\n[[daemon]]\nname = \"prof\"\nlocal = true\nhome = \""+filepath.ToSlash(own)+"\"\ninstance_uid = \"01HZZZZZZZZZZZZZZZZZZZZZZZ\"\n")
+	t.Setenv("KATA_DB", "/ambient.db")
+	t.Setenv("KATA_SERVER", "https://ambient.example")
+	locateEnv := func(route AgentRoute) []string {
+		var got []string
+		stubLocate(t, "", "", errors.New("none"))
+		locateDaemon = func(_ context.Context, env []string, _ string) (string, string, error) {
+			got = env
+			return "", "", errors.New("none")
+		}
+		if _, _, err := route.Env(""); err != nil {
+			t.Log(err)
+		}
+		return got
+	}
+	env := locateEnv(AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db"})
+	if !slices.Contains(env, "KATA_HOME="+local) || !slices.Contains(env, "KATA_DB=/pane.db") || slices.Contains(env, "KATA_DB=/ambient.db") || slices.Contains(env, "KATA_SERVER=https://ambient.example") {
+		t.Errorf("locate env for an entry with no home = %q", env)
+	}
+	env = locateEnv(AgentRoute{Home: local, Daemon: "prof", DB: "/pane.db"})
+	if !slices.Contains(env, "KATA_HOME="+local) || slices.Contains(env, "KATA_DB=/pane.db") {
+		t.Errorf("locate env for an entry with its own home = %q (want the Pane's home, no storage)", env)
 	}
 }
