@@ -210,6 +210,9 @@ func translateSpoke(wire g.FederationProjectStatus) model.FederationSpoke {
 		spoke.ActiveQuarantines = append(spoke.ActiveQuarantines, model.FederationQuarantine{ID: q.ID, Direction: q.Direction,
 			FirstEventID: q.FirstEventID, LastEventID: q.LastEventID, CreatedAt: q.CreatedAt, Error: q.ErrorData})
 	}
+	for _, e := range wire.LastHubErrors {
+		spoke.HubErrors = append(spoke.HubErrors, model.FederationHubError{Code: e.Code, Message: e.Message, Hint: derefString(e.Hint)})
+	}
 	return spoke
 }
 

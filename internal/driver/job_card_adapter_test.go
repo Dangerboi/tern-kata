@@ -119,7 +119,7 @@ func TestJobCardShowsTheFieldsOfEachTriggerAndOffersTheDeadlineToNotifyOnly(t *t
 		trigger    int
 		shown, not []model.Field
 	}{
-		{"cron", triggerCron, []model.Field{model.JobFieldCron, model.JobFieldZone, model.JobFieldCatchup}, []model.Field{model.JobFieldAt, model.JobFieldInterval, model.JobFieldIssue}},
+		{"cron", triggerCron, []model.Field{model.JobFieldPreset, model.JobFieldCron, model.JobFieldZone, model.JobFieldCatchup}, []model.Field{model.JobFieldAt, model.JobFieldInterval, model.JobFieldIssue}},
 		{"interval", triggerInterval, []model.Field{model.JobFieldInterval, model.JobFieldCatchup}, []model.Field{model.JobFieldCron, model.JobFieldAt}},
 		{"once", triggerOnce, []model.Field{model.JobFieldAt, model.JobFieldCatchup}, []model.Field{model.JobFieldCron, model.JobFieldInterval, model.JobFieldIssue}},
 		{"manual", triggerManual, nil, []model.Field{model.JobFieldCron, model.JobFieldInterval, model.JobFieldAt, model.JobFieldIssue, model.JobFieldCatchup, model.JobFieldGrace}},

@@ -25,6 +25,10 @@ expect_tree "[data-id='layer.job.parent']" '.ok and .count == 1'
 expect_tree "[data-id='layer.job.cron']" '.ok and .count == 1'
 expect_tree "[data-id='layer.job.interval']" '.ok and .count == 0'
 ctl type '"Smoke every minute"'
+# The Preset writes its expression into the Cron expression field; the preview follows.
+pick_option layer.job.preset 4
+expect_tree "[data-id='layer.job.cron']" '.ok and .count == 1 and (.nodes[0].text | contains("0 9 * * 1-5"))'
+expect_tree "[data-id='layer.job.preview']" '.ok and .count == 1 and (.nodes[0] | [.. | objects | .text? // empty] | join(" ") | contains("weekday"))'
 # An interval under a minute is refused naming the field, and nothing is made.
 pick_option layer.job.trigger 2
 expect_tree "[data-id='layer.job.interval']" '.ok and .count == 1'

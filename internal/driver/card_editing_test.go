@@ -64,7 +64,7 @@ func editingCards() []editingCard {
 		{name: "Job", card: model.CardJob, open: popupOpener("Job"),
 			focused: func(m model.Model) model.Field { return m.JobForm.Field },
 			hidden:  []model.Field{model.JobFieldInterval, model.JobFieldAt, model.JobFieldIssue, model.JobFieldReport, model.JobFieldPrompt},
-			lap: []model.Field{model.JobFieldTrigger, model.JobFieldCron, model.JobFieldZone, model.JobFieldParent, model.JobFieldTitle, model.JobFieldBody,
+			lap: []model.Field{model.JobFieldTrigger, model.JobFieldPreset, model.JobFieldCron, model.JobFieldZone, model.JobFieldParent, model.JobFieldTitle, model.JobFieldBody,
 				model.JobFieldRecipient, model.JobFieldMessage, model.JobFieldCatchup, model.JobFieldEnabled, model.JobFieldKind, model.JobFieldName}},
 		{name: "Workflow", card: model.CardWorkflow,
 			open:    func(t *testing.T) driver.State { return step(t, workflowsPane(t, 160, reviewFlow()), key("e")).State },

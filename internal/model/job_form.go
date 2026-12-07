@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // The Job card is the Popup card that makes a Cron job and edits one. What a card offers depends on the job's kind and trigger,
@@ -43,6 +44,7 @@ const (
 	JobFieldKind         Field = "kind"
 	JobFieldName         Field = "name"
 	JobFieldTrigger      Field = "trigger"
+	JobFieldPreset       Field = "preset"
 	JobFieldCron         Field = "cron"
 	JobFieldZone         Field = "zone"
 	JobFieldInterval     Field = "interval"
@@ -81,6 +83,7 @@ var jobFieldTitles = map[Field]string{
 	JobFieldKind:         "Kind",
 	JobFieldName:         "Name",
 	JobFieldTrigger:      "Trigger",
+	JobFieldPreset:       "Preset",
 	JobFieldCron:         "Cron expression",
 	JobFieldZone:         "Time zone",
 	JobFieldInterval:     "Interval",
@@ -313,7 +316,7 @@ func exactRecipient(s string) bool {
 }
 
 var cronJobTrigger = jobTrigger{
-	id: cronjob.TriggerCron, label: "Cron expression", fields: []Field{JobFieldCron, JobFieldZone},
+	id: cronjob.TriggerCron, label: "Cron expression", fields: []Field{JobFieldPreset, JobFieldCron, JobFieldZone},
 	load: func(f *JobFormState, t cronjob.Trigger) { f.Zone, f.Cron = cronjob.Zone(t.Cron, t.Timezone) },
 	build: func(f JobFormState) (cronjob.Trigger, error) {
 		expression := strings.TrimSpace(f.Cron)
@@ -441,6 +444,10 @@ type JobFormState struct {
 	Enabled                            bool
 	// Worker is what this machine's worker config offers; Workflows the Project's workflows, WorkflowsRead says they have been
 	// read, and WorkflowsErr is why a read failed.
+	// validating is the save kata is checking before it is sent; notes are kata's notes on the definition it accepted, which the
+	// saved notice carries.
+	validating    *SaveJobCmd
+	notes         string
 	Worker        WorkerPickers
 	Workflows     []Workflow
 	WorkflowsRead bool
@@ -485,6 +492,7 @@ var jobTable = fieldTable[JobFormState]{
 		jobChoiceField(JobFieldKind),
 		textField(JobFieldName, func(f *JobFormState) *string { return &f.Name }),
 		jobChoiceField(JobFieldTrigger),
+		jobChoiceField(JobFieldPreset),
 		textField(JobFieldCron, func(f *JobFormState) *string { return &f.Cron }),
 		textField(JobFieldZone, func(f *JobFormState) *string { return &f.Zone }),
 		textField(JobFieldInterval, func(f *JobFormState) *string { return &f.Interval }),
@@ -574,6 +582,10 @@ func (f JobFormState) options(name Field) []jobOption {
 		for _, c := range f.Worker.Checkouts {
 			opts = append(opts, jobOption{c, c})
 		}
+	case JobFieldPreset:
+		for _, p := range jobPresets {
+			opts = append(opts, jobOption{p.expression, p.label})
+		}
 	case JobFieldPolicy:
 		opts = []jobOption{{string(cronjob.IssuePerRun), "A new Issue per run"}, {string(cronjob.IssueExisting), "An existing Issue"}}
 	case JobFieldOverlap:
@@ -596,6 +608,29 @@ func (f JobFormState) options(name Field) []jobOption {
 	return opts
 }
 
+// jobPresets are the cron expressions the Preset field offers. The first, Custom, has no expression: it stands for whatever the
+// Cron expression field holds that no other preset names.
+var jobPresets = []struct{ label, expression string }{
+	{"Custom", ""},
+	{"Hourly", "0 * * * *"},
+	{"Daily 09:00", "0 9 * * *"},
+	{"Weekdays 09:00", "0 9 * * 1-5"},
+	{"Mondays 09:00", "0 9 * * 1"},
+	{"Fridays 17:00", "0 17 * * 5"},
+}
+
+// presetValue is the expression of the preset the Cron expression field holds, empty (Custom) when it holds none. The Preset
+// field has no state of its own: picking a preset writes the expression.
+func (f JobFormState) presetValue() string {
+	expression := strings.TrimSpace(f.Cron)
+	for _, p := range jobPresets[1:] {
+		if p.expression == expression {
+			return expression
+		}
+	}
+	return ""
+}
+
 func (f JobFormState) JobChoices(name Field) []JobChoice {
 	var choices []JobChoice
 	switch name {
@@ -606,6 +641,11 @@ func (f JobFormState) JobChoices(name Field) []JobChoice {
 	case JobFieldTrigger:
 		for _, id := range f.kind().triggers {
 			choices = append(choices, JobChoice{jobTriggerOf(id).label, id == f.Trigger})
+		}
+	case JobFieldPreset:
+		held := f.presetValue()
+		for _, o := range f.options(name) {
+			choices = append(choices, JobChoice{o.label, o.value == held})
 		}
 	default:
 		held := f.optionValue(name)
@@ -641,6 +681,10 @@ func jobPick(f *JobFormState, name Field, i int) bool {
 		}
 	case JobFieldTrigger:
 		f.Trigger = f.kind().triggers[i]
+	case JobFieldPreset:
+		if expression := f.options(name)[i].value; expression != "" {
+			f.Cron = expression
+		}
 	default:
 		if held := f.optionValue(name); held != nil {
 			*held = f.options(name)[i].value
@@ -655,7 +699,12 @@ func jobStep(f *JobFormState, name Field, back bool) {
 		return
 	}
 	at := slices.IndexFunc(choices, func(c JobChoice) bool { return c.Chosen })
-	jobPick(f, name, cycleIndex(at, len(choices), back))
+	next := cycleIndex(at, len(choices), back)
+	if name == JobFieldPreset && at >= 1 && next == 0 {
+		// Stepping off a named preset skips Custom, which picks nothing and would hold the field there.
+		next = cycleIndex(next, len(choices), back)
+	}
+	jobPick(f, name, next)
 }
 
 func jobChoiceField(name Field) formField[JobFormState] {
@@ -669,6 +718,8 @@ func jobChoiceField(name Field) formField[JobFormState] {
 			return f.Kind
 		case JobFieldTrigger:
 			return f.Trigger
+		case JobFieldPreset:
+			return f.presetValue()
 		}
 		if held := f.optionValue(name); held != nil {
 			return *held
@@ -961,10 +1012,27 @@ func submitJob(m Model) (Model, []Cmd) {
 	cmd := SaveJobCmd{Workspace: m.Workspace, ProjectID: f.ProjectID, Actor: m.Actor, UID: f.UID, Name: terms.Name, Definition: terms.Definition, ParentRef: terms.ParentRef, IssueRef: terms.IssueRef, ReportRef: terms.ReportRef}
 	if f.Change {
 		cmd.ExpectedEventUID = f.Opened.DefinitionEventUID
-		if !f.Opened.Definition.Enabled && terms.Definition.Enabled && parentOpen(f.Opened) {
+	}
+	if kataversion.Base(m.Daemon.Version) != "" && !DaemonOlderThan(m.Daemon.Version, jobValidateFloor) {
+		// Kata checks the definition first; its answer sends the save (see jobValidated).
+		f.Saving, f.Err, f.notes = true, nil, ""
+		save := cmd
+		f.validating = &save
+		return m, []Cmd{ValidateJob{Workspace: m.Workspace, ProjectID: f.ProjectID, Name: cmd.Name, UID: cmd.UID, ExpectedEventUID: cmd.ExpectedEventUID,
+			Definition: cmd.Definition, ParentRef: cmd.ParentRef, IssueRef: cmd.IssueRef, ReportRef: cmd.ReportRef}}
+	}
+	return sendJobCard(m, cmd)
+}
+
+// sendJobCard sends the card's save: a resume of a paused job asks about a Backfill first, like p does.
+func sendJobCard(m Model, cmd SaveJobCmd) (Model, []Cmd) {
+	f := &m.JobForm
+	if f.Change {
+		cmd.ExpectedEventUID = f.Opened.DefinitionEventUID
+		if !f.Opened.Definition.Enabled && cmd.Definition.Enabled && parentOpen(f.Opened) {
 			// Turning a paused job on is a resume: it asks about a Backfill first, like p does.
 			resumed := f.Opened
-			resumed.Definition = terms.Definition
+			resumed.Definition = cmd.Definition
 			if asked, ok := m.askBackfill(BackfillSave, Issue{}, resumed); ok {
 				asked.Backfill.Save = &cmd
 				return asked, nil

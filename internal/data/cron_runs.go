@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
 
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/cronjobclient"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -23,6 +24,13 @@ func (c *Client) ListRuns(ctx context.Context, cmd model.LoadRuns) (model.RunsLo
 	}
 	if cmd.Before != "" {
 		query.BeforeUID = &cmd.Before
+	}
+	if cmd.Status != "" && c.atLeast(runStatusFloor) {
+		query.Status = []g.ListCronRunsQueryStatus{g.ListCronRunsQueryStatus(cmd.Status)}
+		if cmd.Status == cronjob.RunSkipped {
+			// A succeeded run whose summary leads with gate_closed shows as skipped (cronjob.ShownStatus); the model keeps only those.
+			query.Status = append(query.Status, g.ListCronRunsQueryStatus(cronjob.RunSucceeded))
+		}
 	}
 	response, err := c.ListCronRunsWithResponse(ctx, &g.ListCronRunsRequestOptions{PathParams: &g.ListCronRunsPath{ProjectID: cmd.ProjectID}, Query: query})
 	if err != nil {
@@ -47,6 +55,25 @@ func (c *Client) ListRuns(ctx context.Context, cmd model.LoadRuns) (model.RunsLo
 		loaded.NextBefore = *response.JSON200.NextBeforeUID
 	}
 	return loaded, nil
+}
+
+// runStatusFloor is the first kata daemon that filters Runs by status and answers the run statistics. Older ones ignore the
+// status parameter, so the model keeps the matching Runs of the page it reads.
+const runStatusFloor = "v0.25.0"
+
+// ReadRunStats reads the Project's run statistics over kata's default window of 30 days, narrowed to one job's when the ask names
+// one.
+func (c *Client) ReadRunStats(ctx context.Context, cmd model.LoadRunStats) (model.RunStatsLoaded, error) {
+	query := &g.GetCronRunStatsQuery{}
+	if cmd.JobUID != "" {
+		query.JobUID = &cmd.JobUID
+	}
+	response, err := c.GetCronRunStatsWithResponse(ctx, &g.GetCronRunStatsRequestOptions{PathParams: &g.GetCronRunStatsPath{ProjectID: cmd.ProjectID}, Query: query})
+	if err != nil {
+		return model.RunStatsLoaded{}, daemonError(err)
+	}
+	stats := response.JSON200
+	return model.RunStatsLoaded{Request: cmd.Request, SuccessRate: stats.SuccessRate, ConsecutiveFailures: stats.ConsecutiveFailures}, nil
 }
 
 func (c *Client) ShowRun(ctx context.Context, cmd model.ShowRun) (model.RunShown, error) {

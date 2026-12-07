@@ -40,6 +40,13 @@ rn_held() { # run uid, start hour, message as JSON string text
 JSON
   kata --workspace "$rn_dir" cron run observe "$1" --json-input "$tmp/runs-held.json" --json >/dev/null
 }
+rn_failed=01H5MK0000000000000000R005
+cat >"$tmp/runs-failed.json" <<JSON
+{"job_uid":"$rn_job","definition_event_uid":"$rn_event","issue_uid":"$rn_issue","executor_label":"smoke-laptop",
+ "status":"failed","started_at":"2026-10-08T08:00:00Z","ended_at":"2026-10-08T08:01:00Z","expected_revision":0,
+ "summary":{"version":1,"message":"the build broke"}}
+JSON
+kata --workspace "$rn_dir" cron run observe "$rn_failed" --json-input "$tmp/runs-failed.json" --json >/dev/null
 rn_held "$rn_reason" 11 'reason: agent_quota\nthe provider answered 429'
 rn_held "$rn_legacy" 12 'interrupted: the worker stopped while the agent ran'
 
@@ -47,6 +54,16 @@ ctl key 3
 expect_tree "[data-id='main.columns.list.runs.$rn_reason']" '.ok and .count == 1 and (.nodes[0].text | contains("unknown") and contains("Quota reached") and contains("the provider answered 429"))'
 expect_tree "[data-id='main.columns.list.runs.$rn_legacy']" '.ok and .count == 1 and (.nodes[0].text | contains("Interrupted") and contains("the worker stopped while the agent ran") and (contains("interrupted: ") | not))'
 expect_tree "[data-id='main.columns.list.runs.$rn_run']" '.ok and .count == 1 and (.nodes[0].text | contains("succeeded") and contains("Smoke triage job") and contains("Smoke run Issue") and contains("smoke-laptop") and contains("1m 35s") and contains("triaged four items"))'
+# t narrows the list to one status: running (none here), then failed, and five more presses of t bring every run back.
+expect_tree "[data-id='main.columns.list.runs.$rn_failed']" '.ok and .count == 1'
+ctl key t
+ctl key t
+expect_tree "[data-id='main.columns.list.runs.$rn_failed']" '.ok and .count == 1 and (.nodes[0].text | contains("failed") and contains("the build broke"))'
+expect_tree "[data-id='main.columns.list.runs.$rn_run']" '.count == 0'
+expect_tree "[data-id='main.columns.list.runs.$rn_reason']" '.count == 0'
+for _ in 1 2 3 4 5; do ctl key t; done
+expect_tree "[data-id='main.columns.list.runs.$rn_run']" '.ok and .count == 1'
+expect_tree "[data-id='main.columns.list.runs.$rn_failed']" '.ok and .count == 1'
 ctl click "[data-id='main.columns.list.runs.$rn_run']"
 ctl key enter
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Tokens in1200"))) and ([.nodes[].text] | any(. == "340"))'

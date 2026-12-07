@@ -108,9 +108,40 @@ type LoadRuns struct {
 	Request   int64
 	// Refresh says the newest page is read again to follow runs in flight: the answer joins the Runs held instead of replacing them.
 	Refresh bool
+	// Status narrows the Runs to those that stand as this status; empty is every status.
+	Status cronjob.RunStatus
 }
 
 func (LoadRuns) cmd() {}
+
+// LoadRunStats asks for the Project's run statistics over kata's default window of 30 days, narrowed to one Cron job's when
+// JobUID is set. Request numbers the asks: an answer to an older one is dropped.
+type LoadRunStats struct {
+	Workspace string
+	ProjectID int64
+	JobUID    string
+	Request   int64
+}
+
+func (LoadRunStats) cmd() {}
+
+// RunStatsLoaded answers LoadRunStats. SuccessRate is nil when the window holds no settled Run. An error is dropped: the Page
+// heading then lacks the facts.
+type RunStatsLoaded struct {
+	Request             int64
+	SuccessRate         *float64
+	ConsecutiveFailures int64
+	Err                 error
+}
+
+func (RunStatsLoaded) msg() {}
+
+// RunStats are the statistics the Runs heading words: the share of settled Runs that succeeded in the last 30 days and how many
+// of the newest in a row failed.
+type RunStats struct {
+	SuccessRate         *float64
+	ConsecutiveFailures int64
+}
 
 // RunsLoaded answers LoadRuns. NextBefore is the cursor of the next older page, empty when there is none. Before echoes the ask
 // so the answer is appended to the Runs held rather than replacing them. ProjectArchived says the Project is archived: kata
@@ -158,15 +189,21 @@ type RunsState struct {
 	ProjectArchived bool
 	// JobUID narrows the Runs to one Cron job's; JobName is how the heading calls it.
 	JobUID, JobName string
+	// Status narrows the Runs to one status (see CycleRunStatus); Stats are the statistics of the Runs in scope, nil until read.
+	Status cronjob.RunStatus
+	Stats  *RunStats
 	// More is the cursor of the next older page; empty when Runs reaches back as far as kata holds them.
 	More     string
 	Selected string
 	Loading  bool
 	Err      error
 	// reads numbers the reads asked for; stale asks for another.
-	reads   Latest
-	stale   bool
-	refresh bool
+	reads Latest
+	stats Latest
+	// statsStale asks for the run statistics with the next read: on entering the Page and when the Project or the job filter changes.
+	statsStale bool
+	stale      bool
+	refresh    bool
 	// Timeline says the Page shows the since-you-last-looked mode (see Model.Timeline); Seen is when this machine last marked the
 	// Project's Runs seen, zero for never; SeenErr is why seen.toml could not be read.
 	Timeline bool
@@ -187,8 +224,11 @@ type RunRow struct {
 	// IssueRef and IssueTitle are the Run's Issue: its ref, which the card draws as a link, and its title.
 	IssueRef, IssueTitle string
 	Executor             string
-	Start                string
-	Duration             string
+	// Stale says kata marks the running Run as having gone quiet since StaleAt.
+	Stale    bool
+	StaleAt  time.Time
+	Start    string
+	Duration string
 	// Summary is the first line of the summary after its reason line; it is empty while the Run runs, when the worker's own line
 	// would only repeat what the badge says.
 	Summary string
@@ -216,6 +256,7 @@ func (m Model) allRunRows(now time.Time) []RunRow {
 	for i, run := range m.Runs.Runs {
 		row := RunRow{Run: run, Name: run.Name(), Executor: ActorName(run.Executor()), Start: m.Calendar.Read(run.Started(), now), State: string(run.Shown())}
 		row.IssueRef, row.IssueTitle = run.IssueRefTitle()
+		row.Stale, row.StaleAt = run.Stale, run.StaleAt
 		code, detail := run.Reason()
 		if local, ok := m.LocalRunOf(run.UID); ok && m.IsLocalRun(run) && local.Held {
 			row.Held, row.Hold, row.State = true, HoldWords(local.Hold), "held"
@@ -306,6 +347,9 @@ func (m Model) RunFacts(now time.Time) []RunFact {
 		status = "held"
 	}
 	add("Status", status)
+	if run.Stale {
+		add("Stale since", m.Calendar.Read(run.StaleAt, now))
+	}
 	switch {
 	case held:
 		facts = append(facts, RunFact{Label: "Why", Value: HoldWords(local.Hold), Detail: strings.TrimSpace(local.Detail)})
@@ -340,7 +384,7 @@ func (m Model) RunFacts(now time.Time) []RunFact {
 func enterRuns(m Model) (Model, []Cmd) {
 	// The Page keeps its selection, loaded pages and filter while another Page is shown; the newest page is read again to join
 	// what is held.
-	m.Runs.refresh, m.Runs.stale, m.Runs.jobsStale = m.Runs.ProjectID != 0, true, true
+	m.Runs.refresh, m.Runs.stale, m.Runs.jobsStale, m.Runs.statsStale = m.Runs.ProjectID != 0, true, true, true
 	m, ask := m.askWorker(0)
 	return m, []Cmd{ask}
 }
@@ -367,7 +411,7 @@ func (m Model) settleRuns() (Model, []Cmd) {
 		return m, nil
 	}
 	if id != m.Runs.ProjectID {
-		m.Runs.ProjectID, m.Runs.stale = id, true
+		m.Runs.ProjectID, m.Runs.stale, m.Runs.Stats, m.Runs.statsStale = id, true, nil, true
 	}
 	var cmds []Cmd
 	if !m.Runs.seenAsked {
@@ -388,7 +432,26 @@ func (m Model) settleRuns() (Model, []Cmd) {
 	m.Runs.stale, m.Runs.Loading = false, true
 	refresh := m.Runs.refresh
 	m.Runs.refresh = false
-	return m, append(cmds, LoadRuns{Workspace: m.Workspace, ProjectID: id, JobUID: m.Runs.JobUID, Request: m.Runs.reads.Ask(), Refresh: refresh})
+	if m.Runs.statsStale && !DaemonOlderThan(m.Daemon.Version, runStatsFloor) {
+		m.Runs.statsStale = false
+		cmds = append(cmds, LoadRunStats{Workspace: m.Workspace, ProjectID: id, JobUID: m.Runs.JobUID, Request: m.Runs.stats.Ask()})
+	}
+	return m, append(cmds, LoadRuns{Workspace: m.Workspace, ProjectID: id, JobUID: m.Runs.JobUID, Status: m.Runs.Status, Request: m.Runs.reads.Ask(), Refresh: refresh})
+}
+
+// runSettled says a refreshed page holds a run that has reached an end state since the Runs held were read: one that was running
+// then, or one the Pane has not held and that has already ended.
+func (m Model) runSettled(page []Run) bool {
+	for _, r := range page {
+		if r.Status == cronjob.RunRunning || r.Status == cronjob.RunUnknown {
+			continue
+		}
+		i := slices.IndexFunc(m.Runs.Runs, func(h Run) bool { return h.UID == r.UID })
+		if i < 0 || m.Runs.Runs[i].Status != r.Status {
+			return true
+		}
+	}
+	return false
 }
 
 // runsLoaded applies the answer to the latest read: an older page is appended to the Runs held, the newest replaces them. A
@@ -403,6 +466,12 @@ func runsLoaded(m Model, msg RunsLoaded) Model {
 		return m.settleRunSelection()
 	}
 	m.Runs.ProjectArchived = msg.ProjectArchived
+	// A daemon older than v0.25 ignores the status filter, and a Run that shows as skipped may be kata's succeeded one, so the
+	// Runs the filter does not show are dropped here. The page as read says how far down a refresh reaches.
+	page := msg.Runs
+	if m.Runs.Status != "" {
+		msg.Runs = slices.DeleteFunc(slices.Clone(msg.Runs), func(r Run) bool { return r.Shown() != m.Runs.Status })
+	}
 	if msg.ProjectArchived {
 		return m.settleRunSelection()
 	}
@@ -411,6 +480,12 @@ func runsLoaded(m Model, msg RunsLoaded) Model {
 		held := slices.DeleteFunc(slices.Clone(m.Runs.Runs), func(r Run) bool {
 			return slices.ContainsFunc(msg.Runs, func(n Run) bool { return n.UID == r.UID })
 		})
+		if m.Runs.Status != "" {
+			// A held Run the page reaches but does not hold no longer matches the filter (it settled): it leaves the list.
+			held = slices.DeleteFunc(held, func(r Run) bool {
+				return msg.NextBefore == "" || (len(page) > 0 && !r.CreatedAt.Before(page[len(page)-1].CreatedAt))
+			})
+		}
 		if len(held) == 0 {
 			m.Runs.More = msg.NextBefore
 		}
@@ -455,7 +530,7 @@ func moveRun(m Model, action Action) Model {
 }
 
 func reloadRuns(m Model) (Model, []Cmd) {
-	m.Runs.stale, m.Runs.jobsStale = true, true
+	m.Runs.stale, m.Runs.jobsStale, m.Runs.statsStale = true, true, true
 	m, cmd := m.askWorker(0)
 	return m, []Cmd{cmd}
 }
@@ -465,7 +540,7 @@ func olderRuns(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	m.Runs.Loading = true
-	return m, []Cmd{LoadRuns{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, JobUID: m.Runs.JobUID, Before: m.Runs.More, Request: m.Runs.reads.Ask()}}
+	return m, []Cmd{LoadRuns{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, JobUID: m.Runs.JobUID, Status: m.Runs.Status, Before: m.Runs.More, Request: m.Runs.reads.Ask()}}
 }
 
 func inspectRun(m Model) (Model, []Cmd) {
@@ -495,6 +570,21 @@ func toggleRunJobFilter(m Model) Model {
 	default:
 		m.Runs.JobUID, m.Runs.JobName = run.JobUID, run.JobName
 	}
+	m.Runs.Stats, m.Runs.statsStale = nil, true
+	return m.refilteredRuns()
+}
+
+// runStatsFloor is the first kata daemon that filters Runs by status and answers the run statistics.
+const runStatsFloor = "v0.25.0"
+
+// runStatusOrder is the order t cycles the Runs Page's status filter through, ending with no filter.
+var runStatusOrder = []cronjob.RunStatus{"", cronjob.RunRunning, cronjob.RunFailed, cronjob.RunSkipped, cronjob.RunSucceeded, cronjob.RunCancelled, cronjob.RunUnknown}
+
+// cycleRunStatus is t: the Runs narrow to the next status, then back to every status. A daemon older than v0.25 does not filter,
+// so the Pane keeps the matching Runs of the page it read.
+func cycleRunStatus(m Model) Model {
+	i := slices.Index(runStatusOrder, m.Runs.Status)
+	m.Runs.Status = runStatusOrder[(i+1)%len(runStatusOrder)]
 	return m.refilteredRuns()
 }
 
@@ -515,6 +605,7 @@ func runsOfJob(m Model) (Model, []Cmd) {
 	if m.OnRuns() {
 		if m.Runs.JobUID != job.UID {
 			m = m.refilteredRuns()
+			m.Runs.Stats, m.Runs.statsStale = nil, true
 			m.Runs.refresh = false
 		}
 		m.Runs.JobUID, m.Runs.JobName = job.UID, job.Name
@@ -546,10 +637,22 @@ func updateRuns(m Model, msg Msg) (Model, []Cmd, bool) {
 		if msg.Request < 0 {
 			return m, nil, false
 		}
+		settled := msg.Err == nil && !msg.ProjectArchived && msg.Refresh && m.runSettled(msg.Runs)
 		m = runsLoaded(m, msg)
+		var cmds []Cmd
+		if settled && m.OnRuns() && m.Runs.ProjectID != 0 && !DaemonOlderThan(m.Daemon.Version, runStatsFloor) {
+			// A run reached an end state, which moves the statistics: they are read again now, with no full read to carry the ask.
+			m.Runs.statsStale = false
+			cmds = append(cmds, LoadRunStats{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, JobUID: m.Runs.JobUID, Request: m.Runs.stats.Ask()})
+		}
 		if m.OnRuns() && !m.Worker.inflight && m.runsRunning() {
 			next, cmd := m.askWorker(workerPollEvery)
-			return next, []Cmd{cmd}, true
+			return next, append(cmds, cmd), true
+		}
+		return m, cmds, true
+	case RunStatsLoaded:
+		if m.Runs.stats.IsCurrent(msg.Request) && msg.Err == nil {
+			m.Runs.Stats = &RunStats{SuccessRate: msg.SuccessRate, ConsecutiveFailures: msg.ConsecutiveFailures}
 		}
 		return m, nil, true
 	case SeenLoaded:

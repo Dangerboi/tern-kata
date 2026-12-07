@@ -502,6 +502,9 @@ func (m Model) runNowRefusal(job CronJob) string {
 	if job.Native() {
 		return fmt.Sprintf("Cannot run %q now: kata runs a native job itself.", job.Name)
 	}
+	if m.Jobs.CronPause != nil {
+		return fmt.Sprintf("Cannot run %q now: the Project's cron is paused in kata.", job.Name)
+	}
 	if b := m.WorkerBanner(); !b.Empty() && !b.Good {
 		return fmt.Sprintf("Cannot run %q now: %s.", job.Name, b.Refusal())
 	}

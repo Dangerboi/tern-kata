@@ -2,6 +2,7 @@ package model
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,6 +45,42 @@ type SaveJobCmd struct {
 }
 
 func (SaveJobCmd) cmd() {}
+
+// jobValidateFloor is the first kata daemon that checks a job definition without writing it.
+const jobValidateFloor = "v0.25.0"
+
+// ValidateJob asks kata to check the definition the Job card is about to save. The refs name the Issues the definition points at,
+// which the gateway resolves as a save does.
+type ValidateJob struct {
+	Workspace        string
+	ProjectID        int64
+	Name, UID        string
+	ExpectedEventUID string
+	Definition       cronjob.Definition
+	ParentRef        string
+	IssueRef         string
+	ReportRef        string
+}
+
+func (ValidateJob) cmd() {}
+
+// JobValidated answers ValidateJob. Errors are kata's refusals as "<stage>: <message>"; Warnings are its notes on a definition it
+// accepts, and Collisions how many other job runs fall at the same time in the next 7 days. Err is a failed ask.
+type JobValidated struct {
+	UID        string
+	Valid      bool
+	Errors     []string
+	Warnings   []string
+	Collisions int
+	// CollisionsAtLeast says kata cut its collision list short, so Collisions is a lower bound.
+	CollisionsAtLeast bool
+	// Conflict says kata's only complaint is a revision conflict (the job changed under the card, or a create already landed); the
+	// save goes on and answers it.
+	Conflict bool
+	Err      error
+}
+
+func (JobValidated) msg() {}
 
 type ArchiveJobCmd struct {
 	Workspace        string
@@ -169,6 +206,42 @@ func (m Model) putJob(projectID int64, job CronJob) Model {
 	return m.withRates().settleJobSelection()
 }
 
+// jobValidated applies kata's check of the card's definition: a refusal stays in the card and writes nothing; a definition kata
+// accepts goes on to be saved, and the notes kata made on it join the notice of the save.
+func jobValidated(m Model, msg JobValidated) (Model, []Cmd) {
+	f := &m.JobForm
+	if !f.Open || !f.Saving || f.UID != msg.UID || f.validating == nil {
+		return m, nil
+	}
+	f.Saving = false
+	save := *f.validating
+	f.validating = nil
+	switch {
+	case msg.Err != nil:
+		f.Err = msg.Err
+	case (!msg.Valid && !msg.Conflict) || len(msg.Errors) > 0:
+		first := "kata refused the definition."
+		if len(msg.Errors) > 0 {
+			first = msg.Errors[0]
+		}
+		f.Err = errors.New(first)
+	default:
+		f.notes = ""
+		if len(msg.Warnings) > 0 {
+			f.notes += " kata notes: " + strings.Join(msg.Warnings, "; ") + "."
+		}
+		if msg.Collisions > 0 {
+			more := ""
+			if msg.CollisionsAtLeast {
+				more = "at least "
+			}
+			f.notes += fmt.Sprintf(" It collides with %s%s in the next 7 days.", more, Count(msg.Collisions, "other job run", "other job runs"))
+		}
+		return sendJobCard(m, save)
+	}
+	return m, nil
+}
+
 // jobWritten applies the answer to a job write: to the Job card when it is the write the card is waiting on, else to the
 // Jobs Page's list and its Notice.
 func jobWritten(m Model, msg JobWritten) Model {
@@ -211,6 +284,14 @@ func jobState(m Model, job CronJob) string {
 
 // jobWrittenNotice words what a landed write did.
 func jobWrittenNotice(m Model, msg JobWritten, fromCard bool) string {
+	notice := jobWrittenWords(m, msg, fromCard)
+	if fromCard {
+		notice += m.JobForm.notes
+	}
+	return notice
+}
+
+func jobWrittenWords(m Model, msg JobWritten, fromCard bool) string {
 	job := *msg.Job
 	switch {
 	case msg.Op == JobCreated:

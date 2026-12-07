@@ -77,6 +77,12 @@ The banner names no key; the footer shows `Shift+W`. Adapter jobs run only when 
 
 `Shift+R` asks for a run of the selected **adapter** job now, under the same lease, overlap and capacity rules as a scheduled run. On a kata v0.25 daemon it files a **run request** with kata for an execute job (a notify job, and a daemon whose version is not known yet, use the worker's socket below), which the worker holding the Project's lease answers from any machine: the Notice says `Asked the worker to run "<name>". It shows on the Runs Page when it starts.`, and kata's refusal (a job that is off, too many requests waiting) is shown as it is. On an older daemon it asks this machine's worker over its socket. Both are refused with the reason on a recurring-child job (kata runs those, not the worker) and on an archived job; the socket path is also refused when no worker runs on this machine, when the worker does not serve the Project, and with the worker's own words when it declines (a full Project, a closed overlap gate), and on success its Notice names the new run, which shows on the [Runs Page](runs.md).
 
+`Shift+R` is refused with "Cannot run <name> now: the Project's cron is paused in kata." while the Project's cron is [paused in kata](#project-cron-pause).
+
+### Project cron pause
+
+Kata can pause a Project's cron (`kata cron pause`), which stops every job of the Project from starting until it is resumed. On a kata v0.25 or newer daemon the Jobs Page head then says `· cron paused in kata`, and a warning line under it says who paused it, since when and why. The line is left out only while this machine's worker is read without error, serves the Project and admits work, because then its banner already words the pause (`admits nothing: …`); a worker that admits nothing for another reason shows both. It goes when kata reports the Project resumed.
+
 The Jobs Page needs a Project like the Board Page and ends when you switch to a Collection that is not a Project.
 
 ### Paused after failed runs
@@ -112,6 +118,7 @@ The fields are reached with `Tab` and `Shift+Tab`; a field that doesn't apply is
 
 **Name**, and the **Trigger**, whose choices depend on the kind.
 
+- A cron trigger has a **Preset** above the **Cron expression**: Custom, Hourly (`0 * * * *`), Daily 09:00, Weekdays 09:00 (`0 9 * * 1-5`), Mondays 09:00 and Fridays 17:00 (`0 17 * * 5`). Picking one writes its expression into the field; the Preset shows the one the expression names, else Custom, and picking Custom leaves the expression as it is. The Time zone is not part of a preset.
 - A Recurring Issue takes a **Cron expression** (five fields, or a descriptor like `@daily`; `@every` and a `TZ=` prefix are refused) with its **Time zone** (an IANA name, blank is UTC, the Pane's zone to start with), or an **Interval** in seconds or as a duration like `15m` or `2h`, at least 60 seconds.
 - A worker's job also takes **Once at** (a full RFC 3339 instant with its offset, `2026-11-01T09:00:00+01:00` or `…Z`; a date or a time alone is refused), **manual** (it runs only on `tern-kata run` or a request), **Issue's scheduled date** and, for a Notification only, **Issue's deadline** with a **Lead** (seconds or `2h`, `1d`; blank fires at the deadline), because kata lets a deadline fire a notification and nothing else.
 - An Issue-date trigger names its **Target Issue** by short id.
@@ -182,7 +189,7 @@ See [Conditions and skips](worker-reference.md#conditions-and-skips) for the rul
 
 ### Saving
 
-`Ctrl+O` saves (or the button).
+`Ctrl+O` saves (or the button). On a kata v0.25 or newer daemon the card first asks kata to check the definition without writing it: a definition kata refuses stays in the card with kata's first error, as `<stage>: <message>`, and nothing is saved; one it accepts is saved, and the saved Notice adds kata's notes (` kata notes: …`) and, when other jobs fire at the same times, ` It collides with <n> other job runs in the next 7 days.` (`at least <n>` when kata cut its list short) Older daemons save directly.
 
 <details>
 <summary>What the card refuses, and what a save does</summary>

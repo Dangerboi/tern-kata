@@ -48,7 +48,12 @@ type FederationSpoke struct {
 	SyncRetry FederationSyncRetry
 	// Embedding is the spoke's embedding status as kata words it, one field per line; empty when the daemon reports none.
 	Embedding []string
+	// HubErrors are the error responses the hub sent in the last failed sync, in order; empty when the failure held none.
+	HubErrors []FederationHubError
 }
+
+// FederationHubError is one error response of a hub, as it sent it: its code, its message and the hint it gave for the fix.
+type FederationHubError struct{ Code, Message, Hint string }
 
 // FederationSyncRetry is why a spoke waits before contacting its hub again: kata's reason, the hub's HTTP status, how many attempts in
 // a row ended so, and the earliest next attempt.
@@ -401,6 +406,8 @@ func onOff(on bool) string {
 const (
 	FactWarning = "warning"
 	FactError   = "error"
+	// FactMuted is a sentence that explains the one before it.
+	FactMuted = "muted"
 )
 
 // DetailRows are the spoke's detail as label→value rows. A row with no Key is a sentence, a row with neither Key nor Value ends a
@@ -446,15 +453,21 @@ func (s FederationSpoke) DetailRows(cal PaneCalendar, now time.Time) []FactRow {
 	if s.SyncRetry.Reason != "" {
 		rows = append(rows, FactRow{Key: "Sync retry", Value: s.SyncRetry.Words(cal, now), Tone: FactWarning})
 	}
-	return append(rows,
+	rows = append(rows,
 		FactRow{},
 		FactRow{Key: "Reset blocker", Value: dashLine(s.ResetBlocker)},
 		FactRow{Key: "Claim violations", Value: fmt.Sprintf("%d unresolved, %d recent", s.UnresolvedViolationCount, s.RecentViolationCount)},
 		FactRow{Key: "Last pull", Value: cal.Read(s.LastPullSuccessAt, now)},
 		FactRow{Key: "Last push", Value: cal.Read(s.LastPushSuccessAt, now)},
 		FactRow{Key: "Last sync", Value: cal.Read(s.LastSuccessfulSyncAt, now)},
-		FactRow{Key: "Last error", Value: lastError},
 	)
+	for _, e := range s.HubErrors {
+		rows = append(rows, FactRow{Value: "Hub " + oneLine(e.Code) + ": " + oneLine(e.Message), Tone: FactError})
+		if e.Hint != "" {
+			rows = append(rows, FactRow{Value: oneLine(e.Hint), Tone: FactMuted})
+		}
+	}
+	return append(rows, FactRow{Key: "Last error", Value: lastError})
 }
 
 var federationRows = []actionEntry{

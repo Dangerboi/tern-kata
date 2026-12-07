@@ -33,7 +33,35 @@ type JobsLoaded struct {
 	Jobs            []CronJob
 	ProjectArchived bool
 	Activity        map[string]JobActivity
-	Err             error
+	// CronPause is the Project's cron pause in kata, nil when it is not paused or the daemon (before v0.25) has none.
+	CronPause *CronPause
+	Err       error
+}
+
+// CronPause is a Project's cron pause in kata: nothing of the Project's cron starts until it is resumed. Invalid says kata holds
+// a pause record it cannot read.
+type CronPause struct {
+	Reason, By string
+	At         time.Time
+	Invalid    bool
+}
+
+// Words words the pause: "cron is paused in kata by <by> since <time>: <reason>".
+func (p CronPause) Words(cal PaneCalendar, now time.Time) string {
+	if p.Invalid {
+		return "Cron is paused in kata, but its pause record cannot be read."
+	}
+	words := "Cron is paused in kata"
+	if p.By != "" {
+		words += " by " + ActorName(p.By)
+	}
+	if !p.At.IsZero() {
+		words += " since " + cal.Read(p.At, now)
+	}
+	if p.Reason != "" {
+		words += ": " + p.Reason
+	}
+	return words + "."
 }
 
 // JobActivity is what a job has done lately, newest first: the Runs of an adapter job, the child Issues a native job made.
@@ -80,11 +108,13 @@ type JobsState struct {
 	// ProjectID is the Project Jobs belongs to; zero before a read was asked for.
 	ProjectID       int64
 	ProjectArchived bool
-	ShowArchived    bool
-	Selected        string
-	Activity        map[string]JobActivity
-	Loading         bool
-	Err             error
+	// CronPause is the Project's cron pause in kata as the last read held it; nil when it is not paused.
+	CronPause    *CronPause
+	ShowArchived bool
+	Selected     string
+	Activity     map[string]JobActivity
+	Loading      bool
+	Err          error
 	// Writing is the uid of the job a pause, resume, archive or restore is writing; the keys wait for its answer.
 	Writing string
 	// reads numbers the reads asked for; stale asks for another.
@@ -572,6 +602,7 @@ func jobsLoaded(m Model, msg JobsLoaded) Model {
 	}
 	m.Jobs.ProjectArchived = msg.ProjectArchived
 	if !msg.ProjectArchived {
+		m.Jobs.CronPause = msg.CronPause
 		m.Jobs.Jobs = msg.Jobs
 		m = m.withRates()
 		if msg.Activity != nil {
@@ -650,6 +681,9 @@ func updateJobs(m Model, msg Msg) (Model, []Cmd, bool) {
 		}
 		next, cmds := backfillJobsRead(jobsLoaded(m, msg), msg)
 		return next, cmds, true
+	case JobValidated:
+		next, cmds := jobValidated(m, msg)
+		return next, cmds, true
 	case JobWritten:
 		if next, cmds, ok := backfillWritten(m, msg); ok {
 			return next, cmds, true
@@ -673,4 +707,28 @@ func updateJobs(m Model, msg Msg) (Model, []Cmd, bool) {
 		return m, nil, true
 	}
 	return m, nil, false
+}
+
+// workerWordsCronPause says this machine's worker serves the Project and its banner already words the cron pause.
+func (m Model) workerWordsCronPause() bool {
+	w := m.Worker
+	if !w.Read || w.Err != nil || !w.Running {
+		return false
+	}
+	name := m.workerProjectName()
+	for _, p := range w.Projects {
+		if p.Name == name {
+			return p.Admitting && p.CronPaused != ""
+		}
+	}
+	return false
+}
+
+// CronPauseNotice is the Jobs Page's line about the Project's cron pause in kata, empty when it is not paused or the worker banner
+// already words it.
+func (m Model) CronPauseNotice(now time.Time) string {
+	if m.Jobs.CronPause == nil || m.workerWordsCronPause() {
+		return ""
+	}
+	return m.Jobs.CronPause.Words(m.Calendar, now)
 }

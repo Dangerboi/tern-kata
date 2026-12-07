@@ -441,6 +441,12 @@ func init() {
 		})
 
 	daemonCall(
+		(*Client).ReadRunStats,
+		func(cmd model.LoadRunStats, err error) model.Msg {
+			return model.RunStatsLoaded{Request: cmd.Request, Err: err}
+		})
+
+	daemonCall(
 		(*Client).ReadAuthCapabilities,
 		func(cmd model.LoadAuthCapabilities, err error) model.Msg {
 			return model.AuthCapabilitiesLoaded{Request: cmd.Request, Account: cmd.Account, Err: err}
@@ -526,6 +532,12 @@ func init() {
 		(*Client).SaveJob,
 		func(cmd model.SaveJobCmd, err error) model.Msg {
 			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}
+		})
+
+	daemonCall(
+		(*Client).ValidateJob,
+		func(cmd model.ValidateJob, err error) model.Msg {
+			return model.JobValidated{UID: cmd.UID, Err: err}
 		})
 
 	daemonCall(

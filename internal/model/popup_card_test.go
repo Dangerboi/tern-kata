@@ -240,7 +240,7 @@ func popupCards() []popupCard {
 		},
 		{
 			name: "Job", card: model.CardJob, textField: model.JobFieldName,
-			tabOrder: []model.Field{model.JobFieldKind, model.JobFieldName, model.JobFieldTrigger, model.JobFieldCron, model.JobFieldZone, model.JobFieldParent, model.JobFieldTitle,
+			tabOrder: []model.Field{model.JobFieldKind, model.JobFieldName, model.JobFieldTrigger, model.JobFieldPreset, model.JobFieldCron, model.JobFieldZone, model.JobFieldParent, model.JobFieldTitle,
 				model.JobFieldBody, model.JobFieldRecipient, model.JobFieldMessage, model.JobFieldCatchup, model.JobFieldEnabled},
 			states: []cardState{{"", func() model.Model {
 				m, _ := clickPress(clickAt(model.ColumnList), "shift+j")

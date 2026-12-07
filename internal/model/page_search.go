@@ -124,7 +124,11 @@ func storedZone(t cronjob.Trigger) string {
 }
 
 func runSearchWords(row RunRow) []string {
-	return []string{row.State, row.Name, row.IssueRef, row.IssueTitle, row.Executor, row.Start, row.Duration, row.Reason, row.Hold, row.Summary}
+	words := []string{row.State, row.Name, row.IssueRef, row.IssueTitle, row.Executor, row.Start, row.Duration, row.Reason, row.Hold, row.Summary}
+	if row.Stale {
+		words = append(words, "stale")
+	}
+	return words
 }
 
 func (m Model) workflowSearchWords(w Workflow) []string {

@@ -149,6 +149,8 @@ func factSentence(key string, row model.FactRow) tern.Element {
 		return toneText(key, ui.ToneWarning, row.Value)
 	case model.FactError:
 		return toneText(key, ui.ToneError, row.Value)
+	case model.FactMuted:
+		return toneText(key, ui.ToneMuted, row.Value)
 	}
 	return ui.Text{Common: ui.Common{Key: key}, Text: row.Value}
 }
