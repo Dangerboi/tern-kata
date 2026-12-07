@@ -500,12 +500,16 @@ func (r AgentRoute) resolve(ctx context.Context, dir string, wrapper, probe bool
 		if dsn != "" {
 			env = append(env, "KATA_DSN="+dsn)
 		}
-		if network, address, lerr := locateDaemon(ctx, env, entry.Name); lerr == nil && network == "unix" && address != "" {
+		network, address, lerr := locateDaemon(ctx, env, entry.Name)
+		if lerr == nil && network == "unix" && address != "" {
 			set = append(set, "KATA_SERVER="+address)
 			credential()
 			return set, unset, address, nil
 		}
-		return nil, nil, "", fmt.Errorf("%w; kata daemon locate found no Unix socket for it either", pin)
+		if lerr != nil {
+			return nil, nil, "", fmt.Errorf("%w; kata daemon locate found no Unix socket for it either: %w", pin, lerr)
+		}
+		return nil, nil, "", fmt.Errorf("%w; kata daemon locate found no Unix socket for it either: it reported %s %s, not a Unix socket", pin, cmp.Or(network, "no network"), address)
 	}
 	if err != nil {
 		return nil, nil, "", err
@@ -525,7 +529,7 @@ const locateMinKata = "v0.25.0"
 
 // locateDaemon asks the kata on PATH where the local catalog entry name listens, in env: network is "unix" for a socket
 // and address its unix:/// URL. An error means no answer (no kata, one older than locateMinKata, a stopped daemon, unreadable output),
-// and the caller keeps the KATA_HOME route. Tests replace it.
+// and the caller keeps the pin refusal. Tests replace it.
 var locateDaemon = func(ctx context.Context, env []string, name string) (network, address string, err error) {
 	kata := kataExecutable()
 	if kata == "" {

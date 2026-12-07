@@ -2544,7 +2544,7 @@ func TestPreflightKeepsThePinRefusalForAnEntryWithItsOwnHomeOrWhenLocateFindsNoS
 	}
 	calls, _ = locateCalls(t, "tcp", "127.0.0.1:1")
 	_, err := (AgentRoute{Home: local, Daemon: "mine"}).Preflight(context.Background(), "")
-	if err == nil || !strings.Contains(err.Error(), "the pin would win") || !strings.Contains(err.Error(), "found no Unix socket") || *calls != 1 {
+	if err == nil || !strings.Contains(err.Error(), "the pin would win") || !strings.Contains(err.Error(), "found no Unix socket") || !strings.Contains(err.Error(), "reported tcp 127.0.0.1:1, not a Unix socket") || *calls != 1 {
 		t.Errorf("tcp answer: err %v, calls %d", err, *calls)
 	}
 	// The wrapper, given no recorded socket, refuses as before and never runs kata.
