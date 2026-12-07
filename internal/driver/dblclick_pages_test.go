@@ -101,7 +101,7 @@ func TestDoubleClickOnAWorkflowRowUnderAPopupCardDoesNothing(t *testing.T) {
 }
 
 func TestDoubleClickOnAnAttentionCardOpensItsIssueWithTheDetailFocused(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	m := step(t, s, click(view.AttentionListID+".work-aa11", view.AttentionOpenClick("work-aa11"))).State.Model
 	if m.Page != model.PageIssues || m.SelectedUID != "work-aa11" || m.Focus != model.ColumnDetail || m.DetailHidden() {
 		t.Errorf("page %v selected %q focus %v, want the Issues Page on the request's Issue with its detail focused", m.Page, m.SelectedUID, m.Focus)
@@ -114,7 +114,7 @@ func TestDoubleClickOnAnAttentionCardOpensItsIssueWithTheDetailFocused(t *testin
 }
 
 func TestDoubleClickOnAnAttentionCardUnderAnotherLayerDoesNothing(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	s = step(t, s, key("?")).State
 	m := step(t, s, click(view.AttentionListID+".work-aa11", view.AttentionOpenClick("work-aa11"))).State.Model
 	if m.Page != model.PageAttention || m.CurrentMode() != model.ModeHelp {

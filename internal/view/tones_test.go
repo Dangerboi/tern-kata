@@ -41,28 +41,15 @@ func TestPriorityRamp(t *testing.T) {
 
 func ptrTo(n int64) *int64 { return &n }
 
-func TestLaneToneIsByNameAndCustomLanesCycle(t *testing.T) {
-	for lane, want := range map[string]ui.Tone{
-		"needs-triage":    ui.ToneWarning,
-		"needs-info":      ui.ToneUser,
-		"ready-for-agent": ui.ToneInfo,
-		"ready-for-human": ui.TonePending,
-		"waiting":         ui.ToneError,
-		model.LaneDone:    ui.ToneSuccess,
-		model.LaneNone:    ui.ToneMuted,
-		"not-a-lane":      ui.ToneNeutral,
+func TestColumnToneIsByColumn(t *testing.T) {
+	for column, want := range map[string]ui.Tone{
+		model.ColumnOpen:       ui.ToneMuted,
+		model.ColumnInProgress: ui.TonePending,
+		model.ColumnAttention:  ui.ToneWarning,
+		model.ColumnDone:       ui.ToneSuccess,
 	} {
-		if got := laneTone(model.DefaultLanes(), lane); got != want {
-			t.Errorf("laneTone(%q) = %q, want %q", lane, got, want)
-		}
-	}
-	custom := []string{"a", "b", "waiting", "c", "d", "e", "f"}
-	for lane, want := range map[string]ui.Tone{
-		"a": ui.ToneInfo, "b": ui.ToneUser, "waiting": ui.ToneError, "c": ui.TonePending,
-		"d": ui.ToneWarning, "e": ui.ToneError, "f": ui.ToneInfo,
-	} {
-		if got := laneTone(custom, lane); got != want {
-			t.Errorf("custom laneTone(%q) = %q, want %q", lane, got, want)
+		if got := columnTone(column); got != want {
+			t.Errorf("columnTone(%q) = %q, want %q", column, got, want)
 		}
 	}
 }
@@ -76,18 +63,9 @@ func TestOwnerSpanIsPlainAndUnassignedMuted(t *testing.T) {
 	}
 }
 
-func TestLabelChipTakesALaneLabelsLaneTone(t *testing.T) {
-	lanes := model.DefaultLanes()
-	for _, lane := range lanes {
-		if got := labelChip(lane, lanes).Tone; got != laneTone(lanes, lane) {
-			t.Errorf("chip %q tone = %q, want its Lane's %q", lane, got, laneTone(lanes, lane))
-		}
-	}
-	if chip := labelChip("bug", lanes); chip.Tone != ui.ToneNeutral || chip.Text != "bug" {
+func TestLabelChipIsNeutral(t *testing.T) {
+	if chip := labelChip("needs-review"); chip.Tone != ui.ToneNeutral || chip.Text != "needs-review" {
 		t.Errorf("chip = %+v", chip)
-	}
-	if chip := labelChip("waiting", []string{"in-review"}); chip.Tone != ui.ToneNeutral {
-		t.Errorf("a label that is not one of the Project's Lanes = %+v", chip)
 	}
 }
 

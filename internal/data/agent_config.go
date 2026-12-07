@@ -16,7 +16,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
-// AgentConfigFile is agent.toml, beside lanes.toml in tern-kata's config folder. The user writes it by hand or through the Config
+// AgentConfigFile is agent.toml, beside filters.toml in tern-kata's config folder. The user writes it by hand or through the Config
 // Page's e, which checks it with CheckAgentConfig before writing it. The Pane writes it nowhere else.
 //
 //	actor = "me-agent"

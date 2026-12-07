@@ -39,7 +39,8 @@ const (
 	agentAct           = "agent"
 	configAct          = "config"
 	contextMenuPickAct = "pick"
-	resetOrderAct      = "reset-order"
+	doneMoreAct        = "done-more"
+	cardMoveAct        = "card-move"
 	legendAct          = "legend"
 	toastAct           = "toast"
 	cardMenuAct        = "card-menu"
@@ -86,9 +87,11 @@ func ContextMenuPickClick(uid string, mode model.Mode, row, chord string) string
 	return click(contextMenuPickAct, string(mode)+":"+uid+":"+row+":"+chord)
 }
 
-// ResetLaneOrderClick is the Reset order row of a custom-ordered Lane's header menu. The value is a Lane key (No lane's is ""), not only
-// a label; a key holds no "=", so the value keeps it whole.
-func ResetLaneOrderClick(lane string) string { return click(resetOrderAct, lane) }
+// DoneMoreClick is Done's "Show more" button.
+const DoneMoreClick = doneMoreAct
+
+// CardMoveClick is a card menu's Move to row: the Issue uid goes to the column.
+func CardMoveClick(uid, column string) string { return click(cardMoveAct, uid+":"+column) }
 
 // CardMenuClick is the selected Board card's … button: it opens the card's menu. CardMenuCloseClick closes it, on a press
 // outside the menu and on a second press on the … button.
@@ -96,8 +99,7 @@ func CardMenuClick(uid string) string { return click(cardMenuAct, uid) }
 
 const CardMenuCloseClick = cardMenuCloseAct
 
-// ShowLaneClick is a Lane's chip in the Lane view. The value is the Lane key path-escaped: Done's key starts with a space, which
-// an act must not lose.
+// ShowLaneClick is a column's chip in the Column view. The value is the column id, path-escaped.
 func ShowLaneClick(lane string) string { return click(showLaneAct, url.PathEscape(lane)) }
 
 func JobClick(uid string) string { return click(jobAct, uid) }
@@ -119,7 +121,7 @@ func ConfigActClick(key model.ConfigFileKey, action model.ConfigAction) string {
 	return click(configAct, string(key)+":"+string(action))
 }
 
-// RefClick selects the Board card of a related Issue, revealing it in its Lane, or opens its detail when the Board does not draw it.
+// RefClick selects the Board card of a related Issue, revealing it in its column, or opens its detail when the Board does not draw it.
 func RefClick(uid string) string { return click(refAct, uid) }
 
 func ActivityTabClick(tab model.ActivityTab) string {
@@ -198,8 +200,12 @@ func DecodeAction(id, act, value string) model.Msg {
 		if i, err := strconv.Atoi(index); found && err == nil {
 			return model.ChooseMsg{Field: model.Field(name), Index: i}
 		}
-	case resetOrderAct:
-		return model.ResetLaneOrder{Lane: value}
+	case doneMoreAct:
+		return model.ShowMoreDoneMsg{}
+	case cardMoveAct:
+		if uid, column, found := strings.Cut(value, ":"); found {
+			return model.MoveCardMsg{UID: uid, Column: column}
+		}
 	case showLaneAct:
 		if lane, err := url.PathUnescape(value); err == nil {
 			return model.ShowLaneMsg{Lane: lane}

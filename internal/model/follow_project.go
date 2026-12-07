@@ -9,13 +9,12 @@ type crossPlace struct {
 	collection Collection
 	page       Page
 	mode       BoardMode
-	lane       string
+	column     string
 	focus      Column
 	hidden     bool
 }
 
-// followState is a followed ticket waiting for its Project: its snapshot, and on the Board the Project's Lane list, which decide
-// where its card is.
+// followState is a followed ticket waiting for its Project's snapshot, which decides where its card is.
 type followState struct {
 	uid string
 	// restore is a return to an earlier place: the selection is the only thing left to settle.
@@ -85,7 +84,7 @@ func (m Model) otherProjectNamed(name string) (CatalogProject, bool) {
 func (m Model) placeEntry() jumpEntry {
 	row, hasRow := m.cursorRowID()
 	return jumpEntry{uid: m.SelectedUID, tab: m.tab, row: row, hasRow: hasRow, cross: &crossPlace{
-		collection: m.Collection, page: m.Page, mode: m.Board.Mode, lane: m.Board.Lane, focus: m.Focus, hidden: m.hidden,
+		collection: m.Collection, page: m.Page, mode: m.Board.Mode, column: m.Board.Column, focus: m.Focus, hidden: m.hidden,
 	}}
 }
 
@@ -112,10 +111,10 @@ func (m Model) crossJump(uid string, target CatalogProject, landing *jumpEntry) 
 	return m.collectionChosen()
 }
 
-// restorePlace is going back across Projects: the entry's Collection, Page, Lane view, selection and focus, once its snapshot arrives.
+// restorePlace is going back across Projects: the entry's Collection, Page, Column view, selection and focus, once its snapshot arrives.
 func (m Model) restorePlace(entry jumpEntry) (Model, []Cmd) {
 	place := entry.cross
-	m.Collection, m.Page, m.Board.Mode, m.Board.Lane = place.collection, place.page, place.mode, place.lane
+	m.Collection, m.Page, m.Board.Mode, m.Board.Column = place.collection, place.page, place.mode, place.column
 	m.Focus, m.hidden = place.focus, place.hidden
 	m.listJump = place.focus != ColumnDetail && len(m.back) > 0
 	m.pending = entry.uid
@@ -145,13 +144,11 @@ func (m Model) followArrived() Model {
 	return m.landFollow()
 }
 
-func (m Model) waitingForFollow() bool { return m.follow != nil && !m.follow.snapshot }
-
-// landFollow settles a followed ticket once the Project's snapshot has arrived and, on the Board, its Lane list: the Board puts
-// its card on screen, or the ticket opens in the detail beside the Lane view when the Board does not draw it.
+// landFollow settles a followed ticket once the Project's snapshot has arrived: the Board puts
+// its card on screen, or the ticket opens in the detail beside the Column view when the Board does not draw it.
 func (m Model) landFollow() Model {
 	follow := m.follow
-	if follow == nil || !follow.snapshot || (m.OnBoard() && !m.Board.loaded) {
+	if follow == nil || !follow.snapshot {
 		return m
 	}
 	m.follow = nil
@@ -160,7 +157,7 @@ func (m Model) landFollow() Model {
 	}
 	m.pending = ""
 	if follow.restore {
-		m = m.keepLane()
+		m = m.keepColumn()
 		if m.Focus == ColumnDetail && m.OpenedIssueUID() != "" && m.SelectedUID == m.OpenedIssueUID() {
 			return m
 		}

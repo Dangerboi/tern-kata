@@ -200,7 +200,7 @@ func TestWriteDuringReadReadsOnceMoreAfterIt(t *testing.T) {
 	inFlight := readIn(t, cmds)
 	snap1 := workSnapshot("first", "second")
 	snap1.Cursor = 1
-	m, cmds = model.Update(m, model.MoveResultMsg{UID: "first"})
+	m, cmds = model.Update(m, model.BoardCardMoved{UID: "first"})
 	if hasRead(cmds) {
 		t.Fatalf("a write during a read sent a read of its own: %#v", cmds)
 	}

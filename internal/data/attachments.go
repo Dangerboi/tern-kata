@@ -51,7 +51,7 @@ func attachmentError(err error) error {
 
 func (c *Client) attachmentsConfigured(ctx context.Context) (bool, error) {
 	view := model.DetailDaemonView()
-	response, err := c.ReadUISnapshotWithResponse(ctx, &g.ReadUISnapshotRequestOptions{Query: &g.ReadUISnapshotQuery{View: &view}}, plainOverSocket)
+	response, err := c.readUISnapshot(ctx, &g.ReadUISnapshotRequestOptions{Query: &g.ReadUISnapshotQuery{View: &view}})
 	if err != nil {
 		return false, daemonError(err)
 	}

@@ -18,7 +18,7 @@ func TestConfigPageAsksTheDocbankProbeApartFromTheRowsAndShowsItsAnswerOnTheDocb
 			probe = c
 		}
 	}
-	rows := []ConfigFile{{Key: ConfigLanes}, {Key: ConfigDocbank, Summary: "On this machine"}}
+	rows := []ConfigFile{{Key: ConfigFilters}, {Key: ConfigDocbank, Summary: "On this machine"}}
 	m, _, _ = updateConfig(m, ConfigFilesLoaded{Request: load.Request, Files: rows})
 	if m.ConfigPage.Loading || m.ConfigPage.Files[1].Probe != "" {
 		t.Fatalf("rows %+v: the Page must list before the probe answers, with no probe line", m.ConfigPage.Files)
@@ -58,8 +58,8 @@ func TestDocbankProbeAnsweringBeforeTheRowsMakesNoRowAndLandsOnTheDocbankRowWhen
 		t.Fatalf("rows %+v: a probe answer alone must not list anything", m.ConfigPage.Files)
 	}
 	m.Embeddings.Read = true
-	m, _, _ = updateConfig(m, ConfigFilesLoaded{Request: load, Files: []ConfigFile{{Key: ConfigLanes}, {Key: ConfigDocbank}}})
-	if m.ConfigPage.Cursor != 0 || m.SelectedConfigFile().Key != ConfigLanes {
+	m, _, _ = updateConfig(m, ConfigFilesLoaded{Request: load, Files: []ConfigFile{{Key: ConfigFilters}, {Key: ConfigDocbank}}})
+	if m.ConfigPage.Cursor != 0 || m.SelectedConfigFile().Key != ConfigFilters {
 		t.Errorf("cursor %d on %+v, want the first row", m.ConfigPage.Cursor, m.SelectedConfigFile())
 	}
 	var docbank *ConfigFile

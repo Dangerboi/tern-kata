@@ -71,7 +71,6 @@ const (
 	OpenJobParent              Action = "open-job-parent"
 	FocusJobInspector          Action = "focus-job-inspector"
 	JobInspectorBack           Action = "job-inspector-back"
-	OpenLanes                  Action = "open-lanes"
 	PreviousLane               Action = "previous-lane"
 	NextLane                   Action = "next-lane"
 	MoveCardLeft               Action = "move-card-left"
@@ -420,12 +419,6 @@ var cardBindings = []Binding{
 	{Chord: "ctrl+o", Key: "ctrl+o", Action: ProjectSubmit, Help: "create Project", Mode: ModeProjectForm},
 	{Chord: "ctrl+s", Key: "ctrl+s", Action: ProjectSubmit, Help: "create Project", Mode: ModeProjectForm},
 	{Chord: "escape", Key: "esc", Action: ProjectCancel, Help: "cancel", Mode: ModeProjectForm},
-	// Lanes card: text fields and the Save to choice, so every other key is typed.
-	{Chord: "enter", Key: "enter", Action: LanesSubmit, Help: "save", Mode: ModeLanesForm},
-	{Chord: "ctrl+s", Key: "ctrl+s", Action: LanesSubmit, Help: "save", Mode: ModeLanesForm},
-	{Chord: "ctrl+x", Key: "ctrl+x", Action: LanesStopSharing, Help: "stop sharing", Mode: ModeLanesForm, twin: true},
-	{Chord: "escape", Key: "esc", Action: LanesCancel, Help: "cancel", Mode: ModeLanesForm},
-	{Chord: "space", Key: "space", Action: InputSpace, Help: "next choice / space", Mode: ModeLanesForm},
 	// Worker card. s (supervision) is typed while the card draws fields.
 	{Chord: "s", Key: "s", Action: WorkerSupervision, Help: "supervision off / on", Mode: ModeWorkerCard},
 	{Chord: "e", Key: "e", Action: WorkerEdit, Help: "edit worker.toml", Mode: ModeWorkerCard},

@@ -6,118 +6,139 @@ import (
 	"strings"
 )
 
-// A Move takes an open Issue one Lane left or right among No lane and the Lanes, or, as a drag of its card onto another Lane
-// on the Board, straight to that Lane. It never enters or leaves Done: closing and reopening have their own keys, and a card
-// dragged onto Done opens the Close card.
+// A Move takes a card to another of the Board's columns, by `<` and `>` one column at a time or by dragging it onto a column.
+// The card does not move on screen until the daemon has applied the plan; the snapshot after the answer is the truth. A move
+// to Done opens the Close card instead, and no move goes into Needs attention.
 
-// MoveIssueCmd is one Move as plain values. A v0.24+ Daemon takes it as one label change that applies fully or not at all. An older
-// one is written by adding Add first, then removing each of Remove, stopping at the first failure, so a Move that fails halfway
-// leaves the Issue in two Lanes, never none.
-type MoveIssueCmd struct {
-	Workspace, UID, Actor string
-	ProjectID             int64
-	// Add is the target Lane's label, empty when the Issue already has it or the target is No lane.
-	Add    string
-	Remove []string
+// MoveBoardCardCmd is one Move as plain values: Plan is applied step by step (reopen, metadata, labels, claim, release), each
+// guarded by the Issue's revision as the last step left it, starting from Revision.
+type MoveBoardCardCmd struct {
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
+	Revision   int64
+	Plan       BoardMovePlan
 }
 
-func (MoveIssueCmd) cmd() {}
+func (MoveBoardCardCmd) cmd() {}
 
-type MoveResultMsg struct {
-	UID    string
-	Err    error
-	Record WriteRecord
+// BoardCardMoved answers MoveBoardCardCmd. Conflict says the Issue changed since the Board showed it, so nothing (more) was
+// applied.
+type BoardCardMoved struct {
+	// Connection is the daemon connection the move was asked on; an answer from an older one is dropped.
+	Connection int
+	UID        string
+	Conflict   bool
+	Err        error
+	// Landed names the steps that were applied before the move stopped, in words ("claimed"); empty when none was.
+	Landed []string
 }
 
-func (MoveResultMsg) msg() {}
+func (BoardCardMoved) msg() {}
 
-// MoveCard moves the open Issue uid one Lane towards dir (-1 left, +1 right). The card shows in its target Lane at once; the
-// snapshot after the result is the truth.
-func MoveCard(m Model, uid string, dir int) (Model, []Cmd) {
+// moveCardBy moves the card of uid one column towards dir (-1 left, +1 right): to the next column that way the card may move
+// to, skipping Needs attention.
+func moveCardBy(m Model, uid string, dir int) (Model, []Cmd) {
 	m, at, cmds, ok := movable(m, uid)
 	if !ok {
 		return m, cmds
 	}
 	issue := m.Issues[at]
-	lanes := m.LaneList()
-	columns := append([]string{LaneNone}, lanes...)
-	to := slices.Index(columns, LabelLane(issue, lanes)) + dir
-	switch {
-	case to < 0:
-		return m, nil
-	case to >= len(columns):
-		m, wait := m.raiseToast(Toast{Text: fmt.Sprintf("%s is in the last Lane.", issue.ShortID), Label: "Close", Chord: "x", UID: issue.UID})
-		return m, []Cmd{wait}
+	viewer := m.BoardViewer()
+	targets := MoveTargets(issue, m.boardNow(), viewer)
+	from := slices.Index(BoardColumnOrder, ColumnFor(issue, m.boardNow(), viewer))
+	for i := from + dir; i >= 0 && i < len(BoardColumnOrder); i += dir {
+		if BoardColumnOrder[i] != ColumnAttention && slices.Contains(targets, BoardColumnOrder[i]) {
+			return moveCardToColumn(m, at, BoardColumnOrder[i])
+		}
 	}
-	return moveCardTo(m, at, columns[to])
+	m, wait := m.raiseToast(Toast{Text: fmt.Sprintf("%s can't move further that way.", m.RefName(issue.ProjectName, issue.ShortID))})
+	return m, []Cmd{wait}
 }
 
 // movable says whether the Issue uid may be moved now and where it is in m.Issues. When it may not, cmds and the returned
-// Model are the whole answer: nothing for a Move in flight or an unknown Issue, a failure Notice while disconnected, the
-// Reopen toast for a closed Issue.
+// Model are the whole answer: nothing for a Move in flight or an unknown Issue, a failure Notice while disconnected.
 func movable(m Model, uid string) (_ Model, at int, cmds []Cmd, ok bool) {
 	if m.Moving != "" {
-		return m, 0, nil, false
+		ref := m.Moving
+		if i := slices.IndexFunc(m.Issues, func(i Issue) bool { return i.UID == m.Moving }); i >= 0 {
+			ref = m.RefName(m.Issues[i].ProjectName, m.Issues[i].ShortID)
+		}
+		return m.say(ref + " is still moving."), 0, nil, false
 	}
 	at = slices.IndexFunc(m.Issues, func(i Issue) bool { return i.UID == uid })
 	if at < 0 {
 		return m, 0, nil, false
 	}
-	issue := m.Issues[at]
 	if m.Stale {
 		return m.fail(Cannot("move", "", ErrDisconnected)), 0, nil, false
-	}
-	if IsClosed(issue) {
-		m, wait := m.raiseToast(Toast{Text: fmt.Sprintf("%s is closed.", issue.ShortID), Label: "Reopen", Chord: "r", UID: issue.UID})
-		return m, 0, []Cmd{wait}, false
 	}
 	return m, at, nil, true
 }
 
-// moveCardTo moves the open Issue m.Issues[at] straight to the Lane target (LaneNone for No lane), whichever Lane it is in.
-func moveCardTo(m Model, at int, target string) (Model, []Cmd) {
+// moveCardToColumn moves the Issue m.Issues[at] to the column target: Done opens the Close card, any other column sends the plan.
+func moveCardToColumn(m Model, at int, target string) (Model, []Cmd) {
 	issue := m.Issues[at]
-	lanes := m.LaneList()
-	cmd := MoveIssueCmd{Workspace: m.Workspace, UID: issue.UID, ProjectID: issue.ProjectID, Actor: m.Actor}
-	if target != LaneNone && !slices.Contains(issue.Labels, target) {
-		cmd.Add = target
+	plan, ok := PlanBoardMove(issue, target, m.boardNow(), m.BoardViewer())
+	switch {
+	case !ok:
+		return m, nil
+	case plan.Close:
+		m.SelectedUID = issue.UID
+		return openClose(m), nil
 	}
-	for _, label := range LaneLabels(issue, lanes) {
-		if label != target {
-			cmd.Remove = append(cmd.Remove, label)
-		}
-	}
-	issue.Labels = slices.DeleteFunc(slices.Clone(issue.Labels), func(l string) bool { return slices.Contains(cmd.Remove, l) })
-	if cmd.Add != "" {
-		issue.Labels = append(issue.Labels, cmd.Add)
-	}
-	m.Issues = slices.Clone(m.Issues)
-	m.Issues[at] = issue
 	m.Moving = issue.UID
-	if !matchesLabelFilter(issue, m.Filters.Label) {
-		m = m.say(fmt.Sprintf("Moved %s to %s, outside the current filters.", m.RefName(issue.ProjectName, issue.ShortID), LaneTitle(target)))
-	}
-	return m, []Cmd{cmd}
+	return m, []Cmd{MoveBoardCardCmd{Connection: m.Connection, Workspace: m.Workspace, ProjectID: issue.ProjectID, UID: issue.UID, Actor: m.Actor, Revision: issue.Revision, Plan: plan}}
 }
 
-// matchesLabelFilter says issue carries any label of the comma-separated label filter, as kata's filter does; an empty filter matches.
-func matchesLabelFilter(issue Issue, filter string) bool {
-	empty := true
-	for _, label := range strings.Split(filter, ",") {
-		if label = strings.TrimSpace(label); label != "" {
-			empty = false
-			if slices.ContainsFunc(issue.Labels, func(l string) bool { return strings.EqualFold(l, label) }) {
-				return true
+// updateBoardMoved reads the snapshot again and keeps Moving until it lands, so a further move is never planned from the Issues
+// the move has already changed.
+func updateBoardMoved(m Model, msg BoardCardMoved) (Model, []Cmd) {
+	m.Moving, m.moveAnswered = msg.UID, true
+	ref := msg.UID
+	if i := slices.IndexFunc(m.Issues, func(i Issue) bool { return i.UID == msg.UID }); i >= 0 {
+		ref = m.RefName(m.Issues[i].ProjectName, m.Issues[i].ShortID)
+	}
+	landed := strings.Join(msg.Landed, ", ")
+	if msg.Err == nil && !msg.Conflict && m.LaneViewShown() && m.SelectedUID == msg.UID {
+		// the card leaves this column with the next read: the selection goes on to the next card, else the one before
+		rows := m.boardRows()
+		if at := slices.IndexFunc(rows, func(r IssueRow) bool { return r.UID == msg.UID }); at >= 0 {
+			if next := at + 1; next < len(rows) {
+				m.SelectedUID = rows[next].UID
+			} else if at > 0 {
+				m.SelectedUID = rows[at-1].UID
 			}
 		}
 	}
-	return empty
-}
-
-func updateMove(m Model, msg MoveResultMsg) (Model, []Cmd) {
-	m.Moving = ""
-	if msg.Err != nil {
+	switch {
+	case msg.Err != nil && landed != "":
+		m = m.fail(Cannot("move", "", msg.Err) + fmt.Sprintf(" %s was only partly moved: %s.", ref, landed))
+	case msg.Err != nil:
 		m = m.fail(Cannot("move", "", msg.Err))
+	case msg.Conflict && landed != "":
+		m = m.fail(fmt.Sprintf("%s was only partly moved: %s; it changed meanwhile and the Board is read again.", ref, landed))
+		m.etag = ""
+	case msg.Conflict:
+		m = m.fail(fmt.Sprintf("%s changed since the Board showed it; the Board is read again.", ref))
+		m.etag = ""
 	}
 	return snapshotChanged(m.issueWritten(msg.UID))
+}
+
+// MoveCardMsg is a pick of a card menu's Move to row: the card of UID goes to the column Column.
+type MoveCardMsg struct{ UID, Column string }
+
+func (MoveCardMsg) msg() {}
+
+func moveCardPicked(m Model, msg MoveCardMsg) (Model, []Cmd) {
+	m.Board.menu = ""
+	m, at, cmds, ok := movable(m, msg.UID)
+	if !ok {
+		return m, cmds
+	}
+	m.SelectedUID = msg.UID
+	return moveCardToColumn(m, at, msg.Column)
 }

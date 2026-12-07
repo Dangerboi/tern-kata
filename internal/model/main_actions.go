@@ -61,10 +61,11 @@ func laneMoving(action Action, step int) func(Model) (Model, []Cmd) {
 
 func cardMoving(dir int) func(Model) (Model, []Cmd) {
 	return func(m Model) (Model, []Cmd) {
-		if m.LaneViewShown() {
-			return laneCardMove(dir)(m)
+		if !m.OnBoard() || m.SelectedUID == "" {
+			return m, nil
 		}
-		return MoveCard(m, m.SelectedUID, dir)
+		moved, cmds := moveCardBy(m, m.SelectedUID, dir)
+		return moved, cmds
 	}
 }
 
@@ -117,8 +118,8 @@ func menuBack(m Model) Model {
 	return m
 }
 
-// laneEscLabel is the footer's word for esc in a Lane: back to the Board beside the Lane, or the Menu in a narrow Pane where
-// the Lane is the Board itself.
+// laneEscLabel is the footer's word for esc in the Column view: back to the Board beside the column, or the Menu in a narrow Pane
+// where the column is the Board itself.
 func laneEscLabel(m Model) string {
 	if m.Cols < SideBySideCols {
 		return "Menu"
@@ -174,15 +175,14 @@ var listRows = []actionEntry{
 	{action: CollapseIssue, modes: []Mode{ModeList}, keys: keys("left", "left"), help: "collapse", sheet: []sheetLine{{sheetGraph, 10, "Collapse the Issue"}}, handle: hierarchy(CollapseIssue)},
 	{action: ToggleBoard, modes: []Mode{ModeList, ModeCollections}, keys: keys("b", "b"), help: "Board", footer: []Mode{ModeList}, sheet: []sheetLine{{sheetBoard, 1, "Switch between Issues and Board"}}, handle: toggleBoard},
 	{action: ToggleBoard, modes: laneModes, keys: keys("b", "b"), help: "list", footer: laneModes, sheet: []sheetLine{{sheetBoard, 1, "Switch between Issues and Board"}}, handle: toggleBoard},
-	{action: OpenLanes, modes: laneModes, keys: keys("shift+b", "⇧B"), help: "Lanes", sheet: []sheetLine{{sheetBoard, 9, "Edit the Lanes"}}, handle: pure(openLanesForm)},
 	{action: MoveDown, modes: []Mode{ModeBoard}, keys: slices.Concat(keys("j", "j/↓", "down", "↓"), emacsDown), help: "move", footer: []Mode{ModeBoard}, footerKey: "↑↓", sheet: []sheetLine{{sheetBoard, 2, "Go to the next card"}}, handle: boardMoving(MoveDown)},
 	{action: MoveUp, modes: []Mode{ModeBoard}, keys: slices.Concat(keys("k", "k/↑", "up", "↑"), emacsUp), help: "previous card", sheet: []sheetLine{{sheetBoard, 3, "Go to the previous card"}}, handle: boardMoving(MoveUp)},
-	{action: NextLane, modes: laneModes, keys: keys("right", "→"), help: "Lane", footer: laneModes, footerKey: "←→", sheet: []sheetLine{{sheetBoard, 5, "Go to the next Lane"}}, handle: laneMoving(NextLane, 1)},
-	{action: PreviousLane, modes: laneModes, keys: keys("left", "←"), help: "previous Lane", sheet: []sheetLine{{sheetBoard, 4, "Go to the previous Lane"}}, handle: laneMoving(PreviousLane, -1)},
-	{action: MoveCardLeft, modes: laneModes, keys: keys("<", "<"), help: "previous Lane", sheet: []sheetLine{{sheetBoard, 6, "Move to the previous Lane"}}, handle: cardMoving(-1)},
-	{action: MoveCardRight, modes: laneModes, keys: keys(">", ">"), help: "move card", footer: laneModes, footerKey: "<>", sheet: []sheetLine{{sheetBoard, 7, "Move to the next Lane"}}, handle: cardMoving(1)},
+	{action: NextLane, modes: laneModes, keys: keys("right", "→"), help: "column", footer: laneModes, footerKey: "←→", sheet: []sheetLine{{sheetBoard, 5, "Go to the next column"}}, handle: laneMoving(NextLane, 1)},
+	{action: PreviousLane, modes: laneModes, keys: keys("left", "←"), help: "previous column", sheet: []sheetLine{{sheetBoard, 4, "Go to the previous column"}}, handle: laneMoving(PreviousLane, -1)},
+	{action: MoveCardLeft, modes: laneModes, keys: keys("<", "<"), help: "previous column", sheet: []sheetLine{{sheetBoard, 6, "Move to the previous column"}}, handle: cardMoving(-1)},
+	{action: MoveCardRight, modes: laneModes, keys: keys(">", ">"), help: "move card", footer: laneModes, footerKey: "<>", sheet: []sheetLine{{sheetBoard, 7, "Move to the next column"}}, handle: cardMoving(1)},
 	{action: SelectParent, modes: laneModes, keys: keys("^", "^", "shift+^", "^"), help: "parent", sheet: []sheetLine{{sheetBoard, 11, "Select the parent's card"}}, handle: selectParent},
-	{action: OpenLane, modes: []Mode{ModeBoard}, keys: keys("enter", "enter"), help: "open", footer: []Mode{ModeBoard}, sheet: []sheetLine{{sheetBoard, 8, "Open the Lane"}}, handle: pure(openLane)},
+	{action: OpenLane, modes: []Mode{ModeBoard}, keys: keys("enter", "enter"), help: "open", footer: []Mode{ModeBoard}, sheet: []sheetLine{{sheetBoard, 8, "Open the column"}}, handle: pure(openLane)},
 }
 
 var jobsRows = []actionEntry{

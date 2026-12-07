@@ -31,7 +31,7 @@ func attentionSpan(t *testing.T, issue model.Issue, pane string) (text, style st
 	return "", ""
 }
 
-func TestTheWorkAttentionShowsOnlyItsWordOnListAndLaneRows(t *testing.T) {
+func TestTheWorkAttentionShowsOnlyItsWordOnListAndColumnViewRows(t *testing.T) {
 	for _, pane := range []string{"list", "lane"} {
 		for _, c := range []struct {
 			value, text, style string

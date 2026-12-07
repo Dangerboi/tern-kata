@@ -86,7 +86,8 @@ func TestEnteringEveryPageAfterAProjectChangeShowsNothingOfTheOldProject(t *test
 	s = step(t, s, key("1")).State
 	s = answerRuns(t, step(t, s, key("3")), "c", finishedRun("R1"))
 	s = step(t, s, key("1")).State
-	s = feed(t, s, key("b"), newestLanes{ProjectUID: "p", Lanes: []string{"todo", "done"}, DoneDays: 3}).State
+	s = feed(t, s, key("b")).State
+	s.Model.Board.DoneLimit = 60
 	s = step(t, s, key("1")).State
 	s = chooseInfra(t, s).State
 
@@ -106,8 +107,8 @@ func TestEnteringEveryPageAfterAProjectChangeShowsNothingOfTheOldProject(t *test
 		t.Errorf("Workflows %+v, want empty", w)
 	}
 	board := step(t, step(t, flows.State, key("1")).State, key("b"))
-	if b := board.State.Model.Board; len(b.Lanes) != 0 || b.DoneDays != 0 {
-		t.Errorf("Board %+v, want the default Lanes", b)
+	if b := board.State.Model.Board; b.DoneLimit != 0 {
+		t.Errorf("Board %+v, want the default Done limit", b)
 	}
 }
 
@@ -132,10 +133,11 @@ func TestSwitchingPagesWithinOneProjectKeepsEachPagesStateAndWorkflowsReadAgain(
 	if !again.State.Model.Workflows.Loading {
 		t.Fatalf("Workflows did not read again on re-entry")
 	}
-	lanes := feed(t, again.State, key("1"), key("b"), newestLanes{ProjectUID: "p", Lanes: []string{"todo", "done"}}).State
-	lanes = step(t, step(t, lanes, key("1")).State, key("b")).State
-	if got := lanes.Model.Board.Lanes; len(got) != 2 {
-		t.Fatalf("Lanes %v, want them kept", got)
+	board := feed(t, again.State, key("1"), key("b")).State
+	board.Model.Board.DoneLimit = 60
+	board = step(t, step(t, board, key("1")).State, key("b")).State
+	if got := board.Model.Board.DoneLimit; got != 60 {
+		t.Fatalf("Done limit %v, want it kept", got)
 	}
 }
 

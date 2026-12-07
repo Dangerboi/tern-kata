@@ -26,7 +26,7 @@ The agent profile is in the inspector, not on the card. A schedule that can't be
 | Esc or Tab | Back to the list (on the list, Esc first ends a search) |
 | `N` | New job (opens the [Job card](#job-card)) |
 | `E` | Edit the selected job |
-| `Shift+J` | On an Issue (list, Board, Lane view, Issue detail): new Recurring Issue job with that Issue as parent |
+| `Shift+J` | On an Issue (list, Board, Column view, Issue detail): new Recurring Issue job with that Issue as parent |
 | `P` | Pause (writes the job disabled) or resume |
 | `X` | Archive, or restore an archived job; the footer reads "archive" or "restore" |
 | `A` | Show or hide archived jobs (hidden until then) |
@@ -91,7 +91,7 @@ On the Jobs Page, `P` pauses a job that is running (it writes the job disabled) 
 
 ![The Job card editing an agent prompt job: Kind, Name, Trigger and Interval with their labels, and the schedule preview with the next three runs](../images/job-card.png)
 
-`N` on the Jobs Page opens the **Job card** for a new job; `Shift+J` on an Issue (list, Board, Lane view, Issue detail) opens it for a new Recurring Issue job with that Issue as its parent; `E` opens it on the selected job, prefilled. A refusal reads "Cannot create a job: disconnected from kata.", "Cannot create a job: this Project is archived." or "Cannot edit the job: it is archived; restore it first."
+`N` on the Jobs Page opens the **Job card** for a new job; `Shift+J` on an Issue (list, Board, Column view, Issue detail) opens it for a new Recurring Issue job with that Issue as its parent; `E` opens it on the selected job, prefilled. A refusal reads "Cannot create a job: disconnected from kata.", "Cannot create a job: this Project is archived." or "Cannot edit the job: it is archived; restore it first."
 
 The **Kind** field offers:
 

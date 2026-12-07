@@ -1,4 +1,4 @@
-# The Page bar in the top bar switches between the Issues and Board Pages by key and by click; the Board Page opens the Lane view
+# The Page bar in the top bar switches between the Issues and Board Pages by key and by click; the Board Page opens the Column view
 # on Enter and Esc comes back to the Board, as Board mode did.
 expect_tree "[data-id^='main.topbar.left.pages.'][data-id$='.label']" '.ok and .count == 6 and (.nodes[0].text | contains("Issues")) and (.nodes[1].text | contains("Jobs")) and (.nodes[2].text | contains("Runs")) and (.nodes[3].text | contains("Workflows")) and (.nodes[4].text | contains("Board")) and (.nodes[5].text | contains("Attention"))'
 expect_tree "[data-id='main.columns.list.issues']" '.count == 1'

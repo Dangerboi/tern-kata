@@ -1,15 +1,19 @@
 package model
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 )
 
-// The Attention Page lists the Attention requests kata holds for the Pane's Inbox address, across every Project on the daemon,
-// newest first. It acts on no Project: its state survives Project and Collection changes, and it is one full-width list.
+// The Attention Page lists the open Issues across every Project on the daemon that need attention, grouped as kata's web UI
+// groups them: Stuck, Needs a human, Requests (held for the Pane's Inbox address) and Needs review. It acts on no Project: its
+// state survives Project and Collection changes, and it is one full-width list.
 
+// AttentionRequest is one Issue that needs attention. Group is the kind of its first reason, which places it under a heading;
+// Reasons are all of them. Priority, Labels, Metadata and Revision are what a move of its card needs. Slot is the first request
+// reason's notification slot as the shared slot reader decodes it, its Raw the stored value as read; it is empty when the
+// Issue has none.
 type AttentionRequest struct {
 	IssueUID    string
 	ProjectID   int64
@@ -17,30 +21,31 @@ type AttentionRequest struct {
 	ShortID     string
 	Title       string
 	Updated     time.Time
-	// Slot is the request as the shared slot reader decodes it; its Raw is the stored value as read.
-	Slot NotificationSlot
+	Group       string
+	Reasons     []AttentionReason
+	Priority    *int64
+	Labels      []string
+	Metadata    map[string]any
+	Revision    int64
+	Slot        NotificationSlot
 }
 
 func (r AttentionRequest) QualifiedID() string { return r.ProjectName + "#" + r.ShortID }
 
+// Sender is who sent the Issue's request, empty when it holds none.
 func (r AttentionRequest) Sender() string {
+	if r.Slot.From == "" {
+		return ""
+	}
 	if r.Slot.Teammate == "" {
 		return ActorName(r.Slot.From)
 	}
 	return ActorName(r.Slot.From) + "/" + r.Slot.Teammate
 }
 
-// Tag names what is special about the slot: the reply kind for a reply notice, "broadcast" for one sent to everyone on an Issue
-// tree. A plain request has no tag, since a request is what the Page lists.
-func (r AttentionRequest) Tag() string {
-	var tags []string
-	if r.Slot.Kind != "" {
-		tags = append(tags, r.Slot.Kind)
-	}
-	if r.Slot.Broadcast {
-		tags = append(tags, "broadcast")
-	}
-	return strings.Join(tags, " ")
+// Issue is the Issue as far as the attention rules and a move of its card read it.
+func (r AttentionRequest) Issue() Issue {
+	return Issue{UID: r.IssueUID, Status: "open", Labels: r.Labels, Metadata: r.Metadata, Priority: r.Priority, Revision: r.Revision, ProjectID: r.ProjectID}
 }
 
 const commentHandleLen = 6
@@ -66,50 +71,42 @@ func (r AttentionRequest) FirstLine() string {
 	return firstLine(r.Slot.Message)
 }
 
-func OrderAttention(requests []AttentionRequest) {
-	slices.SortFunc(requests, func(a, b AttentionRequest) int {
-		if c := b.Updated.Compare(a.Updated); c != 0 {
-			return c
-		}
-		return strings.Compare(a.QualifiedID(), b.QualifiedID())
-	})
-}
-
-// LoadAttention asks for every open Issue of the daemon that holds a request for Address. Request numbers the asks: an answer to
-// an older one is dropped.
+// LoadAttention asks for every open Issue of the daemon that needs attention for the viewer Actor reading Address. Request numbers
+// the asks: an answer to an older one is dropped.
 type LoadAttention struct {
 	Workspace string
 	Address   string
+	Actor     string
 	Request   int64
 }
 
 func (LoadAttention) cmd() {}
 
+// AttentionLoaded holds the requests in the order the Page lists them: by group, then priority, title and uid.
 type AttentionLoaded struct {
 	Request  int64
 	Requests []AttentionRequest
-	Skipped  int
 	Err      error
 }
 
 func (AttentionLoaded) msg() {}
 
-// ClearAttention clears the request held at Key on an Issue, guarded on the slot still holding Seen, the value the Page showed.
-// The write is attributed to Actor.
+// ClearAttention marks an Issue handled: Plan (the attention signals cleared, nothing claimed or released) is applied as a Board
+// move is, guarded on the Issue's Revision as the Page read it. The write is attributed to Actor.
 type ClearAttention struct {
 	Connection int
 	Workspace  string
 	ProjectID  int64
 	UID        string
-	Key        string
-	Seen       string
+	Revision   int64
+	Plan       BoardMovePlan
 	Actor      string
 }
 
 func (ClearAttention) cmd() {}
 
-// AttentionCleared answers ClearAttention for the Issue with UID. Changed says the slot no longer held what the Page showed, so
-// nothing was cleared.
+// AttentionCleared answers ClearAttention for the Issue with UID. Changed says the Issue changed since the Page showed it, so
+// the clear stopped.
 type AttentionCleared struct {
 	Connection int
 	UID        string
@@ -119,7 +116,7 @@ type AttentionCleared struct {
 
 func (AttentionCleared) msg() {}
 
-const AttentionChangedNotice = "Cannot clear the request: it changed meanwhile."
+const AttentionChangedNotice = "Cannot mark it handled: it changed meanwhile."
 
 type AttentionSelectMsg struct{ UID string }
 
@@ -132,12 +129,15 @@ func (AttentionOpenMsg) msg() {}
 // AttentionState is the Attention Page's state. It is not saved: a Pane starts on the Issues Page.
 type AttentionState struct {
 	Requests []AttentionRequest
-	Skipped  int
 	// Loaded says a read has answered well; Err is the last read's failure, with Requests kept.
 	Loaded   bool
 	Err      error
 	Selected string
 	Loading  bool
+	// throttled says a count read went out while the Page was hidden and its pause has not ended; owed says an event came meanwhile,
+	// so one more read follows the pause. tickSeq numbers the pauses.
+	throttled, owed bool
+	tickSeq         int
 	// Clearing holds the Issue uids of the requests whose clear is out; keys on those rows wait.
 	Clearing []string
 	// reads numbers the reads asked for; one more follows an answer when events arrived while a read was out.
@@ -156,18 +156,14 @@ func (m Model) InboxAddress() (string, error) {
 	return NormalizeRecipient(raw)
 }
 
-// AttentionHeader is the scope the Page's heading adds to its count: whose requests these are, and how many slots could not be
-// read. It is empty when the address is refused.
+// AttentionHeader is the scope the Page's heading adds to its count: whose requests these are. It is empty when the address is
+// refused.
 func (m Model) AttentionHeader() string {
 	address, err := m.InboxAddress()
 	if err != nil {
 		return ""
 	}
-	header := "for " + address
-	if m.Attention.Skipped > 0 {
-		header += fmt.Sprintf(" · %d unreadable", m.Attention.Skipped)
-	}
-	return header
+	return "for " + address
 }
 
 func (m Model) SelectedAttention() (AttentionRequest, bool) {
@@ -194,7 +190,7 @@ func askAttention(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	m.Attention.Loading = true
-	return m, []Cmd{LoadAttention{Workspace: m.Workspace, Address: address, Request: request}}
+	return m, []Cmd{LoadAttention{Workspace: m.Workspace, Address: address, Actor: m.Actor, Request: request}}
 }
 
 // attentionChangesTheCount says a stream event of this type can add, change or clear a request: any Issue or Project event, and
@@ -209,7 +205,7 @@ func attentionLoaded(m Model, msg AttentionLoaded) (Model, []Cmd) {
 	current, again := m.Attention.reads.Answer(msg.Request)
 	if !current {
 		if again {
-			return askAttention(m)
+			return askAttentionAgain(m)
 		}
 		return m, nil
 	}
@@ -217,11 +213,11 @@ func attentionLoaded(m Model, msg AttentionLoaded) (Model, []Cmd) {
 	m.Attention.Err = msg.Err
 	if msg.Err == nil {
 		row := max(m.attentionIndex(), 0)
-		m.Attention.Requests, m.Attention.Skipped, m.Attention.Loaded = msg.Requests, msg.Skipped, true
+		m.Attention.Requests, m.Attention.Loaded = msg.Requests, true
 		m = m.settleAttentionSelection(row)
 	}
 	if again {
-		return askAttention(m)
+		return askAttentionAgain(m)
 	}
 	return m, nil
 }
@@ -247,12 +243,12 @@ func moveAttention(m Model, action Action) Model {
 
 func clearAttention(m Model) (Model, []Cmd) {
 	request, ok := m.SelectedAttention()
-	address, err := m.InboxAddress()
-	if !ok || err != nil || m.attentionClearing(request.IssueUID) {
+	if !ok || m.attentionClearing(request.IssueUID) {
 		return m, nil
 	}
+	plan := ClearSignals(request.Issue(), ColumnOpen, m.BoardViewer())
 	m.Attention.Clearing = slices.Concat(m.Attention.Clearing, []string{request.IssueUID})
-	return m, []Cmd{ClearAttention{Workspace: m.Workspace, ProjectID: request.ProjectID, UID: request.IssueUID, Key: NotificationKey(address), Seen: request.Slot.Raw, Actor: m.Actor, Connection: m.Connection}}
+	return m, []Cmd{ClearAttention{Workspace: m.Workspace, ProjectID: request.ProjectID, UID: request.IssueUID, Revision: request.Revision, Plan: plan, Actor: m.Actor, Connection: m.Connection}}
 }
 
 func (m Model) attentionClearing(uid string) bool { return slices.Contains(m.Attention.Clearing, uid) }
@@ -263,7 +259,7 @@ func attentionCleared(m Model, msg AttentionCleared) (Model, []Cmd) {
 	m.Attention.Clearing = slices.DeleteFunc(slices.Clone(m.Attention.Clearing), func(uid string) bool { return uid == msg.UID })
 	switch {
 	case msg.Err != nil:
-		m = m.fail(Cannot("clear", "the request", msg.Err))
+		m = m.fail(Cannot("mark", "it handled", msg.Err))
 	case msg.Changed:
 		m = m.fail(AttentionChangedNotice)
 	default:
@@ -330,6 +326,60 @@ func (m Model) catalogProject(id int64) (CatalogProject, bool) {
 	return CatalogProject{}, false
 }
 
+// WaitAttention is the pause of AttentionCountEvery after a read of the Attention count while the Page is hidden; its answer
+// AttentionTick lets the next one go.
+type WaitAttention struct{ Seq int }
+
+func (WaitAttention) cmd() {}
+
+type AttentionTick struct{ Seq int }
+
+func (AttentionTick) msg() {}
+
+// AttentionCountEvery is how often at most the hidden Attention count reads the daemon's open Issues.
+const AttentionCountEvery = 10 * time.Second
+
+// askAttentionCount is askAttention for an event while the Page may be hidden: the read of every open Issue goes out at once, and
+// further events wait for one trailing read after AttentionCountEvery. The shown Page reads on every event.
+func askAttentionCount(m Model) (Model, []Cmd) {
+	if m.OnAttention() {
+		return askAttention(m)
+	}
+	if m.Attention.throttled {
+		m.Attention.owed = true
+		return m, nil
+	}
+	m, cmds := askAttention(m)
+	if len(cmds) > 0 {
+		m.Attention.throttled = true
+		m.Attention.tickSeq++
+		cmds = append(cmds, WaitAttention{Seq: m.Attention.tickSeq})
+	}
+	return m, cmds
+}
+
+// askAttentionAgain is the read an answer owes for what was asked while it was out. A hidden Page waits out the pause first, so a
+// steady stream of events never reads more than once per AttentionCountEvery.
+func askAttentionAgain(m Model) (Model, []Cmd) {
+	if m.OnAttention() || !m.Attention.throttled {
+		return askAttentionCount(m)
+	}
+	m.Attention.owed = true
+	return m, nil
+}
+
+func attentionTick(m Model, msg AttentionTick) (Model, []Cmd) {
+	if msg.Seq != m.Attention.tickSeq {
+		return m, nil
+	}
+	m.Attention.throttled = false
+	if m.Attention.owed {
+		m.Attention.owed = false
+		return askAttentionCount(m)
+	}
+	return m, nil
+}
+
 func updateAttention(m Model, msg Msg) (Model, []Cmd, bool) {
 	switch msg := msg.(type) {
 	case AttentionLoaded:
@@ -337,6 +387,9 @@ func updateAttention(m Model, msg Msg) (Model, []Cmd, bool) {
 		return next, cmds, true
 	case AttentionCleared:
 		next, cmds := attentionCleared(m, msg)
+		return next, cmds, true
+	case AttentionTick:
+		next, cmds := attentionTick(m, msg)
 		return next, cmds, true
 	case AgentMessageSent:
 		next, cmds := agentMessageSent(m, msg)
@@ -357,7 +410,7 @@ func updateAttention(m Model, msg Msg) (Model, []Cmd, bool) {
 
 var attentionRows = []actionEntry{
 	{action: OpenAttentionRequest, modes: []Mode{ModeAttention}, keys: keys("enter", "enter"), help: "open", footer: []Mode{ModeAttention}, footerKey: "enter", sheet: []sheetLine{{sheetAttention, 3, "Open the request's Issue"}}, handle: openAttention},
-	{action: ClearAttentionRequest, modes: []Mode{ModeAttention}, keys: keys("c", "c"), help: "clear", footer: []Mode{ModeAttention}, sheet: []sheetLine{{sheetAttention, 4, "Clear the request"}}, handle: clearAttention},
+	{action: ClearAttentionRequest, modes: []Mode{ModeAttention}, keys: keys("c", "c"), help: "handled", footer: []Mode{ModeAttention}, sheet: []sheetLine{{sheetAttention, 4, "Mark the Issue handled"}}, handle: clearAttention},
 	{action: MessageAgent, modes: []Mode{ModeAttention}, keys: keys("m", "m"), help: "message agent", footer: []Mode{ModeAttention}, sheet: []sheetLine{{sheetAttention, 5, "Message the agent"}}, handle: openAgentMessage},
 	{action: QuickReplyAgent, modes: []Mode{ModeAttention}, keys: keys("r", "r"), help: "quick reply", footer: []Mode{ModeAttention}, sheet: []sheetLine{{sheetAttention, 6, "Send a quick reply"}}, handle: openAgentQuickReply},
 	{action: UndoAction, modes: []Mode{ModeAttention}, keys: keys("u", "u"), help: "undo", footer: []Mode{ModeAttention}, sheet: []sheetLine{{sheetAttention, 8, "Undo the delete"}}, handle: startUndo, when: newestUndoIsDelete},

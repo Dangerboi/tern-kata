@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strconv"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -62,14 +61,6 @@ type labelStep struct {
 	label  string
 }
 
-func labelSteps(action model.Action, labels []string) []labelStep {
-	steps := make([]labelStep, len(labels))
-	for n, label := range labels {
-		steps[n] = labelStep{action, label}
-	}
-	return steps
-}
-
 // writeLabelSteps applies steps to the Issue base names: as one request on a daemon that takes a label change that way, else
 // one write per step, in order, stopping at the first that fails. It returns the last write that changed the Issue.
 func (c *Client) writeLabelSteps(ctx context.Context, base model.WriteField, steps []labelStep) (issueWrite, error) {
@@ -97,24 +88,4 @@ func (c *Client) writeLabelSteps(ctx context.Context, base model.WriteField, ste
 		}
 	}
 	return last, nil
-}
-
-// labelsWhere returns the labels of list that are (present) or are not in set.
-func labelsWhere(list, set []string, present bool) []string {
-	var out []string
-	for _, l := range list {
-		if slices.Contains(set, l) == present {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
-// membership says for each label of list whether set holds it.
-func membership(list, set []string) []bool {
-	out := make([]bool, len(list))
-	for n, l := range list {
-		out[n] = slices.Contains(set, l)
-	}
-	return out
 }

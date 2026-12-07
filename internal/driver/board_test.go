@@ -16,7 +16,7 @@ import (
 	"github.com/stencil-hq/tern-sdk/go/tern"
 )
 
-// The Pane calendar of these tests is 2026-10-08, so Done reaches back to 2026-09-24.
+// The Pane calendar of these tests is 2026-10-08.
 const boardToday = "2026-10-08"
 
 func boardCard(uid string, labels ...string) model.Issue {
@@ -52,10 +52,10 @@ func projectPane(t *testing.T, cols int, issues ...model.Issue) driver.State {
 	return feed(t, s).State
 }
 
-// boardPane is projectPane at 160 columns with the Board on and the Lane list load answered with no saved list.
+// boardPane is projectPane at 160 columns with the Board on.
 func boardPane(t *testing.T, issues ...model.Issue) driver.State {
 	t.Helper()
-	return feed(t, projectPane(t, 160, issues...), key("b"), newestLanes{ProjectUID: "p"}).State
+	return feed(t, projectPane(t, 160, issues...), key("b")).State
 }
 
 // snapshotFor is the daemon answering the read cmds hold with issues.
@@ -110,7 +110,7 @@ func lanes(t *testing.T, s driver.State) (heads []string, cards [][]string) {
 		heads = append(heads, wireText(nodes[head]))
 		uids := []string{}
 		for _, n := range nodes {
-			if rest, ok := strings.CutPrefix(n.ID, id+".cards."); ok && !strings.Contains(rest, ".") {
+			if rest, ok := strings.CutPrefix(n.ID, id+".cards."); ok && !strings.Contains(rest, ".") && rest != "done-more" {
 				uids = append(uids, rest)
 			}
 		}
@@ -148,67 +148,174 @@ func wantLane(t *testing.T, s driver.State, i int, title string, want ...string)
 	}
 }
 
-func TestBoardShowsNoLaneTheDefaultLanesAndDone(t *testing.T) {
+// stuck is the card an agent stopped on: it needs attention.
+func stuck(issue model.Issue, message string) model.Issue {
+	issue.Metadata = map[string]any{"work.attention": "stuck", "work.attention_msg": message}
+	return issue
+}
+
+func TestBoardShowsKatasFourColumns(t *testing.T) {
 	s := boardPane(t,
 		boardCard("plain"), boardCard("bugonly", "bug"),
-		boardCard("triage", "needs-triage"), boardCard("info", "needs-info"), boardCard("agent", "ready-for-agent", "bug"), boardCard("human", "ready-for-human"),
-		closedAt("fresh", time.October, 7, "ready-for-agent"), closedAt("stale", time.September, 20))
+		ownedBy(boardCard("doing"), "dana"), stuck(boardCard("blocked"), "CI is red"), boardCard("review", "needs-review"),
+		closedAt("fresh", time.October, 7), closedAt("older", time.September, 20))
 	heads, _ := lanes(t, s)
-	if len(heads) != 7 {
-		t.Fatalf("the Board draws %d columns, want 7", len(heads))
+	if len(heads) != 4 {
+		t.Fatalf("the Board draws %d columns, want 4", len(heads))
 	}
-	wantLane(t, s, 0, "No lane", "bugonly", "plain") // equal update times list by uid
-	wantLane(t, s, 1, "Needs triage", "triage")
-	wantLane(t, s, 2, "Needs info", "info")
-	wantLane(t, s, 3, "Ready for agent", "agent")
-	wantLane(t, s, 4, "Ready for human", "human")
-	wantLane(t, s, 6, "Done", "fresh")
+	wantLane(t, s, 0, "Open", "bugonly", "plain") // equal update times keep the list's order
+	wantLane(t, s, 1, "In progress", "doing")
+	wantLane(t, s, 2, "Needs attention", "blocked", "review")
+	wantLane(t, s, 3, "Done", "fresh", "older")
 }
 
-func TestLaneHeadersShowTheirCardCount(t *testing.T) {
-	s := boardPane(t, boardCard("a"), boardCard("b"), boardCard("c", "needs-info"))
+func TestAClaimThatHasRunOutLeavesInProgress(t *testing.T) {
+	expired := ownedBy(boardCard("lapsed"), "dana")
+	past := now.Add(-time.Hour)
+	expired.AssignmentExpiresOn = &past
+	live := ownedBy(boardCard("held"), "dana")
+	future := now.Add(time.Hour)
+	live.AssignmentExpiresOn = &future
+	s := boardPane(t, expired, live)
+	wantLane(t, s, 0, "Open", "lapsed")
+	wantLane(t, s, 1, "In progress", "held")
+}
+
+func TestColumnHeadersShowTheirCardCount(t *testing.T) {
+	s := boardPane(t, boardCard("a"), boardCard("b"), ownedBy(boardCard("c"), "dana"))
 	heads, _ := lanes(t, s)
-	if !strings.Contains(heads[0], `"t":"2"`) || !strings.Contains(heads[2], `"t":"1"`) || !strings.Contains(heads[1], `"t":"0"`) {
-		t.Errorf("heads = %v, want counts 2, 0 and 1", heads)
+	if !strings.Contains(heads[0], `"t":"2"`) || !strings.Contains(heads[1], `"t":"1"`) || !strings.Contains(heads[2], `"t":"0"`) {
+		t.Errorf("heads = %v, want counts 2, 1 and 0", heads)
 	}
 }
 
-func TestCardsFollowTheListOrder(t *testing.T) {
-	s := boardPane(t, updatedAt(boardCard("old"), 1), updatedAt(boardCard("new"), 9), updatedAt(boardCard("mid"), 5))
-	wantLane(t, s, 0, "No lane", "new", "mid", "old")
+func TestCardsSortByPriorityThenCommentsThenRecency(t *testing.T) {
+	p0, p1 := int64(0), int64(1)
+	prio := func(i model.Issue, p *int64) model.Issue { i.Priority = p; return i }
+	busy := prio(updatedAt(boardCard("busy"), 1), &p1)
+	busy.CommentCount = 7
+	s := boardPane(t,
+		updatedAt(boardCard("none"), 9),
+		prio(updatedAt(boardCard("quiet"), 9), &p1),
+		busy,
+		prio(updatedAt(boardCard("urgent"), 0), &p0))
+	wantLane(t, s, 0, "Open", "urgent", "busy", "quiet", "none")
 }
 
-func TestDoneHoldsTheLastFourteenDaysNewestFirst(t *testing.T) {
-	s := boardPane(t, closedAt("before", time.September, 23), closedAt("first", time.September, 24), closedAt("mid", time.October, 3), closedAt("last", time.October, 8))
-	wantLane(t, s, 6, "Done", "last", "mid", "first")
-}
-
-func TestAnIssueWithTwoLaneLabelsShowsOnceWithAnAlsoNote(t *testing.T) {
-	s := boardPane(t, boardCard("both", "ready-for-human", "needs-info"))
-	wantLane(t, s, 2, "Needs info", "both")
-	wantLane(t, s, 4, "Ready for human")
-	if text := wireText(cardNode(t, s, "both")); !strings.Contains(text, "also in Ready for human") {
-		t.Errorf("card = %s, want an also note", text)
+func TestDoneHoldsTheNewestClosedFirstAndPagesLocallyWithoutAClosedTotal(t *testing.T) {
+	var issues []model.Issue
+	for i := range 35 {
+		at := time.Date(2026, 9, 1, 0, i, 0, 0, time.UTC)
+		issue := boardCard(fmt.Sprintf("c%02d", i))
+		issue.Status, issue.ClosedAt = "closed", &at
+		issues = append(issues, issue)
+	}
+	s := boardPane(t, issues...)
+	_, cards := lanes(t, s)
+	done := cards[3]
+	if len(done) != 30 || done[0] != "c34" || done[29] != "c05" {
+		t.Fatalf("Done shows %d cards, %v...%v; want the newest 30", len(done), done[0], done[len(done)-1])
+	}
+	if head := doneHead(t, s); !strings.Contains(head, "30 of 35") {
+		t.Errorf("Done head %s, want 30 of 35", head)
+	}
+	out := step(t, s, click(doneMoreID(t, s), view.DoneMoreClick))
+	if len(out.Cmds) != 0 {
+		t.Errorf("showing more of a local Done sent %#v, want nothing", out.Cmds)
+	}
+	if _, cards := lanes(t, out.State); len(cards[3]) != 35 {
+		t.Errorf("Done shows %d cards after Show more, want 35", len(cards[3]))
 	}
 }
 
-func TestOnlyTheSelectedDoneCardNamesTheLaneItReopensIn(t *testing.T) {
-	s := boardPane(t, closedAt("labelled", time.October, 7, "needs-info"), closedAt("bare", time.October, 6), boardCard("open"))
-	s = step(t, s, model.SelectMsg{UID: "open"}).State
-	for _, uid := range []string{"labelled", "bare"} {
-		if text := wireText(cardNode(t, s, uid)); strings.Contains(text, "reopens in") || strings.Contains(text, "r →") {
-			t.Errorf("unselected card %s = %s, want no reopen note", uid, text)
+// serverPagedBoard is the Board of a kata v0.25 daemon: the read on entry asks for the newest 30 closed Issues and the daemon
+// answers with that many and the total of the closed ones.
+func serverPagedBoard(t *testing.T, closed, total int) driver.State {
+	t.Helper()
+	s := projectPane(t, 160, boardCard("open"))
+	s.Model.Daemon.Version = "v0.25.0"
+	out := step(t, s, key("b"))
+	read, ok := snapshotFor(out.Cmds)
+	if !ok || read.Query.ClosedLimit != 30 {
+		t.Fatalf("entering the Board read %+v (asked %v), want closed_limit 30", read.Query, ok)
+	}
+	return answerClosed(t, out.State, read, closed, total)
+}
+
+// answerClosed answers read with the open card and the newest closed cards of the daemon's total.
+func answerClosed(t *testing.T, s driver.State, read model.SnapshotLoaded, closed, total int) driver.State {
+	t.Helper()
+	issues := []model.Issue{boardCard("open")}
+	for i := range closed {
+		at := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(closed-i) * time.Minute)
+		issue := boardCard(fmt.Sprintf("c%04d", i))
+		issue.Status, issue.ClosedAt = "closed", &at
+		issues = append(issues, issue)
+	}
+	read.Snapshot = model.Snapshot{Issues: issues, ClosedTotal: new(int64(total))}
+	return step(t, s, read).State
+}
+
+func TestDoneIsPagedByAV025DaemonAndShowMoreRaisesTheClosedLimit(t *testing.T) {
+	s := serverPagedBoard(t, 30, 90)
+	if head := doneHead(t, s); !strings.Contains(head, "30 of 90") {
+		t.Fatalf("Done head %s, want 30 of 90", head)
+	}
+	more := step(t, s, click(doneMoreID(t, s), view.DoneMoreClick))
+	read, ok := snapshotFor(more.Cmds)
+	if !ok || read.Query.ClosedLimit != 60 {
+		t.Fatalf("Show more read %+v (asked %v), want closed_limit 60", read.Query, ok)
+	}
+	if text := wireText(node(t, wireNodes(t, view.Render(s.Model, now)), doneMoreID(t, s))); !strings.Contains(text, "Show 30 more") {
+		t.Errorf("the button reads %s, want Show 30 more", text)
+	}
+	grown := answerClosed(t, more.State, read, 60, 90)
+	if _, cards := lanes(t, grown); len(cards[3]) != 60 {
+		t.Errorf("Done shows %d cards after the second page, want 60", len(cards[3]))
+	}
+	if text := wireText(node(t, wireNodes(t, view.Render(grown.Model, now)), doneMoreID(t, grown))); !strings.Contains(text, "Show 30 more") {
+		t.Errorf("the button reads %s, want Show 30 more for the last 30", text)
+	}
+}
+
+func TestDoneStopsAtTheNewestThousandWithANote(t *testing.T) {
+	s := serverPagedBoard(t, 30, 1500)
+	s.Model.Board.DoneLimit = 1000
+	full := answerClosed(t, s, model.SnapshotLoaded{Request: s.Model.RefreshRequest(), Query: s.Model.SnapshotQuery()}, 1000, 1500)
+	ids := drawnIDs(t, view.Render(full.Model, now))
+	if ids[view.BoardID+".lane3.cards.done-more"] || !ids[view.BoardID+".lane3.cards.done-limit"] {
+		t.Errorf("at 1000 of 1500 Done draws the button %v and the note %v, want only the note", ids[view.BoardID+".lane3.cards.done-more"], ids[view.BoardID+".lane3.cards.done-limit"])
+	}
+	if out := step(t, full, model.ShowMoreDoneMsg{}); len(out.Cmds) != 0 {
+		t.Errorf("Show more at the limit sent %#v", out.Cmds)
+	}
+}
+
+func TestAnOlderDaemonIsNeverAskedForAClosedLimit(t *testing.T) {
+	for _, version := range []string{"", "v0.24.0"} {
+		s := projectPane(t, 160, boardCard("open"))
+		s.Model.Daemon.Version = version
+		out := step(t, s, key("b"))
+		if read, ok := snapshotFor(out.Cmds); ok && read.Query.ClosedLimit != 0 {
+			t.Errorf("version %q: the Board's read carries closed_limit %d", version, read.Query.ClosedLimit)
 		}
 	}
-	for uid, want := range map[string]string{"labelled": "reopens in Needs info", "bare": "reopens in No lane"} {
-		sel := step(t, s, model.SelectMsg{UID: uid}).State
-		if text := wireText(cardNode(t, sel, uid)); !strings.Contains(text, want) {
-			t.Errorf("selected card %s = %s, want %q", uid, text, want)
-		}
+}
+
+func doneHead(t *testing.T, s driver.State) string {
+	t.Helper()
+	heads, _ := lanes(t, s)
+	return heads[len(heads)-1]
+}
+
+// doneMoreID is the Show more button under Done's cards.
+func doneMoreID(t *testing.T, s driver.State) string {
+	t.Helper()
+	id := view.BoardID + ".lane3.cards.done-more"
+	if !drawnIDs(t, view.Render(s.Model, now))[id] {
+		t.Fatalf("Done draws no Show more button")
 	}
-	if text := wireText(cardNode(t, step(t, s, model.SelectMsg{UID: "open"}).State, "open")); strings.Contains(text, "reopens in") {
-		t.Errorf("open card = %s, want no reopen note", text)
-	}
+	return id
 }
 
 func TestOnlyTheSelectedCardShowsItsFullTitleOwnerAndLabels(t *testing.T) {
@@ -219,7 +326,7 @@ func TestOnlyTheSelectedCardShowsItsFullTitleOwnerAndLabels(t *testing.T) {
 		t.Fatalf("fixture: selected %q", s.Model.SelectedUID)
 	}
 	sel, oth := wireText(cardNode(t, s, "sel")), wireText(cardNode(t, s, "oth"))
-	for _, want := range []string{"Title of sel", "dana", "bug"} {
+	for _, want := range []string{"Title of sel", "dana", "bug", "ready-for-agent"} {
 		if !strings.Contains(sel, want) {
 			t.Errorf("selected card lacks %q: %s", want, sel)
 		}
@@ -227,19 +334,19 @@ func TestOnlyTheSelectedCardShowsItsFullTitleOwnerAndLabels(t *testing.T) {
 	if strings.Contains(sel, `"lines":2`) {
 		t.Errorf("selected card clamps its title: %s", sel)
 	}
-	if !strings.Contains(oth, `"lines":2`) || !strings.Contains(oth, "bug") {
-		t.Errorf("other card = %s, want a two line title and its bug label", oth)
+	if !strings.Contains(oth, `"lines":2`) || !strings.Contains(oth, "bug") || !strings.Contains(oth, "ready-for-agent") {
+		t.Errorf("other card = %s, want a two line title and every label", oth)
 	}
-	if strings.Contains(oth, "erin") || strings.Contains(oth, "ready-for-agent") {
-		t.Errorf("other card shows owner or Lane label: %s", oth)
+	if strings.Contains(oth, "erin") {
+		t.Errorf("other card shows its owner: %s", oth)
 	}
 }
 
-func TestArrowsAndJKMoveTheSelectionSkippingEmptyLanes(t *testing.T) {
+func TestArrowsAndJKMoveTheSelectionSkippingEmptyColumns(t *testing.T) {
 	s := boardPane(t,
 		updatedAt(boardCard("a1"), 9), updatedAt(boardCard("a2"), 8),
-		boardCard("c1", "needs-info"),
-		boardCard("e1", "ready-for-human"), updatedAt(boardCard("e2", "ready-for-human"), 0))
+		updatedAt(ownedBy(boardCard("b1"), "dana"), 9), updatedAt(ownedBy(boardCard("b2"), "dana"), 0),
+		closedAt("d1", time.October, 7))
 	selected := func(s driver.State) string { return s.Model.SelectedUID }
 	for _, tc := range []struct {
 		keys []string
@@ -248,9 +355,9 @@ func TestArrowsAndJKMoveTheSelectionSkippingEmptyLanes(t *testing.T) {
 		{[]string{"j"}, "a2"},
 		{[]string{"down", "down"}, "a2"},
 		{[]string{"j", "k"}, "a1"},
-		{[]string{"right"}, "c1"},
-		{[]string{"right", "right"}, "e1"},
-		{[]string{"right", "right", "right"}, "e1"},
+		{[]string{"right"}, "b1"},
+		{[]string{"right", "right"}, "d1"},
+		{[]string{"right", "right", "right"}, "d1"},
 		{[]string{"right", "left"}, "a1"},
 		{[]string{"left"}, "a1"},
 	} {
@@ -259,9 +366,9 @@ func TestArrowsAndJKMoveTheSelectionSkippingEmptyLanes(t *testing.T) {
 			t.Errorf("%v selects %s, want %s", tc.keys, got, tc.want)
 		}
 	}
-	// Row 1 of the first Lane crosses to the last row of a shorter Lane.
-	if got := selected(feed(t, s, key("j"), key("right")).State); got != "c1" {
-		t.Errorf("j, right selects %s, want c1", got)
+	// Row 1 of the first column crosses to the last row of a shorter one.
+	if got := selected(feed(t, s, key("j"), key("right")).State); got != "b2" {
+		t.Errorf("j, right selects %s, want b2", got)
 	}
 }
 
@@ -274,7 +381,7 @@ func keyList(chords []string) []any {
 }
 
 func TestClickingACardSelectsIt(t *testing.T) {
-	s := boardPane(t, updatedAt(boardCard("a"), 9), boardCard("b", "needs-info"))
+	s := boardPane(t, updatedAt(boardCard("a"), 9), ownedBy(boardCard("b"), "dana"))
 	out := step(t, s, click(rowOf(t, s.Model, view.BoardID, "b"), view.CardClick("b")))
 	if out.State.Model.SelectedUID != "b" {
 		t.Fatalf("selected %q", out.State.Model.SelectedUID)
@@ -289,7 +396,7 @@ func TestKeyMovesRevealTheSelectedCard(t *testing.T) {
 }
 
 func TestBoardSwitchesOnAndBackKeepingTheSelection(t *testing.T) {
-	s := projectPane(t, 160, updatedAt(boardCard("a"), 9), boardCard("b", "needs-info"))
+	s := projectPane(t, 160, updatedAt(boardCard("a"), 9), boardCard("b"))
 	s = feed(t, s, key("j")).State
 	if s.Model.SelectedUID != "b" {
 		t.Fatalf("fixture: selected %q", s.Model.SelectedUID)
@@ -373,10 +480,10 @@ func TestXOpensTheCloseCardForTheSelectedCard(t *testing.T) {
 	}
 }
 
-func TestRReopensADoneCardAndItsLaneShowsItNext(t *testing.T) {
-	closed := closedAt("done1", time.October, 7, "ready-for-agent")
+func TestRReopensADoneCardAndItsColumnShowsItNext(t *testing.T) {
+	closed := ownedBy(closedAt("done1", time.October, 7), "dana")
 	s := boardPane(t, closed)
-	wantLane(t, s, 6, "Done", "done1")
+	wantLane(t, s, 3, "Done", "done1")
 	out := step(t, s, key("r"))
 	want := []model.Cmd{model.ReopenIssueCmd{Workspace: "/repo", UID: "done1", ProjectID: 0, Actor: ""}}
 	if !reflect.DeepEqual(out.Cmds, want) {
@@ -385,8 +492,8 @@ func TestRReopensADoneCardAndItsLaneShowsItNext(t *testing.T) {
 	reopened := closed
 	reopened.Status, reopened.ClosedAt = "open", nil
 	after := answered(t, out.State, model.CloseResultMsg{UID: "done1"}, reopened)
-	wantLane(t, after.State, 3, "Ready for agent", "done1")
-	wantLane(t, after.State, 6, "Done")
+	wantLane(t, after.State, 1, "In progress", "done1")
+	wantLane(t, after.State, 3, "Done")
 	if after.State.Model.SelectedUID != "done1" {
 		t.Errorf("selected %q", after.State.Model.SelectedUID)
 	}
@@ -409,19 +516,19 @@ func TestIssueKeysActOnTheSelectedCardAndEscOpensTheMenu(t *testing.T) {
 func TestFiltersNarrowTheBoard(t *testing.T) {
 	mine, other := ownedBy(boardCard("mine"), "me"), closedAt("shut", time.October, 7)
 	s := boardPane(t, mine, boardCard("theirs"), other)
-	wantLane(t, s, 6, "Done", "shut")
+	wantLane(t, s, 3, "Done", "shut")
 	out := answered(t, feed(t, s, key("f"), key("tab"), key("m"), key("e")).State, key("ctrl+o"), mine)
-	wantLane(t, out.State, 0, "No lane", "mine")
-	wantLane(t, out.State, 6, "Done")
+	wantLane(t, out.State, 1, "In progress", "mine")
+	wantLane(t, out.State, 3, "Done")
 }
 
 func TestALiveRefreshMovesCards(t *testing.T) {
-	s := boardPane(t, boardCard("a"), boardCard("b", "needs-info"))
-	moved := boardCard("a", "needs-triage")
-	out := answered(t, s, model.StreamEvent{Generation: s.Model.StreamGeneration, ID: 1, Type: "issue.labeled"}, moved, boardCard("b", "needs-info"), boardCard("c"))
-	wantLane(t, out.State, 0, "No lane", "c")
-	wantLane(t, out.State, 1, "Needs triage", "a")
-	wantLane(t, out.State, 2, "Needs info", "b")
+	s := boardPane(t, boardCard("a"), ownedBy(boardCard("b"), "dana"))
+	moved := stuck(boardCard("a"), "blocked")
+	out := answered(t, s, model.StreamEvent{Generation: s.Model.StreamGeneration, ID: 1, Type: "issue.updated"}, moved, ownedBy(boardCard("b"), "dana"), boardCard("c"))
+	wantLane(t, out.State, 0, "Open", "c")
+	wantLane(t, out.State, 1, "In progress", "b")
+	wantLane(t, out.State, 2, "Needs attention", "a")
 }
 
 func TestFooterAndHelpSheetListTheBoardKeys(t *testing.T) {
@@ -432,7 +539,7 @@ func TestFooterAndHelpSheetListTheBoardKeys(t *testing.T) {
 			footer += wireText(n)
 		}
 	}
-	for _, want := range []string{"←→", "Lane", "list"} {
+	for _, want := range []string{"←→", "column", "list"} {
 		if !strings.Contains(footer, want) {
 			t.Errorf("footer lacks %q: %s", want, footer)
 		}
@@ -441,7 +548,7 @@ func TestFooterAndHelpSheetListTheBoardKeys(t *testing.T) {
 	for _, n := range wireNodes(t, view.Render(feed(t, s, key("?")).State.Model, now)) {
 		helpText += wireText(n)
 	}
-	for _, want := range []string{"Board", "Switch between Issues and Board", "Go to the next Lane", "Go to the previous Lane"} {
+	for _, want := range []string{"Board", "Switch between Issues and Board", "Go to the next column", "Go to the previous column"} {
 		if !strings.Contains(helpText, want) {
 			t.Errorf("help sheet lacks %q", want)
 		}
@@ -459,10 +566,10 @@ func footerText(t *testing.T, s driver.State) string {
 	return footer
 }
 
-func TestBoardAndLaneFootersListTheLabelAndOwnerKeys(t *testing.T) {
+func TestBoardAndColumnViewFootersListTheLabelAndOwnerKeys(t *testing.T) {
 	board := boardPane(t, boardCard("a", "needs-triage"))
-	lane := feed(t, board, key("right"), key("enter")).State
-	for name, s := range map[string]driver.State{"Board": board, "Lane view": lane} {
+	lane := feed(t, board, key("enter")).State
+	for name, s := range map[string]driver.State{"Board": board, "Column view": lane} {
 		footer := footerText(t, s)
 		for _, want := range []string{"label", "unlabel", "owner", "unassign"} {
 			if !strings.Contains(footer, want) {
@@ -472,16 +579,16 @@ func TestBoardAndLaneFootersListTheLabelAndOwnerKeys(t *testing.T) {
 	}
 }
 
-func TestBoardLanesShrinkAndTheirCardsWrap(t *testing.T) {
-	s := boardPane(t, ownedBy(closedAt("d", 10, 5, "needs-triage"), "someone-with-a-long-name"), boardCard("a"))
-	s = feed(t, s, key("right"), key("right")).State // the selected card draws its owner
+func TestBoardColumnsShrinkAndTheirCardsWrap(t *testing.T) {
+	s := boardPane(t, ownedBy(boardCard("d", "needs-triage"), "someone-with-a-long-name"), boardCard("a"))
+	s = feed(t, s, key("right")).State // the selected card draws its owner
 	nodes := wireNodes(t, view.Render(s.Model, now))
-	for col := range 6 {
+	for col := range 4 {
 		id := view.BoardID + ".lane" + fmt.Sprint(col)
 		for _, n := range nodes {
 			if n.ID == id {
 				if min, _ := json.Marshal(n.P["min"]); !strings.Contains(string(min), `"w":"0ch"`) {
-					t.Errorf("Lane %d min = %s, want a 0ch width so it can shrink", col, min)
+					t.Errorf("column %d min = %s, want a 0ch width so it can shrink", col, min)
 				}
 			}
 		}
@@ -509,6 +616,6 @@ func TestBoardCardIdAndPriorityBadgesAreMonoAndTheCountAndDateAreNot(t *testing.
 		}
 	}
 	if heads, _ := lanes(t, s); len(heads) == 0 || strings.Contains(heads[0], `mono`) {
-		t.Errorf("a Lane's card count is mono, want the UI font: %v", heads)
+		t.Errorf("a column's card count is mono, want the UI font: %v", heads)
 	}
 }

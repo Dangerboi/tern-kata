@@ -149,12 +149,6 @@ func init() {
 	longLivedCommand((*Gateway).stream)
 	longLivedCommand((*Gateway).wake)
 
-	local((*Gateway).loadLanes)
-	local(withoutCtx((*Gateway).saveLanes))
-	daemonCall(
-		(*Client).ShareLanes,
-		func(cmd model.ShareLanes, err error) model.Msg { return model.LanesShared{Share: cmd, Err: err} })
-	local((*Gateway).saveLaneOrder)
 	local(withoutCtx((*Gateway).saveFilters))
 	local(withoutCtx((*Gateway).loadSeen))
 	local(withoutCtx((*Gateway).saveSeen))
@@ -191,6 +185,7 @@ func init() {
 	local((*Gateway).removeIssueWorktree)
 	local((*Gateway).waitAgentSessions)
 	local((*Gateway).waitToast)
+	local((*Gateway).waitAttention)
 	local((*Gateway).waitDocGuard)
 	local((*Gateway).openAgent)
 	local(withoutCtx((*Gateway).setAgentOpenFlag))
@@ -245,11 +240,10 @@ func init() {
 		})
 
 	daemonCall(
-		func(c *Client, ctx context.Context, cmd model.MoveIssueCmd) (model.MoveResultMsg, error) {
-			rec, err := c.MoveRecorded(ctx, cmd)
-			return recorded(err, rec.Unknown || rec.Entry != nil, model.MoveResultMsg{UID: cmd.UID, Err: err, Record: rec})
-		},
-		func(cmd model.MoveIssueCmd, err error) model.Msg { return model.MoveResultMsg{UID: cmd.UID, Err: err} })
+		(*Client).MoveBoardCard,
+		func(cmd model.MoveBoardCardCmd, err error) model.Msg {
+			return model.BoardCardMoved{Connection: cmd.Connection, UID: cmd.UID, Err: err}
+		})
 
 	daemonCall(
 		(*Client).MoveToProject,

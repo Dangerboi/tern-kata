@@ -13,7 +13,7 @@ const (
 )
 
 // WorkAttention is what an Issue's `work.attention` metadata asks of its reader: "needs-human" or "stuck", with the agent's
-// `work.attention_msg`. It is kata's coordination signal, not a Lane label, and whoever wrote it shows the same.
+// `work.attention_msg`. It is kata's coordination signal, not a label, and whoever wrote it shows the same.
 type WorkAttention struct {
 	Stuck bool
 	// Msg is the message with its whitespace folded, "" when none was written.

@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/8f1d84a8-5111-403b-a7a7-9ab37f210fef
 
 The same example Project in tern-kata (top) and in `kata tui` (bottom), both running in Tern:
 
-![tern-kata on the acme-shop Project: the Issues list with coloured priorities and dates, and "Add Apple Pay to checkout" open with its facts panel, Lane badge and a comment thread](docs/images/tern-kata.png)
+![tern-kata on the acme-shop Project: the Issues list with coloured priorities and dates, and "Add Apple Pay to checkout" open with its facts panel and a comment thread](docs/images/tern-kata.png)
 
 ![kata tui showing the same Project and Issue](docs/images/kata-tui.png)
 
@@ -26,13 +26,13 @@ In tern-kata, Issue bodies render as Markdown, priorities and labels show as chi
 
 **Daemons.** `Shift+D` opens the Daemons Page, a Lettered Page (also in the Menu) that lists the daemons kata's `config.toml` names in a table (name, endpoint, auth, state); Enter switches this Pane to one, starting a stopped local daemon first as kata tui does, and nothing is written to disk. The top bar names the current daemon and the account the daemon says you are; see [Pages and the Board](docs/guide/pages-and-board.md#lettered-pages).
 
-**Config.** `Shift+K` opens the Config Page, a Lettered Page (also in the Menu) that lists tern-kata's config files (`lanes.toml`, `filters.toml`, `views.toml`, `seen.toml`, `worker.toml`, `agent.toml`), the Docbank row (what kata's `[docbank]` section sets up; `S` switches tern-kata 0.10's pinned setup to kata's local Docbank), the Search by meaning row (the status for the kata daemon the Pane is connected to; `Enter` or `S` opens the card that turns it on, and `R` restarts the daemon when the setup waits for it) and kata's own `config.toml`, each as a card with a status word (`ok`, `broken` or `not created`; the loader's own error when it does not load) and a one-line summary, and a path only for a file outside the config folder (the Search by meaning row has no path: it shows only the daemon's answer); `Esc` or `Backspace` returns.
+**Config.** `Shift+K` opens the Config Page, a Lettered Page (also in the Menu) that lists tern-kata's config files (`filters.toml`, `views.toml`, `seen.toml`, `worker.toml`, `agent.toml`), the Docbank row (what kata's `[docbank]` section sets up; `S` switches tern-kata 0.10's pinned setup to kata's local Docbank), the Search by meaning row (the status for the kata daemon the Pane is connected to; `Enter` or `S` opens the card that turns it on, and `R` restarts the daemon when the setup waits for it) and kata's own `config.toml`, each as a card with a status word (`ok`, `broken` or `not created`; the loader's own error when it does not load) and a one-line summary, and a path only for a file outside the config folder (the Search by meaning row has no path: it shows only the daemon's answer); `Esc` or `Backspace` returns.
 
 **Federation.** `Shift+F` opens the Federation Page, a Lettered Page (also in the Menu) that lists this daemon's spoke federations with hub, actor, push, pending pushes and last sync, and the words insecure connection, quarantined, reset blocked and claim violations when they apply, shows a Project's detail on Enter, reads again with `R` leaves a federation with `X` (preview, hub revoke, result), and names a spoke with `Shift+N`. `B` browses the Projects of the daemon catalog's hubs, and `N` enrolls a Project in a hub's federation (choose a local Project, a hub and a hub Project, preview, a typed confirmation for adopting, result; a failure after the hub granted it keeps a recovery whose `Shift+R` shows the `kata federation join …` command); see [Pages and the Board](docs/guide/pages-and-board.md#lettered-pages).
 
-**Board.** `5` or `B` shows a Project's Issues as cards in Lanes, one per triage label. `<` and `>` move a card by swapping its label in kata, and a selected card tags its related cards; following one of another Project switches the Pane to that Project and Esc comes back. See [Pages and the Board](docs/guide/pages-and-board.md).
+**Board.** `5` or `B` shows a Project's Issues as cards in kata's four columns: Open, In progress, Needs attention and Done (paged by the daemon). `<` and `>` move a card between columns as kata's web Board does (claiming, releasing, reopening, clearing attention signals), and a selected card tags its related cards; following one of another Project switches the Pane to that Project and Esc comes back. See [Pages and the Board](docs/guide/pages-and-board.md).
 
-![The acme-shop Board, each Lane in its own colour, with "Add Apple Pay to checkout" selected and its blocker, parent and related Issue named on its card](docs/images/board.png)
+![The acme-shop Board in kata's four columns, with "Add Apple Pay to checkout" selected and its blocker, parent and related Issue named on its card](docs/images/board.png)
 
 **Jobs and the Job card.** `2` lists a Project's Cron jobs with their state, schedule in words and next run. The Job card makes and edits every kind of job. See [Jobs](docs/guide/jobs.md).
 

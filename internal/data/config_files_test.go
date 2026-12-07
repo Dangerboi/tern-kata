@@ -37,7 +37,7 @@ func configFiles(t *testing.T, tern map[string]string, kata string) (map[model.C
 		rows[f.Key] = f
 		order = append(order, f.Key)
 	}
-	want := []model.ConfigFileKey{model.ConfigLanes, model.ConfigFilters, model.ConfigViews, model.ConfigSeen, model.ConfigWorker, model.ConfigAgent, model.ConfigDocbank, model.ConfigKata}
+	want := []model.ConfigFileKey{model.ConfigFilters, model.ConfigViews, model.ConfigSeen, model.ConfigWorker, model.ConfigAgent, model.ConfigDocbank, model.ConfigKata}
 	if strings.Join(keyStrings(order), ",") != strings.Join(keyStrings(want), ",") || got.Request != 3 || got.Folder != dirs.Config {
 		t.Fatalf("rows %v, request %d, folder %q; want %v in order and folder %q", order, got.Request, got.Folder, want, dirs.Config)
 	}
@@ -55,7 +55,6 @@ func keyStrings(keys []model.ConfigFileKey) []string {
 func TestConfigFilesReadsEveryMissingFileWithWhatItsAbsenceImplies(t *testing.T) {
 	rows, _, dirs := configFiles(t, nil, "")
 	for key, want := range map[model.ConfigFileKey]string{
-		model.ConfigLanes:   "Every Project uses the default Lanes",
 		model.ConfigFilters: "No Project has a default filter",
 		model.ConfigViews:   "No saved views",
 		model.ConfigSeen:    "No runs marked seen",
@@ -69,7 +68,7 @@ func TestConfigFilesReadsEveryMissingFileWithWhatItsAbsenceImplies(t *testing.T)
 			t.Errorf("%s: %+v, want a missing file reading %q at an absolute path", key, row, want)
 		}
 	}
-	if rows[model.ConfigLanes].Path != filepath.Join(dirs.Config, "lanes.toml") || rows[model.ConfigWorker].Path != dirs.ConfigPath() ||
+	if rows[model.ConfigFilters].Path != filepath.Join(dirs.Config, "filters.toml") || rows[model.ConfigWorker].Path != dirs.ConfigPath() ||
 		rows[model.ConfigKata].Path != filepath.Join(os.Getenv("KATA_HOME"), "config.toml") || rows[model.ConfigDocbank].Path != rows[model.ConfigKata].Path {
 		t.Errorf("paths: %+v", rows)
 	}
@@ -93,7 +92,6 @@ main = '` + repo + `'
 func TestConfigFilesSummarisesEveryFileThatLoads(t *testing.T) {
 	repo := t.TempDir()
 	rows, _, _ := configFiles(t, map[string]string{
-		"lanes.toml":   "[\"01A\"]\nname = \"work\"\nlabels = [\"needs-triage\"]\n\n[\"01B\"]\nname = \"empty\"\n",
 		"filters.toml": "[\"01A\"]\nstatus = \"open\"\n\n[\"01B\"]\nname = \"none\"\n",
 		"views.toml":   "[[view]]\nname = \"Mine\"\nbase = \"today\"\n\n[[view]]\nname = \"Bad\"\nbase = \"nowhere\"\n",
 		"seen.toml":    "[\"01A\"]\nseen = 2026-11-07T08:00:00Z\ntimeline = true\n\n[\"01B\"]\nseen = 2026-11-06T08:00:00Z\n\n[\"01C\"]\ntimeline = true\n",
@@ -101,7 +99,6 @@ func TestConfigFilesSummarisesEveryFileThatLoads(t *testing.T) {
 		"agent.toml":   "actor = \"me-agent\"\nhost = \"laptop\"\nname = \"builder\"\ncommand = [\"omp\", \"--fast\"]\nmessage_from = [\"dana\", \"dana-laptop\"]\n\n[projects.zeta]\nname = \"z\"\n\n[projects.alpha]\nname = \"a\"\n",
 	}, "[[daemon]]\nname = \"home\"\nlocal = true\n\n[tui]\nconfirm_quit = false\n")
 	for key, want := range map[model.ConfigFileKey]string{
-		model.ConfigLanes:   "1 Project with a Lane list",
 		model.ConfigFilters: "1 Project with a default filter",
 		model.ConfigViews:   "1 Saved view, 1 skipped as invalid",
 		model.ConfigSeen:    "2 Projects have a seen mark; since you last looked is on for 2",
@@ -125,7 +122,6 @@ func TestConfigFilesSaysWhenWorkerManualTurnedSupervisionOff(t *testing.T) {
 
 func TestConfigFilesShowsEachBrokenFilesLoaderErrorOnItsOwnRowAndTheOthersStillRead(t *testing.T) {
 	rows, _, _ := configFiles(t, map[string]string{
-		"lanes.toml":   "[\"01A\"\n",
 		"filters.toml": "[\"01A\"]\nstatus = \n",
 		"views.toml":   "[[view]\n",
 		"seen.toml":    "[\"01A\"\n",
@@ -133,7 +129,7 @@ func TestConfigFilesShowsEachBrokenFilesLoaderErrorOnItsOwnRowAndTheOthersStillR
 		"agent.toml":   "nme = \"x\"\n",
 	}, "[[daemon]]\nname = \"a\"\n")
 
-	for _, key := range []model.ConfigFileKey{model.ConfigLanes, model.ConfigFilters, model.ConfigViews, model.ConfigSeen, model.ConfigWorker, model.ConfigAgent, model.ConfigKata} {
+	for _, key := range []model.ConfigFileKey{model.ConfigFilters, model.ConfigViews, model.ConfigSeen, model.ConfigWorker, model.ConfigAgent, model.ConfigKata} {
 		if row := rows[key]; row.Status != model.ConfigBroken || row.Err == "" {
 			t.Errorf("%s: %+v, want a file that does not load with the loader's error", key, row)
 		}
@@ -144,9 +140,9 @@ func TestConfigFilesShowsEachBrokenFilesLoaderErrorOnItsOwnRowAndTheOthersStillR
 }
 
 func TestConfigFilesOneBrokenFileLeavesTheOthersLoading(t *testing.T) {
-	rows, _, _ := configFiles(t, map[string]string{"lanes.toml": "[\"01A\"\n", "agent.toml": "name = \"builder\"\n"}, "")
-	if rows[model.ConfigLanes].Status != model.ConfigBroken || rows[model.ConfigAgent].Status != model.ConfigLoads || rows[model.ConfigAgent].Summary != "Name builder" {
-		t.Errorf("lanes %+v, agent %+v", rows[model.ConfigLanes], rows[model.ConfigAgent])
+	rows, _, _ := configFiles(t, map[string]string{"filters.toml": "[\"01A\"\n", "agent.toml": "name = \"builder\"\n"}, "")
+	if rows[model.ConfigFilters].Status != model.ConfigBroken || rows[model.ConfigAgent].Status != model.ConfigLoads || rows[model.ConfigAgent].Summary != "Name builder" {
+		t.Errorf("filters %+v, agent %+v", rows[model.ConfigFilters], rows[model.ConfigAgent])
 	}
 }
 

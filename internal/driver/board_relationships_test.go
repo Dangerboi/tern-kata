@@ -122,7 +122,7 @@ func TestRelationshipIDsAreQualifiedOutsideTheProjectAndCutToThree(t *testing.T)
 }
 
 func TestClickingAnIDSelectsItsCardAndRevealsIt(t *testing.T) {
-	issues := []model.Issue{boardCard("task"), boardCard("par", "ready-for-agent")}
+	issues := []model.Issue{boardCard("task"), ownedBy(boardCard("par"), "dana")}
 	s := selectedBoard(t, "task", []model.Link{childOf(1, "task", "open", "par")}, issues...)
 	out := step(t, s, click("", refClick(t, s, "task", "par")))
 	if got := out.State.Model.SelectedUID; got != "par" {
@@ -131,13 +131,13 @@ func TestClickingAnIDSelectsItsCardAndRevealsIt(t *testing.T) {
 	wantOps(t, out, tern.OpReveal(rowOf(t, out.State.Model, view.BoardID, "par"), "nearest"))
 }
 
-// opensInTheDetail checks out is the Lane view of task's Lane with uid's detail focused and loading, and no Notice.
+// opensInTheDetail checks out is the Column view of task's column with uid's detail focused and loading, and no Notice.
 func opensInTheDetail(t *testing.T, out driver.Output, uid string) {
 	t.Helper()
 	m := out.State.Model
-	if m.Board.Mode != model.BoardLane || m.Board.Lane != model.LaneNone || m.SelectedUID != uid || m.Focus != model.ColumnDetail || m.Notice != "" {
-		t.Errorf("open %s: mode %v Lane %q selected %q focus %v notice %q; want the Lane view of No lane with %s's detail focused",
-			uid, m.Board.Mode, m.Board.Lane, m.SelectedUID, m.Focus, m.Notice, uid)
+	if m.Board.Mode != model.BoardLane || m.Board.Column != model.ColumnOpen || m.SelectedUID != uid || m.Focus != model.ColumnDetail || m.Notice != "" {
+		t.Errorf("open %s: mode %v column %q selected %q focus %v notice %q; want the Column view of Open with %s's detail focused",
+			uid, m.Board.Mode, m.Board.Column, m.SelectedUID, m.Focus, m.Notice, uid)
 	}
 	if !slices.Contains(out.Cmds, model.Cmd(model.LoadDetail{Workspace: "/repo", UID: uid})) {
 		t.Errorf("open %s: cmds %#v load no detail of it", uid, out.Cmds)
@@ -173,22 +173,22 @@ func TestAnIssueOpenedFromTheBoardStaysThroughARefresh(t *testing.T) {
 	}
 }
 
-func TestClickingAnIDInTheLaneViewSwitchesToItsLane(t *testing.T) {
-	issues := []model.Issue{boardCard("task"), boardCard("par", "ready-for-agent")}
+func TestClickingAnIDInTheColumnViewSwitchesToItsColumn(t *testing.T) {
+	issues := []model.Issue{boardCard("task"), ownedBy(boardCard("par"), "dana")}
 	s := selectedBoard(t, "task", []model.Link{childOf(1, "task", "open", "par")}, issues...)
 	lane := step(t, s, key("enter")).State
 	lane = step(t, lane, model.StreamEvent{}).State
 	if lane.Model.Board.Mode != model.BoardLane {
-		t.Fatal("enter did not open the Lane view")
+		t.Fatal("enter did not open the Column view")
 	}
 	got := step(t, lane, model.ShowCardMsg{UID: "par"}).State.Model
-	if got.SelectedUID != "par" || got.Board.Lane != "ready-for-agent" {
-		t.Errorf("selected %q in Lane %q, want par in ready-for-agent", got.SelectedUID, got.Board.Lane)
+	if got.SelectedUID != "par" || got.Board.Column != model.ColumnInProgress {
+		t.Errorf("selected %q in column %q, want par in in-progress", got.SelectedUID, got.Board.Column)
 	}
 }
 
 func TestCaretSelectsTheParentOrSaysThereIsNone(t *testing.T) {
-	issues := []model.Issue{boardCard("task"), boardCard("par", "ready-for-agent"), boardCard("orphan")}
+	issues := []model.Issue{boardCard("task"), ownedBy(boardCard("par"), "dana"), boardCard("orphan")}
 	s := selectedBoard(t, "task", []model.Link{childOf(1, "task", "open", "par"), childOf(2, "gone", "open", "task"), childOf(3, "task2", "open", "missing")}, issues...)
 	out := step(t, s, key("^"))
 	if got := out.State.Model.SelectedUID; got != "par" {
@@ -207,7 +207,7 @@ func TestCaretSelectsTheParentOrSaysThereIsNone(t *testing.T) {
 }
 
 func TestShiftedCaretSelectsTheParentToo(t *testing.T) {
-	s := selectedBoard(t, "task", []model.Link{childOf(1, "task", "open", "par")}, boardCard("task"), boardCard("par", "ready-for-agent"))
+	s := selectedBoard(t, "task", []model.Link{childOf(1, "task", "open", "par")}, boardCard("task"), ownedBy(boardCard("par"), "dana"))
 	if got := step(t, s, tern.Key{Name: "^", Shift: true}).State.Model.SelectedUID; got != "par" {
 		t.Errorf("shift+^ selected %q, want par", got)
 	}

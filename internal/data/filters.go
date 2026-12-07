@@ -10,7 +10,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-// filtersFile is tern-kata's per-Project default filters: one table per Project UID, named filters.toml beside lanes.toml. An
+// filtersFile is tern-kata's per-Project default filters: one table per Project UID, named filters.toml beside views.toml. An
 // empty field is not written; Search text is never saved.
 //
 //	["01JABC..."]

@@ -134,13 +134,6 @@ func recurrenceChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 	return newChoices(control, labels, chosen), true
 }
 
-func lanesChoiceSet(m Model, name Field) (ChoiceSet, bool) {
-	if name != LanesShare {
-		return ChoiceSet{}, false
-	}
-	return newChoices(ControlTabs, []string{"This machine", "The Project"}, boolIndex(m.LanesForm.Share)), true
-}
-
 func workerChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 	if name != WorkerFieldTrust {
 		return ChoiceSet{}, false

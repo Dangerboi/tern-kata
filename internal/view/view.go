@@ -111,8 +111,8 @@ func Render(m model.Model, now time.Time) tern.View {
 func issues(m model.Model, now time.Time) tern.Element {
 	columns := m.VisibleColumns()
 	rows := m.VisibleRows()
-	lookups := rowLookups{lanes: m.LaneList(), badges: m.AgentBadges(), today: model.NewCalendarDay(m.Calendar.Date), width: listWidth(m), twoLine: twoLineRows(m)}
-	// A column is drawn only while some visible row has a value for it; Status is the Lane view's own Lane, so it is left out there.
+	lookups := rowLookups{badges: m.AgentBadges(), today: model.NewCalendarDay(m.Calendar.Date), width: listWidth(m), twoLine: twoLineRows(m)}
+	// A column is drawn only while some visible row has a value for it; Status is the Column view's own column, so it is left out there.
 	cols := listColumns{statusShown: !m.LaneViewShown(), id: 2, owner: ownerWidth}
 	owners := make([]string, len(rows))
 	names := make([]string, len(rows)) // each owner's name without a claim's expiry
@@ -183,13 +183,22 @@ func issues(m model.Model, now time.Time) tern.Element {
 	if m.Loading {
 		empty = model.Progress("Loading", "Issues")
 	}
+	if m.LaneViewShown() {
+		for _, column := range m.BoardColumns() {
+			if column.ID == m.Board.Column {
+				if more := doneMore(column); more != nil {
+					items = append(items, more)
+				}
+			}
+		}
+	}
 	list := ui.List{CommonWithoutMax: scrollerCommon("issues"), Max: fillMax, Selected: selected, Empty: ui.T(empty), Children: items}
 	children = append(children, listAndEmpty(list, m.Loading, listEmpty(m))...)
 	return panel(m, model.ColumnList, ui.Common{Key: "list", Grow: 1, Basis: ui.BasisFrac(0.4)}, "", children)
 }
 
-// listEmpty is the Issues list's empty state, for the Issues Page and the Board's Lane view: what is missing and how to get one.
-// The Board ignores the status filter, so the Lane view judges the filters without it and names an empty Lane, not the
+// listEmpty is the Issues list's empty state, for the Issues Page and the Board's Column view: what is missing and how to get one.
+// The Board ignores the status filter, so the Column view judges the filters without it and names an empty column, not the
 // Collection. A search alone says what it did not find; any other filter says to change or clear it.
 func listEmpty(m model.Model) ui.Empty {
 	filters := m.Filters
@@ -202,45 +211,40 @@ func listEmpty(m model.Model) ui.Empty {
 	case filters != (model.Filters{}):
 		return emptyState("No Issues match", "Change or clear the filters.", emptyButton(m, "clear-filters", model.ClearFilters, "Clear filters", false)...)
 	case m.LaneViewShown():
-		return emptyState("No cards", "This Lane is empty.")
+		return emptyState("No cards", "This column is empty.")
 	case m.Collection.IsProject():
 		return emptyState("No Issues", "Create the first one.", emptyButton(m, "new", model.NewIssue, "New Issue", true)...)
 	}
 	return emptyState("No Issues", "Pick another Project or view from the Menu.")
 }
 
-// laneHeader is the Lane view's switcher: one chip per Lane of the Board, in its order, with the Lane's card count. The shown
-// Lane's chip takes its Lane tone; a tap on another chip shows that Lane, as the keys do, so a phone with no keyboard reaches every
-// Lane. A Lane with no card has no tap, as the keys skip it. A custom-ordered shown Lane says so after the chips and offers Reset
-// order on the header's menus.
+// laneHeader is the Column view's switcher: one chip per column of the Board, in its order, with the column's card count. The
+// shown column's chip takes its column tone; a tap on another chip shows that column, as the keys do, so a phone with no keyboard
+// reaches every column. A column with no card has no tap, as the keys skip it.
 func laneHeader(m model.Model) tern.Element {
-	laneList := m.LaneList()
 	cells := ui.Nodes()
 	for i, column := range m.BoardColumns() {
 		key := laneKey(i)
 		text := column.Title + " " + strconv.Itoa(len(column.Cards))
-		if column.Lane == m.Board.Lane {
-			cells = append(cells, ui.Badge{Common: ui.Common{Key: key, Tone: laneTone(laneList, column.Lane), Role: LaneShownRole}, Text: text})
+		if column.Total > len(column.Cards) {
+			text += " of " + strconv.Itoa(column.Total)
+		}
+		if column.ID == m.Board.Column {
+			cells = append(cells, ui.Badge{Common: ui.Common{Key: key, Tone: columnTone(column.ID), Role: LaneShownRole}, Text: text})
 			continue
 		}
 		chip := ui.Badge{Common: ui.Common{Key: key, Tone: ui.ToneNeutral}, Text: text}
 		if len(column.Cards) > 0 {
-			chip.Actions = &ui.Actions{Click: ShowLaneClick(column.Lane)}
+			chip.Actions = &ui.Actions{Click: ShowLaneClick(column.ID)}
 		} else {
 			chip.Tone = ui.ToneMuted
 		}
 		cells = append(cells, chip)
 	}
-	common := ui.Common{Key: "lane"}
-	if m.LaneOrderCustom(m.Board.Lane) {
-		label, actions := laneOrderHead(m, m.Board.Lane)
-		cells = append(cells, label)
-		common.Actions = actions
-	}
-	return ui.Row{Common: common, Gap: ui.GapSM, Wrap: true, Children: cells}
+	return ui.Row{Common: ui.Common{Key: "lane"}, Gap: ui.GapSM, Wrap: true, Children: cells}
 }
 
-// LaneShownRole marks the chip of the Lane the Lane view shows.
+// LaneShownRole marks the chip of the column the Column view shows.
 const LaneShownRole = "tern-kata.lane-shown"
 
 func searchInput(m model.Model) tern.Element {
@@ -358,7 +362,7 @@ func factSpans(f model.Fact) []ui.Span {
 
 // contextLine is the muted line under the top bar. On the Issues Page it is permanent, so the list does not jump when a filter
 // toggles: the counts "5 open · 0 closed", then the filter chips (a muted field name, then its value) and a note naming where
-// they came from. Elsewhere, and in the Lane view, it shows only while a filter, a note or a search is active. A search chip is
+// they came from. Elsewhere, and in the Column view, it shows only while a filter, a note or a search is active. A search chip is
 // left out while the search input is open: the input already shows it.
 func contextLine(m model.Model) []tern.Element {
 	if m.OnJobs() || m.OnRuns() {
@@ -499,7 +503,6 @@ func stripeRole(i int) string {
 }
 
 type rowLookups struct {
-	lanes   []string
 	badges  model.AgentBadgeIndex
 	today   model.CalendarDay
 	width   int  // the list column's width in cells

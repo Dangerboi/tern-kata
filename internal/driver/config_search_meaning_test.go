@@ -21,7 +21,7 @@ func askedEmbeddings(cmds []model.Cmd) (model.LoadEmbeddingsStatus, bool) {
 }
 
 var embeddingsFilesFixture = []model.ConfigFile{
-	{Key: model.ConfigLanes, Title: "lanes.toml", Path: "/cfg/tern-kata/lanes.toml", Summary: "no lanes"},
+	{Key: model.ConfigFilters, Title: "filters.toml", Path: "/cfg/tern-kata/filters.toml", Summary: "no filters"},
 	{Key: model.ConfigDocbank, Title: "Docbank", Path: "/kata/config.toml", Summary: "not set up"},
 	{Key: model.ConfigKata, Title: "kata config.toml", Path: "/kata/config.toml", Summary: "read-only · 1 daemon"},
 }

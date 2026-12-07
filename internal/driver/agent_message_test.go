@@ -26,7 +26,7 @@ func messagePane(t *testing.T, request model.AttentionRequest, states []model.Ag
 	t.Helper()
 	s := attentionPane(t)
 	s.Model.AgentMapping = agents
-	s = answerAttention(t, step(t, s, key("6")), []model.AttentionRequest{request}, 0)
+	s = answerAttention(t, step(t, s, key("6")), []model.AttentionRequest{request})
 	if states != nil {
 		s = step(t, s, model.AgentStatesMsg{States: states}).State
 	}
@@ -174,7 +174,7 @@ func commentPane(t *testing.T, agents ...model.AgentEntry) driver.State {
 	s.Model.AgentMapping = agents
 	issue := &model.Issue{UID: "work-aa11", QualifiedID: "work#aa11", ProjectID: 7}
 	s = step(t, s, model.DetailLoaded{UID: "work-aa11", Selected: &model.IssueDetailData{Issue: issue, Comments: commentsOf("x1", namedComment, "x3")}}).State
-	s = answerAttention(t, step(t, s, key("6")), attentionRequestsNaming(t, "work", 7, "aa11", namedComment), 0)
+	s = answerAttention(t, step(t, s, key("6")), attentionRequestsNaming(t, "work", 7, "aa11", namedComment))
 	s = step(t, s, key("enter")).State
 	if m := s.Model; m.ActiveTab() != model.TabComments || detailRowKey(m) != namedComment {
 		t.Fatalf("tab %v row %q, want the Comments tab on %s", m.ActiveTab(), detailRowKey(m), namedComment)

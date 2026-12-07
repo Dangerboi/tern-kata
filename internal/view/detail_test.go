@@ -215,7 +215,7 @@ func TestDetailIsOneScrollContainerWithOneChild(t *testing.T) {
 	}
 }
 
-// The id is muted mono whatever the Issue's Lane or status: a Lane colour or a state colour on the id would be a second use of that colour on one surface.
+// The id is muted mono whatever the Issue's column or status: a column colour or a state colour on the id would be a second use of that colour on one surface.
 func TestDetailTitleShowsTheIDMutedThenTheTitleStrong(t *testing.T) {
 	readyForHuman := alpha
 	readyForHuman.Labels = []string{"ready-for-human"}
@@ -225,9 +225,9 @@ func TestDetailTitleShowsTheIDMutedThenTheTitleStrong(t *testing.T) {
 		name  string
 		issue model.Issue
 	}{
-		{"in a Lane", readyForHuman},
+		{"with a label", readyForHuman},
 		{"closed", closed},
-		{"no Lane", alpha},
+		{"no label", alpha},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			title := detailNodes(t, tt.issue)[view.DetailID+".viewport.content.heading.title"]
@@ -239,7 +239,7 @@ func TestDetailTitleShowsTheIDMutedThenTheTitleStrong(t *testing.T) {
 	}
 }
 
-func TestDetailOwnerIsPlainTextAndOnlyLaneLabelsTakeATone(t *testing.T) {
+func TestDetailOwnerIsPlainTextAndLabelsAreNeutral(t *testing.T) {
 	owner := "dana"
 	issue := alpha
 	issue.Owner = &owner
@@ -252,8 +252,8 @@ func TestDetailOwnerIsPlainTextAndOnlyLaneLabelsTakeATone(t *testing.T) {
 	if n := nodes[props+".facts.left.labels.v.label-bug"]; n.P["tone"] != "neutral" {
 		t.Errorf("label %v", n)
 	}
-	if n := nodes[props+".facts.left.labels.v.label-waiting"]; n.P["tone"] != "error" {
-		t.Errorf("Lane label %v", n)
+	if n := nodes[props+".facts.left.labels.v.label-waiting"]; n.P["tone"] != "neutral" {
+		t.Errorf("label %v", n)
 	}
 	n := detailNodes(t, alpha)[props+".facts.left.owner.v"]
 	if got := styled(n); text(n) != "unassigned" || len(got) != 1 || got[0][1] != "muted" {

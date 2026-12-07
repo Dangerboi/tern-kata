@@ -30,19 +30,18 @@ func seedPhrase(i, words int) string {
 	return strings.Join(picked, " ")
 }
 
-// seedSnapshot is a Project on kata holding n Issues shaped like a working one: most in a Lane, some with other labels, an
+// seedSnapshot is a Project on kata holding n Issues shaped like a working one: some labelled for review, some with other labels, an
 // owner or a priority, every tenth the parent of the nine after it. It returns the workspace and the read the Pane sends for
 // the Project's list.
 func seedSnapshot(b *testing.B, gateway *Gateway, n int) (string, model.ReadSnapshot) {
 	b.Helper()
 	workspace, p := project(b, gateway, "work")
-	lanes := model.DefaultLanes()
 	var parent string
 	for i := range n {
 		cmd := model.CreateIssueCmd{Workspace: workspace, Actor: "tester", ProjectID: p.ID, Key: fmt.Sprintf("seed-%d", i),
 			Title: fmt.Sprintf("%d %s", i, seedPhrase(i, 7)), Body: seedPhrase(i+n, 30)}
-		if i%5 != 0 {
-			cmd.Labels = append(cmd.Labels, lanes[i%len(lanes)])
+		if i%13 == 0 {
+			cmd.Labels = append(cmd.Labels, "needs-review")
 		}
 		if i%3 == 0 {
 			cmd.Labels = append(cmd.Labels, "bug")

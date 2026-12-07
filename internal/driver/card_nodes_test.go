@@ -144,18 +144,6 @@ func caretNode(t *testing.T, m model.Model) string {
 	return ""
 }
 
-// textOnCard is the text of the node of the card on top that draws a text starting with prefix, and whether one does.
-func textOnCard(t *testing.T, m model.Model, prefix string) (string, bool) {
-	t.Helper()
-	layer := cardLayerID(t, m)
-	for _, n := range wireNodes(t, view.Render(m, now)) {
-		if text := nodeTextOf(n); strings.HasPrefix(n.ID, layer+".") && n.P["tag"] == nil && !hasCursor(n) && strings.HasPrefix(text, prefix) {
-			return text, true
-		}
-	}
-	return "", false
-}
-
 // nodeTextOf is the text a node draws: its text, or its spans' text joined when it is drawn as spans.
 func nodeTextOf(n tern.WireNode) string {
 	if text, ok := n.P["text"].(string); ok {

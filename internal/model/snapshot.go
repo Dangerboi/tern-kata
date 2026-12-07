@@ -3,6 +3,8 @@ package model
 import (
 	"reflect"
 	"slices"
+
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // SnapshotQuery is what picks a snapshot: the Collection and filters, plus the selected Issue's detail riding along. View is the
@@ -18,6 +20,8 @@ type SnapshotQuery struct {
 	Text             *string
 	SelectedIssueUID *string
 	IncludeHistory   *bool
+	// ClosedLimit is how many closed Issues the Board asks the daemon to keep in the snapshot (0 leaves it to the daemon).
+	ClosedLimit int64
 }
 
 // The Collection snapshot is how the shown Collection is brought in line with the daemon: the first load, a Collection switch,
@@ -54,6 +58,8 @@ type Snapshot struct {
 	Links   []Link
 	Catalog []CatalogProject
 	Cursor  int64
+	// ClosedTotal is how many closed Issues match the read, sent when the read set a closed limit; nil when the daemon did not.
+	ClosedTotal *int64
 }
 
 // CatalogProject is one Project of the catalog; Stats is nil when the daemon sent none.
@@ -119,7 +125,10 @@ func CollectionQuery(c Collection, f Filters) SnapshotQuery {
 func (m Model) SnapshotQuery() SnapshotQuery {
 	q := CollectionQuery(m.Collection, m.Filters)
 	if m.OnBoard() {
-		q.Status = nil // the Board's own rule picks open and recently closed Issues; the status filter belongs to the Issues Page
+		q.Status = nil                                                                            // the Board shows every open Issue and pages the closed ones; the status filter belongs to the Issues Page
+		if kataversion.AtLeast(m.Daemon.Version, closedLimitFloor) && !m.searchNarrowsLocally() { // an unknown version is not sent a parameter an older daemon may refuse
+			q.ClosedLimit = int64(m.doneLimit())
+		}
 	}
 	if m.idMatch() != "" || m.Search.Meaning || m.rankedShown() {
 		q.Text = nil // an id search and a search by meaning do not filter by the words
@@ -177,6 +186,7 @@ func (m Model) RefreshRequest() int64 { return m.snapshotReads.Newest() }
 func collectionSwitched(m Model) (Model, []Cmd) {
 	m.Refreshing = false
 	m.IDSearch = IDSearch{}
+	m.Board.DoneLimit = 0
 	m = m.withoutRanked()
 	m.Search.Meaning, m.Search.Refused, m.Search.InitialRanked = false, false, RankedSearch{}
 	return snapshotChanged(m)
@@ -198,6 +208,9 @@ func snapshotLoaded(m Model, msg SnapshotLoaded) (Model, []Cmd) {
 		// The Collection does not list the Issue the id names, so the id does not count.
 		m.IDSearch.UID = ""
 		return snapshotChanged(m)
+	}
+	if m.moveAnswered && !owed {
+		m.Moving, m.moveAnswered = "", false
 	}
 	m.Loading = false
 	m.Err = nil
@@ -260,8 +273,7 @@ func snapshotLoaded(m Model, msg SnapshotLoaded) (Model, []Cmd) {
 		m, next = snapshotChanged(m)
 		cmds = append(cmds, next...)
 	}
-	m, prune := m.pruneOrders()
-	return m, append(cmds, prune...)
+	return m, cmds
 }
 
 func snapshotFailed(m Model, msg SnapshotFailed) (Model, []Cmd) {
@@ -269,6 +281,9 @@ func snapshotFailed(m Model, msg SnapshotFailed) (Model, []Cmd) {
 		return m, nil
 	}
 	m.Refreshing = false
+	if m.moveAnswered {
+		m.Moving, m.moveAnswered = "", false
+	}
 	if m.Loading {
 		m.Loading = false
 		m.Err = msg.Err
@@ -341,7 +356,7 @@ func (m Model) applyCollection(snapshot Snapshot) Model {
 			}
 		}
 		if m.pending != "" || (m.follow != nil && m.OnBoard()) {
-			return m // a ticket followed onto the Board is placed once the Lane list is in, whether or not the Board draws it
+			return m // a ticket followed onto the Board is placed by landFollow, whether or not the Board draws it
 		}
 	}
 	if m.Focus == ColumnDetail && m.OpenedIssueUID() != "" && m.SelectedUID == m.OpenedIssueUID() {

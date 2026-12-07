@@ -55,7 +55,7 @@ func wantEmpty(t *testing.T, what string, s driver.State, id, variant string, wo
 }
 
 func TestAttentionPageEmptyIsAnEmptyState(t *testing.T) {
-	wantEmpty(t, "attention", attentionPageWith(t, nil, 0), "main.columns.list.attention"+"-empty", "", "No requests", "Requests addressed to")
+	wantEmpty(t, "attention", attentionPageWith(t, nil), "main.columns.list.attention"+"-empty", "", "Nothing needs attention", "requests addressed to")
 }
 
 func TestRunsPageEmptyIsAnEmptyStateAndOffersEveryRunForAJob(t *testing.T) {

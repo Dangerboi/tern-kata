@@ -29,7 +29,6 @@ func configOpened(t *testing.T, s driver.State) driver.Output {
 }
 
 var configRowsFixture = []model.ConfigFile{
-	{Key: model.ConfigLanes, Title: "lanes.toml", Path: "/cfg/tern-kata/lanes.toml", Status: model.ConfigLoads, Summary: "2 Projects with a Lane list"},
 	{Key: model.ConfigFilters, Title: "filters.toml", Path: "/cfg/tern-kata/filters.toml", Summary: "No Project has a default filter"},
 	{Key: model.ConfigViews, Title: "views.toml", Path: "/cfg/tern-kata/views.toml", Status: model.ConfigBroken,
 		Err: "/cfg/tern-kata/views.toml: toml: line 3: expected value, found newline"},
@@ -75,17 +74,16 @@ func TestConfigPageBackReturnsToThePageShownBefore(t *testing.T) {
 
 func TestConfigPageListsEveryRowWithPathStatusAndSummaryAndTheSelectedRowsFullError(t *testing.T) {
 	s := configListed(t)
-	wantText(t, "the list", wireTextOf(t, s), "Config", "4", "/cfg/tern-kata",
-		"lanes.toml", "ok", "2 Projects with a Lane list",
+	wantText(t, "the list", wireTextOf(t, s), "Config", "3", "/cfg/tern-kata",
 		"filters.toml", "not created", "No Project has a default filter",
 		"views.toml", "broken", "kata config.toml", "/kata/config.toml", "read-only · 1 daemon · asks before quitting")
-	if text := wireTextOf(t, s); strings.Contains(text, "expected value, found newline") || strings.Contains(text, "/cfg/tern-kata/lanes.toml") {
+	if text := wireTextOf(t, s); strings.Contains(text, "expected value, found newline") || strings.Contains(text, "/cfg/tern-kata/filters.toml") {
 		t.Errorf("an error shows before its row is selected, or a path inside the folder is drawn again: %s", text)
 	}
-	moved := step(t, step(t, s, key("j")).State, key("j")).State
+	moved := step(t, s, key("j")).State
 	wantText(t, "the broken row selected", wireTextOf(t, moved), "/cfg/tern-kata/views.toml: toml: line 3: expected value, found newline")
-	if sel, total := moved.Model.Position(); sel != 3 || total != 4 {
-		t.Errorf("the cursor is at %d of %d, want 3 of 4", sel, total)
+	if sel, total := moved.Model.Position(); sel != 2 || total != 3 {
+		t.Errorf("the cursor is at %d of %d, want 2 of 3", sel, total)
 	}
 	if sel, _ := step(t, moved, key("g")).State.Model.Position(); sel != 1 {
 		t.Errorf("g moved to row %d, want the first", sel)

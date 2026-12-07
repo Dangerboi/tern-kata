@@ -35,6 +35,11 @@ func (g *Gateway) waitToast(ctx context.Context, cmd model.WaitToast) model.Toas
 	return model.ToastExpired(cmd)
 }
 
+func (g *Gateway) waitAttention(ctx context.Context, cmd model.WaitAttention) model.AttentionTick {
+	g.pause(ctx, model.AttentionCountEvery)
+	return model.AttentionTick(cmd)
+}
+
 func (g *Gateway) waitDocGuard(ctx context.Context, cmd model.WaitDocGuard) model.DocGuardExpired {
 	g.pause(ctx, model.DocGuardWindow)
 	return model.DocGuardExpired(cmd)

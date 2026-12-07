@@ -27,7 +27,6 @@ const (
 	UndoLabelAdd    UndoKind = "label.add"
 	UndoLabelRemove UndoKind = "label.remove"
 	UndoLinkAdd     UndoKind = "link.add"
-	UndoLaneMove    UndoKind = "lane.move"
 	UndoDates       UndoKind = "dates.set"
 	UndoDelete      UndoKind = "delete"
 )
@@ -68,13 +67,8 @@ type UndoEntry struct {
 	Link                     *UndoLink
 	// Peers are the other Issues the change moved the revision of (the far end of a link); nil for every other change
 	// and for a daemon older than kata v0.25.
-	Peers          []PeerRevision
-	Added, Removed []string
-	Labels         []string
-	Dates          []DateChange
-	// Partial says a Lane move found part of its change already made by someone else (a label it added was on, or one it removed was
-	// off), so the labels it left are not its alone and its undo reports a conflict.
-	Partial bool
+	Peers []PeerRevision
+	Dates []DateChange
 }
 
 type WriteRecord struct {
@@ -196,19 +190,23 @@ const (
 // with an inverse enter it when they complete; every other Cmd clears it, so a write added later does so by default.
 func undoBoundary(cmd Cmd) (string, bool) {
 	switch cmd := cmd.(type) {
-	case UICmd, LoadDetail, LoadLanes, SaveLanes, SaveLaneOrder, ShareLanes, SaveFilters, LoadSeen, SaveSeen, SaveAgentStates, LoadViews, SaveView, DeleteView, LoadWorkerPickers,
+	case UICmd, LoadDetail, SaveFilters, LoadSeen, SaveSeen, SaveAgentStates, LoadViews, SaveView, DeleteView, LoadWorkerPickers,
 		LoadJobWorkflows, LoadJobs, LoadRuns, ShowRun, LoadRecurTarget, LoadFieldLabels, LoadProject, ReadSnapshot, Subscribe,
 		WakeAt, OpenIssue, LookupSearchID, SearchByMeaning, LoadWorkflows, ReadWorkflowText, LoadWorker, LoadWorkerSetup, SaveWorkerSetup,
 		SaveWorkerEdit, StopWorker, SetWorkerSupervision, LoadLocalRun, RunJobNow, ResumeJob, ResumeLocalRun, AbandonLocalRun,
-		OpenRunSession, StartAgent, StartTeam, DriveTeams, PruneAgents, RefreshAgents, ReadAgentSessions, WaitAgentSessions, WaitToast, WaitDocGuard, FocusAgent, OpenAgent, SendAgentBack, SetAgentOpen, CloseAgent, StopAgent, HandOffAgent, InterruptAgent, ReadAgentIssue, ReadSweepComments, RaiseAgentAttention, ClearAgentAttention, ClearAgentAddress, CreateProject, BindProject, LookupDeleted, LoadDaemons, SwitchDaemon, SaveDaemonCmd, RemoveDaemonCmd, LoadConfigFiles, LoadDocbankProbe, LoadEmbeddingsStatus, TurnOnEmbeddings, LoadAttention, LoadAuthCapabilities, OpenAttachment,
+		OpenRunSession, StartAgent, StartTeam, DriveTeams, PruneAgents, RefreshAgents, ReadAgentSessions, WaitAgentSessions, WaitToast, WaitAttention, WaitDocGuard, FocusAgent, OpenAgent, SendAgentBack, SetAgentOpen, CloseAgent, StopAgent, HandOffAgent, InterruptAgent, ReadAgentIssue, ReadSweepComments, RaiseAgentAttention, ClearAgentAttention, ClearAgentAddress, CreateProject, BindProject, LookupDeleted, LoadDaemons, SwitchDaemon, SaveDaemonCmd, RemoveDaemonCmd, LoadConfigFiles, LoadDocbankProbe, LoadEmbeddingsStatus, TurnOnEmbeddings, LoadAttention, LoadAuthCapabilities, OpenAttachment,
 		LoadCredentials, LoadFederation, LoadFederationHubs, LoadFederationHubProjects, BrowseFederationHubs,
 		SaveAgentConfig, SwitchDocbank, RestartKataDaemon, CheckVersions, ShowWhatsNew,
 		LoadTeamKids, ResolveComment,
 		ForgetAgentRecord,
 		LoadRemoteAgents, ReadIssueWorktree, RemoveIssueWorktree,
 		SetTeamPaused,
-		CloseIssueCmd, ReopenIssueCmd, MoveIssueCmd, SetDatesCmd, DeleteIssueCmd, UndoChange:
+		CloseIssueCmd, ReopenIssueCmd, SetDatesCmd, DeleteIssueCmd, UndoChange:
 		return "", false
+	case MoveBoardCardCmd:
+		return "moving a Board card cannot be undone", true
+	case ClearAttention:
+		return "marking an Issue handled cannot be undone", true
 	case RestoreIssueCmd:
 		return "restoring an Issue cannot be undone", true
 	case MoveToProjectCmd:
@@ -264,8 +262,6 @@ func (m Model) recordWrite(msg Msg) Model {
 		record = msg.Record
 	case CloseResultMsg:
 		record = msg.Record
-	case MoveResultMsg:
-		record = msg.Record
 	case DatesResultMsg:
 		record = msg.Record
 	case DraftSaved:
@@ -312,8 +308,6 @@ func undoWords(k UndoKind) string {
 		return "label removal"
 	case UndoLinkAdd:
 		return "link addition"
-	case UndoLaneMove:
-		return "Lane move"
 	case UndoDates:
 		return "dates change"
 	case UndoDelete:

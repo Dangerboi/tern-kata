@@ -20,14 +20,14 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/envname"
 )
 
-// Dirs are the two folders the worker uses: Config holds worker.toml beside lanes.toml, State holds the lock, the
+// Dirs are the two folders the worker uses: Config holds worker.toml beside filters.toml, State holds the lock, the
 // control socket, the pins, cursors and run journals (ADR-0006, ADR-0010). Tests point both at temporary folders.
 type Dirs struct {
 	Config, State string
 }
 
 // ConfigDir is os.UserConfigDir()/tern-kata: the one rule for tern-kata's config folder, shared by worker.toml and the Pane's
-// lanes.toml and filters.toml. It needs no state folder. The Luau host half (host.luau) does not repeat it: it asks
+// filters.toml and views.toml. It needs no state folder. The Luau host half (host.luau) does not repeat it: it asks
 // `tern-kata worker supervised`.
 func ConfigDir() (string, error) {
 	config, err := os.UserConfigDir()

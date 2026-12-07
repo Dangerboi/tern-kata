@@ -291,3 +291,25 @@ func TestAnUndoAnsweredAfterTheHistoryWasClearedStillShowsAndReadsAgain(t *testi
 	}
 	t.Fatalf("cmds %#v, want the Issues read again", answered.Cmds)
 }
+
+func TestAMoveOnTheBoardClearsTheUndoHistoryAndUSaysSo(t *testing.T) {
+	s := boardPane(t, boardCard("a"), boardCard("b"))
+	entry := model.UndoEntry{Kind: model.UndoDates, UID: "b", ProjectID: 7, ShortID: "b", Actor: "tester", InstanceUID: "instance", Principal: "tester", Revision: 2}
+	s = feed(t, s, model.FieldWritten{UID: "b", Record: model.WriteRecord{Entry: &entry}}).State
+	if len(s.Model.Undo.Entries) != 1 {
+		t.Fatalf("history %+v, want the dates change", s.Model.Undo.Entries)
+	}
+	moved := step(t, s, key(">"))
+	if len(moveCmds(moved.Cmds)) != 1 {
+		t.Fatalf("> sent %#v, want one move", moved.Cmds)
+	}
+	out := pressU(t, moved.State)
+	if got := out.State.Model.Notice; got != "Nothing to undo: moving a Board card cannot be undone." {
+		t.Errorf("notice %q", got)
+	}
+	for _, cmd := range out.Cmds {
+		if _, ok := cmd.(model.UndoChange); ok {
+			t.Errorf("u undid %#v after a Board move", cmd)
+		}
+	}
+}

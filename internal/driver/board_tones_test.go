@@ -31,13 +31,10 @@ func spanStyle(t *testing.T, n tern.WireNode) string {
 	return style
 }
 
-func TestLaneHeadersTakeTheirOwnTonesAndCustomLanesCycleInTurn(t *testing.T) {
+func TestColumnHeadersTakeTheirOwnTones(t *testing.T) {
 	s := boardPane(t)
-	s = step(t, s, newestLanes{ProjectUID: "p", Lanes: []string{"needs-triage", "in-review", "ready-for-human", "qa", "blocked", "ship"}}).State
 	nodes := wireNodes(t, view.Render(s.Model, now))
-	// Default Lanes keep their own tone; the others cycle info, user, pending, warning, error by their place among them; No lane is muted, Done success.
-	want := []string{"muted", "warning", "info", "pending", "user", "pending", "warning", "success"}
-	for i, tone := range want {
+	for i, tone := range []string{"muted", "pending", "warning", "success"} {
 		head := node(t, nodes, fmt.Sprintf("%s.lane%d.head.title", view.BoardID, i))
 		if got := head.P["tone"]; got != tone {
 			t.Errorf("column %d header tone = %v, want %s", i, got, tone)
@@ -47,7 +44,7 @@ func TestLaneHeadersTakeTheirOwnTonesAndCustomLanesCycleInTurn(t *testing.T) {
 
 func TestCardPartsEachDrawInTheirTone(t *testing.T) {
 	open := ownedBy(boardCard("open", "needs-info", "ready-for-agent", "bug"), "ada")
-	done := closedAt("done", time.October, 7, "ready-for-human")
+	done := closedAt("done", time.October, 7)
 	s := boardPane(t, open, done)
 	s = step(t, s, model.SelectMsg{UID: "open"}).State
 	nodes := wireNodes(t, view.Render(s.Model, now))
@@ -62,8 +59,9 @@ func TestCardPartsEachDrawInTheirTone(t *testing.T) {
 	for _, c := range []struct {
 		uid, part, tone string
 	}{
-		{"open", "id.short", "user"},
+		{"open", "id.short", "pending"},
 		{"open", "labels.label-bug", "neutral"},
+		{"open", "labels.label-needs-info", "neutral"},
 		{"done", "id.short", "success"},
 	} {
 		if got := card(c.uid, c.part).P["tone"]; got != c.tone {
@@ -73,19 +71,11 @@ func TestCardPartsEachDrawInTheirTone(t *testing.T) {
 	if got := spanStyle(t, card("open", "title")); got != "" {
 		t.Errorf("an open card's title style = %q, want the normal text colour", got)
 	}
-	if got := spanStyle(t, card("open", "also")); got != "muted" {
-		t.Errorf("the also note style = %q, want muted", got)
-	}
 	if got := spanStyle(t, card("open", "facts.owner")); got != "" {
 		t.Errorf("the owner style = %q, want the normal text colour", got)
 	}
 	if got := spanStyle(t, card("done", "title")); got != "muted" {
 		t.Errorf("a Done card's title style = %q, want muted", got)
-	}
-	s = step(t, s, model.SelectMsg{UID: "done"}).State
-	nodes = wireNodes(t, view.Render(s.Model, now))
-	if got := spanStyle(t, card("done", "facts.reopen")); got != "muted" {
-		t.Errorf("the reopen fact style = %q, want muted", got)
 	}
 	if got := card("done", "").P["tone"]; got != "muted" {
 		t.Errorf("a Done card's ring tone = %v, want muted", got)

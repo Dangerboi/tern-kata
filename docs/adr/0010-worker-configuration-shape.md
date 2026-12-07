@@ -7,7 +7,7 @@ status: stable
 
 # The worker's config is one strict TOML file that names what it may serve and holds no secret values
 
-`worker.toml`, in tern-kata's user config folder beside `lanes.toml`, lists the Projects the worker serves and the local things jobs may name: checkouts, agent profiles, secret sources and limits. The worker reads it at start only; a change takes effect by restarting it ([ADR-0012](0012-worker-stop-and-config-by-restart.md)). Nothing in it is a credential, and nothing is written to it by the worker.
+`worker.toml`, in tern-kata's user config folder beside `filters.toml`, lists the Projects the worker serves and the local things jobs may name: checkouts, agent profiles, secret sources and limits. The worker reads it at start only; a change takes effect by restarting it ([ADR-0012](0012-worker-stop-and-config-by-restart.md)). Nothing in it is a credential, and nothing is written to it by the worker.
 
 herdr-kata's `config.toml` (configuration.md) maps one or more Kata projects to a Herdr session, checkouts, profiles and limits. Its shape carries over; its route and Herdr parts do not.
 
@@ -71,5 +71,5 @@ github-review = { file = "~/.config/tern-kata/github-review" }
 
 ## Consequences
 
-- The state folder is `$XDG_STATE_HOME/tern-kata`, else `~/.local/state/tern-kata`, beside the config folder `os.UserConfigDir()/tern-kata`. One rule (`worker.ConfigDir`) gives the config folder, shared by the worker and by the Pane's Lane list and filters files, and it needs no state folder. Both are overridable in tests.
+- The state folder is `$XDG_STATE_HOME/tern-kata`, else `~/.local/state/tern-kata`, beside the config folder `os.UserConfigDir()/tern-kata`. One rule (`worker.ConfigDir`) gives the config folder, shared by the worker and by the Pane's filters and views files, and it needs no state folder. Both are overridable in tests.
 - A user with Projects on two daemons runs one worker per daemon environment, as the Pane does today; federation stays out of scope.

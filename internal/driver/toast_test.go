@@ -63,8 +63,6 @@ func TestANoticeWithAKeyIsOneToastWhoseButtonDoesWhatTheKeyDoes(t *testing.T) {
 		{"delete", afterDelete, "Deleted #a.", "Undo", "u"},
 		{"w on a closed Issue", wOnClosed(t, agentPanes(t, closed)["list"], model.IssueWorktree{}), model.Refused("start", "an agent on #t1", model.Clause(model.ClosedIssueRefusal)), "Reopen", "r"},
 		{"w on a closed Issue in its detail", wOnClosed(t, agentPanes(t, closed)["detail"], model.IssueWorktree{}), model.Refused("start", "an agent on #t1", model.Clause(model.ClosedIssueRefusal)), "Reopen", "r"},
-		{"move on a closed card", step(t, boardPane(t, closedAt("d", 10, 5)), key(">")), "d is closed.", "Reopen", "r"},
-		{"move past the last Lane", step(t, boardPane(t, boardCard("a", "waiting")), key(">")), "a is in the last Lane.", "Close", "x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			nodes := toastNodes(t, *tc.raised.View)
@@ -91,8 +89,15 @@ func TestANoticeWithAKeyIsOneToastWhoseButtonDoesWhatTheKeyDoes(t *testing.T) {
 // A toast's button acts on the Issue the toast names, in the mode it was raised in: the selection or mode the Pane has moved to by
 // the tap does not change what it does.
 func TestAToastButtonIgnoresTheSelectionAndModeThePaneHasMovedTo(t *testing.T) {
-	raised := step(t, boardPane(t, closedAt("d", 10, 5), closedAt("e", 10, 4)), key(">"))
-	if raised.State.Model.SelectedUID != "d" {
+	asked := step(t, boardPane(t, closedAt("d", 10, 5), closedAt("e", 10, 4)), key("w"))
+	var ask model.ReadIssueWorktree
+	for _, c := range asked.Cmds {
+		if r, ok := c.(model.ReadIssueWorktree); ok {
+			ask = r
+		}
+	}
+	raised := step(t, asked.State, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "d", Worktree: model.IssueWorktree{}})
+	if raised.State.Model.SelectedUID != "d" || raised.State.Model.Toast == nil {
 		t.Fatalf("selected %q when the toast was raised, want d", raised.State.Model.SelectedUID)
 	}
 	act := view.ToastClick(raised.State.Model.Toast.Seq)
@@ -151,8 +156,8 @@ func TestTheUndoToastUndoesOnlyItsOwnDelete(t *testing.T) {
 	if got := undid(step(t, raised.State, click("", act)).Cmds); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("the tap undid %v, want a", got)
 	}
-	moved := model.UndoEntry{Kind: model.UndoLaneMove, UID: "b", ProjectID: 7, ShortID: "b"}
-	later := step(t, raised.State, model.MoveResultMsg{UID: "b", Record: model.WriteRecord{Entry: &moved}}).State
+	moved := model.UndoEntry{Kind: model.UndoPriority, UID: "b", ProjectID: 7, ShortID: "b"}
+	later := step(t, raised.State, model.FieldWritten{UID: "b", Record: model.WriteRecord{Entry: &moved}}).State
 	if e := later.Model.Undo.Entries; len(e) != 2 || e[1].UID != "b" {
 		t.Fatalf("undo entries %+v, want the move of b on top of the delete", e)
 	}

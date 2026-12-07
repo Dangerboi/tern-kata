@@ -1,7 +1,9 @@
 package driver_test
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,17 +14,40 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/view"
 )
 
-// attentionRequest is a request for dana on an Issue of a Project, read through the same slot reader the gateway uses.
+// attentionRequest is a request for dana on an Issue of a Project, read through the same slot reader the gateway uses and
+// carrying the reason the attention rules derive from it.
 func attentionRequest(t *testing.T, projectID int64, project, short, title, value string, minutesAgo int) model.AttentionRequest {
 	t.Helper()
-	slot, err := model.ReadNotificationSlot(model.NotificationKey("dana"), value)
+	key := model.NotificationKey("dana")
+	slot, err := model.ReadNotificationSlot(key, value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return model.AttentionRequest{
-		IssueUID: project + "-" + short, ProjectID: projectID, ProjectName: project, ShortID: short, Title: title,
-		Updated: now.Add(-time.Duration(minutesAgo) * time.Minute), Slot: slot,
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(value), &stored); err != nil {
+		t.Fatal(err)
 	}
+	request := model.AttentionRequest{
+		IssueUID: project + "-" + short, ProjectID: projectID, ProjectName: project, ShortID: short, Title: title,
+		Updated: now.Add(-time.Duration(minutesAgo) * time.Minute), Group: model.AttentionRequestKind, Slot: slot,
+		Revision: 3, Metadata: map[string]any{key: stored},
+	}
+	request.Reasons = model.AttentionReasons(request.Issue(), &model.AttentionViewer{Actor: "dana", Inbox: "dana"})
+	if len(request.Reasons) != 1 {
+		t.Fatalf("the fixture %s has reasons %+v, want one request", short, request.Reasons)
+	}
+	return request
+}
+
+// attentionStuck is an Issue an agent stopped on, in the Stuck group.
+func attentionStuck(project, short, title, message string, minutesAgo int) model.AttentionRequest {
+	request := model.AttentionRequest{
+		IssueUID: project + "-" + short, ProjectID: 7, ProjectName: project, ShortID: short, Title: title,
+		Updated: now.Add(-time.Duration(minutesAgo) * time.Minute), Group: model.AttentionStuck, Revision: 4,
+		Metadata: map[string]any{"work.attention": "stuck", "work.attention_msg": message},
+	}
+	request.Reasons = model.AttentionReasons(request.Issue(), &model.AttentionViewer{Actor: "dana", Inbox: "dana"})
+	return request
 }
 
 // attentionRequests are three requests newest first, the second of them in another Project than the Pane's.
@@ -30,7 +55,7 @@ func attentionRequests(t *testing.T) []model.AttentionRequest {
 	return []model.AttentionRequest{
 		attentionRequest(t, 7, "work", "aa11", "Deploy the fix", `{"from":"bob","message":"Please deploy today\nsecond line of the message"}`, 5),
 		attentionRequest(t, 8, "other", "bb22", "Review the schema", `{"from":"pip","teammate":"scout","message":"Is this right?","re":"01JABCDEFGHJKMNPQRSTVWXYZ0"}`, 20),
-		attentionRequest(t, 7, "work", "cc33", "Release notes", `{"from":"worker","message":"Run held: needs the owner","kind":"reply","broadcast":true}`, 60),
+		attentionRequest(t, 7, "work", "cc33", "Release notes", `{"from":"worker","message":"Run held: needs the owner","broadcast":true}`, 60),
 	}
 }
 
@@ -52,19 +77,19 @@ func askedAttention(cmds []model.Cmd) (model.LoadAttention, bool) {
 	return model.LoadAttention{}, false
 }
 
-func answerAttention(t *testing.T, out driver.Output, requests []model.AttentionRequest, skipped int) driver.State {
+func answerAttention(t *testing.T, out driver.Output, requests []model.AttentionRequest) driver.State {
 	t.Helper()
 	load, ok := askedAttention(out.Cmds)
 	if !ok {
 		t.Fatalf("no attention read asked for: %#v", out.Cmds)
 	}
-	return step(t, out.State, model.AttentionLoaded{Request: load.Request, Requests: requests, Skipped: skipped}).State
+	return step(t, out.State, model.AttentionLoaded{Request: load.Request, Requests: requests}).State
 }
 
 // attentionPageWith is the Pane on the Attention Page with the read answered.
-func attentionPageWith(t *testing.T, requests []model.AttentionRequest, skipped int) driver.State {
+func attentionPageWith(t *testing.T, requests []model.AttentionRequest) driver.State {
 	t.Helper()
-	return answerAttention(t, step(t, attentionPane(t), key("6")), requests, skipped)
+	return answerAttention(t, step(t, attentionPane(t), key("6")), requests)
 }
 
 func attentionCardText(t *testing.T, s driver.State, uid string) string {
@@ -113,40 +138,37 @@ func TestAttentionPageReadsTheInboxUserInsteadOfTheActor(t *testing.T) {
 	}
 }
 
-func TestAttentionPageListsRequestsNewestFirstWithTheirSenderTagHandleAndFirstLine(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+func TestAttentionPageListsRequestsWithTheirSenderCommentHandleAndFirstLine(t *testing.T) {
+	s := attentionPageWith(t, attentionRequests(t))
 
 	wantText(t, "work request", attentionCardText(t, s, "work-aa11"), "work#aa11", "Deploy the fix", "bob", "5m ago", "Please deploy today")
 	if strings.Contains(attentionCardText(t, s, "other-bb22"), "second line") {
 		t.Error("a row that is not selected draws more than the message's first line")
 	}
 	wantText(t, "other Project's request", attentionCardText(t, s, "other-bb22"), "other#bb22", "Review the schema", "pip/scout", "on a comment", "Is this right?")
-	wantText(t, "reply notice", attentionCardText(t, s, "work-cc33"), "work#cc33", "worker", "reply", "broadcast", "Run held: needs the owner")
+	wantText(t, "broadcast request", attentionCardText(t, s, "work-cc33"), "work#cc33", "worker", "Run held: needs the owner")
 
 	text := wireTextOf(t, s)
 	first, second, third := strings.Index(text, "work#aa11"), strings.Index(text, "other#bb22"), strings.Index(text, "work#cc33")
 	if !(first >= 0 && first < second && second < third) {
-		t.Errorf("drawn order at %d, %d, %d; want newest first", first, second, third)
+		t.Errorf("drawn order at %d, %d, %d; want the listed order", first, second, third)
 	}
 	if got := s.Model.Attention.Selected; got != "work-aa11" {
 		t.Errorf("selected %q, want the first request", got)
 	}
 }
 
-func TestAttentionPageSelectedRowShowsTheWholeMessageAndTheHeaderCountsRequestsAndSkipped(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 2)
+func TestAttentionPageSelectedRowShowsTheWholeMessageAndTheHeaderCountsTheIssues(t *testing.T) {
+	s := attentionPageWith(t, attentionRequests(t))
 	wantText(t, "selected row", attentionCardText(t, s, "work-aa11"), "Please deploy today", "second line of the message")
-	wantText(t, "page", wireTextOf(t, s), "Attention", "3", "for dana · 2 unreadable")
+	wantText(t, "page", wireTextOf(t, s), "Attention", "3", "for dana")
 
-	one := attentionPageWith(t, attentionRequests(t)[:1], 0)
+	one := attentionPageWith(t, attentionRequests(t)[:1])
 	wantText(t, "page", wireTextOf(t, one), "Attention", "1", "for dana")
-	if strings.Contains(wireTextOf(t, one), "unreadable") {
-		t.Error("the header names unreadable slots when none were unreadable")
-	}
 }
 
 func TestAttentionPageMovesTheSelectionWithTheArrowKeys(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	s = feed(t, s, key("down"), key("down"), key("down")).State
 	if got := s.Model.Attention.Selected; got != "work-cc33" {
 		t.Fatalf("selected %q after moving down past the end, want the last request", got)
@@ -162,12 +184,12 @@ func TestAttentionPageMovesTheSelectionWithTheArrowKeys(t *testing.T) {
 }
 
 func TestAttentionPageSaysWhenNoRequestWaits(t *testing.T) {
-	s := attentionPageWith(t, nil, 0)
-	wantText(t, "empty Page", wireTextOf(t, s), "No requests", "Requests addressed to dana appear here.", "Attention", "0", "for dana")
+	s := attentionPageWith(t, nil)
+	wantText(t, "empty Page", wireTextOf(t, s), "Nothing needs attention", "requests addressed to dana", "Attention", "0", "for dana")
 }
 
 func TestAttentionPageFailedReadShowsKatasErrorAndKeepsTheRows(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	out := step(t, s, key("ctrl+r"))
 	load, ok := askedAttention(out.Cmds)
 	if !ok {
@@ -175,11 +197,11 @@ func TestAttentionPageFailedReadShowsKatasErrorAndKeepsTheRows(t *testing.T) {
 	}
 	failed := step(t, out.State, model.AttentionLoaded{Request: load.Request, Err: errors.New("the daemon hiccuped")}).State
 	text := wireTextOf(t, failed)
-	wantText(t, "failed Page", text, "Cannot read the requests: the daemon hiccuped.", "work#aa11", "other#bb22", "work#cc33", "for dana")
+	wantText(t, "failed Page", text, "Cannot read the Issues: the daemon hiccuped.", "work#aa11", "other#bb22", "work#cc33", "for dana")
 
 	again := step(t, failed, key("ctrl+r"))
-	recovered := answerAttention(t, again, attentionRequests(t)[:1], 0)
-	if strings.Contains(wireTextOf(t, recovered), "Cannot read the requests") {
+	recovered := answerAttention(t, again, attentionRequests(t)[:1])
+	if strings.Contains(wireTextOf(t, recovered), "Cannot read the Issues") {
 		t.Error("the error line stays after a good read")
 	}
 
@@ -190,8 +212,8 @@ func TestAttentionPageFailedReadShowsKatasErrorAndKeepsTheRows(t *testing.T) {
 		t.Fatalf("no attention read asked for: %#v", opened.Cmds)
 	}
 	first := step(t, opened.State, model.AttentionLoaded{Request: read.Request, Err: errors.New("no daemon")}).State
-	wantText(t, "first read failed", wireTextOf(t, first), "Cannot read the requests: no daemon.")
-	if strings.Contains(wireTextOf(t, first), "No requests") {
+	wantText(t, "first read failed", wireTextOf(t, first), "Cannot read the Issues: no daemon.")
+	if strings.Contains(wireTextOf(t, first), "Nothing needs attention") {
 		t.Error("a failed first read is drawn as an empty inbox")
 	}
 }
@@ -209,7 +231,7 @@ func TestAttentionPageRefusedAddressShowsTheReasonAndReadsNothing(t *testing.T) 
 			t.Errorf("%s: a read was asked for", name)
 		}
 		wantText(t, name, wireTextOf(t, out.State), "Cannot read your inbox:")
-		if strings.Contains(wireTextOf(t, out.State), "No requests") || strings.Contains(wireTextOf(t, out.State), "for dana") {
+		if strings.Contains(wireTextOf(t, out.State), "Nothing needs attention") || strings.Contains(wireTextOf(t, out.State), "for dana") {
 			t.Errorf("%s: the Page draws a header or an empty inbox", name)
 		}
 		if _, asked := askedAttention(step(t, out.State, key("ctrl+r")).Cmds); asked {
@@ -219,12 +241,12 @@ func TestAttentionPageRefusedAddressShowsTheReasonAndReadsNothing(t *testing.T) 
 }
 
 func TestAttentionPageKeepsTheSelectionByIssueAcrossReads(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	s = step(t, s, key("down")).State // other-bb22
 
 	// A newer request arrives on top: the same Issue stays selected at its new row.
 	newest := attentionRequest(t, 7, "work", "dd44", "Fresh", `{"from":"erin","message":"new"}`, 1)
-	s = answerAttention(t, step(t, s, key("ctrl+r")), append([]model.AttentionRequest{newest}, attentionRequests(t)...), 0)
+	s = answerAttention(t, step(t, s, key("ctrl+r")), append([]model.AttentionRequest{newest}, attentionRequests(t)...))
 	if got := s.Model.Attention.Selected; got != "other-bb22" {
 		t.Fatalf("selected %q after a read with a new first row, want other-bb22", got)
 	}
@@ -233,7 +255,7 @@ func TestAttentionPageKeepsTheSelectionByIssueAcrossReads(t *testing.T) {
 	}
 
 	// When the selected request is gone, the row now at its place is selected.
-	s = answerAttention(t, step(t, s, key("ctrl+r")), []model.AttentionRequest{newest, attentionRequests(t)[0], attentionRequests(t)[2]}, 0)
+	s = answerAttention(t, step(t, s, key("ctrl+r")), []model.AttentionRequest{newest, attentionRequests(t)[0], attentionRequests(t)[2]})
 	if got := s.Model.Attention.Selected; got != "work-cc33" {
 		t.Errorf("selected %q after its request cleared, want the one now at its row", got)
 	}
@@ -271,7 +293,7 @@ func TestEveryAttentionReadGoesThroughOneInFlightAndOneFollowUp(t *testing.T) {
 }
 
 func TestAClearAnsweredWhileAReadIsOutWaitsForItAndReadsOnce(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	asked := step(t, s, key("ctrl+r"))
 	read, _ := askedAttention(asked.Cmds)
 	cleared := step(t, step(t, asked.State, key("c")).State, model.AttentionCleared{UID: "work-aa11"})
@@ -285,7 +307,7 @@ func TestAClearAnsweredWhileAReadIsOutWaitsForItAndReadsOnce(t *testing.T) {
 }
 
 func TestEnterOnARequestOpensItsIssueOnTheIssuesPageWithTheDetailFocused(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	out := step(t, s, key("enter"))
 	m := out.State.Model
 	if m.Page != model.PageIssues || m.SelectedUID != "work-aa11" || m.Focus != model.ColumnDetail || m.DetailHidden() {
@@ -294,7 +316,7 @@ func TestEnterOnARequestOpensItsIssueOnTheIssuesPageWithTheDetailFocused(t *test
 }
 
 func TestEnterOnARequestOfAnotherProjectOpensItsIssueThere(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	s = step(t, s, key("down")).State
 	out := step(t, s, key("enter"))
 	m := out.State.Model
@@ -310,14 +332,14 @@ func TestEnterOnARequestOfAnotherProjectOpensItsIssueThere(t *testing.T) {
 }
 
 func TestEnterOnAnEmptyAttentionPageDoesNothing(t *testing.T) {
-	s := attentionPageWith(t, nil, 0)
+	s := attentionPageWith(t, nil)
 	if m := step(t, s, key("enter")).State.Model; m.Page != model.PageAttention {
 		t.Fatalf("enter left the Attention Page for page %v", m.Page)
 	}
 }
 
 func TestSixReturnsToTheAttentionPageAsItWas(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 2)
+	s := attentionPageWith(t, attentionRequests(t))
 	s = feed(t, s, key("down"), key("1")).State
 	if s.Model.Page != model.PageIssues {
 		t.Fatalf("page %v, want the Issues Page", s.Model.Page)
@@ -325,21 +347,21 @@ func TestSixReturnsToTheAttentionPageAsItWas(t *testing.T) {
 	// Neither a change of Project Collection nor the Page's absence empties it.
 	s.Model.Collection = model.ProjectCollection("p2", "other")
 	back := step(t, s, key("6"))
-	if got := back.State.Model.Attention; got.Selected != "other-bb22" || len(got.Requests) != 3 || got.Skipped != 2 {
-		t.Fatalf("state on return %+v, want the requests, the skip count and the selection kept", got)
+	if got := back.State.Model.Attention; got.Selected != "other-bb22" || len(got.Requests) != 3 {
+		t.Fatalf("state on return %+v, want the requests and the selection kept", got)
 	}
-	wantText(t, "returned Page", wireTextOf(t, back.State), "for dana · 2 unreadable", "other#bb22")
+	wantText(t, "returned Page", wireTextOf(t, back.State), "for dana", "other#bb22")
 	if _, ok := askedAttention(back.Cmds); !ok {
 		t.Error("returning to the Page reads no fresh requests")
 	}
-	done := answerAttention(t, back, attentionRequests(t), 0)
+	done := answerAttention(t, back, attentionRequests(t))
 	if done.Model.Attention.Selected != "other-bb22" {
 		t.Errorf("selected %q after the read, want other-bb22", done.Model.Attention.Selected)
 	}
 }
 
 func TestClickingARequestSelectsIt(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	out := step(t, s, click(view.AttentionListID+".work-cc33", view.AttentionClick("work-cc33")))
 	if got := out.State.Model.Attention.Selected; got != "work-cc33" {
 		t.Fatalf("selected %q after the click", got)
@@ -347,7 +369,7 @@ func TestClickingARequestSelectsIt(t *testing.T) {
 }
 
 func TestAttentionPageEscOpensTheMenuAndPAndIKeepWorking(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	if got := step(t, s, key("escape")).State.Model; !got.Picker.Open {
 		t.Error("esc on the Attention Page left the Menu closed")
 	}
@@ -368,7 +390,7 @@ func TestAttentionPageHelpSheetListsItsKeys(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"Go to the next request", "Go to the previous request", "Open the request's Issue", "Clear the request", "Read the requests again"} {
+	for _, want := range []string{"Go to the next request", "Go to the previous request", "Open the request's Issue", "Mark the Issue handled", "Read the requests again"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("the Attention help group lacks %q: %v", want, lines)
 		}
@@ -385,17 +407,15 @@ func askedClear(cmds []model.Cmd) []model.ClearAttention {
 	return clears
 }
 
-func TestCSendsOneGuardedClearAndKeysOnTheRowWaitUntilItIsAnswered(t *testing.T) {
+func TestCSendsOneGuardedMarkHandledAndKeysOnTheRowWaitUntilItIsAnswered(t *testing.T) {
 	requests := attentionRequests(t)
-	s := attentionPageWith(t, requests, 0)
+	s := attentionPageWith(t, requests)
 	out := step(t, s, key("c"))
 	clears := askedClear(out.Cmds)
-	want := model.ClearAttention{Workspace: "/repo", ProjectID: 7, UID: "work-aa11", Key: model.NotificationKey("dana"), Seen: requests[0].Slot.Raw, Actor: "dana"}
-	if len(clears) != 1 || clears[0] != want {
-		t.Fatalf("cmds %#v, want exactly the guarded clear %+v", out.Cmds, want)
-	}
-	if want.Seen == "" {
-		t.Fatal("the guard holds no value")
+	want := model.ClearAttention{Workspace: "/repo", ProjectID: 7, UID: "work-aa11", Revision: 3, Actor: "dana",
+		Plan: model.BoardMovePlan{Metadata: map[string]any{model.NotificationKey("dana"): nil}}}
+	if len(clears) != 1 || !reflect.DeepEqual(clears[0], want) {
+		t.Fatalf("cmds %#v, want exactly the guarded plan %+v", out.Cmds, want)
 	}
 
 	// A second c or an Enter on the row waits.
@@ -414,8 +434,8 @@ func TestCSendsOneGuardedClearAndKeysOnTheRowWaitUntilItIsAnswered(t *testing.T)
 	}
 }
 
-func TestAClearedRequestLeavesTheListAndThePageReadsAgain(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+func TestAMarkedHandledIssueLeavesTheListAndThePageReadsAgain(t *testing.T) {
+	s := attentionPageWith(t, attentionRequests(t))
 	cleared := step(t, step(t, s, key("c")).State, model.AttentionCleared{UID: "work-aa11"})
 	m := cleared.State.Model
 	if len(m.Attention.Requests) != 2 || m.Attention.Selected != "other-bb22" {
@@ -429,14 +449,14 @@ func TestAClearedRequestLeavesTheListAndThePageReadsAgain(t *testing.T) {
 		t.Error("no read asked for to confirm the clear")
 	}
 	// The row is free again if the same request comes back.
-	back := answerAttention(t, cleared, attentionRequests(t), 0)
+	back := answerAttention(t, cleared, attentionRequests(t))
 	if len(askedClear(step(t, back, key("c")).Cmds)) != 1 {
 		t.Error("c waits after the clear was answered")
 	}
 }
 
 func TestAClearThatFindsTheRequestChangedSaysSoAndReadsAgain(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	out := step(t, step(t, s, key("c")).State, model.AttentionCleared{UID: "work-aa11", Changed: true})
 	m := out.State.Model
 	if m.Notice != model.AttentionChangedNotice {
@@ -445,19 +465,19 @@ func TestAClearThatFindsTheRequestChangedSaysSoAndReadsAgain(t *testing.T) {
 	if len(m.Attention.Requests) != 3 {
 		t.Errorf("%d requests, want the row kept until the read shows the new value", len(m.Attention.Requests))
 	}
-	wantText(t, "page", wireTextOf(t, out.State), "Cannot clear the request: it changed meanwhile.")
+	wantText(t, "page", wireTextOf(t, out.State), model.AttentionChangedNotice)
 	if _, ok := askedAttention(out.Cmds); !ok {
 		t.Error("no reload asked for")
 	}
 	fresh := attentionRequest(t, 7, "work", "aa11", "Deploy the fix", `{"from":"bob","message":"The new ask"}`, 1)
-	done := answerAttention(t, out, append([]model.AttentionRequest{fresh}, attentionRequests(t)[1:]...), 0)
+	done := answerAttention(t, out, append([]model.AttentionRequest{fresh}, attentionRequests(t)[1:]...))
 	wantText(t, "reloaded row", attentionCardText(t, done, "work-aa11"), "The new ask")
 }
 
 func TestAClearThatFailsShowsTheDaemonsErrorAndKeepsTheRow(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t), 0)
+	s := attentionPageWith(t, attentionRequests(t))
 	out := step(t, step(t, s, key("c")).State, model.AttentionCleared{UID: "work-aa11", Err: errors.New("the daemon refused")})
-	if out.State.Model.Notice != "Cannot clear the request: the daemon refused." || len(out.State.Model.Attention.Requests) != 3 {
+	if out.State.Model.Notice != "Cannot mark it handled: the daemon refused." || len(out.State.Model.Attention.Requests) != 3 {
 		t.Fatalf("notice %q, %d requests", out.State.Model.Notice, len(out.State.Model.Attention.Requests))
 	}
 	if len(askedClear(step(t, out.State, key("c")).Cmds)) != 1 {
@@ -466,7 +486,7 @@ func TestAClearThatFailsShowsTheDaemonsErrorAndKeepsTheRow(t *testing.T) {
 }
 
 func TestCOnAnEmptyAttentionPageSendsNothing(t *testing.T) {
-	if len(askedClear(step(t, attentionPageWith(t, nil, 0), key("c")).Cmds)) != 0 {
+	if len(askedClear(step(t, attentionPageWith(t, nil), key("c")).Cmds)) != 0 {
 		t.Error("c sent a clear with no request")
 	}
 }
@@ -504,7 +524,7 @@ func TestTheAttentionReadIsAskedWhenTheStreamOpensAndTheCountShowsOnAnyPage(t *t
 	if out.State.Model.Page != model.PageIssues {
 		t.Fatalf("page %v, want the Issues Page", out.State.Model.Page)
 	}
-	done := answerAttention(t, out, attentionRequests(t), 0)
+	done := answerAttention(t, out, attentionRequests(t))
 	if text := attentionEntryText(t, done); !strings.Contains(text, `"t":" Attention"`) || !strings.Contains(text, `"text":"3"`) {
 		t.Errorf("Page bar entry %s, want Attention with a 3 badge from the Issues Page", text)
 	}
@@ -519,20 +539,21 @@ func TestTheAttentionReadIsAskedWhenTheStreamOpensAndTheCountShowsOnAnyPage(t *t
 }
 
 func TestThePageBarEntryIsPlainAtZeroAndFollowsEachGoodRead(t *testing.T) {
-	s := answerAttention(t, step(t, attentionPane(t), model.StreamOpened{Generation: attentionPane(t).Model.StreamGeneration}), attentionRequests(t), 0)
+	s := answerAttention(t, step(t, attentionPane(t), model.StreamOpened{Generation: attentionPane(t).Model.StreamGeneration}), attentionRequests(t))
 	out := step(t, s, attentionEvent(s, "issue.metadata_updated"))
-	s = answerAttention(t, out, attentionRequests(t)[:1], 0)
+	s = answerAttention(t, out, attentionRequests(t)[:1])
 	if text := attentionEntryText(t, s); !strings.Contains(text, `"t":" Attention"`) || !strings.Contains(text, `"text":"1"`) {
 		t.Fatalf("Page bar entry %s, want Attention with a 1 badge", text)
 	}
-	s = answerAttention(t, step(t, s, attentionEvent(s, "issue.updated")), nil, 0)
+	s = step(t, s, model.AttentionTick{Seq: 1}).State // the pause after the hidden count read has ended
+	s = answerAttention(t, step(t, s, attentionEvent(s, "issue.updated")), nil)
 	if text := attentionEntryText(t, s); !strings.Contains(text, `"t":" Attention"`) || strings.Contains(text, `"text":`) {
 		t.Fatalf("Page bar entry %s, want plain Attention and no badge at zero", text)
 	}
 }
 
 func TestAFailedReadKeepsThePageBarCount(t *testing.T) {
-	s := answerAttention(t, step(t, attentionPane(t), model.StreamOpened{Generation: attentionPane(t).Model.StreamGeneration}), attentionRequests(t), 0)
+	s := answerAttention(t, step(t, attentionPane(t), model.StreamOpened{Generation: attentionPane(t).Model.StreamGeneration}), attentionRequests(t))
 	out := step(t, s, attentionEvent(s, "project.updated"))
 	load, ok := askedAttention(out.Cmds)
 	if !ok {
@@ -564,20 +585,37 @@ func TestABurstOfEventsCostsOneReadInFlightAndOneAfterIt(t *testing.T) {
 		}
 	}
 
+	// While the Page is hidden the count reads at most once per pause: the events meanwhile cost one trailing read after it.
 	answered := step(t, state, model.AttentionLoaded{Request: load.Request, Requests: attentionRequests(t)})
-	if countedReads(answered.Cmds) != 1 {
-		t.Fatalf("answer asked for %d reads, want the one follow-up", countedReads(answered.Cmds))
+	if countedReads(answered.Cmds) != 0 {
+		t.Fatalf("answer asked for %d reads, want none before the pause ends", countedReads(answered.Cmds))
 	}
-	followUp, _ := askedAttention(answered.Cmds)
-	if followUp.Request == load.Request {
-		t.Fatal("the follow-up repeats the first request number")
+	tick := step(t, answered.State, model.AttentionTick{Seq: 1})
+	followUp, ok := askedAttention(tick.Cmds)
+	if !ok || followUp.Request == load.Request || countedReads(tick.Cmds) != 1 {
+		t.Fatalf("the pause's end asked %#v, want one trailing read", tick.Cmds)
 	}
-	last := step(t, answered.State, model.AttentionLoaded{Request: followUp.Request, Requests: attentionRequests(t)[:2]})
+	if again := step(t, tick.State, model.AttentionTick{Seq: 1}); countedReads(again.Cmds) != 0 {
+		t.Errorf("a repeated tick asked for %#v", again.Cmds)
+	}
+	last := step(t, tick.State, model.AttentionLoaded{Request: followUp.Request, Requests: attentionRequests(t)[:2]})
 	if countedReads(last.Cmds) != 0 {
-		t.Fatalf("the follow-up's answer asked for more: %#v", last.Cmds)
+		t.Fatalf("the trailing read's answer asked for more: %#v", last.Cmds)
 	}
 	if len(last.State.Model.Attention.Requests) != 2 {
-		t.Errorf("requests %d, want the follow-up's two", len(last.State.Model.Attention.Requests))
+		t.Errorf("requests %d, want the trailing read's two", len(last.State.Model.Attention.Requests))
+	}
+}
+
+func TestEventsOnTheShownAttentionPageReadEveryTime(t *testing.T) {
+	s := attentionPageWith(t, attentionRequests(t))
+	for i := range 3 {
+		out := step(t, s, attentionEvent(s, "issue.updated"))
+		load, ok := askedAttention(out.Cmds)
+		if !ok {
+			t.Fatalf("event %d on the shown Page asked for no read", i)
+		}
+		s = step(t, out.State, model.AttentionLoaded{Request: load.Request, Requests: attentionRequests(t)}).State
 	}
 }
 
@@ -647,7 +685,7 @@ func attentionRequestsNaming(t *testing.T, project string, id int64, short, re s
 }
 
 func TestEnterOnARequestNamingACommentOpensTheCommentsTabOnThatComment(t *testing.T) {
-	s := attentionPageWith(t, attentionRequestsNaming(t, "work", 7, "aa11", namedComment), 0)
+	s := attentionPageWith(t, attentionRequestsNaming(t, "work", 7, "aa11", namedComment))
 	out := step(t, s, key("enter"))
 	s = step(t, out.State, model.DetailLoaded{UID: "work-aa11", Selected: &model.IssueDetailData{Issue: &model.Issue{UID: "work-aa11"}, Comments: commentsOf("x1", namedComment, "x3")}}).State
 	m := s.Model
@@ -669,7 +707,7 @@ func TestEnterOnARequestNamingACommentOpensTheCommentsTabOnThatComment(t *testin
 func TestEnterOnARequestInTheIssueAlreadyShownLandsOnItsComment(t *testing.T) {
 	s := attentionPane(t)
 	s = step(t, s, model.DetailLoaded{UID: "work-aa11", Selected: &model.IssueDetailData{Issue: &model.Issue{UID: "work-aa11"}, Comments: commentsOf("x1", namedComment, "x3")}}).State
-	s = answerAttention(t, step(t, s, key("6")), attentionRequestsNaming(t, "work", 7, "aa11", namedComment), 0)
+	s = answerAttention(t, step(t, s, key("6")), attentionRequestsNaming(t, "work", 7, "aa11", namedComment))
 	m := step(t, s, key("enter")).State.Model
 	if m.ActiveTab() != model.TabComments || detailRowKey(m) != namedComment || m.Focus != model.ColumnDetail {
 		t.Fatalf("tab %v row %q focus %v, want the named comment on the Comments tab", m.ActiveTab(), detailRowKey(m), m.Focus)
@@ -677,7 +715,7 @@ func TestEnterOnARequestInTheIssueAlreadyShownLandsOnItsComment(t *testing.T) {
 }
 
 func TestEnterOnARequestInAnotherProjectLandsOnItsNamedComment(t *testing.T) {
-	s := attentionPageWith(t, attentionRequestsNaming(t, "other", 8, "bb22", namedComment), 0)
+	s := attentionPageWith(t, attentionRequestsNaming(t, "other", 8, "bb22", namedComment))
 	out := step(t, s, key("enter"))
 	s = step(t, out.State, model.DetailLoaded{UID: "other-bb22", Selected: &model.IssueDetailData{Issue: &model.Issue{UID: "other-bb22"}, Comments: commentsOf("y1", "y2", namedComment)}}).State
 	m := s.Model
@@ -689,17 +727,8 @@ func TestEnterOnARequestInAnotherProjectLandsOnItsNamedComment(t *testing.T) {
 	}
 }
 
-func TestEnterOnAReplyNoticeLandsOnTheReplyLeftForTheUser(t *testing.T) {
-	notice := attentionRequest(t, 7, "work", "aa11", "Answered", `{"from":"pip","message":"pip replied","kind":"reply","re":"`+namedComment+`"}`, 1)
-	s := attentionPageWith(t, []model.AttentionRequest{notice}, 0)
-	s = step(t, step(t, s, key("enter")).State, model.DetailLoaded{UID: "work-aa11", Selected: &model.IssueDetailData{Issue: &model.Issue{UID: "work-aa11"}, Comments: commentsOf(namedComment, "x2")}}).State
-	if m := s.Model; m.ActiveTab() != model.TabComments || detailRowKey(m) != namedComment {
-		t.Fatalf("tab %v row %q, want the reply", m.ActiveTab(), detailRowKey(m))
-	}
-}
-
 func TestEnterOnARequestNamingAMissingCommentLandsOnTheFirstComment(t *testing.T) {
-	s := attentionPageWith(t, attentionRequestsNaming(t, "work", 7, "aa11", namedComment), 0)
+	s := attentionPageWith(t, attentionRequestsNaming(t, "work", 7, "aa11", namedComment))
 	s = step(t, step(t, s, key("enter")).State, model.DetailLoaded{UID: "work-aa11", Selected: &model.IssueDetailData{Issue: &model.Issue{UID: "work-aa11"}, Comments: commentsOf("x1", "x2")}}).State
 	if m := s.Model; m.ActiveTab() != model.TabComments || detailRowKey(m) != "x1" {
 		t.Fatalf("tab %v row %q, want the first comment", m.ActiveTab(), detailRowKey(m))
@@ -707,7 +736,7 @@ func TestEnterOnARequestNamingAMissingCommentLandsOnTheFirstComment(t *testing.T
 }
 
 func TestEnterOnARequestWithNoCommentKeepsTheTabTheDetailWasOn(t *testing.T) {
-	s := attentionPageWith(t, attentionRequests(t)[:1], 0)
+	s := attentionPageWith(t, attentionRequests(t)[:1])
 	before := s.Model.ActiveTab()
 	if m := step(t, s, key("enter")).State.Model; m.ActiveTab() != before {
 		t.Errorf("a request without a comment moved the detail from the %v tab to %v", before, m.ActiveTab())
@@ -717,7 +746,7 @@ func TestEnterOnARequestWithNoCommentKeepsTheTabTheDetailWasOn(t *testing.T) {
 func TestEnterInTheIssueAlreadyShownReadsItAgainWhenTheNamedCommentIsNotCached(t *testing.T) {
 	s := attentionPane(t)
 	s = step(t, s, model.DetailLoaded{UID: "work-aa11", Selected: &model.IssueDetailData{Issue: &model.Issue{UID: "work-aa11"}, Comments: commentsOf("x1", "x3")}}).State
-	s = answerAttention(t, step(t, s, key("6")), attentionRequestsNaming(t, "work", 7, "aa11", namedComment), 0)
+	s = answerAttention(t, step(t, s, key("6")), attentionRequestsNaming(t, "work", 7, "aa11", namedComment))
 	out := step(t, s, key("enter"))
 	if !slices.ContainsFunc(out.Cmds, func(c model.Cmd) bool { load, ok := c.(model.LoadDetail); return ok && load.UID == "work-aa11" }) {
 		t.Fatalf("enter sent %#v, want the Issue's detail read again", out.Cmds)
@@ -748,7 +777,7 @@ func TestAttentionPageDropsTheAnswerOfAReadOutWhenTheDaemonChanged(t *testing.T)
 func attentionAfter(t *testing.T, msg model.Msg) driver.State {
 	t.Helper()
 	s := feed(t, attentionPane(t), msg).State
-	return answerAttention(t, step(t, s, key("6")), attentionRequests(t), 0)
+	return answerAttention(t, step(t, s, key("6")), attentionRequests(t))
 }
 
 func TestUOnTheAttentionPageRestoresTheDeletedIssueAndReadsTheRequestsAgain(t *testing.T) {
@@ -795,7 +824,7 @@ func TestUOnTheAttentionPageAfterAnAlreadyRestoredDeleteSaysSo(t *testing.T) {
 
 func TestUOnTheAttentionPageIsNotOfferedAndDoesNothingUnlessTheNewestChangeIsADelete(t *testing.T) {
 	for name, s := range map[string]driver.State{
-		"empty history": attentionPageWith(t, attentionRequests(t), 0),
+		"empty history": attentionPageWith(t, attentionRequests(t)),
 		"a close":       attentionAfter(t, done(1)),
 	} {
 		if strings.Contains(footerText(t, s), "undo") {
@@ -826,5 +855,51 @@ func TestTheAttentionPageReadsAgainWhenTheRestoreLandsUnderAnOpenCard(t *testing
 	back := step(t, carded.State, model.ChangeUndone{EntryID: cmd.Entry.ID, Result: model.UndoChanged, Ref: "a"})
 	if _, asked := askedAttention(back.Cmds); !asked {
 		t.Errorf("the Attention Page did not read again under the open card: %#v", back.Cmds)
+	}
+}
+
+func TestAttentionPageGroupsTheIssuesUnderKatasHeadings(t *testing.T) {
+	stuckFirst := attentionStuck("work", "ss11", "Fix the build", "CI is red", 30)
+	s := attentionPageWith(t, append([]model.AttentionRequest{stuckFirst}, attentionRequests(t)[:2]...))
+	text := wireTextOf(t, s)
+	stuckHead, requestHead := strings.Index(text, "Stuck"), strings.Index(text, "Requests")
+	if stuckHead < 0 || requestHead < stuckHead {
+		t.Errorf("the Stuck heading is at %d and the Requests heading at %d; want Stuck first", stuckHead, requestHead)
+	}
+	wantText(t, "stuck card", attentionCardText(t, s, "work-ss11"), "work#ss11", "Fix the build", "Stuck: CI is red")
+	if strings.Contains(attentionCardText(t, s, "work-ss11"), "dana") {
+		t.Error("a stuck Issue shows a sender")
+	}
+}
+
+func TestCOnAStuckIssueClearsItsSignalWithoutClaimingOrReleasing(t *testing.T) {
+	s := attentionPageWith(t, []model.AttentionRequest{attentionStuck("work", "ss11", "Fix the build", "CI is red", 30)})
+	clears := askedClear(step(t, s, key("c")).Cmds)
+	want := model.BoardMovePlan{Metadata: map[string]any{"work.attention": nil, "work.attention_msg": nil}}
+	if len(clears) != 1 || !reflect.DeepEqual(clears[0].Plan, want) || clears[0].Revision != 4 {
+		t.Fatalf("clears %#v, want the plan %#v at revision 4", clears, want)
+	}
+}
+
+func TestASteadyEventStreamWhileAReadIsOutReadsHiddenAtMostOncePerPause(t *testing.T) {
+	s := attentionPane(t)
+	first := step(t, s, attentionEvent(s, "issue.created"))
+	load, _ := askedAttention(first.Cmds)
+	state, reads := first.State, countedReads(first.Cmds)
+	for i := range 5 { // events keep coming; the read is answered between some of them
+		out := step(t, state, attentionEvent(state, "issue.updated"))
+		reads += countedReads(out.Cmds)
+		state = out.State
+		if i == 2 {
+			answered := step(t, state, model.AttentionLoaded{Request: load.Request, Requests: attentionRequests(t)})
+			reads += countedReads(answered.Cmds)
+			state = answered.State
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("%d reads before the pause ended, want 1", reads)
+	}
+	if tick := step(t, state, model.AttentionTick{Seq: 1}); countedReads(tick.Cmds) != 1 {
+		t.Errorf("the pause's end asked %#v, want the one trailing read", tick.Cmds)
 	}
 }

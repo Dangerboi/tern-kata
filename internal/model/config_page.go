@@ -25,7 +25,6 @@ func (DocbankSwitched) msg() {}
 type ConfigFileKey string
 
 const (
-	ConfigLanes   ConfigFileKey = "lanes"
 	ConfigFilters ConfigFileKey = "filters"
 	ConfigViews   ConfigFileKey = "views"
 	ConfigSeen    ConfigFileKey = "seen"
@@ -341,8 +340,6 @@ func ConfigActionLabel(f ConfigFile, action ConfigAction) string {
 		return "Restart kata daemon…"
 	}
 	switch f.Key {
-	case ConfigLanes:
-		return "Open Lanes"
 	case ConfigFilters:
 		return "Open filters"
 	case ConfigViews:
@@ -373,10 +370,6 @@ func openConfigFile(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	switch f.Key {
-	case ConfigLanes:
-		m, cmds := showPage(PageBoard)(m)
-		m.lanesWanted = m.OnBoard()
-		return m, cmds
 	case ConfigFilters:
 		m, cmds := showPage(PageIssues)(m)
 		if m.Page == PageIssues {

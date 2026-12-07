@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 
@@ -24,7 +25,7 @@ func (c *Client) ReadSnapshot(ctx context.Context, cmd model.ReadSnapshot) (mode
 	if cmd.ETag != "" {
 		options.Header = &g.ReadUISnapshotHeaders{IfNoneMatch: &cmd.ETag}
 	}
-	response, err := c.ReadUISnapshotWithResponse(ctx, options, plainOverSocket)
+	response, err := c.readUISnapshot(ctx, options)
 	if client.StatusCode(err) == http.StatusNotModified {
 		result.NotModified = true
 		return result, nil
@@ -44,7 +45,7 @@ func (c *Client) ReadSnapshot(ctx context.Context, cmd model.ReadSnapshot) (mode
 // translateSnapshot is the one place kata's snapshot body becomes the model's Collection snapshot; its links carry each
 // end's status, so the model counts children from them.
 func translateSnapshot(s *g.UISnapshotResponseBody) model.Snapshot {
-	snapshot := model.Snapshot{Cursor: s.Cursor, Issues: slices.Grow([]model.Issue(nil), len(s.Collection)), Links: slices.Grow([]model.Link(nil), len(s.CollectionLinks))}
+	snapshot := model.Snapshot{Cursor: s.Cursor, ClosedTotal: s.ClosedTotal, Issues: slices.Grow([]model.Issue(nil), len(s.Collection)), Links: slices.Grow([]model.Link(nil), len(s.CollectionLinks))}
 	for i := range s.Collection {
 		snapshot.Issues = append(snapshot.Issues, translateIssue(&s.Collection[i]))
 	}
@@ -66,6 +67,9 @@ func wireQuery(q model.SnapshotQuery, daemonView string) g.ReadUISnapshotQuery {
 		View: &daemonView, ProjectUID: q.ProjectUID, Status: q.Status, Owner: q.Owner, Label: q.Label, Text: q.Text,
 		SelectedIssueUID: q.SelectedIssueUID, IncludeHistory: q.IncludeHistory,
 	}
+	if q.ClosedLimit > 0 {
+		w.ClosedLimit = &q.ClosedLimit
+	}
 	for _, r := range q.Relationship {
 		w.Relationship = append(w.Relationship, g.ReadUISnapshotQueryRelationship(r))
 	}
@@ -76,7 +80,7 @@ func translateIssue(i *g.UIIssue) model.Issue {
 	return model.Issue{
 		Attribution:    translateAttribution(i.Verification, i.AccountableActor, i.SourceActor, i.Teammate),
 		CronOccurrence: translateOccurrence(i.Metadata), AssignmentExpiresOn: i.AssignmentExpiresOn, Author: i.Author, Body: i.Body, ClosedAt: i.ClosedAt, ClosedReason: i.ClosedReason,
-		CreatedAt: i.CreatedAt, DeadlineOnDate: i.DeadlineOnDate, ID: i.ID, Labels: i.Labels, Metadata: i.Metadata, Owner: i.Owner,
+		CommentCount: derefInt64(i.CommentCount), CreatedAt: i.CreatedAt, DeadlineOnDate: i.DeadlineOnDate, ID: i.ID, Labels: i.Labels, Metadata: i.Metadata, Owner: i.Owner,
 		Priority: i.Priority, ProjectID: i.ProjectID, ProjectName: i.ProjectName, ProjectUID: i.ProjectUID, QualifiedID: i.QualifiedID,
 		RecurrenceID: i.RecurrenceID, Revision: i.Revision, ScheduledOnDate: i.ScheduledOnDate, ShortID: i.ShortID, Status: i.Status,
 		Title: i.Title, UID: i.UID, UpdatedAt: i.UpdatedAt,
@@ -85,4 +89,24 @@ func translateIssue(i *g.UIIssue) model.Issue {
 
 func translateProject(p g.ProjectOut) model.Project {
 	return model.Project{ID: p.ID, Name: p.Name, Revision: p.Revision, UID: p.UID, Archived: !p.Active, Inbox: p.Metadata["role"] == "inbox"}
+}
+
+func derefInt64(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// readUISnapshot is the snapshot read with kata's own error message kept: the generated client declares no error body for this
+// route, so a refused read would only say "unexpected status code". A 304 and a body that is not kata's envelope keep the client's error.
+func (c *Client) readUISnapshot(ctx context.Context, options *g.ReadUISnapshotRequestOptions) (*g.ReadUISnapshotResp, error) {
+	response, err := c.ReadUISnapshotWithResponse(ctx, options, plainOverSocket)
+	if err != nil && response != nil && client.StatusCode(err) != http.StatusNotModified && len(response.Body) > 0 {
+		var envelope g.ErrorEnvelope
+		if json.Unmarshal(response.Body, &envelope) == nil && envelope.ErrorData.Message != "" {
+			return response, envelope
+		}
+	}
+	return response, err
 }

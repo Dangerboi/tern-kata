@@ -3,7 +3,6 @@ package model_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -52,17 +51,16 @@ func TestSlotsDecodeThroughTheSharedReaderIntoAttentionRows(t *testing.T) {
 		value   string
 		invalid bool
 		sender  string
-		tag     string
 		handle  string
 		first   string
 	}{
-		{name: "a request", key: key, value: `{"from":"bob","message":"Need a decision\nsecond line"}`, sender: "bob", tag: "", first: "Need a decision"},
-		{name: "a teammate sender", key: key, value: `{"from":"bob","teammate":"pip","message":"m"}`, sender: "bob/pip", tag: "", first: "m"},
-		{name: "a request naming a comment", key: key, value: `{"from":"bob","message":"m","re":"` + comment + `"}`, sender: "bob", tag: "", handle: "c:vwxyz0", first: "m"},
-		{name: "a reply kind", key: key, value: `{"from":"bob","message":"latest: confirm","kind":"confirm","re":"` + comment + `"}`, sender: "bob", tag: "confirm", handle: "c:" + strings.ToLower(comment[len(comment)-6:]), first: "latest: confirm"},
-		{name: "a broadcast", key: key, value: `{"from":"bob","message":"m","broadcast":true}`, sender: "bob", tag: "broadcast", first: "m"},
-		{name: "an invalid teammate is dropped", key: key, value: `{"from":"bob","teammate":"-bad","message":"m"}`, sender: "bob", tag: "", first: "m"},
-		{name: "malformed optional fields are dropped", key: key, value: `{"from":"bob","message":"m","re":7,"kind":["x"],"broadcast":"yes","teammate":3}`, sender: "bob", tag: "", first: "m"},
+		{name: "a request", key: key, value: `{"from":"bob","message":"Need a decision\nsecond line"}`, sender: "bob", first: "Need a decision"},
+		{name: "a teammate sender", key: key, value: `{"from":"bob","teammate":"pip","message":"m"}`, sender: "bob/pip", first: "m"},
+		{name: "a request naming a comment", key: key, value: `{"from":"bob","message":"m","re":"` + comment + `"}`, sender: "bob", handle: "c:vwxyz0", first: "m"},
+		{name: "a reply kind", key: key, value: `{"from":"bob","message":"latest: confirm","kind":"confirm","re":"` + comment + `"}`, sender: "bob", handle: "c:" + strings.ToLower(comment[len(comment)-6:]), first: "latest: confirm"},
+		{name: "a broadcast", key: key, value: `{"from":"bob","message":"m","broadcast":true}`, sender: "bob", first: "m"},
+		{name: "an invalid teammate is dropped", key: key, value: `{"from":"bob","teammate":"-bad","message":"m"}`, sender: "bob", first: "m"},
+		{name: "malformed optional fields are dropped", key: key, value: `{"from":"bob","message":"m","re":7,"kind":["x"],"broadcast":"yes","teammate":3}`, sender: "bob", first: "m"},
 		{name: "a missing sender", key: key, value: `{"message":"m"}`, invalid: true},
 		{name: "a blank message", key: key, value: `{"from":"bob","message":"  "}`, invalid: true},
 		{name: "not an object", key: key, value: `"text"`, invalid: true},
@@ -86,31 +84,13 @@ func TestSlotsDecodeThroughTheSharedReaderIntoAttentionRows(t *testing.T) {
 				t.Errorf("address %q raw %q", slot.Address, slot.Raw)
 			}
 			request := model.AttentionRequest{ProjectName: "work", ShortID: "ab12", Slot: slot}
-			if request.Sender() != tt.sender || request.Tag() != tt.tag || request.CommentHandle() != tt.handle || request.FirstLine() != tt.first {
-				t.Errorf("sender %q tag %q handle %q first %q; want %q %q %q %q",
-					request.Sender(), request.Tag(), request.CommentHandle(), request.FirstLine(), tt.sender, tt.tag, tt.handle, tt.first)
+			if request.Sender() != tt.sender || request.CommentHandle() != tt.handle || request.FirstLine() != tt.first {
+				t.Errorf("sender %q handle %q first %q; want %q %q %q",
+					request.Sender(), request.CommentHandle(), request.FirstLine(), tt.sender, tt.handle, tt.first)
 			}
 			if request.QualifiedID() != "work#ab12" {
 				t.Errorf("qualified id %q", request.QualifiedID())
 			}
 		})
-	}
-}
-
-func TestAttentionRequestsOrderNewestIssueUpdateFirstThenByQualifiedID(t *testing.T) {
-	at := func(minutes int) time.Time { return time.Date(2026, 10, 9, 12, minutes, 0, 0, time.UTC) }
-	requests := []model.AttentionRequest{
-		{ProjectName: "work", ShortID: "bbbb", Updated: at(1)},
-		{ProjectName: "work", ShortID: "aaaa", Updated: at(1)},
-		{ProjectName: "alpha", ShortID: "zzzz", Updated: at(1)},
-		{ProjectName: "work", ShortID: "cccc", Updated: at(9)},
-	}
-	model.OrderAttention(requests)
-	var got []string
-	for _, r := range requests {
-		got = append(got, r.QualifiedID())
-	}
-	if want := "work#cccc alpha#zzzz work#aaaa work#bbbb"; strings.Join(got, " ") != want {
-		t.Fatalf("order %v, want %s", got, want)
 	}
 }

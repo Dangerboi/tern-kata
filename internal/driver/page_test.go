@@ -18,13 +18,13 @@ func TestPageBarShowsIssuesAndBoardAndKeysAndClicksSwitchPages(t *testing.T) {
 	}
 	for name, to := range map[string]func(driver.State) driver.State{
 		"key": func(s driver.State) driver.State {
-			return feed(t, s, key("5"), newestLanes{ProjectUID: "p"}).State
+			return feed(t, s, key("5")).State
 		},
 		"click": func(s driver.State) driver.State {
-			return feed(t, s, click(pageBarEntry(t, s.Model, "5"), view.KeyClick("5")), newestLanes{ProjectUID: "p"}).State
+			return feed(t, s, click(pageBarEntry(t, s.Model, "5"), view.KeyClick("5"))).State
 		},
 		"b": func(s driver.State) driver.State {
-			return feed(t, s, key("b"), newestLanes{ProjectUID: "p"}).State
+			return feed(t, s, key("b")).State
 		},
 	} {
 		board := to(s)
@@ -49,7 +49,7 @@ func TestEachPageKeepsItsSelectionWhileAnotherIsShown(t *testing.T) {
 	if s.Model.SelectedUID != "c" {
 		t.Fatalf("fixture: selected %q", s.Model.SelectedUID)
 	}
-	board := feed(t, s, key("5"), newestLanes{ProjectUID: "p"}).State
+	board := feed(t, s, key("5")).State
 	if board.Model.SelectedUID != "c" {
 		t.Errorf("the Board Page selects %q, want c", board.Model.SelectedUID)
 	}

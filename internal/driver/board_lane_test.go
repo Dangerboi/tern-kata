@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -14,8 +15,8 @@ import (
 	"github.com/stencil-hq/tern-sdk/go/tern"
 )
 
-// laneHeader is what the Lane view's header says of the Lane it shows: the shown Lane's chip and what follows the chips (custom
-// order), "" when no header is drawn. The other Lanes' chips are left out, so a test reads which Lane shows.
+// laneHeader is what the Column view's header says of the column it shows: the shown column's chip and what follows the chips,
+// "" when no header is drawn. The other columns' chips are left out, so a test reads which column shows.
 func laneHeader(t *testing.T, s driver.State) string {
 	t.Helper()
 	for _, n := range wireNodes(t, view.Render(s.Model, now)) {
@@ -33,7 +34,7 @@ func laneHeader(t *testing.T, s driver.State) string {
 	return ""
 }
 
-// laneRows are the uids of the Issue rows the Lane view draws, in drawn order.
+// laneRows are the uids of the Issue rows the Column view draws, in drawn order.
 func laneRows(t *testing.T, s driver.State) []string {
 	t.Helper()
 	byID := map[string]string{}
@@ -56,22 +57,22 @@ func drawsDetail(t *testing.T, s driver.State) bool {
 	return drawnIDs(t, view.Render(s.Model, now))[view.DetailID]
 }
 
-// laneBoard has two cards in Needs triage, one in Needs info and one in Ready for human.
+// laneBoard has two cards in Open, one in In progress and one in Needs attention.
 func laneBoard(t *testing.T, cols int) driver.State {
 	t.Helper()
 	s := projectPane(t, cols,
-		updatedAt(boardCard("t1", "needs-triage"), 9), updatedAt(boardCard("t2", "needs-triage"), 8),
-		boardCard("i1", "needs-info"), boardCard("h1", "ready-for-human"))
+		updatedAt(boardCard("t1"), 9), updatedAt(boardCard("t2"), 8),
+		ownedBy(boardCard("i1"), "dana"), stuck(boardCard("h1"), "CI is red"))
 	if cols >= model.SideBySideCols {
 		s = feed(t, s, key("b")).State
 	}
 	return s
 }
 
-func TestEnterOnACardOpensItsLaneViewBesideTheDetail(t *testing.T) {
-	s := feed(t, laneBoard(t, 160), key("right")).State // i1, in Needs info
+func TestEnterOnACardOpensItsColumnViewBesideTheDetail(t *testing.T) {
+	s := feed(t, laneBoard(t, 160), key("right")).State // i1, in In progress
 	out := step(t, s, key("enter"))
-	if !strings.Contains(laneHeader(t, out.State), "Needs info") {
+	if !strings.Contains(laneHeader(t, out.State), "In progress") {
 		t.Errorf("Lane header = %s", laneHeader(t, out.State))
 	}
 	if got := laneRows(t, out.State); !reflect.DeepEqual(got, []string{"i1"}) {
@@ -97,23 +98,23 @@ func TestEnterOnACardOpensItsLaneViewBesideTheDetail(t *testing.T) {
 	}
 }
 
-func TestDoubleClickingACardOpensItsLaneView(t *testing.T) {
+func TestDoubleClickingACardOpensItsColumnView(t *testing.T) {
 	s := laneBoard(t, 160)
 	out := step(t, s, click(rowOf(t, s.Model, view.BoardID, "h1"), view.OpenRowClick("h1")))
-	if !strings.Contains(laneHeader(t, out.State), "Ready for human") || out.State.Model.SelectedUID != "h1" {
+	if !strings.Contains(laneHeader(t, out.State), "Needs attention") || out.State.Model.SelectedUID != "h1" {
 		t.Errorf("header %s, selected %q", laneHeader(t, out.State), out.State.Model.SelectedUID)
 	}
 }
 
-func TestArrowsSwitchLanesAndEscReturnsToTheBoardWithTheCardKept(t *testing.T) {
-	s := feed(t, laneBoard(t, 160), key("enter")).State // t1 in Needs triage
+func TestArrowsSwitchColumnsAndEscReturnsToTheBoardWithTheCardKept(t *testing.T) {
+	s := feed(t, laneBoard(t, 160), key("enter")).State // t1 in Open
 	for _, tc := range []struct{ key, header, selected string }{
-		{"right", "Needs info", "i1"},
-		{"right", "Ready for human", "h1"},
-		{"right", "Ready for human", "h1"}, // Done is empty
-		{"left", "Needs info", "i1"},
-		{"left", "Needs triage", "t1"},
-		{"left", "Needs triage", "t1"}, // No lane is empty
+		{"right", "In progress", "i1"},
+		{"right", "Needs attention", "h1"},
+		{"right", "Needs attention", "h1"}, // Done is empty
+		{"left", "In progress", "i1"},
+		{"left", "Open", "t1"},
+		{"left", "Open", "t1"}, // nothing is left of Open
 	} {
 		s = step(t, s, key(tc.key)).State
 		if !strings.Contains(laneHeader(t, s), tc.header) || s.Model.SelectedUID != tc.selected {
@@ -122,14 +123,14 @@ func TestArrowsSwitchLanesAndEscReturnsToTheBoardWithTheCardKept(t *testing.T) {
 	}
 	s = feed(t, s, key("j")).State
 	out := step(t, s, key("escape"))
-	if heads, _ := lanes(t, out.State); len(heads) != 7 || laneHeader(t, out.State) != "" {
+	if heads, _ := lanes(t, out.State); len(heads) != 4 || laneHeader(t, out.State) != "" {
 		t.Fatalf("the Board did not come back: %d columns", len(heads))
 	}
 	if out.State.Model.SelectedUID != "t2" || drawsDetail(t, out.State) {
 		t.Errorf("selected %q, detail drawn %v", out.State.Model.SelectedUID, drawsDetail(t, out.State))
 	}
 	if out.State.Model.TopCard() != model.NoCard {
-		t.Error("Esc from the Lane view of a wide Pane opened a card")
+		t.Error("Esc from the Column view of a wide Pane opened a card")
 	}
 }
 
@@ -159,42 +160,46 @@ func TestLaneViewWorksLikeTheList(t *testing.T) {
 	}
 }
 
-func TestMovingInTheLaneViewSelectsTheNextCardInTheLane(t *testing.T) {
-	s := feed(t, laneBoard(t, 160), key("enter")).State // t1, t2 in Needs triage
+func TestAMoveInTheColumnViewSelectsTheNextCardOnceTheCardHasLeft(t *testing.T) {
+	s := feed(t, laneBoard(t, 160), key("enter")).State // t1, t2 in Open
 	out := step(t, s, key(">"))
-	wantMove(t, out, "needs-info", "needs-triage")
-	if m := moveCmds(out.Cmds)[0]; m.UID != "t1" {
-		t.Errorf("Move = %#v", m)
+	wantMove(t, out, "t1", model.BoardMovePlan{Claim: true})
+	moved := ownedBy(updatedAt(boardCard("t1"), 9), "dana")
+	rest := []model.Issue{moved, updatedAt(boardCard("t2"), 8), ownedBy(boardCard("i1"), "dana"), stuck(boardCard("h1"), "CI is red")}
+	done := answered(t, out.State, model.BoardCardMoved{UID: "t1"}, rest...)
+	if got := laneRows(t, done.State); !reflect.DeepEqual(got, []string{"t2"}) || done.State.Model.SelectedUID != "t2" {
+		t.Errorf("rows %v, selected %q; want t2 only, selected", got, done.State.Model.SelectedUID)
 	}
-	if got := laneRows(t, out.State); !reflect.DeepEqual(got, []string{"t2"}) || out.State.Model.SelectedUID != "t2" {
-		t.Errorf("rows %v, selected %q; want t2 only, selected", got, out.State.Model.SelectedUID)
-	}
-	// The last card of a Lane hands the selection to the card before it.
-	out = step(t, step(t, s, key("j")).State, key(">"))
-	if out.State.Model.SelectedUID != "t1" {
-		t.Errorf("selected %q after moving the last card, want t1", out.State.Model.SelectedUID)
+	// The last card of a column hands the selection to the card before it.
+	last := step(t, step(t, s, key("j")).State, key(">"))
+	moved = ownedBy(updatedAt(boardCard("t2"), 8), "dana")
+	rest = []model.Issue{updatedAt(boardCard("t1"), 9), moved, ownedBy(boardCard("i1"), "dana"), stuck(boardCard("h1"), "CI is red")}
+	done = answered(t, last.State, model.BoardCardMoved{UID: "t2"}, rest...)
+	if done.State.Model.SelectedUID != "t1" {
+		t.Errorf("selected %q after moving the last card, want t1", done.State.Model.SelectedUID)
 	}
 }
 
-func TestMovingTheOnlyCardOfALaneLeavesItEmpty(t *testing.T) {
-	s := projectPane(t, 160, boardCard("solo", "needs-info"))
+func TestMovingTheOnlyCardOfAColumnLeavesItEmpty(t *testing.T) {
+	s := projectPane(t, 160, boardCard("solo"))
 	s = feed(t, s, key("b"), key("enter")).State
 	out := step(t, s, key(">"))
-	wantMove(t, out, "ready-for-agent", "needs-info")
-	if len(laneRows(t, out.State)) != 0 || out.State.Model.SelectedUID != "" || !strings.Contains(laneHeader(t, out.State), "Needs info") {
-		t.Errorf("rows %v, selected %q, header %s", laneRows(t, out.State), out.State.Model.SelectedUID, laneHeader(t, out.State))
+	wantMove(t, out, "solo", model.BoardMovePlan{Claim: true})
+	done := answered(t, out.State, model.BoardCardMoved{UID: "solo"}, ownedBy(boardCard("solo"), "dana"))
+	if len(laneRows(t, done.State)) != 0 || done.State.Model.SelectedUID != "" || !strings.Contains(laneHeader(t, done.State), "Open") {
+		t.Errorf("rows %v, selected %q, header %s", laneRows(t, done.State), done.State.Model.SelectedUID, laneHeader(t, done.State))
 	}
 }
 
-func TestMovingADoneCardInTheLaneViewPointsAtReopen(t *testing.T) {
+func TestMovingADoneCardInTheColumnViewPointsPastTheEnd(t *testing.T) {
 	s := feed(t, boardPane(t, closedAt("d", 10, 5)), key("enter")).State
 	out := step(t, s, key(">"))
-	if len(withoutToastWait(out.Cmds)) != 0 || !containsAll(toastText(t, out), "is closed.") {
+	if len(withoutToastWait(out.Cmds)) != 0 || !containsAll(toastText(t, out), "can't move further that way.") {
 		t.Errorf("cmds %#v, toast %q", out.Cmds, toastText(t, out))
 	}
 }
 
-func TestNarrowPaneOpensBoardModeInTheSelectedIssuesLane(t *testing.T) {
+func TestNarrowPaneOpensBoardModeInTheSelectedIssuesColumn(t *testing.T) {
 	s := laneBoard(t, 120)
 	s = feed(t, s, key("j"), key("j"), key("j")).State // i1 by list order: t1, t2, h1, i1
 	if s.Model.SelectedUID != "i1" {
@@ -204,7 +209,7 @@ func TestNarrowPaneOpensBoardModeInTheSelectedIssuesLane(t *testing.T) {
 	if out.State.Model.Notice != "" {
 		t.Errorf("Notice = %q, want none", out.State.Model.Notice)
 	}
-	if !strings.Contains(laneHeader(t, out.State), "Needs info") || !reflect.DeepEqual(laneRows(t, out.State), []string{"i1"}) {
+	if !strings.Contains(laneHeader(t, out.State), "In progress") || !reflect.DeepEqual(laneRows(t, out.State), []string{"i1"}) {
 		t.Errorf("header %s, rows %v", laneHeader(t, out.State), laneRows(t, out.State))
 	}
 	if drawsDetail(t, out.State) {
@@ -212,16 +217,16 @@ func TestNarrowPaneOpensBoardModeInTheSelectedIssuesLane(t *testing.T) {
 	}
 }
 
-func TestNarrowLaneViewOpensOnTheFirstShownLaneWhenTheSelectionIsOnNoColumn(t *testing.T) {
-	s := projectPane(t, 120, closedAt("old", 8, 1, "needs-info"), boardCard("h1", "ready-for-human"))
-	s.Model.SelectedUID = "old" // closed long ago: on no column
+func TestNarrowColumnViewOpensOnTheFirstShownColumnWhenTheSelectionIsOnNoColumn(t *testing.T) {
+	s := projectPane(t, 120, closedAt("old", 8, 1), stuck(boardCard("h1"), "CI is red"))
+	s.Model.SelectedUID = "ghost" // an Issue the Board draws on no column
 	out := step(t, s, key("b"))
-	if !strings.Contains(laneHeader(t, out.State), "Ready for human") || out.State.Model.SelectedUID != "h1" {
+	if !strings.Contains(laneHeader(t, out.State), "Needs attention") || out.State.Model.SelectedUID != "h1" {
 		t.Errorf("header %s, selected %q", laneHeader(t, out.State), out.State.Model.SelectedUID)
 	}
 }
 
-func TestNarrowLaneViewEnterShowsTheDetailEscComesBackAndEscAgainOpensTheMenu(t *testing.T) {
+func TestNarrowColumnViewEnterShowsTheDetailEscComesBackAndEscAgainOpensTheMenu(t *testing.T) {
 	s := feed(t, laneBoard(t, 120), key("b")).State
 	shown := step(t, s, key("enter")).State
 	if !drawsDetail(t, shown) || laneHeader(t, shown) != "" {
@@ -232,27 +237,27 @@ func TestNarrowLaneViewEnterShowsTheDetailEscComesBackAndEscAgainOpensTheMenu(t 
 	}
 	back := step(t, shown, key("escape")).State
 	if laneHeader(t, back) == "" || drawsDetail(t, back) {
-		t.Fatalf("Esc did not return to the Lane view: header %q, detail %v", laneHeader(t, back), drawsDetail(t, back))
+		t.Fatalf("Esc did not return to the Column view: header %q, detail %v", laneHeader(t, back), drawsDetail(t, back))
 	}
 	menu := step(t, back, key("escape")).State
 	if menu.Model.TopCard() != model.CardPicker {
-		t.Errorf("Esc from the Lane view opened %v, want the Menu", menu.Model.TopCard())
+		t.Errorf("Esc from the Column view opened %v, want the Menu", menu.Model.TopCard())
 	}
 }
 
-func TestResizingBelowSideBySideWidthSwitchesTheBoardToTheLaneView(t *testing.T) {
+func TestResizingBelowSideBySideWidthSwitchesTheBoardToTheColumnView(t *testing.T) {
 	s := feed(t, laneBoard(t, 160), key("right")).State // i1
 	out := step(t, s, resize(120))
-	if !out.State.Model.OnBoard() || !strings.Contains(laneHeader(t, out.State), "Needs info") || out.State.Model.SelectedUID != "i1" {
+	if !out.State.Model.OnBoard() || !strings.Contains(laneHeader(t, out.State), "In progress") || out.State.Model.SelectedUID != "i1" {
 		t.Errorf("header %s, selected %q", laneHeader(t, out.State), out.State.Model.SelectedUID)
 	}
 	wide := step(t, out.State, resize(160))
-	if !strings.Contains(laneHeader(t, wide.State), "Needs info") || !drawsDetail(t, wide.State) {
-		t.Error("widening the Pane lost the Lane view or its detail")
+	if !strings.Contains(laneHeader(t, wide.State), "In progress") || !drawsDetail(t, wide.State) {
+		t.Error("widening the Pane lost the Column view or its detail")
 	}
 }
 
-func TestBoardReadsNoDetailButTheLaneViewDoes(t *testing.T) {
+func TestBoardReadsNoDetailButTheColumnViewDoes(t *testing.T) {
 	selectedOf := func(s driver.State) *string {
 		event := model.StreamEvent{Generation: s.Model.StreamGeneration, ID: 1, Type: "issue.updated"}
 		read, ok := snapshotFor(step(t, s, event).Cmds)
@@ -266,11 +271,11 @@ func TestBoardReadsNoDetailButTheLaneViewDoes(t *testing.T) {
 		t.Errorf("the Board's snapshot read selects %q", *got)
 	}
 	if got := selectedOf(feed(t, board, key("enter")).State); got == nil || *got != "t1" {
-		t.Errorf("the Lane view's snapshot read selects %v, want t1", got)
+		t.Errorf("the Column view's snapshot read selects %v, want t1", got)
 	}
 }
 
-func TestLeavingTheLaneViewForTheBoardHidesTheDetailAgain(t *testing.T) {
+func TestLeavingTheColumnViewForTheBoardHidesTheDetailAgain(t *testing.T) {
 	s := feed(t, laneBoard(t, 160), key("enter")).State
 	out := step(t, s, key("escape"))
 	for _, cmd := range out.Cmds {
@@ -283,33 +288,40 @@ func TestLeavingTheLaneViewForTheBoardHidesTheDetailAgain(t *testing.T) {
 	}
 }
 
-func TestEmptyLaneViewSaysTheLaneIsEmptyNotTheCollection(t *testing.T) {
-	s := projectPane(t, 160, boardCard("solo", "needs-info"))
+func emptiedColumnView(t *testing.T) driver.State {
+	t.Helper()
+	s := projectPane(t, 160, boardCard("solo"))
 	s = feed(t, s, key("b"), key("enter")).State
-	s = step(t, s, key(">")).State
-	wantEmpty(t, "empty lane", s, view.IssueListID+"-empty", "", "No cards", "This Lane is empty.")
+	out := step(t, s, key(">"))
+	return answered(t, out.State, model.BoardCardMoved{UID: "solo"}, ownedBy(boardCard("solo"), "dana")).State
 }
 
-func TestEmptyLaneViewIgnoresTheStatusFilterWhenJudgingFilters(t *testing.T) {
-	s := projectPane(t, 160, boardCard("solo", "needs-info"))
-	s = feed(t, s, key("b"), key("enter")).State
-	s = step(t, s, key(">")).State
+func TestEmptyColumnViewSaysTheColumnIsEmptyNotTheCollection(t *testing.T) {
+	wantEmpty(t, "empty column", emptiedColumnView(t), view.IssueListID+"-empty", "", "No cards", "This column is empty.")
+}
+
+func TestEmptyColumnViewIgnoresTheStatusFilterWhenJudgingFilters(t *testing.T) {
+	s := emptiedColumnView(t)
 	s.Model.Filters = model.Filters{Status: "open"}
-	wantEmpty(t, "empty lane under status", s, view.IssueListID+"-empty", "", "No cards", "This Lane is empty.")
+	wantEmpty(t, "empty column under status", s, view.IssueListID+"-empty", "", "No cards", "This column is empty.")
 	s.Model.Filters = model.Filters{Status: "open", Label: "x"}
-	wantEmpty(t, "empty lane under label", s, view.IssueListID+"-empty", "", "No Issues match")
+	wantEmpty(t, "empty column under label", s, view.IssueListID+"-empty", "", "No Issues match")
 }
 
 func TestBoardVisitKeepsTheIssuesPageSelection(t *testing.T) {
-	s := projectPane(t, 160, boardCard("t1", "needs-triage"), closedAt("old", time.September, 1))
-	s.Model.SelectedUID = "old"
+	issues := []model.Issue{boardCard("t1")}
+	for i := range 31 {
+		issues = append(issues, closedAt(fmt.Sprintf("c%02d", i), time.September, i+1))
+	}
+	s := projectPane(t, 160, issues...)
+	s.Model.SelectedUID = "c00" // the oldest closed Issue: past Done's first thirty
 	s = feed(t, s, key("b")).State
 	if got := s.Model.SelectedUID; got != "t1" {
 		t.Fatalf("on the Board selected %q, want its first card t1", got)
 	}
 	s = feed(t, s, key("b")).State
-	if got := s.Model.SelectedUID; got != "old" {
-		t.Errorf("back on the Issues Page selected %q, want old", got)
+	if got := s.Model.SelectedUID; got != "c00" {
+		t.Errorf("back on the Issues Page selected %q, want c00", got)
 	}
 }
 
@@ -334,43 +346,41 @@ func laneChips(t *testing.T, s driver.State) (texts []string, taps []model.Msg) 
 
 // On a phone (a Pane too narrow for the Board) the Lane view is the Board: its header lists every Lane, and a tap on another
 // Lane's chip shows that Lane with its first card selected, as the keys do. A Lane with no card has no tap, as the keys skip it.
-func TestTheLaneViewHeaderHasAChipPerLaneAndATapShowsThatLane(t *testing.T) {
+func TestTheColumnViewHeaderHasAChipPerColumnAndATapShowsThatColumn(t *testing.T) {
 	s := feed(t, laneBoard(t, 100), key("b")).State
 	if !s.Model.LaneViewShown() {
-		t.Fatal("a narrow Pane's Board is not the Lane view")
+		t.Fatal("a narrow Pane's Board is not the Column view")
 	}
 	texts, taps := laneChips(t, s)
 	columns := s.Model.BoardColumns()
 	if len(texts) != len(columns) {
-		t.Fatalf("chips %q, want one per Lane of %d", texts, len(columns))
+		t.Fatalf("chips %q, want one per column of %d", texts, len(columns))
 	}
-	var info model.Msg
+	var progress model.Msg
 	for i, column := range columns {
 		if want := column.Title + " " + strconv.Itoa(len(column.Cards)); !strings.Contains(texts[i], want) {
 			t.Errorf("chip %d = %q, want %q", i, texts[i], want)
 		}
 		switch {
-		case column.Lane == s.Model.Board.Lane || len(column.Cards) == 0:
+		case column.ID == s.Model.Board.Column || len(column.Cards) == 0:
 			if taps[i] != nil {
-				t.Errorf("chip %q taps %#v, want no tap (shown or empty Lane)", texts[i], taps[i])
+				t.Errorf("chip %q taps %#v, want no tap (shown or empty column)", texts[i], taps[i])
 			}
-		case taps[i] != (model.ShowLaneMsg{Lane: column.Lane}):
-			t.Errorf("chip %q taps %#v, want ShowLaneMsg{%s}", texts[i], taps[i], column.Lane)
+		case taps[i] != (model.ShowLaneMsg{Lane: column.ID}):
+			t.Errorf("chip %q taps %#v, want ShowLaneMsg{%s}", texts[i], taps[i], column.ID)
 		}
-		if column.Lane == "needs-info" {
-			info = taps[i]
+		if column.ID == model.ColumnInProgress {
+			progress = taps[i]
 		}
 	}
-	out := step(t, s, info).State
-	if out.Model.Board.Lane != "needs-info" || out.Model.SelectedUID != "i1" || !strings.Contains(laneHeader(t, out), "Needs info") {
-		t.Errorf("after the Needs info tap: Lane %q, selected %q, header %q; want needs-info, i1", out.Model.Board.Lane, out.Model.SelectedUID, laneHeader(t, out))
+	out := step(t, s, progress).State
+	if out.Model.Board.Column != model.ColumnInProgress || out.Model.SelectedUID != "i1" || !strings.Contains(laneHeader(t, out), "In progress") {
+		t.Errorf("after the In progress tap: column %q, selected %q, header %q; want in-progress, i1", out.Model.Board.Column, out.Model.SelectedUID, laneHeader(t, out))
 	}
-	// Done's key starts with a space and No lane's is empty; both come back whole from their chip's click, even when the value
-	// is trimmed on its way back, as an act=value split may do.
-	for _, lane := range []string{model.LaneDone, model.LaneNone} {
-		act, value, _ := strings.Cut(view.ShowLaneClick(lane), "=")
-		if got := view.DecodeAction("", act, strings.TrimSpace(value)); got != (model.ShowLaneMsg{Lane: lane}) {
-			t.Errorf("chip click of %q decodes to %#v", lane, got)
+	for _, id := range model.BoardColumnOrder {
+		act, value, _ := strings.Cut(view.ShowLaneClick(id), "=")
+		if got := view.DecodeAction("", act, strings.TrimSpace(value)); got != (model.ShowLaneMsg{Lane: id}) {
+			t.Errorf("chip click of %q decodes to %#v", id, got)
 		}
 	}
 }

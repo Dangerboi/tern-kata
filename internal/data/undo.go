@@ -104,9 +104,6 @@ func (c *Client) recorder(ctx context.Context, kind model.UndoKind, projectID in
 			ShortID: before.Issue.ShortID, Actor: actor, InstanceUID: account.instanceUID, Principal: account.principal,
 			Before: stateOfShown(before.Issue), After: stateOfIssue(*res.Issue), Revision: res.Issue.Revision,
 		}
-		if kind == model.UndoLaneMove {
-			entry.Labels = before.Issue.Labels
-		}
 		if kind == model.UndoLinkAdd {
 			entry.Link = &model.UndoLink{ID: res.Link.ID, Type: res.Link.Type, FromUID: res.Link.From.UID, ToUID: res.Link.To.UID}
 		}
@@ -212,21 +209,6 @@ func restored(e model.UndoEntry, shown *g.ShowIssueResponseBody) bool {
 			}
 		}
 		return e.Link != nil && (e.Link.Type != "parent" || shown.Parent == nil)
-	case model.UndoLaneMove:
-		if e.Labels != nil {
-			return sameLabelSet(i.Labels, undoneLabels(e))
-		}
-		for _, label := range e.Added {
-			if slices.Contains(i.Labels, label) {
-				return false
-			}
-		}
-		for _, label := range e.Removed {
-			if !slices.Contains(i.Labels, label) {
-				return false
-			}
-		}
-		return true
 	case model.UndoDates:
 		for _, d := range e.Dates {
 			if dateOf(i, d.Key) != d.Was {
@@ -236,44 +218,6 @@ func restored(e model.UndoEntry, shown *g.ShowIssueResponseBody) bool {
 		return true
 	}
 	return false
-}
-
-func undoneLabels(e model.UndoEntry) []string {
-	out := slices.DeleteFunc(slices.Clone(e.Labels), func(l string) bool { return slices.Contains(e.Added, l) })
-	for _, l := range e.Removed {
-		if !slices.Contains(out, l) {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
-func sameLabelSet(a, b []string) bool {
-	// Sorted copies, so a repeated label cannot stand in for a missing one.
-	a, b = slices.Clone(a), slices.Clone(b)
-	slices.Sort(a)
-	slices.Sort(b)
-	return slices.Equal(a, b)
-}
-
-// laneMoveReachable says the labels are the set the move left or a state its inverse passes through: the old labels added
-// back first, then the new ones removed. Anything else was written by someone else.
-func laneMoveReachable(e model.UndoEntry, labels []string) bool {
-	for _, l := range labels {
-		if !slices.Contains(e.Labels, l) && !slices.Contains(e.Removed, l) {
-			return false
-		}
-	}
-	backAll := true
-	for _, l := range e.Removed {
-		backAll = backAll && slices.Contains(labels, l)
-	}
-	for _, l := range e.Labels {
-		if !slices.Contains(labels, l) && (!backAll || !slices.Contains(e.Added, l)) {
-			return false
-		}
-	}
-	return true
 }
 
 func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
@@ -305,32 +249,6 @@ func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
 	case model.UndoLabelAdd, model.UndoLabelRemove:
 		// The revision is not compared, and the undo touches only its own label: restored has already answered when that label was
 		// changed by someone else, so any state left here is as the change left it.
-	case model.UndoLaneMove:
-		// Below kata v0.24 a Lane move and its undo write one label at a time, and those writes do not move the revision, so any
-		// other write does: an undo whose second label write was refused leaves the card with its old Lane labels back and the new
-		// ones still on (the inverse adds before it removes), and a retry is accepted from there. From v0.24 the inverse is one label
-		// request, so there is no partial state. A Lane label gone with the old ones not all back is not a state the inverse passes
-		// through: someone else moved the card on.
-		if e.Labels != nil {
-			if !atRevision || !laneMoveReachable(e, i.Labels) {
-				return "issue changed since the Lane move"
-			}
-			break
-		}
-		restoredBack, removedNow := 0, 0
-		for _, label := range e.Removed {
-			if slices.Contains(i.Labels, label) {
-				restoredBack++
-			}
-		}
-		for _, label := range e.Added {
-			if !slices.Contains(i.Labels, label) {
-				removedNow++
-			}
-		}
-		if !atRevision || (removedNow > 0 && restoredBack < len(e.Removed)) {
-			return "issue changed since the Lane move"
-		}
 	case model.UndoLinkAdd:
 		found, replaced := false, false
 		for _, l := range shown.Links {
@@ -385,11 +303,6 @@ func (c *Client) Undo(ctx context.Context, cmd model.UndoChange) model.ChangeUnd
 	out.Ref, out.FromRevision = i.ShortID, i.Revision
 	if i.UID != e.UID || i.ProjectID != e.ProjectID || (e.ProjectUID != "" && derefString(i.ProjectUID) != e.ProjectUID) {
 		return conflict("issue identity changed")
-	}
-	// A move that found part of its change already made is not one an undo can take back alone, even when the labels now read as
-	// if it were undone.
-	if e.Kind == model.UndoLaneMove && e.Partial {
-		return conflict("issue changed since the Lane move")
 	}
 	if restored(e, shown) {
 		out.Result = model.UndoAlready
@@ -478,11 +391,6 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 		return c.writeField(ctx, field)
 	case model.UndoLinkAdd:
 		return c.removeLink(ctx, e.ProjectID, e.UID, e.Actor, e.Link.ID)
-	case model.UndoLaneMove:
-		// A retry after a partial undo: a label already where its step would put it is left out.
-		return c.writeLabelSteps(ctx, field, slices.Concat(
-			labelSteps(model.AddLabelAction, labelsWhere(e.Removed, shown.Issue.Labels, false)),
-			labelSteps(model.RemoveLabelAction, labelsWhere(e.Added, shown.Issue.Labels, true))))
 	case model.UndoDates:
 		var changes []model.DateChange
 		for _, d := range e.Dates {
