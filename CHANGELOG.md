@@ -27,6 +27,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Changed
 
+#### Agents
+
+- The `kata` and `tern-kata` agent skills follow kata v0.25: notify `--no-replace` and `--if-from`, validating and previewing a job, job inputs, run and cancel requests, Project cron pause, auto-paused jobs turned back on in kata, and `skipped` runs.
+
 #### Issues and Pages
 
 - The Board shows kata's four columns, Open, In progress, Needs attention and Done, placed by kata's own rules.

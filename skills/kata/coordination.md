@@ -43,7 +43,7 @@ kata inbox --for <actor>[/<teammate>] --agent        # --all: every project on t
 kata notify <ref> --to <actor>[/<teammate>] --clear --agent   # after handling it
 ```
 
-- Reading doesn't clear a request. One request per issue and recipient; a new `notify` replaces it. `--message` is required (1024 bytes max) unless `--clear`.
+- Reading doesn't clear a request. One request per issue and recipient; a new `notify` replaces it unless `--no-replace`, which keeps the unread one and fails naming its sender (`notification_held`; v0.25). `--clear --if-from <actor>` clears only a request that actor sent. `--message` is required (1024 bytes max) unless `--clear`.
 - Addresses match exactly: `coordinator` does not see `coordinator/<teammate>`. `--for` defaults to `$KATA_INBOX_USER`.
 - `--broadcast [--teammates]` instead of `--to` reaches everyone on the issue and its open children (up to 50); use it only when all of them need to know.
 
