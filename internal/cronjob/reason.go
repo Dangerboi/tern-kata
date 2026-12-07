@@ -23,6 +23,8 @@ const (
 	ReasonOverlapSkipped = "overlap_skipped"
 	// ReasonCatchupMissed leads the report of occurrences its catch-up policy dropped.
 	ReasonCatchupMissed = "catchup_missed"
+	// ReasonConditionSkipped leads the skipped Run of the occurrences a job's condition skipped on one UTC day.
+	ReasonConditionSkipped = "condition_skipped"
 	// ReasonNotDelivered leads the summary of a wake run that failed because no target could be bound before its deadline.
 	ReasonNotDelivered = "not_delivered"
 	// ReasonInputsUnavailable and ReasonInvalidInputs lead the summary of a run cancelled before its launch because kata

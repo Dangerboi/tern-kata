@@ -456,7 +456,7 @@ func (s *projectSchedule) applyGate(ctx context.Context, jobUID string, st *jobS
 		return false
 	}
 	if skip != nil {
-		if err := s.skips.Add(*skip); err != nil {
+		if err := s.recordSkip(jobUID, st, *skip); err != nil {
 			why = fmt.Sprintf("the skip of %s cannot be recorded: %v", OccurrenceKey(at), err)
 		}
 	}
@@ -483,6 +483,18 @@ func (s *projectSchedule) applyGate(ctx context.Context, jobUID string, st *jobS
 	return false
 }
 
+// recordSkip saves the skip record and then tells kata, through the job's skipped report. A failure of either leaves the
+// occurrence pending; the retry replaces the record and the report ignores an occurrence it counted already.
+func (s *projectSchedule) recordSkip(jobUID string, st *jobSchedule, skip Skip) error {
+	if err := s.skips.Add(skip); err != nil {
+		return err
+	}
+	if s.reportSkip == nil {
+		return nil
+	}
+	return s.reportSkip(jobUID, st, skip)
+}
+
 // settleSkip settles an occurrence whose skip record is saved: it leaves the pending list like an admitted one, and the
 // skip is logged unless its key repeats the job's previous one.
 func (s *projectSchedule) settleSkip(jobUID string, st *jobSchedule, at time.Time, skip *Skip, key string) {
@@ -500,7 +512,7 @@ func (s *projectSchedule) settleSkip(jobUID string, st *jobSchedule, at time.Tim
 // occurrence stays pending.
 func (s *projectSchedule) skipForClaimedCommits(jobUID string, st *jobSchedule, at, claimedBy time.Time) bool {
 	skip := st.newSkip(jobUID, at, cronjob.ConditionNewCommits, fmt.Sprintf("the new commits went to the run of %s", OccurrenceKey(claimedBy)), s.now())
-	if err := s.skips.Add(*skip); err != nil {
+	if err := s.recordSkip(jobUID, st, *skip); err != nil {
 		st.blockedBy = fmt.Sprintf("the skip of %s cannot be recorded: %v", OccurrenceKey(at), err)
 		return false
 	}

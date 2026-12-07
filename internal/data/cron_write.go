@@ -225,3 +225,36 @@ func positiveOrNil(n int64) *int64 {
 	}
 	return &n
 }
+
+// RequestJobRun asks kata for a run of the job, which the worker holding the Project's lease starts. kata names a request it
+// cannot take (a job that is off, a Project whose cron is paused, too many waiting) in its refusal.
+func (c *Client) RequestJobRun(ctx context.Context, cmd model.RequestJobRun) (model.JobRunAsked, error) {
+	id, err := client.NewCronUID()
+	if err != nil {
+		return model.JobRunAsked{}, err
+	}
+	_, err = c.RequestCronJobRunWithResponse(ctx, &g.RequestCronJobRunRequestOptions{
+		PathParams: &g.RequestCronJobRunPath{ProjectID: cmd.ProjectID, CronUID: cmd.JobUID},
+		Body:       &g.RequestCronJobRunBody{Actor: &cmd.Actor, UID: id},
+	})
+	if err != nil {
+		return model.JobRunAsked{}, daemonError(err)
+	}
+	return model.JobRunAsked{JobName: cmd.JobName}, nil
+}
+
+// RequestRunCancel asks kata to cancel a running run, which the worker that holds it ends.
+func (c *Client) RequestRunCancel(ctx context.Context, cmd model.RequestRunCancel) (model.RunCancelAsked, error) {
+	id, err := client.NewCronUID()
+	if err != nil {
+		return model.RunCancelAsked{}, err
+	}
+	_, err = c.RequestCronRunCancelWithResponse(ctx, &g.RequestCronRunCancelRequestOptions{
+		PathParams: &g.RequestCronRunCancelPath{ProjectID: cmd.ProjectID, RunUID: cmd.RunUID},
+		Body:       &g.RequestCronRunCancelBody{Actor: &cmd.Actor, UID: id},
+	})
+	if err != nil {
+		return model.RunCancelAsked{}, daemonError(err)
+	}
+	return model.RunCancelAsked{}, nil
+}

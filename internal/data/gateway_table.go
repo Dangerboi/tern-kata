@@ -535,6 +535,16 @@ func init() {
 		})
 
 	daemonCall(
+		(*Client).RequestJobRun,
+		func(cmd model.RequestJobRun, err error) model.Msg {
+			return model.JobRunAsked{JobName: cmd.JobName, Err: err}
+		})
+
+	daemonCall(
+		(*Client).RequestRunCancel,
+		func(cmd model.RequestRunCancel, err error) model.Msg { return model.RunCancelAsked{Err: err} })
+
+	daemonCall(
 		(*Client).RestoreJob,
 		func(cmd model.RestoreJobCmd, err error) model.Msg {
 			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}

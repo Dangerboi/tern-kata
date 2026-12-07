@@ -103,6 +103,11 @@ func (d Dirs) Skips(projectUID string) string {
 	return filepath.Join(d.ProjectDir(projectUID), "skips.json")
 }
 
+// Requests is the Project's file of the kata run and cancel requests this worker answered (ADR-0023).
+func (d Dirs) Requests(projectUID string) string {
+	return filepath.Join(d.ProjectDir(projectUID), "requests.json")
+}
+
 // Reports is the Project's reports folder: the unsupported and dropped reports the worker writes to kata (ADR-0020).
 func (d Dirs) Reports(projectUID string) string {
 	return filepath.Join(d.ProjectDir(projectUID), "reports")

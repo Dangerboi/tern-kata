@@ -642,7 +642,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 the run's saved session (--resume) with a prompt that warns the
                                 previous turn may have partly run; the run goes back to running
   worker resume <job-uid>       lift the pause the worker put on a job after repeated failed runs
-                                (pause_after_failures in worker.toml); worker status names it
+                                (pause_after_failures in worker.toml): turns the job back on in kata
+                                when the pause is kata's job pause; worker status names it
   worker abandon <run-uid>      give up a held run: kata records it cancelled ("abandoned by <actor>")
                                 and the run's slot and overlap gate are freed. A running run is stopped
                                 first (SIGTERM, SIGKILL after 10 s); a run this machine lost the state of

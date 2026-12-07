@@ -77,3 +77,24 @@ func TestAStartRecordKeepsTheSessionAResumeAsksForWhenNoneIsNamed(t *testing.T) 
 		t.Fatalf("start record %+v, err %v", saved.Launch, err)
 	}
 }
+
+// A cancel request for a run whose resume is still being confirmed is left for the next poll, and answered once the run
+// can be cancelled; a request for a run that is already over is final.
+func TestACancelRequestForAResumingRunStaysUnhandledUntilTheRunCanBeCancelled(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	w.opt.Config.Executor = "laptop"
+	w.opt.Log = func(string, ...any) {}
+	ps := &projectState{cfg: ProjectConfig{Name: "demo"}, resolved: true, recovered: true, lease: LeaseState{Held: true}, held: map[string]string{}}
+	ps.project = Project{UID: "P1", Name: "demo"}
+	w.projects = []*projectState{ps}
+	if _, err := w.store.Update(j.RunUID, "resuming", func(j *Journal) error {
+		j.Executor, j.ProjectUID, j.ProjectName, j.Phase = "laptop", "P1", "demo", PhaseResuming
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := CronRequest{UID: "Q1", Kind: "cancel", RunUID: j.RunUID}
+	if w.answerCancelRequest(context.Background(), ps, req) {
+		t.Fatalf("a cancel request for a resuming run was marked handled")
+	}
+}

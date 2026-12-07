@@ -293,7 +293,10 @@ type projectSchedule struct {
 	// a first load prefers when it is newer than the job's own. gateClosed says the job's own run holds its overlap gate,
 	// setAside that the worker sets the job aside (its unsupported report says so already). All four are nil for a
 	// schedule that reports nothing.
-	reportDrops    func(job cronjob.Job, groups []dropGroup, after checkpoint) error
+	reportDrops func(job cronjob.Job, groups []dropGroup, after checkpoint) error
+	// reportSkip records a condition's skip of an occurrence in the job's skipped report of that UTC day (ADR-0016); nil
+	// for a schedule that reports nothing. A skip it cannot record blocks the occurrence like a skip record that fails.
+	reportSkip     func(jobUID string, st *jobSchedule, skip Skip) error
 	dropCheckpoint func(jobUID string) (checkpoint, bool)
 	gateClosed     func(jobUID string) bool
 	setAside       func(jobUID string) bool
@@ -339,6 +342,7 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 		reportDrops: func(job cronjob.Job, groups []dropGroup, after checkpoint) error {
 			return w.reportDrops(ps, job, groups, after)
 		},
+		reportSkip: func(jobUID string, st *jobSchedule, skip Skip) error { return w.reportSkip(ps, jobUID, st, skip) },
 		dropCheckpoint: func(jobUID string) (checkpoint, bool) {
 			if drops == nil {
 				drops = w.reportsOf(ps).dropCheckpoints()

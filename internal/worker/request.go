@@ -260,6 +260,9 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 		}
 	}
 	manual := occurrenceKey == ""
+	// A run kata's request asked for has its own occurrence key (so a restart finds its journal), but a person asked for
+	// it as for a manual run: its commit range and its parked Issue are treated that way.
+	byHand := manual || strings.HasPrefix(occurrenceKey, "request:")
 	if !manual {
 		if j, err := w.store.Load(RunUID(job.UID, occurrenceKey, occurrence)); err == nil {
 			return j, false, nil
@@ -280,7 +283,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 				return nil, false, &transientError{fmt.Errorf("job %q: its Issue's planning dates could not be read: %w", job.Name, err)}
 			}
 			if p != nil {
-				if manual {
+				if byHand {
 					return nil, false, &parkedError{reason: p.reason, until: p.until, msg: fmt.Sprintf("job %q reports to Issue %s, which is parked (%s); run it again when the Issue is ready", job.Name, issue.ShortID, p.reason)}
 				}
 				return nil, false, &parkedError{reason: p.reason, until: p.until, msg: fmt.Sprintf("job %q waits: Issue %s is parked (%s)", job.Name, issue.ShortID, p.reason)}
@@ -298,7 +301,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 	var startCommit, newCommitList string
 	if c, _ := readConditions(job); c.NewCommits && checkout != "" {
 		var err error
-		if startCommit, newCommitList, err = w.commitContext(ctx, ps, job, checkout, c.Folders, manual); err != nil {
+		if startCommit, newCommitList, err = w.commitContext(ctx, ps, job, checkout, c.Folders, byHand); err != nil {
 			return nil, false, err
 		}
 	}
@@ -355,7 +358,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 		ProjectUID: ps.project.UID, ProjectID: ps.project.ID, ProjectName: ps.project.Name,
 		JobUID: job.UID, JobName: job.Name, DefinitionEventUID: job.DefinitionEventUID, Prompt: d.Action.Prompt, Inputs: inputs, IssuePolicy: issuePolicy, Notify: notify, Workflow: workflow,
 		SecretRefs: d.SecretRefs, PersistentAgent: persistentAgent, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second),
-		OccurrenceKey: occurrenceKey, Occurrence: occurrence.UTC(), Manual: manual, StartCommit: startCommit, NewCommits: newCommitList,
+		OccurrenceKey: occurrenceKey, Occurrence: occurrence.UTC(), Manual: byHand, StartCommit: startCommit, NewCommits: newCommitList,
 		Steps:     stepsFor(workflow),
 		ExpiresAt: workflowExpiry(workflow, w.clock.Now().UTC(), timeout),
 		Phase:     PhasePrepared, StartedAt: w.clock.Now().UTC(),

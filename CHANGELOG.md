@@ -4,6 +4,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Jobs and worker
+
+- The worker answers kata's run and cancel requests (`kata cron job request-run`, `kata cron run request-cancel`) while it holds the Project's lease: the run starts for the job as asked, and a cancel ends the run when this worker holds it. A job that is off, set aside or changed since the request is not run.
+- Runs record the omp sessions they used, so kata's run list and agents reading it can find them; a run that also used an hc terminal or another agent says the list is incomplete.
+
 ### Changed
 
 #### Issues and Pages
@@ -15,6 +22,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Cards sort by priority, then comments, then last update, and show all their labels.
   - The Detail's Lane fact is now a Column fact.
 - The Attention Page lists kata's reasons, in kata's groups: Stuck, Needs a human, Requests and Needs review. Reply, confirm, refute and supersede notices no longer appear there, and **C** marks an Issue handled (clearing its signals) instead of clearing one request.
+
+#### Jobs and worker
+
+- On kata v0.25 and newer, the occurrences the worker drops (an overlap gate or catch-up) and the occurrences a job's condition skips are `skipped` Runs instead of `cancelled` ones; a condition that skips an every-minute job all day is one Run a day, updated as it skips again. Older daemons keep the `cancelled` reports and no Run for a condition skip. The Runs Page words the new reason Condition skipped.
+- On kata v0.25 and newer, Run now (`Shift+R` on the Jobs Page) and Cancel (`Shift+A` on the Runs Page) go through kata's run and cancel requests, so they reach the worker from any machine, and `Shift+A` cancels a running run of another machine; older daemons keep asking this machine's worker, and so do Run now of a notify job and any daemon whose version is not known yet.
+- On kata v0.25 and newer, a job the worker pauses after `pause_after_failures` failed runs in a row is turned off in kata, so every Pane and worker sees it; turning it back on there, with `tern-kata worker resume` or with `kata cron job resume` starts its failure count again. The occurrences missed while it was off are not caught up. Older daemons keep the pause in the worker's own state.
 
 ### Removed
 

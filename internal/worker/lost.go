@@ -54,7 +54,7 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 		obs := Observation{
 			RunUID: run.UID, JobUID: run.JobUID, DefinitionEventUID: run.DefinitionEventUID, WorkflowUID: run.WorkflowUID, WorkflowDefinitionEventUID: run.WorkflowDefinitionEventUID,
 			OccurrenceKey: run.OccurrenceKey, IssueUID: run.IssueUID, Executor: run.ExecutorLabel, Actor: ps.actor, Status: cronjob.RunUnknown,
-			Message: lostStateSummary, ExpectedRevision: run.Revision,
+			Message: lostStateSummary, ExpectedRevision: run.Revision, Sessions: run.Sessions, SessionsIncomplete: run.SessionsIncomplete,
 		}
 		if run.StartedAt != nil {
 			obs.StartedAt = *run.StartedAt

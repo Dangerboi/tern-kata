@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // This machine's worker is a separate process the Pane reaches over its control socket. The Pane asks it for its status, for the
@@ -165,6 +166,49 @@ type JobRunRequested struct {
 }
 
 func (JobRunRequested) msg() {}
+
+// kataRequestFloor is the first kata daemon that takes run and cancel requests, which the worker answers.
+const kataRequestFloor = "v0.25.0"
+
+// asksKata says Run now and Cancel go through kata's requests, which a v0.25 daemon takes; an older one is asked through the
+// worker's local socket.
+// A daemon whose version is not known yet is asked the old way, which needs nothing from it.
+func (m Model) asksKata() bool {
+	return kataversion.Base(m.Daemon.Version) != "" && !DaemonOlderThan(m.Daemon.Version, kataRequestFloor)
+}
+
+// RequestJobRun asks kata for a run of the job: the worker that holds the Project's lease starts it.
+type RequestJobRun struct {
+	Workspace       string
+	ProjectID       int64
+	JobUID, JobName string
+	Actor           string
+}
+
+func (RequestJobRun) cmd() {}
+
+// JobRunAsked answers RequestJobRun. Err is kata's refusal, in words for the user.
+type JobRunAsked struct {
+	JobName string
+	Err     error
+}
+
+func (JobRunAsked) msg() {}
+
+// RequestRunCancel asks kata to cancel a running run: the worker that holds it ends it.
+type RequestRunCancel struct {
+	Workspace string
+	ProjectID int64
+	RunUID    string
+	Actor     string
+}
+
+func (RequestRunCancel) cmd() {}
+
+// RunCancelAsked answers RequestRunCancel.
+type RunCancelAsked struct{ Err error }
+
+func (RunCancelAsked) msg() {}
 
 type ResumeLocalRun struct{ UID string }
 
@@ -474,6 +518,14 @@ func runJobNow(m Model) (Model, []Cmd) {
 	if job.Archived() {
 		return m.fail(Refused("run", fmt.Sprintf("%q", job.Name), "it is archived; restore it first")), nil
 	}
+	if job.Native() && m.asksKata() {
+		return m.fail(fmt.Sprintf("Cannot run %q now: kata runs a native job itself.", job.Name)), nil
+	}
+	// kata takes run requests for execute jobs only; a notify job goes through the worker's socket.
+	if m.asksKata() && job.Definition.Action.Kind == cronjob.ActionExecute {
+		return m.say(Progress("Asking kata to have the worker run", fmt.Sprintf("%q", job.Name))),
+			[]Cmd{RequestJobRun{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, JobUID: job.UID, JobName: job.Name, Actor: m.Actor}}
+	}
 	if notice := m.runNowRefusal(*job); notice != "" {
 		return m.fail(notice), nil
 	}
@@ -511,6 +563,20 @@ func jobResumed(m Model, msg JobResumed) (Model, []Cmd) {
 	m = m.say(fmt.Sprintf("Resumed %q: the worker admits its runs again.", msg.JobName))
 	m, cmd := m.askWorker(0)
 	return m, []Cmd{cmd}
+}
+
+func jobRunAsked(m Model, msg JobRunAsked) (Model, []Cmd) {
+	if msg.Err != nil {
+		return m.fail(Cannot("run", fmt.Sprintf("%q now", msg.JobName), msg.Err)), nil
+	}
+	return m.say(fmt.Sprintf("Asked the worker to run %q. It shows on the Runs Page when it starts.", msg.JobName)), nil
+}
+
+func runCancelAsked(m Model, msg RunCancelAsked) (Model, []Cmd) {
+	if msg.Err != nil {
+		return m.fail(Cannot("cancel", "the run", msg.Err)), nil
+	}
+	return m.say("Asked the worker to cancel the run."), nil
 }
 
 func jobRunRequested(m Model, msg JobRunRequested) (Model, []Cmd) {
@@ -565,10 +631,13 @@ func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 		if run == nil {
 			return m, nil
 		}
+		local, ok := m.LocalRunOf(run.UID)
+		if !resume && m.asksKata() && run.Status == cronjob.RunRunning && !(ok && local.Held) {
+			return m, []Cmd{RequestRunCancel{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, Actor: m.Actor}}
+		}
 		if notice := m.notLocal(*run, verb, "the run"); notice != "" {
 			return m.fail(notice), nil
 		}
-		local, ok := m.LocalRunOf(run.UID)
 		if !ok || !(local.Held || !resume && local.Abandonable) {
 			return m.fail(Refused(verb, "the run", "it is not held")), nil
 		}

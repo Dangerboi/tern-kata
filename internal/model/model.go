@@ -477,6 +477,10 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		m = localRunLoaded(m, msg)
 	case JobRunRequested:
 		return jobRunRequested(m, msg)
+	case JobRunAsked:
+		return jobRunAsked(m, msg)
+	case RunCancelAsked:
+		return runCancelAsked(m, msg)
 	case JobResumed:
 		return jobResumed(m, msg)
 	case LocalRunMoved:

@@ -324,6 +324,26 @@ func (l lifecycle) mayAbandon(j *Journal) string {
 	return ""
 }
 
+// abandonWaits says a refusal mayAbandon gave passes by itself: the attempt is still being admitted or its resume
+// confirmed, its outcome or hold is still being decided or reported, or the process group is not gone yet. It is only
+// meaningful when mayAbandon returned a reason.
+func (l lifecycle) abandonWaits(j *Journal) bool {
+	if !j.held() {
+		return j.Cancel != nil || j.Phase == PhasePrepared || j.Phase == PhaseResuming || j.Exit != nil && j.Outcome == nil && j.Phase != PhaseFinished && j.Phase != PhaseSettled
+	}
+	if !j.settled() {
+		return true
+	}
+	alive, _ := l.groupAnswer(j)
+	return j.hasProcess() && alive
+}
+
+// retryLaterError is a refusal that passes by itself, so a request that asked for it stays for the next try.
+type retryLaterError struct{ err error }
+
+func (e *retryLaterError) Error() string { return e.err.Error() }
+func (e *retryLaterError) Unwrap() error { return e.err }
+
 // recoveryStep is what recovery does with a Journal found at start.
 type recoveryStep int
 

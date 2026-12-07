@@ -921,3 +921,33 @@ func TestHCAWorkflowPromptStepOnAnHCProfileReportsWithItsStepKeyAndSucceeds(t *t
 		t.Fatalf("run is %q: %q", run.Status, run.Summary)
 	}
 }
+
+func TestAnHCRunGetsItsInputsByEnvironmentNeverInItsArgvOrJournal(t *testing.T) {
+	h := newHCHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "agent", Prompt: "Do the thing.", Profile: "agent", Checkout: "repo",
+		Inputs:      map[string]any{"target": map[string]any{"type": "string", "required": true}},
+		InputValues: map[string]any{"target": "hunter2-value"}})
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	addr := h.terminal()
+	term, err := h.hc.Get(context.Background(), addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range term.Argv {
+		if strings.Contains(arg, "hunter2-value") || strings.Contains(arg, "Inputs (data") {
+			t.Errorf("terminal argv carries the input: %q", arg)
+		}
+	}
+	if got := h.envOf(term)["KATA_INPUT_TARGET"]; got != "hunter2-value" {
+		t.Errorf("KATA_INPUT_TARGET = %q", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.dirs.Runs(), uid, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "hunter2-value") {
+		t.Errorf("the journal holds the input value")
+	}
+}

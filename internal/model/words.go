@@ -76,6 +76,8 @@ func HoldWords(code string) string {
 		return "Overlap skipped"
 	case "catchup_missed":
 		return "Catch-up missed"
+	case "condition_skipped":
+		return "Condition skipped"
 	}
 	return code
 }

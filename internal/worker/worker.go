@@ -120,6 +120,10 @@ type projectState struct {
 	sched *projectSchedule
 	// issueKick wakes the Project loop for an Issue event: the one cause whose tick may reuse a fresh job listing.
 	issueKick chan struct{}
+	// requestKick wakes the Project loop for a run or cancel request kata may have written; handled is the Project's
+	// requests this worker answered, loaded from Dirs.Requests by the loop on its first poll (the loop's own).
+	requestKick chan struct{}
+	handled     map[string]time.Time
 	// dates caches the planning dates of the Issues Issue-date jobs watch (the Project loop's own); datesDirty is set
 	// by the event stream when an Issue changed.
 	dates      map[string]issueDates
@@ -173,7 +177,7 @@ func New(opts Options) (*Worker, error) {
 	for _, p := range opts.Config.Projects {
 		cfg, _ := opts.Config.project(p.Name)
 		actor := cmp.Or(cfg.Actor, opts.Config.Actor, opts.Actor)
-		w.projects = append(w.projects, &projectState{cfg: cfg, actor: actor, held: map[string]string{}, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), issueKick: make(chan struct{}, 1)})
+		w.projects = append(w.projects, &projectState{cfg: cfg, actor: actor, held: map[string]string{}, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), issueKick: make(chan struct{}, 1), requestKick: make(chan struct{}, 1)})
 	}
 	return w, nil
 }
