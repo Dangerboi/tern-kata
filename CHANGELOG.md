@@ -6,6 +6,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Added
 
+#### Agents
+
+- An agent started in a checkout pinned to another daemon reaches a local catalog daemon with no home of its own by its socket when kata v0.25 `daemon locate` reports one, instead of being refused.
+
 #### Issues and Pages
 
 - Unix-socket kata daemons work for the Pane: `KATA_SERVER=unix:///abs/path` (or `.kata.local.toml` `[server].url`) selects that socket, `KATA_AUTH_TOKEN_FILE` works with it, and a missing socket fails without falling back or starting a daemon. Thanks to @aw1cks.
@@ -40,10 +44,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The job needs a prompt, `overlap` `forbid`, a `catchup` other than `all`, no secrets and an existing Issue; otherwise the worker sets it aside and says why.
   - The worker waits while the agent is busy or another job is waking it, sends once, and never stops the agent. A run that could not deliver before its timeout fails with the reason `not_delivered`; a send that may have arrived is held `wake_uncertain` and can only be abandoned. The Runs Page and the worker widget show them as Not delivered and Wake not confirmed.
   - `worker status` names the woken agent, and warns when the run's actor is neither an omp agent's own actor nor one of its `message_from`, so the agent may ignore the wake.
-
-#### Agents
-
-- An agent started in a checkout pinned to another daemon reaches a local catalog daemon with no home of its own by its socket when kata v0.25 `daemon locate` reports one, instead of being refused.
 
 #### Command line
 
