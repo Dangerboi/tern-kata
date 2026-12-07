@@ -2480,67 +2480,75 @@ func TestAnAgentPromptFollowsTheKataGuideOnlyFromV024(t *testing.T) {
 	}
 }
 
-func TestAgentRouteOfALocalEntryUsesItsSocketWhenKataLocatesOne(t *testing.T) {
+// locateCalls stubs locate with an answer and counts its calls and the environment of the last.
+func locateCalls(t *testing.T, network, address string) (calls *int, lastEnv *[]string) {
+	t.Helper()
+	calls, lastEnv = new(int), new([]string)
+	stubLocate(t, "", "", nil)
+	locateDaemon = func(_ context.Context, env []string, _ string) (string, string, error) {
+		*calls++
+		*lastEnv = env
+		return network, address, nil
+	}
+	return calls, lastEnv
+}
+
+const pinnedElsewhere = "version = 1\n[server]\ndaemon = \"other\"\n"
+
+func TestPreflightRoutesAPinRefusedLocalEntryWithNoHomeBySocketAndRecordsIt(t *testing.T) {
 	local := catalogHome(t, "[[daemon]]\nname = \"mine\"\nlocal = true\n")
-	route := AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db"}
-
-	stubLocate(t, "unix", "unix:///tmp/x.sock", nil)
-	set, _, err := route.Env("")
-	if want := []string{"KATA_HOME=" + local, "KATA_SERVER=unix:///tmp/x.sock"}; err != nil || !slices.Equal(set, want) {
-		t.Errorf("set %q, err %v; want %q (no KATA_DB)", set, err, want)
+	t.Setenv("KATA_DB", "/ambient.db")
+	checkout(t, pinnedElsewhere)
+	calls, env := locateCalls(t, "unix", "unix:///tmp/x.sock")
+	route := AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db", AuthFile: "/run/t"}
+	got, err := route.Preflight(context.Background(), "")
+	if err != nil || got.Socket != "unix:///tmp/x.sock" || *calls != 1 {
+		t.Fatalf("route %+v, err %v, calls %d", got, err, *calls)
 	}
-
-	// A pin naming another daemon wins over KATA_HOME, but not over a socket address.
-	checkout(t, "version = 1\n[server]\ndaemon = \"other\"\n")
-	if _, _, err := route.Env(""); err != nil {
-		t.Errorf("a pinned checkout was refused although the entry has a socket: %v", err)
+	if !slices.Contains(*env, "KATA_HOME="+local) || !slices.Contains(*env, "KATA_DB=/pane.db") || slices.Contains(*env, "KATA_DB=/ambient.db") {
+		t.Errorf("locate env %q: want the Pane's home and the route's storage, not the block's", *env)
 	}
-
-	stubLocate(t, "tcp", "127.0.0.1:7777", nil)
-	if _, _, err := route.Env(""); err == nil {
-		t.Error("a TCP answer must keep the KATA_HOME route and its pin refusal")
+	// The wrapper uses the recorded address and never asks kata.
+	set, _, err := got.Env("")
+	want := []string{"KATA_HOME=" + local, "KATA_SERVER=unix:///tmp/x.sock", "KATA_AUTH_TOKEN_FILE=/run/t"}
+	if err != nil || !slices.Equal(set, want) || *calls != 1 {
+		t.Errorf("set %q, err %v, calls %d; want %q and no second locate", set, err, *calls, want)
 	}
-	checkout(t, "")
-	set, _, err = route.Env("")
-	if want := []string{"KATA_HOME=" + local, "KATA_DB=/pane.db"}; err != nil || !slices.Equal(set, want) {
-		t.Errorf("TCP answer: set %q, err %v; want %q", set, err, want)
+	if args := got.Args(); !slices.Contains(args, "--socket") {
+		t.Errorf("args %q do not carry the socket", args)
 	}
 }
 
-func TestAgentRouteSocketKeepsTheHomeAndCredentialsOfTheLocalRoute(t *testing.T) {
+func TestPreflightKeepsTheHomeRouteWhenNothingRefusesIt(t *testing.T) {
 	local := catalogHome(t, "[[daemon]]\nname = \"mine\"\nlocal = true\n")
-	route := AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db", AuthFile: "/run/t"}
-	stubLocate(t, "unix", "unix:///tmp/x.sock", nil)
-	set, _, err := route.Env("")
-	want := []string{"KATA_HOME=" + local, "KATA_SERVER=unix:///tmp/x.sock", "KATA_AUTH_TOKEN_FILE=/run/t"}
-	if err != nil || !slices.Equal(set, want) {
+	checkout(t, "")
+	calls, _ := locateCalls(t, "unix", "unix:///tmp/x.sock")
+	route := AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db"}
+	got, err := route.Preflight(context.Background(), "")
+	if err != nil || got.Socket != "" || *calls != 0 {
+		t.Fatalf("route %+v, err %v, locate calls %d", got, err, *calls)
+	}
+	set, _, err := got.Env("")
+	if want := []string{"KATA_HOME=" + local, "KATA_DB=/pane.db"}; err != nil || !slices.Equal(set, want) {
 		t.Errorf("set %q, err %v; want %q", set, err, want)
 	}
 }
 
-func TestAgentRouteLocatesInThePanesHomeWithTheRoutesStorageNotTheBlocks(t *testing.T) {
+func TestPreflightKeepsThePinRefusalForAnEntryWithItsOwnHomeOrWhenLocateFindsNoSocket(t *testing.T) {
 	own := t.TempDir()
 	local := catalogHome(t, "[[daemon]]\nname = \"mine\"\nlocal = true\n[[daemon]]\nname = \"prof\"\nlocal = true\nhome = \""+filepath.ToSlash(own)+"\"\ninstance_uid = \"01HZZZZZZZZZZZZZZZZZZZZZZZ\"\n")
-	t.Setenv("KATA_DB", "/ambient.db")
-	t.Setenv("KATA_SERVER", "https://ambient.example")
-	locateEnv := func(route AgentRoute) []string {
-		var got []string
-		stubLocate(t, "", "", errors.New("none"))
-		locateDaemon = func(_ context.Context, env []string, _ string) (string, string, error) {
-			got = env
-			return "", "", errors.New("none")
-		}
-		if _, _, err := route.Env(""); err != nil {
-			t.Log(err)
-		}
-		return got
+	checkout(t, pinnedElsewhere)
+	calls, _ := locateCalls(t, "unix", "unix:///tmp/x.sock")
+	if _, err := (AgentRoute{Home: local, Daemon: "prof"}).Preflight(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "the pin would win") || *calls != 0 {
+		t.Errorf("own home: err %v, locate calls %d; want today's refusal and no locate", err, *calls)
 	}
-	env := locateEnv(AgentRoute{Home: local, Daemon: "mine", DB: "/pane.db"})
-	if !slices.Contains(env, "KATA_HOME="+local) || !slices.Contains(env, "KATA_DB=/pane.db") || slices.Contains(env, "KATA_DB=/ambient.db") || slices.Contains(env, "KATA_SERVER=https://ambient.example") {
-		t.Errorf("locate env for an entry with no home = %q", env)
+	calls, _ = locateCalls(t, "tcp", "127.0.0.1:1")
+	_, err := (AgentRoute{Home: local, Daemon: "mine"}).Preflight(context.Background(), "")
+	if err == nil || !strings.Contains(err.Error(), "the pin would win") || !strings.Contains(err.Error(), "found no Unix socket") || *calls != 1 {
+		t.Errorf("tcp answer: err %v, calls %d", err, *calls)
 	}
-	env = locateEnv(AgentRoute{Home: local, Daemon: "prof", DB: "/pane.db"})
-	if !slices.Contains(env, "KATA_HOME="+local) || slices.Contains(env, "KATA_DB=/pane.db") {
-		t.Errorf("locate env for an entry with its own home = %q (want the Pane's home, no storage)", env)
+	// The wrapper, given no recorded socket, refuses as before and never runs kata.
+	if _, _, err := (AgentRoute{Home: local, Daemon: "mine"}).Env(""); err == nil || *calls != 1 {
+		t.Errorf("wrapper: err %v, calls %d", err, *calls)
 	}
 }

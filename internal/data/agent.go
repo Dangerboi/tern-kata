@@ -370,7 +370,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	if err != nil {
 		return failed(err)
 	}
-	if err := route.Preflight(dir); err != nil {
+	if route, err = route.Preflight(ctx, dir); err != nil {
 		return failed(err)
 	}
 	// The route is checked on the Issue's checkout, before anything is made: a refused start creates no worktree and no branch. The
