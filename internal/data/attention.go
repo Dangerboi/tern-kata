@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,6 +135,13 @@ func (c *Client) SendAgentMessage(ctx context.Context, cmd model.SendAgentMessag
 	key := model.NotificationKey(cmd.Address)
 	value := notifyValue(cmd.Actor, cmd.Message, cmd.Re, cmd.Teammate)
 	sent := model.AgentMessageSent{UID: cmd.UID, Address: cmd.Address}
+	if cmd.Replacing == "" && c.atLeast(notifyHoldFloor) {
+		got, err := c.sendKeepingHeld(ctx, cmd, key, sent)
+		if !errors.Is(err, errNotifyRefused) {
+			return got, err
+		}
+		// kata's notify route refuses a closed Issue, which the guarded write below does not: it sends the message all the same.
+	}
 	var expect *string
 	if cmd.Replacing != "" {
 		expect = &cmd.Replacing
@@ -148,13 +156,7 @@ func (c *Client) SendAgentMessage(ctx context.Context, cmd model.SendAgentMessag
 			return sent, err
 		}
 		if held && (expect == nil || raw != *expect) {
-			sent.Held = raw
-			if slot, err := model.ReadNotificationSlot(key, raw); err == nil {
-				// The first line, with control characters made spaces: both are shown to people, and text another actor wrote must not steer a terminal.
-				first, _, _ := strings.Cut(strings.TrimSpace(slot.Message), "\n")
-				sent.Unread, sent.UnreadFrom = model.PlainText(first), model.PlainText(slot.From)
-			}
-			return sent, nil
+			return heldMessage(sent, key, raw), nil
 		}
 		expect = nil
 		if held {
@@ -162,6 +164,60 @@ func (c *Client) SendAgentMessage(ctx context.Context, cmd model.SendAgentMessag
 		}
 	}
 	return sent, errors.New("what kata holds for the agent kept changing; send the message again")
+}
+
+// notifyHoldFloor is the first kata whose notify route takes replace:false and refuses to replace a request the recipient holds.
+const notifyHoldFloor = "v0.25.0"
+
+// errNotifyRefused is a 400 validation refusal of the notify route (a closed Issue, a message over 1024 bytes, a teammate name or a
+// field the daemon does not know), which the guarded metadata write does not make: it delivers a longer message whole.
+var errNotifyRefused = errors.New("kata's notify route refused the message")
+
+// heldMessage fills sent with the request an address already holds: the raw slot a later replacing send guards on, and its first
+// line and sender, with control characters made spaces: both are shown to people, and text another actor wrote must not steer a terminal.
+func heldMessage(sent model.AgentMessageSent, key, raw string) model.AgentMessageSent {
+	sent.Held = raw
+	if slot, err := model.ReadNotificationSlot(key, raw); err == nil {
+		first, _, _ := strings.Cut(strings.TrimSpace(slot.Message), "\n")
+		sent.Unread, sent.UnreadFrom = model.PlainText(first), model.PlainText(slot.From)
+	}
+	return sent
+}
+
+// sendKeepingHeld sends the message through kata's notify route with replace:false, so kata keeps a request the address holds
+// (409 notification_held). The held request is then read for the answer. A request gone by the time it is read is sent for once
+// more; held again, the second read's request is reported.
+func (c *Client) sendKeepingHeld(ctx context.Context, cmd model.SendAgentMessage, key string, sent model.AgentMessageSent) (model.AgentMessageSent, error) {
+	replace := false
+	body := g.NotifyIssueBody{Actor: &cmd.Actor, To: &cmd.Address, Message: cmd.Message, Replace: &replace}
+	if cmd.Re != "" {
+		body.Re = &cmd.Re
+	}
+	if cmd.Teammate != "" {
+		body.Teammate = &cmd.Teammate
+	}
+	for attempt := 0; ; attempt++ {
+		_, err := c.NotifyIssueWithResponse(ctx, &g.NotifyIssueRequestOptions{
+			PathParams: &g.NotifyIssuePath{ProjectID: strconv.FormatInt(cmd.ProjectID, 10), Ref: cmd.UID},
+			Body:       &body,
+		})
+		if envelope, ok := errors.AsType[g.ErrorEnvelope](err); ok && envelope.ErrorData.Code == "validation" {
+			return sent, errNotifyRefused
+		}
+		if daemonCode(err) != "notification_held" {
+			return sent, daemonError(err)
+		}
+		raw, held, err := c.readSlot(ctx, cmd.ProjectID, cmd.UID, key)
+		if err != nil {
+			return sent, err
+		}
+		if held {
+			return heldMessage(sent, key, raw), nil
+		}
+		if attempt > 0 {
+			return sent, errors.New("what kata holds for the agent kept changing; send the message again")
+		}
+	}
 }
 
 // ClearAgentAddress removes whatever is left at an exited agent's Agent address on an Issue, whoever wrote it: nobody reads that

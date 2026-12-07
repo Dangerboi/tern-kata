@@ -39,6 +39,16 @@ func fieldLayer(m model.Model) tern.Nodes {
 		children = append(children,
 			ui.Text{Common: ui.Common{Key: "found"}, Spans: []ui.Span{{T: m.DeletedRef(*found) + " " + found.Title, S: "strong"}}},
 			toneText("found-state", tone, status))
+		if found.Deleted && found.DeletedBy != "" {
+			who := "Deleted by " + model.PlainText(found.DeletedBy)
+			if !found.DeletedAt.IsZero() {
+				who += " " + m.DetailTime(found.DeletedAt)
+			}
+			children = append(children, toneText("found-who", ui.ToneMuted, who))
+		}
+		if found.Deleted && found.DeleteReason != "" {
+			children = append(children, toneText("found-reason", ui.ToneMuted, "Why: "+model.PlainText(found.DeleteReason)))
+		}
 	}
 	if m.FieldForm.Err != nil {
 		children = append(children, toneText("error", ui.ToneError, m.FieldForm.Err.Error()))

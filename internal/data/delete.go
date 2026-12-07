@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	g "go.kenn.io/kata/pkg/client/generated"
@@ -15,8 +17,14 @@ import (
 // `kata delete --confirm` takes. kata refuses a delete without it (confirm_required) or with another (confirm_mismatch).
 func deleteConfirmation(qualifiedID string) string { return "DELETE " + qualifiedID }
 
-// deleteReasonPrefix starts the comment that keeps a delete's reason on the Issue: kata's soft delete records no reason, so
-// the Pane writes it as a comment just before the delete.
+// deleteReasonFloor is the first kata whose delete takes a reason and records it on the issue.soft_deleted event.
+const deleteReasonFloor = "v0.25.0"
+
+// deletedHistoryFloor is the first kata that reads a deleted Issue's own history for the actor who may restore it (API 0.58.0).
+const deletedHistoryFloor = "v0.24.0"
+
+// deleteReasonPrefix starts the comment that keeps a delete's reason on the Issue on daemons older than deleteReasonFloor, whose
+// soft delete records no reason: the Pane writes it as a comment just before the delete.
 const deleteReasonPrefix = "Deleted: "
 
 // deleteReasonKey is the Idempotency-Key of the reason comment, so a retry (or a press again after kata refused the delete) does
@@ -48,12 +56,15 @@ func (c *Client) commentDeleteReason(ctx context.Context, cmd model.DeleteIssueC
 	return err
 }
 
-// deleteRaw soft-deletes the Issue with kata's own error and answer. A non-empty reason is first written as a comment on the
-// Issue; if that fails nothing is deleted, and if the delete then fails the comment stays.
+// deleteRaw soft-deletes the Issue with kata's own error and answer. A non-empty reason goes to kata with the delete from v0.25;
+// an older daemon gets it first as a comment on the Issue: if that fails nothing is deleted, and if the delete then fails the
+// comment stays.
 func (c *Client) deleteRaw(ctx context.Context, cmd model.DeleteIssueCmd) (issueWrite, error) {
 	confirm := deleteConfirmation(cmd.QualifiedID)
 	body := g.DeleteIssueBody{Actor: cmd.Actor}
-	if reason := strings.TrimSpace(cmd.Reason); reason != "" {
+	if reason := strings.TrimSpace(cmd.Reason); reason != "" && c.atLeast(deleteReasonFloor) {
+		body.Reason = &reason
+	} else if reason != "" {
 		if err := c.commentDeleteReason(ctx, cmd, reason); err != nil {
 			// The DELETE is never sent: whatever the comment's outcome, the Issue is not deleted.
 			return issueWrite{}, localFailure{err}
@@ -137,7 +148,73 @@ func (c *Client) LookupDeleted(ctx context.Context, cmd model.LookupDeleted) (mo
 		}
 	}
 	i := shown.Issue
-	return model.DeletedLooked{Ref: cmd.Typed, Issue: model.DeletedIssue{UID: i.UID, ProjectID: i.ProjectID, ShortID: i.ShortID, Title: i.Title, Deleted: i.DeletedAt != nil}}, nil
+	found := model.DeletedIssue{UID: i.UID, ProjectID: i.ProjectID, ShortID: i.ShortID, Title: i.Title, Deleted: i.DeletedAt != nil}
+	if found.Deleted {
+		c.fillDeleteRecord(ctx, cmd.Actor, shown, &found)
+	}
+	return model.DeletedLooked{Ref: cmd.Typed, Issue: found}, nil
+}
+
+// fillDeleteRecord adds who deleted the Issue, when and why, from kata's issue.soft_deleted event (v0.24 on). A delete with no
+// reason on the event (every delete before v0.25) shows the newest "Deleted: " comment. Whatever cannot be read is left empty: the card is the same without it.
+func (c *Client) fillDeleteRecord(ctx context.Context, actor string, shown *g.ShowIssueResponseBody, found *model.DeletedIssue) {
+	if !c.atLeast(deletedHistoryFloor) {
+		return
+	}
+	const page = 1000
+	var newest, restored *g.EventEnvelope
+	var after int64
+	for {
+		limit := int64(page)
+		query := g.PollProjectEventsQuery{Issue: &found.UID, Limit: &limit}
+		if after > 0 {
+			query.AfterID = &after
+		}
+		if actor != "" {
+			query.Actor = &actor
+		}
+		r, err := c.PollProjectEventsWithResponse(ctx, &g.PollProjectEventsRequestOptions{
+			PathParams: &g.PollProjectEventsPath{ProjectID: found.ProjectID},
+			Query:      &query,
+		})
+		if err != nil || r.JSON200 == nil {
+			return
+		}
+		for i := range r.JSON200.Events {
+			e := &r.JSON200.Events[i]
+			switch {
+			case e.Type == "issue.soft_deleted" && (newest == nil || e.EventID > newest.EventID):
+				newest = e
+			case e.Type == restoreEventType && (restored == nil || e.EventID > restored.EventID):
+				restored = e
+			}
+		}
+		if len(r.JSON200.Events) < page || r.JSON200.NextAfterID <= after {
+			break
+		}
+		after = r.JSON200.NextAfterID
+	}
+	if newest == nil {
+		return
+	}
+	var payload struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(newest.Payload, &payload)
+	found.DeletedBy, found.DeletedAt, found.DeleteReason = newest.Actor, newest.CreatedAt, strings.TrimSpace(payload.Reason)
+	if found.DeleteReason != "" {
+		return
+	}
+	// A comment from an earlier delete (before a restore) or one written after this delete is not this delete's reason.
+	var latest time.Time
+	for _, comment := range shown.Comments {
+		if restored != nil && !comment.CreatedAt.After(restored.CreatedAt) || comment.CreatedAt.After(newest.CreatedAt) {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(comment.Body, deleteReasonPrefix); ok && !comment.CreatedAt.Before(latest) {
+			latest, found.DeleteReason = comment.CreatedAt, strings.TrimSpace(rest)
+		}
+	}
 }
 
 const restoreEventType = "issue.restored"
