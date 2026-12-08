@@ -84,14 +84,6 @@ func TestMoveRightOfADoneCardIsRefusedAndLeftReopensAndClaimsIt(t *testing.T) {
 	}
 }
 
-func TestMoveWhileOneIsInFlightEmitsNothing(t *testing.T) {
-	out := step(t, boardPane(t, boardCard("a")), key(">"))
-	again := step(t, out.State, key(">"))
-	if len(again.Cmds) != 0 {
-		t.Errorf("second move emitted %#v", again.Cmds)
-	}
-}
-
 func TestMoveResultAsksForAFreshSnapshotAndFreesTheNextMove(t *testing.T) {
 	out := step(t, boardPane(t, boardCard("a")), key(">"))
 	done := answered(t, out.State, model.BoardCardMoved{UID: "a"}, ownedBy(boardCard("a"), "dana"))
@@ -301,6 +293,9 @@ func TestAMoveAnsweredOnAnotherConnectionIsIgnored(t *testing.T) {
 func TestASecondMoveWhileOneIsOutSaysSo(t *testing.T) {
 	out := step(t, boardPane(t, boardCard("a"), boardCard("b")), key(">"))
 	again := step(t, out.State, key(">"))
+	if len(again.Cmds) != 0 {
+		t.Errorf("second move emitted %#v", again.Cmds)
+	}
 	if n := again.State.Model.Notice; n != "#a is still moving." {
 		t.Errorf("notice %q", n)
 	}

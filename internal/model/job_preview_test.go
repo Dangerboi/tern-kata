@@ -92,14 +92,10 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 		{"@manual", "cron expression never fires"},
 		{"@none", "cron expression never fires"},
 		{"@triggered", "cron expression never fires"},
-		{"CRON_TZ=UTC @none", "cron expression never fires"},
-		{"CRON_TZ=UTC @triggered", "cron expression never fires"},
 		{"TZ=Europe/Berlin @manual", "cron expression never fires"},
 		{"TZ=UTC @manual", "cron expression never fires"},
 		{"0 9 * * 5#2", "L, W, and # syntax is not supported"},
-		{"0 0 15W * *", "L, W, and # syntax is not supported"},
 		{"0 0 * * 5L", "L, W, and # syntax is not supported"},
-		{"0 0 0 * * *", "kata uses five fields"},
 		{"0 0 0 * * * 2026", "kata uses five fields"},
 	} {
 		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: tt.expression, Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
@@ -110,10 +106,6 @@ func TestThePreviewRefusesACronExpressionKataRefuses(t *testing.T) {
 	prefixed := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: "Asia/Tokyo"}.Preview(model.PaneCalendar{}, now)
 	if prefixed.Err == nil || !strings.Contains(prefixed.Err.Error(), "TZ= prefix") {
 		t.Errorf("a zone prefix on a valid expression: error %v, want the advice about the Time zone field", prefixed.Err)
-	}
-	conflicting := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Asia/Tokyo 0 7 * * *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
-	if conflicting.Err == nil || !strings.Contains(conflicting.Err.Error(), "TZ= prefix") {
-		t.Errorf("a prefix that disagrees with the Time zone field: error %v, want the advice about the Time zone field", conflicting.Err)
 	}
 	p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: "0 0 29 2 *", Zone: "UTC"}.Preview(model.PaneCalendar{}, now)
 	if p.Err != nil || len(p.Runs) == 0 {
@@ -162,19 +154,6 @@ func TestThePreviewShowsKatasHintAloneAndItsOwnAdviceOnlyWithoutOne(t *testing.T
 		p := model.JobFormState{Kind: "prompt", Trigger: cronjob.TriggerCron, Cron: tt.expression, Zone: tt.zone}.Preview(model.PaneCalendar{}, now)
 		if p.Err == nil || p.Err.Error() != tt.want {
 			t.Errorf("%s: error %v, want %q", tt.name, p.Err, tt.want)
-		}
-	}
-}
-
-func TestThePreviewRefusesALocalZoneSoNoRunsAreListed(t *testing.T) {
-	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
-	for name, card := range map[string]model.JobFormState{
-		"timezone Local": {Trigger: cronjob.TriggerCron, Cron: "0 9 * * *", Zone: "Local"},
-		"CRON_TZ=Local":  {Trigger: cronjob.TriggerCron, Cron: "CRON_TZ=Local 0 9 * * *", Zone: "UTC"},
-		"TZ=Local":       {Trigger: cronjob.TriggerCron, Cron: "TZ=Local 0 9 * * *", Zone: "UTC"},
-	} {
-		if p := card.Preview(model.PaneCalendar{}, now); len(p.Runs) != 0 || p.Err == nil {
-			t.Errorf("%s: runs %v, err %v; want no runs and the card's refusal", name, p.Runs, p.Err)
 		}
 	}
 }

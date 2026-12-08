@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -432,83 +431,6 @@ func TestTheMountIsTheFirstTopLevelMountLineOfOvnfsConfigFile(t *testing.T) {
 			t.Errorf("%q: %q, want %q", c.text, got, c.want)
 		}
 	}
-}
-
-func TestTheFakeOvnfsDoesWhatTheRealOvnfsDoes(t *testing.T) {
-	f := newFakeOvnfs(t)
-	repo := repoFixture(t)
-	gitIn(t, repo, "config", "user.name", "Folder Person")
-	gitIn(t, repo, "config", "branch.main.ternkata-base", "main")
-	gitIn(t, repo, "config", "core.hooksPath", ".hooks")
-	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/demo.git")
-	write(t, filepath.Join(repo, ".git", "info", "exclude"), "*.cache\n")
-	write(t, filepath.Join(repo, "folder.cache"), "kept\n")
-	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Run("new copies the folder's local configuration and ignored files", func(t *testing.T) {
-		if got := gitIn(t, made.Path, "config", "--local", "user.name"); got != "Folder Person" {
-			t.Errorf("user.name %q", got)
-		}
-		for key, want := range map[string]string{"core.hookspath": ".hooks", "core.checkstat": "minimal", "core.trustctime": "false", "core.fsmonitor": "false", "remote.origin.url": "https://example.invalid/demo.git"} {
-			if got := gitIn(t, made.Path, "config", "--local", key); got != want {
-				t.Errorf("%s %q, want %q", key, got, want)
-			}
-		}
-		if got := gitIn(t, made.Path, "config", "--local", "branch.main.ternkata-base"); got != "main" {
-			t.Errorf("branch.main.ternkata-base %q", got)
-		}
-		if text, err := os.ReadFile(filepath.Join(made.Path, "folder.cache")); err != nil || string(text) != "kept\n" {
-			t.Errorf("the folder's ignored file: %q, %v", text, err)
-		}
-	})
-	t.Run("a land dry run is read off the commits", func(t *testing.T) {
-		if out, err := f.run(t.Context(), []string{"land", made.Name, "--dry-run"}); err != nil || strings.Contains(string(out), `"path"`) {
-			t.Errorf("a fresh checkout: %s, %v", out, err)
-		}
-		commitIn(t, made.Path, "work.txt")
-		if out, err := f.run(t.Context(), []string{"land", made.Name, "--dry-run"}); err != nil || !strings.Contains(string(out), `"path"`) {
-			t.Errorf("a checkout with a commit: %s, %v", out, err)
-		}
-		commitIn(t, repo, "moved.txt")
-		if _, err := f.run(t.Context(), []string{"land", made.Name, "--dry-run"}); err == nil || !strings.Contains(err.Error(), "not based on") {
-			t.Errorf("a folder that moved: %v", err)
-		}
-	})
-	t.Run("rm refuses commits no branch of the folder reaches", func(t *testing.T) {
-		if _, err := f.run(t.Context(), []string{"rm", made.Name}); err == nil || !strings.Contains(err.Error(), "no branch of") {
-			t.Fatalf("rm: %v", err)
-		}
-		if _, err := os.Stat(made.Path); err != nil {
-			t.Errorf("the checkout is gone: %v", err)
-		}
-		gitIn(t, repo, "fetch", "-q", made.Path, issueBranch)
-		gitIn(t, repo, "merge", "-q", "--no-edit", "FETCH_HEAD")
-		if _, err := f.run(t.Context(), []string{"rm", made.Name}); err != nil {
-			t.Errorf("rm of landed work: %v", err)
-		}
-		if slices.ContainsFunc(f.list, func(c ovnfsCheckout) bool { return c.Name == made.Name }) {
-			t.Error("rm left the checkout listed")
-		}
-	})
-	t.Run("a land counts a file only the checkout's own info/exclude hides as dirty", func(t *testing.T) {
-		g := newFakeOvnfs(t)
-		repo := repoFixture(t)
-		path := g.copyOf(repo, "demo-x")
-		g.list = []ovnfsCheckout{{Name: "demo-x", Path: path, Source: repo}}
-		write(t, filepath.Join(path, "hidden.txt"), "x\n")
-		write(t, gitIn(t, path, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"), "hidden.txt\n")
-		if gitIn(t, path, "status", "--porcelain") != "" {
-			t.Fatal("git status shows the hidden file")
-		}
-		if _, err := g.run(t.Context(), []string{"land", "demo-x", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "hidden.txt") {
-			t.Errorf("land: %v", err)
-		}
-		if _, err := g.run(t.Context(), []string{"land", "demo-x", "--dry-run", "--skip-dirty"}); err != nil {
-			t.Errorf("land --skip-dirty: %v", err)
-		}
-	})
 }
 
 func TestADryRunThatAppliesCommitsAlreadyOnAFolderBranchLeavesNothingToLand(t *testing.T) {

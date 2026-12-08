@@ -592,7 +592,8 @@ func TestAPaneOfAnotherActorDoesNotDriveATeam(t *testing.T) {
 	if len(other.Started) != 0 || h.runCount() != 1 {
 		t.Fatalf("another actor started %+v", other.Started)
 	}
-	if own := h.drive(h.gateway); len(own.Started) != 1 {
+	own := h.drive(h.gateway)
+	if len(own.Started) != 1 {
 		t.Fatalf("the team's actor started %+v", own.Started)
 	}
 	// A record written before the actor was kept is driven by any Pane.
@@ -600,8 +601,12 @@ func TestAPaneOfAnotherActorDoesNotDriveATeam(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.close(h.children[0])
-	if legacy := as[model.TeamsDriven](t, run(t, h.gateway, model.DriveTeams{Workspace: h.workspace, PaneBlock: "7", Actor: "erin", BoundProjectID: h.project.ID})); legacy.Err != nil {
+	legacy := as[model.TeamsDriven](t, run(t, h.gateway, model.DriveTeams{Workspace: h.workspace, PaneBlock: "7", Actor: "erin", BoundProjectID: h.project.ID, Exited: []string{own.Started[0].Block}}))
+	if legacy.Err != nil {
 		t.Fatal(legacy.Err)
+	}
+	if teams, err := ReadTeams(h.teamsFile()); err != nil || len(teams) != 0 {
+		t.Fatalf("teams.json %+v, %v: a Pane of any actor must finish a team recorded without one", teams, err)
 	}
 }
 

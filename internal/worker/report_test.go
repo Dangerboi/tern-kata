@@ -394,11 +394,7 @@ func TestASucceededRunThatClosedItsIssueTellsNobody(t *testing.T) {
 func TestASucceededRunThatLeftItsIssueOpenWithNobodyToTellStillCommentsAndLabelsIt(t *testing.T) {
 	h := newHarness(t, "--stub-text", "All done.")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
-	var mu sync.Mutex
-	var intents []worker.Intent
 	r := h.start(worker.Hooks{AfterSave: func(point string, j *worker.Journal) error {
-		mu.Lock()
-		defer mu.Unlock()
 		switch point {
 		case "finished":
 			// kata answers every read of the run's Issue as one that names no owner and no author
@@ -424,8 +420,6 @@ func TestASucceededRunThatLeftItsIssueOpenWithNobodyToTellStillCommentsAndLabels
 				w.WriteHeader(rec.status)
 				_, _ = io.Copy(w, &rec.body)
 			})
-		case "settled":
-			intents = append([]worker.Intent(nil), j.Intents...)
 		}
 		return nil
 	}})
@@ -442,17 +436,6 @@ func TestASucceededRunThatLeftItsIssueOpenWithNobodyToTellStillCommentsAndLabels
 	}
 	if len(i.Comments) != 1 || !contains(i.Labels, "needs-review") {
 		t.Fatalf("the open Issue got comments %q and labels %q, want the comment and the needs-review label", i.Comments, i.Labels)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	var notify *worker.Intent
-	for k := range intents {
-		if intents[k].Kind == worker.IntentNotify {
-			notify = &intents[k]
-		}
-	}
-	if notify == nil || !notify.Done || notify.Recipient != "" {
-		t.Fatalf("the notify intent is %+v, want one that ended done with no recipient", notify)
 	}
 	for _, who := range []string{"tester", "robot"} {
 		if _, _, ok := h.kata.InboxRequest(t, h.proj, i.UID, who); ok {

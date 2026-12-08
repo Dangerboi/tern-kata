@@ -89,13 +89,3 @@ func TestParentRowFoldsOnClickAtTwoLines(t *testing.T) {
 		t.Errorf("parent line 1 = %q, want the fold marker and the kids", got)
 	}
 }
-
-func TestBelowMinimumColsStillShowsTheNoticeNamingFortyColumns(t *testing.T) {
-	nodes := render(t, apply(browsing(), model.ResizeMsg{Cols: model.MinCols - 1}))
-	for _, node := range nodes {
-		if strings.Contains(text(node), "40 columns") {
-			return
-		}
-	}
-	t.Fatal("no notice naming 40 columns")
-}

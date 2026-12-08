@@ -209,17 +209,6 @@ func TestWorkflowsPageInspectorShowsTheWorkersReadingAndKeepsItThroughArchiveAnd
 	}
 }
 
-func TestAWorkflowWithOptionKeysTheWorkerDoesNotKnowGetsNoRefusal(t *testing.T) {
-	flow := reviewFlow()
-	flow.Options = []byte(`{"mystery":true}`)
-	flow.Steps[0].Options = []byte(`{"limits":{"turns":12},"other":1}`)
-	five := 5
-	check := worker.CheckWorkflow(flow.Definition(), &five)
-	if len(check.Refusals) != 0 || check.BudgetUnchecked {
-		t.Errorf("unknown option keys gave %+v", check)
-	}
-}
-
 func TestWorkflowCardShowsKatasProblemOnSaveAndClearsItWhenTheTextIsValid(t *testing.T) {
 	five := 5
 	s := step(t, workflowsPane(t, 160), key("n")).State

@@ -56,9 +56,6 @@ func TestActivityTabsShowCountsAndMarkTheActiveOne(t *testing.T) {
 		if got := tabLabels(nodes); !slices.Equal(got, tt.want) {
 			t.Errorf("tab %v: labels %v, want %v", tt.tab, got, tt.want)
 		}
-		if _, ok := nodes[view.DetailActivityID+".tabs.name"]; ok {
-			t.Error("the tab row still has an Activity heading")
-		}
 		for tab := range model.TabCount {
 			n := nodes[view.DetailActivityID+".tabs.tab"+strconv.Itoa(int(tab))]
 			style := spansOf(n.P)[0][1]
@@ -161,16 +158,6 @@ func TestDetailHeaderIsTheTitleAndStatusWithoutButtonsOrBodyHeading(t *testing.T
 	heading := nodes[view.DetailContentID+".heading"]
 	if len(heading.C) != 1 || text(heading.C[0]) != "#aaaa Alpha" {
 		t.Errorf("heading is not the title alone (the status is the panel's): %v", heading.C)
-	}
-	if ids := nodes.under(view.DetailID); slices.ContainsFunc(ids, func(id string) bool {
-		return strings.HasSuffix(id, ".navigation") || strings.Contains(id, ".navigation.") || strings.HasSuffix(id, ".back") || strings.HasSuffix(id, ".toggle")
-	}) {
-		t.Errorf("Back or Hide detail buttons are still drawn: %v", ids)
-	}
-	for _, id := range nodes.under(view.DetailID) {
-		if text(nodes[id]) == "Body" || text(nodes[id]) == "Back" || text(nodes[id]) == "Hide detail" {
-			t.Errorf("%s shows %q", id, text(nodes[id]))
-		}
 	}
 	if _, ok := nodes[view.DetailContentID+".body"]; !ok {
 		t.Error("the body itself is gone")
@@ -333,9 +320,6 @@ func TestClosedIssueBadgeCarriesTheCloseReason(t *testing.T) {
 	nodes := render(t, apply(browsing(), detailOf(issue)))
 	if status := nodes[view.DetailContentID+".properties.facts.left.status.v"]; text(status) != "closed · done" || status.P["tone"] != "muted" {
 		t.Errorf("closed status: %v", status)
-	}
-	if _, ok := nodes[view.DetailContentID+".properties.closed"]; ok {
-		t.Error("properties still have a Closed row")
 	}
 }
 

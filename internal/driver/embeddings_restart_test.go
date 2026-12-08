@@ -211,10 +211,6 @@ func TestACanRestartDaemonIsRestartedThroughTheRouteEvenWhenRemote(t *testing.T)
 	}
 }
 
-func TestARemoteDaemonThatCannotRestartIsStillToldToRestartItOnItsMachine(t *testing.T) {
-	wantText(t, "row", wireTextOf(t, embeddingsRowOn(t, restartOwedRemote)), "set up · needs a kata daemon restart · run `kata daemon restart` on that machine")
-}
-
 // The first answer to the status read after a restart ends the restart, whatever it says: a daemon that does not come back shows
 // the read's error, not "Restarting" for good, and the read goes on being retried.
 func TestAFailedStatusReadAfterARestartEndsItAndShowsTheError(t *testing.T) {

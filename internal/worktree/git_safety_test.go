@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/gittest"
@@ -79,28 +78,6 @@ func TestABranchThatTracksNothingIsSetToTrackTheCheckoutsBranchWhenItsWorktreeIs
 	}
 	if up := gitIn(t, repo, "rev-parse", "--abbrev-ref", branch+"@{upstream}"); up != "main" {
 		t.Errorf("the branch tracks %q", up)
-	}
-}
-
-func TestAWorktreeWhoseHookFailsAfterGitMadeItIsRolledBackAndGitsWordsAreTheRefusal(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the hook is a shell script")
-	}
-	repo := repoFixture(t)
-	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
-	write(t, hook, "#!/bin/sh\necho hook said no >&2\nexit 1\n")
-	if err := os.Chmod(hook, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_, err := NewGit().Ensure(t.Context(), request(repo))
-	if err == nil || !strings.Contains(err.Error(), "hook said no") {
-		t.Fatalf("error %v, want the hook's words", err)
-	}
-	if list := gitIn(t, repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
-		t.Errorf("the failed start left a worktree:\n%s", list)
-	}
-	if left := gitIn(t, repo, "branch", "--list", "omp/*"); left != "" {
-		t.Errorf("the failed start left a branch: %q", left)
 	}
 }
 

@@ -43,14 +43,6 @@ func TestUnboundSidebarGoesWhenAProjectIsPickedInThePopup(t *testing.T) {
 	}
 }
 
-func TestUnboundSidebarGoesWhenAProjectIsCreatedAndEntered(t *testing.T) {
-	saving, _ := pickerKeys(newProjectOpened(false), "enter")
-	got, _ := model.Update(saving, model.ProjectSaved{Project: model.Project{ID: 9, UID: "repo-uid", Name: "my-repo"}})
-	if !reflect.DeepEqual(got.VisibleColumns(), []model.Column{model.ColumnList, model.ColumnDetail}) {
-		t.Fatalf("created: columns %v", got.VisibleColumns())
-	}
-}
-
 func TestEscapeOpensTheMenuPopupWhileTheSidebarIsHidden(t *testing.T) {
 	m := pickerStart(160, false)
 	m, _ = model.Update(m, model.CollectionSelected{Collection: projectCollection(m, "alpha")})

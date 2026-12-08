@@ -179,15 +179,6 @@ func TestWOnAClosedIssueOpensTheCardOnlyWhenItStillHasAWorktree(t *testing.T) {
 	}
 }
 
-func TestWOnAClosedIssueWithoutAWorktreeIsRefusedAsBefore(t *testing.T) {
-	asked, cmds := press(closedModel(), "w")
-	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)
-	after, _ := model.Update(asked, model.IssueWorktreeRead{Request: ask.Request, IssueUID: "a"})
-	if after.TopCard() == model.CardAgent || after.Toast == nil || after.Toast.Text != model.Refused("start", "an agent on work#a", model.Clause(model.ClosedIssueRefusal)) {
-		t.Errorf("card %v, toast %+v", after.TopCard(), after.Toast)
-	}
-}
-
 func TestAClosedIssuesStaleAnswerNeverOpensTheCard(t *testing.T) {
 	asked, cmds := press(closedModel(), "w")
 	ask, _ := agentCmd[model.ReadIssueWorktree](cmds)

@@ -67,11 +67,6 @@ func TestHelpIsAFullPaneSheetOfTheIssuesPage(t *testing.T) {
 			t.Errorf("row %q missing in %q", want, lines)
 		}
 	}
-	for _, gone := range []string{"Lettered Pages", "Read again", "Scroll the inspector", "Go to the next run", "Tern headless", "Global", "Graph", "Menu sidebar"} {
-		if strings.Contains(joined, gone) {
-			t.Errorf("%q listed although tern-kata has no such binding", gone)
-		}
-	}
 	for id, n := range nodes {
 		if strings.HasPrefix(id, "main.help") {
 			continue

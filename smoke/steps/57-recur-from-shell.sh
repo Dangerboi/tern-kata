@@ -1,6 +1,6 @@
 # tern-kata recur from a shell makes an Issue recur weekly, and the open Pane's Issue detail reads the schedule. Closing it done
-# with the kata CLI creates the next Occurrence; recur changes the schedule, prints it, and stops it, and the detail agrees at
-# each step. Own Issue; it cleans up.
+# with the kata CLI ends the first Occurrence (54-make-recurring.sh checks the next one is listed); recur changes the schedule,
+# prints it, and stops it, and the detail agrees at each step. Own Issue; it cleans up.
 rs_dir="$tmp/workspace"
 kata --workspace "$rs_dir" create "Smoke shell recurrence" --body "Recurs from a shell" --json >"$tmp/shell-recurring.json"
 rs_uid=$(jq -r '.issue.uid' "$tmp/shell-recurring.json")
@@ -17,7 +17,6 @@ expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(c
 [[ $(rs_recur) == "$rs_out" ]]
 
 kata --workspace "$rs_dir" close "$rs_short" --done --message "Finished the shell recurring fixture and verified it by hand" --commit abc1234def56 --json >/dev/null
-expect_tree "[data-id^='main.columns.list.issues.']" '.ok and ([.nodes[] | select((.text | contains("open ↻ Smoke")) and (.text | startswith("'"$rs_short"' ") | not))] | length == 1)'
 
 # The first Occurrence is closed; the detail of the open Pane is still its own, and the series is read through it.
 rs_out=$(rs_recur --frequency weekly --every 2 --on fri --start 2026-11-02 --zone UTC)

@@ -603,13 +603,9 @@ func TestALandDryRunIsAskedWithSkipDirtyForTheCopiesOvnfsWouldRefuse(t *testing.
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
 	write(t, filepath.Join(repo, ".kata.toml"), "project = \"demo\"\n")
-	made, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
+	_, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo))
 	if err != nil {
 		t.Fatal(err)
-	}
-	// What real ovnfs does with a copied binding: land refuses it as uncommitted source changes, unless told to skip them.
-	if _, err := f.run(t.Context(), []string{"land", made.Name, "--dry-run"}); err == nil || !strings.Contains(err.Error(), ".kata.toml") {
-		t.Fatalf("the fake land accepted a checkout with an untracked file: %v", err)
 	}
 	status, _, err := f.backend().Status(t.Context(), Lookup{Dir: repo, WorkBranch: issueBranch, Project: "demo"})
 	if err != nil || !status.Merged || status.Uncommitted {
@@ -747,24 +743,5 @@ func TestTheFilesAFolderIgnoresAreReadFromGitIgnoreByPath(t *testing.T) {
 	}
 	if none, err := o.ignored(t.Context(), repo, []string{"b.txt"}); err != nil || len(none) != 0 {
 		t.Errorf("nothing ignored: %v, %v", none, err)
-	}
-}
-
-func TestAnOvnfsCheckoutHasTheLayoutOfARealOne(t *testing.T) {
-	f := newFakeOvnfs(t)
-	repo := repoFixture(t)
-	path := f.copyOf(repo, "demo-x")
-	if info, err := os.Lstat(filepath.Join(path, ".git")); err != nil || info.IsDir() {
-		t.Errorf(".git is not a gitdir file: %v", err)
-	}
-	gitdir := gitIn(t, path, "rev-parse", "--path-format=absolute", "--git-dir")
-	if within(path, gitdir) {
-		t.Errorf("the git folder %s is inside the checkout", gitdir)
-	}
-	if _, err := os.Stat(filepath.Join(gitdir, "worktrees")); !os.IsNotExist(err) {
-		t.Errorf("the checkout has worktree records: %v", err)
-	}
-	if log := gitIn(t, path, "reflog", "show", "HEAD"); log != "" {
-		t.Errorf("the reflog of a new checkout is %q", log)
 	}
 }

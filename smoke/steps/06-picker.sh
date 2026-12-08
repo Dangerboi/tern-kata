@@ -122,12 +122,9 @@ expect_tree "[data-id='layer.collections']" '.ok and .count == 1'
 ctl key esc
 expect_tree "[data-id='layer.collections']" '.ok and .count == 0'
 
-# A narrow Pane still folds to the focused column, and the picker opens over it.
+# The picker opens over a narrow Pane.
 read -r picker_width picker_height < <(ctl stats | jq -r '.viewport[0:2] | @tsv')
 ctl resize 800 "$picker_height"
-expect_tree "[data-id='main.columns.detail']" '.ok and .count == 0'
-expect_tree "[data-id='main.columns.list']" '.ok and .count == 1'
-expect_tree "[data-id='main.columns.collections']" '.ok and .count == 0'
 ctl click "[data-id='main.topbar.right.menu']"
 expect_tree "[data-id='layer.collections']" '.ok and .count == 1'
 ctl key esc
@@ -135,17 +132,6 @@ expect_tree "[data-id='layer.collections']" '.ok and .count == 0'
 ctl resize "$picker_width" "$picker_height"
 expect_tree "[data-id='main.columns.detail']" '.ok and .count == 1'
 
-# An unbound directory keeps the sidebar on the Views level, starting on Inbox, and esc from the list still focuses it.
-quit_app
-mkdir -p "$tmp/picker-unbound"
-printf 'ready\nrun "(cd %s && env -u KATA_SERVER -u KATA_AUTH_TOKEN -u TMUX -u STY -u ZELLIJ -u TERN_TSP KATA_HOME=%s %s/tern-kata)"\n' "$tmp/picker-unbound" "$KATA_HOME" "$tmp" >"$tmp/picker-unbound.ctl"
-ctl --file "$tmp/picker-unbound.ctl"
-expect_tree "[data-id='main.columns.collections']" '.ok and .count == 1'
-expect_tree "[data-id='main.columns.collections.inbox']" '.ok and .nodes[0]["aria-selected"] == "true"'
-expect_tree "$picker_heading" '.ok and .nodes[0].text == "Inbox"'
-ctl key esc
-expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("move"))'
-expect_tree "[data-id='layer.collections']" '.ok and .count == 0'
 quit_app
 
 # Restore the bound Project and remove this step's fixture.

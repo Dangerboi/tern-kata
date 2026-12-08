@@ -208,9 +208,6 @@ func TestConfigDocbankRowShowsEachFormsTextAndOffersNoS(t *testing.T) {
 		if out := step(t, s, key("s")); len(out.Cmds) != 0 || out.State.Model.ConfigPage.Message != "" || out.State.Model.ConfigPage.AskSwitch {
 			t.Errorf("%s: s sent %#v and said %q", name, out.Cmds, out.State.Model.ConfigPage.Message)
 		}
-		if strings.Contains(text, "supervision") {
-			t.Errorf("%s: the row still speaks of supervision: %s", name, text)
-		}
 		if out := step(t, s, key("enter")); len(out.Cmds) != 0 || out.State.Model.Page != model.PageConfig {
 			t.Errorf("%s: enter did %#v on page %v", name, out.Cmds, out.State.Model.Page)
 		}

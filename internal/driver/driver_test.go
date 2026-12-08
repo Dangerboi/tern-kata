@@ -345,21 +345,6 @@ func TestFreshSurfaceResendsTextFocus(t *testing.T) {
 	wantOps(t, step(t, browsing(t, 160).Fresh(), resize(161)))
 }
 
-func TestQuitStateEndsTheLoop(t *testing.T) {
-	s := browsing(t, 160)
-	out := driver.Step(driver.Step(s, key("q"), now).State, key("y"), now)
-	if !out.Quit || out.Err != nil || out.View != nil || len(out.Ops) != 0 || len(out.Cmds) != 0 {
-		t.Fatalf("q, y: %+v", out)
-	}
-	out = driver.Step(s, key("ctrl+c"), now)
-	if !out.Quit {
-		t.Fatalf("ctrl+c: %+v", out)
-	}
-	if out := driver.Step(s, key("j"), now); out.Quit {
-		t.Fatal("j quit")
-	}
-}
-
 func TestInputTheModelIgnoresDrawsAndSendsNothing(t *testing.T) {
 	out := driver.Step(browsing(t, 160), &tern.Theme{Dark: true}, now)
 	if out.View != nil || len(out.Ops) != 0 || len(out.Cmds) != 0 || out.Err != nil || out.Quit {

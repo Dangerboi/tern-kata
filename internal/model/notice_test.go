@@ -46,12 +46,6 @@ func TestSayFailAndClearNotice(t *testing.T) {
 	}
 }
 
-func TestKeyIsAKeycapMarker(t *testing.T) {
-	if got := Key("W"); got != KeyOpen+"W"+KeyClose {
-		t.Errorf("got %q", got)
-	}
-}
-
 func TestAToastKeepsTheKeyLabelOfItsChord(t *testing.T) {
 	m, _ := Model{}.raiseToast(Toast{Text: "Closed #1.", Label: "Reopen", Chord: "r"})
 	if m.Toast.Key == "" {

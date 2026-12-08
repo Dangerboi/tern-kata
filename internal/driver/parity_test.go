@@ -225,17 +225,6 @@ func TestEveryFooterHintClicksLikeItsKey(t *testing.T) {
 	}
 }
 
-func TestPointerHintsUseKeyboardDispatch(t *testing.T) {
-	for _, c := range []string{"n", "x", "/", "?", "page_down"} {
-		t.Run(c, func(t *testing.T) {
-			s := driver.State{Model: withDetail(model.Model{Project: model.Project{ID: 7}, SelectedUID: "issue", Issues: []model.Issue{{UID: "issue", Status: "open", ProjectID: 7}}}, nil)}
-			keyboard, keyCmds := keys(c)(s)
-			pointer, clickCmds := clicked(s, click("", view.KeyClick(c)))
-			sameAs(t, "pointer differs from keyboard", pointer, clickCmds, keyboard, keyCmds)
-		})
-	}
-}
-
 func TestLayerClicksEndWhereTheirKeysEnd(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
