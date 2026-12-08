@@ -254,6 +254,18 @@ func TestWorkflowCardRefusesOptionsWrittenAsNullAndTakesOptionsLeftOut(t *testin
 	}
 }
 
+func TestWorkflowCardAsksAgainWhenTheEditorReturnsTheSameText(t *testing.T) {
+	s := workflowsPane(t, 160, reviewFlow())
+	opened := step(t, s, key("e"))
+	if _, ok := readingAsk(t, opened); !ok {
+		t.Fatalf("opening the card sent %#v", opened.Cmds)
+	}
+	back := step(t, opened.State, model.DraftEditorClosed{UID: model.WorkflowDraftUID, Text: reviewFlow().Text()})
+	if ask, ok := readingAsk(t, back); !ok || ask.After != 0 {
+		t.Fatalf("the unchanged text returning from $EDITOR sent %#v, want an ask at once", back.Cmds)
+	}
+}
+
 func TestADiscardedDraftAfterAConflictLeavesTheCurrentVersionWithItsReading(t *testing.T) {
 	refusal := model.WorkerReading{Refusals: []string{"options.on_fail (maker/checker loops) is not supported"}}
 	newer := reviewFlow()

@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -211,6 +212,22 @@ func TestAShiftStartOnAnIssueMovedToAnotherRepositoryUsesItsWorktreeAndMakesNoSe
 	}
 }
 
+func TestAStrayWorktreeWithoutABindingCopyStartsTheAgentAtItsRoot(t *testing.T) {
+	repo, made, _ := detachedFixture(t)
+	other := otherRepoFixture(t, repo)
+	deep := filepath.Join(other, "deep")
+	if err := os.Mkdir(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	found, ok := NewGit().Find(t.Context(), Request{Dir: deep, WorkBranch: made.Branch, IssueUID: issueUID})
+	if !ok || found.StartDir != made.Path {
+		t.Errorf("Find = %+v, %v, want the start folder %s", found, ok, made.Path)
+	}
+	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: deep, WorkBranch: made.Branch, IssueUID: issueUID, Path: filepath.Join(made.Path, "nope")}); !errors.Is(err, ErrNoWorktree) {
+		t.Errorf("Remove of another folder = %v, want ErrNoWorktree", err)
+	}
+}
+
 func TestACommittedFileNamedHeadDoesNotBreakTheRemovalOfADetachedWorktree(t *testing.T) {
 	repo := repoFixture(t)
 	write(t, filepath.Join(repo, "HEAD"), "a file named like the revision\n")
@@ -252,6 +269,12 @@ func TestACommitAmendedWhileDetachedToAnotherChangeStaysLostWork(t *testing.T) {
 	gitIn(t, repo, "merge", "-q", "--ff-only", first)
 	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "1 commits") {
 		t.Errorf("Remove: %v, want a refusal for the amended commit, whose change main lacks", err)
+	}
+}
+
+func TestTheHoldAllowsAGenerousNumberOfShortGitCalls(t *testing.T) {
+	if got, floor := HoldTimeout()-3*treeTimeout, 50*gitTimeout; got < floor {
+		t.Errorf("the allowance for short git calls is %s, want at least %s", got, floor)
 	}
 }
 

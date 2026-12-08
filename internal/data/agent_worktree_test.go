@@ -566,7 +566,7 @@ func TestAPlainStartWithoutAWorktreeOnThisHostRunsInTheSharedCheckoutAndChangesN
 	plainRoute(t)
 	repo := worktreeRepo(t)
 	before := gitOutput(t, repo, "for-each-ref")
-	for name, workBranch := range map[string]string{"a branch the host lacks": "omp/zz99-elsewhere"} {
+	for name, workBranch := range map[string]string{"a branch the host lacks": "omp/zz99-elsewhere", "no work.branch": ""} {
 		t.Run(name, func(t *testing.T) {
 			g, _ := agentGateway(t)
 			calls := ternScript(g, splitReplies())

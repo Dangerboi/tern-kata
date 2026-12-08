@@ -260,13 +260,11 @@ func TestActivityTabRevealIsDroppedWhileTheTabsAreNotDrawn(t *testing.T) {
 
 func TestActivityRevealHasNoTargetOnTheJobsPage(t *testing.T) {
 	s := jobsPane(t, 160, nativeJob("J1", "Weekly", nil))
-	s = step(t, s, key("enter")).State
-	for _, chord := range []string{"tab", "shift+tab"} {
-		for _, op := range step(t, s, key(chord)).Ops {
-			if op[0] == "reveal" {
-				t.Errorf("%s on the Jobs inspector sent %v", chord, op)
-			}
-		}
+	if !s.Model.OnJobs() || !s.Model.DetailDrawn() {
+		t.Fatalf("fixture: jobs page %v, detail drawn %v", s.Model.OnJobs(), s.Model.DetailDrawn())
+	}
+	if id := view.ActivityRevealID(s.Model); id != "" {
+		t.Errorf("reveal target %q on the Jobs Page, which draws an inspector", id)
 	}
 }
 

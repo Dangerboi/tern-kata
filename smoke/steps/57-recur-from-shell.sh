@@ -1,6 +1,6 @@
 # tern-kata recur from a shell makes an Issue recur weekly, and the open Pane's Issue detail reads the schedule. Closing it done
-# with the kata CLI creates the next Occurrence; recur changes the schedule, prints it, and stops it, and the detail agrees at
-# each step. Own Issue; it cleans up.
+# with the kata CLI ends the first Occurrence (54-make-recurring.sh checks the next one is listed); recur changes the schedule,
+# prints it, and stops it, and the detail agrees at each step. Own Issue; it cleans up.
 rs_dir="$tmp/workspace"
 kata --workspace "$rs_dir" create "Smoke shell recurrence" --body "Recurs from a shell" --json >"$tmp/shell-recurring.json"
 rs_uid=$(jq -r '.issue.uid' "$tmp/shell-recurring.json")

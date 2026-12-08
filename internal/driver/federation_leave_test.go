@@ -89,7 +89,7 @@ func TestDAndLToggleTheLeaveAndTheFooterAndPreviewFollow(t *testing.T) {
 
 func TestEscAndBackspaceCancelThePreviewToTheListWithTheCursorKept(t *testing.T) {
 	for _, leave := range []string{"escape", "backspace"} {
-		s := leavePreviewed(t, step(t, leavingPane(t), key("j")).State)
+		s := step(t, leavePreviewed(t, step(t, leavingPane(t), key("j")).State), key("d")).State
 		back := step(t, s, key(leave))
 		if back.State.Model.Federation.Screen != model.FederationList || back.State.Model.Page != model.PageFederation || len(back.Cmds) != 0 {
 			t.Errorf("%s gave screen %v on page %v with %#v", leave, back.State.Model.Federation.Screen, back.State.Model.Page, back.Cmds)

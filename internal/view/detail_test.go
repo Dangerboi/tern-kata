@@ -577,8 +577,15 @@ func TestDetailShowsCreationLinesForTheIssueAndItsComments(t *testing.T) {
 	}
 }
 
-// The facts panel is laid out by Tern's rows and columns, not by the style sheet: a row of two columns, one column in a narrow Pane.
-func TestFactsPanelIsARowOfTwoColumnsAndOneColumnWhenNarrow(t *testing.T) {
+// The facts panel and the comment blocks are laid out by Tern's rows and columns and the style sheet only paints them: a rule that
+// changes display, flex or grid for them depends on which of Tern's own rules wins in the build that runs it, and in a real Pane it
+// lost, so the panel's text grew and its rows ran together on one line.
+func TestDetailStyleSheetOnlyPaintsAndNeverLaysOut(t *testing.T) {
+	for _, forbidden := range []string{"display", "grid", "flex", "contents", "float", "position"} {
+		if strings.Contains(view.DocCSS, forbidden) {
+			t.Errorf("DocCSS has %q", forbidden)
+		}
+	}
 	nodes := render(t, browsing())
 	if nodes[view.DetailContentID+".properties.facts"].K != "row" {
 		t.Errorf("the facts are %q, want a row of two columns", nodes[view.DetailContentID+".properties.facts"].K)

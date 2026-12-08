@@ -474,6 +474,29 @@ func TestCommitsAheadCountsWithAFileNamedLikeTheRange(t *testing.T) {
 	}
 }
 
+func TestAnOvnfsTooOldForTheIssuesExistingCheckoutIsOnlyToldToUpdateAndPausesNoTeam(t *testing.T) {
+	f := newFakeOvnfs(t)
+	repo := repoFixture(t)
+	if _, err := f.backend().Ensure(t.Context(), ovnfsRequest(repo)); err != nil {
+		t.Fatal(err)
+	}
+	f.version = "v0.10.1"
+	auto := Auto{Git: NewGit(), Ovnfs: NewOvnfs(NewGit(), f.run), OnPath: func() bool { return true }}
+	found, ok := auto.Find(t.Context(), ovnfsRequest(repo))
+	if !ok || strings.Contains(found.Refusal, "isolation") {
+		t.Errorf("find: %+v, %v", found, ok)
+	}
+	req := ovnfsRequest(repo)
+	req.GitOnly = true
+	_, err := auto.Ensure(t.Context(), req)
+	if err == nil || strings.Contains(err.Error(), "isolation") {
+		t.Errorf("ensure: %v", err)
+	}
+	if _, ofCheckout := errors.AsType[CheckoutError](err); ofCheckout {
+		t.Errorf("ensure refused the whole checkout: %v", err)
+	}
+}
+
 func TestAnOldOvnfsIsAdvisedToUpdateOnlyWhereTheIssueHasACheckout(t *testing.T) {
 	f := newFakeOvnfs(t)
 	repo := repoFixture(t)
