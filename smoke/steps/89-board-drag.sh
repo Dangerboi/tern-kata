@@ -28,7 +28,10 @@ expect_tree "$(bdr_card 1 "$bdr_first")" '.ok and .count == 1'
 expect_tree "$(bdr_card 0 "$bdr_first")" '.ok and .count == 0'
 expect_tree "$(bdr_card 0 "$bdr_second")" '.ok and .count == 1'
 
-# A drop on its own column's header row (outside the card list, which fills the column) moves nothing.
+# A drop on its own column's header row (outside the card list, which fills the column) moves nothing. The card slides into its
+# new column after a move, so the drag waits for its rect to settle: one read mid-slide pressed on the Open card below it.
+bdr_first_rect() { rect "$(bdr_card 1 "$bdr_first")"; }
+wait_settled bdr_first_rect
 bdr_head="$(bdr_lane 1) [data-id='main.columns.list.board.lane1.head']"
 read -r hx hy hw hh < <(rect "$bdr_head")
 drag "$(bdr_card 1 "$bdr_first")" $((hx + hw / 2)) $((hy + hh / 2))
@@ -38,7 +41,6 @@ bdr_owned "$bdr_first"
 ! bdr_owned "$bdr_second"
 
 # A drop on Needs attention changes nothing: no card goes into it.
-bdr_first_rect() { rect "$(bdr_card 1 "$bdr_first")"; }
 wait_settled bdr_first_rect
 bdr_drag "$(bdr_card 1 "$bdr_first")" "$(bdr_lane 2)" top
 expect_tree "$(bdr_card 1 "$bdr_first")" '.ok and .count == 1'
