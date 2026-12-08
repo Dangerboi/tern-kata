@@ -89,6 +89,9 @@ func TestRowPriorityCellIsColouredByItsRoleLikeTheBadges(t *testing.T) {
 	if role, _ := nodes[view.IssueID("none")].P["role"].(string); strings.Contains(role, view.ListPrioRole) {
 		t.Errorf("a row without a priority has role %q", role)
 	}
+	if !strings.Contains(view.CSS, "[data-role~='"+view.ListPrioRole+"1'] .sf-item-label > span:nth-child(2) { color: var(--sf-user); }") {
+		t.Error("the style sheet has no rule colouring a P1 cell with --sf-user")
+	}
 }
 
 func TestSelectedRowIsAccent(t *testing.T) {

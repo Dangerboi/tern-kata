@@ -611,6 +611,9 @@ func TestAloneDetailColumnFillsItsRoomLikeACardColumn(t *testing.T) {
 	if role, _ := nodes[view.DetailID].P["role"].(string); !strings.Contains(role, view.ColumnRole) {
 		t.Errorf("the alone detail has role %q, want %q", role, view.ColumnRole)
 	}
+	if !strings.Contains(view.ColumnFillCSS, ".sf-col[data-role~='"+view.ColumnRole+"'] .sf-list[data-role~='"+view.FillRole+"'] > .sf-list-scroll") {
+		t.Error("ColumnFillCSS has no rule that makes a plain column's scroller fill it")
+	}
 }
 
 // The two columns of the facts panel wrap, so a detail narrowed below two columns puts the right one under the left.
