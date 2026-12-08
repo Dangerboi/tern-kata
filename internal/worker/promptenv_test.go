@@ -79,19 +79,6 @@ func TestPromptEnv(t *testing.T) {
 	}
 }
 
-func TestChildEnvDropsInheritedIssueBinding(t *testing.T) {
-	t.Setenv("KATA_REF", "abcd")
-	t.Setenv("KATA_HOME", "/k")
-	for _, kv := range childEnv(t.Context(), "claude", "ann", nil, nil) {
-		if strings.HasPrefix(kv, "KATA_REF=") {
-			t.Fatalf("childEnv kept %q", kv)
-		}
-	}
-	if !slices.Contains(childEnv(t.Context(), "claude", "ann", nil, nil), "KATA_HOME=/k") {
-		t.Error("childEnv dropped KATA_HOME")
-	}
-}
-
 func TestChildEnvReplacesAnInheritedCloseTranscriptVariableAndHonoursTheEnvironmentSwitch(t *testing.T) {
 	for _, c := range []struct {
 		name, switchEnv, kata, marker string

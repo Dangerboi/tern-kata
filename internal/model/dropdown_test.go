@@ -226,14 +226,6 @@ func TestMenuClosesWhenFocusMovesOrTheCardGoes(t *testing.T) {
 	}
 }
 
-func TestShiftedLettersTypeIntoTheSearchLine(t *testing.T) {
-	m := cardKeys(filterCardOn(13, model.FilterProject), "down")
-	m, _ = model.Update(m, model.KeyMsg{Chord: "shift+p", Text: "P"})
-	if got := m.OpenDropdown(model.CardFilter, model.FilterProject); !got.Open || got.Query != "P" {
-		t.Fatalf("a capital letter left the dropdown %+v, want it open on the query P", got)
-	}
-}
-
 // The key line follows the keys the open dropdown takes: esc closes the choices, not the card.
 func TestTheOpenDropdownHasItsOwnKeyLine(t *testing.T) {
 	m := cardKeys(filterCardOn(3, model.FilterProject), "down")

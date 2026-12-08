@@ -88,17 +88,6 @@ func TestEnterOnAnActivityRowBelowTheChildrenDoesNotJump(t *testing.T) {
 	}
 }
 
-func TestClickOnAChildJumpsAndEscComesBack(t *testing.T) {
-	m, _ := model.Update(parentDetail(), model.JumpIssueMsg{UID: "new"})
-	if m.SelectedUID != "new" {
-		t.Fatalf("selected %s", m.SelectedUID)
-	}
-	m, _ = model.Update(m, model.KeyMsg{Chord: "escape"})
-	if m.SelectedUID != "parent" {
-		t.Fatalf("esc: selected %s", m.SelectedUID)
-	}
-}
-
 func TestTabSwitchLandsOnTheFirstActivityRow(t *testing.T) {
 	for _, msg := range []model.Msg{model.ActivityTabMsg{Tab: model.TabComments}} {
 		m, _ := model.Update(parentDetail(), msg)

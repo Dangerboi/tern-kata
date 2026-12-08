@@ -297,7 +297,7 @@ func TestTheHubProjectStepOffersTheSameNameRowAsUseOrCreateAndNeverListsTheSameN
 
 	replica := atHubProjectStep(t, enrollPane(t), rowReplica, hubAcme, hubBeta)
 	text = shownText(t, replica)
-	if strings.Contains(text, "create hub project") || strings.Contains(text, "use existing hub project") {
+	if strings.Contains(text, "Create the hub Project") || strings.Contains(text, "Use the hub Project") {
 		t.Errorf("a new replica is offered the same-name row:\n%s", text)
 	}
 	if _, total := replica.Model.Position(); total != 2 {
@@ -353,16 +353,6 @@ func TestThePreviewNamesWhatAnAdoptionOfTheSameNameProjectDoes(t *testing.T) {
 	selected := previewed(t, step(t, atHubProjectStep(t, enrollPane(t), rowAcme, hubBeta), key("j")).State)
 	wantShown(t, "the preview of a chosen hub Project", selected, "Operation", "Adopt the local Project into the chosen hub Project", "Hub Project", "beta",
 		`Adopting "acme" into the hub Project "beta".`)
-}
-
-func TestTheRequestedActorIsThePanesUnlessTheHubSaysWhoItActedAs(t *testing.T) {
-	hubs := atHubStep(t, enrollPane(t), rowAcme)
-	chosen := step(t, cursorOn(t, hubs, 2), key("enter"))
-	read, _ := asked[model.LoadFederationHubProjects](chosen.Cmds)
-	answer := hubProjectsAnswer(read, hubBeta)
-	answer.Actor = ""
-	s := previewed(t, step(t, chosen.State, answer).State)
-	wantShown(t, "the preview", s, "Actor", "dana")
 }
 
 func TestAHubThatReportsNoActorDoesNotInheritThePreviousHubs(t *testing.T) {

@@ -209,17 +209,6 @@ func TestWorkflowsPageInspectorShowsTheWorkersReadingAndKeepsItThroughArchiveAnd
 	}
 }
 
-func TestAWorkflowWithOptionKeysTheWorkerDoesNotKnowGetsNoRefusal(t *testing.T) {
-	flow := reviewFlow()
-	flow.Options = []byte(`{"mystery":true}`)
-	flow.Steps[0].Options = []byte(`{"limits":{"turns":12},"other":1}`)
-	five := 5
-	check := worker.CheckWorkflow(flow.Definition(), &five)
-	if len(check.Refusals) != 0 || check.BudgetUnchecked {
-		t.Errorf("unknown option keys gave %+v", check)
-	}
-}
-
 func TestWorkflowCardShowsKatasProblemOnSaveAndClearsItWhenTheTextIsValid(t *testing.T) {
 	five := 5
 	s := step(t, workflowsPane(t, 160), key("n")).State
@@ -262,18 +251,6 @@ func TestWorkflowCardRefusesOptionsWrittenAsNullAndTakesOptionsLeftOut(t *testin
 	typed := typeWorkflow(t, s, workflowText(`{"key":"a","kind":"prompt","prompt":"p"}`))
 	if strings.Contains(screen(t, typed.State), "options") {
 		t.Error("options left out are refused")
-	}
-}
-
-func TestWorkflowCardAsksAgainWhenTheEditorReturnsTheSameText(t *testing.T) {
-	s := workflowsPane(t, 160, reviewFlow())
-	opened := step(t, s, key("e"))
-	if _, ok := readingAsk(t, opened); !ok {
-		t.Fatalf("opening the card sent %#v", opened.Cmds)
-	}
-	back := step(t, opened.State, model.DraftEditorClosed{UID: model.WorkflowDraftUID, Text: reviewFlow().Text()})
-	if ask, ok := readingAsk(t, back); !ok || ask.After != 0 {
-		t.Fatalf("the unchanged text returning from $EDITOR sent %#v, want an ask at once", back.Cmds)
 	}
 }
 

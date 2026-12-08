@@ -98,13 +98,13 @@ func TestEscAndBackspaceCancelThePreviewToTheListWithTheCursorKept(t *testing.T)
 			t.Errorf("%s moved the cursor to %+v", leave, back.State.Model.SelectedSpoke())
 		}
 		// The next preview starts from the defaults again.
-		if again := leavePreviewed(t, back.State); strings.Contains(wireTextOf(t, again), "local project: archive") {
+		if again := leavePreviewed(t, back.State); strings.Contains(wireTextOf(t, again), "Archived; restore it") {
 			t.Errorf("%s: the next preview kept the earlier choice", leave)
 		}
 	}
 	toggled := step(t, step(t, leavePreviewed(t, leavingPane(t)), key("l")).State, key("d")).State
 	list := step(t, toggled, key("escape")).State
-	if again := leavePreviewed(t, list); strings.Contains(wireTextOf(t, again), "local-only: true") {
+	if again := leavePreviewed(t, list); strings.Contains(wireTextOf(t, again), "The hub revoke is skipped") {
 		t.Error("a cancelled preview's toggles came back")
 	}
 }

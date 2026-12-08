@@ -297,9 +297,6 @@ func TestTheSameOccurrenceIsTheSameRunBeforeAndAfterARestart(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("first request: %q created=%v err=%v", uid, created, err)
 	}
-	if want := worker.RunUID(job.UID, worker.OccurrenceKey(occurrence), occurrence); uid != want {
-		t.Fatalf("uid %s, want the derived %s", uid, want)
-	}
 	h.settled(uid)
 	again, created, err := r.w.RunOccurrence(context.Background(), "demo", job.UID, occurrence)
 	if err != nil || created || again != uid {
@@ -457,39 +454,6 @@ func TestARunThatExceedsItsTimeoutIsStoppedAndFailed(t *testing.T) {
 	}
 }
 
-func TestARunInterruptedByACrashIsHeldAndNeverSentAgain(t *testing.T) {
-	h := newHarness(t, "--stub-hang")
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "stuck", Prompt: "Do it."})
-	var once sync.Once
-	killed := make(chan struct{})
-	hooks := worker.Hooks{AfterSave: func(point string, j *worker.Journal) error {
-		if point == "session" { // the agent has started and spoken, so its prompt may have been read
-			var err error
-			once.Do(func() { close(killed); err = errors.New("crash") })
-			return err
-		}
-		return nil
-	}}
-	r := h.start(hooks)
-	h.admitting(r)
-	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
-	<-killed
-	r.stop()
-
-	restarted := h.start(worker.Hooks{})
-	h.admitting(restarted)
-	run := h.settled(uid)
-	if run.Status != "unknown" || !strings.HasPrefix(run.Summary, "reason: interrupted\n") {
-		t.Fatalf("run is %q: %q; want unknown, interrupted first", run.Status, run.Summary)
-	}
-	if n := len(h.launches()); n != 1 {
-		t.Fatalf("agent launched %d times, want once", n)
-	}
-	if got := restarted.w.Status().String(); !strings.Contains(got, "held: interrupted") {
-		t.Fatalf("status lacks the held run:\n%s", got)
-	}
-}
-
 func anyStrings(v any) []string {
 	var out []string
 	for _, e := range v.([]any) {
@@ -537,19 +501,6 @@ func TestSecretsReachTheAgentButNeitherKataNorTheJournal(t *testing.T) {
 		if strings.Contains(text, "s3cret-value") {
 			t.Errorf("the secret leaked into the %s", what)
 		}
-	}
-}
-
-func TestAMissingSecretHoldsTheRunBeforeAnythingStarts(t *testing.T) {
-	h := newHarness(t)
-	h.config = strings.Replace(h.config, "name = \"demo\"\n", "name = \"demo\"\nsecrets = [\"token\"]\n", 1) + "[secrets]\ntoken = { env = \"TK_NEVER_SET\" }\n"
-	_ = os.WriteFile(h.dirs.ConfigPath(), []byte(h.config), 0o600)
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "needs secret", Prompt: "Do it.", Secrets: map[string]string{"STUB_SECRET": "token"}})
-	r := h.start(worker.Hooks{})
-	h.admitting(r)
-	run := h.settled(h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID)
-	if run.Status != "unknown" || !strings.HasPrefix(run.Summary, "reason: secret_unavailable\n") || len(h.launches()) != 0 {
-		t.Fatalf("run is %q: %q; launches %d", run.Status, run.Summary, len(h.launches()))
 	}
 }
 

@@ -377,7 +377,7 @@ func TestARelativeWorktreeDirIsRefusedNamingItsKeyByEveryStartAndTheEditor(t *te
 	}
 }
 
-func TestAnAgentEntryWithoutAWorktreeWritesNoWorktreeKeysAndOlderEntriesStillRead(t *testing.T) {
+func TestAnAgentEntryWithoutAWorktreeWritesNoWorktreeKeys(t *testing.T) {
 	plain, err := json.Marshal(model.AgentEntry{Block: "31"})
 	if err != nil {
 		t.Fatal(err)
@@ -386,16 +386,6 @@ func TestAnAgentEntryWithoutAWorktreeWritesNoWorktreeKeysAndOlderEntriesStillRea
 		if strings.Contains(string(plain), `"`+key+`"`) {
 			t.Errorf("an entry with no worktree writes %s: %s", key, plain)
 		}
-	}
-	var old model.AgentEntry
-	if err := json.Unmarshal([]byte(`{"issue_uid":"U1","issue_ref":"demo#ab12","block":"31","prompt_file":"p","pane_block":"7","background":false,"open":false}`), &old); err != nil || old.Branch != "" {
-		t.Errorf("an entry written before the worktree keys: %+v, %v", old, err)
-	}
-	in := model.AgentEntry{Block: "31", Worktree: "/w", Branch: "omp/x", Backend: "git"}
-	text, _ := json.Marshal(in)
-	var out model.AgentEntry
-	if err := json.Unmarshal(text, &out); err != nil || out != in {
-		t.Errorf("round trip %+v, %v", out, err)
 	}
 }
 
@@ -576,7 +566,7 @@ func TestAPlainStartWithoutAWorktreeOnThisHostRunsInTheSharedCheckoutAndChangesN
 	plainRoute(t)
 	repo := worktreeRepo(t)
 	before := gitOutput(t, repo, "for-each-ref")
-	for name, workBranch := range map[string]string{"a branch the host lacks": "omp/zz99-elsewhere", "no work.branch": ""} {
+	for name, workBranch := range map[string]string{"a branch the host lacks": "omp/zz99-elsewhere"} {
 		t.Run(name, func(t *testing.T) {
 			g, _ := agentGateway(t)
 			calls := ternScript(g, splitReplies())

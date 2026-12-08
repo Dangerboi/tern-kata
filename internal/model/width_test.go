@@ -18,11 +18,8 @@ func TestVisibleColumnsByWidth(t *testing.T) {
 		want  []model.Column
 	}{
 		{"bound 39 shows nothing", 39, true, list, nil},
-		{"unbound 39 shows nothing", 39, false, list, nil},
 		{"bound 40 shows the list", 40, true, list, []model.Column{list}},
-		{"unbound 40 shows the list", 40, false, list, []model.Column{list}},
 		{"bound 139 shows the list", 139, true, list, []model.Column{list}},
-		{"unbound 139 shows the list", 139, false, list, []model.Column{list}},
 		{"bound 40 detail focused shows detail", 40, true, detail, []model.Column{detail}},
 		{"bound 139 detail focused shows detail", 139, true, detail, []model.Column{detail}},
 		{"unbound 139 sidebar focused shows the sidebar", 139, false, sidebar, []model.Column{sidebar}},

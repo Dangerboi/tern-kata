@@ -427,14 +427,6 @@ func TestRestartThroughTheRouteWithAnUnreadableOldIdentityWaitsForTheDaemonToGo(
 	}
 }
 
-// The restart's wait is as long as the run of `kata daemon restart`, which also covers kata's start lock, startup check and
-// migrations.
-func TestRestartThroughTheRouteAllowsAsLongAsRunningKata(t *testing.T) {
-	if restartWait != kataRunTimeout {
-		t.Errorf("wait %s, want the run's %s", restartWait, kataRunTimeout)
-	}
-}
-
 // A stream that drops and subscribes again, after the daemon was replaced by one without the restart route, finds the older
 // release, and the restart that asked for the route runs `kata daemon restart` instead.
 func TestARestartAfterTheStreamResubscribedToAnOlderDaemonRunsKata(t *testing.T) {

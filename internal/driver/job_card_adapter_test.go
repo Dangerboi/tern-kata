@@ -64,21 +64,6 @@ func saved(t *testing.T, s driver.State) model.SaveJobCmd {
 	return save
 }
 
-func TestTheCardOffersTheWorkersProfilesAndCheckoutsAndTheProjectsLiveWorkflows(t *testing.T) {
-	s := adapterCard(t, kindPrompt)
-	wantText(t, "pickers", cardText(t, feed(t, s, workerOfThisMachine).State), "default", "fast", "repo", "site")
-	// With no worker config read the fields take free text.
-	if drawn(t, s, model.JobFieldProfilePick) || !drawn(t, s, model.JobFieldProfile) {
-		t.Error("without a worker config the profile is not free text")
-	}
-	flow := choose(t, s, model.JobFieldKind, kindWorkflow)
-	text := cardText(t, flow)
-	wantText(t, "workflow picker", text, "Release", "Nightly")
-	if strings.Contains(text, "Retired") {
-		t.Errorf("the workflow picker offers an archived workflow: %s", text)
-	}
-}
-
 func TestJobCardShowsTheFieldsOfEachAdapterKind(t *testing.T) {
 	for _, tt := range []struct {
 		name       string

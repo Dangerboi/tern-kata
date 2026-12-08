@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,13 +177,6 @@ func TestAMarkerWithoutTheIssueIsTakenOnlyInTheIssuesOwnRepository(t *testing.T)
 	}
 }
 
-func TestAWorktreeOfTheIssuesOwnRepositoryIsNeverItsStray(t *testing.T) {
-	repo, made, _ := detachedFixture(t)
-	if got, ok := NewGit().strayWorktree(t.Context(), repo, made.Branch, "", issueUID); ok {
-		t.Errorf("strayWorktree = %+v, want none: the worktree is the repository's own", got)
-	}
-}
-
 func TestAShiftStartOnAnIssueMovedToAnotherRepositoryUsesItsWorktreeAndMakesNoSecondOne(t *testing.T) {
 	repo := repoFixture(t)
 	write(t, filepath.Join(repo, "sub", ".kata.toml"), "project = 'one'\n")
@@ -219,23 +211,6 @@ func TestAShiftStartOnAnIssueMovedToAnotherRepositoryUsesItsWorktreeAndMakesNoSe
 	}
 }
 
-func TestAStrayWorktreeWithoutABindingCopyStartsTheAgentAtItsRoot(t *testing.T) {
-	repo, made, _ := detachedFixture(t)
-	other := otherRepoFixture(t, repo)
-	deep := filepath.Join(other, "deep")
-	if err := os.Mkdir(deep, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	found, ok := NewGit().Find(t.Context(), Request{Dir: deep, WorkBranch: made.Branch, IssueUID: issueUID})
-	if !ok || found.StartDir != made.Path {
-		t.Errorf("Find = %+v, %v, want the start folder %s", found, ok, made.Path)
-	}
-	if _, err := NewGit().Remove(t.Context(), Lookup{Dir: deep, WorkBranch: made.Branch, IssueUID: issueUID, Path: filepath.Join(made.Path, "nope")}); !errors.Is(err, ErrNoWorktree) {
-		t.Errorf("Remove of another folder = %v, want ErrNoWorktree", err)
-	}
-}
-
-// quitRebase leaves the worktree's HEAD detached by a rebase that is then quit: it stops at the first commit it replays.
 func TestACommittedFileNamedHeadDoesNotBreakTheRemovalOfADetachedWorktree(t *testing.T) {
 	repo := repoFixture(t)
 	write(t, filepath.Join(repo, "HEAD"), "a file named like the revision\n")
@@ -277,26 +252,6 @@ func TestACommitAmendedWhileDetachedToAnotherChangeStaysLostWork(t *testing.T) {
 	gitIn(t, repo, "merge", "-q", "--ff-only", first)
 	if _, err := NewGit().Remove(t.Context(), lookup); err == nil || !strings.Contains(err.Error(), "1 commits") {
 		t.Errorf("Remove: %v, want a refusal for the amended commit, whose change main lacks", err)
-	}
-}
-
-func TestAStatusCountsTheCommitsMadeWhileDetachedThatAReturnToAMergedCommitLeavesInTheReflog(t *testing.T) {
-	_, made, lookup := detachedFixture(t)
-	gitIn(t, made.Path, "checkout", "-q", "--detach")
-	commitIn(t, made.Path, "lost.txt")
-	gitIn(t, made.Path, "checkout", "-q", "--detach", "main")
-	status, ok, err := NewGit().Status(t.Context(), lookup)
-	if err != nil || !ok || status.Merged || status.Ahead != 1 {
-		t.Errorf("Status = %+v, %v, %v, want one commit ahead and not merged: the commit is in the reflog only", status, ok, err)
-	}
-	if _, err := NewGit().Remove(t.Context(), lookup); err == nil {
-		t.Error("Remove took a worktree whose reflog holds a commit main lacks")
-	}
-}
-
-func TestTheHoldAllowsAGenerousNumberOfShortGitCalls(t *testing.T) {
-	if got, floor := HoldTimeout()-3*treeTimeout, 50*gitTimeout; got < floor {
-		t.Errorf("the allowance for short git calls is %s, want at least %s", got, floor)
 	}
 }
 

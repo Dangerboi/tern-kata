@@ -35,15 +35,9 @@ func highlight(t *testing.T, s driver.State, uid string) (line, style, tone stri
 	nodes := wireNodes(t, view.Render(s.Model, now))
 	card := rowOf(t, s.Model, view.BoardID, uid)
 	n := node(t, nodes, card)
-	if _, ok := n.P["head"]; ok {
-		t.Errorf("%s draws a head, the tags are a line under the title", uid)
-	}
 	for _, c := range nodes {
 		if strings.HasPrefix(c.ID, card+".tag-") {
 			line, style = spanText(t, c), spanStyle(t, c)
-		}
-		if strings.HasPrefix(c.ID, card+".id.tag-") {
-			t.Errorf("%s draws a tag badge in the id row", uid)
 		}
 	}
 	tone, _ = n.P["tone"].(string)

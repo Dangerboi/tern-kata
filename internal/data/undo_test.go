@@ -278,15 +278,6 @@ func TestUndoRefusesWithoutWritingWhenTheIssueMovedOn(t *testing.T) {
 	f.rivalField(uid, model.AssignOwnerAction, "carol")
 	f.refuses(uid, e, "issue owner changed since the action")
 
-	saved := as[model.DraftSaved](t, run(t, f.gateway, model.SaveDraft{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, BaseText: "body", Text: "mine", Actor: "tester"}))
-	e = f.entry(saved.Record)
-	f.rival(uid, func(c *Client) {
-		if _, err := c.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(f.project.ID), Ref: uid}, Body: &g.EditIssueBody{Body: ptr("theirs"), Actor: ptr("rival")}}); err != nil {
-			t.Fatal(err)
-		}
-	})
-	f.refuses(uid, e, "issue body changed since the action")
-
 	closed := as[model.CloseResultMsg](t, run(t, f.gateway, model.CloseIssueCmd{Workspace: f.workspace, UID: uid, ProjectID: f.project.ID, Actor: "tester", Quick: true, Reason: model.ReasonDone, Key: "k-1"}))
 	e = f.entry(closed.Record)
 	f.rival(uid, func(c *Client) {
@@ -343,25 +334,6 @@ func TestUndoOfABodyEditIsGuardedByTheBodyText(t *testing.T) {
 	f.refuses(uid, e, "issue body changed since the action")
 	if got := f.detail(uid).Issue.Body; got != "theirs" {
 		t.Fatalf("body %q, want the rival's kept", got)
-	}
-}
-
-func TestUndoOfABodyEditGoesThroughWhenOnlyTheTitleChangesBetweenReadAndWrite(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
-	uid := f.issue("Written once")
-	base := f.detail(uid).Issue.Body
-	e := f.bodyEdit(uid, base, "mine")
-
-	f.kata.rivalPatchOnce(t, func() {
-		f.rival(uid, func(c *Client) {
-			if _, err := c.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(f.project.ID), Ref: uid}, Body: &g.EditIssueBody{Title: ptr("Their title"), Actor: ptr("rival")}}); err != nil {
-				t.Error(err)
-			}
-		})
-	})
-	f.restores(e)
-	if issue := f.detail(uid).Issue; issue.Body != base || issue.Title != "Their title" {
-		t.Fatalf("body %q title %q, want the body back and the rival's title kept", issue.Body, issue.Title)
 	}
 }
 

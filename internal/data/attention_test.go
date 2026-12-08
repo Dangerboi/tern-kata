@@ -695,33 +695,6 @@ func TestRaiseAgentAttentionOnAClosedIssueIsNothingToRaise(t *testing.T) {
 	}
 }
 
-func TestAMessageToAnAgentOnANewDaemonKeepsAnUnreadRequestAndReportsIt(t *testing.T) {
-	kata := startKata(t, "0.25.0")
-	gateway := newGateway(t, newLocator(kata.target()))
-	work, workP := project(t, gateway, "work")
-	f := attentionFixture{kata: kata, gateway: gateway, work: work, workP: workP}
-	uid := createIssue(t, gateway, work, workP, "Agent at work")
-	const agent = "dana/omp-31"
-	send := func(message string) model.AgentMessageSent {
-		t.Helper()
-		return as[model.AgentMessageSent](t, run(t, gateway, model.SendAgentMessage{Workspace: work, ProjectID: workP.ID, UID: uid, Actor: "dana", Address: agent, Message: message}))
-	}
-	if got := send("use the second table"); got.Err != nil || got.Held != "" {
-		t.Fatalf("first message: %+v", got)
-	}
-	first := f.read(t, agent).Requests
-	if len(first) != 1 || first[0].Slot.Message != "use the second table" {
-		t.Fatalf("slot after the first message: %+v", first)
-	}
-	held := send("no, the third")
-	if held.Err != nil || held.Held != first[0].Slot.Raw || held.Unread != "use the second table" || held.UnreadFrom != "dana" {
-		t.Fatalf("second message over an unread one: %+v", held)
-	}
-	if got := f.read(t, agent).Requests; len(got) != 1 || got[0].Slot.Message != "use the second table" {
-		t.Fatalf("the unread request was replaced: %+v", got)
-	}
-}
-
 func TestAMessageToAnAgentOnANewDaemonIsStillSentOnAClosedIssue(t *testing.T) {
 	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))

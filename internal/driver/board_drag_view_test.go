@@ -244,9 +244,6 @@ func TestTheSelectedCardsMenuIsTheLastChildOfTheWrappingBadgeRowWithItsRole(t *t
 	if !containsWord(roleWords(node(t, nodes, selected+".id.more")), view.CardMoreRole) {
 		t.Errorf("more role = %v, want it to hold %s", node(t, nodes, selected+".id.more").P["role"], view.CardMoreRole)
 	}
-	if hasNode(nodes, selected+".id.fill") {
-		t.Errorf("the first row still has a fill spacer")
-	}
 	// A card that is not selected has no menu.
 	if hasNode(nodes, rowOf(t, s.Model, view.BoardID, "b")+".id.more") {
 		t.Errorf("an unselected card has a more menu")

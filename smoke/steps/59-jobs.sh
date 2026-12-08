@@ -46,15 +46,10 @@ ctl key escape
 expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("open parent") | not)'
 ctl click "[data-id='main.columns.list.jobs.$jb_job']"
 
-# Archived jobs stay out of the list until `a`.
+# Archived jobs stay out of the list (the archived toggle is checked in 62-job-card.sh).
 ctl key 2
 kata --workspace "$jb_dir" cron job delete "$jb_job" --expected-event-uid "$jb_event" --json >/dev/null
 kata --workspace "$jb_dir" cron job delete "$jb_second" --expected-event-uid "$jb_second_event" --json >/dev/null
-expect_tree "[data-id='main.columns.list.jobs.$jb_job']" '.count == 0'
-ctl key a
-expect_tree "[data-id='main.columns.list.jobs.$jb_job']" '.ok and .count == 1 and (.nodes[0].text | contains("archived"))'
-# The Page keeps its archived toggle: turn it back off for later steps.
-ctl key a
 expect_tree "[data-id='main.columns.list.jobs.$jb_job']" '.count == 0'
 ctl key 1
 kata --workspace "$jb_dir" delete "$jb_uid" --force --confirm "DELETE smoke#$jb_short" --json >/dev/null

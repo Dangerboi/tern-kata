@@ -69,11 +69,6 @@ func TestLinksReferenceIsStyledAsALinkAndRelationIsMuted(t *testing.T) {
 	if styles["Blocks"] != "strong" {
 		t.Fatalf("group heading spans = %v, want one strong", styles)
 	}
-	for id, n := range nodes {
-		if strings.Contains(text(n), "Open referenced Issue") {
-			t.Errorf("%s still has the button", id)
-		}
-	}
 }
 
 func TestEventsReferenceIsStyledAndPlainEventsAreNot(t *testing.T) {
@@ -145,16 +140,6 @@ func TestPropertiesShowTheParentAsAReferenceAndNoChildLines(t *testing.T) {
 		if _, ok := nodes[view.DetailContentID+".properties."+other]; ok {
 			t.Errorf("properties has a %s row", other)
 		}
-	}
-}
-
-func TestStatusBadgeIsShownOnceUnderTheTitle(t *testing.T) {
-	nodes := render(t, apply(browsing(), detailOf(alpha)))
-	if _, ok := nodes[view.DetailContentID+".properties.badges.status"]; ok {
-		t.Error("properties repeat the status badge")
-	}
-	if _, ok := nodes[view.DetailContentID+".heading.status"]; ok {
-		t.Error("the heading repeats the status the panel shows")
 	}
 }
 

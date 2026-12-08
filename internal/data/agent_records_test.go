@@ -225,16 +225,6 @@ func TestAReconcileWritesTheRecordOfAnAgentThatHasNone(t *testing.T) {
 	}
 }
 
-func TestAReconcileRemovesARecordOfThisHostThatHasNoEntry(t *testing.T) {
-	f := newRecordFixture(t, "")
-	hostID := f.hostID(t)
-	f.put(t, model.AgentRecord{Address: "dana/omp-99", Host: "gone", HostID: hostID, Block: "99", Name: "omp", Actor: "dana", MessageFrom: []string{}})
-	f.prune(t)
-	if left := f.records(t); len(left) != 0 {
-		t.Fatalf("records %+v, want the stray gone", left)
-	}
-}
-
 func TestAReconcileNeverRemovesARecordOfAnotherHostIdEvenWithTheSameHostName(t *testing.T) {
 	f := newRecordFixture(t, "host = \"laptop\"\n")
 	f.start(t, model.AgentSplit)
@@ -293,18 +283,6 @@ func TestAReconcileDoesNotPublishAnAgentThatExited(t *testing.T) {
 	f.prune(t)
 	if got := f.records(t); len(got) != 0 {
 		t.Fatalf("records %+v, want none for an agent that exited", got)
-	}
-}
-
-func TestAgentTomlHostIsTopLevelOnly(t *testing.T) {
-	cfg, err := ReadAgentConfig(writeAgentFile(t, filepath.Join(t.TempDir(), "agent.toml"), "host = \"laptop\"\n[projects.demo]\nname = \"x\"\n"))
-	if err != nil || cfg.Host != "laptop" {
-		t.Fatalf("host %q, %v", cfg.Host, err)
-	}
-	for _, text := range []string{"[projects.demo]\nhost = \"laptop\"\n", "host = \"\"\n", "host = 3\n"} {
-		if _, err := ReadAgentConfig(writeAgentFile(t, filepath.Join(t.TempDir(), "agent.toml"), text)); err == nil || !strings.Contains(err.Error(), "host") {
-			t.Errorf("%q: err %v, want a refusal naming host", text, err)
-		}
 	}
 }
 

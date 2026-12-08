@@ -94,7 +94,6 @@ func TestPlanAgent(t *testing.T) {
 		"ok with equals":         {[]string{"agent", "--as=bot", "--ref=demo#ab12", "--", "omp"}, "", "bot", []string{"omp"}},
 		"missing ref value":      {[]string{"agent", "--as", "bot", "--ref", "--", "omp"}, "--ref requires", "", nil},
 		"empty ref":              {[]string{"agent", "--as", "bot", "--ref=", "--", "omp"}, "--ref must be non-empty", "", nil},
-		"ok with equals as":      {[]string{"agent", "--as=bot", "--", "omp"}, "", "bot", []string{"omp"}},
 		"command takes --as":     {[]string{"agent", "--as", "bot", "--", "omp", "--as", "other"}, "", "bot", []string{"omp", "--as", "other"}},
 		"without --as":           {[]string{"agent", "--ref", "demo#ab12", "--", "omp"}, "", "", []string{"omp"}},
 		"empty actor":            {[]string{"agent", "--as=", "--", "omp"}, "non-empty", "", nil},

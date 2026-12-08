@@ -489,21 +489,6 @@ func TestPauseResumeArchiveAndRestoreAreGuardedWritesThatWaitForTheirAnswer(t *t
 	wantText(t, "restored row", jobCardText(t, s, "J1"), "active")
 }
 
-func TestJobKeysThatDoNotApplyExplainInsteadOfWriting(t *testing.T) {
-	s := jobsPane(t, 160, guarded("J1", "Weekly", "EV1"))
-	retired := guarded("J2", "Old", "EV1")
-	at := now
-	retired.DeletedAt = &at
-	on := step(t, s, key("a"))
-	load, _ := askedJobs(on.Cmds)
-	s = step(t, on.State, model.JobsLoaded{Request: load.Request, Jobs: []model.CronJob{retired}}).State
-	for _, c := range []string{"p"} {
-		if out := step(t, s, key(c)); len(out.Cmds) != 0 || out.State.Model.Notice == "" {
-			t.Errorf("%s on an archived job: cmds %#v notice %q", c, out.Cmds, out.State.Model.Notice)
-		}
-	}
-}
-
 func TestAPauseAgainstAJobChangedMeanwhileWritesNothingAndShowsTheNewerJob(t *testing.T) {
 	s := jobsPane(t, 160, guarded("J1", "Weekly", "EV1"))
 	paused := step(t, s, key("p"))

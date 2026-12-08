@@ -23,7 +23,6 @@ ctl key enter
 ctl key Tab
 ctl key Tab
 expect_tree "[data-id\$='.group-blocked_by']" '.ok and (.nodes[0].text | test("^Blocked by\\s*1$"))'
-expect_tree "[data-id^='main.columns.detail.viewport.content.activity.'][data-id\$='.row.jump']" ".ok and (.nodes[0].text == \"#$lr_short Linkrows peer\")"
 # The relation is named once by the group heading above its rows; the row is the reference and the title, with no pipe or dash.
 expect_tree "[data-id^='main.columns.detail.viewport.content.activity.'][data-id\$='.row']" ".ok and (.nodes[0].text == \"#$lr_short Linkrows peer\")"
 

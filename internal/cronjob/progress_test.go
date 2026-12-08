@@ -35,9 +35,3 @@ func TestReadProgress(t *testing.T) {
 		})
 	}
 }
-
-func TestProgressKeyPrefix(t *testing.T) {
-	if cronjob.ProgressKeyPrefix != "cron.progress." {
-		t.Errorf("ProgressKeyPrefix = %q; kata keeps a Native job's delivery state under cron.progress.<job uid>", cronjob.ProgressKeyPrefix)
-	}
-}

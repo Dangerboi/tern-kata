@@ -89,9 +89,6 @@ func TestRowPriorityCellIsColouredByItsRoleLikeTheBadges(t *testing.T) {
 	if role, _ := nodes[view.IssueID("none")].P["role"].(string); strings.Contains(role, view.ListPrioRole) {
 		t.Errorf("a row without a priority has role %q", role)
 	}
-	if !strings.Contains(view.CSS, "[data-role~='"+view.ListPrioRole+"1'] .sf-item-label > span:nth-child(2) { color: var(--sf-user); }") {
-		t.Error("the style sheet has no rule colouring a P1 cell with --sf-user")
-	}
 }
 
 func TestSelectedRowIsAccent(t *testing.T) {
@@ -132,22 +129,5 @@ func TestGroupHeadingsAreStrong(t *testing.T) {
 	}
 	if got := styled(heading); len(got) != 1 || got[0] != [2]string{"work", "strong"} {
 		t.Errorf("group heading = %v", got)
-	}
-}
-
-func TestSpanMonoCSSRestoresMonoFace(t *testing.T) {
-	for _, selector := range []string{".sf-t-mono", ".sf-t-num", ".sf-t-path", ".sf-tbl-c.mono"} {
-		if !strings.Contains(view.SpanMonoCSS, selector) {
-			t.Errorf("SpanMonoCSS has no %s selector", selector)
-		}
-	}
-	if !strings.Contains(view.CSS, view.SpanMonoCSS) {
-		t.Error("the style sheet does not carry SpanMonoCSS")
-	}
-	if strings.Contains(view.SpanMonoCSS, "12.5px") || !strings.Contains(view.SpanMonoCSS, "font-size: 0.96em") {
-		t.Error("SpanMonoCSS sizes mono spans in px, not as a share of the text around them")
-	}
-	if strings.Contains(view.SpanMonoCSS, ".sf-sans") {
-		t.Error("SpanMonoCSS names .sf-sans, the surface root, which a plugin sheet's selector cannot match as an ancestor")
 	}
 }

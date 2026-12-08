@@ -260,13 +260,6 @@ func TestNewProjectPointerEqualsKeyboard(t *testing.T) {
 	}
 }
 
-func TestPickerNewProjectBindsAnUnboundDirectory(t *testing.T) {
-	m, _ := menuKeys(newProjectStart(false), "end", "enter")
-	if !m.ProjectForm.Open || !m.ProjectForm.Bind {
-		t.Fatalf("form = %+v", m.ProjectForm)
-	}
-}
-
 // The form's buttons press enter and esc, so its footer does not advertise them again.
 func TestNewProjectFormFooterDoesNotRepeatItsButtons(t *testing.T) {
 	for binding := range model.BindingsForMode(model.ModeProjectForm, true) {

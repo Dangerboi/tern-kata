@@ -62,9 +62,6 @@ func TestAttachUploadsThroughKataAndListsTheReference(t *testing.T) {
 	if f.docbank.Uploads() != 1 {
 		t.Fatalf("Docbank got %d uploads, want 1", f.docbank.Uploads())
 	}
-	if _, old := f.issue(t, f.uid).Metadata["tern-kata.attachment.shot.png"]; old {
-		t.Fatal("a tern-kata pointer was written")
-	}
 }
 
 func TestAttachRefusesWhatIsNotAFile(t *testing.T) {

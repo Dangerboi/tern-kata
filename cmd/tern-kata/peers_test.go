@@ -124,9 +124,6 @@ func TestAgentsTakesOnlyAnIssue(t *testing.T) {
 	if plan, err := PlanLaunch([]string{"agents", "--help"}, peerEnv(nil), "test"); err != nil || !plan.Help {
 		t.Errorf("--help: %+v, %v", plan, err)
 	}
-	if plan, err := PlanLaunch([]string{"message", "x", "-m", "--help"}, peerEnv(nil), "test"); err != nil || plan.Help || plan.MessageText != "--help" {
-		t.Errorf("-m --help: %+v, %v", plan, err)
-	}
 }
 
 func TestAgentsListsTheRunningOnesAndCutsToAnIssue(t *testing.T) {

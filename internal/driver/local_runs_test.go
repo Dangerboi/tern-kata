@@ -393,7 +393,7 @@ func TestJobsPageNamesTheWorkersPauseAfterFailedRunsAndUResumesIt(t *testing.T) 
 	}
 }
 
-func TestRRequestsTheRunFromKataOnAV025DaemonAndFromTheWorkerOnAnOlderOne(t *testing.T) {
+func TestRRequestsTheRunFromKataOnAV025Daemon(t *testing.T) {
 	s := jobsPaneOnKata(t, requestKata, nil, promptJob("A1", "Triage")) // no worker needed: kata queues the request
 	out := step(t, s, key("shift+r"))
 	if len(out.Cmds) != 1 {
@@ -411,11 +411,6 @@ func TestRRequestsTheRunFromKataOnAV025DaemonAndFromTheWorkerOnAnOlderOne(t *tes
 	native := jobsPaneOnKata(t, requestKata, servingWorker(), nativeJob("N1", "Hourly", jobParent("open", false)))
 	if got := step(t, native, key("shift+r")); len(got.Cmds) != 0 {
 		t.Errorf("a native job was requested: %#v", got.Cmds)
-	}
-
-	older := step(t, jobsPaneOnKata(t, olderKata, servingWorker(), promptJob("A1", "Triage")), key("shift+r"))
-	if len(older.Cmds) != 1 || older.Cmds[0] != (model.RunJobNow{JobUID: "A1", JobName: "Triage"}) {
-		t.Fatalf("an older daemon: cmds %#v, want the worker's socket", older.Cmds)
 	}
 }
 

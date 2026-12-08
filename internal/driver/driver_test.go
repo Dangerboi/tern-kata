@@ -260,11 +260,13 @@ func TestActivityTabRevealIsDroppedWhileTheTabsAreNotDrawn(t *testing.T) {
 
 func TestActivityRevealHasNoTargetOnTheJobsPage(t *testing.T) {
 	s := jobsPane(t, 160, nativeJob("J1", "Weekly", nil))
-	if !s.Model.OnJobs() || !s.Model.DetailDrawn() {
-		t.Fatalf("fixture: jobs page %v, detail drawn %v", s.Model.OnJobs(), s.Model.DetailDrawn())
-	}
-	if id := view.ActivityRevealID(s.Model); id != "" {
-		t.Errorf("reveal target %q on the Jobs Page, which draws an inspector", id)
+	s = step(t, s, key("enter")).State
+	for _, chord := range []string{"tab", "shift+tab"} {
+		for _, op := range step(t, s, key(chord)).Ops {
+			if op[0] == "reveal" {
+				t.Errorf("%s on the Jobs inspector sent %v", chord, op)
+			}
+		}
 	}
 }
 
@@ -343,21 +345,6 @@ func TestFreshSurfaceResendsTextFocus(t *testing.T) {
 	wantOps(t, step(t, s.Fresh(), key("a")), tern.OpFocus(view.SearchID))
 	// Nothing to focus on a fresh surface: nothing to send.
 	wantOps(t, step(t, browsing(t, 160).Fresh(), resize(161)))
-}
-
-func TestQuitStateEndsTheLoop(t *testing.T) {
-	s := browsing(t, 160)
-	out := driver.Step(driver.Step(s, key("q"), now).State, key("y"), now)
-	if !out.Quit || out.Err != nil || out.View != nil || len(out.Ops) != 0 || len(out.Cmds) != 0 {
-		t.Fatalf("q, y: %+v", out)
-	}
-	out = driver.Step(s, key("ctrl+c"), now)
-	if !out.Quit {
-		t.Fatalf("ctrl+c: %+v", out)
-	}
-	if out := driver.Step(s, key("j"), now); out.Quit {
-		t.Fatal("j quit")
-	}
 }
 
 func TestInputTheModelIgnoresDrawsAndSendsNothing(t *testing.T) {

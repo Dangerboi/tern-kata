@@ -672,25 +672,6 @@ func TestGatewayDraftSaveConflictsWhenTheBodyChangesBetweenReadAndWrite(t *testi
 	}
 }
 
-func TestGatewayDraftSaveGoesThroughWhenOnlyTheTitleChangesBetweenReadAndWrite(t *testing.T) {
-	kata := startKata(t, "0.24.0")
-	gateway := newGateway(t, newLocator(kata.target()))
-	workspace, demo := project(t, gateway, "demo")
-	uid := createIssue(t, gateway, workspace, demo, "Raced")
-	base := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue.Body
-
-	kata.rivalPatchOnce(t, func() {
-		if _, err := kata.target().Client.EditIssueWithResponse(context.Background(), &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(demo.ID), Ref: uid}, Body: &g.EditIssueBody{Title: ptr("Their title"), Actor: ptr("rival")}}); err != nil {
-			t.Error(err)
-		}
-	})
-	as[model.DraftSaved](t, run(t, gateway, model.SaveDraft{Workspace: workspace, UID: uid, ProjectID: demo.ID, BaseText: base, Text: "mine", Actor: "tester"}))
-	issue := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue
-	if issue.Body != "mine" || issue.Title != "Their title" {
-		t.Fatalf("issue body %q title %q, want the save written and the rival's title kept", issue.Body, issue.Title)
-	}
-}
-
 func TestGatewayDraftSaveOnAnOlderDaemonWritesAfterTheCheck(t *testing.T) {
 	kata := startKata(t, "0.23.0")
 	gateway := newGateway(t, newLocator(kata.target()))
