@@ -127,9 +127,11 @@ build_release_dist() { "$repo/scripts/release.sh" "v$(plugin_version "$repo/plug
 build_old_release() { (cd "$repo" && go build -ldflags "-X main.version=v0.0.1" -o "$1" ./cmd/tern-kata); }
 # rect <selector>: the first match's "x y w h", whole pixels.
 rect() { ctl tree "$1" | jq -er '.nodes[0].rect | map(floor) | "\(.[0]) \(.[1]) \(.[2]) \(.[3])"'; }
-# drag <selector> <x> <y>: presses on the element's middle, moves in steps and releases at x y.
+# drag <selector> <x> <y>: presses on the element's middle, moves in steps and releases at x y. It waits for the element's rect to
+# settle first: a card that just moved slides into its column, and a read mid-slide would press on the card beneath it.
 drag() {
   local ex ey ew eh
+  wait_settled rect "$1"
   read -r ex ey ew eh < <(rect "$1")
   local sx=$((ex + ew / 2)) sy=$((ey + eh / 2))
   printf 'down %s %s\nmove %s %s\nmove %s %s\nmove %s %s\nup %s %s\n' \
