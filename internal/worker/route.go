@@ -104,9 +104,11 @@ func (w *Worker) offersCronControls(ps *projectState) bool {
 const (
 	featureRunSkipped  = "cron_run_skipped_v1"
 	featureRunSessions = "cron_run_sessions_v1"
-	controlRunRequest  = "run_request"
-	controlCancelReq   = "cancel_request"
-	controlJobPause    = "job_pause"
+	// featureRunSummaryV2 is kata's structured run summary: reason, trigger, steps and usage.
+	featureRunSummaryV2 = "cron_run_summary_v2"
+	controlRunRequest   = "run_request"
+	controlCancelReq    = "cancel_request"
+	controlJobPause     = "job_pause"
 )
 
 // hasFeature reports whether the Project's daemon advertised the cron feature at the last route check.

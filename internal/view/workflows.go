@@ -206,8 +206,11 @@ func workerReading(r model.WorkerReading) tern.Element {
 // workflowStep is one step: its number and key, what kind it is, what it runs after and its retries, over its command or prompt.
 func workflowStep(i int, step model.WorkflowStep) tern.Element {
 	text := ui.Text{Common: ui.Common{Key: "text"}, Spans: []ui.Span{monoSpan(step.Command, "")}}
-	if step.Kind == cronjob.StepPrompt {
+	switch step.Kind {
+	case cronjob.StepPrompt:
 		text = ui.Text{Common: ui.Common{Key: "text"}, Text: step.Prompt}
+	case cronjob.StepArgv:
+		text = ui.Text{Common: ui.Common{Key: "text"}, Spans: []ui.Span{monoSpan(model.ArgvText(step.Argv), "")}}
 	}
 	head := ui.Nodes(
 		ui.Text{Common: ui.Common{Key: "key"}, Spans: []ui.Span{{T: strconv.Itoa(i+1) + " ", S: "muted"}, {T: step.Key, S: "strong"}}, Wrap: ui.WrapNone},
@@ -268,8 +271,11 @@ func workflowForm(m model.Model, c model.WorkflowCard) []tern.Element {
 		children = append(children, kind)
 	}
 	bodyLabel := "Prompt"
-	if step.Kind == cronjob.StepCommand {
+	switch step.Kind {
+	case cronjob.StepCommand:
 		bodyLabel = "Command"
+	case cronjob.StepArgv:
+		bodyLabel = "Argv"
 	}
 	focused := f.Field == model.WorkflowFieldBody
 	editor := TextEditorLines(string(model.WorkflowFieldBody), step.Body, readonly, 8)
@@ -281,8 +287,11 @@ func workflowForm(m model.Model, c model.WorkflowCard) []tern.Element {
 		editor = e
 	}
 	bodyHint := promptHint
-	if step.Kind == cronjob.StepCommand {
+	switch step.Kind {
+	case cronjob.StepCommand:
 		bodyHint = commandHint
+	case cronjob.StepArgv:
+		bodyHint = argvHint
 	}
 	children = append(children, labelledInput(string(model.WorkflowFieldBody), bodyLabel, bodyHint, focused, editor)...)
 	children = append(children, text(model.WorkflowFieldAfter, "After", afterHint)...)
@@ -331,7 +340,8 @@ const (
 	aboutHint    = "Free text. The worker puts it at the top of every prompt step, so the agent knows what the workflow is for."
 	inputHint    = "Free text noting what a run is given. kata keeps it with the workflow and the worker does not read it."
 	stepNameHint = "Letters, digits, - _ and . only. Each step's name is unique, and After refers to it."
-	kindHint     = "A command runs in a shell; a prompt goes to the agent."
+	kindHint     = "A command runs in a shell; an argv runs one program with exactly these arguments; a prompt goes to the agent."
+	argvHint     = "A JSON array of strings: the program, then its arguments, run directly with no shell, in the job's checkout. The environment is the same as a command's."
 	commandHint  = "Runs with sh -c in the job's checkout, as written (no placeholders). The environment has TERN_KATA_RUN, TERN_KATA_RUN_DIR and KATA_PROJECT."
 	promptHint   = "Sent to the agent as the task, as written (no placeholders); the worker adds the Issue, run and step details around it."
 	afterHint    = "Earlier steps this one needs, separated by commas. If one fails, this step is skipped."

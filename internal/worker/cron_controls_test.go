@@ -324,8 +324,8 @@ func TestARunWhoseInputsAreInvalidIsCancelledBeforeAnythingStarts(t *testing.T) 
 		t.Fatalf("the agent was started %d times for a run with invalid inputs", n)
 	}
 	h.eventually("the Issue comment", func() bool { return len(h.issueOf(run).Comments) > 0 })
-	if c := h.issueOf(run).Comments; len(c) != 1 || !strings.HasPrefix(c[0], "Not started: ") {
-		t.Fatalf("comments %q, want one starting with Not started", c)
+	if c := h.issueOf(run).Comments; len(c) != 1 || !strings.HasPrefix(c[0], "Not started: Invalid inputs: ") {
+		t.Fatalf("comments %q, want one starting with \"Not started: Invalid inputs: \"", c)
 	}
 }
 
@@ -437,6 +437,23 @@ func TestEditingAJobBetweenTheStepsOfARunDoesNotCancelItAndLaterStepsKeepTheirIn
 	}
 }
 
+func TestAnArgvStepSeesTheJobsInputsInItsEnvironment(t *testing.T) {
+	h := newHarness(t)
+	wf := h.kata.CreateWorkflowWithOptions(t, h.proj, "argv input", map[string]any{"inputs": map[string]any{"target": map[string]any{"type": "string", "required": true}}},
+		workertest.Step{Key: "use", Argv: []string{"sh", "-c", `printf %s "$KATA_INPUT_TARGET" > got.txt`}},
+	)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "argv", Workflow: wf.UID, Checkout: "repo", InputValues: map[string]any{"target": "x"}})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	if run := h.settled(uid); run.Status != cronjob.RunSucceeded {
+		t.Fatalf("run %q %q, want succeeded", run.Status, run.Summary)
+	}
+	if got := h.lines("got.txt"); strings.Join(got, "") != "x" {
+		t.Fatalf("the argv step saw %q, want its input x", got)
+	}
+}
+
 func TestARestartedWorkflowRunWhoseInputsKataNoLongerAnswersFailsItsNextStepWithTheReason(t *testing.T) {
 	h := newHarness(t)
 	wf := h.kata.CreateWorkflowWithOptions(t, h.proj, "pipeline", map[string]any{"inputs": map[string]any{"target": map[string]any{"type": "string", "required": true}}},
@@ -490,8 +507,8 @@ func TestAFirstLaunchWhoseInputsCouldNotBeReadIsStillCheckedWhenItIsTriedAgain(t
 		t.Fatalf("run %q %q, want cancelled with reason invalid_inputs", run.Status, run.Summary)
 	}
 	h.eventually("the Issue comment", func() bool { return len(h.issueOf(run).Comments) > 0 })
-	if c := h.issueOf(run).Comments; len(c) != 1 || !strings.HasPrefix(c[0], "Not started: ") {
-		t.Fatalf("comments %q, want one starting with Not started", c)
+	if c := h.issueOf(run).Comments; len(c) != 1 || !strings.HasPrefix(c[0], "Not started: Invalid inputs: ") {
+		t.Fatalf("comments %q, want one starting with \"Not started: Invalid inputs: \"", c)
 	}
 	if got := h.lines("order.txt"); len(got) != 0 {
 		t.Fatalf("the step ran: %q", got)

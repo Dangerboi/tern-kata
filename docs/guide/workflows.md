@@ -26,14 +26,14 @@ Each card names the jobs that run the workflow (`Used by Hourly report +1`) and 
 
 ## Inspector
 
-The inspector shows the selected workflow: each step in order with its number and key, its kind in words (`command` or `prompt`), its command or prompt, the steps it waits for (`after review`) and its retries (`retries 2`), the jobs that run it, its latest runs, and `Created by <author>`. A card also names those jobs. Above the steps a line says whether this machine's worker can run the workflow, or lists what it would refuse.
+The inspector shows the selected workflow: each step in order with its number and key, its kind in words (`command`, `argv` or `prompt`), its command, argv or prompt, the steps it waits for (`after review`) and its retries (`retries 2`), the jobs that run it, its latest runs, and `Created by <author>`. A card also names those jobs. Above the steps a line says whether this machine's worker can run the workflow, or lists what it would refuse.
 
 ## Workflow card
 
 `N` and `E` open the **Workflow card** on a new workflow or the selected one. It is a form:
 
 - **Name**, **About** and **Input** are the workflow's own texts.
-- **Step** chooses the step whose fields are shown below it (`1 review`, `2 test`); the other fields belong to that step: **Step name**, **Kind** (command or prompt), the **Command** or **Prompt** in a multi-line editor, **After** (the earlier steps it waits for, separated by commas) and **Retries** (0 to 100).
+- **Step** chooses the step whose fields are shown below it (`1 review`, `2 test`); the other fields belong to that step: **Step name**, **Kind** (command, argv or prompt), the **Command**, **Argv** (a JSON array of strings: the program, then its arguments) or **Prompt** in a multi-line editor, **After** (the earlier steps it waits for, separated by commas) and **Retries** (0 to 100).
 - **Add step** puts a new prompt step after the shown one, **Remove step** takes the shown step out (the last one stays), and **Move up** and **Move down** reorder it; the four buttons sit in the Steps head. `Tab` moves between fields; `←` and `→` change the chosen step or kind.
 
 Each field has a muted line under it saying what it takes, from kata's and the worker's own behaviour: **About** is free text the worker puts at the top of every prompt step; **Input** is free text that kata keeps and the worker does not read; a command runs with `sh -c` in the job's checkout and a prompt goes to the agent as the task, both as written, with no placeholders expanded; **After** names earlier steps (a step is skipped when one it needs fails); **Retries** is how often a failed step runs again (a timeout is never retried).

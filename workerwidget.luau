@@ -33,7 +33,7 @@ local REASON_CHARS = 44
 local REASON_LINES = 3
 local JOB_CHARS = 24
 
--- The words for a hold code, the Lua twin of `HoldWords` in words.go; a code from a newer kata stays as it is.
+-- The words for a hold code, the Lua twin of `HoldWords` in internal/cronjob/words.go; a code from a newer kata stays as it is.
 local HOLD_WORDS: { [string]: string } = {
     agent_quota = "Quota reached",
     agent_login = "Login required",
@@ -56,7 +56,11 @@ local HOLD_WORDS: { [string]: string } = {
     agent_error = "Agent error",
     launch_ambiguous = "Launch ambiguous",
     needs_human = "Needs a person",
+    ["needs-human"] = "Needs a person",
     timeout = "Timeout not confirmed",
+    failed = "Failed",
+    paused_passed_over = "Passed over while paused",
+    unsupported_step = "Unsupported step",
     wake_uncertain = "Wake not confirmed",
     not_delivered = "Not delivered",
     agent_not_started = "Agent did not start",
@@ -70,7 +74,7 @@ local HOLD_WORDS: { [string]: string } = {
 -- A hold as the worker reports it is its code, or its code and its sentence ("agent_quota: out of tokens"): the code
 -- becomes words and the sentence follows it.
 local function holdWords(reason: string): string
-    local code, rest = reason:match("^([%w_]+): (.*)$")
+    local code, rest = reason:match("^([%w_%.%-]+): (.*)$")
     if code == nil then return HOLD_WORDS[reason] or reason end
     local words = HOLD_WORDS[code]
     if words == nil then return reason end

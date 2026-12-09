@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 )
 
 // workerwidget.luau keeps a Lua twin of HoldWords; a hold code in one and not the other, or with other words, shows a different
@@ -24,12 +24,12 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 		t.Fatal("workerwidget.luau has no HOLD_WORDS table")
 	}
 	lua := map[string]string{}
-	for _, m := range regexp.MustCompile(`(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"`).FindAllSubmatch(table[1], -1) {
-		words, err := strconv.Unquote(`"` + string(m[2]) + `"`)
+	for _, m := range regexp.MustCompile(`(?:(\w+)|\["([^"]+)"\])\s*=\s*"((?:[^"\\]|\\.)*)"`).FindAllSubmatch(table[1], -1) {
+		words, err := strconv.Unquote(`"` + string(m[3]) + `"`)
 		if err != nil {
-			t.Fatalf("HOLD_WORDS %s: %v", m[1], err)
+			t.Fatalf("HOLD_WORDS %s%s: %v", m[1], m[2], err)
 		}
-		lua[string(m[1])] = words
+		lua[string(m[1])+string(m[2])] = words
 	}
 
 	for _, code := range holdCodes(t) {
@@ -38,7 +38,7 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 			t.Errorf("HOLD_WORDS in workerwidget.luau lacks %q", code)
 			continue
 		}
-		if want := model.HoldWords(code); words != want {
+		if want := cronjob.HoldWords(code); words != want {
 			t.Errorf("HOLD_WORDS[%q] = %q, HoldWords says %q", code, words, want)
 		}
 		delete(lua, code)
@@ -48,10 +48,10 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 	}
 }
 
-// holdCodes are the case strings of HoldWords' switch in words.go.
+// holdCodes are the case strings of HoldWords' switch in cronjob/words.go.
 func holdCodes(t *testing.T) []string {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "words.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "../cronjob/words.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

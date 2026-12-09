@@ -30,12 +30,13 @@ type Workflow struct {
 	Steps   []WorkflowStep
 }
 
-// WorkflowStep is one step of a Workflow. A command step carries Command, a prompt step Prompt; After names the earlier
+// WorkflowStep is one step of a Workflow. A command step carries Command, an argv step Argv, a prompt step Prompt; After names the earlier
 // steps it waits for; Retries is how often a failing step runs again.
 type WorkflowStep struct {
 	Key             string
 	Kind            cronjob.StepKind
 	Command, Prompt string
+	Argv            []string
 	After           []string
 	Retries         int
 	Options         json.RawMessage
@@ -66,6 +67,7 @@ type workflowStep struct {
 	Key     string           `json:"key"`
 	Kind    cronjob.StepKind `json:"kind"`
 	Command string           `json:"command,omitempty"`
+	Argv    []string         `json:"argv,omitempty"`
 	Prompt  string           `json:"prompt,omitempty"`
 	After   []string         `json:"after,omitempty"`
 	Retries *int64           `json:"retries,omitempty"`
@@ -86,7 +88,7 @@ func (w Workflow) Text() string {
 func (w Workflow) wire() workflowDefinition {
 	out := workflowDefinition{Version: 1, About: w.About, Input: w.Input, Options: w.Options, Steps: make([]workflowStep, len(w.Steps))}
 	for i, s := range w.Steps {
-		out.Steps[i] = workflowStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Prompt: s.Prompt, After: s.After, Options: s.Options}
+		out.Steps[i] = workflowStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Argv: s.Argv, Prompt: s.Prompt, After: s.After, Options: s.Options}
 		if s.Retries != 0 {
 			retries := int64(s.Retries)
 			out.Steps[i].Retries = &retries
@@ -152,7 +154,7 @@ func (f workflowFile) check() error {
 func (d workflowDefinition) shape() cronjob.WorkflowDefinition {
 	out := cronjob.WorkflowDefinition{Version: d.Version, About: d.About, Input: d.Input, Options: decodeOptions(d.Options), Steps: make([]cronjob.WorkflowStep, len(d.Steps))}
 	for i, s := range d.Steps {
-		out.Steps[i] = cronjob.WorkflowStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Prompt: s.Prompt, After: s.After, Retries: s.Retries, Options: decodeOptions(s.Options)}
+		out.Steps[i] = cronjob.WorkflowStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Argv: s.Argv, Prompt: s.Prompt, After: s.After, Retries: s.Retries, Options: decodeOptions(s.Options)}
 	}
 	return out
 }
@@ -190,7 +192,7 @@ func describeJSONError(text string, err error) error {
 		return errors.New("Not valid JSON: the document ends early; a bracket or quote is missing.")
 	}
 	if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-		return fmt.Errorf("Unknown field %s; kata takes only name, version, about, input, options and steps (key, kind, command, prompt, after, retries, options).", field)
+		return fmt.Errorf("Unknown field %s; kata takes only name, version, about, input, options and steps (key, kind, command, argv, prompt, after, retries, options).", field)
 	}
 	return fmt.Errorf("Not valid JSON: %w.", err)
 }

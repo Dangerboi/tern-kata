@@ -840,7 +840,11 @@ func (w *Worker) hcFinish(j *Journal) error {
 	}
 	s := j.HC.Settlement
 	w.dropHCEnv(j) // consumed by hc-exec unless the agent never started
-	o, code := w.settledOutcome(j, s.Status, s.Summary)
+	summary := s.Summary
+	if s.TimedOut && j.Workflow == nil {
+		summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, summary) // a workflow's run summary is led by its own finish
+	}
+	o, code := w.settledOutcome(j, s.Status, summary)
 	point := "finished"
 	if j.Workflow != nil {
 		point = "step-concluded"

@@ -41,6 +41,7 @@ type PlanStep struct {
 	Key         string           `json:"key"`
 	Kind        cronjob.StepKind `json:"kind"`
 	Command     string           `json:"command,omitempty"`
+	Argv        []string         `json:"argv,omitempty"`
 	Prompt      string           `json:"prompt,omitempty"`
 	After       []string         `json:"after,omitempty"`
 	Retries     int              `json:"retries,omitempty"`
@@ -89,7 +90,7 @@ func (j *Journal) activeStep() int {
 // activeIsCommand reports whether the run's current attempt is a command step's, which has no session to continue.
 func (j *Journal) activeIsCommand() bool {
 	i := j.activeStep()
-	return i >= 0 && stepKind(j, i) == cronjob.StepCommand
+	return i >= 0 && stepKind(j, i).RunsProgram()
 }
 
 // skipExited says the current attempt is a command step's that exited by itself with the step's skip_exit: the step is
@@ -155,8 +156,8 @@ func CheckWorkflow(d cronjob.WorkflowDefinition, maxPrompts *int) WorkflowCheck 
 		if why := unsupportedOption(s.Options); why != "" {
 			check.Refusals = append(check.Refusals, fmt.Sprintf("step %q: %s", s.Key, why))
 		}
-		if _, ok := optionMap(s.Options)["profile"]; ok && s.Kind == cronjob.StepCommand {
-			check.Refusals = append(check.Refusals, fmt.Sprintf("command step %q names a profile, which only prompt steps use", s.Key))
+		if _, ok := optionMap(s.Options)["profile"]; ok && s.Kind.RunsProgram() {
+			check.Refusals = append(check.Refusals, fmt.Sprintf("%s step %q names a profile, which only prompt steps use", s.Kind, s.Key))
 		}
 		if skip, err := s.SkipExit(); err != nil {
 			check.Refusals = append(check.Refusals, fmt.Sprintf("step %q: %v", s.Key, err))
@@ -216,7 +217,7 @@ func (w *Worker) planWorkflow(ctx context.Context, ps *projectState, job cronjob
 	}
 	plan := &WorkflowPlan{UID: wf.UID, EventUID: wf.DefinitionEventUID, Name: wf.Name, About: wf.About, inputs: declaresInputs(wf.Options)}
 	for _, s := range wf.Steps {
-		step := PlanStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Prompt: s.Prompt, After: s.After, Retries: int(s.RetryCount())}
+		step := PlanStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Argv: s.Argv, Prompt: s.Prompt, After: s.After, Retries: int(s.RetryCount())}
 		step.SkipExit, _ = s.SkipExit() // workflowFit refused a value that is not an exit code
 		if s.Kind == cronjob.StepPrompt {
 			step.ProfileName = stepProfile(s, jobProfile)
@@ -240,8 +241,12 @@ func workflowFit(cfg Config, pc ProjectConfig, wf Workflow, jobProfile string) (
 	}
 	for _, s := range wf.Steps {
 		switch {
-		case s.Kind == cronjob.StepCommand && !pc.Commands:
-			return fmt.Sprintf("step %q is a command, and Project %s does not allow command steps in worker.toml (commands = true)", s.Key, pc.Name), true
+		case s.Kind.RunsProgram() && !pc.Commands:
+			article := "a command"
+			if s.Kind == cronjob.StepArgv {
+				article = "an argv"
+			}
+			return fmt.Sprintf("step %q is %s step, and Project %s does not allow command or argv steps in worker.toml (commands = true)", s.Key, article, pc.Name), true
 		case s.Kind == cronjob.StepPrompt:
 			name := stepProfile(s, jobProfile)
 			if _, ok := cfg.Profiles[name]; !ok || !pc.allowsProfile(name) {
@@ -338,7 +343,7 @@ func (w *Worker) workflowStep(ctx context.Context, j *Journal) error {
 	if err := os.MkdirAll(sp.dir, 0o700); err != nil {
 		return w.hold(j, HoldExecutionError, err.Error())
 	}
-	if plan.Kind == cronjob.StepCommand {
+	if plan.Kind.RunsProgram() {
 		sp.task = plan.Command
 		return w.runCommand(ctx, j, sp)
 	}
@@ -464,7 +469,7 @@ func commandEnv(environ []string, j *Journal, runDir string, secrets map[string]
 	return append(env, "TERN_KATA_RUN="+j.RunUID, "TERN_KATA_RUN_DIR="+runDir, "KATA_PROJECT="+j.ProjectName)
 }
 
-// runCommand runs one command step through `sh -c` in the checkout, as the worker's user, in its own process group.
+// runCommand runs one command step through `sh -c`, or one argv step directly with no shell, in the checkout, as the worker's user, in its own process group.
 // The start record is saved after the process starts and the receipt (its status) right after it ends, before anything
 // else reads either (ADR-0006, ADR-0008). A missing receipt, an interruption or a descendant that outlives the shell
 // holds the run: the worker never guesses what a command did.
@@ -478,12 +483,17 @@ func (w *Worker) runCommand(ctx context.Context, j *Journal, sp attemptSpec) err
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 		return w.failAttempt(j, fmt.Sprintf("cannot start the command: checkout %s is not a directory", cwd))
 	}
-	program, err := exec.LookPath("sh")
-	if err != nil {
-		return w.failAttempt(j, "cannot start the command: "+err.Error())
+	var cmd *exec.Cmd
+	if sp.plan.Kind == cronjob.StepArgv {
+		cmd = exec.Command(sp.plan.Argv[0], sp.plan.Argv[1:]...)
+	} else {
+		program, err := exec.LookPath("sh")
+		if err != nil {
+			return w.failAttempt(j, "cannot start the command: "+err.Error())
+		}
+		cmd = exec.Command(program, "-c", sp.task)
 	}
 	out := openHeadTail(w.store.hooks, filepath.Join(sp.dir, "output.log"), commandHead, commandTail)
-	cmd := exec.Command(program, "-c", sp.task)
 	cmd.Dir = cwd
 	cmd.Env = append(commandEnv(os.Environ(), j, runDir, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive), envname.CaseInsensitive), inputEnv(inputsOf(ctx))...)
 	cmd.Stdin = nil

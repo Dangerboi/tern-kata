@@ -54,15 +54,27 @@ func TestValidateWorkflowNamesTheFirstRuleBrokenInKatasOrder(t *testing.T) {
 		"missing after": {definition(command("a"), with(command("b"), func(s *cronjob.WorkflowStep) { s.After = []string{"a", "zzz"} })),
 			cronjob.RuleAfter, 2, `Step "b": "after" names "zzz", which is not an earlier step; list steps in the order they run.`},
 		"command and prompt": {definition(with(command("a"), func(s *cronjob.WorkflowStep) { s.Prompt = "p" })),
-			cronjob.RuleShape, 1, `Step "a": a command step needs "command" and no "prompt".`},
+			cronjob.RuleShape, 1, `Step "a": a command step needs "command" and no "prompt" or "argv".`},
 		"command step without command": {definition(with(command("a"), func(s *cronjob.WorkflowStep) { s.Command = "  " })),
-			cronjob.RuleShape, 1, `Step "a": a command step needs "command" and no "prompt".`},
+			cronjob.RuleShape, 1, `Step "a": a command step needs "command" and no "prompt" or "argv".`},
 		"prompt and command": {definition(cronjob.WorkflowStep{Key: "a", Kind: cronjob.StepPrompt, Command: "c", Prompt: "p"}),
-			cronjob.RuleShape, 1, `Step "a": a prompt step needs "prompt" and no "command".`},
+			cronjob.RuleShape, 1, `Step "a": a prompt step needs "prompt" and no "command" or "argv".`},
 		"prompt step without prompt": {definition(cronjob.WorkflowStep{Key: "a", Kind: cronjob.StepPrompt}),
-			cronjob.RuleShape, 1, `Step "a": a prompt step needs "prompt" and no "command".`},
+			cronjob.RuleShape, 1, `Step "a": a prompt step needs "prompt" and no "command" or "argv".`},
+		"argv with command": {definition(with(argv("a", "go"), func(s *cronjob.WorkflowStep) { s.Command = "c" })),
+			cronjob.RuleShape, 1, `Step "a": an argv step needs "argv" and no "command" or "prompt".`},
+		"argv empty": {definition(with(argv("a"), func(s *cronjob.WorkflowStep) { s.Argv = nil })),
+			cronjob.RuleShape, 1, `Step "a": an argv step needs a program as argv[0].`},
+		"argv program empty": {definition(argv("a", "", "x")),
+			cronjob.RuleShape, 1, `Step "a": an argv step needs a program as argv[0].`},
+		"argv NUL": {definition(argv("a", "go", "a\x00b")),
+			cronjob.RuleShape, 1, `Step "a": argv elements cannot contain a NUL byte.`},
+		"command step with argv": {definition(with(command("a"), func(s *cronjob.WorkflowStep) { s.Argv = []string{"x"} })),
+			cronjob.RuleShape, 1, `Step "a": a command step needs "command" and no "prompt" or "argv".`},
+		"prompt step with argv": {definition(cronjob.WorkflowStep{Key: "a", Kind: cronjob.StepPrompt, Prompt: "p", Argv: []string{"x"}}),
+			cronjob.RuleShape, 1, `Step "a": a prompt step needs "prompt" and no "command" or "argv".`},
 		"unknown kind": {definition(with(command("a"), func(s *cronjob.WorkflowStep) { s.Kind = "shell" })),
-			cronjob.RuleKind, 1, `Step "a": "kind" must be "command" or "prompt".`},
+			cronjob.RuleKind, 1, `Step "a": "kind" must be "command", "argv" or "prompt".`},
 		"credential deep in step options": {definition(with(command("a"), func(s *cronjob.WorkflowStep) {
 			s.Options = map[string]any{"deep": map[string]any{"list": []any{map[string]any{"Token": "t"}}}}
 		})), cronjob.RuleOptions, 1, `Step "a": "options" cannot contain credentials or local paths.`},
@@ -94,6 +106,7 @@ func TestValidateWorkflowTakesWhatKataTakes(t *testing.T) {
 		"portable keys":        definition(command("build-1"), command("test_2"), command("v1.0"), command("Ünï")),
 		"after earlier steps": definition(command("a"), command("b"),
 			with(command("c"), func(s *cronjob.WorkflowStep) { s.After = []string{"a", "b"} })),
+		"argv step":           definition(argv("a", "go", "test", "./...")),
 		"prompt step":         definition(cronjob.WorkflowStep{Key: "a", Kind: cronjob.StepPrompt, Prompt: "p", Options: map[string]any{"profile": "fast"}}),
 		"unknown option keys": {Version: 1, Steps: []cronjob.WorkflowStep{command("a")}, Options: map[string]any{"mystery": 1.0}},
 		"typed nil options":   {Version: 1, Steps: []cronjob.WorkflowStep{command("a")}, Options: map[string]any(nil)},
@@ -137,4 +150,8 @@ func TestRetryCountReadsAnAbsentValueAsZero(t *testing.T) {
 	if got := (cronjob.WorkflowStep{Retries: new(int64(3))}).RetryCount(); got != 3 {
 		t.Errorf("retries 3 counted %d", got)
 	}
+}
+
+func argv(key string, parts ...string) cronjob.WorkflowStep {
+	return cronjob.WorkflowStep{Key: key, Kind: cronjob.StepArgv, Argv: parts}
 }
