@@ -42,7 +42,7 @@ var layerDraws = map[model.Card]func(model.Model, time.Time) tern.Element{
 
 // topLayer draws the popup card on top, if any. A press outside its topmost floating node runs Esc there unless Esc would drop
 // typed text (see model.OutsideMsg): on the card it closes the card where Esc does, and on a calendar drawn beside the card it
-// closes only the calendar. A Tern that does not send a card's backdrop press (see model.TernSendsOutside) gets no outside action at
+// closes only the calendar. A client that does not send a card's backdrop press (see Model.SendsOutside) gets no outside action at
 // all, so a press outside does nothing there, the calendar's included.
 func topLayer(m model.Model, now time.Time) tern.Element {
 	draw := layerDraws[m.TopCard()]

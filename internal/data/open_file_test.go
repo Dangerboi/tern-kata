@@ -74,18 +74,6 @@ func TestOpenAttachmentUsesTheOSOpenerWhenTernCannotShowIt(t *testing.T) {
 		}, "no window answers"},
 		"not in a Tern Pane":         {"shot.png", func(*testing.T) {}, func(context.Context, []string) ([]byte, error) { t.Error("tern ran outside a Pane"); return nil, nil }, ""},
 		"a video Tern does not play": {"clip.avi", func(t *testing.T) { t.Setenv("TERN_PANE", "7") }, func(context.Context, []string) ([]byte, error) { t.Error("tern ran for an avi"); return nil, nil }, ""},
-		"a video on a Tern from before it plays them": {"clip.mp4", func(t *testing.T) { t.Setenv("TERN_PANE", "7") }, func(_ context.Context, args []string) ([]byte, error) {
-			if args[0] != "--version" {
-				t.Errorf("tern ran %q on a Tern that does not play video", args)
-			}
-			return []byte("tern 0.9.25 (x)"), nil
-		}, "videos need Tern 0.9.26 or newer"},
-		"a PDF on a Tern of unknown version": {"paper.pdf", func(t *testing.T) { t.Setenv("TERN_PANE", "7") }, func(_ context.Context, args []string) ([]byte, error) {
-			if args[0] != "--version" {
-				t.Errorf("tern ran %q on a Tern of unknown version", args)
-			}
-			return []byte("tern next"), nil
-		}, "could not tell whether this Tern draws PDFs"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDocbankFixture(t)
@@ -358,21 +346,5 @@ func TestOpenAttachmentBesideAllowsMediaOn0926AndRefusesAVIAndMKV(t *testing.T) 
 	}
 	if len(*f.opened) != 0 {
 		t.Fatalf("the OS opener ran: %v", *f.opened)
-	}
-}
-
-func TestOpenAttachmentBesideRefusesMediaOnATernBefore0926(t *testing.T) {
-	f := newDocbankFixture(t)
-	t.Setenv("TERN_PANE", "7")
-	f.gateway.runTern = func(_ context.Context, args []string) ([]byte, error) {
-		if args[0] != "--version" {
-			t.Errorf("tern ran %q", args)
-		}
-		return []byte("tern 0.9.25 (x)"), nil
-	}
-	cmd := f.openCmd(t, "paper.pdf")
-	cmd.Way = model.WayBeside
-	if got := as[model.AttachmentOpened](t, run(t, f.gateway, cmd)); got.Err == nil || !strings.Contains(got.Err.Error(), "PDFs need Tern 0.9.26 or newer") {
-		t.Fatalf("opened %+v, want the Tern version it needs", got)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-// Board drag and drop (Tern 0.9.32). Each column's card list on the columns layout is a drag container with CardDragAct, and
+// Board drag and drop. Each column's card list on the columns layout is a drag container with CardDragAct, and
 // each column a drop target with LaneDropAct. Tern names the dragged card by its full node id (CardID) in the event's
 // item, and the container or target by its own id. Tern splits an act at its first "=" and uses the event's value for the
 // drop side or index, so each act carries the id of the column its frame drew after a ":" (the act name holds none): a drop

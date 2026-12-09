@@ -12,21 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Dangerboi/tern-kata/internal/kataversion"
-	"github.com/Dangerboi/tern-kata/internal/model"
 	"go.kenn.io/kit/consolewindow"
 )
 
 // ternTimeout bounds a tern command that has no timeout of its own.
 const ternTimeout = 30 * time.Second
-
-// Every Tern release that a feature of tern-kata waits for. A version is compared by semver ordering, so a pre-release of a floor
-// (0.9.21-dev) is older than the floor.
-const (
-	// ternSubcommandsFloor is the first Tern known to have `tern download` and `tern inspect`. A Tern without a subcommand reads
-	// its first word as a file to open and hands it to the running window, so these are asked only of a Tern at least this new.
-	ternSubcommandsFloor = "v0.9.21"
-)
 
 // RunTern runs the tern on the PATH and returns its stdout (programCommand with no Gateway).
 func RunTern(ctx context.Context, timeout time.Duration, args []string) ([]byte, error) {
@@ -72,86 +62,6 @@ func execTern(ctx context.Context, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "tern", args...)
 	consolewindow.Hide(cmd)
 	return cmd.Output()
-}
-
-// ternVersionCache holds the version `tern --version` gave once Tern has given a readable one. A failed ask is not kept: the next
-// call asks again. Callers that ask while one runs wait for it, each only until its own ctx ends.
-type ternVersionCache struct {
-	mu      sync.Mutex
-	version string
-	flight  *ternVersionFlight
-}
-
-type ternVersionFlight struct {
-	done    chan struct{}
-	version string
-	err     error
-}
-
-// ternVersionTimeout bounds the version ask, which runs detached from the caller's context so one that ends early does not fail the
-// ask of the callers that wait with it.
-const ternVersionTimeout = 5 * time.Second
-
-// ternAtLeast reports whether this Tern is at least floor, a semver with a leading v. A version that cannot be asked or read is an
-// error, never "older": a caller that would act on an old Tern (prune, skip a subcommand) must not take a failed ask for one.
-func (g *Gateway) ternAtLeast(ctx context.Context, floor string) (bool, error) {
-	version, err := g.ternVersionOf(ctx)
-	if err != nil {
-		return false, err
-	}
-	return model.TernAtLeast(version, floor), nil
-}
-
-func (g *Gateway) ternVersionOf(ctx context.Context) (string, error) {
-	c := &g.ternVersion
-	c.mu.Lock()
-	if c.version != "" {
-		defer c.mu.Unlock()
-		return c.version, nil
-	}
-	f := c.flight
-	if f == nil {
-		f = &ternVersionFlight{done: make(chan struct{})}
-		c.flight = f
-		go g.askTernVersion(context.WithoutCancel(ctx), f)
-	}
-	c.mu.Unlock()
-	select {
-	case <-f.done:
-		return f.version, f.err
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-}
-
-func (g *Gateway) askTernVersion(ctx context.Context, f *ternVersionFlight) {
-	out, err := g.ternOutput(ctx, ternVersionTimeout, []string{"--version"})
-	if err != nil {
-		f.err = fmt.Errorf("tern --version: %w", err)
-	} else {
-		f.version, f.err = parseTernVersion(string(out))
-	}
-	c := &g.ternVersion
-	c.mu.Lock()
-	if f.err == nil {
-		c.version = f.version
-	}
-	c.flight = nil
-	c.mu.Unlock()
-	close(f.done)
-}
-
-// parseTernVersion reads the semver of `tern X.Y.Z (commit)`: a leading v, and a pre-release or dev suffix, are accepted.
-func parseTernVersion(text string) (string, error) {
-	fields := strings.Fields(text)
-	if len(fields) < 2 || fields[0] != "tern" {
-		return "", fmt.Errorf("tern --version printed %q, not `tern <version>`", strings.TrimSpace(text))
-	}
-	version := kataversion.Semver(fields[1])
-	if version == "" {
-		return "", fmt.Errorf("tern --version names %q, which is no version", fields[1])
-	}
-	return version, nil
 }
 
 type ternSession struct {
@@ -217,18 +127,9 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing,
 // ternWindowKeys is the key of every window Tern shows, from `tern inspect --json`: a client of kind "window", or "remote" (a
 // window on another machine attached to this host, with a key of its own). Command-line clients are no window, and the Pane's own
 // window, which has no key to name, is no entry. A key that `tern ls --window` refuses fails the whole answer (windowListings), so
-// nothing is pruned on a guess; so does a version that cannot be read, and so does a failed or unreadable `tern inspect` on a Tern
-// known to have it, for then it is unknown whether other windows exist. A Tern older than ternSubcommandsFloor is not asked (it
-// would open "inspect" as a file); it and one whose inspect parses but lists no clients give nil, and nothing is known of other
-// windows.
+// nothing is pruned on a guess; so does a failed or unreadable `tern inspect`, for then it is unknown whether other windows exist.
+// An inspect that parses but lists no clients gives nil, and nothing is known of other windows.
 func (g *Gateway) ternWindowKeys(ctx context.Context) ([]string, error) {
-	has, err := g.ternAtLeast(ctx, ternSubcommandsFloor)
-	if err != nil {
-		return nil, err
-	}
-	if !has {
-		return nil, nil
-	}
 	out, err := g.ternOutput(ctx, ternTimeout, []string{"inspect", "--json"})
 	if err != nil {
 		return nil, fmt.Errorf("tern inspect: %w", err)

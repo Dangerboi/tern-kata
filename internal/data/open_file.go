@@ -76,22 +76,6 @@ func (g *Gateway) ternOpen(ctx context.Context, args ...string) error {
 
 const ternOpenTimeout = 15 * time.Second
 
-// ternCannotDraw says why Tern cannot draw name, a kind TernDraws names: "" when it can. A kind that needs a newer Tern
-// (model.TernNeeds) is not drawn by an older one, nor by one whose version cannot be read.
-func (g *Gateway) ternCannotDraw(ctx context.Context, name string) string {
-	kind, since := model.TernNeeds(name)
-	if since == "" {
-		return ""
-	}
-	switch ok, err := g.ternAtLeast(ctx, since); {
-	case err != nil:
-		return "could not tell whether this Tern draws " + kind + ": " + err.Error()
-	case !ok:
-		return kind + " need Tern " + strings.TrimPrefix(since, "v") + " or newer"
-	}
-	return ""
-}
-
 // noteSuffix is why Tern did not show a file, for the end of a sentence.
 func noteSuffix(note string) string {
 	if note == "" {
@@ -117,11 +101,6 @@ func (g *Gateway) openAttachment(ctx context.Context, cmd model.OpenAttachment) 
 	}
 	if cmd.Way == model.WayBeside && !inTern() {
 		return failed(errors.New("this Pane does not run in a Tern window"))
-	}
-	if cmd.Way == model.WayBeside {
-		if why := g.ternCannotDraw(ctx, cmd.Attachment.Name); why != "" {
-			return failed(errors.New(why))
-		}
 	}
 	dir, err := g.cacheDir()
 	if err != nil {
@@ -157,13 +136,11 @@ func (g *Gateway) openAttachment(ctx context.Context, cmd model.OpenAttachment) 
 		return opened
 	}
 	if inTern() && model.TernDraws(cmd.Attachment.Name) {
-		if opened.Note = g.ternCannotDraw(ctx, cmd.Attachment.Name); opened.Note == "" {
-			err := g.ternOpen(ctx, "--preview", opened.Path)
-			if err == nil {
-				return opened
-			}
-			opened.Note = err.Error()
+		err := g.ternOpen(ctx, "--preview", opened.Path)
+		if err == nil {
+			return opened
 		}
+		opened.Note = err.Error()
 	}
 	// Only Tern shows a kind the OS must not open, so when Tern cannot, the file is just saved.
 	if !model.OSOpens(cmd.Attachment.Name) {
@@ -179,25 +156,18 @@ func (g *Gateway) openAttachment(ctx context.Context, cmd model.OpenAttachment) 
 
 // saveToDownloads puts a copy of the downloaded file at path into Downloads and returns where it went. In a Tern Pane that is the
 // Downloads folder of the machine whose window shows the Pane, which `tern download` knows and this process does not: remote is set
-// when Tern took the file there. A Tern not known to have `download` is never asked (it would open the file in a window), and
-// whenever `tern download` does not deliver, for whatever reason, the copy goes into this machine's Downloads folder instead, so a
-// change in Tern's wording cannot break Save. A window on this very machine is the plain local save; any other failure comes back
+// when Tern took the file there. Whenever `tern download` does not deliver, for whatever reason, the copy goes into this machine's
+// Downloads folder instead, so a change in Tern's wording cannot break Save. A window on this very machine is the plain local save; any other failure comes back
 // as note, which the toast shows beside the path. Only a failure of the local copy is an error.
 func (g *Gateway) saveToDownloads(ctx context.Context, path string) (saved string, remote bool, note string, err error) {
 	if inTern() {
-		has, verr := g.ternAtLeast(ctx, ternSubcommandsFloor)
-		switch {
-		case verr != nil:
-			note = verr.Error()
-		case has:
-			var there string
-			there, err = g.ternDownload(ctx, path)
-			if err == nil {
-				return there, true, "", nil
-			}
-			if !errors.Is(err, errTernDownloadLocal) {
-				note = err.Error()
-			}
+		var there string
+		there, err = g.ternDownload(ctx, path)
+		if err == nil {
+			return there, true, "", nil
+		}
+		if !errors.Is(err, errTernDownloadLocal) {
+			note = err.Error()
 		}
 	}
 	dir, err := g.downloadsDir()

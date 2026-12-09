@@ -166,6 +166,16 @@ func TestChildEnv(t *testing.T) {
 	}
 }
 
+func TestAgentEnvDropsTheResumeToken(t *testing.T) {
+	environ := []string{"PATH=/bin", "OSC7577_TOKEN=abcdefghijklmnopqrstuv", "Osc7577_Token=abcdefghijklmnopqrstuv"}
+	if got, want := agentEnv(environ, LaunchPlan{}, false), []string{"PATH=/bin", "Osc7577_Token=abcdefghijklmnopqrstuv"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sensitive: %q, want %q", got, want)
+	}
+	if got, want := agentEnv(environ, LaunchPlan{}, true), []string{"PATH=/bin"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("insensitive: %q, want %q", got, want)
+	}
+}
+
 func TestAgentEnv(t *testing.T) {
 	environ := []string{"PATH=/bin", "KATA_REF=old#1", "KATA_INBOX_USER=me", "KATA_AUTHOR=old", "Kata_Ref=x", "KATA_SESSION_ID=s"}
 	plan := func(actor, ref, prefix string) LaunchPlan {

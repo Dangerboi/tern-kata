@@ -30,26 +30,26 @@ local function heldRuns(count: number): { workersummary.Held }
     return list
 end
 
-local function view(s: workersummary.Summary?, onHost: boolean?): WidgetView?
+local function view(s: workersummary.Summary?): WidgetView?
     local current = s
-    local spec = workerwidget.spec("tern-kata", if onHost == nil then true else onHost, function() return current end, function() return NOW end)
+    local spec = workerwidget.spec("tern-kata", function() return current end, function() return NOW end)
     return spec.render(nil)
 end
 
-local function shown(s: workersummary.Summary?, onHost: boolean?): WidgetView
-    return assert(view(s, onHost))
+local function shown(s: workersummary.Summary?): WidgetView
+    return assert(view(s))
 end
 
-local function titleLines(s: workersummary.Summary, onHost: boolean?): { string }
-    return (shown(s, onHost).title :: string):split("\n")
+local function titleLines(s: workersummary.Summary): { string }
+    return (shown(s).title :: string):split("\n")
 end
 
-local function cardRows(s: workersummary.Summary, onHost: boolean?): { WidgetCardRow }
-    return assert(shown(s, onHost).card)
+local function cardRows(s: workersummary.Summary): { WidgetCardRow }
+    return assert(shown(s).card)
 end
 
 test("no summary shows nothing", function()
-    assert(view(nil, true) == nil)
+    assert(view(nil) == nil)
 end)
 
 test("nothing running is idle, muted, and opens kata", function()
@@ -77,15 +77,8 @@ test("value is in use over capacity, and 0 for no capacity", function()
     assert(shown(summary(0, nil, 0, 0)).value == 0)
 end)
 
-test("the title's first line names the session host's worker when the host draws it, this machine's when the window half does", function()
-    assert(titleLines(summary(0), true)[1] == "Worker on the session host")
-    assert(titleLines(summary(0), false)[1] == "Worker on this machine")
-end)
-
-test("host and fallback views differ only in the title's place", function()
-    local host, fallback = shown(summary(1, heldRuns(1)), true), shown(summary(1, heldRuns(1)), false)
-    assert(host.text == fallback.text and host.tone == fallback.tone and host.command == fallback.command and host.value == fallback.value)
-    assert(host.title ~= fallback.title)
+test("the title's first line names the session host's worker", function()
+    assert(titleLines(summary(0))[1] == "Worker on the session host")
 end)
 
 test("the title lists up to five held runs then how many more, then the running count, process and executor", function()
@@ -108,10 +101,8 @@ test("every title line fits Tern's width for a long executor, Issue ref and reas
             held({job = "j", ref = "r", reason = "agent_quota: " .. string.rep("w", 90)}),
         },
     }
-    for _, onHost in {true, false} do
-        for _, line in titleLines(long, onHost) do
-            assert((utf8.len(line) or #line) <= 45, line)
-        end
+    for _, line in titleLines(long) do
+        assert((utf8.len(line) or #line) <= 45, line)
     end
     local lines = titleLines(long)
     assert(lines[1] == "Worker on the session host")
@@ -137,15 +128,13 @@ test("a run whose worker gave no Issue title is headed by its ref alone, which s
     assert(head.label == nil and head.text == "kata-a#a1b2" and head.href == "https://kata.invalid/kata-a/a1b2" and head.tone == "accent")
 end)
 
-test("the footer names the worker, this machine on the window half's widget, and says idle or what runs and the slots in use", function()
+test("the footer names the worker and says idle or what runs and the slots in use", function()
     local idle = cardRows(summary(0))
     assert(#idle == 1 and idle[1].label == "box" and idle[1].text == "idle · 0 of 4 slots", idle[1].text)
-    assert(cardRows(summary(0), false)[1].label == "box · this machine")
     local nameless = summary(3, nil, 0, 0)
     nameless.executor = ""
     local row = cardRows(nameless)[1]
     assert(row.label == "Worker" and row.text == "3 running", row.text)
-    assert(cardRows(nameless, false)[1].label == "this machine")
 end)
 
 test("a held run's age is in its largest whole unit, and a run without a held time shows none", function()
@@ -188,12 +177,11 @@ test("a run the worker would resume offers Resume; one it would only abandon off
     for _, index in {1, 4, 7} do assert(rows[index].actions == nil and rows[index].id == nil, index) end
 end)
 
-test("only the session host's half offers buttons, and only for a uid Tern takes as a row id", function()
+test("buttons are offered only for a uid Tern takes as a row id", function()
     local runs = {held({uid = "a", resumable = true}), held({uid = "", resumable = true}), held({uid = string.rep("u", 65), abandonable = true})}
     local rows = cardRows(summary(0, runs))
     assert(rows[2].actions ~= nil)
     for _, index in {5, 8} do assert(rows[index].actions == nil and rows[index].id == nil, index) end
-    for _, row in cardRows(summary(0, runs), false) do assert(row.actions == nil) end
 end)
 
 test("a run with no job, Issue or reason keeps its heading and byline, and a ref the link route cannot carry gets no link", function()

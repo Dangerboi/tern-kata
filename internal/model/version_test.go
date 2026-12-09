@@ -19,3 +19,23 @@ func TestDaemonOlderThanCountsABuildAfterATagAsThatTag(t *testing.T) {
 		}
 	}
 }
+
+func TestTernTooOldBelowTheMinimum(t *testing.T) {
+	for _, c := range []struct {
+		version string
+		want    bool
+	}{
+		{"0.9.38", true},
+		{"v0.9.38", true},
+		{"0.9.39-rc.1", true},
+		{"0.9.39", false},
+		{"0.9.45", false},
+		{"0.10.0", false},
+		{"dev", false},
+		{"", false},
+	} {
+		if got := TernTooOld(c.version); got != c.want {
+			t.Errorf("TernTooOld(%q) = %t, want %t", c.version, got, c.want)
+		}
+	}
+}

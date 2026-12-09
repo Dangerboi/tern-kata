@@ -20,7 +20,21 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - On kata v0.26 and newer, runs carry kata's structured summary: what triggered the run (a request, the schedule or a catch-up), each workflow step with its status, attempts and exit code, and the model and cost of an agent run.
 - A run that kata's reap marked `unknown` while its worker was still working now ends with the worker's real result instead of being left to inspect (runs already in progress when the worker is upgraded still go to inspection), and `tern-kata worker doctor` points to `kata cron run reap` for a stale run it has no journal of.
 
+#### Tern window
+
+- Tern brings the kata Pane back after its session daemon restarts without handing its programs over (a reboot, a crash or `kill -9`): the Pane reports the command line it started with, `--as` and `--issue` included, and Tern runs it again, reopening on the Issue it started with (`--issue` or a bare ref) or else on the default Page.
+  - Quitting the Pane yourself, with `Q` and the confirmation or at once when kata's `confirm_quit` is off, removes the restore; a stop signal, a closed terminal or a crash keeps it.
+  - Tern runs the command line without your shell, so variables the shell set, such as `KATA_HOME` or `KATA_SERVER`, are not carried over.
+
 ### Changed
+
+#### Requirements
+
+- **Breaking:** tern-kata needs Tern 0.9.39 or newer; on an older Tern, tern-kata opens `kata tui` and says so. Update Tern to get the Pane.
+
+#### Agents
+
+- A restored agent comes back through the `tern-kata agent` wrapper: the agent no longer reports a restore of its own, because tern-kata keeps the terminal's resume token out of its environment, so Tern runs the wrapper's command line again instead of a bare `omp`.
 
 #### Issues and Pages
 

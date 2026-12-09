@@ -186,7 +186,6 @@ func init() {
 	local((*Gateway).waitAgentSessions)
 	local((*Gateway).waitToast)
 	local((*Gateway).waitAttention)
-	local((*Gateway).waitDocGuard)
 	local((*Gateway).openAgent)
 	local(withoutCtx((*Gateway).setAgentOpenFlag))
 	local((*Gateway).sendAgentBack)

@@ -21,3 +21,13 @@ func TernAtLeast(version, floor string) bool {
 func DaemonOlderThan(version, floor string) bool {
 	return kataversion.Base(version) != "" && !kataversion.AtLeast(version, floor)
 }
+
+// MinTern is the oldest Tern the Pane runs in. An older one gets kata tui instead.
+const MinTern = "v0.9.39"
+
+// TernTooOld reports whether a Tern of this version (as the hello reply names it, "0.9.38") is older than MinTern. A version that
+// cannot be read, a development build, is let through.
+func TernTooOld(version string) bool {
+	v := kataversion.Semver(version)
+	return v != "" && semver.Compare(v, MinTern) < 0
+}

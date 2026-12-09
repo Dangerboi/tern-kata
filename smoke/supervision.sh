@@ -85,22 +85,10 @@ mkdir -p "$tmp/plugin"
 copy_plugin "$tmp/plugin"
 (cd "$tmp/plugin" && tern plugin link . --json >/dev/null)
 # No worker.toml: the host half does nothing, quietly.
-kv_file="$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
-kv_summary() { jq -c '.["worker.summary"] // empty' "$kv_file" 2>/dev/null || true; }
-# From Tern 0.9.21 the host half renders the worker widget and drops a summary an earlier load or tern-kata left in the
-# plugin's tern.kv. A seeded one is the control for the later "no summary stored" check: it shows kv_file is the file the
-# plugin uses, since the plugin removes it.
-if tern_at_least 0.9.21; then
-  mkdir -p "$(dirname "$kv_file")"
-  printf '{"worker.summary":{"at":1,"worker":{}}}\n' >"$kv_file"
-fi
 start_daemon
 sleep 3 # proves a bound: no worker or log line may come from the host half within 3 s of its start without worker.toml
 [[ -z "$(worker_pid)" ]] || { echo "a worker started without worker.toml" >&2; exit 1; }
 if grep -qs 'tern-kata:' "$STENCIL_LOG_DIR/tern-daemon.log"; then echo "host half logged without worker.toml" >&2; exit 1; fi
-if tern_at_least 0.9.21; then
-  [[ -z "$(kv_summary)" ]] || { echo "the host half left the seeded worker.summary in $kv_file" >&2; exit 1; }
-fi
 
 cat >"$XDG_CONFIG_HOME/tern-kata/worker.toml" <<TOML
 executor = "smoke-machine"
@@ -138,31 +126,8 @@ run_job() { # $1 how many runs have succeeded when it returns
   wait_for runs_succeeded "$1" || { cat "$tmp/status.txt" >&2; return 1; }
 }
 run_job 1
-# On a Tern whose host half cannot render widgets, the host half keeps a summary of the running worker in the plugin's tern.kv
-# (the kv.json in the plugin's data folder), which the window half's own worker widget reads, and removes it when no worker
-# runs. The poll that stores it comes within 10 s.
-# The summary the host half stores while it cannot render the widget is read through kv_summary (above).
-summary_is() { # $1 present|gone
-  tern plugin list >/dev/null 2>&1 # idle with no worker, the session daemon exits after about 12 s
-  if [[ $1 == present ]]; then [[ -n "$(kv_summary)" ]]; else [[ -z "$(kv_summary)" ]]; fi
-}
-wait_summary() { # $1 present|gone
-  wait_for summary_is "$1" || { echo "worker.summary: $(kv_summary)" >&2; return 1; }
-}
-if tern_at_least 0.9.21; then
-  # Tern 0.9.21+ renders the worker widget in the host half, so no summary goes to tern.kv (plugin.sh reads the widget itself);
-  # the poll that would have stored one comes within 10 s, so one_poll seconds of looks prove it stored none.
-  # The host half logs a failed registration at warn level.
-  for tick in $(seq "$one_poll"); do
-    tern plugin list >/dev/null 2>&1
-    [[ -z "$(kv_summary)" ]] || { echo "worker.summary was stored although the host half renders the widget: $(kv_summary)" >&2; exit 1; }
-    sleep 1
-  done
-  ! grep -q 'could not register the worker widget' "$STENCIL_LOG_DIR/tern-daemon.log" || { echo "the host half could not register the worker widget" >&2; exit 1; }
-else
-  wait_summary present
-  kv_summary | jq -e --argjson pid "$(worker_pid)" '.worker | .executor == "smoke-machine" and .pid == $pid and .capacity >= 1 and (.running | type) == "number" and (.held | length) == 0' >/dev/null || { echo "worker.summary is not the running worker's summary: $(kv_summary)" >&2; exit 1; }
-fi
+# The host half renders the worker widget (plugin.sh reads the widget itself). It logs a failed registration at warn level.
+! grep -q 'could not register the worker widget' "$STENCIL_LOG_DIR/tern-daemon.log" || { echo "the host half could not register the worker widget" >&2; exit 1; }
 
 # A crashing worker is restarted, and each quick crash waits longer than the last.
 kill -9 "$first"
@@ -232,7 +197,6 @@ no_worker_within() {
 : >"$config/worker.manual"
 stop_expecting none
 no_worker_within "$one_poll" "worker.manual is present"
-wait_summary gone
 # Removing worker.manual: the host half starts a worker within a poll, and stop promises a fresh one, which comes.
 rm "$config/worker.manual"
 wait_started "" "$one_poll" || { echo "removing worker.manual did not start a worker within one poll" >&2; exit 1; }
@@ -268,32 +232,28 @@ since_reload=$(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log")
 if grep -q 'already running on this machine' <<<"$since_reload"; then echo "the reloaded host half started a second worker" >&2; exit 1; fi
 if grep -q '`worker supervised` exited with status' <<<"$since_reload"; then echo "the reloaded host half does not know the held answer" >&2; exit 1; fi
 [[ $(grep -c "worker $adopted .*is already running" <<<"$since_reload") -eq 1 ]] || { echo "the reloaded host half did not name the running worker once" >&2; exit 1; }
-# From Tern 0.9.16 the reloaded host half is told when the worker its earlier load started ends: it starts a worker at once
-# and logs the old one's exit. An older Tern sends nothing, so the poll starts one within 10 s and nothing is logged.
+# The reloaded host half is told when the worker its earlier load started ends: it starts a worker at once
+# and logs the old one's exit.
 log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))
 epoch_us killed_at
 kill -9 "$adopted"
 wait_started "$adopted" "$one_poll" || { echo "the reloaded host half did not start a worker within a poll of the running one's end" >&2; exit 1; }
 epoch_us started_at
 since_kill_ms=$(( (started_at - killed_at) / 1000 ))
-if tern_at_least 0.9.16; then
-  (( since_kill_ms < 4000 )) || { echo "the reloaded host half started a worker $since_kill_ms ms after the running one's end, not at once" >&2; exit 1; }
-  [[ $(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log" | grep -c "worker $adopted exited with status") -eq 1 ]] || { echo "the reloaded host half did not log the old worker's exit once" >&2; exit 1; }
-fi
+(( since_kill_ms < 4000 )) || { echo "the reloaded host half started a worker $since_kill_ms ms after the running one's end, not at once" >&2; exit 1; }
+[[ $(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log" | grep -c "worker $adopted exited with status") -eq 1 ]] || { echo "the reloaded host half did not log the old worker's exit once" >&2; exit 1; }
 run_job 5
-# Tern 0.9.24 gives the worker no time limit and streams its stderr to the daemon log as it comes. A job that fails three
+# The worker has no time limit and Tern streams its stderr to the daemon log as it comes. A job that fails three
 # times in a row makes the worker write "job ... is paused after 3 failed runs" to stderr: that line must reach the daemon
 # log once prefixed (the worker prefixes its own lines, so a doubled prefix is a bug), while the worker runs.
-if tern_at_least 0.9.24; then
-  sed 's/"Supervised smoke job"/"Failing smoke job"/; s/say done/FAILME/; s/Supervised run/Failing run/' "$tmp/job.json" >"$tmp/failjob.json"
-  failjob=$(kata --workspace "$tmp/workspace" cron job create --file "$tmp/failjob.json" --json | jq -r '.job.uid')
-  for attempt in 1 2 3; do
-    accept_run "$failjob"
-  done
-  worker_line_logged() { grep -Eq 'tern-kata worker: .*is paused after 3 failed runs' "$STENCIL_LOG_DIR/tern-daemon.log"; }
-  wait_for worker_line_logged || { echo "a line the worker wrote to stderr never reached the daemon log" >&2; exit 1; }
-  ! grep -q 'tern-kata worker: tern-kata worker: ' "$STENCIL_LOG_DIR/tern-daemon.log" || { echo "a worker line was logged with a doubled prefix" >&2; exit 1; }
-fi
+sed 's/"Supervised smoke job"/"Failing smoke job"/; s/say done/FAILME/; s/Supervised run/Failing run/' "$tmp/job.json" >"$tmp/failjob.json"
+failjob=$(kata --workspace "$tmp/workspace" cron job create --file "$tmp/failjob.json" --json | jq -r '.job.uid')
+for attempt in 1 2 3; do
+  accept_run "$failjob"
+done
+worker_line_logged() { grep -Eq 'tern-kata worker: .*is paused after 3 failed runs' "$STENCIL_LOG_DIR/tern-daemon.log"; }
+wait_for worker_line_logged || { echo "a line the worker wrote to stderr never reached the daemon log" >&2; exit 1; }
+! grep -q 'tern-kata worker: tern-kata worker: ' "$STENCIL_LOG_DIR/tern-daemon.log" || { echo "a worker line was logged with a doubled prefix" >&2; exit 1; }
 # `update` moves a supervised worker to the new binary: a release build older than the dist/ is what the host half starts,
 # `update` against the local dist/ swaps it and stops the worker when idle, and the fresh worker the host half starts
 # reports the new version. The plugin is linked here, so the update leaves it and says so.
