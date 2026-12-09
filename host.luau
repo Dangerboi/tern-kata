@@ -432,13 +432,36 @@ end
 -- is logged and leaves the rest as it was.
 do
     local ok, err = pcall(function()
-        tern.chrome.widget(workerwidget.ID, workerwidget.spec(tern.plugin.id, true, function() return last_summary end))
+        tern.chrome.widget(workerwidget.ID, workerwidget.spec(tern.plugin.id, function() return last_summary end))
     end)
     if not ok then
         tern.log.warn("tern-kata: could not register the worker widget: " .. tostring(err))
     end
 end
 
+-- The first look waits a moment so loading stays well inside the 2 s budget. A daemon restart or a plugin reload loads this
+-- file again: it starts the worker, or leaves the one still running and starts one when that ends.
+arm(500)
+
+tern.on("process_exit", worker_ended)
+
+-- Windows: Tern runs a Pane's command as `pwsh -c <command>`, which loads the user's PowerShell profile first. The Pane
+-- commands this plugin starts (panecommands.luau) get `-NoProfile`; every other Pane, the user's shells included, starts as
+-- it was. A synchronous filter under a 50 ms budget: pure table work, and any error leaves the spawn as it is.
+if windows then
+    tern.on("spawn", function(spec: any): any?
+        return panecommands.withoutProfile(spec)
+    end)
+end
+
+-- A chat Tern opens again (after a restart, or in a fork) runs the command that ran it. For an agent the Pane started that is
+-- the whole wrapper line, prompt file included, so the rule (reopen.luau) hands back the line without its prompt word and
+-- Tern adds the resume flag and the session. A synchronous filter under a 50 ms budget: string work only.
+tern.on("reopen", function(ev: any): string?
+    return reopen.command(ev)
+end)
+
+-- Last, so a Tern that raises on an event it does not know stops only this one: the worker is supervised by then.
 -- A Resume or Abandon button on the worker widget's card (workerwidget.luau) runs `tern-kata worker resume
 -- <run-uid>` or `worker abandon <run-uid>`, the row's id being the run's uid, toasts the worker's answer and looks at the
 -- worker again, so the run leaves the card.
@@ -469,26 +492,4 @@ tern.on("widget_action", function(ev: WidgetActionEvent, cx: EffectCx): boolean?
     if ev.widget ~= workerwidget.ID or verb == nil then return nil end
     settle_held(verb, ev.row, cx)
     return true
-end)
-
--- The first look waits a moment so loading stays well inside the 2 s budget. A daemon restart or a plugin reload loads this
--- file again: it starts the worker, or leaves the one still running and starts one when that ends.
-arm(500)
-
-tern.on("process_exit", worker_ended)
-
--- Windows: Tern runs a Pane's command as `pwsh -c <command>`, which loads the user's PowerShell profile first. The Pane
--- commands this plugin starts (panecommands.luau) get `-NoProfile`; every other Pane, the user's shells included, starts as
--- it was. A synchronous filter under a 50 ms budget: pure table work, and any error leaves the spawn as it is.
-if windows then
-    tern.on("spawn", function(spec: any): any?
-        return panecommands.withoutProfile(spec)
-    end)
-end
-
--- A chat Tern opens again (after a restart, or in a fork) runs the command that ran it. For an agent the Pane started that is
--- the whole wrapper line, prompt file included, so the rule (reopen.luau) hands back the line without its prompt word and
--- Tern adds the resume flag and the session. A synchronous filter under a 50 ms budget: string work only.
-tern.on("reopen", function(ev: any): string?
-    return reopen.command(ev)
 end)

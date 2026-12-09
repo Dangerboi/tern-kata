@@ -8,9 +8,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- Tern brings the kata Pane back after its session daemon restarts without handing its programs over (a reboot, a crash or `kill -9`): the Pane reports the command line it started with, `--as` and `--issue` included, and Tern runs it again, on the default Page.
-  - Quitting the Pane yourself, with `q` and the confirmation or at once when kata's `confirm_quit` is off, removes the restore; a stop signal, a closed terminal or a crash keeps it.
-  - `TERN_TSP=0` turns it off.
+- Tern brings the kata Pane back after its session daemon restarts without handing its programs over (a reboot, a crash or `kill -9`): the Pane reports the command line it started with, `--as` and `--issue` included, and Tern runs it again, reopening on the Issue it started with (`--issue` or a bare ref) or else on the default Page.
+  - Quitting the Pane yourself, with `Q` and the confirmation or at once when kata's `confirm_quit` is off, removes the restore; a stop signal, a closed terminal or a crash keeps it.
 
 ### Changed
 

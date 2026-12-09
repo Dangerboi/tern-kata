@@ -117,11 +117,11 @@ type Model struct {
 	// afterMove is the Issue just moved to another Project and its neighbouring row, until a snapshot stops listing it.
 	afterMove *movedIssue
 	Workspace string
-	// InPlaceBody is set when the Tern this Pane runs in draws a doc (every Tern the Pane runs in, or a client that lists the feature): the Issue body is drawn as one, edited in place.
+	// InPlaceBody is set when the Tern this Pane runs in draws a doc (Tern 0.9.39 or newer, or a client that lists the feature; a version that cannot be read, a development build or an empty one, gets none): the Issue body is drawn as one, edited in place.
 	InPlaceBody bool
-	// HidesMenuItems is set when the Tern this Pane runs in hides a menu item that says `hidden` (every Tern the Pane runs in, or a client that lists the feature).
+	// HidesMenuItems is set when the Tern this Pane runs in hides a menu item that says `hidden` (Tern 0.9.39 or newer, or a client that lists the feature; a version that cannot be read, a development build or an empty one, gets none).
 	HidesMenuItems bool
-	// SendsOutside is set when the Tern this Pane runs in sends a press on a card's backdrop as the outside action (every Tern the Pane runs in, or a client that lists the feature).
+	// SendsOutside is set when the Tern this Pane runs in sends a press on a card's backdrop as the outside action (Tern 0.9.39 or newer, or a client that lists the feature; a version that cannot be read, a development build or an empty one, gets none).
 	SendsOutside bool
 	// docEdit is the in-place edit of the Issue body the user has open in the doc, nil when none, and docEnded the one that ended last
 	// (what a change that comes late is written against), until the doc begins another; a daemon switch clears both.

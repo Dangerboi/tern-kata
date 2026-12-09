@@ -2,7 +2,9 @@ package resume
 
 import (
 	"bytes"
+	"encoding/base64"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,17 +20,19 @@ func TestFormatClearMatchesTheSpecVector(t *testing.T) {
 }
 
 func TestFormatKeepsAnEmptyArgumentEmpty(t *testing.T) {
-	got, ok := Format([]string{"tern-kata", "", "--as"}, "/work", token, 7, 100)
+	cwd := t.TempDir()
+	got, ok := Format([]string{"tern-kata", "", "--as"}, cwd, token, 7, 100)
 	if !ok {
 		t.Fatal("Format refused a valid command")
 	}
 	// argv=base64("tern-kata"),,base64("--as"): the empty word is empty between its commas.
-	if !strings.Contains(got, ":argv=dGVybi1rYXRh,,LS1hcw==:cwd=L3dvcms=:mac=") {
+	if !strings.Contains(got, ":argv=dGVybi1rYXRh,,LS1hcw==:cwd="+base64.StdEncoding.EncodeToString([]byte(cwd))+":mac=") {
 		t.Fatalf("report %q does not carry the empty word as empty", got)
 	}
 }
 
 func TestFormatRefusesWhatTheProtocolForbids(t *testing.T) {
+	abs := t.TempDir()
 	many := make([]string, 65)
 	for i := range many {
 		many[i] = "x"
@@ -38,27 +42,29 @@ func TestFormatRefusesWhatTheProtocolForbids(t *testing.T) {
 		argv []string
 		cwd  string
 	}{
-		"no argv":                  {nil, "/w"},
-		"65 words":                 {many, "/w"},
-		"relative program":         {[]string{"./tern-kata"}, "/w"},
-		"option as program":        {[]string{"-x"}, "/w"},
-		"dot program":              {[]string{"."}, "/w"},
-		"dot-dot program":          {[]string{".."}, "/w"},
-		"empty program":            {[]string{""}, "/w"},
-		"control in a word":        {[]string{"tern-kata", "a\x1bb"}, "/w"},
-		"C1 control in a word":     {[]string{"tern-kata", "a\u0085b"}, "/w"},
-		"DEL in a word":            {[]string{"tern-kata", "a\x7fb"}, "/w"},
-		"control in cwd":           {[]string{"tern-kata"}, "/w\n"},
+		"no argv":                  {nil, abs},
+		"65 words":                 {many, abs},
+		"relative program":         {[]string{"./tern-kata"}, abs},
+		"option as program":        {[]string{"-x"}, abs},
+		"dot program":              {[]string{"."}, abs},
+		"dot-dot program":          {[]string{".."}, abs},
+		"empty program":            {[]string{""}, abs},
+		"control in a word":        {[]string{"tern-kata", "a\x1bb"}, abs},
+		"C1 control in a word":     {[]string{"tern-kata", "a\u0085b"}, abs},
+		"DEL in a word":            {[]string{"tern-kata", "a\x7fb"}, abs},
+		"control in cwd":           {[]string{"tern-kata"}, abs + "\n"},
+		"invalid UTF-8 in a word":  {[]string{"tern-kata", "a\xffb"}, abs},
+		"invalid UTF-8 in cwd":     {[]string{"tern-kata"}, abs + "\xff"},
 		"relative cwd":             {[]string{"tern-kata"}, "w"},
 		"empty cwd":                {[]string{"tern-kata"}, ""},
-		"sequence over 2048 bytes": {long, "/w"},
+		"sequence over 2048 bytes": {long, abs},
 	}
 	for name, c := range cases {
 		if got, ok := Format(c.argv, c.cwd, token, 7, 100); ok {
 			t.Errorf("%s: Format accepted it: %q", name, got)
 		}
 	}
-	if _, ok := Format([]string{"/usr/bin/tern-kata"}, "/w", token, 7, 100); !ok {
+	if _, ok := Format([]string{filepath.Join(abs, "tern-kata")}, abs, token, 7, 100); !ok {
 		t.Error("an absolute program was refused")
 	}
 }

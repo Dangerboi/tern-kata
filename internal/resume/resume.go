@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -41,19 +42,19 @@ type Reporter struct {
 }
 
 // New takes OSC7577_TOKEN out of the environment, whatever it holds, and returns a Reporter for out. It returns nil unless the
-// token is valid, out is a terminal and TERN_TSP is not 0 (the user's switch for leaving Tern's protocols out).
+// token is valid and out is a terminal.
 func New(out io.Writer) *Reporter {
 	token := os.Getenv(tokenEnv)
 	_ = os.Unsetenv(tokenEnv)
-	if !tokenPattern.MatchString(token) || !enabled(out, term.IsTerminal, os.Getenv("TERN_TSP")) {
+	if !tokenPattern.MatchString(token) || !enabled(out, term.IsTerminal) {
 		return nil
 	}
 	return &Reporter{out: out, token: token}
 }
 
-func enabled(out io.Writer, isTerminal func(fd int) bool, tsp string) bool {
+func enabled(out io.Writer, isTerminal func(fd int) bool) bool {
 	f, ok := out.(*os.File)
-	return ok && isTerminal(int(f.Fd())) && tsp != "0"
+	return ok && isTerminal(int(f.Fd()))
 }
 
 // Report tells the terminal to restart the Pane with argv in cwd. When argv and cwd cannot be reported under the protocol's rules,
@@ -87,14 +88,14 @@ func (r *Reporter) Clear() {
 }
 
 func (r *Reporter) write(seq string) bool {
-	// A report is decoration: a failed write is tried again by the next change and never fails the Pane.
+	// A report is decoration: a failed write never fails the Pane.
 	_, err := io.WriteString(r.out, seq)
 	return err == nil
 }
 
 // Format returns the OSC 7577 report that restarts argv in cwd, signed with token for the process pid at Unix time now. It
 // returns false when the protocol does not allow the command: no argv or more than 64 words, a first word that is neither an
-// absolute path nor a bare command name, a control character in a word or in cwd, a cwd that is not absolute, or a sequence over
+// absolute path nor a bare command name, a control character or invalid UTF-8 in a word or in cwd, a cwd that is not absolute, or a sequence over
 // 2048 bytes.
 func Format(argv []string, cwd, token string, pid int, now int64) (string, bool) {
 	if pid <= 0 || now <= 0 || len(argv) == 0 || len(argv) > maxArgv || !validProgram(argv[0]) {
@@ -102,14 +103,14 @@ func Format(argv []string, cwd, token string, pid int, now int64) (string, bool)
 	}
 	words := make([]string, len(argv))
 	for i, a := range argv {
-		if hasControl(a) {
+		if hasControl(a) || !utf8.ValidString(a) {
 			return "", false
 		}
 		if a != "" {
 			words[i] = base64.StdEncoding.EncodeToString([]byte(a))
 		}
 	}
-	if cwd == "" || !filepath.IsAbs(cwd) || hasControl(cwd) {
+	if cwd == "" || !filepath.IsAbs(cwd) || hasControl(cwd) || !utf8.ValidString(cwd) {
 		return "", false
 	}
 	body := "pid=" + strconv.Itoa(pid) + ":time=" + strconv.FormatInt(now, 10) +

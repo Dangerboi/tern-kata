@@ -86,6 +86,9 @@ func run() error {
 		}
 		return stoppedBy(received(), err)
 	}
+	// The terminal's resume token leaves the environment first, so nothing started from here (git, the kata tui fallbacks, the
+	// SDK) inherits it.
+	reporter := resume.New(os.Stdout)
 	plan, err := PlanLaunch(os.Args[1:], lookupEnv, buildVersion())
 	if err != nil {
 		return err
@@ -147,8 +150,6 @@ func run() error {
 		session.Close()
 		return usageError{fmt.Errorf("%s: only kata tui takes these, and inside Tern tern-kata opens a Pane instead", strings.Join(plan.TUIArgs, " "))}
 	}
-	// The token is taken out of the environment before anything the Pane starts can inherit it.
-	reporter := resume.New(os.Stdout)
 	workspace, err := os.Getwd()
 	if err != nil {
 		session.Close()
@@ -167,12 +168,9 @@ func run() error {
 	}
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
 	defer term.Close()
-	exe, err := os.Executable()
-	if err != nil {
-		exe = "tern-kata"
-	}
-	// Tern restores the Pane with this command after it restarts: the same arguments, back on the default Page.
-	reporter.Report(append([]string{exe}, os.Args[1:]...), workspace)
+	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
+	// else on its default Page.
+	reporter.Report(append([]string{resumeProgram()}, os.Args[1:]...), workspace)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}

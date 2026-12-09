@@ -80,13 +80,12 @@ end
 -- The tooltip (the card is `card` below). Its lines are written so that what each
 -- line is for survives Tern's cut at LINE_CHARS (widgets.fit): the first line is where the worker is, a held run is its hold
 -- (whose words come first, "Quota reached: ...") and then its Issue, and the
--- executor, which can be a long host name, is last on the last line. The job is left out; the Issue names it. The host half's
--- widget shows the session host's worker in every window attached to it, while the window half's reads the worker of the
--- machine the window itself runs on, which on a remote window is not the session host.
-local function title(summary: Summary, onHost: boolean): string
+-- executor, which can be a long host name, is last on the last line. The job is left out; the Issue names it. The widget
+-- shows the session host's worker in every window attached to it.
+local function title(summary: Summary): string
     local held: { string } = {}
     for _, run in summary.held do table.insert(held, holdWords(run.reason) .. " " .. run.ref) end
-    local lines = {"Worker " .. (if onHost then "on the session host" else "on this machine")}
+    local lines = {"Worker on the session host"}
     for _, line in widgets.capped(held) do table.insert(lines, line) end
     table.insert(lines, widgets.fit(summary.running .. " running, process " .. summary.pid .. ", " .. summary.executor))
     return table.concat(lines, "\n")
@@ -118,9 +117,9 @@ end
 --    would not but would abandon it, which is then the only way to settle it (as `worker status` says). That row has the
 --    error tone with Abandon, which the stylesheet draws the button in, and the muted tone otherwise. Neither button is
 --    offered while the worker would take neither verb (its hold is still being reported, or its agent's process is still
---    there), nor by the window half's widget, as only the session host's half runs the command;
+--    there);
 -- 3. the worker's sentence for the hold, wrapped on full-width rows.
-local function heldRows(run: workersummary.Held, onHost: boolean, now: number): { WidgetCardRow }
+local function heldRows(run: workersummary.Held, now: number): { WidgetCardRow }
     local ref = if run.ref ~= "" then widgets.cut(run.ref, CARD_CHARS) else "no Issue"
     local titled = run.title ~= ""
     local head: WidgetCardRow = {
@@ -132,7 +131,7 @@ local function heldRows(run: workersummary.Held, onHost: boolean, now: number): 
     local byline = if run.job ~= "" then widgets.cut(run.job, JOB_CHARS) else "Held"
     if run.heldAt ~= nil then byline ..= " · " .. M.age(run.heldAt, now) end
     local meta: WidgetCardRow = {label = byline, text = "", tone = "muted"}
-    if onHost and #run.uid >= 1 and #run.uid <= ROW_ID_CHARS then
+    if #run.uid >= 1 and #run.uid <= ROW_ID_CHARS then
         if run.resumable then
             meta.id = run.uid
             meta.actions = {{id = M.RESUME_ID, label = "Resume"}}
@@ -150,15 +149,14 @@ local function heldRows(run: workersummary.Held, onHost: boolean, now: number): 
 end
 
 -- The hover card: each held run as heldRows lays it out, then one footer row:
--- which worker this is (its executor, and "this machine" on the window half's widget, which reads its own machine's worker
--- rather than the session host's) and what it is doing, "1 running · 2 of 4 slots" as `worker status` counts slots in use.
+-- which worker this is (its executor) and what it is doing, "1 running · 2 of 4 slots" as `worker status` counts slots in use.
 -- Its pid is left to the tooltip and `worker status`. Held runs past Tern's row limit become one "and N more held" row.
-local function card(summary: Summary, onHost: boolean, now: number): { WidgetCardRow }
+local function card(summary: Summary, now: number): { WidgetCardRow }
     local rows: { WidgetCardRow } = {}
     -- The footer row closes the card.
     local limit = CARD_ROWS - 1
     for index, run in summary.held do
-        local block = heldRows(run, onHost, now)
+        local block = heldRows(run, now)
         local more = if index < #summary.held then 1 else 0
         if #rows + #block + more > limit then
             table.insert(rows, {text = "and " .. (#summary.held - index + 1) .. " more held", tone = "muted"})
@@ -168,22 +166,21 @@ local function card(summary: Summary, onHost: boolean, now: number): { WidgetCar
     end
     local names = {}
     if summary.executor ~= "" then table.insert(names, widgets.cut(summary.executor, JOB_CHARS)) end
-    if not onHost then table.insert(names, "this machine") end
     local activity = if summary.running > 0 then summary.running .. " running" else "idle"
     if summary.capacity > 0 then activity ..= " · " .. summary.inUse .. " of " .. summary.capacity .. " slots" end
     table.insert(rows, {label = if #names > 0 then table.concat(names, " · ") else "Worker", text = activity})
     return rows
 end
 
-local function view(summary: Summary?, onHost: boolean, plugin: string, now: number): WidgetView?
+local function view(summary: Summary?, plugin: string, now: number): WidgetView?
     if summary == nil then return nil end
     local value = if summary.capacity > 0 then summary.inUse / summary.capacity else 0
     local held = #summary.held
     if held > 0 then
-        return {text = held .. " held", tone = "warning", title = title(summary, onHost), card = card(summary, onHost, now), command = widgets.commandId(plugin, M.SHOW_HELD_ID), value = value}
+        return {text = held .. " held", tone = "warning", title = title(summary), card = card(summary, now), command = widgets.commandId(plugin, M.SHOW_HELD_ID), value = value}
     end
     local text = if summary.running > 0 then summary.running .. " running" else "idle"
-    return {text = text, tone = "muted", title = title(summary, onHost), card = card(summary, onHost, now), command = widgets.commandId(plugin, M.OPEN_ID), value = value}
+    return {text = text, tone = "muted", title = title(summary), card = card(summary, now), command = widgets.commandId(plugin, M.OPEN_ID), value = value}
 end
 
 -- What the widget shows changes with the clock while runs are held (their ages): a caller that redraws only when this key
@@ -193,17 +190,17 @@ function M.clockKey(summary: Summary?, now: number): string
     return tostring(now // 60)
 end
 
--- What `tern.chrome.widget(M.ID, ...)` takes, for the half that draws the session host's worker (`onHost`) or this machine's;
+-- What `tern.chrome.widget(M.ID, ...)` takes;
 -- `summary` is read at each render, and `clock` (Unix seconds; os.time by default) dates the held runs.
-function M.spec(plugin: string, onHost: boolean, summary: () -> Summary?, clock: (() -> number)?): WidgetSpec
+function M.spec(plugin: string, summary: () -> Summary?, clock: (() -> number)?): WidgetSpec
     local now: () -> number = clock or function() return os.time() end
     return {
         name = M.NAME,
-        description = "What the kata worker on " .. (if onHost then "the session host" else "this machine") .. " is running, and the runs held for you; a click opens them",
+        description = "What the kata worker on the session host is running, and the runs held for you; a click opens them",
         icon = "server",
         styles = {"text", "ring"} :: { WidgetStyle },
         render = function(_pane): WidgetView?
-            return view(summary(), onHost, plugin, now())
+            return view(summary(), plugin, now())
         end,
     }
 end
