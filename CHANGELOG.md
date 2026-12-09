@@ -16,7 +16,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Requirements
 
-- **Breaking:** tern-kata needs Tern 0.9.39 or newer; on an older Tern, tern-kata opens `kata tui` and says so, and the worker and its widget are not supervised. Update Tern to get the Pane.
+- **Breaking:** tern-kata needs Tern 0.9.39 or newer; on an older Tern, tern-kata opens `kata tui` and says so. Update Tern to get the Pane.
 
 #### Agents
 
