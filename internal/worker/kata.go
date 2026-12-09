@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -497,13 +496,15 @@ func summaryMembers(v *SummaryV2, body *g.Summary) {
 	}
 }
 
-// maxEncodedSummary is kata's bound on an encoded run summary (64 KiB), less a margin for its own encoding.
-const maxEncodedSummary = 64*1024 - 1024
+// maxEncodedSummary is the size the encoded summary may reach, 63 KiB. kata bounds the canonical summary at 64 KiB
+// (cron.SummaryLimit, checked by cron.ParseSummary in db/cron_run_sql.go) and the whole observation request at 96 KiB
+// (db.CronObservationLimit, the MaxBodyBytes of observeCronRun). The size is measured as this client encodes the summary,
+// which escapes <, > and & and so is never smaller than kata's re-encode of it.
+const maxEncodedSummary = 63 * 1024
 
-// fitSummary makes a structured summary fit kata's bound, leaving the message alone (older readers read it, and the worker
-// compares it with kata's after a conflict). It trims the step messages, then drops them, then drops the steps, then every
-// other structured member, so what remains is a plain v1 summary. The size is measured as kata measures it: kata encodes the
-// summary it parsed with encoding/json/v2, which does not escape <, > and &, so the measure does not either.
+// fitSummary makes a structured summary fit maxEncodedSummary, leaving the message alone (older readers read it, and the
+// worker compares it with kata's after a conflict). It trims the step messages, then drops them, then drops the steps, then
+// every other structured member, so what remains is a plain v1 summary.
 func fitSummary(s *g.Summary) {
 	for _, keep := range []int{1024, 256, 64, 0} {
 		if encodedSummarySize(s) <= maxEncodedSummary {
@@ -530,11 +531,8 @@ func fitSummary(s *g.Summary) {
 }
 
 func encodedSummarySize(s *g.Summary) int {
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(s)
-	return buf.Len()
+	raw, _ := json.Marshal(s)
+	return len(raw)
 }
 
 // cutUTF8 is s cut to at most n bytes on a character boundary.

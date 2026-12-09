@@ -458,7 +458,7 @@ func TestARunThatExceedsItsTimeoutIsStoppedAndFailed(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range i.Comments {
-			if strings.HasPrefix(c, "The run failed: timed out after 1m0s") {
+			if strings.HasPrefix(c, "The run failed: Timed out: timed out after 1m0s") {
 				return true
 			}
 		}

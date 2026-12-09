@@ -262,8 +262,38 @@ func TestTheSummaryBudgetTrimsStepMessagesBeforeAnythingElse(t *testing.T) {
 	if encodedSummarySize(&before) <= maxEncodedSummary {
 		t.Fatalf("setup: %d bytes does not exceed the limit", encodedSummarySize(&before))
 	}
+	for _, s := range after.Steps {
+		if s.Message == nil || len(*s.Message) == 0 || len(*s.Message) > 1024 {
+			t.Fatalf("a kept step message is %v, want 1 to 1024 bytes", s.Message)
+		}
+	}
 	if *after.Message != message || len(after.Steps) != 8 || after.Trigger == nil || after.Reason == nil || encodedSummarySize(&after) > maxEncodedSummary {
 		t.Fatalf("after: message intact %v, %d steps, size %d", *after.Message == message, len(after.Steps), encodedSummarySize(&after))
+	}
+}
+
+func TestTheSummaryBudgetMeasuresWhatThisClientEncodesWithItsEscapes(t *testing.T) {
+	plan := &WorkflowPlan{}
+	var records []StepRecord
+	for i := range 16 {
+		key := "s" + string(rune('a'+i))
+		plan.Steps = append(plan.Steps, PlanStep{Key: key, Kind: cronjob.StepCommand})
+		records = append(records, StepRecord{Key: key, State: StepFailed, Tries: 1, Summary: strings.Repeat("<a>&", 500)})
+	}
+	message := strings.Repeat("m", 8*1024)
+	v := summaryV2(&Journal{Workflow: plan, Steps: records}, cronjob.RunFailed, message)
+	body := g.Summary{Version: 1, Message: &message}
+	summaryMembers(v, &body)
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(body)
+	if buf.Len() > maxEncodedSummary || encodedSummarySize(&body) <= maxEncodedSummary { // setup: only the escapes push it over
+		t.Fatalf("setup: unescaped %d, escaped %d; want unescaped within %d and escaped over", buf.Len(), encodedSummarySize(&body), maxEncodedSummary)
+	}
+	fitSummary(&body)
+	if raw, _ := json.Marshal(body); len(raw) > 63*1024 || *body.Message != message {
+		t.Fatalf("escaped summary of %d bytes, want at most 63 KiB with the message intact", len(raw))
 	}
 }
 
@@ -307,11 +337,14 @@ func TestAStepsTimeoutSummaryCarriesNoReasonLineOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestAFailedTimeoutCommentReadsTheCauseWithoutTheReasonLine(t *testing.T) {
-	if got := failureText(cronjob.ReasonMessage(cronjob.ReasonTimeout, "timed out after 1m0s")); got != "timed out after 1m0s" {
+func TestAnIssueCommentReadsAReasonLineAsItsWordsThenItsDetail(t *testing.T) {
+	if got := reasonText(cronjob.ReasonMessage(cronjob.ReasonTimeout, "timed out after 1m0s")); got != "Timed out: timed out after 1m0s" {
 		t.Fatalf("comment text %q", got)
 	}
-	if got := failureText("the agent exited with status 3"); got != "the agent exited with status 3" {
+	if got := reasonText(cronjob.ReasonMessage(cronjob.ReasonAgentNotStarted, "no sign of work")); got != "Agent did not start: no sign of work" {
+		t.Fatalf("comment text %q", got)
+	}
+	if got := reasonText("the agent exited with status 3"); got != "the agent exited with status 3" {
 		t.Fatalf("comment text %q", got)
 	}
 }

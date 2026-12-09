@@ -890,7 +890,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunFailed:
 		paused := w.pausedBy(j)
 		intents = append(intents,
-			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + failureText(j.Outcome.Summary) + pausedSentence(paused)},
+			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + reasonText(j.Outcome.Summary) + pausedSentence(paused)},
 			Intent{Kind: IntentNotify, Text: failedNotice(j, paused)})
 	case cronjob.RunUnknown:
 		intents = append(intents,
@@ -898,12 +898,8 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			Intent{Kind: IntentNotify, Text: heldNotice(j)})
 	case cronjob.RunCancelled:
 		text := "The run was abandoned: " + j.Outcome.Summary
-		if code, detail := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
-			words := map[string]string{cronjob.ReasonInvalidInputs: "Invalid inputs", cronjob.ReasonInputsUnavailable: "Inputs unavailable"}
-			text = "Not started: " + cmp.Or(words[code], code)
-			if d := strings.TrimSpace(detail); d != "" {
-				text += ": " + d
-			}
+		if code, _ := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
+			text = "Not started: " + reasonText(j.Outcome.Summary)
 		}
 		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("cancelled"), Text: text})
 	}
@@ -1237,11 +1233,22 @@ const (
 	maxNotifyBytes       = 1024
 )
 
-// failureText is a failed run's summary as its Issue comment shows it: a timeout's `reason: timeout` line is the run's own
-// marker for kata, so the comment reads the cause that follows it.
-func failureText(summary string) string {
-	if code, detail := cronjob.ReadReason(summary); code == cronjob.ReasonTimeout {
-		return strings.TrimLeft(detail, "\n")
+// reasonWords are the words of the reason codes a run's Issue comment names; any other code is shown as it is.
+var reasonWords = map[string]string{
+	cronjob.ReasonInvalidInputs: "Invalid inputs", cronjob.ReasonInputsUnavailable: "Inputs unavailable",
+	cronjob.ReasonTimeout: "Timed out", cronjob.ReasonAgentNotStarted: "Agent did not start", cronjob.ReasonNotDelivered: "Not delivered",
+}
+
+// reasonText is a summary as an Issue comment reads it: a `reason: <code>` first line becomes the code's words, followed by
+// the detail ("Timed out: timed out after 1m0s"); a summary with no such line is returned as it is.
+func reasonText(summary string) string {
+	code, detail := cronjob.ReadReason(summary)
+	if code == "" {
+		return summary
 	}
-	return summary
+	text := cmp.Or(reasonWords[code], code)
+	if d := strings.TrimSpace(detail); d != "" {
+		text += ": " + d
+	}
+	return text
 }
