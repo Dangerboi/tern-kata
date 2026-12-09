@@ -65,19 +65,19 @@ func (j *Journal) holdBeforeAdmission(reason, detail string, at time.Time) error
 	return nil
 }
 
-func (j *Journal) admit(revision int64) error {
+func (j *Journal) admit(revision int64, sent string) error {
 	if err := j.needs("be admitted", PhasePrepared); err != nil {
 		return err
 	}
-	j.Phase, j.Revision = PhaseAdmitted, revision
+	j.Phase, j.Revision, j.Sent = PhaseAdmitted, revision, sent
 	return nil
 }
 
-func (j *Journal) reopen(revision int64) error {
+func (j *Journal) reopen(revision int64, sent string) error {
 	if err := j.needs("be reopened", PhaseResuming); err != nil {
 		return err
 	}
-	j.Phase, j.Revision = PhaseAdmitted, revision
+	j.Phase, j.Revision, j.Sent = PhaseAdmitted, revision, sent
 	return nil
 }
 
@@ -322,10 +322,12 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 		return err
 	}
 	status, skipExited, prompted := cronjob.RunSucceeded, false, false
+	timedOut := false
 	for i, r := range j.Steps {
 		switch {
 		case r.State == StepFailed:
 			status = cronjob.RunFailed
+			timedOut = timedOut || r.Exit != nil && r.Exit.TimedOut
 		case r.SkipExited:
 			skipExited = true
 		case r.State == StepSucceeded && stepKind(j, i) == cronjob.StepPrompt:
@@ -337,6 +339,9 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 		summary = cronjob.ReasonMessage(cronjob.ReasonGateClosed, workflowSummary(j, cronjob.RunSkipped))
 	} else {
 		summary = workflowSummary(j, status)
+	}
+	if timedOut {
+		summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, summary)
 	}
 	o := &Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes), At: at}
 	o.sumSteps(j.Steps)
@@ -353,7 +358,7 @@ func (j *Journal) timeOutWorkflow(at time.Time) error {
 	j.skipUnfinished(0)
 	reason := fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	o := &Outcome{Status: cronjob.RunFailed, At: at}
-	o.Summary = truncate(reason+"\n\n"+workflowSummary(j, cronjob.RunFailed), maxSummaryBytes)
+	o.Summary = truncate(cronjob.ReasonMessage(cronjob.ReasonTimeout, reason+"\n\n"+workflowSummary(j, cronjob.RunFailed)), maxSummaryBytes)
 	o.sumSteps(j.Steps)
 	j.Outcome, j.Phase = o, PhaseFinished
 	return nil

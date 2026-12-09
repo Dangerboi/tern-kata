@@ -77,7 +77,7 @@ func WorkflowDefinition(d g.CronWorkflowDefinitionResponse) cronjob.WorkflowDefi
 	out := cronjob.WorkflowDefinition{Version: d.Version, About: Str(d.About), Input: Str(d.Input), Options: options(d.Options), Steps: make([]cronjob.WorkflowStep, len(d.Steps))}
 	for i, s := range d.Steps {
 		out.Steps[i] = cronjob.WorkflowStep{
-			Key: s.Key, Kind: cronjob.StepKind(s.Kind), Command: Str(s.Command), Prompt: Str(s.Prompt),
+			Key: s.Key, Kind: cronjob.StepKind(s.Kind), Command: Str(s.Command), Argv: s.Argv, Prompt: Str(s.Prompt),
 			After: s.After, Retries: s.Retries, Options: options(s.Options),
 		}
 	}

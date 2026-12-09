@@ -4,7 +4,7 @@ kata stores jobs that run an agent prompt on a schedule, and the evidence of eac
 
 What it does:
 
-- runs prompt jobs, and the steps of workflow jobs, through [omp](https://github.com/can1357/oh-my-pi) headless in the job's checkout with the job's agent profile (command steps through your shell);
+- runs prompt jobs, and the steps of workflow jobs, through [omp](https://github.com/can1357/oh-my-pi) headless in the job's checkout with the job's agent profile (command steps through your shell, argv steps as one program with no shell);
 - creates each run's Issue, or comments on the job's existing one;
 - records every run in kata as running, then succeeded or failed with a summary and token counts.
 
@@ -17,7 +17,7 @@ It needs kata v0.21.0 or newer (kata v0.21 upgrades its database to schema 43 on
 
 ## Trust
 
-> **Trust.** Anyone who can write jobs in a Project you list in `worker.toml` can run prompts on this machine, as your user, with your files and credentials, and the agent runs unattended (`--approval-mode yolo`) in the checkout the job names. Workflow command steps run only for a Project with `commands = true`, and a job can use only the secrets its Project lists in `secrets`; both are off until you list them (for a `worker.toml` from before this, `tern-kata worker upgrade` lists what the existing jobs use). There is no sandbox. List only Projects whose writers you trust, and keep secrets out of the checkouts a job can name.
+> **Trust.** Anyone who can write jobs in a Project you list in `worker.toml` can run prompts on this machine, as your user, with your files and credentials, and the agent runs unattended (`--approval-mode yolo`) in the checkout the job names. Workflow command and argv steps run only for a Project with `commands = true`, and a job can use only the secrets its Project lists in `secrets`; both are off until you list them (for a `worker.toml` from before this, `tern-kata worker upgrade` lists what the existing jobs use). There is no sandbox. List only Projects whose writers you trust, and keep secrets out of the checkouts a job can name.
 
 ## Set it up
 

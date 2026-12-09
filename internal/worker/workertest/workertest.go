@@ -701,6 +701,7 @@ func shortTemp(t *testing.T) string {
 type Step struct {
 	Key     string
 	Command string
+	Argv    []string
 	Prompt  string
 	After   []string
 	Retries int64
@@ -721,6 +722,9 @@ func (d *Daemon) CreateWorkflowWithOptions(t *testing.T, p worker.Project, name 
 		step := g.CronWorkflowStep{Key: s.Key, Kind: "prompt", Prompt: optional(s.Prompt), After: s.After, Options: s.Options}
 		if s.Command != "" {
 			step.Kind, step.Command = "command", &s.Command
+		}
+		if s.Argv != nil {
+			step.Kind, step.Argv = "argv", s.Argv
 		}
 		if s.Retries > 0 {
 			step.Retries = &s.Retries

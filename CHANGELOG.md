@@ -4,6 +4,26 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Issues and Pages
+
+- The Workflow card's step Kind has an **Argv** choice beside Command and Prompt; its text is a JSON array of strings, the program and its arguments, and the Workflow Page shows it the same way.
+
+#### Jobs and worker
+
+- Workflows can have `argv` steps, which run a program with exactly the arguments given and no shell, in the job's checkout with a command's environment; they need `commands = true` in the Project's `worker.toml` block, like command steps.
+- A job whose workflow has a step kind this worker does not know is set aside and reported to kata as `unsupported_step`.
+- On kata v0.26 and newer, runs carry kata's structured summary: what triggered the run (a request, the schedule or a catch-up), each workflow step with its status, attempts and exit code, and the model and cost of an agent run.
+- A run that kata's reap marked `unknown` while its worker was still working now ends with the worker's real result instead of being left to inspect (runs already in progress when the worker is upgraded still go to inspection), and `tern-kata worker doctor` points to `kata cron run reap` for a stale run it has no journal of.
+
+### Changed
+
+#### Jobs and worker
+
+- The Issue comment of a failed or not-started run names its reason in words ("The run failed: Timed out: timed out after 1m0s", "Not started: Invalid inputs: …"), not as a `reason:` line.
+- Timeouts and needs-human holds use kata's shared reason codes: a run that timed out starts its summary with `reason: timeout`, a needs-human hold is `needs-human`, and runs and the worker widget show them as Timed out (a failed run) or Timeout not confirmed (a hold) and Needs a person. Holds saved by an earlier version are read as before.
+
 ## [0.22.0] - 2026-12-07
 
 ### Added

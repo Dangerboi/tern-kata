@@ -459,7 +459,7 @@ func TestHCANeedsHumanResultHoldsTheRunAndKeepsTheTerminal(t *testing.T) {
 	_, uid, addr := h.launched(0)
 	h.reported(addr)
 	h.report(uid, 1, "needs-human", "which of the two schemas do you want?")
-	h.settledAs(uid, "unknown", "reason: needs_human\nwhich of the two schemas")
+	h.settledAs(uid, "unknown", "reason: needs-human\nwhich of the two schemas")
 	if len(h.hc.removedAddresses()) != 0 {
 		t.Errorf("a held run's terminal was removed")
 	}
@@ -524,6 +524,25 @@ func TestHCAnAgentThatNeverStartsIsStoppedAndFailedAsNotStarted(t *testing.T) {
 	}
 }
 
+func TestHCATimedOutStepOfAWorkflowCarriesNoReasonLineAndTheRunsSummaryLeadsWithIt(t *testing.T) {
+	h := newHCHarness(t)
+	h.hc.set(func(f *fakeHC) { f.finishOnInterrupt = true })
+	wf := h.kata.CreateWorkflow(t, h.proj, "review", workertest.Step{Key: "look", Prompt: "Look at it."})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review job", Workflow: wf.UID, Checkout: "repo", Profile: "agent", Timeout: 60})
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	addr := h.terminal()
+	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
+	h.pump(2 * time.Second)
+	h.clock.Advance(61 * time.Second)
+	h.settledAs(uid, "failed", "reason: timeout\nWorkflow ")
+	j, err := worker.NewStore(h.dirs, worker.Hooks{}).Load(uid)
+	if err != nil || len(j.Steps) != 1 || strings.HasPrefix(j.Steps[0].Summary, "reason:") || !strings.Contains(j.Steps[0].Summary, "timed out after 1m0s") {
+		t.Fatalf("step %+v (%v), want its own summary without a reason line", j.Steps, err)
+	}
+}
+
 func TestHCAnAgentThatShowsWorkIsNotStoppedAsNotStarted(t *testing.T) {
 	h := newHCHarness(t)
 	_, uid, addr := h.launched(0)
@@ -545,7 +564,7 @@ func TestHCATimeoutStopProvenFailsTheRunAsTimedOut(t *testing.T) {
 	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
 	h.pump(2 * time.Second) // the watch sees the work
 	h.clock.Advance(61 * time.Second)
-	h.settledAs(uid, "failed", "timed out after 1m0s")
+	h.settledAs(uid, "failed", "reason: timeout\ntimed out after 1m0s")
 	if got := h.hc.removedAddresses(); !slices.Equal(got, []string{addr}) {
 		t.Errorf("removed terminals %v", got)
 	}

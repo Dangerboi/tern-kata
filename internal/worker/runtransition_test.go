@@ -58,13 +58,13 @@ func TestTransitionsFromEveryPhase(t *testing.T) {
 					t.Errorf("outcome = %+v steps = %+v", j.Outcome, j.Steps)
 				}
 			}},
-		{name: "admit", legal: []Phase{PhasePrepared}, do: func(j *Journal) error { return j.admit(4) }, want: PhaseAdmitted,
+		{name: "admit", legal: []Phase{PhasePrepared}, do: func(j *Journal) error { return j.admit(4, "") }, want: PhaseAdmitted,
 			check: func(t *testing.T, j *Journal) {
 				if j.Revision != 4 {
 					t.Errorf("revision = %d", j.Revision)
 				}
 			}},
-		{name: "reopen", legal: []Phase{PhaseResuming}, do: func(j *Journal) error { return j.reopen(9) }, want: PhaseAdmitted,
+		{name: "reopen", legal: []Phase{PhaseResuming}, do: func(j *Journal) error { return j.reopen(9, "") }, want: PhaseAdmitted,
 			check: func(t *testing.T, j *Journal) {
 				if j.Revision != 9 {
 					t.Errorf("revision = %d", j.Revision)

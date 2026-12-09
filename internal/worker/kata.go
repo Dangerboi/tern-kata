@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/pkg/client"
@@ -418,6 +419,134 @@ type Observation struct {
 	// session the worker cannot name; both go to a daemon that records them (cron_run_sessions_v1).
 	Sessions           []cronjob.RunSession
 	SessionsIncomplete bool
+	// V2 is kata's structured summary members (cron_run_summary_v2); nil sends a v1 summary.
+	V2 *SummaryV2
+}
+
+// SummaryV2 is the structured part of a run summary. A member left empty is not sent.
+type SummaryV2 struct {
+	Reason, Trigger string
+	Steps           []SummaryStep
+	Usage           *SummaryUsage
+}
+
+type SummaryStep struct {
+	Key, Status, Reason, Message string
+	Attempts                     int
+	ExitCode                     *int
+	StartedAt, EndedAt           time.Time
+}
+
+// SummaryUsage is a run's model and its cost in millionths of a US dollar; nil CostMicros is an unknown cost.
+type SummaryUsage struct {
+	Model      string
+	CostMicros *int64
+}
+
+// codeUnsupportedEventFeatures is the code of kata's refusal of a summary member the Project's event log cannot hold yet.
+const codeUnsupportedEventFeatures = "unsupported_event_features"
+
+// summaryWire is v2's members in the generated client's types.
+func summaryWire(v *SummaryV2, body *g.Summary) {
+	summaryMembers(v, body)
+	fitSummary(body)
+}
+
+// summaryMembers copies v's members into body, with no regard for kata's size bound.
+func summaryMembers(v *SummaryV2, body *g.Summary) {
+	if v.Reason != "" {
+		body.Reason = &v.Reason
+	}
+	if v.Trigger != "" {
+		body.Trigger = &v.Trigger
+	}
+	for _, s := range v.Steps {
+		step := g.SummaryStep{Key: s.Key, Status: s.Status}
+		if s.Attempts > 0 {
+			attempts := int64(s.Attempts)
+			step.Attempts = &attempts
+		}
+		if s.ExitCode != nil {
+			code := int32(*s.ExitCode) //nolint:gosec // G115: a process exit code
+			step.ExitCode = &code
+		}
+		if !s.StartedAt.IsZero() {
+			at := s.StartedAt.UTC().Format(time.RFC3339Nano)
+			step.StartedAt = &at
+		}
+		if !s.EndedAt.IsZero() {
+			at := s.EndedAt.UTC().Format(time.RFC3339Nano)
+			step.EndedAt = &at
+		}
+		if s.Message != "" {
+			step.Message = &s.Message
+		}
+		if s.Reason != "" {
+			step.Reason = &s.Reason
+		}
+		body.Steps = append(body.Steps, step)
+	}
+	if u := v.Usage; u != nil {
+		usage := &g.SummaryUsage{Model: u.Model, CostMicros: u.CostMicros}
+		if u.CostMicros != nil {
+			currency := summaryCurrency
+			usage.Currency = &currency
+		}
+		body.Usage = usage
+	}
+}
+
+// maxEncodedSummary is the size the structured summary may reach, 63 KiB, with the message as it comes (capped elsewhere, at
+// 60 KiB raw). kata bounds the canonical summary at 64 KiB
+// (cron.SummaryLimit, checked by cron.ParseSummary in db/cron_run_sql.go) and the whole observation request at 96 KiB
+// (db.CronObservationLimit, the MaxBodyBytes of observeCronRun). The size is measured as this client encodes the summary,
+// which escapes <, > and & and so is never smaller than kata's re-encode of it.
+const maxEncodedSummary = 63 * 1024
+
+// fitSummary makes the structured members of a summary fit maxEncodedSummary. It never cuts the message: older readers read
+// it and the worker compares it with kata's after a conflict. The message is capped where it is made (truncate, 60 KiB raw),
+// so a summary of only a message fits. It trims the step messages, then drops them, then drops the steps, then
+// every other structured member, so what remains is a plain v1 summary.
+func fitSummary(s *g.Summary) {
+	for _, keep := range []int{1024, 256, 64, 0} {
+		if encodedSummarySize(s) <= maxEncodedSummary {
+			return
+		}
+		for i := range s.Steps {
+			if m := s.Steps[i].Message; m != nil {
+				if cut := cutUTF8(*m, keep); cut == "" {
+					s.Steps[i].Message = nil
+				} else {
+					s.Steps[i].Message = &cut
+				}
+			}
+		}
+	}
+	if encodedSummarySize(s) <= maxEncodedSummary {
+		return
+	}
+	s.Steps = nil
+	if encodedSummarySize(s) <= maxEncodedSummary {
+		return
+	}
+	s.Reason, s.Trigger, s.Usage = nil, nil, nil
+}
+
+func encodedSummarySize(s *g.Summary) int {
+	raw, _ := json.Marshal(s)
+	return len(raw)
+}
+
+// cutUTF8 is s cut to at most n bytes on a character boundary.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 // maxRunSessions is how many sessions kata takes in one Run summary.
@@ -432,6 +561,9 @@ func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cro
 		EndedAt: o.EndedAt, ExpectedRevision: o.ExpectedRevision,
 	}
 	body.Summary.Sessions, body.Summary.SessionsIncomplete = sessionsWire(o.Sessions, o.SessionsIncomplete)
+	if o.V2 != nil {
+		summaryWire(o.V2, &body.Summary)
+	}
 	if !o.StartedAt.IsZero() { // a skipped Run never started
 		body.StartedAt = &o.StartedAt
 	}
@@ -445,7 +577,13 @@ func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cro
 		return k.c.ObserveCronRunWithResponse(ctx, &g.ObserveCronRunRequestOptions{PathParams: &g.ObserveCronRunPath{ProjectID: projectID, RunUID: o.RunUID}, Body: body})
 	})
 	if err != nil {
-		return cronjob.Run{}, apiError(err)
+		err = apiError(err)
+		// A Project whose event log does not take structured summaries yet refuses them; the same observation goes out as v1.
+		if apiErr, ok := errors.AsType[*APIError](err); ok && o.V2 != nil && apiErr.Code == codeUnsupportedEventFeatures {
+			o.V2 = nil
+			return k.Observe(ctx, projectID, o)
+		}
+		return cronjob.Run{}, err
 	}
 	return cronjobclient.Run(r.JSON200.Run), nil
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
+	g "go.kenn.io/kata/pkg/client/generated"
 )
 
 // Kata already holding the run in the final status is not delivery when it says something else: it is someone else's
@@ -71,5 +72,42 @@ func TestRunDetailShowsTheEndOfAConcludedStepsLongStderr(t *testing.T) {
 	d, err := r.w.RunDetail(uid)
 	if err != nil || !strings.Contains(d.StderrTail, "REAL-END-OF-STDERR") {
 		t.Fatalf("stderr tail %q (%v), want the end of the step's stderr", d.StderrTail, err)
+	}
+}
+
+// kata's reap marks a stale running run unknown and keeps its summary: the run is still the worker's to settle, so its
+// final observation goes out over the reap rather than being left for a person to inspect.
+func TestAFinalObservationIsSentOverAReapOfTheRunningRun(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	var once sync.Once
+	r := h.start(worker.Hooks{AfterSave: func(point string, j *worker.Journal) error {
+		if point != "admitted" {
+			return nil
+		}
+		once.Do(func() {
+			current, err := h.kata.Kata.ShowRun(context.Background(), j.ProjectID, j.RunUID)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			force, actor := true, "tester"
+			resp, err := h.kata.Client.ReapCronRunWithResponse(context.Background(), &g.ReapCronRunRequestOptions{
+				PathParams: &g.ReapCronRunPath{ProjectID: j.ProjectID, RunUID: j.RunUID},
+				Body:       &g.ReapCronRunBody{Actor: &actor, ExpectedRevision: current.Revision, Force: &force},
+			})
+			if err != nil || resp.JSON200 == nil {
+				t.Errorf("reaping the run: %v (%d %s)", err, resp.StatusCode, resp.Body)
+			}
+		})
+		return nil
+	}})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("the worker's final status to replace the reap", func() bool { return h.kataRun(uid).Status == "succeeded" })
+
+	h.eventually("the slot to be free", func() bool { return r.w.Status().Projects[0].InUse == 0 })
+	if status, _ := h.runStatus(r, uid); len(status.Inspect) != 0 {
+		t.Fatalf("status %+v: the reaped run was left for inspection", status)
 	}
 }

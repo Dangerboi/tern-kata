@@ -10,8 +10,8 @@ require (
 	github.com/netresearch/go-cron v0.16.1
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/stencil-hq/tern-sdk/go/tern v0.2.1-0.20261128214341-f327341f4da2
-	go.kenn.io/kata v0.25.0
-	go.kenn.io/kit v0.64.1-0.20261205061925-9dd1fde40507
+	go.kenn.io/kata v0.26.0
+	go.kenn.io/kit v0.66.0
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0

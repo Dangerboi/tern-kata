@@ -2,6 +2,7 @@ package cronjob
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ type StepKind string
 
 const (
 	StepCommand StepKind = "command"
+	StepArgv    StepKind = "argv"
 	StepPrompt  StepKind = "prompt"
 )
 
@@ -40,12 +42,17 @@ type WorkflowStep struct {
 	Key     string
 	Kind    StepKind
 	Command string
-	Prompt  string
-	After   []string
+	// Argv is an argv step's program and arguments, run directly with no shell.
+	Argv   []string
+	Prompt string
+	After  []string
 	// Retries is nil when the definition leaves it out, which is no retries.
 	Retries *int64
 	Options any
 }
+
+// RunsProgram reports whether a step of this kind runs a program of its own (a command through sh, an argv directly) rather than an agent.
+func (k StepKind) RunsProgram() bool { return k == StepCommand || k == StepArgv }
 
 func (s WorkflowStep) RetryCount() int64 {
 	if s.Retries == nil {
@@ -138,15 +145,24 @@ func ValidateWorkflow(d WorkflowDefinition) *WorkflowProblem {
 		}
 		switch step.Kind {
 		case StepCommand:
-			if strings.TrimSpace(step.Command) == "" || step.Prompt != "" {
-				return problem(RuleShape, `a command step needs "command" and no "prompt".`)
+			if strings.TrimSpace(step.Command) == "" || step.Prompt != "" || len(step.Argv) > 0 {
+				return problem(RuleShape, `a command step needs "command" and no "prompt" or "argv".`)
 			}
 		case StepPrompt:
-			if strings.TrimSpace(step.Prompt) == "" || step.Command != "" {
-				return problem(RuleShape, `a prompt step needs "prompt" and no "command".`)
+			if strings.TrimSpace(step.Prompt) == "" || step.Command != "" || len(step.Argv) > 0 {
+				return problem(RuleShape, `a prompt step needs "prompt" and no "command" or "argv".`)
+			}
+		case StepArgv:
+			switch {
+			case step.Command != "" || step.Prompt != "":
+				return problem(RuleShape, `an argv step needs "argv" and no "command" or "prompt".`)
+			case len(step.Argv) == 0 || step.Argv[0] == "":
+				return problem(RuleShape, `an argv step needs a program as argv[0].`)
+			case slices.ContainsFunc(step.Argv, func(a string) bool { return strings.Contains(a, "\x00") }):
+				return problem(RuleShape, `argv elements cannot contain a NUL byte.`)
 			}
 		default:
-			return problem(RuleKind, `"kind" must be "command" or "prompt".`)
+			return problem(RuleKind, `"kind" must be "command", "argv" or "prompt".`)
 		}
 		if detail := optionsProblem(step.Options); detail != "" {
 			return problem(RuleOptions, "%s", detail)
