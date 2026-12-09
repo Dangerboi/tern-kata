@@ -166,7 +166,7 @@ func TestBoardShowsKatasFourColumns(t *testing.T) {
 	wantLane(t, s, 0, "Open", "bugonly", "plain") // equal update times keep the list's order
 	wantLane(t, s, 1, "In progress", "doing")
 	wantLane(t, s, 2, "Needs attention", "blocked", "review")
-	wantLane(t, s, 3, "Done", "fresh", "older")
+	wantLane(t, s, 3, "Closed", "fresh", "older")
 }
 
 func TestAClaimThatHasRunOutLeavesInProgress(t *testing.T) {
@@ -483,7 +483,7 @@ func TestXOpensTheCloseCardForTheSelectedCard(t *testing.T) {
 func TestRReopensADoneCardAndItsColumnShowsItNext(t *testing.T) {
 	closed := ownedBy(closedAt("done1", time.October, 7), "dana")
 	s := boardPane(t, closed)
-	wantLane(t, s, 3, "Done", "done1")
+	wantLane(t, s, 3, "Closed", "done1")
 	out := step(t, s, key("r"))
 	want := []model.Cmd{model.ReopenIssueCmd{Workspace: "/repo", UID: "done1", ProjectID: 0, Actor: ""}}
 	if !reflect.DeepEqual(out.Cmds, want) {
@@ -493,7 +493,7 @@ func TestRReopensADoneCardAndItsColumnShowsItNext(t *testing.T) {
 	reopened.Status, reopened.ClosedAt = "open", nil
 	after := answered(t, out.State, model.CloseResultMsg{UID: "done1"}, reopened)
 	wantLane(t, after.State, 1, "In progress", "done1")
-	wantLane(t, after.State, 3, "Done")
+	wantLane(t, after.State, 3, "Closed")
 	if after.State.Model.SelectedUID != "done1" {
 		t.Errorf("selected %q", after.State.Model.SelectedUID)
 	}
@@ -516,10 +516,10 @@ func TestIssueKeysActOnTheSelectedCardAndEscOpensTheMenu(t *testing.T) {
 func TestFiltersNarrowTheBoard(t *testing.T) {
 	mine, other := ownedBy(boardCard("mine"), "me"), closedAt("shut", time.October, 7)
 	s := boardPane(t, mine, boardCard("theirs"), other)
-	wantLane(t, s, 3, "Done", "shut")
+	wantLane(t, s, 3, "Closed", "shut")
 	out := answered(t, feed(t, s, key("f"), key("tab"), key("m"), key("e")).State, key("ctrl+o"), mine)
 	wantLane(t, out.State, 1, "In progress", "mine")
-	wantLane(t, out.State, 3, "Done")
+	wantLane(t, out.State, 3, "Closed")
 }
 
 func TestALiveRefreshMovesCards(t *testing.T) {
@@ -618,4 +618,33 @@ func TestBoardCardIdAndPriorityBadgesAreMonoAndTheCountAndDateAreNot(t *testing.
 	if heads, _ := lanes(t, s); len(heads) == 0 || strings.Contains(heads[0], `mono`) {
 		t.Errorf("a column's card count is mono, want the UI font: %v", heads)
 	}
+}
+
+func TestAClosedCardNamesItsCloseReasonInKatasWords(t *testing.T) {
+	won, plain := "wontfix", "later"
+	a, b, c := closedAt("wont", time.October, 7), closedAt("odd", time.October, 6), closedAt("none", time.October, 5)
+	a.ClosedReason, b.ClosedReason = &won, &plain
+	s := boardPane(t, boardCard("open1"), a, b, c)
+	card := func(uid string) string { return spansJoined(cardNode(t, s, uid)) + wireTextOfChildren(t, s, uid) }
+	if got := card("wont"); !strings.Contains(got, "Won't do") {
+		t.Errorf("closed as wontfix: card %s, want Won't do", got)
+	}
+	for _, uid := range []string{"odd", "none", "open1"} {
+		if got := card(uid); strings.Contains(got, "closed-as") {
+			t.Errorf("card %s shows a close reason: %s", uid, got)
+		}
+	}
+}
+
+// wireTextOfChildren is the JSON of every node under the card of uid on the Board.
+func wireTextOfChildren(t *testing.T, s driver.State, uid string) string {
+	t.Helper()
+	prefix := rowOf(t, s.Model, view.BoardID, uid) + "."
+	var out string
+	for _, n := range wireNodes(t, view.Render(s.Model, now)) {
+		if strings.HasPrefix(n.ID, prefix) {
+			out += wireText(n)
+		}
+	}
+	return out
 }

@@ -294,6 +294,26 @@ func (c *Client) RequestJobRun(ctx context.Context, cmd model.RequestJobRun) (mo
 	return model.JobRunAsked{JobName: cmd.JobName}, nil
 }
 
+// ReapRun asks kata to mark a stale running run unknown. kata refuses a run that is not stale or changed since the Pane read it.
+// The refusals that tell a person to force the reap are worded without that hint: the Pane never forces.
+func (c *Client) ReapRun(ctx context.Context, cmd model.ReapRun) (model.RunReaped, error) {
+	response, err := c.ReapCronRunWithResponse(ctx, &g.ReapCronRunRequestOptions{
+		PathParams: &g.ReapCronRunPath{ProjectID: cmd.ProjectID, RunUID: cmd.RunUID},
+		Body:       &g.ReapCronRunBody{Actor: &cmd.Actor, ExpectedRevision: cmd.ExpectedRevision},
+	})
+	if err != nil {
+		return model.RunReaped{}, reapError(err, cmd.RunUID)
+	}
+	wire := response.JSON200.Run
+	// kata has committed the reap: a failed read of the names must not read as a failed reap, so the run comes without them.
+	names, err := c.oneRunNames(ctx, cmd.ProjectID, wire)
+	if err != nil {
+		names = newRunNames()
+	}
+	run := names.translate(wire)
+	return model.RunReaped{Token: cmd.Token, Run: &run}, nil
+}
+
 // RequestRunCancel asks kata to cancel a running run, which the worker that holds it ends.
 func (c *Client) RequestRunCancel(ctx context.Context, cmd model.RequestRunCancel) (model.RunCancelAsked, error) {
 	id, err := client.NewCronUID()
@@ -308,4 +328,20 @@ func (c *Client) RequestRunCancel(ctx context.Context, cmd model.RequestRunCance
 		return model.RunCancelAsked{}, daemonError(err)
 	}
 	return model.RunCancelAsked{}, nil
+}
+
+// reapError words kata's refusals of a reap. The two that tell a person to force the reap say what the Pane can: it never forces.
+// A daemon older than v0.26 has no reap route and answers 404 or 405 without a code of its own.
+func reapError(err error, runUID string) error {
+	switch daemonCode(err) {
+	case "cron_run_not_stale":
+		return errors.New("kata does not mark the run stale yet")
+	case "cron_run_unevaluated":
+		return fmt.Errorf("kata cannot read the job's definition, so it cannot tell whether the run is stale; `kata cron run reap %s --apply --force` reaps it.", runUID)
+	case "":
+		if status := client.StatusCode(err); status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			return errors.New("this needs kata v0.26 or newer")
+		}
+	}
+	return daemonError(err)
 }

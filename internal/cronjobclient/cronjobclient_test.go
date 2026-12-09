@@ -101,3 +101,35 @@ func TestRunReadsEveryFieldAndMissingValuesAsEmpty(t *testing.T) {
 		t.Errorf("bare run %+v", bare)
 	}
 }
+
+func TestRunReadsTheStructuredSummaryMembers(t *testing.T) {
+	exit, attempts, micros := int32(1), int64(2), int64(41250)
+	reason, trigger, ref, cur, msg, started := "timeout", "catchup", "log/1", "USD", "first", "2026-12-09T09:00:00Z"
+	got := cronjobclient.Run(g.CronRun{UID: "R", Status: "failed", Summary: g.SummaryResponse{
+		Reason: &reason, Trigger: &trigger, LogRef: &ref,
+		Steps: []g.SummaryStepResponse{{Key: "a", Status: "failed", Reason: &reason, Message: &msg, StartedAt: &started, Attempts: &attempts, ExitCode: &exit}},
+		Usage: &g.SummaryUsageResponse{Model: "opus", Currency: &cur, CostMicros: &micros},
+	}})
+	if got.SummaryReason != "timeout" || got.Trigger != "catchup" || got.LogRef != ref || len(got.Steps) != 1 {
+		t.Fatalf("members %+v", got)
+	}
+	if st := got.Steps[0]; st.Key != "a" || st.Status != "failed" || st.Reason != "timeout" || st.Message != msg || st.StartedAt != started || st.EndedAt != "" || *st.Attempts != 2 || *st.ExitCode != 1 {
+		t.Errorf("step %+v", st)
+	}
+	if u := got.Usage; u == nil || u.Model != "opus" || u.Currency != "USD" || *u.CostMicros != 41250 || u.CacheReadTokens != nil {
+		t.Errorf("usage %+v", u)
+	}
+	if bare := cronjobclient.Run(g.CronRun{UID: "R2", Status: "running"}); bare.Usage != nil || bare.Steps != nil || bare.Trigger != "" {
+		t.Errorf("bare run %+v", bare)
+	}
+}
+
+func TestJobReadsWhoLastEditedIt(t *testing.T) {
+	by := "dana"
+	if got := cronjobclient.Job(g.CronJob{UID: "J", UpdatedBy: &by}); got.UpdatedBy != "dana" {
+		t.Errorf("UpdatedBy %q", got.UpdatedBy)
+	}
+	if got := cronjobclient.Job(g.CronJob{UID: "J"}); got.UpdatedBy != "" {
+		t.Errorf("UpdatedBy %q with none sent", got.UpdatedBy)
+	}
+}

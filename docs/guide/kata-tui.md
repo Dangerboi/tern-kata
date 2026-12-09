@@ -51,7 +51,7 @@ kata tui's three tabs read the Project's Cron jobs, Runs and workflows, and open
 | Pausing and archiving | None; editing an archived job stops with "use the CLI to restore it before editing" | `P` pauses or resumes, `X` archives or restores, `A` shows archived jobs |
 | Run now | None | `Shift+R` asks the worker to run the selected adapter job |
 | Worker | None | `Shift+W` opens the Worker card for this machine's worker |
-| Runs | The newest 100, read-only | `M` reads older runs, `F` narrows to a job, `I` opens the run's Issue, and `O`, `U` and `Shift+A` open the session of, resume or abandon a run of this machine's worker, held runs included |
+| Runs | The newest 100, read-only | `M` reads older runs, `F` narrows to a job, `I` opens the run's Issue, and `O`, `U` and `Shift+A` open the session of, resume or abandon a run of this machine's worker, held runs included, and `Shift+X` marks a stale running run unknown |
 | Workflows | `N` and `E` create and edit a workflow as JSON (`Ctrl+E` for the editor, `Ctrl+O` to save); an archived workflow stops with "use the CLI to restore it before editing" | The Workflow card makes and edits workflows as a form (steps one at a time; `Ctrl+E` opens the JSON), and adds `X` to archive, `R` to restore and `A` to show archived ones |
 
 kata tui's `R` refreshes the tab; tern-kata reads again with `Ctrl+R`, and `R` on the Jobs Page opens the Runs Page filtered to the selected job.

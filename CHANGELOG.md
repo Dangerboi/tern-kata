@@ -9,6 +9,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Issues and Pages
 
 - The Workflow card's step Kind has an **Argv** choice beside Command and Prompt; its text is a JSON array of strings, the program and its arguments, and the Workflow Page shows it the same way.
+- On kata v0.26 and newer, a run's detail on the Runs Page shows what triggered it, each step with its status, attempts, exit code and reason, the model, cost and cache tokens it used, and its log reference; a run without structured members shows its trigger derived from its occurrence, marked "(derived)".
+- `Shift+X` on the Runs Page asks kata to mark the selected stale running run unknown (kata's reap), on kata v0.26 and newer; any machine can reap, and the run then shows unknown; a worker that still has the run's journal (still running it, or restarting with it) then sends its real result over the reap.
+- A job's detail and a Workflow's card say who last edited them ("Updated 2 hours ago · Alex"; "edited by Alex" when it differs from the author), on kata v0.26 and newer.
 
 #### Jobs and worker
 
@@ -18,6 +21,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A run that kata's reap marked `unknown` while its worker was still working now ends with the worker's real result instead of being left to inspect (runs already in progress when the worker is upgraded still go to inspection), and `tern-kata worker doctor` points to `kata cron run reap` for a stale run it has no journal of.
 
 ### Changed
+
+#### Issues and Pages
+
+- The Board's last column is **Closed**, as in kata's web Board, and a closed card names its close reason under the title.
+- Close reasons use kata's words everywhere: "Won't do" (was "Won't fix") and "No change needed" (was "No change"); the Close card's Reason choices, the Issue detail and the history line follow.
 
 #### Jobs and worker
 

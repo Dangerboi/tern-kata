@@ -159,6 +159,12 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 		cardTone = ui.ToneMuted
 	}
 	body := ui.Nodes(title)
+	if done && issue.ClosedReason != nil {
+		if code := *issue.ClosedReason; model.CloseReasonWords(code) != code {
+			words := model.CloseReasonWords(code)
+			body = append(body, ui.Text{Common: ui.Common{Key: "closed-as"}, Spans: []ui.Span{{T: words, S: "muted"}}})
+		}
+	}
 	if tags := selectedRels.HighlightsOf(issue.UID); len(tags) > 0 && !selected {
 		// The ring warns only for a blocking pair; every other relation is told in words alone.
 		tagStyle := "muted"

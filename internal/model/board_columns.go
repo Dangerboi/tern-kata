@@ -33,7 +33,7 @@ func ColumnTitle(id string) string {
 	case ColumnAttention:
 		return "Needs attention"
 	case ColumnDone:
-		return "Done"
+		return "Closed"
 	}
 	return id
 }

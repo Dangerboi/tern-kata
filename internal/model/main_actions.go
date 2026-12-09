@@ -209,6 +209,7 @@ var runsRowsBeforeMovement = []actionEntry{
 	{action: OpenRunSessionAction, modes: runsModes, keys: keys("o", "o"), help: "session", footer: runsModes, sheet: []sheetLine{{sheetRuns, 13, "Open the run's session"}}, handle: openRunSession},
 	{action: ResumeRunAction, modes: runsModes, keys: keys("u", "u"), help: "resume", footer: runsModes, sheet: []sheetLine{{sheetRuns, 14, "Resume the held run"}}, handle: moveHeldRun(true)},
 	{action: AbandonRunAction, modes: runsModes, keys: keys("shift+a", "⇧A"), help: "abandon", footer: runsModes, sheet: []sheetLine{{sheetRuns, 15, "Abandon or cancel the run"}}, handle: moveHeldRun(false)},
+	{action: ReapRunAction, modes: runsModes, keys: keys("shift+x", "⇧X"), help: "reap", footer: runsModes, sheet: []sheetLine{{sheetRuns, 20, "Mark a stale run unknown"}}, handle: reapRun},
 }
 
 var runsRows = []actionEntry{

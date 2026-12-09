@@ -45,3 +45,25 @@ func TestOnlyASucceededRunWhoseStepSkipExitedShowsAsSkipped(t *testing.T) {
 		}
 	}
 }
+
+func TestAStructuredReasonWinsOverASummaryThatLeadsWithAnother(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		run          cronjob.Run
+		code, detail string
+	}{
+		{"summary only", cronjob.Run{Summary: "reason: timeout\nslow"}, "timeout", "slow"},
+		{"same code", cronjob.Run{Summary: "reason: timeout\nslow", SummaryReason: "timeout"}, "timeout", "slow"},
+		{"other code", cronjob.Run{Summary: "reason: failed\nboom", SummaryReason: "timeout"}, "timeout", "reason: failed\nboom"},
+		{"plain summary", cronjob.Run{Summary: "boom", SummaryReason: "timeout"}, "timeout", "boom"},
+		{"neither", cronjob.Run{Summary: "boom"}, "", "boom"},
+	} {
+		if code, detail := tc.run.Reason(); code != tc.code || detail != tc.detail {
+			t.Errorf("%s: (%q, %q), want (%q, %q)", tc.name, code, detail, tc.code, tc.detail)
+		}
+	}
+	gate := cronjob.Run{Status: cronjob.RunSucceeded, Summary: "all good", SummaryReason: cronjob.ReasonGateClosed}
+	if gate.Shown() != cronjob.RunSkipped {
+		t.Errorf("a succeeded run with the structured reason gate_closed shows %q, want skipped", gate.Shown())
+	}
+}
