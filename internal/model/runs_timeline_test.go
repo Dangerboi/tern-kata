@@ -361,7 +361,7 @@ func TestShiftXReapsOnlyAStaleRunningRunOnAKataThatCan(t *testing.T) {
 	m := selectedRunPane(t, runningStaleRun(true))
 	m.Daemon.Version, m.Actor = "v0.26.0", "me"
 	m, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
-	want := model.ReapRun{ProjectID: 7, RunUID: "r", ExpectedRevision: 4, Actor: "me", Workspace: m.Workspace}
+	want := model.ReapRun{ProjectID: 7, RunUID: "r", ExpectedRevision: 4, Actor: "me", Workspace: m.Workspace, Token: 1}
 	if len(cmds) != 1 || cmds[0] != want {
 		t.Fatalf("commands %#v, want %#v", cmds, want)
 	}

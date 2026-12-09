@@ -559,7 +559,7 @@ func init() {
 	daemonCall(
 		(*Client).ReapRun,
 		func(cmd model.ReapRun, err error) model.Msg {
-			return model.RunReaped{ProjectID: cmd.ProjectID, RunUID: cmd.RunUID, Err: err}
+			return model.RunReaped{Token: cmd.Token, Err: err}
 		})
 
 	daemonCall(

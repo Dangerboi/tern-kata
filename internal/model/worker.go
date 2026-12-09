@@ -210,24 +210,24 @@ type RunCancelAsked struct{ Err error }
 
 func (RunCancelAsked) msg() {}
 
-// ReapRun asks kata to mark a stale running run unknown (kata v0.26's reap), at the revision the Pane read.
+// ReapRun asks kata to mark a stale running run unknown (kata v0.26's reap), at the revision the Pane read. Token comes back in
+// the answer.
 type ReapRun struct {
 	Workspace        string
 	ProjectID        int64
 	RunUID           string
 	ExpectedRevision int64
 	Actor            string
+	Token            int64
 }
 
 func (ReapRun) cmd() {}
 
-// RunReaped answers ReapRun.
-// RunReaped answers ReapRun for the run RunUID of Project ProjectID. Run is kata's answer: the run as it stands after the reap.
+// RunReaped answers ReapRun, with its Token. Run is kata's answer: the run as it stands after the reap.
 type RunReaped struct {
-	ProjectID int64
-	RunUID    string
-	Run       *Run
-	Err       error
+	Token int64
+	Run   *Run
+	Err   error
 }
 
 func (RunReaped) msg() {}
@@ -608,8 +608,8 @@ func runCancelAsked(m Model, msg RunCancelAsked) (Model, []Cmd) {
 }
 
 // reapRun is shift+x on the Runs Page: kata marks the selected stale running run unknown. Any machine can reap; the run then shows
-// unknown, and only if the worker that held it is still running does that worker later send the run's real result. A reap
-// already out for the run is not sent again.
+// unknown, and a worker that still has the run's journal (running it, or restarting with it) sends its real result over the reap.
+// A reap already out for the run is not sent again.
 func reapRun(m Model) (Model, []Cmd) {
 	run := m.SelectedRun()
 	switch {
@@ -621,20 +621,23 @@ func reapRun(m Model) (Model, []Cmd) {
 		return m.fail(Refused("reap", "the run", "kata does not mark it stale")), nil
 	case DaemonOlderThan(m.Daemon.Version, reapFloor):
 		return m.fail(Refused("reap", "the run", "this needs kata v0.26 or newer")), nil
-	case slices.Contains(m.Runs.reaping, run.UID):
+	case slices.ContainsFunc(m.Runs.reaping, func(r reapMark) bool { return r.uid == run.UID }):
 		return m, nil
 	}
-	m.Runs.reaping = append(slices.Clone(m.Runs.reaping), run.UID)
-	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor}}
+	m.reapTokens++
+	m.Runs.reaping = append(slices.Clone(m.Runs.reaping), reapMark{uid: run.UID, token: m.reapTokens})
+	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor, Token: m.reapTokens}}
 }
 
 func runReaped(m Model, msg RunReaped) (Model, []Cmd) {
 	// Reaped or refused, the Pane's revision of the run is out of date: read the Runs again, keeping the older pages. A read in
 	// flight is not replaced (that would drop its page); the newest page is read again once it lands.
-	m.Runs.reaping = slices.DeleteFunc(slices.Clone(m.Runs.reaping), func(uid string) bool { return uid == msg.RunUID })
-	if msg.ProjectID != m.Runs.ProjectID {
-		return m, nil // a late answer for another Project: nothing here changed
+	// An answer with no mark out is a stale one (the Pane switched Project or daemon since): it changes nothing.
+	at := slices.IndexFunc(m.Runs.reaping, func(r reapMark) bool { return r.token == msg.Token })
+	if at < 0 {
+		return m, nil
 	}
+	m.Runs.reaping = slices.Delete(slices.Clone(m.Runs.reaping), at, at+1)
 	if m.Runs.Loading {
 		m.Runs.reread = true
 	} else {

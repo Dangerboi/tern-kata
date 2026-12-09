@@ -132,6 +132,8 @@ type Model struct {
 	docOpened     *docOpened
 	docGuardUntil time.Time
 	docGuardSeq   int
+	// reapTokens numbers the reaps asked for, across Project and daemon switches, so an answer is matched to the press that asked it.
+	reapTokens int64
 	// PaneBlock is the block id of this kata Pane ($TERN_PANE), "" when Tern did not say; agents split beside it.
 	PaneBlock string
 	// AgentMapping is agents.json as this Pane last read or changed it: the agents Panes on this host started.

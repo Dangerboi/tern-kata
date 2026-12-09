@@ -311,7 +311,7 @@ func (c *Client) ReapRun(ctx context.Context, cmd model.ReapRun) (model.RunReape
 		names = newRunNames()
 	}
 	run := names.translate(wire)
-	return model.RunReaped{ProjectID: cmd.ProjectID, RunUID: cmd.RunUID, Run: &run}, nil
+	return model.RunReaped{Token: cmd.Token, Run: &run}, nil
 }
 
 // RequestRunCancel asks kata to cancel a running run, which the worker that holds it ends.

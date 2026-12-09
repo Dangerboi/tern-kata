@@ -205,8 +205,8 @@ type RunsState struct {
 	statsStale bool
 	stale      bool
 	refresh    bool
-	// reaping holds the uids of the runs whose reap is out; reread says the newest page is read again once the read in flight lands.
-	reaping []string
+	// reaping holds the reaps that are out, one per run; reread says the newest page is read again once the read in flight lands.
+	reaping []reapMark
 	reread  bool
 	// Timeline says the Page shows the since-you-last-looked mode (see Model.Timeline); Seen is when this machine last marked the
 	// Project's Runs seen, zero for never; SeenErr is why seen.toml could not be read.
@@ -536,6 +536,12 @@ func (m Model) runSettled(page []Run) bool {
 		}
 	}
 	return false
+}
+
+// reapMark is a reap that is out: the run it is for and the token its answer carries back.
+type reapMark struct {
+	uid   string
+	token int64
 }
 
 // runsLoaded applies the answer to the latest read: an older page is appended to the Runs held, the newest replaces them. A
