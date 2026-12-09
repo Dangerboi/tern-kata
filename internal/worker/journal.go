@@ -63,11 +63,13 @@ const (
 	HoldNoActivity      = "no_activity"
 	HoldAgentError      = "agent_error"
 	HoldLaunchAmbiguous = "launch_ambiguous"
-	HoldNeedsHuman      = "needs_human"
-	HoldTimeout         = "timeout"
+	HoldNeedsHuman      = "needs-human"
+	HoldTimeout         = cronjob.ReasonTimeout
 	// HoldWakeUncertain is a wake whose delivery may or may not have happened: the worker never sends the same attempt
 	// again, so only abandon is offered.
 	HoldWakeUncertain = "wake_uncertain"
+	// legacyHoldNeedsHuman is the code earlier journals hold for HoldNeedsHuman.
+	legacyHoldNeedsHuman = "needs_human"
 )
 
 type IntentKind string
@@ -156,6 +158,8 @@ type Journal struct {
 	// StartedAt stamps the running observation; Revision is the Run's revision at kata as last seen.
 	StartedAt time.Time `json:"started_at,omitempty"`
 	Revision  int64     `json:"revision"`
+	// Sent is the summary message of the running observation the worker last wrote at Revision.
+	Sent string `json:"sent,omitempty"`
 
 	// Attempt counts launches of the run's prompt step: 0 or 1 is the first, each accepted resume adds one.
 	Attempt int `json:"attempt,omitempty"`
@@ -505,6 +509,13 @@ func (s *Store) Load(uid string) (*Journal, error) {
 	}
 	if j.Version != 1 || j.RunUID != uid {
 		return nil, fmt.Errorf("journal of run %s: %w: unsupported version or uid", uid, errDamagedJournal)
+	}
+	// Journals written before kata's shared reason list hold "needs_human".
+	if j.Outcome != nil && j.Outcome.Hold == legacyHoldNeedsHuman {
+		j.Outcome.Hold = HoldNeedsHuman
+	}
+	if j.Resume != nil && j.Resume.Hold == legacyHoldNeedsHuman {
+		j.Resume.Hold = HoldNeedsHuman
 	}
 	return &j, nil
 }

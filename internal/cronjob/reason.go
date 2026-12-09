@@ -19,6 +19,10 @@ const ReasonGateClosed = "gate_closed"
 const (
 	// ReasonUnsupported leads the report of a job the worker sets aside.
 	ReasonUnsupported = "unsupported"
+	// ReasonUnsupportedStep leads the report of a job whose workflow has a step kind this worker does not know (kata's code).
+	ReasonUnsupportedStep = "unsupported_step"
+	// ReasonTimeout leads the summary of a run that exceeded its limit (kata's shared code).
+	ReasonTimeout = "timeout"
 	// ReasonOverlapSkipped leads the report of occurrences dropped while the job's own run held its overlap gate.
 	ReasonOverlapSkipped = "overlap_skipped"
 	// ReasonCatchupMissed leads the report of occurrences its catch-up policy dropped.

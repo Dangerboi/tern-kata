@@ -261,7 +261,7 @@ func (w *Worker) reopen(ctx context.Context, j *Journal) error {
 		}
 	}
 	_, err = w.store.Update(j.RunUID, "resumed", func(j *Journal) error {
-		return j.reopen(stored.Revision)
+		return j.reopen(stored.Revision, msg)
 	})
 	return err
 }

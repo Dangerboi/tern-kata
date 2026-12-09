@@ -65,19 +65,19 @@ func (j *Journal) holdBeforeAdmission(reason, detail string, at time.Time) error
 	return nil
 }
 
-func (j *Journal) admit(revision int64) error {
+func (j *Journal) admit(revision int64, sent string) error {
 	if err := j.needs("be admitted", PhasePrepared); err != nil {
 		return err
 	}
-	j.Phase, j.Revision = PhaseAdmitted, revision
+	j.Phase, j.Revision, j.Sent = PhaseAdmitted, revision, sent
 	return nil
 }
 
-func (j *Journal) reopen(revision int64) error {
+func (j *Journal) reopen(revision int64, sent string) error {
 	if err := j.needs("be reopened", PhaseResuming); err != nil {
 		return err
 	}
-	j.Phase, j.Revision = PhaseAdmitted, revision
+	j.Phase, j.Revision, j.Sent = PhaseAdmitted, revision, sent
 	return nil
 }
 
@@ -353,7 +353,7 @@ func (j *Journal) timeOutWorkflow(at time.Time) error {
 	j.skipUnfinished(0)
 	reason := fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	o := &Outcome{Status: cronjob.RunFailed, At: at}
-	o.Summary = truncate(reason+"\n\n"+workflowSummary(j, cronjob.RunFailed), maxSummaryBytes)
+	o.Summary = truncate(cronjob.ReasonMessage(cronjob.ReasonTimeout, reason+"\n\n"+workflowSummary(j, cronjob.RunFailed)), maxSummaryBytes)
 	o.sumSteps(j.Steps)
 	j.Outcome, j.Phase = o, PhaseFinished
 	return nil

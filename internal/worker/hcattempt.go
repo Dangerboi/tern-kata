@@ -779,7 +779,7 @@ func (w *Worker) hcStop(ctx context.Context, j *Journal, reason string, now time
 	s := &HCSettlement{Status: cronjob.RunFailed}
 	switch reason {
 	case "timeout":
-		s.Summary, s.TimedOut = fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second), true
+		s.Summary, s.TimedOut = cronjob.ReasonMessage(cronjob.ReasonTimeout, fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)), true
 	case cronjob.ReasonAgentNotStarted:
 		s.Summary = cronjob.ReasonMessage(cronjob.ReasonAgentNotStarted, fmt.Sprintf("the agent showed no sign of work within %s of its terminal starting", hcStartupWait))
 	}

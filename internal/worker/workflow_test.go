@@ -1,19 +1,25 @@
 package worker_test
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
+	g "go.kenn.io/kata/pkg/client/generated"
 )
 
 // lines is a checkout file's lines, empty when it does not exist.
@@ -525,5 +531,102 @@ func TestAWorkflowRunPastItsExpiryStartsNoStepAfterARestart(t *testing.T) {
 				t.Fatal("a process was launched past the expiry")
 			}
 		})
+	}
+}
+
+// An argv step is one program and its arguments exactly as written: no shell reads them.
+func TestAnArgvStepRunsItsProgramWithItsArgumentsAsGiven(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a printf program")
+	}
+	h := newHarness(t)
+	_, job := h.workflowJob("exact", workertest.Step{Key: "say", Argv: []string{"printf", "%s|%s", "$HOME; echo x", "a b"}})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	if run := h.settled(uid); run.Status != "succeeded" {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.dirs.Runs(), uid, "steps", "1-1", "output.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(raw); got != "$HOME; echo x|a b" {
+		t.Fatalf("the step wrote %q, want its arguments untouched by any shell", got)
+	}
+}
+
+func TestAnArgvStepNeedsTheProjectsCommandsSwitch(t *testing.T) {
+	h := newHarness(t)
+	h.config = strings.Replace(h.config, "commands = true\n", "", 1)
+	if err := os.WriteFile(h.dirs.ConfigPath(), []byte(h.config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wf := h.kata.CreateWorkflow(t, h.proj, "plain", workertest.Step{Key: "build", Argv: []string{"true"}})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "plain job", Workflow: wf.UID, Checkout: "repo"})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	resp := h.ask(worker.Request{Op: "run", Job: job.UID})
+	if resp.OK || !strings.Contains(resp.Error, `step "build" is an argv step`) || !strings.Contains(resp.Error, "command or argv steps in worker.toml (commands = true)") {
+		t.Fatalf("ok=%v %q, want a refusal naming the commands switch", resp.OK, resp.Error)
+	}
+}
+
+// What the worker reports for a run is kata's structured summary: the trigger, and a record of each step.
+func TestAWorkflowRunIsReportedWithKatasStructuredSummary(t *testing.T) {
+	h := newHarness(t)
+	_, job := h.workflowJob("two", workertest.Step{Key: "a", Command: "true"}, workertest.Step{Key: "b", Command: "true", After: []string{"a"}})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	h.settled(uid)
+
+	resp, err := h.kata.Client.ShowCronRunWithResponse(context.Background(), &g.ShowCronRunRequestOptions{PathParams: &g.ShowCronRunPath{ProjectID: h.proj.ID, RunUID: uid}})
+	if err != nil || resp.JSON200 == nil {
+		t.Fatalf("reading the run: %v", err)
+	}
+	sum := resp.JSON200.Run.Summary
+	if sum.Trigger == nil || *sum.Trigger != "request" || len(sum.Steps) != 2 {
+		t.Fatalf("summary %+v, want trigger request and two steps", sum)
+	}
+	for _, s := range sum.Steps {
+		if s.Status != "succeeded" || s.Attempts == nil || *s.Attempts != 1 || s.ExitCode == nil || *s.ExitCode != 0 {
+			t.Errorf("step %+v, want succeeded in one attempt with exit 0", s)
+		}
+	}
+}
+
+// A daemon whose event log cannot hold structured summaries yet refuses them; the worker sends the same observation as v1.
+func TestAStructuredSummaryTheDaemonRefusesIsSentAgainAsVersionOne(t *testing.T) {
+	h := newHarness(t)
+	var refused atomic.Int32
+	h.kata.Intercept(func(r *http.Request) bool {
+		return r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/cron/runs/")
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(`"trigger"`)) {
+			refused.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"status":409,"error":{"code":"unsupported_event_features","message":"this project's events do not take structured summaries"}}`)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	_, job := h.workflowJob("plain", workertest.Step{Key: "a", Command: "true"})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	run := h.settled(uid)
+	if run.Status != "succeeded" || refused.Load() == 0 {
+		t.Fatalf("run %q (%q), daemon refused %d summaries; want the run saved after the refusal", run.Status, run.Summary, refused.Load())
+	}
+	resp, err := h.kata.Client.ShowCronRunWithResponse(context.Background(), &g.ShowCronRunRequestOptions{PathParams: &g.ShowCronRunPath{ProjectID: h.proj.ID, RunUID: uid}})
+	if err != nil || resp.JSON200 == nil {
+		t.Fatalf("reading the run: %v", err)
+	}
+	if sum := resp.JSON200.Run.Summary; sum.Trigger != nil || len(sum.Steps) != 0 {
+		t.Fatalf("summary %+v, want a version 1 summary with no structured members", sum)
 	}
 }

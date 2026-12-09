@@ -459,7 +459,7 @@ func TestHCANeedsHumanResultHoldsTheRunAndKeepsTheTerminal(t *testing.T) {
 	_, uid, addr := h.launched(0)
 	h.reported(addr)
 	h.report(uid, 1, "needs-human", "which of the two schemas do you want?")
-	h.settledAs(uid, "unknown", "reason: needs_human\nwhich of the two schemas")
+	h.settledAs(uid, "unknown", "reason: needs-human\nwhich of the two schemas")
 	if len(h.hc.removedAddresses()) != 0 {
 		t.Errorf("a held run's terminal was removed")
 	}
@@ -545,7 +545,7 @@ func TestHCATimeoutStopProvenFailsTheRunAsTimedOut(t *testing.T) {
 	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
 	h.pump(2 * time.Second) // the watch sees the work
 	h.clock.Advance(61 * time.Second)
-	h.settledAs(uid, "failed", "timed out after 1m0s")
+	h.settledAs(uid, "failed", "reason: timeout\ntimed out after 1m0s")
 	if got := h.hc.removedAddresses(); !slices.Equal(got, []string{addr}) {
 		t.Errorf("removed terminals %v", got)
 	}

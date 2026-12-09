@@ -24,12 +24,12 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 		t.Fatal("workerwidget.luau has no HOLD_WORDS table")
 	}
 	lua := map[string]string{}
-	for _, m := range regexp.MustCompile(`(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"`).FindAllSubmatch(table[1], -1) {
-		words, err := strconv.Unquote(`"` + string(m[2]) + `"`)
+	for _, m := range regexp.MustCompile(`(?:(\w+)|\["([^"]+)"\])\s*=\s*"((?:[^"\\]|\\.)*)"`).FindAllSubmatch(table[1], -1) {
+		words, err := strconv.Unquote(`"` + string(m[3]) + `"`)
 		if err != nil {
-			t.Fatalf("HOLD_WORDS %s: %v", m[1], err)
+			t.Fatalf("HOLD_WORDS %s%s: %v", m[1], m[2], err)
 		}
-		lua[string(m[1])] = words
+		lua[string(m[1])+string(m[2])] = words
 	}
 
 	for _, code := range holdCodes(t) {

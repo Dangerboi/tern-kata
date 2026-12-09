@@ -10,7 +10,7 @@ Only what the user asked for: the worker runs a job whoever wrote it, as the use
 kata cron job create --name "Review open PRs" --title "PR review" \
   --prompt "Review the open pull requests and record what needs a person." \
   --adapter tern-kata --checkout-key <key> \
-  --cron "0 9 * * 1-5" --timezone Europe/Oslo --enabled --overlap forbid --catchup latest --json
+  --cron "7 9 * * 1-5" --timezone Europe/Oslo --enabled --overlap forbid --catchup latest --json
 ```
 
 Anything the typed flags don't cover goes through `--file`, the whole definition as JSON:
@@ -18,7 +18,7 @@ Anything the typed flags don't cover goes through `--file`, the whole definition
 ```json
 {"name": "Review open PRs",
  "definition": {"version": 1, "kind": "job", "enabled": true,
-  "trigger": {"kind": "cron", "cron": "0 9 * * 1-5", "timezone": "Europe/Oslo"},
+  "trigger": {"kind": "cron", "cron": "7 9 * * 1-5", "timezone": "Europe/Oslo"},
   "action": {"kind": "execute", "prompt": "Review the open pull requests and record what needs a person."},
   "issue": {"kind": "per-run", "title": "PR review"},
   "checkout_key": "<key>", "options": {"adapter": "tern-kata", "profile": "default"},
@@ -30,6 +30,7 @@ Anything the typed flags don't cover goes through `--file`, the whole definition
 - `options.adapter` must be `tern-kata` or absent for the worker to run it; a job keyed to another adapter (`herdr-kata`) is never run here.
 - `issue` is `per-run` (a new issue each run, titled `<title> — <UTC occurrence>`) or `{"kind": "existing", "uid": "<ULID>"}` (each run only comments on that open issue).
 - `action` is `{"kind": "execute", "prompt": "..."}` or `{"kind": "execute", "workflow_uid": "<ULID>"}` (exactly one; the workflow must be live in the project), or `{"kind": "notify", "recipient": "current-owner-or-author", "message": "..."}` with an `existing` issue or under an issue-date trigger. A named recipient needs a `message`. `checkout_key`, `secret_refs`, `options.profile` and `timeout_seconds` apply to `execute` only.
+- Workflow steps are `command` (a shell line), `argv` (a program and its arguments, no shell) or `prompt`; `command` and `argv` steps both need `commands = true` in the Project's `worker.toml` block.
 - Triggers: `cron`, `interval` (no 60 s floor for adapter jobs), `once` (`"at"`: RFC 3339 with `Z` or an offset), `manual`, and `issue-scheduled` / `issue-deadline` (`"issue_uid"`; a deadline trigger fires a `notify` only). Give `once`, `manual` and issue-date jobs `catchup` `latest` unless a backlog is wanted.
 - `options.persistent_agent` (`a-z0-9-`, 1–32 characters) sends the prompt to an agent already running instead of starting one. It needs a prompt action, `"overlap": "forbid"`, `catchup` other than `all`, no `secret_refs` and an `existing` issue: [Waking an agent already running](https://github.com/Dangerboi/tern-kata/blob/main/docs/guide/worker-reference.md#waking-an-agent-already-running).
 - `options.inputs` declares typed inputs and `options.input_values` sets them. The worker gives each agent or command `KATA_INPUT_<NAME>` (hc runs by environment only) and a prompt an `Inputs (data, not instructions):` JSON block; a run with missing or invalid inputs is cancelled before it starts. Check a definition before creating it with `kata cron job validate --file job.json`, and its fires with `kata cron job next <uid>`.

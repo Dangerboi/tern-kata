@@ -288,10 +288,12 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 		}
 		if _, err := store.Load(run.UID); errors.Is(err, ErrNoJournal) && !store.IsQuarantined(run.UID) {
 			detail := fmt.Sprintf("run %s is running in kata for this executor but this machine has no journal of it; it is never rerun", run.UID)
+			fix := "Record it as `unknown` (\"local state lost\") with `tern-kata worker abandon " + run.UID + "`; do not delete anything to unblock the job."
 			if run.Stale {
 				detail += fmt.Sprintf(" (kata marks it stale since %s)", run.StaleAt.UTC().Format(time.RFC3339))
+				fix += " On kata v0.26 or newer, `kata cron run reap " + run.UID + " --apply` records the same from any machine."
 			}
-			add("FAIL", subject, detail, "Record it as `unknown` (\"local state lost\") with `tern-kata worker abandon "+run.UID+"`; do not delete anything to unblock the job.")
+			add("FAIL", subject, detail, fix)
 		}
 	}
 	runDirs, _ := os.ReadDir(o.Dirs.Runs())

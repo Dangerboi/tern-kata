@@ -418,6 +418,75 @@ type Observation struct {
 	// session the worker cannot name; both go to a daemon that records them (cron_run_sessions_v1).
 	Sessions           []cronjob.RunSession
 	SessionsIncomplete bool
+	// V2 is kata's structured summary members (cron_run_summary_v2); nil sends a v1 summary.
+	V2 *SummaryV2
+}
+
+// SummaryV2 is the structured part of a run summary. A member left empty is not sent.
+type SummaryV2 struct {
+	Reason, Trigger string
+	Steps           []SummaryStep
+	Usage           *SummaryUsage
+}
+
+type SummaryStep struct {
+	Key, Status, Reason, Message string
+	Attempts                     int
+	ExitCode                     *int
+	StartedAt, EndedAt           time.Time
+}
+
+// SummaryUsage is a run's model and its cost in millionths of a US dollar; nil CostMicros is an unknown cost.
+type SummaryUsage struct {
+	Model      string
+	CostMicros *int64
+}
+
+// codeUnsupportedEventFeatures is the code of kata's refusal of a summary member the Project's event log cannot hold yet.
+const codeUnsupportedEventFeatures = "unsupported_event_features"
+
+// summaryWire is v2's members in the generated client's types.
+func summaryWire(v *SummaryV2, body *g.Summary) {
+	if v.Reason != "" {
+		body.Reason = &v.Reason
+	}
+	if v.Trigger != "" {
+		body.Trigger = &v.Trigger
+	}
+	for _, s := range v.Steps {
+		step := g.SummaryStep{Key: s.Key, Status: s.Status}
+		if s.Attempts > 0 {
+			attempts := int64(s.Attempts)
+			step.Attempts = &attempts
+		}
+		if s.ExitCode != nil {
+			code := int32(*s.ExitCode) //nolint:gosec // G115: a process exit code
+			step.ExitCode = &code
+		}
+		if !s.StartedAt.IsZero() {
+			at := s.StartedAt.UTC().Format(time.RFC3339Nano)
+			step.StartedAt = &at
+		}
+		if !s.EndedAt.IsZero() {
+			at := s.EndedAt.UTC().Format(time.RFC3339Nano)
+			step.EndedAt = &at
+		}
+		if s.Message != "" {
+			step.Message = &s.Message
+		}
+		if s.Reason != "" {
+			step.Reason = &s.Reason
+		}
+		body.Steps = append(body.Steps, step)
+	}
+	if u := v.Usage; u != nil {
+		usage := &g.SummaryUsage{Model: u.Model, CostMicros: u.CostMicros}
+		if u.CostMicros != nil {
+			currency := summaryCurrency
+			usage.Currency = &currency
+		}
+		body.Usage = usage
+	}
 }
 
 // maxRunSessions is how many sessions kata takes in one Run summary.
@@ -432,6 +501,9 @@ func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cro
 		EndedAt: o.EndedAt, ExpectedRevision: o.ExpectedRevision,
 	}
 	body.Summary.Sessions, body.Summary.SessionsIncomplete = sessionsWire(o.Sessions, o.SessionsIncomplete)
+	if o.V2 != nil {
+		summaryWire(o.V2, &body.Summary)
+	}
 	if !o.StartedAt.IsZero() { // a skipped Run never started
 		body.StartedAt = &o.StartedAt
 	}
@@ -445,7 +517,13 @@ func (k *Kata) Observe(ctx context.Context, projectID int64, o Observation) (cro
 		return k.c.ObserveCronRunWithResponse(ctx, &g.ObserveCronRunRequestOptions{PathParams: &g.ObserveCronRunPath{ProjectID: projectID, RunUID: o.RunUID}, Body: body})
 	})
 	if err != nil {
-		return cronjob.Run{}, apiError(err)
+		err = apiError(err)
+		// A Project whose event log does not take structured summaries yet refuses them; the same observation goes out as v1.
+		if apiErr, ok := errors.AsType[*APIError](err); ok && o.V2 != nil && apiErr.Code == codeUnsupportedEventFeatures {
+			o.V2 = nil
+			return k.Observe(ctx, projectID, o)
+		}
+		return cronjob.Run{}, err
 	}
 	return cronjobclient.Run(r.JSON200.Run), nil
 }

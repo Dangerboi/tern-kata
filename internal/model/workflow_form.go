@@ -38,7 +38,8 @@ const (
 	WorkflowFieldRetries Field = "retries"
 )
 
-// WorkflowStepForm is one step as the card holds it. Body is the command of a command step and the prompt of a prompt step, so
+// WorkflowStepForm is one step as the card holds it. Body is the command of a command step, the argv of an argv step as a
+// JSON array of strings, and the prompt of a prompt step, so
 // changing the kind keeps the text. After and Retries are the text typed: after is a comma separated list of step names.
 type WorkflowStepForm struct {
 	Key     string
@@ -70,8 +71,13 @@ func newWorkflowForm(w Workflow) WorkflowForm {
 	f := WorkflowForm{Field: WorkflowFieldName, Name: w.Name, About: w.About, Input: w.Input, Options: w.Options, Steps: make([]WorkflowStepForm, len(w.Steps))}
 	for i, s := range w.Steps {
 		body := s.Command
-		if s.Kind == cronjob.StepPrompt {
+		switch s.Kind {
+		case cronjob.StepPrompt:
 			body = s.Prompt
+		case cronjob.StepArgv:
+			// A slice of strings always encodes.
+			encoded, _ := json.Marshal(s.Argv)
+			body = string(encoded)
 		}
 		step := WorkflowStepForm{Key: s.Key, Kind: s.Kind, Body: NewTextEditor(normalizeLineBreaks(body)), After: strings.Join(s.After, ", "), Options: s.Options}
 		if s.Retries > 0 {
@@ -144,9 +150,14 @@ func (f WorkflowForm) workflow() (Workflow, error) {
 	var problem error
 	for i, s := range f.Steps {
 		step := WorkflowStep{Key: s.Key, Kind: s.Kind, After: afterList(s.After), Options: s.Options}
-		if s.Kind == cronjob.StepPrompt {
+		switch s.Kind {
+		case cronjob.StepPrompt:
 			step.Prompt = s.Body.Text
-		} else {
+		case cronjob.StepArgv:
+			if err := json.Unmarshal([]byte(s.Body.Text), &step.Argv); err != nil && problem == nil {
+				problem = fmt.Errorf("step %d: argv must be a JSON array of strings, such as [\"go\", \"test\", \"./...\"].", i+1)
+			}
+		default:
 			step.Command = s.Body.Text
 		}
 		if text := strings.TrimSpace(s.Retries); text != "" {
@@ -319,7 +330,7 @@ var workflowStepField = formField[WorkflowCard]{name: WorkflowFieldStep,
 }
 
 // workflowKinds are the kinds of a step in the order the kind choice shows them.
-var workflowKinds = []cronjob.StepKind{cronjob.StepCommand, cronjob.StepPrompt}
+var workflowKinds = []cronjob.StepKind{cronjob.StepCommand, cronjob.StepArgv, cronjob.StepPrompt}
 
 var workflowKindField = formField[WorkflowCard]{name: WorkflowFieldKind,
 	step: func(_ *Model, c *WorkflowCard, back bool) {
@@ -355,7 +366,7 @@ func workflowChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 		labels := f.StepLabels()
 		return newChoices(segmentedOrSelect(len(labels)), labels, max(0, min(f.At, len(labels)-1))), true
 	case WorkflowFieldKind:
-		return newChoices(ControlTabs, []string{"Command", "Prompt"}, kindIndex(f.Step().Kind)), true
+		return newChoices(ControlTabs, []string{"Command", "Argv", "Prompt"}, kindIndex(f.Step().Kind)), true
 	}
 	return ChoiceSet{}, false
 }
@@ -412,7 +423,7 @@ func decodeWorkflowText(text string) (Workflow, error) {
 	}
 	w := Workflow{Name: file.Name, About: file.Definition.About, Input: file.Definition.Input, Options: file.Definition.Options, Steps: make([]WorkflowStep, len(file.Definition.Steps))}
 	for i, s := range file.Definition.Steps {
-		w.Steps[i] = WorkflowStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Prompt: s.Prompt, After: s.After, Options: s.Options}
+		w.Steps[i] = WorkflowStep{Key: s.Key, Kind: s.Kind, Command: s.Command, Argv: s.Argv, Prompt: s.Prompt, After: s.After, Options: s.Options}
 		if s.Retries != nil {
 			w.Steps[i].Retries = int(*s.Retries)
 		}

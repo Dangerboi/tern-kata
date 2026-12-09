@@ -222,7 +222,7 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 			note.NoReport = note.Policy
 			aside = append(aside, note)
 			if schedulable(job) && !note.NoReport && (wfErr == nil || errors.Is(wfErr, ErrNotFound)) {
-				u := unsupportedJob{job: job, why: why}
+				u := unsupportedJob{job: job, why: why, code: unsupportedCode(wf)}
 				if wf != nil && !wf.Deleted {
 					u.workflowUID, u.wfEvent = wf.UID, wf.DefinitionEventUID
 				}
@@ -328,4 +328,15 @@ func (c Config) timeoutFor(d cronjob.Definition) time.Duration {
 		return time.Duration(d.TimeoutSeconds) * time.Second
 	}
 	return c.defaultTimeout()
+}
+
+// unsupportedCode is the reason a set-aside job's report leads with: kata's unsupported_step for a workflow whose step kind
+// this worker does not know, else unsupported.
+func unsupportedCode(wf *Workflow) string {
+	if wf != nil {
+		if p := cronjob.ValidateWorkflow(wf.WorkflowDefinition); p != nil && p.Rule == cronjob.RuleKind {
+			return cronjob.ReasonUnsupportedStep
+		}
+	}
+	return cronjob.ReasonUnsupported
 }

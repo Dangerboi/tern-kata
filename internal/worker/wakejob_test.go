@@ -370,7 +370,7 @@ func TestWakeHCAnAgentThatAsksForAPersonHoldsTheRun(t *testing.T) {
 	h.eventually("the delivery to be saved", func() bool { return h.hasDelivered(uid) })
 	h.wakeReport(uid, "needs-human", "which branch?")
 	h.agentIdle(addr)
-	h.settledAs(uid, "unknown", "reason: needs_human")
+	h.settledAs(uid, "unknown", "reason: needs-human")
 	h.untouched(addr)
 }
 

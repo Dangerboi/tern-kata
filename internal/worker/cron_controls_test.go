@@ -437,6 +437,23 @@ func TestEditingAJobBetweenTheStepsOfARunDoesNotCancelItAndLaterStepsKeepTheirIn
 	}
 }
 
+func TestAnArgvStepSeesTheJobsInputsInItsEnvironment(t *testing.T) {
+	h := newHarness(t)
+	wf := h.kata.CreateWorkflowWithOptions(t, h.proj, "argv input", map[string]any{"inputs": map[string]any{"target": map[string]any{"type": "string", "required": true}}},
+		workertest.Step{Key: "use", Argv: []string{"sh", "-c", `printf %s "$KATA_INPUT_TARGET" > got.txt`}},
+	)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "argv", Workflow: wf.UID, Checkout: "repo", InputValues: map[string]any{"target": "x"}})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	if run := h.settled(uid); run.Status != cronjob.RunSucceeded {
+		t.Fatalf("run %q %q, want succeeded", run.Status, run.Summary)
+	}
+	if got := h.lines("got.txt"); strings.Join(got, "") != "x" {
+		t.Fatalf("the argv step saw %q, want its input x", got)
+	}
+}
+
 func TestARestartedWorkflowRunWhoseInputsKataNoLongerAnswersFailsItsNextStepWithTheReason(t *testing.T) {
 	h := newHarness(t)
 	wf := h.kata.CreateWorkflowWithOptions(t, h.proj, "pipeline", map[string]any{"inputs": map[string]any{"target": map[string]any{"type": "string", "required": true}}},

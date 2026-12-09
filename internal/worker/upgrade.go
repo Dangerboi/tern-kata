@@ -66,7 +66,7 @@ func projectNeeds(ctx context.Context, k *Kata, p Project) (jobNeeds, error) {
 			continue
 		}
 		for _, s := range wf.Steps {
-			if s.Kind == cronjob.StepCommand {
+			if s.Kind.RunsProgram() {
 				needs.commands = true
 			}
 		}

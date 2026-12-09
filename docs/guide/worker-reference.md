@@ -365,7 +365,7 @@ A `succeeded` or `failed` result records the run so; the worker then interrupts,
 
 | Reason | What happened |
 |---|---|
-| `needs_human` | the agent reported `needs-human`; the summary says what it needs |
+| `needs-human` | the agent reported `needs-human`; the summary says what it needs |
 | `no_result` | an agent hc follows ended a turn and wrote no result within 10 seconds |
 | `no_activity` | an agent hc follows sat idle on turn 0 for 5 minutes |
 | `agent_error` | hc reports the agent in an error state |
@@ -375,7 +375,7 @@ A `succeeded` or `failed` result records the run so; the worker then interrupts,
 | `launch_unproven` | the launch's terminal cannot be found and the hc server is no longer the one asked |
 | `timeout` | a timeout, abandon or startup stop could not prove the terminal finished, the agent reported while it was being stopped, or the run's timeout passed while a launch was unconfirmed |
 
-The Runs Page and the worker widget show them as Needs a person, No result from the agent, No activity, Agent error, Agent lost, Terminal changed, Launch ambiguous, Launch not confirmed and Timeout not confirmed.
+The Runs Page and the worker widget show them as Needs a person, No result from the agent, No activity, Agent error, Agent lost, Terminal changed, Launch ambiguous, Launch not confirmed and Timed out.
 
 A held hc run keeps its terminal, and its slot while the terminal is live or cannot be checked. Resume and abandon are refused until the terminal has finished or is gone: the worker never stops it for you, so finish it or `hc kill` it first. A resume starts a new terminal with the resume prompt; there is no agent session to continue.
 
@@ -433,7 +433,7 @@ with `failed` or `needs-human` in place of `succeeded`. The worker takes only a 
 | Reason | What happened |
 |---|---|
 | `wake_uncertain` | the send failed in a way that may have reached the agent, or the worker stopped while sending |
-| `needs_human` | the agent reported `needs-human` |
+| `needs-human` | the agent reported `needs-human` |
 | `no_result` | the hc agent finished its turn and wrote no result within 10 seconds |
 | `agent_error` | hc reports the agent in an error state |
 | `timeout` | the run's timeout passed after the prompt was delivered; the agent is left running |

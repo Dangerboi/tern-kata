@@ -449,7 +449,7 @@ func TestARunThatExceedsItsTimeoutIsStoppedAndFailed(t *testing.T) {
 	})
 	h.clock.Advance(61 * time.Second)
 	run := h.settled(uid)
-	if run.Status != "failed" || !strings.HasPrefix(run.Summary, "timed out after 1m0s") {
+	if run.Status != "failed" || !strings.HasPrefix(run.Summary, "reason: timeout\ntimed out after 1m0s") {
 		t.Fatalf("run is %q: %q", run.Status, run.Summary)
 	}
 }

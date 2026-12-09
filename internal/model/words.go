@@ -58,10 +58,16 @@ func HoldWords(code string) string {
 		return "Agent error"
 	case "launch_ambiguous":
 		return "Launch ambiguous"
-	case "needs_human":
+	case "needs_human", "needs-human":
 		return "Needs a person"
 	case "timeout":
-		return "Timeout not confirmed"
+		return "Timed out"
+	case "failed":
+		return "Failed"
+	case "paused_passed_over":
+		return "Passed over while paused"
+	case "unsupported_step":
+		return "Unsupported step"
 	case "wake_uncertain":
 		return "Wake not confirmed"
 	case "not_delivered":

@@ -241,6 +241,8 @@ type unsupportedJob struct {
 	job                  cronjob.Job
 	workflowUID, wfEvent string
 	why                  string
+	// code is the reason the report leads with: unsupported, or unsupported_step for an unknown step kind.
+	code string
 }
 
 // reportUnsupported saves the unsupported report of a job set aside, once per job version, workflow version and
@@ -253,7 +255,7 @@ func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
 		RunUID: RunUID(u.job.UID, "unsupported:"+name, now), JobUID: u.job.UID, DefinitionEventUID: u.job.DefinitionEventUID,
 		WorkflowUID: u.workflowUID, WorkflowDefinitionEventUID: u.wfEvent, OccurrenceKey: "unsupported:" + u.job.DefinitionEventUID,
 		Executor: w.opt.Config.Executor, Actor: ps.actor, Status: cronjob.RunFailed,
-		Message: truncate(cronjob.ReasonMessage(cronjob.ReasonUnsupported, why), maxReportReasonBytes), StartedAt: now, EndedAt: &now,
+		Message: truncate(cronjob.ReasonMessage(u.code, why), maxReportReasonBytes), StartedAt: now, EndedAt: &now,
 	}
 	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Observation: obs, CreatedAt: now})
 	switch {
@@ -454,6 +456,9 @@ var errReportResync = errors.New("the report's revision was read again")
 func (w *Worker) sendReport(ctx context.Context, ps *projectState, r *report) error {
 	obs := r.Observation
 	obs.ExpectedRevision = r.Revision
+	if code, _ := cronjob.ReadReason(obs.Message); code != "" && w.hasFeature(ps, featureRunSummaryV2) {
+		obs.V2 = &SummaryV2{Reason: code}
+	}
 	run, err := w.opt.Kata.Observe(ctx, ps.project.ID, obs)
 	if err == nil {
 		if r.Kind == reportSkipped {

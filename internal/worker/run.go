@@ -233,7 +233,7 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 	case err != nil:
 		return err
 	}
-	_, err = w.store.Update(j.RunUID, "admitted", func(j *Journal) error { return j.admit(run.Revision) })
+	_, err = w.store.Update(j.RunUID, "admitted", func(j *Journal) error { return j.admit(run.Revision, obs.Message) })
 	return err
 }
 
@@ -248,8 +248,13 @@ func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message strin
 	if j.Workflow != nil {
 		o.WorkflowUID, o.WorkflowDefinitionEventUID = j.Workflow.UID, j.Workflow.EventUID
 	}
-	if ps := w.projectNamed(j.ProjectName); ps != nil && w.hasFeature(ps, featureRunSessions) {
-		o.Sessions, o.SessionsIncomplete = sessionsOf(j)
+	if ps := w.projectNamed(j.ProjectName); ps != nil {
+		if w.hasFeature(ps, featureRunSessions) {
+			o.Sessions, o.SessionsIncomplete = sessionsOf(j)
+		}
+		if w.hasFeature(ps, featureRunSummaryV2) {
+			o.V2 = summaryV2(j, status, message)
+		}
 	}
 	return o
 }
@@ -791,6 +796,9 @@ func classify(j *Journal) *Outcome {
 			o.Summary += "\n\n" + final
 		}
 	}
+	if e.TimedOut {
+		o.Summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, o.Summary)
+	}
 	o.Summary = truncate(o.Summary, maxSummaryBytes)
 	return o
 }
@@ -960,7 +968,7 @@ func quietSuccess(j *Journal) bool {
 	}
 	for i, s := range j.Workflow.Steps {
 		step := j.Steps[i]
-		if s.Kind != cronjob.StepCommand || step.State != StepSucceeded || step.Exit == nil || step.Exit.Code != 0 {
+		if !s.Kind.RunsProgram() || step.State != StepSucceeded || step.Exit == nil || step.Exit.Code != 0 {
 			return false
 		}
 	}
@@ -1034,7 +1042,8 @@ func (w *Worker) resolveRecipient(ctx context.Context, j *Journal, i int) (*Jour
 // send delivers one intent and returns the Run revision kata stored when it was a final observation. A final
 // observation that finds kata holding a different revision is never sent over it: the journal's revision is the one
 // the worker last wrote, and anything newer is somebody else's observation (ADR-0006). It counts as delivered only
-// when the stored run already says what the worker means to.
+// when the stored run already says what the worker means to. The one revision it is sent over is kata's reap of the
+// worker's own running observation.
 func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error) {
 	switch it.Kind {
 	case IntentComment:
@@ -1066,6 +1075,16 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 	}
 	if current.Status == j.Outcome.Status && current.Summary == j.Outcome.Summary {
 		return current.Revision, nil
+	}
+	// kata's reap (v0.26) marks a stale running run unknown and keeps its summary; the run is still this worker's to settle,
+	// so the final observation goes out at kata's revision. Anything else stays someone else's observation (ADR-0006).
+	if current.Status == cronjob.RunUnknown && j.Sent != "" && current.Summary == j.Sent && current.Revision > j.Revision {
+		obs.ExpectedRevision = current.Revision
+		stored, err := w.opt.Kata.Observe(ctx, j.ProjectID, obs)
+		if !errors.Is(err, ErrConflict) {
+			return stored.Revision, err
+		}
+		return 0, &inspectError{fmt.Sprintf("kata changed run %s again while the worker reported it after a reap", j.RunUID)}
 	}
 	return 0, &inspectError{fmt.Sprintf("kata holds this run as %s at revision %d, not at the revision %d this worker last wrote; the final %s observation was not sent over it", current.Status, current.Revision, j.Revision, j.Outcome.Status)}
 }
