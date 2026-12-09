@@ -10,7 +10,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Workflow card's step Kind has an **Argv** choice beside Command and Prompt; its text is a JSON array of strings, the program and its arguments, and the Workflow Page shows it the same way.
 - On kata v0.26 and newer, a run's detail on the Runs Page shows what triggered it, each step with its status, attempts, exit code and reason, the model, cost and cache tokens it used, and its log reference; a run without structured members shows its trigger derived from its occurrence, marked "(derived)".
-- `Shift+X` on the Runs Page asks kata to mark the selected stale running run unknown (kata's reap), on kata v0.26 and newer; the worker that held the run then settles it, or any machine can.
+- `Shift+X` on the Runs Page asks kata to mark the selected stale running run unknown (kata's reap), on kata v0.26 and newer; the reap can be done from any machine, and the worker that held the run settles it with its real result.
 - A job's detail and a Workflow's card say who last edited them ("Updated 2 hours ago · Alex"; "edited by Alex" when it differs from the author), on kata v0.26 and newer.
 
 #### Jobs and worker

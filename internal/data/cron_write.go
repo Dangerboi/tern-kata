@@ -295,15 +295,28 @@ func (c *Client) RequestJobRun(ctx context.Context, cmd model.RequestJobRun) (mo
 }
 
 // ReapRun asks kata to mark a stale running run unknown. kata refuses a run that is not stale or changed since the Pane read it.
+// The refusals that tell a person to force the reap are worded without that hint: the Pane never forces.
 func (c *Client) ReapRun(ctx context.Context, cmd model.ReapRun) (model.RunReaped, error) {
-	_, err := c.ReapCronRunWithResponse(ctx, &g.ReapCronRunRequestOptions{
+	response, err := c.ReapCronRunWithResponse(ctx, &g.ReapCronRunRequestOptions{
 		PathParams: &g.ReapCronRunPath{ProjectID: cmd.ProjectID, RunUID: cmd.RunUID},
 		Body:       &g.ReapCronRunBody{Actor: &cmd.Actor, ExpectedRevision: cmd.ExpectedRevision},
 	})
 	if err != nil {
+		switch daemonCode(err) {
+		case "cron_run_not_stale":
+			return model.RunReaped{}, errors.New("kata does not mark the run stale yet")
+		case "cron_run_unevaluated":
+			return model.RunReaped{}, errors.New("kata cannot tell yet whether the run is stale")
+		}
 		return model.RunReaped{}, daemonError(err)
 	}
-	return model.RunReaped{}, nil
+	wire := response.JSON200.Run
+	names, err := c.oneRunNames(ctx, cmd.ProjectID, wire)
+	if err != nil {
+		return model.RunReaped{}, err
+	}
+	run := names.translate(wire)
+	return model.RunReaped{Run: &run}, nil
 }
 
 // RequestRunCancel asks kata to cancel a running run, which the worker that holds it ends.

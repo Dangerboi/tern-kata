@@ -375,7 +375,12 @@ func (m Model) RunFacts(now time.Time) []RunFact {
 	state, rest := m.localFacts(*run)
 	facts = append(facts, state...)
 	add("Summary", summary)
+	// A run of this machine lists its steps from the worker's own detail below; kata's rows would show each step twice.
+	workerSteps := slices.ContainsFunc(rest, func(f RunFact) bool { return strings.HasPrefix(f.Label, "Step ") })
 	for _, step := range run.Steps {
+		if workerSteps {
+			break
+		}
 		facts = append(facts, RunFact{Label: "Step " + step.Key, Value: step.Status, Detail: stepDetail(step)})
 	}
 	if u := run.Usage; u != nil {

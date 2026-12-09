@@ -44,7 +44,7 @@ bdr_drag "$(bdr_card 1 "$bdr_first")" "$(bdr_lane 2)" top
 expect_tree "$(bdr_card 1 "$bdr_first")" '.ok and .count == 1'
 expect_tree "$(bdr_card 2 "$bdr_first")" '.ok and .count == 0'
 
-# A drop on Done (the last column) opens the Close card; Escape leaves the Issue open.
+# A drop on Closed (the last column) opens the Close card; Escape leaves the Issue open.
 bdr_drag "$(bdr_card 1 "$bdr_first")" "$(bdr_lane 3)" top
 expect_tree "[data-id='layer.close']" '.ok and .count == 1'
 ctl key Escape

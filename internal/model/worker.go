@@ -222,7 +222,11 @@ type ReapRun struct {
 func (ReapRun) cmd() {}
 
 // RunReaped answers ReapRun.
-type RunReaped struct{ Err error }
+// Run is kata's answer: the run as it stands after the reap.
+type RunReaped struct {
+	Run *Run
+	Err error
+}
 
 func (RunReaped) msg() {}
 
@@ -612,18 +616,29 @@ func reapRun(m Model) (Model, []Cmd) {
 		return m.fail(Refused("reap", "the run", "it is not running")), nil
 	case !run.Stale:
 		return m.fail(Refused("reap", "the run", "kata does not mark it stale")), nil
-	case DaemonOlderThan(m.Daemon.Version, reapFloor):
+	case kataversion.Base(m.Daemon.Version) == "" || DaemonOlderThan(m.Daemon.Version, reapFloor):
 		return m.fail(Refused("reap", "the run", "this needs kata v0.26 or newer")), nil
 	}
 	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor}}
 }
 
 func runReaped(m Model, msg RunReaped) (Model, []Cmd) {
+	// Reaped or refused, the Pane's revision of the run is out of date: read the Runs again, keeping the older pages.
+	m.Runs.refresh, m.Runs.stale = true, true
 	if msg.Err != nil {
-		return m.fail(Cannot("reap", "the run", msg.Err)), nil
+		m = m.fail(Cannot("reap", "the run", msg.Err))
+		m, cmd := m.askWorker(0)
+		return m, []Cmd{cmd}
 	}
 	m = m.say("Marked the run unknown.")
-	m.Runs.stale = true
+	if msg.Run != nil {
+		if i := slices.IndexFunc(m.Runs.Runs, func(r Run) bool { return r.UID == msg.Run.UID }); i >= 0 {
+			runs := slices.Clone(m.Runs.Runs)
+			runs[i] = *msg.Run
+			m.Runs.Runs = runs
+		}
+		m = m.settleRunSelection()
+	}
 	m, cmd := m.askWorker(0)
 	return m, []Cmd{cmd}
 }

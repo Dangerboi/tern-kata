@@ -310,4 +310,7 @@ func TestGatewayReadsAStructuredSummaryAndRefusesToReapARunThatIsNotStale(t *tes
 	if reaped.Err == nil {
 		t.Fatalf("kata reaped a run that is not stale")
 	}
+	if msg := reaped.Err.Error(); strings.Contains(msg, "force") || !strings.Contains(msg, "stale") {
+		t.Errorf("refusal %q, want the Pane's words for a run that is not stale, with no hint to force", msg)
+	}
 }

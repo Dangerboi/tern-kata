@@ -522,4 +522,8 @@ func TestAWorkflowNamesWhoEditedItOnlyWhenThatIsNotItsAuthor(t *testing.T) {
 	if drawn := screen(t, opened); !strings.Contains(drawn, "Created by dana") || strings.Contains(drawn, "edited by") {
 		t.Errorf("a workflow edited by its author draws an edited-by line")
 	}
+	// No author at all: the editor is still named.
+	anon := reviewFlow()
+	anon.Author, anon.UpdatedBy = "", "lee"
+	mustShow(t, step(t, workflowsPane(t, 160, anon), key("enter")).State, "a workflow with no author", "Edited by lee")
 }

@@ -1,0 +1,143 @@
+package model_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	"github.com/Dangerboi/tern-kata/internal/model"
+)
+
+func reapPane(t *testing.T, runs ...model.Run) model.Model {
+	t.Helper()
+	m := runsPageInTimeline(t, nil, runs...)
+	m.Runs.Timeline = false
+	m.Runs.Selected = "old"
+	m.Daemon.Version = "v0.26.0"
+	return m
+}
+
+func staleOld() model.Run {
+	r := runningStaleRun(true)
+	r.UID = "old"
+	return r
+}
+
+func newerRun() model.Run {
+	return model.Run{Run: cronjob.Run{UID: "new", Status: cronjob.RunSucceeded, UpdatedAt: timelineEpoch.Add(time.Hour)}}
+}
+
+// loadRunsOf is the Runs read among the commands, if any.
+func loadRunsOf(cmds []model.Cmd) (model.LoadRuns, bool) {
+	for _, c := range cmds {
+		if load, ok := c.(model.LoadRuns); ok {
+			return load, true
+		}
+	}
+	return model.LoadRuns{}, false
+}
+
+func TestAReapedRunStaysSelectedAndShowsUnknownWhileTheNewestPageIsReadAgain(t *testing.T) {
+	m := reapPane(t, newerRun(), staleOld())
+	after := staleOld()
+	after.Status, after.Revision = cronjob.RunUnknown, 5
+	m, cmds := model.Update(m, model.RunReaped{Run: &after})
+	got := m.SelectedRun()
+	if got == nil || got.UID != "old" || got.Status != cronjob.RunUnknown || got.Revision != 5 {
+		t.Fatalf("selected run after the reap: %+v", got)
+	}
+	if !strings.Contains(m.Notice, "Marked the run unknown") {
+		t.Errorf("notice %q", m.Notice)
+	}
+	if !slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.LoadWorker); return ok }) {
+		t.Fatalf("commands %#v, want the worker asked", cmds)
+	}
+	read, ok := loadRunsOf(cmds)
+	if !ok || !read.Refresh {
+		t.Fatalf("commands %#v, want a Runs read that keeps the older pages", cmds)
+	}
+	// The newest-page read that follows keeps the older page: the reaped run is still listed.
+	m, _ = model.Update(m, model.RunsLoaded{Request: read.Request, Refresh: true, Runs: []model.Run{newerRun()}})
+	if got := m.SelectedRun(); got == nil || got.Status != cronjob.RunUnknown {
+		t.Errorf("after the refresh the selected run is %+v", got)
+	}
+}
+
+func TestAFailedReapReadsTheRunsAgainSoTheNextOneSendsTheCurrentRevision(t *testing.T) {
+	m := reapPane(t, newerRun(), staleOld())
+	m, cmds := model.Update(m, model.RunReaped{Err: errors.New("revision moved")})
+	if !strings.Contains(m.Notice, "revision moved") {
+		t.Fatalf("notice %q", m.Notice)
+	}
+	if read, ok := loadRunsOf(cmds); !ok || !read.Refresh {
+		t.Errorf("commands %#v, want the Runs read again", cmds)
+	}
+}
+
+func TestShiftXNeedsAKnownKataVersion(t *testing.T) {
+	m := reapPane(t, staleOld())
+	m.Daemon.Version = ""
+	m, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+	if len(cmds) != 0 || !strings.Contains(m.Notice, "this needs kata v0.26 or newer") {
+		t.Errorf("commands %#v notice %q", cmds, m.Notice)
+	}
+}
+
+func TestShiftXWorksFromTheRunInspectorAndIsOnTheFooterAndHelpSheet(t *testing.T) {
+	m := reapPane(t, staleOld())
+	m.Focus = model.ColumnDetail
+	_, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+	if len(cmds) != 1 {
+		t.Fatalf("commands %#v, want one ReapRun", cmds)
+	}
+	if _, ok := cmds[0].(model.ReapRun); !ok {
+		t.Errorf("command %#v", cmds[0])
+	}
+	for _, mode := range []model.Mode{model.ModeRuns, model.ModeRunInspector} {
+		b, ok := model.LookupBindingForMode("shift+x", mode)
+		if !ok || !b.ShowInFooter || b.Help != "reap" {
+			t.Errorf("mode %v: binding %+v", mode, b)
+		}
+	}
+	var all strings.Builder
+	for _, g := range model.HelpSheet() {
+		for _, l := range g.Lines {
+			all.WriteString(l.Text + "|" + strings.Join(l.Keys, ",") + "\n")
+		}
+	}
+	if !strings.Contains(all.String(), "Mark a stale run unknown|⇧X") {
+		t.Errorf("help sheet lacks the reap line:\n%s", all.String())
+	}
+}
+
+func TestARunOfThisMachineListsEachStepOnce(t *testing.T) {
+	run := model.Run{Run: cronjob.Run{
+		UID: "w", Status: cronjob.RunRunning, ExecutorLabel: "box", UpdatedAt: timelineEpoch,
+		Steps: []cronjob.RunStep{{Key: "build", Status: "running"}},
+	}}
+	m := selectedRunPane(t, run)
+	m.Worker.Running, m.Worker.Executor = true, "box"
+	m.Worker.Detail = &model.LocalRunDetail{LocalRun: model.LocalRun{UID: "w", State: "running"}, Steps: []model.LocalStep{{Index: 1, Kind: "command", State: "running"}}}
+	steps := 0
+	for _, f := range m.RunFacts(timelineEpoch) {
+		if strings.HasPrefix(f.Label, "Step ") {
+			steps++
+		}
+	}
+	if steps != 1 {
+		t.Errorf("%d step rows, want the worker's alone", steps)
+	}
+}
+
+func TestTheCloseReasonIsATabRowOnlyWhereTheFiveLabelsFit(t *testing.T) {
+	for cols, want := range map[int]model.Control{62: model.ControlTabs, 61: model.ControlSelect} {
+		m := model.Model{Cols: cols}
+		set, ok := m.CardChoices(model.CardClose, model.CloseReason)
+		if !ok || set.Control != want {
+			t.Errorf("%d columns: control %v, want %v", cols, set.Control, want)
+		}
+	}
+}

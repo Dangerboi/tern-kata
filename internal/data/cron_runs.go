@@ -82,13 +82,19 @@ func (c *Client) ShowRun(ctx context.Context, cmd model.ShowRun) (model.RunShown
 		return model.RunShown{}, daemonError(err)
 	}
 	wire := response.JSON200.Run
-	var names runNames
-	if c.runsCarryNames() {
-		names = c.pageIssues(ctx, []g.CronRun{wire})
-	} else if names, err = c.readOneRunNames(ctx, cmd.ProjectID, wire); err != nil {
+	names, err := c.oneRunNames(ctx, cmd.ProjectID, wire)
+	if err != nil {
 		return model.RunShown{}, err
 	}
 	return model.RunShown{UID: cmd.UID, Run: names.translate(wire)}, nil
+}
+
+// oneRunNames resolves the names of one Run read on its own, as the page reads do for a list.
+func (c *Client) oneRunNames(ctx context.Context, projectID int64, wire g.CronRun) (runNames, error) {
+	if c.runsCarryNames() {
+		return c.pageIssues(ctx, []g.CronRun{wire}), nil
+	}
+	return c.readOneRunNames(ctx, projectID, wire)
 }
 
 // runNamesFloor is the first kata daemon whose Runs carry the name of their job and workflow and the short id of their Issue,
