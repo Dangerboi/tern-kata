@@ -291,7 +291,7 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 			fix := "Record it as `unknown` (\"local state lost\") with `tern-kata worker abandon " + run.UID + "`; do not delete anything to unblock the job."
 			if run.Stale {
 				detail += fmt.Sprintf(" (kata marks it stale since %s)", run.StaleAt.UTC().Format(time.RFC3339))
-				fix += " On kata v0.26 or newer, `kata cron run reap " + run.UID + " --apply` records the same from any machine."
+				fix += " On kata v0.26 or newer, `kata cron run reap " + run.UID + " --apply` marks it unknown from any machine and keeps its summary; it does not record the local-state-lost note."
 			}
 			add("FAIL", subject, detail, fix)
 		}

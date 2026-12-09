@@ -456,7 +456,7 @@ var errReportResync = errors.New("the report's revision was read again")
 func (w *Worker) sendReport(ctx context.Context, ps *projectState, r *report) error {
 	obs := r.Observation
 	obs.ExpectedRevision = r.Revision
-	if code, _ := cronjob.ReadReason(obs.Message); code != "" && w.hasFeature(ps, featureRunSummaryV2) {
+	if code := structuredReason(obs.Message); code != "" && w.hasFeature(ps, featureRunSummaryV2) {
 		obs.V2 = &SummaryV2{Reason: code}
 	}
 	run, err := w.opt.Kata.Observe(ctx, ps.project.ID, obs)

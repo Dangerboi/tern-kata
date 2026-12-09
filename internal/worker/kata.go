@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/kata/pkg/client"
@@ -487,6 +488,42 @@ func summaryWire(v *SummaryV2, body *g.Summary) {
 		}
 		body.Usage = usage
 	}
+	fitSummary(body)
+}
+
+// maxEncodedSummary is kata's bound on an encoded run summary (64 KiB), less a margin for its own encoding.
+const maxEncodedSummary = 64*1024 - 1024
+
+// fitSummary trims the step messages of a structured summary, then drops them, until the summary as it will be encoded
+// fits kata's bound.
+func fitSummary(s *g.Summary) {
+	size := func() int { raw, _ := json.Marshal(s); return len(raw) }
+	for _, keep := range []int{1024, 256, 64, 0} {
+		if size() <= maxEncodedSummary {
+			return
+		}
+		for i := range s.Steps {
+			if m := s.Steps[i].Message; m != nil {
+				if cut := cutUTF8(*m, keep); cut == "" {
+					s.Steps[i].Message = nil
+				} else {
+					s.Steps[i].Message = &cut
+				}
+			}
+		}
+	}
+}
+
+// cutUTF8 is s cut to at most n bytes on a character boundary.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 // maxRunSessions is how many sessions kata takes in one Run summary.

@@ -75,9 +75,7 @@ func newWorkflowForm(w Workflow) WorkflowForm {
 		case cronjob.StepPrompt:
 			body = s.Prompt
 		case cronjob.StepArgv:
-			// A slice of strings always encodes.
-			encoded, _ := json.Marshal(s.Argv)
-			body = string(encoded)
+			body = ArgvText(s.Argv)
 		}
 		step := WorkflowStepForm{Key: s.Key, Kind: s.Kind, Body: NewTextEditor(normalizeLineBreaks(body)), After: strings.Join(s.After, ", "), Options: s.Options}
 		if s.Retries > 0 {
@@ -429,4 +427,14 @@ func decodeWorkflowText(text string) (Workflow, error) {
 		}
 	}
 	return w, nil
+}
+
+// ArgvText is an argv as the compact JSON array the card shows and edits, with <, > and & left as they are.
+func ArgvText(argv []string) string {
+	var text bytes.Buffer
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	// A slice of strings always encodes.
+	_ = encoder.Encode(argv)
+	return strings.TrimSuffix(text.String(), "\n")
 }

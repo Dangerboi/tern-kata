@@ -556,6 +556,18 @@ func TestAnArgvStepRunsItsProgramWithItsArgumentsAsGiven(t *testing.T) {
 	}
 }
 
+func TestAnArgvProgramThatIsNotFoundFailsTheAttempt(t *testing.T) {
+	h := newHarness(t)
+	_, job := h.workflowJob("missing", workertest.Step{Key: "go", Argv: []string{"no-such-program-tern-kata", "x"}})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	run := h.settled(uid)
+	if run.Status != "failed" || !strings.Contains(run.Summary, "cannot start the command: ") {
+		t.Fatalf("run is %q: %q, want a failure naming that the command cannot start", run.Status, run.Summary)
+	}
+}
+
 func TestAnArgvStepNeedsTheProjectsCommandsSwitch(t *testing.T) {
 	h := newHarness(t)
 	h.config = strings.Replace(h.config, "commands = true\n", "", 1)

@@ -1,12 +1,14 @@
 package worker
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
+	g "go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestTheTriggerOfARunFollowsKatasOwnDerivation(t *testing.T) {
@@ -33,6 +35,55 @@ func TestTheTriggerOfARunFollowsKatasOwnDerivation(t *testing.T) {
 				t.Fatalf("trigger %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestARequestedRunsOccurrenceKeyMakesItsTriggerRequest(t *testing.T) {
+	j := &Journal{OccurrenceKey: requestKey("01ABC"), Occurrence: time.Date(2026, 12, 9, 7, 0, 0, 0, time.UTC)}
+	j.StartedAt = j.Occurrence.Add(time.Hour)
+	if got := summaryV2(j, cronjob.RunRunning, "").Trigger; got != "request" {
+		t.Fatalf("trigger %q, want request", got)
+	}
+}
+
+func TestOnlyAReasonFirstLineIsAStructuredReason(t *testing.T) {
+	if got := summaryV2(&Journal{}, cronjob.RunSucceeded, "interrupted: the agent's own words").Reason; got != "" {
+		t.Fatalf("reason %q from an agent's final text, want none", got)
+	}
+}
+
+func TestAWorkflowEndingOnAStepsTimeoutLeadsItsSummaryWithTheTimeoutCode(t *testing.T) {
+	j := journalAt(PhaseAdmitted, "", func(j *Journal) {
+		j.Workflow = &WorkflowPlan{Name: "w", Steps: []PlanStep{{Key: "a", Kind: cronjob.StepCommand}}}
+		j.Steps = []StepRecord{{Key: "a", State: StepFailed, Tries: 1, Exit: &ExitRecord{TimedOut: true}, Summary: "slow"}}
+	})
+	if err := j.finishWorkflow(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if code := structuredReason(j.Outcome.Summary); code != "timeout" {
+		t.Fatalf("summary %q, want it to lead with reason: timeout", j.Outcome.Summary)
+	}
+}
+
+func TestAStructuredSummaryAlwaysFitsKatasLimit(t *testing.T) {
+	plan := &WorkflowPlan{}
+	var steps []StepRecord
+	for i := range 16 {
+		key := "s" + string(rune('a'+i))
+		plan.Steps = append(plan.Steps, PlanStep{Key: key, Kind: cronjob.StepPrompt})
+		steps = append(steps, StepRecord{Key: key, State: StepSucceeded, Tries: 1, Summary: strings.Repeat("é", 2500)})
+	}
+	j := &Journal{Workflow: plan, Steps: steps, Manual: true}
+	message := strings.Repeat("m", 60*1024)
+	v := summaryV2(j, cronjob.RunSucceeded, message)
+	body := g.Summary{Version: 1, Message: &message}
+	summaryWire(v, &body)
+	raw, err := json.Marshal(body)
+	if err != nil || len(raw) > 64*1024 {
+		t.Fatalf("encoded summary of %d bytes (%v), want at most 64 KiB", len(raw), err)
+	}
+	if len(body.Steps) != 16 {
+		t.Fatalf("%d steps kept, want all 16 with their messages trimmed", len(body.Steps))
 	}
 }
 
@@ -115,11 +166,13 @@ func TestTheUsageNamesTheOneModelTheRunUsedAndItsCostInMicros(t *testing.T) {
 		j     *Journal
 		model string // empty: no usage
 	}{
-		"a prompt job": {&Journal{Profile: Profile{Model: "m1"}, Outcome: &Outcome{CostUSD: &cost}}, "m1"},
+		"a prompt job": {&Journal{Launched: true, Profile: Profile{Model: "m1"}, Outcome: &Outcome{CostUSD: &cost}}, "m1"},
 		"one model across steps": {&Journal{Workflow: &WorkflowPlan{Steps: []PlanStep{prompt("m1"), prompt("m1")}}, Steps: []StepRecord{{Tries: 1}, {Tries: 1}},
 			Outcome: &Outcome{CostUSD: &cost}}, "m1"},
 		"two models":                           {&Journal{Workflow: &WorkflowPlan{Steps: []PlanStep{prompt("m1"), prompt("m2")}}, Steps: []StepRecord{{Tries: 1}, {Tries: 1}}}, ""},
 		"a step that never ran is not counted": {&Journal{Workflow: &WorkflowPlan{Steps: []PlanStep{prompt("m1"), prompt("m2")}}, Steps: []StepRecord{{Tries: 1}, {}}}, "m1"},
+		"a prompt job held before launch":      {&Journal{Profile: Profile{Model: "m1"}}, ""},
+		"a woken agent":                        {&Journal{Launched: true, PersistentAgent: "a", Profile: Profile{Model: "m1"}}, ""},
 		"no model":                             {&Journal{}, ""},
 		"model of 129 bytes":                   {&Journal{Profile: Profile{Model: strings.Repeat("m", 129)}}, ""},
 		"model with a control character":       {&Journal{Profile: Profile{Model: "m\n1"}}, ""},

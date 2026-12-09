@@ -322,10 +322,12 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 		return err
 	}
 	status, skipExited, prompted := cronjob.RunSucceeded, false, false
+	timedOut := false
 	for i, r := range j.Steps {
 		switch {
 		case r.State == StepFailed:
 			status = cronjob.RunFailed
+			timedOut = timedOut || r.Exit != nil && r.Exit.TimedOut
 		case r.SkipExited:
 			skipExited = true
 		case r.State == StepSucceeded && stepKind(j, i) == cronjob.StepPrompt:
@@ -337,6 +339,9 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 		summary = cronjob.ReasonMessage(cronjob.ReasonGateClosed, workflowSummary(j, cronjob.RunSkipped))
 	} else {
 		summary = workflowSummary(j, status)
+	}
+	if timedOut {
+		summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, summary)
 	}
 	o := &Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes), At: at}
 	o.sumSteps(j.Steps)

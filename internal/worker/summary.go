@@ -25,9 +25,9 @@ const (
 // whose `reason:` first line stays for readers that predate the structured members.
 func summaryV2(j *Journal, status cronjob.RunStatus, message string) *SummaryV2 {
 	v := &SummaryV2{}
-	v.Reason, _ = cronjob.ReadReason(message)
+	v.Reason = structuredReason(message)
 	switch {
-	case j.Manual:
+	case j.Manual || strings.HasPrefix(j.OccurrenceKey, requestKey("")):
 		v.Trigger = "request"
 	case j.Occurrence.IsZero():
 	case j.StartedAt.Sub(j.Occurrence) > catchupAfter:
@@ -42,6 +42,16 @@ func summaryV2(j *Journal, status cronjob.RunStatus, message string) *SummaryV2 
 		v.Usage = summaryUsage(j)
 	}
 	return v
+}
+
+// structuredReason is the code of a `reason: <code>` first line; the older "<code>: detail" shape is not one, since an
+// agent's own final text can start that way.
+func structuredReason(message string) string {
+	if !strings.HasPrefix(message, "reason: ") {
+		return ""
+	}
+	code, _ := cronjob.ReadReason(message)
+	return code
 }
 
 func summarySteps(j *Journal) []SummaryStep {
@@ -97,6 +107,9 @@ func summaryStepMessage(s string) string {
 // summaryUsage is what the run's model cost: the model of a prompt job's profile, or the one model every prompt step that ran
 // used; none when a workflow's steps used several or none, since the cost is the whole run's.
 func summaryUsage(j *Journal) *SummaryUsage {
+	if j.PersistentAgent != "" || j.Workflow == nil && !j.Launched {
+		return nil // a woken agent's model is unknown, and a run that never launched an agent used none
+	}
 	model := j.Profile.Model
 	if j.Workflow != nil {
 		model = ""

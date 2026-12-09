@@ -1,7 +1,9 @@
 package model_test
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -238,6 +240,35 @@ func TestAnArgvStepIsEditedAsAJSONArrayAndSavedAsOne(t *testing.T) {
 	bad, cmds = model.Update(bad, model.KeyMsg{Chord: "ctrl+o"})
 	if len(cmds) != 0 || bad.Workflows.Card.Err == nil || !strings.Contains(bad.Workflows.Card.Err.Error(), `step 1: argv must be a JSON array of strings, such as ["go", "test", "./..."].`) {
 		t.Fatalf("text that is no array sent %#v with error %v", cmds, bad.Workflows.Card.Err)
+	}
+}
+
+func TestAnArgvWithShellCharactersIsShownAndEditedUnescaped(t *testing.T) {
+	argv := []string{"sh", "-c", "make > out && x <in"}
+	if got := model.ArgvText(argv); got != `["sh","-c","make > out && x <in"]` {
+		t.Fatalf("argv text %q, want <, > and & unescaped", got)
+	}
+	flow := model.Workflow{UID: "W3", Name: "Sh", EventUID: "E3", Revision: 1, Steps: []model.WorkflowStep{{Key: "a", Kind: cronjob.StepArgv, Argv: argv}}}
+	m := onWorkflows(t, flow)
+	m, _ = model.Update(m, model.KeyMsg{Chord: "e"})
+	if got := m.Workflows.Card.Form.Steps[0].Body.Text; got != model.ArgvText(argv) {
+		t.Fatalf("the form shows %q", got)
+	}
+	_, cmds := model.Update(m, model.KeyMsg{Chord: "ctrl+o"})
+	save, ok := firstCmd[model.SaveWorkflow](cmds)
+	var sent struct{ Steps []struct{ Argv []string } }
+	if !ok || json.Unmarshal([]byte(save.Definition), &sent) != nil || len(sent.Steps) != 1 || !slices.Equal(sent.Steps[0].Argv, argv) {
+		t.Fatalf("save sent %#v", cmds)
+	}
+}
+
+func TestTheEditorsDocumentWithAnArgvStepLandsInTheForm(t *testing.T) {
+	m := onWorkflows(t)
+	m, _ = model.Update(m, model.KeyMsg{Chord: "n"})
+	m = loadedText(m, `{"name":"Nightly","definition":{"version":1,"steps":[{"key":"build","kind":"argv","argv":["make","a b"]}]}}`)
+	step := m.Workflows.Card.Form.Steps[0]
+	if step.Kind != cronjob.StepArgv || step.Body.Text != `["make","a b"]` {
+		t.Fatalf("form step %+v, want the argv step with its JSON array", step)
 	}
 }
 

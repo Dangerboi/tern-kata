@@ -1,7 +1,6 @@
 package view
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -211,8 +210,7 @@ func workflowStep(i int, step model.WorkflowStep) tern.Element {
 	case cronjob.StepPrompt:
 		text = ui.Text{Common: ui.Common{Key: "text"}, Text: step.Prompt}
 	case cronjob.StepArgv:
-		encoded, _ := json.Marshal(step.Argv)
-		text = ui.Text{Common: ui.Common{Key: "text"}, Spans: []ui.Span{monoSpan(string(encoded), "")}}
+		text = ui.Text{Common: ui.Common{Key: "text"}, Spans: []ui.Span{monoSpan(model.ArgvText(step.Argv), "")}}
 	}
 	head := ui.Nodes(
 		ui.Text{Common: ui.Common{Key: "key"}, Spans: []ui.Span{{T: strconv.Itoa(i+1) + " ", S: "muted"}, {T: step.Key, S: "strong"}}, Wrap: ui.WrapNone},

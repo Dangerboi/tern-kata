@@ -82,7 +82,7 @@ func TestAFinalObservationIsSentOverAReapOfTheRunningRun(t *testing.T) {
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 	var once sync.Once
 	r := h.start(worker.Hooks{AfterSave: func(point string, j *worker.Journal) error {
-		if point != "finished" {
+		if point != "admitted" {
 			return nil
 		}
 		once.Do(func() {

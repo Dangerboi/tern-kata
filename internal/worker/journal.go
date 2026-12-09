@@ -158,7 +158,9 @@ type Journal struct {
 	// StartedAt stamps the running observation; Revision is the Run's revision at kata as last seen.
 	StartedAt time.Time `json:"started_at,omitempty"`
 	Revision  int64     `json:"revision"`
-	// Sent is the summary message of the running observation the worker last wrote at Revision.
+	// Sent is the summary message of the running observation the worker wrote at Revision (admission or reopening). It is
+	// kept after the run ends, so a reap of the running run can be told from someone else's observation; it is empty in
+	// journals written before it existed.
 	Sent string `json:"sent,omitempty"`
 
 	// Attempt counts launches of the run's prompt step: 0 or 1 is the first, each accepted resume adds one.
