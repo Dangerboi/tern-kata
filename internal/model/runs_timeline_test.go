@@ -255,3 +255,23 @@ func TestSRefusesWhileTheSearchHidesRuns(t *testing.T) {
 		t.Errorf("%d runs new after the search ended, want 2", got)
 	}
 }
+
+func TestAFailedTimeoutRunReadsTimedOutInItsRowAndItsInspector(t *testing.T) {
+	run := model.Run{Run: cronjob.Run{UID: "r", Status: cronjob.RunFailed, Summary: "reason: timeout\ntimed out after 1m0s", UpdatedAt: timelineEpoch}}
+	m := runsPageInTimeline(t, nil, run)
+	m.Runs.Timeline = false
+	m.Runs.Selected = "r"
+	rows := m.RunRows(timelineEpoch)
+	if len(rows) != 1 || rows[0].Reason != "Timed out" {
+		t.Fatalf("rows %+v, want the reason Timed out", rows)
+	}
+	var why string
+	for _, f := range m.RunFacts(timelineEpoch) {
+		if f.Label == "Why" {
+			why = f.Value
+		}
+	}
+	if why != "Timed out" {
+		t.Fatalf("Why reads %q, want Timed out", why)
+	}
+}

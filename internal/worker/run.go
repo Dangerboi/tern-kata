@@ -890,7 +890,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunFailed:
 		paused := w.pausedBy(j)
 		intents = append(intents,
-			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + j.Outcome.Summary + pausedSentence(paused)},
+			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + failureText(j.Outcome.Summary) + pausedSentence(paused)},
 			Intent{Kind: IntentNotify, Text: failedNotice(j, paused)})
 	case cronjob.RunUnknown:
 		intents = append(intents,
@@ -1236,3 +1236,12 @@ const (
 	currentOwnerOrAuthor = "current-owner-or-author"
 	maxNotifyBytes       = 1024
 )
+
+// failureText is a failed run's summary as its Issue comment shows it: a timeout's `reason: timeout` line is the run's own
+// marker for kata, so the comment reads the cause that follows it.
+func failureText(summary string) string {
+	if code, detail := cronjob.ReadReason(summary); code == cronjob.ReasonTimeout {
+		return strings.TrimLeft(detail, "\n")
+	}
+	return summary
+}

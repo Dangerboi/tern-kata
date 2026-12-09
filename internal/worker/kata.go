@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -448,6 +449,12 @@ const codeUnsupportedEventFeatures = "unsupported_event_features"
 
 // summaryWire is v2's members in the generated client's types.
 func summaryWire(v *SummaryV2, body *g.Summary) {
+	summaryMembers(v, body)
+	fitSummary(body)
+}
+
+// summaryMembers copies v's members into body, with no regard for kata's size bound.
+func summaryMembers(v *SummaryV2, body *g.Summary) {
 	if v.Reason != "" {
 		body.Reason = &v.Reason
 	}
@@ -488,18 +495,18 @@ func summaryWire(v *SummaryV2, body *g.Summary) {
 		}
 		body.Usage = usage
 	}
-	fitSummary(body)
 }
 
 // maxEncodedSummary is kata's bound on an encoded run summary (64 KiB), less a margin for its own encoding.
 const maxEncodedSummary = 64*1024 - 1024
 
-// fitSummary trims the step messages of a structured summary, then drops them, until the summary as it will be encoded
-// fits kata's bound.
+// fitSummary makes a structured summary fit kata's bound, leaving the message alone (older readers read it, and the worker
+// compares it with kata's after a conflict). It trims the step messages, then drops them, then drops the steps, then every
+// other structured member, so what remains is a plain v1 summary. The size is measured as kata measures it: kata encodes the
+// summary it parsed with encoding/json/v2, which does not escape <, > and &, so the measure does not either.
 func fitSummary(s *g.Summary) {
-	size := func() int { raw, _ := json.Marshal(s); return len(raw) }
 	for _, keep := range []int{1024, 256, 64, 0} {
-		if size() <= maxEncodedSummary {
+		if encodedSummarySize(s) <= maxEncodedSummary {
 			return
 		}
 		for i := range s.Steps {
@@ -512,14 +519,22 @@ func fitSummary(s *g.Summary) {
 			}
 		}
 	}
-	if over := size() - maxEncodedSummary; over > 0 && s.Message != nil {
-		// Cutting a character that encodes longer than its byte count may need more than the overflow.
-		cut := cutUTF8(*s.Message, max(0, len(*s.Message)-over*6))
-		s.Message = &cut
+	if encodedSummarySize(s) <= maxEncodedSummary {
+		return
 	}
-	if size() > maxEncodedSummary {
-		s.Steps = nil
+	s.Steps = nil
+	if encodedSummarySize(s) <= maxEncodedSummary {
+		return
 	}
+	s.Reason, s.Trigger, s.Usage = nil, nil, nil
+}
+
+func encodedSummarySize(s *g.Summary) int {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(s)
+	return buf.Len()
 }
 
 // cutUTF8 is s cut to at most n bytes on a character boundary.

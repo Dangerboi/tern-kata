@@ -234,20 +234,64 @@ func TestAJournalHoldingTheOldNeedsHumanCodeLoadsAsTheNewOne(t *testing.T) {
 	}
 }
 
-func TestAnOverlongMessageAndManyFailingStepsStillFitKatasLimit(t *testing.T) {
+// fitCase is a message and steps of the given sizes as a structured summary, before and after fitSummary.
+func fitCase(t *testing.T, message string, steps, stepBytes int) (before, after g.Summary) {
+	t.Helper()
 	plan := &WorkflowPlan{}
-	var steps []StepRecord
-	for i := range 40 {
+	var records []StepRecord
+	for i := range steps {
 		key := "s" + string(rune('a'+i%26)) + string(rune('a'+i/26))
 		plan.Steps = append(plan.Steps, PlanStep{Key: key, Kind: cronjob.StepCommand})
-		steps = append(steps, StepRecord{Key: key, State: StepFailed, Tries: 3, Summary: strings.Repeat("x", 4000), Exit: &ExitRecord{Code: 1}})
+		records = append(records, StepRecord{Key: key, State: StepFailed, Tries: 3, Summary: strings.Repeat("x", stepBytes), Exit: &ExitRecord{Code: 1}})
 	}
-	message := strings.Repeat("é", 30*1024)
-	body := g.Summary{Version: 1, Message: &message}
-	summaryWire(summaryV2(&Journal{Workflow: plan, Steps: steps}, cronjob.RunFailed, message), &body)
-	raw, _ := json.Marshal(body)
-	if len(raw) > 64*1024 {
-		t.Fatalf("encoded summary of %d bytes, want at most 64 KiB", len(raw))
+	v := summaryV2(&Journal{Workflow: plan, Steps: records, Manual: true}, cronjob.RunFailed, message)
+	v.Reason = "timeout"
+	build := func() g.Summary {
+		body := g.Summary{Version: 1, Message: &message}
+		summaryWire(v, &body)
+		return body
+	}
+	raw := g.Summary{Version: 1, Message: &message}
+	summaryMembers(v, &raw)
+	return raw, build()
+}
+
+func TestTheSummaryBudgetTrimsStepMessagesBeforeAnythingElse(t *testing.T) {
+	message := strings.Repeat("m", 40*1024)
+	before, after := fitCase(t, message, 8, 4000)
+	if encodedSummarySize(&before) <= maxEncodedSummary {
+		t.Fatalf("setup: %d bytes does not exceed the limit", encodedSummarySize(&before))
+	}
+	if *after.Message != message || len(after.Steps) != 8 || after.Trigger == nil || after.Reason == nil || encodedSummarySize(&after) > maxEncodedSummary {
+		t.Fatalf("after: message intact %v, %d steps, size %d", *after.Message == message, len(after.Steps), encodedSummarySize(&after))
+	}
+}
+
+func TestTheSummaryBudgetDropsTheStepsWhenTheirKeysAloneDoNotFit(t *testing.T) {
+	message := strings.Repeat("m", 64*1024-1024-300)
+	before, after := fitCase(t, message, 40, 100)
+	withoutMessages := before
+	withoutMessages.Steps = append([]g.SummaryStep(nil), before.Steps...)
+	for i := range withoutMessages.Steps {
+		withoutMessages.Steps[i].Message = nil
+	}
+	if encodedSummarySize(&withoutMessages) <= maxEncodedSummary {
+		t.Fatalf("setup: %d bytes without step messages still fits", encodedSummarySize(&withoutMessages))
+	}
+	if *after.Message != message || len(after.Steps) != 0 || after.Trigger == nil || after.Reason == nil {
+		t.Fatalf("after: message intact %v, %d steps, trigger %v, reason %v", *after.Message == message, len(after.Steps), after.Trigger, after.Reason)
+	}
+}
+
+func TestTheSummaryBudgetSendsAPlainSummaryWhenEvenTheMessageAloneIsTooNearTheLimit(t *testing.T) {
+	message := strings.Repeat("m", 64*1024-1024-20)
+	before, after := fitCase(t, message, 0, 0)
+	noSteps := before
+	if encodedSummarySize(&noSteps) <= maxEncodedSummary {
+		t.Fatalf("setup: %d bytes fits", encodedSummarySize(&noSteps))
+	}
+	if *after.Message != message || len(after.Steps) != 0 || after.Trigger != nil || after.Reason != nil || after.Usage != nil {
+		t.Fatalf("after: %+v, want the message alone", after)
 	}
 }
 
@@ -260,5 +304,14 @@ func TestAStepsTimeoutSummaryCarriesNoReasonLineOfItsOwn(t *testing.T) {
 	j.Result = &AgentResult{}
 	if o := classify(j); strings.HasPrefix(o.Summary, "reason:") {
 		t.Fatalf("prompt step summary %q leads with a reason", o.Summary)
+	}
+}
+
+func TestAFailedTimeoutCommentReadsTheCauseWithoutTheReasonLine(t *testing.T) {
+	if got := failureText(cronjob.ReasonMessage(cronjob.ReasonTimeout, "timed out after 1m0s")); got != "timed out after 1m0s" {
+		t.Fatalf("comment text %q", got)
+	}
+	if got := failureText("the agent exited with status 3"); got != "the agent exited with status 3" {
+		t.Fatalf("comment text %q", got)
 	}
 }

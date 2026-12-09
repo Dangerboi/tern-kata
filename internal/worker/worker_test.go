@@ -452,6 +452,18 @@ func TestARunThatExceedsItsTimeoutIsStoppedAndFailed(t *testing.T) {
 	if run.Status != "failed" || !strings.HasPrefix(run.Summary, "reason: timeout\ntimed out after 1m0s") {
 		t.Fatalf("run is %q: %q", run.Status, run.Summary)
 	}
+	h.eventually("the failure to be commented without the reason line", func() bool {
+		i, err := h.kata.Kata.ShowIssue(context.Background(), h.proj.ID, run.IssueUID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range i.Comments {
+			if strings.HasPrefix(c, "The run failed: timed out after 1m0s") {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func anyStrings(v any) []string {

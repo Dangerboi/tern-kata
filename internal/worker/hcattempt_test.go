@@ -524,6 +524,25 @@ func TestHCAnAgentThatNeverStartsIsStoppedAndFailedAsNotStarted(t *testing.T) {
 	}
 }
 
+func TestHCATimedOutStepOfAWorkflowCarriesNoReasonLineAndTheRunsSummaryLeadsWithIt(t *testing.T) {
+	h := newHCHarness(t)
+	h.hc.set(func(f *fakeHC) { f.finishOnInterrupt = true })
+	wf := h.kata.CreateWorkflow(t, h.proj, "review", workertest.Step{Key: "look", Prompt: "Look at it."})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review job", Workflow: wf.UID, Checkout: "repo", Profile: "agent", Timeout: 60})
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	addr := h.terminal()
+	h.hc.edit(addr, func(t *hc.Terminal) { t.Status = "working" })
+	h.pump(2 * time.Second)
+	h.clock.Advance(61 * time.Second)
+	h.settledAs(uid, "failed", "reason: timeout\nWorkflow ")
+	j, err := worker.NewStore(h.dirs, worker.Hooks{}).Load(uid)
+	if err != nil || len(j.Steps) != 1 || strings.HasPrefix(j.Steps[0].Summary, "reason:") || !strings.Contains(j.Steps[0].Summary, "timed out after 1m0s") {
+		t.Fatalf("step %+v (%v), want its own summary without a reason line", j.Steps, err)
+	}
+}
+
 func TestHCAnAgentThatShowsWorkIsNotStoppedAsNotStarted(t *testing.T) {
 	h := newHCHarness(t)
 	_, uid, addr := h.launched(0)
