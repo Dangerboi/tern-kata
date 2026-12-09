@@ -205,6 +205,9 @@ type RunsState struct {
 	statsStale bool
 	stale      bool
 	refresh    bool
+	// reaping is the uid of the run whose reap is out; reread says the newest page is read again once the read in flight lands.
+	reaping string
+	reread  bool
 	// Timeline says the Page shows the since-you-last-looked mode (see Model.Timeline); Seen is when this machine last marked the
 	// Project's Runs seen, zero for never; SeenErr is why seen.toml could not be read.
 	Timeline bool
@@ -720,6 +723,9 @@ func updateRuns(m Model, msg Msg) (Model, []Cmd, bool) {
 		}
 		settled := msg.Err == nil && !msg.ProjectArchived && msg.Refresh && m.runSettled(msg.Runs)
 		m = runsLoaded(m, msg)
+		if m.Runs.reread && m.Runs.reads.IsCurrent(msg.Request) {
+			m.Runs.reread, m.Runs.refresh, m.Runs.stale = false, true, true
+		}
 		var cmds []Cmd
 		if settled && m.OnRuns() && m.Runs.ProjectID != 0 && !DaemonOlderThan(m.Daemon.Version, runStatsFloor) {
 			// A run reached an end state, which moves the statistics: they are read again now, with no full read to carry the ask.

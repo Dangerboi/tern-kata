@@ -605,8 +605,9 @@ func runCancelAsked(m Model, msg RunCancelAsked) (Model, []Cmd) {
 	return m.say("Asked the worker to cancel the run."), nil
 }
 
-// reapRun is shift+x on the Runs Page: kata marks the selected stale running run unknown. The worker that held the run settles
-// it afterwards, or any machine can.
+// reapRun is shift+x on the Runs Page: kata marks the selected stale running run unknown. Any machine can reap; the run then shows
+// unknown, and only if the worker that held it is still running does that worker later send the run's real result. A reap
+// already out for the run is not sent again.
 func reapRun(m Model) (Model, []Cmd) {
 	run := m.SelectedRun()
 	switch {
@@ -616,15 +617,24 @@ func reapRun(m Model) (Model, []Cmd) {
 		return m.fail(Refused("reap", "the run", "it is not running")), nil
 	case !run.Stale:
 		return m.fail(Refused("reap", "the run", "kata does not mark it stale")), nil
-	case kataversion.Base(m.Daemon.Version) == "" || DaemonOlderThan(m.Daemon.Version, reapFloor):
+	case DaemonOlderThan(m.Daemon.Version, reapFloor):
 		return m.fail(Refused("reap", "the run", "this needs kata v0.26 or newer")), nil
+	case m.Runs.reaping == run.UID:
+		return m, nil
 	}
+	m.Runs.reaping = run.UID
 	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor}}
 }
 
 func runReaped(m Model, msg RunReaped) (Model, []Cmd) {
-	// Reaped or refused, the Pane's revision of the run is out of date: read the Runs again, keeping the older pages.
-	m.Runs.refresh, m.Runs.stale = true, true
+	// Reaped or refused, the Pane's revision of the run is out of date: read the Runs again, keeping the older pages. A read in
+	// flight is not replaced (that would drop its page); the newest page is read again once it lands.
+	m.Runs.reaping = ""
+	if m.Runs.Loading {
+		m.Runs.reread = true
+	} else {
+		m.Runs.refresh, m.Runs.stale = true, true
+	}
 	if msg.Err != nil {
 		m = m.fail(Cannot("reap", "the run", msg.Err))
 		m, cmd := m.askWorker(0)

@@ -2,7 +2,9 @@ package data
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"net/http"
 	"strings"
 	"sync"
@@ -312,5 +314,25 @@ func TestGatewayReadsAStructuredSummaryAndRefusesToReapARunThatIsNotStale(t *tes
 	}
 	if msg := reaped.Err.Error(); strings.Contains(msg, "force") || !strings.Contains(msg, "stale") {
 		t.Errorf("refusal %q, want the Pane's words for a run that is not stale, with no hint to force", msg)
+	}
+}
+
+func TestReapRefusalsAreWordedForThePane(t *testing.T) {
+	notFound := runtime.NewClientAPIError(errors.New("API error (status 404)"), runtime.WithStatusCode(404))
+	other := g.ErrorEnvelope{Status: 404, ErrorData: g.ErrorBody{Code: "cron_run_not_found", Message: "no such run"}}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"unevaluated", g.ErrorEnvelope{Status: 409, ErrorData: g.ErrorBody{Code: "cron_run_unevaluated", Message: "x", Hint: new("upgrade the daemon or explicitly force reap")}},
+			"kata cannot read the job's definition, so it cannot tell whether the run is stale; `kata cron run reap R1 --apply --force` reaps it."},
+		{"not stale", g.ErrorEnvelope{Status: 409, ErrorData: g.ErrorBody{Code: "cron_run_not_stale", Message: "x", Hint: new("wait or force")}}, "kata does not mark the run stale yet"},
+		{"older daemon", notFound, "this needs kata v0.26 or newer"},
+		{"run missing", other, "no such run"},
+	} {
+		if got := reapError(tc.err, "R1").Error(); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

@@ -302,13 +302,7 @@ func (c *Client) ReapRun(ctx context.Context, cmd model.ReapRun) (model.RunReape
 		Body:       &g.ReapCronRunBody{Actor: &cmd.Actor, ExpectedRevision: cmd.ExpectedRevision},
 	})
 	if err != nil {
-		switch daemonCode(err) {
-		case "cron_run_not_stale":
-			return model.RunReaped{}, errors.New("kata does not mark the run stale yet")
-		case "cron_run_unevaluated":
-			return model.RunReaped{}, errors.New("kata cannot tell yet whether the run is stale")
-		}
-		return model.RunReaped{}, daemonError(err)
+		return model.RunReaped{}, reapError(err, cmd.RunUID)
 	}
 	wire := response.JSON200.Run
 	names, err := c.oneRunNames(ctx, cmd.ProjectID, wire)
@@ -333,4 +327,20 @@ func (c *Client) RequestRunCancel(ctx context.Context, cmd model.RequestRunCance
 		return model.RunCancelAsked{}, daemonError(err)
 	}
 	return model.RunCancelAsked{}, nil
+}
+
+// reapError words kata's refusals of a reap. The two that tell a person to force the reap say what the Pane can: it never forces.
+// A daemon older than v0.26 has no reap route and answers 404 or 405 without a code of its own.
+func reapError(err error, runUID string) error {
+	switch daemonCode(err) {
+	case "cron_run_not_stale":
+		return errors.New("kata does not mark the run stale yet")
+	case "cron_run_unevaluated":
+		return fmt.Errorf("kata cannot read the job's definition, so it cannot tell whether the run is stale; `kata cron run reap %s --apply --force` reaps it.", runUID)
+	case "":
+		if status := client.StatusCode(err); status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			return errors.New("this needs kata v0.26 or newer")
+		}
+	}
+	return daemonError(err)
 }

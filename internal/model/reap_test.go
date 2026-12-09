@@ -15,7 +15,7 @@ func reapPane(t *testing.T, runs ...model.Run) model.Model {
 	t.Helper()
 	m := runsPageInTimeline(t, nil, runs...)
 	m.Runs.Timeline = false
-	m.Runs.Selected = "old"
+	m.Runs.Selected, m.Runs.Loading = "old", false
 	m.Daemon.Version = "v0.26.0"
 	return m
 }
@@ -77,12 +77,52 @@ func TestAFailedReapReadsTheRunsAgainSoTheNextOneSendsTheCurrentRevision(t *test
 	}
 }
 
-func TestShiftXNeedsAKnownKataVersion(t *testing.T) {
+func TestShiftXOnAnUnknownKataVersionSendsTheReap(t *testing.T) {
 	m := reapPane(t, staleOld())
 	m.Daemon.Version = ""
-	m, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
-	if len(cmds) != 0 || !strings.Contains(m.Notice, "this needs kata v0.26 or newer") {
-		t.Errorf("commands %#v notice %q", cmds, m.Notice)
+	_, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+	if len(cmds) != 1 {
+		t.Fatalf("commands %#v, want one ReapRun", cmds)
+	}
+	if _, ok := cmds[0].(model.ReapRun); !ok {
+		t.Errorf("command %#v", cmds[0])
+	}
+}
+
+func TestAReapThatIsOutIsNotSentAgainUntilItIsAnswered(t *testing.T) {
+	m := reapPane(t, staleOld())
+	m, first := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+	m, second := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+	if len(first) != 1 || len(second) != 0 {
+		t.Fatalf("first press sent %#v, second %#v, want one request in all", first, second)
+	}
+	m, _ = model.Update(m, model.RunReaped{Err: errors.New("no")})
+	if _, again := model.Update(m, model.KeyMsg{Chord: "shift+x"}); len(again) != 1 {
+		t.Errorf("after the answer a press sent %#v, want one ReapRun", again)
+	}
+}
+
+func TestAReapAnsweredDuringAnOlderPageReadLeavesThatReadAloneAndReadsTheNewestPageAfterIt(t *testing.T) {
+	m := reapPane(t, newerRun(), staleOld())
+	m.Runs.More = "cursor"
+	m, older := model.Update(m, model.KeyMsg{Chord: "m"})
+	read, ok := loadRunsOf(older)
+	if !ok || read.Before != "cursor" {
+		t.Fatalf("m asked %#v, want the older page", older)
+	}
+	after := staleOld()
+	after.Status, after.Revision = cronjob.RunUnknown, 5
+	m, cmds := model.Update(m, model.RunReaped{Run: &after})
+	if _, replaced := loadRunsOf(cmds); replaced {
+		t.Fatalf("the reap's answer asked a read that replaces the older page read: %#v", cmds)
+	}
+	extra := model.Run{Run: cronjob.Run{UID: "older", Status: cronjob.RunSucceeded, UpdatedAt: timelineEpoch.Add(-time.Hour)}}
+	m, cmds = model.Update(m, model.RunsLoaded{Request: read.Request, Before: "cursor", Runs: []model.Run{extra}})
+	if got := m.SelectedRun(); got == nil || got.UID != "old" || got.Status != cronjob.RunUnknown {
+		t.Errorf("selected %+v after the older page landed", got)
+	}
+	if again, ok := loadRunsOf(cmds); !ok || !again.Refresh {
+		t.Errorf("after the older page landed the commands were %#v, want the newest page read again", cmds)
 	}
 }
 

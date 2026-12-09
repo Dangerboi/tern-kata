@@ -169,8 +169,8 @@ func workflowInspector(m model.Model, paired bool, now time.Time) tern.Element {
 	return ui.Col{Common: common, Children: ui.Nodes(body)}
 }
 
-// workflowCreated is the inspector's closing line: "Created 16:09 · dana", the time in the Pane's calendar, each part left out
-// when kata did not give it.
+// workflowCreated is the inspector's closing line: "Created 16:09 · dana · edited by lee", the time in the Pane's calendar, each
+// part left out when kata did not give it; "edited by" is left out when the editor is the author.
 func workflowCreated(m model.Model, w model.Workflow, now time.Time) []ui.Span {
 	var spans []ui.Span
 	if !w.CreatedAt.IsZero() {
