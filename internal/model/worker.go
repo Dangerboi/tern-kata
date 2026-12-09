@@ -222,10 +222,12 @@ type ReapRun struct {
 func (ReapRun) cmd() {}
 
 // RunReaped answers ReapRun.
-// Run is kata's answer: the run as it stands after the reap.
+// RunReaped answers ReapRun for the run RunUID of Project ProjectID. Run is kata's answer: the run as it stands after the reap.
 type RunReaped struct {
-	Run *Run
-	Err error
+	ProjectID int64
+	RunUID    string
+	Run       *Run
+	Err       error
 }
 
 func (RunReaped) msg() {}
@@ -619,17 +621,20 @@ func reapRun(m Model) (Model, []Cmd) {
 		return m.fail(Refused("reap", "the run", "kata does not mark it stale")), nil
 	case DaemonOlderThan(m.Daemon.Version, reapFloor):
 		return m.fail(Refused("reap", "the run", "this needs kata v0.26 or newer")), nil
-	case m.Runs.reaping == run.UID:
+	case slices.Contains(m.Runs.reaping, run.UID):
 		return m, nil
 	}
-	m.Runs.reaping = run.UID
+	m.Runs.reaping = append(slices.Clone(m.Runs.reaping), run.UID)
 	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor}}
 }
 
 func runReaped(m Model, msg RunReaped) (Model, []Cmd) {
 	// Reaped or refused, the Pane's revision of the run is out of date: read the Runs again, keeping the older pages. A read in
 	// flight is not replaced (that would drop its page); the newest page is read again once it lands.
-	m.Runs.reaping = ""
+	m.Runs.reaping = slices.DeleteFunc(slices.Clone(m.Runs.reaping), func(uid string) bool { return uid == msg.RunUID })
+	if msg.ProjectID != m.Runs.ProjectID {
+		return m, nil // a late answer for another Project: nothing here changed
+	}
 	if m.Runs.Loading {
 		m.Runs.reread = true
 	} else {

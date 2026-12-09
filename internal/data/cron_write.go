@@ -305,12 +305,13 @@ func (c *Client) ReapRun(ctx context.Context, cmd model.ReapRun) (model.RunReape
 		return model.RunReaped{}, reapError(err, cmd.RunUID)
 	}
 	wire := response.JSON200.Run
+	// kata has committed the reap: a failed read of the names must not read as a failed reap, so the run comes without them.
 	names, err := c.oneRunNames(ctx, cmd.ProjectID, wire)
 	if err != nil {
-		return model.RunReaped{}, err
+		names = newRunNames()
 	}
 	run := names.translate(wire)
-	return model.RunReaped{Run: &run}, nil
+	return model.RunReaped{ProjectID: cmd.ProjectID, RunUID: cmd.RunUID, Run: &run}, nil
 }
 
 // RequestRunCancel asks kata to cancel a running run, which the worker that holds it ends.

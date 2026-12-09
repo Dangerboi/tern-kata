@@ -36,7 +36,7 @@ The row is not a Run. It cannot be selected or opened, and `Enter`, `I`, `O`, `U
 | `O` | Open the omp session of a finished or held run of this machine in a new Tern tab |
 | `U` | Resume the selected held run through the worker |
 | `Shift+A` | Abandon a held run, or cancel a run still running (on kata v0.25, through kata's cancel request; Run now of a notify job, or on a daemon of unknown version, uses the worker's socket) |
-| `Shift+X` | Mark a stale running run unknown (kata's reap, on kata v0.26 or newer); refused for a run that is not running or not stale, and by an older daemon ("this needs kata v0.26 or newer"); a second press while the reap is out does nothing. Any machine can reap; the worker that held the run sends its real result only if it is still running |
+| `Shift+X` | Mark a stale running run unknown (kata's reap, on kata v0.26 or newer); refused for a run that is not running or not stale, and by an older daemon ("this needs kata v0.26 or newer"); a second press while the reap is out does nothing. Any machine can reap; a worker that still has the run's journal (still running it, or restarting with it) sends its real result over the reap |
 | `N` | Switch to the [since-you-last-looked mode](#since-you-last-looked), or back to the list of every run |
 | `S` | In that mode, mark the runs that ended so far as seen (offered only once `seen.toml` was read without error) |
 

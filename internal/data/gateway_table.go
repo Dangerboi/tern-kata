@@ -558,7 +558,9 @@ func init() {
 
 	daemonCall(
 		(*Client).ReapRun,
-		func(cmd model.ReapRun, err error) model.Msg { return model.RunReaped{Err: err} })
+		func(cmd model.ReapRun, err error) model.Msg {
+			return model.RunReaped{ProjectID: cmd.ProjectID, RunUID: cmd.RunUID, Err: err}
+		})
 
 	daemonCall(
 		(*Client).RestoreJob,

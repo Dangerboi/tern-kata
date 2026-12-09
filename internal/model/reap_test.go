@@ -44,7 +44,7 @@ func TestAReapedRunStaysSelectedAndShowsUnknownWhileTheNewestPageIsReadAgain(t *
 	m := reapPane(t, newerRun(), staleOld())
 	after := staleOld()
 	after.Status, after.Revision = cronjob.RunUnknown, 5
-	m, cmds := model.Update(m, model.RunReaped{Run: &after})
+	m, cmds := model.Update(m, model.RunReaped{ProjectID: 7, RunUID: "old", Run: &after})
 	got := m.SelectedRun()
 	if got == nil || got.UID != "old" || got.Status != cronjob.RunUnknown || got.Revision != 5 {
 		t.Fatalf("selected run after the reap: %+v", got)
@@ -68,7 +68,7 @@ func TestAReapedRunStaysSelectedAndShowsUnknownWhileTheNewestPageIsReadAgain(t *
 
 func TestAFailedReapReadsTheRunsAgainSoTheNextOneSendsTheCurrentRevision(t *testing.T) {
 	m := reapPane(t, newerRun(), staleOld())
-	m, cmds := model.Update(m, model.RunReaped{Err: errors.New("revision moved")})
+	m, cmds := model.Update(m, model.RunReaped{ProjectID: 7, RunUID: "old", Err: errors.New("revision moved")})
 	if !strings.Contains(m.Notice, "revision moved") {
 		t.Fatalf("notice %q", m.Notice)
 	}
@@ -96,7 +96,7 @@ func TestAReapThatIsOutIsNotSentAgainUntilItIsAnswered(t *testing.T) {
 	if len(first) != 1 || len(second) != 0 {
 		t.Fatalf("first press sent %#v, second %#v, want one request in all", first, second)
 	}
-	m, _ = model.Update(m, model.RunReaped{Err: errors.New("no")})
+	m, _ = model.Update(m, model.RunReaped{ProjectID: 7, RunUID: "old", Err: errors.New("no")})
 	if _, again := model.Update(m, model.KeyMsg{Chord: "shift+x"}); len(again) != 1 {
 		t.Errorf("after the answer a press sent %#v, want one ReapRun", again)
 	}
@@ -112,7 +112,7 @@ func TestAReapAnsweredDuringAnOlderPageReadLeavesThatReadAloneAndReadsTheNewestP
 	}
 	after := staleOld()
 	after.Status, after.Revision = cronjob.RunUnknown, 5
-	m, cmds := model.Update(m, model.RunReaped{Run: &after})
+	m, cmds := model.Update(m, model.RunReaped{ProjectID: 7, RunUID: "old", Run: &after})
 	if _, replaced := loadRunsOf(cmds); replaced {
 		t.Fatalf("the reap's answer asked a read that replaces the older page read: %#v", cmds)
 	}
@@ -179,5 +179,53 @@ func TestTheCloseReasonIsATabRowOnlyWhereTheFiveLabelsFit(t *testing.T) {
 		if !ok || set.Control != want {
 			t.Errorf("%d columns: control %v, want %v", cols, set.Control, want)
 		}
+	}
+}
+
+func TestAReapOutForOneRunDoesNotStopAnotherAndAnAnswerClearsOnlyItsOwn(t *testing.T) {
+	a, b := staleOld(), staleOld()
+	b.UID = "other"
+	m := reapPane(t, a, b)
+	press := func(m model.Model, uid string) (model.Model, int) {
+		m.Runs.Selected = uid
+		m, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+		n := 0
+		for _, c := range cmds {
+			if _, ok := c.(model.ReapRun); ok {
+				n++
+			}
+		}
+		return m, n
+	}
+	var n int
+	if m, n = press(m, "old"); n != 1 {
+		t.Fatalf("A sent %d", n)
+	}
+	if m, n = press(m, "other"); n != 1 {
+		t.Fatalf("B sent %d, want its own request", n)
+	}
+	if m, n = press(m, "old"); n != 0 {
+		t.Fatalf("A again sent %d, want none", n)
+	}
+	answered := staleOld()
+	answered.Status = cronjob.RunUnknown
+	m, _ = model.Update(m, model.RunReaped{ProjectID: 7, RunUID: "old", Run: &answered})
+	if _, n = press(m, "other"); n != 0 {
+		t.Errorf("A's answer cleared B's mark: B sent %d", n)
+	}
+}
+
+func TestAReapAnswerForAnotherProjectChangesNothingHere(t *testing.T) {
+	m := reapPane(t, staleOld())
+	m, _ = model.Update(m, model.KeyMsg{Chord: "shift+x"})
+	m.Notice = ""
+	late := staleOld()
+	late.Status = cronjob.RunUnknown
+	m, cmds := model.Update(m, model.RunReaped{ProjectID: 99, RunUID: "old", Run: &late})
+	if m.Notice != "" || len(cmds) != 0 {
+		t.Errorf("notice %q commands %#v, want nothing for another Project", m.Notice, cmds)
+	}
+	if got := m.SelectedRun(); got == nil || got.Status != cronjob.RunRunning {
+		t.Errorf("selected run %+v, want it untouched", got)
 	}
 }
