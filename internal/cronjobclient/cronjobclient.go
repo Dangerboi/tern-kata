@@ -45,7 +45,7 @@ func Job(j g.CronJob) cronjob.Job {
 		}
 	}
 	return cronjob.Job{
-		UID: j.UID, Name: j.Name, Author: j.Author, Revision: j.Revision, DefinitionEventUID: j.DefinitionEventUID,
+		UID: j.UID, Name: j.Name, Author: j.Author, UpdatedBy: Str(j.UpdatedBy), Revision: j.Revision, DefinitionEventUID: j.DefinitionEventUID,
 		ProjectID: j.ProjectID, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, DeletedAt: j.DeletedAt, Definition: def,
 	}
 }
@@ -68,6 +68,19 @@ func Run(w g.CronRun) cronjob.Run {
 		run.Sessions = append(run.Sessions, cronjob.RunSession{Agent: s.Agent, SessionID: s.SessionID, Step: Str(s.Step)})
 	}
 	run.SessionsIncomplete = w.Summary.SessionsIncomplete != nil && *w.Summary.SessionsIncomplete
+	run.SummaryReason, run.Trigger, run.LogRef = Str(w.Summary.Reason), Str(w.Summary.Trigger), Str(w.Summary.LogRef)
+	for _, s := range w.Summary.Steps {
+		run.Steps = append(run.Steps, cronjob.RunStep{
+			Key: s.Key, Status: s.Status, Reason: Str(s.Reason), Message: Str(s.Message),
+			StartedAt: Str(s.StartedAt), EndedAt: Str(s.EndedAt), Attempts: s.Attempts, ExitCode: s.ExitCode,
+		})
+	}
+	if u := w.Summary.Usage; u != nil {
+		run.Usage = &cronjob.RunUsage{
+			Model: u.Model, Currency: Str(u.Currency),
+			CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens, CostMicros: u.CostMicros,
+		}
+	}
 	return run
 }
 

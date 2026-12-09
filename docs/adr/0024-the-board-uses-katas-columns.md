@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "The Board uses kata's four columns, and Lanes are gone"
-description: "The Board shows Open, In progress, Needs attention and Done by kata's own rules, moves cards with kata's If-Match plan, pages Done through the daemon, and the Attention Page lists kata's reasons."
+description: "The Board shows Open, In progress, Needs attention and Closed by kata's own rules, moves cards with kata's If-Match plan, pages Closed through the daemon, and the Attention Page lists kata's reasons."
 status: stable
 ---
 
@@ -11,7 +11,7 @@ The Board was tern-kata's own: its columns were **Lanes**, kata labels named in 
 
 ## Decisions
 
-- **Columns: adopt kata's.** Open, In progress, Needs attention and Done, in that order. An Issue is Done when closed; else Needs attention when it has an Attention reason; else In progress when it has an owner whose timed claim has not run out; else Open. A blocked or parked Issue keeps the column its state gives it. The pure rules live in `internal/model/board_columns.go` and are tested against kata's own vectors.
+- **Columns: adopt kata's.** Open, In progress, Needs attention and Closed, in that order. *Amended 2026-12-09: the last column was titled Done and is titled Closed, as kata's web Board has it since v0.26; its element id stays `lane3`, and a closed card names its close reason (Done, Won't do, Duplicate, Superseded, No change needed) under the title.* An Issue is Done when closed; else Needs attention when it has an Attention reason; else In progress when it has an owner whose timed claim has not run out; else Open. A blocked or parked Issue keeps the column its state gives it. The pure rules live in `internal/model/board_columns.go` and are tested against kata's own vectors.
 - **Attention reasons: adopt, and use them on the Attention Page.** `work.attention` of `stuck` or `needs-human`, a request (a `notify.<address>` slot for the viewer's inbox, from someone else or a teammate, with a message, and not a reply, confirm, refute or supersede notice) or the `needs-review` label. The Attention Page reads one snapshot of every open Issue and keeps those with a reason, grouped Stuck, Needs a human, Requests, Needs review. Reply and confirm notices left the Page: they say a request was answered, not that an Issue needs attention. `C` there marks the Issue handled with the clearing step of a move.
 - **Moves: kata's plan, applied with `If-Match`.** `<`, `>`, a drag or a card-menu row compute `PlanBoardMove` and run its steps in kata's order: reopen, one metadata patch, each label removed, claim, release. Each step but the claim carries `If-Match` with the revision the last step left, starting from the one the Board showed; a step answered 412, or a middle step whose answer is neither the revision it was sent nor the next, stops the move as a conflict and the Board reads again. The claim carries no guard, because kata refuses it for another's live claim. A move to Done opens the Close card, and no move goes into Needs attention.
 - **Done: paged by the daemon.** From kata v0.25 the snapshot read carries `closed_limit` (30, then 30 more at a time, at most 1,000) and the answer's `closed_total`; Done keeps every closed card the daemon sent and the header says `30 of <total>`. A daemon that sends no total keeps the local cut: the Board sorts the closed cards and shows the newest 30, and **Show more** only raises the local cut. The Board stays on the project view for this, never on `all-open`.

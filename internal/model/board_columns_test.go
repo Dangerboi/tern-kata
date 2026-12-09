@@ -98,7 +98,7 @@ func TestColumnTitlesAndOrder(t *testing.T) {
 	for _, id := range model.BoardColumnOrder {
 		got = append(got, [2]string{id, model.ColumnTitle(id)})
 	}
-	want := [][2]string{{"open", "Open"}, {"in-progress", "In progress"}, {"attention", "Needs attention"}, {"done", "Done"}}
+	want := [][2]string{{"open", "Open"}, {"in-progress", "In progress"}, {"attention", "Needs attention"}, {"done", "Closed"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("columns %v, want %v", got, want)
 	}

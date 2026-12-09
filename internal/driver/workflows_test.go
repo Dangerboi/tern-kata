@@ -512,3 +512,14 @@ func TestWorkflowsFooterOffersEnterStepsOnlyInAPaneTooNarrowToShowThemBesideTheL
 		t.Error("a narrow Pane does not offer Enter for the steps")
 	}
 }
+
+func TestAWorkflowNamesWhoEditedItOnlyWhenThatIsNotItsAuthor(t *testing.T) {
+	edited, same := reviewFlow(), reviewFlow()
+	edited.UpdatedBy, same.UpdatedBy = "lee", "dana"
+	opened := step(t, workflowsPane(t, 160, edited), key("enter")).State
+	mustShow(t, opened, "a workflow edited by another", "Created by dana", "edited by lee")
+	opened = step(t, workflowsPane(t, 160, same), key("enter")).State
+	if drawn := screen(t, opened); !strings.Contains(drawn, "Created by dana") || strings.Contains(drawn, "edited by") {
+		t.Errorf("a workflow edited by its author draws an edited-by line")
+	}
+}

@@ -481,6 +481,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		return jobRunAsked(m, msg)
 	case RunCancelAsked:
 		return runCancelAsked(m, msg)
+	case RunReaped:
+		return runReaped(m, msg)
 	case JobResumed:
 		return jobResumed(m, msg)
 	case LocalRunMoved:

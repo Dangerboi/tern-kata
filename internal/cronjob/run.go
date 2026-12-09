@@ -36,7 +36,13 @@ func ShownStatus(status RunStatus, summary string) RunStatus {
 	return status
 }
 
-func (r Run) Shown() RunStatus { return ShownStatus(r.Status, r.Summary) }
+// Shown is the status the Run shows: ShownStatus read with the Run's structured reason, when kata holds one.
+func (r Run) Shown() RunStatus {
+	if code, _ := r.Reason(); r.Status == RunSucceeded && code == ReasonGateClosed {
+		return RunSkipped
+	}
+	return r.Status
+}
 
 // Run is kata's record of one execution of a Cron job or Workflow, as the Pane and the Worker both read it. A value kata leaves
 // out is empty (or nil for a count and an instant).
@@ -62,6 +68,24 @@ type Run struct {
 	// Sessions are the agent sessions the Run's executor recorded; SessionsIncomplete says some are missing.
 	Sessions           []RunSession
 	SessionsIncomplete bool
+	// SummaryReason, Trigger, LogRef, Steps and Usage are kata's structured summary members (kata v0.26), empty when the
+	// run's adapter sent none.
+	SummaryReason, Trigger, LogRef string
+	Steps                          []RunStep
+	Usage                          *RunUsage
+}
+
+// RunStep is one step of a Run's structured summary. Attempts and ExitCode are nil when the adapter sent none.
+type RunStep struct {
+	Key, Status, Reason, Message, StartedAt, EndedAt string
+	Attempts                                         *int64
+	ExitCode                                         *int32
+}
+
+// RunUsage is what a Run's structured summary says it used. A count or cost the adapter left out is nil.
+type RunUsage struct {
+	Model, Currency                               string
+	CacheReadTokens, CacheWriteTokens, CostMicros *int64
 }
 
 // RunSession is one agent session of a Run: the agent, its session id, and the workflow step it ran for (empty for a

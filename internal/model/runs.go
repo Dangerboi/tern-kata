@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -359,6 +360,7 @@ func (m Model) RunFacts(now time.Time) []RunFact {
 	case code != "":
 		add("Why", cronjob.RunReasonWords(run.Status, code))
 	}
+	add("Trigger", run.TriggerWords())
 	add("Job", run.JobName)
 	add("Workflow", run.WorkflowName)
 	add("Issue", run.IssueRef())
@@ -373,10 +375,84 @@ func (m Model) RunFacts(now time.Time) []RunFact {
 	state, rest := m.localFacts(*run)
 	facts = append(facts, state...)
 	add("Summary", summary)
+	for _, step := range run.Steps {
+		facts = append(facts, RunFact{Label: "Step " + step.Key, Value: step.Status, Detail: stepDetail(step)})
+	}
+	if u := run.Usage; u != nil {
+		add("Model", u.Model)
+		add("Cost", costWords(u))
+		add("Cache read", count(u.CacheReadTokens))
+		add("Cache write", count(u.CacheWriteTokens))
+	}
+	add("Log", run.LogRef)
 	facts = append(facts, rest...)
 	add("Tokens in", count(run.InputTokens))
 	add("Tokens out", count(run.OutputTokens))
 	return facts
+}
+
+// stepDetail is the muted part of a step's line: attempts beyond the first, the exit code, the reason in words, and the first
+// line of the step's message, joined with " · ".
+func stepDetail(step cronjob.RunStep) string {
+	var parts []string
+	if step.Attempts != nil && *step.Attempts > 1 {
+		parts = append(parts, strconv.FormatInt(*step.Attempts, 10)+" attempts")
+	}
+	if step.ExitCode != nil {
+		parts = append(parts, "exit "+strconv.Itoa(int(*step.ExitCode)))
+	}
+	if step.Reason != "" {
+		parts = append(parts, cronjob.RunReasonWords(cronjob.ReadRunStatus(step.Status), step.Reason))
+	}
+	if first, _, _ := strings.Cut(strings.TrimSpace(step.Message), "\n"); first != "" {
+		parts = append(parts, first)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// costWords writes a run's cost with its currency: the micros exactly, trailing zeros trimmed to at least two decimals.
+// Empty when the run holds no cost.
+func costWords(u *cronjob.RunUsage) string {
+	if u == nil || u.CostMicros == nil {
+		return ""
+	}
+	micros := *u.CostMicros
+	sign := ""
+	if micros < 0 {
+		sign, micros = "-", -micros
+	}
+	frac := strings.TrimRight(fmt.Sprintf("%06d", micros%1_000_000), "0")
+	for len(frac) < 2 {
+		frac += "0"
+	}
+	out := fmt.Sprintf("%s%d.%s", sign, micros/1_000_000, frac)
+	if u.Currency != "" {
+		out += " " + u.Currency
+	}
+	return out
+}
+
+// TriggerWords is what started the Run: the trigger its executor recorded, else one derived from its occurrence key the way kata
+// derives it, marked "(derived)". Empty when neither says.
+func (r Run) TriggerWords() string {
+	if r.Trigger != "" {
+		return r.Trigger
+	}
+	key := r.OccurrenceKey
+	for _, prefix := range []string{"request:", "manual:"} {
+		if rest, ok := strings.CutPrefix(key, prefix); ok && rest != "" {
+			return "request (derived)"
+		}
+	}
+	if r.StartedAt != nil {
+		if at, err := time.Parse(time.RFC3339Nano, key); err == nil {
+			if r.StartedAt.Sub(at) > 120*time.Second {
+				return "catchup (derived)"
+			}
+			return "scheduled (derived)"
+		}
+	}
+	return ""
 }
 
 // enterRuns is the Runs Page's own work on entry (see switchPage): the Runs as the Page left them. The Jobs Page's filter key enters

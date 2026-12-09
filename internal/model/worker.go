@@ -210,6 +210,25 @@ type RunCancelAsked struct{ Err error }
 
 func (RunCancelAsked) msg() {}
 
+// ReapRun asks kata to mark a stale running run unknown (kata v0.26's reap), at the revision the Pane read.
+type ReapRun struct {
+	Workspace        string
+	ProjectID        int64
+	RunUID           string
+	ExpectedRevision int64
+	Actor            string
+}
+
+func (ReapRun) cmd() {}
+
+// RunReaped answers ReapRun.
+type RunReaped struct{ Err error }
+
+func (RunReaped) msg() {}
+
+// reapFloor is the first kata that reaps a run.
+const reapFloor = "v0.26.0"
+
 type ResumeLocalRun struct{ UID string }
 
 func (ResumeLocalRun) cmd() {}
@@ -580,6 +599,33 @@ func runCancelAsked(m Model, msg RunCancelAsked) (Model, []Cmd) {
 		return m.fail(Cannot("cancel", "the run", msg.Err)), nil
 	}
 	return m.say("Asked the worker to cancel the run."), nil
+}
+
+// reapRun is shift+x on the Runs Page: kata marks the selected stale running run unknown. The worker that held the run settles
+// it afterwards, or any machine can.
+func reapRun(m Model) (Model, []Cmd) {
+	run := m.SelectedRun()
+	switch {
+	case run == nil:
+		return m, nil
+	case run.Status != cronjob.RunRunning:
+		return m.fail(Refused("reap", "the run", "it is not running")), nil
+	case !run.Stale:
+		return m.fail(Refused("reap", "the run", "kata does not mark it stale")), nil
+	case DaemonOlderThan(m.Daemon.Version, reapFloor):
+		return m.fail(Refused("reap", "the run", "this needs kata v0.26 or newer")), nil
+	}
+	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor}}
+}
+
+func runReaped(m Model, msg RunReaped) (Model, []Cmd) {
+	if msg.Err != nil {
+		return m.fail(Cannot("reap", "the run", msg.Err)), nil
+	}
+	m = m.say("Marked the run unknown.")
+	m.Runs.stale = true
+	m, cmd := m.askWorker(0)
+	return m, []Cmd{cmd}
 }
 
 func jobRunRequested(m Model, msg JobRunRequested) (Model, []Cmd) {

@@ -282,3 +282,32 @@ func TestGatewayRunsPageOnAV024DaemonReadsOnlyThePagesIssues(t *testing.T) {
 		t.Errorf("Issue reads %d, want one for the one Issue on the page", got)
 	}
 }
+
+func TestGatewayReadsAStructuredSummaryAndRefusesToReapARunThatIsNotStale(t *testing.T) {
+	f := newJobsFixture(t)
+	job := f.adapter(t, "Triage")
+	started := time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC)
+	exit := int32(0)
+	uid := f.observe(t, g.ObserveCronRunBody{
+		JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, OccurrenceKey: new("request:abc"), Status: "running", StartedAt: &started,
+		Summary: g.Summary{
+			Version: 1, Message: new("working"), Trigger: new("request"), LogRef: new("https://logs.example/1"),
+			Steps: []g.SummaryStep{{Key: "a", Status: "running", Attempts: new(int64(2)), ExitCode: &exit}},
+			Usage: &g.SummaryUsage{Model: "opus", CostMicros: new(int64(41250)), Currency: new("USD")},
+		},
+	})
+	var got model.Run
+	for _, r := range f.runs(t, model.LoadRuns{}).Runs {
+		if r.UID == uid {
+			got = r
+		}
+	}
+	if got.Trigger != "request" || got.LogRef != "https://logs.example/1" || len(got.Steps) != 1 || got.Steps[0].Key != "a" || got.Steps[0].Attempts == nil || *got.Steps[0].Attempts != 2 ||
+		got.Steps[0].ExitCode == nil || got.Usage == nil || got.Usage.Model != "opus" || got.Usage.CostMicros == nil || *got.Usage.CostMicros != 41250 || got.Usage.Currency != "USD" {
+		t.Fatalf("structured summary not read: %+v", got)
+	}
+	reaped := as[model.RunReaped](t, run(t, f.gateway, model.ReapRun{Workspace: f.workspace, ProjectID: f.demo.ID, RunUID: uid, ExpectedRevision: got.Revision, Actor: "tester"}))
+	if reaped.Err == nil {
+		t.Fatalf("kata reaped a run that is not stale")
+	}
+}

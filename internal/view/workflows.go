@@ -178,9 +178,13 @@ func workflowCreated(m model.Model, w model.Workflow, now time.Time) []ui.Span {
 	}
 	if w.Author != "" {
 		if len(spans) == 0 {
-			return []ui.Span{{T: "Created by " + model.ActorName(w.Author), S: "muted"}}
+			spans = []ui.Span{{T: "Created by " + model.ActorName(w.Author), S: "muted"}}
+		} else {
+			spans = append(spans, ui.Span{T: " · " + model.ActorName(w.Author), S: "muted"})
 		}
-		spans = append(spans, ui.Span{T: " · " + model.ActorName(w.Author), S: "muted"})
+	}
+	if w.UpdatedBy != "" && w.UpdatedBy != w.Author && len(spans) > 0 {
+		spans = append(spans, ui.Span{T: " · edited by " + model.ActorName(w.UpdatedBy), S: "muted"})
 	}
 	return spans
 }

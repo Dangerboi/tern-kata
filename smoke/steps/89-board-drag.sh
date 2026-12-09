@@ -1,4 +1,4 @@
-# A Board card dragged onto another column moves its Issue there as `>` does (Open to In progress claims it), a drop on its own column's header changes nothing, a drop on Done opens the Close card and a drop on Needs attention changes nothing.
+# A Board card dragged onto another column moves its Issue there as `>` does (Open to In progress claims it), a drop on its own column's header changes nothing, a drop on Closed opens the Close card and a drop on Needs attention changes nothing.
 # The selected card's … button opens the card's menu. Own Issues; they stay open.
 bdr_dir="$tmp/workspace"
 kata --workspace "$bdr_dir" create "Smoke drag first" --json >"$tmp/bdr-first.json"
@@ -15,11 +15,12 @@ bdr_drag() {
   if [[ $3 == top ]]; then drag "$1" $((lx + lw / 2)) $((ly + 60)); else drag "$1" $((lx + lw / 2)) $((ly + lh - 20)); fi
 }
 
-# Open is column 0, In progress 1, Needs attention 2 and Done 3.
+# Open is column 0, In progress 1, Needs attention 2 and Closed 3.
 ctl key 5
 expect_tree "$(bdr_card 0 "$bdr_first")" '.ok and .count == 1'
 expect_tree "$(bdr_card 0 "$bdr_second")" '.ok and .count == 1'
 expect_tree "$(bdr_lane 1)" '.ok and .count == 1'
+expect_tree "[data-id='main.columns.list.board.lane3.head.title']" '.ok and .count == 1 and (.nodes[0].text | contains("Closed"))'
 
 # A drop on another column moves the Issue there: from Open to In progress kata claims it.
 bdr_drag "$(bdr_card 0 "$bdr_first")" "$(bdr_lane 1)" top

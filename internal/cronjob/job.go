@@ -60,7 +60,9 @@ type Definition struct {
 
 type Job struct {
 	UID, Name, Author string
-	Revision          int64
+	// UpdatedBy is who wrote the version the Job holds (kata v0.26), empty when kata sends none.
+	UpdatedBy string
+	Revision  int64
 	// DefinitionEventUID guards every write to the job: it names the version this value holds.
 	DefinitionEventUID   string
 	ProjectID            int64

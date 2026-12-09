@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,5 +274,129 @@ func TestAFailedTimeoutRunReadsTimedOutInItsRowAndItsInspector(t *testing.T) {
 	}
 	if why != "Timed out" {
 		t.Fatalf("Why reads %q, want Timed out", why)
+	}
+}
+
+func i64(n int64) *int64 { return &n }
+
+func factsOf(m model.Model) map[string]model.RunFact {
+	out := map[string]model.RunFact{}
+	for _, f := range m.RunFacts(timelineEpoch) {
+		out[f.Label] = f
+	}
+	return out
+}
+
+func selectedRunPane(t *testing.T, run model.Run) model.Model {
+	t.Helper()
+	m := runsPageInTimeline(t, nil, run)
+	m.Runs.Timeline = false
+	m.Runs.Selected = run.UID
+	return m
+}
+
+func TestARunWithEveryStructuredMemberShowsThemInItsInspector(t *testing.T) {
+	exit := int32(2)
+	run := model.Run{Run: cronjob.Run{
+		UID: "r", Status: cronjob.RunFailed, Summary: "reason: timeout\nran out of time", SummaryReason: "timeout", Trigger: "catchup",
+		Steps: []cronjob.RunStep{
+			{Key: "build", Status: "succeeded", Attempts: i64(1)},
+			{Key: "test", Status: "failed", Attempts: i64(3), ExitCode: &exit, Reason: "timeout", Message: "first line\nsecond"},
+		},
+		Usage:  &cronjob.RunUsage{Model: "opus", Currency: "USD", CostMicros: i64(41250), CacheReadTokens: i64(900), CacheWriteTokens: i64(10)},
+		LogRef: "worker/run.log", UpdatedAt: timelineEpoch,
+	}}
+	f := factsOf(selectedRunPane(t, run))
+	want := map[string][2]string{
+		"Trigger": {"catchup", ""}, "Why": {"Timed out", ""}, "Summary": {"ran out of time", ""},
+		"Step build": {"succeeded", ""}, "Step test": {"failed", "3 attempts · exit 2 · Timed out · first line"},
+		"Model": {"opus", ""}, "Cost": {"0.04125 USD", ""}, "Cache read": {"900", ""}, "Cache write": {"10", ""}, "Log": {"worker/run.log", ""},
+	}
+	for label, w := range want {
+		if got := f[label]; got.Value != w[0] || got.Detail != w[1] {
+			t.Errorf("%s = %+v, want %q / %q", label, got, w[0], w[1])
+		}
+	}
+}
+
+func TestAStructuredReasonOverridesADifferentFirstLineAndHidesAMatchingOne(t *testing.T) {
+	differs := model.Run{Run: cronjob.Run{UID: "r", Status: cronjob.RunFailed, Summary: "boom happened", SummaryReason: "timeout", UpdatedAt: timelineEpoch}}
+	f := factsOf(selectedRunPane(t, differs))
+	if f["Why"].Value != "Timed out" || f["Summary"].Value != "boom happened" {
+		t.Errorf("a different first line: Why %q, Summary %q", f["Why"].Value, f["Summary"].Value)
+	}
+	matches := model.Run{Run: cronjob.Run{UID: "r", Status: cronjob.RunFailed, Summary: "reason: timeout\ndetail here", SummaryReason: "timeout", UpdatedAt: timelineEpoch}}
+	if f := factsOf(selectedRunPane(t, matches)); f["Summary"].Value != "detail here" {
+		t.Errorf("a matching first line: Summary %q, want the detail alone", f["Summary"].Value)
+	}
+}
+
+func TestATriggerNobodyRecordedIsDerivedFromTheOccurrenceKey(t *testing.T) {
+	started := func(d time.Duration) *time.Time { t := timelineEpoch.Add(d); return &t }
+	occ := timelineEpoch.Format(time.RFC3339Nano)
+	for _, tc := range []struct {
+		name string
+		run  cronjob.Run
+		want string
+	}{
+		{"request", cronjob.Run{OccurrenceKey: "request:abc"}, "request (derived)"},
+		{"manual", cronjob.Run{OccurrenceKey: "manual:abc"}, "request (derived)"},
+		{"on time", cronjob.Run{OccurrenceKey: occ, StartedAt: started(120 * time.Second)}, "scheduled (derived)"},
+		{"late", cronjob.Run{OccurrenceKey: occ, StartedAt: started(121 * time.Second)}, "catchup (derived)"},
+		{"no start", cronjob.Run{OccurrenceKey: occ}, ""},
+		{"empty request key", cronjob.Run{OccurrenceKey: "request:"}, ""},
+		{"explicit wins", cronjob.Run{OccurrenceKey: "request:x", Trigger: "scheduled"}, "scheduled"},
+	} {
+		if got := (model.Run{Run: tc.run}).TriggerWords(); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func runningStaleRun(stale bool) model.Run {
+	return model.Run{Run: cronjob.Run{UID: "r", Status: cronjob.RunRunning, Stale: stale, Revision: 4, UpdatedAt: timelineEpoch}}
+}
+
+func TestShiftXReapsOnlyAStaleRunningRunOnAKataThatCan(t *testing.T) {
+	m := selectedRunPane(t, runningStaleRun(true))
+	m.Daemon.Version, m.Actor = "v0.26.0", "me"
+	m, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+	want := model.ReapRun{ProjectID: 7, RunUID: "r", ExpectedRevision: 4, Actor: "me", Workspace: m.Workspace}
+	if len(cmds) != 1 || cmds[0] != want {
+		t.Fatalf("commands %#v, want %#v", cmds, want)
+	}
+	for _, tc := range []struct {
+		name, version, notice string
+		run                   model.Run
+	}{
+		{"not running", "v0.26.0", "it is not running", model.Run{Run: cronjob.Run{UID: "r", Status: cronjob.RunFailed, UpdatedAt: timelineEpoch}}},
+		{"not stale", "v0.26.0", "kata does not mark it stale", runningStaleRun(false)},
+		{"old kata", "v0.25.0", "this needs kata v0.26 or newer", runningStaleRun(true)},
+	} {
+		m := selectedRunPane(t, tc.run)
+		m.Daemon.Version = tc.version
+		m, cmds := model.Update(m, model.KeyMsg{Chord: "shift+x"})
+		if len(cmds) != 0 || !strings.Contains(m.Notice, tc.notice) {
+			t.Errorf("%s: commands %#v, notice %q, want %q", tc.name, cmds, m.Notice, tc.notice)
+		}
+	}
+}
+
+func TestAJobsUpdatedFactNamesWhoEditedIt(t *testing.T) {
+	updatedFact := func(by string) string {
+		job := cronJob(true, cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 900}, nil)
+		job.UpdatedBy = by
+		for _, f := range nextRunsFactsOf(job) {
+			if f.Label == "Updated" {
+				return f.Value
+			}
+		}
+		return ""
+	}
+	if got := updatedFact("dana"); !strings.HasSuffix(got, " · dana") {
+		t.Errorf("Updated %q, want it to end with the editor", got)
+	}
+	if got := updatedFact(""); strings.Contains(got, "·") {
+		t.Errorf("Updated %q with no editor, want the time alone", got)
 	}
 }
