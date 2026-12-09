@@ -2,7 +2,9 @@ package data
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"net/http"
 	"strings"
 	"sync"
@@ -280,5 +282,57 @@ func TestGatewayRunsPageOnAV024DaemonReadsOnlyThePagesIssues(t *testing.T) {
 	}
 	if got := counter.counts["/issues"]; got != 1 {
 		t.Errorf("Issue reads %d, want one for the one Issue on the page", got)
+	}
+}
+
+func TestGatewayReadsAStructuredSummaryAndRefusesToReapARunThatIsNotStale(t *testing.T) {
+	f := newJobsFixture(t)
+	job := f.adapter(t, "Triage")
+	started := time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC)
+	exit := int32(0)
+	uid := f.observe(t, g.ObserveCronRunBody{
+		JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, OccurrenceKey: new("request:abc"), Status: "running", StartedAt: &started,
+		Summary: g.Summary{
+			Version: 1, Message: new("working"), Trigger: new("request"), LogRef: new("https://logs.example/1"),
+			Steps: []g.SummaryStep{{Key: "a", Status: "running", Attempts: new(int64(2)), ExitCode: &exit}},
+			Usage: &g.SummaryUsage{Model: "opus", CostMicros: new(int64(41250)), Currency: new("USD")},
+		},
+	})
+	var got model.Run
+	for _, r := range f.runs(t, model.LoadRuns{}).Runs {
+		if r.UID == uid {
+			got = r
+		}
+	}
+	if got.Trigger != "request" || got.LogRef != "https://logs.example/1" || len(got.Steps) != 1 || got.Steps[0].Key != "a" || got.Steps[0].Attempts == nil || *got.Steps[0].Attempts != 2 ||
+		got.Steps[0].ExitCode == nil || got.Usage == nil || got.Usage.Model != "opus" || got.Usage.CostMicros == nil || *got.Usage.CostMicros != 41250 || got.Usage.Currency != "USD" {
+		t.Fatalf("structured summary not read: %+v", got)
+	}
+	reaped := as[model.RunReaped](t, run(t, f.gateway, model.ReapRun{Workspace: f.workspace, ProjectID: f.demo.ID, RunUID: uid, ExpectedRevision: got.Revision, Actor: "tester"}))
+	if reaped.Err == nil {
+		t.Fatalf("kata reaped a run that is not stale")
+	}
+	if msg := reaped.Err.Error(); strings.Contains(msg, "force") || !strings.Contains(msg, "stale") {
+		t.Errorf("refusal %q, want the Pane's words for a run that is not stale, with no hint to force", msg)
+	}
+}
+
+func TestReapRefusalsAreWordedForThePane(t *testing.T) {
+	notFound := runtime.NewClientAPIError(errors.New("API error (status 404)"), runtime.WithStatusCode(404))
+	other := g.ErrorEnvelope{Status: 404, ErrorData: g.ErrorBody{Code: "cron_run_not_found", Message: "no such run"}}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"unevaluated", g.ErrorEnvelope{Status: 409, ErrorData: g.ErrorBody{Code: "cron_run_unevaluated", Message: "x", Hint: new("upgrade the daemon or explicitly force reap")}},
+			"kata cannot read the job's definition, so it cannot tell whether the run is stale; `kata cron run reap R1 --apply --force` reaps it."},
+		{"not stale", g.ErrorEnvelope{Status: 409, ErrorData: g.ErrorBody{Code: "cron_run_not_stale", Message: "x", Hint: new("wait or force")}}, "kata does not mark the run stale yet"},
+		{"older daemon", notFound, "this needs kata v0.26 or newer"},
+		{"run missing", other, "no such run"},
+	} {
+		if got := reapError(tc.err, "R1").Error(); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

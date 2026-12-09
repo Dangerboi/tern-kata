@@ -210,6 +210,31 @@ type RunCancelAsked struct{ Err error }
 
 func (RunCancelAsked) msg() {}
 
+// ReapRun asks kata to mark a stale running run unknown (kata v0.26's reap), at the revision the Pane read. Token comes back in
+// the answer.
+type ReapRun struct {
+	Workspace        string
+	ProjectID        int64
+	RunUID           string
+	ExpectedRevision int64
+	Actor            string
+	Token            int64
+}
+
+func (ReapRun) cmd() {}
+
+// RunReaped answers ReapRun, with its Token. Run is kata's answer: the run as it stands after the reap.
+type RunReaped struct {
+	Token int64
+	Run   *Run
+	Err   error
+}
+
+func (RunReaped) msg() {}
+
+// reapFloor is the first kata that reaps a run.
+const reapFloor = "v0.26.0"
+
 type ResumeLocalRun struct{ UID string }
 
 func (ResumeLocalRun) cmd() {}
@@ -580,6 +605,60 @@ func runCancelAsked(m Model, msg RunCancelAsked) (Model, []Cmd) {
 		return m.fail(Cannot("cancel", "the run", msg.Err)), nil
 	}
 	return m.say("Asked the worker to cancel the run."), nil
+}
+
+// reapRun is shift+x on the Runs Page: kata marks the selected stale running run unknown. Any machine can reap; the run then shows
+// unknown, and a worker that still has the run's journal (running it, or restarting with it) sends its real result over the reap.
+// A reap already out for the run is not sent again.
+func reapRun(m Model) (Model, []Cmd) {
+	run := m.SelectedRun()
+	switch {
+	case run == nil:
+		return m, nil
+	case run.Status != cronjob.RunRunning:
+		return m.fail(Refused("reap", "the run", "it is not running")), nil
+	case !run.Stale:
+		return m.fail(Refused("reap", "the run", "kata does not mark it stale")), nil
+	case DaemonOlderThan(m.Daemon.Version, reapFloor):
+		return m.fail(Refused("reap", "the run", "this needs kata v0.26 or newer")), nil
+	case slices.ContainsFunc(m.Runs.reaping, func(r reapMark) bool { return r.uid == run.UID }):
+		return m, nil
+	}
+	m.reapTokens++
+	m.Runs.reaping = append(slices.Clone(m.Runs.reaping), reapMark{uid: run.UID, token: m.reapTokens})
+	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor, Token: m.reapTokens}}
+}
+
+func runReaped(m Model, msg RunReaped) (Model, []Cmd) {
+	// Reaped or refused, the Pane's revision of the run is out of date: read the Runs again, keeping the older pages. A read in
+	// flight is not replaced (that would drop its page); the newest page is read again once it lands.
+	// An answer with no mark out is a stale one (the Pane switched Project or daemon since): it changes nothing.
+	at := slices.IndexFunc(m.Runs.reaping, func(r reapMark) bool { return r.token == msg.Token })
+	if at < 0 {
+		return m, nil
+	}
+	m.Runs.reaping = slices.Delete(slices.Clone(m.Runs.reaping), at, at+1)
+	if m.Runs.Loading {
+		m.Runs.reread = true
+	} else {
+		m.Runs.refresh, m.Runs.stale = true, true
+	}
+	if msg.Err != nil {
+		m = m.fail(Cannot("reap", "the run", msg.Err))
+		m, cmd := m.askWorker(0)
+		return m, []Cmd{cmd}
+	}
+	m = m.say("Marked the run unknown.")
+	if msg.Run != nil {
+		if i := slices.IndexFunc(m.Runs.Runs, func(r Run) bool { return r.UID == msg.Run.UID }); i >= 0 {
+			runs := slices.Clone(m.Runs.Runs)
+			runs[i] = *msg.Run
+			m.Runs.Runs = runs
+		}
+		m = m.settleRunSelection()
+	}
+	m, cmd := m.askWorker(0)
+	return m, []Cmd{cmd}
 }
 
 func jobRunRequested(m Model, msg JobRunRequested) (Model, []Cmd) {

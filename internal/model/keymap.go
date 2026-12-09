@@ -91,6 +91,7 @@ const (
 	OpenRunSessionAction       Action = "open-run-session"
 	ResumeRunAction            Action = "resume-run"
 	AbandonRunAction           Action = "abandon-run"
+	ReapRunAction              Action = "reap-run"
 	RunInspectorBack           Action = "run-inspector-back"
 	ShowWorkflowsPage          Action = "show-workflows-page"
 	OpenWorkflow               Action = "open-workflow"

@@ -21,13 +21,13 @@ func CloseReasonWords(code string) string {
 	case "done":
 		return "Done"
 	case "wontfix":
-		return "Won't fix"
+		return "Won't do"
 	case "duplicate":
 		return "Duplicate"
 	case "superseded":
 		return "Superseded"
 	case "audit-no-change":
-		return "No change"
+		return "No change needed"
 	}
 	return code
 }

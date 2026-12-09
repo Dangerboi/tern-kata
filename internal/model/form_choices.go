@@ -64,7 +64,8 @@ func stepFieldChoice(m Model, back bool) Model {
 var closeReasons = []CloseReasonKind{ReasonDone, ReasonWontfix, ReasonDuplicate, ReasonSuperseded, ReasonAuditNoChange}
 
 // closeReasonTabsCols is the narrowest Pane that fits the five reasons in one segmented row; below it the Reason is a select.
-const closeReasonTabsCols = 56
+// It was 56 for the labels "Won't fix" and "No change" (41 characters in all); kata's "Won't do" and "No change needed" add 6.
+const closeReasonTabsCols = 62
 
 // closeChoiceSet is the Reason control: segmented tabs while the five reasons fit a row, a select below that.
 func closeChoiceSet(m Model, name Field) (ChoiceSet, bool) {

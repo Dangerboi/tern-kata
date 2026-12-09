@@ -67,7 +67,15 @@ func ReadReason(message string) (code, detail string) {
 	return "", message
 }
 
-func (r Run) Reason() (code, detail string) { return ReadReason(r.Summary) }
+// Reason is the Run's reason code and the detail under it. kata's structured reason wins; the summary's own first line is
+// read when it repeats that code (its detail then is the lines after) or when kata holds no structured reason.
+func (r Run) Reason() (code, detail string) {
+	code, detail = ReadReason(r.Summary)
+	if r.SummaryReason == "" || code == r.SummaryReason {
+		return code, detail
+	}
+	return r.SummaryReason, r.Summary
+}
 
 // validReasonCode is the convention's code grammar: [a-z0-9_.-]{1,64}.
 func validReasonCode(code string) bool {

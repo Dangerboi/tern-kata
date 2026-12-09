@@ -17,6 +17,8 @@ import (
 // version the Pane read; a write is guarded on it.
 type Workflow struct {
 	UID, Name, Author string
+	// UpdatedBy is who wrote the version the Pane read, empty when kata sends none (before v0.26).
+	UpdatedBy string
 	// EventUID is kata's definition_event_uid: it changes on every write, archive and restore.
 	EventUID string
 	Revision int64

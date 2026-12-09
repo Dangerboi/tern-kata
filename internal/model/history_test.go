@@ -35,7 +35,7 @@ func TestHistoryReadsAsOneSentencePerEvent(t *testing.T) {
 		{"comment edited", model.Event{Type: "issue.comment_edited", Payload: `{"body":"better"}`}, "dana edited a comment", "", ""},
 		{"assigned", model.Event{Type: "issue.assigned", Payload: `{"owner":"alice"}`}, "dana assigned to alice", "", ""},
 		{"unassigned", model.Event{Type: "issue.unassigned", Payload: `{"owner":null}`}, "dana unassigned", "", ""},
-		{"closed with reason", model.Event{Type: "issue.closed", Payload: `{"reason":"wontfix"}`}, "dana closed as won't fix", "", model.VerbMuted},
+		{"closed with reason", model.Event{Type: "issue.closed", Payload: `{"reason":"wontfix"}`}, "dana closed as won't do", "", model.VerbMuted},
 		{"closed with message and evidence", model.Event{Type: "issue.closed", Payload: `{"reason":"done","message":"shipped it","evidence":[{"type":"commit","sha":"abc123def4"},{"type":"pr","url":"https://x/y/1"},{"type":"test","command":"go test ./..."}]}`}, "dana closed as done", "shipped it\n\nEvidence: commit abc123d, pull request https://x/y/1, test run go test ./...", ""},
 		{"reopened", model.Event{Type: "issue.reopened", Payload: `{"reopened_at":"2026-10-08T18:05:05Z"}`}, "dana reopened", "", ""},
 		{"labelled", model.Event{Type: "issue.labeled", Payload: `{"label":"bug"}`}, "dana added label bug", "", ""},

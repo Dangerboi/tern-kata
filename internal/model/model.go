@@ -126,6 +126,8 @@ type Model struct {
 	// docEdit is the in-place edit of the Issue body the user has open in the doc, nil when none, and docEnded the one that ended last
 	// (what a change that comes late is written against), until the doc begins another; a daemon switch clears both.
 	docEdit, docEnded *docEdit
+	// reapTokens numbers the reaps asked for, across Project and daemon switches, so an answer is matched to the press that asked it.
+	reapTokens int64
 	// PaneBlock is the block id of this kata Pane ($TERN_PANE), "" when Tern did not say; agents split beside it.
 	PaneBlock string
 	// AgentMapping is agents.json as this Pane last read or changed it: the agents Panes on this host started.
@@ -471,6 +473,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		return jobRunAsked(m, msg)
 	case RunCancelAsked:
 		return runCancelAsked(m, msg)
+	case RunReaped:
+		return runReaped(m, msg)
 	case JobResumed:
 		return jobResumed(m, msg)
 	case LocalRunMoved:

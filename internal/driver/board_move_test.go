@@ -246,8 +246,8 @@ func TestDoneOfTheColumnViewShowsTheTotalAndPagesLikeTheBoard(t *testing.T) {
 	if !s.Model.LaneViewShown() || s.Model.Board.Column != model.ColumnDone {
 		t.Fatalf("not in Done's Column view: %v %q", s.Model.Board.Mode, s.Model.Board.Column)
 	}
-	if h := laneHeader(t, s); !strings.Contains(h, "Done 30 of 90") {
-		t.Errorf("header %q, want Done 30 of 90", h)
+	if h := laneHeader(t, s); !strings.Contains(h, "Closed 30 of 90") {
+		t.Errorf("header %q, want Closed 30 of 90", h)
 	}
 	more := view.IssueListID + ".done-more"
 	if !drawnIDs(t, view.Render(s.Model, now))[more] {

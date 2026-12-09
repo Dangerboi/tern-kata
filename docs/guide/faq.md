@@ -24,11 +24,11 @@ The folder is bound by its `.kata.toml` to a Project the daemon doesn't know. Th
 
 ### Why did moving a card claim or release my Issue?
 
-The Board's columns are kata's own: In progress is an Issue with a live claim, so `>` from Open claims it for you and `<` back to Open releases it. Moving a card out of Needs attention also clears the signals that put it there. A card moved into Done opens the Close card, and no card moves into Needs attention. See [Moving around and moving cards](pages-and-board.md#moving-around-and-moving-cards).
+The Board's columns are kata's own: In progress is an Issue with a live claim, so `>` from Open claims it for you and `<` back to Open releases it. Moving a card out of Needs attention also clears the signals that put it there. A card moved into Closed opens the Close card, and no card moves into Needs attention. See [Moving around and moving cards](pages-and-board.md#moving-around-and-moving-cards).
 
 ### What happened to the Lanes and the Lanes card?
 
-The Board now uses kata's four columns (Open, In progress, Needs attention, Done), so the Lane list, the Lanes card, `lanes.toml`, custom card order and Lane colours are gone. An existing `lanes.toml` or `tern.lanes` metadata is left where it is and no longer read; delete it when you like.
+The Board now uses kata's four columns (Open, In progress, Needs attention, Closed), so the Lane list, the Lanes card, `lanes.toml`, custom card order and Lane colours are gone. An existing `lanes.toml` or `tern.lanes` metadata is left where it is and no longer read; delete it when you like.
 
 ### Where does the worker's configuration live, and how do I create it?
 

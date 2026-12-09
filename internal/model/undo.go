@@ -193,7 +193,7 @@ func undoBoundary(cmd Cmd) (string, bool) {
 	case UICmd, LoadDetail, SaveFilters, LoadSeen, SaveSeen, SaveAgentStates, LoadViews, SaveView, DeleteView, LoadWorkerPickers,
 		LoadJobWorkflows, LoadJobs, LoadRuns, LoadRunStats, ValidateJob, ShowRun, LoadRecurTarget, LoadFieldLabels, LoadProject, ReadSnapshot, Subscribe,
 		WakeAt, OpenIssue, LookupSearchID, SearchByMeaning, LoadWorkflows, ReadWorkflowText, LoadWorker, LoadWorkerSetup, SaveWorkerSetup,
-		SaveWorkerEdit, StopWorker, SetWorkerSupervision, LoadLocalRun, RunJobNow, RequestJobRun, RequestRunCancel, ResumeJob, ResumeLocalRun, AbandonLocalRun,
+		SaveWorkerEdit, StopWorker, SetWorkerSupervision, LoadLocalRun, RunJobNow, RequestJobRun, RequestRunCancel, ReapRun, ResumeJob, ResumeLocalRun, AbandonLocalRun,
 		OpenRunSession, StartAgent, StartTeam, DriveTeams, PruneAgents, RefreshAgents, ReadAgentSessions, WaitAgentSessions, WaitToast, WaitAttention, FocusAgent, OpenAgent, SendAgentBack, SetAgentOpen, CloseAgent, StopAgent, HandOffAgent, InterruptAgent, ReadAgentIssue, ReadSweepComments, RaiseAgentAttention, ClearAgentAttention, ClearAgentAddress, CreateProject, BindProject, LookupDeleted, LoadDaemons, SwitchDaemon, SaveDaemonCmd, RemoveDaemonCmd, LoadConfigFiles, LoadDocbankProbe, LoadEmbeddingsStatus, TurnOnEmbeddings, LoadAttention, LoadAuthCapabilities, OpenAttachment,
 		LoadCredentials, LoadFederation, LoadFederationHubs, LoadFederationHubProjects, BrowseFederationHubs,
 		SaveAgentConfig, SwitchDocbank, RestartKataDaemon, CheckVersions, ShowWhatsNew,

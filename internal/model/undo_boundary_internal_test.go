@@ -112,6 +112,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{RunJobNow{}, false},
 		{RequestJobRun{}, false},
 		{RequestRunCancel{}, false},
+		{ReapRun{}, false},
 		{SaveAgentConfig{}, false},
 		{SwitchDocbank{}, false},
 		{RestartKataDaemon{}, false},
