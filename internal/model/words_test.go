@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
@@ -13,9 +14,9 @@ func TestCodeWords(t *testing.T) {
 		fn        func(string) string
 		code, out string
 	}{
-		{"hold", model.HoldWords, "agent_quota", "Quota reached"},
-		{"hold", model.HoldWords, "secret_unavailable", "Secret unavailable"},
-		{"hold unknown", model.HoldWords, "from_the_future", "from_the_future"},
+		{"hold", cronjob.HoldWords, "agent_quota", "Quota reached"},
+		{"hold", cronjob.HoldWords, "secret_unavailable", "Secret unavailable"},
+		{"hold unknown", cronjob.HoldWords, "from_the_future", "from_the_future"},
 		{"close", model.CloseReasonWords, "wontfix", "Won't fix"},
 		{"close", model.CloseReasonWords, "audit-no-change", "No change"},
 		{"close unknown", model.CloseReasonWords, "later", "later"},

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 )
 
 // workerwidget.luau keeps a Lua twin of HoldWords; a hold code in one and not the other, or with other words, shows a different
@@ -38,7 +38,7 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 			t.Errorf("HOLD_WORDS in workerwidget.luau lacks %q", code)
 			continue
 		}
-		if want := model.HoldWords(code); words != want {
+		if want := cronjob.HoldWords(code); words != want {
 			t.Errorf("HOLD_WORDS[%q] = %q, HoldWords says %q", code, words, want)
 		}
 		delete(lua, code)
@@ -48,10 +48,10 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 	}
 }
 
-// holdCodes are the case strings of HoldWords' switch in words.go.
+// holdCodes are the case strings of HoldWords' switch in cronjob/words.go.
 func holdCodes(t *testing.T) []string {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "words.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "../cronjob/words.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

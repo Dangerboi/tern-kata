@@ -890,7 +890,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunFailed:
 		paused := w.pausedBy(j)
 		intents = append(intents,
-			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + reasonText(j.Outcome.Summary) + pausedSentence(paused)},
+			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + reasonText(cronjob.RunFailed, j.Outcome.Summary) + pausedSentence(paused)},
 			Intent{Kind: IntentNotify, Text: failedNotice(j, paused)})
 	case cronjob.RunUnknown:
 		intents = append(intents,
@@ -899,7 +899,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 	case cronjob.RunCancelled:
 		text := "The run was abandoned: " + j.Outcome.Summary
 		if code, _ := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
-			text = "Not started: " + reasonText(j.Outcome.Summary)
+			text = "Not started: " + reasonText(cronjob.RunCancelled, j.Outcome.Summary)
 		}
 		intents = append(intents, Intent{Kind: IntentComment, Key: j.commentKey("cancelled"), Text: text})
 	}
@@ -1233,20 +1233,14 @@ const (
 	maxNotifyBytes       = 1024
 )
 
-// reasonWords are the words of the reason codes a run's Issue comment names; any other code is shown as it is.
-var reasonWords = map[string]string{
-	cronjob.ReasonInvalidInputs: "Invalid inputs", cronjob.ReasonInputsUnavailable: "Inputs unavailable",
-	cronjob.ReasonTimeout: "Timed out", cronjob.ReasonAgentNotStarted: "Agent did not start", cronjob.ReasonNotDelivered: "Not delivered",
-}
-
-// reasonText is a summary as an Issue comment reads it: a `reason: <code>` first line becomes the code's words, followed by
+// reasonText is a summary of a run in the given status as an Issue comment reads it: a `reason: <code>` first line becomes the code's words, followed by
 // the detail ("Timed out: timed out after 1m0s"); a summary with no such line is returned as it is.
-func reasonText(summary string) string {
+func reasonText(status cronjob.RunStatus, summary string) string {
 	code, detail := cronjob.ReadReason(summary)
 	if code == "" {
 		return summary
 	}
-	text := cmp.Or(reasonWords[code], code)
+	text := cronjob.RunReasonWords(status, code)
 	if d := strings.TrimSpace(detail); d != "" {
 		text += ": " + d
 	}

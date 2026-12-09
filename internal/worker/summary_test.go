@@ -338,13 +338,13 @@ func TestAStepsTimeoutSummaryCarriesNoReasonLineOfItsOwn(t *testing.T) {
 }
 
 func TestAnIssueCommentReadsAReasonLineAsItsWordsThenItsDetail(t *testing.T) {
-	if got := reasonText(cronjob.ReasonMessage(cronjob.ReasonTimeout, "timed out after 1m0s")); got != "Timed out: timed out after 1m0s" {
+	if got := reasonText(cronjob.RunFailed, cronjob.ReasonMessage(cronjob.ReasonTimeout, "timed out after 1m0s")); got != "Timed out: timed out after 1m0s" {
 		t.Fatalf("comment text %q", got)
 	}
-	if got := reasonText(cronjob.ReasonMessage(cronjob.ReasonAgentNotStarted, "no sign of work")); got != "Agent did not start: no sign of work" {
+	if got := reasonText(cronjob.RunFailed, cronjob.ReasonMessage(cronjob.ReasonAgentNotStarted, "no sign of work")); got != "Agent did not start: no sign of work" {
 		t.Fatalf("comment text %q", got)
 	}
-	if got := reasonText("the agent exited with status 3"); got != "the agent exited with status 3" {
+	if got := reasonText(cronjob.RunFailed, "the agent exited with status 3"); got != "the agent exited with status 3" {
 		t.Fatalf("comment text %q", got)
 	}
 }

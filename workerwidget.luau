@@ -33,7 +33,7 @@ local REASON_CHARS = 44
 local REASON_LINES = 3
 local JOB_CHARS = 24
 
--- The words for a hold code, the Lua twin of `HoldWords` in words.go; a code from a newer kata stays as it is.
+-- The words for a hold code, the Lua twin of `HoldWords` in internal/cronjob/words.go; a code from a newer kata stays as it is.
 local HOLD_WORDS: { [string]: string } = {
     agent_quota = "Quota reached",
     agent_login = "Login required",
