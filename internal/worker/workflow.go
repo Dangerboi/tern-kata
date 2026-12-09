@@ -541,9 +541,6 @@ func classifyCommand(j *Journal, tail string) *Outcome {
 	if tail != "" {
 		o.Summary += "\n\n" + tail
 	}
-	if e.TimedOut {
-		o.Summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, o.Summary)
-	}
 	o.Summary = truncate(o.Summary, maxSummaryBytes)
 	return o
 }

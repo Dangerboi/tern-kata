@@ -21,7 +21,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- Timeouts and needs-human holds use kata's shared reason codes: a run that timed out starts its summary with `reason: timeout`, a needs-human hold is `needs-human`, and runs and the worker widget show them as Timeout not confirmed (for holds) and Needs a person. Holds saved by an earlier version are read as before.
+- Timeouts and needs-human holds use kata's shared reason codes: a run that timed out starts its summary with `reason: timeout`, a needs-human hold is `needs-human`, and runs and the worker widget show them as Timed out (a failed run) or Timeout not confirmed (a hold) and Needs a person. Holds saved by an earlier version are read as before.
 
 ## [0.22.0] - 2026-12-07
 

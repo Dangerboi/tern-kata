@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -56,5 +57,16 @@ func TestRefNameFollowsTheCollection(t *testing.T) {
 	}
 	if got := m.RefName("", "ab12"); got != "#ab12" {
 		t.Errorf("RefName without a Project = %q", got)
+	}
+}
+
+func TestATimeoutReadsAsTimedOutOnARunAndAsNotConfirmedOnAHold(t *testing.T) {
+	failed := model.Run{Status: "failed", Summary: "reason: timeout\ntimed out after 1m0s"}
+	if got := failed.Brief(); !strings.HasPrefix(got, "Timed out") {
+		t.Errorf("a failed run reads %q, want Timed out", got)
+	}
+	held := model.Run{Status: "unknown", Summary: failed.Summary}
+	if got := held.Brief(); !strings.HasPrefix(got, "Timeout not confirmed") {
+		t.Errorf("a hold reads %q, want Timeout not confirmed", got)
 	}
 }

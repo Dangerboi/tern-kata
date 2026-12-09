@@ -512,6 +512,14 @@ func fitSummary(s *g.Summary) {
 			}
 		}
 	}
+	if over := size() - maxEncodedSummary; over > 0 && s.Message != nil {
+		// Cutting a character that encodes longer than its byte count may need more than the overflow.
+		cut := cutUTF8(*s.Message, max(0, len(*s.Message)-over*6))
+		s.Message = &cut
+	}
+	if size() > maxEncodedSummary {
+		s.Steps = nil
+	}
 }
 
 // cutUTF8 is s cut to at most n bytes on a character boundary.

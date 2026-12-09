@@ -62,6 +62,11 @@ test("running runs show muted and open kata", function()
     assert(v.text == "3 running" and v.tone == "muted" and v.command == OPEN)
 end)
 
+test("a hold whose code has a hyphen is put in words", function()
+    local lines = titleLines(summary(1, {held({reason = "needs-human: which branch?"})}))
+    assert(lines[2]:find("Needs a person: which branch?", 1, true) ~= nil, lines[2])
+end)
+
 test("held runs show the warning tone and the held command", function()
     local v = shown(summary(1, heldRuns(2)))
     assert(v.text == "2 held" and v.tone == "warning" and v.command == HELD)

@@ -233,3 +233,32 @@ func TestAJournalHoldingTheOldNeedsHumanCodeLoadsAsTheNewOne(t *testing.T) {
 		t.Fatalf("holds %q and %q, want %q", got.Outcome.Hold, got.Resume.Hold, HoldNeedsHuman)
 	}
 }
+
+func TestAnOverlongMessageAndManyFailingStepsStillFitKatasLimit(t *testing.T) {
+	plan := &WorkflowPlan{}
+	var steps []StepRecord
+	for i := range 40 {
+		key := "s" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		plan.Steps = append(plan.Steps, PlanStep{Key: key, Kind: cronjob.StepCommand})
+		steps = append(steps, StepRecord{Key: key, State: StepFailed, Tries: 3, Summary: strings.Repeat("x", 4000), Exit: &ExitRecord{Code: 1}})
+	}
+	message := strings.Repeat("é", 30*1024)
+	body := g.Summary{Version: 1, Message: &message}
+	summaryWire(summaryV2(&Journal{Workflow: plan, Steps: steps}, cronjob.RunFailed, message), &body)
+	raw, _ := json.Marshal(body)
+	if len(raw) > 64*1024 {
+		t.Fatalf("encoded summary of %d bytes, want at most 64 KiB", len(raw))
+	}
+}
+
+func TestAStepsTimeoutSummaryCarriesNoReasonLineOfItsOwn(t *testing.T) {
+	j := &Journal{TimeoutSeconds: 60, Exit: &ExitRecord{TimedOut: true}}
+	if o := classifyCommand(j, ""); strings.HasPrefix(o.Summary, "reason:") {
+		t.Fatalf("step summary %q leads with a reason; the run's own summary does", o.Summary)
+	}
+	j.Workflow = &WorkflowPlan{}
+	j.Result = &AgentResult{}
+	if o := classify(j); strings.HasPrefix(o.Summary, "reason:") {
+		t.Fatalf("prompt step summary %q leads with a reason", o.Summary)
+	}
+}

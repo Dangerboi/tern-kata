@@ -92,9 +92,9 @@ func (r Run) Brief() string {
 	case code == "":
 		return first
 	case first == "":
-		return HoldWords(code)
+		return RunReasonWords(r.Status, code)
 	}
-	return HoldWords(code) + " · " + first
+	return RunReasonWords(r.Status, code) + " · " + first
 }
 
 // LoadRuns asks for the Project's Runs, newest first. JobUID narrows them to one Cron job's. Before is the cursor of the page
@@ -261,7 +261,7 @@ func (m Model) allRunRows(now time.Time) []RunRow {
 		if local, ok := m.LocalRunOf(run.UID); ok && m.IsLocalRun(run) && local.Held {
 			row.Held, row.Hold, row.State = true, HoldWords(local.Hold), "held"
 		} else if code != "" {
-			row.Reason = HoldWords(code)
+			row.Reason = RunReasonWords(run.Status, code)
 		}
 		if d, ok := run.Duration(now); ok {
 			row.Duration = ShortDuration(d)
@@ -357,7 +357,7 @@ func (m Model) RunFacts(now time.Time) []RunFact {
 			summary = ""
 		}
 	case code != "":
-		add("Why", HoldWords(code))
+		add("Why", RunReasonWords(run.Status, code))
 	}
 	add("Job", run.JobName)
 	add("Workflow", run.WorkflowName)

@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 )
 
 // Capitalize is text with its first letter in upper case.
@@ -13,6 +15,15 @@ func Capitalize(text string) string {
 		return text
 	}
 	return string(unicode.ToUpper(r)) + text[size:]
+}
+
+// RunReasonWords is the words of a reason code on a Run in the given status. A hold, which kata records as unknown, reads as
+// HoldWords does; a run of any other status that carries kata's shared timeout code did time out.
+func RunReasonWords(status cronjob.RunStatus, code string) string {
+	if code == cronjob.ReasonTimeout && status != cronjob.RunUnknown {
+		return "Timed out"
+	}
+	return HoldWords(code)
 }
 
 // HoldWords is the sentence-case words of a hold or pause reason code. A code a newer kata sends comes back as it is.

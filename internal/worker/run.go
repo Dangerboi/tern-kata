@@ -796,7 +796,7 @@ func classify(j *Journal) *Outcome {
 			o.Summary += "\n\n" + final
 		}
 	}
-	if e.TimedOut {
+	if e.TimedOut && j.Workflow == nil { // a workflow's run summary is led by its own finish, not by a step's
 		o.Summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, o.Summary)
 	}
 	o.Summary = truncate(o.Summary, maxSummaryBytes)

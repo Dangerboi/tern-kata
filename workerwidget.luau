@@ -74,7 +74,7 @@ local HOLD_WORDS: { [string]: string } = {
 -- A hold as the worker reports it is its code, or its code and its sentence ("agent_quota: out of tokens"): the code
 -- becomes words and the sentence follows it.
 local function holdWords(reason: string): string
-    local code, rest = reason:match("^([%w_]+): (.*)$")
+    local code, rest = reason:match("^([%w_%.%-]+): (.*)$")
     if code == nil then return HOLD_WORDS[reason] or reason end
     local words = HOLD_WORDS[code]
     if words == nil then return reason end
