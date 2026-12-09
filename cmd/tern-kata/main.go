@@ -139,11 +139,11 @@ func run() error {
 	}
 	if ver := session.Caps().Ver; model.TernTooOld(ver) {
 		session.Close()
+		fmt.Fprintf(os.Stderr, "tern-kata: this Tern is %s; the kata Pane needs Tern %s or newer, so kata tui opens instead. Update Tern to get the Pane.\n", ver, strings.TrimPrefix(model.MinTern, "v"))
 		kata, err := exec.LookPath("kata")
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "tern-kata: this Tern is %s; the kata Pane needs Tern %s or newer, so kata tui opens instead. Update Tern to get the Pane.\n", ver, strings.TrimPrefix(model.MinTern, "v"))
 		return execKata(kata, plan.FallbackArgs, os.Environ(), plan.fallbackAuthor)
 	}
 	if len(plan.TUIArgs) > 0 {

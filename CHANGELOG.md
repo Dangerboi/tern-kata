@@ -10,12 +10,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Tern brings the kata Pane back after its session daemon restarts without handing its programs over (a reboot, a crash or `kill -9`): the Pane reports the command line it started with, `--as` and `--issue` included, and Tern runs it again, reopening on the Issue it started with (`--issue` or a bare ref) or else on the default Page.
   - Quitting the Pane yourself, with `Q` and the confirmation or at once when kata's `confirm_quit` is off, removes the restore; a stop signal, a closed terminal or a crash keeps it.
+  - Tern runs the command line without your shell, so variables the shell set, such as `KATA_HOME` or `KATA_SERVER`, are not carried over.
 
 ### Changed
 
 #### Requirements
 
-- **Breaking:** tern-kata needs Tern 0.9.39 or newer; on an older Tern, tern-kata opens `kata tui` and says so. Update Tern to get the Pane.
+- **Breaking:** tern-kata needs Tern 0.9.39 or newer; on an older Tern, tern-kata opens `kata tui` and says so, and the worker and its widget are not supervised. Update Tern to get the Pane.
 
 #### Agents
 

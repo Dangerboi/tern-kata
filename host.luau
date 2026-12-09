@@ -461,7 +461,7 @@ tern.on("reopen", function(ev: any): string?
     return reopen.command(ev)
 end)
 
--- Last, so a Tern that raises on an event it does not know stops only this one: the worker is supervised by then.
+-- Last, so the worker's supervision above is registered before any handler a Tern might not know.
 -- A Resume or Abandon button on the worker widget's card (workerwidget.luau) runs `tern-kata worker resume
 -- <run-uid>` or `worker abandon <run-uid>`, the row's id being the run's uid, toasts the worker's answer and looks at the
 -- worker again, so the run leaves the card.
