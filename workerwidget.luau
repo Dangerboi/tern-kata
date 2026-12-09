@@ -1,8 +1,8 @@
 --!strict
 
 -- The kata worker widget as plain data: its id, name, icon, styles and the commands a click runs, and what it shows for a
--- summary. No Tern call is made here, so the rule is tested by `luau test/workerwidget_test.luau`. host.luau (header) says
--- which half draws it; both halves register the `spec` below.
+-- summary. No Tern call is made here, so the rule is tested by `luau test/workerwidget_test.luau`. host.luau registers the `spec`
+-- below.
 
 local workersummary = require("./workersummary")
 local widgets = require("./widgets")
@@ -27,7 +27,7 @@ local CARD_CHARS = 200
 -- A card row's id, which a button needs, is 1 to 64 characters.
 local ROW_ID_CHARS = 64
 -- Tern draws each card row on one line and cuts it with an ellipsis. A row without a label spans the card (272 px of sans
--- text on 0.9.27, about 49 average characters), so a hold reason is wrapped by words at REASON_CHARS onto at most
+-- text, about 49 average characters), so a hold reason is wrapped by words at REASON_CHARS onto at most
 -- REASON_LINES such rows. A job name, which a run's second row starts with, and the executor in the footer are cut at JOB_CHARS.
 local REASON_CHARS = 44
 local REASON_LINES = 3
@@ -77,7 +77,7 @@ local function holdWords(reason: string): string
     return words .. ": " .. (rest :: string)
 end
 
--- The tooltip, which a Tern before 0.9.27 shows instead of the card (`card` below). Its lines are written so that what each
+-- The tooltip (the card is `card` below). Its lines are written so that what each
 -- line is for survives Tern's cut at LINE_CHARS (widgets.fit): the first line is where the worker is, a held run is its hold
 -- (whose words come first, "Quota reached: ...") and then its Issue, and the
 -- executor, which can be a long host name, is last on the last line. The job is left out; the Issue names it. The host half's
@@ -149,7 +149,7 @@ local function heldRows(run: workersummary.Held, onHost: boolean, now: number): 
     return rows
 end
 
--- The hover card (Tern 0.9.27+; an older Tern shows `title`): each held run as heldRows lays it out, then one footer row:
+-- The hover card: each held run as heldRows lays it out, then one footer row:
 -- which worker this is (its executor, and "this machine" on the window half's widget, which reads its own machine's worker
 -- rather than the session host's) and what it is doing, "1 running · 2 of 4 slots" as `worker status` counts slots in use.
 -- Its pid is left to the tooltip and `worker status`. Held runs past Tern's row limit become one "and N more held" row.

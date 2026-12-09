@@ -261,18 +261,8 @@ func TestALateOutsideFromAGoneLayerIsIgnored(t *testing.T) {
 	}
 }
 
-// A Tern older than 0.9.38 sends no press on a card's backdrop, and the Pane draws no outside action there, the calendar's included.
-func TestATernThatSendsNoBackdropPressGetsNoOutsideAction(t *testing.T) {
-	for _, version := range []string{"v0.9.37", "v0.9.35", "", "v0.9.38-rc.1", "dev", "not a version"} {
-		if model.TernSendsOutside(version) {
-			t.Errorf("TernSendsOutside(%q) = true, want false", version)
-		}
-	}
-	for _, version := range []string{"v0.9.38", "v0.9.39", "v0.9.39-rc.1", "v0.10.0"} {
-		if !model.TernSendsOutside(version) {
-			t.Errorf("TernSendsOutside(%q) = false, want true", version)
-		}
-	}
+// A client that sends no press on a card's backdrop gets no outside action, the calendar's included.
+func TestAClientThatSendsNoBackdropPressGetsNoOutsideAction(t *testing.T) {
 	open := step(t, step(t, projectPane(t, 160, withDates("a", "", "")), key("d")).State, key("ctrl+d")).State
 	if _, shown := open.Model.ShownCalendar(); !shown {
 		t.Fatal("ctrl+d showed no calendar")

@@ -38,8 +38,8 @@ func SelectedRowID(m model.Model) string {
 // board is the Board: one column for each of kata's four, Open, In progress, Needs attention and Done, each a header over its
 // cards. It takes the list column's place. A column is a column, not a Card: a Card's body sizes to its content, so only a
 // column's list fills it down to the bottom and scrolls inside it, which keeps the Pane itself from scrolling the top bar away.
-// The columns' row is a layout transition (Tern 0.9.27+; older Terns snap): a card, whose motion key is its Issue's uid, glides to
-// its new place when its Issue moves to another column. Each column's list takes drags and each column drops (Tern 0.9.32+): a
+// The columns' row is a layout transition: a card, whose motion key is its Issue's uid, glides to
+// its new place when its Issue moves to another column. Each column's list takes drags and each column drops: a
 // card released on another column moves its Issue there. The list's role carries a generation that every drop bumps, so the list
 // node changes and Tern puts back a card the Pane refused at once instead of after a pause. Done ends in a button that shows
 // more of the closed cards, or the note that the daemon will show no more.

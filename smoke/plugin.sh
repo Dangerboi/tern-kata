@@ -204,23 +204,20 @@ ctl widgets set tern-kata/worker
 ctl state | jq -e '.widgets.ids == ["tern-kata/worker"]' >/dev/null
 [[ $(tern plugin list --json | jq '[.problems[] | select(tostring | contains("tern-kata"))] | length') == 0 ]]
 ! grep -qE 'could not register (the worker )?widget|hook="command add-widgets"' "$tmp/tern.log" || { echo "tern-kata widget registration failed" >&2; exit 1; }
-# From Tern 0.9.21 the host half draws the worker widget: with a worker running (the host half starts one within a poll of
-# worker.toml appearing), the bar shows it with a tooltip naming the session host's worker, and it goes again when the worker
-# stops and nothing starts another. This fails if the host half stopped rendering it, or the window half's own widget (which
-# says "on this machine") won instead. An older Tern has no host-half widget to look for.
-if tern_at_least 0.9.21; then
-  # The widgets whose tooltip holds every fragment given.
-  worker_widgets() { ctl tree '#widgetbar .wg' | jq '[.nodes[] | (.title // "") as $t | select($ARGS.positional | all(. as $f | $t | contains($f)))] | length' --args "$@"; }
-  worker_widget_shown() { [[ $(worker_widgets 'on the session host') == 1 ]]; }
-  worker_widget_gone() { [[ $(worker_widgets 'on the session host') == 0 ]]; }
-  mkdir -p "$XDG_CONFIG_HOME/tern-kata"
-  printf 'executor = "plugin-smoke"\nactor = "smoke"\n[[projects]]\nname = "smoke"\n[checkouts]\nrepo = "%s"\n[profiles.default]\ncommand = "omp"\n' "$tmp/workspace" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
-  wait_for worker_widget_shown
-  [[ $(worker_widgets 'Worker on the session host' ', plugin-smoke') == 1 ]] || { echo "worker widget tooltip lacks the session host or executor plugin-smoke: $(ctl tree '#widgetbar .wg' | jq -c '[.nodes[].title]')" >&2; exit 1; }
-  : >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
-  "$tmp/app/tern-kata" worker stop >/dev/null
-  wait_for worker_widget_gone
-fi
+# The host half draws the worker widget: with a worker running (the host half starts one within a poll of worker.toml
+# appearing), the bar shows it with a tooltip naming the session host's worker, and it goes again when the worker stops and
+# nothing starts another. This fails if the host half stopped rendering it.
+# The widgets whose tooltip holds every fragment given.
+worker_widgets() { ctl tree '#widgetbar .wg' | jq '[.nodes[] | (.title // "") as $t | select($ARGS.positional | all(. as $f | $t | contains($f)))] | length' --args "$@"; }
+worker_widget_shown() { [[ $(worker_widgets 'on the session host') == 1 ]]; }
+worker_widget_gone() { [[ $(worker_widgets 'on the session host') == 0 ]]; }
+mkdir -p "$XDG_CONFIG_HOME/tern-kata"
+printf 'executor = "plugin-smoke"\nactor = "smoke"\n[[projects]]\nname = "smoke"\n[checkouts]\nrepo = "%s"\n[profiles.default]\ncommand = "omp"\n' "$tmp/workspace" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
+wait_for worker_widget_shown
+[[ $(worker_widgets 'Worker on the session host' ', plugin-smoke') == 1 ]] || { echo "worker widget tooltip lacks the session host or executor plugin-smoke: $(ctl tree '#widgetbar .wg' | jq -c '[.nodes[].title]')" >&2; exit 1; }
+: >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
+"$tmp/app/tern-kata" worker stop >/dev/null
+wait_for worker_widget_gone
 ctl widgets set
 # A real OSC-8 terminal link exercises route.link, not a plugin-origin cx:open.
 show_issue_link() {
@@ -326,7 +323,7 @@ ctl ready
 ctl plugins run plugin.tab-launcher.agent-tab
 wait_tab_order shell,agent,shell,shell,agent
 # Started for the first tab's block while the third tab is current, the agent tab still goes second: Tern opens it last
-# (before 0.9.28) or right of the current tab (0.9.28 and later), and the plugin moves it either way.
+# right of the current tab, and the plugin moves it beside the starting Pane's tab.
 ctl tab 3
 ctl ready
 ctl plugins run plugin.tab-launcher.first-tab-agent
@@ -335,19 +332,11 @@ wait_tab_order shell,agent,agent,shell,shell,agent
 ctl tab 1
 ctl ready
 ctl plugins run plugin.tab-launcher.plain-tab
-if tern_at_least 0.9.28; then
-  wait_tab_order shell,agent,agent,agent,shell,shell,agent
-else
-  wait_tab_order shell,agent,agent,shell,shell,agent,agent
-fi
+wait_tab_order shell,agent,agent,agent,shell,shell,agent
 ctl tab 1
 ctl ready
 ctl plugins run plugin.tab-launcher.gone-tab
-if tern_at_least 0.9.28; then
-  wait_tab_order shell,agent,agent,agent,agent,shell,shell,agent
-else
-  wait_tab_order shell,agent,agent,shell,shell,agent,agent,agent
-fi
+wait_tab_order shell,agent,agent,agent,agent,shell,shell,agent
 # Back to one shell tab for what follows: close the launched tabs, then the extra shell tabs.
 while index=$(ctl state | jq -r '[.tabs | to_entries[] | select(.value.title | test("sleep")) | .key + 1] | first // empty') && [[ -n $index ]]; do
   ctl tab "$index"
@@ -584,39 +573,37 @@ expect_toast 'curl: smoke stand-in refuses'
 [[ -s "$tmp/plugin-step.log" ]]
 ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind" >&2; exit 1; }
 wait_for second_tab_has_one_pane
-# From Tern 0.9.16 a plugin reload while the plugin step still runs delivers the step's end to the reloaded window VM as a
+# A plugin reload while the plugin step still runs delivers the step's end to the reloaded window VM as a
 # process_exit event: the toast then comes from the marker match, not from the old VM's callback. The curl stand-in records
 # that it started, sleeps, then answers; the plugin reloads in between.
-if tern_at_least 0.9.16; then
-  reload_during_step() {
-    rm -f "$tmp/step-started" "$tmp/update-args.txt"
-    printf '#!/bin/sh\n: >%q\nsleep 4\n%s\n' "$tmp/step-started" "$1" >"$tmp/bin/curl"
-    chmod +x "$tmp/bin/curl"
-    ctl --file "$tmp/update.ctl"
-    wait_for test -s "$tmp/update-args.txt"
-    [[ $(cat "$tmp/update-args.txt") == "update --pause" ]]
-    ctl expect Press
-    ctl key Enter
-    wait_for test -e "$tmp/step-started"
-    grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending not set while the step runs" >&2; exit 1; }
-    ctl plugins fixtures
-    # The stand-in is still asleep, so only the reloaded VM can see the step end.
-    pending_cleared() { ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
-    wait_for pending_cleared
-  }
-  reload_during_step 'echo "exit 0"'
-  expect_toast 'Updated the tern-kata plugin to v9.9.9.'
-  ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded success" >&2; exit 1; }
-  wait_for second_tab_has_one_pane
-  reload_during_step 'echo "curl: smoke stand-in refuses after a reload" >&2; exit 1'
-  expect_toast 'curl: smoke stand-in refuses after a reload'
-  expect_toast 'Cannot update the tern-kata plugin'
-  ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded failure" >&2; exit 1; }
-  wait_for second_tab_has_one_pane
-  # The original refusing stand-in again, for the checks below.
-  printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
+reload_during_step() {
+  rm -f "$tmp/step-started" "$tmp/update-args.txt"
+  printf '#!/bin/sh\n: >%q\nsleep 4\n%s\n' "$tmp/step-started" "$1" >"$tmp/bin/curl"
   chmod +x "$tmp/bin/curl"
-fi
+  ctl --file "$tmp/update.ctl"
+  wait_for test -s "$tmp/update-args.txt"
+  [[ $(cat "$tmp/update-args.txt") == "update --pause" ]]
+  ctl expect Press
+  ctl key Enter
+  wait_for test -e "$tmp/step-started"
+  grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending not set while the step runs" >&2; exit 1; }
+  ctl plugins fixtures
+  # The stand-in is still asleep, so only the reloaded VM can see the step end.
+  pending_cleared() { ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
+  wait_for pending_cleared
+}
+reload_during_step 'echo "exit 0"'
+expect_toast 'Updated the tern-kata plugin to v9.9.9.'
+! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded success" >&2; exit 1; }
+wait_for second_tab_has_one_pane
+reload_during_step 'echo "curl: smoke stand-in refuses after a reload" >&2; exit 1'
+expect_toast 'curl: smoke stand-in refuses after a reload'
+expect_toast 'Cannot update the tern-kata plugin'
+! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded failure" >&2; exit 1; }
+wait_for second_tab_has_one_pane
+# The original refusing stand-in again, for the checks below.
+printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
+chmod +x "$tmp/bin/curl"
 # A window plugin already at the release's version is left alone: no plugin step, and the toast says it is up to date.
 own_version=$(plugin_version "$repo/plugin.toml")
 printf '%s\n' "$own_version" >"$tmp/dist/version.txt"

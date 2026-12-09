@@ -369,7 +369,7 @@ func runServedPane(serveCtx context.Context, plan LaunchPlan, ws *websocket.Conn
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text, Err: errors.New("no $EDITOR outside Tern yet")}, nil
 	}
-	err = runPane(ctx, plan, term, cwd, "", quitAtOnce, edit)
+	_, err = runPane(ctx, plan, term, cwd, "", quitAtOnce, edit)
 	if err != nil || serveCtx.Err() != nil {
 		end(err) // before term.Close: the client must not read a failed Pane or a stop as a quit
 	}

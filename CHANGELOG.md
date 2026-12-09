@@ -4,6 +4,24 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Tern window
+
+- Tern brings the kata Pane back after its session daemon restarts without handing its programs over (a reboot, a crash or `kill -9`): the Pane reports the command line it started with, `--as` and `--issue` included, and Tern runs it again, on the default Page.
+  - Quitting the Pane yourself, with `q` and the confirmation or at once when kata's `confirm_quit` is off, removes the restore; a stop signal, a closed terminal or a crash keeps it.
+  - `TERN_TSP=0` turns it off.
+
+### Changed
+
+#### Requirements
+
+- **Breaking:** tern-kata needs Tern 0.9.39 or newer; on an older Tern, tern-kata opens `kata tui` and says so. Update Tern to get the Pane.
+
+#### Agents
+
+- A restored agent comes back through the `tern-kata agent` wrapper: the agent no longer reports a restore of its own, because tern-kata keeps the terminal's resume token out of its environment, so Tern runs the wrapper's command line again instead of a bare `omp`.
+
 ## [0.22.0] - 2026-12-07
 
 ### Added

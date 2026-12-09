@@ -297,7 +297,7 @@ func forkCopy(dir, block, base string) string {
 // (TokenFile, DSNFile, EnvFile) is swapped for the fork's own copy beside it, made on the fork's first start from that file, or, once
 // the Pane has removed it with the original agent's entry, from the copy of the fork it was forked from (fork-<from>-<name>). Tern
 // runs the line its hook returned for the fork again when it reopens the fork, and that start finds the copy, so the fork no longer
-// depends on the original agent's files. A fork reopened soon after it was made comes back as a fork of its own block (Tern 0.9.21),
+// depends on the original agent's files. A fork reopened soon after it was made comes back as a fork of its own block,
 // so from may equal block; the copy is found first all the same. A file the Pane did not write (a line typed by hand) and a start
 // outside a block keep the route as it is.
 func (r AgentRoute) Forked(block, from string) (AgentRoute, error) {

@@ -117,21 +117,15 @@ type Model struct {
 	// afterMove is the Issue just moved to another Project and its neighbouring row, until a snapshot stops listing it.
 	afterMove *movedIssue
 	Workspace string
-	// InPlaceBody is set when the Tern this Pane runs in draws a doc (TernDrawsDoc): the Issue body is drawn as one, edited in place.
+	// InPlaceBody is set when the Tern this Pane runs in draws a doc (every Tern the Pane runs in, or a client that lists the feature): the Issue body is drawn as one, edited in place.
 	InPlaceBody bool
-	// HidesMenuItems is set when the Tern this Pane runs in hides a menu item that says `hidden` (TernHidesMenuItems).
+	// HidesMenuItems is set when the Tern this Pane runs in hides a menu item that says `hidden` (every Tern the Pane runs in, or a client that lists the feature).
 	HidesMenuItems bool
-	// SendsOutside is set when the Tern this Pane runs in sends a press on a card's backdrop as the outside action (TernSendsOutside).
+	// SendsOutside is set when the Tern this Pane runs in sends a press on a card's backdrop as the outside action (every Tern the Pane runs in, or a client that lists the feature).
 	SendsOutside bool
 	// docEdit is the in-place edit of the Issue body the user has open in the doc, nil when none, and docEnded the one that ended last
 	// (what a change that comes late is written against), until the doc begins another; a daemon switch clears both.
 	docEdit, docEnded *docEdit
-	// docOpened is the doc's editing on that has not ended; a daemon switch clears it and the guard. docGuardUntil is the end of the
-	// window in which keys that would run a binding are swallowed after Tern closed an edit at once, and docGuardSeq numbers the
-	// guards started, so the answer of an earlier one's wait does not end a later one.
-	docOpened     *docOpened
-	docGuardUntil time.Time
-	docGuardSeq   int
 	// PaneBlock is the block id of this kata Pane ($TERN_PANE), "" when Tern did not say; agents split beside it.
 	PaneBlock string
 	// AgentMapping is agents.json as this Pane last read or changed it: the agents Panes on this host started.
@@ -258,10 +252,6 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 			return m, nil
 		}
 		msg = KeyMsg{Chord: "escape"}
-	}
-	if key, ok := msg.(KeyMsg); ok && m.docKeyGuarded(key) {
-		m = m.fail(deadEditNotice)
-		return m, nil
 	}
 	prev, pointer := m, selectPointerMsg(msg)
 	if press, ok := msg.(ButtonPressMsg); ok {
@@ -550,8 +540,6 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		return agentSessionTick(m, msg)
 	case ToastExpired:
 		return toastExpired(m, msg), nil
-	case DocGuardExpired:
-		return docGuardExpired(m, msg), nil
 	case AgentHandedOff:
 		m = agentHandedOff(m, msg)
 	case AgentIssueRead:

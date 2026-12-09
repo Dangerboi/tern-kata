@@ -1,6 +1,6 @@
 package model
 
-// CardDropped is a Board card the user dragged and let go of on the columns layout (Tern 0.9.32 drag and drop). Column is the
+// CardDropped is a Board card the user dragged and let go of on the columns layout. Column is the
 // index into BoardColumns of the column it was let go on, and Lane that column's id as the frame the user dragged in drew it. Reorder
 // says it was let go inside its own column's card list, which changes nothing: the columns hold no custom order.
 type CardDropped struct {

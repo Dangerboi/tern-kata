@@ -7,7 +7,6 @@ local releases = require("./releases")
 local panecommands = require("./panecommands")
 local waitingtext = require("./waitingtext")
 local waitingagents = require("./waitingagents")
-local workersummary = require("./workersummary")
 local workerwidget = require("./workerwidget")
 local widgets = require("./widgets")
 local attachmentview = require("./attachmentview")
@@ -371,7 +370,7 @@ local function openKata(cx: WindowCx, act: string?, value: string)
     pump(pane)
 end
 
--- `W` starts an agent in a new tab. Tern opens a new tab last before 0.9.28 and right of the current tab from 0.9.28. The agent's
+-- `W` starts an agent in a new tab. Tern opens a new tab right of the current tab. The agent's
 -- prompt file is named `prompt-<starter>-<random>.md` (internal/data), `<starter>` being the block of the starting kata Pane, and
 -- that name is in the command line Tern reports for the new tab's Pane: the agent block's `command`, else the running line. The
 -- tab is moved right of the starting Pane's tab (placement.positionBeside: left of that tab it takes the tab's own position,
@@ -517,7 +516,7 @@ end)
 
 -- The kata agents that wait for you, for the Go to the agent waiting for you command. `waitOrder` numbers each agent's move into
 -- waiting (a later move, a larger number); it is empty after a plugin reload, which leaves the agents already waiting last, in
--- Tern's order. Tern's own Agents widget (on Tern 0.9.23) shows the waiting agents in the widget bar.
+-- Tern's order. Tern's own Agents widget shows the waiting agents in the widget bar.
 local waitOrder: { [number]: number } = {}
 local waitStamp = 0
 local GO_WAITING_ID = "go-to-waiting-agent"
@@ -530,85 +529,23 @@ local function waitingPanes(cx: WindowCx): { number }
     return waitingagents.waiting(agents, waitOrder, isPromptCommand)
 end
 
--- The kata worker widget (workerwidget.luau): on Tern 0.9.21 and later the host half draws it (host.luau header says why and
--- what the window can and cannot tell), so this half registers its own, labelled as this machine's worker, only while it finds
--- a fresh summary in its `tern.kv`, and takes it away when none is found: a widget of the same id registered here would win in
--- this window and hide the host's. The add-widgets command places it whenever this Tern has a widget bar, since the host half
--- may be the one drawing it.
-local WORKER_POLL_SECONDS = 5
-local workerSummary: workersummary.Summary? = nil
-local workerSummaryText = ""
-local workerRegistered = false
-local workerRecord: workersummary.Record? = nil
-local workerSpec = workerwidget.spec(PLUGIN, false, function() return workerSummary end)
-
--- The registration follows the summary: it is registered while a fresh summary is found and taken away when none is, so the
--- host half's widget shows again. That matters when a reload installs a host half that renders widgets: the host half it
--- replaced has just stamped the key, this half may read it first, and the host half this load starts deletes it a moment later.
--- Removing a widget with nil is documented from Tern 0.9.21; on 0.9.17 to 0.9.20 it may raise. A change that failed is logged
--- once and not tried again in this load: a widget that stays registered renders nothing without a summary.
-local workerChangeFailed: { [boolean]: boolean } = {}
-local function setWorkerFallback(wanted: boolean)
-    if wanted == workerRegistered or workerChangeFailed[wanted] then return end
-    local ok, err = pcall(function() tern.chrome.widget(workerwidget.ID, if wanted then workerSpec else nil) end)
-    if ok then
-        workerRegistered = wanted
-    else
-        workerChangeFailed[wanted] = true
-        tern.log.warn("tern-kata: could not " .. (if wanted then "register" else "remove") .. " widget " .. workerwidget.ID .. ": " .. tostring(err))
-    end
-end
-
-local function readWorkerSummary()
-    workerRecord = workersummary.load(tern.kv, workerRecord)
-    local now = os.time()
-    local summary = workersummary.fresh(workerRecord, now)
-    setWorkerFallback(summary ~= nil)
-    local text = if summary ~= nil then tern.json.encode(summary) .. workerwidget.clockKey(summary, now) else ""
-    if text ~= workerSummaryText then
-        workerSummary = summary
-        workerSummaryText = text
-        tern.chrome.refresh()
-    end
-end
-
--- A read that raises is logged once and the next one still comes.
-local workerReadFailed = false
-local function tryReadWorkerSummary()
-    local ok, err = pcall(function() readWorkerSummary() end)
-    if not ok and not workerReadFailed then
-        workerReadFailed = true
-        tern.log.warn("tern-kata: could not update the worker widget: " .. tostring(err))
-    end
-end
-
-local function pollWorkerSummary()
-    tryReadWorkerSummary()
-    tern.timer(WORKER_POLL_SECONDS * 1000, pollWorkerSummary)
-end
-
--- The first read comes at window start and at once after a plugin reload (which runs this file again without window_start),
--- as for the kata Panes (markAll), so the widget is not empty until the first poll. Tern before 0.9.17 has no widget bar.
-if tern.chrome.widget ~= nil then
-    tern.on("window_start", tryReadWorkerSummary)
-    tern.timer(1, pollWorkerSummary)
-    -- The card's Resume pills (workerwidget.css); the host half draws the widget, but styles live in the window.
-    tern.css("worker-card", workerwidget.css(PLUGIN))
-    tern.command({
-        id = "add-widgets",
-        title = "Add worker widget",
-        run = function(cx)
-            local list = cx.settings:get("widgets")
-            local merged, added = widgets.merge(if type(list) == "table" then list else {}, {PLUGIN .. "/" .. workerwidget.ID})
-            if #added == 0 then
-                cx:toast("info", "The tern-kata worker widget is already in the widget bar.")
-                return
-            end
-            cx.settings:set("widgets", merged)
-            cx:toast("success", "Added the tern-kata worker widget to the widget bar.")
-        end,
-    })
-end
+-- The kata worker widget (workerwidget.luau) is drawn by the host half (host.luau). This half styles its card (workerwidget.css:
+-- styles live in the window) and offers the command that places the widget in the widget bar.
+tern.css("worker-card", workerwidget.css(PLUGIN))
+tern.command({
+    id = "add-widgets",
+    title = "Add worker widget",
+    run = function(cx)
+        local list = cx.settings:get("widgets")
+        local merged, added = widgets.merge(if type(list) == "table" then list else {}, {PLUGIN .. "/" .. workerwidget.ID})
+        if #added == 0 then
+            cx:toast("info", "The tern-kata worker widget is already in the widget bar.")
+            return
+        end
+        cx.settings:set("widgets", merged)
+        cx:toast("success", "Added the tern-kata worker widget to the widget bar.")
+    end,
+})
 
 tern.command({
     id = workerwidget.SHOW_HELD_ID,

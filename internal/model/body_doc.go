@@ -4,31 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 )
-
-// ternDocFloor is the first Tern whose doc element this Pane has seen work: in-place editing, and the Comment bubble on a
-// selection. An older Tern draws the Issue body as Markdown and edits it in the overlay.
-const ternDocFloor = "v0.9.26"
-
-// TernDrawsDoc reports whether a Tern of this version (as the hello reply names it, "0.9.26") draws a doc. A pre-release of the floor
-// is older than the floor; a version that cannot be read is not enough.
-func TernDrawsDoc(version string) bool { return TernAtLeast(version, ternDocFloor) }
-
-// ternHiddenMenuFloor is the first Tern that reads `hidden = true` on a menu item. An older Tern does not read the field, so the item
-// is not sent to it.
-const ternHiddenMenuFloor = "v0.9.38"
-
-// TernHidesMenuItems reports whether a Tern of this version (as the hello reply names it) hides a menu item that says `hidden`.
-func TernHidesMenuItems(version string) bool { return TernAtLeast(version, ternHiddenMenuFloor) }
-
-// ternOutsideFloor is the first Tern that sends a modal's backdrop press as the outside action. An older Tern sends it only for the
-// non-modal calendar, so the Pane draws no outside action there and a press outside a card does nothing, whether or not a calendar is
-// open.
-const ternOutsideFloor = "v0.9.38"
-
-// TernSendsOutside reports whether a Tern of this version sends a press on a card's backdrop as the outside action.
-func TernSendsOutside(version string) bool { return TernAtLeast(version, ternOutsideFloor) }
 
 var picture = regexp.MustCompile(`(?i)<img|!\[[^\]]*\]\(`)
 
@@ -168,7 +144,6 @@ func (m Model) startDocEdit(issue Issue) Model {
 // the open edit's (the doc sends its last second of typing after the move), never the Issue now shown. A change that comes after the
 // edit ended and its Draft is gone (the card's save settled) is lateAfterEnd's.
 func bodyEdited(m Model, uid, text string) (Model, []Cmd) {
-	m = m.noteDocChange(uid)
 	if !m.InPlaceBody {
 		return m, nil
 	}
@@ -288,135 +263,10 @@ func (m Model) followUpDoc(uid string, draft Draft) *DocPart {
 	return &DocPart{}
 }
 
-// deadEditWithin is how soon after an editing on an editing off with no change in between is a dead edit: Tern closed the edit
-// itself, which it does for any frame the Pane sends while the edit is open.
-const deadEditWithin = 500 * time.Millisecond
-
-// DocGuardWindow is how long keys that would run a binding are swallowed after a dead edit: the user types on as if the edit were open.
-const DocGuardWindow = 2 * time.Second
-
-const deadEditNotice = "Cannot open the body for editing: the edit closed as it opened. Double-click it again; keys are ignored for a moment."
-
-// WaitDocGuard is the pause of DocGuardWindow after the key guard Seq began. It reads nothing; its answer DocGuardExpired ends that
-// guard, and the Notice that says why keys are ignored, when no input has.
-type WaitDocGuard struct{ Seq int }
-
-func (WaitDocGuard) cmd() {}
-
-type DocGuardExpired struct{ Seq int }
-
-func (DocGuardExpired) msg() {}
-
-func docGuardExpired(m Model, msg DocGuardExpired) Model {
-	if msg.Seq == m.docGuardSeq {
-		return m.EndDocGuard()
-	}
-	return m
-}
-
-// docOpened is an editing on of the doc that has not ended: when it began, whether the Pane had sent a frame just before that Tern
-// may take as sent after it (the driver says so, see FramedBeforeEditing), and whether a change came since.
-type docOpened struct {
-	uid    string
-	at     time.Time
-	framed bool
-	typed  bool
-}
-
-// HoldsFrames reports whether the Pane sends no frame now: Tern ends an in-place edit of the doc when the program sends a frame that
-// changes any node, at any time while the edit is open, so the view waits for the editing off. The model keeps taking input.
-func (m Model) HoldsFrames() bool { return m.docOpened != nil }
-
-// ReleaseFrames ends the hold without an editing off: the user acted outside the doc, so Tern's edit is over or the Pane would draw
-// nothing for as long as an editing off never came. No guard starts; an editing off that comes later finds no opened edit.
-func (m Model) ReleaseFrames() Model {
-	m.docOpened = nil
-	return m
-}
-
-// FramedBeforeEditing notes that the Pane sent a frame so soon before the open edit's editing on that Tern may take it as sent after.
-func (m Model) FramedBeforeEditing() Model {
-	if opened := m.docOpened; opened != nil {
-		framed := *opened
-		framed.framed = true
-		m.docOpened = &framed
-	}
-	return m
-}
-
-// noteDocEditing keeps track of the doc's editing on and off. A dead edit, which a frame of the Pane's after the editing on causes
-// (see HoldsFrames: only one that was already on its way), starts the key guard: the command that ends it comes back. An edit that
-// stayed open past deadEditWithin was alive, so it ends the guard.
-func (m Model) noteDocEditing(uid string, on bool) (Model, []Cmd) {
-	if on {
-		m.docOpened = &docOpened{uid: uid, at: m.Now}
-		return m, nil
-	}
-	opened := m.docOpened
-	if opened == nil || opened.uid != uid {
-		return m, nil
-	}
-	m.docOpened = nil
-	switch {
-	case m.Now.Sub(opened.at) > deadEditWithin:
-		return m.EndDocGuard(), nil
-	case !opened.typed && opened.framed:
-		m.docGuardSeq++
-		m.docGuardUntil = m.Now.Add(DocGuardWindow)
-		m = m.fail(deadEditNotice)
-		return m, []Cmd{WaitDocGuard{Seq: m.docGuardSeq}}
-	}
-	return m, nil
-}
-
-// noteDocChange notes that the doc sent a change of Issue uid's body since it began editing; an edit ends the key guard.
-func (m Model) noteDocChange(uid string) Model {
-	if opened := m.docOpened; opened != nil && opened.uid == uid && !opened.typed {
-		typed := *opened
-		typed.typed = true
-		m.docOpened = &typed
-	}
-	return m.EndDocGuard()
-}
-
-// EndDocGuard ends the key guard, and takes its Notice away: the user knows where they are (the pointer acted, a change came), or the
-// window ran out.
-func (m Model) EndDocGuard() Model {
-	m.docGuardUntil = time.Time{}
-	if m.Notice == deadEditNotice {
-		m = m.clearNotice()
-	}
-	return m
-}
-
-// docKeyGuarded reports whether key is one the key guard swallows: a printable key or enter that would run a Pane binding on the
-// detail that shows the doc, or on the Menu beside it. Escape, the arrows and the like pass, and so does any key a card, a picker or
-// a text input has.
-func (m Model) docKeyGuarded(key KeyMsg) bool {
-	if !m.Now.Before(m.docGuardUntil) || !(key.Text != "" || key.Chord == "enter") {
-		return false
-	}
-	if m.docIssue() == nil {
-		return false
-	}
-	switch m.CurrentMode() {
-	case ModeList, ModeDetail, ModeBoard, ModeLane, ModeCollections:
-		return true
-	}
-	return false
-}
-
-// bodyEditing starts an in-place edit, or saves it when the user leaves the doc, through the write the overlay's Save makes.
-func bodyEditing(m Model, uid string, on bool) (Model, []Cmd) {
-	m, guard := m.noteDocEditing(uid, on)
-	m, cmds := applyBodyEditing(m, uid, on)
-	return m, append(cmds, guard...)
-}
-
-// applyBodyEditing is the doc's editing on or off as an edit of the body: on notes the edit and what it is written against, off
+// bodyEditing is the doc's editing on or off as an edit of the body: on notes the edit and what it is written against, off
 // takes it out of the doc and sends the Draft it left. The edit that ended is kept as docEnded, which a change that comes late
 // finds.
-func applyBodyEditing(m Model, uid string, on bool) (Model, []Cmd) {
+func bodyEditing(m Model, uid string, on bool) (Model, []Cmd) {
 	if !m.InPlaceBody {
 		return m, nil
 	}

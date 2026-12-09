@@ -17,6 +17,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/resume"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -133,9 +134,25 @@ func run() error {
 		}
 		return err
 	}
+	if ver := session.Caps().Ver; model.TernTooOld(ver) {
+		session.Close()
+		kata, err := exec.LookPath("kata")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "tern-kata: this Tern is %s; the kata Pane needs Tern %s or newer, so kata tui opens instead. Update Tern to get the Pane.\n", ver, strings.TrimPrefix(model.MinTern, "v"))
+		return execKata(kata, plan.FallbackArgs, os.Environ(), plan.fallbackAuthor)
+	}
 	if len(plan.TUIArgs) > 0 {
 		session.Close()
 		return usageError{fmt.Errorf("%s: only kata tui takes these, and inside Tern tern-kata opens a Pane instead", strings.Join(plan.TUIArgs, " "))}
+	}
+	// The token is taken out of the environment before anything the Pane starts can inherit it.
+	reporter := resume.New(os.Stdout)
+	workspace, err := os.Getwd()
+	if err != nil {
+		session.Close()
+		return err
 	}
 	// Pane contract with window.luau: this title identifies a kata Pane.
 	if _, err := fmt.Fprint(os.Stdout, "\x1b]0;"+data.PaneTitle+"\x07"); err != nil {
@@ -150,14 +167,20 @@ func run() error {
 	}
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
 	defer term.Close()
-	workspace, err := os.Getwd()
+	exe, err := os.Executable()
 	if err != nil {
-		return err
+		exe = "tern-kata"
 	}
+	// Tern restores the Pane with this command after it restarts: the same arguments, back on the default Page.
+	reporter.Report(append([]string{exe}, os.Args[1:]...), workspace)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
-	return runPane(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit)
+	quit, err := runPane(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit)
+	if quit { // only the user's own quit ends the restore: a signal, a closed input or a failure leaves it for Tern to use
+		reporter.Clear()
+	}
+	return err
 }
 
 // gates are what the Pane draws only for a client that handles it.
@@ -173,16 +196,18 @@ const (
 // clientGates reads the gates from the client's hello: Tern's version, or for another renderer (tern-kata serve's Herdr mod)
 // the features it lists.
 func clientGates(c tern.Caps) gates {
+	isTern := model.TernAtLeast(c.Ver, model.MinTern)
 	return gates{
-		inPlaceBody:    model.TernDrawsDoc(c.Ver) || c.HasFeature(featureInPlaceBody),
-		hidesMenuItems: model.TernHidesMenuItems(c.Ver) || c.HasFeature(featureHidesMenuItems),
-		sendsOutside:   model.TernSendsOutside(c.Ver) || c.HasFeature(featureSendsOutside),
+		inPlaceBody:    isTern || c.HasFeature(featureInPlaceBody),
+		hidesMenuItems: isTern || c.HasFeature(featureHidesMenuItems),
+		sendsOutside:   isTern || c.HasFeature(featureSendsOutside),
 	}
 }
 
 // runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
-// editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern.
-func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, paneBlock string, quitAtOnce bool, edit func(model.OpenDraftEditor) (model.DraftEditorClosed, error)) error {
+// editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern. quit is true only when the Pane ended because the
+// user quit it.
+func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, paneBlock string, quitAtOnce bool, edit func(model.OpenDraftEditor) (model.DraftEditorClosed, error)) (quit bool, err error) {
 	host := data.HostName()
 	caps := term.Caps()
 	size := model.ResizeMsg{Cols: caps.Cols, Rows: term.Rows()}
@@ -207,6 +232,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 				return out.Err
 			}
 			if out.Quit {
+				quit = true
 				return nil
 			}
 			if out.View != nil {
@@ -244,7 +270,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 		}
 	}()
 	quitAgentAttention(state.Model, gateway)
-	return loopErr
+	return quit, loopErr
 }
 
 // quitAgentAttention clears the Attention requests the Pane raised for waiting agents. The loop drops the Cmds of a quitting Step

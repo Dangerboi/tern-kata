@@ -61,8 +61,8 @@ function M.positionBeside(home: TabRec, tab: TabRec): number?
 end
 
 -- The candidate tabs to move: every candidate whose run of tabs (candidates and agent tabs not handled yet, `pending`) does
--- not sit directly after a tab holding a kata Pane, since such a run is already beside one. Tern before 0.9.28 opens a new
--- tab last and from 0.9.28 right of the current tab, so a run may sit anywhere in its session. Highest position first, so
+-- not sit directly after a tab holding a kata Pane, since such a run is already beside one. Tern opens a new tab right of
+-- the current tab, but a run of several may sit anywhere in its session. Highest position first, so
 -- tabs moved to the same home keep the order they were opened in.
 local function unplacedTabs(
     tabs: { TabRec }, candidates: { [number]: boolean }, pending: { [number]: boolean }, kataTabs: { [number]: boolean }

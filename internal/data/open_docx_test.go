@@ -33,23 +33,8 @@ func TestOpenAttachmentOnlySavesAWordDocumentWhenTernCannotShowIt(t *testing.T) 
 	}{
 		"not in a Tern Pane": {func(*testing.T) {}, func(context.Context, []string) ([]byte, error) { t.Error("tern ran outside a Pane"); return nil, nil }, ""},
 		"tern exits non-zero": {func(t *testing.T) { t.Setenv("TERN_PANE", "7") }, func(_ context.Context, args []string) ([]byte, error) {
-			if args[0] == "--version" {
-				return []byte(modernTernVersion), nil
-			}
 			return []byte("no window answers"), errors.New("exit status 1")
 		}, "no window answers"},
-		"a Tern from before it draws them": {func(t *testing.T) { t.Setenv("TERN_PANE", "7") }, func(_ context.Context, args []string) ([]byte, error) {
-			if args[0] != "--version" {
-				t.Errorf("tern ran %q on a Tern that does not draw Word documents", args)
-			}
-			return []byte("tern 0.9.20 (x)"), nil
-		}, "Word documents need Tern 0.9.21 or newer"},
-		"a version nobody can read": {func(t *testing.T) { t.Setenv("TERN_PANE", "7") }, func(_ context.Context, args []string) ([]byte, error) {
-			if args[0] != "--version" {
-				t.Errorf("tern ran %q on a Tern of unknown version", args)
-			}
-			return []byte("tern next"), nil
-		}, "could not tell whether this Tern draws Word documents"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDocbankFixture(t)
@@ -86,23 +71,5 @@ func TestOpenAttachmentWordDocumentWaysSystemRefusedBesideAllowed(t *testing.T) 
 	got := as[model.AttachmentOpened](t, run(t, f.gateway, cmd))
 	if want := [][]string{{"open", "--split", "right", got.Path}}; got.Err != nil || !slices.EqualFunc(*asked, want, slices.Equal) || len(*f.opened) != 0 {
 		t.Fatalf("beside: %+v, tern asked %v, OS opener %v", got, *asked, *f.opened)
-	}
-}
-
-func TestOpenAttachmentBesideRefusesAWordDocumentOnATernThatDoesNotDrawIt(t *testing.T) {
-	f := newDocbankFixture(t)
-	t.Setenv("TERN_PANE", "7")
-	f.gateway.runTern = func(_ context.Context, args []string) ([]byte, error) {
-		if args[0] != "--version" {
-			t.Errorf("tern ran %q", args)
-		}
-		return []byte("tern 0.9.20 (x)"), nil
-	}
-
-	cmd := f.openCmd(t, "plan.docx")
-	cmd.Way = model.WayBeside
-	got := as[model.AttachmentOpened](t, run(t, f.gateway, cmd))
-	if got.Err == nil || !strings.Contains(got.Err.Error(), "Word documents need Tern 0.9.21 or newer") {
-		t.Fatalf("opened %+v, want the Tern version it needs", got)
 	}
 }

@@ -74,9 +74,6 @@ type Gateway struct {
 	// worktrees makes and finds the Issue worktrees of the agents that start in one.
 	worktrees worktree.Backend
 
-	// ternVersion is what `tern --version` said: one ask at a time, kept only when it succeeded.
-	ternVersion ternVersionCache
-
 	// versions is the version check's memory: the Pane's binary as it started, and the versions read from the files as they are.
 	versions versionWatch
 	// changelog is CHANGELOG.md as this binary carries it, which a new version's first Pane shows the news of.

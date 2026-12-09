@@ -163,8 +163,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m.Versions = m.Versions.forDaemon()
 	m.AskUnlink, m.AttachmentCopy = nil, AttachmentCopyState{}
 	dropped := len(m.Drafts)
-	m.Drafts, m.docEdit, m.docEnded, m.docOpened = nil, nil, nil, nil
-	m = m.EndDocGuard()
+	m.Drafts, m.docEdit, m.docEnded = nil, nil, nil
 	m.Project, m.Bound, m.Daemon = Project{}, false, msg.Daemon
 	m.Snapshot, m.Relationships, m.Issues, m.SelectedUID, m.Groups, m.ExpandedUIDs = Snapshot{}, nil, nil, "", nil, nil
 	m.Loading, m.Err = true, nil

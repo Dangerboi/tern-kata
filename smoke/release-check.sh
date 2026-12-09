@@ -124,17 +124,15 @@ expect_toast 'Updated the tern-kata plugin to v0.0.1.'
 [[ $(jq 'has("update.pending")' "$kv") == false ]]
 stop_tern
 
-# From Tern 0.9.16 a step that outlives the reload ends as an event, which reports it. A key not marked done means the step
+# A step that outlives the reload ends as an event, which reports it. A key not marked done means the step
 # is still running: the reload alone says nothing and leaves the key for the event.
-if tern_at_least 0.9.16; then
-  start_tern
-  kv=$(find "$TERN_CONFIG_DIR" -name kv.json)
-  jq -n --argjson at "$(date +%s)" '{"update.pending": {version: "0.0.1", at: $at}, "release_check.last": $at}' >"$kv"
-  ctl plugins fixtures
-  expect_no_toast 'Updated the tern-kata plugin'
-  [[ $(jq 'has("update.pending")' "$kv") == true ]]
-  stop_tern
-fi
+start_tern
+kv=$(find "$TERN_CONFIG_DIR" -name kv.json)
+jq -n --argjson at "$(date +%s)" '{"update.pending": {version: "0.0.1", at: $at}, "release_check.last": $at}' >"$kv"
+ctl plugins fixtures
+expect_no_toast 'Updated the tern-kata plugin'
+[[ $(jq 'has("update.pending")' "$kv") == true ]]
+stop_tern
 
 # The variable keeps checks off, though the stored state is gone.
 clear_kv
