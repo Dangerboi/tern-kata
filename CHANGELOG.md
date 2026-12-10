@@ -4,6 +4,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Tern window
+
+- The **Toggle tern-kata in a tab** palette command makes **Open tern-kata** and `F9` open the kata Pane in a new tab instead of a split beside the focused Pane; run it again to go back to the split.
+  - Links and the other commands still open a kata Pane in the current tab.
+
 ## [0.23.0] - 2026-12-09
 
 ### Added

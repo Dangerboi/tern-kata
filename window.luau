@@ -346,14 +346,23 @@ local function pump(pane: number)
     end)
 end
 
--- A new Pane running `command`: a split of the focused Pane, so it starts on the session host, or a tab when none is focused.
-local function launch(cx: WindowCx, command: string): number?
+-- A new Pane running `command`: a split of the focused Pane, so it starts on the session host, or a tab when none is focused
+-- or `inTab` asks for one. Tern starts a new tab on the focused Pane's host, in its directory.
+local function launch(cx: WindowCx, command: string, inTab: boolean?): number?
     local target = cx.session:focused()
-    if target then return cx.layout:split(target, "right", {command = command}) end
+    if target and not inTab then return cx.layout:split(target, "right", {command = command}) end
     return cx.layout:new_tab({command = command})
 end
 
-local function openKata(cx: WindowCx, act: string?, value: string)
+-- Where Open tern-kata (palette, F9) puts a new kata Pane: a split beside the focused Pane unless the palette toggle chose
+-- a tab. Links and the other commands open in the current tab either way, where they look for its kata Pane.
+local KV_OPEN_IN_TAB = "open.in_tab"
+local function openInTab(): boolean
+    local ok, inTab = pcall(tern.kv.get, KV_OPEN_IN_TAB)
+    return ok and inTab == true
+end
+
+local function openKata(cx: WindowCx, act: string?, value: string, inTab: boolean?)
     if act ~= nil then
         local existing = existingPane(cx)
         if existing then
@@ -363,7 +372,7 @@ local function openKata(cx: WindowCx, act: string?, value: string)
             return
         end
     end
-    local pane = launch(cx, panecommands.KATA)
+    local pane = launch(cx, panecommands.KATA, inTab)
     if not pane then return end
     paneState(pane).launched = true
     if act ~= nil then owe(pane, act, value) end
@@ -848,7 +857,19 @@ tern.command({
     id = workerwidget.OPEN_ID,
     title = "Open tern-kata",
     keys = {"f9"},
-    run = function(cx) openKata(cx, nil, "") end,
+    run = function(cx) openKata(cx, nil, "", openInTab()) end,
+})
+
+tern.command({
+    id = "open-in-tab",
+    title = "Toggle tern-kata in a tab",
+    run = function(cx)
+        local inTab = not openInTab()
+        tern.kv.set(KV_OPEN_IN_TAB, if inTab then true else nil)
+        cx:toast("info", if inTab
+            then "Open tern-kata opens the Pane in a new tab."
+            else "Open tern-kata opens the Pane in a split beside the focused Pane.")
+    end,
 })
 
 tern.command({
