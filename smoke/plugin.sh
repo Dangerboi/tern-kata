@@ -182,17 +182,24 @@ ctl key q
 expect_panes 1
 # A quit inside the 2 s window is a clean exit too, not a startup failure.
 expect_no_kata_toast
-# The palette toggle sends Open tern-kata to a new tab in the focused Pane's directory, and a second toggle restores the split.
+# The palette toggle sends Open tern-kata to a new tab in the focused Pane's directory (here another kata workspace than the
+# window's default), and a second toggle restores the split.
+run_in_shell() { printf 'run %s\n' "$(jq -rRn --arg command "$1" '$command | @json')" >"$tmp/shell.ctl"; ctl --file "$tmp/shell.ctl"; }
+focused_cwd_is() { [[ $(ctl state | jq -r '.focused.cwd') == "$1" ]]; }
 printf 'palette "Toggle tern-kata in a tab"\nkey Enter\n' >"$tmp/open-tab-toggle.ctl"
 ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a new tab."
+run_in_shell "cd $tmp/odd"
+wait_for focused_cwd_is "$tmp/odd"
 ctl key F9
-ctl plugins expect smoke
+ctl plugins expect '"Plugin odd Issue"'
 ctl state >"$tmp/tab-state.json"
-jq -e --arg cwd "$tmp/workspace" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd' "$tmp/tab-state.json" >/dev/null
+jq -e --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd' "$tmp/tab-state.json" >/dev/null
 ctl key q
 one_tab() { [[ $(ctl state | jq '.tabs | length') == 1 ]]; }
 wait_for one_tab
+run_in_shell "cd $tmp/workspace"
+wait_for focused_cwd_is "$tmp/workspace"
 ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
 # With no agent waiting, the go-to-waiting palette command only toasts: no focus change, no Pane opened or closed.
@@ -310,6 +317,18 @@ jq -e '.tabs[1].panes == 2' "$tmp/remote-focus.json" >/dev/null
 [[ $(jq -r '.focused.id' "$tmp/remote-focus.json") == "$remote_kata" ]]
 ctl key q
 wait_for second_tab_has_one_pane
+# In tab mode, F9 from the remote host's Pane opens the kata tab on that host, as the split does.
+ctl --file "$tmp/open-tab-toggle.ctl"
+expect_toast "Open tern-kata opens the Pane in a new tab."
+ctl key F9
+ctl plugins expect smoke
+ctl state >"$tmp/remote-tab.json"
+jq -e '(.tabs | length) == 3 and .tabs[2].active and .tabs[2].panes == 1 and .focused.id >= (1 * pow(2; 44))' "$tmp/remote-tab.json" >/dev/null
+ctl key q
+two_tabs() { [[ $(ctl state | jq '.tabs | length') == 2 ]]; }
+wait_for two_tabs
+ctl --file "$tmp/open-tab-toggle.ctl"
+expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
 ctl remote disconnect loop
 ctl state | jq -e '(.tabs | length) == 1 and .tabs[0].active' >/dev/null
 # A `W` agent's tab lands right of the tab of the Pane that started it; no other tab moves. Tabs are named by their first
@@ -664,4 +683,4 @@ ctl --file "$tmp/attachment-toggle.ctl"
 expect_toast "tern-kata Attachments open floating over the tab."
 open_preview "$attachment_dir/note.md"
 wait_for tree_has "drag the header to keep it"
-printf 'Plugin smoke passed: Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, F9 opening a tab by the palette toggle, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line\n'
+printf 'Plugin smoke passed: Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, F9 opening a tab in the focused Pane'"'"'s directory and on a remote host by the palette toggle, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line\n'

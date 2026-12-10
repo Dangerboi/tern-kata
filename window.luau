@@ -347,12 +347,11 @@ local function pump(pane: number)
 end
 
 -- A new Pane running `command`: a split of the focused Pane, so it starts on the session host, or a tab when none is focused
--- or `inTab` asks for one (in the focused Pane's directory).
+-- or `inTab` asks for one. Tern starts a new tab on the focused Pane's host, in its directory.
 local function launch(cx: WindowCx, command: string, inTab: boolean?): number?
     local target = cx.session:focused()
     if target and not inTab then return cx.layout:split(target, "right", {command = command}) end
-    local info = if target then cx.session:pane(target) else nil
-    return cx.layout:new_tab({command = command, cwd = if info then info.cwd else nil})
+    return cx.layout:new_tab({command = command})
 end
 
 -- Where Open tern-kata (palette, F9) puts a new kata Pane: a split beside the focused Pane unless the palette toggle chose
