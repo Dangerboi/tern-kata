@@ -317,7 +317,8 @@ jq -e '.tabs[1].panes == 2' "$tmp/remote-focus.json" >/dev/null
 [[ $(jq -r '.focused.id' "$tmp/remote-focus.json") == "$remote_kata" ]]
 ctl key q
 wait_for second_tab_has_one_pane
-# In tab mode, F9 from the remote host's Pane opens the kata tab on that host, as the split does.
+# In tab mode, F9 from the remote host's Pane opens the kata tab on that host, as the split does, while a link still opens
+# its kata Pane in the current tab.
 ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a new tab."
 ctl key F9
@@ -327,6 +328,11 @@ jq -e '(.tabs | length) == 3 and .tabs[2].active and .tabs[2].panes == 1 and .fo
 ctl key q
 two_tabs() { [[ $(ctl state | jq '.tabs | length') == 2 ]]; }
 wait_for two_tabs
+click_issue_link "kata://smoke/$first"
+ctl plugins expect '"Plugin first body"'
+ctl state | jq -e '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2' >/dev/null
+ctl key q
+wait_for second_tab_has_one_pane
 ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
 ctl remote disconnect loop
