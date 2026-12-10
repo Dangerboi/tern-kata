@@ -182,6 +182,19 @@ ctl key q
 expect_panes 1
 # A quit inside the 2 s window is a clean exit too, not a startup failure.
 expect_no_kata_toast
+# The palette toggle sends Open tern-kata to a new tab in the focused Pane's directory, and a second toggle restores the split.
+printf 'palette "Toggle tern-kata in a tab"\nkey Enter\n' >"$tmp/open-tab-toggle.ctl"
+ctl --file "$tmp/open-tab-toggle.ctl"
+expect_toast "Open tern-kata opens the Pane in a new tab."
+ctl key F9
+ctl plugins expect smoke
+ctl state >"$tmp/tab-state.json"
+jq -e --arg cwd "$tmp/workspace" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd' "$tmp/tab-state.json" >/dev/null
+ctl key q
+one_tab() { [[ $(ctl state | jq '.tabs | length') == 1 ]]; }
+wait_for one_tab
+ctl --file "$tmp/open-tab-toggle.ctl"
+expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
 # With no agent waiting, the go-to-waiting palette command only toasts: no focus change, no Pane opened or closed.
 ctl state >"$tmp/waiting-before.json"
 printf 'palette "Go to waiting agent"\nkey Enter\n' >"$tmp/waiting.ctl"
@@ -651,4 +664,4 @@ ctl --file "$tmp/attachment-toggle.ctl"
 expect_toast "tern-kata Attachments open floating over the tab."
 open_preview "$attachment_dir/note.md"
 wait_for tree_has "drag the header to keep it"
-printf 'Plugin smoke passed: Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line\n'
+printf 'Plugin smoke passed: Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, F9 opening a tab by the palette toggle, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line\n'
