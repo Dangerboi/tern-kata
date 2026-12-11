@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -233,9 +234,83 @@ func (r *AgentRoute) paneCredential() {
 }
 
 // envTruthy is kata's reading of KATA_ALLOW_INSECURE and KATA_TRUST_PRIVATE_NETWORK: "1" or "true" (any case), with surrounding space ignored.
-func envTruthy(name string) bool {
-	v := strings.TrimSpace(os.Getenv(name))
+func envTruthy(name string) bool { return truthy(os.Getenv(name)) }
+
+func truthy(value string) bool {
+	v := strings.TrimSpace(value)
 	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// PaneEnvNames are the variables a Pane's `--env` option accepts: KATA_HOME and the route variables that are not secrets (never
+// KATA_AUTH_TOKEN or KATA_DSN, which hold credentials that must not ride on a command line Tern stores).
+var PaneEnvNames = slices.DeleteFunc(slices.Concat([]string{"KATA_HOME"}, routeNames), func(name string) bool {
+	return name == "KATA_AUTH_TOKEN" || name == "KATA_DSN"
+})
+
+// PaneRouteNames are the route variables a Pane started with --env takes only from its --env options: every name CarriedPaneEnv can
+// carry, and KATA_AUTH_TOKEN and KATA_DSN, which it never carries.
+var PaneRouteNames = slices.Concat(PaneEnvNames, []string{"KATA_AUTH_TOKEN", "KATA_DSN"})
+
+// CarriedPaneEnv is the daemon route the environment selects, as the NAME=VALUE pairs a restored Pane takes with `--env`: KATA_HOME
+// (the Pane's default home, absolute from home, when it is unset),
+// KATA_AUTH_TOKEN_FILE (absolute) and KATA_TRUST_PRIVATE_NETWORK (as "1" when truthy), which kata's client reads for any daemon, as
+// CurrentAgentRoute carries them; then, with KATA_SERVER, it and KATA_ALLOW_INSECURE, or without it KATA_DB (absolute) and
+// KATA_POSTGRES_SCHEMA. KATA_AUTH_TOKEN is left out. It reports false when the route cannot be carried safely: KATA_DSN is set (it may
+// hold a password), KATA_SERVER holds user information or cannot be read as a URL, or a path cannot be made absolute.
+func CarriedPaneEnv(lookup func(string) (string, bool), abs func(string) (string, error), home func() (string, error)) ([]string, bool) {
+	get := func(name string) string {
+		value, _ := lookup(name)
+		return value
+	}
+	var pairs []string
+	add := func(name string, absolute bool) bool {
+		value := get(name)
+		if strings.TrimSpace(value) == "" {
+			return true
+		}
+		if absolute {
+			var err error
+			if value, err = abs(value); err != nil {
+				return false
+			}
+		}
+		pairs = append(pairs, name+"="+value)
+		return true
+	}
+	if strings.TrimSpace(get("KATA_DSN")) != "" {
+		return nil, false
+	}
+	if strings.TrimSpace(get("KATA_HOME")) == "" {
+		// The restore pins the home the Pane used, so another environment cannot bring it back on another daemon.
+		dir, err := home()
+		if err != nil {
+			return nil, false
+		}
+		pairs = append(pairs, "KATA_HOME="+dir)
+	} else if !add("KATA_HOME", true) {
+		return nil, false
+	}
+	server := strings.TrimSpace(get("KATA_SERVER"))
+	if server != "" {
+		u, err := url.Parse(server)
+		if err != nil || u.User != nil {
+			return nil, false
+		}
+		pairs = append(pairs, "KATA_SERVER="+server)
+	}
+	if !add("KATA_AUTH_TOKEN_FILE", true) {
+		return nil, false
+	}
+	if server != "" && truthy(get("KATA_ALLOW_INSECURE")) {
+		pairs = append(pairs, "KATA_ALLOW_INSECURE=1")
+	}
+	if truthy(get("KATA_TRUST_PRIVATE_NETWORK")) {
+		pairs = append(pairs, "KATA_TRUST_PRIVATE_NETWORK=1")
+	}
+	if server == "" && (!add("KATA_DB", true) || !add("KATA_POSTGRES_SCHEMA", false)) {
+		return nil, false
+	}
+	return pairs, true
 }
 
 const (

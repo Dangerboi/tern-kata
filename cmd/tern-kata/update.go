@@ -71,16 +71,17 @@ func runUpdate(ctx context.Context, plan LaunchPlan, env updateEnv, out io.Write
 }
 
 func updateRelease(ctx context.Context, env updateEnv, force bool, out io.Writer) error {
-	if env.Release == "" {
-		if env.Build != "dev" {
+	kind, selfUpdate := buildKind(env.Release, env.Build)
+	if !selfUpdate {
+		switch {
+		case kind == buildGoInstall:
 			return fmt.Errorf("this tern-kata was built with go install and is not updated here; update it with: %s", goInstallCommand)
+		case env.Release == "":
+			return errors.New("this is a development build and is not updated here; rebuild it from source")
 		}
-		return errors.New("this is a development build and is not updated here; rebuild it from source")
+		return fmt.Errorf("this tern-kata's version %q is not a version number, so it cannot be compared with the latest release", env.Release)
 	}
 	current := env.Release
-	if !semver.IsValid(current) {
-		return fmt.Errorf("this tern-kata's version %q is not a version number, so it cannot be compared with the latest release", current)
-	}
 	unlock, err := lockUpdate(env.Dirs.State)
 	if err != nil {
 		return err

@@ -58,14 +58,14 @@ func enabled(out io.Writer, isTerminal func(fd int) bool) bool {
 }
 
 // Report tells the terminal to restart the Pane with argv in cwd. When argv and cwd cannot be reported under the protocol's rules,
-// it clears a report made earlier instead, so no stale command stays. The same report twice is written once.
+// it clears the terminal's record instead (an earlier report, or the one a restored Pane inherited), so no stale command stays. The same report twice is written once.
 func (r *Reporter) Report(argv []string, cwd string) {
 	if r == nil {
 		return
 	}
 	seq, ok := Format(argv, cwd, r.token, os.Getpid(), time.Now().Unix())
 	if !ok {
-		r.Clear()
+		r.ClearInherited()
 		return
 	}
 	key := strings.Join(argv, "\x00") + "\x00\x00" + cwd
@@ -80,6 +80,17 @@ func (r *Reporter) Report(argv []string, cwd string) {
 // Clear removes the terminal's record, so a Pane the user quit is not brought back. It writes nothing when no report is showing.
 func (r *Reporter) Clear() {
 	if r == nil || !r.active {
+		return
+	}
+	if r.write(FormatClear(r.token, os.Getpid(), time.Now().Unix())) {
+		r.active, r.last = false, ""
+	}
+}
+
+// ClearInherited removes the terminal's record whether or not this process reported one: a Pane Tern restored owns the record of
+// the process it replaced, and clearing only after its own report would leave that one to be replayed at every restart.
+func (r *Reporter) ClearInherited() {
+	if r == nil {
 		return
 	}
 	if r.write(FormatClear(r.token, os.Getpid(), time.Now().Unix())) {

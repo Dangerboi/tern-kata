@@ -22,11 +22,15 @@ type LaunchPlan struct {
 	// InboxUser is KATA_INBOX_USER, trimmed: the address the Attention Page reads when not blank, else the actor's.
 	InboxUser    string
 	Version      string
+	VersionJSON  bool // --json beside --version
 	Help         bool
 	FallbackArgs []string
 	// TUIArgs are the arguments only `kata tui` takes (FallbackArgs without the --issue translation); inside Tern nothing reads
 	// them, so main refuses them there instead of dropping them unseen.
-	TUIArgs    []string
+	TUIArgs []string
+	// Env are the NAME=VALUE pairs of the Pane's --env options (only the daemon route's variables): main sets them in the Pane's
+	// environment before anything reads it. kata tui never sees them.
+	Env        []string
 	Subcommand string
 	// TargetRef is the Issue as recur and run take it (what `kata show` takes: a short id, <project>#<short id> or a ULID),
 	// unlike IssueRef; Operands are the arguments after it.
@@ -207,7 +211,7 @@ func scanFlags(flags []string, flag string) bool {
 			return true
 		}
 		if subcommand == "" {
-			if (arg == "--as" || arg == "--issue") && i+1 < len(flags) && !strings.HasPrefix(flags[i+1], "--") {
+			if (arg == "--as" || arg == "--issue" || arg == "--env") && i+1 < len(flags) && !strings.HasPrefix(flags[i+1], "--") {
 				i++
 			}
 			continue
@@ -228,7 +232,7 @@ func planLaunch(args []string, lookup func(string) (string, bool), version strin
 		flags = args[:end] // after a lone --, --help and --version are refs, not flags
 	}
 	if scanFlags(flags, "--version") {
-		return LaunchPlan{Version: version}, nil
+		return LaunchPlan{Version: version, VersionJSON: !slices.Contains(subcommands, flags[0]) && scanFlags(flags, "--json")}, nil
 	}
 	if scanFlags(flags, "--help") || scanFlags(flags, "-h") {
 		return LaunchPlan{Help: true}, nil
@@ -249,6 +253,12 @@ func planLaunch(args []string, lookup func(string) (string, bool), version strin
 			return LaunchPlan{}, err
 		} else if matched {
 			plan.fallbackAuthor = actor
+		} else if arg == "--env" || strings.HasPrefix(arg, "--env=") {
+			pair, err := parseEnvFlag(args, &i)
+			if err != nil {
+				return LaunchPlan{}, err
+			}
+			plan.Env = append(plan.Env, pair)
 		} else if arg == "--issue" || strings.HasPrefix(arg, "--issue=") {
 			// An empty value is allowed through so ParseIssueRef names it in its own error.
 			value, err := parseFlagValue(args, &i, "--issue", "<project>/<short_id>", true)
@@ -317,6 +327,22 @@ func barePositionals(tuiArgs []string) []string {
 		}
 	}
 	return words
+}
+
+// parseEnvFlag reads one `--env NAME=VALUE` and returns the pair; a name outside data.PaneEnvNames is refused.
+func parseEnvFlag(args []string, i *int) (string, error) {
+	pair, err := parseFlagValue(args, i, "--env", "NAME=VALUE", false)
+	if err != nil {
+		return "", err
+	}
+	name, _, found := strings.Cut(pair, "=")
+	if !found {
+		return "", fmt.Errorf("--env requires NAME=VALUE")
+	}
+	if !slices.Contains(data.PaneEnvNames, name) {
+		return "", fmt.Errorf("--env: %s is not a variable the Pane carries (%s)", name, strings.Join(data.PaneEnvNames, ", "))
+	}
+	return pair, nil
 }
 
 // An explicitly empty actor is refused.
@@ -518,7 +544,7 @@ func parseRecurFlag(args []string, i *int, plan *LaunchPlan) (matched bool, err 
 const usageTemplate = `tern-kata: browse and edit kata Issues in a native Tern Pane.
 
 Usage:
-  tern-kata [--issue <project>/<short_id>] [--as <actor>] [kata tui args...]
+  tern-kata [--issue <project>/<short_id>] [--as <actor>] [--env NAME=VALUE]... [kata tui args...]
   tern-kata migrate-attachments [--as <actor>]
   tern-kata recur <ref> [--frequency daily|weekly|monthly|yearly [--every N] [--on mon,thu]
                    [--day 15|last|"2nd tue"] [--month 1-12] [--until DATE | --count N]
@@ -551,14 +577,18 @@ Usage:
   tern-kata message <address|ref> -m <text> [--re <comment>] [--as <actor>]
   tern-kata agent {agent}
   tern-kata completion bash|zsh|fish
-  tern-kata --version
+  tern-kata --version [--json]
   tern-kata --help
 
 Flags:
   --issue <project>/<short_id>  open this Issue first
   --as <actor>                  author for edits; an empty value is refused (default:
                                 $KATA_AUTHOR, $USER, git config user.name, then "anonymous")
-  --version                     print the version and exit
+  --env NAME=VALUE              set a daemon route variable (KATA_HOME, KATA_SERVER,
+                                KATA_AUTH_TOKEN_FILE, KATA_ALLOW_INSECURE,
+                                KATA_TRUST_PRIVATE_NETWORK, KATA_DB, KATA_POSTGRES_SCHEMA);
+                                repeatable. Tern's restore of the Pane uses it
+  --version [--json]            print the version and exit; --json adds the build kind and whether update replaces it
   -h, --help                    print this help and exit
   --                            end the flags: a ref after it may be named like one, even --help
 

@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -60,10 +62,26 @@ func stoppedBy(s os.Signal, err error) error {
 	return err
 }
 
+// versionInfo is the line `--version --json` prints.
+type versionInfo struct {
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	Build      string `json:"build"`
+	SelfUpdate bool   `json:"self_update"`
+}
+
 // printInfo prints what --version, --help and `completion` answer to out, and reports whether plan was one of them. A failed
 // write is a subcommandError (exit 1) like every subcommand's, not the Pane's start failure.
 func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 	switch {
+	case plan.Version != "" && plan.VersionJSON:
+		kind, selfUpdate := buildKind(version, plan.Version)
+		line, err := json.Marshal(versionInfo{Name: "tern-kata", Version: plan.Version, Build: kind, SelfUpdate: selfUpdate})
+		if err != nil {
+			return true, err
+		}
+		_, err = fmt.Fprintln(out, string(line))
+		return true, err
 	case plan.Version != "":
 		_, err := fmt.Fprintln(out, "tern-kata", plan.Version)
 		return true, err
@@ -74,6 +92,51 @@ func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 		return true, writeCompletion(plan.Operands[0], out)
 	}
 	return false, nil
+}
+
+// applyPaneEnv makes pairs the Pane's whole daemon route. A Pane started with any --env (Tern's restore) runs in Tern's environment,
+// not the shell's that carried the route, so every route variable the pairs do not give is removed first; with no --env the
+// environment is left as the user's shell set it. Two exceptions, both so the route stays what the Pane ran on:
+//   - KATA_AUTH_TOKEN stays when the final KATA_SERVER is the one the environment held (both empty counts), since the token was
+//     for that server; any other server drops it.
+//   - A KATA_HOME naming the default home is left unset: the same daemon, with the zero route a Pane on it always had, so the
+//     agents it starts keep the block's own environment.
+func applyPaneEnv(pairs []string) error {
+	if len(pairs) == 0 {
+		return nil
+	}
+	token, server := os.Getenv("KATA_AUTH_TOKEN"), strings.TrimSpace(os.Getenv("KATA_SERVER"))
+	for _, name := range data.PaneRouteNames {
+		if err := os.Unsetenv(name); err != nil {
+			return err
+		}
+	}
+	defaultHome, homeErr := data.KataHome() // KATA_HOME is unset here
+	for _, pair := range pairs {
+		name, value, _ := strings.Cut(pair, "=")
+		if name == "KATA_HOME" && homeErr == nil && value == defaultHome {
+			if err := os.Unsetenv(name); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.Setenv(name, value); err != nil {
+			return err
+		}
+	}
+	if token != "" && strings.TrimSpace(os.Getenv("KATA_SERVER")) == server {
+		return os.Setenv("KATA_AUTH_TOKEN", token)
+	}
+	return nil
+}
+
+// startWith applies the Pane's --env options and then calls read, which is where the route is first read: the gateway, the agent
+// wrapper's routing or the fallback to kata tui.
+func startWith(plan LaunchPlan, read func() error) error {
+	if err := applyPaneEnv(plan.Env); err != nil {
+		return err
+	}
+	return read()
 }
 
 func run() error {
@@ -96,6 +159,12 @@ func run() error {
 	if handled, err := printInfo(plan, printableWriter{os.Stdout}); handled {
 		return err
 	}
+	return startWith(plan, func() error { return runPlan(plan, reporter) })
+}
+
+// runPlan runs what plan asks, once its --env options are in the environment.
+func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
+	var err error
 	if plan.Subcommand == "agent" {
 		windows := envname.CaseInsensitive
 		block := strings.TrimSpace(envValue(os.Environ(), "TERN_PANE", windows))
@@ -169,14 +238,20 @@ func run() error {
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
-	// else on its default Page.
-	reporter.Report(append([]string{resumeProgram()}, os.Args[1:]...), workspace)
+	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
+	reportResume(reporter, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs, data.KataHome)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
-	quit, err := runPane(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit)
-	if quit { // only the user's own quit ends the restore: a signal, a closed input or a failure leaves it for Tern to use
-		reporter.Clear()
+	return runPaneClearingOnQuit(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit, reporter.Clear)
+}
+
+// runPaneClearingOnQuit runs the Pane and calls clearResume only when the user quit it: a signal, a closed input or a failure
+// leaves Tern's restore of the Pane in place.
+func runPaneClearingOnQuit(ctx context.Context, plan LaunchPlan, term *terminal, workspace, paneBlock string, quitAtOnce bool, edit func(model.OpenDraftEditor) (model.DraftEditorClosed, error), clearResume func()) error {
+	quit, err := runPane(ctx, plan, term, workspace, paneBlock, quitAtOnce, edit)
+	if quit {
+		clearResume()
 	}
 	return err
 }
@@ -201,6 +276,11 @@ func clientGates(c tern.Caps) gates {
 		sendsOutside:   isTern || c.HasFeature(featureSendsOutside),
 	}
 }
+
+// paneCommands counts the commands runPane has started and not yet seen return. Production never waits on it: a Pane's process
+// exits with them, and serve's end with the connection's context; a test waits on it so that none still writes into its folders
+// after the test is over.
+var paneCommands sync.WaitGroup
 
 // runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
 // editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern. quit is true only when the Pane ended because the
@@ -244,7 +324,11 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 				}
 			}
 			for _, cmd := range out.Cmds {
-				go gateway.Run(ctx, cmd, results)
+				paneCommands.Add(1)
+				go func() {
+					defer paneCommands.Done()
+					gateway.Run(ctx, cmd, results)
+				}()
 			}
 			if out.Editor != nil {
 				closed, err := edit(*out.Editor)

@@ -32,7 +32,7 @@ _tern_kata() {
 	[[ -n $ZSH_VERSION ]] && setopt localoptions ksharrays # zsh's bash layer numbers COMP_WORDS from 1
 	local cur=${COMP_WORDS[COMP_CWORD]} words=""
 	if [[ $COMP_CWORD -eq 1 ]]; then
-		words="%[1]s --issue --as --version --help"
+		words="%[1]s --issue --as --env --version --help"
 	else
 		case ${COMP_WORDS[1]} in
 		migrate-attachments) [[ $cur == -* ]] && words="--as" ;;
@@ -75,7 +75,7 @@ _tern_kata() {
 				esac
 			fi
 			;;
-		*) [[ $cur == -* ]] && words="--issue --as" ;;
+		*) [[ $cur == -* ]] && words="--issue --as --env" ;;
 		esac
 	fi
 	if [[ -n $words ]]; then
@@ -101,6 +101,7 @@ func fishCompletion() string {
 	line("-n __fish_use_subcommand -f -a '%s'", strings.Join(subcommands, " "))
 	line("-n __fish_use_subcommand -l issue -r -d 'open this Issue first'")
 	line("-n __fish_use_subcommand -l as -r -d 'author for edits'")
+	line("-n __fish_use_subcommand -l env -r -d 'set a daemon route variable'")
 	line("-n '__fish_seen_subcommand_from migrate-attachments recur message' -l as -r -d 'author for edits'")
 	line("-n '__fish_seen_subcommand_from views; and __fish_seen_subcommand_from show' -l as -r -d 'author for edits'")
 	line("-n '__fish_seen_subcommand_from worker; and not __fish_seen_subcommand_from add edit upgrade status stop supervised' -l as -r -d 'author for edits'")

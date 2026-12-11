@@ -96,4 +96,4 @@ Setting Docbank up is kata's `kata docbank setup`, with its traps (including the
 
 ## Update
 
-`tern-kata update` installs the latest release: it verifies the download, swaps the binary, updates the plugin copy and restarts a supervised worker once idle. Run it only when the user asks, and never with `--force` (it installs past a pre-flight refusal such as a kata daemon too old) unless they asked for that.
+`tern-kata update` installs the latest release: it verifies the download, swaps the binary, updates the plugin copy and restarts a supervised worker once idle. Run it only when the user asks, and never with `--force` (it installs past a pre-flight refusal such as a kata daemon too old) unless they asked for that. `tern-kata --version --json` prints `build` (`release`, `go-install` or `development`) and `self_update`: whether update would replace this binary.
