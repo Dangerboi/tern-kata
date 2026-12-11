@@ -11,6 +11,8 @@ import (
 
 const watchTick = 10 * time.Millisecond
 
+func notGone() bool { return false }
+
 func probeAlways(context.Context, string) bool { return true }
 
 func writeBinary(t *testing.T, path, content string) {
@@ -37,7 +39,7 @@ func startWatch(t *testing.T, path string, probe func(context.Context, string) b
 	if err != nil {
 		t.Fatal(err)
 	}
-	return watchBinary(ctx, path, start, watchTick, probe)
+	return watchBinary(ctx, path, start, notGone, watchTick, probe)
 }
 
 func TestWatchBinaryFiresWhenReplaced(t *testing.T) {
@@ -153,7 +155,7 @@ func TestWatchBinaryStopsWithContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch := watchBinary(ctx, bin, start, watchTick, probeAlways)
+	ch := watchBinary(ctx, bin, start, notGone, watchTick, probeAlways)
 	cancel()
 	time.Sleep(5 * watchTick)
 	writeBinary(t, bin, "two, longer")

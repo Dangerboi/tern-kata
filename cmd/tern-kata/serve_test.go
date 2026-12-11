@@ -100,8 +100,9 @@ func TestServeEndpointLockAndHandshake(t *testing.T) {
 	}
 }
 
-// readFrames reads ws until it fails and returns each frame's payload type and bytes.
-func readFrames(ws *websocket.Conn, until func(typ byte, msg []byte) bool) (last error) {
+// readFrames reads ws frame by frame, passing each one's payload type and bytes to until, and returns the error that ended the
+// reading: errStopReading when until returned true, the connection's own error otherwise.
+func readFrames(ws *websocket.Conn, until func(typ byte, msg []byte) bool) error {
 	codec := websocket.Codec{Unmarshal: func(data []byte, typ byte, _ any) error {
 		if until(typ, data) {
 			return errStopReading
@@ -139,12 +140,12 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("one"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oldBinary, oldIdentity, oldEvery, oldProbe := serveBinary, serveIdentity, serveWatchEvery, serveProbe
+	oldBinary, oldGone, oldEvery, oldProbe := serveBinary, serveImageGone, serveWatchEvery, serveProbe
 	t.Cleanup(func() {
-		serveBinary, serveIdentity, serveWatchEvery, serveProbe = oldBinary, oldIdentity, oldEvery, oldProbe
+		serveBinary, serveImageGone, serveWatchEvery, serveProbe = oldBinary, oldGone, oldEvery, oldProbe
 	})
 	serveBinary = func() (string, error) { return bin, nil }
-	serveIdentity = func(path string) (os.FileInfo, error) { return os.Stat(path) }
+	serveImageGone = notGone
 	serveWatchEvery = 20 * time.Millisecond
 	serveProbe = func(context.Context, string) bool { return true }
 
@@ -245,6 +246,36 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 	}
 	if !strings.Contains(out2.String(), "not watching for a replaced binary: no watch") {
 		t.Fatalf("output %q does not say the watch is off", out2.String())
+	}
+}
+
+// When the binary's identity cannot be taken, serve runs without the watch and says so.
+func TestServeSaysWhenItCannotWatch(t *testing.T) {
+	serveEnv(t)
+	oldBinary := serveBinary
+	t.Cleanup(func() { serveBinary = oldBinary })
+	missing := filepath.Join(t.TempDir(), "gone", "tern-kata")
+	serveBinary = func() (string, error) { return missing, nil }
+	file := filepath.Join(t.TempDir(), "serve.json")
+	var out bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- runServe(ctx, []string{"--endpoint-file", file}, &out) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("serve did not start")
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("serve stopped with %v", err)
+	}
+	if want := "tern-kata serve: not watching " + missing + " for a replacement: "; !strings.Contains(out.String(), want) {
+		t.Fatalf("output %q lacks %q", out.String(), want)
 	}
 }
 
