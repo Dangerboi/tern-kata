@@ -195,22 +195,26 @@ func (m Model) NeedsYou() NeedsYou {
 	return needs
 }
 
-// raisedForWaitingAgent says the Issue's request is one this Pane raised for an agent of its own that waits, and still holds its
-// words. The Pane drops its record when it clears the request, and the row leaves the Page with it (withoutRaisedRow), so the
-// request is never on the Page without its record. The request for an agent that exited leaving its Issue open is not left off,
-// as no agent is left to show a card for it; the waiting words it replaces still are, until a read shows the replacement.
+// raisedForWaitingAgent says the Issue's request is one this Pane raised for an agent of its own that waits, or for one that
+// stopped waiting whose clear kata has not answered yet, and still holds words of it (its own, or of another Pane's agent seen
+// waiting on the Issue). The request for an agent that exited leaving its Issue open is not left off, as no agent is left to show
+// a card for it; the waiting words it replaces still are, until a read shows the replacement.
 func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
+	words := request.Slot.Message
+	if slices.ContainsFunc(m.agentClearing, func(r RaisedAttention) bool {
+		return r.UID == request.IssueUID && slices.Contains(r.messages(), words)
+	}) {
+		return true
+	}
 	i := m.raisedIndex(request.IssueUID)
 	if i < 0 {
 		return false
 	}
-	r, words := m.AgentAttention[i], request.Slot.Message
+	r := m.AgentAttention[i]
 	return slices.Contains(r.messages(), words) && !(r.Exited && words == r.Message)
 }
 
-// withoutRaisedRow takes the request this Pane raised, and now clears, off the Attention Page, as a successful clear does there,
-// and drops the answer of any read out: kata holds the request until the clear lands, and the Page would show it meanwhile, on the
-// needs-you card as a new request. A row whose request is no longer this Pane's words stays.
+// withoutRaisedRow takes the Issue whose request still holds words of r off the Attention Page, as a successful clear does there.
 func (m Model) withoutRaisedRow(r RaisedAttention) Model {
 	i := slices.IndexFunc(m.Attention.Requests, func(q AttentionRequest) bool {
 		return q.IssueUID == r.UID && slices.Contains(r.messages(), q.Slot.Message)
@@ -218,7 +222,6 @@ func (m Model) withoutRaisedRow(r RaisedAttention) Model {
 	if i < 0 {
 		return m
 	}
-	m.Attention.reads.Supersede()
 	row := max(m.attentionIndex(), 0)
 	m.Attention.Requests = slices.Delete(slices.Clone(m.Attention.Requests), i, i+1)
 	if m.Attention.Selected == r.UID {

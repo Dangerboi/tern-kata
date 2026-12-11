@@ -190,7 +190,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 			continue
 		}
 		cmds = append(cmds, m.clearOf(r, address))
-		m = m.withoutRaisedRow(r)
+		m.agentClearing = append(slices.Clone(m.agentClearing), r)
 	}
 	m.AgentAttention = kept
 	return m, cmds
@@ -342,17 +342,22 @@ func (m Model) agentWaitingOnOthers(uid string) bool {
 
 // agentAttentionWritten notes kata's answer. A raise answered with a sender sets it on the Pane's record; when the record is gone
 // by then (the clear went out before the answer and may have reached kata first) the request it left is cleared again as the
-// sender kata wrote. The clear is guarded on sender and message, so a redundant one costs a write.
+// sender kata wrote. The clear is guarded on sender and message, so a redundant one costs a write. A clear's answer, failed or
+// not, ends its wait (clearAnswered).
 func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
+	var cmds []Cmd
+	if msg.Clear {
+		m, cmds = clearAnswered(m, msg.UID)
+	}
 	if msg.Err != nil {
 		verb := "raise"
 		if msg.Clear {
 			verb = "clear"
 		}
-		return m.fail(Cannot(verb, "the Attention request for an agent", msg.Err)), nil
+		return m.fail(Cannot(verb, "the Attention request for an agent", msg.Err)), cmds
 	}
 	if msg.Clear || msg.From == "" {
-		return m, nil
+		return m, cmds
 	}
 	if i := m.raisedIndex(msg.UID); i >= 0 {
 		m.AgentAttention = slices.Clone(m.AgentAttention)
@@ -360,5 +365,22 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 		return m, nil
 	}
 	r := msg.Raise
+	m.agentClearing = append(slices.Clone(m.agentClearing), RaisedAttention{UID: msg.UID, ProjectID: r.ProjectID, Message: r.Message, From: msg.From})
 	return m, []Cmd{ClearAgentAttention{Workspace: m.Workspace, ProjectID: r.ProjectID, UID: msg.UID, Actor: m.Actor, From: msg.From, Address: r.Address, Messages: []string{r.Message}}}
+}
+
+// clearAnswered ends the wait for one clear of the request this Pane raised on uid. kata has answered it, so a read asked from now
+// on shows what is left; the row the Page holds with the raise's words is stale (or, when the clear found another request in the
+// slot, about to be replaced by a fresh read), so it leaves the Page, an answer to a read out is dropped and the Page reads again,
+// as after a successful `c`.
+func clearAnswered(m Model, uid string) (Model, []Cmd) {
+	i := slices.IndexFunc(m.agentClearing, func(r RaisedAttention) bool { return r.UID == uid })
+	if i < 0 {
+		return m, nil
+	}
+	r := m.agentClearing[i]
+	m.agentClearing = slices.Delete(slices.Clone(m.agentClearing), i, i+1)
+	m = m.withoutRaisedRow(r)
+	m.Attention.reads.Supersede()
+	return askAttention(m)
 }

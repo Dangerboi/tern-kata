@@ -137,6 +137,9 @@ type Model struct {
 	teamDrive teamDriveState
 	// AgentAttention are the Attention requests this Pane raised for waiting agents and has not cleared.
 	AgentAttention []RaisedAttention
+	// agentClearing are the requests this Pane raised and has sent the clear of, one per clear until kata answers it: a read until
+	// then may still show them, and the needs-you card keeps them off.
+	agentClearing []RaisedAttention
 	// AgentGone are the entries of agents this Pane started whose block went (pruned from agents.json) without a relay showing them
 	// exited, until the exit request for their Issue is decided.
 	AgentGone    []AgentEntry
