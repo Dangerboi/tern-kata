@@ -34,7 +34,9 @@ nd_card '. == null or (.title | contains("Approve the nightly deploy") | not)'
 kata --workspace "$nd_dir" create "Smoke needs-you review" --body "A result to check" --label needs-review --json >"$tmp/needs-review.json"
 nd_review=$(jq -r '.issue.uid' "$tmp/needs-review.json")
 expect_tree "[data-id='main.columns.list.attention.$nd_review']" '.ok and .count == 1'
-nd_card '. == null or (.title | contains("Smoke needs-you review") | not)'
+# The row is drawn, so the Pane has read it and reported its card in the same step; Tern applies the report a moment later.
+sleep 0.5
+nd_card_is '. == null'
 # A second request brings the card back; quitting the Pane removes it.
 kata --as smoke-asker --workspace "$nd_dir" notify "$nd_short" --to smoke-needs --message "One more question" --json >/dev/null
 nd_card '. != null and (.title | contains("One more question"))'
