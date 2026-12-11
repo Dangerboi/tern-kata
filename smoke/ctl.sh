@@ -99,8 +99,18 @@ tree_has() { ctl tree | jq -e --arg text "$1" 'tostring | contains($text)' >/dev
 serve_dir() {
   serve_log=$2
   : >"$serve_log"
-  python3 -m http.server 0 --bind 127.0.0.1 --directory "$1" >"$serve_log" 2>&1 &
+  # Unbuffered, or python 3.15 keeps the "Serving" line in its buffer. The child closes every inherited fd above 2, the smoke lock
+  # among them, so a server that outlives its run never holds the lock. It is recorded in http_pids (stopped by run.sh's cleanup)
+  # before the wait, so a failed wait leaves no server behind either.
+  (
+    for serve_fd in /proc/self/fd/*; do
+      serve_fd=${serve_fd##*/}
+      (( serve_fd > 2 )) && eval "exec $serve_fd>&-" 2>/dev/null
+    done
+    exec python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$1"
+  ) >"$serve_log" 2>&1 &
   serve_pid=$!
+  http_pids+=("$serve_pid")
   wait_for serve_url_logged
 }
 serve_url_logged() {

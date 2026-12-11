@@ -17,7 +17,6 @@ for in_archive in "$in_dist"/tern-kata_*; do
 done
 
 serve_dir "$in_dist" "$tmp/install-server-main.log"
-http_pids+=("$serve_pid")
 
 # The scripts run with a PATH of their own tools, plus tern where the run has one.
 in_tools="$tmp/install-tools"
@@ -96,7 +95,6 @@ rm -rf "$tmp/install-old-unpacked/plugin"
 (cd "$tmp/install-old-unpacked" && tar -czf "$in_old/$in_asset" tern-kata LICENSE)
 printf '%s  %s\n' "$(sha256sum "$in_old/$in_asset" | cut -d ' ' -f 1)" "$in_asset" >"$in_old/checksums.txt"
 serve_dir "$in_old" "$tmp/install-server-old.log"
-http_pids+=("$serve_pid")
 in_run "$in_tools/with-tern" "$tmp/install-config-old" "$tmp/install-bin-old" >"$tmp/install-old.out" 2>&1
 [[ $("$tmp/install-bin-old/tern-kata" --version) == *"v$in_version"* ]]
 grep -q 'no Tern window plugin' "$tmp/install-old.out"

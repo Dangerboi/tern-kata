@@ -6,7 +6,6 @@ up_version=$(plugin_version "$repo/plugin.toml")
 release_dist up_dist "$tmp/update-dist"
 
 serve_dir "$up_dist" "$tmp/update-server.log"
-http_pids+=("$serve_pid")
 
 up_bin="$tmp/update-bin/tern-kata"
 build_old_release "$up_bin"
