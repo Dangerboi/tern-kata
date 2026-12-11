@@ -150,6 +150,9 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 			select {
 			case <-ps.wake:
 				dirty, dirtyAt, dirtyReads = true, w.clock.Now(), w.jobsReadCount(ps)
+				if hook := w.opt.Hooks.ProjectWoke; hook != nil {
+					hook()
+				}
 			default:
 			}
 			due := nextDefs.IsZero() || !now.Before(nextDefs)
@@ -209,6 +212,9 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 			return
 		case <-ps.wake:
 			dirty, dirtyAt, dirtyReads = true, w.clock.Now(), w.jobsReadCount(ps)
+			if hook := w.opt.Hooks.ProjectWoke; hook != nil {
+				hook()
+			}
 		case <-ps.kick:
 		case <-ps.issueKick:
 			issueEvent = true

@@ -344,6 +344,9 @@ type Hooks struct {
 	// RequestListing is called with a run request's uid each time the request lists the Project's jobs itself, which the
 	// Project loop's own refreshes do not.
 	RequestListing func(requestUID string)
+	// ProjectWoke is called when a Project loop takes a wake an event left (a job or workflow changed), after it has noted
+	// the time its job list went dirty.
+	ProjectWoke func()
 }
 
 // ErrKilled wraps what a Hooks.AfterSave returned: the worker stops all run work at that point, as a crash would.
