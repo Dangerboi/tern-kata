@@ -6,7 +6,17 @@
 #   sweep          stops daemons whose mktemp folder is gone or whose owner has exited. A run killed before its cleanup
 #                  (SIGKILL from a command timeout, the OOM killer) leaves those running, and nothing else stops them.
 #                  Daemons of live runs, and daemons whose home is in no mktemp folder (the user's own), are left alone.
-# Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep
+#   sweep-folders  removes the folders of smoke runs that are over a day old, from ${TMPDIR:-/tmp}: a failed run keeps its folder
+#                  for diagnosis and a killed run leaves one, and nothing else removes them. A folder is removed only if it
+#                  is a tmp.* folder of the current user (not a symlink), last modified over 24 h ago, holding a smoke-owner
+#                  file (written by `own`) whose pid no longer runs (or runs with another start time). Anything without a
+#                  smoke-owner is never touched. First it stops the run's leftovers: processes whose executable lies in the
+#                  folder, kata and Docbank daemons whose home is in it, and tern, python3, kata and docbank processes with an
+#                  argument that starts with <folder>/. It waits briefly for them to exit, then empties the folder with
+#                  smoke-owner last. A folder it cannot empty prints a warning, stays recognisable and keeps its old
+#                  modification time, so the next sweep tries again. Only one sweep runs at a time (a lock file,
+#                  .smoke-sweep-<uid>.lock, in the temp folder); a run that finds it held skips the sweep. Needs /proc (Linux); elsewhere it does nothing.
+# Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
 set -euo pipefail
 
 # start_of <pid>: the process's start time (field 22 of /proc/<pid>/stat), which a reused pid does not share.
@@ -64,7 +74,125 @@ each_daemon() {
 stop_in() { [[ $3 != "$1"/* ]] || kill "$2" 2>/dev/null || true; }
 stop_stale() { ! stale "$2" || kill "$1" 2>/dev/null || true; }
 
-usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep\n' >&2; exit 2; }
+# removable <folder>: a smoke run's folder (it holds a readable smoke-owner with a pid and a start time) whose owner has exited.
+removable() {
+  local pid start
+  [[ -d $1 && ! -L $1 && -f $1/smoke-owner && ! -L $1/smoke-owner ]] || return 1
+  read -r pid start 2>/dev/null <"$1/smoke-owner" || return 1
+  [[ -n ${pid:-} && -n ${start:-} ]] || return 1
+  [[ $(start_of "$pid" || true) != "$start" ]]
+}
+
+# running <pid> <start>: the process still runs (a zombie does not) with that start time.
+running() {
+  local stat
+  read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
+  stat=${stat##*) }
+  set -- "$1" "$2" $stat
+  [[ $3 != Z && ${22} == "$2" ]]
+}
+
+# scan_processes: fills, for the user's processes and with builtins but one find for the executables: proc_pids, proc_starts,
+# proc_comms, proc_args (each argument after a \001), proc_homes (the KATA_HOME or DOCBANK_HOME of a kata or Docbank daemon,
+# else empty) and the proc_exe map (pid to executable path).
+scan_processes() {
+  local dir pid argv comm var entry home start link
+  proc_pids=() proc_starts=() proc_comms=() proc_args=() proc_homes=() proc_exe=()
+  while IFS= read -r -d '' entry; do
+    link=${entry#*$'\t'}
+    [[ -n $link ]] && proc_exe[${entry%%/*}]=$link
+  done < <(find /proc -mindepth 2 -maxdepth 2 -name exe -user "$(id -u)" -printf '%P\t%l\0' 2>/dev/null)
+  for dir in /proc/[0-9]*; do
+    pid=${dir#/proc/}
+    [[ -O $dir && $pid != "$$" && $pid != "$PPID" ]] || continue
+    mapfile -d '' -t argv 2>/dev/null <"$dir/cmdline" || continue
+    (( ${#argv[@]} )) || continue
+    start=$(start_of "$pid") || continue
+    read -r comm 2>/dev/null <"$dir/comm" || comm=
+    home=
+    if [[ ( $comm == kata || $comm == docbank ) && " ${argv[*]} " == *" daemon "* ]]; then
+      [[ $comm == kata ]] && var=KATA_HOME= || var=DOCBANK_HOME=
+      mapfile -d '' -t env_entries 2>/dev/null <"$dir/environ" || env_entries=()
+      for entry in "${env_entries[@]}"; do [[ $entry == "$var"* ]] && home=${entry#"$var"}; done
+    fi
+    proc_pids+=("$pid")
+    proc_starts+=("$start")
+    proc_comms+=("$comm")
+    printf -v entry '\001%s' "${argv[@]}"
+    proc_args+=("$entry")
+    proc_homes+=("$home")
+  done
+}
+
+# belongs <index> <folder> <real folder>: the scanned process is the run's: its executable lies in the folder, its daemon home does, or it is a
+# tern, python3, kata or docbank process with a whole argument that starts with <folder>/ (a pager on a file there is not).
+belongs() {
+  local i=$1
+  [[ $2 == /?* && $3 == /?* ]] || return 1 # an empty folder would match every path
+  [[ ${proc_exe[${proc_pids[i]}]:-} == "$3"/* || ${proc_homes[i]} == "$2"/* ]] && return 0
+  case ${proc_comms[i]} in
+    tern | python3* | kata | docbank) [[ ${proc_args[i]} == *$'\001'"$2/"* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# stop_processes <folder> <real folder>: stops the run's processes and waits up to about 3 s for them to exit. A pid is re-checked (start time and
+# arguments) just before its kill, so one reused since the scan is left alone.
+stop_processes() {
+  local i killed=() tries argv entry
+  [[ $1 == /?* && $2 == /?* ]] || return 0
+  for i in "${!proc_pids[@]}"; do
+    belongs "$i" "$1" "$2" || continue
+    [[ $(start_of "${proc_pids[i]}" || true) == "${proc_starts[i]}" ]] || continue
+    mapfile -d '' -t argv 2>/dev/null <"/proc/${proc_pids[i]}/cmdline" || continue
+    printf -v entry '\001%s' "${argv[@]}"
+    [[ $entry == "${proc_args[i]}" ]] || continue
+    kill "${proc_pids[i]}" 2>/dev/null && killed+=("$i") || true
+  done
+  for ((tries = 0; tries < 30 && ${#killed[@]}; tries++)); do
+    for i in "${!killed[@]}"; do
+      running "${proc_pids[killed[i]]}" "${proc_starts[killed[i]]}" || unset 'killed[i]'
+    done
+    if (( ${#killed[@]} )); then sleep 0.1; fi
+  done
+  return 0
+}
+
+# empty_folder <folder>: removes everything but smoke-owner, then smoke-owner and the folder. A folder it cannot empty gets its old
+# modification time back, so the next sweep finds it old again.
+empty_folder() {
+  local mtime
+  mtime=$(stat -c %Y "$1")
+  find "$1" -mindepth 1 -depth -not -path "$1/smoke-owner" -delete 2>/dev/null || true
+  if [[ -n $(find "$1" -mindepth 1 -not -path "$1/smoke-owner" -print -quit 2>/dev/null) ]]; then
+    touch -d "@$mtime" "$1" 2>/dev/null || true
+    return 1
+  fi
+  rm -rf -- "$1" 2>/dev/null || { touch -d "@$mtime" "$1" 2>/dev/null || true; return 1; }
+}
+
+sweep_folders() {
+  local root folder real proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
+  local -A proc_exe
+  # Absolute but not resolved: a run's arguments and daemon homes spell the folder the way TMPDIR does, symlinks
+  # included; each folder's real path is resolved below for the executable check.
+  root=$(cd -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd) || return 0
+  [[ $root == /?* ]] || return 0
+  # One folder sweep at a time: a second run finding the lock held skips the sweep. The braces keep the redirection of
+  # stderr to this exec alone, so later warnings still show; >> never truncates what the name points to.
+  { exec 9>>"$root/.smoke-sweep-$(id -u).lock"; } 2>/dev/null || return 0
+  flock -n 9 || return 0
+  while IFS= read -r -d '' folder; do
+    removable "$folder" || continue
+    real=$(cd -P -- "$folder" 2>/dev/null && pwd -P) || continue
+    [[ -n $real ]] || continue
+    [[ -n $scanned ]] || { scan_processes; scanned=1; }
+    stop_processes "$folder" "$real"
+    empty_folder "$folder" || printf 'smoke: could not remove %s\n' "$folder" >&2
+  done < <(find "$root/" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
+}
+
+usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders\n' >&2; exit 2; }
 [[ -d /proc ]] || exit 0
 case ${1:-} in
   own | stop)
@@ -80,5 +208,6 @@ case ${1:-} in
     fi
     ;;
   sweep) each_daemon stop_stale ;;
+  sweep-folders) sweep_folders ;;
   *) usage ;;
 esac
