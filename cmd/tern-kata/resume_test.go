@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +49,80 @@ func TestResumeProgramKeepsTheLinkItWasStartedThrough(t *testing.T) {
 	os.Args = []string{"no-such-tern-kata"}
 	if got := resumeProgram(); got == "" || got == "no-such-tern-kata" {
 		t.Errorf("unknown name: %q, want the executable", got)
+	}
+}
+
+func TestResumeArgv(t *testing.T) {
+	abs := func(p string) (string, error) {
+		if strings.HasPrefix(p, "/") {
+			return p, nil
+		}
+		return "/cwd/" + p, nil
+	}
+	const prog = "/bin/tern-kata"
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  map[string]string
+		want []string // nil: cannot carry
+	}{
+		{"no route", []string{"--issue", "p/1"}, nil, []string{prog, "--issue", "p/1"}},
+		{"home absolute", nil, map[string]string{"KATA_HOME": "/h"}, []string{prog, "--env", "KATA_HOME=/h"}},
+		{"home relative", nil, map[string]string{"KATA_HOME": "h"}, []string{prog, "--env", "KATA_HOME=/cwd/h"}},
+		{"https server with its options", []string{"p#1"},
+			map[string]string{"KATA_HOME": "/h", "KATA_SERVER": "https://k.example", "KATA_AUTH_TOKEN_FILE": "tok", "KATA_ALLOW_INSECURE": "true", "KATA_TRUST_PRIVATE_NETWORK": "1", "KATA_DB": "/ignored", "KATA_POSTGRES_SCHEMA": "ignored"},
+			[]string{prog, "--env", "KATA_HOME=/h", "--env", "KATA_SERVER=https://k.example", "--env", "KATA_AUTH_TOKEN_FILE=/cwd/tok", "--env", "KATA_ALLOW_INSECURE=1", "--env", "KATA_TRUST_PRIVATE_NETWORK=1", "p#1"}},
+		{"unix socket server", nil, map[string]string{"KATA_SERVER": "unix:///run/k.sock", "KATA_ALLOW_INSECURE": "no"}, []string{prog, "--env", "KATA_SERVER=unix:///run/k.sock"}},
+		{"server with a password", nil, map[string]string{"KATA_SERVER": "https://u:p@k.example"}, nil},
+		{"token is never carried", nil, map[string]string{"KATA_SERVER": "https://k.example", "KATA_AUTH_TOKEN": "secret"}, []string{prog, "--env", "KATA_SERVER=https://k.example"}},
+		{"dsn", nil, map[string]string{"KATA_DSN": "postgres://u:p@h/db"}, nil},
+		{"storage without a server", nil, map[string]string{"KATA_DB": "d.db", "KATA_POSTGRES_SCHEMA": "s"}, []string{prog, "--env", "KATA_DB=/cwd/d.db", "--env", "KATA_POSTGRES_SCHEMA=s"}},
+		{"value with spaces and equals", nil, map[string]string{"KATA_HOME": "/a b=c"}, []string{prog, "--env", "KATA_HOME=/a b=c"}},
+		{"author becomes --as", []string{"p#1"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as", "dana", "p#1"}},
+		{"--as given", []string{"--as", "bob"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as", "bob"}},
+		{"--as= given", []string{"--as=bob"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as=bob"}},
+		{"an --as after the double dash is not the Pane's", []string{"--", "--as"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as", "dana", "--", "--as"}},
+		{"blank author", nil, map[string]string{"KATA_AUTHOR": " "}, []string{prog}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := resumeArgv(prog, tc.args, lookupFrom(tc.env), abs)
+			if tc.want == nil {
+				if ok {
+					t.Fatalf("carried %q, want no restore", got)
+				}
+				return
+			}
+			if !ok || !slices.Equal(got, tc.want) {
+				t.Fatalf("got %q (%v), want %q", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestResumeArgvOfARestoreIsTheSameArgv(t *testing.T) {
+	abs := func(p string) (string, error) { return p, nil }
+	env := map[string]string{"KATA_HOME": "/h", "KATA_SERVER": "https://k.example", "KATA_AUTHOR": "dana"}
+	first, ok := resumeArgv("/bin/tern-kata", []string{"--issue", "p/1"}, lookupFrom(env), abs)
+	if !ok {
+		t.Fatal("not carried")
+	}
+	// The restored Pane applied its --env options to its environment, so it reports the same route.
+	second, ok := resumeArgv("/bin/tern-kata", first[1:], lookupFrom(env), abs)
+	if !ok || !slices.Equal(first, second) {
+		t.Fatalf("restore of a restore: %q (%v), want %q", second, ok, first)
+	}
+}
+
+func TestApplyPaneEnvSetsTheRouteTheGatewayReads(t *testing.T) {
+	t.Setenv("KATA_HOME", "/old")
+	t.Setenv("KATA_SERVER", "")
+	if err := applyPaneEnv([]string{"KATA_HOME=/new home=x", "KATA_SERVER=unix:///s"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("KATA_HOME"); got != "/new home=x" {
+		t.Errorf("KATA_HOME = %q", got)
+	}
+	if got := os.Getenv("KATA_SERVER"); got != "unix:///s" {
+		t.Errorf("KATA_SERVER = %q", got)
 	}
 }

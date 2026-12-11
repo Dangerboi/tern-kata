@@ -48,7 +48,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Tern brings the kata Pane back after its session daemon restarts without handing its programs over (a reboot, a crash or `kill -9`): the Pane reports the command line it started with, `--as` and `--issue` included, and Tern runs it again, reopening on the Issue it started with (`--issue` or a bare ref) or else on the default Page.
   - Quitting the Pane yourself, with `Q` and the confirmation or at once when kata's `confirm_quit` is off, removes the restore; a stop signal, a closed terminal or a crash keeps it.
-  - Tern runs the command line without your shell, so variables the shell set, such as `KATA_HOME` or `KATA_SERVER`, are not carried over.
+  - Tern runs the command line without your shell, so the Pane writes the daemon it runs on into the command as `--env NAME=VALUE` options (new, repeatable; it takes `KATA_HOME`, `KATA_SERVER`, `KATA_AUTH_TOKEN_FILE`, `KATA_ALLOW_INSECURE`, `KATA_TRUST_PRIVATE_NETWORK`, `KATA_DB` and `KATA_POSTGRES_SCHEMA`). A Pane started with `KATA_HOME` or `KATA_SERVER` exported comes back on that daemon; paths are made absolute, and `KATA_AUTHOR` becomes `--as` when the Pane had none. `KATA_AUTH_TOKEN` is never carried, so a restored Pane on a remote server shows its sign-in error until the token reaches it; a Pane whose daemon cannot be written safely (`KATA_DSN` set, a `KATA_SERVER` with a user name or password, a control character in a value, or a command line over Tern's 2048-byte or 64-word limit) is not restored. Switching daemons on the Daemons Page is not carried.
 
 ### Changed
 

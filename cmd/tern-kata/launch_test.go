@@ -23,6 +23,7 @@ func TestPlanLaunch(t *testing.T) {
 		issueRef     string
 		fallbackArgs []string
 		tuiArgs      []string
+		env2         []string // the plan's Env
 		err          string
 	}{
 		{name: "no arguments", fallbackArgs: []string{}},
@@ -50,6 +51,13 @@ func TestPlanLaunch(t *testing.T) {
 		{name: "issue with a bare name before it is refused", args: []string{"foo", "--issue=p/1"}, err: "--issue cannot be combined with another argument for kata tui"},
 		{name: "issue with a bare name before a double dash is refused", args: []string{"--issue=p/1", "foo", "--"}, err: "--issue cannot be combined with another argument for kata tui"},
 		{name: "as takes a dash h value instead of help", args: []string{"--as", "-h"}, issueRef: "", fallbackArgs: []string{}, tuiArgs: nil},
+		{name: "env is the Pane's, not kata tui's", args: []string{"--env", "KATA_HOME=/h", "--env=KATA_SERVER=https://k", "--issue=p/1"}, issueRef: "p/1", fallbackArgs: []string{"--project", "p", "p#1"}, env2: []string{"KATA_HOME=/h", "KATA_SERVER=https://k"}},
+		{name: "env value with spaces and equals", args: []string{"--env", "KATA_HOME=/a b=c"}, fallbackArgs: []string{}, env2: []string{"KATA_HOME=/a b=c"}},
+		{name: "env name outside the route", args: []string{"--env", "PATH=/x"}, err: `--env: PATH is not a variable the Pane carries (KATA_HOME, KATA_SERVER, KATA_AUTH_TOKEN_FILE, KATA_ALLOW_INSECURE, KATA_TRUST_PRIVATE_NETWORK, KATA_DB, KATA_POSTGRES_SCHEMA)`},
+		{name: "env never takes the token", args: []string{"--env=KATA_AUTH_TOKEN=x"}, err: `--env: KATA_AUTH_TOKEN is not a variable the Pane carries (KATA_HOME, KATA_SERVER, KATA_AUTH_TOKEN_FILE, KATA_ALLOW_INSECURE, KATA_TRUST_PRIVATE_NETWORK, KATA_DB, KATA_POSTGRES_SCHEMA)`},
+		{name: "env without equals", args: []string{"--env", "KATA_HOME"}, err: "--env requires NAME=VALUE"},
+		{name: "env missing value", args: []string{"--env"}, err: "--env requires NAME=VALUE"},
+		{name: "env after a double dash is kata tui's", args: []string{"--", "--env", "X=1"}, fallbackArgs: []string{"--", "--env", "X=1"}, tuiArgs: []string{"--", "--env", "X=1"}},
 		{name: "issue takes a dash h value instead of help", args: []string{"--issue", "-h"}, err: `Issue reference must be <project>/<short_id>: "-h"`},
 	}
 	for _, tt := range tests {
@@ -72,6 +80,9 @@ func TestPlanLaunch(t *testing.T) {
 			}
 			if !reflect.DeepEqual(plan.FallbackArgs, tt.fallbackArgs) {
 				t.Errorf("FallbackArgs = %q, want %q", plan.FallbackArgs, tt.fallbackArgs)
+			}
+			if !slices.Equal(plan.Env, tt.env2) {
+				t.Errorf("Env = %q, want %q", plan.Env, tt.env2)
 			}
 			if !slices.Equal(plan.TUIArgs, tt.tuiArgs) {
 				t.Errorf("TUIArgs = %q, want %q (what Tern refuses)", plan.TUIArgs, tt.tuiArgs)

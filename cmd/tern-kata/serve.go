@@ -124,7 +124,7 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if plan.Subcommand != "" || plan.Help || plan.Version != "" || len(plan.TUIArgs) > 0 {
+	if plan.Subcommand != "" || plan.Help || plan.Version != "" || len(plan.TUIArgs) > 0 || len(plan.Env) > 0 {
 		return usageError{fmt.Errorf("serve: unexpected arguments %q\n%s", rest, serveUsage)}
 	}
 	if endpointFile == "" {

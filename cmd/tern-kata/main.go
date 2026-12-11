@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,17 @@ func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 	return false, nil
 }
 
+// applyPaneEnv sets the Pane's --env pairs in its environment, before the gateway, the routing or a fallback to kata tui reads it.
+func applyPaneEnv(pairs []string) error {
+	for _, pair := range pairs {
+		name, value, _ := strings.Cut(pair, "=")
+		if err := os.Setenv(name, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "serve" {
 		ctx, received, stop := withSignals(context.Background(), stopSignals...)
@@ -94,6 +106,9 @@ func run() error {
 		return err
 	}
 	if handled, err := printInfo(plan, printableWriter{os.Stdout}); handled {
+		return err
+	}
+	if err := applyPaneEnv(plan.Env); err != nil {
 		return err
 	}
 	if plan.Subcommand == "agent" {
@@ -169,8 +184,12 @@ func run() error {
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
-	// else on its default Page.
-	reporter.Report(append([]string{resumeProgram()}, os.Args[1:]...), workspace)
+	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
+	if argv, carried := resumeArgv(resumeProgram(), os.Args[1:], os.LookupEnv, filepath.Abs); carried {
+		reporter.Report(argv, workspace)
+	} else {
+		reporter.Clear() // a route that cannot be written safely (a password, a DSN) is no restore: the default daemon would be the wrong one
+	}
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
