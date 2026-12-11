@@ -46,6 +46,18 @@ func (h *hookSurface) Render(tern.View) error {
 	return h.renderErr
 }
 
+// isolatePaneRoute keeps a Pane under test off the user's folders and daemon: temp config and home folders, no kata to find (the
+// Start commands fail instead of reaching a daemon), and none of the route variables the shell may hold.
+func isolatePaneRoute(t *testing.T) {
+	t.Helper()
+	isolateConfig(t)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("KATA_HOME", t.TempDir())
+	for _, name := range []string{"KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_DSN"} {
+		t.Setenv(name, "")
+	}
+}
+
 func TestOnlyADeliberateQuitClearsThePanesRestore(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -63,8 +75,7 @@ func TestOnlyADeliberateQuitClearsThePanesRestore(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("PATH", t.TempDir()) // no kata to find: the Start commands fail instead of reaching a daemon
-			t.Setenv("KATA_HOME", t.TempDir())
+			isolatePaneRoute(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tt.name == "a stop signal" {
@@ -87,12 +98,7 @@ func TestOnlyADeliberateQuitClearsThePanesRestore(t *testing.T) {
 }
 
 func TestAStopSignalDuringTheEditorDoesNotClearThePanesRestore(t *testing.T) {
-	config := t.TempDir()
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("KATA_HOME", t.TempDir())
-	t.Setenv("HOME", config)
-	t.Setenv("XDG_CONFIG_HOME", config)
-	t.Setenv("AppData", config)
+	isolatePaneRoute(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	term := newTerminal(ctx, &scriptSession{}, &hookSurface{}, nil, ttyRows{})

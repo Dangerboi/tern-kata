@@ -247,11 +247,15 @@ var PaneEnvNames = slices.DeleteFunc(slices.Concat([]string{"KATA_HOME"}, routeN
 	return name == "KATA_AUTH_TOKEN" || name == "KATA_DSN"
 })
 
-// CarriedPaneEnv is the daemon route the environment selects, as the NAME=VALUE pairs a restored Pane takes with `--env`: KATA_HOME;
-// then, with KATA_SERVER, it and KATA_AUTH_TOKEN_FILE (absolute), KATA_ALLOW_INSECURE and KATA_TRUST_PRIVATE_NETWORK (as "1" when
-// truthy), or without it KATA_DB (absolute) and KATA_POSTGRES_SCHEMA, as the agent route carries them. KATA_AUTH_TOKEN is left out. It
-// reports false when the route cannot be carried safely: KATA_DSN is set (it may hold a password), KATA_SERVER holds user information or
-// cannot be read as a URL, or a path cannot be made absolute.
+// PaneRouteNames are the route variables a Pane started with --env takes only from its --env options: every name CarriedPaneEnv can
+// carry, and KATA_AUTH_TOKEN and KATA_DSN, which it never carries.
+var PaneRouteNames = slices.Concat(PaneEnvNames, []string{"KATA_AUTH_TOKEN", "KATA_DSN"})
+
+// CarriedPaneEnv is the daemon route the environment selects, as the NAME=VALUE pairs a restored Pane takes with `--env`: KATA_HOME,
+// KATA_AUTH_TOKEN_FILE (absolute) and KATA_TRUST_PRIVATE_NETWORK (as "1" when truthy), which kata's client reads for any daemon, as
+// CurrentAgentRoute carries them; then, with KATA_SERVER, it and KATA_ALLOW_INSECURE, or without it KATA_DB (absolute) and
+// KATA_POSTGRES_SCHEMA. KATA_AUTH_TOKEN is left out. It reports false when the route cannot be carried safely: KATA_DSN is set (it may
+// hold a password), KATA_SERVER holds user information or cannot be read as a URL, or a path cannot be made absolute.
 func CarriedPaneEnv(lookup func(string) (string, bool), abs func(string) (string, error)) ([]string, bool) {
 	get := func(name string) string {
 		value, _ := lookup(name)
@@ -275,26 +279,24 @@ func CarriedPaneEnv(lookup func(string) (string, bool), abs func(string) (string
 	if strings.TrimSpace(get("KATA_DSN")) != "" || !add("KATA_HOME", true) {
 		return nil, false
 	}
-	if server := strings.TrimSpace(get("KATA_SERVER")); server != "" {
+	server := strings.TrimSpace(get("KATA_SERVER"))
+	if server != "" {
 		u, err := url.Parse(server)
-		if err != nil {
-			return nil, false
-		}
-		if u.User != nil {
+		if err != nil || u.User != nil {
 			return nil, false
 		}
 		pairs = append(pairs, "KATA_SERVER="+server)
-		if !add("KATA_AUTH_TOKEN_FILE", true) {
-			return nil, false
-		}
-		for _, name := range []string{"KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK"} {
-			if truthy(get(name)) {
-				pairs = append(pairs, name+"=1")
-			}
-		}
-		return pairs, true
 	}
-	if !add("KATA_DB", true) || !add("KATA_POSTGRES_SCHEMA", false) {
+	if !add("KATA_AUTH_TOKEN_FILE", true) {
+		return nil, false
+	}
+	if server != "" && truthy(get("KATA_ALLOW_INSECURE")) {
+		pairs = append(pairs, "KATA_ALLOW_INSECURE=1")
+	}
+	if truthy(get("KATA_TRUST_PRIVATE_NETWORK")) {
+		pairs = append(pairs, "KATA_TRUST_PRIVATE_NETWORK=1")
+	}
+	if server == "" && (!add("KATA_DB", true) || !add("KATA_POSTGRES_SCHEMA", false)) {
 		return nil, false
 	}
 	return pairs, true

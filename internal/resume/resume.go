@@ -87,6 +87,17 @@ func (r *Reporter) Clear() {
 	}
 }
 
+// ClearInherited removes the terminal's record whether or not this process reported one: a Pane Tern restored owns the record of
+// the process it replaced, and clearing only after its own report would leave that one to be replayed at every restart.
+func (r *Reporter) ClearInherited() {
+	if r == nil {
+		return
+	}
+	if r.write(FormatClear(r.token, os.Getpid(), time.Now().Unix())) {
+		r.active, r.last = false, ""
+	}
+}
+
 func (r *Reporter) write(seq string) bool {
 	// A report is decoration: a failed write never fails the Pane.
 	_, err := io.WriteString(r.out, seq)

@@ -94,8 +94,18 @@ func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 	return false, nil
 }
 
-// applyPaneEnv sets the Pane's --env pairs in its environment, before the gateway, the routing or a fallback to kata tui reads it.
+// applyPaneEnv makes pairs the Pane's whole daemon route. A Pane started with any --env (Tern's restore) runs in Tern's environment,
+// not the shell's that carried the route, so every route variable the pairs do not give is removed first; with no --env the
+// environment is left as the user's shell set it.
 func applyPaneEnv(pairs []string) error {
+	if len(pairs) == 0 {
+		return nil
+	}
+	for _, name := range data.PaneRouteNames {
+		if err := os.Unsetenv(name); err != nil {
+			return err
+		}
+	}
 	for _, pair := range pairs {
 		name, value, _ := strings.Cut(pair, "=")
 		if err := os.Setenv(name, value); err != nil {
@@ -103,6 +113,15 @@ func applyPaneEnv(pairs []string) error {
 		}
 	}
 	return nil
+}
+
+// startWith applies the Pane's --env options and then calls read, which is where the route is first read: the gateway, the agent
+// wrapper's routing or the fallback to kata tui.
+func startWith(plan LaunchPlan, read func() error) error {
+	if err := applyPaneEnv(plan.Env); err != nil {
+		return err
+	}
+	return read()
 }
 
 func run() error {
@@ -125,9 +144,12 @@ func run() error {
 	if handled, err := printInfo(plan, printableWriter{os.Stdout}); handled {
 		return err
 	}
-	if err := applyPaneEnv(plan.Env); err != nil {
-		return err
-	}
+	return startWith(plan, func() error { return runPlan(plan, reporter) })
+}
+
+// runPlan runs what plan asks, once its --env options are in the environment.
+func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
+	var err error
 	if plan.Subcommand == "agent" {
 		windows := envname.CaseInsensitive
 		block := strings.TrimSpace(envValue(os.Environ(), "TERN_PANE", windows))
@@ -202,7 +224,7 @@ func run() error {
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
-	reportResume(reporter.Report, reporter.Clear, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs)
+	reportResume(reporter.Report, reporter.ClearInherited, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}

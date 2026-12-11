@@ -68,7 +68,7 @@ func resumeArgv(program string, args []string, lookup func(string) (string, bool
 		argv = append(argv, "--env", pair)
 	}
 	if author, _ := lookup("KATA_AUTHOR"); !hasAs && strings.TrimSpace(author) != "" {
-		argv = append(argv, "--as", author)
+		argv = append(argv, "--as="+author)
 	}
 	return append(argv, rest...), true
 }

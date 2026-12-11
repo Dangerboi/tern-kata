@@ -124,3 +124,13 @@ func TestANilReporterWritesNothing(t *testing.T) {
 	r.Report([]string{"tern-kata"}, t.TempDir())
 	r.Clear()
 }
+
+func TestClearInheritedWritesWithoutAReportOfItsOwn(t *testing.T) {
+	var out bytes.Buffer
+	r := &Reporter{out: &out, token: token}
+	r.ClearInherited()
+	if strings.Count(out.String(), ":clear=1:mac=") != 1 {
+		t.Fatalf("ClearInherited wrote %q, want one clear", out.String())
+	}
+	(*Reporter)(nil).ClearInherited() // a nil Reporter writes nothing and does not panic
+}

@@ -78,10 +78,12 @@ func TestResumeArgv(t *testing.T) {
 		{"dsn", nil, map[string]string{"KATA_DSN": "postgres://u:p@h/db"}, nil},
 		{"storage without a server", nil, map[string]string{"KATA_DB": "d.db", "KATA_POSTGRES_SCHEMA": "s"}, []string{prog, "--env", "KATA_DB=/cwd/d.db", "--env", "KATA_POSTGRES_SCHEMA=s"}},
 		{"value with spaces and equals", nil, map[string]string{"KATA_HOME": "/a b=c"}, []string{prog, "--env", "KATA_HOME=/a b=c"}},
-		{"author becomes --as", []string{"p#1"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as", "dana", "p#1"}},
+		{"author becomes --as", []string{"p#1"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as=dana", "p#1"}},
 		{"--as given", []string{"--as", "bob"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as", "bob"}},
 		{"--as= given", []string{"--as=bob"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as=bob"}},
-		{"an --as after the double dash is not the Pane's", []string{"--", "--as"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as", "dana", "--", "--as"}},
+		{"an --as after the double dash is not the Pane's", []string{"--", "--as"}, map[string]string{"KATA_AUTHOR": "dana"}, []string{prog, "--as=dana", "--", "--as"}},
+		{"author starting with dashes is one word", nil, map[string]string{"KATA_AUTHOR": "--x"}, []string{prog, "--as=--x"}},
+		{"auth file and trust private network on a local route", nil, map[string]string{"KATA_HOME": "/h", "KATA_AUTH_TOKEN_FILE": "tok", "KATA_TRUST_PRIVATE_NETWORK": "true", "KATA_ALLOW_INSECURE": "1"}, []string{prog, "--env", "KATA_HOME=/h", "--env", "KATA_AUTH_TOKEN_FILE=/cwd/tok", "--env", "KATA_TRUST_PRIVATE_NETWORK=1"}},
 		{"blank author", nil, map[string]string{"KATA_AUTHOR": " "}, []string{prog}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,16 +103,40 @@ func TestResumeArgv(t *testing.T) {
 
 func TestResumeArgvOfARestoreIsTheSameArgv(t *testing.T) {
 	abs := func(p string) (string, error) { return p, nil }
-	env := map[string]string{"KATA_HOME": "/h", "KATA_SERVER": "https://k.example", "KATA_AUTHOR": "dana"}
+	env := map[string]string{"KATA_HOME": "/h", "KATA_AUTHOR": "dana"}
 	first, ok := resumeArgv("/bin/tern-kata", []string{"--issue", "p/1"}, lookupFrom(env), abs)
-	want := []string{"/bin/tern-kata", "--env", "KATA_HOME=/h", "--env", "KATA_SERVER=https://k.example", "--as", "dana", "--issue", "p/1"}
+	want := []string{"/bin/tern-kata", "--env", "KATA_HOME=/h", "--as=dana", "--issue", "p/1"}
 	if !ok || !slices.Equal(first, want) {
 		t.Fatalf("first report %q (%v), want %q", first, ok, want)
 	}
-	// The restored Pane applied its --env options to its environment, so it reports the same route.
-	second, ok := resumeArgv("/bin/tern-kata", first[1:], lookupFrom(env), abs)
+	// Tern restores it in its own environment, which holds a route of its own the Pane was never started on.
+	t.Setenv("KATA_SERVER", "https://tern.example")
+	t.Setenv("KATA_DB", "/tern.db")
+	t.Setenv("KATA_DSN", "postgres://tern")
+	t.Setenv("KATA_HOME", "/tern")
+	t.Setenv("KATA_AUTHOR", "dana")
+	plan, err := PlanLaunch(first[1:], lookupFrom(nil), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyPaneEnv(plan.Env); err != nil {
+		t.Fatal(err)
+	}
+	second, ok := resumeArgv("/bin/tern-kata", first[1:], os.LookupEnv, abs)
 	if !ok || !slices.Equal(first, second) {
 		t.Fatalf("restore of a restore: %q (%v), want %q", second, ok, first)
+	}
+}
+
+func TestStartAppliesEnvBeforeTheRouteIsRead(t *testing.T) {
+	t.Setenv("KATA_HOME", "/before")
+	var seen string
+	err := startWith(LaunchPlan{Env: []string{"KATA_HOME=/after"}}, func() error {
+		seen = os.Getenv("KATA_HOME")
+		return nil
+	})
+	if err != nil || seen != "/after" {
+		t.Fatalf("the route reader saw KATA_HOME=%q (%v), want /after", seen, err)
 	}
 }
 

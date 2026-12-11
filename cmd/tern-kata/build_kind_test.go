@@ -41,6 +41,19 @@ func TestPrintInfoVersionJSON(t *testing.T) {
 	}
 }
 
+func TestPrintInfoVersionJSONOfAGoInstall(t *testing.T) {
+	defer func(old string) { version = old }(version)
+	version = "" // no linker version: the module's own version is all plan.Version holds
+	var js bytes.Buffer
+	if _, err := printInfo(LaunchPlan{Version: "v0.23.0", VersionJSON: true}, &js); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"name":"tern-kata","version":"v0.23.0","build":"go-install","self_update":false}` + "\n"
+	if js.String() != want {
+		t.Errorf("json = %q, want %q", js.String(), want)
+	}
+}
+
 func TestPlanLaunchVersionJSONOnlyBesideTopLevelVersion(t *testing.T) {
 	for args, want := range map[string]bool{
 		"--version --json":        true,
