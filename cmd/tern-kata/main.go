@@ -96,11 +96,14 @@ func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 
 // applyPaneEnv makes pairs the Pane's whole daemon route. A Pane started with any --env (Tern's restore) runs in Tern's environment,
 // not the shell's that carried the route, so every route variable the pairs do not give is removed first; with no --env the
-// environment is left as the user's shell set it.
+// environment is left as the user's shell set it. The one variable kept is KATA_AUTH_TOKEN, when the pairs name the same KATA_SERVER
+// the environment held: Tern's restore may inherit the token the Pane's route needs, and a token for another server must not follow it.
 func applyPaneEnv(pairs []string) error {
 	if len(pairs) == 0 {
 		return nil
 	}
+	// The token goes on to the server the environment held it for: the same KATA_SERVER the pairs name.
+	token, server := os.Getenv("KATA_AUTH_TOKEN"), os.Getenv("KATA_SERVER")
 	for _, name := range data.PaneRouteNames {
 		if err := os.Unsetenv(name); err != nil {
 			return err
@@ -110,6 +113,11 @@ func applyPaneEnv(pairs []string) error {
 		name, value, _ := strings.Cut(pair, "=")
 		if err := os.Setenv(name, value); err != nil {
 			return err
+		}
+		if name == "KATA_SERVER" && token != "" && value == server {
+			if err := os.Setenv("KATA_AUTH_TOKEN", token); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -224,7 +232,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
-	reportResume(reporter.Report, reporter.ClearInherited, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs)
+	reportResume(reporter, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs, data.KataHome)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}

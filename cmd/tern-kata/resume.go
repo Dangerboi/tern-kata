@@ -35,8 +35,8 @@ func resumeProgram() string {
 // --env options, since Tern runs it without the user's shell, and `--as` from KATA_AUTHOR when args has none. Options the Pane
 // carries itself are dropped from args and written again from the environment, so a restored Pane reports the same line. It
 // reports false when the route cannot be carried safely (see data.CarriedPaneEnv), and the caller then clears the restore.
-func resumeArgv(program string, args []string, lookup func(string) (string, bool), abs func(string) (string, error)) ([]string, bool) {
-	pairs, ok := data.CarriedPaneEnv(lookup, abs)
+func resumeArgv(program string, args []string, lookup func(string) (string, bool), abs func(string) (string, error), home func() (string, error)) ([]string, bool) {
+	pairs, ok := data.CarriedPaneEnv(lookup, abs, home)
 	if !ok {
 		return nil, false
 	}
@@ -73,12 +73,19 @@ func resumeArgv(program string, args []string, lookup func(string) (string, bool
 	return append(argv, rest...), true
 }
 
+// resumeReporter is what reportResume needs of the terminal's reporter: the clear is the forced one, since a Pane Tern restored
+// owns the record of the process it replaced.
+type resumeReporter interface {
+	Report(argv []string, cwd string)
+	ClearInherited()
+}
+
 // reportResume reports the restore command to Tern, or removes the restore when the route cannot be carried safely: the default
 // daemon would be the wrong one.
-func reportResume(report func(argv []string, cwd string), clear func(), program string, args []string, cwd string, lookup func(string) (string, bool), abs func(string) (string, error)) {
-	if argv, ok := resumeArgv(program, args, lookup, abs); ok {
-		report(argv, cwd)
+func reportResume(r resumeReporter, program string, args []string, cwd string, lookup func(string) (string, bool), abs func(string) (string, error), home func() (string, error)) {
+	if argv, ok := resumeArgv(program, args, lookup, abs, home); ok {
+		r.Report(argv, cwd)
 		return
 	}
-	clear()
+	r.ClearInherited()
 }

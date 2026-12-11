@@ -53,7 +53,7 @@ func isolatePaneRoute(t *testing.T) {
 	isolateConfig(t)
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("KATA_HOME", t.TempDir())
-	for _, name := range []string{"KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_DSN"} {
+	for _, name := range []string{"KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_DSN", "KATA_DB", "KATA_POSTGRES_SCHEMA", "KATA_AUTH_TOKEN_FILE"} {
 		t.Setenv(name, "")
 	}
 }

@@ -251,12 +251,13 @@ var PaneEnvNames = slices.DeleteFunc(slices.Concat([]string{"KATA_HOME"}, routeN
 // carry, and KATA_AUTH_TOKEN and KATA_DSN, which it never carries.
 var PaneRouteNames = slices.Concat(PaneEnvNames, []string{"KATA_AUTH_TOKEN", "KATA_DSN"})
 
-// CarriedPaneEnv is the daemon route the environment selects, as the NAME=VALUE pairs a restored Pane takes with `--env`: KATA_HOME,
+// CarriedPaneEnv is the daemon route the environment selects, as the NAME=VALUE pairs a restored Pane takes with `--env`: KATA_HOME
+// (the Pane's default home, from home, when it is unset),
 // KATA_AUTH_TOKEN_FILE (absolute) and KATA_TRUST_PRIVATE_NETWORK (as "1" when truthy), which kata's client reads for any daemon, as
 // CurrentAgentRoute carries them; then, with KATA_SERVER, it and KATA_ALLOW_INSECURE, or without it KATA_DB (absolute) and
 // KATA_POSTGRES_SCHEMA. KATA_AUTH_TOKEN is left out. It reports false when the route cannot be carried safely: KATA_DSN is set (it may
 // hold a password), KATA_SERVER holds user information or cannot be read as a URL, or a path cannot be made absolute.
-func CarriedPaneEnv(lookup func(string) (string, bool), abs func(string) (string, error)) ([]string, bool) {
+func CarriedPaneEnv(lookup func(string) (string, bool), abs func(string) (string, error), home func() (string, error)) ([]string, bool) {
 	get := func(name string) string {
 		value, _ := lookup(name)
 		return value
@@ -276,7 +277,20 @@ func CarriedPaneEnv(lookup func(string) (string, bool), abs func(string) (string
 		pairs = append(pairs, name+"="+value)
 		return true
 	}
-	if strings.TrimSpace(get("KATA_DSN")) != "" || !add("KATA_HOME", true) {
+	if strings.TrimSpace(get("KATA_DSN")) != "" {
+		return nil, false
+	}
+	if strings.TrimSpace(get("KATA_HOME")) == "" {
+		// The restore pins the home the Pane used, so another environment cannot bring it back on another daemon.
+		dir, err := home()
+		if err != nil {
+			return nil, false
+		}
+		if dir, err = abs(dir); err != nil {
+			return nil, false
+		}
+		pairs = append(pairs, "KATA_HOME="+dir)
+	} else if !add("KATA_HOME", true) {
 		return nil, false
 	}
 	server := strings.TrimSpace(get("KATA_SERVER"))
