@@ -19,7 +19,7 @@ Emacs keys also work: `Ctrl+N`, `Ctrl+P`, `Ctrl+V`, `Alt+V`, `Ctrl+Alt+<` and `C
 | `Q` | Quit, asking first |
 | `Ctrl+C` | Quit now |
 | `Esc` | Open the Menu, or end the search |
-| `Shift+L` | Switch the layout |
+| `Shift+L` | Switch the layout, on the Issues Page and the Board |
 | `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention |
 | `Shift+T` | Attention Page |
 | `Shift+P` | Menu at the list of Projects |
