@@ -313,6 +313,10 @@ func (w *Worker) readJobs(ctx context.Context, ps *projectState) error {
 		ps.jobs[j.UID] = j
 	}
 	ps.aside, ps.warnings = aside, warnings
+	ps.unsupported = make(map[string]unsupportedJob, len(unsupported))
+	for _, u := range unsupported {
+		ps.unsupported[u.job.UID] = u
+	}
 	ps.jobsErr = ""
 	return nil
 }

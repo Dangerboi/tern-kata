@@ -145,7 +145,9 @@ type projectState struct {
 	// listing (guarded by Worker.mu); pauseSaid is the pause text the Project loop last logged (the loop's own).
 	projectPause *ProjectPause
 	passovers    map[string]Passover
-	pauseSaid    string
+	// unsupported is each job set aside as of the last job listing that kata could report as unsupported, by job UID.
+	unsupported map[string]unsupportedJob
+	pauseSaid   string
 	// refusedJobs are the jobs kata answered `cron_execution_not_enabled` for: each is set aside until its definition or
 	// the daemon's execution policy changes (guarded by Worker.mu).
 	refusedJobs map[string]refusedJob

@@ -1,6 +1,11 @@
 package worker_test
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
@@ -79,4 +84,44 @@ func TestAKataCancelRequestIsAnsweredWhileTheWorkerDrainsButARunRequestIsNot(t *
 	if state := h.kata.RequestState(t, h.proj, runID); state == "answered" {
 		t.Fatalf("a run request was answered by a draining worker")
 	}
+}
+
+func TestAKataRunRequestForAJobWithAnUnknownStepKindRecordsAFailedUnsupportedStepRunBoundToTheRequest(t *testing.T) {
+	h := newHarness(t)
+	wf := h.kata.CreateWorkflow(t, h.proj, "odd", workertest.Step{Key: "a", Prompt: "Do it."})
+	// This kata refuses to store an unknown step kind; a newer kata's workflow reads back with one.
+	defer h.kata.Intercept(func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/workflows/"+wf.UID)
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		body := strings.ReplaceAll(rec.Body.String(), `"kind":"prompt"`, `"kind":"teleport"`)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rec.Code)
+		_, _ = io.WriteString(w, body)
+	})()
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "odd job", Workflow: wf.UID, Checkout: "repo", Trigger: interval(86400)})
+	id := h.kata.RequestRun(t, h.proj, job)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+
+	var requested []cronjob.Run
+	h.eventually("a failed unsupported_step run bound to the request", func() bool {
+		all, err := h.kata.Kata.Runs(context.Background(), h.proj.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requested = nil
+		for _, run := range all {
+			if run.JobUID == job.UID && run.OccurrenceKey == "request:"+id {
+				requested = append(requested, run)
+			}
+		}
+		return len(requested) == 1
+	})
+	run := requested[0]
+	if code, _ := run.Reason(); run.Status != cronjob.RunFailed || code != cronjob.ReasonUnsupportedStep {
+		t.Fatalf("run %q %q, want failed with reason unsupported_step", run.Status, run.Summary)
+	}
+	h.eventually("the request to read answered", func() bool { return h.kata.RequestState(t, h.proj, id) == "answered" })
 }

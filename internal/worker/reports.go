@@ -245,18 +245,27 @@ type unsupportedJob struct {
 	code string
 }
 
-// reportUnsupported saves the unsupported report of a job set aside, once per job version, workflow version and
-// reason: a changed cause reports again, a cause already reported does not.
-func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
-	why := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(u.why)
-	name := reportName(reportUnsupported, u.job.UID, u.job.DefinitionEventUID, u.wfEvent, why)
-	now := w.clock.Now().UTC()
-	obs := Observation{
-		RunUID: RunUID(u.job.UID, "unsupported:"+name, now), JobUID: u.job.UID, DefinitionEventUID: u.job.DefinitionEventUID,
-		WorkflowUID: u.workflowUID, WorkflowDefinitionEventUID: u.wfEvent, OccurrenceKey: "unsupported:" + u.job.DefinitionEventUID,
+// unsupportedObservation is the failed run that reports u to kata, for the occurrence it names.
+func (w *Worker) unsupportedObservation(ps *projectState, u unsupportedJob, why, runKey, occurrenceKey string, now time.Time) Observation {
+	return Observation{
+		RunUID: RunUID(u.job.UID, runKey, now), JobUID: u.job.UID, DefinitionEventUID: u.job.DefinitionEventUID,
+		WorkflowUID: u.workflowUID, WorkflowDefinitionEventUID: u.wfEvent, OccurrenceKey: occurrenceKey,
 		Executor: w.opt.Config.Executor, Actor: ps.actor, Status: cronjob.RunFailed,
 		Message: truncate(cronjob.ReasonMessage(u.code, why), maxReportReasonBytes), StartedAt: now, EndedAt: &now,
 	}
+}
+
+func oneLine(s string) string {
+	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
+}
+
+// reportUnsupported saves the unsupported report of a job set aside, once per job version, workflow version and
+// reason: a changed cause reports again, a cause already reported does not.
+func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
+	why := oneLine(u.why)
+	name := reportName(reportUnsupported, u.job.UID, u.job.DefinitionEventUID, u.wfEvent, why)
+	now := w.clock.Now().UTC()
+	obs := w.unsupportedObservation(ps, u, why, "unsupported:"+name, "unsupported:"+u.job.DefinitionEventUID, now)
 	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Observation: obs, CreatedAt: now})
 	switch {
 	case err != nil:
@@ -264,6 +273,26 @@ func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
 	case added:
 		w.opt.Log("Project %s: job %q is set aside; reporting it to kata as unsupported: %s", ps.cfg.Name, u.job.Name, why)
 	}
+}
+
+// reportUnsupportedRequest saves the failed unsupported_step run a run request for a job set aside is answered with,
+// keyed by the request like the run it asked for, so kata reads the request answered. It reports whether the report is
+// saved (or was).
+func (w *Worker) reportUnsupportedRequest(ps *projectState, u unsupportedJob, req CronRequest) bool {
+	why := oneLine(u.why)
+	name := reportName(reportUnsupported, "request", req.UID)
+	now := w.clock.Now().UTC()
+	obs := w.unsupportedObservation(ps, u, why, "unsupported:"+name, requestKey(req.UID), req.RequestedAt)
+	obs.StartedAt, obs.EndedAt = now, &now
+	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Observation: obs, CreatedAt: now})
+	if err != nil {
+		w.opt.Log("Project %s: the unsupported report of run request %s cannot be saved: %v", ps.cfg.Name, req.UID, err)
+		return false
+	}
+	if added {
+		w.opt.Log("Project %s: run request %s for job %q is answered with a failed unsupported_step run: %s", ps.cfg.Name, req.UID, u.job.Name, why)
+	}
+	return true
 }
 
 // dropGroup is the occurrences of one job one plan dropped for one reason: how many, the first and last, and whether

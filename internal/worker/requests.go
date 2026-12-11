@@ -130,6 +130,9 @@ func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req Cro
 			return false
 		}
 		if job, ok = w.requestedJob(ps, req); !ok {
+			if u, found := w.unsupportedStepJob(ps, req); found {
+				return w.reportUnsupportedRequest(ps, u, req)
+			}
 			return w.refuseRequest(ps, req, "the job is not enabled, is set aside or changed after it was asked for")
 		}
 	}
@@ -162,6 +165,15 @@ func (w *Worker) requestedJob(ps *projectState, req CronRequest) (cronjob.Job, b
 		}
 	}
 	return job, true
+}
+
+// unsupportedStepJob is the job a run request named when this worker holds the Project's lease and sets that version
+// aside for a step kind it does not know: kata's contract answers such a request with a failed unsupported_step run.
+func (w *Worker) unsupportedStepJob(ps *projectState, req CronRequest) (unsupportedJob, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	u, ok := ps.unsupported[req.JobUID]
+	return u, ok && ps.lease.Held && u.code == cronjob.ReasonUnsupportedStep && u.job.DefinitionEventUID == req.DefinitionEventUID
 }
 
 func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bool {
