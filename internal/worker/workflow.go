@@ -541,7 +541,7 @@ func classifyCommand(j *Journal, tail string) *Outcome {
 	if tail != "" {
 		o.Summary += "\n\n" + tail
 	}
-	o.Summary = truncateSummary(o.Summary)
+	o.Summary = truncate(o.Summary, maxSummaryBytes)
 	return o
 }
 

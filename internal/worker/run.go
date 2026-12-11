@@ -241,7 +241,7 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message string, revision int64) Observation {
 	o := Observation{
 		RunUID: j.RunUID, JobUID: j.JobUID, DefinitionEventUID: j.DefinitionEventUID, OccurrenceKey: j.OccurrenceKey,
-		Executor: j.Executor, Actor: j.Actor, Status: status, Message: message, StartedAt: j.StartedAt, ExpectedRevision: revision,
+		Executor: j.Executor, Actor: j.Actor, Status: status, Message: truncateSummary(message), StartedAt: j.StartedAt, ExpectedRevision: revision,
 	}
 	if j.Issue != nil {
 		o.IssueUID = j.Issue.UID
@@ -800,7 +800,7 @@ func classify(j *Journal) *Outcome {
 	if e.TimedOut && j.Workflow == nil { // a workflow's run summary is led by its own finish, not by a step's
 		o.Summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, o.Summary)
 	}
-	o.Summary = truncateSummary(o.Summary)
+	o.Summary = truncate(o.Summary, maxSummaryBytes)
 	return o
 }
 
@@ -1067,6 +1067,7 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 		// kata would refuse the same body again, and a run without its end record is reaped later as lost: send the outcome
 		// with its reason and the start of its words only.
 		obs = shortened(obs)
+		w.opt.Log("run %s: kata refused the final observation as too large (%v); sending it with a summary of %d bytes", j.RunUID, err, len(obs.Message))
 		stored, err = w.opt.Kata.Observe(ctx, j.ProjectID, obs)
 	}
 	if !errors.Is(err, ErrConflict) {
@@ -1076,7 +1077,7 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 	if serr != nil {
 		return 0, err
 	}
-	if current.Status == j.Outcome.Status && current.Summary == j.Outcome.Summary {
+	if current.Status == j.Outcome.Status && current.Summary == obs.Message {
 		return current.Revision, nil
 	}
 	// kata's reap (v0.26) marks a stale running run unknown and keeps its summary; the run is still this worker's to settle,
@@ -1095,10 +1096,15 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 // shortSummaryBytes is the summary of a final observation sent again after kata refused its size.
 const shortSummaryBytes = 2 << 10
 
-// tooLarge is kata refusing an observation for its size (413) or its content (400).
+// tooLarge is kata refusing an observation for its size: always a 413, and a 400 only when its message names the size
+// (kata's "document exceeds size limit" for a summary and "run observation exceeds byte limit" for the request).
 func tooLarge(err error) bool {
 	e, ok := errors.AsType[*APIError](err)
-	return ok && (e.Status == http.StatusRequestEntityTooLarge || e.Status == http.StatusBadRequest)
+	if !ok {
+		return false
+	}
+	return e.Status == http.StatusRequestEntityTooLarge ||
+		e.Status == http.StatusBadRequest && (strings.Contains(e.Message, "exceeds size limit") || strings.Contains(e.Message, "exceeds byte limit"))
 }
 
 // shortened is obs with a plain short summary: no structured members, no sessions, the message cut where its first lines
@@ -1212,7 +1218,7 @@ func plainText(s string) string {
 // (ADR-0006 "read-back"). The run's identity (ADR-0002) already keeps a restart from preparing the occurrence twice.
 func (w *Worker) notify(ctx context.Context, j *Journal) error {
 	finish := func(status cronjob.RunStatus, summary string) error {
-		return w.finish(j.RunUID, &Outcome{Status: status, Summary: truncateSummary(summary)})
+		return w.finish(j.RunUID, &Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes)})
 	}
 	notice := j.Notify.Resolved
 	if notice == nil {

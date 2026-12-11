@@ -30,6 +30,8 @@ type JobNote struct {
 	// NoReport is set for a job set aside because of the daemon's execution policy: kata would refuse an unsupported
 	// report for it with the same 403, so none is sent.
 	NoReport bool
+	// Unread is set when the job is set aside only because its workflow could not be read, which passes.
+	Unread bool
 	// Policy is set when the cause is the daemon's execution policy or kata's refusal under it.
 	Policy bool
 	// Fix is what to do about it when that is not the usual edit of the job or worker.toml.
@@ -218,6 +220,7 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 		wf, wfErr := workflows[job.Definition.Action.WorkflowUID], workflowErrs[job.Definition.Action.WorkflowUID]
 		if why, upgrade := jobProblem(cfg, pc, job, wf, wfErr, exec); why != "" {
 			note.Text, note.Upgrade = why, upgrade
+			note.Unread = wfErr != nil && !errors.Is(wfErr, ErrNotFound) && strings.HasPrefix(why, workflowUnreadPrefix)
 			note.Policy = executionProblem(exec, job, wf) == why
 			note.NoReport = note.Policy
 			aside = append(aside, note)
@@ -240,6 +243,9 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 	slices.SortFunc(warnings, byName)
 	return aside, warnings, unsupported
 }
+
+// workflowUnreadPrefix leads the reason a job is set aside when kata did not give its workflow.
+const workflowUnreadPrefix = "its workflow could not be read: "
 
 // jobProblem is why the worker will not run an adapter job as defined, empty when it will: a definition problem of the
 // module, a profile, checkout or secret worker.toml does not map, a timeout or prompt over its bound, or a workflow it
@@ -300,7 +306,7 @@ func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfE
 	case errors.Is(wfErr, ErrNotFound):
 		return fmt.Sprintf("it runs workflow %s, which kata does not hold", d.Action.WorkflowUID), false
 	case wfErr != nil:
-		return "its workflow could not be read: " + wfErr.Error(), false
+		return workflowUnreadPrefix + wfErr.Error(), false
 	case wf == nil:
 		return "", false
 	case wf.Deleted:

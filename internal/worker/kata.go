@@ -496,16 +496,16 @@ func summaryMembers(v *SummaryV2, body *g.Summary) {
 	}
 }
 
-// maxEncodedSummary is the size the structured summary may reach, 63 KiB, with the message as it comes (capped elsewhere, at
-// 60 KiB raw). kata bounds the canonical summary at 64 KiB
+// maxEncodedSummary is the size the structured summary may reach, 63 KiB, with the message as Worker.observation sends it
+// (cut to 60 KiB as the client encodes it, by truncateSummary). kata bounds the canonical summary at 64 KiB
 // (cron.SummaryLimit, checked by cron.ParseSummary in db/cron_run_sql.go) and the whole observation request at 96 KiB
 // (db.CronObservationLimit, the MaxBodyBytes of observeCronRun). The size is measured as this client encodes the summary,
 // which escapes <, > and & and so is never smaller than kata's re-encode of it.
 const maxEncodedSummary = 63 * 1024
 
 // fitSummary makes the structured members of a summary fit maxEncodedSummary. It never cuts the message: older readers read
-// it and the worker compares it with kata's after a conflict. The message is capped where it is made (truncate, 60 KiB raw),
-// so a summary of only a message fits. It trims the step messages, then drops them, then drops the steps, then
+// it and the worker compares it with kata's after a conflict. The message is cut before it gets here (truncateSummary, 60 KiB
+// as encoded), so a summary of only a message fits. It trims the step messages, then drops them, then drops the steps, then
 // every other structured member, so what remains is a plain v1 summary.
 func fitSummary(s *g.Summary) {
 	for _, keep := range []int{1024, 256, 64, 0} {

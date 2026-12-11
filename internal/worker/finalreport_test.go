@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
@@ -116,28 +119,151 @@ func TestAFinalObservationIsSentOverAReapOfTheRunningRun(t *testing.T) {
 	}
 }
 
-// A final observation kata refuses as too large must not leave the run without its end: the worker sends the outcome
-// again with a short summary.
-func TestAFinalObservationKataRefusesAsTooLargeIsSentAgainWithAShortSummary(t *testing.T) {
-	h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
-	remove := h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+// refuseLargeRunWrites answers a run write over 20000 bytes with status and message, and counts those refusals.
+func refuseLargeRunWrites(h *harness, status int, message string) (refusals *atomic.Int32, remove func()) {
+	refusals = new(atomic.Int32)
+	remove = h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		if len(body) > 20000 {
+			refusals.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusRequestEntityTooLarge)
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": 413, "error": map[string]any{"code": "payload_too_large", "message": "request body too large"}})
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "error": map[string]any{"code": "invalid", "message": message}})
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+	return refusals, remove
+}
+
+// A final observation kata refuses as too large must not leave the run without its end: the worker sends the outcome
+// again with a short summary.
+func TestAFinalObservationKataRefusesAsTooLargeIsSentAgainWithAShortSummary(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		message string
+	}{
+		"413":                 {http.StatusRequestEntityTooLarge, "request body too large"},
+		"400 naming the size": {http.StatusBadRequest, "run observation exceeds byte limit"},
+		"400 summary size":    {http.StatusBadRequest, "document exceeds size limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+			_, remove := refuseLargeRunWrites(h, tc.status, tc.message)
+			defer remove()
+			r := h.start(worker.Hooks{})
+			h.admitting(r)
+			uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+			h.eventually("the run to end in kata", func() bool { return h.kataRun(uid).Status == "succeeded" })
+			if got := h.kataRun(uid).Summary; got == "" || len(got) > 4<<10 {
+				t.Fatalf("kata holds a %d-byte summary, want a short one", len(got))
+			}
+		})
+	}
+}
+
+// A 400 that does not name a size is not a reason to cut the summary: the worker keeps the whole observation.
+func TestAFinalObservationKataRefusesWithAnotherBadRequestIsNotSentShortened(t *testing.T) {
+	h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	refusals, remove := refuseLargeRunWrites(h, http.StatusBadRequest, "summary is not valid")
 	defer remove()
 	r := h.start(worker.Hooks{})
 	h.admitting(r)
 	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("the final observation to be refused", func() bool { return refusals.Load() >= 1 })
+	time.Sleep(300 * time.Millisecond)
+	if run := h.kataRun(uid); run.Status == "succeeded" {
+		t.Fatalf("a refusal that names no size sent a shortened %d-byte summary", len(run.Summary))
+	}
+}
+
+// A failed run's shortened summary still opens with its first line.
+func TestAShortenedFailedSummaryKeepsItsFirstLine(t *testing.T) {
+	h := buildHarness(t, "--stub-exit", "1", "--stub-text", "<>&", "--stub-text-bytes", "70000")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	_, remove := refuseLargeRunWrites(h, http.StatusRequestEntityTooLarge, "request body too large")
+	defer remove()
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("the run to end in kata", func() bool { return h.kataRun(uid).Status == "failed" })
+	got := h.kataRun(uid).Summary
+	if !strings.HasPrefix(got, "the agent exited with status 1\n") || len(got) > 4<<10 {
+		t.Fatalf("kata holds a %d-byte summary %.60q, want a short one led by the failure's first line", len(got), got)
+	}
+}
+
+// The run's journal, Pane and Issue comment keep the agent's text to the old bound; only the message sent to kata is cut
+// by its encoded size.
+func TestAnEscapeHeavyOutcomeIsCutOnlyInTheMessageSentToKata(t *testing.T) {
+	h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	var largest atomic.Int64
+	defer h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if n := int64(len(body)); n > largest.Load() {
+			largest.Store(n)
+		}
+		next.ServeHTTP(w, r)
+	})()
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
 	h.eventually("the run to end in kata", func() bool { return h.kataRun(uid).Status == "succeeded" })
-	if got := h.kataRun(uid).Summary; got == "" || len(got) > 4<<10 {
-		t.Fatalf("kata holds a %d-byte summary, want a short one", len(got))
+	if n := largest.Load(); n > 90<<10 {
+		t.Fatalf("a run write of %d bytes, over what kata takes", n)
+	}
+	if got := len(h.kataRun(uid).Summary); got < 8<<10 || got > 11<<10 {
+		t.Fatalf("kata holds a %d-byte message, want about 10 KiB (60 KiB as encoded)", got)
+	}
+	h.eventually("the Issue comment", func() bool { return len(h.issueOf(h.kataRun(uid)).Comments) == 1 })
+	if got := len(h.issueOf(h.kataRun(uid)).Comments[0]); got < 50<<10 {
+		t.Fatalf("the Issue comment is %d bytes, want the text to the old 60 KiB bound", got)
+	}
+}
+
+// kata stores a final observation whose answer is lost: the read-back counts it as delivered when kata holds the message
+// the worker sent, which for a refused-then-shortened observation is the short one.
+func TestALostAnswerToACappedOrShortenedFinalObservationCountsAsDelivered(t *testing.T) {
+	for name, refuseLarge := range map[string]bool{"capped": false, "shortened": true} {
+		t.Run(name, func(t *testing.T) {
+			h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+			var lost atomic.Bool
+			defer h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if !bytes.Contains(body, []byte(`"succeeded"`)) {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if refuseLarge && len(body) > 20000 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusRequestEntityTooLarge)
+					_ = json.NewEncoder(w).Encode(map[string]any{"status": 413, "error": map[string]any{"code": "payload_too_large", "message": "request body too large"}})
+					return
+				}
+				if lost.CompareAndSwap(false, true) {
+					next.ServeHTTP(httptest.NewRecorder(), r)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]any{"status": 409, "error": map[string]any{"code": "conflict", "message": "revision moved"}})
+					return
+				}
+				next.ServeHTTP(w, r)
+			})()
+			r := h.start(worker.Hooks{})
+			h.admitting(r)
+			uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+			h.eventually("the run to end in kata", func() bool { return h.kataRun(uid).Status == "succeeded" && lost.Load() })
+			h.eventually("the slot to be free", func() bool { return r.w.Status().Projects[0].InUse == 0 })
+			if status, _ := h.runStatus(r, uid); len(status.Inspect) != 0 {
+				t.Fatalf("status %+v: the delivered run was left for inspection", status)
+			}
+		})
 	}
 }

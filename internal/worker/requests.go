@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
@@ -131,7 +132,13 @@ func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req Cro
 		}
 		if job, ok = w.requestedJob(ps, req); !ok {
 			if u, found := w.unsupportedStepJob(ps, req); found {
+				if w.projectPaused(ps) != "" {
+					return false // a requested run waits out the Project's pause, whatever it would end as (ADR-0023)
+				}
 				return w.reportUnsupportedRequest(ps, u, req)
+			}
+			if w.workflowUnread(ps, req) {
+				return false // the job is set aside only for now: its workflow is read again on a later poll
 			}
 			return w.refuseRequest(ps, req, "the job is not enabled, is set aside or changed after it was asked for")
 		}
@@ -174,6 +181,14 @@ func (w *Worker) unsupportedStepJob(ps *projectState, req CronRequest) (unsuppor
 	defer w.mu.Unlock()
 	u, ok := ps.unsupported[req.JobUID]
 	return u, ok && ps.lease.Held && u.code == cronjob.ReasonUnsupportedStep && u.job.DefinitionEventUID == req.DefinitionEventUID
+}
+
+// workflowUnread is whether a run request names a job the worker sets aside only because its workflow could not be read
+// (kata did not answer): that cause passes, so the request is not answered yet.
+func (w *Worker) workflowUnread(ps *projectState, req CronRequest) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == req.JobUID && n.Unread })
 }
 
 func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bool {

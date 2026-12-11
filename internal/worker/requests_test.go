@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -86,37 +88,53 @@ func TestAKataCancelRequestIsAnsweredWhileTheWorkerDrainsButARunRequestIsNot(t *
 	}
 }
 
-func TestAKataRunRequestForAJobWithAnUnknownStepKindRecordsAFailedUnsupportedStepRunBoundToTheRequest(t *testing.T) {
-	h := newHarness(t)
+// unknownKindJob is a job whose workflow reads back with a step kind this worker does not know (a newer kata's). This kata
+// refuses to store one, so the workflow's read is rewritten.
+func unknownKindJob(h *harness, t *testing.T, unavailable *atomic.Bool, reads *atomic.Int32) cronjob.Job {
 	wf := h.kata.CreateWorkflow(t, h.proj, "odd", workertest.Step{Key: "a", Prompt: "Do it."})
-	// This kata refuses to store an unknown step kind; a newer kata's workflow reads back with one.
-	defer h.kata.Intercept(func(r *http.Request) bool {
+	t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
 		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/workflows/"+wf.UID)
 	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if unavailable != nil && unavailable.Load() {
+			reads.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		rec := httptest.NewRecorder()
 		next.ServeHTTP(rec, r)
 		body := strings.ReplaceAll(rec.Body.String(), `"kind":"prompt"`, `"kind":"teleport"`)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(rec.Code)
 		_, _ = io.WriteString(w, body)
-	})()
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "odd job", Workflow: wf.UID, Checkout: "repo", Trigger: interval(86400)})
+	}))
+	return h.kata.CreateJob(t, h.proj, workertest.Job{Name: "odd job", Workflow: wf.UID, Checkout: "repo", Trigger: interval(86400)})
+}
+
+// requestRuns is the runs of job bound to the run request id.
+func (h *harness) requestRuns(job cronjob.Job, id string) []cronjob.Run {
+	all, err := h.kata.Kata.Runs(context.Background(), h.proj.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var out []cronjob.Run
+	for _, run := range all {
+		if run.JobUID == job.UID && run.OccurrenceKey == "request:"+id {
+			out = append(out, run)
+		}
+	}
+	return out
+}
+
+func TestAKataRunRequestForAJobWithAnUnknownStepKindRecordsAFailedUnsupportedStepRunBoundToTheRequest(t *testing.T) {
+	h := newHarness(t)
+	job := unknownKindJob(h, t, nil, nil)
 	id := h.kata.RequestRun(t, h.proj, job)
 	r := h.start(worker.Hooks{})
 	h.admitting(r)
 
 	var requested []cronjob.Run
 	h.eventually("a failed unsupported_step run bound to the request", func() bool {
-		all, err := h.kata.Kata.Runs(context.Background(), h.proj.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		requested = nil
-		for _, run := range all {
-			if run.JobUID == job.UID && run.OccurrenceKey == "request:"+id {
-				requested = append(requested, run)
-			}
-		}
+		requested = h.requestRuns(job, id)
 		return len(requested) == 1
 	})
 	run := requested[0]
@@ -124,4 +142,48 @@ func TestAKataRunRequestForAJobWithAnUnknownStepKindRecordsAFailedUnsupportedSte
 		t.Fatalf("run %q %q, want failed with reason unsupported_step", run.Status, run.Summary)
 	}
 	h.eventually("the request to read answered", func() bool { return h.kata.RequestState(t, h.proj, id) == "answered" })
+}
+
+// A workflow that cannot be read for a moment sets its job aside as "could not be read", which is no answer: the request
+// stays and is tried again on a later poll.
+func TestARunRequestForAJobWhoseWorkflowCouldNotBeReadIsTriedAgain(t *testing.T) {
+	h := newHarness(t)
+	var failing atomic.Bool
+	var reads atomic.Int32
+	failing.Store(true)
+	job := unknownKindJob(h, t, &failing, &reads)
+	id := h.kata.RequestRun(t, h.proj, job)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the request to meet the unreadable workflow", func() bool { return reads.Load() >= 2 })
+	if state := h.kata.RequestState(t, h.proj, id); state == "answered" {
+		t.Fatal("the request was answered while the workflow could not be read")
+	}
+	failing.Store(false)
+	other := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "other", Prompt: "Do it.", Checkout: "repo", Trigger: interval(86400)})
+	h.kata.RequestRun(t, h.proj, other) // a request written wakes the poll of all the pending ones
+	h.eventually("the request to be answered with a failed unsupported_step run", func() bool {
+		runs := h.requestRuns(job, id)
+		return len(runs) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
+}
+
+// ADR-0023: a requested run is refused while the Project's cron is paused, an unsupported one too.
+func TestARunRequestForAJobWithAnUnknownStepKindWaitsOutAProjectPause(t *testing.T) {
+	h := newHarness(t)
+	job := unknownKindJob(h, t, nil, nil)
+	id := h.kata.RequestRun(t, h.proj, job)
+	h.kata.PauseProject(t, h.proj, "away")
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the pause to be seen", func() bool { return h.status(r).CronPaused != "" })
+	time.Sleep(600 * time.Millisecond)
+	if runs := h.requestRuns(job, id); len(runs) != 0 {
+		t.Fatalf("a failed run was recorded while the Project was paused: %+v", runs)
+	}
+	h.kata.ResumeProject(t, h.proj, false)
+	h.eventually("the request to be answered after the resume", func() bool {
+		h.clock.Advance(31 * time.Second)
+		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
 }

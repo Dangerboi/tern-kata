@@ -343,7 +343,7 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 	if timedOut {
 		summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, summary)
 	}
-	o := &Outcome{Status: status, Summary: truncateSummary(summary), At: at}
+	o := &Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes), At: at}
 	o.sumSteps(j.Steps)
 	j.Outcome, j.Phase = o, PhaseFinished
 	return nil
@@ -358,7 +358,7 @@ func (j *Journal) timeOutWorkflow(at time.Time) error {
 	j.skipUnfinished(0)
 	reason := fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	o := &Outcome{Status: cronjob.RunFailed, At: at}
-	o.Summary = truncateSummary(cronjob.ReasonMessage(cronjob.ReasonTimeout, reason+"\n\n"+workflowSummary(j, cronjob.RunFailed)))
+	o.Summary = truncate(cronjob.ReasonMessage(cronjob.ReasonTimeout, reason+"\n\n"+workflowSummary(j, cronjob.RunFailed)), maxSummaryBytes)
 	o.sumSteps(j.Steps)
 	j.Outcome, j.Phase = o, PhaseFinished
 	return nil

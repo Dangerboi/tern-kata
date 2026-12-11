@@ -192,9 +192,9 @@ func assistantMessage(raw json.RawMessage) (ompMessage, bool) {
 
 func (p *agentParser) final(m ompMessage, text string) {
 	// The run folder's output file keeps the whole message; the result is journalled, so it stays under the summary bound.
-	p.res.FinalText = truncateSummary(text)
+	p.res.FinalText = truncate(text, maxSummaryBytes)
 	p.res.StopReason = m.StopReason
-	p.res.ErrorText = truncateSummary(m.ErrorMessage)
+	p.res.ErrorText = truncate(m.ErrorMessage, maxSummaryBytes)
 	p.res.ErrorStatus = m.ErrorStatus
 }
 
@@ -407,12 +407,14 @@ func BuildPrompt(in PromptInput) (string, error) {
 	return out, nil
 }
 
-// maxSummaryBytes is how large a run's summary message may be as the client sends it (JSON, with <, > and & escaped),
-// leaving room under kata's 64 KiB summary and 96 KiB request bounds for the structured members and the reason kept first.
+// maxSummaryBytes is how large a run's summary may be as the worker keeps it (journal, Pane, Issue comment, raw bytes):
+// kata's summary bound, leaving room for the reason kept first.
 const maxSummaryBytes = 60 << 10
 
 // truncateSummary cuts s on a character boundary so that its JSON encoding, as the generated client writes it, takes at
-// most maxSummaryBytes. The cut is made on the text, so it never lands inside an escape.
+// most maxSummaryBytes, which with the structured members stays under kata's 64 KiB summary and 96 KiB request bounds
+// even for text full of <, > and & (6 bytes each). The cut is made on the text, so it never lands inside an escape. It is
+// applied only where the message for kata is built (Worker.observation); the worker's own copies keep the raw bound.
 func truncateSummary(s string) string { return truncateEncoded(s, maxSummaryBytes) }
 
 func truncateEncoded(s string, n int) string {
@@ -428,7 +430,9 @@ func truncateEncoded(s string, n int) string {
 	return s
 }
 
-// encodedRuneSize is the bytes encoding/json writes for r, which took w bytes of the text (1 for an invalid byte).
+// encodedRuneSize is the bytes encoding/json writes for r, which took w bytes of the text (1 for an invalid byte). An
+// invalid byte counts 3: Go 1.27's default (jsonv2-backed) encoding/json writes U+FFFD raw, where the earlier encoder
+// wrote the 6-byte escape \ufffd, so 3 is what the generated client sends.
 func encodedRuneSize(r rune, w int) int {
 	switch {
 	case r == '<', r == '>', r == '&', r == '\u2028', r == '\u2029':

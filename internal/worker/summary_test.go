@@ -376,3 +376,14 @@ func TestASummaryMessageIsCutToTheSizeTheClientEncodes(t *testing.T) {
 		t.Fatalf("a short message came back as %q", got)
 	}
 }
+
+func TestAShortenedObservationKeepsItsReasonLineAndDropsTheStructuredMembers(t *testing.T) {
+	message := "reason: timeout\n\ntimed out after 1h0m0s\n\n" + strings.Repeat("<>&", 50000)
+	got := shortened(Observation{Message: message, V2: &SummaryV2{Reason: "timeout"}, Sessions: []cronjob.RunSession{{}}, SessionsIncomplete: true})
+	if !strings.HasPrefix(got.Message, "reason: timeout\n\ntimed out after 1h0m0s\n\n<>&") || len(got.Message) > shortSummaryBytes {
+		t.Fatalf("the shortened message is %d bytes: %.80q", len(got.Message), got.Message)
+	}
+	if got.V2 != nil || got.Sessions != nil || got.SessionsIncomplete {
+		t.Fatalf("the structured members were kept: %+v", got)
+	}
+}
