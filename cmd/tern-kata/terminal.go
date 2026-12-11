@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/progress"
@@ -37,14 +38,14 @@ type terminal struct {
 
 // The OSC 7501 record the Pane's needs-you card lives under, and the kind of card.
 const (
-	needsCardID   = "kata-attention"
+	needsCardID   = "kata/needs"
 	needsCardKind = "question"
 )
 
 // newCardReporter is the needs-you card's reporter for a Tern of version ver (as its hello names it), nil for one too old to draw
-// the card.
+// the card and when TERN_TSP is 0, the user's switch for leaving Tern's protocols out.
 func newCardReporter(ver string) *progress.CardReporter {
-	if !model.TernAtLeast(ver, model.NeedsCardTern) {
+	if !model.TernAtLeast(ver, model.NeedsCardTern) || os.Getenv("TERN_TSP") == "0" {
 		return nil
 	}
 	return progress.NewCardReporter(paneOut, needsCardID, needsCardKind)

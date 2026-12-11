@@ -12,10 +12,15 @@ import (
 )
 
 func TestNeedsCardOnlyOnATernThatDrawsIt(t *testing.T) {
+	t.Setenv("TERN_TSP", "")
 	for ver, want := range map[string]bool{"": false, "0.9.39": false, "0.9.51": false, "0.9.52": true, "0.9.53": true, "1.0.0": true} {
 		if got := newCardReporter(ver) != nil; got != want {
 			t.Errorf("Tern %q: reporter %v, want %v", ver, got, want)
 		}
+	}
+	t.Setenv("TERN_TSP", "0")
+	if newCardReporter("0.9.53") != nil {
+		t.Error("TERN_TSP=0 still reports the card")
 	}
 }
 
@@ -35,7 +40,7 @@ func TestTheNeedsCardGoesWithThePaneAndComesBackAfterTheEditor(t *testing.T) {
 	reconnect := func(context.Context) (paneSession, paneSurface, error) { return stubSession{}, stubSurface{}, nil }
 	term := newTerminal(ctx, stubSession{}, stubSurface{}, reconnect, ttyRows{})
 	term.cards = progress.NewCardReporter(&out, needsCardID, needsCardKind)
-	const record = "state=blocked:app=tern-kata:id=kata-attention/1:"
+	const record = "state=blocked:app=tern-kata:id=kata/needs/1:"
 
 	term.ShowNeeds(waitingModel())
 	if !strings.Contains(out.String(), record) {
@@ -51,7 +56,7 @@ func TestTheNeedsCardGoesWithThePaneAndComesBackAfterTheEditor(t *testing.T) {
 	}
 	out.Reset()
 	term.Close()
-	if got, want := out.String(), "\x1b]7501;state=clear:id=kata-attention\x1b\\"; got != want {
+	if got, want := out.String(), "\x1b]7501;state=clear:id=kata/needs\x1b\\"; got != want {
 		t.Fatalf("closing wrote %q, want %q", got, want)
 	}
 }

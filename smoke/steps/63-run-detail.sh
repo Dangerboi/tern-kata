@@ -55,7 +55,7 @@ trap 'rd_status=$?; rd_stop; set +e; (exit $rd_status); cleanup' EXIT
 rd_start_worker
 
 quit_app
-printf 'ready\nrun "(cd %s && env -u KATA_SERVER -u KATA_AUTH_TOKEN -u TMUX -u STY -u ZELLIJ -u TERN_TSP XDG_CONFIG_HOME=%s XDG_STATE_HOME=%s KATA_HOME=%s %s/tern-kata --as smoke)"\n' "$rd_dir" "$rd_config" "$rd_state" "$KATA_HOME" "$tmp" >"$tmp/rd-launch.ctl"
+printf 'ready\nrun "(cd %s && env -u KATA_SERVER -u KATA_AUTH_TOKEN -u KATA_INBOX_USER -u TMUX -u STY -u ZELLIJ -u TERN_TSP XDG_CONFIG_HOME=%s XDG_STATE_HOME=%s KATA_HOME=%s %s/tern-kata --as smoke)"\n' "$rd_dir" "$rd_config" "$rd_state" "$KATA_HOME" "$tmp" >"$tmp/rd-launch.ctl"
 ctl --file "$tmp/rd-launch.ctl"
 
 # The Jobs Page says the worker runs and serves the Project.
