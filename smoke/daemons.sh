@@ -9,9 +9,11 @@
 #   sweep-folders  removes smoke folders older than a day from ${TMPDIR:-/tmp}: a failed run keeps its folder for diagnosis and a
 #                  killed run leaves one, and nothing else removes them. Only a tmp.* folder of the current user, not a symlink,
 #                  whose own modification time is over 24 h old, and either (a) holds a smoke-owner file whose pid no longer runs
-#                  (or runs with another start time), or (b) holds no smoke-owner but a file only smoke runs make (launch.ctl,
-#                  assert-tree.json, app/tern-kata). Processes of the user serving from the folder are stopped first. A failed
-#                  removal prints a warning and the sweep goes on. Needs /proc (Linux); elsewhere it does nothing.
+#                  (or runs with another start time), or (b) holds no smoke-owner but files only smoke runs make: launch.ctl,
+#                  assert-tree.json, app/tern-kata, or tern-kata together with dist/checksums.txt. Before removing a folder it
+#                  stops that folder's kata and Docbank daemons and every process of the user with the folder as an argument
+#                  prefix. It empties the folder with the marker files last, so a folder that cannot be emptied (a warning is
+#                  printed, the sweep goes on) stays recognisable for the next sweep. Needs /proc (Linux); elsewhere it does nothing.
 # Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
 set -euo pipefail
 
@@ -88,27 +90,52 @@ removable() {
   for marker in launch.ctl assert-tree.json app/tern-kata; do
     [[ -f $1/$marker && ! -L $1/$marker ]] && return 0
   done
-  return 1
+  [[ -f $1/tern-kata && ! -L $1/tern-kata && -f $1/dist/checksums.txt && ! -L $1/dist/checksums.txt ]]
 }
 
-# stop_servers <folder>: stops the user's processes still serving from the folder (a killed run's http.server).
-stop_servers() {
-  local dir args
+# scan_processes: fills proc_pids and proc_args (each " " + the arguments) for the user's processes, with builtins only.
+scan_processes() {
+  local dir argv
+  proc_pids=() proc_args=()
   for dir in /proc/[0-9]*; do
-    [[ -O $dir && ${dir#/proc/} != $$ ]] || continue
-    args=$(tr '\0' ' ' 2>/dev/null <"$dir/cmdline") || continue
-    [[ $args == *http.server* && $args == *" $1/"* ]] || continue
-    kill "${dir#/proc/}" 2>/dev/null || true
+    [[ -O $dir && ${dir#/proc/} != "$$" && ${dir#/proc/} != "$PPID" ]] || continue
+    mapfile -d '' -t argv 2>/dev/null <"$dir/cmdline" || continue
+    (( ${#argv[@]} )) || continue
+    proc_pids+=("${dir#/proc/}")
+    proc_args+=(" ${argv[*]}")
   done
 }
 
+# stop_processes <folder>: the folder's daemons, then every scanned process with the folder as an argument prefix.
+stop_processes() {
+  local i
+  each_daemon stop_in "$1"
+  for i in "${!proc_pids[@]}"; do
+    [[ ${proc_args[i]} == *" $1/"* ]] && kill "${proc_pids[i]}" 2>/dev/null || true
+  done
+}
+
+# empty_folder <folder>: removes everything but the markers, then (nothing else being left) the markers and the folder.
+empty_folder() {
+  find "$1" -mindepth 1 -depth \
+    -not -path "$1/smoke-owner" -not -path "$1/launch.ctl" -not -path "$1/assert-tree.json" -not -path "$1/tern-kata" \
+    -not -path "$1/app/tern-kata" -not -path "$1/dist/checksums.txt" -delete 2>/dev/null || true
+  if [[ -n $(find "$1" -mindepth 1 -not -path "$1/smoke-owner" -not -path "$1/launch.ctl" -not -path "$1/assert-tree.json" \
+    -not -path "$1/tern-kata" -not -path "$1/app" -not -path "$1/app/tern-kata" -not -path "$1/dist" \
+    -not -path "$1/dist/checksums.txt" -print -quit 2>/dev/null) ]]; then
+    return 1
+  fi
+  rm -rf -- "$1" 2>/dev/null
+}
+
 sweep_folders() {
-  local root=${TMPDIR:-/tmp} folder
+  local root=${TMPDIR:-/tmp} folder proc_pids proc_args scanned=
   root=${root%/}
   while IFS= read -r -d '' folder; do
     removable "$folder" || continue
-    stop_servers "$folder"
-    rm -rf -- "$folder" 2>/dev/null || printf 'smoke: could not remove %s\n' "$folder" >&2
+    [[ -n $scanned ]] || { scan_processes; scanned=1; }
+    stop_processes "$folder"
+    empty_folder "$folder" || printf 'smoke: could not remove %s\n' "$folder" >&2
   done < <(find "$root/" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
 }
 
