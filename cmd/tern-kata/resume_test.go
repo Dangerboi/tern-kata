@@ -126,3 +126,30 @@ func TestApplyPaneEnvSetsTheRouteTheGatewayReads(t *testing.T) {
 		t.Errorf("KATA_SERVER = %q", got)
 	}
 }
+
+func TestReportResumeClearsWhatItCannotCarry(t *testing.T) {
+	abs := func(p string) (string, error) { return p, nil }
+	for _, tc := range []struct {
+		name       string
+		env        map[string]string
+		wantReport []string
+		wantClear  bool
+	}{
+		{"carried", map[string]string{"KATA_HOME": "/h"}, []string{"/bin/tk", "--env", "KATA_HOME=/h"}, false},
+		{"not carried", map[string]string{"KATA_DSN": "x"}, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reported []string
+			cleared := false
+			reportResume(func(argv []string, cwd string) {
+				if cwd != "/w" {
+					t.Errorf("cwd %q", cwd)
+				}
+				reported = argv
+			}, func() { cleared = true }, "/bin/tk", nil, "/w", lookupFrom(tc.env), abs)
+			if !slices.Equal(reported, tc.wantReport) || cleared != tc.wantClear {
+				t.Errorf("reported %q, cleared %v; want %q, %v", reported, cleared, tc.wantReport, tc.wantClear)
+			}
+		})
+	}
+}

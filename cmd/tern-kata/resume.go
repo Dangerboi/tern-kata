@@ -72,3 +72,13 @@ func resumeArgv(program string, args []string, lookup func(string) (string, bool
 	}
 	return append(argv, rest...), true
 }
+
+// reportResume reports the restore command to Tern, or removes the restore when the route cannot be carried safely: the default
+// daemon would be the wrong one.
+func reportResume(report func(argv []string, cwd string), clear func(), program string, args []string, cwd string, lookup func(string) (string, bool), abs func(string) (string, error)) {
+	if argv, ok := resumeArgv(program, args, lookup, abs); ok {
+		report(argv, cwd)
+		return
+	}
+	clear()
+}

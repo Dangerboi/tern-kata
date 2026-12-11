@@ -185,11 +185,7 @@ func run() error {
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
-	if argv, carried := resumeArgv(resumeProgram(), os.Args[1:], os.LookupEnv, filepath.Abs); carried {
-		reporter.Report(argv, workspace)
-	} else {
-		reporter.Clear() // a route that cannot be written safely (a password, a DSN) is no restore: the default daemon would be the wrong one
-	}
+	reportResume(reporter.Report, reporter.Clear, resumeProgram(), os.Args[1:], workspace, os.LookupEnv, filepath.Abs)
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
