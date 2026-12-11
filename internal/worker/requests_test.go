@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,13 +93,17 @@ func TestAKataCancelRequestIsAnsweredWhileTheWorkerDrainsButARunRequestIsNot(t *
 
 // unknownKindJob is a job whose workflow reads back with a step kind this worker does not know (a newer kata's). This kata
 // refuses to store one, so the workflow's read is rewritten.
-func unknownKindJob(h *harness, t *testing.T, unavailable *atomic.Bool, reads *atomic.Int32) cronjob.Job {
+func unknownKindJob(h *harness, t *testing.T, unavailable *atomic.Bool, reads *atomic.Int32, hold ...func(*http.Request)) cronjob.Job {
 	wf := h.kata.CreateWorkflow(t, h.proj, "odd", workertest.Step{Key: "a", Prompt: "Do it."})
 	t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
 		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/workflows/"+wf.UID)
 	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		if unavailable != nil && unavailable.Load() {
 			reads.Add(1)
+			if len(hold) > 0 {
+				hold[0](r) // answers nothing until the read is aborted
+				return
+			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -182,7 +187,7 @@ func countGets(h *harness, suffix string) *atomic.Int32 {
 	return n
 }
 
-// ADR-0023: a requested run is refused while the Project's cron is paused, an unsupported one too; the polls that find it
+// ADR-0023: a requested run waits while the Project's cron is paused, an unsupported one too; the polls that find it
 // waiting do not read the jobs and workflows again.
 func TestARunRequestForAJobWithAnUnknownStepKindWaitsOutAProjectPause(t *testing.T) {
 	h := newHarness(t)
@@ -237,4 +242,144 @@ func TestTheReportOfAnAnsweredRunRequestIsRemovedOnceKataHasIt(t *testing.T) {
 		}
 		return len(files) == 1
 	})
+}
+
+// withoutPause strips the Project's pause from the job listings while hidden is set.
+func withoutPause(h *harness, hidden *atomic.Bool) *atomic.Int32 {
+	listings := new(atomic.Int32)
+	h.t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/jobs")
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		listings.Add(1)
+		if !hidden.Load() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		var doc map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			h.t.Error(err)
+		}
+		delete(doc, "project_pause")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rec.Code)
+		_ = json.NewEncoder(w).Encode(doc)
+	}))
+	return listings
+}
+
+// A pause the request's own listing finds still makes it wait: the worker's last listing showed none.
+func TestARunRequestWaitsWhenItsOwnListingFindsTheProjectPause(t *testing.T) {
+	h := newHarness(t)
+	job := unknownKindJob(h, t, nil, nil)
+	id := h.kata.RequestRun(t, h.proj, job)
+	h.kata.PauseProject(t, h.proj, "away")
+	var hidden, release atomic.Bool
+	hidden.Store(true)
+	listings := withoutPause(h, &hidden)
+	// The requests are held back until the test says so; the poll that reads them is the moment the pause appears.
+	h.t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/requests")
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if !release.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"requests":[]}`)
+			return
+		}
+		hidden.Store(false)
+		next.ServeHTTP(w, r)
+	}))
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	if h.status(r).CronPaused != "" {
+		t.Fatal("the worker saw the pause before the request was read")
+	}
+	before := listings.Load()
+	release.Store(true)
+	h.eventually("the request's own listing", func() bool {
+		h.clock.Advance(31 * time.Second)
+		return listings.Load() > before
+	})
+	h.clock.Advance(time.Second)
+	// The failed run, were it going to be recorded, is delivered by the next schedule tick; this sleep is the bound for it.
+	time.Sleep(600 * time.Millisecond)
+	if runs := h.requestRuns(job, id); len(runs) != 0 {
+		t.Fatalf("a failed run was recorded for a request that met the pause: %+v", runs)
+	}
+	h.kata.ResumeProject(t, h.proj, false)
+	h.eventually("the request to be answered after the resume", func() bool {
+		h.clock.Advance(31 * time.Second)
+		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
+}
+
+// A stop that cuts the workflow read short must not mark the request handled: the next worker answers it.
+func TestARunRequestCutShortByAStopIsAnsweredByTheNextWorker(t *testing.T) {
+	h := newHarness(t)
+	var blocking atomic.Bool
+	var reads atomic.Int32
+	entered := make(chan struct{}, 1)
+	job := unknownKindJob(h, t, &blocking, &reads, func(r *http.Request) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done() // until the worker's stop aborts the read
+	})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the stream to open", func() bool { return h.status(r).Following })
+	blocking.Store(true)
+	id := h.kata.RequestRun(t, h.proj, job)
+	h.eventually("the request to read its workflow", func() bool {
+		h.clock.Advance(time.Second)
+		select {
+		case <-entered:
+			return true
+		default:
+			return false
+		}
+	})
+	r.stop()
+	blocking.Store(false)
+	if state := h.kata.RequestState(t, h.proj, id); state == "answered" {
+		t.Fatal("the request was answered by a stop")
+	}
+	r2 := h.start(worker.Hooks{})
+	h.admitting(r2)
+	h.eventually("the next worker to answer the request", func() bool {
+		h.clock.Advance(31 * time.Second)
+		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
+}
+
+// A request waiting for a workflow that cannot be read lists the jobs and reads every workflow again, so it is tried at
+// the normal 30 second poll, not every 5.
+func TestARunRequestWaitingOnAnUnreadWorkflowIsPolledAtTheNormalInterval(t *testing.T) {
+	h := newHarness(t)
+	var failing atomic.Bool
+	var reads atomic.Int32
+	failing.Store(true)
+	job := unknownKindJob(h, t, &failing, &reads)
+	polls := countGets(h, "/cron/requests")
+	h.kata.RequestRun(t, h.proj, job)
+	var log logLines
+	r := h.start(worker.Hooks{}, func(o *worker.Options) { o.Log = log.add })
+	h.admitting(r)
+	h.eventually("the stream to open", func() bool { return h.status(r).Following })
+	h.eventually("the request to wait on its workflow", func() bool { return log.count("waits: its workflow could not be read") == 1 })
+	// The request's own events may still wake a poll or two; the poll the clock brings is the one the wait is measured from.
+	h.clock.Advance(31 * time.Second)
+	h.eventually("the poll the clock brings", func() bool { return log.count("waits: its workflow could not be read") >= 1 && polls.Load() >= 2 })
+	time.Sleep(300 * time.Millisecond)
+	before := polls.Load()
+	h.clock.Advance(6 * time.Second)
+	// Nothing signals a poll that does not happen: this sleep is the bound for a 5 second retry, were there one, to have run.
+	time.Sleep(300 * time.Millisecond)
+	if n := polls.Load(); n != before {
+		t.Fatalf("the requests were polled %d more times 6 seconds after a wait on an unread workflow", n-before)
+	}
+	h.clock.Advance(25 * time.Second)
+	h.eventually("the poll after 30 seconds", func() bool { return polls.Load() > before })
 }

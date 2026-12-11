@@ -122,7 +122,7 @@ func (e *APIError) Refused() bool {
 }
 
 // readMayPass is whether a failed read can succeed when tried again: kata or the network did not answer (a timeout, a
-// connection error, a 5xx, a 408 or 429). A refusal (403), a body that cannot be decoded or a missing document never passes.
+// stop that cut the read, a connection error, a 5xx, a 408 or 429). A refusal (403), a body that cannot be decoded or a missing document never passes.
 func readMayPass(err error) bool {
 	if e, ok := errors.AsType[*APIError](err); ok {
 		return !e.Refused() && e.Status >= 400
@@ -131,7 +131,7 @@ func readMayPass(err error) bool {
 		return status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 	}
 	_, isNet := errors.AsType[net.Error](err)
-	return isNet || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
+	return isNet || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func apiError(err error) error {

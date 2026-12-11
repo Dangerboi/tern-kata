@@ -61,12 +61,12 @@ func (w *Worker) saveHandled(ps *projectState) {
 
 // pollRequests answers the Project's pending run and cancel requests while the worker may admit; it reports whether a
 // request was left for a later try. Only a daemon offering the controls has any.
-func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (again bool) {
+func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn time.Duration) {
 	if !w.hasControl(ps, controlRunRequest) && !w.hasControl(ps, controlCancelReq) {
-		return false
+		return 0
 	}
 	if why := w.blockedReason(ps); why != "" {
-		return false
+		return 0
 	}
 	draining := w.admitsNothing(ps) != "" // a stopping worker still ends runs, but starts none
 	reqs, err := w.opt.Kata.Requests(ctx, ps.project.ID)
@@ -74,11 +74,12 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (again bool
 		if ctx.Err() == nil {
 			w.opt.Log("Project %s: kata's requests cannot be read: %v", ps.cfg.Name, err)
 		}
-		return false
+		return 0
 	}
+	w.dropStaleWaiting(ps, reqs)
 	w.loadHandled(ps)
 	now := w.clock.Now()
-	changed := false
+	changed, fast, slow := false, false, false
 	for uid, expires := range ps.handled {
 		if now.After(expires) {
 			delete(ps.handled, uid)
@@ -96,10 +97,15 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (again bool
 				continue
 			}
 			if draining {
-				again = true
+				fast = true
 				continue
 			}
-			finished = w.answerRunRequest(ctx, ps, req)
+			var waitsOnWorkflow bool
+			finished, waitsOnWorkflow = w.answerRunRequest(ctx, ps, req)
+			if !finished && waitsOnWorkflow {
+				slow = true
+				continue
+			}
 		case "cancel":
 			if !w.hasControl(ps, controlCancelReq) {
 				continue
@@ -115,36 +121,61 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (again bool
 			w.mu.Unlock()
 			changed = true
 		} else {
-			again = true
+			fast = true
 		}
 	}
 	if changed {
 		w.saveHandled(ps)
 	}
-	return again
+	switch {
+	case fast:
+		return requestsRetry
+	case slow:
+		return requestsEvery // each try lists the jobs and reads their workflows: a wait for kata to answer is not retried every 5 s
+	}
+	return 0
+}
+
+// dropStaleWaiting forgets the requests logged as waiting that kata no longer lists as pending (expired, or answered
+// elsewhere).
+func (w *Worker) dropStaleWaiting(ps *projectState, reqs []CronRequest) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for uid := range ps.waitingLogged {
+		if !slices.ContainsFunc(reqs, func(r CronRequest) bool { return r.UID == uid }) {
+			delete(ps.waitingLogged, uid)
+		}
+	}
 }
 
 // answerRunRequest starts the run a request asked for. It returns false only when the request should be tried again:
-// the run must wait (capacity, an overlap gate, a pause) or something that may pass failed. Every other refusal is
-// logged once and the request counts as answered, so it is not retried until it expires.
-func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req CronRequest) bool {
+// the run must wait (capacity, an overlap gate, a pause), a stop cut it short, or something that may pass failed;
+// waitsOnWorkflow says the wait is for the job's workflow to be readable, which is tried again slowly. Every other refusal
+// is logged once and the request counts as answered, so it is not retried until it expires.
+func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req CronRequest) (finished, waitsOnWorkflow bool) {
 	if w.projectPaused(ps) != "" {
-		return false // every requested run waits out the Project's pause (ADR-0023), without reading the jobs again
+		return false, false // every requested run waits out the Project's pause (ADR-0023), without reading the jobs again
 	}
 	job, ok := w.requestedJob(ps, req)
 	if !ok {
 		if err := w.refreshJobs(ctx, ps); err != nil {
-			return false
+			return false, false
+		}
+		if w.projectPaused(ps) != "" { // the listing this request made is what found the pause
+			return false, false
 		}
 		if job, ok = w.requestedJob(ps, req); !ok {
+			if ctx.Err() != nil {
+				return false, false // a stop cut the reads short: what they set aside says nothing
+			}
 			if u, found := w.unsupportedStepJob(ps, req); found {
-				return w.reportUnsupportedRequest(ps, u, req)
+				return w.reportUnsupportedRequest(ps, u, req), false
 			}
 			if w.workflowUnread(ps, req) {
 				w.logWaitingForWorkflow(ps, req)
-				return false // the job is set aside only for now: its workflow is read again on a later poll
+				return false, true // the job is set aside only for now: its workflow is read again on a later poll
 			}
-			return w.refuseRequest(ps, req, "the job is not enabled, is set aside or changed after it was asked for")
+			return w.refuseRequest(ps, req, "the job is not enabled, is set aside or changed after it was asked for"), false
 		}
 	}
 	j, created, err := w.prepare(ctx, ps, job, req.RequestedAt, requestKey(req.UID))
@@ -152,14 +183,14 @@ func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req Cro
 	var transient *transientError
 	switch {
 	case errors.As(err, &busy) || errors.As(err, &transient):
-		return false
+		return false, false
 	case err != nil:
-		return w.refuseRequest(ps, req, err.Error())
+		return w.refuseRequest(ps, req, err.Error()), false
 	}
 	if created {
 		w.spawn(ps, j.RunUID)
 	}
-	return true
+	return true, false
 }
 
 // requestedJob is the job a run request named, when this worker may run it as that version.

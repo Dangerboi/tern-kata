@@ -19,6 +19,7 @@ func TestOnlyAReadThatMayPassMakesAJobWaitForItsWorkflow(t *testing.T) {
 		"503":         {&APIError{Status: http.StatusServiceUnavailable}, true},
 		"429":         {&APIError{Status: http.StatusTooManyRequests}, true},
 		"timeout":     {context.DeadlineExceeded, true},
+		"stop":        {context.Canceled, true},
 		"network":     {&net.OpError{Op: "dial", Err: errors.New("refused")}, true},
 		"403":         {&APIError{Status: http.StatusForbidden}, false},
 		"not found":   {&APIError{Status: http.StatusNotFound, kind: ErrNotFound}, false},
@@ -39,5 +40,14 @@ func TestAnUnreadWorkflowHoldsOnlyTheRequestForTheJobVersionListed(t *testing.T)
 	}
 	if w.workflowUnread(ps, CronRequest{JobUID: "job", DefinitionEventUID: "v1"}) {
 		t.Error("a request for an older version should be refused at once")
+	}
+}
+
+func TestARequestNoLongerPendingIsForgottenAsWaiting(t *testing.T) {
+	w := &Worker{}
+	ps := &projectState{waitingLogged: map[string]struct{}{"gone": {}, "pending": {}}}
+	w.dropStaleWaiting(ps, []CronRequest{{UID: "pending"}})
+	if _, ok := ps.waitingLogged["gone"]; ok || len(ps.waitingLogged) != 1 {
+		t.Fatalf("waiting set %v, want only the pending request", ps.waitingLogged)
 	}
 }
