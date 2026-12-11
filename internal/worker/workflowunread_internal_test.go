@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 )
@@ -46,7 +45,7 @@ func TestAnUnreadWorkflowHoldsOnlyTheRequestForTheJobVersionListed(t *testing.T)
 
 func TestARequestNoLongerPendingIsForgottenAsWaiting(t *testing.T) {
 	w := &Worker{}
-	ps := &projectState{waitingUntil: map[string]time.Time{"gone": {}, "pending": {}}}
+	ps := &projectState{waitingUntil: map[string]waitState{"gone": {}, "pending": {}}}
 	w.dropStaleWaiting(ps, []CronRequest{{UID: "pending"}})
 	if _, ok := ps.waitingUntil["gone"]; ok || len(ps.waitingUntil) != 1 {
 		t.Fatalf("waiting set %v, want only the pending request", ps.waitingUntil)

@@ -152,7 +152,7 @@ func TestAKataRunRequestForAJobWithAnUnknownStepKindRecordsAFailedUnsupportedSte
 }
 
 // A workflow that cannot be read for a moment sets its job aside as "could not be read", which is no answer: the request
-// stays and is tried again on a later poll.
+// stays and is tried again, at the poll after the wait, once the workflow reads.
 func TestARunRequestForAJobWhoseWorkflowCouldNotBeReadIsTriedAgain(t *testing.T) {
 	h := newHarness(t)
 	var failing atomic.Bool
@@ -167,9 +167,8 @@ func TestARunRequestForAJobWhoseWorkflowCouldNotBeReadIsTriedAgain(t *testing.T)
 		t.Fatal("the request was answered while the workflow could not be read")
 	}
 	failing.Store(false)
-	other := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "other", Prompt: "Do it.", Checkout: "repo", Trigger: interval(86400)})
-	h.kata.RequestRun(t, h.proj, other) // a request written wakes the poll of all the pending ones
 	h.eventually("the request to be answered with a failed unsupported_step run", func() bool {
+		h.clock.Advance(31 * time.Second)
 		runs := h.requestRuns(job, id)
 		return len(runs) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
 	})
@@ -479,4 +478,39 @@ func TestARunRequestWhoseJobListingFailsIsTriedEvery30Seconds(t *testing.T) {
 	h.eventually("the request to be answered once kata lists the jobs", func() bool {
 		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
 	})
+}
+
+// The wait holds back only the relisting: a listing the Project loop made since the failed read settles a waiting request at
+// the next poll a new request wakes, not 30 seconds after it began to wait.
+func TestAWaitingRequestIsAnsweredFromALaterListingTheLoopMade(t *testing.T) {
+	h := newHarness(t)
+	var failing atomic.Bool
+	var reads atomic.Int32
+	failing.Store(true)
+	job := unknownKindJob(h, t, &failing, &reads)
+	listings := countGets(h, "/cron/jobs")
+	var log logLines
+	id := h.kata.RequestRun(t, h.proj, job)
+	r := h.start(worker.Hooks{}, func(o *worker.Options) { o.Log = log.add })
+	h.admitting(r)
+	h.eventually("the stream to open", func() bool { return h.status(r).Following })
+	h.eventually("the request to wait", func() bool { return log.count("waits: its workflow could not be read") == 1 })
+	waitedAt := h.clock.Now()
+	failing.Store(false)
+	before := listings.Load()
+	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "later", Prompt: "Do it.", Checkout: "repo"}) // a job event: the loop lists again
+	waitReal(t, "the Project loop's own listing", func() bool {
+		h.clock.Advance(3 * time.Second) // the debounce of a listing an event caused
+		return listings.Load() > before
+	})
+	time.Sleep(300 * time.Millisecond) // a bound for the listing to be applied; nothing signals it
+	other := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "other", Prompt: "Do it.", Checkout: "repo"})
+	h.kata.RequestRun(t, h.proj, other) // a request written wakes the poll of all the pending ones
+	waitReal(t, "the waiting request to be answered", func() bool {
+		h.clock.Advance(100 * time.Millisecond) // the tick that delivers its report
+		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
+	if waited := h.clock.Now().Sub(waitedAt); waited >= 30*time.Second {
+		t.Fatalf("the request was answered %s after it began to wait", waited)
+	}
 }
