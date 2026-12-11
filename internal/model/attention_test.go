@@ -1,8 +1,10 @@
 package model_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -90,6 +92,43 @@ func TestSlotsDecodeThroughTheSharedReaderIntoAttentionRows(t *testing.T) {
 			}
 			if request.QualifiedID() != "work#ab12" {
 				t.Errorf("qualified id %q", request.QualifiedID())
+			}
+		})
+	}
+}
+
+// The card waits for the Page's first read, leaves out Needs review, and names the Issue updated last: by the first line of its
+// first reason's message, or by its title when that reason has none.
+func TestNeedsYouNamesTheNewestIssueThatWaitsOnAPerson(t *testing.T) {
+	at := func(minute int) time.Time { return time.Date(2026, 12, 11, 9, minute, 0, 0, time.UTC) }
+	held := model.AttentionRequest{IssueUID: "held", ProjectName: "tk", ShortID: "a1", Title: "Nightly sync", Updated: at(5), Group: model.AttentionRequestKind,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Text: "Request to dana from worker: Run r1 is held: it timed out\nresume or abandon", Message: "Run r1 is held: it timed out\nresume or abandon"}}}
+	stuck := model.AttentionRequest{IssueUID: "stuck", ProjectName: "tk", ShortID: "b2", Title: "Flaky build", Updated: at(2), Group: model.AttentionStuck,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionStuck, Text: "Stuck"}}}
+	review := model.AttentionRequest{IssueUID: "review", ProjectName: "tk", ShortID: "c3", Title: "Check the result", Updated: at(9), Group: model.AttentionNeedsReview,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionNeedsReview, Text: "Needs review"}}}
+	tests := []struct {
+		name   string
+		state  model.AttentionState
+		ok     bool
+		issues []string
+		line   string
+	}{
+		{name: "nothing is known before the first read", state: model.AttentionState{Requests: []model.AttentionRequest{held}}},
+		{name: "an empty Page clears the card", state: model.AttentionState{Loaded: true}, ok: true},
+		{name: "needs review alone makes no card", state: model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{review}}, ok: true},
+		{name: "one request: its message's first line", state: model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{held}}, ok: true,
+			issues: []string{"held"}, line: "tk#a1: Run r1 is held: it timed out"},
+		{name: "a signal without a message: the title", state: model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{stuck}}, ok: true,
+			issues: []string{"stuck"}, line: "tk#b2 Flaky build"},
+		{name: "several: the count and the newest, whatever the Page's order", state: model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{stuck, held, review}}, ok: true,
+			issues: []string{"stuck", "held"}, line: "2 Issues need you. Newest, tk#a1: Run r1 is held: it timed out"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := model.Model{Attention: tt.state}.NeedsYou()
+			if ok != tt.ok || !slices.Equal(got.Issues, tt.issues) || got.Line != tt.line {
+				t.Fatalf("NeedsYou() = %+v, %v; want issues %v, line %q, %v", got, ok, tt.issues, tt.line, tt.ok)
 			}
 		})
 	}

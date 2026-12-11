@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 
+	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/progress"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 )
 
@@ -29,6 +31,27 @@ type terminal struct {
 	stopInput   func()
 	inputs      chan any
 	inputErrors chan error
+	// cards reports the needs-you card; nil on a terminal that is no Tern pane (tern-kata serve's), which shows none.
+	cards *progress.CardReporter
+}
+
+// The OSC 7501 record the Pane's needs-you card lives under, the kind of card and the label Tern puts before its line in the
+// Notification Center and in a system notification.
+const (
+	needsCardID    = "kata-attention"
+	needsCardKind  = "question"
+	needsCardTitle = "kata Attention"
+)
+
+// ShowNeeds puts the Issues that wait on the user on Tern's needs-you card (see model.NeedsYou); the card stays as it is until the
+// Attention Page has been read.
+func (t *terminal) ShowNeeds(m model.Model) {
+	if t.cards == nil {
+		return
+	}
+	if needs, ok := m.NeedsYou(); ok {
+		t.cards.Show(progress.Card{Items: needs.Issues, Msg: needs.Line})
+	}
 }
 
 func newTerminal(ctx context.Context, session paneSession, surface paneSurface, reconnect reconnect, rows paneRows) *terminal {

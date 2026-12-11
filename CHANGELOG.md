@@ -12,6 +12,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
+- A running kata Pane puts what waits on you on Tern's needs-you card and in its Notification Center: the Attention Page's Stuck, Needs a human and Requests Issues, held and failed runs of the worker included. Needs review makes no card.
+  - The card names the Issue updated last and how many wait; clicking it brings the Pane up over the current tab.
+  - A new Issue on the card posts a system notification while Tern is in the background and brings back a card you put off; the card goes when nothing waits or the Pane quits.
+  - Tern 0.9.52 or newer draws the card.
 - The **Toggle tern-kata in a tab** palette command makes **Open tern-kata** and `F9` open the kata Pane in a new tab instead of a split beside the focused Pane; run it again to go back to the split.
   - Links and the other commands still open a kata Pane in the current tab.
 - The kata Pane's restore after a Tern session daemon restart comes back on the daemon the Pane ran on: a Pane started with `KATA_HOME` or `KATA_SERVER` exported no longer returns on the default daemon, and a Pane on the default daemon is pinned to its home, so a restore in another environment cannot pick another daemon.

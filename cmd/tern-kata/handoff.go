@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
@@ -131,7 +133,28 @@ func envValue(environ []string, name string, caseInsensitive bool) string {
 func editorOptions() tern.Options {
 	opts := tern.Options{App: "tern-kata", Version: buildVersion(), Features: []string{tern.FeatureEdit, tern.FeatureUndo}}
 	paneInput(&opts)
+	// The SDK takes an output that is no *os.File only when the caller puts the terminal in raw mode, which paneInput does
+	// whenever there is a terminal.
+	if opts.MakeRaw != nil {
+		opts.Out = paneOut
+	}
 	return opts
+}
+
+// paneOut is the Pane's terminal output. The SDK writes its frames through it, some from its input reader (a frame held back
+// for flow control goes out when Tern acknowledges the last), and the Pane's needs-you card reports take the same lock, so
+// neither ever lands inside the other.
+var paneOut io.Writer = &lockedWriter{w: os.Stdout}
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // editorSurfaceOptions are the Pane's surface options: Tern's sans face, in which machine strings take the mono span token.

@@ -146,6 +146,48 @@ type AttentionState struct {
 
 func (m Model) OnAttention() bool { return m.Page == PageAttention }
 
+// NeedsYou is what the Pane puts on Tern's needs-you card: Issues are the uids of the Attention Page's Issues that wait on a
+// person, Line the card's one line. No Issues means no card.
+type NeedsYou struct {
+	Issues []string
+	Line   string
+}
+
+// NeedsYou is the card for the Attention Page's Issues: Stuck, Needs a human and the requests held for the Inbox address, which
+// include every held or failed run the worker reports to its Issue's owner. Needs review waits on nobody in particular and makes
+// no card. The line names the Issue updated last: its ref and the first line of its first reason's message, or its title when
+// that reason carries none, after the count when there are several. ok is false until a read of the Page has answered, so a
+// card shown before stays as it is.
+func (m Model) NeedsYou() (needs NeedsYou, ok bool) {
+	if !m.Attention.Loaded {
+		return NeedsYou{}, false
+	}
+	var newest *AttentionRequest
+	for i := range m.Attention.Requests {
+		request := &m.Attention.Requests[i]
+		if request.Group == AttentionNeedsReview {
+			continue
+		}
+		needs.Issues = append(needs.Issues, request.IssueUID)
+		if newest == nil || request.Updated.After(newest.Updated) {
+			newest = request
+		}
+	}
+	if newest == nil {
+		return needs, true
+	}
+	needs.Line = newest.QualifiedID() + " " + newest.Title
+	if len(newest.Reasons) > 0 {
+		if why := firstLine(newest.Reasons[0].Message); why != "" {
+			needs.Line = newest.QualifiedID() + ": " + why
+		}
+	}
+	if n := len(needs.Issues); n > 1 {
+		needs.Line = Count(n, "Issue", "") + " need you. Newest, " + needs.Line
+	}
+	return needs, true
+}
+
 // InboxAddress is the address whose requests the Page reads: KATA_INBOX_USER when it is not blank, else the Pane's actor, checked
 // by kata's recipient rules. The error names why it is refused.
 func (m Model) InboxAddress() (string, error) {

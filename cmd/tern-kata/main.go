@@ -19,6 +19,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/progress"
 	"github.com/Dangerboi/tern-kata/internal/resume"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
@@ -236,6 +237,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		return err
 	}
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
+	term.cards = progress.NewCardReporter(paneOut, needsCardID, needsCardKind, needsCardTitle)
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
@@ -318,6 +320,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 					return err
 				}
 			}
+			term.ShowNeeds(state.Model)
 			for _, op := range out.Ops {
 				if err := term.surface.Send(op); err != nil {
 					return err
