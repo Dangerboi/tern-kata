@@ -60,8 +60,16 @@ Tern draws `kata://` links as plain text, so agents write `https://kata.invalid/
 
 ### How do I update tern-kata?
 
-Run **Update tern-kata** from the palette, or `tern-kata update` on the session host. Both swap in the latest release's binary, bring this machine's window plugin along and give a supervised Worker an idle stop; the palette command also reinstalls the plugin on the machine showing the Tern window. See [Updating](../../README.md#updating).
+Run **Update tern-kata** from the palette, or `tern-kata update` on the session host. Both swap in the latest release's binary, bring this machine's window plugin along and give a supervised Worker an idle stop; the palette command also reinstalls the plugin on the machine showing the Tern window. See [Updating](updating.md).
 
 ### Can an agent see an Attachment I added on another machine?
 
 Yes. Attachments are stored by kata in Docbank, not on your machine, so any agent that can reach the daemon can download one with `kata docbank attachments get`. Only an old key (`tern-kata.attachment.<name>`, or from 0.3 `attachment.<name>`, holding `{host, path}`) still names a host and path; `tern-kata migrate-attachments` moves those. See [Attachments](attachments.md).
+
+### The Pane cannot find my local kata daemon, and its storage is PostgreSQL. Why?
+
+Check the storage DSN. When it uses routing options (the `host`, `port`, `dbname`, `service` or `servicefile` query options, or `PG*` environment variables filling in missing parts), discovery fails because the lean kata client cannot resolve them. Set `KATA_SERVER` to the address `kata daemon locate` prints.
+
+### How do I point the Pane at a Unix socket?
+
+`KATA_SERVER=unix:///abs/path`, or `[server].url` in `.kata.local.toml`, selects that Unix socket, and `KATA_AUTH_TOKEN_FILE` works with it. A socket that does not exist fails the connection: the Pane neither falls back to another daemon nor starts one.

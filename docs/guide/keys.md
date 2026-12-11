@@ -1,0 +1,174 @@
+# Keys
+
+Every key of the Pane, grouped as the help sheet groups them. `?` in the Pane opens the same list for the Page you are on, and `?` or `Esc` closes it.
+
+Emacs keys also work: `Ctrl+N`, `Ctrl+P`, `Ctrl+V`, `Alt+V`, `Ctrl+Alt+<` and `Ctrl+Alt+>`. Keys tern-kata shares with `kata tui` are listed in [Compared with `kata tui`](kata-tui.md).
+
+## In the Tern window
+
+| Key | Does |
+|---|---|
+| `F9` | Open tern-kata (also **Open tern-kata** in the palette) |
+| `Shift+F9` | Go to the agent that most recently began waiting for you |
+
+## Everywhere
+
+| Key | Does |
+|---|---|
+| `?` | Show help |
+| `Q` | Quit, asking first |
+| `Ctrl+C` | Quit now |
+| `Esc` | Open the Menu, or end the search |
+| `Shift+L` | Switch the layout, on the Issues Page and the Board |
+| `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention |
+| `Shift+T` | Attention Page |
+| `Shift+P` | Menu at the list of Projects |
+| `Shift+I` | Inbox |
+| `Shift+C` | Credentials Page |
+| `Shift+D` | Daemons Page |
+| `Shift+K` | Config Page |
+| `Shift+F` | Federation Page |
+
+The four Lettered Pages (`Shift+C`, `Shift+D`, `Shift+K`, `Shift+F`) are described in [Pages and the Board](pages-and-board.md#lettered-pages).
+
+## Issue list
+
+| Key | Does |
+|---|---|
+| `J`/`K` or `↓`/`↑` | Move down or up |
+| `PgDn`/`PgUp` | Move a page |
+| `G` or `Home` | First Issue |
+| `Shift+G` or `End` | Last Issue |
+| `Enter` | Open the detail |
+| `Space` | Expand or collapse |
+| `→`/`←` | Expand or collapse the Issue |
+| `Shift+E` | Expand or collapse all |
+| `N` | New Issue |
+| `V` | Switch between flat and nested |
+| `X` | Close the Issue |
+| `R` | Reopen the Issue |
+| `O` | Switch the graph order |
+| `W` | Start or go to an agent |
+
+## Search and filters
+
+| Key | Does |
+|---|---|
+| `/` | Search Issues |
+| `Ctrl+T` | Switch search between words and meaning |
+| `S` | Cycle the status filter |
+| `F` | Filter Issues |
+| `C` | Clear the filters |
+| `Ctrl+R` | Reset the filter form |
+| `Ctrl+D` | Save the filters as the Project's default |
+
+## Issue detail
+
+| Key | Does |
+|---|---|
+| `Tab`/`Shift+Tab` | Next or previous tab (Comments, Events, Links, Attachments) |
+| `Enter` | Open the linked Issue, job or attachment |
+| `Esc` or `←` | Go back |
+| `E` | Edit the body |
+| `C` | New comment |
+| `Shift+R` | Reply to the comment |
+| `]`/`[` | Next or previous comment link |
+| `P` | Set the parent |
+| `Shift+N` | New child |
+| `+`/`-` | Add or remove a label |
+| `!` | Set the priority |
+| `A`/`Shift+A` | Assign or clear the owner |
+| `T` | Assign to yourself for a time |
+| `D` | Set the dates |
+| `Shift+O` | Set the recurrence |
+| `B`/`L` | Add a blocking or related link |
+| `@` | Attach a file |
+| `Shift+U` | Unlink an attachment by name |
+| `M` | Ask the agent to answer |
+| `Shift+S` | Message the Issue's agents |
+| `Shift+J` | New job on the Issue |
+| `Shift+M` | Move to another Project |
+| `Shift+X` | Delete the Issue |
+| `U` | Undo the last change |
+
+In the Children table, `J`/`K` move between children, `↑`/`↓` scroll the detail and `Enter` opens a child.
+
+## Cards
+
+| Key | Does |
+|---|---|
+| `Ctrl+O` | Save or apply |
+| `Esc` | Cancel |
+| `Tab`/`Shift+Tab` | Change field |
+| `Ctrl+E` | Open the text in your editor |
+| `Ctrl+R` | Cycle the reply kind (reply, confirm, refute, supersede) |
+| `Ctrl+F` | Send the reply anyway |
+
+## Board (`5` or `B`)
+
+| Key | Does |
+|---|---|
+| `J`/`K` or `↓`/`↑` | Next or previous card |
+| `→`/`←` | Next or previous column |
+| `>`/`<` | Move the card to the next or previous column |
+| `^` | Select the parent's card |
+| `Enter` | Open the column |
+| `Esc` or `Backspace` | Back to the Board or the Menu |
+| `B` | Back to the Issues Page |
+
+## Jobs (`2`)
+
+| Key | Does |
+|---|---|
+| `J`/`K`, `G`/`Shift+G` | Move through the jobs |
+| `Enter` or `Tab` | Inspect the job |
+| `Esc` or `Tab` | Back to the job list |
+| `N`/`E` | New job, edit the job |
+| `P` | Pause or resume the job |
+| `X` | Archive or restore the job |
+| `A` | Show or hide archived jobs |
+| `R` | Show the job's runs |
+| `Shift+R` | Run the job now |
+| `Shift+W` | Set up this machine's worker |
+| `/` | Search jobs |
+| `Ctrl+R` | Read the jobs again |
+
+## Runs (`3`)
+
+| Key | Does |
+|---|---|
+| `J`/`K`, `G`/`Shift+G` | Move through the runs |
+| `Enter` or `Tab` | Show the run's detail |
+| `I` | Open the run's Issue |
+| `O` | Open the run's session |
+| `U` | Resume the held run |
+| `Shift+A` | Abandon or cancel the run |
+| `Shift+X` | Mark a stale run unknown |
+| `F` | Filter runs to one job |
+| `T` | Cycle the status filter |
+| `N` | Show runs since you last looked |
+| `M` | Read older runs |
+| `/` | Search runs |
+| `Ctrl+R` | Read the runs again |
+
+## Workflows (`4`)
+
+| Key | Does |
+|---|---|
+| `J`/`K` | Move through the workflows |
+| `N`/`E` | New workflow, edit the workflow |
+| `X`/`R` | Archive or restore the workflow |
+| `A` | Show or hide archived workflows |
+| `/` | Search workflows |
+| `Esc` | Close the steps, end the search, or open the Menu |
+
+## Attention (`6`)
+
+| Key | Does |
+|---|---|
+| `J`/`K` | Move through the requests |
+| `Enter` | Open the request's Issue |
+| `C` | Mark the Issue handled |
+| `M` | Message the agent |
+| `R` | Send a quick reply |
+| `Ctrl+R` | Read the requests again |
