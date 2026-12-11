@@ -10,10 +10,10 @@
 #                  killed run leaves one, and nothing else removes them. Only a tmp.* folder of the current user, not a symlink,
 #                  whose own modification time is over 24 h old, and either (a) holds a smoke-owner file whose pid no longer runs
 #                  (or runs with another start time), or (b) holds no smoke-owner but files only smoke runs make: launch.ctl,
-#                  assert-tree.json, app/tern-kata, or tern-kata together with dist/checksums.txt. Before removing a folder it
-#                  stops that folder's kata and Docbank daemons and every process of the user with the folder as an argument
-#                  prefix. It empties the folder with the marker files last, so a folder that cannot be emptied (a warning is
-#                  printed, the sweep goes on) stays recognisable for the next sweep. Needs /proc (Linux); elsewhere it does nothing.
+#                  assert-tree.json, app/tern-kata, or tern-kata together with a failure.* file. A folder holding .git or go.mod
+#                  (a copy of a checkout) is never touched, whatever its markers. Before removing a folder it stops that
+#                  folder's kata and Docbank daemons and every process of the user with the folder as an argument prefix. It empties the folder with the marker files last, so a folder that cannot be emptied (a warning is
+#                  printed, the sweep goes on) stays recognisable, and keeps its old modification time so the next sweep tries it again. Needs /proc (Linux); elsewhere it does nothing.
 # Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
 set -euo pipefail
 
@@ -83,6 +83,7 @@ owner_alive() {
 removable() {
   local marker
   [[ -d $1 && ! -L $1 ]] || return 1
+  [[ ! -e $1/.git && ! -e $1/go.mod ]] || return 1
   if [[ -f $1/smoke-owner && ! -L $1/smoke-owner ]]; then
     ! owner_alive "$1/smoke-owner"
     return
@@ -90,46 +91,57 @@ removable() {
   for marker in launch.ctl assert-tree.json app/tern-kata; do
     [[ -f $1/$marker && ! -L $1/$marker ]] && return 0
   done
-  [[ -f $1/tern-kata && ! -L $1/tern-kata && -f $1/dist/checksums.txt && ! -L $1/dist/checksums.txt ]]
+  [[ -f $1/tern-kata && ! -L $1/tern-kata ]] && compgen -G "$1/failure.*" >/dev/null
 }
 
-# scan_processes: fills proc_pids and proc_args (each " " + the arguments) for the user's processes, with builtins only.
+# scan_processes: fills proc_pids, proc_args (each " " + the arguments) and proc_homes (the KATA_HOME or DOCBANK_HOME of a kata or
+# Docbank daemon, else empty) for the user's processes, with builtins only.
 scan_processes() {
-  local dir argv
-  proc_pids=() proc_args=()
+  local dir argv comm var entry home
+  proc_pids=() proc_args=() proc_homes=()
   for dir in /proc/[0-9]*; do
     [[ -O $dir && ${dir#/proc/} != "$$" && ${dir#/proc/} != "$PPID" ]] || continue
     mapfile -d '' -t argv 2>/dev/null <"$dir/cmdline" || continue
     (( ${#argv[@]} )) || continue
+    home=
+    read -r comm 2>/dev/null <"$dir/comm" || comm=
+    if [[ ( $comm == kata || $comm == docbank ) && " ${argv[*]} " == *" daemon "* ]]; then
+      [[ $comm == kata ]] && var=KATA_HOME= || var=DOCBANK_HOME=
+      mapfile -d '' -t argv_env 2>/dev/null <"$dir/environ" || argv_env=()
+      for entry in "${argv_env[@]}"; do [[ $entry == "$var"* ]] && home=${entry#"$var"}; done
+    fi
     proc_pids+=("${dir#/proc/}")
     proc_args+=(" ${argv[*]}")
+    proc_homes+=("$home")
   done
 }
 
-# stop_processes <folder>: the folder's daemons, then every scanned process with the folder as an argument prefix.
+# stop_processes <folder>: every scanned process with the folder as an argument prefix, and the daemons whose home lies in it.
 stop_processes() {
   local i
-  each_daemon stop_in "$1"
   for i in "${!proc_pids[@]}"; do
-    [[ ${proc_args[i]} == *" $1/"* ]] && kill "${proc_pids[i]}" 2>/dev/null || true
+    if [[ ${proc_args[i]} == *" $1/"* || ${proc_homes[i]} == "$1"/* ]]; then kill "${proc_pids[i]}" 2>/dev/null || true; fi
   done
 }
 
-# empty_folder <folder>: removes everything but the markers, then (nothing else being left) the markers and the folder.
+# empty_folder <folder>: removes everything but the markers, then (nothing else being left) the markers and the folder. A folder
+# it cannot empty gets its old modification time back, so the next sweep finds it old again.
 empty_folder() {
+  local mtime
+  mtime=$(stat -c %Y "$1")
   find "$1" -mindepth 1 -depth \
     -not -path "$1/smoke-owner" -not -path "$1/launch.ctl" -not -path "$1/assert-tree.json" -not -path "$1/tern-kata" \
-    -not -path "$1/app/tern-kata" -not -path "$1/dist/checksums.txt" -delete 2>/dev/null || true
+    -not -path "$1/app/tern-kata" -not -path "$1/failure.*" -delete 2>/dev/null || true
   if [[ -n $(find "$1" -mindepth 1 -not -path "$1/smoke-owner" -not -path "$1/launch.ctl" -not -path "$1/assert-tree.json" \
-    -not -path "$1/tern-kata" -not -path "$1/app" -not -path "$1/app/tern-kata" -not -path "$1/dist" \
-    -not -path "$1/dist/checksums.txt" -print -quit 2>/dev/null) ]]; then
+    -not -path "$1/tern-kata" -not -path "$1/app" -not -path "$1/app/tern-kata" -not -path "$1/failure.*" -print -quit 2>/dev/null) ]]; then
+    touch -d "@$mtime" "$1"
     return 1
   fi
-  rm -rf -- "$1" 2>/dev/null
+  rm -rf -- "$1" 2>/dev/null || { touch -d "@$mtime" "$1" 2>/dev/null; return 1; }
 }
 
 sweep_folders() {
-  local root=${TMPDIR:-/tmp} folder proc_pids proc_args scanned=
+  local root=${TMPDIR:-/tmp} folder proc_pids proc_args proc_homes argv_env scanned=
   root=${root%/}
   while IFS= read -r -d '' folder; do
     removable "$folder" || continue
