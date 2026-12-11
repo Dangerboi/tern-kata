@@ -169,6 +169,7 @@ func TestWatchBinaryFiresWhenImageGoneWithUnchangedFile(t *testing.T) {
 	writeBinary(t, bin, "one")
 	for name, runs := range map[string]bool{"runnable copy": true, "not runnable": false} {
 		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
 		start, err := os.Stat(bin)
 		if err != nil {
 			t.Fatal(err)
@@ -177,6 +178,5 @@ func TestWatchBinaryFiresWhenImageGoneWithUnchangedFile(t *testing.T) {
 		if got := fires(ch, 20*watchTick); got != runs {
 			t.Errorf("%s: fired = %v, want %v", name, got, runs)
 		}
-		cancel()
 	}
 }
