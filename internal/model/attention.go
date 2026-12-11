@@ -195,15 +195,14 @@ func (m Model) NeedsYou() NeedsYou {
 	return needs
 }
 
-// raisedForWaitingAgent says the Issue's request is one this Pane raised for an agent of its own that waits, or for one that
-// stopped waiting whose clear kata has not answered yet, and still holds words of it (its own, or of another Pane's agent seen
-// waiting on the Issue). The request for an agent that exited leaving its Issue open is not left off, as no agent is left to show
-// a card for it; the waiting words it replaces still are, until a read shows the replacement.
+// raisedForWaitingAgent says the Issue's request holds words this Pane wrote for an agent of its own: words of a raise or clear
+// kata has not answered yet (agentWrite), or of the raise it keeps for an agent that waits (its own words, or another Pane's
+// agent's seen waiting on the Issue). The request for an agent that exited leaving its Issue open is not left off once the writes
+// are answered, as no agent is left to show a card for it; the waiting words it replaces still are, until a read shows the
+// replacement.
 func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
 	words := request.Slot.Message
-	if slices.ContainsFunc(m.agentClearing, func(r RaisedAttention) bool {
-		return r.UID == request.IssueUID && slices.Contains(r.messages(), words)
-	}) {
+	if slices.ContainsFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == request.IssueUID && slices.Contains(w.Words, words) }) {
 		return true
 	}
 	i := m.raisedIndex(request.IssueUID)
@@ -214,17 +213,22 @@ func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
 	return slices.Contains(r.messages(), words) && !(r.Exited && words == r.Message)
 }
 
-// withoutRaisedRow takes the Issue whose request still holds words of r off the Attention Page, as a successful clear does there.
-func (m Model) withoutRaisedRow(r RaisedAttention) Model {
+// withoutStaleRow takes uid off the Attention Page when its request holds one of words that no raise this Pane keeps holds (an
+// exited agent's request is kept, and so are words a raise still carries), as a successful clear does there.
+func (m Model) withoutStaleRow(uid string, words []string) Model {
+	kept := func(message string) bool {
+		r := m.raisedIndex(uid)
+		return r >= 0 && slices.Contains(m.AgentAttention[r].messages(), message)
+	}
 	i := slices.IndexFunc(m.Attention.Requests, func(q AttentionRequest) bool {
-		return q.IssueUID == r.UID && slices.Contains(r.messages(), q.Slot.Message)
+		return q.IssueUID == uid && slices.Contains(words, q.Slot.Message) && !kept(q.Slot.Message)
 	})
 	if i < 0 {
 		return m
 	}
 	row := max(m.attentionIndex(), 0)
 	m.Attention.Requests = slices.Delete(slices.Clone(m.Attention.Requests), i, i+1)
-	if m.Attention.Selected == r.UID {
+	if m.Attention.Selected == uid {
 		m.Attention.Selected = ""
 	}
 	return m.settleAttentionSelection(row)
