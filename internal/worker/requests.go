@@ -79,7 +79,8 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn ti
 	w.dropStaleWaiting(ps, reqs)
 	w.loadHandled(ps)
 	now := w.clock.Now()
-	changed, fast, slow := false, false, false
+	changed, fast := false, false
+	var slowIn time.Duration
 	for uid, expires := range ps.handled {
 		if now.After(expires) {
 			delete(ps.handled, uid)
@@ -103,7 +104,9 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn ti
 			var waitsOnWorkflow bool
 			finished, waitsOnWorkflow = w.answerRunRequest(ctx, ps, req)
 			if !finished && waitsOnWorkflow {
-				slow = true
+				if due := w.waitDue(ps, req.UID).Sub(now); slowIn == 0 || due < slowIn {
+					slowIn = max(due, time.Millisecond)
+				}
 				continue
 			}
 		case "cancel":
@@ -117,7 +120,7 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn ti
 		if finished {
 			ps.handled[req.UID] = req.ExpiresAt
 			w.mu.Lock()
-			delete(ps.waitingLogged, req.UID)
+			delete(ps.waitingUntil, req.UID)
 			w.mu.Unlock()
 			changed = true
 		} else {
@@ -130,8 +133,8 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn ti
 	switch {
 	case fast:
 		return requestsRetry
-	case slow:
-		return requestsEvery // each try lists the jobs and reads their workflows: a wait for kata to answer is not retried every 5 s
+	case slowIn > 0:
+		return slowIn // the earliest of the waits for kata to answer, each of which lists the jobs and reads the workflows again
 	}
 	return 0
 }
@@ -141,9 +144,9 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn ti
 func (w *Worker) dropStaleWaiting(ps *projectState, reqs []CronRequest) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for uid := range ps.waitingLogged {
+	for uid := range ps.waitingUntil {
 		if !slices.ContainsFunc(reqs, func(r CronRequest) bool { return r.UID == uid }) {
-			delete(ps.waitingLogged, uid)
+			delete(ps.waitingUntil, uid)
 		}
 	}
 }
@@ -156,23 +159,30 @@ func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req Cro
 	if w.projectPaused(ps) != "" {
 		return false, false // every requested run waits out the Project's pause (ADR-0023), without reading the jobs again
 	}
+	if w.waitDue(ps, req.UID).After(w.clock.Now()) {
+		return false, true // waiting for kata to answer: not tried again before its time, whatever other requests need
+	}
 	job, ok := w.requestedJob(ps, req)
 	if !ok {
 		if err := w.refreshJobs(ctx, ps); err != nil {
-			return false, false
+			if ctx.Err() != nil {
+				return false, false
+			}
+			w.waitForKata(ps, req, "kata's jobs could not be listed: "+err.Error())
+			return false, true
 		}
 		if w.projectPaused(ps) != "" { // the listing this request made is what found the pause
 			return false, false
 		}
 		if job, ok = w.requestedJob(ps, req); !ok {
-			if ctx.Err() != nil {
-				return false, false // a stop cut the reads short: what they set aside says nothing
+			if ctx.Err() != nil { // a backstop: a stop that cut a read short is a read that may pass, but any other error it left says nothing
+				return false, false
 			}
 			if u, found := w.unsupportedStepJob(ps, req); found {
 				return w.reportUnsupportedRequest(ps, u, req), false
 			}
 			if w.workflowUnread(ps, req) {
-				w.logWaitingForWorkflow(ps, req)
+				w.waitForKata(ps, req, "its workflow could not be read")
 				return false, true // the job is set aside only for now: its workflow is read again on a later poll
 			}
 			return w.refuseRequest(ps, req, "the job is not enabled, is set aside or changed after it was asked for"), false
@@ -231,17 +241,24 @@ func (w *Worker) workflowUnread(ps *projectState, req CronRequest) bool {
 	return slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == req.JobUID && n.Unread })
 }
 
-// logWaitingForWorkflow says once per request that it waits for its job's workflow to be readable.
-func (w *Worker) logWaitingForWorkflow(ps *projectState, req CronRequest) {
+// waitDue is when a request waiting for kata to answer is tried next; zero for one that is not waiting.
+func (w *Worker) waitDue(ps *projectState, uid string) time.Time {
 	w.mu.Lock()
-	_, said := ps.waitingLogged[req.UID]
-	if ps.waitingLogged == nil {
-		ps.waitingLogged = map[string]struct{}{}
+	defer w.mu.Unlock()
+	return ps.waitingUntil[uid]
+}
+
+// waitForKata sets a request to be tried again at the normal poll interval, and says once why it waits.
+func (w *Worker) waitForKata(ps *projectState, req CronRequest, why string) {
+	w.mu.Lock()
+	_, said := ps.waitingUntil[req.UID]
+	if ps.waitingUntil == nil {
+		ps.waitingUntil = map[string]time.Time{}
 	}
-	ps.waitingLogged[req.UID] = struct{}{}
+	ps.waitingUntil[req.UID] = w.clock.Now().Add(requestsEvery)
 	w.mu.Unlock()
 	if !said {
-		w.opt.Log("Project %s: run request %s for job %s waits: its workflow could not be read, and is read again on a later poll", ps.cfg.Name, req.UID, req.JobUID)
+		w.opt.Log("Project %s: run request %s for job %s waits: %s, and is tried again every %s", ps.cfg.Name, req.UID, req.JobUID, why, requestsEvery)
 	}
 }
 

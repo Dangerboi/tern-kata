@@ -93,7 +93,7 @@ func TestAKataCancelRequestIsAnsweredWhileTheWorkerDrainsButARunRequestIsNot(t *
 
 // unknownKindJob is a job whose workflow reads back with a step kind this worker does not know (a newer kata's). This kata
 // refuses to store one, so the workflow's read is rewritten.
-func unknownKindJob(h *harness, t *testing.T, unavailable *atomic.Bool, reads *atomic.Int32, hold ...func(*http.Request)) cronjob.Job {
+func unknownKindJob(h *harness, t *testing.T, unavailable *atomic.Bool, reads *atomic.Int32, hold ...func(http.ResponseWriter, *http.Request)) cronjob.Job {
 	wf := h.kata.CreateWorkflow(t, h.proj, "odd", workertest.Step{Key: "a", Prompt: "Do it."})
 	t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
 		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/workflows/"+wf.UID)
@@ -101,7 +101,7 @@ func unknownKindJob(h *harness, t *testing.T, unavailable *atomic.Bool, reads *a
 		if unavailable != nil && unavailable.Load() {
 			reads.Add(1)
 			if len(hold) > 0 {
-				hold[0](r) // answers nothing until the read is aborted
+				hold[0](w, r)
 				return
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -114,7 +114,7 @@ func unknownKindJob(h *harness, t *testing.T, unavailable *atomic.Bool, reads *a
 		w.WriteHeader(rec.Code)
 		_, _ = io.WriteString(w, body)
 	}))
-	return h.kata.CreateJob(t, h.proj, workertest.Job{Name: "odd job", Workflow: wf.UID, Checkout: "repo", Trigger: interval(86400)})
+	return h.kata.CreateJob(t, h.proj, workertest.Job{Name: "odd job", Workflow: wf.UID, Checkout: "repo"})
 }
 
 // requestRuns is the runs of job bound to the run request id.
@@ -320,7 +320,13 @@ func TestARunRequestCutShortByAStopIsAnsweredByTheNextWorker(t *testing.T) {
 	var blocking atomic.Bool
 	var reads atomic.Int32
 	entered := make(chan struct{}, 1)
-	job := unknownKindJob(h, t, &blocking, &reads, func(r *http.Request) {
+	job := unknownKindJob(h, t, &blocking, &reads, func(w http.ResponseWriter, r *http.Request) {
+		// A 200 with the start of a body, then nothing: the stop cuts the body read, which fails with a wrapped
+		// context.Canceled rather than a network error.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"workflow":{"uid":"`)
+		w.(http.Flusher).Flush()
 		select {
 		case entered <- struct{}{}:
 		default:
@@ -382,4 +388,95 @@ func TestARunRequestWaitingOnAnUnreadWorkflowIsPolledAtTheNormalInterval(t *test
 	}
 	h.clock.Advance(25 * time.Second)
 	h.eventually("the poll after 30 seconds", func() bool { return polls.Load() > before })
+}
+
+// A request waiting on an unread workflow is tried every 30 seconds whatever another request needs: the 5 second retry of a
+// request that must wait for a slot does not pull it back to a relist.
+func TestAnUnreadWorkflowRequestKeepsItsOwnIntervalBesideARequestRetriedEvery5Seconds(t *testing.T) {
+	h := newHarness(t, "--stub-hang")
+	h.capacity("1")
+	running := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "busy", Prompt: "Do it.", Checkout: "repo", Overlap: "allow"})
+	other := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "other", Prompt: "Do it.", Checkout: "repo"})
+	var failing atomic.Bool
+	var reads atomic.Int32
+	failing.Store(true)
+	odd := unknownKindJob(h, t, &failing, &reads)
+	polls := countGets(h, "/cron/requests")
+	var log logLines
+	r := h.start(worker.Hooks{}, func(o *worker.Options) { o.Log = log.add })
+	h.admitting(r)
+	h.eventually("the stream to open", func() bool { return h.status(r).Following })
+	h.startedRun(r, running) // the one slot is taken
+	h.kata.RequestRun(t, h.proj, other)
+	h.kata.RequestRun(t, h.proj, odd)
+	h.eventually("the unreadable workflow request to wait", func() bool { return log.count("waits: its workflow could not be read") == 1 })
+	h.clock.Advance(31 * time.Second)
+	h.eventually("a poll the clock brings", func() bool { return polls.Load() >= 3 })
+	time.Sleep(300 * time.Millisecond) // a bound: the events of the requests have been seen by now
+	baseline := reads.Load()
+	polled := polls.Load()
+	for range 4 { // 24 seconds, each step a retry of the request that waits for the slot
+		before := polls.Load()
+		h.clock.Advance(6 * time.Second)
+		waitReal(t, "the retry poll", func() bool { return polls.Load() > before })
+	}
+	if polls.Load() < polled+4 {
+		t.Fatal("the request that waits for a slot was not retried every 5 seconds")
+	}
+	if n := reads.Load(); n != baseline {
+		t.Fatalf("the unreadable workflow was read %d more times within 30 seconds", n-baseline)
+	}
+	h.clock.Advance(7 * time.Second)
+	waitReal(t, "its own retry after 30 seconds", func() bool { return reads.Load() > baseline })
+}
+
+// waitReal polls cond in real time, without moving the manual clock.
+func waitReal(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// kata failing to list the jobs for a request is waited out at the 30 second interval too.
+func TestARunRequestWhoseJobListingFailsIsTriedEvery30Seconds(t *testing.T) {
+	h := newHarness(t)
+	job := unknownKindJob(h, t, nil, nil)
+	var failing atomic.Bool
+	var listings atomic.Int32
+	h.t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/jobs")
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if failing.Load() {
+			listings.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+	polls := countGets(h, "/cron/requests")
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the stream to open", func() bool { return h.status(r).Following })
+	failing.Store(true)
+	id := h.kata.RequestRun(t, h.proj, job)
+	h.eventually("the request's listing to fail", func() bool { return listings.Load() >= 1 })
+	time.Sleep(300 * time.Millisecond) // a bound: the events of the request have been seen by now
+	baseline := polls.Load()
+	for range 4 {
+		h.clock.Advance(6 * time.Second)
+		time.Sleep(100 * time.Millisecond) // a bound for a 5 second retry, were there one, to poll
+	}
+	// The Project loop retries a failed listing on its own backoff; the request is what the poll counts.
+	if n := polls.Load(); n != baseline {
+		t.Fatalf("the requests were polled %d more times within 30 seconds of a failed listing", n-baseline)
+	}
+	failing.Store(false)
+	h.clock.Advance(7 * time.Second)
+	h.eventually("the request to be answered once kata lists the jobs", func() bool {
+		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
 }
