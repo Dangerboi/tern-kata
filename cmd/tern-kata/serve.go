@@ -42,6 +42,9 @@ const serveUsage = `usage: tern-kata serve [--endpoint-file <path>] [--as <actor
 
 Runs tern-kata's Pane for a client that is not Tern (the Herdr mod), over a websocket on 127.0.0.1. One serve runs per
 endpoint file; the default is ~/.cache/tern-kata/serve.json.
+
+Serve stops when the tern-kata binary it was started from is replaced by another that runs (an update or a reinstall), so
+the client starts the new one; the Panes it ran end and lose what they held in memory.
 `
 
 // serveHelloTimeout is how long the Pane waits for its client's hello reply. Tern answers over a pty within the SDK's default
@@ -105,7 +108,9 @@ func serveArgs(args []string) (endpointFile string, help bool, rest []string, er
 }
 
 // runServe runs serve until ctx ends: it refuses a command line serve cannot run (a usageError), and fails when another serve
-// holds the endpoint file. It returns once every Pane it ran has closed.
+// holds the endpoint file. It also ends, as a stop signal does (every Pane cut with no message, the endpoint file removed, a
+// nil return), when the binary it was started from is replaced by another file that runs, so a client starts the new one. It
+// returns once every Pane it ran has closed.
 func runServe(ctx context.Context, args []string, out io.Writer) error {
 	endpointFile, help, rest, err := serveArgs(args)
 	if err != nil {
@@ -146,6 +151,26 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer filelock.Unlock(lock)
+	// Each Pane ends with ctx, which ends below too when Serve fails on its own, so the wait cannot outlast the listener.
+	ctx, stopPanes := context.WithCancel(ctx)
+	defer stopPanes()
+	// The watch starts before serve listens, and takes the file at the path then as the one serve runs. On Linux an unlinked
+	// running image also counts, so a replacement between exec and this point is seen; elsewhere it is not.
+	if binary, err := serveBinary(); err != nil {
+		fmt.Fprintf(out, "tern-kata serve: not watching for a replaced binary: %v\n", err)
+	} else if start, err := os.Stat(binary); err != nil {
+		fmt.Fprintf(out, "tern-kata serve: not watching %s for a replacement: %v\n", binary, err)
+	} else {
+		replaced := watchBinary(ctx, binary, start, serveImageGone, serveWatchEvery, serveProbe)
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-replaced:
+				fmt.Fprintf(out, "tern-kata serve: %s was replaced; stopping so clients start the new one\n", binary)
+				stopPanes()
+			}
+		}()
+	}
 	var listen net.ListenConfig
 	listener, err := listen.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -172,9 +197,6 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 		listener.Close()
 		return err
 	}
-	// Each Pane ends with ctx, which ends below too when Serve fails on its own, so the wait cannot outlast the listener.
-	ctx, stopPanes := context.WithCancel(ctx)
-	defer stopPanes()
 	var panes serveTracker
 	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: websocket.Server{
 		Handshake: func(_ *websocket.Config, r *http.Request) error {
