@@ -181,6 +181,8 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 		}
 	}
 	m.Attention = AttentionState{reads: m.Attention.reads.Discarded()}
+	// The writes out on agents' requests went to the old daemon: their answers must not drop the new daemon's reads.
+	m.agentWrites = nil
 	m.AgentClose = m.AgentClose.forDaemon()
 	m = clearCredentials(clearFederation(m))
 	m.IssueScoped, m.VerifiedSenders, m.accountAnswered, m.accountReads = false, false, false, m.accountReads.Discarded()
