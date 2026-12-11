@@ -6,7 +6,11 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 source "$repo/smoke/ctl.sh"
 tern_at_least 0.9.39 || { echo "smoke needs Tern 0.9.39 or newer" >&2; exit 1; }
 # Before anything else, a run that is not a shard stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh).
-[[ -n ${SMOKE_SHARD:-} ]] || "$repo/smoke/daemons.sh" sweep
+# It then removes the day-old folders of failed or killed runs whose owner has exited (a recent failure's folder stays).
+if [[ -z ${SMOKE_SHARD:-} ]]; then
+  "$repo/smoke/daemons.sh" sweep
+  "$repo/smoke/daemons.sh" sweep-folders
+fi
 
 # The scripts that run beside the steps, each given the binary.
 extra_scripts=(plugin.sh supervision.sh release-check.sh)

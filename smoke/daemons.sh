@@ -6,7 +6,13 @@
 #   sweep          stops daemons whose mktemp folder is gone or whose owner has exited. A run killed before its cleanup
 #                  (SIGKILL from a command timeout, the OOM killer) leaves those running, and nothing else stops them.
 #                  Daemons of live runs, and daemons whose home is in no mktemp folder (the user's own), are left alone.
-# Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep
+#   sweep-folders  removes smoke folders older than a day whose owner has exited, from ${TMPDIR:-/tmp}: a failed run keeps its
+#                  folder for diagnosis and a killed run leaves one, and nothing else removes them. A smoke folder is a
+#                  mktemp folder (tmp.*) of the current user, not a symlink, holding a regular file smoke-owner,
+#                  launch.ctl, assert-tree.json, tern-kata or app/tern-kata. Its age is its own modification time. Its owner
+#                  has exited when smoke-owner names a pid whose start time differs now; a folder with no readable
+#                  smoke-owner (left by a run from before the file existed) counts as exited once it is a day old.
+# Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
 set -euo pipefail
 
 # start_of <pid>: the process's start time (field 22 of /proc/<pid>/stat), which a reused pid does not share.
@@ -64,7 +70,30 @@ each_daemon() {
 stop_in() { [[ $3 != "$1"/* ]] || kill "$2" 2>/dev/null || true; }
 stop_stale() { ! stale "$2" || kill "$1" 2>/dev/null || true; }
 
-usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep\n' >&2; exit 2; }
+# is_smoke_folder <folder>: a real directory (not a symlink) with one of the markers a run writes.
+is_smoke_folder() {
+  local marker
+  [[ -d $1 && ! -L $1 ]] || return 1
+  for marker in smoke-owner launch.ctl assert-tree.json tern-kata app/tern-kata; do
+    [[ -f $1/$marker && ! -L $1/$marker ]] && return 0
+  done
+  return 1
+}
+
+# sweep_folders: see the header. find keeps to folders directly under the temp folder, owned by the user and a day old.
+sweep_folders() {
+  local root=${TMPDIR:-/tmp} folder pid start
+  root=${root%/}
+  while IFS= read -r -d '' folder; do
+    is_smoke_folder "$folder" || continue
+    if read -r pid start 2>/dev/null <"$folder/smoke-owner" && [[ -n ${start:-} && $(start_of "$pid" || true) == "$start" ]]; then
+      continue
+    fi
+    rm -rf -- "$folder"
+  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
+}
+
+usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders\n' >&2; exit 2; }
 [[ -d /proc ]] || exit 0
 case ${1:-} in
   own | stop)
@@ -80,5 +109,6 @@ case ${1:-} in
     fi
     ;;
   sweep) each_daemon stop_stale ;;
+  sweep-folders) sweep_folders ;;
   *) usage ;;
 esac
