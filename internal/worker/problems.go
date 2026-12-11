@@ -30,6 +30,8 @@ type JobNote struct {
 	// NoReport is set for a job set aside because of the daemon's execution policy: kata would refuse an unsupported
 	// report for it with the same 403, so none is sent.
 	NoReport bool
+	// Unread is set when the job is set aside only because kata or the network did not give its workflow, which may pass.
+	Unread bool
 	// Policy is set when the cause is the daemon's execution policy or kata's refusal under it.
 	Policy bool
 	// Fix is what to do about it when that is not the usual edit of the job or worker.toml.
@@ -216,8 +218,8 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 		}
 		note := JobNote{UID: job.UID, Name: job.Name}
 		wf, wfErr := workflows[job.Definition.Action.WorkflowUID], workflowErrs[job.Definition.Action.WorkflowUID]
-		if why, upgrade := jobProblem(cfg, pc, job, wf, wfErr, exec); why != "" {
-			note.Text, note.Upgrade = why, upgrade
+		if why, upgrade, passing := jobProblem(cfg, pc, job, wf, wfErr, exec); why != "" {
+			note.Text, note.Upgrade, note.Unread = why, upgrade, passing
 			note.Policy = executionProblem(exec, job, wf) == why
 			note.NoReport = note.Policy
 			aside = append(aside, note)
@@ -243,73 +245,74 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 
 // jobProblem is why the worker will not run an adapter job as defined, empty when it will: a definition problem of the
 // module, a profile, checkout or secret worker.toml does not map, a timeout or prompt over its bound, or a workflow it
-// does not run (ADR-0008). wf is the job's workflow when it runs one, wfErr why it was not read.
-func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfErr error, exec *ExecutionPolicy) (why string, upgrade bool) {
+// does not run (ADR-0008). wf is the job's workflow when it runs one, wfErr why it was not read; passing says the problem is
+// only that read, which may pass on a later try.
+func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfErr error, exec *ExecutionPolicy) (why string, upgrade, passing bool) {
 	d := job.Definition
 	if why := otherAdapterProblem(job); why != "" {
-		return why, false
+		return why, false, false
 	}
 	if why := executionProblem(exec, job, wf); why != "" {
-		return why, false
+		return why, false, false
 	}
 	if why := job.Problem(); why != "" {
-		return why, false
+		return why, false, false
 	}
 	if d.Action.Kind == cronjob.ActionNotify {
-		return "", false
+		return "", false, false
 	}
 	if len(d.Action.Prompt) > MaxPromptBytes {
-		return fmt.Sprintf("its prompt is over %d KiB", MaxPromptBytes>>10), false
+		return fmt.Sprintf("its prompt is over %d KiB", MaxPromptBytes>>10), false, false
 	}
 	profile := profileOf(d)
 	if _, ok := cfg.Profiles[profile]; !ok || !pc.allowsProfile(profile) {
-		return fmt.Sprintf("it names profile %q, which is not available to Project %s in worker.toml", profile, pc.Name), false
+		return fmt.Sprintf("it names profile %q, which is not available to Project %s in worker.toml", profile, pc.Name), false, false
 	}
 	if key := d.CheckoutKey; key != "" {
 		if _, ok := cfg.Checkouts[key]; !ok || !pc.allowsCheckout(key) {
-			return fmt.Sprintf("it names checkout %q, which is not available to Project %s in worker.toml", key, pc.Name), false
+			return fmt.Sprintf("it names checkout %q, which is not available to Project %s in worker.toml", key, pc.Name), false, false
 		}
 	}
 	wake, why := wakeProblem(job)
 	if why != "" {
-		return why, false
+		return why, false, false
 	}
 	// A wake sends a line naming the prompt file; any other hc attempt carries the prompt as one argument (MaxHCPromptBytes).
 	if wake == "" && cfg.Profiles[profile].isHC() && len(d.Action.Prompt) > MaxHCPromptBytes {
-		return fmt.Sprintf("its prompt is over %d KiB, the most an hc agent takes on its command line", MaxHCPromptBytes>>10), false
+		return fmt.Sprintf("its prompt is over %d KiB, the most an hc agent takes on its command line", MaxHCPromptBytes>>10), false, false
 	}
 	for _, env := range slices.Sorted(maps.Keys(d.SecretRefs)) {
 		name := d.SecretRefs[env]
 		switch _, ok := cfg.Secrets[name]; {
 		case reservedEnvName(env, envname.CaseInsensitive):
-			return fmt.Sprintf("secret %q would set %s, a reserved name", name, env), false
+			return fmt.Sprintf("secret %q would set %s, a reserved name", name, env), false, false
 		case !ok:
-			return fmt.Sprintf("it names secret %q, which is not defined in worker.toml", name), false
+			return fmt.Sprintf("it names secret %q, which is not defined in worker.toml", name), false, false
 		case !pc.allowsSecret(name):
-			return fmt.Sprintf("it names secret %q, which is not available to Project %s in worker.toml", name, pc.Name), true
+			return fmt.Sprintf("it names secret %q, which is not available to Project %s in worker.toml", name, pc.Name), true, false
 		}
 	}
 	timeout := cfg.timeoutFor(d)
 	if timeout > cfg.maxTimeout() {
-		return fmt.Sprintf("it asks for a timeout of %s, over max_timeout %s", timeout, cfg.maxTimeout()), false
+		return fmt.Sprintf("it asks for a timeout of %s, over max_timeout %s", timeout, cfg.maxTimeout()), false, false
 	}
 	if d.Action.WorkflowUID == "" {
-		return "", false
+		return "", false, false
 	}
 	switch {
 	case errors.Is(wfErr, ErrNotFound):
-		return fmt.Sprintf("it runs workflow %s, which kata does not hold", d.Action.WorkflowUID), false
+		return fmt.Sprintf("it runs workflow %s, which kata does not hold", d.Action.WorkflowUID), false, false
 	case wfErr != nil:
-		return "its workflow could not be read: " + wfErr.Error(), false
+		return "its workflow could not be read: " + wfErr.Error(), false, readMayPass(wfErr)
 	case wf == nil:
-		return "", false
+		return "", false, false
 	case wf.Deleted:
-		return fmt.Sprintf("it runs workflow %q, which is archived", wf.Name), false
+		return fmt.Sprintf("it runs workflow %q, which is archived", wf.Name), false, false
 	}
 	if why, upgrade := workflowFit(cfg, pc, *wf, profile); why != "" {
-		return fmt.Sprintf("it runs workflow %q, which the worker does not run: %s", wf.Name, why), upgrade
+		return fmt.Sprintf("it runs workflow %q, which the worker does not run: %s", wf.Name, why), upgrade, false
 	}
-	return "", false
+	return "", false, false
 }
 
 func otherAdapterProblem(job cronjob.Job) string {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -240,7 +241,7 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message string, revision int64) Observation {
 	o := Observation{
 		RunUID: j.RunUID, JobUID: j.JobUID, DefinitionEventUID: j.DefinitionEventUID, OccurrenceKey: j.OccurrenceKey,
-		Executor: j.Executor, Actor: j.Actor, Status: status, Message: message, StartedAt: j.StartedAt, ExpectedRevision: revision,
+		Executor: j.Executor, Actor: j.Actor, Status: status, Message: truncateSummary(message), StartedAt: j.StartedAt, ExpectedRevision: revision,
 	}
 	if j.Issue != nil {
 		o.IssueUID = j.Issue.UID
@@ -1062,6 +1063,13 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 	end := j.Outcome.At
 	obs.EndedAt, obs.InputTokens, obs.OutputTokens = &end, j.Outcome.InputTokens, j.Outcome.OutputTokens
 	stored, err := w.opt.Kata.Observe(ctx, j.ProjectID, obs)
+	if tooLarge(err) {
+		// kata would refuse the same body again, and a run without its end record is reaped later as lost: send the outcome
+		// with its reason and the start of its words only.
+		obs = shortened(obs)
+		w.opt.Log("run %s: kata refused the final observation as too large (%v); sending it with a summary of %d bytes", j.RunUID, err, len(obs.Message))
+		stored, err = w.opt.Kata.Observe(ctx, j.ProjectID, obs)
+	}
 	if !errors.Is(err, ErrConflict) {
 		return stored.Revision, err
 	}
@@ -1069,7 +1077,7 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 	if serr != nil {
 		return 0, err
 	}
-	if current.Status == j.Outcome.Status && current.Summary == j.Outcome.Summary {
+	if current.Status == j.Outcome.Status && current.Summary == obs.Message {
 		return current.Revision, nil
 	}
 	// kata's reap (v0.26) marks a stale running run unknown and keeps its summary; the run is still this worker's to settle,
@@ -1083,6 +1091,28 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 		return 0, &inspectError{fmt.Sprintf("kata changed run %s again while the worker reported it after a reap", j.RunUID)}
 	}
 	return 0, &inspectError{fmt.Sprintf("kata holds this run as %s at revision %d, not at the revision %d this worker last wrote; the final %s observation was not sent over it", current.Status, current.Revision, j.Revision, j.Outcome.Status)}
+}
+
+// shortSummaryBytes is the summary of a final observation sent again after kata refused its size.
+const shortSummaryBytes = 2 << 10
+
+// tooLarge is kata refusing an observation for its size: always a 413, and a 400 only when its message names the size
+// (kata's "document exceeds size limit" for a summary and "run observation exceeds byte limit" for the request).
+func tooLarge(err error) bool {
+	e, ok := errors.AsType[*APIError](err)
+	if !ok {
+		return false
+	}
+	return e.Status == http.StatusRequestEntityTooLarge ||
+		e.Status == http.StatusBadRequest && (strings.Contains(e.Message, "exceeds size limit") || strings.Contains(e.Message, "exceeds byte limit"))
+}
+
+// shortened is obs with a plain short summary: no structured members, no sessions, the message cut where its first lines
+// (the reason) survive.
+func shortened(obs Observation) Observation {
+	obs.V2, obs.Sessions, obs.SessionsIncomplete = nil, nil, false
+	obs.Message = truncateEncoded(obs.Message, shortSummaryBytes)
+	return obs
 }
 
 // sendRunNotice is a run's own notice to the Issue's owner or author: written only into an empty slot, so a request a

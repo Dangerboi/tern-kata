@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -340,6 +341,12 @@ type Hooks struct {
 	// CaptureWriteLimit, when it returns true for a capture file's path, lets that many bytes through before every
 	// further write to it fails.
 	CaptureWriteLimit func(path string) (int, bool)
+	// RequestListing is called with a run request's uid each time the request lists the Project's jobs itself, which the
+	// Project loop's own refreshes do not.
+	RequestListing func(requestUID string)
+	// ProjectWoke is called when a Project loop takes a wake an event left (a job or workflow changed), after it has noted
+	// the time its job list went dirty.
+	ProjectWoke func()
 }
 
 // ErrKilled wraps what a Hooks.AfterSave returned: the worker stops all run work at that point, as a crash would.
@@ -557,10 +564,15 @@ func (s *Store) write(j *Journal, point string) error {
 	if s.killed.Load() {
 		return fmt.Errorf("%w: no save at %s after it", ErrKilled, point) // a crashed worker saves nothing more
 	}
-	raw, err := json.MarshalIndent(j, "", " ")
-	if err != nil {
+	// <, > and & are written as they are: escaped, a summary full of them takes six times the room in the file.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", " ")
+	if err := enc.Encode(j); err != nil {
 		return err
 	}
+	raw := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	if len(raw) > maxJournalBytes {
 		return fmt.Errorf("journal of run %s is %d bytes, over the %d limit", j.RunUID, len(raw), maxJournalBytes)
 	}
@@ -577,7 +589,7 @@ func (s *Store) write(j *Journal, point string) error {
 		}
 		return syncDir(dir)
 	}
-	err = replaceFileSyncing(s.path(j.RunUID), raw, sync)
+	err := replaceFileSyncing(s.path(j.RunUID), raw, sync)
 	if err != nil {
 		return err
 	}

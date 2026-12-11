@@ -41,10 +41,12 @@ const (
 // report is one file of the reports folder. Its name is the report's identity: the file of a report sent long ago still
 // stops the same report being made again.
 type report struct {
-	Version     int         `json:"version"`
-	Kind        string      `json:"kind"`
-	JobUID      string      `json:"job_uid"`
-	JobName     string      `json:"job_name"`
+	Version int    `json:"version"`
+	Kind    string `json:"kind"`
+	JobUID  string `json:"job_uid"`
+	JobName string `json:"job_name"`
+	// Request is set for the report of a run request: kata has the run once it is delivered, and the report is then removed.
+	Request     bool        `json:"request,omitempty"`
 	Observation Observation `json:"observation"`
 	// Checkpoint is a dropped report's job checkpoint after the drop, saved before the checkpoint itself: a restart in
 	// between starts from it rather than dropping the same occurrences again.
@@ -245,18 +247,27 @@ type unsupportedJob struct {
 	code string
 }
 
-// reportUnsupported saves the unsupported report of a job set aside, once per job version, workflow version and
-// reason: a changed cause reports again, a cause already reported does not.
-func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
-	why := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(u.why)
-	name := reportName(reportUnsupported, u.job.UID, u.job.DefinitionEventUID, u.wfEvent, why)
-	now := w.clock.Now().UTC()
-	obs := Observation{
-		RunUID: RunUID(u.job.UID, "unsupported:"+name, now), JobUID: u.job.UID, DefinitionEventUID: u.job.DefinitionEventUID,
-		WorkflowUID: u.workflowUID, WorkflowDefinitionEventUID: u.wfEvent, OccurrenceKey: "unsupported:" + u.job.DefinitionEventUID,
+// unsupportedObservation is the failed run that reports u to kata, for the occurrence it names.
+func (w *Worker) unsupportedObservation(ps *projectState, u unsupportedJob, why, runKey, occurrenceKey string, now time.Time) Observation {
+	return Observation{
+		RunUID: RunUID(u.job.UID, runKey, now), JobUID: u.job.UID, DefinitionEventUID: u.job.DefinitionEventUID,
+		WorkflowUID: u.workflowUID, WorkflowDefinitionEventUID: u.wfEvent, OccurrenceKey: occurrenceKey,
 		Executor: w.opt.Config.Executor, Actor: ps.actor, Status: cronjob.RunFailed,
 		Message: truncate(cronjob.ReasonMessage(u.code, why), maxReportReasonBytes), StartedAt: now, EndedAt: &now,
 	}
+}
+
+func oneLine(s string) string {
+	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
+}
+
+// reportUnsupported saves the unsupported report of a job set aside, once per job version, workflow version and
+// reason: a changed cause reports again, a cause already reported does not.
+func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
+	why := oneLine(u.why)
+	name := reportName(reportUnsupported, u.job.UID, u.job.DefinitionEventUID, u.wfEvent, why)
+	now := w.clock.Now().UTC()
+	obs := w.unsupportedObservation(ps, u, why, "unsupported:"+name, "unsupported:"+u.job.DefinitionEventUID, now)
 	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Observation: obs, CreatedAt: now})
 	switch {
 	case err != nil:
@@ -264,6 +275,26 @@ func (w *Worker) reportUnsupported(ps *projectState, u unsupportedJob) {
 	case added:
 		w.opt.Log("Project %s: job %q is set aside; reporting it to kata as unsupported: %s", ps.cfg.Name, u.job.Name, why)
 	}
+}
+
+// reportUnsupportedRequest saves the failed unsupported_step run a run request for a job set aside is answered with,
+// keyed by the request like the run it asked for, so kata reads the request answered. It reports whether the report is
+// saved (or was).
+func (w *Worker) reportUnsupportedRequest(ps *projectState, u unsupportedJob, req CronRequest) bool {
+	why := oneLine(u.why)
+	name := reportName(reportUnsupported, "request", req.UID)
+	now := w.clock.Now().UTC()
+	obs := w.unsupportedObservation(ps, u, why, "unsupported:"+name, requestKey(req.UID), req.RequestedAt)
+	obs.StartedAt, obs.EndedAt = now, &now
+	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Request: true, Observation: obs, CreatedAt: now})
+	if err != nil {
+		w.opt.Log("Project %s: the unsupported report of run request %s cannot be saved: %v", ps.cfg.Name, req.UID, err)
+		return false
+	}
+	if added {
+		w.opt.Log("Project %s: run request %s for job %q is answered with a failed unsupported_step run: %s", ps.cfg.Name, req.UID, u.job.Name, why)
+	}
+	return true
 }
 
 // dropGroup is the occurrences of one job one plan dropped for one reason: how many, the first and last, and whether
@@ -377,7 +408,8 @@ func (w *Worker) reportsOf(ps *projectState) *reportStore {
 // and listed by `worker status`, and never sent again. Any other failure leaves it pending and ends the pass: kata is
 // most likely out of reach. A done dropped report is removed once its checkpoint is long saved, after the run journals'
 // retention; a done unsupported report is removed once its job is no longer set aside, so a cause that comes back is
-// reported again.
+// reported again, and the one of a run request as soon as kata has it (the run is keyed by the request, so a request answered
+// again after a restart sends the same run).
 func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	store := w.reportsOf(ps)
 	now := w.clock.Now()
@@ -393,7 +425,7 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 		r := &reports[i]
 		switch {
 		case r.State == reportDone && ((r.Kind == reportDropped || r.Kind == reportSkipped) && r.CreatedAt.Before(now.Add(-retentionAge)) ||
-			r.Kind == reportUnsupported && w.causeGone(ps, r.JobUID)):
+			r.Kind == reportUnsupported && (r.Request || w.causeGone(ps, r.JobUID))):
 			if store.remove(*r) == nil {
 				r.State = ""
 			}

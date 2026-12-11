@@ -124,6 +124,9 @@ type projectState struct {
 	// requests this worker answered, loaded from Dirs.Requests by the loop on its first poll (the loop's own).
 	requestKick chan struct{}
 	handled     map[string]time.Time
+	// waitingUntil holds, for each run request waiting for kata to list the jobs or give its job's workflow, when it is tried
+	// next and why; its presence also says the wait was logged.
+	waitingUntil map[string]waitState
 	// dates caches the planning dates of the Issues Issue-date jobs watch (the Project loop's own); datesDirty is set
 	// by the event stream when an Issue changed.
 	dates      map[string]issueDates
@@ -145,7 +148,9 @@ type projectState struct {
 	// listing (guarded by Worker.mu); pauseSaid is the pause text the Project loop last logged (the loop's own).
 	projectPause *ProjectPause
 	passovers    map[string]Passover
-	pauseSaid    string
+	// unsupported is each job set aside as of the last job listing that kata could report as unsupported, by job UID.
+	unsupported map[string]unsupportedJob
+	pauseSaid   string
 	// refusedJobs are the jobs kata answered `cron_execution_not_enabled` for: each is set aside until its definition or
 	// the daemon's execution policy changes (guarded by Worker.mu).
 	refusedJobs map[string]refusedJob

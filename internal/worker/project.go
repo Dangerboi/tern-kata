@@ -150,6 +150,9 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 			select {
 			case <-ps.wake:
 				dirty, dirtyAt, dirtyReads = true, w.clock.Now(), w.jobsReadCount(ps)
+				if hook := w.opt.Hooks.ProjectWoke; hook != nil {
+					hook()
+				}
 			default:
 			}
 			due := nextDefs.IsZero() || !now.Before(nextDefs)
@@ -188,8 +191,8 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 		if w.leaseHeld(ps) && (requestsDue || !now.Before(nextRequests)) {
 			requestsDue = false
 			nextRequests = w.clock.Now().Add(requestsEvery)
-			if again := w.pollRequests(ctx, ps); again {
-				nextRequests = w.clock.Now().Add(requestsRetry)
+			if retry := w.pollRequests(ctx, ps); retry > 0 {
+				nextRequests = w.clock.Now().Add(retry)
 			}
 		}
 		if !nextRequests.IsZero() && w.leaseHeld(ps) {
@@ -209,6 +212,9 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 			return
 		case <-ps.wake:
 			dirty, dirtyAt, dirtyReads = true, w.clock.Now(), w.jobsReadCount(ps)
+			if hook := w.opt.Hooks.ProjectWoke; hook != nil {
+				hook()
+			}
 		case <-ps.kick:
 		case <-ps.issueKick:
 			issueEvent = true
@@ -313,6 +319,10 @@ func (w *Worker) readJobs(ctx context.Context, ps *projectState) error {
 		ps.jobs[j.UID] = j
 	}
 	ps.aside, ps.warnings = aside, warnings
+	ps.unsupported = make(map[string]unsupportedJob, len(unsupported))
+	for _, u := range unsupported {
+		ps.unsupported[u.job.UID] = u
+	}
 	ps.jobsErr = ""
 	return nil
 }
