@@ -103,8 +103,9 @@ func TestResumeArgvOfARestoreIsTheSameArgv(t *testing.T) {
 	abs := func(p string) (string, error) { return p, nil }
 	env := map[string]string{"KATA_HOME": "/h", "KATA_SERVER": "https://k.example", "KATA_AUTHOR": "dana"}
 	first, ok := resumeArgv("/bin/tern-kata", []string{"--issue", "p/1"}, lookupFrom(env), abs)
-	if !ok {
-		t.Fatal("not carried")
+	want := []string{"/bin/tern-kata", "--env", "KATA_HOME=/h", "--env", "KATA_SERVER=https://k.example", "--as", "dana", "--issue", "p/1"}
+	if !ok || !slices.Equal(first, want) {
+		t.Fatalf("first report %q (%v), want %q", first, ok, want)
 	}
 	// The restored Pane applied its --env options to its environment, so it reports the same route.
 	second, ok := resumeArgv("/bin/tern-kata", first[1:], lookupFrom(env), abs)
