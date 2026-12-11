@@ -6,12 +6,12 @@
 #   sweep          stops daemons whose mktemp folder is gone or whose owner has exited. A run killed before its cleanup
 #                  (SIGKILL from a command timeout, the OOM killer) leaves those running, and nothing else stops them.
 #                  Daemons of live runs, and daemons whose home is in no mktemp folder (the user's own), are left alone.
-#   sweep-folders  removes smoke folders older than a day whose owner has exited, from ${TMPDIR:-/tmp}: a failed run keeps its
-#                  folder for diagnosis and a killed run leaves one, and nothing else removes them. A smoke folder is a
-#                  mktemp folder (tmp.*) of the current user, not a symlink, holding a regular file smoke-owner,
-#                  launch.ctl, assert-tree.json, tern-kata or app/tern-kata. Its age is its own modification time. Its owner
-#                  has exited when smoke-owner names a pid whose start time differs now; a folder with no readable
-#                  smoke-owner (left by a run from before the file existed) counts as exited once it is a day old.
+#   sweep-folders  removes smoke folders older than a day from ${TMPDIR:-/tmp}: a failed run keeps its folder for diagnosis and a
+#                  killed run leaves one, and nothing else removes them. Only a tmp.* folder of the current user, not a symlink,
+#                  whose own modification time is over 24 h old, and either (a) holds a smoke-owner file whose pid no longer runs
+#                  (or runs with another start time), or (b) holds no smoke-owner but a file only smoke runs make (launch.ctl,
+#                  assert-tree.json, app/tern-kata). Processes of the user serving from the folder are stopped first. A failed
+#                  removal prints a warning and the sweep goes on. Needs /proc (Linux); elsewhere it does nothing.
 # Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
 set -euo pipefail
 
@@ -70,27 +70,46 @@ each_daemon() {
 stop_in() { [[ $3 != "$1"/* ]] || kill "$2" 2>/dev/null || true; }
 stop_stale() { ! stale "$2" || kill "$1" 2>/dev/null || true; }
 
-# is_smoke_folder <folder>: a real directory (not a symlink) with one of the markers a run writes.
-is_smoke_folder() {
+# owner_alive <file>: smoke-owner names a pid that still runs with the recorded start time.
+owner_alive() {
+  local pid start
+  read -r pid start 2>/dev/null <"$1" || return 1
+  [[ -n ${start:-} && $(start_of "$pid" || true) == "$start" ]]
+}
+
+# removable <folder>: see the header. Only markers a smoke run alone makes count without an owner file.
+removable() {
   local marker
   [[ -d $1 && ! -L $1 ]] || return 1
-  for marker in smoke-owner launch.ctl assert-tree.json tern-kata app/tern-kata; do
+  if [[ -f $1/smoke-owner && ! -L $1/smoke-owner ]]; then
+    ! owner_alive "$1/smoke-owner"
+    return
+  fi
+  for marker in launch.ctl assert-tree.json app/tern-kata; do
     [[ -f $1/$marker && ! -L $1/$marker ]] && return 0
   done
   return 1
 }
 
-# sweep_folders: see the header. find keeps to folders directly under the temp folder, owned by the user and a day old.
+# stop_servers <folder>: stops the user's processes still serving from the folder (a killed run's http.server).
+stop_servers() {
+  local dir args
+  for dir in /proc/[0-9]*; do
+    [[ -O $dir && ${dir#/proc/} != $$ ]] || continue
+    args=$(tr '\0' ' ' 2>/dev/null <"$dir/cmdline") || continue
+    [[ $args == *http.server* && $args == *" $1/"* ]] || continue
+    kill "${dir#/proc/}" 2>/dev/null || true
+  done
+}
+
 sweep_folders() {
-  local root=${TMPDIR:-/tmp} folder pid start
+  local root=${TMPDIR:-/tmp} folder
   root=${root%/}
   while IFS= read -r -d '' folder; do
-    is_smoke_folder "$folder" || continue
-    if read -r pid start 2>/dev/null <"$folder/smoke-owner" && [[ -n ${start:-} && $(start_of "$pid" || true) == "$start" ]]; then
-      continue
-    fi
-    rm -rf -- "$folder"
-  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
+    removable "$folder" || continue
+    stop_servers "$folder"
+    rm -rf -- "$folder" 2>/dev/null || printf 'smoke: could not remove %s\n' "$folder" >&2
+  done < <(find "$root/" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
 }
 
 usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders\n' >&2; exit 2; }

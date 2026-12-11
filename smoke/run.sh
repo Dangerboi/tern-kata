@@ -2,14 +2,24 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+# `flock <lock> run.sh` hands run.sh its lock fd, and every child would inherit it: a daemon or server that outlives a killed run
+# would hold the lock for good. flock itself keeps the lock while run.sh runs, so close every fd above 2 here (not 255, bash's
+# own script fd). Without /proc (macOS) nothing is closed.
+if [[ -d /proc/self/fd ]]; then
+  for inherited_fd in /proc/self/fd/*; do
+    inherited_fd=${inherited_fd##*/}
+    (( inherited_fd > 2 && inherited_fd != 255 )) && eval "exec $inherited_fd>&-" 2>/dev/null || true
+  done
+fi
 # The plugin and the Pane need Tern 0.9.39 or newer (internal/model.MinTern), so the steps assume it.
 source "$repo/smoke/ctl.sh"
 tern_at_least 0.9.39 || { echo "smoke needs Tern 0.9.39 or newer" >&2; exit 1; }
 # Before anything else, a run that is not a shard stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh).
-# It then removes the day-old folders of failed or killed runs whose owner has exited (a recent failure's folder stays).
+# The folders of failed or killed runs go first (a day old, owner exited; a recent failure's folder stays), so the daemon sweep
+# also stops the daemons of a folder that was just removed.
 if [[ -z ${SMOKE_SHARD:-} ]]; then
-  "$repo/smoke/daemons.sh" sweep
   "$repo/smoke/daemons.sh" sweep-folders
+  "$repo/smoke/daemons.sh" sweep
 fi
 
 # The scripts that run beside the steps, each given the binary.
@@ -25,6 +35,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   export CGO_ENABLED=0
   source "$repo/smoke/ctl.sh"
   bin_dir=$(mktemp -d)
+  "$repo/smoke/daemons.sh" own "$bin_dir"
   # The jobs are subshells that wait for a shard or script, so the signal goes to each job's own child; each of those
   # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done.
   stop_jobs() {
@@ -101,6 +112,7 @@ done
 if (( ${#steps[@]} == 0 )); then
   export CGO_ENABLED=0
   bin_dir=$(mktemp -d)
+  "$repo/smoke/daemons.sh" own "$bin_dir"
   trap 'rm -rf "$bin_dir"' EXIT
   if [[ -n ${SMOKE_BIN:-} ]]; then
     cp "$SMOKE_BIN" "$bin_dir/tern-kata"
