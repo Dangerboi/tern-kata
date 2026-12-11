@@ -195,8 +195,8 @@ func TestApplyPaneEnvSetsTheRouteTheGatewayReads(t *testing.T) {
 }
 
 type fakeReporter struct {
-	reported        []string
-	cleared, forced int
+	reported []string
+	forced   int
 }
 
 func (f *fakeReporter) Report(argv []string, cwd string) { f.reported = argv }
