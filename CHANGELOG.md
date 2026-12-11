@@ -24,6 +24,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - A run request for a job with a workflow step kind the worker does not know is answered with a failed run (reason `unsupported_step`) instead of expiring unanswered.
+- A run whose agent text is full of `<`, `>` or `&` no longer overflows kata's size limit when the worker reports it: the summary is cut by the size kata receives, and a final report kata still refuses as too large is sent again with a short summary, so the run ends instead of staying open.
 
 ## [0.23.0] - 2026-12-09
 

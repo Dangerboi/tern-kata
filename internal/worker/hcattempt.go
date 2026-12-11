@@ -823,7 +823,7 @@ func resultOutcome(res hc.Result) (status cronjob.RunStatus, summary string) {
 // settledOutcome is the Outcome and the exit code a result or settlement ends a run's attempt with: the summary cut to
 // size and masked of the run's secrets, the tokens of earlier attempts carried over.
 func (w *Worker) settledOutcome(j *Journal, status cronjob.RunStatus, summary string) (o *Outcome, code int) {
-	o = j.withCarried(&Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes)})
+	o = j.withCarried(&Outcome{Status: status, Summary: truncateSummary(summary)})
 	o.Summary = maskSecrets(o.Summary, w.secretValues(j))
 	if status != cronjob.RunSucceeded {
 		code = 1

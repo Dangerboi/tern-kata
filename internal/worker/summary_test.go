@@ -348,3 +348,31 @@ func TestAnIssueCommentReadsAReasonLineAsItsWordsThenItsDetail(t *testing.T) {
 		t.Fatalf("comment text %q", got)
 	}
 }
+
+func TestASummaryMessageIsCutToTheSizeTheClientEncodes(t *testing.T) {
+	for name, unit := range map[string]string{"angle brackets": "<>&", "quotes": `"\`, "newlines": "\n", "control bytes": "\x01", "line separators": "\u2028", "plain": "é", "invalid bytes": "\xff"} {
+		t.Run(name, func(t *testing.T) {
+			text := strings.Repeat(unit, 100<<10)
+			got := truncateSummary(text)
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(raw) > maxSummaryBytes+2 {
+				t.Fatalf("the %d-byte message encodes to %d bytes, over %d", len(got), len(raw)-2, maxSummaryBytes)
+			}
+			if !utf8.ValidString(got) && utf8.ValidString(text) {
+				t.Fatal("the cut ended inside a character")
+			}
+			if !strings.HasPrefix(text, got) {
+				t.Fatal("the cut is not a prefix of the message")
+			}
+			if len(raw)-2 < maxSummaryBytes-12 {
+				t.Fatalf("the message was cut to %d encoded bytes, well under the %d allowed", len(raw)-2, maxSummaryBytes)
+			}
+		})
+	}
+	if got := truncateSummary("short <b>"); got != "short <b>" {
+		t.Fatalf("a short message came back as %q", got)
+	}
+}

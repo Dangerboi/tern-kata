@@ -192,9 +192,9 @@ func assistantMessage(raw json.RawMessage) (ompMessage, bool) {
 
 func (p *agentParser) final(m ompMessage, text string) {
 	// The run folder's output file keeps the whole message; the result is journalled, so it stays under the summary bound.
-	p.res.FinalText = truncate(text, maxSummaryBytes)
+	p.res.FinalText = truncateSummary(text)
 	p.res.StopReason = m.StopReason
-	p.res.ErrorText = truncate(m.ErrorMessage, maxSummaryBytes)
+	p.res.ErrorText = truncateSummary(m.ErrorMessage)
 	p.res.ErrorStatus = m.ErrorStatus
 }
 
@@ -407,8 +407,41 @@ func BuildPrompt(in PromptInput) (string, error) {
 	return out, nil
 }
 
-// maxSummaryBytes is kata's summary bound, leaving room for the reason kept first.
+// maxSummaryBytes is how large a run's summary message may be as the client sends it (JSON, with <, > and & escaped),
+// leaving room under kata's 64 KiB summary and 96 KiB request bounds for the structured members and the reason kept first.
 const maxSummaryBytes = 60 << 10
+
+// truncateSummary cuts s on a character boundary so that its JSON encoding, as the generated client writes it, takes at
+// most maxSummaryBytes. The cut is made on the text, so it never lands inside an escape.
+func truncateSummary(s string) string { return truncateEncoded(s, maxSummaryBytes) }
+
+func truncateEncoded(s string, n int) string {
+	size := 0
+	for i := 0; i < len(s); {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		size += encodedRuneSize(r, w)
+		if size > n {
+			return s[:i]
+		}
+		i += w
+	}
+	return s
+}
+
+// encodedRuneSize is the bytes encoding/json writes for r, which took w bytes of the text (1 for an invalid byte).
+func encodedRuneSize(r rune, w int) int {
+	switch {
+	case r == '<', r == '>', r == '&', r == '\u2028', r == '\u2029':
+		return 6
+	case r == '"', r == '\\', r == '\n', r == '\r', r == '\t', r == '\b', r == '\f':
+		return 2
+	case r < 0x20:
+		return 6
+	case r == utf8.RuneError && w == 1:
+		return utf8.RuneLen(utf8.RuneError) // written as the replacement character itself
+	}
+	return w
+}
 
 func truncate(s string, n int) string {
 	if len(s) <= n {

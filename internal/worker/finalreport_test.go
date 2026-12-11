@@ -1,7 +1,11 @@
 package worker_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -109,5 +113,31 @@ func TestAFinalObservationIsSentOverAReapOfTheRunningRun(t *testing.T) {
 	h.eventually("the slot to be free", func() bool { return r.w.Status().Projects[0].InUse == 0 })
 	if status, _ := h.runStatus(r, uid); len(status.Inspect) != 0 {
 		t.Fatalf("status %+v: the reaped run was left for inspection", status)
+	}
+}
+
+// A final observation kata refuses as too large must not leave the run without its end: the worker sends the outcome
+// again with a short summary.
+func TestAFinalObservationKataRefusesAsTooLargeIsSentAgainWithAShortSummary(t *testing.T) {
+	h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	remove := h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if len(body) > 20000 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 413, "error": map[string]any{"code": "payload_too_large", "message": "request body too large"}})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	defer remove()
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("the run to end in kata", func() bool { return h.kataRun(uid).Status == "succeeded" })
+	if got := h.kataRun(uid).Summary; got == "" || len(got) > 4<<10 {
+		t.Fatalf("kata holds a %d-byte summary, want a short one", len(got))
 	}
 }

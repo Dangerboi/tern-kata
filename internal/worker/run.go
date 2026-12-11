@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -799,7 +800,7 @@ func classify(j *Journal) *Outcome {
 	if e.TimedOut && j.Workflow == nil { // a workflow's run summary is led by its own finish, not by a step's
 		o.Summary = cronjob.ReasonMessage(cronjob.ReasonTimeout, o.Summary)
 	}
-	o.Summary = truncate(o.Summary, maxSummaryBytes)
+	o.Summary = truncateSummary(o.Summary)
 	return o
 }
 
@@ -1062,6 +1063,12 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 	end := j.Outcome.At
 	obs.EndedAt, obs.InputTokens, obs.OutputTokens = &end, j.Outcome.InputTokens, j.Outcome.OutputTokens
 	stored, err := w.opt.Kata.Observe(ctx, j.ProjectID, obs)
+	if tooLarge(err) {
+		// kata would refuse the same body again, and a run without its end record is reaped later as lost: send the outcome
+		// with its reason and the start of its words only.
+		obs = shortened(obs)
+		stored, err = w.opt.Kata.Observe(ctx, j.ProjectID, obs)
+	}
 	if !errors.Is(err, ErrConflict) {
 		return stored.Revision, err
 	}
@@ -1083,6 +1090,23 @@ func (w *Worker) send(ctx context.Context, j *Journal, it Intent) (int64, error)
 		return 0, &inspectError{fmt.Sprintf("kata changed run %s again while the worker reported it after a reap", j.RunUID)}
 	}
 	return 0, &inspectError{fmt.Sprintf("kata holds this run as %s at revision %d, not at the revision %d this worker last wrote; the final %s observation was not sent over it", current.Status, current.Revision, j.Revision, j.Outcome.Status)}
+}
+
+// shortSummaryBytes is the summary of a final observation sent again after kata refused its size.
+const shortSummaryBytes = 2 << 10
+
+// tooLarge is kata refusing an observation for its size (413) or its content (400).
+func tooLarge(err error) bool {
+	e, ok := errors.AsType[*APIError](err)
+	return ok && (e.Status == http.StatusRequestEntityTooLarge || e.Status == http.StatusBadRequest)
+}
+
+// shortened is obs with a plain short summary: no structured members, no sessions, the message cut where its first lines
+// (the reason) survive.
+func shortened(obs Observation) Observation {
+	obs.V2, obs.Sessions, obs.SessionsIncomplete = nil, nil, false
+	obs.Message = truncateEncoded(obs.Message, shortSummaryBytes)
+	return obs
 }
 
 // sendRunNotice is a run's own notice to the Issue's owner or author: written only into an empty slot, so a request a
@@ -1188,7 +1212,7 @@ func plainText(s string) string {
 // (ADR-0006 "read-back"). The run's identity (ADR-0002) already keeps a restart from preparing the occurrence twice.
 func (w *Worker) notify(ctx context.Context, j *Journal) error {
 	finish := func(status cronjob.RunStatus, summary string) error {
-		return w.finish(j.RunUID, &Outcome{Status: status, Summary: truncate(summary, maxSummaryBytes)})
+		return w.finish(j.RunUID, &Outcome{Status: status, Summary: truncateSummary(summary)})
 	}
 	notice := j.Notify.Resolved
 	if notice == nil {
