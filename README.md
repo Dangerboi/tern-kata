@@ -2,83 +2,62 @@
 
 Browse and edit [kata](https://katatracker.com/) Issues in a native [Tern](https://docs.stencil.so/tern/) Pane.
 
-kata ([source](https://github.com/kenn-io/kata)) is an issue tracker built for coding agents and the people steering them. Agents create, claim, relate and close Issues from its CLI, and people follow the same work in its terminal UI, `kata tui`. By default Issues live in a local SQLite database rather than in your repo, and no hosted service is needed. tern-kata shows that work in a Tern Pane drawn with Tern's own widgets instead of terminal text.
+[Quick start](#quick-start) · [Install](#install) · [Features](#features) · [Keys](docs/guide/keys.md) · [Guides](docs/guide/README.md) · [FAQ](docs/guide/faq.md) · [Changelog](CHANGELOG.md)
 
 
 https://github.com/user-attachments/assets/8f1d84a8-5111-403b-a7a7-9ab37f210fef
 
 
-The same example Project in tern-kata (top) and in `kata tui` (bottom), both running in Tern:
-
 ![tern-kata on the acme-shop Project: the Issues list with coloured priorities and dates, and "Add Apple Pay to checkout" open with its facts panel and a comment thread](docs/images/tern-kata.png)
 
-![kata tui showing the same Project and Issue](docs/images/kata-tui.png)
+## What is kata?
 
-In tern-kata, Issue bodies render as Markdown, priorities and labels show as chips, and rows, tabs and links respond to mouse clicks.
+kata ([source](https://github.com/kenn-io/kata)) is an issue tracker built for coding agents and the people steering them. Agents create, claim, comment on and close Issues from its CLI while they work. A daemon on your machine keeps the Issues in a local SQLite database, so there is no hosted service, and your repo holds only a small `.kata.toml`. People follow the same work in kata's terminal UI, `kata tui`, or its web UI.
 
-## Features
+tern-kata shows that work in a Tern Pane drawn with Tern's own widgets instead of terminal text: Issue bodies render as Markdown, priorities and labels show as chips, rows, tabs and links take mouse clicks, and changes an agent makes show up as they happen. It is most useful when your agents already file and close work in kata; without agents it still works as a keyboard-driven issue tracker.
 
-**Issue list and detail.** A Project's Issues nested under their parents, with priority, status, child counts and age, beside the Issue detail with its Markdown body, properties and tabs (Comments, Events, Links, Attachments). Changes made anywhere, by you or an agent, show up live. Collections (Inbox, Today, Upcoming, Deadlines, All Open, Logbook and every Project), saved views (a Collection with filters, kept by name in the Menu's Views level), search and filters, and editing from the Pane are in [Pages and the Board](docs/guide/pages-and-board.md).
+## Quick start
 
-**Search by meaning.** In the search box, `Ctrl+T` switches from by words to by meaning: inside one Project, `Enter` runs kata's own ranked search with the Status and Label filters and lists the best 50 Issues best first. When kata has no embeddings, the search line says it searched by words, and where the connected daemon would take a turn-on it offers Turn on… (`Ctrl+O`), which opens the card below. The Config Page's Search by meaning row shows the setup for the kata daemon the Pane is connected to, and `S` or `Enter` on it opens a card that asks before anything starts (kata uses your Ollama, or downloads about N MB to the daemon's machine), turns it on through kata's API on `Y`, and follows the download and the indexing with their progress; search stays by words until the kata daemon restarts. See [Pages and the Board](docs/guide/pages-and-board.md#turning-search-by-meaning-on).
+1. Install kata: `brew install kata` on macOS, `curl -fsSL https://katatracker.com/install.sh | bash` on Linux, or `irm https://katatracker.com/install.ps1 | iex` in PowerShell on Windows.
+2. Install tern-kata with the one-liner for your OS in [Install](#install). If your Tern window and your Panes' shells run on different machines, read that section first.
+3. In your repo, run `kata init --with-agents`. It binds the folder to a kata Project by writing `.kata.toml`, and adds committed guidance that tells coding agents in the repo to use kata.
+4. Press `F9`, or run **Open tern-kata** from Tern's palette. The Pane opens in a split on the right, on that Project's Issues. Typing `tern-kata` in a Pane does the same.
+5. Press `N` to create the first Issue, or ask your coding agent to file one: it appears in the list as soon as kata has it.
 
-**Credentials.** `Shift+C` opens the Credentials Page, a Lettered Page (also in the Menu) that lists the daemon's API tokens, refreshes every 30 seconds and returns with `Esc` or `Backspace`; `N` creates a token into a new owner-only file and `X` revokes one after asking. See [Pages and the Board](docs/guide/pages-and-board.md#lettered-pages).
+The keys to start with:
 
-**Daemons.** `Shift+D` opens the Daemons Page, a Lettered Page (also in the Menu) that lists the daemons kata's `config.toml` names in a table (name, endpoint, auth, state); Enter switches this Pane to one, starting a stopped local daemon first as kata tui does, and nothing is written to disk. The top bar names the current daemon and the account the daemon says you are; see [Pages and the Board](docs/guide/pages-and-board.md#lettered-pages).
+| Key | Does |
+|---|---|
+| `J`/`K` or `↓`/`↑` | Move through the list |
+| `Enter` | Open the selected Issue's detail |
+| `Esc` | Go back; from the list, open the Menu (Projects, views, Inbox) |
+| `N` | New Issue |
+| `C` | New comment, in the detail |
+| `X` | Close the Issue |
+| `/` | Search |
+| `1`-`6` | Switch Page: Issues, Jobs, Runs, Workflows, Board, Attention |
+| `?` | Every key of the current Page |
+| `Q` | Quit |
 
-**Config.** `Shift+K` opens the Config Page, a Lettered Page (also in the Menu) that lists tern-kata's config files (`filters.toml`, `views.toml`, `seen.toml`, `worker.toml`, `agent.toml`), the Docbank row (what kata's `[docbank]` section sets up; `S` switches tern-kata 0.10's pinned setup to kata's local Docbank), the Search by meaning row (the status for the kata daemon the Pane is connected to; `Enter` or `S` opens the card that turns it on, and `R` restarts the daemon when the setup waits for it) and kata's own `config.toml`, each as a card with a status word (`ok`, `broken` or `not created`; the loader's own error when it does not load) and a one-line summary, and a path only for a file outside the config folder (the Search by meaning row has no path: it shows only the daemon's answer); `Esc` or `Backspace` returns.
-
-**Federation.** `Shift+F` opens the Federation Page, a Lettered Page (also in the Menu) that lists this daemon's spoke federations with hub, actor, push, pending pushes and last sync, and the words insecure connection, quarantined, reset blocked and claim violations when they apply, shows a Project's detail on Enter, reads again with `R` leaves a federation with `X` (preview, hub revoke, result), and names a spoke with `Shift+N`. `B` browses the Projects of the daemon catalog's hubs, and `N` enrolls a Project in a hub's federation (choose a local Project, a hub and a hub Project, preview, a typed confirmation for adopting, result; a failure after the hub granted it keeps a recovery whose `Shift+R` shows the `kata federation join …` command); see [Pages and the Board](docs/guide/pages-and-board.md#lettered-pages).
-
-**Board.** `5` or `B` shows a Project's Issues as cards in kata's four columns: Open, In progress, Needs attention and Closed (paged by the daemon). `<` and `>` move a card between columns as kata's web Board does (claiming, releasing, reopening, clearing attention signals), and a selected card tags its related cards; following one of another Project switches the Pane to that Project and Esc comes back. See [Pages and the Board](docs/guide/pages-and-board.md).
-
-![The acme-shop Board in kata's four columns, with "Add Apple Pay to checkout" selected and its blocker, parent and related Issue named on its card](docs/images/board.png)
-
-**Jobs and the Job card.** `2` lists a Project's Cron jobs with their state, schedule in words and next run. The Job card makes and edits every kind of job. See [Jobs](docs/guide/jobs.md).
-
-![The Jobs Page with the worker's chip, the Jobs as cards and the selected Job's facts beside them, listing its next runs](docs/images/jobs.png)
-
-![The Job card editing an agent prompt job: Kind, Name, Trigger and Interval with their labels, and the schedule preview with the next three runs](docs/images/job-card.png)
-
-**Runs.** `3` lists a Project's runs newest first, with held runs, steps and output from this machine's worker. See [Runs](docs/guide/runs.md).
-
-![The Runs Page with runs as cards, newest first, each with its status, and the selected run's facts beside them](docs/images/runs.png)
-
-**Workflows.** `4` lists a Project's kata workflows, their steps and the jobs that run them, and edits them in a form. See [Workflows](docs/guide/workflows.md).
-
-![The Workflows Page as a split: the Workflows list, and the selected workflow's steps with their kind, dependencies and retries](docs/images/workflows.png)
-
-**Attention.** `6`, or `Shift+T` from any Page and the Menu, lists the requests kata holds for you, in every Project on the daemon, newest first: who asked, the message, and the comment a request asks you to answer. Enter opens the request's Issue, on the comment it names so `Shift+R` answers it, `C` clears it, and `M` sends a message to the omp agent that raised it, which reaches the agent at once. It reads the Inbox address `KATA_INBOX_USER`, else the actor the Pane writes as. See [Pages and the Board](docs/guide/pages-and-board.md#attention-page).
-
-**The worker.** `tern-kata worker` runs kata's agent prompt jobs and workflows through omp and your shell on your machine and records every run in kata. The plugin starts and supervises it once a `worker.toml` exists. Set it up from the Pane with `Shift+W` on the Jobs Page, which opens the Worker card (set up, serve the Project, edit `worker.toml`, restart or stop the worker, turn supervision off and on; the trust choice comes first), or from a shell with `tern-kata worker init` (optional `--executor`, `--actor`, `--command`, `--model`, `--thinking`), `worker add`, `worker edit`, `worker upgrade` (lists the secrets and command steps an older `worker.toml`'s jobs use) and `worker stop [--now]`. Read the trust note first. See [The worker](docs/guide/worker.md).
-
-**Attachments.** `@` uploads a screenshot, log or any other file to an Issue through kata, which keeps the bytes in [Docbank](https://github.com/kenn-io/docbank); `Enter` on one in the Attachments tab downloads it and opens it when it is an image, video, audio, PDF or text file, and agents use `kata docbank attachments`. `kata docbank setup` sets Docbank up on this machine, or points kata at one someone else runs; kata starts a local Docbank itself when it is needed. See [Attachments](docs/guide/attachments.md).
-
-![The Attachments tab of "Add Apple Pay to checkout" listing a screenshot and a log, each with its kind and size](docs/images/attachments.png)
-
-**Recurring Issues.** `Shift+O` opens the Recurrence card and `tern-kata recur` does the same from a shell. See [Recurring Issues](docs/guide/recur.md).
-
-**Dates card.** `D` sets an Issue's scheduled date and deadline, typed as a date, `today`, `tomorrow`, `+3d` or `+1w`, or with a time in kata's date-time forms. See [Dates](docs/guide/dates.md).
-
-![The Dates card over the Board, with "+1w" typed in Scheduled and the date it resolves to under it](docs/images/dates-card.png)
-
-**Moving an Issue.** `Shift+M` opens the Move card on the selected Issue: pick a Project from a filtered list, preview the move (kata checks it and changes nothing), then move it, guarded on the revision the card opened with. The Issue moves with its open descendants; `O` (Only this Issue) moves it alone. A toast names the Issue in its new Project, and its Open button opens it there. See [Moving an Issue](docs/guide/pages-and-board.md#moving-an-issue).
-
-**Deleting and restoring an Issue.** `Shift+X` opens the Delete card on the selected Issue: type its `project#id` (or `DELETE project#id`, as in kata tui) to confirm, add a reason if you like (kata v0.25 records it on the delete; an older kata gets a `Deleted: <reason>` comment on the Issue), and kata deletes it (soft: it keeps the Issue and its history). `U` right after restores it, and the Menu's "Restore a deleted Issue" brings back an earlier one by short id, `project#id` or ULID, showing who deleted it, when and why (kata v0.24 and newer). See [Deleting and restoring an Issue](docs/guide/pages-and-board.md#deleting-and-restoring-an-issue).
-
-**Agents on an Issue.** `W` on the selected Issue opens the Agent card: it lists the Issue's agents, and `S`, `T` and `G` start an interactive `omp` agent in a split, a tab or the background, in the Issue's checkout. `Shift+S`, `Shift+T` and `Shift+G` start it in the **Issue worktree** instead (a git linked worktree, or an ovnfs checkout when `ovnfs` is on the Pane's PATH), on a branch of its own: the agent merges its branch and closes the Issue, `Shift+W` removes a leftover worktree, and a Team can run its children in worktrees. The **Agent badge** on an Issue's rows, cards and detail shows whether its agent is working, waiting for you, idle or exited. See [Agents](docs/guide/agents.md#agents-on-an-issue) and [Agents in an Issue worktree](docs/guide/agents.md#agents-in-an-issue-worktree).
-
-**kata links.** Links from agents' chat replies open the Issue in tern-kata. See [Agents](docs/guide/agents.md).
-
-**kata tui's keys.** `U` undoes the last change the Pane made (up to 20), `Q` asks "Quit tern-kata? y/n" first (kata's `[tui] confirm_quit = false` turns that off), `B` and `L` add a Blocking or related link, `T` gives an Issue to you for a set time, `]` and `[` step through a comment's links, `O` switches the nested list's sibling order, `!` then `0`-`4` sets the priority at once, and `Ctrl+J`/`Ctrl+K`, `Backspace` and `Ctrl+Alt+<`/`Ctrl+Alt+>` work as in kata tui. See [Compared with `kata tui`](docs/guide/kata-tui.md).
+The full list is in [Keys](docs/guide/keys.md). Outside a folder with a `.kata.toml`, tern-kata opens your Inbox beside the Menu, where you can pick a Project.
 
 ## Requirements
 
 - kata v0.21.0 or newer. kata v0.21 upgrades its database to schema 43 on first start, and older kata binaries cannot open it afterwards; kata keeps a backup from before the upgrade, and PostgreSQL stores need `kata storage postgres migrate` with the daemon stopped.
-- For attachments: kata v0.23.0 or newer and Docbank 0.16.0 or newer to set them up with `kata docbank setup`.
-- To turn search by meaning on from the Pane: a kata v0.23.0 daemon or newer.
 - Tern 0.9.39 or newer. On an older Tern, `tern-kata` opens `kata tui` instead and says so.
 - For the worker: [omp](https://github.com/can1357/oh-my-pi) on `PATH`. On Windows also [Git for Windows](https://gitforwindows.org/), whose `sh` runs workflow command steps. The Pane itself needs no Git Bash.
+
+Some features need a newer kata. On an older one the rest of tern-kata works, and the feature says what it needs or falls back as below.
+
+| Feature | Needs |
+|---|---|
+| [Attachments](docs/guide/attachments.md) | kata v0.23.0 and Docbank 0.16.0 |
+| Turning [search by meaning](docs/guide/pages-and-board.md#turning-search-by-meaning-on) on from the Pane | a kata v0.23.0 daemon |
+| [Dates](docs/guide/dates.md) with a time zone | kata v0.24 on every daemon sharing the data |
+| Who deleted an Issue, when and why, in **Restore a deleted Issue** | kata v0.24 |
+| A delete's reason kept on the delete itself | kata v0.25; older kata gets a `Deleted: <reason>` comment |
+| [Run now](docs/guide/jobs.md#run-now) from any machine, [pausing a Project's cron](docs/guide/jobs.md#project-cron-pause), the Board's paged Closed column | kata v0.25 |
+| Marking a stale run unknown (`Shift+X` on the Runs Page), a run's trigger, steps and cost | kata v0.26 |
 
 ## Install with an agent
 
@@ -144,50 +123,71 @@ Agents: follow these steps only when the user has asked you to install tern-kata
 
 The window machine needs only the window plugin; kata and tern-kata run on the session host. For example, with a Tern window on Windows 11 and Panes on an Ubuntu host, install the window plugin on Windows and kata and tern-kata on Ubuntu. If the session host and the window are the same machine, do both steps on it.
 
-In a directory bound to a kata Project, `tern-kata` opens that Project's Issues; anywhere else it opens Inbox. [How it works](docs/guide/pages-and-board.md#how-it-works) explains the three parts of the plugin.
+```mermaid
+flowchart LR
+  subgraph window["Machine showing the Tern window"]
+    plugin["window plugin: F9, palette commands, kata links"]
+  end
+  subgraph host["Session host: where your Panes' shells run"]
+    pane["tern-kata Pane"] --> daemon["kata daemon"]
+    agents["coding agents"] --> daemon
+  end
+  plugin -- "opens" --> pane
+```
+
+[How it works](docs/guide/pages-and-board.md#how-it-works) explains the three parts of the plugin.
+
+## Features
+
+### Issue list and detail
+
+A Project's Issues nested under their parents, with priority, status, child counts and age, beside the selected Issue's detail: its Markdown body, its properties and the Comments, Events, Links and Attachments tabs. You edit from the Pane, and changes made anywhere, by you or an agent, show up live. The Menu switches between Projects and Collections (Inbox, Today, Upcoming, Deadlines, All Open, Logbook) and your saved views. See [Pages and the Board](docs/guide/pages-and-board.md#issues-page).
+
+### Board
+
+`5` or `B` shows a Project's Issues as cards in kata's four columns: Open, In progress, Needs attention and Closed. `<` and `>` move a card between columns as kata's web Board does, claiming, releasing or reopening the Issue. See [Board Page](docs/guide/pages-and-board.md#board-page).
+
+![The acme-shop Board in kata's four columns, with "Add Apple Pay to checkout" selected and its blocker, parent and related Issue named on its card](docs/images/board.png)
+
+### Agents on an Issue
+
+`W` on an Issue opens the Agent card, which starts an interactive `omp` agent on that Issue in a split, a tab or the background, in the Issue's checkout or in a worktree of its own. The Agent badge on the Issue shows whether its agent is working, waiting for you, idle or exited, and `Shift+F9` jumps to the agent that is waiting. See [Agents](docs/guide/agents.md).
+
+![The Agent card on an Issue](docs/images/agent-card.png)
+
+### Everything else
+
+| Key | Feature | Guide |
+|---|---|---|
+| `/`, `F`, `Ctrl+T` | Search by words or by meaning, filters, saved views | [Pages and the Board](docs/guide/pages-and-board.md#filters) |
+| `2` | Jobs: a Project's Cron jobs, made and edited in the Job card | [Jobs](docs/guide/jobs.md) |
+| `3` | Runs: what jobs ran, held runs, their sessions | [Runs](docs/guide/runs.md) |
+| `4` | Workflows: kata workflows and their steps, edited as a form | [Workflows](docs/guide/workflows.md) |
+| `6` or `Shift+T` | Attention: the Issues that need you, in every Project | [Attention Page](docs/guide/pages-and-board.md#attention-page) |
+| `Shift+W` on Jobs | The worker: runs kata's agent prompt jobs and workflows through omp on your machine | [The worker](docs/guide/worker.md) |
+| `@` | Attachments: screenshots, logs and other files on an Issue | [Attachments](docs/guide/attachments.md) |
+| `D` | Scheduled date and deadline | [Dates](docs/guide/dates.md) |
+| `Shift+O` | Recurring Issues | [Recurring Issues](docs/guide/recur.md) |
+| `Shift+M` | Move an Issue to another Project | [Moving an Issue](docs/guide/pages-and-board.md#moving-an-issue) |
+| `Shift+X`, `U` | Delete an Issue, and restore it | [Deleting and restoring](docs/guide/pages-and-board.md#deleting-and-restoring-an-issue) |
+| `U` | Undo the last 20 changes the Pane made | [Undo](docs/guide/kata-tui.md#undo) |
+| `Shift+C`, `Shift+D`, `Shift+K`, `Shift+F` | API tokens, daemons, config files, federation | [Lettered Pages](docs/guide/pages-and-board.md#lettered-pages) |
+| | kata links in agents' chat replies open the Issue in tern-kata | [Clickable ticket links](docs/guide/agents.md#clickable-ticket-links-from-agents) |
+
+tern-kata also takes `kata tui`'s keys where the two overlap; see [Compared with `kata tui`](docs/guide/kata-tui.md).
 
 ## Updating
 
-Run `tern-kata update` on the session host to bring it to the latest release. It downloads the archive for this OS, checks its SHA-256 against the release's `checksums.txt`, and replaces the running binary; on Windows that works while Panes and the Worker run. Before the swap the new binary checks this machine: it refuses a kata daemon older than its minimum or a `worker.toml` it can't load (`--force` swaps anyway), and warns when the daemon can't be reached or is older than kata v0.23.0, which attachments and search by meaning need. It says "up to date" when you already have the latest release, and it never downgrades. After the swap it also brings this machine's installed copy of the window plugin to the same release (an up-to-date run still does that, leaving a linked copy as it is), and a Worker that the plugin restarts after a stop gets an idle stop, so it comes back as the new binary once its runs finish. Open Panes keep the old version until you reopen them, so it asks you to. `tern-kata update --pause` waits for Enter after a success, so a Pane shows the result before it closes. In a Tern Pane it shows Tern's progress bar from the start of the download to the end of the swap, filling with the downloaded bytes while the release's size is known.
-
-Only a release build updates itself. A binary built with `go install` gets the command to run again (`go install github.com/Dangerboi/tern-kata/cmd/tern-kata@latest`), and one built from source says to rebuild. To bring the agent skills along, run `npx skills update -g` (or `bunx skills update -g`). Setting `TERN_KATA_BASE_URL` points update, and the install scripts, at another folder holding a release's files (for a rollback, a mirror or a test).
-
-### Update tern-kata
-
-The **Update tern-kata** palette command runs `tern-kata update --pause` in a new Pane on the focused Pane's machine, so the session host is updated first. Press Enter in the Pane to close it after a success; a failure leaves the Pane open so you can read why, and nothing more happens. When that machine is not the one showing the Tern window and the update succeeded, the command then reinstalls the window plugin on the window's machine without a terminal, from the same release's tag, and toasts "Updated the tern-kata plugin to vX." once the new plugin has loaded (or the install script's last error line if it failed). A window plugin already at that release is left alone, with the toast "The tern-kata plugin vX is up to date." When the session host is the window's own machine, `tern-kata update` already updated the plugin. On a device that can't run programs (iOS), the toast says the session host was updated but this device's plugin wasn't. `TERN_KATA_BASE_URL`, when set in the window's environment, is used for the plugin's files and for reading `version.txt`.
-
-### Release check
-
-The window plugin looks for a new release every hour. At window start, and every hour while the window stays open, it reads `version.txt` from the latest GitHub release, but only when the last check is an hour old (the time is kept in the plugin's store, so a second window or a restart doesn't ask again). When that release is newer than the plugin, a toast says "tern-kata vX is available (this window has vY). Run Update tern-kata." once per version on this machine, so a day with several releases may toast each. A failed request is silent and counts as a check. Nothing but that one small file is fetched, and nothing is installed by the check.
-
-Turn it off with the **Toggle update checks** palette command, which toasts the new state, or by setting `TERN_KATA_NO_UPDATE_CHECK` to any non-empty value in the window's environment: the variable keeps checks off on that machine whatever the toggle says. A plugin linked with `tern plugin link` never checks, since that is a development machine; the toggle command says so. `TERN_KATA_BASE_URL` points the check at another folder holding `version.txt`, such as a local `dist/`.
-
-### Version notices in the Pane
-
-The Pane's top bar shows a muted facts line at the right: `local · kata v0.23.0 · tern-kata v0.15.0` (the Daemon's name first when it has one, `· as <account>` after the kata version; the versions are in the mono face, and a Pane narrower than 80 columns leaves the versions out and tells only a named or remote Daemon). Every minute the Pane also checks its own machine, the session host. While one of these holds, a warning chip sits after the title: "↑ kata v0.24.0" for one notice (the subject is `kata v0.24.0`, `tern-kata v0.16.0` or `kata daemon`), "↑ 2 updates" for several. There is no toast. The Menu lists each notice under Updates: "kata v0.24.0 is available" with `kata update`, "tern-kata v0.16.0 is available" with "Reopen this Pane", and the daemon's with "Restart the daemon…". Picking a row says "kata v0.24.0 is available. Run kata update to install it." (the daemon's asks to restart):
-
-- **tern-kata vX is available**: the binary the Pane started from was replaced (`tern-kata update`, or a build copied over it). Reopen the Pane to run the new one. A build without a stamped version, such as one from `go install`, never claims this.
-- **kata daemon vX is older than kata vY**: `kata update` installed a newer kata but the local daemon still runs the old one (compared by release, so a daemon built from source after the same tag is not older). The Menu entry restarts the daemon after asking, as setting up search by meaning does; a remote daemon is restarted on its own machine.
-- **kata vX is available**: a newer kata release exists; run `kata update`. kata versions compare by release: a pre-release or a build after a tag counts as that release. The Pane asks `kata update --check` at most once an hour per machine (the time is kept in `kata-release-check.json` in tern-kata's config folder, so other Panes and restarts don't ask again), and a failed check is silent and counts. `TERN_KATA_NO_UPDATE_CHECK` turns this check off too. The Pane never checks for tern-kata releases; that is the window plugin's release check above.
-
-### What's new
-
-The first tern-kata Pane of a new version on a machine opens that version's release notes in a split beside it, however the version got there (`tern-kata update`, the palette command, the install script or a copied binary), and the focus stays in the Pane. The notes cover every version since the one shown last, newest first, under "tern-kata vOLD → vNEW"; after a jump over several versions every **Breaking** change is listed first. Each version is shown once per machine: the last one shown is kept in `whats-new.json` in tern-kata's state folder, and other Panes of that version open nothing. A first install shows only its own version, and a development build, which has no release notes, shows nothing.
-
-## Troubleshooting
-
-If the Pane cannot find a local kata daemon whose storage is PostgreSQL, check the storage DSN: when it uses routing options (the `host`, `port`, `dbname`, `service` or `servicefile` query options, or `PG*` environment variables filling in missing parts), discovery fails because the lean kata client cannot resolve them. Set `KATA_SERVER` to the address `kata daemon locate` prints.
-
-`KATA_SERVER=unix:///abs/path`, or `[server].url` in `.kata.local.toml`, selects that Unix socket, and `KATA_AUTH_TOKEN_FILE` works with it. A socket that does not exist fails the connection: the Pane neither falls back to another daemon nor starts one.
+Run **Update tern-kata** from Tern's palette, or `tern-kata update` on the session host. Both install the latest release's binary and window plugin; the palette command also updates the plugin on the machine showing the Tern window when that is another machine. Reopen open Panes to run the new version. The window plugin checks for a new release every hour and says when one is out. See [Updating](docs/guide/updating.md) for what each step checks, the release check and the version notices in the Pane.
 
 ## Guides
 
 The [guide index](docs/guide/README.md) lists every page:
 
-- [Pages and the Board](docs/guide/pages-and-board.md), [Jobs](docs/guide/jobs.md), [Runs](docs/guide/runs.md), [Workflows](docs/guide/workflows.md)
+- [Keys](docs/guide/keys.md), [Pages and the Board](docs/guide/pages-and-board.md), [Jobs](docs/guide/jobs.md), [Runs](docs/guide/runs.md), [Workflows](docs/guide/workflows.md)
 - [The worker](docs/guide/worker.md) and its [reference](docs/guide/worker-reference.md)
 - [Attachments](docs/guide/attachments.md), [Recurring Issues](docs/guide/recur.md), [Views from a shell](docs/guide/views.md), [Dates](docs/guide/dates.md)
-- [Agents](docs/guide/agents.md), [Compared with `kata tui`](docs/guide/kata-tui.md), [FAQ](docs/guide/faq.md), [Development](docs/guide/development.md)
+- [Agents](docs/guide/agents.md), [Compared with `kata tui`](docs/guide/kata-tui.md), [Updating](docs/guide/updating.md), [FAQ](docs/guide/faq.md), [Development](docs/guide/development.md)
 
 ## Credits
 
