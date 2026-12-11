@@ -100,6 +100,103 @@ func TestServeEndpointLockAndHandshake(t *testing.T) {
 	}
 }
 
+// When the binary serve started from is replaced, serve says so, cuts a connected Pane with no message, removes its endpoint
+// file, frees its lock and returns nil.
+func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
+	serveEnv(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "tern-kata")
+	if err := os.WriteFile(bin, []byte("one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldBinary, oldEvery, oldProbe := serveBinary, serveWatchEvery, serveProbe
+	t.Cleanup(func() { serveBinary, serveWatchEvery, serveProbe = oldBinary, oldEvery, oldProbe })
+	serveBinary = func() (string, error) { return bin, nil }
+	serveWatchEvery = 20 * time.Millisecond
+	serveProbe = func(context.Context, string) bool { return true }
+
+	file := filepath.Join(dir, "serve.json")
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- runServe(context.Background(), []string{"--endpoint-file", file}, &out) }()
+	var ep serveEndpoint
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		text, err := os.ReadFile(file)
+		if err == nil && json.Unmarshal(text, &ep) == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no endpoint file: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	ws, err := websocket.Dial(ep.URL+"?token="+ep.Token+"&protocol="+strconv.Itoa(serveProtocol)+"&cwd=/tmp&page=inbox", "", "http://localhost/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	var got string
+	if err := websocket.Message.Receive(ws, &got); err != nil || !strings.Contains(got, "\x1b_tsp;q;") {
+		t.Fatalf("first message %q, %v, want the Pane's hello", got, err)
+	}
+
+	next := filepath.Join(dir, "next")
+	if err := os.WriteFile(next, []byte("one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, bin); err != nil {
+		t.Fatal(err)
+	}
+
+	// The Pane is cut: every message until the read fails is pty output, none a failure reason or a close.
+	ws.SetReadDeadline(time.Now().Add(10 * time.Second)) //nolint:errcheck // the read below fails either way
+	for {
+		var msg []byte
+		if err := websocket.Message.Receive(ws, &msg); err != nil {
+			break
+		}
+		if strings.Contains(string(msg), "\x1b_tsp;x") {
+			t.Fatalf("Pane closed, not cut: %q", msg)
+		}
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve stopped with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("endpoint file left behind: %v", err)
+	}
+	if want := "tern-kata serve: " + bin + " was replaced"; !strings.Contains(out.String(), want) {
+		t.Fatalf("output %q lacks %q", out.String(), want)
+	}
+	serveBinary = func() (string, error) { return "", errors.New("no watch") }
+	second := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { second <- runServe(ctx, []string{"--endpoint-file", file}, &bytes.Buffer{}) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			break
+		}
+		select {
+		case err := <-second:
+			t.Fatalf("second serve: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second serve did not start")
+		}
+	}
+	cancel()
+	if err := <-second; err != nil {
+		t.Fatalf("second serve stopped with %v", err)
+	}
+}
+
 // serve keeps --endpoint-file and --help for itself and hands the Pane's arguments on; it refuses what only a Tern Pane or a
 // subcommand takes.
 func TestServeArguments(t *testing.T) {
