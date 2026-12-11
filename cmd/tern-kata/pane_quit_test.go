@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stencil-hq/tern-sdk/go/tern"
@@ -82,5 +83,51 @@ func TestOnlyADeliberateQuitClearsThePanesRestore(t *testing.T) {
 				t.Errorf("restore cleared %d times, want cleared: %v", cleared, tt.wantCleared)
 			}
 		})
+	}
+}
+
+func TestAStopSignalDuringTheEditorDoesNotClearThePanesRestore(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("HOME", config)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("AppData", config)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	term := newTerminal(ctx, &scriptSession{}, &hookSurface{}, nil, ttyRows{})
+	defer term.Close()
+	// With no kata to ask, the Pane's own reads fail at some point and put it on its error screen, where keys do nothing; Retry takes
+	// it off again. Each round therefore retries, opens the Config Page, lists agent.toml and presses e, until the editor runs.
+	rows := []model.ConfigFile{{Key: model.ConfigAgent, Title: "agent.toml", Path: "/cfg/agent.toml", Status: model.ConfigLoads, Actions: []model.ConfigAction{model.ConfigEdit}, Text: "a = 1\n", Starter: "a = 1\n"}}
+	var edited atomic.Int32
+	go func() {
+		round := []any{model.Retry{}, tern.Key{Name: "shift+k"}, model.ConfigFilesLoaded{Request: 0, Folder: "/cfg", Files: rows}, tern.Key{Name: "k", Text: "k"}, tern.Key{Name: "e", Text: "e"}}
+		for edited.Load() == 0 {
+			for _, in := range round {
+				select {
+				case term.inputs <- in:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	cleared := 0
+	err := runPaneClearingOnQuit(ctx, LaunchPlan{}, term, t.TempDir(), "", true,
+		func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
+			edited.Add(1)
+			cancel() // the stop signal arrives while the editor runs
+			return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text}, nil
+		},
+		func() { cleared++ })
+	if err != nil {
+		t.Errorf("err = %v, want a clean stop", err)
+	}
+	if edited.Load() != 1 {
+		t.Fatalf("the editor ran %d times, want once", edited.Load())
+	}
+	if cleared != 0 {
+		t.Errorf("restore cleared %d times, want none", cleared)
 	}
 }
