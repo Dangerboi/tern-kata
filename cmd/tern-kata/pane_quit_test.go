@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stencil-hq/tern-sdk/go/tern"
 
@@ -78,6 +76,9 @@ func TestOnlyADeliberateQuitClearsThePanesRestore(t *testing.T) {
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			isolatePaneRoute(t)
+			// Deferred first, so it runs last of the defers: the commands the Pane started end with ctx, and the folders they write to
+			// (the Host id, the notes and lock files) must outlive them, or TempDir's removal races a write ("directory not empty").
+			defer paneCommands.Wait()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tt.name == "a stop signal" {
@@ -101,6 +102,7 @@ func TestOnlyADeliberateQuitClearsThePanesRestore(t *testing.T) {
 
 func TestAStopSignalDuringTheEditorDoesNotClearThePanesRestore(t *testing.T) {
 	isolatePaneRoute(t)
+	defer paneCommands.Wait() // see the quit test: the commands end with ctx and must be done before the folders go
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	term := newTerminal(ctx, &scriptSession{}, &hookSurface{}, nil, ttyRows{})
@@ -137,43 +139,5 @@ func TestAStopSignalDuringTheEditorDoesNotClearThePanesRestore(t *testing.T) {
 	}
 	if cleared != 0 {
 		t.Errorf("restore cleared %d times, want none", cleared)
-	}
-}
-
-func TestFinishCommandsLetsAOneShotCommandFinishWithinTheBound(t *testing.T) {
-	ctx, stop := context.WithCancel(context.Background())
-	var running sync.WaitGroup
-	var wrote, cancelled atomic.Bool
-	running.Go(func() {
-		select {
-		case <-time.After(50 * time.Millisecond):
-			wrote.Store(true)
-		case <-ctx.Done():
-			cancelled.Store(true)
-		}
-	})
-	finishCommands(&running, stop, 10*time.Second)
-	if !wrote.Load() || cancelled.Load() {
-		t.Errorf("wrote %v, cancelled %v; want the command finished, not cancelled", wrote.Load(), cancelled.Load())
-	}
-}
-
-func TestFinishCommandsCancelsACommandThatOutlastsTheBoundAndWaitsForIt(t *testing.T) {
-	ctx, stop := context.WithCancel(context.Background())
-	var running sync.WaitGroup
-	var returned atomic.Bool
-	running.Go(func() {
-		<-ctx.Done()
-		time.Sleep(20 * time.Millisecond) // a write that lands just after the cancel
-		returned.Store(true)
-	})
-	const bound = 100 * time.Millisecond
-	start := time.Now()
-	finishCommands(&running, stop, bound)
-	if took := time.Since(start); took < bound {
-		t.Errorf("returned after %v, before the %v bound", took, bound)
-	}
-	if !returned.Load() {
-		t.Error("finishCommands returned before the cancelled command did")
 	}
 }
