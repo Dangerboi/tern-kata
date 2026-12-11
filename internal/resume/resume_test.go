@@ -134,3 +134,12 @@ func TestClearInheritedWritesWithoutAReportOfItsOwn(t *testing.T) {
 	}
 	(*Reporter)(nil).ClearInherited() // a nil Reporter writes nothing and does not panic
 }
+
+func TestAReportTheProtocolRefusesClearsTheInheritedRecord(t *testing.T) {
+	var out bytes.Buffer
+	r := &Reporter{out: &out, token: token} // a restored Pane: it never reported, yet the terminal holds its predecessor's record
+	r.Report([]string{"tern-kata", "a\nb"}, t.TempDir())
+	if strings.Count(out.String(), ":clear=1:mac=") != 1 || strings.Contains(out.String(), "argv=") {
+		t.Fatalf("Report of a refused command wrote %q, want one clear", out.String())
+	}
+}

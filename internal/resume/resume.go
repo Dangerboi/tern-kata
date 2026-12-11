@@ -58,14 +58,14 @@ func enabled(out io.Writer, isTerminal func(fd int) bool) bool {
 }
 
 // Report tells the terminal to restart the Pane with argv in cwd. When argv and cwd cannot be reported under the protocol's rules,
-// it clears a report made earlier instead, so no stale command stays. The same report twice is written once.
+// it clears the terminal's record instead (an earlier report, or the one a restored Pane inherited), so no stale command stays. The same report twice is written once.
 func (r *Reporter) Report(argv []string, cwd string) {
 	if r == nil {
 		return
 	}
 	seq, ok := Format(argv, cwd, r.token, os.Getpid(), time.Now().Unix())
 	if !ok {
-		r.Clear()
+		r.ClearInherited()
 		return
 	}
 	key := strings.Join(argv, "\x00") + "\x00\x00" + cwd
