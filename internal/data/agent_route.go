@@ -252,7 +252,7 @@ var PaneEnvNames = slices.DeleteFunc(slices.Concat([]string{"KATA_HOME"}, routeN
 var PaneRouteNames = slices.Concat(PaneEnvNames, []string{"KATA_AUTH_TOKEN", "KATA_DSN"})
 
 // CarriedPaneEnv is the daemon route the environment selects, as the NAME=VALUE pairs a restored Pane takes with `--env`: KATA_HOME
-// (the Pane's default home, from home, when it is unset),
+// (the Pane's default home, absolute from home, when it is unset),
 // KATA_AUTH_TOKEN_FILE (absolute) and KATA_TRUST_PRIVATE_NETWORK (as "1" when truthy), which kata's client reads for any daemon, as
 // CurrentAgentRoute carries them; then, with KATA_SERVER, it and KATA_ALLOW_INSECURE, or without it KATA_DB (absolute) and
 // KATA_POSTGRES_SCHEMA. KATA_AUTH_TOKEN is left out. It reports false when the route cannot be carried safely: KATA_DSN is set (it may
@@ -284,9 +284,6 @@ func CarriedPaneEnv(lookup func(string) (string, bool), abs func(string) (string
 		// The restore pins the home the Pane used, so another environment cannot bring it back on another daemon.
 		dir, err := home()
 		if err != nil {
-			return nil, false
-		}
-		if dir, err = abs(dir); err != nil {
 			return nil, false
 		}
 		pairs = append(pairs, "KATA_HOME="+dir)

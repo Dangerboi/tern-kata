@@ -136,8 +136,8 @@ type tuiFile struct {
 	} `toml:"tui"`
 }
 
-// KataHome is the home the Pane's own kata reads: KATA_HOME, else ~/.kata.
-func KataHome() (string, error) { return kataHome() }
+// KataHome is the absolute home the Pane's own kata reads: KATA_HOME, else ~/.kata.
+func KataHome() (string, error) { return paneHome() }
 
 func kataHome() (string, error) {
 	if v := os.Getenv("KATA_HOME"); v != "" {

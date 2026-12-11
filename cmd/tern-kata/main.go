@@ -96,29 +96,33 @@ func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 
 // applyPaneEnv makes pairs the Pane's whole daemon route. A Pane started with any --env (Tern's restore) runs in Tern's environment,
 // not the shell's that carried the route, so every route variable the pairs do not give is removed first; with no --env the
-// environment is left as the user's shell set it. The one variable kept is KATA_AUTH_TOKEN, when the pairs name the same KATA_SERVER
-// the environment held: Tern's restore may inherit the token the Pane's route needs, and a token for another server must not follow it.
+// environment is left as the user's shell set it. Two exceptions, both so the route stays what the Pane ran on:
+//   - KATA_AUTH_TOKEN stays when the final KATA_SERVER is the one the environment held (both empty counts), since the token was
+//     for that server; any other server drops it.
+//   - A KATA_HOME naming the default home is left unset: the same daemon, with the zero route a Pane on it always had, so the
+//     agents it starts keep the block's own environment.
 func applyPaneEnv(pairs []string) error {
 	if len(pairs) == 0 {
 		return nil
 	}
-	// The token goes on to the server the environment held it for: the same KATA_SERVER the pairs name.
-	token, server := os.Getenv("KATA_AUTH_TOKEN"), os.Getenv("KATA_SERVER")
+	token, server := os.Getenv("KATA_AUTH_TOKEN"), strings.TrimSpace(os.Getenv("KATA_SERVER"))
 	for _, name := range data.PaneRouteNames {
 		if err := os.Unsetenv(name); err != nil {
 			return err
 		}
 	}
+	defaultHome, homeErr := data.KataHome() // KATA_HOME is unset here
 	for _, pair := range pairs {
 		name, value, _ := strings.Cut(pair, "=")
+		if name == "KATA_HOME" && homeErr == nil && value == defaultHome {
+			continue
+		}
 		if err := os.Setenv(name, value); err != nil {
 			return err
 		}
-		if name == "KATA_SERVER" && token != "" && value == server {
-			if err := os.Setenv("KATA_AUTH_TOKEN", token); err != nil {
-				return err
-			}
-		}
+	}
+	if token != "" && strings.TrimSpace(os.Getenv("KATA_SERVER")) == server {
+		return os.Setenv("KATA_AUTH_TOKEN", token)
 	}
 	return nil
 }

@@ -149,8 +149,12 @@ func TestApplyPaneEnvKeepsTheTokenOnlyForTheSameServer(t *testing.T) {
 	}{
 		{"same server", "https://k.example", []string{"KATA_SERVER=https://k.example"}, "secret"},
 		{"another server", "https://tern.example", []string{"KATA_SERVER=https://k.example"}, ""},
-		{"the pairs name no server", "https://tern.example", []string{"KATA_HOME=/h"}, ""},
+		{"the pairs name no server but the environment has one", "https://tern.example", []string{"KATA_HOME=/h"}, ""},
 		{"the environment has no server", "", []string{"KATA_SERVER=https://k.example"}, ""},
+		{"neither names a server", "", []string{"KATA_HOME=/h"}, "secret"},
+		{"the second pair decides", "https://x", []string{"KATA_SERVER=https://x", "KATA_SERVER=https://y"}, ""},
+		{"the first pair is overridden back", "https://x", []string{"KATA_SERVER=https://y", "KATA_SERVER=https://x"}, "secret"},
+		{"spaces around either side", " https://x ", []string{"KATA_SERVER=https://x"}, "secret"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setPaneRouteEnv(t)
@@ -163,6 +167,47 @@ func TestApplyPaneEnvKeepsTheTokenOnlyForTheSameServer(t *testing.T) {
 				t.Errorf("KATA_AUTH_TOKEN = %q, want %q", got, tc.wantToken)
 			}
 		})
+	}
+}
+
+func TestApplyPaneEnvLeavesTheDefaultHomeUnset(t *testing.T) {
+	setPaneRouteEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("KATA_HOME", "")
+	def, err := data.KataHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KATA_HOME", "/tern")
+	if err := applyPaneEnv([]string{"KATA_HOME=" + def}); err != nil {
+		t.Fatal(err)
+	}
+	if v, set := os.LookupEnv("KATA_HOME"); set {
+		t.Errorf("KATA_HOME = %q after the default home was named, want it unset", v)
+	}
+	if err := applyPaneEnv([]string{"KATA_HOME=/elsewhere"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("KATA_HOME"); got != "/elsewhere" {
+		t.Errorf("KATA_HOME = %q, want /elsewhere", got)
+	}
+}
+
+func TestAnEnvRouteLeavesOnlyTheGivenVariables(t *testing.T) {
+	setPaneRouteEnv(t)
+	for name, value := range map[string]string{"KATA_AUTH_TOKEN_FILE": "/tern/tok", "KATA_ALLOW_INSECURE": "1", "KATA_TRUST_PRIVATE_NETWORK": "1", "KATA_POSTGRES_SCHEMA": "tern", "KATA_DB": "/tern.db", "KATA_DSN": "x"} {
+		t.Setenv(name, value)
+	}
+	if err := applyPaneEnv([]string{"KATA_HOME=/h", "KATA_TRUST_PRIVATE_NETWORK=1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range data.PaneRouteNames {
+		want := map[string]string{"KATA_HOME": "/h", "KATA_TRUST_PRIVATE_NETWORK": "1"}[name]
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -196,10 +241,11 @@ func TestApplyPaneEnvSetsTheRouteTheGatewayReads(t *testing.T) {
 
 type fakeReporter struct {
 	reported []string
+	cwd      string
 	forced   int
 }
 
-func (f *fakeReporter) Report(argv []string, cwd string) { f.reported = argv }
+func (f *fakeReporter) Report(argv []string, cwd string) { f.reported, f.cwd = argv, cwd }
 func (f *fakeReporter) ClearInherited()                  { f.forced++ }
 
 func TestReportResumeClearsWhatItCannotCarry(t *testing.T) {
@@ -217,6 +263,9 @@ func TestReportResumeClearsWhatItCannotCarry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var f fakeReporter
 			reportResume(&f, "/bin/tk", nil, "/w", lookupFrom(tc.env), abs, home)
+			if tc.wantReport != nil && f.cwd != "/w" {
+				t.Errorf("reported cwd %q, want /w", f.cwd)
+			}
 			if !slices.Equal(f.reported, tc.wantReport) || f.forced != tc.wantClear {
 				t.Errorf("reported %q, forced clears %d; want %q, %d", f.reported, f.forced, tc.wantReport, tc.wantClear)
 			}
