@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -402,31 +403,65 @@ func TestAnUnreadWorkflowRequestKeepsItsOwnIntervalBesideARequestRetriedEvery5Se
 	odd := unknownKindJob(h, t, &failing, &reads)
 	polls := countGets(h, "/cron/requests")
 	var log logLines
-	r := h.start(worker.Hooks{}, func(o *worker.Options) { o.Log = log.add })
+	var listings requestListings
+	r := h.start(worker.Hooks{RequestListing: listings.hook}, func(o *worker.Options) { o.Log = log.add })
 	h.admitting(r)
 	h.eventually("the stream to open", func() bool { return h.status(r).Following })
 	h.startedRun(r, running) // the one slot is taken
 	h.kata.RequestRun(t, h.proj, other)
-	h.kata.RequestRun(t, h.proj, odd)
-	h.eventually("the unreadable workflow request to wait", func() bool { return log.count("waits: its workflow could not be read") == 1 })
-	h.clock.Advance(31 * time.Second)
-	h.eventually("a poll the clock brings", func() bool { return polls.Load() >= 3 })
-	time.Sleep(300 * time.Millisecond) // a bound: the events of the requests have been seen by now
-	baseline := reads.Load()
+	oddID := h.kata.RequestRun(t, h.proj, odd)
+	waitReal(t, "the unreadable workflow request to wait", func() bool { return log.count("waits: its workflow could not be read") == 1 })
+	if n := listings.of(oddID); n != 1 {
+		t.Fatalf("the request listed the jobs %d times before it began to wait", n)
+	}
 	polled := polls.Load()
-	for range 4 { // 24 seconds, each step a retry of the request that waits for the slot
-		before := polls.Load()
-		h.clock.Advance(6 * time.Second)
-		waitReal(t, "the retry poll", func() bool { return polls.Load() > before })
+	// The 30 second wait began at the poll that logged it. The clock moves 28 seconds in 1 second steps; the other
+	// request's 5 second retry polls in between and must not bring the waiting one back to a listing.
+	advanceSteps(h, time.Second, 28)
+	if n := listings.of(oddID); n != 1 {
+		t.Fatalf("the waiting request listed the jobs %d more times within 30 seconds", n-1)
 	}
-	if polls.Load() < polled+4 {
-		t.Fatal("the request that waits for a slot was not retried every 5 seconds")
+	if polls.Load() <= polled {
+		t.Fatal("the request that waits for a slot was not retried within 28 seconds")
 	}
-	if n := reads.Load(); n != baseline {
-		t.Fatalf("the unreadable workflow was read %d more times within 30 seconds", n-baseline)
+	// A poll that ran while the clock moved set its next time from the moved clock, so the clock keeps moving until the
+	// waiting request's own time has come and a poll has run.
+	waitReal(t, "its own retry after 30 seconds", func() bool {
+		h.clock.Advance(time.Second)
+		return listings.of(oddID) >= 2
+	})
+}
+
+// requestListings counts, per request, the times a request listed the jobs itself (Hooks.RequestListing). The Project
+// loop's own refreshes read the same listing and workflows, so counting the GETs cannot tell the two apart: after the
+// loop's replay of the events written before the worker started, they land at any moment of a loaded run.
+type requestListings struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (l *requestListings) hook(uid string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.n == nil {
+		l.n = map[string]int{}
 	}
-	h.clock.Advance(7 * time.Second)
-	waitReal(t, "its own retry after 30 seconds", func() bool { return reads.Load() > baseline })
+	l.n[uid]++
+}
+
+func (l *requestListings) of(uid string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.n[uid]
+}
+
+// advanceSteps moves the manual clock by step, n times, with a real pause after each for the loop to act. The clock is moved
+// in steps, not once, so a timer the loop sets after an earlier step (a poll running while the clock moved) still comes due.
+func advanceSteps(h *harness, step time.Duration, n int) {
+	for range n {
+		h.clock.Advance(step)
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // waitReal polls cond in real time, without moving the manual clock.
@@ -445,36 +480,30 @@ func TestARunRequestWhoseJobListingFailsIsTriedEvery30Seconds(t *testing.T) {
 	h := newHarness(t)
 	job := unknownKindJob(h, t, nil, nil)
 	var failing atomic.Bool
-	var listings atomic.Int32
 	h.t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
 		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/cron/jobs")
 	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		if failing.Load() {
-			listings.Add(1)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		next.ServeHTTP(w, r)
 	}))
-	polls := countGets(h, "/cron/requests")
-	r := h.start(worker.Hooks{})
+	var log logLines
+	var listings requestListings
+	r := h.start(worker.Hooks{RequestListing: listings.hook}, func(o *worker.Options) { o.Log = log.add })
 	h.admitting(r)
 	h.eventually("the stream to open", func() bool { return h.status(r).Following })
 	failing.Store(true)
 	id := h.kata.RequestRun(t, h.proj, job)
-	h.eventually("the request's listing to fail", func() bool { return listings.Load() >= 1 })
-	time.Sleep(300 * time.Millisecond) // a bound: the events of the request have been seen by now
-	baseline := polls.Load()
-	for range 4 {
-		h.clock.Advance(6 * time.Second)
-		time.Sleep(100 * time.Millisecond) // a bound for a 5 second retry, were there one, to poll
-	}
-	// The Project loop retries a failed listing on its own backoff; the request is what the poll counts.
-	if n := polls.Load(); n != baseline {
-		t.Fatalf("the requests were polled %d more times within 30 seconds of a failed listing", n-baseline)
+	waitReal(t, "the request to wait for the listing", func() bool { return log.count("waits: its jobs could not be listed") == 1 })
+	// Only the request's own listings are counted: the Project loop retries a failed listing on its own backoff.
+	advanceSteps(h, time.Second, 28)
+	if n := listings.of(id); n != 1 {
+		t.Fatalf("the request listed the jobs %d more times within 30 seconds of a failed listing", n-1)
 	}
 	failing.Store(false)
-	h.clock.Advance(7 * time.Second)
+	advanceSteps(h, time.Second, 3)
 	h.eventually("the request to be answered once kata lists the jobs", func() bool {
 		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
 	})
@@ -488,26 +517,29 @@ func TestAWaitingRequestIsAnsweredFromALaterListingTheLoopMade(t *testing.T) {
 	var reads atomic.Int32
 	failing.Store(true)
 	job := unknownKindJob(h, t, &failing, &reads)
-	listings := countGets(h, "/cron/jobs")
 	var log logLines
 	id := h.kata.RequestRun(t, h.proj, job)
 	r := h.start(worker.Hooks{}, func(o *worker.Options) { o.Log = log.add })
 	h.admitting(r)
 	h.eventually("the stream to open", func() bool { return h.status(r).Following })
-	h.eventually("the request to wait", func() bool { return log.count("waits: its workflow could not be read") == 1 })
+	waitReal(t, "the request to wait", func() bool { return log.count("waits: its workflow could not be read") == 1 })
 	waitedAt := h.clock.Now()
 	failing.Store(false)
-	before := listings.Load()
 	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "later", Prompt: "Do it.", Checkout: "repo"}) // a job event: the loop lists again
+	// The loop's listing reads the workflow now and reports the job unsupported, which it logs: the signal that it is
+	// applied. The clock moves in 1 second steps past the 2 second debounce of a listing an event caused.
 	waitReal(t, "the Project loop's own listing", func() bool {
-		h.clock.Advance(3 * time.Second) // the debounce of a listing an event caused
-		return listings.Load() > before
+		if h.clock.Now().Sub(waitedAt) < 10*time.Second {
+			h.clock.Advance(time.Second)
+		}
+		return log.count("reporting it to kata as unsupported") == 1
 	})
-	time.Sleep(300 * time.Millisecond) // a bound for the listing to be applied; nothing signals it
 	other := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "other", Prompt: "Do it.", Checkout: "repo"})
 	h.kata.RequestRun(t, h.proj, other) // a request written wakes the poll of all the pending ones
 	waitReal(t, "the waiting request to be answered", func() bool {
-		h.clock.Advance(100 * time.Millisecond) // the tick that delivers its report
+		if h.clock.Now().Sub(waitedAt) < 20*time.Second {
+			h.clock.Advance(100 * time.Millisecond) // the tick that delivers its report
+		}
 		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
 	})
 	if waited := h.clock.Now().Sub(waitedAt); waited >= 30*time.Second {

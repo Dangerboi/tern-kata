@@ -169,6 +169,9 @@ func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req Cro
 			}
 			return false, true
 		}
+		if hook := w.opt.Hooks.RequestListing; hook != nil {
+			hook(req.UID)
+		}
 		if err := w.refreshJobs(ctx, ps); err != nil {
 			if ctx.Err() != nil {
 				return false, false

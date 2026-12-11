@@ -341,6 +341,9 @@ type Hooks struct {
 	// CaptureWriteLimit, when it returns true for a capture file's path, lets that many bytes through before every
 	// further write to it fails.
 	CaptureWriteLimit func(path string) (int, bool)
+	// RequestListing is called with a run request's uid each time the request lists the Project's jobs itself, which the
+	// Project loop's own refreshes do not.
+	RequestListing func(requestUID string)
 }
 
 // ErrKilled wraps what a Hooks.AfterSave returned: the worker stops all run work at that point, as a crash would.
