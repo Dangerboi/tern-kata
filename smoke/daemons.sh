@@ -15,7 +15,7 @@
 #                  argument that starts with <folder>/. It waits briefly for them to exit, then empties the folder with
 #                  smoke-owner last. A folder it cannot empty prints a warning, stays recognisable and keeps its old
 #                  modification time, so the next sweep tries again. Only one sweep runs at a time (a lock file,
-#                  .smoke-sweep.lock, in the temp folder); a run that finds it held skips the sweep. Needs /proc (Linux); elsewhere it does nothing.
+#                  .smoke-sweep-<uid>.lock, in the temp folder); a run that finds it held skips the sweep. Needs /proc (Linux); elsewhere it does nothing.
 # Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
 set -euo pipefail
 
@@ -73,13 +73,6 @@ each_daemon() {
 
 stop_in() { [[ $3 != "$1"/* ]] || kill "$2" 2>/dev/null || true; }
 stop_stale() { ! stale "$2" || kill "$1" 2>/dev/null || true; }
-
-# owner_alive <file>: smoke-owner names a pid that still runs with the recorded start time.
-owner_alive() {
-  local pid start
-  read -r pid start 2>/dev/null <"$1" || return 1
-  [[ -n ${start:-} && $(start_of "$pid" || true) == "$start" ]]
-}
 
 # removable <folder>: a smoke run's folder (it holds a readable smoke-owner with a pid and a start time) whose owner has exited.
 removable() {
@@ -179,11 +172,13 @@ empty_folder() {
 }
 
 sweep_folders() {
-  local root=${TMPDIR:-/tmp} folder real proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
+  local root folder real proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
   local -A proc_exe
-  root=${root%/}
-  # One folder sweep at a time: a second run finding the lock held skips the sweep.
-  exec 9>"$root/.smoke-sweep.lock" 2>/dev/null || return 0
+  root=$(cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || return 0
+  [[ $root == /?* ]] || return 0
+  # One folder sweep at a time: a second run finding the lock held skips the sweep. The braces keep the redirection of
+  # stderr to this exec alone, so later warnings still show.
+  { exec 9>"$root/.smoke-sweep-$(id -u).lock"; } 2>/dev/null || return 0
   flock -n 9 || return 0
   while IFS= read -r -d '' folder; do
     removable "$folder" || continue
