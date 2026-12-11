@@ -1,6 +1,7 @@
-// Package progress reports a long operation to the terminal with OSC 7501, the Program Status Protocol, which Tern draws on
-// the Pane's top edge and in its Last command widget. Only "working" and "clear" are ever written: "blocked" would page the
-// user for a program that only waits, and Tern sends a system notification for "done" and "error".
+// Package progress reports to the terminal with OSC 7501, the Program Status Protocol. A Reporter reports a long operation,
+// which Tern draws on the pane's top edge and in its Last command widget; it writes only "working" and "clear", since Tern sends
+// a system notification for "done" and "error". A CardReporter keeps the one "blocked" record the Pane uses for what waits on
+// the user, which Tern draws as a needs-you card.
 package progress
 
 import (
@@ -22,6 +23,8 @@ const (
 )
 
 // Reporter writes a report only when it differs from the last one written. The zero value and a nil Reporter write nothing.
+// Its reports have no id: its clear removes every record on the terminal, so it is used only where no CardReporter writes
+// (tern-kata update, in a pane of its own).
 // It is not safe for concurrent use.
 type Reporter struct {
 	out  io.Writer

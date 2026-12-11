@@ -623,3 +623,143 @@ func TestTwoRequestsInFlightBeforeAQuickStartMarkNothingGoneAndALaterOneDoes(t *
 		t.Fatalf("later answer: gone %v, mapping %v", m.AgentGone, m.AgentMapping)
 	}
 }
+
+// When the agent stops waiting the Pane clears its request. kata may apply the Pane's raise and clear in any order, so until it has
+// answered every write the Pane sent on that request, a read can still show it, and the needs-you card keeps it off: here the
+// clear is answered before the raise, whose late answer sends the clear again. The last answer takes the row off the Page and asks
+// a read, so the request never shows on the card as a new one.
+func TestARaiseStaysOffTheCardUntilKataAnswersEveryWriteOnIt(t *testing.T) {
+	ours := model.AttentionRequest{IssueUID: "u2", ProjectName: "tk", ShortID: "b2", Group: model.AttentionRequestKind,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Message: "which table?"}},
+		Slot:    model.NotificationSlot{From: "dana", Teammate: "omp", Message: "which table?"}}
+	other := model.AttentionRequest{IssueUID: "u9", ProjectName: "tk", ShortID: "c3", Group: model.AttentionRequestKind,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Message: "please decide"}},
+		Slot:    model.NotificationSlot{From: "sam", Message: "please decide"}}
+	onlyOther := []string{"u9\nplease decide"}
+	find := func(cmds []model.Cmd, kind string) model.Cmd {
+		t.Helper()
+		for _, c := range cmds {
+			switch c.(type) {
+			case model.LoadAttention:
+				if kind == "load" {
+					return c
+				}
+			case model.WaitAttention:
+				if kind == "wait" {
+					return c
+				}
+			}
+		}
+		t.Fatalf("no %s in %v", kind, cmds)
+		return nil
+	}
+	cardOnlyOther := func(m model.Model, when string) {
+		t.Helper()
+		if items := m.NeedsYou().Items; !slices.Equal(items, onlyOther) {
+			t.Fatalf("%s the card holds %q, want only the other request", when, items)
+		}
+	}
+	m, raised := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
+	m, cmds := model.Update(m, model.StreamOpened{Generation: m.StreamGeneration})
+	m, _ = model.Update(m, model.AttentionLoaded{Request: find(cmds, "load").(model.LoadAttention).Request, Requests: []model.AttentionRequest{ours, other}})
+	cardOnlyOther(m, "while the agent waits")
+
+	m, cmds = relay(t, m, st("13", "working", ""))
+	if want := []model.Cmd{clearOf("u2", 4, "which table?")}; !reflect.DeepEqual(cmds, want) {
+		t.Fatalf("cmds %v, want the clear", cmds)
+	}
+	// The clear is answered first; the raise has not landed yet, and a read then shows it.
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Clear: true})
+	m, cmds = model.Update(m, model.StreamEvent{Generation: m.StreamGeneration, ID: 1, Type: "issue.metadata_updated"})
+	pause := find(cmds, "wait").(model.WaitAttention)
+	m, _ = model.Update(m, model.AttentionLoaded{Request: find(cmds, "load").(model.LoadAttention).Request, Requests: []model.AttentionRequest{ours, other}})
+	cardOnlyOther(m, "with the raise still out")
+
+	// The raise's answer comes after its record went: the Pane clears again, and the request stays off until that is answered.
+	m, cmds = model.Update(m, model.AgentAttentionWritten{UID: "u2", Raise: raised[0].(model.RaiseAgentAttention), From: "dana"})
+	if want := []model.Cmd{clearOf("u2", 4, "which table?")}; !reflect.DeepEqual(cmds, want) {
+		t.Fatalf("after the late raise answer cmds %v, want the clear again", cmds)
+	}
+	cardOnlyOther(m, "with the second clear out")
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Clear: true})
+	if slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
+		t.Fatal("the request is still on the Page after kata answered every write on it")
+	}
+	cardOnlyOther(m, "after the last answer")
+	m, cmds = model.Update(m, model.AttentionTick(pause))
+	m, _ = model.Update(m, model.AttentionLoaded{Request: find(cmds, "load").(model.LoadAttention).Request, Requests: []model.AttentionRequest{other}})
+	cardOnlyOther(m, "after the fresh read")
+}
+
+// answerReads answers every Attention read in cmds with requests and returns the model and the commands that followed.
+func answerReads(m model.Model, cmds []model.Cmd, requests ...model.AttentionRequest) (model.Model, []model.Cmd) {
+	var more []model.Cmd
+	for _, c := range cmds {
+		if load, ok := c.(model.LoadAttention); ok {
+			var next []model.Cmd
+			m, next = model.Update(m, model.AttentionLoaded{Request: load.Request, Requests: requests})
+			more = append(more, next...)
+		}
+	}
+	return m, more
+}
+
+func agentRequest(uid, words string) model.AttentionRequest {
+	return model.AttentionRequest{IssueUID: uid, ProjectName: "tk", ShortID: uid, Group: model.AttentionRequestKind,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Message: words}},
+		Slot:    model.NotificationSlot{From: "dana", Teammate: "omp", Message: words}}
+}
+
+// Two agents waiting on one Issue in one relay send one raise, counted once: when it and the clear that follows are answered,
+// words they carried no longer keep a request off the card, so one another Pane raises later with them shows.
+func TestTwoAgentsWaitingInOneRelayCountOneRaise(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("11", "waiting_input", "a"), st("12", "waiting_input", "b"))
+	if len(attentionWrites(cmds)) != 1 {
+		t.Fatalf("cmds %v, want one raise", cmds)
+	}
+	raise := attentionWrites(cmds)[0].(model.RaiseAgentAttention)
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: raise, From: "dana"})
+	m, _ = relay(t, m, st("11", "working", ""), st("12", "working", ""))
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Clear: true})
+	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{agentRequest("u1", raise.Message)}}
+	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u1\n" + raise.Message}) {
+		t.Fatalf("after every write was answered the card holds %q, want the request another Pane raised", items)
+	}
+}
+
+// A raise answered while its agent still waits releases its Issue's writes, and the row stays on the Page: the record of the raise
+// still holds its words, and keeps it off the card.
+func TestAnAnsweredRaiseWhoseAgentStillWaitsKeepsItsRow(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
+	raise := attentionWrites(cmds)[0].(model.RaiseAgentAttention)
+	m, cmds = model.Update(m, model.StreamOpened{Generation: m.StreamGeneration})
+	m, _ = answerReads(m, cmds, agentRequest("u2", "which table?"))
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Raise: raise, From: "dana"})
+	if !slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
+		t.Fatal("the row of a raise still kept left the Page")
+	}
+	if items := m.NeedsYou().Items; len(items) != 0 {
+		t.Fatalf("the card holds %q, want the waiting agent's request off it", items)
+	}
+}
+
+// A read asked before the last of an Issue's writes was answered may show what kata held in between: the release drops its answer.
+func TestTheReleaseDropsAReadAskedBeforeIt(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
+	raise := attentionWrites(cmds)[0].(model.RaiseAgentAttention)
+	m, cmds = model.Update(m, model.StreamOpened{Generation: m.StreamGeneration})
+	m, _ = answerReads(m, cmds, agentRequest("u2", "which table?"))
+	m, _ = relay(t, m, st("13", "working", ""))
+	m, early := model.Update(m, model.StreamEvent{Generation: m.StreamGeneration, ID: 1, Type: "issue.metadata_updated"})
+	// The raise is answered after its record went, which sends the clear again: three writes, all answered before the read.
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Raise: raise, From: "dana"})
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Clear: true})
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Clear: true})
+	m, _ = answerReads(m, early, agentRequest("u2", "which table?"))
+	if slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
+		t.Fatal("the answer to a read asked before the release put the cleared request back on the Page")
+	}
+	if items := m.NeedsYou().Items; len(items) != 0 {
+		t.Fatalf("the card holds %q", items)
+	}
+}

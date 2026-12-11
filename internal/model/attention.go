@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -146,6 +147,93 @@ type AttentionState struct {
 
 func (m Model) OnAttention() bool { return m.Page == PageAttention }
 
+// NeedsYou is what the Pane puts on Tern's needs-you card: Items are one per request on it, its Issue and its words, so a new
+// request on an Issue already on the card is a new item; Line is the card's one line and Title the label Tern puts before the
+// line in the Notification Center and a system notification. No Items means no card.
+type NeedsYou struct {
+	Items       []string
+	Line, Title string
+}
+
+// NeedsCardTern is the oldest Tern that draws a needs-you card; the Pane reports none to an older one.
+const NeedsCardTern = "v0.9.52"
+
+// NeedsYou is the card for the requests held for the Inbox address, the Attention Page's Requests, which include every held or
+// failed run the worker reports to its Issue's owner (or author). An Issue that is only stuck, needs a human or needs review
+// carries no request for anyone in particular and makes no card, and neither does the request this Pane raised for an agent of
+// its own that waits, which Tern shows a card for itself. The line names the Issue updated last: its ref and the first line of
+// its request, after the count when there are several; the title names the daemon. Until a read of the Page has answered on the
+// current daemon there is no card.
+func (m Model) NeedsYou() NeedsYou {
+	needs := NeedsYou{Title: "kata Attention"}
+	if daemon := cmp.Or(oneLine(m.Daemon.Name), string(m.Daemon.Kind)); daemon != "" {
+		needs.Title += " · " + daemon
+	}
+	if !m.Attention.Loaded {
+		return needs
+	}
+	var newest *AttentionRequest
+	var why string
+	for i := range m.Attention.Requests {
+		request := &m.Attention.Requests[i]
+		at := slices.IndexFunc(request.Reasons, func(r AttentionReason) bool { return r.Kind == AttentionRequestKind })
+		if at < 0 || m.raisedForWaitingAgent(*request) {
+			continue
+		}
+		needs.Items = append(needs.Items, request.IssueUID+"\n"+request.Reasons[at].Message)
+		if newest == nil || request.Updated.After(newest.Updated) {
+			newest, why = request, request.Reasons[at].Message
+		}
+	}
+	if newest == nil {
+		return needs
+	}
+	needs.Line = newest.QualifiedID() + ": " + firstLine(why)
+	if n := len(needs.Items); n > 1 {
+		needs.Line = Count(n, "Issue", "") + " need you. Newest, " + needs.Line
+	}
+	return needs
+}
+
+// raisedForWaitingAgent says the Issue's request holds words this Pane wrote for an agent of its own: words of a raise or clear
+// kata has not answered yet (agentWrite), or of the raise it keeps for an agent that waits (its own words, or another Pane's
+// agent's seen waiting on the Issue). The request for an agent that exited leaving its Issue open is not left off once the writes
+// are answered, as no agent is left to show a card for it; the waiting words it replaces still are, until a read shows the
+// replacement.
+func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
+	words := request.Slot.Message
+	if slices.ContainsFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == request.IssueUID && slices.Contains(w.Words, words) }) {
+		return true
+	}
+	i := m.raisedIndex(request.IssueUID)
+	if i < 0 {
+		return false
+	}
+	r := m.AgentAttention[i]
+	return slices.Contains(r.messages(), words) && !(r.Exited && words == r.Message)
+}
+
+// withoutStaleRow takes uid off the Attention Page when its request holds one of words that no raise this Pane keeps holds (an
+// exited agent's request is kept, and so are words a raise still carries), as a successful clear does there.
+func (m Model) withoutStaleRow(uid string, words []string) Model {
+	kept := func(message string) bool {
+		r := m.raisedIndex(uid)
+		return r >= 0 && slices.Contains(m.AgentAttention[r].messages(), message)
+	}
+	i := slices.IndexFunc(m.Attention.Requests, func(q AttentionRequest) bool {
+		return q.IssueUID == uid && slices.Contains(words, q.Slot.Message) && !kept(q.Slot.Message)
+	})
+	if i < 0 {
+		return m
+	}
+	row := max(m.attentionIndex(), 0)
+	m.Attention.Requests = slices.Delete(slices.Clone(m.Attention.Requests), i, i+1)
+	if m.Attention.Selected == uid {
+		m.Attention.Selected = ""
+	}
+	return m.settleAttentionSelection(row)
+}
+
 // InboxAddress is the address whose requests the Page reads: KATA_INBOX_USER when it is not blank, else the Pane's actor, checked
 // by kata's recipient rules. The error names why it is refused.
 func (m Model) InboxAddress() (string, error) {
@@ -263,6 +351,9 @@ func attentionCleared(m Model, msg AttentionCleared) (Model, []Cmd) {
 	case msg.Changed:
 		m = m.fail(AttentionChangedNotice)
 	default:
+		// A read already out may have been answered before the clear landed, and would put the row back: its answer is dropped,
+		// and the read below goes out at once instead of after it.
+		m.Attention.reads.Supersede()
 		row := max(m.attentionIndex(), 0)
 		m.Attention.Requests = slices.DeleteFunc(slices.Clone(m.Attention.Requests), func(r AttentionRequest) bool { return r.IssueUID == msg.UID })
 		if m.Attention.Selected == msg.UID {
