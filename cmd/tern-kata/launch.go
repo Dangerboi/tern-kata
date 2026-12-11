@@ -22,6 +22,7 @@ type LaunchPlan struct {
 	// InboxUser is KATA_INBOX_USER, trimmed: the address the Attention Page reads when not blank, else the actor's.
 	InboxUser    string
 	Version      string
+	VersionJSON  bool // --json beside --version
 	Help         bool
 	FallbackArgs []string
 	// TUIArgs are the arguments only `kata tui` takes (FallbackArgs without the --issue translation); inside Tern nothing reads
@@ -231,7 +232,7 @@ func planLaunch(args []string, lookup func(string) (string, bool), version strin
 		flags = args[:end] // after a lone --, --help and --version are refs, not flags
 	}
 	if scanFlags(flags, "--version") {
-		return LaunchPlan{Version: version}, nil
+		return LaunchPlan{Version: version, VersionJSON: !slices.Contains(subcommands, flags[0]) && scanFlags(flags, "--json")}, nil
 	}
 	if scanFlags(flags, "--help") || scanFlags(flags, "-h") {
 		return LaunchPlan{Help: true}, nil
@@ -576,7 +577,7 @@ Usage:
   tern-kata message <address|ref> -m <text> [--re <comment>] [--as <actor>]
   tern-kata agent {agent}
   tern-kata completion bash|zsh|fish
-  tern-kata --version
+  tern-kata --version [--json]
   tern-kata --help
 
 Flags:
@@ -587,7 +588,7 @@ Flags:
                                 KATA_AUTH_TOKEN_FILE, KATA_ALLOW_INSECURE,
                                 KATA_TRUST_PRIVATE_NETWORK, KATA_DB, KATA_POSTGRES_SCHEMA);
                                 repeatable. Tern's restore of the Pane uses it
-  --version                     print the version and exit
+  --version [--json]            print the version and exit; --json adds the build kind and whether update replaces it
   -h, --help                    print this help and exit
   --                            end the flags: a ref after it may be named like one, even --help
 

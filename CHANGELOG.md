@@ -6,6 +6,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Added
 
+#### Install and update
+
+- `tern-kata --version --json` prints one line of JSON with the version, the kind of build (`release`, `go-install` or `development`) and whether `tern-kata update` replaces this build (`self_update`); plain `--version` is unchanged.
+
 #### Tern window
 
 - The **Toggle tern-kata in a tab** palette command makes **Open tern-kata** and `F9` open the kata Pane in a new tab instead of a split beside the focused Pane; run it again to go back to the split.

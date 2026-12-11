@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,10 +62,26 @@ func stoppedBy(s os.Signal, err error) error {
 	return err
 }
 
+// versionInfo is the line `--version --json` prints.
+type versionInfo struct {
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	Build      string `json:"build"`
+	SelfUpdate bool   `json:"self_update"`
+}
+
 // printInfo prints what --version, --help and `completion` answer to out, and reports whether plan was one of them. A failed
 // write is a subcommandError (exit 1) like every subcommand's, not the Pane's start failure.
 func printInfo(plan LaunchPlan, out io.Writer) (bool, error) {
 	switch {
+	case plan.Version != "" && plan.VersionJSON:
+		kind, selfUpdate := buildKind(version, plan.Version)
+		line, err := json.Marshal(versionInfo{Name: "tern-kata", Version: plan.Version, Build: kind, SelfUpdate: selfUpdate})
+		if err != nil {
+			return true, err
+		}
+		_, err = fmt.Fprintln(out, string(line))
+		return true, err
 	case plan.Version != "":
 		_, err := fmt.Fprintln(out, "tern-kata", plan.Version)
 		return true, err

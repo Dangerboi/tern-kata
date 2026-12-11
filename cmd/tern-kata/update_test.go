@@ -288,6 +288,16 @@ func TestUpdateLeavesBuildsThatAreNotReleasesAlone(t *testing.T) {
 	}
 }
 
+func TestUpdateReplacesADevInstallBuild(t *testing.T) {
+	f := newUpdateFixture(t, "v0.1.0-3-g1a2b3c4-dev", "0.2.0", nil)
+	if err := f.run(LaunchPlan{Subcommand: "update"}); err != nil {
+		t.Fatalf("update of a dev-install build: %v", err)
+	}
+	if f.requests.Load() == 0 {
+		t.Error("a dev-install build did not ask for the latest release")
+	}
+}
+
 func TestUpdateIsRefusedWhileAnotherUpdateRuns(t *testing.T) {
 	f := newUpdateFixture(t, "v0.1.0", "0.2.0", nil)
 	unlock, err := lockUpdate(f.state)
