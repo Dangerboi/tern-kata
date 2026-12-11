@@ -1,9 +1,8 @@
 # The Pane puts the Attention Page's Issues that wait on a person on Tern's needs-you card (an OSC 7501 blocked report, kind
 # question): a request for its Inbox address shows as a question card naming the Issue updated last, also while the Pane is in
 # another tab; marking the request handled takes it off the card, an Issue that only needs review never shows, and quitting
-# the Pane removes its card. Earlier steps can leave stuck or needs-human Issues on this daemon, which count too, so each check
-# looks for this step's own words on the Pane's card, not for the card's absence. The Pane runs as its own actor so the
-# address is known.
+# the Pane removes its card. The Pane runs as its own actor, so only this step's requests are for its address; each check still
+# looks for this step's own words on the card rather than at its count.
 quit_app
 nd_dir="$tmp/workspace"
 kata --workspace "$nd_dir" create "Smoke needs-you Issue" --body "Issue with a request" --json >"$tmp/needs-issue.json"

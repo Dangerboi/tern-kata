@@ -215,7 +215,10 @@ func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address,
 	return m, cmds
 }
 
-func agentExitedMessage(ref string) string { return "agent exited without closing " + ref }
+// agentExitedPrefix starts the request for an agent that exited leaving its Issue open.
+const agentExitedPrefix = "agent exited without closing "
+
+func agentExitedMessage(ref string) string { return agentExitedPrefix + ref }
 
 func (m Model) issueStatus(uid string) string {
 	if issue := m.issueByUID(uid); issue != nil {

@@ -50,15 +50,13 @@ func newCardReporter(ver string) *progress.CardReporter {
 	return progress.NewCardReporter(paneOut, needsCardID, needsCardKind)
 }
 
-// ShowNeeds puts the requests that wait on the user on Tern's needs-you card (see model.NeedsYou); the card stays as it is until the
-// Attention Page has been read.
+// ShowNeeds puts the requests that wait on the user on Tern's needs-you card (see model.NeedsYou).
 func (t *terminal) ShowNeeds(m model.Model) {
 	if t.cards == nil {
 		return
 	}
-	if needs, ok := m.NeedsYou(); ok {
-		t.cards.Show(progress.Card{Items: needs.Issues, Msg: needs.Line, Title: needs.Title})
-	}
+	needs := m.NeedsYou()
+	t.cards.Show(progress.Card{Items: needs.Items, Msg: needs.Line, Title: needs.Title})
 }
 
 func newTerminal(ctx context.Context, session paneSession, surface paneSurface, reconnect reconnect, rows paneRows) *terminal {
