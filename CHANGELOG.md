@@ -16,7 +16,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Command line
 
 - `tern-kata serve` stops when the tern-kata binary it was started from is replaced, so kata-herdr starts the new one.
-  - An update, a reinstall of the same version, a downgrade or another build all count, once the new binary answers `--version`; a deleted binary does not.
+  - An update, a reinstall of the same version, a downgrade or another build all count, once the new binary answers `--version`; deleting the binary does not, unless on Linux the running file is deleted while another runnable copy sits at the same path.
   - Open Panes close and lose what they held in memory, such as unsent Drafts, and a kata save still in flight in an open Pane is cut too; kata-herdr reopens the Panes.
 
 ## [0.23.0] - 2026-12-09

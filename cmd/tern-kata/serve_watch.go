@@ -38,7 +38,8 @@ var serveProbe = func(ctx context.Context, path string) bool {
 }
 
 // watchBinary returns a channel that closes once the file at path is not start (a different file, size or modification time),
-// or gone says the running image was unlinked, and probe says the file at path runs. A missing file, or one probe refuses, is tried again at the next tick; ctx ends the watch.
+// or gone says the running image was unlinked, and probe says the file at path runs. A missing file, or one probe refuses, is
+// tried again at the next tick; ctx ends the watch.
 func watchBinary(ctx context.Context, path string, start os.FileInfo, gone func() bool, every time.Duration, probe func(context.Context, string) bool) <-chan struct{} {
 	replaced := make(chan struct{})
 	// Windows reads a file's identity lazily, at the first comparison; read it now, while the file is the one that started.

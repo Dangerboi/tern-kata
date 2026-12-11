@@ -163,3 +163,20 @@ func TestWatchBinaryStopsWithContext(t *testing.T) {
 		t.Fatal("fired after its context ended")
 	}
 }
+
+func TestWatchBinaryFiresWhenImageGoneWithUnchangedFile(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "tern-kata")
+	writeBinary(t, bin, "one")
+	for name, runs := range map[string]bool{"runnable copy": true, "not runnable": false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		start, err := os.Stat(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := watchBinary(ctx, bin, start, func() bool { return true }, watchTick, func(context.Context, string) bool { return runs })
+		if got := fires(ch, 20*watchTick); got != runs {
+			t.Errorf("%s: fired = %v, want %v", name, got, runs)
+		}
+		cancel()
+	}
+}

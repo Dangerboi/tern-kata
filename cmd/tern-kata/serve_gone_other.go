@@ -2,5 +2,6 @@
 
 package main
 
-// runningImageGone is false where the OS does not name the running file; a replacement before the watch starts is not seen.
+// runningImageGone is false off Linux: the check is Linux-only (on Windows a running file cannot be unlinked), so a replacement
+// before the watch starts is not seen there.
 func runningImageGone() bool { return false }

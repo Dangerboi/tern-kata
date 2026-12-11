@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// Nothing replaced: the real check keeps serving over several ticks, whether the watched path is the running image (a test
-// binary here has none, so the path is any file) or a different file than the image, as a wrapper that keeps argv[0] makes it.
+// Nothing replaced: the real check keeps serving over several ticks, both when the watched path is the running binary and when
+// it is another file than the running image, as with a wrapper that keeps argv[0].
 func TestWatchBinaryKeepsServingWithRealImageCheck(t *testing.T) {
 	if runningImageGone() {
 		t.Fatal("the test binary reports its image gone")
@@ -36,7 +36,8 @@ func TestWatchBinaryKeepsServingWithRealImageCheck(t *testing.T) {
 
 const imageGoneEnv = "TERN_KATA_TEST_IMAGE_GONE"
 
-// A process whose binary was unlinked says so, also when the file was replaced before it looked.
+// A process whose binary was unlinked reports its image gone: the child runs from a copy of the test binary, removes that copy,
+// and checks runningImageGone.
 func TestRunningImageGoneAfterUnlink(t *testing.T) {
 	if os.Getenv(imageGoneEnv) != "" {
 		if err := os.Remove(os.Args[0]); err != nil {

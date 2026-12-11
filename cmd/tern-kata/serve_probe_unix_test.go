@@ -33,11 +33,10 @@ func TestServeProbeRunsTheBinary(t *testing.T) {
 	}
 }
 
-// writeStub writes the script under a temporary name, closes it, and renames it into place, so no open writer holds the file
-// when it runs (exec fails with ETXTBSY on one).
+// writeStub writes the script and closes the file before it runs: exec fails with ETXTBSY on a file still open for writing.
 func writeStub(t *testing.T, path, script string) {
 	t.Helper()
-	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_WRONLY, 0o755)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o755)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,9 +44,6 @@ func writeStub(t *testing.T, path, script string) {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
 		t.Fatal(err)
 	}
 }
