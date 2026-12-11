@@ -12,7 +12,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- A running kata Pane puts the requests held for your Inbox address on Tern's needs-you card and in its Notification Center, the worker's held and failed runs included. Issues that are only stuck, need a human or need review make no card, and neither do the requests raised for your waiting agents, which Tern shows cards for itself.
+- A running kata Pane puts the requests held for your Inbox address on Tern's needs-you card and in its Notification Center, the worker's held and failed runs included. Issues that are only stuck, need a human or need review make no card, and neither do the requests the Pane raises for its own waiting agents, which Tern shows cards for itself.
   - The card names the Issue updated last and how many wait, and its title names the daemon; clicking it brings the Pane up over the current tab.
   - A new request on the card posts a system notification while Tern is in the background and brings back a card you put off; the card goes when nothing waits or the Pane quits.
   - Tern 0.9.52 or newer draws the card.

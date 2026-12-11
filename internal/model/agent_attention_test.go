@@ -623,3 +623,29 @@ func TestTwoRequestsInFlightBeforeAQuickStartMarkNothingGoneAndALaterOneDoes(t *
 		t.Fatalf("later answer: gone %v, mapping %v", m.AgentGone, m.AgentMapping)
 	}
 }
+
+// When the agent stops waiting the Pane clears its request, and the request leaves the Attention Page at once: kata still holds it
+// until the clear lands, and a row left without the Pane's record of the raise would show on the needs-you card as new.
+func TestARaiseLeavesThePageWithItsClearSoTheCardNeverShowsIt(t *testing.T) {
+	m, _ := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
+	ours := model.AttentionRequest{IssueUID: "u2", ProjectName: "tk", ShortID: "b2", Group: model.AttentionRequestKind,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Message: "which table?"}},
+		Slot:    model.NotificationSlot{From: "dana", Teammate: "omp", Message: "which table?"}}
+	other := model.AttentionRequest{IssueUID: "u9", ProjectName: "tk", ShortID: "c3", Group: model.AttentionRequestKind,
+		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Message: "please decide"}},
+		Slot:    model.NotificationSlot{From: "sam", Message: "please decide"}}
+	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{ours, other}, Selected: "u2"}
+	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u9\nplease decide"}) {
+		t.Fatalf("while the agent waits the card holds %q, want only the other request", items)
+	}
+	m, cmds := relay(t, m, st("13", "working", ""))
+	if want := []model.Cmd{clearOf("u2", 4, "which table?")}; !reflect.DeepEqual(cmds, want) {
+		t.Fatalf("cmds %v, want the clear", cmds)
+	}
+	if slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) || m.Attention.Selected != "u9" {
+		t.Fatalf("requests %v selected %q, want the cleared request gone and the next row selected", m.Attention.Requests, m.Attention.Selected)
+	}
+	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u9\nplease decide"}) {
+		t.Fatalf("after the clear the card holds %q, want only the other request", items)
+	}
+}

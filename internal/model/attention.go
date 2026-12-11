@@ -160,8 +160,8 @@ const NeedsCardTern = "v0.9.52"
 
 // NeedsYou is the card for the requests held for the Inbox address, the Attention Page's Requests, which include every held or
 // failed run the worker reports to its Issue's owner (or author). An Issue that is only stuck, needs a human or needs review
-// carries no request for anyone in particular and makes no card, and neither does the request a Pane raises for one of your
-// agents that waits, which Tern shows a card for itself. The line names the Issue updated last: its ref and the first line of
+// carries no request for anyone in particular and makes no card, and neither does the request this Pane raised for an agent of
+// its own that waits, which Tern shows a card for itself. The line names the Issue updated last: its ref and the first line of
 // its request, after the count when there are several; the title names the daemon. Until a read of the Page has answered on the
 // current daemon there is no card.
 func (m Model) NeedsYou() NeedsYou {
@@ -177,7 +177,7 @@ func (m Model) NeedsYou() NeedsYou {
 	for i := range m.Attention.Requests {
 		request := &m.Attention.Requests[i]
 		at := slices.IndexFunc(request.Reasons, func(r AttentionReason) bool { return r.Kind == AttentionRequestKind })
-		if at < 0 || m.raisedForAgent(*request) {
+		if at < 0 || m.raisedForWaitingAgent(*request) {
 			continue
 		}
 		needs.Items = append(needs.Items, request.IssueUID+"\n"+request.Reasons[at].Message)
@@ -195,14 +195,36 @@ func (m Model) NeedsYou() NeedsYou {
 	return needs
 }
 
-// raisedForAgent says the Issue's request is one a Pane raised for an agent of yours that waits: written as you (the Pane's actor,
-// or the account kata writes for it) with the agent as its teammate. It reads so for as long as kata holds it, before and after
-// the Pane drops its own record of the raise. The request for an agent that exited leaving its Issue open is not: no agent is left
-// to show a card for it.
-func (m Model) raisedForAgent(request AttentionRequest) bool {
-	from := request.Slot.From
-	byYou := from != "" && (from == m.Actor || from == m.Daemon.Account)
-	return byYou && request.Slot.Teammate != "" && !strings.HasPrefix(request.Slot.Message, agentExitedPrefix)
+// raisedForWaitingAgent says the Issue's request is one this Pane raised for an agent of its own that waits, and still holds its
+// words. The Pane drops its record when it clears the request, and the row leaves the Page with it (withoutRaisedRow), so the
+// request is never on the Page without its record. The request for an agent that exited leaving its Issue open is not left off,
+// as no agent is left to show a card for it; the waiting words it replaces still are, until a read shows the replacement.
+func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
+	i := m.raisedIndex(request.IssueUID)
+	if i < 0 {
+		return false
+	}
+	r, words := m.AgentAttention[i], request.Slot.Message
+	return slices.Contains(r.messages(), words) && !(r.Exited && words == r.Message)
+}
+
+// withoutRaisedRow takes the request this Pane raised, and now clears, off the Attention Page, as a successful clear does there,
+// and drops the answer of any read out: kata holds the request until the clear lands, and the Page would show it meanwhile, on the
+// needs-you card as a new request. A row whose request is no longer this Pane's words stays.
+func (m Model) withoutRaisedRow(r RaisedAttention) Model {
+	i := slices.IndexFunc(m.Attention.Requests, func(q AttentionRequest) bool {
+		return q.IssueUID == r.UID && slices.Contains(r.messages(), q.Slot.Message)
+	})
+	if i < 0 {
+		return m
+	}
+	m.Attention.reads.Supersede()
+	row := max(m.attentionIndex(), 0)
+	m.Attention.Requests = slices.Delete(slices.Clone(m.Attention.Requests), i, i+1)
+	if m.Attention.Selected == r.UID {
+		m.Attention.Selected = ""
+	}
+	return m.settleAttentionSelection(row)
 }
 
 // InboxAddress is the address whose requests the Page reads: KATA_INBOX_USER when it is not blank, else the Pane's actor, checked
