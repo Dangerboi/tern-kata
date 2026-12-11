@@ -686,7 +686,7 @@ func TestARaiseStaysOffTheCardUntilKataAnswersEveryWriteOnIt(t *testing.T) {
 		t.Fatal("the request is still on the Page after kata answered every write on it")
 	}
 	cardOnlyOther(m, "after the last answer")
-	m, cmds = model.Update(m, model.AttentionTick{Seq: pause.Seq})
+	m, cmds = model.Update(m, model.AttentionTick(pause))
 	m, _ = model.Update(m, model.AttentionLoaded{Request: find(cmds, "load").(model.LoadAttention).Request, Requests: []model.AttentionRequest{other}})
 	cardOnlyOther(m, "after the fresh read")
 }
