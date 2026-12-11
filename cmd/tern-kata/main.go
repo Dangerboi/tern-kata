@@ -174,9 +174,15 @@ func run() error {
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
-	quit, err := runPane(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit)
-	if quit { // only the user's own quit ends the restore: a signal, a closed input or a failure leaves it for Tern to use
-		reporter.Clear()
+	return runPaneClearingOnQuit(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit, reporter.Clear)
+}
+
+// runPaneClearingOnQuit runs the Pane and calls clearResume only when the user quit it: a signal, a closed input or a failure
+// leaves Tern's restore of the Pane in place.
+func runPaneClearingOnQuit(ctx context.Context, plan LaunchPlan, term *terminal, workspace, paneBlock string, quitAtOnce bool, edit func(model.OpenDraftEditor) (model.DraftEditorClosed, error), clearResume func()) error {
+	quit, err := runPane(ctx, plan, term, workspace, paneBlock, quitAtOnce, edit)
+	if quit {
+		clearResume()
 	}
 	return err
 }
