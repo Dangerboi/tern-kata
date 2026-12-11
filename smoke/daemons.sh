@@ -174,11 +174,13 @@ empty_folder() {
 sweep_folders() {
   local root folder real proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
   local -A proc_exe
-  root=$(cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || return 0
+  # Absolute but not resolved: a run's arguments and daemon homes spell the folder the way TMPDIR does, symlinks
+  # included; each folder's real path is resolved below for the executable check.
+  root=$(cd -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd) || return 0
   [[ $root == /?* ]] || return 0
   # One folder sweep at a time: a second run finding the lock held skips the sweep. The braces keep the redirection of
-  # stderr to this exec alone, so later warnings still show.
-  { exec 9>"$root/.smoke-sweep-$(id -u).lock"; } 2>/dev/null || return 0
+  # stderr to this exec alone, so later warnings still show; >> never truncates what the name points to.
+  { exec 9>>"$root/.smoke-sweep-$(id -u).lock"; } 2>/dev/null || return 0
   flock -n 9 || return 0
   while IFS= read -r -d '' folder; do
     removable "$folder" || continue
