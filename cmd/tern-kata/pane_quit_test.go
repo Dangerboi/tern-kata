@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stencil-hq/tern-sdk/go/tern"
 
@@ -135,5 +137,43 @@ func TestAStopSignalDuringTheEditorDoesNotClearThePanesRestore(t *testing.T) {
 	}
 	if cleared != 0 {
 		t.Errorf("restore cleared %d times, want none", cleared)
+	}
+}
+
+func TestFinishCommandsLetsAOneShotCommandFinishWithinTheBound(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	var wrote, cancelled atomic.Bool
+	running.Go(func() {
+		select {
+		case <-time.After(50 * time.Millisecond):
+			wrote.Store(true)
+		case <-ctx.Done():
+			cancelled.Store(true)
+		}
+	})
+	finishCommands(&running, stop, 10*time.Second)
+	if !wrote.Load() || cancelled.Load() {
+		t.Errorf("wrote %v, cancelled %v; want the command finished, not cancelled", wrote.Load(), cancelled.Load())
+	}
+}
+
+func TestFinishCommandsCancelsACommandThatOutlastsTheBoundAndWaitsForIt(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	var returned atomic.Bool
+	running.Go(func() {
+		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond) // a write that lands just after the cancel
+		returned.Store(true)
+	})
+	const bound = 100 * time.Millisecond
+	start := time.Now()
+	finishCommands(&running, stop, bound)
+	if took := time.Since(start); took < bound {
+		t.Errorf("returned after %v, before the %v bound", took, bound)
+	}
+	if !returned.Load() {
+		t.Error("finishCommands returned before the cancelled command did")
 	}
 }

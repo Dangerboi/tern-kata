@@ -131,6 +131,10 @@ func (g *Gateway) Close() {
 	g.switches.Wait()
 }
 
+// IsLongLived says cmd runs until its context ends or a newer one replaces it (the event stream, the day wake-up) instead of
+// answering once.
+func IsLongLived(cmd model.Cmd) bool { return declarationFor(cmd).kind == longLived }
+
 // Run executes cmd and sends each result to messages until ctx ends.
 // A Subscribe replaces the running stream; one older than the running one is ignored.
 func (g *Gateway) Run(ctx context.Context, cmd model.Cmd, messages chan<- model.Msg) {

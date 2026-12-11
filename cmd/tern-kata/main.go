@@ -294,10 +294,12 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	}
 	defer gateway.Close()
 	input := any(model.Start{Workspace: workspace, IssueRef: plan.IssueRef, Nonce: rand.Text(), Page: plan.StartPage})
-	// The commands run in goroutines of their own; the Pane ends them with its loop and waits for them, so none still writes the
-	// Host id, the notes or a lock file once runPane has returned.
+	// The commands run in goroutines of their own, and runPane waits for them, so none still writes the Host id, the notes or a lock
+	// file once it has returned. The endless ones (the event stream, the day wake-up) run on longCtx and stop first; the one-shot
+	// ones run on cmdCtx and get quitClearDeadline to finish what the user asked for just before leaving.
+	longCtx, stopLong := context.WithCancel(ctx)
 	cmdCtx, stopCmds := context.WithCancel(ctx)
-	var running sync.WaitGroup
+	var long, running sync.WaitGroup
 	loopErr := func() error {
 		for {
 			if ctx.Err() != nil { // a stop signal that arrived while an editor ran
@@ -323,7 +325,11 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 				}
 			}
 			for _, cmd := range out.Cmds {
-				running.Go(func() { gateway.Run(cmdCtx, cmd, results) })
+				if data.IsLongLived(cmd) {
+					long.Go(func() { gateway.Run(longCtx, cmd, results) })
+				} else {
+					running.Go(func() { gateway.Run(cmdCtx, cmd, results) })
+				}
 			}
 			if out.Editor != nil {
 				closed, err := edit(*out.Editor)
@@ -346,10 +352,43 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			}
 		}
 	}()
-	stopCmds()
-	running.Wait()
+	// Nothing reads results now, and a command sends its answer before it returns, so the answers are taken and dropped while the
+	// commands finish.
+	drained := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-results:
+			case <-drained:
+				return
+			}
+		}
+	}()
+	stopLong()
+	long.Wait()
+	finishCommands(&running, stopCmds, quitClearDeadline)
+	close(drained)
 	quitAgentAttention(state.Model, gateway)
 	return quit, loopErr
+}
+
+// finishCommands waits up to bound for the one-shot commands in running to finish, then cancels them through stop and waits for
+// what is left to return.
+func finishCommands(running *sync.WaitGroup, stop context.CancelFunc, bound time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		running.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		stop()
+		<-done
+	}
+	stop()
 }
 
 // quitAgentAttention clears the Attention requests the Pane raised for waiting agents. The loop drops the Cmds of a quitting Step
