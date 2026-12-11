@@ -193,10 +193,17 @@ func TestApplyPaneEnvLeavesTheDefaultHomeUnset(t *testing.T) {
 	if got := os.Getenv("KATA_HOME"); got != "/elsewhere" {
 		t.Errorf("KATA_HOME = %q, want /elsewhere", got)
 	}
+	if err := applyPaneEnv([]string{"KATA_HOME=/x", "KATA_HOME=" + def}); err != nil {
+		t.Fatal(err)
+	}
+	if v, set := os.LookupEnv("KATA_HOME"); set {
+		t.Errorf("KATA_HOME = %q after a later pair named the default home, want it unset", v)
+	}
 }
 
 func TestAnEnvRouteLeavesOnlyTheGivenVariables(t *testing.T) {
 	setPaneRouteEnv(t)
+	t.Setenv("KATA_AUTH_TOKEN", "")
 	for name, value := range map[string]string{"KATA_AUTH_TOKEN_FILE": "/tern/tok", "KATA_ALLOW_INSECURE": "1", "KATA_TRUST_PRIVATE_NETWORK": "1", "KATA_POSTGRES_SCHEMA": "tern", "KATA_DB": "/tern.db", "KATA_DSN": "x"} {
 		t.Setenv(name, value)
 	}

@@ -115,6 +115,9 @@ func applyPaneEnv(pairs []string) error {
 	for _, pair := range pairs {
 		name, value, _ := strings.Cut(pair, "=")
 		if name == "KATA_HOME" && homeErr == nil && value == defaultHome {
+			if err := os.Unsetenv(name); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := os.Setenv(name, value); err != nil {
