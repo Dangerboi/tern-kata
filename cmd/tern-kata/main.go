@@ -277,8 +277,9 @@ func clientGates(c tern.Caps) gates {
 	}
 }
 
-// paneCommands counts the commands runPane has started and not yet seen return. Production never waits on it, for the process exits
-// with them; a test waits on it so that none still writes into its folders after the test is over.
+// paneCommands counts the commands runPane has started and not yet seen return. Production never waits on it: a Pane's process
+// exits with them, and serve's end with the connection's context; a test waits on it so that none still writes into its folders
+// after the test is over.
 var paneCommands sync.WaitGroup
 
 // runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
