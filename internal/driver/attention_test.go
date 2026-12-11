@@ -292,17 +292,27 @@ func TestEveryAttentionReadGoesThroughOneInFlightAndOneFollowUp(t *testing.T) {
 	}
 }
 
-func TestAClearAnsweredWhileAReadIsOutWaitsForItAndReadsOnce(t *testing.T) {
+// A read out when a clear lands may have been answered before it, so its answer would put the handled row back (and put it on the
+// needs-you card again as a new event): the clear drops that answer and reads again at once.
+func TestAClearAnsweredWhileAReadIsOutDropsThatReadAndReadsAgain(t *testing.T) {
 	s := attentionPageWith(t, attentionRequests(t))
 	asked := step(t, s, key("ctrl+r"))
 	read, _ := askedAttention(asked.Cmds)
 	cleared := step(t, step(t, asked.State, key("c")).State, model.AttentionCleared{UID: "work-aa11"})
-	if len(cleared.Cmds) != 0 {
-		t.Fatalf("a clear answered with a read out sent %#v, want it to queue", cleared.Cmds)
+	fresh, ok := askedAttention(cleared.Cmds)
+	if !ok || fresh.Request == read.Request {
+		t.Fatalf("a clear answered with a read out sent %#v, want a fresh read", cleared.Cmds)
 	}
-	answered := step(t, cleared.State, model.AttentionLoaded{Request: read.Request, Requests: attentionRequests(t)[1:]})
-	if _, ok := askedAttention(answered.Cmds); !ok {
-		t.Error("the read the clear queued was not sent after the answer")
+	stale := step(t, cleared.State, model.AttentionLoaded{Request: read.Request, Requests: attentionRequests(t)})
+	if slices.ContainsFunc(stale.State.Model.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "work-aa11" }) {
+		t.Fatal("the answer to the read out before the clear put the handled row back")
+	}
+	if len(stale.Cmds) != 0 {
+		t.Errorf("the dropped answer sent %#v, want nothing more", stale.Cmds)
+	}
+	answered := step(t, stale.State, model.AttentionLoaded{Request: fresh.Request, Requests: attentionRequests(t)[1:]})
+	if len(answered.State.Model.Attention.Requests) != 2 || len(answered.Cmds) != 0 {
+		t.Errorf("the fresh answer left %d requests and sent %#v", len(answered.State.Model.Attention.Requests), answered.Cmds)
 	}
 }
 

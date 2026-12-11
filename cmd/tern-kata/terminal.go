@@ -35,22 +35,29 @@ type terminal struct {
 	cards *progress.CardReporter
 }
 
-// The OSC 7501 record the Pane's needs-you card lives under, the kind of card and the label Tern puts before its line in the
-// Notification Center and in a system notification.
+// The OSC 7501 record the Pane's needs-you card lives under, and the kind of card.
 const (
-	needsCardID    = "kata-attention"
-	needsCardKind  = "question"
-	needsCardTitle = "kata Attention"
+	needsCardID   = "kata-attention"
+	needsCardKind = "question"
 )
 
-// ShowNeeds puts the Issues that wait on the user on Tern's needs-you card (see model.NeedsYou); the card stays as it is until the
+// newCardReporter is the needs-you card's reporter for a Tern of version ver (as its hello names it), nil for one too old to draw
+// the card.
+func newCardReporter(ver string) *progress.CardReporter {
+	if !model.TernAtLeast(ver, model.NeedsCardTern) {
+		return nil
+	}
+	return progress.NewCardReporter(paneOut, needsCardID, needsCardKind)
+}
+
+// ShowNeeds puts the requests that wait on the user on Tern's needs-you card (see model.NeedsYou); the card stays as it is until the
 // Attention Page has been read.
 func (t *terminal) ShowNeeds(m model.Model) {
 	if t.cards == nil {
 		return
 	}
 	if needs, ok := m.NeedsYou(); ok {
-		t.cards.Show(progress.Card{Items: needs.Issues, Msg: needs.Line})
+		t.cards.Show(progress.Card{Items: needs.Issues, Msg: needs.Line, Title: needs.Title})
 	}
 }
 
@@ -70,7 +77,9 @@ func (t *terminal) Rows() int { return t.rows.Rows() }
 func (t *terminal) Inputs() <-chan any        { return t.inputs }
 func (t *terminal) InputErrors() <-chan error { return t.inputErrors }
 
+// Close ends the Pane on the terminal; its needs-you card goes first, whether a shell stays in the terminal after it or not.
 func (t *terminal) Close() {
+	t.cards.Show(progress.Card{})
 	t.stopInput()
 	t.surface.Close()
 	t.session.Close()
@@ -90,6 +99,8 @@ func (t *terminal) Suspend(run func()) error {
 	}
 	t.session, t.surface = session, surface
 	t.stopInput = startInputReader(t.ctx, session, t.rows, t.inputs, t.inputErrors)
+	// What ran meanwhile had the terminal, and may have reset it, which drops the card's record.
+	t.cards.Resend()
 	return nil
 }
 

@@ -9,40 +9,75 @@ import (
 	"unicode/utf8"
 )
 
-func blockedFor(record, msg string) string {
+func blockedFor(record, title, msg string) string {
 	return "\x1b]7501;state=blocked:app=tern-kata:id=att/" + record + ":kind=question:title=" +
-		base64.StdEncoding.EncodeToString([]byte("kata Attention")) + ":msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x1b\\"
+		base64.StdEncoding.EncodeToString([]byte(title)) + ":msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x1b\\"
 }
 
 const clearAtt = "\x1b]7501;state=clear:id=att\x1b\\"
 
+func card(msg string, items ...string) Card {
+	return Card{Items: items, Msg: msg, Title: "kata Attention"}
+}
+
 // Tern counts a new attention event only for a new record: an Issue joining the card must start one (clearing the old one in the
-// same write), while one leaving, or a changed line, updates the record in place, and nothing left clears the whole id.
+// same write), while one leaving, or changed words, update the record in place, and nothing left clears the whole id. The first
+// report clears the id, so a record an earlier Pane left in the same terminal goes.
 func TestCardReporterStartsARecordOnlyForANewItem(t *testing.T) {
 	var out bytes.Buffer
-	r := NewCardReporter(&out, "att", "question", "kata Attention")
+	r := NewCardReporter(&out, "att", "question")
 	for _, step := range []struct {
 		name string
 		card Card
 		want string
 	}{
-		{"nothing waits at first: nothing to clear", Card{}, ""},
-		{"the first Issue starts record 1", Card{Items: []string{"a"}, Msg: "one"}, blockedFor("1", "one")},
-		{"the same card again writes nothing", Card{Items: []string{"a"}, Msg: "one"}, ""},
-		{"a changed line updates record 1", Card{Items: []string{"a"}, Msg: "one, edited"}, blockedFor("1", "one, edited")},
-		{"a new Issue replaces it with record 2", Card{Items: []string{"a", "b"}, Msg: "two"}, clearAtt + blockedFor("2", "two")},
-		{"an Issue leaving updates record 2", Card{Items: []string{"b"}, Msg: "b only"}, blockedFor("2", "b only")},
-		{"an Issue coming back is new again", Card{Items: []string{"a", "b"}, Msg: "two again"}, clearAtt + blockedFor("3", "two again")},
-		{"the same Issues in another order write nothing", Card{Items: []string{"b", "a"}, Msg: "two again"}, ""},
+		{"nothing waits at first: what an earlier program left is cleared", Card{}, clearAtt},
+		{"and not cleared twice", Card{}, ""},
+		{"the first Issue starts record 1", card("one", "a"), blockedFor("1", "kata Attention", "one")},
+		{"the same card again writes nothing", card("one", "a"), ""},
+		{"a changed line updates record 1", card("one, edited", "a"), blockedFor("1", "kata Attention", "one, edited")},
+		{"a changed title updates record 1", Card{Items: []string{"a"}, Msg: "one, edited", Title: "kata Attention · work"}, blockedFor("1", "kata Attention · work", "one, edited")},
+		{"a new Issue replaces it with record 2", card("two", "a", "b"), clearAtt + blockedFor("2", "kata Attention", "two")},
+		{"an Issue leaving with the same words writes nothing", card("two", "b"), ""},
+		{"and coming back is new again", card("two", "a", "b"), clearAtt + blockedFor("3", "kata Attention", "two")},
+		{"an Issue leaving with new words updates record 3", card("b only", "b"), blockedFor("3", "kata Attention", "b only")},
+		{"the same Issues in another order write nothing", card("b only", "b"), ""},
 		{"nothing left clears the id", Card{}, clearAtt},
 		{"and is not cleared twice", Card{Items: []string{}}, ""},
-		{"a card after the clear starts a record again", Card{Items: []string{"a"}, Msg: "back"}, blockedFor("4", "back")},
+		{"a card after the clear starts a record again", card("back", "a"), blockedFor("4", "kata Attention", "back")},
 	} {
 		out.Reset()
 		r.Show(step.card)
 		if out.String() != step.want {
 			t.Errorf("%s: wrote %q, want %q", step.name, out.String(), step.want)
 		}
+	}
+}
+
+func TestCardReporterFirstRecordClearsWhatAnEarlierProgramLeft(t *testing.T) {
+	var out bytes.Buffer
+	NewCardReporter(&out, "att", "question").Show(card("one", "a"))
+	if got, want := out.String(), clearAtt+blockedFor("1", "kata Attention", "one"); got != want {
+		t.Fatalf("wrote %q, want %q", got, want)
+	}
+}
+
+// After the terminal was handed to another program, which may have reset it, the record goes out again under its number: no
+// new record, so no new event where Tern still holds it.
+func TestCardReporterResendsTheRecordItHas(t *testing.T) {
+	var out bytes.Buffer
+	r := NewCardReporter(&out, "att", "question")
+	r.Show(card("one", "a"))
+	r.Resend()
+	out.Reset()
+	r.Show(card("one", "a"))
+	if got, want := out.String(), blockedFor("1", "kata Attention", "one"); got != want {
+		t.Fatalf("after Resend wrote %q, want %q", got, want)
+	}
+	out.Reset()
+	r.Show(card("one", "a"))
+	if out.Len() != 0 {
+		t.Fatalf("a second Show wrote %q", out.String())
 	}
 }
 
@@ -61,11 +96,11 @@ func (w *failingWriter) Write(p []byte) (int, error) {
 // A report that did not reach the terminal is sent again by the next Show, even when the card has not changed since.
 func TestCardReporterRetriesAFailedWrite(t *testing.T) {
 	w := &failingWriter{fail: true}
-	r := NewCardReporter(w, "att", "question", "kata Attention")
-	r.Show(Card{Items: []string{"a"}, Msg: "one"})
+	r := NewCardReporter(w, "att", "question")
+	r.Show(card("one", "a"))
 	w.fail = false
-	r.Show(Card{Items: []string{"a"}, Msg: "one"})
-	if got, want := w.out.String(), blockedFor("1", "one"); got != want {
+	r.Show(card("one", "a"))
+	if got, want := w.out.String(), clearAtt+blockedFor("1", "kata Attention", "one"); got != want {
 		t.Fatalf("wrote %q, want %q", got, want)
 	}
 	w.out.Reset()
@@ -80,7 +115,8 @@ func TestCardReporterRetriesAFailedWrite(t *testing.T) {
 
 func TestNilCardReporterWritesNothing(t *testing.T) {
 	var r *CardReporter
-	r.Show(Card{Items: []string{"a"}, Msg: "one"})
+	r.Show(card("one", "a"))
+	r.Resend()
 }
 
 // The protocol discards a report whose text holds a control character or runs past its cap, so an Issue title with a newline or
@@ -112,9 +148,9 @@ func TestCardTextFitsTheProtocol(t *testing.T) {
 
 func TestCardMessageIsCappedAtTheProtocolLimit(t *testing.T) {
 	var out bytes.Buffer
-	r := NewCardReporter(&out, "att", "question", strings.Repeat("t", 500))
-	r.Show(Card{Items: []string{"a"}, Msg: strings.Repeat("m", 5000)})
-	report := out.String()
+	r := NewCardReporter(&out, "att", "question")
+	r.Show(Card{Items: []string{"a"}, Msg: strings.Repeat("m", 5000), Title: strings.Repeat("t", 500)})
+	report := strings.TrimPrefix(out.String(), clearAtt)
 	if len(report) > 4096 {
 		t.Fatalf("report is %d bytes, over the protocol's 4096", len(report))
 	}

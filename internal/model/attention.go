@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -146,46 +147,58 @@ type AttentionState struct {
 
 func (m Model) OnAttention() bool { return m.Page == PageAttention }
 
-// NeedsYou is what the Pane puts on Tern's needs-you card: Issues are the uids of the Attention Page's Issues that wait on a
-// person, Line the card's one line. No Issues means no card.
+// NeedsYou is what the Pane puts on Tern's needs-you card: Issues are the uids of the Issues on it, Line its one line, Title the
+// label Tern puts before the line in the Notification Center and a system notification. No Issues means no card.
 type NeedsYou struct {
-	Issues []string
-	Line   string
+	Issues      []string
+	Line, Title string
 }
 
-// NeedsYou is the card for the Attention Page's Issues: Stuck, Needs a human and the requests held for the Inbox address, which
-// include every held or failed run the worker reports to its Issue's owner. Needs review waits on nobody in particular and makes
-// no card. The line names the Issue updated last: its ref and the first line of its first reason's message, or its title when
-// that reason carries none, after the count when there are several. ok is false until a read of the Page has answered, so a
-// card shown before stays as it is.
+// NeedsCardTern is the oldest Tern that draws a needs-you card; the Pane reports none to an older one.
+const NeedsCardTern = "v0.9.52"
+
+// NeedsYou is the card for the requests held for the Inbox address, the Attention Page's Requests, which include every held or
+// failed run the worker reports to its Issue's owner (or author). An Issue that is only stuck, needs a human or needs review
+// carries no request for anyone in particular and makes no card, and neither does a request this Pane raised for an agent of its
+// own that waits, which Tern shows a card for itself. The line names the Issue updated last: its ref and the first line of its
+// request, after the count when there are several; the title names the daemon. ok is false until a read of the Page has
+// answered, so a card shown before stays as it is.
 func (m Model) NeedsYou() (needs NeedsYou, ok bool) {
 	if !m.Attention.Loaded {
 		return NeedsYou{}, false
 	}
+	needs.Title = "kata Attention"
+	if daemon := cmp.Or(oneLine(m.Daemon.Name), string(m.Daemon.Kind)); daemon != "" {
+		needs.Title += " · " + daemon
+	}
 	var newest *AttentionRequest
+	var why string
 	for i := range m.Attention.Requests {
 		request := &m.Attention.Requests[i]
-		if request.Group == AttentionNeedsReview {
+		at := slices.IndexFunc(request.Reasons, func(r AttentionReason) bool { return r.Kind == AttentionRequestKind })
+		if at < 0 || m.raisedForWaitingAgent(*request) {
 			continue
 		}
 		needs.Issues = append(needs.Issues, request.IssueUID)
 		if newest == nil || request.Updated.After(newest.Updated) {
-			newest = request
+			newest, why = request, request.Reasons[at].Message
 		}
 	}
 	if newest == nil {
 		return needs, true
 	}
-	needs.Line = newest.QualifiedID() + " " + newest.Title
-	if len(newest.Reasons) > 0 {
-		if why := firstLine(newest.Reasons[0].Message); why != "" {
-			needs.Line = newest.QualifiedID() + ": " + why
-		}
-	}
+	needs.Line = newest.QualifiedID() + ": " + firstLine(why)
 	if n := len(needs.Issues); n > 1 {
 		needs.Line = Count(n, "Issue", "") + " need you. Newest, " + needs.Line
 	}
 	return needs, true
+}
+
+// raisedForWaitingAgent says the Issue's request is the one this Pane raised for an agent of its own that waits, and still holds
+// its words. The request for an agent that exited leaving its Issue open is not: no agent is left to show a card for it.
+func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
+	i := m.raisedIndex(request.IssueUID)
+	return i >= 0 && !m.AgentAttention[i].Exited && slices.Contains(m.AgentAttention[i].messages(), request.Slot.Message)
 }
 
 // InboxAddress is the address whose requests the Page reads: KATA_INBOX_USER when it is not blank, else the Pane's actor, checked
@@ -305,6 +318,9 @@ func attentionCleared(m Model, msg AttentionCleared) (Model, []Cmd) {
 	case msg.Changed:
 		m = m.fail(AttentionChangedNotice)
 	default:
+		// A read already out may have been answered before the clear landed, and would put the row back: its answer is dropped,
+		// and the read below goes out at once instead of after it.
+		m.Attention.reads.Supersede()
 		row := max(m.attentionIndex(), 0)
 		m.Attention.Requests = slices.DeleteFunc(slices.Clone(m.Attention.Requests), func(r AttentionRequest) bool { return r.IssueUID == msg.UID })
 		if m.Attention.Selected == msg.UID {

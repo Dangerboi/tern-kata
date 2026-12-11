@@ -15,6 +15,9 @@ import (
 	"golang.org/x/term"
 )
 
+// paneInterrupt is empty on Unix: Ctrl+c in the raw terminal is a key, and the Pane has always set raw mode itself here.
+var paneInterrupt []os.Signal
+
 func execKata(kata string, args, environ []string, actor string) error {
 	return syscall.Exec(kata, append([]string{"kata", "tui"}, args...), childEnv(environ, actor, false))
 }
