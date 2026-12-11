@@ -421,8 +421,9 @@ func TestAnUnreadWorkflowRequestKeepsItsOwnIntervalBesideARequestRetriedEvery5Se
 	if n := listings.of(oddID); n != 1 {
 		t.Fatalf("the waiting request listed the jobs %d more times within 30 seconds", n-1)
 	}
-	if polls.Load() <= polled {
-		t.Fatal("the request that waits for a slot was not retried within 28 seconds")
+	// A poll an event woke counts too, but only a few were left to come; a 5 second retry polls about five times in 28 seconds.
+	if n := polls.Load() - polled; n < 4 {
+		t.Fatalf("the request that waits for a slot was polled %d times in 28 seconds, want its 5 second retry", n)
 	}
 	// A poll that ran while the clock moved set its next time from the moved clock, so the clock keeps moving until the
 	// waiting request's own time has come and a poll has run.
@@ -518,19 +519,23 @@ func TestAWaitingRequestIsAnsweredFromALaterListingTheLoopMade(t *testing.T) {
 	failing.Store(true)
 	job := unknownKindJob(h, t, &failing, &reads)
 	var log logLines
-	id := h.kata.RequestRun(t, h.proj, job)
 	r := h.start(worker.Hooks{}, func(o *worker.Options) { o.Log = log.add })
 	h.admitting(r)
 	h.eventually("the stream to open", func() bool { return h.status(r).Following })
+	// Written only now: the clock moves while the setup above waits, and the request's 30 seconds start at its own poll.
+	id := h.kata.RequestRun(t, h.proj, job)
 	waitReal(t, "the request to wait", func() bool { return log.count("waits: its workflow could not be read") == 1 })
 	waitedAt := h.clock.Now()
 	failing.Store(false)
+	cursorBefore := h.cursor()
 	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "later", Prompt: "Do it.", Checkout: "repo"}) // a job event: the loop lists again
-	// The loop's listing reads the workflow now and reports the job unsupported, which it logs: the signal that it is
-	// applied. The clock moves in 1 second steps past the 2 second debounce of a listing an event caused.
+	// The loop writes its cursor as the job event reaches it, then wakes to list: the clock stays where it is until then,
+	// since the listing is due 250 ms after the loop saw the event.
+	waitReal(t, "the job event to reach the loop", func() bool { return h.cursor() != cursorBefore })
+	// Its listing reads the workflow now and reports the job unsupported, which it logs: the signal that it is applied.
 	waitReal(t, "the Project loop's own listing", func() bool {
 		if h.clock.Now().Sub(waitedAt) < 10*time.Second {
-			h.clock.Advance(time.Second)
+			h.clock.Advance(time.Second) // past the 2 second debounce of a listing an event caused
 		}
 		return log.count("reporting it to kata as unsupported") == 1
 	})
