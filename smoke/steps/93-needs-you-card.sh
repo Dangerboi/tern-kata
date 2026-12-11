@@ -2,7 +2,9 @@
 # question): a request for its Inbox address shows as a question card naming the Issue updated last, also while the Pane is in
 # another tab; marking the request handled takes it off the card, an Issue that only needs review never shows, and quitting
 # the Pane removes its card. The Pane runs as its own actor, so only this step's requests are for its address; each check still
-# looks for this step's own words on the card rather than at its count.
+# looks for this step's own words on the card rather than at its count. Tern 0.9.52 and newer draw the card; an older Tern skips
+# the step, as the Pane reports no card to it.
+tern_at_least 0.9.52 || return 0
 quit_app
 nd_dir="$tmp/workspace"
 kata --workspace "$nd_dir" create "Smoke needs-you Issue" --body "Issue with a request" --json >"$tmp/needs-issue.json"
