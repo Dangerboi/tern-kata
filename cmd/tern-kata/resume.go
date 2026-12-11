@@ -46,7 +46,7 @@ func resumeArgv(program string, args []string, lookup func(string) (string, bool
 	}
 	rest := make([]string, 0, len(args))
 	hasAs := false
-	for i := 0; i < len(args); i++ { //nolint:intrange // an --env value is skipped by moving i
+	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if i >= len(flags) {
 			rest = append(rest, arg)
