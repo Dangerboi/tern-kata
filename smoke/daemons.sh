@@ -14,7 +14,8 @@
 #                  folder, kata and Docbank daemons whose home is in it, and tern, python3, kata and docbank processes with an
 #                  argument that starts with <folder>/. It waits briefly for them to exit, then empties the folder with
 #                  smoke-owner last. A folder it cannot empty prints a warning, stays recognisable and keeps its old
-#                  modification time, so the next sweep tries again. Needs /proc (Linux); elsewhere it does nothing.
+#                  modification time, so the next sweep tries again. Only one sweep runs at a time (a lock file,
+#                  .smoke-sweep.lock, in the temp folder); a run that finds it held skips the sweep. Needs /proc (Linux); elsewhere it does nothing.
 # Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
 set -euo pipefail
 
@@ -134,6 +135,7 @@ scan_processes() {
 # tern, python3, kata or docbank process with a whole argument that starts with <folder>/ (a pager on a file there is not).
 belongs() {
   local i=$1
+  [[ $2 == /?* && $3 == /?* ]] || return 1 # an empty folder would match every path
   [[ ${proc_exe[${proc_pids[i]}]:-} == "$3"/* || ${proc_homes[i]} == "$2"/* ]] && return 0
   case ${proc_comms[i]} in
     tern | python3* | kata | docbank) [[ ${proc_args[i]} == *$'\001'"$2/"* ]] ;;
@@ -145,6 +147,7 @@ belongs() {
 # arguments) just before its kill, so one reused since the scan is left alone.
 stop_processes() {
   local i killed=() tries argv entry
+  [[ $1 == /?* && $2 == /?* ]] || return 0
   for i in "${!proc_pids[@]}"; do
     belongs "$i" "$1" "$2" || continue
     [[ $(start_of "${proc_pids[i]}" || true) == "${proc_starts[i]}" ]] || continue
@@ -176,13 +179,18 @@ empty_folder() {
 }
 
 sweep_folders() {
-  local root=${TMPDIR:-/tmp} folder proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
+  local root=${TMPDIR:-/tmp} folder real proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
   local -A proc_exe
   root=${root%/}
+  # One folder sweep at a time: a second run finding the lock held skips the sweep.
+  exec 9>"$root/.smoke-sweep.lock" 2>/dev/null || return 0
+  flock -n 9 || return 0
   while IFS= read -r -d '' folder; do
     removable "$folder" || continue
+    real=$(cd -P -- "$folder" 2>/dev/null && pwd -P) || continue
+    [[ -n $real ]] || continue
     [[ -n $scanned ]] || { scan_processes; scanned=1; }
-    stop_processes "$folder" "$(cd -P -- "$folder" && pwd -P)"
+    stop_processes "$folder" "$real"
     empty_folder "$folder" || printf 'smoke: could not remove %s\n' "$folder" >&2
   done < <(find "$root/" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
 }
