@@ -100,8 +100,38 @@ func TestServeEndpointLockAndHandshake(t *testing.T) {
 	}
 }
 
-// When the binary serve started from is replaced, serve says so, cuts a connected Pane with no message, removes its endpoint
-// file, frees its lock and returns nil.
+// readFrames reads ws until it fails and returns each frame's payload type and bytes.
+func readFrames(ws *websocket.Conn, until func(typ byte, msg []byte) bool) (last error) {
+	codec := websocket.Codec{Unmarshal: func(data []byte, typ byte, _ any) error {
+		if until(typ, data) {
+			return errStopReading
+		}
+		return nil
+	}}
+	for {
+		if err := codec.Receive(ws, nil); err != nil {
+			return err
+		}
+	}
+}
+
+var errStopReading = errors.New("stop reading")
+
+// answerHello sends the hello reply of a terminal that speaks the wire, as a client does when it is handed the query.
+func answerHello(t *testing.T, ws *websocket.Conn) {
+	t.Helper()
+	body, err := tern.Marshal(map[string]any{"r": "hello", "v": tern.ProtocolVersion, "term": "test", "ver": "1", "kinds": []string{"text"}, "features": []string{}, "apc": tern.DefaultAPC, "credits": 1 << 20, "cols": 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := tern.Encode(tern.VerbReply, nil, body, tern.DefaultAPC, "")
+	if err := websocket.Message.Send(ws, append([]byte{'i'}, reply...)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// When the binary serve started from is replaced, serve says so, cuts a running Pane with no message and no surface close,
+// removes its endpoint file, frees its lock and returns nil.
 func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 	serveEnv(t)
 	dir := t.TempDir()
@@ -109,16 +139,21 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("one"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oldBinary, oldEvery, oldProbe := serveBinary, serveWatchEvery, serveProbe
-	t.Cleanup(func() { serveBinary, serveWatchEvery, serveProbe = oldBinary, oldEvery, oldProbe })
+	oldBinary, oldIdentity, oldEvery, oldProbe := serveBinary, serveIdentity, serveWatchEvery, serveProbe
+	t.Cleanup(func() {
+		serveBinary, serveIdentity, serveWatchEvery, serveProbe = oldBinary, oldIdentity, oldEvery, oldProbe
+	})
 	serveBinary = func() (string, error) { return bin, nil }
+	serveIdentity = func(path string) (os.FileInfo, error) { return os.Stat(path) }
 	serveWatchEvery = 20 * time.Millisecond
 	serveProbe = func(context.Context, string) bool { return true }
 
 	file := filepath.Join(dir, "serve.json")
 	var out bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- runServe(context.Background(), []string{"--endpoint-file", file}, &out) }()
+	go func() { done <- runServe(ctx, []string{"--endpoint-file", file}, &out) }()
 	var ep serveEndpoint
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -136,9 +171,18 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.Close()
-	var got string
-	if err := websocket.Message.Receive(ws, &got); err != nil || !strings.Contains(got, "\x1b_tsp;q;") {
-		t.Fatalf("first message %q, %v, want the Pane's hello", got, err)
+	ws.SetReadDeadline(time.Now().Add(10 * time.Second)) //nolint:errcheck // the reads below fail either way
+	if err := readFrames(ws, func(_ byte, msg []byte) bool { return bytes.Contains(msg, []byte("\x1b_tsp;q;")) }); !errors.Is(err, errStopReading) {
+		t.Fatalf("no hello query: %v", err)
+	}
+	answerHello(t, ws)
+	if err := readFrames(ws, func(typ byte, msg []byte) bool {
+		if typ != websocket.BinaryFrame {
+			t.Fatalf("text frame %q before the replacement", msg)
+		}
+		return bytes.Contains(msg, []byte("\x1b_tsp;o;"))
+	}); !errors.Is(err, errStopReading) {
+		t.Fatalf("the Pane never opened its surface: %v", err)
 	}
 
 	next := filepath.Join(dir, "next")
@@ -149,16 +193,18 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The Pane is cut: every message until the read fails is pty output, none a failure reason or a close.
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second)) //nolint:errcheck // the read below fails either way
-	for {
-		var msg []byte
-		if err := websocket.Message.Receive(ws, &msg); err != nil {
-			break
+	// The Pane is cut: every frame until the read fails is binary pty output, none a failure reason or a surface close.
+	err = readFrames(ws, func(typ byte, msg []byte) bool {
+		if typ != websocket.BinaryFrame {
+			t.Errorf("text frame %q: the Pane failed", msg)
 		}
-		if strings.Contains(string(msg), "\x1b_tsp;x") {
-			t.Fatalf("Pane closed, not cut: %q", msg)
+		if bytes.Contains(msg, []byte("\x1b_tsp;x;")) {
+			t.Errorf("surface closed, not cut: %q", msg)
 		}
+		return false
+	})
+	if errors.Is(err, errStopReading) || err == nil {
+		t.Fatalf("read ended with %v", err)
 	}
 	select {
 	case err := <-done:
@@ -176,8 +222,10 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 	}
 	serveBinary = func() (string, error) { return "", errors.New("no watch") }
 	second := make(chan error, 1)
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { second <- runServe(ctx, []string{"--endpoint-file", file}, &bytes.Buffer{}) }()
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	t.Cleanup(cancel2)
+	var out2 bytes.Buffer
+	go func() { second <- runServe(ctx2, []string{"--endpoint-file", file}, &out2) }()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(file); err == nil {
 			break
@@ -191,9 +239,12 @@ func TestServeStopsWhenItsBinaryIsReplaced(t *testing.T) {
 			t.Fatal("second serve did not start")
 		}
 	}
-	cancel()
+	cancel2()
 	if err := <-second; err != nil {
 		t.Fatalf("second serve stopped with %v", err)
+	}
+	if !strings.Contains(out2.String(), "not watching for a replaced binary: no watch") {
+		t.Fatalf("output %q does not say the watch is off", out2.String())
 	}
 }
 

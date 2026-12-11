@@ -154,9 +154,14 @@ func runServe(ctx context.Context, args []string, out io.Writer) error {
 	// Each Pane ends with ctx, which ends below too when Serve fails on its own, so the wait cannot outlast the listener.
 	ctx, stopPanes := context.WithCancel(ctx)
 	defer stopPanes()
-	// The binary's identity is taken before serve listens, so a replacement after this point is seen.
-	if binary, err := serveBinary(); err == nil {
-		replaced := watchBinary(ctx, binary, serveWatchEvery, serveProbe)
+	// The watch starts before serve listens. Where the OS names the running file (Linux), a replacement since exec is seen too;
+	// elsewhere the file at the path now counts as the one running, and an earlier replacement is not seen.
+	if binary, err := serveBinary(); err != nil {
+		fmt.Fprintf(out, "tern-kata serve: not watching for a replaced binary: %v\n", err)
+	} else if start, err := serveIdentity(binary); err != nil {
+		fmt.Fprintf(out, "tern-kata serve: not watching %s for a replacement: %v\n", binary, err)
+	} else {
+		replaced := watchBinary(ctx, binary, start, serveWatchEvery, serveProbe)
 		go func() {
 			select {
 			case <-ctx.Done():

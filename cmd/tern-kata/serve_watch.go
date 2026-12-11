@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"go.kenn.io/kit/consolewindow"
-	"os/exec"
-
-	"github.com/Dangerboi/tern-kata/internal/data/ompext"
+	"github.com/Dangerboi/tern-kata/internal/data"
 )
 
 // A serve runs the binary it was started from for as long as it lives, and a client that finds no serve starts the one at
@@ -20,44 +17,32 @@ import (
 // serveWatchEvery is how often serve looks at its binary.
 var serveWatchEvery = 10 * time.Second
 
-// serveBinary resolves the path serve watches, once at start: the path serve was run as, since os.Executable names a deleted
-// file once an update replaced the running one.
+// serveBinary resolves the path serve watches, once at start: the path serve was run as (resumeProgram), since os.Executable
+// names a deleted file once an update replaced the running one.
 var serveBinary = func() (string, error) {
-	if path := resumeProgram(); filepath.IsAbs(path) {
-		return path, nil
+	path := resumeProgram()
+	if !filepath.IsAbs(path) {
+		return "", errors.New("the path serve runs from is unknown")
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(exe)
+	return path, nil
 }
+
+// serveIdentity is the file serve took itself to be at path when it started; see startIdentity.
+var serveIdentity = startIdentity
 
 // serveProbe reports whether the program at path runs and names itself: `path --version` prints "tern-kata <version>" and
 // exits 0.
 var serveProbe = func(ctx context.Context, path string) bool {
-	ctx, cancel := context.WithTimeout(ctx, ompext.VersionRunTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "--version")
-	cmd.WaitDelay = ompext.KataRunWaitDelay
-	consolewindow.Hide(cmd)
-	out, err := cmd.Output()
-	if err != nil {
-		return false
-	}
-	name, version, ok := strings.Cut(strings.TrimSpace(string(out)), " ")
-	return ok && name == "tern-kata" && version != "" && !strings.ContainsAny(version, " \n")
+	_, err := data.TernKataVersion(ctx, path)
+	return err == nil
 }
 
-// watchBinary takes the identity of the file at path now and returns a channel that closes once the file there is another
-// one (a different file, size or modification time) and probe says the new one runs. A missing file, or one probe refuses,
-// is tried again at the next tick; ctx ends the watch.
-func watchBinary(ctx context.Context, path string, every time.Duration, probe func(context.Context, string) bool) <-chan struct{} {
+// watchBinary returns a channel that closes once the file at path is not start (a different file, size or modification time)
+// and probe says the new one runs. A missing file, or one probe refuses, is tried again at the next tick; ctx ends the watch.
+func watchBinary(ctx context.Context, path string, start os.FileInfo, every time.Duration, probe func(context.Context, string) bool) <-chan struct{} {
 	replaced := make(chan struct{})
-	start, err := os.Stat(path)
-	if err != nil {
-		return replaced
-	}
+	// Windows reads a file's identity lazily, at the first comparison; read it now, while the file is the one that started.
+	os.SameFile(start, start)
 	go func() {
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()

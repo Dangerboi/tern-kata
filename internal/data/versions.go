@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,25 +110,28 @@ func (w *versionWatch) installed(ctx context.Context) string {
 	case stamp == w.started:
 		w.binary = probed{}
 	case stamp != w.binary.stamp:
-		if version, ran := ternKataVersion(ctx, w.exe); ran {
+		if version, err := TernKataVersion(ctx, w.exe); err == nil || errors.Is(err, ErrNoTernKataVersion) {
 			w.binary = probed{stamp: stamp, version: version}
 		}
 	}
 	return w.binary.version
 }
 
-// ternKataVersion is what `<exe> --version` names ("tern-kata v0.16.0"), "" when it names none; ran is false when the run
-// itself failed.
-func ternKataVersion(ctx context.Context, exe string) (version string, ran bool) {
+// ErrNoTernKataVersion is the error of a program that ran but did not say "tern-kata <version>".
+var ErrNoTernKataVersion = errors.New("not a tern-kata version")
+
+// TernKataVersion is what `<exe> --version` names ("tern-kata v0.16.0"). The error is ErrNoTernKataVersion when the program ran
+// and named none, and the run's own error when it failed.
+func TernKataVersion(ctx context.Context, exe string) (string, error) {
 	out, err := runVersion(ctx, ompext.VersionRunTimeout, exe, "--version")
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	name, version, ok := strings.Cut(strings.TrimSpace(string(out)), " ")
 	if !ok || name != "tern-kata" || strings.ContainsAny(version, " \n") {
-		return "", true
+		return "", ErrNoTernKataVersion
 	}
-	return version, true
+	return version, nil
 }
 
 // kataVersion is the version of the kata at path, read again only when that file changed; a failed run is tried again at the

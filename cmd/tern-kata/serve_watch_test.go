@@ -33,7 +33,11 @@ func startWatch(t *testing.T, path string, probe func(context.Context, string) b
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return watchBinary(ctx, path, watchTick, probe)
+	start, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return watchBinary(ctx, path, start, watchTick, probe)
 }
 
 func TestWatchBinaryFiresWhenReplaced(t *testing.T) {
@@ -42,7 +46,14 @@ func TestWatchBinaryFiresWhenReplaced(t *testing.T) {
 	writeBinary(t, bin, "one")
 	ch := startWatch(t, bin, probeAlways)
 	next := filepath.Join(dir, "next")
-	writeBinary(t, next, "one") // same content, new file: a reinstall of the same version
+	writeBinary(t, next, "one") // same content, size and mtime, new file: a reinstall of the same version
+	info, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(next, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(next, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +149,11 @@ func TestWatchBinaryStopsWithContext(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "tern-kata")
 	writeBinary(t, bin, "one")
 	ctx, cancel := context.WithCancel(context.Background())
-	ch := watchBinary(ctx, bin, watchTick, probeAlways)
+	start, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := watchBinary(ctx, bin, start, watchTick, probeAlways)
 	cancel()
 	time.Sleep(5 * watchTick)
 	writeBinary(t, bin, "two, longer")
