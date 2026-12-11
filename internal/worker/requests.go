@@ -110,6 +110,9 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (again bool
 		}
 		if finished {
 			ps.handled[req.UID] = req.ExpiresAt
+			w.mu.Lock()
+			delete(ps.waitingLogged, req.UID)
+			w.mu.Unlock()
 			changed = true
 		} else {
 			again = true
@@ -125,6 +128,9 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (again bool
 // the run must wait (capacity, an overlap gate, a pause) or something that may pass failed. Every other refusal is
 // logged once and the request counts as answered, so it is not retried until it expires.
 func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req CronRequest) bool {
+	if w.projectPaused(ps) != "" {
+		return false // every requested run waits out the Project's pause (ADR-0023), without reading the jobs again
+	}
 	job, ok := w.requestedJob(ps, req)
 	if !ok {
 		if err := w.refreshJobs(ctx, ps); err != nil {
@@ -132,12 +138,10 @@ func (w *Worker) answerRunRequest(ctx context.Context, ps *projectState, req Cro
 		}
 		if job, ok = w.requestedJob(ps, req); !ok {
 			if u, found := w.unsupportedStepJob(ps, req); found {
-				if w.projectPaused(ps) != "" {
-					return false // a requested run waits out the Project's pause, whatever it would end as (ADR-0023)
-				}
 				return w.reportUnsupportedRequest(ps, u, req)
 			}
 			if w.workflowUnread(ps, req) {
+				w.logWaitingForWorkflow(ps, req)
 				return false // the job is set aside only for now: its workflow is read again on a later poll
 			}
 			return w.refuseRequest(ps, req, "the job is not enabled, is set aside or changed after it was asked for")
@@ -183,12 +187,31 @@ func (w *Worker) unsupportedStepJob(ps *projectState, req CronRequest) (unsuppor
 	return u, ok && ps.lease.Held && u.code == cronjob.ReasonUnsupportedStep && u.job.DefinitionEventUID == req.DefinitionEventUID
 }
 
-// workflowUnread is whether a run request names a job the worker sets aside only because its workflow could not be read
-// (kata did not answer): that cause passes, so the request is not answered yet.
+// workflowUnread is whether a run request names the listed, enabled version of a job the worker sets aside only because
+// its workflow could not be read and the read may pass (kata or the network did not answer): the request is not answered
+// yet. A request for another version is refused at once.
 func (w *Worker) workflowUnread(ps *projectState, req CronRequest) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	job, ok := ps.jobs[req.JobUID]
+	if !ok || job.Native() || !job.Definition.Enabled || job.DefinitionEventUID != req.DefinitionEventUID {
+		return false
+	}
 	return slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == req.JobUID && n.Unread })
+}
+
+// logWaitingForWorkflow says once per request that it waits for its job's workflow to be readable.
+func (w *Worker) logWaitingForWorkflow(ps *projectState, req CronRequest) {
+	w.mu.Lock()
+	_, said := ps.waitingLogged[req.UID]
+	if ps.waitingLogged == nil {
+		ps.waitingLogged = map[string]struct{}{}
+	}
+	ps.waitingLogged[req.UID] = struct{}{}
+	w.mu.Unlock()
+	if !said {
+		w.opt.Log("Project %s: run request %s for job %s waits: its workflow could not be read, and is read again on a later poll", ps.cfg.Name, req.UID, req.JobUID)
+	}
 }
 
 func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bool {

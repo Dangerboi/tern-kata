@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -117,6 +119,19 @@ func (e *APIError) Unwrap() error { return e.kind }
 // it changes nothing (ADR-0002 `create_rejected`).
 func (e *APIError) Refused() bool {
 	return e.Status >= 400 && e.Status < 500 && e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests
+}
+
+// readMayPass is whether a failed read can succeed when tried again: kata or the network did not answer (a timeout, a
+// connection error, a 5xx, a 408 or 429). A refusal (403), a body that cannot be decoded or a missing document never passes.
+func readMayPass(err error) bool {
+	if e, ok := errors.AsType[*APIError](err); ok {
+		return !e.Refused() && e.Status >= 400
+	}
+	if status := client.StatusCode(err); status != 0 {
+		return status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+	}
+	_, isNet := errors.AsType[net.Error](err)
+	return isNet || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func apiError(err error) error {

@@ -124,6 +124,8 @@ type projectState struct {
 	// requests this worker answered, loaded from Dirs.Requests by the loop on its first poll (the loop's own).
 	requestKick chan struct{}
 	handled     map[string]time.Time
+	// waitingLogged are the requests already logged as waiting for an unreadable workflow.
+	waitingLogged map[string]struct{}
 	// dates caches the planning dates of the Issues Issue-date jobs watch (the Project loop's own); datesDirty is set
 	// by the event stream when an Issue changed.
 	dates      map[string]issueDates

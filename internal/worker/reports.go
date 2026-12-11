@@ -41,10 +41,12 @@ const (
 // report is one file of the reports folder. Its name is the report's identity: the file of a report sent long ago still
 // stops the same report being made again.
 type report struct {
-	Version     int         `json:"version"`
-	Kind        string      `json:"kind"`
-	JobUID      string      `json:"job_uid"`
-	JobName     string      `json:"job_name"`
+	Version int    `json:"version"`
+	Kind    string `json:"kind"`
+	JobUID  string `json:"job_uid"`
+	JobName string `json:"job_name"`
+	// Request is set for the report of a run request: kata has the run once it is delivered, and the report is then removed.
+	Request     bool        `json:"request,omitempty"`
 	Observation Observation `json:"observation"`
 	// Checkpoint is a dropped report's job checkpoint after the drop, saved before the checkpoint itself: a restart in
 	// between starts from it rather than dropping the same occurrences again.
@@ -284,7 +286,7 @@ func (w *Worker) reportUnsupportedRequest(ps *projectState, u unsupportedJob, re
 	now := w.clock.Now().UTC()
 	obs := w.unsupportedObservation(ps, u, why, "unsupported:"+name, requestKey(req.UID), req.RequestedAt)
 	obs.StartedAt, obs.EndedAt = now, &now
-	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Observation: obs, CreatedAt: now})
+	added, err := w.reportsOf(ps).add(name, report{Kind: reportUnsupported, JobUID: u.job.UID, JobName: u.job.Name, Request: true, Observation: obs, CreatedAt: now})
 	if err != nil {
 		w.opt.Log("Project %s: the unsupported report of run request %s cannot be saved: %v", ps.cfg.Name, req.UID, err)
 		return false
@@ -406,7 +408,8 @@ func (w *Worker) reportsOf(ps *projectState) *reportStore {
 // and listed by `worker status`, and never sent again. Any other failure leaves it pending and ends the pass: kata is
 // most likely out of reach. A done dropped report is removed once its checkpoint is long saved, after the run journals'
 // retention; a done unsupported report is removed once its job is no longer set aside, so a cause that comes back is
-// reported again.
+// reported again, and the one of a run request as soon as kata has it (the run is keyed by the request, so a request answered
+// again after a restart sends the same run).
 func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	store := w.reportsOf(ps)
 	now := w.clock.Now()
@@ -422,7 +425,7 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 		r := &reports[i]
 		switch {
 		case r.State == reportDone && ((r.Kind == reportDropped || r.Kind == reportSkipped) && r.CreatedAt.Before(now.Add(-retentionAge)) ||
-			r.Kind == reportUnsupported && w.causeGone(ps, r.JobUID)):
+			r.Kind == reportUnsupported && (r.Request || w.causeGone(ps, r.JobUID))):
 			if store.remove(*r) == nil {
 				r.State = ""
 			}

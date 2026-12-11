@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -168,16 +170,43 @@ func TestARunRequestForAJobWhoseWorkflowCouldNotBeReadIsTriedAgain(t *testing.T)
 	})
 }
 
-// ADR-0023: a requested run is refused while the Project's cron is paused, an unsupported one too.
+// countGets counts the GETs whose path ends with suffix.
+func countGets(h *harness, suffix string) *atomic.Int32 {
+	n := new(atomic.Int32)
+	h.t.Cleanup(h.kata.Intercept(func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, suffix)
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		n.Add(1)
+		next.ServeHTTP(w, r)
+	}))
+	return n
+}
+
+// ADR-0023: a requested run is refused while the Project's cron is paused, an unsupported one too; the polls that find it
+// waiting do not read the jobs and workflows again.
 func TestARunRequestForAJobWithAnUnknownStepKindWaitsOutAProjectPause(t *testing.T) {
 	h := newHarness(t)
 	job := unknownKindJob(h, t, nil, nil)
+	listings, polls := countGets(h, "/cron/jobs"), countGets(h, "/cron/requests")
 	id := h.kata.RequestRun(t, h.proj, job)
 	h.kata.PauseProject(t, h.proj, "away")
 	r := h.start(worker.Hooks{})
 	h.admitting(r)
 	h.eventually("the pause to be seen", func() bool { return h.status(r).CronPaused != "" })
-	time.Sleep(600 * time.Millisecond)
+	h.eventually("the request to be polled", func() bool { return polls.Load() >= 1 })
+	poll := func() { // the poll that runs at least every 30 seconds
+		before := polls.Load()
+		h.clock.Advance(31 * time.Second)
+		h.eventually("another poll of the requests", func() bool { return polls.Load() > before })
+	}
+	poll() // the Project loop's own refresh after the pause event is due by now
+	poll()
+	listed := listings.Load()
+	poll()
+	poll()
+	if n := listings.Load(); n != listed {
+		t.Fatalf("the jobs were listed %d more times while the request waited out the pause", n-listed)
+	}
 	if runs := h.requestRuns(job, id); len(runs) != 0 {
 		t.Fatalf("a failed run was recorded while the Project was paused: %+v", runs)
 	}
@@ -185,5 +214,27 @@ func TestARunRequestForAJobWithAnUnknownStepKindWaitsOutAProjectPause(t *testing
 	h.eventually("the request to be answered after the resume", func() bool {
 		h.clock.Advance(31 * time.Second)
 		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
+}
+
+// kata holds a delivered request's run, so the worker keeps no file of it; the report of the job itself stays while the
+// job is set aside.
+func TestTheReportOfAnAnsweredRunRequestIsRemovedOnceKataHasIt(t *testing.T) {
+	h := newHarness(t)
+	job := unknownKindJob(h, t, nil, nil)
+	id := h.kata.RequestRun(t, h.proj, job)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the request answered", func() bool {
+		return len(h.requestRuns(job, id)) == 1 && h.kata.RequestState(t, h.proj, id) == "answered"
+	})
+	h.eventually("the request's report file gone", func() bool {
+		files, _ := filepath.Glob(filepath.Join(h.dirs.Reports(h.proj.UID), "*.json"))
+		for _, f := range files {
+			if raw, _ := os.ReadFile(f); strings.Contains(string(raw), "request:"+id) {
+				return false
+			}
+		}
+		return len(files) == 1
 	})
 }

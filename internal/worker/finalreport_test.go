@@ -174,6 +174,8 @@ func TestAFinalObservationKataRefusesWithAnotherBadRequestIsNotSentShortened(t *
 	h.admitting(r)
 	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
 	h.eventually("the final observation to be refused", func() bool { return refusals.Load() >= 1 })
+	// No event follows a refusal that is not retried as shortened, so this sleep is only a bound: long enough for the worker to
+	// have sent a shortened summary had it meant to.
 	time.Sleep(300 * time.Millisecond)
 	if run := h.kataRun(uid); run.Status == "succeeded" {
 		t.Fatalf("a refusal that names no size sent a shortened %d-byte summary", len(run.Summary))
