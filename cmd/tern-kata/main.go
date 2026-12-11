@@ -294,6 +294,10 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	}
 	defer gateway.Close()
 	input := any(model.Start{Workspace: workspace, IssueRef: plan.IssueRef, Nonce: rand.Text(), Page: plan.StartPage})
+	// The commands run in goroutines of their own; the Pane ends them with its loop and waits for them, so none still writes the
+	// Host id, the notes or a lock file once runPane has returned.
+	cmdCtx, stopCmds := context.WithCancel(ctx)
+	var running sync.WaitGroup
 	loopErr := func() error {
 		for {
 			if ctx.Err() != nil { // a stop signal that arrived while an editor ran
@@ -319,7 +323,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 				}
 			}
 			for _, cmd := range out.Cmds {
-				go gateway.Run(ctx, cmd, results)
+				running.Go(func() { gateway.Run(cmdCtx, cmd, results) })
 			}
 			if out.Editor != nil {
 				closed, err := edit(*out.Editor)
@@ -342,6 +346,8 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			}
 		}
 	}()
+	stopCmds()
+	running.Wait()
 	quitAgentAttention(state.Model, gateway)
 	return quit, loopErr
 }
