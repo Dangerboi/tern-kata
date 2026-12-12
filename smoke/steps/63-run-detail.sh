@@ -107,8 +107,45 @@ rd_detail_continues() {
 }
 wait_for rd_detail_continues
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Interrupted"))) and ([.nodes[].text] | any(contains("Why")))'
-ctl key u
-expect_tree "[data-id='main.columns.list.runs.$rd_run']" '.ok and .count == 1 and (.nodes[0].text | contains("succeeded"))'
+# u is refused until the worker would resume the run (mayResume), which its status says as Resumable.
+rd_resumable() { "${rd_env[@]}" "$tmp/tern-kata" worker status --json 2>/dev/null | jq -e --arg u "$rd_run" '.Runs[] | select(.UID == $u) | .Resumable' >/dev/null; }
+wait_for rd_resumable
+# Resume still reads the Issue and renews the lease at kata after that check, so under load a press can be refused for a reason
+# that clears with time (resume.go: the Issue "could not be read", the lease "is not held", the Project "admits nothing" or is "at
+# capacity"). Press u again only for those; any other refusal ends the step at once with its text.
+rd_row_succeeded() { ctl tree "[data-id='main.columns.list.runs.$rd_run']" | jq -e '.ok and .count == 1 and (.nodes[0].text | contains("succeeded"))' >/dev/null; }
+rd_run_json() { "${rd_env[@]}" "$tmp/tern-kata" worker status --json 2>/dev/null | jq -c --arg u "$rd_run" '.Runs[] | select(.UID == $u)'; }
+rd_fatal=
+rd_resumed() {
+  rd_row_succeeded && return 0
+  local run state refusal notice
+  run=$(rd_run_json) || true
+  state=$(jq -r '.State // ""' <<<"$run")
+  if [[ $state != held* ]]; then # the Pane's row follows the worker a moment later
+    case $state in
+      running* | resuming* | succeeded) return 1 ;;
+    esac
+    rd_fatal="the run is $state, not succeeded"
+    return 0
+  fi
+  refusal=$(jq -r '.ResumeRefusal // ""' <<<"$run")
+  notice=$(ctl tree "[data-id^='main.notice']" | jq -r '[.nodes[]?.text] | join(" ")')
+  if [[ -n $refusal || $notice == *"Cannot resume"* ]]; then
+    case "$refusal $notice" in
+      *"could not be read"* | *"lease is not held"* | *"admits nothing"* | *"at capacity"*) ;;
+      *) rd_fatal="resume refused: ${refusal:-$notice}"; return 0 ;;
+    esac
+  fi
+  ctl key u
+  return 1
+}
+if ! wait_for rd_resumed || [[ -n $rd_fatal ]] || ! rd_row_succeeded; then
+  echo "run $rd_run did not resume: ${rd_fatal:-timed out}" >&2
+  "${rd_env[@]}" "$tmp/tern-kata" worker status >&2 2>&1 || true
+  ctl tree "[data-id='main.columns.list.runs.$rd_run']" >&2 || true
+  ctl tree "[data-id^='main.notice']" >&2 || true
+  exit 1
+fi
 
 # Clean up: end the worker, delete the jobs, and give the later steps the plain Pane back.
 rd_stop
