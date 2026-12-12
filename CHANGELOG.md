@@ -10,6 +10,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - `tern-kata --version --json` prints one line of JSON with the version, the kind of build (`release`, `go-install` or `development`) and whether `tern-kata update` replaces this build (`self_update`); plain `--version` is unchanged.
 
+#### Agents
+
+- An agent's row on the Agent card, the Issue's Agent line and a team's line say "on daemon home" or "waits for daemon home" when the agent or team was started on another daemon than the Pane is connected to.
+  - `tern-kata agents` has a `DAEMON` column, and `tern-kata message` and `tern-kata team` refuse an agent or team of another daemon with `it runs on daemon home; use --daemon home`.
+
 #### Tern window
 
 - A running kata Pane puts the requests held for your Inbox address on Tern's needs-you card and in its Notification Center, the worker's held and failed runs included. Issues that are only stuck, need a human or carry the needs-review label make no card (a request asking you for a review does), and neither do the requests the Pane raises for its own waiting agents, which Tern shows cards for itself.
@@ -50,6 +55,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - It tries up to three more times with one notice, then shows the agent's earlier waiting request on the needs-you card again; before, the Issue showed on neither needs-you card.
   - Switching daemons stops the retries.
 - After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
+- An agent's kata records stay on the daemon it was started on: after you switch daemons, its clear, exit request, stop hand-off, record, branch, team children and team end message no longer go to the new daemon.
+  - What waits for the old daemon, such as the removal of a stopped agent's record, runs when you are connected to it again; a start that was under way when you switched is undone and named in the switch's Notice.
 
 #### Issues and Pages
 
