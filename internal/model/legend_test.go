@@ -141,3 +141,32 @@ func TestOpenLegendFoldsOnAMenuPickAndAToastButton(t *testing.T) {
 		t.Error("a toast button left the legend open")
 	}
 }
+
+// Every click that runs something folds the open legend, not only keys: a Board card's Move to, a Config button, the expand
+// chevron and Show more. A data load does not.
+func TestOpenLegendFoldsOnEveryUserActionAndNotOnAPassiveMessage(t *testing.T) {
+	base := dragBoard(t, dragCard("a"))
+	base, _ = model.Update(base, model.ToggleLegendMsg{})
+	for name, msg := range map[string]model.Msg{
+		"move card":    model.MoveCardMsg{UID: base.SelectedUID, Column: "in-progress"},
+		"config act":   model.ConfigActMsg{},
+		"chevron":      model.ActionMsg{Action: model.ToggleExpansion, Value: "a"},
+		"show more":    model.ShowMoreDoneMsg{},
+		"open row":     model.ActionMsg{Action: model.OpenRow, Value: "a"},
+		"jump":         model.JumpIssueMsg{UID: "a"},
+		"activity tab": model.ActivityTabMsg{Tab: 0},
+	} {
+		if m, _ := model.Update(base, msg); !m.LegendFolded() {
+			t.Errorf("%s left the legend open", name)
+		}
+	}
+	for name, msg := range map[string]model.Msg{
+		"resize":  model.ResizeMsg{Cols: 150},
+		"day end": model.DayEnded{},
+		"data":    model.SnapshotLoaded{},
+	} {
+		if m, _ := model.Update(base, msg); m.LegendFolded() {
+			t.Errorf("%s folded the legend", name)
+		}
+	}
+}

@@ -144,11 +144,13 @@ var cellBoxCSS = func() string {
 	// width, so a flag after it (Date badge, Agent badge, attention word) stays whole and the title is not cut from an estimate.
 	fmt.Fprintf(&css, "%s .sf-item-label > span { flex: none; white-space: pre; }\n%s .sf-item-label > span:nth-child(4) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }\n", row, row)
 	// Past the title the flags keep their width, except the Agent badge (the spans a row's agent role names): its shrink factor is
-	// next to nothing, so a deficit comes out of the title first, and only once the title is down to its floor (minTitleCells, in
-	// em) does the badge shrink (flex-shrink scales by the factor times the width) and Tern clip it. The attention word, which has no role, never shrinks.
+	// next to nothing, so a deficit comes out of the title first, and only once the title is down to its floor (a bucket of its
+	// own, see ListTitleFloorRole) does the badge shrink (flex-shrink scales by the factor times the width) and Tern clip it. The attention word, which has no role, never shrinks.
 	for n := 5; n <= 7; n++ {
-		fmt.Fprintf(&css, ".sf-item[data-role~='%s%d'] .sf-item-label > span:nth-child(4) { min-width: %.1fem; }\n", ListAgentRole, n, float64(sansCells(minTitleCells))*cellEm)
 		fmt.Fprintf(&css, ".sf-item[data-role~='%s%d'] .sf-item-label > span:nth-child(%d) { flex: 0 0.001 auto; min-width: 0; overflow: hidden; }\n", ListAgentRole, n, n)
+	}
+	for n := 1; n <= titleFloorBuckets; n++ {
+		fmt.Fprintf(&css, ".sf-item[data-role~='%s%d'] .sf-item-label > span:nth-child(4) { min-width: %.1fem; }\n", ListTitleFloorRole, n, float64(n*titleFloorStep)*cellEm)
 	}
 	box(row+" .sf-item-label > span:nth-child(2)", gap+prioWidth)
 	box(row+" .sf-item-label > span:nth-child(3)", gap+statusWidth)

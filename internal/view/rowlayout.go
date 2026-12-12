@@ -18,7 +18,25 @@ const (
 	// ListAgentRole is followed by the label child index of an Agent badge span (5 to 7: after the title, and the Date badge
 	// when there is one). cellBoxCSS lets Tern shrink that span to nothing when the row has no room.
 	ListAgentRole = "tern-kata.agt"
+	// ListTitleFloorRole is followed by the bucket of the least width the title keeps while the Agent badge is still shown (see
+	// titleFloorStep); cellBoxCSS gives each bucket its min-width.
+	ListTitleFloorRole = "tern-kata.tf"
 )
+
+// titleFloorStep is the width, in sans cells, of a title floor bucket, and titleFloorBuckets the most buckets: the floor is
+// rounded down to a bucket so a row never keeps more than it has room for, and the style sheet carries a handful of rules.
+const (
+	titleFloorStep    = 4
+	titleFloorBuckets = 6
+)
+
+// titleFloorRole is the role token of a title floor bucket, empty for none.
+func titleFloorRole(bucket int) string {
+	if bucket <= 0 {
+		return ""
+	}
+	return ListTitleFloorRole + strconv.Itoa(bucket)
+}
 
 // agentRoles are the role tokens naming the label children that hold the row's Agent badge spans.
 func agentRoles(agentAt []int) string {
@@ -190,6 +208,9 @@ type listRow struct {
 	// agentAt are the label's child indexes (1-based) of the Agent badge spans: the row's role names them (agentRoles) so the
 	// style sheet lets Tern hide them at the row's real width.
 	agentAt []int
+	// titleFloor is the bucket (titleFloorStep cells each) of the width the title keeps before the Agent badge gives way; 0 for
+	// none, and always 0 on a row with no Agent badge.
+	titleFloor int
 }
 
 // headerStyle is the style of a header cell over a mono cell: muted, and in the mono face. A box is sized in em, and a span's em
@@ -302,7 +323,15 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 		}
 		label = append(label, ui.Span{T: cellGap + flag.T, S: flag.S})
 	}
-	return listRow{label: label, value: value, tip: tip, agentAt: agentAt}
+	// The title keeps the least of its own width, minTitleCells and what the row has room for beside the flags the style sheet never
+	// hides (the attention word, the Date badge), so the floor can neither open a gap before a short title's flags nor push the
+	// attention word out of a narrow row.
+	floor := 0
+	if len(agentAt) > 0 {
+		floor = min(titleCells, sansCells(minTitleCells), room-flagsWidth()) / titleFloorStep
+		floor = max(min(floor, titleFloorBuckets), 0)
+	}
+	return listRow{label: label, value: value, tip: tip, agentAt: agentAt, titleFloor: floor}
 }
 
 // rightCells are the cells at a row's right end: the Date badge (empty while the column is hidden), Children, the owner when it

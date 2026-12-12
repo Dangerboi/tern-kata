@@ -200,10 +200,10 @@ func TestRowCSSLetsTheAgentBadgeShrinkOnlyAfterTheTitle(t *testing.T) {
 			}
 		}
 	}
-	for n := 5; n <= 7; n++ {
-		title := declarations(view.CSS, fmt.Sprintf("%s%d'] .sf-item-label > span:nth-child(4)", row, n))
-		if title["min-width"] == "" || title["min-width"] == "0" {
-			t.Errorf("agent role %d: the title has no floor (min-width %q), so it would vanish before the badge gives way", n, title["min-width"])
+	for n := 1; n <= view.TitleFloorBuckets; n++ {
+		title := declarations(view.CSS, fmt.Sprintf(".sf-item[data-role~='%s%d'] .sf-item-label > span:nth-child(4)", view.ListTitleFloorRole, n))
+		if want := fmt.Sprintf("%.1fem", float64(n*view.TitleFloorStep)*0.6); title["min-width"] != want {
+			t.Errorf("title floor bucket %d: min-width %q, want %q", n, title["min-width"], want)
 		}
 	}
 	base := declarations(view.CSS, ".sf-item[data-role~='"+view.ListRowRole+"'] .sf-item-label > span")

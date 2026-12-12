@@ -251,3 +251,27 @@ func TestLayoutHeaderCellsMatchTheDataCells(t *testing.T) {
 		t.Errorf("owner header cell %q", got)
 	}
 }
+
+// The title floor is per row: a short title keeps no more than its own width (no gap opens before its flags), and on a narrow row
+// the floor, the fixed cells and the attention word together fit the row.
+func TestLayoutRowTitleFloorFitsTheTitleAndTheRow(t *testing.T) {
+	short := flagged("agent working", "needs review")
+	short.agentFlags, short.title = 1, "Fix login"
+	if laid := layoutRow(rowCols(), 200, short); laid.titleFloor*titleFloorStep > sansCells(displayWidth(short.title)) {
+		t.Errorf("a short title's floor is %d cells, wider than the title (%d)", laid.titleFloor*titleFloorStep, sansCells(displayWidth(short.title)))
+	}
+	long := flagged("agent working", "needs review")
+	long.agentFlags, long.title = 1, strings.Repeat("long ", 30)
+	if laid := layoutRow(rowCols(), 200, long); laid.titleFloor == 0 {
+		t.Error("a long title on a wide row has no floor")
+	}
+	for _, width := range []int{50, 64, 80, 100} {
+		cols := rowCols()
+		laid := layoutRow(cols, width, long)
+		fixed := displayWidth(labelText(listRow{label: laid.label[:3]})) + displayWidth(labelText(listRow{label: laid.value}))
+		used := rowPadding + itemDetailWidth + fixed + displayWidth(cellGap) + laid.titleFloor*titleFloorStep + sansCells(displayWidth(cellGap+"needs review"))
+		if laid.titleFloor > 0 && used > width {
+			t.Errorf("width %d: floor %d + fixed cells + attention word need %d cells", width, laid.titleFloor*titleFloorStep, used)
+		}
+	}
+}

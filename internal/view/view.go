@@ -600,7 +600,7 @@ func issueRow(row model.IssueRow, owner string, lookups rowLookups, selected boo
 		return twoLineRow(row, parts, selected, role, menu)
 	}
 	laid := layoutRow(cols, lookups.width, parts)
-	return ui.Item{Common: ui.Common{Key: row.UID, Title: laid.tip, Role: strings.TrimSpace(role + " " + cols.role() + " " + agentRoles(laid.agentAt)), Tone: tone, Actions: rowActions(row.Issue, row.HasChildren, menu, "")}, Label: ui.Spans(laid.label...), Detail: ui.T(strings.Repeat(" ", itemDetailWidth)), Value: ui.Spans(laid.value...)}
+	return ui.Item{Common: ui.Common{Key: row.UID, Title: laid.tip, Role: strings.TrimSpace(role + " " + cols.role() + " " + agentRoles(laid.agentAt) + " " + titleFloorRole(laid.titleFloor)), Tone: tone, Actions: rowActions(row.Issue, row.HasChildren, menu, "")}, Label: ui.Spans(laid.label...), Detail: ui.T(strings.Repeat(" ", itemDetailWidth)), Value: ui.Spans(laid.value...)}
 }
 
 // rowActions are an Issue row's or card's actions: click (a parent's click folds it instead), the double click that opens it, and

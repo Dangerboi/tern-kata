@@ -18,14 +18,42 @@ func toggleLegend(m Model) Model {
 	return m
 }
 
-// foldLegend closes an open legend once a key (a tap on a hint or a card's button arrives as its key) has run, or the Pane has
-// changed mode.
+// userAction marks the messages a click or tap on a control sends to run something, as a key would: they fold an open legend like
+// a key does. A message that only selects a row or moves the focus, a data load, a resize and a tick, and a pointer's move inside
+// a popup card are not actions (they fold the legend only by changing the mode).
+type userAction interface {
+	Msg
+	userAction()
+}
+
+func (ActionMsg) userAction()          {}
+func (JumpIssueMsg) userAction()       {}
+func (AgentJumpMsg) userAction()       {}
+func (ShowCardMsg) userAction()        {}
+func (OpenJobMsg) userAction()         {}
+func (JobOpenMsg) userAction()         {}
+func (RunOpenMsg) userAction()         {}
+func (AttentionOpenMsg) userAction()   {}
+func (WorkflowOpenMsg) userAction()    {}
+func (ActivityTabMsg) userAction()     {}
+func (DetailItemMsg) userAction()      {}
+func (ShowLaneMsg) userAction()        {}
+func (Retry) userAction()              {}
+func (MoveCardMsg) userAction()        {}
+func (ConfigActMsg) userAction()       {}
+func (ShowMoreDoneMsg) userAction()    {}
+func (ContextMenuPickMsg) userAction() {}
+func (ToastPressMsg) userAction()      {}
+func (AgentStatesMsg) userAction()     {}
+
+// foldLegend closes an open legend once a key or another user action (a tap on a hint or a card's button arrives as its key) has
+// run, or the Pane has changed mode.
 func foldLegend(msg Msg, next Model) Model {
 	if !next.LegendOpen {
 		return next
 	}
 	switch msg.(type) {
-	case KeyMsg, ContextMenuPickMsg, ToastPressMsg: // every way a chord runs: a key, a menu pick, a toast's button
+	case KeyMsg, userAction:
 		next.LegendOpen = false
 	default:
 		if next.CurrentMode() != next.legendMode {
