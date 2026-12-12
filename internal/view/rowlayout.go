@@ -325,14 +325,14 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	}
 	// The title keeps the least of its own width, minTitleCells and what the row has room for beside the flags the style sheet never
 	// hides (the attention word, the Date badge), so the floor can neither open a gap before a short title's flags nor push the
-	// attention word out of a narrow row.
+	// attention word out of a narrow row. Only the title's width is an overestimate (sansCells counts narrow letters wide, and a floor
+	// that is too high opens a gap, while one that is too low only lets the Agent badge give way a little later), so the margin of
+	// one bucket comes off that term alone. A very short title ("Fix bug") thus gets none: it is short enough that an ellipsis
+	// matters little.
 	floor := 0
 	if len(agentAt) > 0 {
-		// One bucket below the estimate: sansCells overestimates narrow letters, and a floor that is too high opens a gap, while
-		// one that is too low only lets the Agent badge give way a little later.
-		// The margin is taken only above the first bucket, so a short title still keeps one.
-		bucket := min(titleCells, sansCells(minTitleCells), room-flagsWidth()) / titleFloorStep
-		floor = max(min(max(bucket-1, min(bucket, 1)), titleFloorBuckets), 0)
+		floor = min(titleCells/titleFloorStep-1, min(sansCells(minTitleCells), room-flagsWidth())/titleFloorStep)
+		floor = max(min(floor, titleFloorBuckets), 0)
 	}
 	return listRow{label: label, value: value, tip: tip, agentAt: agentAt, titleFloor: floor}
 }

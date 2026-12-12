@@ -299,15 +299,23 @@ func TestLayoutRowTitleFloorIgnoresADroppedDate(t *testing.T) {
 	}
 }
 
-// A short title keeps a floor too, no wider than the title, so it does not collapse to an ellipsis before the Agent badge gives way.
-func TestLayoutRowShortTitleKeepsAFloor(t *testing.T) {
-	parts := flagged("agent working", "needs review")
-	parts.agentFlags, parts.title = 1, "Fix bug"
-	laid := layoutRow(rowCols(), 200, parts)
-	if laid.titleFloor == 0 {
-		t.Error("a short title has no floor")
+// The floor takes a one-bucket margin off the title's own estimate: a long title on a wide row reaches the top bucket, a title of a
+// few cells keeps none, and no floor is ever wider than the title.
+func TestLayoutRowTitleFloorMarginComesOffTheTitleAlone(t *testing.T) {
+	floorOf := func(title string, width int) int {
+		parts := flagged("agent working", "needs review")
+		parts.agentFlags, parts.title = 1, title
+		return layoutRow(rowCols(), width, parts).titleFloor
 	}
-	if laid.titleFloor*titleFloorStep > sansCells(displayWidth(parts.title)) {
-		t.Errorf("floor %d cells is wider than the title", laid.titleFloor*titleFloorStep)
+	if got := floorOf(strings.Repeat("long ", 30), 200); got != titleFloorBuckets {
+		t.Errorf("a long title on a wide row has floor %d, want the top bucket %d", got, titleFloorBuckets)
+	}
+	for _, title := range []string{"Fix", "Fix it", "Fix bug"} {
+		if got := floorOf(title, 200); got*titleFloorStep > sansCells(displayWidth(title)) {
+			t.Errorf("%q: floor %d cells is wider than the title", title, got*titleFloorStep)
+		}
+	}
+	if got := floorOf("Fix", 200); got != 0 {
+		t.Errorf("a 3-letter title has floor %d, want 0", got)
 	}
 }

@@ -172,20 +172,22 @@ func TestOpenLegendFoldsOnEveryUserActionAndNotOnAPassiveMessage(t *testing.T) {
 	}
 }
 
-// An edit made in place in the Issue body's doc is a user action too.
-func TestOpenLegendFoldsOnABodyDocEdit(t *testing.T) {
+// Starting an in-place edit of the Issue body, or commenting on a selection, folds the legend; the doc's end-of-edit report and its
+// text updates do not, so a legend the user just opened with the chip stays open.
+func TestOpenLegendFoldsWhenABodyDocEditStartsOnly(t *testing.T) {
 	base := dragBoard(t, dragCard("a"))
 	base, _ = model.Update(base, model.ToggleLegendMsg{})
-	for name, msg := range map[string]model.Msg{
-		"body edited":       model.BodyEdited{UID: "a", Text: "x"},
-		"body editing":      model.BodyEditing{UID: "a", On: true},
-		"selection comment": model.SelectionComment{UID: "a", Quote: "q", Note: "n"},
+	for name, tc := range map[string]struct {
+		msg  model.Msg
+		fold bool
+	}{
+		"edit starts":       {model.BodyEditing{UID: "a", On: true}, true},
+		"selection comment": {model.SelectionComment{UID: "a", Quote: "q", Note: "n"}, true},
+		"edit ends":         {model.BodyEditing{UID: "a", On: false}, false},
+		"body edited":       {model.BodyEdited{UID: "a", Text: "x"}, false},
 	} {
-		if !model.FoldsLegend(msg) {
-			t.Errorf("%s is not marked as a user action", name)
+		if m, _ := model.Update(base, tc.msg); m.LegendFolded() != tc.fold {
+			t.Errorf("%s: legend folded = %v, want %v", name, m.LegendFolded(), tc.fold)
 		}
-	}
-	if m, _ := model.Update(base, model.BodyEditing{UID: "a", On: true}); !m.LegendFolded() {
-		t.Error("starting an in-place edit left the legend open")
 	}
 }

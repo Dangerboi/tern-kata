@@ -44,8 +44,6 @@ func (ConfigActMsg) userAction()              {}
 func (ShowMoreDoneMsg) userAction()           {}
 func (ContextMenuPickMsg) userAction()        {}
 func (ToastPressMsg) userAction()             {}
-func (BodyEdited) userAction()                {}
-func (BodyEditing) userAction()               {}
 func (SelectionComment) userAction()          {}
 func (CardDropped) userAction()               {}
 func (CollectionPointerSelected) userAction() {}
@@ -57,9 +55,14 @@ func foldLegend(msg Msg, next Model) Model {
 	if !next.LegendOpen {
 		return next
 	}
-	switch msg.(type) {
+	switch msg := msg.(type) {
 	case KeyMsg, userAction:
 		next.LegendOpen = false
+	case BodyEditing:
+		// Only starting an in-place edit is the user's act; the doc's late end-of-edit report must not fold a legend just opened.
+		if msg.On {
+			next.LegendOpen = false
+		}
 	default:
 		if next.CurrentMode() != next.legendMode {
 			next.LegendOpen = false
