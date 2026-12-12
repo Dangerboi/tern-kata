@@ -108,6 +108,10 @@ func federationNameKey(m Model, msg KeyMsg) (Model, []Cmd) {
 			*n = FederationName{}
 			return m, nil
 		}
+		if m.Daemons.Switching != "" {
+			n.Err = errDaemonSwitching
+			return m, nil
+		}
 		n.Saving, n.Err = true, nil
 		return m, []Cmd{SetFederationSpokeName{Workspace: m.Workspace, Attempt: f.attempts.Ask(), HubURL: n.HubURL, AllowInsecure: n.AllowInsecure,
 			InstanceUID: strings.TrimSpace(f.InstanceUID), Name: name}}

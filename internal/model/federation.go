@@ -479,3 +479,10 @@ var federationRows = []actionEntry{
 	{action: StartFederationBrowse, modes: []Mode{ModeFederation}, keys: keys("b", "b"), help: "browse hubs", footer: []Mode{ModeFederation}, sheet: []sheetLine{{sheetLettered, 31, "Browse hub Projects"}}, handle: startFederationBrowse},
 	letteredBackRow(ModeFederation, federationBack),
 }
+
+// federationRunOut says a leave, an enrollment or a rename is out: a daemon switch would drop its answer, and with it what the run
+// found (an enrollment's join command, say), so the switch waits for it.
+func (m Model) federationRunOut() bool {
+	f := m.Federation
+	return f.Leaving || f.Enrolling || f.Name.Saving
+}

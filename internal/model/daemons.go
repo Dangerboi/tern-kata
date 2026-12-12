@@ -112,6 +112,9 @@ func switchSelectedDaemon(m Model) (Model, []Cmd) {
 	if entry == nil || d.Switching != "" {
 		return m, nil
 	}
+	if m.federationRunOut() {
+		return m.fail("Wait for the federation run to finish."), nil
+	}
 	d.Switching = entry.Name
 	return m, []Cmd{SwitchDaemon{Workspace: m.Workspace, Request: d.switches.Ask(), Name: entry.Name, Connection: m.Connection + 1}}
 }
@@ -146,7 +149,7 @@ func updateDaemons(m Model, msg Msg) (Model, []Cmd, bool) {
 // stream) goes, and the Project is read again, which reads the first snapshot and follows the new daemon's events. Every request
 // counter steps, so an answer asked of the old daemon is dropped when it arrives. Drafts live in memory only and are keyed by an
 // Issue's uid, which a replica shares with its hub, so one kept would send the old daemon's text to the new one: they are dropped,
-// and the Notice says how many.
+// and the Notice names them, with every other card that held typed work and each action that was not sent.
 func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	if !m.Daemons.switches.IsCurrent(msg.Request) {
 		return m, nil
@@ -155,6 +158,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	if msg.Err != nil {
 		return m.fail(Cannot("connect to", oneLine(msg.Name), msg.Err)), nil
 	}
+	work, refused := m.typedWork(), m.notSent
 	m.Connection++
 	m = m.leavePage()
 	m.Create, m.pending, m.etag, m.etagQuery = CreateState{}, "", "", SnapshotQuery{}
@@ -165,7 +169,6 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m.Embeddings, m.EmbeddingsCard = m.Embeddings.forDaemon(), EmbeddingsCardState{}
 	m.Versions = m.Versions.forDaemon()
 	m.AskUnlink, m.AttachmentCopy = nil, AttachmentCopyState{}
-	dropped := len(m.Drafts)
 	m.Drafts, m.docEdit, m.docEnded = nil, nil, nil
 	m.Project, m.Bound, m.Daemon = Project{}, false, msg.Daemon
 	m.Snapshot, m.Relationships, m.Issues, m.SelectedUID, m.Groups, m.ExpandedUIDs = Snapshot{}, nil, nil, "", nil, nil
@@ -183,6 +186,8 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 			m = def.reset(m, "")
 		}
 	}
+	// Jobs.Writing and the clears of exited agents wait on answers the old daemon's writes never bring to the new one.
+	m.Jobs.Writing, m.goneAgentClears, m.notSent = "", nil, nil
 	m.Attention = AttentionState{reads: m.Attention.reads.Discarded()}
 	// The writes out on agents' requests went to the old daemon, so the new daemon's card does not wait on them: their answers then
 	// find nothing counted. An answer asked on the old connection (staleConnection) changes nothing: it sends no clear to the new
@@ -201,11 +206,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 		StreamGeneration: m.StreamGeneration + 1, snapshotReads: m.snapshotReads.Discarded(),
 		wakeGeneration: m.wakeGeneration, resubscribe: true,
 	}
-	connected := "Connected to " + oneLine(msg.Name)
-	if dropped > 0 {
-		connected += " and dropped " + Count(dropped, "unsent draft", "")
-	}
-	m = m.say(connected + ".")
+	m = m.say(switchNotice(msg.Name, work, refused))
 	account := askAccount(&m)
 	return m, []Cmd{LoadProject{Workspace: m.Workspace, Switched: true, Connection: m.Connection}, account}
 }

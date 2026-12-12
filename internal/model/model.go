@@ -152,6 +152,8 @@ type Model struct {
 	// goneAgentClears says, by block, how far the clear of an exited agent's Agent address and record has got: asked, or done (kept
 	// while the agent is mapped or gone). A failed clear is dropped, so the next sweep asks again.
 	goneAgentClears map[string]goneAgentClear
+	// notSent names the actions a daemon switch refused that have no card to show it (see refused); the switch's Notice names them.
+	notSent []string
 	// agentFresh are the agents started since a request was asked, by block, with the number of the last request asked before the
 	// start: an answer that read the file before the start wrote the entry does not hold it, and that is no sign the agent is gone.
 	// Only an answer to a later request settles it.
@@ -263,6 +265,9 @@ func updateStep(m Model, msg Msg) (Model, []Cmd) {
 	if staleConnection(m, msg) {
 		return m, nil
 	}
+	if next, released := notSentAnswer(m, msg); released {
+		return next, nil
+	}
 	if _, ok := msg.(ToggleLegendMsg); ok {
 		return toggleLegend(m), nil
 	}
@@ -320,6 +325,54 @@ func staleConnection(m Model, msg Msg) bool {
 	case EmbeddingsTurnedOn:
 		return msg.Connection != m.Connection
 	case KataDaemonRestarted:
+		return msg.Connection != m.Connection
+	case DraftSaved:
+		return msg.Connection != m.Connection
+	case DraftFailed:
+		return msg.Connection != m.Connection
+	case DraftConflict:
+		return msg.Connection != m.Connection
+	case IssueCreated:
+		return msg.Connection != m.Connection
+	case CloseResultMsg:
+		return msg.Connection != m.Connection
+	case ProjectMoveAnswer:
+		return msg.Connection != m.Connection
+	case FieldWritten:
+		return msg.Connection != m.Connection
+	case FileAttached:
+		return msg.Connection != m.Connection
+	case AttachmentUnlinked:
+		return msg.Connection != m.Connection
+	case DatesResultMsg:
+		return msg.Connection != m.Connection
+	case IssueDeleted:
+		return msg.Connection != m.Connection
+	case IssueRestored:
+		return msg.Connection != m.Connection
+	case RecurrenceResultMsg:
+		return msg.Connection != m.Connection
+	case ProjectSaved:
+		return msg.Connection != m.Connection
+	case TokenRevoked:
+		return msg.Connection != m.Connection
+	case JobWritten:
+		return msg.Connection != m.Connection
+	case JobRunAsked:
+		return msg.Connection != m.Connection
+	case RunCancelAsked:
+		return msg.Connection != m.Connection
+	case RunReaped:
+		return msg.Connection != m.Connection
+	case WorkflowWritten:
+		return msg.Connection != m.Connection
+	case AgentMessageSent:
+		return msg.Connection != m.Connection
+	case AgentRecordForgotten:
+		return msg.Connection != m.Connection
+	case AgentHandedOff:
+		return msg.Connection != m.Connection
+	case ChangeUndone:
 		return msg.Connection != m.Connection
 	}
 	return false
