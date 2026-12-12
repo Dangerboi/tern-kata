@@ -49,7 +49,8 @@ type RaisedAttention struct {
 // (a token that may not notify) is not sent, noticed and re-read on every relay event.
 const maxExitRaiseRetries = 3
 
-// shown are the words of this record a request on the Attention Page may still hold: a record that gave up covers only its own.
+// shown are the words of this record for which withoutStaleRow keeps a request's row on the Attention Page: a record that gave up
+// keeps only its own Message.
 func (r RaisedAttention) shown() []string {
 	if r.GaveUp {
 		return []string{r.Message}
