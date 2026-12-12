@@ -94,8 +94,8 @@ func TestLegendShowsWhileALayerIsOpenAndFoldsWhenItCloses(t *testing.T) {
 			open  func(model.Model) model.Model
 			close string
 		}{
-			"card":   {func(m model.Model) model.Model { return cardKeys(m, "f") }, "escape"},
-			"menu":   {func(m model.Model) model.Model { return cardKeys(m, "escape") }, "escape"},
+			"card": {func(m model.Model) model.Model { return cardKeys(m, "f") }, "escape"},
+			"menu": {func(m model.Model) model.Model { return cardKeys(m, "escape") }, "escape"},
 			"select": {func(m model.Model) model.Model {
 				m = cardKeys(m, "f")
 				m, _ = model.Update(m, model.FocusFieldMsg{Field: model.FilterProject})
