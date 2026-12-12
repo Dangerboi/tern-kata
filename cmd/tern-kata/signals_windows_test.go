@@ -79,8 +79,9 @@ func gateChild() int {
 	}
 
 	release()
-	if code := send(); code != 0 {
-		return code
+	if send() != 0 {
+		os.Stderr.WriteString("the second Ctrl+Break could not be sent, though the first was\n")
+		return 1
 	}
 	select {
 	case <-ctx.Done():
