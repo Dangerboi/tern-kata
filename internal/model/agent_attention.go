@@ -17,6 +17,9 @@ const agentAttentionMaxBytes = 1024
 type RaisedAttention struct {
 	UID       string
 	ProjectID int64
+	// DaemonUID is the instance uid of the daemon the request was raised on ("" when the Pane did not know it). Its clear goes only
+	// to that daemon: while the Pane is on another, the record is kept and the clear waits.
+	DaemonUID string
 	Message   string
 	// Exited says the request is the one for an agent that exited leaving its Issue open. It lives with the Issue, not with the
 	// agent's entry in the mapping: pruning the entry leaves it, and only the Issue closing, another agent on the Issue waiting
@@ -162,6 +165,10 @@ func (m Model) projectOf(e AgentEntry) int64 {
 	return 0
 }
 
+// heldRaise says the request r was raised on a daemon other than the one the Pane is on (or one it cannot identify), so its clear
+// waits for that daemon.
+func (m Model) heldRaise(r RaisedAttention) bool { return OtherDaemon(r.DaemonUID, m.Daemon.UID) }
+
 func (m Model) raised(uid string) bool { return m.raisedIndex(uid) >= 0 }
 
 func (m Model) raisedIndex(uid string) int {
@@ -214,13 +221,12 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, agentAttentionMessage(last), false)
 	}
 	m, cmds = raiseExitedAttention(m, cmds, address, reread)
-	m, cmds = releaseHeldHandOffs(m, cmds, reread)
 	m, cmds = retryExitRaises(m, cmds, address)
 	m, cmds = readExitedIssues(m, cmds, reread)
 	kept := m.AgentAttention[:0:0]
 	for _, r := range m.AgentAttention {
 		waiting := m.agentWaitingOn(r.UID)
-		if waiting || (r.Exited && m.issueStatus(r.UID) != "closed") {
+		if waiting || (r.Exited && m.issueStatus(r.UID) != "closed") || m.heldRaise(r) {
 			if waiting {
 				r.Exited = false
 			}
@@ -238,7 +244,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 // putRaise records the request this Pane writes for an Issue, replacing its record, and queues the write; an Issue gets at most one
 // write per pass, the last.
 func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address, message string, exited bool) (Model, []Cmd) {
-	raised := RaisedAttention{UID: uid, ProjectID: project, Message: message, Exited: exited, Teammate: teammate}
+	raised := RaisedAttention{UID: uid, ProjectID: project, DaemonUID: m.Daemon.UID, Message: message, Exited: exited, Teammate: teammate}
 	if i := m.raisedIndex(uid); i >= 0 {
 		old := m.AgentAttention[i]
 		raised.Seen, raised.From = old.Seen, old.From
@@ -388,7 +394,7 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 // mapping pruned) by the next pass. Up to maxExitRaiseRetries times; one whose Issue closed or whose agent waits is not raised.
 func retryExitRaises(m Model, cmds []Cmd, address string) (Model, []Cmd) {
 	for _, r := range slices.Clone(m.AgentAttention) {
-		if r.Exited && r.Failed && !r.GaveUp && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
+		if r.Exited && r.Failed && !r.GaveUp && !m.heldRaise(r) && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
 			m, cmds = putRaise(m, cmds, r.UID, r.ProjectID, r.Teammate, address, r.Message, true)
 		}
 	}
@@ -455,7 +461,7 @@ func (m Model) QuitAgentAttention() []Cmd {
 	}
 	var cmds []Cmd
 	for _, r := range m.AgentAttention {
-		if !m.agentWaitingOnOthers(r.UID) {
+		if !m.agentWaitingOnOthers(r.UID) && !m.heldRaise(r) {
 			c := m.clearOf(r, address)
 			if i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == r.UID }); i >= 0 {
 				for _, word := range m.agentWrites[i].Words {

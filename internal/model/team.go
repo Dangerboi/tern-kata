@@ -51,13 +51,13 @@ type TeamChild struct {
 type teamChildRecord TeamChild
 
 func (c *TeamChild) UnmarshalJSON(raw []byte) error {
-	extra, err := unmarshalKeepingExtra(raw, (*teamChildRecord)(c), teamChildFields())
+	extra, err := UnmarshalKeepingExtra(raw, (*teamChildRecord)(c), teamChildFields())
 	c.Extra = extra
 	return err
 }
 
 func (c TeamChild) MarshalJSON() ([]byte, error) {
-	return marshalWithExtra(teamChildRecord(c), c.Extra)
+	return MarshalWithExtra(teamChildRecord(c), c.Extra)
 }
 
 // ClaimExpired says the child was recorded without a block for TeamPendingMaxAge or longer without its start being renewed: a Pane
@@ -110,8 +110,8 @@ type Team struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// jsonFieldNames are the JSON names the struct type t carries.
-func jsonFieldNames(t reflect.Type) map[string]bool {
+// JSONFieldNames are the JSON names the struct type t carries.
+func JSONFieldNames(t reflect.Type) map[string]bool {
 	known := make(map[string]bool, t.NumField())
 	for f := range t.Fields() {
 		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
@@ -122,13 +122,13 @@ func jsonFieldNames(t reflect.Type) map[string]bool {
 }
 
 var (
-	teamFields      = sync.OnceValue(func() map[string]bool { return jsonFieldNames(reflect.TypeFor[teamRecord]()) })
-	teamChildFields = sync.OnceValue(func() map[string]bool { return jsonFieldNames(reflect.TypeFor[teamChildRecord]()) })
+	teamFields      = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[teamRecord]()) })
+	teamChildFields = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[teamChildRecord]()) })
 )
 
-// unmarshalKeepingExtra decodes raw into record (a pointer to a struct type without JSON methods) and returns the fields of raw
+// UnmarshalKeepingExtra decodes raw into record (a pointer to a struct type without JSON methods) and returns the fields of raw
 // whose names are not in known.
-func unmarshalKeepingExtra(raw []byte, record any, known map[string]bool) (map[string]json.RawMessage, error) {
+func UnmarshalKeepingExtra(raw []byte, record any, known map[string]bool) (map[string]json.RawMessage, error) {
 	if err := json.Unmarshal(raw, record); err != nil {
 		return nil, err
 	}
@@ -148,8 +148,8 @@ func unmarshalKeepingExtra(raw []byte, record any, known map[string]bool) (map[s
 	return extra, nil
 }
 
-// marshalWithExtra encodes record and adds the extra fields whose names record does not write.
-func marshalWithExtra(record any, extra map[string]json.RawMessage) ([]byte, error) {
+// MarshalWithExtra encodes record and adds the extra fields whose names record does not write.
+func MarshalWithExtra(record any, extra map[string]json.RawMessage) ([]byte, error) {
 	raw, err := json.Marshal(record)
 	if err != nil || len(extra) == 0 {
 		return raw, err
@@ -170,18 +170,18 @@ func marshalWithExtra(record any, extra map[string]json.RawMessage) ([]byte, err
 type teamRecord Team
 
 func (t *Team) UnmarshalJSON(raw []byte) error {
-	extra, err := unmarshalKeepingExtra(raw, (*teamRecord)(t), teamFields())
+	extra, err := UnmarshalKeepingExtra(raw, (*teamRecord)(t), teamFields())
 	t.Extra = extra
 	return err
 }
 
-func (t Team) MarshalJSON() ([]byte, error) { return marshalWithExtra(teamRecord(t), t.Extra) }
+func (t Team) MarshalJSON() ([]byte, error) { return MarshalWithExtra(teamRecord(t), t.Extra) }
 
 // OnOtherDaemon says the team was started on a daemon other than the one whose instance uid is current.
 func (t Team) OnOtherDaemon(current string) bool { return OtherDaemon(t.DaemonUID, current) }
 
 // WaitsLine is the line a team of another daemon shows, "waits for daemon home".
-func (t Team) WaitsLine() string { return "waits for daemon " + DaemonLabel(t.DaemonName) }
+func (t Team) WaitsLine() string { return "waits for " + daemonWords(t.DaemonName) }
 
 func (t Team) Started(uid string) bool {
 	return slices.ContainsFunc(t.Children, func(c TeamChild) bool { return c.UID == uid })
@@ -252,6 +252,9 @@ type TeamsDriven struct {
 	Failures []string
 	Note     string
 	Err      error
+	// Refused says what a drive the Gateway did not send was for, in the words a Notice follows "was not sent" with ("the end message
+	// of team demo#ab12"); "" for any other.
+	Refused string
 	// Connection and NotSent are StartAgent's.
 	Connection int
 	NotSent    bool

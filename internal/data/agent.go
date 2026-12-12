@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
@@ -107,8 +109,26 @@ func hiddenSession(l ternListing) (exists bool, blocks []string) {
 
 type agentsDoc struct {
 	Agents []model.AgentEntry `json:"agents"`
-	// Pending are the record removals that wait for the daemon their agents were started on (see model.PendingRemoval).
-	Pending []model.PendingRemoval `json:"pending_removals,omitempty"`
+	// Pending are the record removals, and HandOffs the hand-offs, that wait for the daemon their agents were started on.
+	Pending  []model.PendingRemoval `json:"pending_removals,omitempty"`
+	HandOffs []model.PendingHandOff `json:"pending_handoffs,omitempty"`
+	// Extra keeps the fields of the document this binary does not know, so a rewrite does not lose what a newer Pane wrote.
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// agentsRecord is agentsDoc without its JSON methods.
+type agentsRecord agentsDoc
+
+var agentsDocFields = sync.OnceValue(func() map[string]bool { return model.JSONFieldNames(reflect.TypeFor[agentsRecord]()) })
+
+func (d *agentsDoc) UnmarshalJSON(raw []byte) error {
+	extra, err := model.UnmarshalKeepingExtra(raw, (*agentsRecord)(d), agentsDocFields())
+	d.Extra = extra
+	return err
+}
+
+func (d agentsDoc) MarshalJSON() ([]byte, error) {
+	return model.MarshalWithExtra(agentsRecord(d), d.Extra)
 }
 
 func jsonDoc[D any](path string, token guardedfile.Token) (D, error) {
@@ -155,34 +175,34 @@ func ReadAgents(path string) ([]model.AgentEntry, error) {
 // being called more than once and must start its own results afresh. A file that keeps changing is an error wrapping
 // guardedfile.ErrChanged, with the other writer's file left as it is.
 func UpdateAgents(path string, change func([]model.AgentEntry) []model.AgentEntry) ([]model.AgentEntry, error) {
-	entries, _, err := updateAgentsDoc(path, func(entries []model.AgentEntry, pending []model.PendingRemoval) ([]model.AgentEntry, []model.PendingRemoval) {
-		return change(entries), pending
-	})
-	return entries, err
+	doc, err := updateAgentsDoc(path, func(d *agentsDoc) { d.Agents = change(d.Agents) })
+	return doc.Agents, err
 }
 
-// updateAgentsDoc is UpdateAgents over the whole document: change sees the entries and the pending record removals and returns both
-// as they should be. A change that leaves the pending list alone keeps it, so the writes that know only entries cannot lose it.
-func updateAgentsDoc(path string, change func([]model.AgentEntry, []model.PendingRemoval) ([]model.AgentEntry, []model.PendingRemoval)) ([]model.AgentEntry, []model.PendingRemoval, error) {
+// updateAgentsDoc is UpdateAgents over the whole document: change edits the entries and the pending lists in place. A change that
+// edits only the entries leaves the lists and the fields it does not know as they were.
+func updateAgentsDoc(path string, change func(*agentsDoc)) (agentsDoc, error) {
 	var next agentsDoc
 	err := updateJSONDoc(path, func(token guardedfile.Token) (agentsDoc, error) {
 		current, err := jsonDoc[agentsDoc](path, token)
 		if err != nil {
 			return agentsDoc{}, err
 		}
-		next.Agents, next.Pending = change(slices.Clone(current.Agents), slices.Clone(current.Pending))
-		return next, nil
+		current.Agents, current.Pending, current.HandOffs = slices.Clone(current.Agents), slices.Clone(current.Pending), slices.Clone(current.HandOffs)
+		change(&current)
+		next = current
+		return current, nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return agentsDoc{}, err
 	}
-	return next.Agents, next.Pending, nil
+	return next, nil
 }
 
-// ReadPendingRemovals is the record removals agents.json holds for daemons the Pane was not on when they were due.
-func ReadPendingRemovals(path string) ([]model.PendingRemoval, error) {
+// ReadPending is the record removals and hand-offs agents.json holds for daemons the Pane was not on when they were due.
+func ReadPending(path string) ([]model.PendingRemoval, []model.PendingHandOff, error) {
 	doc, err := readJSONDoc[agentsDoc](path)
-	return doc.Pending, err
+	return doc.Pending, doc.HandOffs, err
 }
 
 func (g *Gateway) agentsFile() (string, error) {
@@ -214,8 +234,19 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 		read[e.Block] = e.PaneBlock
 	}
 	var cached bool
-	// A Pane never adopts an agent of another daemon: its kata writes belong to that daemon.
-	daemon := g.currentDaemonUID(ctx)
+	// A Pane never adopts an agent of another daemon: its kata writes belong to that daemon. The daemon is asked only when an entry
+	// is up for adoption, so a refresh with nothing to adopt sends the daemon nothing.
+	var daemon string
+	var daemonRead bool
+	adoptable := func(e model.AgentEntry) bool {
+		if e.DaemonUID == "" {
+			return true
+		}
+		if !daemonRead {
+			daemon, daemonRead = g.currentDaemonUID(ctx), true
+		}
+		return !e.OnOtherDaemon(daemon)
+	}
 	verdict := func(e model.AgentEntry) (drop, adopt bool) {
 		if starter, ok := read[e.Block]; !ok || starter != e.PaneBlock {
 			return false, false
@@ -223,7 +254,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 		if suspect(e.Block) && !live[e.Block] {
 			return true, false
 		}
-		return false, paneBlock != "" && e.PaneBlock != paneBlock && !live[e.PaneBlock] && !e.OnOtherDaemon(daemon)
+		return false, paneBlock != "" && e.PaneBlock != paneBlock && !live[e.PaneBlock] && adoptable(e)
 	}
 	changes := func() bool {
 		return slices.ContainsFunc(current, func(e model.AgentEntry) bool { drop, adopt := verdict(e); return drop || adopt })
@@ -269,8 +300,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	if err != nil {
 		return current, nil, nil, err
 	}
-	g.retireAgents(ctx, gone, locks)
-	return kept, live, nil, nil
+	return kept, live, nil, g.retireAgents(ctx, gone, locks)
 }
 
 func (g *Gateway) pruneAgents(ctx context.Context, cmd model.PruneAgents) model.AgentsPruned {
@@ -294,10 +324,15 @@ func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, file s
 	if err != nil || dirs.State == "" {
 		return
 	}
-	uid := g.currentDaemonUID(ctx)
-	// The removals held for this daemon run first, so the sync finds the records they leave.
-	_ = g.runPendingRemovals(g.pinned(ctx), workspace, uid)
-	_ = g.syncAgentRecords(g.pinned(ctx), workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
+	// One connection for all of it: the uid read on it is the daemon every write below goes to, or is refused.
+	ctx = g.pinned(ctx)
+	uid, _, err := g.daemonOf(ctx, workspace)
+	if err != nil {
+		return
+	}
+	// What is held for this daemon runs first, so the sync finds the records the removals leave.
+	_ = g.runPending(ctx, workspace, uid)
+	_ = g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
 }
 
 // forkFilesNow lists, by full path, the fork copies (forkFilePrefix) that exist now. A prune reads it before it asks Tern which
@@ -563,14 +598,6 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			notes = append(notes, "new branch here; "+wt.Branch+" was not found on this host")
 		}
 	}
-	if wt != nil && wt.Branch != cmd.WorkBranch {
-		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
-			if notSent(err) {
-				return failed(g.rollBackStart(ctx, agentsFile, entry, err))
-			}
-			notes = append(notes, "cannot record its branch: "+err.Error())
-		}
-	}
 	if published, err := g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: dirs.State}, agentsFile, entry); err != nil {
 		if notSent(err) {
 			return failed(g.rollBackStart(ctx, agentsFile, entry, err))
@@ -578,6 +605,13 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		notes = append(notes, "cannot publish its agent record: "+err.Error())
 	} else {
 		started.Entry = published
+	}
+	// The branch is recorded after the record is published: a start refused for a switch has then written nothing to roll back, and one
+	// refused here is the agent's own daemon's, which stays correct, so it is a note.
+	if wt != nil && wt.Branch != cmd.WorkBranch {
+		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
+			notes = append(notes, "cannot record its branch: "+err.Error())
+		}
 	}
 	if entry.Background {
 		if _, err := g.ternOutput(ctx, ternTimeout, RenameAgentArgs(block, cmd.IssueRef)); err != nil {
@@ -597,7 +631,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 // sent; when the block cannot be closed the agent runs on, and the error says so instead.
 func (g *Gateway) rollBackStart(ctx context.Context, agentsFile string, entry model.AgentEntry, cause error) error {
 	if _, err := g.ternOnBlock(ctx, entry.Block, CloseBlockArgs(entry.Block)); err != nil {
-		return fmt.Errorf("the Pane switched daemons while the agent started in block %s, and the block could not be closed (%v): close block %s by hand", entry.Block, err, entry.Block)
+		return fmt.Errorf("the Pane switched daemons while the agent started in block %s, and the block could not be closed (%w): close block %s by hand", entry.Block, err, entry.Block)
 	}
 	_, _ = UpdateAgents(agentsFile, func(list []model.AgentEntry) []model.AgentEntry {
 		return slices.DeleteFunc(list, func(e model.AgentEntry) bool { return e.Block == entry.Block })
@@ -688,13 +722,13 @@ func closeStartError(who, block, failure string, cause, closeErr error) error {
 }
 
 // retireAgents removes the prompt files of entries that left agents.json, clears what is left at their Agent address (nobody reads
-// it again) and removes their records. A failure is not the caller's: a record that stays (daemon unreachable)
-// is removed by the next reconcile, which removes every record of this host with no entry.
+// it again) and removes their records. A record that stays (daemon unreachable) is removed by the next reconcile, which removes every record of
+// this host with no entry; the removal of an agent of another daemon is kept for it, and the error is that keeping failing.
 //
 // Then, for each Issue worktree of an entry whose lock the caller holds (locks, which includes entries another Pane's write dropped
 // first) that no entry of agents.json uses (read again under the lock), it removes the worktree when it is clean and merged, and lets the
 // locks go. A worktree that stays or whose removal fails is a leftover on the Agent card, never the caller's failure.
-func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, locks leavingLocks) {
+func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, locks leavingLocks) error {
 	for _, e := range gone {
 		removePrompt(e.PromptFile)
 	}
@@ -702,7 +736,7 @@ func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, loc
 	// worktree's final state (the removal and that read take the same lock).
 	g.removeFinishedWorktrees(ctx, locks)
 	locks.release()
-	g.removeAgentRecordsOf(ctx, gone)
+	return g.removeAgentRecordsOf(ctx, gone)
 }
 
 // startBackground starts the agent in the hidden session: a new tab when `tern ls --json` lists the session, a new session when
@@ -875,7 +909,9 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	if err != nil {
 		return nil, fmt.Errorf("the block closed but agents.json could not be written: %w", err)
 	}
-	g.retireAgents(ctx, gone, locks)
+	if err := g.retireAgents(ctx, gone, locks); err != nil {
+		return kept, fmt.Errorf("the block closed but the removal of its agent record could not be kept for its daemon: %w", err)
+	}
 	return kept, nil
 }
 
@@ -891,12 +927,20 @@ func (g *Gateway) stopAgent(ctx context.Context, cmd model.StopAgent) model.Agen
 	if err != nil {
 		return model.AgentStopped{Block: cmd.Block, Err: err}
 	}
-	if !slices.ContainsFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block }) {
+	i := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block })
+	if i < 0 {
 		return model.AgentStopped{Block: cmd.Block, Agents: list, Gone: true}
 	}
+	stopped := list[i]
 	agents, err := g.closeAndForget(ctx, file, cmd.Block)
 	if err != nil {
 		return model.AgentStopped{Block: cmd.Block, Err: err}
+	}
+	// What a stop hands the Issue to a person with is written on the agent's own daemon: for another's it is kept until the Pane is there.
+	if daemon := g.currentDaemonUID(ctx); stopped.OnOtherDaemon(daemon) && stopped.ProjectID != 0 && stopped.IssueUID != "" {
+		if err := g.holdHandOff(model.PendingHandOff{DaemonUID: stopped.DaemonUID, DaemonName: stopped.DaemonName, ProjectID: stopped.ProjectID, IssueUID: stopped.IssueUID, Block: stopped.Block, Actor: stopped.Actor}); err != nil {
+			return model.AgentStopped{Block: cmd.Block, Agents: agents, Err: fmt.Errorf("the agent stopped but its hand-off to a person could not be kept for its daemon: %w", err)}
+		}
 	}
 	return model.AgentStopped{Block: cmd.Block, Agents: agents}
 }

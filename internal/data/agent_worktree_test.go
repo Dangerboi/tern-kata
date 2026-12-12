@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -122,7 +123,7 @@ func TestAShiftStartMakesTheIssueWorktreeAndStartsTheAgentInIt(t *testing.T) {
 	if err != nil || !strings.Contains(string(prompt), "# Your worktree") || !strings.Contains(string(prompt), section) {
 		t.Errorf("prompt %q, %v", prompt, err)
 	}
-	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || stored[0] != e {
+	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || !reflect.DeepEqual(stored[0], e) {
 		t.Errorf("agents.json %+v, %v", stored, err)
 	}
 }

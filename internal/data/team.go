@@ -454,6 +454,9 @@ func (g *Gateway) driveTeams(ctx context.Context, cmd model.DriveTeams) model.Te
 	var out model.TeamsDriven
 	for _, t := range teams {
 		if err := g.driveTeam(ctx, cmd, teamsFile, agentsFile, t.ParentUID, daemon, &out); err != nil {
+			if refused, ok := errors.AsType[refusedTeamWrite](err); ok {
+				out.Refused = refused.what
+			}
 			out.Err = err
 			return out
 		}
@@ -462,6 +465,15 @@ func (g *Gateway) driveTeams(ctx context.Context, cmd model.DriveTeams) model.Te
 	out.Teams, out.Err = teams, cmp.Or(out.Err, err)
 	return out
 }
+
+// refusedTeamWrite is the Gateway's refusal of a team write (a connection the Pane left), with what the write was for, in the words the
+// switch's Notice names it by.
+type refusedTeamWrite struct {
+	what string
+	error
+}
+
+func (e refusedTeamWrite) Unwrap() error { return e.error }
 
 func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, agentsFile, uid, daemon string, out *model.TeamsDriven) error {
 	teams, err := ReadTeams(teamsFile)
@@ -546,9 +558,9 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		return nil, err
 	}); err != nil {
 		if notSent(err) {
-			return err
+			return refusedTeamWrite{"starting the next agent of team " + t.ParentRef, err}
 		}
-		return nil //nolint:nilerr // the parent is not on this daemon, or kata is not reachable now: the team waits for the next trigger
+		return nil // the parent is not on this daemon, or kata is not reachable now: the team waits for the next trigger
 	}
 	childOf := make(map[string]bool, len(parent.Children))
 	// A child another host's record holds is neither startable nor finished: the team waits for that agent (Forget on the card
@@ -603,7 +615,7 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			// The Pane switched daemons under the start: it was rolled back, and the child is not claimed, so it starts when the
 			// team's daemon is back.
 			g.dropClaim(teamsFile, t.ParentUID, c.UID)
-			return started.Err
+			return refusedTeamWrite{"starting the next agent of team " + t.ParentRef, started.Err}
 		}
 		if started.Err != nil {
 			failed = true
@@ -784,7 +796,7 @@ func (g *Gateway) writeEndMessage(ctx context.Context, cmd model.DriveTeams, tea
 		return nil, err
 	})
 	if notSent(err) {
-		return err
+		return refusedTeamWrite{"the end message of team " + t.ParentRef, err}
 	}
 	if err != nil || sent.Held != "" {
 		return nil //nolint:nilerr // the next drive tries again

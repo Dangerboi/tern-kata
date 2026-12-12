@@ -19,13 +19,13 @@ func daemonModel(current string) model.Model {
 	return m
 }
 
-// An agent or team started on another daemon says so on the agent card (its row and the team line) and in the Issue's Agent line; one
+// An agent or team started on another daemon (or one the Pane cannot tell from its own, while its daemon is unknown) says so on the agent card (its row and the team line) and in the Issue's Agent line; one
 // of the daemon the Pane is on, or when the Pane's daemon is unknown, does not.
 func TestAnotherDaemonsAgentAndTeamNameTheirDaemon(t *testing.T) {
 	for _, c := range []struct {
 		current string
 		marked  bool
-	}{{"uidB", true}, {"uidA", false}, {"", false}} {
+	}{{"uidB", true}, {"uidA", false}, {"", true}} {
 		m := daemonModel(c.current)
 		agent := m.IssueAgents("u1")[0]
 		row := AgentRowText(m, agent)

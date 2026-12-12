@@ -298,15 +298,17 @@ func (c *Client) dropAgentRecords(ctx context.Context, projectID int64, uid, hos
 
 // removeAgentRecordsOf removes the record of each entry from its Issue, clearing first what is left at its Agent address, nobody
 // reading it again; an entry that does not name its Project cannot be found there. A failure leaves the record for the next
-// reconcile, which removes any record of this host with no entry, so nothing is returned: it never undoes what removed the entry.
-func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.AgentEntry) {
+// reconcile, which removes any record of this host with no entry. The removal of an agent of another daemon, or of one tagged while the
+// Pane cannot tell its daemon, is kept in agents.json until the Pane is on that daemon (holdRemovals); the error is that keeping failing, the
+// only way a removal is lost.
+func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.AgentEntry) error {
 	entries = slices.DeleteFunc(slices.Clone(entries), func(e model.AgentEntry) bool { return e.ProjectID == 0 || e.IssueUID == "" })
 	if len(entries) == 0 {
-		return
+		return nil
 	}
 	hostID, err := g.thisHostID()
 	if err != nil {
-		return
+		return nil //nolint:nilerr // without a host id no record is this host's: the reconcile finds them, as before
 	}
 	// An agent of another daemon keeps its record there: the removal is held until the Pane is on that daemon again. The connection the
 	// daemon was read on is the one the removals are sent on, so a switch between the read and a removal holds that one too.
@@ -330,7 +332,7 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 			held = append(held, pendingOf(e))
 		}
 	}
-	g.holdRemovals(held)
+	return g.holdRemovals(held)
 }
 
 func (g *Gateway) removeAgentRecordOf(ctx context.Context, c *Client, projectID int64, uid, block string) error {
@@ -477,14 +479,23 @@ func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs a
 			return err
 		}
 		mapped := map[string]model.AgentEntry{}
+		// The records of another daemon's agents, mapped or waiting for removal, are not this daemon's to drop: a replica shares the
+		// Issue and so shows them.
+		foreign := map[string]bool{}
 		for _, e := range fresh {
 			mapped[e.Block] = e
+			foreign[e.Block] = e.OnOtherDaemon(daemon)
+		}
+		if removals, _, err := ReadPending(file); err == nil {
+			for _, p := range removals {
+				foreign[p.Block] = foreign[p.Block] || model.OtherDaemon(p.DaemonUID, daemon)
+			}
 		}
 		for uid, issue := range issues {
 			errs = append(errs, c.dropAgentRecords(ctx, issue.projectID, uid, host.ID, issue.records, func(key string, _ *model.AgentRecord) bool {
 				_, block, _ := model.ParseAgentRecordKey(key)
 				_, held := mapped[block]
-				return !held || exited[block]
+				return !foreign[block] && (!held || exited[block])
 			}))
 		}
 		for _, e := range fresh {

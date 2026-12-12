@@ -185,6 +185,14 @@ func releaseNotSent(m Model, msg Msg) (Model, bool) {
 		if !msg.NotSent {
 			return m, false
 		}
+	case AgentAddressCleared:
+		if !msg.NotSent {
+			return m, false
+		}
+		// The clear was not sent: the mark goes, so the sweep asks again once the Pane is on the agent's daemon.
+		clears := m.clonedGoneAgentClears()
+		delete(clears, msg.Block)
+		m.goneAgentClears = clears
 	case AgentStarted:
 		if !msg.NotSent {
 			return m, false
@@ -548,6 +556,9 @@ func phraseOf(m Model, msg Msg) (string, bool) {
 	case TeamStarted:
 		return "starting a team on " + m.RefOf(msg.IssueRef), true
 	case TeamsDriven:
+		if msg.Refused != "" {
+			return msg.Refused, true
+		}
 		return "starting the next agent of a team", true
 	case TokenCreated:
 		if name := m.tokenNameTyped(); name != "" {

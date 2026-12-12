@@ -246,9 +246,8 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	}
 	var handOff []Cmd
 	if entry != nil && !msg.Gone {
-		if m.onOtherDaemon(*entry) {
-			m.heldHandOffs = append(slices.Clone(m.heldHandOffs), *entry)
-		} else {
+		// An agent of another daemon is handed off by the Gateway, which holds it for that daemon (PendingHandOff).
+		if !m.onOtherDaemon(*entry) {
 			handOff = m.stopHandOff(*entry)
 		}
 	}
@@ -296,33 +295,6 @@ func (m Model) stopHandOff(e AgentEntry) []Cmd {
 		cmd.SwapLabels = slices.Contains(issue.Labels, "ready-for-agent")
 	}
 	return []Cmd{cmd}
-}
-
-// releaseHeldHandOffs writes the hand-off of each stopped agent whose daemon the Pane is on again, as stopHandOff does for an agent
-// stopped here. The Issue's status is read first when the Pane does not know it (readIssueStatus: the answer runs the pass again),
-// and an Issue that cannot be read takes no hand-off.
-func releaseHeldHandOffs(m Model, cmds []Cmd, reread bool) (Model, []Cmd) {
-	if len(m.heldHandOffs) == 0 {
-		return m, cmds
-	}
-	var held []AgentEntry
-	for _, e := range m.heldHandOffs {
-		if m.onOtherDaemon(e) {
-			held = append(held, e)
-			continue
-		}
-		project := m.projectOf(e)
-		switch status := m.issueStatus(e.IssueUID); {
-		case project == 0 || slices.Contains(m.AgentClose.unreadable, e.IssueUID):
-		case status == "" || (reread && m.issueByUID(e.IssueUID) == nil):
-			held = append(held, e)
-			m, cmds = readIssueStatus(m, cmds, project, e.IssueUID)
-		default:
-			cmds = append(cmds, m.stopHandOff(e)...)
-		}
-	}
-	m.heldHandOffs = held
-	return m, cmds
 }
 
 func agentInterrupted(m Model, msg AgentInterrupted) Model {

@@ -132,6 +132,7 @@ func (c *Client) describe(ctx context.Context) model.Daemon {
 func (c *Client) noteInstance(uid string) {
 	if uid = strings.TrimSpace(uid); uid != "" {
 		c.instanceMu.Lock()
+		c.instanceFailedAt = time.Time{}
 		c.instance = uid
 		c.instanceMu.Unlock()
 	}
@@ -143,11 +144,21 @@ func (c *Client) knownInstance() string {
 	return c.instance
 }
 
-// instanceUID is the daemon's kata instance uid: the one describe read when the connection was made, else one read now. A daemon that
-// does not answer leaves it empty, which counts as untagged.
-func (c *Client) instanceUID(ctx context.Context) string {
+// instanceRetryAfter is how long after a failed instance read the next caller waits before it asks again.
+const instanceRetryAfter = 10 * time.Second
+
+// instanceUID is the daemon's kata instance uid: the one a read answered (describe's, usually), else one read now. A daemon that does not
+// answer leaves it empty, which the callers treat as unknown; the failure is remembered for instanceRetryAfter (counted by now), so
+// callers in that time ask nothing and get the same answer.
+func (c *Client) instanceUID(ctx context.Context, now time.Time) string {
 	if uid := c.knownInstance(); uid != "" {
 		return uid
+	}
+	c.instanceMu.Lock()
+	failedAt := c.instanceFailedAt
+	c.instanceMu.Unlock()
+	if !failedAt.IsZero() && now.Sub(failedAt) < instanceRetryAfter {
+		return ""
 	}
 	deadline := c.deadline
 	if deadline == 0 {
@@ -158,7 +169,13 @@ func (c *Client) instanceUID(ctx context.Context) string {
 	if instance, err := c.InstanceWithResponse(ctx); err == nil {
 		c.noteInstance(instance.JSON200.InstanceUID)
 	}
-	return c.knownInstance()
+	uid := c.knownInstance()
+	if uid == "" {
+		c.instanceMu.Lock()
+		c.instanceFailedAt = now
+		c.instanceMu.Unlock()
+	}
+	return uid
 }
 
 // saveDaemon writes an entry to kata's config.toml. It needs no daemon: the file is the client's own.

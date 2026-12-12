@@ -24,7 +24,9 @@ type BroadcastTarget struct {
 	IssueUID, IssueRef string
 	ProjectID          int64
 	Skipped            string
-	Answered           bool
+	// OtherDaemon says the agent runs on another daemon than the Pane's, which is why Skipped is set.
+	OtherDaemon bool
+	Answered    bool
 	// Worked says a sweep saw the agent working after the wrap-up reached it, so an idle agent now has done the wrap-up.
 	Worked bool
 	// Commented says a sweep found a comment by the agent on its Issue since the sweep was sent; Reading says that read is in flight.
@@ -86,7 +88,7 @@ func (m Model) runningTargets(issueRef func(AgentEntry) (string, bool)) []Broadc
 
 func (m Model) broadcastTarget(e AgentEntry, issueRef string) BroadcastTarget {
 	return BroadcastTarget{Agent: e.Teammate, Address: e.Address, Block: e.Block, IssueUID: e.IssueUID, IssueRef: issueRef,
-		ProjectID: m.projectOf(e), Skipped: m.agentMessageRefusal(e)}
+		ProjectID: m.projectOf(e), Skipped: m.agentMessageRefusal(e), OtherDaemon: m.onOtherDaemon(e)}
 }
 
 // openAgentBroadcast is `S`: the Message card for the agents of the selected Issue and its open children, or the reason there is
@@ -155,6 +157,17 @@ func broadcastSent(m Model, msg AgentMessageSent) Model {
 		f.Sending, f.Outcome = false, true
 	}
 	return m
+}
+
+// BroadcastOtherDaemon counts the agents a broadcast or sweep skipped because they run on another daemon.
+func (f AgentMessageState) BroadcastOtherDaemon() int {
+	n := 0
+	for _, t := range f.Targets {
+		if t.OtherDaemon {
+			n++
+		}
+	}
+	return n
 }
 
 func (f AgentMessageState) BroadcastReached() int {

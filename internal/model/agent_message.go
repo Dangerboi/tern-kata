@@ -112,12 +112,14 @@ func (AgentMessageSent) msg() {}
 // lands in between is not lost unseen, and removes the agent's Agent record (found by Block). An agent with no Address has only
 // its record removed.
 type ClearAgentAddress struct {
-	Workspace string
-	ProjectID int64
-	UID       string
-	Actor     string
-	Block     string
-	Address   string
+	// Connection is the daemon connection the clear was asked on; the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
+	Block      string
+	Address    string
 }
 
 func (ClearAgentAddress) cmd() {}
@@ -126,6 +128,10 @@ type AgentAddressCleared struct {
 	UID   string
 	Block string
 	Err   error
+	// Connection is the connection the clear was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since: the sweep asks again.
+	Connection int
+	NotSent    bool
 }
 
 func (AgentAddressCleared) msg() {}
@@ -181,6 +187,8 @@ func (m Model) newestAgentOn(issueUID string, match func(AgentEntry) bool) (Agen
 // before it had an Agent address.
 func (m Model) agentMessageRefusal(e AgentEntry) string {
 	switch {
+	case m.onOtherDaemon(e):
+		return OtherDaemonMessageRefusal(e.DaemonName)
 	case agentExited(m.Agents.States, e.Block):
 		return AgentExitedRefusal
 	case e.NoAddress == AgentNotOmp:
@@ -417,7 +425,7 @@ func sweepGoneAgents(m Model) (Model, []Cmd) {
 			return
 		}
 		clears[e.Block] = clearAsked
-		cmds = append(cmds, ClearAgentAddress{Workspace: m.Workspace, ProjectID: project, UID: e.IssueUID, Actor: m.Actor, Block: e.Block, Address: e.Address})
+		cmds = append(cmds, ClearAgentAddress{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: e.IssueUID, Actor: m.Actor, Block: e.Block, Address: e.Address})
 	}
 	for _, e := range m.AgentGone {
 		clearOnce(e)

@@ -2,8 +2,11 @@ package model
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -90,34 +93,69 @@ type AgentEntry struct {
 	// before they were kept, or when the instance read failed at the start: such an entry counts as the current daemon's.
 	DaemonUID  string `json:"daemon_uid,omitempty"`
 	DaemonName string `json:"daemon_name,omitempty"`
+	// Extra holds the fields of the entry this binary does not know, so that rewriting agents.json keeps what a newer Pane wrote (the
+	// daemon tags, before this binary knew them).
+	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// OtherDaemon says tag, the instance uid an agent or team was started on, names a daemon other than current. An empty uid on
-// either side (an untagged entry, a failed instance read) counts as the current daemon's.
-func OtherDaemon(tag, current string) bool { return tag != "" && current != "" && tag != current }
+// agentEntryRecord is AgentEntry without its JSON methods.
+type agentEntryRecord AgentEntry
 
-// OnOtherDaemon says the agent was started on a daemon other than the one whose instance uid is current.
+var agentEntryFields = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[agentEntryRecord]()) })
+
+func (e *AgentEntry) UnmarshalJSON(raw []byte) error {
+	extra, err := UnmarshalKeepingExtra(raw, (*agentEntryRecord)(e), agentEntryFields())
+	e.Extra = extra
+	return err
+}
+
+func (e AgentEntry) MarshalJSON() ([]byte, error) {
+	return MarshalWithExtra(agentEntryRecord(e), e.Extra)
+}
+
+// OtherDaemon says tag, the instance uid an agent or team was started on, names a daemon other than current. An untagged entry is the
+// current daemon's. A tagged entry while current is empty (the Pane could not read its daemon's uid) counts as another's, so its
+// writes wait until the uid is known.
+func OtherDaemon(tag, current string) bool { return tag != "" && tag != current }
+
+// OnOtherDaemon says the agent was started on a daemon other than the one whose instance uid is current (see OtherDaemon).
 func (e AgentEntry) OnOtherDaemon(current string) bool { return OtherDaemon(e.DaemonUID, current) }
 
-// DaemonLabel is how a daemon is named to a person: its catalog name, or "default" for a connection that is not a catalog entry.
-func DaemonLabel(name string) string { return cmp.Or(oneLine(name), "default") }
+// DaemonLabel is how a daemon is named to a person: its catalog name, or "the unnamed default daemon" for a connection that is not a
+// catalog entry.
+func DaemonLabel(name string) string { return cmp.Or(oneLine(name), "the unnamed default daemon") }
+
+// daemonWords is "daemon home", or "the unnamed default daemon" for one with no name.
+func daemonWords(name string) string {
+	if name == "" {
+		return DaemonLabel("")
+	}
+	return "daemon " + DaemonLabel(name)
+}
 
 // OtherDaemonRefusal is why `tern-kata message` and `team` do not reach an agent or team of another daemon: it runs on the daemon
 // called name, which `--daemon` selects. A daemon that is no catalog entry has no name to select it by.
 func OtherDaemonRefusal(name string) string {
 	if name == "" {
-		return "it runs on the default daemon; leave out --daemon"
+		return "it runs on another daemon than this one (unnamed)"
 	}
-	label := DaemonLabel(name)
-	return "it runs on daemon " + label + "; use --daemon " + label
+	return "it runs on daemon " + DaemonLabel(name) + "; use --daemon " + DaemonLabel(name)
+}
+
+// OtherDaemonMessageRefusal is why the Message card and a broadcast do not write to an agent of another daemon.
+func OtherDaemonMessageRefusal(name string) string {
+	if name == "" {
+		return "it runs on another daemon than this one (unnamed): switch to it to message it"
+	}
+	return "it runs on daemon " + DaemonLabel(name) + ": switch to it to message it"
 }
 
 // OnDaemonLine is the marker of an agent started on another daemon, "on daemon home".
-func (e AgentEntry) OnDaemonLine() string { return "on daemon " + DaemonLabel(e.DaemonName) }
+func (e AgentEntry) OnDaemonLine() string { return "on " + daemonWords(e.DaemonName) }
 
 // PendingRemoval is the removal of an agent's kata record that waits for the daemon the agent was started on: the agent's entry is
 // gone from agents.json, and its Agent address and record are on a daemon the Pane is not connected to. It goes when the Pane is
-// back on that daemon. agents.json holds the list beside the entries.
+// back on that daemon. agents.json holds the list beside the entries. It is keyed by the daemon, the block and the Issue.
 type PendingRemoval struct {
 	DaemonUID  string `json:"daemon_uid"`
 	DaemonName string `json:"daemon_name,omitempty"`
@@ -126,6 +164,17 @@ type PendingRemoval struct {
 	Block      string `json:"block"`
 	// Address is the agent's Agent address, whose slot is cleared first; "" for an agent with none.
 	Address string `json:"address,omitempty"`
+}
+
+// PendingHandOff is the hand-off to a person of an Issue whose agent was stopped from the Agent card while the Pane was on another
+// daemon: it waits for the agent's daemon, where the Issue is read and, when it is open, handed off as a stop does.
+type PendingHandOff struct {
+	DaemonUID  string `json:"daemon_uid"`
+	DaemonName string `json:"daemon_name,omitempty"`
+	ProjectID  int64  `json:"project_id"`
+	IssueUID   string `json:"issue_uid"`
+	Block      string `json:"block"`
+	Actor      string `json:"actor,omitempty"`
 }
 
 // MessageFromActors is the actors in MessageFrom, none for ""; a zero or legacy entry takes messages from its own actor only.

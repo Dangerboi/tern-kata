@@ -709,7 +709,7 @@ func init() {
 		func(_ model.LoadRemoteAgents, err error) model.Msg { return model.RemoteAgentsLoaded{Err: err} })
 
 	// An exited agent's record goes beside its address: nobody reads either again.
-	local(func(g *Gateway, ctx context.Context, cmd model.ClearAgentAddress) model.Msg {
+	write(func(g *Gateway, ctx context.Context, cmd model.ClearAgentAddress) model.Msg {
 		cleared := model.AgentAddressCleared{UID: cmd.UID, Block: cmd.Block}
 		return answer(g, ctx, cmd.Workspace, func(err error) model.Msg { cleared.Err = err; return cleared },
 			func(ctx context.Context, c *Client) (model.AgentAddressCleared, error) {

@@ -158,11 +158,11 @@ func TestAgentsJSONRoundTripsAndEveryChangeStartsFromTheFileAsItIs(t *testing.T)
 	}
 	var saw int
 	got, err := UpdateAgents(path, func(l []model.AgentEntry) []model.AgentEntry { saw = len(l); return l })
-	if err != nil || saw != 2 || !slices.Equal(got, []model.AgentEntry{first, other}) {
+	if err != nil || saw != 2 || !reflect.DeepEqual(got, []model.AgentEntry{first, other}) {
 		t.Fatalf("saw %d, got %+v, %v", saw, got, err)
 	}
 	read, err := ReadAgents(path)
-	if err != nil || !slices.EqualFunc(read, got, func(a, b model.AgentEntry) bool { return a == b }) {
+	if err != nil || !reflect.DeepEqual(read, got) {
 		t.Fatalf("read %+v, %v", read, err)
 	}
 	writeAgentFile(t, path, "{broken")
@@ -219,7 +219,7 @@ func TestStartingAnAgentWritesThePromptRunsTernAndRecordsTheBlock(t *testing.T) 
 	if err != nil || string(text) != AgentPrompt("demo#ab12", "Fix it", "dana", nil, model.TeamRole{}, nil, EarlierContract) {
 		t.Fatalf("prompt %q, %v", text, err)
 	}
-	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || stored[0] != e {
+	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || !reflect.DeepEqual(stored[0], e) {
 		t.Fatalf("agents.json %+v, %v", stored, err)
 	}
 	// W starts a tab, in the Binding's workspace, and without an actor the command still runs through `tern-kata agent` with the ref.
@@ -785,7 +785,7 @@ func TestAPaneAdoptsTheAgentsOfAPaneThatIsGoneAtStartAndOnRefresh(t *testing.T) 
 	if got.Err != nil || len(got.Agents) != 3 || got.Agents[0].PaneBlock != "9" || got.Agents[1].PaneBlock != "7" || got.Agents[2].PaneBlock != "9" {
 		t.Fatalf("pruned %+v", got)
 	}
-	if stored, _ := ReadAgents(file); !slices.Equal(stored, got.Agents) {
+	if stored, _ := ReadAgents(file); !reflect.DeepEqual(stored, got.Agents) {
 		t.Errorf("stored %+v", stored)
 	}
 	// On refresh: Pane 7 goes away, and Pane 9 takes its agent.
@@ -1244,7 +1244,7 @@ func TestAChangeRunsAgainWhenAnotherPaneChangedTheFileUnderIt(t *testing.T) {
 	if !slices.Equal(blocks, []string{"1", "2", "3"}) {
 		t.Errorf("blocks %v: a change was lost", blocks)
 	}
-	if stored, _ := ReadAgents(path); !slices.Equal(stored, got) {
+	if stored, _ := ReadAgents(path); !reflect.DeepEqual(stored, got) {
 		t.Errorf("stored %+v, want %+v", stored, got)
 	}
 }

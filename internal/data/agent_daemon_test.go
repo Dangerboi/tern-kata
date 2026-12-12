@@ -1,14 +1,19 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	g "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -98,7 +103,7 @@ func (p *daemonPair) bRecords(t *testing.T) []string {
 
 func (p *daemonPair) pending(t *testing.T) []model.PendingRemoval {
 	t.Helper()
-	pending, err := ReadPendingRemovals(filepath.Join(p.state, AgentsFile))
+	pending, err := readPendingRemovals(filepath.Join(p.state, AgentsFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,5 +400,313 @@ func TestADriveAskedOnAnOlderConnectionIsNotSent(t *testing.T) {
 	got := h.driveOn(h.gateway, 0)
 	if !got.NotSent || h.runCount() != started {
 		t.Fatalf("drive %+v, runs %d→%d, want it not sent and nothing started", got, started, h.runCount())
+	}
+}
+
+func readPendingRemovals(path string) ([]model.PendingRemoval, error) {
+	removals, _, err := ReadPending(path)
+	return removals, err
+}
+
+// failing makes the daemon answer the instance read with an error, counting the reads, and (when issues is set) every read of an Issue.
+func failing(k *kataServer, instance *atomic.Int32, issues *atomic.Bool) {
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/instance"):
+			if instance != nil {
+				instance.Add(1)
+				http.Error(w, "no", http.StatusInternalServerError)
+				return true
+			}
+		case issues != nil && issues.Load() && strings.Contains(r.URL.Path, "/issues/") && r.Method == http.MethodGet:
+			http.Error(w, "no", http.StatusInternalServerError)
+			return true
+		}
+		return false
+	}
+	k.intercept.Store(&hook)
+}
+
+func (p *daemonPair) restartedPane(t *testing.T) *Gateway {
+	t.Helper()
+	g := newGateway(t, newLocator(p.kata.target()))
+	g.workerDirs = p.gateway.workerDirs
+	return g
+}
+
+// While the Pane cannot read its daemon's uid, what is tagged is held like another daemon's: the removal waits, and so does the hand-off
+// a stop writes, both in agents.json. The read is asked again after a short while (not by every caller), and once it answers, a Pane
+// that was restarted meanwhile runs both. A hand-off whose Issue cannot be read stays pending.
+func TestAnUnreadableDaemonHoldsTaggedWritesAndAPaneRestartRunsThemOnceItIsKnown(t *testing.T) {
+	p := newDaemonPair(t)
+	started := p.start(t, model.AgentSplit)
+	clock := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	p.gateway.now = func() time.Time { return clock }
+	var instance atomic.Int32
+	var issuesDown atomic.Bool
+	failing(p.kata, &instance, &issuesDown)
+	p.switchTo(p.kata, 1) // a client that has not read the uid yet
+	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: started.Entry.Block}))
+	if stopped.Err != nil {
+		t.Fatalf("stop: %+v", stopped)
+	}
+	if got := p.records(t); len(got) != 1 {
+		t.Fatalf("records %+v, want the record kept while the daemon is unknown", got)
+	}
+	removals, handOffs, err := ReadPending(filepath.Join(p.state, AgentsFile))
+	if err != nil || len(removals) != 1 || len(handOffs) != 1 || handOffs[0].DaemonUID != p.uidA || removals[0].DaemonUID != p.uidA {
+		t.Fatalf("pending %+v, %+v (%v), want one removal and one hand-off for daemon A", removals, handOffs, err)
+	}
+	// Callers in the window ask nothing more.
+	asked := instance.Load()
+	for range 5 {
+		p.gateway.currentDaemonUID(context.Background())
+	}
+	if got := instance.Load(); got != asked {
+		t.Fatalf("%d more instance reads inside the retry window, want none", got-asked)
+	}
+	clock = clock.Add(instanceRetryAfter + time.Second)
+	if p.gateway.currentDaemonUID(context.Background()); instance.Load() != asked+1 {
+		t.Fatalf("the read was not asked again after the window: %d reads, had %d", instance.Load(), asked)
+	}
+	// The daemon answers again, but its Issues do not: the removal and the hand-off stay.
+	failing(p.kata, nil, &issuesDown)
+	issuesDown.Store(true)
+	restarted := p.restartedPane(t)
+	if done := as[model.AgentsReconciled](t, run(t, restarted, model.ReconcileAgents{Workspace: p.work})); done.Err == nil {
+		t.Fatal("a reconcile whose Issue reads fail reported no error")
+	}
+	if removals, handOffs, _ := ReadPending(filepath.Join(p.state, AgentsFile)); len(removals) != 1 || len(handOffs) != 1 {
+		t.Fatalf("pending %+v, %+v after a failed release, want both kept", removals, handOffs)
+	}
+	issuesDown.Store(false)
+	if done := as[model.AgentsReconciled](t, run(t, restarted, model.ReconcileAgents{Workspace: p.work})); done.Err != nil {
+		t.Fatalf("reconcile: %v", done.Err)
+	}
+	if removals, handOffs, _ := ReadPending(filepath.Join(p.state, AgentsFile)); len(removals) != 0 || len(handOffs) != 0 {
+		t.Fatalf("pending %+v, %+v, want both done", removals, handOffs)
+	}
+	if got := p.records(t); len(got) != 0 {
+		t.Fatalf("records %+v, want the removal run", got)
+	}
+	if v := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkAttentionKey]; v != model.WorkAttentionNeedsHuman {
+		t.Fatalf("work.attention is %v, want the held hand-off written", v)
+	}
+}
+
+// While the daemon is unknown nothing tagged is synced or adopted at a Pane start, and a team tagged with a daemon waits.
+func TestAnUnreadableDaemonSyncsNoTaggedAgentAndAdoptsNone(t *testing.T) {
+	p := newDaemonPair(t)
+	tagged, untagged := p.entry("55", p.uidA, p.uid, p.project.ID), p.entry("56", "", p.uid, p.project.ID)
+	tagged.PaneBlock, untagged.PaneBlock = "9", "9"
+	p.seed(t, tagged)
+	p.seed(t, untagged)
+	failing(p.kata, new(atomic.Int32), nil)
+	p.switchTo(p.kata, 1)
+	got := map[string]string{}
+	for _, e := range p.prune(t) {
+		got[e.Block] = e.PaneBlock
+	}
+	if got["55"] != "9" || got["56"] != "7" {
+		t.Fatalf("pane blocks %v, want the tagged agent left alone and the untagged one adopted", got)
+	}
+	if blocks := blocksOf(p.records(t)); len(blocks) != 1 || blocks[0] != p.hostID(t)+"/56" {
+		t.Fatalf("records %v, want only the untagged agent's published", blocks)
+	}
+}
+
+// A refresh with nothing to adopt sends the daemon no instance read.
+func TestARefreshThatAdoptsNothingAsksTheDaemonNoInstanceRead(t *testing.T) {
+	p := newDaemonPair(t)
+	p.seed(t, p.entry("55", p.uidA, p.uid, p.project.ID)) // its Pane (7) is live: nothing to adopt
+	var instance atomic.Int32
+	failing(p.kata, &instance, nil)
+	p.switchTo(p.kata, 1)
+	got := as[model.AgentsRefreshed](t, run(t, p.gateway, model.RefreshAgents{PaneBlock: "7", Suspects: []string{"55"}}))
+	if got.Err != nil || instance.Load() != 0 {
+		t.Fatalf("refresh: %+v, %d instance reads, want none", got.Err, instance.Load())
+	}
+}
+
+// The Pane start reads the uid on one connection and writes on that one: a switch landing after the read refuses the sync instead of
+// sending A's agents to B.
+func TestThePaneStartWritesOnTheConnectionItReadTheUidOn(t *testing.T) {
+	p := newDaemonPair(t)
+	p.seed(t, p.entry("55", p.uidA, p.bIssue, p.bProject.ID)) // an Issue B knows too, as a replica's does
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/instance") {
+			p.switchTo(p.b, 1)
+		}
+		return false
+	}
+	p.kata.intercept.Store(&hook)
+	p.switchTo(p.kata, 0)
+	p.onB.watch(p.b)
+	p.prune(t)
+	if p.onB.writes.Load() != 0 || len(p.bRecords(t)) != 0 {
+		t.Fatalf("the sync wrote %d times to B, which holds %v", p.onB.writes.Load(), p.bRecords(t))
+	}
+}
+
+// An agent whose block went while the Pane was on B: the refresh drops its entry and holds the removal for A; the Pane on B writes
+// nothing for it, and the removal runs when the Pane starts on A again.
+func TestAnAgentThatExitedWhileThePaneWasOnAnotherDaemonHasItsRecordRemovedOnReturn(t *testing.T) {
+	p := newDaemonPair(t)
+	started := p.start(t, model.AgentSplit)
+	p.live = []string{"7"} // its block is gone
+	p.switchTo(p.b, 1)
+	p.onB.writes.Store(0)
+	if entries := p.prune(t); len(entries) != 0 {
+		t.Fatalf("entries %+v, want the gone agent dropped", entries)
+	}
+	if p.onB.writes.Load() != 0 {
+		t.Fatalf("daemon B was written %d times for an agent of A", p.onB.writes.Load())
+	}
+	removals, _ := readPendingRemovals(filepath.Join(p.state, AgentsFile))
+	if len(removals) != 1 || removals[0].Block != started.Entry.Block || removals[0].DaemonUID != p.uidA {
+		t.Fatalf("pending %+v, want the gone agent's removal for A", removals)
+	}
+	if got := p.records(t); len(got) != 1 {
+		t.Fatalf("records %+v, want the record kept for now", got)
+	}
+	// A Pane that starts on A runs it (the Pane start, not only a switch).
+	p.switchTo(p.kata, 2)
+	p.prune(t)
+	if got := p.records(t); len(got) != 0 {
+		t.Fatalf("records %+v after the Pane start on A, want the removal run", got)
+	}
+	if left, _ := readPendingRemovals(filepath.Join(p.state, AgentsFile)); len(left) != 0 {
+		t.Fatalf("pending %+v, want it dropped once done", left)
+	}
+}
+
+// B shares A's Issues (a replica): the sync on B does not drop the record of an agent of A whose removal is held.
+func TestTheSyncOnAReplicaLeavesTheRecordsOfAnotherDaemonsAgents(t *testing.T) {
+	p := newDaemonPair(t)
+	hostID := p.hostID(t)
+	record := model.AgentRecord{Address: "dana/omp-77", Host: "laptop", HostID: hostID, Block: "77", Name: "omp", Actor: "dana", MessageFrom: []string{}}
+	if _, err := p.b.target().Client.PatchIssueMetadataWithResponse(context.Background(), &g.PatchIssueMetadataRequestOptions{
+		PathParams: &g.PatchIssueMetadataPath{ProjectID: p.bProject.ID, Ref: p.bIssue},
+		Body:       &g.PatchIssueMetadataBody{Actor: new("tester"), Patch: map[string]any{model.AgentRecordKey(hostID, "77"): record}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.gateway.holdRemovals([]model.PendingRemoval{{DaemonUID: p.uidA, ProjectID: p.bProject.ID, IssueUID: p.bIssue, Block: "77", Address: record.Address}}); err != nil {
+		t.Fatal(err)
+	}
+	p.switchTo(p.b, 1)
+	p.prune(t)
+	if got := p.bRecords(t); len(got) != 1 {
+		t.Fatalf("B's records %v, want the record of A's agent left", got)
+	}
+}
+
+// A pending removal is one per daemon, block and Issue; a list that cannot be kept is an error the caller sees.
+func TestPendingRemovalsAreKeyedByDaemonBlockAndIssueAndAFailedKeepIsAnError(t *testing.T) {
+	g, dirs := agentGateway(t)
+	same := model.PendingRemoval{DaemonUID: "A", ProjectID: 3, IssueUID: "u1", Block: "5"}
+	other := same
+	other.IssueUID = "u2"
+	if err := g.holdRemovals([]model.PendingRemoval{same, same, other}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readPendingRemovals(filepath.Join(dirs.State, AgentsFile)); len(got) != 2 {
+		t.Fatalf("pending %+v, want two: the same removal kept once, another Issue's apart", got)
+	}
+	writeAgentFile(t, filepath.Join(dirs.State, AgentsFile), "{broken")
+	if err := g.holdRemovals([]model.PendingRemoval{same}); err == nil {
+		t.Fatal("a removal that could not be kept returned no error")
+	}
+}
+
+// A rewrite of agents.json keeps the fields this binary does not know: an entry's, the document's, and the pending lists.
+func TestRewritingAgentsJSONKeepsWhatABinaryDoesNotKnow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), AgentsFile)
+	writeAgentFile(t, path, `{"agents":[{"issue_uid":"u1","issue_ref":"demo#ab12","block":"1","started_at":"2026-12-01T09:00:00Z","prompt_file":"","pane_block":"7","background":false,"open":false,"future_entry_field":{"a":[1,2]}}],`+
+		`"pending_removals":[{"daemon_uid":"A","project_id":3,"issue_uid":"u1","block":"9"}],"future_document_field":"kept"}`)
+	if _, err := UpdateAgents(path, func(l []model.AgentEntry) []model.AgentEntry { l[0].Open = true; return l }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"future_entry_field"`, `"future_document_field"`, `"pending_removals"`, `"open": true`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the rewrite lost %s:\n%s", want, raw)
+		}
+	}
+}
+
+// A clear asked on a connection the Pane has left is not sent.
+func TestAClearOfAnAddressAskedOnAnOlderConnectionIsNotSent(t *testing.T) {
+	p := newDaemonPair(t)
+	p.switchTo(p.b, 1)
+	got := as[model.AgentAddressCleared](t, run(t, p.gateway, model.ClearAgentAddress{Connection: 0, Workspace: p.work, ProjectID: p.project.ID, UID: p.uid, Actor: "dana", Block: "5", Address: "dana/omp-5"}))
+	if !got.NotSent || got.Connection != 0 || p.onB.writes.Load() != 0 {
+		t.Fatalf("answer %+v, %d writes to B, want it not sent", got, p.onB.writes.Load())
+	}
+}
+
+// A start that the Pane's switch refuses leaves no work.branch behind on the Issue it was refused for: the record is published first,
+// the branch after, so a switch that lands as the branch is written either refuses nothing (the agent is the old daemon's, whole) or
+// refuses before anything was written.
+func TestAStartRefusedForASwitchLeavesNoBranchOnTheIssue(t *testing.T) {
+	f := branchFixture(t)
+	b := startKata(t, "0.21.0")
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(model.WorkBranchKey)) {
+				f.gateway.install("beta", newLocator(b.target()).locate, "", nil, 1)
+			}
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	got := as[model.AgentStarted](t, run(t, f.gateway, model.StartAgent{Connection: 0, Placement: model.AgentSplit, IssueUID: f.uid, IssueRef: "demo#ab12", IssueTitle: "Agent at work",
+		ProjectID: f.project.ID, ProjectName: "demo", Workspace: f.work, PaneBlock: "7", Actor: "dana", Worktree: true}))
+	_, branch := (issueFixture{kata: f.kata}).issue(t, f.uid).Metadata[model.WorkBranchKey]
+	if got.NotSent && branch {
+		t.Fatalf("a refused start left work.branch on the Issue: %+v", got)
+	}
+	if !got.NotSent && (got.Err != nil || !branch) {
+		t.Fatalf("start %+v, branch written %v, want the agent whole on its own daemon", got, branch)
+	}
+}
+
+// A refused end message is named as the end message of its team.
+func TestADriveRefusedAtTheEndMessageNamesIt(t *testing.T) {
+	h := newTeamHost(t, 1)
+	h.startTeam(1)
+	h.setState(model.TeamEnding)
+	b := startKata(t, "0.21.0")
+	// A client that has not read the uid yet: the switch lands as the drive reads it, before the end message is written.
+	h.gateway.install("", newLocator(h.kata.target()).locate, "", nil, 0)
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/instance") {
+			h.gateway.install("beta", newLocator(b.target()).locate, "", nil, 1)
+		}
+		return false
+	}
+	h.kata.intercept.Store(&hook)
+	got := h.driveOn(h.gateway, 0)
+	if !got.NotSent || got.Refused != "the end message of team demo#parent" {
+		t.Fatalf("drive %+v, want the end message named as refused", got)
+	}
+}
+
+// A team tagged with a daemon waits while the Pane cannot read its own daemon's uid.
+func TestATaggedTeamWaitsWhileTheDaemonIsUnknown(t *testing.T) {
+	h := newTeamHost(t, 2)
+	if got := h.startTeam(2); got.Err != nil || got.Entry.DaemonUID == "" {
+		t.Fatalf("team %+v", got)
+	}
+	failing(h.kata, new(atomic.Int32), nil)
+	h.gateway.install("", newLocator(h.kata.target()).locate, "", nil, 1)
+	started := h.runCount()
+	if got := h.driveOn(h.gateway, 1); len(got.Started) != 0 || h.runCount() != started {
+		t.Fatalf("a drive with an unknown daemon started %+v", got.Started)
 	}
 }
