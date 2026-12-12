@@ -258,16 +258,17 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	}
 	title, tip := p.title, ""
 	room -= displayWidth(cellGap)
-	// A row too wide for its flags gives way in this order: the Agent badge goes, then the title is cut (down to minFlaggedTitle
-	// cells) to keep the Date badge and the attention word; the Date badge shows in its compact form before it goes, and goes only
-	// when not even that much title fits beside it. The attention word is never dropped. With no flag after it the title is left
-	// whole: Tern ellipsizes a label that overflows, so a cut made here from the estimate above would only lose room that is there.
-	if p.agentFlags > 0 && len(flags) >= p.agentFlags+btoi(dateFlag) && sansCells(displayWidth(title))+flagsWidth() > room {
+	// A row too narrow for its flags gives way in this order: the Agent badge goes when fewer than minTitleCells of title would
+	// be left beside it; the Date badge shows in its compact form before it goes, and goes only when not even that leaves
+	// minFlaggedTitle cells. The attention word is never dropped. The title itself is never cut here: it is an element Tern
+	// ellipsizes at its real width beside the flags (see cellBoxCSS), where an estimate from the mono cells would cut it far short.
+	titleCells := sansCells(displayWidth(title))
+	if p.agentFlags > 0 && len(flags) >= p.agentFlags+btoi(dateFlag) && min(titleCells, sansCells(minTitleCells))+flagsWidth() > room {
 		start := btoi(dateFlag)
 		flags = append(flags[:start:start], flags[start+p.agentFlags:]...)
 	}
 	keep := sansCells(min(displayWidth(title), minFlaggedTitle))
-	if dateFlag && keep > room-flagsWidth() && sansCells(displayWidth(title))+flagsWidth() > room {
+	if dateFlag && keep > room-flagsWidth() && titleCells+flagsWidth() > room {
 		full := flags[0].T
 		flags[0].T = compactDate(full)
 		if keep > room-flagsWidth() {
@@ -276,10 +277,7 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 			tip = full
 		}
 	}
-	if over := sansCells(displayWidth(title)) + flagsWidth() - room; over > 0 && len(flags) > 0 {
-		title = cut(title, max((room-flagsWidth())*sansPerCell/(sansPerCell-sansSavedPerCell), 1))
-	}
-	label = append(label, ui.Span{T: cellGap + title})
+	label = append(label, ui.Span{T: cellGap + title, S: plainStyle})
 	for _, flag := range flags {
 		label = append(label, ui.Span{T: cellGap + flag.T, S: flag.S})
 	}

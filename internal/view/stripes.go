@@ -135,7 +135,10 @@ var cellBoxCSS = func() string {
 	// and a Children count together they are wider than the value area Tern leaves them, and Tern cut the last of them, Updated, to
 	// an ellipsis.
 	// Tern caps the value area at a share of the row (40%), which clips the cells it holds to an ellipsis on a narrow list.
-	fmt.Fprintf(&css, "%s .sf-item-value { flex: none; max-width: none; }\n%s .sf-item-label { min-width: 0; }\n", row, row)
+	fmt.Fprintf(&css, "%s .sf-item-value { flex: none; max-width: none; }\n%s .sf-item-label { display: flex; min-width: 0; }\n", row, row)
+	// The label is a flex row: its cells keep their width and the title, the fourth span, takes the rest and ellipsizes at its real
+	// width, so a flag after it (Date badge, Agent badge, attention word) stays whole and the title is not cut from an estimate.
+	fmt.Fprintf(&css, "%s .sf-item-label > span { flex: none; }\n%s .sf-item-label > span:nth-child(4) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }\n", row, row)
 	box(row+" .sf-item-label > span:nth-child(2)", gap+prioWidth)
 	box(row+" .sf-item-label > span:nth-child(3)", gap+statusWidth)
 	box(row+" .sf-item-value > span:nth-child(2)", kidsWidth)

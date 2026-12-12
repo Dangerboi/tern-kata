@@ -46,16 +46,19 @@ func TestLayoutRowDropsTheAgentBadgeBeforeTheAttentionWord(t *testing.T) {
 	}
 }
 
-// A title that still does not fit once the Agent badge is gone is cut, so the attention word is never pushed out.
-func TestLayoutRowCutsTheTitleBeforeTheAttentionWord(t *testing.T) {
-	parts := flagged("needs review")
-	parts.title = strings.Repeat("long ", 30)
-	laid := labelText(layoutRow(rowCols(), 70, parts))
-	if !strings.HasSuffix(laid, cellGap+"needs review") || !strings.Contains(laid, "…") {
-		t.Errorf("row %q, want a cut title and the attention word", laid)
-	}
-	if got := rowPadding + itemDetailWidth + displayWidth(laid); got > 70 {
-		t.Errorf("label is %d cells with the padding, want at most 70", got)
+// A flagged row's title is whole at every width: Tern ellipsizes it at its real width beside the flags, where a cut made here from
+// the mono-cell estimate left a few letters of it and an empty gap.
+func TestLayoutRowLeavesTheTitleWholeBesideFlags(t *testing.T) {
+	for _, width := range []int{70, 80, 90, 100, 200} {
+		parts := flagged("needs review")
+		parts.title = strings.Repeat("long ", 30)
+		laid := layoutRow(rowCols(), width, parts)
+		if got := laid.label[3].T; got != cellGap+parts.title {
+			t.Errorf("width %d: title span %q, want the whole title", width, got)
+		}
+		if text := labelText(laid); !strings.HasSuffix(text, cellGap+"needs review") || strings.Contains(text, "…") {
+			t.Errorf("width %d: row %q, want the whole title and the attention word", width, text)
+		}
 	}
 }
 
@@ -158,9 +161,11 @@ func TestFitDateDropsTheColumnWhereTheTitleWouldBeSqueezed(t *testing.T) {
 	if got := labelText(layoutRow(narrow, 200, parts)); !strings.HasSuffix(got, cellGap+"due 2026-12-01") {
 		t.Errorf("row %q, want the badge after the title", got)
 	}
-	if got := labelText(layoutRow(narrow, 80, parts)); !strings.HasSuffix(got, cellGap+"due 2026-12-01") || !strings.Contains(got, "…") {
-		t.Errorf("row %q, want the badge kept and the title cut", got)
+	parts.title = strings.Repeat("long ", 30)
+	if got := labelText(layoutRow(narrow, 100, parts)); !strings.HasSuffix(got, cellGap+"due 2026-12-01") || !strings.Contains(got, parts.title) {
+		t.Errorf("row %q, want the whole title and the badge kept", got)
 	}
+	parts.title = flagged().title
 	// Between the full badge and the least title there is room only for the compact badge; below that the badge goes.
 	if got := labelText(layoutRow(narrow, 68, parts)); !strings.HasSuffix(got, cellGap+"2026-12-01") {
 		t.Errorf("row %q, want the compact badge, 2026-12-01", got)

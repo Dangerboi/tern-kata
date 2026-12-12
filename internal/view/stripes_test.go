@@ -120,11 +120,15 @@ func TestListMarksOnlyTheSelectedIssueRow(t *testing.T) {
 }
 
 // Tern caps the value area of an Item and ellipsizes what outgrows it, which cut the Updated cell to an ellipsis on a narrow list:
-// the rows lift the cap.
-func TestRowCSSLiftsTheValueCap(t *testing.T) {
+// the rows lift the cap, and keep the cells of the label (flags included) whole while the title, its fourth span, takes the room
+// that is left.
+func TestRowCSSLiftsTheValueCapAndLetsTheTitleShrinkBesideFlags(t *testing.T) {
 	row := ".sf-item[data-role~='" + view.ListRowRole + "']"
 	for _, want := range []string{
 		row + " .sf-item-value { flex: none; max-width: none; }",
+		row + " .sf-item-label { display: flex; min-width: 0; }",
+		row + " .sf-item-label > span { flex: none; }",
+		row + " .sf-item-label > span:nth-child(4) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;",
 	} {
 		if !strings.Contains(view.CSS, want) {
 			t.Errorf("style sheet lacks %q", want)
