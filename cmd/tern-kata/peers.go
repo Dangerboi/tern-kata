@@ -184,12 +184,12 @@ func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, se
 	return nil
 }
 
-// printPending says, per daemon, how many record removals and hand-offs wait for it (see model.PendingRemoval): what the Pane does
-// when it is next connected to that daemon. It prints nothing when none waits.
+// printPending says, per daemon, what is kept for it (see model.PendingRemoval and the kinds beside it): what a Pane does when it is next
+// connected to that daemon. It prints nothing when none waits, and names only the kinds that do.
 func printPending(out io.Writer, plan LaunchPlan) error {
 	type waiting struct {
-		label              string
-		removals, handOffs int
+		label                                       string
+		removals, handOffs, exits, clears, branches int
 	}
 	byDaemon := map[string]*waiting{}
 	note := func(uid, name string) *waiting {
@@ -198,15 +198,34 @@ func printPending(out io.Writer, plan LaunchPlan) error {
 		}
 		return byDaemon[uid]
 	}
-	for _, p := range plan.Pending {
-		note(p.DaemonUID, p.DaemonName).removals++
+	p := plan.Pending
+	for _, x := range p.Removals {
+		note(x.DaemonUID, x.DaemonName).removals++
 	}
-	for _, h := range plan.PendingHandOffs {
-		note(h.DaemonUID, h.DaemonName).handOffs++
+	for _, x := range p.HandOffs {
+		note(x.DaemonUID, x.DaemonName).handOffs++
+	}
+	for _, x := range p.Exits {
+		note(x.Entry.DaemonUID, x.Entry.DaemonName).exits++
+	}
+	for _, x := range p.Clears {
+		note(x.DaemonUID, x.DaemonName).clears++
+	}
+	for _, x := range p.Branches {
+		note(x.DaemonUID, x.DaemonName).branches++
 	}
 	rows := slices.SortedFunc(maps.Values(byDaemon), func(a, b *waiting) int { return strings.Compare(a.label, b.label) })
 	for _, w := range rows {
-		if _, err := fmt.Fprintf(out, "Waiting for %s: %s, %s.\n", w.label, model.Count(w.removals, "agent record removal", ""), model.Count(w.handOffs, "hand-off", "")); err != nil {
+		var parts []string
+		for _, k := range []struct {
+			n         int
+			one, many string
+		}{{w.removals, "agent record removal", ""}, {w.handOffs, "hand-off", ""}, {w.exits, "exit request", ""}, {w.clears, "request clear", ""}, {w.branches, "branch", ""}} {
+			if k.n > 0 {
+				parts = append(parts, model.Count(k.n, k.one, k.many))
+			}
+		}
+		if _, err := fmt.Fprintf(out, "Waiting for %s: %s.\n", w.label, strings.Join(parts, ", ")); err != nil {
 			return err
 		}
 	}

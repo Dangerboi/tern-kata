@@ -45,7 +45,7 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 			return subcommandError{err}
 		}
 		if plan.Subcommand == "agents" {
-			plan.Pending, plan.PendingHandOffs, _ = gateway.ReadPendingWrites()
+			plan.Pending, _ = gateway.ReadPendingWrites()
 			return runAgents(plan, workspace, running, send, out)
 		}
 		return runMessage(plan, workspace, running, send, out)

@@ -21,9 +21,8 @@ type LaunchPlan struct {
 	DaemonUID string
 	// Daemon is `--daemon NAME` of `message` and `team`: the catalog daemon they reach instead of the default one.
 	Daemon string
-	// Pending are the record removals and hand-offs agents.json holds for daemons, which `agents` lists per daemon.
-	Pending         []model.PendingRemoval
-	PendingHandOffs []model.PendingHandOff
+	// Pending is what agents.json keeps for daemons, which `agents` lists per daemon.
+	Pending model.PendingWrites
 	// StartPage is the Page or Collection the Pane opens on (model.Start.Page); only a serve client sets it.
 	StartPage string
 	Actor     string

@@ -647,14 +647,19 @@ func TestMessageRefusesAnUnnamedDaemonsAgentWithoutAdvisingAFlag(t *testing.T) {
 // `agents` says, per daemon, what waits for it.
 func TestAgentsListsWhatWaitsForEachDaemon(t *testing.T) {
 	plan := LaunchPlan{
-		Pending:         []model.PendingRemoval{{DaemonUID: "a", DaemonName: "home"}, {DaemonUID: "a", DaemonName: "home", Block: "2"}, {DaemonUID: "b"}},
-		PendingHandOffs: []model.PendingHandOff{{DaemonUID: "a", DaemonName: "home"}},
+		Pending: model.PendingWrites{
+			Removals: []model.PendingRemoval{{DaemonUID: "a", DaemonName: "home"}, {DaemonUID: "a", DaemonName: "home", Block: "2"}, {DaemonUID: "b"}},
+			HandOffs: []model.PendingHandOff{{DaemonUID: "a", DaemonName: "home"}},
+			Exits:    []model.PendingExit{{Entry: model.AgentEntry{DaemonUID: "a", DaemonName: "home"}}},
+			Clears:   []model.PendingClear{{DaemonUID: "a", DaemonName: "home"}},
+			Branches: []model.PendingBranch{{DaemonUID: "b"}},
+		},
 	}
 	var out bytes.Buffer
 	if err := runAgents(plan, "/w", nil, (&sender{}).send, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Waiting for home: 2 agent record removals, 1 hand-off.", "Waiting for the unnamed default daemon: 1 agent record removal, 0 hand-offs."} {
+	for _, want := range []string{"Waiting for home: 2 agent record removals, 1 hand-off, 1 exit request, 1 request clear.", "Waiting for the unnamed default daemon: 1 agent record removal, 1 branch."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output %q lacks %q", out.String(), want)
 		}
