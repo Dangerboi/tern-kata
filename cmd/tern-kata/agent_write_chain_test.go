@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,10 +16,15 @@ type fakeWrites struct {
 	release map[string]chan struct{}
 	started chan string
 	ctxErr  chan error
+	// connection is the daemon connection startWrite treats as current.
+	connection atomic.Int64
+	// from is the sender a raise answers with; ran records the commands run.
+	from string
+	ran  chan model.Cmd
 }
 
 func newFakeWrites(blocking ...string) *fakeWrites {
-	f := &fakeWrites{release: map[string]chan struct{}{}, started: make(chan string, 16), ctxErr: make(chan error, 16)}
+	f := &fakeWrites{release: map[string]chan struct{}{}, started: make(chan string, 16), ctxErr: make(chan error, 16), ran: make(chan model.Cmd, 16)}
 	for _, key := range blocking {
 		f.release[key] = make(chan struct{})
 	}
@@ -45,7 +51,9 @@ func (f *fakeWrites) run(ctx context.Context, cmd model.Cmd, out chan<- model.Ms
 		<-gate
 	}
 	f.ctxErr <- ctx.Err()
-	out <- model.AgentAttentionWritten{UID: k}
+	f.ran <- cmd
+	_, isRaise := cmd.(model.RaiseAgentAttention)
+	out <- model.AgentAttentionWritten{UID: k, From: map[bool]string{true: f.from}[isRaise]}
 }
 
 func (f *fakeWrites) let(k string) { close(f.release[k]) }
@@ -70,7 +78,7 @@ func (f *fakeWrites) expectNone(t *testing.T, why string) {
 func startWrite(chains *writeChains, ctx context.Context, f *fakeWrites, cmd model.Cmd, results chan model.Msg, ended chan struct{}) {
 	paneCommands.Add(1)
 	uid, _ := agentWriteIssue(cmd)
-	chains.start(ctx, uid, cmd, f.run, results, ended)
+	chains.start(ctx, uid, cmd, f.run, results, ended, &f.connection)
 }
 
 // A clear issued while its Issue's raise is out waits for that raise to return; another Issue's write is not held up.
@@ -156,4 +164,58 @@ func TestQuitReturnsAtTheDeadlineWhenARaiseNeverReturns(t *testing.T) {
 	close(ended)
 	f.let("raise u1")
 	paneCommands.Wait()
+}
+
+// The quit clear of an Issue whose first raise is still out is sent as the sender kata wrote on that raise.
+func TestQuitClearTakesTheSenderOfTheRaiseStillOut(t *testing.T) {
+	f := newFakeWrites("raise u1")
+	f.from = "account"
+	var chains writeChains
+	results, ended := make(chan model.Msg, 8), make(chan struct{})
+	defer close(ended)
+	m := quitModel(t)
+	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1"}, results, ended)
+	f.expect(t, "raise u1")
+	go f.let("raise u1")
+	quitAgentAttention(m, f.run, &chains, time.Minute)
+	var got model.ClearAgentAttention
+	for len(f.ran) > 0 {
+		if c, ok := (<-f.ran).(model.ClearAgentAttention); ok && c.UID == "u1" {
+			got = c
+		}
+	}
+	if got.From != "account" {
+		t.Fatalf("the quit clear for u1 was sent as %q, want %q", got.From, "account")
+	}
+}
+
+// A write queued behind another whose daemon connection is no longer current when its turn comes is not run.
+func TestAQueuedWriteForAnOldConnectionIsNotRun(t *testing.T) {
+	f := newFakeWrites("raise u1")
+	var chains writeChains
+	results, ended := make(chan model.Msg, 8), make(chan struct{})
+	defer close(ended)
+	paneCommands.Wait()
+	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1"}, results, ended)
+	f.expect(t, "raise u1")
+	startWrite(&chains, context.Background(), f, model.ClearAgentAttention{UID: "u1"}, results, ended)
+	f.connection.Store(1) // the Pane switched daemons
+	f.let("raise u1")
+	paneCommands.Wait()
+	f.expectNone(t, "its connection was old")
+}
+
+// Quit returns only once the clear it started has returned, which the deadline cancels.
+func TestQuitWaitsForAStartedClearToEndAtTheDeadline(t *testing.T) {
+	var chains writeChains
+	var running atomic.Int32
+	run := func(ctx context.Context, _ model.Cmd, out chan<- model.Msg) {
+		running.Add(1)
+		defer running.Add(-1)
+		<-ctx.Done()
+	}
+	quitAgentAttention(quitModel(t), run, &chains, 20*time.Millisecond)
+	if n := running.Load(); n != 0 {
+		t.Fatalf("%d clears still running after quit returned", n)
+	}
 }
