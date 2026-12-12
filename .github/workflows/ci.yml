@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 # The static checks and the tests run as separate jobs, side by side. Both are required checks on main, so a pull request that
-# changes only docs (scripts/ci-changes.sh) still runs each job, which then skips its steps and passes.
+# only edits or adds docs (scripts/ci-changes.sh) still runs each job, which then skips its steps and passes.
 # Each job keeps Go's build and module caches (and static golangci-lint's cache and binary) under a key per commit, restored
 # from the latest entry the run can read (its pull request's own, then main's), so a run reuses build and lint results for
 # unchanged packages. go test reuses a result only when its package, its dependencies and the files it opens are unchanged;
