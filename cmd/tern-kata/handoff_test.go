@@ -388,7 +388,7 @@ func TestEditInTerminalHoldsPaneGateOnlyWhileTheEditorRuns(t *testing.T) {
 				duringEditor = paneGate.held.Load()
 				return fakeEditor(tc.script)("x", file)
 			}
-			editInTerminal(term, model.OpenDraftEditor{Text: "original"}, build)
+			_, _ = editInTerminal(term, model.OpenDraftEditor{Text: "original"}, build) // the resume-failure case returns its error by design
 			if duringEditor != 1 {
 				t.Errorf("gate held %d times while the editor ran, want 1", duringEditor)
 			}
