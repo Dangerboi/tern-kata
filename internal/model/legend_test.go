@@ -164,6 +164,7 @@ func TestOpenLegendFoldsOnEveryUserActionAndNotOnAPassiveMessage(t *testing.T) {
 		"resize":  model.ResizeMsg{Cols: 150},
 		"day end": model.DayEnded{},
 		"data":    model.SnapshotLoaded{},
+		"relay":   model.AgentStatesMsg{},
 	} {
 		if m, _ := model.Update(base, msg); m.LegendFolded() {
 			t.Errorf("%s folded the legend", name)

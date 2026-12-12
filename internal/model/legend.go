@@ -44,7 +44,6 @@ func (ConfigActMsg) userAction()       {}
 func (ShowMoreDoneMsg) userAction()    {}
 func (ContextMenuPickMsg) userAction() {}
 func (ToastPressMsg) userAction()      {}
-func (AgentStatesMsg) userAction()     {}
 
 // foldLegend closes an open legend once a key or another user action (a tap on a hint or a card's button arrives as its key) has
 // run, or the Pane has changed mode.
