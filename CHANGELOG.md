@@ -34,6 +34,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+#### Issues and Pages
+
+- On Windows, pressing Ctrl+C in the editor the kata Pane opens for a Draft no longer ends the Pane once the editor returns; Ctrl+C reaches only the editor while it runs.
+
 #### Jobs and worker
 
 - A run request for a job with a workflow step kind the worker does not know is answered with a failed run (reason `unsupported_step`) instead of expiring unanswered; while the Project's cron is paused, or when the job's workflow cannot be read for the moment, the request waits and is tried again.
