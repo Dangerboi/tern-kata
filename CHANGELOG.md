@@ -34,6 +34,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+#### Agents
+
+- Quitting the kata Pane clears the request it raised for its waiting agent even while kata has not answered that raise yet; a raise kata applied after its clear no longer stays on the Issue.
+- When kata fails the "agent exited without closing" request the kata Pane raises for its agent, the Pane raises it again on its next pass; before, the Issue kept the agent's old waiting words and showed on neither needs-you card.
+- After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
+
 #### Jobs and worker
 
 - A run request for a job with a workflow step kind the worker does not know is answered with a failed run (reason `unsupported_step`) instead of expiring unanswered; while the Project's cron is paused, or when the job's workflow cannot be read for the moment, the request waits and is tried again.
