@@ -359,3 +359,50 @@ func TestEditDraftDropsTheNewlineAnEditorAppends(t *testing.T) {
 		})
 	}
 }
+
+func TestEditInTerminalHoldsPaneGateUntilThePaneHasReconnected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake editors use sh")
+	}
+	ok := func(context.Context) (paneSession, paneSurface, error) { return stubSession{}, stubSurface{}, nil }
+	fail := func(context.Context) (paneSession, paneSurface, error) { return nil, nil, errors.New("tern gone") }
+	for name, tc := range map[string]struct {
+		script string
+		resume func(context.Context) (paneSession, paneSurface, error)
+	}{
+		"success":      {`printf edited > "$1"`, ok},
+		"editor fails": {`exit 3`, ok},
+		"resume fails": {`printf edited > "$1"`, fail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TMPDIR", t.TempDir())
+			t.Setenv("EDITOR", "x")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var atResume int32 = -1
+			resume := func(c context.Context) (paneSession, paneSurface, error) {
+				atResume = paneGate.held.Load()
+				return tc.resume(c)
+			}
+			term := newTerminal(ctx, stubSession{}, stubSurface{}, resume, ttyRows{})
+			if paneGate.held.Load() != 0 {
+				t.Fatal("gate held before the edit")
+			}
+			var duringEditor int32 = -1
+			build := func(_, file string) *exec.Cmd {
+				duringEditor = paneGate.held.Load()
+				return fakeEditor(tc.script)("x", file)
+			}
+			_, _ = editInTerminal(term, model.OpenDraftEditor{Text: "original"}, build) // the resume-failure case returns its error by design
+			if duringEditor != 1 {
+				t.Errorf("gate held %d times while the editor ran, want 1", duringEditor)
+			}
+			if atResume != 1 {
+				t.Errorf("gate held %d times while the Pane reconnected, want 1", atResume)
+			}
+			if got := paneGate.held.Load(); got != 0 {
+				t.Errorf("gate still held %d after editInTerminal returned", got)
+			}
+		})
+	}
+}
