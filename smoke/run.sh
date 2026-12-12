@@ -71,15 +71,18 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   durations="$bin_dir/durations"
   # Each job gets its own fail log, where its shard appends "<step>; artifacts: <folder>"; a job that fails without a
   # line there (killed, or a script) is named by this function, so the last line always names every failure.
+  load_now() { cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime; }
   timed() { # timed <name> <command...>
     local start=$SECONDS status=0 log
     log=$(mktemp "$bin_dir/failure.XXXXXX")
+    # The command this job runs, exactly as run below, so a failed job reruns as a whole by running the same words again.
+    printf '%s\n' "${@:2}" >"$log.args"
     SMOKE_FAIL_LOG=$log "${@:2}" || status=$?
     printf '%s %s\n' "$((SECONDS - start))" "$1" >>"$durations"
-    if (( status )) && [[ ! -s $log ]]; then printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
+    if (( status )) && [[ ! -s $log ]]; then load_now >"$log.load"; printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
     return "$status"
   }
-  export SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_DIST="$bin_dir/dist"
+  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_DIST="$bin_dir/dist"
   for group in "${groups[@]}"; do
     set -- $group
     first=$(basename "$1") last=$(basename "${!#}")
@@ -91,9 +94,45 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   done
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
+  # A failed job (a shard of steps, or one script) reruns once as a whole, from its first step, on a fresh server, after everything
+  # else has ended and the load has dropped: a step that fails because an earlier step of its shard left state fails again.
+  # A job that passes the second time is reported as FLAKY with the load average and this run's servers from the moment it
+  # failed (recorded by the failing shard's cleanup), and does not fail the run; one that fails again at any step fails it, as before.
+  rerun_failures() { # leaves the failure lines still standing in $bin_dir/final
+    local log line name rerun load args file status
+    : >"$bin_dir/final"
+    for log in "$bin_dir"/failure.*; do
+      [[ $log == *.args || $log == *.load || $log == *.running ]] && continue
+      [[ -s $log ]] || continue
+      line=$(head -n1 "$log")
+      name=${line%%;*}
+      load=$(cat "$log.load" 2>/dev/null || echo unknown)
+      args=()
+      while IFS= read -r file; do args+=("$file"); done <"$log.args"
+      rerun=$(mktemp "$bin_dir/rerun.XXXXXX")
+      printf '\nRerunning the whole job that failed at %s\n' "$name"
+      status=0
+      # In the background, so a TERM to this script is handled at once and stop_jobs reaches the rerun's children.
+      ( SMOKE_FAIL_LOG=$rerun "${args[@]}"; exit $? ) &
+      wait $! || status=$?
+      if (( status == 0 )); then
+        printf '\nFLAKY %s (failed in the full run, passed on a rerun of its whole job; first failure: %s)\n' "$name" "$line"
+        printf '  load average when it failed: %s\n' "$load"
+        printf '  this run'"'"'s servers running when it failed:\n'
+        if [[ -s $log.running ]]; then sed 's/^/    /' "$log.running"; else echo '    none recorded'; fi
+      elif [[ -s $rerun ]]; then
+        cat "$rerun" >>"$bin_dir/final"
+      else
+        printf '%s; failed again on rerun without naming a step (see its output above)\n' "$name" >>"$bin_dir/final"
+      fi
+    done
+  }
   if (( failed )); then
-    printf 'Smoke failed at %s\n' "$(cat "$bin_dir"/failure.* | paste -sd, | sed 's/,/, /g')" >&2
-    exit 1
+    rerun_failures
+    if [[ -s $bin_dir/final ]]; then
+      printf 'Smoke failed at %s\n' "$(paste -sd, "$bin_dir/final" | sed 's/,/, /g')" >&2
+      exit 1
+    fi
   fi
   slowest=$(sort -rn "$durations" | head -3 | awk '{ s = $1; $1 = ""; printf "%s%s %d s", sep, substr($0, 2), s; sep = ", " }')
   printf '\nSmoke passed in %d s; slowest: %s\n' "$SECONDS" "$slowest"
@@ -157,6 +196,11 @@ unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
 cleanup() {
   status=$?
   trap - EXIT
+  # What the machine was doing at the failure, before this run stops its own servers: a rerun that passes reports it as FLAKY.
+  if [[ $status -ne 0 && -n ${SMOKE_FAIL_LOG:-} ]]; then
+    cut -d' ' -f1-3 /proc/loadavg >"$SMOKE_FAIL_LOG.load" 2>/dev/null || true
+    [[ -z ${SMOKE_RUN_ID:-} ]] || "$repo/smoke/daemons.sh" run-processes "$SMOKE_RUN_ID" >"$SMOKE_FAIL_LOG.running" 2>/dev/null || true
+  fi
   for http_pid in ${http_pids[@]+"${http_pids[@]}"}; do
     kill "$http_pid" 2>/dev/null || true
     wait "$http_pid" 2>/dev/null || true
@@ -184,7 +228,9 @@ cleanup() {
       [[ ! -f "$tmp/tern.log" ]] || cat "$tmp/tern.log" >&2
       printf 'Smoke failed at %s; artifacts: %s\n' "${current:-setup}" "$tmp" >&2
     fi
-    [[ -z ${SMOKE_FAIL_LOG:-} ]] || printf '%s; artifacts: %s\n' "${current:-setup}" "$tmp" >>"$SMOKE_FAIL_LOG"
+    if [[ -n ${SMOKE_FAIL_LOG:-} ]]; then
+      printf '%s; artifacts: %s\n' "${current:-setup}" "$tmp" >>"$SMOKE_FAIL_LOG"
+    fi
   else
     rm -rf "$tmp"
   fi

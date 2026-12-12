@@ -515,7 +515,7 @@ local function openFocusedAgent(cx: WindowCx, pane: number, tab: number)
     relayAll(cx, false)
 end
 
-tern.on("focus", function(ev, cx)
+tern.on("focus", function(ev: FocusEvent, cx: WindowCx)
     if isKata(cx.session:pane(ev.pane)) then
         lastKata = ev.pane
         return
@@ -796,7 +796,7 @@ end
 -- the step's end only when its stdout holds the step's marker line: other children (`tern plugin dir`) end the same way.
 -- Clearing the key here also keeps onLoad, which runs on the same load, from reporting a success a second time.
 hasProcessExit = pcall(function()
-    tern.on("process_exit", function(ev, cx)
+    tern.on("process_exit", function(ev: ProcessExitEvent, cx: WindowCx)
         local pending: any = tern.kv.get(KV_PENDING)
         if pending == nil or not ev.stdout:find(releases.STEP_MARKER, 1, true) then return end
         tern.kv.set(KV_PENDING, nil)
