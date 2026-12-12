@@ -942,8 +942,8 @@ func TestQuitClearTakesTheWordsOfAnOlderRaiseStillOut(t *testing.T) {
 	}
 }
 
-// An exit request whose retries are spent stops covering the waiting words it replaced, so the agent's own request shows on the
-// needs-you card again; the exit of another agent on the Issue is raised afresh.
+// An exit request whose retries are spent stops covering the waiting words it replaced on the needs-you card, so the agent's own
+// request shows there again, while the quit clear still carries those words; the exit of another agent on the Issue is raised afresh.
 func TestSpentExitRetriesLeaveTheWaitingRequestOnTheCardAndAnotherExitRaisesAgain(t *testing.T) {
 	m, cmds := relay(t, exitedPane("open"), st("11", "waiting_input", "which table?"), st("12", "working", ""))
 	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: cmds[0].(model.RaiseAgentAttention), From: "dana"})
@@ -958,6 +958,9 @@ func TestSpentExitRetriesLeaveTheWaitingRequestOnTheCardAndAnotherExitRaisesAgai
 	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{agentRequest("u1", "which table?")}}
 	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u1\nwhich table?"}) {
 		t.Fatalf("the card holds %q, want the waiting request back on it", items)
+	}
+	if want := clearOf("u1", 3, "agent exited without closing kata-u1", "which table?"); !hasCmd(m.QuitAgentAttention(), want) {
+		t.Fatalf("quit cmds %v, want %v", m.QuitAgentAttention(), want)
 	}
 	_, cmds = relay(t, m, st("11", "exited", ""), st("12", "exited", ""))
 	if !hasCmd(cmds, raise("u1", 3, "agent exited without closing kata-u1")) {

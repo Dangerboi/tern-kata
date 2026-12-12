@@ -28,8 +28,8 @@ type RaisedAttention struct {
 	// retries have failed too. Teammate is what the retry names.
 	Fails    int
 	Teammate string
-	// GaveUp says the retries are spent: the old waiting words were dropped from Seen so a waiting request counts again, and only
-	// the exit of an agent not in Tried raises again. Tried are the blocks whose exit this record's raises were written for.
+	// GaveUp says the retries are spent: the needs-you card no longer counts the Seen words as raised (a waiting request shows
+	// there again), though a quit clear still takes them, and only the exit of an agent not in Tried raises again. Tried are the blocks whose exit this record's raises were written for.
 	GaveUp bool
 	Tried  []string
 	// Seen are the messages of the agents on the Issue, this Pane's or another Pane's, seen waiting while this Pane held the
@@ -44,6 +44,14 @@ type RaisedAttention struct {
 // maxExitRaiseRetries bounds the raises of one exit request written again after kata failed them, so a refusal that will not pass
 // (a token that may not notify) is not sent, noticed and re-read on every relay event.
 const maxExitRaiseRetries = 3
+
+// shown are the words of this record that keep a request off the needs-you card: a record that gave up covers only its own.
+func (r RaisedAttention) shown() []string {
+	if r.GaveUp {
+		return []string{r.Message}
+	}
+	return r.messages()
+}
 
 func (r RaisedAttention) messages() []string {
 	out := []string{r.Message}
@@ -362,7 +370,7 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 // mapping pruned) by the next pass. Up to maxExitRaiseRetries times; one whose Issue closed or whose agent waits is not raised.
 func retryExitRaises(m Model, cmds []Cmd, address string) (Model, []Cmd) {
 	for _, r := range slices.Clone(m.AgentAttention) {
-		if r.Exited && r.Failed && !r.GaveUp && r.Fails <= maxExitRaiseRetries && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
+		if r.Exited && r.Failed && !r.GaveUp && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
 			m, cmds = putRaise(m, cmds, r.UID, r.ProjectID, r.Teammate, address, r.Message, true)
 		}
 	}
@@ -483,7 +491,7 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 			m.AgentAttention[i].Fails++
 			repeated = m.AgentAttention[i].Fails > 1
 			if m.AgentAttention[i].Fails > maxExitRaiseRetries {
-				m.AgentAttention[i].GaveUp, m.AgentAttention[i].Seen = true, nil
+				m.AgentAttention[i].GaveUp = true
 			}
 		}
 	}

@@ -294,7 +294,8 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: gates.inPlaceBody, HidesMenuItems: gates.hidesMenuItems, SendsOutside: gates.sendsOutside,
 		Versions: model.Versions{Running: buildVersion()}}}
 	results := make(chan model.Msg)
-	var raisesOut raiseTracker // the raises of agents' requests not yet answered, which a quit waits for
+	var chains writeChains // orders the agent-request writes of each Issue
+	loopEnded := make(chan struct{})
 	gateway := data.NewGateway(data.LocateWithKata).WithHost(host).WithWorkspace(workspace)
 	if exe, err := os.Executable(); err == nil {
 		gateway = gateway.WithExecutable(exe)
@@ -328,15 +329,12 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			}
 			for _, cmd := range out.Cmds {
 				paneCommands.Add(1)
-				raise, isRaise := cmd.(model.RaiseAgentAttention)
-				if isRaise {
-					raisesOut.add(raise.UID)
+				if uid, ok := agentWriteIssue(cmd); ok {
+					chains.start(ctx, uid, cmd, gateway.Run, results, loopEnded)
+					continue
 				}
 				go func() {
 					defer paneCommands.Done()
-					if isRaise {
-						defer raisesOut.done(raise.UID)
-					}
 					gateway.Run(ctx, cmd, results)
 				}()
 			}
@@ -361,115 +359,114 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			}
 		}
 	}()
-	quitAgentAttention(state.Model, gateway.Run, results, &raisesOut, quitClearDeadline)
+	close(loopEnded)
+	quitAgentAttention(state.Model, gateway.Run, &chains, quitClearDeadline)
 	return quit, loopErr
 }
 
-// raiseTracker counts, per Issue, the raises of agents' requests that kata has not answered.
-type raiseTracker struct {
-	mu   sync.Mutex
-	out  map[string]int
-	idle sync.WaitGroup
-}
-
-func (t *raiseTracker) add(uid string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.out == nil {
-		t.out = map[string]int{}
+// agentWriteIssue is the Issue UID of an agent-request write.
+func agentWriteIssue(cmd model.Cmd) (string, bool) {
+	switch c := cmd.(type) {
+	case model.RaiseAgentAttention:
+		return c.UID, true
+	case model.ClearAgentAttention:
+		return c.UID, true
 	}
-	t.out[uid]++
-	t.idle.Add(1)
+	return "", false
 }
 
-func (t *raiseTracker) done(uid string) {
-	t.mu.Lock()
-	t.out[uid]--
-	t.mu.Unlock()
-	t.idle.Done()
+// writeChains runs the agent-request writes of one Issue one at a time, in the order they were enqueued, so kata applies a
+// clear only after the raise before it has returned. Writes for different Issues run in parallel.
+type writeChains struct {
+	mu    sync.Mutex
+	tails map[string]chan struct{}
 }
 
-// issues are the Issues with a raise out.
-func (t *raiseTracker) issues() map[string]bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	out := map[string]bool{}
-	for uid, n := range t.out {
-		if n > 0 {
-			out[uid] = true
+// enqueue runs write on its Issue's chain once the Issue's earlier writes have returned, then passes its answer to deliver. It
+// returns at once; the channel closes when the write has returned. A write whose ctx ends before its turn does not run.
+func (c *writeChains) enqueue(ctx context.Context, uid string, write func() <-chan model.Msg, deliver func(model.Msg)) <-chan struct{} {
+	done := make(chan struct{})
+	c.mu.Lock()
+	if c.tails == nil {
+		c.tails = map[string]chan struct{}{}
+	}
+	prev := c.tails[uid]
+	c.tails[uid] = done
+	c.mu.Unlock()
+	go func() {
+		var answer <-chan model.Msg
+		ran := false
+		if prev != nil {
+			select {
+			case <-prev:
+				ran = true
+			case <-ctx.Done():
+			}
+		} else {
+			ran = true
 		}
-	}
-	return out
+		if ran {
+			answer = write()
+		}
+		close(done)
+		c.mu.Lock()
+		if c.tails[uid] == done {
+			delete(c.tails, uid)
+		}
+		c.mu.Unlock()
+		if answer != nil {
+			select {
+			case m := <-answer:
+				deliver(m)
+			default:
+			}
+		}
+	}()
+	return done
 }
 
-// quitAgentAttention clears the Attention requests the Pane raised for waiting agents. The loop drops the Cmds of a quitting Step
-// and a stop signal has cancelled the Pane's context, so this runs the clears itself, each batch on a context of its own, before
-// the gateway closes; one that does not finish in time is left, as after a kata kill. Issues with no raise out are cleared at once.
-// For the others it first waits up to wait for the raises still out to be answered (reading their answers, which the loop no
-// longer does): kata applies a clear and a raise in the order they arrive, so a clear sent first would leave the request, and an
-// answer tells the clear which sender kata wrote. A raise that failed is not applied to the model: kata may still have taken it,
-// so its words stay in the clear.
-func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan<- model.Msg), results <-chan model.Msg, raises *raiseTracker, wait time.Duration) {
-	pending := raises.issues()
-	var clears sync.WaitGroup
-	send := func(cmds []model.Cmd) {
-		if len(cmds) == 0 {
+// start runs the agent-request write cmd on its Issue's chain and sends its answer to results until loopEnded closes. The write
+// runs on a context a stop signal does not cancel, so one already sent is not aborted; the gateway's budget still bounds it.
+func (c *writeChains) start(ctx context.Context, uid string, cmd model.Cmd, run func(context.Context, model.Cmd, chan<- model.Msg), results chan<- model.Msg, loopEnded <-chan struct{}) {
+	wctx := context.WithoutCancel(ctx)
+	c.enqueue(wctx, uid, func() <-chan model.Msg {
+		defer paneCommands.Done()
+		answer := make(chan model.Msg, 1)
+		run(wctx, cmd, answer)
+		return answer
+	}, func(m model.Msg) {
+		select {
+		case results <- m:
+		case <-loopEnded:
+		}
+	})
+}
+
+// quitAgentAttention clears the Attention requests the Pane raised for waiting agents. The loop drops the Cmds of a quitting
+// Step and a stop signal ended its context, so this runs the clears itself: each after its Issue's writes still out, all within
+// wait. When wait passes the Pane exits with the rest left, as after a kata kill.
+func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan<- model.Msg), chains *writeChains, wait time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	var dones []<-chan struct{}
+	for _, cmd := range m.QuitAgentAttention() {
+		uid, ok := agentWriteIssue(cmd)
+		if !ok {
+			continue
+		}
+		dones = append(dones, chains.enqueue(ctx, uid, func() <-chan model.Msg {
+			answer := make(chan model.Msg, 1) // read by no one: the Pane is leaving
+			run(ctx, cmd, answer)
+			return answer
+		}, func(model.Msg) {}))
+	}
+	for _, done := range dones {
+		select {
+		case <-done:
+		case <-ctx.Done():
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), quitClearDeadline)
-		answers := make(chan model.Msg, len(cmds))
-		var batch sync.WaitGroup
-		for _, cmd := range cmds {
-			batch.Go(func() { run(ctx, cmd, answers) })
-		}
-		clears.Go(func() { batch.Wait(); cancel() })
 	}
-	split := func() (now, later []model.Cmd) {
-		for _, cmd := range m.QuitAgentAttention() {
-			if c, ok := cmd.(model.ClearAgentAttention); ok && pending[c.UID] {
-				later = append(later, cmd)
-			} else {
-				now = append(now, cmd)
-			}
-		}
-		return now, later
-	}
-	now, _ := split()
-	send(now)
-	if len(pending) > 0 {
-		settled := make(chan struct{})
-		go func() {
-			raises.idle.Wait()
-			close(settled)
-		}()
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		for waiting := true; waiting; {
-			select {
-			case msg := <-results:
-				if written, ok := msg.(model.AgentAttentionWritten); ok && written.Err == nil {
-					m, _ = model.Update(m, written)
-				}
-			case <-settled:
-				waiting = false
-			case <-timer.C:
-				waiting = false
-				// Answers arriving later must not block the commands that send them.
-				go func() {
-					for {
-						select {
-						case <-results:
-						case <-settled:
-							return
-						}
-					}
-				}()
-			}
-		}
-		_, later := split()
-		send(later)
-	}
-	clears.Wait()
 }
 
 const quitClearDeadline = 3 * time.Second

@@ -209,7 +209,7 @@ func needsInputsChanged(prev, next Model) bool {
 		!sameBacking(prev.Attention.Requests, next.Attention.Requests) ||
 		!sameBacking(prev.agentWrites, next.agentWrites) ||
 		!slices.EqualFunc(prev.AgentAttention, next.AgentAttention, func(a, b RaisedAttention) bool {
-			return a.UID == b.UID && a.ProjectID == b.ProjectID && a.Message == b.Message && a.Exited == b.Exited && a.Failed == b.Failed &&
+			return a.UID == b.UID && a.ProjectID == b.ProjectID && a.Message == b.Message && a.Exited == b.Exited && a.Failed == b.Failed && a.GaveUp == b.GaveUp &&
 				a.From == b.From && slices.Equal(a.Seen, b.Seen)
 		})
 }
@@ -233,7 +233,7 @@ func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
 		return false
 	}
 	r := m.AgentAttention[i]
-	return slices.Contains(r.messages(), words) && !(r.Exited && words == r.Message)
+	return slices.Contains(r.shown(), words) && !(r.Exited && words == r.Message)
 }
 
 // withoutStaleRow takes uid off the Attention Page when its request holds one of words that no raise this Pane keeps holds (an
@@ -241,7 +241,7 @@ func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
 func (m Model) withoutStaleRow(uid string, words []string) Model {
 	kept := func(message string) bool {
 		r := m.raisedIndex(uid)
-		return r >= 0 && slices.Contains(m.AgentAttention[r].messages(), message)
+		return r >= 0 && slices.Contains(m.AgentAttention[r].shown(), message)
 	}
 	i := slices.IndexFunc(m.Attention.Requests, func(q AttentionRequest) bool {
 		return q.IssueUID == uid && slices.Contains(words, q.Slot.Message) && !kept(q.Slot.Message)
