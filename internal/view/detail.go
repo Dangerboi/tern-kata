@@ -83,6 +83,7 @@ func detail(m model.Model, now time.Time) tern.Element {
 			ui.Text{Common: ui.Common{Key: "title", Grow: 1, Actions: &ui.Actions{Click: FocusDetailClick}}, Spans: title},
 		)}, ui.Spacer{Common: ui.Common{Key: "gap"}, Size: ui.GapMD}}
 		parts = append(parts, properties(m, issue, now))
+		parts = append(parts, ui.Spacer{Common: ui.Common{Key: "gap-body"}, Size: ui.GapMD})
 		parts = append(parts, bodyNodes(m, *issue)...)
 		kids, activity := detailRows(m, now)
 		if len(kids) > 0 {
