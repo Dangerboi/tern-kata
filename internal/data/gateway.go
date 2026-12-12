@@ -218,7 +218,7 @@ func unreachable(err error) bool {
 // errGatewayClosed is what a call gets once Close has run: no connection may be cached after it.
 var errGatewayClosed = errors.New("gateway closed")
 
-// connectionKey carries, on the context of an agent-request write, the daemon connection the write was asked on.
+// connectionKey carries, on the context of a write that carries a connection, the daemon connection the write was asked on.
 type connectionKey struct{}
 
 // staleFor says ctx names a daemon connection other than the one installed last. It is checked under g.mu in the same hold that

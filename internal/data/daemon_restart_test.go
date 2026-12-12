@@ -596,3 +596,30 @@ func TestRestartThroughTheRouteReadsTheStatusLessOftenThanTheHealth(t *testing.T
 		t.Errorf("%d status reads over %d health reads, want one", got, healthReads.Load())
 	}
 }
+
+// A switch that lands after kata accepted the restart ends the wait at once and answers the restart as done, not as unsent.
+func TestRestartThroughTheRouteEndsAtOnceWhenASwitchLandsAfterTheAcceptance(t *testing.T) {
+	newRestartFixture(t, false, "exit 0\n")
+	setRestartTiming(t, time.Millisecond, 30*time.Second)
+	server, other := startKata(t, "0.24.0"), startKata(t, "0.21.0")
+	var gateway *Gateway
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/embeddings/local/restart" || r.Method != http.MethodPost {
+			return false
+		}
+		server.replace("0.24.0")
+		gateway.install("other", newLocator(other.target()).locate, "", nil, 4)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+		return true
+	}
+	server.intercept.Store(&hook)
+	gateway = newGateway(t, newLocator(server.target()))
+	gateway.connection = 3
+	start := time.Now()
+	done := as[model.KataDaemonRestarted](t, run(t, gateway, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true, Connection: 3}))
+	if done.Err != nil || done.NotSent || time.Since(start) > 10*time.Second {
+		t.Fatalf("answer %+v after %s, want done at once", done, time.Since(start))
+	}
+}

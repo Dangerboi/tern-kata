@@ -79,7 +79,8 @@ func (g *Gateway) restartKataDaemon(ctx context.Context, cmd model.RestartKataDa
 // restartThroughRoute has the daemon restart itself. kata answers 202 before the restart is done, while the old daemon still
 // serves, so the connection, which holds the old daemon's version, is kept until that daemon has gone away or been replaced; only
 // then is it dropped and made again, against the new one. A daemon that is still the old one after restartWait fails the restart
-// and keeps its connection.
+// and keeps its connection. A switch to another daemon after kata accepted the restart ends the wait at once, as done: the restart
+// was sent, and what waits for its answer is the connection it was asked on.
 func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) error {
 	c, err := g.client(ctx, workspace)
 	if err != nil {
@@ -96,7 +97,10 @@ func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) err
 	g.forget(workspace, c)
 	// The replacement may not be listening yet: connect until it does.
 	for {
-		if _, err = g.client(ctx, workspace); err == nil || ctx.Err() != nil || !time.Now().Before(deadline) {
+		if _, err = g.client(ctx, workspace); err == nil || notSent(err) || ctx.Err() != nil || !time.Now().Before(deadline) {
+			if notSent(err) {
+				return nil
+			}
 			return err
 		}
 		if !sleepContext(ctx, restartPoll) {
