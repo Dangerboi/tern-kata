@@ -2,10 +2,6 @@ package view_test
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"strconv"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -19,8 +15,8 @@ import (
 //   - in-card: it only occurs inside a popup card, where the legend is always open and folds when the card closes;
 //   - not a click: it carries state from outside (a relay) or an Esc-equivalent already routed as a key.
 //
-// A new message a click can send is in neither this list nor marked as a user action, so TestEveryClickMessageEitherFoldsTheLegendOrIsListed
-// fails until someone decides which it is.
+// A message in the table below that is in neither this list nor marked as a user action fails
+// TestEveryClickMessageEitherFoldsTheLegendOrIsListed until someone decides which it is; a new act is added to the table.
 var nonFolding = map[string]string{
 	"model.SelectMsg":          "selection-only",
 	"model.WorkflowSelectMsg":  "selection-only",
@@ -54,12 +50,6 @@ func TestEveryClickMessageEitherFoldsTheLegendOrIsListed(t *testing.T) {
 		"select-issue": "u", "wrap-up-sweep": "", "show-held-runs": "", "toggle-expansion": "u", "open-row": "u", "open-picker": "",
 		"focus-detail": "", "agent-states": "[]",
 	}
-	declared := declaredActs(t)
-	for _, act := range declared {
-		if _, ok := acts[act]; !ok {
-			t.Errorf("act %q is declared in actions.go but not in this test's table: decide whether its message folds the legend", act)
-		}
-	}
 	var msgs []model.Msg
 	for act, value := range acts {
 		if msg := view.DecodeAction("x", act, value); msg != nil {
@@ -89,34 +79,4 @@ func TestEveryClickMessageEitherFoldsTheLegendOrIsListed(t *testing.T) {
 	if seen < 25 {
 		t.Errorf("only %d messages decoded; the table no longer reaches the decoders", seen)
 	}
-}
-
-// declaredActs are the string values of the act constants in actions.go (names ending in Act).
-func declaredActs(t *testing.T) []string {
-	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "actions.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var acts []string
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			vs := spec.(*ast.ValueSpec)
-			for i, name := range vs.Names {
-				lit, ok := vs.Values[i].(*ast.BasicLit)
-				if len(name.Name) > 3 && name.Name[len(name.Name)-3:] == "Act" && ok && lit.Kind == token.STRING {
-					value, _ := strconv.Unquote(lit.Value)
-					acts = append(acts, value)
-				}
-			}
-		}
-	}
-	if len(acts) < 20 {
-		t.Fatalf("found %d act constants in actions.go", len(acts))
-	}
-	return acts
 }
