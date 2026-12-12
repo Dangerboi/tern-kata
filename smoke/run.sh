@@ -75,7 +75,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   timed() { # timed <name> <command...>
     local start=$SECONDS status=0 log
     log=$(mktemp "$bin_dir/failure.XXXXXX")
-    # The steps this job runs, in order: a flaky step's rerun also runs the steps the failure kept the shard from reaching.
+    # The command this job runs, exactly as run below, so a failed job reruns as a whole by running the same words again.
     printf '%s\n' "${@:2}" >"$log.args"
     SMOKE_FAIL_LOG=$log "${@:2}" || status=$?
     printf '%s %s\n' "$((SECONDS - start))" "$1" >>"$durations"
@@ -96,17 +96,13 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
   # A failed job (a shard of steps, or one script) reruns once as a whole, from its first step, on a fresh server, after everything
   # else has ended and the load has dropped: a step that fails because an earlier step of its shard left state fails again.
-  # A job that passes the second time is reported as FLAKY with the load average from the moment it failed and this run's
-  # servers still running, and does not fail the run; one that fails again at any step fails it, as before.
-  still_running() {
-    printf '  servers of this run still running:\n'
-    "$repo/smoke/daemons.sh" run-processes "$SMOKE_RUN_ID" | sed 's/^/    /'
-  }
+  # A job that passes the second time is reported as FLAKY with the load average and this run's servers from the moment it
+  # failed (recorded by the failing shard's cleanup), and does not fail the run; one that fails again at any step fails it, as before.
   rerun_failures() { # leaves the failure lines still standing in $bin_dir/final
     local log line name rerun load args file status
     : >"$bin_dir/final"
     for log in "$bin_dir"/failure.*; do
-      [[ $log == *.args || $log == *.load ]] && continue
+      [[ $log == *.args || $log == *.load || $log == *.running ]] && continue
       [[ -s $log ]] || continue
       line=$(head -n1 "$log")
       name=${line%%;*}
@@ -116,15 +112,12 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
       rerun=$(mktemp "$bin_dir/rerun.XXXXXX")
       printf '\nRerunning the whole job that failed at %s\n' "$name"
       status=0
-      if [[ " ${extra_scripts[*]} " == *" $(basename "${args[0]}") "* ]]; then
-        SMOKE_FAIL_LOG=$rerun "${args[@]}" || status=$?
-      else
-        SMOKE_FAIL_LOG=$rerun "$0" "${args[@]}" || status=$?
-      fi
+      SMOKE_FAIL_LOG=$rerun "${args[@]}" || status=$?
       if (( status == 0 )); then
         printf '\nFLAKY %s (failed in the full run, passed on a rerun of its whole job; first failure: %s)\n' "$name" "$line"
         printf '  load average when it failed: %s\n' "$load"
-        still_running
+        printf '  this run'"'"'s servers running when it failed:\n'
+        sed 's/^/    /' "$log.running" 2>/dev/null || true
       elif [[ -s $rerun ]]; then
         cat "$rerun" >>"$bin_dir/final"
       else
@@ -201,6 +194,11 @@ unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
 cleanup() {
   status=$?
   trap - EXIT
+  # What the machine was doing at the failure, before this run stops its own servers: a rerun that passes reports it as FLAKY.
+  if [[ $status -ne 0 && -n ${SMOKE_FAIL_LOG:-} ]]; then
+    cut -d' ' -f1-3 /proc/loadavg >"$SMOKE_FAIL_LOG.load" 2>/dev/null || true
+    [[ -z ${SMOKE_RUN_ID:-} ]] || "$repo/smoke/daemons.sh" run-processes "$SMOKE_RUN_ID" >"$SMOKE_FAIL_LOG.running" 2>/dev/null || true
+  fi
   for http_pid in ${http_pids[@]+"${http_pids[@]}"}; do
     kill "$http_pid" 2>/dev/null || true
     wait "$http_pid" 2>/dev/null || true
@@ -230,7 +228,6 @@ cleanup() {
     fi
     if [[ -n ${SMOKE_FAIL_LOG:-} ]]; then
       printf '%s; artifacts: %s\n' "${current:-setup}" "$tmp" >>"$SMOKE_FAIL_LOG"
-      cut -d' ' -f1-3 /proc/loadavg >"$SMOKE_FAIL_LOG.load" 2>/dev/null || true
     fi
   else
     rm -rf "$tmp"

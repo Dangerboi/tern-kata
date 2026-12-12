@@ -196,11 +196,14 @@ sweep_folders() {
 
 # run_processes <id>: the processes of one full run that still run, found by the SMOKE_RUN_ID every child of that run inherits.
 run_processes() {
-  local dir comm
+  local dir comm entry found env_entries
   for dir in /proc/[0-9]*; do
     read -r comm 2>/dev/null <"$dir/comm" || continue
     case $comm in tern | tern-kata | kata | docbank | python3) ;; *) continue ;; esac
-    tr '\0' '\n' 2>/dev/null <"$dir/environ" | grep -qx "SMOKE_RUN_ID=$1" || continue
+    mapfile -d '' -t env_entries 2>/dev/null <"$dir/environ" || continue
+    found=
+    for entry in "${env_entries[@]}"; do [[ $entry == "SMOKE_RUN_ID=$1" ]] && found=1; done
+    [[ -n $found ]] || continue
     printf '%s %s\n' "${dir#/proc/}" "$(tr '\0' ' ' 2>/dev/null <"$dir/cmdline")"
   done
 }
