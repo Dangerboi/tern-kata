@@ -275,3 +275,26 @@ func TestLayoutRowTitleFloorFitsTheTitleAndTheRow(t *testing.T) {
 		}
 	}
 }
+
+// A dated row whose Date badge was dropped for lack of room gets the floor of the same row with no date: the Agent badge, not the
+// attention word, is what the floor leaves out of its flags.
+func TestLayoutRowTitleFloorIgnoresADroppedDate(t *testing.T) {
+	plain := flagged("agent working", "needs review")
+	plain.agentFlags, plain.title = 1, "A rather long title that is long enough"
+	dated := plain
+	dated.date = ui.Span{T: "due 2026-12-01"}
+	checked := 0
+	for width := 30; width <= 90; width++ {
+		laid := layoutRow(listColumns{id: 5}, width, dated)
+		if strings.Contains(labelText(laid), "2026") || !strings.Contains(labelText(laid), "agent working") {
+			continue
+		}
+		checked++
+		if want := layoutRow(listColumns{id: 5}, width, plain).titleFloor; laid.titleFloor != want {
+			t.Errorf("width %d: floor %d with the date dropped, %d without a date", width, laid.titleFloor, want)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no width dropped the date: the case is not exercised")
+	}
+}

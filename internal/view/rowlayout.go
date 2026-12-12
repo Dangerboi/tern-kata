@@ -252,7 +252,7 @@ func cellText(shown bool, text string, width int) string {
 
 // layoutRow measures a row once, by display width, against the list's width. The title is never cut here: it is an element Tern
 // ellipsizes at its real width beside the flags (see cellBoxCSS). On a row too narrow for its flags the title shrinks to a floor of
-// minTitleCells, then the Agent badge gives way (both in the style sheet); the Date badge shows compact before it goes, here, and
+// its own (see titleFloorStep), then the Agent badge gives way (both in the style sheet); the Date badge shows compact before it goes, here, and
 // the Work attention word is never dropped. The list's width less the row's padding
 // and the one cell of the Detail between label and value is all the cells the row has.
 func layoutRow(cols listColumns, width int, p rowParts) listRow {
@@ -287,9 +287,9 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	// room is in mono cells, the unit the boxes are sized in, but the title and flags are sans, whose letters run about 15% narrower
 	// than a mono cell (sansCells); measuring them in mono cells dropped a Date badge that Tern had room to draw.
 	// The Agent badge is left out: it gives way in the style sheet, at Tern's real width, and is no reason to compact the Date badge.
-	agentStart := btoi(dateFlag)
 	flagsWidth := func() int {
 		total := 0
+		agentStart := btoi(dateFlag) // read on every call: the Date badge may have been dropped since
 		for i, flag := range flags {
 			if i >= agentStart && i < agentStart+p.agentFlags {
 				continue
@@ -328,7 +328,9 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	// attention word out of a narrow row.
 	floor := 0
 	if len(agentAt) > 0 {
-		floor = min(titleCells, sansCells(minTitleCells), room-flagsWidth()) / titleFloorStep
+		// One bucket below the estimate: sansCells overestimates narrow letters, and a floor that is too high opens a gap, while
+		// one that is too low only lets the Agent badge give way a little later.
+		floor = min(titleCells, sansCells(minTitleCells), room-flagsWidth())/titleFloorStep - 1
 		floor = max(min(floor, titleFloorBuckets), 0)
 	}
 	return listRow{label: label, value: value, tip: tip, agentAt: agentAt, titleFloor: floor}
