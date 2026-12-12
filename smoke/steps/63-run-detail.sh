@@ -92,13 +92,6 @@ rd_worker_holds() { "${rd_env[@]}" "$tmp/tern-kata" worker status | grep -q "hel
 wait_for rd_worker_holds
 ctl key ctrl+r
 expect_tree "[data-id='main.columns.list.runs.$rd_run']" '.ok and .count == 1 and (.nodes[0].text | contains("held") and contains("Interrupted"))'
-# The worker sends the hold to the Issue's author (the worker's actor, smoke, as which this Pane runs) as a request, which the Pane
-# puts on Tern's needs-you card as the newest (Tern 0.9.52 and newer draw the card; the Pane reports none to an older one).
-if tern_at_least 0.9.52; then
-  rd_pane=$(ctl state | jq -r '.focused.id')
-  rd_held_card() { ctl state | jq -e --argjson pane "$rd_pane" '[.needs.items[] | select(.pane == $pane and (.title | contains("is held")))] | length == 1' >/dev/null; }
-  wait_for rd_held_card
-fi
 ctl click "[data-id='main.columns.list.runs.$rd_run']"
 ctl key enter
 rd_detail_continues() {

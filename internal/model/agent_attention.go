@@ -32,8 +32,8 @@ type RaisedAttention struct {
 	// retries have failed too. Teammate is what the retry names.
 	Fails    int
 	Teammate string
-	// GaveUp says the retries are spent: the needs-you card no longer counts the Seen words as raised (a waiting request shows
-	// there again), though a quit clear still takes them, and only the exit of an agent not in Tried raises again. Tried are the blocks whose exit this record's raises were written for.
+	// GaveUp says the retries are spent: shown then holds only Message, though a quit clear still takes the Seen words, and only
+	// the exit of an agent not in Tried raises again. Tried are the blocks whose exit this record's raises were written for.
 	GaveUp bool
 	Tried  []string
 	// Seen are the messages of the agents on the Issue, this Pane's or another Pane's, seen waiting while this Pane held the
@@ -49,7 +49,8 @@ type RaisedAttention struct {
 // (a token that may not notify) is not sent, noticed and re-read on every relay event.
 const maxExitRaiseRetries = 3
 
-// shown are the words of this record that keep a request off the needs-you card: a record that gave up covers only its own.
+// shown are the words of this record for which withoutStaleRow keeps a request's row on the Attention Page: a record that gave up
+// keeps only its own Message.
 func (r RaisedAttention) shown() []string {
 	if r.GaveUp {
 		return []string{r.Message}
@@ -297,7 +298,7 @@ func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address,
 
 // agentWrite is one Issue whose request this Pane has raises or clears out for: Out counts the writes kata has not answered, and
 // Words are every message they carry. kata may apply them in any order, so until each is answered a read can show the request
-// with any of those words, before or after the Pane's record of the raise is gone; the needs-you card leaves them off.
+// with any of those words, before or after the Pane's record of the raise is gone.
 type agentWrite struct {
 	UID       string
 	ProjectID int64

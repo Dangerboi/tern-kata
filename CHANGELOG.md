@@ -4,6 +4,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Removed
+
+#### Tern window
+
+- The kata Pane no longer puts the requests held for your Inbox address on Tern's needs-you card or in its Notification Center: the card stayed up for as long as any request waited. The Attention Page still lists them.
+
 ## [0.24.0] - 2026-12-12
 
 ### Added

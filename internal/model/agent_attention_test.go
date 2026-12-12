@@ -625,17 +625,15 @@ func TestTwoRequestsInFlightBeforeAQuickStartMarkNothingGoneAndALaterOneDoes(t *
 }
 
 // When the agent stops waiting the Pane clears its request. kata may apply the Pane's raise and clear in any order, so until it has
-// answered every write the Pane sent on that request, a read can still show it, and the needs-you card keeps it off: here the
-// clear is answered before the raise, whose late answer sends the clear again. The last answer takes the row off the Page and asks
-// a read, so the request never shows on the card as a new one.
-func TestARaiseStaysOffTheCardUntilKataAnswersEveryWriteOnIt(t *testing.T) {
+// answered every write the Pane sent on that request, a read can still show it: here the clear is answered before the raise,
+// whose late answer sends the clear again. The last answer takes the row off the Page and asks a read.
+func TestTheLastAnswerOnAnAgentRequestTakesItsRowOff(t *testing.T) {
 	ours := model.AttentionRequest{IssueUID: "u2", ProjectName: "tk", ShortID: "b2", Group: model.AttentionRequestKind,
 		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Message: "which table?"}},
 		Slot:    model.NotificationSlot{From: "dana", Teammate: "omp", Message: "which table?"}}
 	other := model.AttentionRequest{IssueUID: "u9", ProjectName: "tk", ShortID: "c3", Group: model.AttentionRequestKind,
 		Reasons: []model.AttentionReason{{Kind: model.AttentionRequestKind, Message: "please decide"}},
 		Slot:    model.NotificationSlot{From: "sam", Message: "please decide"}}
-	onlyOther := []string{"u9\nplease decide"}
 	find := func(cmds []model.Cmd, kind string) model.Cmd {
 		t.Helper()
 		for _, c := range cmds {
@@ -653,16 +651,9 @@ func TestARaiseStaysOffTheCardUntilKataAnswersEveryWriteOnIt(t *testing.T) {
 		t.Fatalf("no %s in %v", kind, cmds)
 		return nil
 	}
-	cardOnlyOther := func(m model.Model, when string) {
-		t.Helper()
-		if items := m.NeedsYou().Items; !slices.Equal(items, onlyOther) {
-			t.Fatalf("%s the card holds %q, want only the other request", when, items)
-		}
-	}
 	m, raised := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
 	m, cmds := model.Update(m, model.StreamOpened{Generation: m.StreamGeneration})
 	m, _ = model.Update(m, model.AttentionLoaded{Request: find(cmds, "load").(model.LoadAttention).Request, Requests: []model.AttentionRequest{ours, other}})
-	cardOnlyOther(m, "while the agent waits")
 
 	m, cmds = relay(t, m, st("13", "working", ""))
 	if want := []model.Cmd{clearOf("u2", 4, "which table?")}; !reflect.DeepEqual(cmds, want) {
@@ -673,22 +664,21 @@ func TestARaiseStaysOffTheCardUntilKataAnswersEveryWriteOnIt(t *testing.T) {
 	m, cmds = model.Update(m, model.StreamEvent{Generation: m.StreamGeneration, ID: 1, Type: "issue.metadata_updated"})
 	pause := find(cmds, "wait").(model.WaitAttention)
 	m, _ = model.Update(m, model.AttentionLoaded{Request: find(cmds, "load").(model.LoadAttention).Request, Requests: []model.AttentionRequest{ours, other}})
-	cardOnlyOther(m, "with the raise still out")
+	if !slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
+		t.Fatal("with the raise still out the read's request left the Page")
+	}
 
-	// The raise's answer comes after its record went: the Pane clears again, and the request stays off until that is answered.
+	// The raise's answer comes after its record went: the Pane clears again.
 	m, cmds = model.Update(m, model.AgentAttentionWritten{UID: "u2", Raise: raised[0].(model.RaiseAgentAttention), From: "dana"})
 	if want := []model.Cmd{clearOf("u2", 4, "which table?")}; !reflect.DeepEqual(cmds, want) {
 		t.Fatalf("after the late raise answer cmds %v, want the clear again", cmds)
 	}
-	cardOnlyOther(m, "with the second clear out")
 	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Clear: true})
 	if slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
 		t.Fatal("the request is still on the Page after kata answered every write on it")
 	}
-	cardOnlyOther(m, "after the last answer")
-	m, cmds = model.Update(m, model.AttentionTick(pause))
-	m, _ = model.Update(m, model.AttentionLoaded{Request: find(cmds, "load").(model.LoadAttention).Request, Requests: []model.AttentionRequest{other}})
-	cardOnlyOther(m, "after the fresh read")
+	_, cmds = model.Update(m, model.AttentionTick(pause))
+	find(cmds, "load")
 }
 
 // answerReads answers every Attention read in cmds with requests and returns the model and the commands that followed.
@@ -710,25 +700,23 @@ func agentRequest(uid, words string) model.AttentionRequest {
 		Slot:    model.NotificationSlot{From: "dana", Teammate: "omp", Message: words}}
 }
 
-// Two agents waiting on one Issue in one relay send one raise, counted once: when it and the clear that follows are answered,
-// words they carried no longer keep a request off the card, so one another Pane raises later with them shows.
+// Two agents waiting on one Issue in one relay send one raise, counted once: when it and the clear that follows are answered, the
+// Issue has no write out, so quitting sends no clear for it.
 func TestTwoAgentsWaitingInOneRelayCountOneRaise(t *testing.T) {
 	m, cmds := relay(t, attentionPane(), st("11", "waiting_input", "a"), st("12", "waiting_input", "b"))
 	if len(attentionWrites(cmds)) != 1 {
 		t.Fatalf("cmds %v, want one raise", cmds)
 	}
-	raise := attentionWrites(cmds)[0].(model.RaiseAgentAttention)
-	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: raise, From: "dana"})
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: attentionWrites(cmds)[0].(model.RaiseAgentAttention), From: "dana"})
 	m, _ = relay(t, m, st("11", "working", ""), st("12", "working", ""))
 	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Clear: true})
-	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{agentRequest("u1", raise.Message)}}
-	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u1\n" + raise.Message}) {
-		t.Fatalf("after every write was answered the card holds %q, want the request another Pane raised", items)
+	if quit := m.QuitAgentAttention(); slices.ContainsFunc(quit, func(c model.Cmd) bool { cl, ok := c.(model.ClearAgentAttention); return ok && cl.UID == "u1" }) {
+		t.Fatalf("after every write was answered the quit sends %v, want no clear for the Issue", quit)
 	}
 }
 
 // A raise answered while its agent still waits releases its Issue's writes, and the row stays on the Page: the record of the raise
-// still holds its words, and keeps it off the card.
+// still holds its words.
 func TestAnAnsweredRaiseWhoseAgentStillWaitsKeepsItsRow(t *testing.T) {
 	m, cmds := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
 	raise := attentionWrites(cmds)[0].(model.RaiseAgentAttention)
@@ -737,9 +725,6 @@ func TestAnAnsweredRaiseWhoseAgentStillWaitsKeepsItsRow(t *testing.T) {
 	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Raise: raise, From: "dana"})
 	if !slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
 		t.Fatal("the row of a raise still kept left the Page")
-	}
-	if items := m.NeedsYou().Items; len(items) != 0 {
-		t.Fatalf("the card holds %q, want the waiting agent's request off it", items)
 	}
 }
 
@@ -758,9 +743,6 @@ func TestTheReleaseDropsAReadAskedBeforeIt(t *testing.T) {
 	m, _ = answerReads(m, early, agentRequest("u2", "which table?"))
 	if slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
 		t.Fatal("the answer to a read asked before the release put the cleared request back on the Page")
-	}
-	if items := m.NeedsYou().Items; len(items) != 0 {
-		t.Fatalf("the card holds %q", items)
 	}
 }
 
@@ -942,9 +924,9 @@ func TestQuitClearTakesTheWordsOfAnOlderRaiseStillOut(t *testing.T) {
 	}
 }
 
-// An exit request whose retries are spent stops covering the waiting words it replaced on the needs-you card, so the agent's own
-// request shows there again, while the quit clear still carries those words; the exit of another agent on the Issue is raised afresh.
-func TestSpentExitRetriesLeaveTheWaitingRequestOnTheCardAndAnotherExitRaisesAgain(t *testing.T) {
+// An exit request whose retries are spent stops raising, while the quit clear still carries the waiting words it replaced; the
+// exit of another agent on the Issue is raised afresh.
+func TestSpentExitRetriesKeepTheQuitClearAndAnotherExitRaisesAgain(t *testing.T) {
 	m, cmds := relay(t, exitedPane("open"), st("11", "waiting_input", "which table?"), st("12", "working", ""))
 	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: cmds[0].(model.RaiseAgentAttention), From: "dana"})
 	m, cmds = relay(t, m, st("11", "exited", ""), st("12", "working", ""))
@@ -954,10 +936,6 @@ func TestSpentExitRetriesLeaveTheWaitingRequestOnTheCardAndAnotherExitRaisesAgai
 	}
 	if len(attentionWrites(cmds)) != 0 {
 		t.Fatalf("after the fourth failure the pass wrote %v", cmds)
-	}
-	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{agentRequest("u1", "which table?")}}
-	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u1\nwhich table?"}) {
-		t.Fatalf("the card holds %q, want the waiting request back on it", items)
 	}
 	if want := clearOf("u1", 3, "agent exited without closing kata-u1", "which table?"); !hasCmd(m.QuitAgentAttention(), want) {
 		t.Fatalf("quit cmds %v, want %v", m.QuitAgentAttention(), want)

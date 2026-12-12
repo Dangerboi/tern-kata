@@ -143,8 +143,6 @@ type Model struct {
 	// sender (the credential's account) on every request this Pane raises, so the clear of a request whose own raise was never
 	// answered uses it.
 	agentSender string
-	// needsVersion steps in Update whenever an input of NeedsYou changes.
-	needsVersion uint64
 	// AgentGone are the entries of agents this Pane started whose block went (pruned from agents.json) without a relay showing them
 	// exited, until the exit request for their Issue is decided.
 	AgentGone    []AgentEntry
@@ -267,16 +265,8 @@ type Model struct {
 	startPage string
 }
 
-// Update applies one message. The needs-you card's version steps here, once, when the step changed any input of the card.
+// Update applies one message.
 func Update(m Model, msg Msg) (Model, []Cmd) {
-	next, cmds := updateStep(m, msg)
-	if needsInputsChanged(m, next) {
-		next.needsVersion++
-	}
-	return next, cmds
-}
-
-func updateStep(m Model, msg Msg) (Model, []Cmd) {
 	m = m.federationAnswered(msg)
 	if a, ok := lateOutcome(m, msg); ok {
 		return m.late(a), nil

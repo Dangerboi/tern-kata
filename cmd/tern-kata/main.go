@@ -236,7 +236,6 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		return err
 	}
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
-	term.cards = newCardReporter(session.Caps().Ver)
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
@@ -321,7 +320,6 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 					return err
 				}
 			}
-			term.ShowNeeds(state.Model)
 			for _, op := range out.Ops {
 				if err := term.surface.Send(op); err != nil {
 					return err

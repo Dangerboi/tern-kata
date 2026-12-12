@@ -292,8 +292,8 @@ func TestEveryAttentionReadGoesThroughOneInFlightAndOneFollowUp(t *testing.T) {
 	}
 }
 
-// A read out when a clear lands may have been answered before it, so its answer would put the handled row back (and put it on the
-// needs-you card again as a new event): the clear drops that answer and reads again at once.
+// A read out when a clear lands may have been answered before it, so its answer would put the handled row back: the clear drops
+// that answer and reads again at once.
 func TestAClearAnsweredWhileAReadIsOutDropsThatReadAndReadsAgain(t *testing.T) {
 	s := attentionPageWith(t, attentionRequests(t))
 	asked := step(t, s, key("ctrl+r"))
