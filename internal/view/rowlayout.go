@@ -330,8 +330,9 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	if len(agentAt) > 0 {
 		// One bucket below the estimate: sansCells overestimates narrow letters, and a floor that is too high opens a gap, while
 		// one that is too low only lets the Agent badge give way a little later.
-		floor = min(titleCells, sansCells(minTitleCells), room-flagsWidth())/titleFloorStep - 1
-		floor = max(min(floor, titleFloorBuckets), 0)
+		// The margin is taken only above the first bucket, so a short title still keeps one.
+		bucket := min(titleCells, sansCells(minTitleCells), room-flagsWidth()) / titleFloorStep
+		floor = max(min(max(bucket-1, min(bucket, 1)), titleFloorBuckets), 0)
 	}
 	return listRow{label: label, value: value, tip: tip, agentAt: agentAt, titleFloor: floor}
 }

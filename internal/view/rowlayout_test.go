@@ -298,3 +298,16 @@ func TestLayoutRowTitleFloorIgnoresADroppedDate(t *testing.T) {
 		t.Fatal("no width dropped the date: the case is not exercised")
 	}
 }
+
+// A short title keeps a floor too, no wider than the title, so it does not collapse to an ellipsis before the Agent badge gives way.
+func TestLayoutRowShortTitleKeepsAFloor(t *testing.T) {
+	parts := flagged("agent working", "needs review")
+	parts.agentFlags, parts.title = 1, "Fix bug"
+	laid := layoutRow(rowCols(), 200, parts)
+	if laid.titleFloor == 0 {
+		t.Error("a short title has no floor")
+	}
+	if laid.titleFloor*titleFloorStep > sansCells(displayWidth(parts.title)) {
+		t.Errorf("floor %d cells is wider than the title", laid.titleFloor*titleFloorStep)
+	}
+}
