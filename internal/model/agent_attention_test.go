@@ -941,3 +941,37 @@ func TestQuitClearTakesTheWordsOfAnOlderRaiseStillOut(t *testing.T) {
 		t.Fatalf("quit cmds %v, want %v", got, want)
 	}
 }
+
+// An exit request whose retries are spent stops covering the waiting words it replaced, so the agent's own request shows on the
+// needs-you card again; the exit of another agent on the Issue is raised afresh.
+func TestSpentExitRetriesLeaveTheWaitingRequestOnTheCardAndAnotherExitRaisesAgain(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "waiting_input", "which table?"), st("12", "working", ""))
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: cmds[0].(model.RaiseAgentAttention), From: "dana"})
+	m, cmds = relay(t, m, st("11", "exited", ""), st("12", "working", ""))
+	for attempt := 1; attempt <= 4; attempt++ {
+		m = failExitRaise(t, m, cmds)
+		m, cmds = relay(t, m, st("11", "exited", ""), st("12", "working", ""))
+	}
+	if len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("after the fourth failure the pass wrote %v", cmds)
+	}
+	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{agentRequest("u1", "which table?")}}
+	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u1\nwhich table?"}) {
+		t.Fatalf("the card holds %q, want the waiting request back on it", items)
+	}
+	_, cmds = relay(t, m, st("11", "exited", ""), st("12", "exited", ""))
+	if !hasCmd(cmds, raise("u1", 3, "agent exited without closing kata-u1")) {
+		t.Fatalf("a later exit wrote %v, want a raise", cmds)
+	}
+}
+
+// A failed exit raise is not retried on another daemon, whose Issues the statuses it was raised for no longer describe.
+func TestAFailedExitRaiseIsNotRetriedAfterADaemonSwitch(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	m = failExitRaise(t, m, cmds)
+	m, ask := switchDaemon(t, m)
+	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other"})
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("after the switch the pass wrote %v", cmds)
+	}
+}

@@ -185,6 +185,11 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	// find nothing counted. An answer asked on the old connection (staleConnection) changes nothing: it sends no clear to the new
 	// daemon and costs it no Attention read. The sender the old daemon wrote on a request is not the new one's either.
 	m.agentWrites, m.agentSender = nil, ""
+	// A failed exit raise is for an Issue of the old daemon; its statuses are gone, so no retry may go to the new one.
+	m.AgentAttention = slices.Clone(m.AgentAttention)
+	for i := range m.AgentAttention {
+		m.AgentAttention[i].Failed, m.AgentAttention[i].Fails = false, 0
+	}
 	m.AgentClose = m.AgentClose.forDaemon()
 	m = clearCredentials(clearFederation(m))
 	m.IssueScoped, m.VerifiedSenders, m.accountAnswered, m.accountReads = false, false, false, m.accountReads.Discarded()
