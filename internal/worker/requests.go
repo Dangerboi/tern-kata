@@ -282,6 +282,9 @@ func (w *Worker) waitForKata(ps *projectState, req CronRequest, why string) {
 	if !waiting || was.why != why {
 		w.opt.Log("Project %s: run request %s for job %s waits: %s, and is tried again every %s", ps.cfg.Name, req.UID, req.JobUID, why, requestsEvery)
 	}
+	if hook := w.opt.Hooks.RequestWaiting; hook != nil {
+		hook(req.UID)
+	}
 }
 
 func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bool {
