@@ -1,7 +1,6 @@
 package model
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -149,95 +148,6 @@ type AttentionState struct {
 }
 
 func (m Model) OnAttention() bool { return m.Page == PageAttention }
-
-// NeedsYou is what the Pane puts on Tern's needs-you card: Items are one per request on it, its Issue and its words, so a new
-// request on an Issue already on the card is a new item; Line is the card's one line and Title the label Tern puts before the
-// line in the Notification Center and a system notification. No Items means no card.
-type NeedsYou struct {
-	Items       []string
-	Line, Title string
-}
-
-// NeedsCardTern is the oldest Tern that draws a needs-you card; the Pane reports none to an older one.
-const NeedsCardTern = "v0.9.52"
-
-// NeedsYou is the card for the requests held for the Inbox address, the Attention Page's Requests, which include every held or
-// failed run the worker reports to its Issue's owner (or author). An Issue that is only stuck, needs a human or needs review
-// carries no request for anyone in particular and makes no card, and neither does the request this Pane raised for an agent of
-// its own that waits, which Tern shows a card for itself. The line names the Issue updated last: its ref and the first line of
-// its request, after the count when there are several; the title names the daemon. Until a read of the Page has answered on the
-// current daemon there is no card.
-func (m Model) NeedsYou() NeedsYou {
-	needs := NeedsYou{Title: "kata Attention"}
-	if daemon := cmp.Or(oneLine(m.Daemon.Name), string(m.Daemon.Kind)); daemon != "" {
-		needs.Title += " · " + daemon
-	}
-	if !m.Attention.Loaded {
-		return needs
-	}
-	var newest *AttentionRequest
-	var why string
-	for i := range m.Attention.Requests {
-		request := &m.Attention.Requests[i]
-		at := slices.IndexFunc(request.Reasons, func(r AttentionReason) bool { return r.Kind == AttentionRequestKind })
-		if at < 0 || m.raisedForWaitingAgent(*request) {
-			continue
-		}
-		needs.Items = append(needs.Items, request.IssueUID+"\n"+request.Reasons[at].Message)
-		if newest == nil || request.Updated.After(newest.Updated) {
-			newest, why = request, request.Reasons[at].Message
-		}
-	}
-	if newest == nil {
-		return needs
-	}
-	needs.Line = newest.QualifiedID() + ": " + firstLine(why)
-	if n := len(needs.Items); n > 1 {
-		needs.Line = Count(n, "Issue", "") + " need you. Newest, " + needs.Line
-	}
-	return needs
-}
-
-// NeedsVersion changes whenever an input of NeedsYou does, so a caller that shows the card recomputes it only when this differs
-// from the version it last showed.
-func (m Model) NeedsVersion() uint64 { return m.needsVersion }
-
-// needsInputsChanged says the step from prev to next changed what NeedsYou reads: the daemon's name and kind, the Page's Loaded
-// flag and Requests, the writes out (agentWrites) and the Pane's AgentAttention records. Requests and agentWrites are only ever
-// replaced by a copy (every writer clones before it changes one), so a different backing array or length is a change; the
-// records are compared by value, as they are few and changed in place after a clone.
-func needsInputsChanged(prev, next Model) bool {
-	return prev.Daemon.Name != next.Daemon.Name || prev.Daemon.Kind != next.Daemon.Kind ||
-		prev.Attention.Loaded != next.Attention.Loaded ||
-		!sameBacking(prev.Attention.Requests, next.Attention.Requests) ||
-		!sameBacking(prev.agentWrites, next.agentWrites) ||
-		!slices.EqualFunc(prev.AgentAttention, next.AgentAttention, func(a, b RaisedAttention) bool {
-			return a.UID == b.UID && a.ProjectID == b.ProjectID && a.Message == b.Message && a.Exited == b.Exited && a.Failed == b.Failed && a.GaveUp == b.GaveUp &&
-				a.From == b.From && slices.Equal(a.Seen, b.Seen)
-		})
-}
-
-func sameBacking[T any](a, b []T) bool {
-	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
-}
-
-// raisedForWaitingAgent says the Issue's request holds words this Pane wrote for an agent of its own: words of a raise or clear
-// kata has not answered yet (agentWrite), or of the raise it keeps for an agent that waits (its own words, or another Pane's
-// agent's seen waiting on the Issue). The request for an agent that exited leaving its Issue open is not left off once the writes
-// are answered, as no agent is left to show a card for it; the waiting words it replaces still are, until a read shows the
-// replacement.
-func (m Model) raisedForWaitingAgent(request AttentionRequest) bool {
-	words := request.Slot.Message
-	if slices.ContainsFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == request.IssueUID && slices.Contains(w.Words, words) }) {
-		return true
-	}
-	i := m.raisedIndex(request.IssueUID)
-	if i < 0 {
-		return false
-	}
-	r := m.AgentAttention[i]
-	return slices.Contains(r.shown(), words) && !(r.Exited && words == r.Message)
-}
 
 // withoutStaleRow takes uid off the Attention Page when its request holds one of words that no raise this Pane keeps holds (an
 // exited agent's request is kept, and so are words a raise still carries), as a successful clear does there.
