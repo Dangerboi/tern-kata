@@ -180,6 +180,7 @@ func TestPlainCellsAreUprightInTheDefaultColour(t *testing.T) {
 	for _, selector := range []string{
 		row + ":not(.sel) .sf-item-label > span:nth-child(3).sf-t-em",
 		row + ":not(.sel) .sf-item-value > span:nth-child(3).sf-t-em",
+		row + ":not(.sel) .sf-item-value > span:nth-child(1).sf-t-em", // the Date column
 	} {
 		if got := declarations(view.PlainCellCSS, selector)["color"]; got != "var(--t1)" {
 			t.Errorf("%s colour is %q, want var(--t1)", selector, got)
@@ -197,6 +198,12 @@ func TestRowCSSLetsTheAgentBadgeShrinkOnlyAfterTheTitle(t *testing.T) {
 			if got[prop] != want {
 				t.Errorf("agent span %d: %s is %q, want %q", n, prop, got[prop], want)
 			}
+		}
+	}
+	for n := 5; n <= 7; n++ {
+		title := declarations(view.CSS, fmt.Sprintf("%s%d'] .sf-item-label > span:nth-child(4)", row, n))
+		if title["min-width"] == "" || title["min-width"] == "0" {
+			t.Errorf("agent role %d: the title has no floor (min-width %q), so it would vanish before the badge gives way", n, title["min-width"])
 		}
 	}
 	base := declarations(view.CSS, ".sf-item[data-role~='"+view.ListRowRole+"'] .sf-item-label > span")

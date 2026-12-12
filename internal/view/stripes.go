@@ -66,7 +66,8 @@ const ColumnFillCSS = `.sf-card[data-role~='` + ColumnRole + `'] { display: flex
 // The selected row keeps its on-accent text colour (SelectedCSS).
 const PlainCellCSS = `.sf-item[data-role~='` + ListRowRole + `'] .sf-t-em { font-style: normal !important; }
 .sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-item-label > span:nth-child(3).sf-t-em { color: var(--t1); }
-.sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-item-value > span:nth-child(3).sf-t-em { color: var(--t1); }`
+.sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-item-value > span:nth-child(3).sf-t-em { color: var(--t1); }
+.sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-item-value > span:nth-child(1).sf-t-em { color: var(--t1); }`
 
 // ModeChipCSS hides the mode label Tern draws at the end of an input. Every
 // single-line input sets a mode so Tern's native editing stays off (the model
@@ -143,9 +144,10 @@ var cellBoxCSS = func() string {
 	// width, so a flag after it (Date badge, Agent badge, attention word) stays whole and the title is not cut from an estimate.
 	fmt.Fprintf(&css, "%s .sf-item-label > span { flex: none; white-space: pre; }\n%s .sf-item-label > span:nth-child(4) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }\n", row, row)
 	// Past the title the flags keep their width, except the Agent badge (the spans a row's agent role names): its shrink factor is
-	// next to nothing, so a deficit comes out of the title first, and only once the title is down to nothing does the badge shrink
-	// (flex-shrink scales by the factor times the width) and Tern clip it. The attention word, which has no role, never shrinks.
+	// next to nothing, so a deficit comes out of the title first, and only once the title is down to its floor (minTitleCells, in
+	// em) does the badge shrink (flex-shrink scales by the factor times the width) and Tern clip it. The attention word, which has no role, never shrinks.
 	for n := 5; n <= 7; n++ {
+		fmt.Fprintf(&css, ".sf-item[data-role~='%s%d'] .sf-item-label > span:nth-child(4) { min-width: %.1fem; }\n", ListAgentRole, n, float64(sansCells(minTitleCells))*cellEm)
 		fmt.Fprintf(&css, ".sf-item[data-role~='%s%d'] .sf-item-label > span:nth-child(%d) { flex: 0 0.001 auto; min-width: 0; overflow: hidden; }\n", ListAgentRole, n, n)
 	}
 	box(row+" .sf-item-label > span:nth-child(2)", gap+prioWidth)

@@ -187,7 +187,7 @@ const hiddenCell = "\u200b"
 type listRow struct {
 	label, value []ui.Span
 	tip          string
-	// agentAt are the label's child indexes (1-based) of the Agent badge spans: the row's role names them (agentRole) so the
+	// agentAt are the label's child indexes (1-based) of the Agent badge spans: the row's role names them (agentRoles) so the
 	// style sheet lets Tern hide them at the row's real width.
 	agentAt []int
 }
@@ -230,8 +230,9 @@ func cellText(shown bool, text string, width int) string {
 }
 
 // layoutRow measures a row once, by display width, against the list's width. The title is never cut here: it is an element Tern
-// ellipsizes at its real width beside the flags (see cellBoxCSS). A row too narrow for its flags drops the Agent badge first, and
-// the Date badge shows compact before it goes; the Work attention word is never dropped. The list's width less the row's padding
+// ellipsizes at its real width beside the flags (see cellBoxCSS). On a row too narrow for its flags the title shrinks to a floor of
+// minTitleCells, then the Agent badge gives way (both in the style sheet); the Date badge shows compact before it goes, here, and
+// the Work attention word is never dropped. The list's width less the row's padding
 // and the one cell of the Detail between label and value is all the cells the row has.
 func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	label := []ui.Span{
