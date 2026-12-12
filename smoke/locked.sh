@@ -7,7 +7,6 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 lock=${TERN_KATA_SMOKE_LOCK:-/tmp/tern-kata-smoke.lock}
-[[ $lock == /* ]] || lock=$PWD/$lock # absolute, as /proc/*/fd links name it
 wait_seconds=${TERN_KATA_SMOKE_LOCK_WAIT:-900}
 
 # Every process with the lock file open (the holder, a child that inherited its descriptor, other waiters), with its parent,
@@ -22,7 +21,7 @@ report() {
     mapfile -t pids < <(lsof -t -- "$lock" 2>/dev/null || true)
   else
     for fd in /proc/[0-9]*/fd/*; do
-      [[ $(readlink "$fd" 2>/dev/null) == "$lock" ]] || continue
+      [[ $fd -ef $lock ]] || continue # the same file, whatever path names it
       pid=${fd#/proc/}
       pids+=("${pid%%/*}")
     done
