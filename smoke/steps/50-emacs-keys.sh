@@ -26,10 +26,11 @@ ctl key /
 ctl key I
 ctl key Ctrl+n
 expect_tree "[data-id='main.topbar.left.heading']" '.ok and .nodes[0].text == "emacs-keys"'
-expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("commit search"))'
+# The mode is read from the footer's role, not its hints: unfolding them takes a click on the keys chip, which would be the last click before the Escapes.
+expect_tree "[data-id='dock.hints'][data-role*='tern-kata.keys.search']" '.ok and .count == 1'
 ctl key Escape
 ctl key Escape
-expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("↑↓ move"))'
+hint_expect_mode list
 
 # The Issue detail: I opens the Inbox from it.
 ctl key Tab

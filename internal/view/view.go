@@ -600,7 +600,7 @@ func issueRow(row model.IssueRow, owner string, lookups rowLookups, selected boo
 		return twoLineRow(row, parts, selected, role, menu)
 	}
 	laid := layoutRow(cols, lookups.width, parts)
-	return ui.Item{Common: ui.Common{Key: row.UID, Title: laid.tip, Role: strings.TrimSpace(role + " " + cols.role()), Tone: tone, Actions: rowActions(row.Issue, row.HasChildren, menu, "")}, Label: ui.Spans(laid.label...), Detail: ui.T(strings.Repeat(" ", itemDetailWidth)), Value: ui.Spans(laid.value...)}
+	return ui.Item{Common: ui.Common{Key: row.UID, Title: laid.tip, Role: strings.TrimSpace(role + " " + cols.role() + " " + agentRoles(laid.agentAt) + " " + titleFloorRole(laid.titleFloor)), Tone: tone, Actions: rowActions(row.Issue, row.HasChildren, menu, "")}, Label: ui.Spans(laid.label...), Detail: ui.T(strings.Repeat(" ", itemDetailWidth)), Value: ui.Spans(laid.value...)}
 }
 
 // rowActions are an Issue row's or card's actions: click (a parent's click folds it instead), the double click that opens it, and
@@ -691,24 +691,38 @@ func footerHints(m model.Model) (hints []footerHint, position string) {
 	return hints, fmt.Sprintf("%d of %d", selected, total)
 }
 
-func footer(m model.Model) tern.Element {
-	hints, position := footerHints(m)
-	if m.LegendFolded() {
-		hints = slices.DeleteFunc(hints, func(h footerHint) bool { return h.chord != "escape" })
-	}
+// keysCard is the keys chip's hovercard: every hint of the mode in the legend's order, a keycap and its description. It is
+// display-only, as Tern ignores actions in a hovercard; the unfolded legend holds the clickable hints.
+func keysCard(hints []footerHint) ui.Hovercard {
 	cells := make([]tern.Element, len(hints))
 	for i, hint := range hints {
+		cells[i] = ui.Text{Common: ui.Common{Key: hint.chord},
+			Spans: []ui.Span{keySpan(keycap(hint.chord, hint.key)), {T: " " + hint.description, S: "muted"}}, Wrap: ui.WrapNone}
+	}
+	return ui.Hovercard{Element: ui.Row{Common: ui.Common{Key: "keys"}, Gap: ui.GapMD, Wrap: true, Children: cells}}
+}
+
+// FooterModeRolePrefix starts the footer's role naming the mode its keys are in (tern-kata.keys.list), so the smoke steps read the
+// mode while the legend is folded, without a click on the keys chip.
+const FooterModeRolePrefix = "tern-kata.keys."
+
+func footer(m model.Model) tern.Element {
+	hints, position := footerHints(m)
+	shown := hints
+	if m.LegendFolded() {
+		shown = slices.DeleteFunc(slices.Clone(hints), func(h footerHint) bool { return h.chord != "escape" })
+	}
+	cells := make([]tern.Element, len(shown))
+	for i, hint := range shown {
 		cells[i] = ui.Text{Common: ui.Common{Key: hint.chord, Actions: &ui.Actions{Click: KeyClick(hint.chord)}},
 			Spans: []ui.Span{keySpan(keycap(hint.chord, hint.key)), {T: " " + hint.description, S: "muted"}}, Wrap: ui.WrapNone}
 	}
 	row := ui.Nodes(ui.Row{Common: ui.Common{Key: "grid", Grow: 1}, Gap: ui.GapMD, Wrap: true, Children: cells})
-	if m.LegendChip() {
-		row = append(row, ui.Button{Common: ui.Common{Key: "keys", Shrink: new(float64), Actions: &ui.Actions{Click: LegendClick()}}, Text: "keys"})
-	}
+	row = append(row, ui.Button{Common: ui.Common{Key: "keys", Shrink: new(float64), Hovercard: keysCard(hints), Actions: &ui.Actions{Click: LegendClick()}}, Text: "keys"})
 	if position != "" {
 		row = append(row, ui.Text{Common: ui.Common{Key: "position", Shrink: new(float64), Tone: ui.ToneMuted}, Spans: []ui.Span{{T: position, S: "muted"}}, Wrap: ui.WrapNone})
 	}
-	return ui.Nodes(ui.Row{Common: ui.Common{Key: "hints"}, Gap: ui.GapMD, Align: ui.AlignStart, Children: row})
+	return ui.Nodes(ui.Row{Common: ui.Common{Key: "hints", Role: FooterModeRolePrefix + string(m.CurrentMode())}, Gap: ui.GapMD, Align: ui.AlignStart, Children: row})
 }
 
 // headerRow labels the Issue rows. It is an Item like the rows, so its cells sit

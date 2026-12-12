@@ -1,5 +1,5 @@
 # Width tiers: list and detail side by side from 140 columns, one column from 40
-# with the key legend folded behind a keys chip below 80, one notice below 40, and
+# with the Page bar and detail tabs narrowed below 80, one notice below 40, and
 # the plugin lives at every width. `ctl resize` takes pixels; the headless Pane is
 # about 8 pixels per column, so the pixel widths below are checked against the
 # columns Tern reports. It makes its own Project.
@@ -46,9 +46,10 @@ expect_width 1000 0 1 0
 (( $(width_cols) >= 80 && $(width_cols) < 140 ))
 expect_width 700 0 1 0
 expect_tree "[data-id='dock.hints']" '.ok and .count == 1'
+expect_tree "[data-id='dock.hints.keys']" '.ok and .count == 1'
 # The footer wraps its hints onto more lines rather than running past the Pane's edge.
 footer_right=$(ctl stats | jq -r '.viewport[0]')
-expect_tree "[data-id^='dock.hints.grid.']" ".ok and .count > 1 and ([.nodes[] | .rect[0] + .rect[2]] | max <= $footer_right)"
+expect_legend "[data-id^='dock.hints.grid.']" ".ok and .count > 1 and ([.nodes[] | .rect[0] + .rect[2]] | max <= $footer_right)"
 
 # Moving through the list in that column loads each detail behind it; the
 # detail column is not drawn, so nothing may be asked of it.
@@ -70,7 +71,7 @@ ctl key j
 ctl key tab
 expect_alive "j and tab in the detail-only tier"
 
-# From 40 to 79 columns the detail still shows, and the legend folds to one line with a keys chip that unfolds it.
+# From 40 to 79 columns the detail still shows; the legend is one line with a keys chip that unfolds it, as at every width.
 expect_width 620 0 1 0
 (( $(width_cols) >= 40 && $(width_cols) < 80 ))
 expect_tree "[data-id='dock.hints.keys']" '.ok and .count == 1'

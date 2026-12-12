@@ -257,23 +257,54 @@ expect_tree() {
   printf 'Native tree assertion failed: %s\n' "$2" >&2
   return 1
 }
-# The mode the footer hints show the keys are in: collections, detail, list or other. The Menu is the footer of only move, open
-# and back (no "new"): Board, Config and Attention footers also say " open" but carry other words.
+# The footer is one line (Esc, a keys chip, the position counter) at every width; the chip unfolds the full legend and a key or a
+# mode change folds it again. legend_open unfolds it when folded, and expect_legend is expect_tree that unfolds it on every poll,
+# so a step reads the hints of a mode it has just entered.
+legend_open() {
+  local hints
+  hints=$(ctl tree "[data-id^='dock.hints.grid.']" | jq '.count')
+  (( hints > 1 )) && return 0
+  ctl click "[data-id='dock.hints.keys']" >/dev/null 2>&1 || return 0
+  wait_for -i 0.02 legend_unfolded || ctl click "[data-id='dock.hints.keys']" >/dev/null 2>&1
+  return 0
+}
+legend_unfolded() { ctl tree "[data-id^='dock.hints.grid.']" | jq -e '.count > 1' >/dev/null; }
+expect_legend() {
+  local deadline=$((SECONDS + wait_limit))
+  while (( SECONDS < deadline )); do
+    legend_open
+    ctl tree "$1" >"$tmp/assert-tree.json"
+    if jq -e "$2" "$tmp/assert-tree.json" >/dev/null; then return; fi
+    sleep 0.02
+  done
+  cat "$tmp/assert-tree.json" >&2
+  printf 'Native tree assertion failed: %s\n' "$2" >&2
+  return 1
+}
+# The mode the footer's keys are in: collections, detail, list or other, read from the footer's role (tern-kata.keys.<mode>), so
+# it takes no click on the keys chip: the last click before an Esc stays the one under test.
 hint_mode() {
-  ctl tree "[data-id='dock.hints']" | jq -r '.nodes[0].text | if contains("J/K row") then "detail" elif contains("layout") or contains("expand") then "list" elif contains(" move") and contains(" open") and contains(" back") and (contains(" new") | not) then "collections" else "other" end'
+  local mode
+  for mode in collections detail list; do
+    if ctl tree "[data-id='dock.hints'][data-role~='tern-kata.keys.$mode']" | jq -e '.count == 1' >/dev/null; then
+      echo "$mode"
+      return 0
+    fi
+  done
+  echo other
 }
 hint_in_mode() { [[ $(hint_mode) == "$1" ]]; }
 hint_expect_mode() {
   wait_for -i 0.02 hint_in_mode "$1" || { printf 'Expected keys in %s, found %s\n' "$1" "$(hint_mode)" >&2; return 1; }
 }
 # pick_option <field data-id> <nth>: picks a popup card's select option with clicks, each acknowledged by the Pane before the
-# next: the button click, until the footer offers "pick choice" (the Pane has the menu open), then the option click, until it
+# next: the button click, until the footer offers "pick choice" (the Pane has the menu open; a card's footer shows its hints unfolded), then the option click, until it
 # no longer does. A step then reads the Pane's state, not only Tern's, before its next click.
 pick_option() {
   ctl click "[data-id='$1.control'] .sf-select-btn"
-  expect_tree "[data-id='dock.hints']" '.ok and .count == 1 and (.nodes[0].text | contains("pick choice"))'
+  expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("pick choice"))'
   ctl click "[data-id='$1.control'] .sf-select-opt:nth-child($2)"
-  expect_tree "[data-id='dock.hints']" '.ok and .count == 1 and (.nodes[0].text | contains("pick choice") | not)'
+  expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("pick choice") | not)'
 }
 quit_app() {
   ctl key q

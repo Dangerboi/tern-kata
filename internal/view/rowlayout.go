@@ -15,7 +15,37 @@ const (
 	ListNoStatusRole = "tern-kata.nost"
 	ListNoKidsRole   = "tern-kata.nokd"
 	ListDateRole     = "tern-kata.dt"
+	// ListAgentRole is followed by the label child index of an Agent badge span (5 to 7: after the title, and the Date badge
+	// when there is one). cellBoxCSS lets Tern shrink that span to nothing when the row has no room.
+	ListAgentRole = "tern-kata.agt"
+	// ListTitleFloorRole is followed by the bucket of the least width the title keeps while the Agent badge is still shown (see
+	// titleFloorStep); cellBoxCSS gives each bucket its min-width.
+	ListTitleFloorRole = "tern-kata.tf"
 )
+
+// titleFloorStep is the width, in sans cells, of a title floor bucket, and titleFloorBuckets the most buckets: the floor is
+// rounded down to a bucket so a row never keeps more than it has room for, and the style sheet carries a handful of rules.
+const (
+	titleFloorStep    = 4
+	titleFloorBuckets = 6
+)
+
+// titleFloorRole is the role token of a title floor bucket, empty for none.
+func titleFloorRole(bucket int) string {
+	if bucket <= 0 {
+		return ""
+	}
+	return ListTitleFloorRole + strconv.Itoa(bucket)
+}
+
+// agentRoles are the role tokens naming the label children that hold the row's Agent badge spans.
+func agentRoles(agentAt []int) string {
+	roles := make([]string, len(agentAt))
+	for i, at := range agentAt {
+		roles[i] = ListAgentRole + strconv.Itoa(at)
+	}
+	return strings.Join(roles, " ")
+}
 
 // maxDateWidth caps the Date column: a badge such as "scheduled 2026-12-01" is the longest the Board's words give.
 const maxDateWidth = 20
@@ -175,6 +205,12 @@ const hiddenCell = "\u200b"
 type listRow struct {
 	label, value []ui.Span
 	tip          string
+	// agentAt are the label's child indexes (1-based) of the Agent badge spans: the row's role names them (agentRoles) so the
+	// style sheet lets Tern hide them at the row's real width.
+	agentAt []int
+	// titleFloor is the bucket (titleFloorStep cells each) of the width the title keeps before the Agent badge gives way; 0 for
+	// none, and always 0 on a row with no Agent badge.
+	titleFloor int
 }
 
 // headerStyle is the style of a header cell over a mono cell: muted, and in the mono face. A box is sized in em, and a span's em
@@ -202,7 +238,7 @@ func layoutHeader(cols listColumns) listRow {
 	if cols.ownerShown {
 		value = append(value, ui.Span{T: cellGap + "Owner", S: "muted"})
 	}
-	value = append(value, ui.Span{T: cellGap + "Updated", S: headerStyle})
+	value = append(value, ui.Span{T: cellGap + alignRight("Updated", updatedWidth), S: headerStyle})
 	return listRow{label: label, value: value}
 }
 
@@ -214,10 +250,11 @@ func cellText(shown bool, text string, width int) string {
 	return cellGap + cell(text, width)
 }
 
-// layoutRow measures a row once, by display width, against the list's width. The title has priority over the Agent badge, which
-// goes when the whole row is wider than the list; the Work attention word is never dropped, so a title that still does not fit
-// is cut instead. The list's width less the row's padding and the one cell of the Detail between label and value is all the
-// cells the row has.
+// layoutRow measures a row once, by display width, against the list's width. The title is never cut here: it is an element Tern
+// ellipsizes at its real width beside the flags (see cellBoxCSS). On a row too narrow for its flags the title shrinks to a floor of
+// its own (see titleFloorStep), then the Agent badge gives way (both in the style sheet); the Date badge shows compact before it goes, here, and
+// the Work attention word is never dropped. The list's width less the row's padding
+// and the one cell of the Detail between label and value is all the cells the row has.
 func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	label := []ui.Span{
 		{T: cell(p.id.T, cols.id), S: p.id.S},
@@ -249,41 +286,55 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	}
 	// room is in mono cells, the unit the boxes are sized in, but the title and flags are sans, whose letters run about 15% narrower
 	// than a mono cell (sansCells); measuring them in mono cells dropped a Date badge that Tern had room to draw.
+	// The Agent badge is left out: it gives way in the style sheet, at Tern's real width, and is no reason to compact the Date badge.
 	flagsWidth := func() int {
 		total := 0
-		for _, flag := range flags {
+		agentStart := btoi(dateFlag) // read on every call: the Date badge may have been dropped since
+		for i, flag := range flags {
+			if i >= agentStart && i < agentStart+p.agentFlags {
+				continue
+			}
 			total += sansCells(displayWidth(cellGap + flag.T))
 		}
 		return total
 	}
 	title, tip := p.title, ""
 	room -= displayWidth(cellGap)
-	// A row too wide for its flags gives way in this order: the Agent badge goes, then the title is cut (down to minFlaggedTitle
-	// cells) to keep the Date badge and the attention word; the Date badge shows in its compact form before it goes, and goes only
-	// when not even that much title fits beside it. The attention word is never dropped. With no flag after it the title is left
-	// whole: Tern ellipsizes a label that overflows, so a cut made here from the estimate above would only lose room that is there.
-	if p.agentFlags > 0 && len(flags) >= p.agentFlags+btoi(dateFlag) && sansCells(displayWidth(title))+flagsWidth() > room {
-		start := btoi(dateFlag)
-		flags = append(flags[:start:start], flags[start+p.agentFlags:]...)
-	}
+	// The title is never cut here: it is an element Tern ellipsizes at its real width beside the flags, and the Agent badge goes
+	// when even an empty title leaves it no room, both by the style sheet (see cellBoxCSS), where an estimate from the mono cells
+	// would cut far short. Only the Date badge is chosen here, as its compact form is other text: it shows compact before it goes,
+	// and goes only when not even that leaves minFlaggedTitle cells. The attention word is never dropped.
+	titleCells := sansCells(displayWidth(title))
 	keep := sansCells(min(displayWidth(title), minFlaggedTitle))
-	if dateFlag && keep > room-flagsWidth() && sansCells(displayWidth(title))+flagsWidth() > room {
+	if dateFlag && keep > room-flagsWidth() && titleCells+flagsWidth() > room {
 		full := flags[0].T
 		flags[0].T = compactDate(full)
 		if keep > room-flagsWidth() {
-			flags = flags[1:]
+			flags, dateFlag = flags[1:], false
 		} else if flags[0].T != full {
 			tip = full
 		}
 	}
-	if over := sansCells(displayWidth(title)) + flagsWidth() - room; over > 0 && len(flags) > 0 {
-		title = cut(title, max((room-flagsWidth())*sansPerCell/(sansPerCell-sansSavedPerCell), 1))
-	}
-	label = append(label, ui.Span{T: cellGap + title})
-	for _, flag := range flags {
+	label = append(label, ui.Span{T: cellGap + title, S: plainStyle})
+	var agentAt []int
+	for i, flag := range flags {
+		if i >= btoi(dateFlag) && i < btoi(dateFlag)+p.agentFlags {
+			agentAt = append(agentAt, len(label)+1)
+		}
 		label = append(label, ui.Span{T: cellGap + flag.T, S: flag.S})
 	}
-	return listRow{label: label, value: value, tip: tip}
+	// The title keeps the least of its own width, minTitleCells and what the row has room for beside the flags the style sheet never
+	// hides (the attention word, the Date badge), so the floor can neither open a gap before a short title's flags nor push the
+	// attention word out of a narrow row. Only the title's width is an overestimate (sansCells counts narrow letters wide, and a floor
+	// that is too high opens a gap, while one that is too low only lets the Agent badge give way a little later), so the margin of
+	// one bucket comes off that term alone. A very short title ("Fix bug") thus gets none: it is short enough that an ellipsis
+	// matters little.
+	floor := 0
+	if len(agentAt) > 0 {
+		floor = min(titleCells/titleFloorStep-1, min(sansCells(minTitleCells), room-flagsWidth())/titleFloorStep)
+		floor = max(min(floor, titleFloorBuckets), 0)
+	}
+	return listRow{label: label, value: value, tip: tip, agentAt: agentAt, titleFloor: floor}
 }
 
 // rightCells are the cells at a row's right end: the Date badge (empty while the column is hidden), Children, the owner when it

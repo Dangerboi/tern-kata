@@ -623,3 +623,29 @@ func TestFactsPanelWrapsItsColumns(t *testing.T) {
 		t.Errorf("facts panel props %v, want wrap", facts.P)
 	}
 }
+
+// The body does not sit against the facts panel, and the scrolled content has bottom padding above the footer.
+func TestDetailSpacesTheBodyFromTheFactsAndEndsWithRoom(t *testing.T) {
+	issue := alpha
+	issue.Body = "Some body text."
+	kids := detailNodes(t, issue)[view.DetailContentID].C
+	var ids []string
+	for _, c := range kids {
+		ids = append(ids, c.ID)
+	}
+	at := func(id string) int {
+		for i, got := range ids {
+			if got == view.DetailContentID+"."+id {
+				return i
+			}
+		}
+		t.Fatalf("no %q in %v", id, ids)
+		return -1
+	}
+	if p, g, b := at("properties"), at("gap-body"), at("body"); g != p+1 || b != g+1 {
+		t.Errorf("order %v, want a spacer between properties and body", ids)
+	}
+	if !strings.Contains(view.DocCSS, "tern-kata.detailcontent'] { padding-top: 8px; padding-right: 12px; padding-bottom: 16px; }") {
+		t.Error("DocCSS leaves no bottom room under the detail content")
+	}
+}
