@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
@@ -30,7 +31,9 @@ func TestConsoleBreakIsDroppedWhileTheGateIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(self, "-test.run=^TestConsoleBreakIsDroppedWhileTheGateIsHeld$")
-	cmd.Env = append(os.Environ(), gateChildEnv+"=1")
+	// The child leaves through os.Exit, which skips TestMain's cleanup of its temp dir.
+	tmp := t.TempDir()
+	cmd.Env = append(os.Environ(), gateChildEnv+"=1", "TMP="+tmp, "TEMP="+tmp)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
@@ -46,6 +49,9 @@ func gateChild() int {
 	gate := &handoffGate{ignored: paneInterrupt}
 	ctx, _, stop := withGatedSignals(context.Background(), gate, os.Interrupt)
 	defer stop()
+	seen := make(chan os.Signal, 4)
+	signal.Notify(seen, os.Interrupt)
+	defer signal.Stop(seen)
 	send := func() int {
 		if err := windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(os.Getpid())); err != nil {
 			os.Stderr.WriteString("GenerateConsoleCtrlEvent: " + err.Error() + "\n")
@@ -58,11 +64,18 @@ func gateChild() int {
 	if code := send(); code != 0 {
 		return code
 	}
+	// Wait for the event to arrive, so the drop is proven and not a race with delivery.
+	select {
+	case <-seen:
+	case <-time.After(10 * time.Second):
+		os.Stderr.WriteString("the first Ctrl+Break never reached the process\n")
+		return 1
+	}
 	select {
 	case <-ctx.Done():
 		os.Stderr.WriteString("Ctrl+Break during the hand-off stopped the Pane\n")
 		return 1
-	case <-time.After(time.Second):
+	case <-time.After(200 * time.Millisecond): // the gate's goroutine saw the same event; give it time to wrongly stop
 	}
 
 	release()
@@ -72,7 +85,7 @@ func gateChild() int {
 	select {
 	case <-ctx.Done():
 		return 0
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		os.Stderr.WriteString("Ctrl+Break after the hand-off did not stop the Pane\n")
 		return 1
 	}

@@ -360,7 +360,7 @@ func TestEditDraftDropsTheNewlineAnEditorAppends(t *testing.T) {
 	}
 }
 
-func TestEditInTerminalHoldsPaneGateOnlyWhileTheEditorRuns(t *testing.T) {
+func TestEditInTerminalHoldsPaneGateUntilThePaneHasReconnected(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake editors use sh")
 	}
@@ -379,7 +379,12 @@ func TestEditInTerminalHoldsPaneGateOnlyWhileTheEditorRuns(t *testing.T) {
 			t.Setenv("EDITOR", "x")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			term := newTerminal(ctx, stubSession{}, stubSurface{}, tc.resume, ttyRows{})
+			var atResume int32 = -1
+			resume := func(c context.Context) (paneSession, paneSurface, error) {
+				atResume = paneGate.held.Load()
+				return tc.resume(c)
+			}
+			term := newTerminal(ctx, stubSession{}, stubSurface{}, resume, ttyRows{})
 			if paneGate.held.Load() != 0 {
 				t.Fatal("gate held before the edit")
 			}
@@ -391,6 +396,9 @@ func TestEditInTerminalHoldsPaneGateOnlyWhileTheEditorRuns(t *testing.T) {
 			_, _ = editInTerminal(term, model.OpenDraftEditor{Text: "original"}, build) // the resume-failure case returns its error by design
 			if duringEditor != 1 {
 				t.Errorf("gate held %d times while the editor ran, want 1", duringEditor)
+			}
+			if atResume != 1 {
+				t.Errorf("gate held %d times while the Pane reconnected, want 1", atResume)
 			}
 			if got := paneGate.held.Load(); got != 0 {
 				t.Errorf("gate still held %d after editInTerminal returned", got)
