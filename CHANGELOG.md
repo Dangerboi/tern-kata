@@ -10,6 +10,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - `tern-kata --version --json` prints one line of JSON with the version, the kind of build (`release`, `go-install` or `development`) and whether `tern-kata update` replaces this build (`self_update`); plain `--version` is unchanged.
 
+#### Agents
+
+- An agent's row on the Agent card, the Issue's Agent line and a team's line say "on daemon home" or "waits for daemon home" when the agent or team was started on another daemon than the Pane is connected to ("the unnamed default daemon" for one that is no catalog entry).
+  - The Message card refuses such an agent, and a broadcast or the wrap-up sweep skips it and counts it.
+
 #### Tern window
 
 - A running kata Pane puts the requests held for your Inbox address on Tern's needs-you card and in its Notification Center, the worker's held and failed runs included. Issues that are only stuck, need a human or carry the needs-review label make no card (a request asking you for a review does), and neither do the requests the Pane raises for its own waiting agents, which Tern shows cards for itself.
@@ -23,6 +28,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - `KATA_AUTH_TOKEN` is never written into the command. A restored Pane keeps the token its environment holds only when that environment's `KATA_SERVER` is the server the Pane ran on; otherwise it shows its sign-in error until the token reaches it.
   - A Pane whose daemon cannot be written safely is not restored, and a restore it inherited is removed: `KATA_DSN` set, a `KATA_SERVER` with a user name or password, a control character in a value, or a command line too long for the restore record.
   - Switching daemons on the Daemons Page is not carried.
+
+#### Command line
+
+- `tern-kata agents` has a `DAEMON` column and lists, per daemon, what is kept for it: record removals, hand-offs, exit requests, request clears and branches.
+- `tern-kata message` and `tern-kata team` refuse an agent or team of another daemon with `it runs on daemon home; use --daemon home`, and take `--daemon <name>` to reach that daemon; when that daemon does not say which it is they ask you to try again.
 
 ### Changed
 
@@ -50,6 +60,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - It tries up to three more times with one notice, then shows the agent's earlier waiting request on the needs-you card again; before, the Issue showed on neither needs-you card.
   - Switching daemons stops the retries.
 - After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
+- An agent's kata records stay on the daemon it was started on: after you switch daemons, its clear, exit request, stop hand-off, record, team children, team end message and the clear of a request raised for it no longer go to the new daemon.
+  - What waits for the old daemon is kept in `agents.json` and retried until it lands, when a Pane is connected to that daemon again, also after a restart of the Pane: the removal of a stopped or gone agent's record, its exit request, a stopped agent's hand-off (also when you switched while the stop ran), the clear of a raised request you quit on another daemon with, and the Issue's branch when its daemon did not answer. A Pane claims an item while it runs it and another takes it over once that Pane is closed or after five minutes, so a hand-off may be written again after a claim expires; a Pane that closes midway loses nothing.
+  - A held hand-off is dropped when an agent works on its Issue again, and a held branch is written only while the Issue still holds the one it had, and not when a newer branch is held for the Issue. An exit request is kept only for an agent of another daemon (nothing is kept on one daemon), and goes when the Pane has decided it or the daemon says the Issue is not there. A held branch that the daemon answers with 401, 408 or 429 stays held; another 4xx drops it. Items kept for more than 30 days are dropped.
+  - While the Pane cannot read its daemon's identity, agents that have a daemon are held the same way and marked "daemon not known yet"; the Pane asks again at each refresh of its agents, after each load of the Project and at each version check, and runs what was kept once the identity is known; a Pane that stays on one daemon retries what is kept at each version check.
+  - A start that was under way when you switched is undone and named in the switch's Notice.
+  - A tern-kata older than this fix drops the daemon tags and the kept items when it rewrites `agents.json`.
 
 #### Issues and Pages
 

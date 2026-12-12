@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -122,7 +123,7 @@ func TestAShiftStartMakesTheIssueWorktreeAndStartsTheAgentInIt(t *testing.T) {
 	if err != nil || !strings.Contains(string(prompt), "# Your worktree") || !strings.Contains(string(prompt), section) {
 		t.Errorf("prompt %q, %v", prompt, err)
 	}
-	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || stored[0] != e {
+	if stored, err := ReadAgents(filepath.Join(dirs.State, AgentsFile)); err != nil || len(stored) != 1 || !reflect.DeepEqual(stored[0], e) {
 		t.Errorf("agents.json %+v, %v", stored, err)
 	}
 }
@@ -424,7 +425,7 @@ func TestAShiftStartWritesTheBranchOnTheIssueThroughTheMetadataPatch(t *testing.
 	}
 }
 
-func TestAWorkBranchThatCannotBeWrittenIsANoteNotARefusal(t *testing.T) {
+func TestAWorkBranchThatIsRefusedIsANoteNotARefusal(t *testing.T) {
 	f := branchFixture(t)
 	// No Project of this id: the metadata patch fails.
 	got := f.shiftStart(t, "", f.project.ID+1000)
@@ -432,7 +433,10 @@ func TestAWorkBranchThatCannotBeWrittenIsANoteNotARefusal(t *testing.T) {
 		t.Fatalf("the start was refused: %v", got.Err)
 	}
 	if !strings.Contains(got.Note, "cannot record its branch: ") || got.Entry.Branch == "" {
-		t.Errorf("note %q, entry %+v", got.Note, got.Entry)
+		t.Errorf("note %q, entry %+v, want the note: a 4xx is a refusal that retrying does not mend", got.Note, got.Entry)
+	}
+	if doc, err := readJSONDoc[agentsDoc](filepath.Join(f.state, AgentsFile)); err != nil || len(doc.Branches) != 0 {
+		t.Errorf("pending branches %+v (%v), want none held for a permanent refusal", doc.Branches, err)
 	}
 	if issue := (issueFixture{kata: f.kata}).issue(t, f.uid); issue.Metadata[model.WorkBranchKey] != nil {
 		t.Errorf("work.branch is %v", issue.Metadata[model.WorkBranchKey])

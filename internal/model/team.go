@@ -51,13 +51,13 @@ type TeamChild struct {
 type teamChildRecord TeamChild
 
 func (c *TeamChild) UnmarshalJSON(raw []byte) error {
-	extra, err := unmarshalKeepingExtra(raw, (*teamChildRecord)(c), teamChildFields())
+	extra, err := UnmarshalKeepingExtra(raw, (*teamChildRecord)(c), teamChildFields())
 	c.Extra = extra
 	return err
 }
 
 func (c TeamChild) MarshalJSON() ([]byte, error) {
-	return marshalWithExtra(teamChildRecord(c), c.Extra)
+	return MarshalWithExtra(teamChildRecord(c), c.Extra)
 }
 
 // ClaimExpired says the child was recorded without a block for TeamPendingMaxAge or longer without its start being renewed: a Pane
@@ -102,15 +102,25 @@ type Team struct {
 	// shared checkout) reads as false.
 	Worktree bool        `json:"worktree,omitempty"`
 	Children []TeamChild `json:"children"`
+	// DaemonUID and DaemonName are AgentEntry's: the daemon the team was started on, whose children and end message only that daemon
+	// takes. A Pane on another daemon leaves the team paused, waiting for it. "" in a record written before they were kept.
+	DaemonUID  string `json:"daemon_uid,omitempty"`
+	DaemonName string `json:"daemon_name,omitempty"`
 	// Extra holds the fields of the record this binary does not know, so that rewriting teams.json keeps what a newer Pane wrote.
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// jsonFieldNames are the JSON names the struct type t carries.
-func jsonFieldNames(t reflect.Type) map[string]bool {
+// JSONFieldNames are the JSON names the struct type t carries.
+func JSONFieldNames(t reflect.Type) map[string]bool {
 	known := make(map[string]bool, t.NumField())
 	for f := range t.Fields() {
-		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch {
+		case f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct:
+			for n := range JSONFieldNames(f.Type) {
+				known[n] = true
+			}
+		case name != "" && name != "-":
 			known[name] = true
 		}
 	}
@@ -118,13 +128,13 @@ func jsonFieldNames(t reflect.Type) map[string]bool {
 }
 
 var (
-	teamFields      = sync.OnceValue(func() map[string]bool { return jsonFieldNames(reflect.TypeFor[teamRecord]()) })
-	teamChildFields = sync.OnceValue(func() map[string]bool { return jsonFieldNames(reflect.TypeFor[teamChildRecord]()) })
+	teamFields      = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[teamRecord]()) })
+	teamChildFields = sync.OnceValue(func() map[string]bool { return JSONFieldNames(reflect.TypeFor[teamChildRecord]()) })
 )
 
-// unmarshalKeepingExtra decodes raw into record (a pointer to a struct type without JSON methods) and returns the fields of raw
+// UnmarshalKeepingExtra decodes raw into record (a pointer to a struct type without JSON methods) and returns the fields of raw
 // whose names are not in known.
-func unmarshalKeepingExtra(raw []byte, record any, known map[string]bool) (map[string]json.RawMessage, error) {
+func UnmarshalKeepingExtra(raw []byte, record any, known map[string]bool) (map[string]json.RawMessage, error) {
 	if err := json.Unmarshal(raw, record); err != nil {
 		return nil, err
 	}
@@ -144,8 +154,8 @@ func unmarshalKeepingExtra(raw []byte, record any, known map[string]bool) (map[s
 	return extra, nil
 }
 
-// marshalWithExtra encodes record and adds the extra fields whose names record does not write.
-func marshalWithExtra(record any, extra map[string]json.RawMessage) ([]byte, error) {
+// MarshalWithExtra encodes record and adds the extra fields whose names record does not write.
+func MarshalWithExtra(record any, extra map[string]json.RawMessage) ([]byte, error) {
 	raw, err := json.Marshal(record)
 	if err != nil || len(extra) == 0 {
 		return raw, err
@@ -166,12 +176,18 @@ func marshalWithExtra(record any, extra map[string]json.RawMessage) ([]byte, err
 type teamRecord Team
 
 func (t *Team) UnmarshalJSON(raw []byte) error {
-	extra, err := unmarshalKeepingExtra(raw, (*teamRecord)(t), teamFields())
+	extra, err := UnmarshalKeepingExtra(raw, (*teamRecord)(t), teamFields())
 	t.Extra = extra
 	return err
 }
 
-func (t Team) MarshalJSON() ([]byte, error) { return marshalWithExtra(teamRecord(t), t.Extra) }
+func (t Team) MarshalJSON() ([]byte, error) { return MarshalWithExtra(teamRecord(t), t.Extra) }
+
+// OnOtherDaemon says the team was started on a daemon other than the one whose instance uid is current.
+func (t Team) OnOtherDaemon(current string) bool { return OtherDaemon(t.DaemonUID, current) }
+
+// WaitsLine is the line a team of another daemon shows, "waits for daemon home".
+func (t Team) WaitsLine() string { return "waits for " + daemonWords(t.DaemonName) }
 
 func (t Team) Started(uid string) bool {
 	return slices.ContainsFunc(t.Children, func(c TeamChild) bool { return c.UID == uid })
@@ -190,6 +206,8 @@ func (m Model) TeamOn(uid string) (Team, bool) {
 // The fields besides Limit are StartAgent's. The gateway also refuses what only agent.toml and the Issue's children can tell:
 // a command that is not omp, an agent name too long for a teammate, no open child in the Issue's own Project.
 type StartTeam struct {
+	// Connection is the daemon connection the start was asked on (see StartAgent).
+	Connection                        int
 	Placement                         AgentPlacement
 	IssueUID, IssueRef, IssueTitle    string
 	ProjectID                         int64
@@ -208,6 +226,9 @@ type TeamStarted struct {
 	Entry     AgentEntry
 	Note      string
 	Err       error
+	// Connection and NotSent are StartAgent's.
+	Connection int
+	NotSent    bool
 }
 
 func (TeamStarted) msg() {}
@@ -217,6 +238,8 @@ func (TeamStarted) msg() {}
 // listed as exited; the entries come from agents.json as it stands. Workspace reaches the daemon, BoundProjectID is the Project
 // of the Pane's Binding (0 when unbound), whose children start in the Pane's workspace.
 type DriveTeams struct {
+	// Connection is the daemon connection the drive was asked on (see StartAgent).
+	Connection     int
 	Workspace      string
 	PaneBlock      string
 	Actor          string
@@ -235,6 +258,12 @@ type TeamsDriven struct {
 	Failures []string
 	Note     string
 	Err      error
+	// Refused says what a drive the Gateway did not send was for, in the words a Notice follows "was not sent" with ("the end message
+	// of team demo#ab12"); "" for any other.
+	Refused string
+	// Connection and NotSent are StartAgent's.
+	Connection int
+	NotSent    bool
 }
 
 func (TeamsDriven) msg() {}
@@ -256,7 +285,7 @@ func driveTeams(m Model, probe bool) (Model, []Cmd) {
 		return m, nil
 	}
 	m.teamDrive.inFlight = true
-	cmd := DriveTeams{Workspace: m.Workspace, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
+	cmd := DriveTeams{Connection: m.Connection, Workspace: m.Workspace, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
 	if m.Bound {
 		cmd.BoundProjectID = m.Project.ID
 	}

@@ -236,9 +236,21 @@ func init() {
 	})
 	local((*Gateway).openRunSession)
 
-	local((*Gateway).startAgent)
-	local((*Gateway).startTeam)
-	local((*Gateway).driveTeams)
+	// An agent or team belongs to the daemon it is started on, and what a start writes (its record, its branch) goes there: a start asked
+	// on a connection the Pane has left is refused, rolled back when it had started.
+	write(func(g *Gateway, ctx context.Context, cmd model.StartAgent) model.Msg { return g.startAgent(ctx, cmd) })
+	write(func(g *Gateway, ctx context.Context, cmd model.StartTeam) model.Msg { return g.startTeam(ctx, cmd) })
+	write(func(g *Gateway, ctx context.Context, cmd model.DriveTeams) model.Msg { return g.driveTeams(ctx, cmd) })
+	write((*Gateway).reconcileAgentsOnSwitch)
+	write(func(g *Gateway, ctx context.Context, cmd model.ReadDaemonUID) model.Msg {
+		uid, _, err := g.daemonOf(ctx, cmd.Workspace)
+		if err != nil {
+			return model.DaemonUIDRead{}
+		}
+		return model.DaemonUIDRead{UID: uid}
+	})
+	local((*Gateway).holdAgentClears)
+	local((*Gateway).confirmExits)
 	local(withoutCtx((*Gateway).setTeamPaused))
 	local((*Gateway).refreshAgents)
 	local((*Gateway).readAgentSessions)
@@ -665,10 +677,11 @@ func init() {
 			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, Err: err}
 		})
 
-	daemonCall(
+	// A read of an agent's Issue goes to the daemon the Pane asked it on: after a switch it is refused, not answered by another daemon.
+	writeCall(
 		(*Client).ReadAgentIssue,
 		func(cmd model.ReadAgentIssue, err error) model.Msg {
-			return model.AgentIssueRead{UID: cmd.UID, Err: err}
+			return model.AgentIssueRead{UID: cmd.UID, Err: err, Gone: gone(err)}
 		})
 
 	daemonCall(
@@ -706,7 +719,7 @@ func init() {
 		func(_ model.LoadRemoteAgents, err error) model.Msg { return model.RemoteAgentsLoaded{Err: err} })
 
 	// An exited agent's record goes beside its address: nobody reads either again.
-	local(func(g *Gateway, ctx context.Context, cmd model.ClearAgentAddress) model.Msg {
+	write(func(g *Gateway, ctx context.Context, cmd model.ClearAgentAddress) model.Msg {
 		cleared := model.AgentAddressCleared{UID: cmd.UID, Block: cmd.Block}
 		return answer(g, ctx, cmd.Workspace, func(err error) model.Msg { cleared.Err = err; return cleared },
 			func(ctx context.Context, c *Client) (model.AgentAddressCleared, error) {

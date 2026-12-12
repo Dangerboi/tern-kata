@@ -200,7 +200,7 @@ func startTeam(m Model) (Model, []Cmd) {
 		m = m.fail(notice)
 		return m, nil
 	}
-	cmd := StartTeam{Placement: d.Where, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
+	cmd := StartTeam{Connection: m.Connection, Placement: d.Where, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
 		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor(), Limit: d.Limit, Worktree: d.Worktree}
 	cmd.Workspace = m.issueWorkspace(*issue)
 	m = m.say(Progress("Starting", "a team on "+issue.QualifiedID))

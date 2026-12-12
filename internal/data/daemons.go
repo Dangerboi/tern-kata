@@ -118,12 +118,74 @@ func (c *Client) describe(ctx context.Context) model.Daemon {
 	}
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
-	if instance, err := c.InstanceWithResponse(ctx); err == nil {
+	instance, err := c.InstanceWithResponse(ctx)
+	if err != nil {
+		// A read that failed is remembered (the window of instanceUID starts at its first caller), so the Gateway does not ask again at
+		// once and read what the Pane did not.
+		c.instanceMu.Lock()
+		c.instanceReadFailed = true
+		c.instanceMu.Unlock()
+	} else {
+		c.noteInstance(instance.JSON200.InstanceUID)
 		if actor := instance.JSON200.Auth.Actor; actor != nil {
 			daemon.Account = strings.TrimSpace(*actor)
 		}
 	}
+	daemon.UID = c.knownInstance()
 	return daemon
+}
+
+// noteInstance keeps the instance uid a read answered.
+func (c *Client) noteInstance(uid string) {
+	if uid = strings.TrimSpace(uid); uid != "" {
+		c.instanceMu.Lock()
+		c.instanceFailedAt, c.instanceReadFailed = time.Time{}, false
+		c.instance = uid
+		c.instanceMu.Unlock()
+	}
+}
+
+func (c *Client) knownInstance() string {
+	c.instanceMu.Lock()
+	defer c.instanceMu.Unlock()
+	return c.instance
+}
+
+// instanceRetryAfter is how long after a failed instance read the next caller waits before it asks again.
+const instanceRetryAfter = 10 * time.Second
+
+// instanceUID is the daemon's kata instance uid: the one a read answered (describe's, usually), else one read now. A daemon that does not
+// answer leaves it empty, which the callers treat as unknown; the failure is remembered for instanceRetryAfter (counted by now), so
+// callers in that time ask nothing and get the same answer.
+func (c *Client) instanceUID(ctx context.Context, now time.Time) string {
+	if uid := c.knownInstance(); uid != "" {
+		return uid
+	}
+	c.instanceMu.Lock()
+	if c.instanceReadFailed {
+		c.instanceReadFailed, c.instanceFailedAt = false, now
+	}
+	failedAt := c.instanceFailedAt
+	c.instanceMu.Unlock()
+	if !failedAt.IsZero() && now.Sub(failedAt) < instanceRetryAfter {
+		return ""
+	}
+	deadline := c.deadline
+	if deadline == 0 {
+		deadline = connectDeadline
+	}
+	ctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	if instance, err := c.InstanceWithResponse(ctx); err == nil {
+		c.noteInstance(instance.JSON200.InstanceUID)
+	}
+	uid := c.knownInstance()
+	if uid == "" {
+		c.instanceMu.Lock()
+		c.instanceFailedAt = now
+		c.instanceMu.Unlock()
+	}
+	return uid
 }
 
 // saveDaemon writes an entry to kata's config.toml. It needs no daemon: the file is the client's own.

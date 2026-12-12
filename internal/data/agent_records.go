@@ -158,7 +158,7 @@ func (c *Client) readMetadata(ctx context.Context, projectID int64, uid string) 
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, daemonError(err)
+		return nil, false, withStatus(err)
 	}
 	var body struct {
 		Issue struct {
@@ -199,7 +199,7 @@ func (c *Client) patchRecords(ctx context.Context, projectID int64, uid, actor s
 	}
 	_, err := c.PatchIssueMetadataWithResponse(ctx, &g.PatchIssueMetadataRequestOptions{
 		PathParams: &g.PatchIssueMetadataPath{ProjectID: projectID, Ref: uid}, Body: &body})
-	return daemonError(err)
+	return withStatus(err)
 }
 
 // ForgetAgentRecord removes the record of an agent on another host, whichever host id it carries, and the message left at its
@@ -298,21 +298,42 @@ func (c *Client) dropAgentRecords(ctx context.Context, projectID int64, uid, hos
 
 // removeAgentRecordsOf removes the record of each entry from its Issue, clearing first what is left at its Agent address, nobody
 // reading it again; an entry that does not name its Project cannot be found there. A failure leaves the record for the next
-// reconcile, which removes any record of this host with no entry, so nothing is returned: it never undoes what removed the entry.
-func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.AgentEntry) {
+// reconcile, which removes any record of this host with no entry. The removal of an agent of another daemon, or of one tagged while the
+// Pane cannot tell its daemon, is kept in agents.json until the Pane is on that daemon (holdRemovals); the error is that keeping failing, the
+// only way a removal is lost.
+func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.AgentEntry) error {
 	entries = slices.DeleteFunc(slices.Clone(entries), func(e model.AgentEntry) bool { return e.ProjectID == 0 || e.IssueUID == "" })
 	if len(entries) == 0 {
-		return
+		return nil
 	}
 	hostID, err := g.thisHostID()
 	if err != nil {
-		return
+		return nil //nolint:nilerr // without a host id no record is this host's: the reconcile finds them, as before
 	}
+	// An agent of another daemon keeps its record there: the removal is held until the Pane is on that daemon again. The connection the
+	// daemon was read on is the one the removals are sent on, so a switch between the read and a removal holds that one too.
+	ctx = g.pinned(ctx)
+	current, _, err := g.daemonOf(ctx, g.workspace)
+	var held []model.PendingRemoval
+	// The exit request of an agent that has a daemon is kept by the write that dropped the entry (dropEntries), not here.
 	for _, e := range entries {
-		_ = g.withDaemon(ctx, g.workspace, func(c *Client) error {
+		if err != nil {
+			if e.DaemonUID != "" {
+				held = append(held, pendingOf(e))
+			}
+			continue
+		}
+		if e.OnOtherDaemon(current) {
+			held = append(held, pendingOf(e))
+			continue
+		}
+		if notSent(g.withDaemon(ctx, g.workspace, func(c *Client) error {
 			return c.removeHostRecord(ctx, e.ProjectID, e.IssueUID, hostID, e.Block)
-		})
+		})) && e.DaemonUID != "" {
+			held = append(held, pendingOf(e))
+		}
 	}
+	return g.holdRemovals(held)
 }
 
 func (g *Gateway) removeAgentRecordOf(ctx context.Context, c *Client, projectID int64, uid, block string) error {
@@ -430,8 +451,10 @@ func (c *Client) listIssueRecords(ctx context.Context, workspace string, entries
 // syncAgentRecords is the Pane's reconcile of its records with agents.json (read again after the slow listing of records, so an
 // agent started meanwhile keeps its record): a mapped agent whose record is missing or differs gets one (written, unless another host id's record holds its Address, which is kept on the entry), and a record carrying
 // this host id with no entry, or whose agent exited, goes. An agent whose state says it exited is not published again: its record went with its address.
-// Records of other host ids are never touched.
-func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs agentDirs, file string) error {
+// Records of other host ids are never touched. Only the agents started on daemon (the instance uid of the daemon the Pane is on, "" when
+// it has none) are published or read; the agents of another daemon count as mapped, so their records are not dropped, and are left for
+// that daemon. alive, when not nil, is the set of blocks Tern lists: an agent whose block is not in it is not published.
+func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs agentDirs, file, daemon string, alive map[string]bool) error {
 	host, err := g.hostOf(dirs)
 	if err != nil {
 		return err
@@ -447,7 +470,7 @@ func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs a
 		if err != nil {
 			return err
 		}
-		issues, err := c.listIssueRecords(ctx, workspace, listed)
+		issues, err := c.listIssueRecords(ctx, workspace, slices.DeleteFunc(slices.Clone(listed), func(e model.AgentEntry) bool { return e.OnOtherDaemon(daemon) }))
 		if err != nil {
 			return err
 		}
@@ -457,18 +480,27 @@ func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs a
 			return err
 		}
 		mapped := map[string]model.AgentEntry{}
+		// The records of another daemon's agents, mapped or waiting for removal, are not this daemon's to drop: a replica shares the
+		// Issue and so shows them.
+		foreign := map[string]bool{}
 		for _, e := range fresh {
 			mapped[e.Block] = e
+			foreign[e.Block] = e.OnOtherDaemon(daemon)
+		}
+		if removals, _, err := ReadPending(file); err == nil {
+			for _, p := range removals {
+				foreign[p.Block] = foreign[p.Block] || model.OtherDaemon(p.DaemonUID, daemon)
+			}
 		}
 		for uid, issue := range issues {
 			errs = append(errs, c.dropAgentRecords(ctx, issue.projectID, uid, host.ID, issue.records, func(key string, _ *model.AgentRecord) bool {
 				_, block, _ := model.ParseAgentRecordKey(key)
 				_, held := mapped[block]
-				return !held || exited[block]
+				return !foreign[block] && (!held || exited[block])
 			}))
 		}
 		for _, e := range fresh {
-			if e.ProjectID == 0 || e.IssueUID == "" || exited[e.Block] {
+			if e.ProjectID == 0 || e.IssueUID == "" || exited[e.Block] || e.OnOtherDaemon(daemon) || alive != nil && !alive[e.Block] {
 				continue
 			}
 			usedBy, skip, err := c.publishListed(ctx, host, e, issues[e.IssueUID])

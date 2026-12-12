@@ -1,5 +1,7 @@
 package model
 
+import "slices"
+
 // The Agent card opens when `w` is pressed on an Issue: it lists the Issue's agents, goes to one, sends one to the background, or
 // starts a new agent in a split, a tab or the background.
 
@@ -187,7 +189,11 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		m.AgentCard.Stopping = ""
 		if binding.Action == AgentCardStopConfirm {
 			m.AgentCard = AgentCardState{}
-			return m, []Cmd{StopAgent{Block: block}}
+			hold := false
+			if i := slices.IndexFunc(m.AgentMapping, func(e AgentEntry) bool { return e.Block == block }); i >= 0 {
+				hold = m.onOtherDaemon(m.AgentMapping[i])
+			}
+			return m, []Cmd{StopAgent{Connection: m.Connection, Block: block, HoldHandOff: hold}}
 		}
 		return m, nil
 	}

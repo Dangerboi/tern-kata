@@ -22,11 +22,18 @@ func agentBadge(m model.Model, uid, key string) (tern.Element, bool) {
 	state := agentBadgeElement(badge, key)
 	state.Text = badge.Word
 	unread, hasUnread := agentUnreadElement(badge, "agent-unread")
-	if !hasUnread {
+	if !hasUnread && badge.Daemon == "" {
 		return state, true
 	}
 	state.Key = "agent"
-	return ui.Row{Common: ui.Common{Key: key}, Gap: ui.GapSM, Children: ui.Nodes(state, unread)}, true
+	children := ui.Nodes(state)
+	if hasUnread {
+		children = append(children, unread)
+	}
+	if badge.Daemon != "" {
+		children = append(children, toneText("agent-daemon", ui.ToneMuted, badge.Daemon))
+	}
+	return ui.Row{Common: ui.Common{Key: key}, Gap: ui.GapSM, Children: children}, true
 }
 
 // agentBadgeElement is the badge of an Issue's agents with its row/card words ("agent working"), keyed "agent" in a Board card;

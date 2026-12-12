@@ -16,6 +16,13 @@ const gitUserNameKey = "git config user.name"
 
 type LaunchPlan struct {
 	IssueRef string
+	// DaemonUID is the instance uid of the daemon `agents`, `message` and `team` reach, which the subcommand reads before it runs;
+	// "" when unknown, which counts as every agent's and team's daemon.
+	DaemonUID string
+	// Daemon is `--daemon NAME` of `message` and `team`: the catalog daemon they reach instead of the default one.
+	Daemon string
+	// Pending is what agents.json keeps for daemons, which `agents` lists per daemon.
+	Pending model.PendingWrites
 	// StartPage is the Page or Collection the Pane opens on (model.Start.Page); only a serve client sets it.
 	StartPage string
 	Actor     string
@@ -573,8 +580,8 @@ Usage:
   tern-kata worker report --status succeeded|failed|needs-human --summary <text|->
   tern-kata update [--force] [--pause]
   tern-kata agents [--issue <ref>]
-  tern-kata team <ref>
-  tern-kata message <address|ref> -m <text> [--re <comment>] [--as <actor>]
+  tern-kata team <ref> [--daemon <name>]
+  tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
   tern-kata agent {agent}
   tern-kata completion bash|zsh|fish
   tern-kata --version [--json]
@@ -708,14 +715,17 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 state (the agent's own, starting, queued, ran: closed, ran:
                                 exited with the Issue open, skipped: other Project, not ready)
                                 and Agent address. <ref> takes the forms agents --issue does.
+                                A team started on another daemon is refused: --daemon <name>
+                                reaches the daemon (a catalog name) it runs on.
                                 No team on the Issue: says so, exit status 1
-  message <address|ref> -m <text> [--re <comment>]
+  message <address|ref> -m <text> [--re <comment>] [--daemon <name>]
                                 write a message to the agent at that Agent address, or to every
                                 agent that can receive one on that Issue, as the --as actor
                                 (else, inside an agent, the actor of its own address; else
                                 KATA_AUTHOR) and, inside an agent, with its KATA_TEAMMATE
                                 on it: the receiving agent is told it is from a peer, not the
-                                person's instruction. --re names the comment (c:<handle>) the message
+                                person's instruction. An agent started on another daemon is
+                                refused; --daemon <name> reaches that daemon. --re names the comment (c:<handle>) the message
                                 asks the agent to answer: its reply to that comment with
                                 kata comment --reply settles the request. An address that holds a message its agent
                                 has not cleared is not written over: that agent is named and

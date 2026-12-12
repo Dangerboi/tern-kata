@@ -130,7 +130,15 @@ func versionsChecked(m Model, msg VersionsChecked) (Model, []Cmd) {
 	if msg.Daemon != "" && msg.Connection == m.Connection && m.Daemon.Kind != "" {
 		m.Daemon.Version = msg.Daemon
 	}
-	return m, []Cmd{askVersions(&m, VersionCheckEvery)}
+	m, asked := askDaemonUID(m)
+	cmds := append([]Cmd{askVersions(&m, VersionCheckEvery)}, asked...)
+	// What is kept for the daemon is retried at each check, so a Pane that stays on one daemon sees it land.
+	if m.Daemon.UID != "" && m.Daemon.Kind != "" && m.PaneBlock != "" {
+		held := m.reconcile().(ReconcileAgents)
+		held.HeldOnly = true
+		cmds = append(cmds, held)
+	}
+	return m, cmds
 }
 
 // noticeKeyPrefix keys a notice's Menu entry, followed by its VersionNoticeKind.

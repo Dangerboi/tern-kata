@@ -51,7 +51,7 @@ func (c *Client) readProject(ctx context.Context, workspace string, missingOK bo
 			project = translateProject(response.JSON200.Project)
 		}
 	}
-	return model.ProjectLoaded{Project: project, Daemon: model.Daemon{Name: c.name, Kind: c.kind, Version: c.daemonVersion()}}, nil
+	return model.ProjectLoaded{Project: project, Daemon: model.Daemon{Name: c.name, Kind: c.kind, Version: c.daemonVersion(), UID: c.knownInstance()}}, nil
 }
 
 // notInitializedError is daemonError, except that a project_not_initialized failure names the Project or the alias kata gives

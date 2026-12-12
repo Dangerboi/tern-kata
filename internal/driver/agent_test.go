@@ -106,7 +106,7 @@ func TestTheStartAndItsResultsReachTheModel(t *testing.T) {
 	s := agentPanes(t, agentIssue("t1"))["list"]
 	entry := model.AgentEntry{IssueUID: "t1", IssueRef: "work#t1", Block: "31"}
 	got := step(t, s, model.AgentStarted{Placement: model.AgentTab, IssueRef: "work#t1", Entry: entry})
-	if len(got.State.Model.AgentMapping) != 1 || got.State.Model.AgentMapping[0] != entry || got.State.Model.Notice != "Started an agent on #t1 in a new tab." {
+	if len(got.State.Model.AgentMapping) != 1 || !reflect.DeepEqual(got.State.Model.AgentMapping[0], entry) || got.State.Model.Notice != "Started an agent on #t1 in a new tab." {
 		t.Fatalf("agents %+v, notice %q", got.State.Model.AgentMapping, got.State.Model.Notice)
 	}
 	background := step(t, s, model.AgentStarted{Placement: model.AgentBackground, IssueRef: "work#t1", Entry: entry})
@@ -124,7 +124,7 @@ func TestTheStartAndItsResultsReachTheModel(t *testing.T) {
 		t.Fatalf("pruned agents %+v", pruned.State.Model.AgentMapping)
 	}
 	kept := step(t, s, model.AgentsPruned{Agents: []model.AgentEntry{entry}, Err: errString("tern ls failed")})
-	if len(kept.State.Model.AgentMapping) != 1 || kept.State.Model.AgentMapping[0] != entry {
+	if len(kept.State.Model.AgentMapping) != 1 || !reflect.DeepEqual(kept.State.Model.AgentMapping[0], entry) {
 		t.Fatalf("agents after a failed tern ls %+v, want the file's entry", kept.State.Model.AgentMapping)
 	}
 	if started := step(t, driver.State{}, model.Start{Workspace: "/repo"}); !hasPrune(started.Cmds) {

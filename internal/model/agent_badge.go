@@ -130,6 +130,8 @@ type AgentBadge struct {
 	Block      string
 	// Unread says some agent of the Issue has a message the Issue's metadata still holds; the view draws it as a second badge.
 	Unread bool
+	// Daemon is "on daemon home" when the agent the badge names was started on another daemon than the Pane's; "" otherwise.
+	Daemon string
 }
 
 // ChooseAgent is the agent a badge names: the most pressing state (waiting, working, idle, exited, none), the newest start on a tie.
@@ -150,7 +152,12 @@ func ChooseAgent(agents []IssueAgent) (IssueAgent, bool) {
 // AgentBadgeFor is the Agent badge of an Issue: the chosen agent's state, plus " · N" for N > 1 mapped agents. ok is false
 // when no agent is mapped to the Issue; a closed Issue keeps its badge.
 func (m Model) AgentBadgeFor(issueUID string) (AgentBadge, bool) {
-	return badgeOf(m.IssueAgents(issueUID), m.RemoteAgents(issueUID))
+	agents := m.IssueAgents(issueUID)
+	badge, ok := badgeOf(agents, m.RemoteAgents(issueUID))
+	if best, local := ChooseAgent(agents); ok && local {
+		badge.Daemon = m.AgentDaemonLine(best.AgentEntry)
+	}
+	return badge, ok
 }
 
 // badgeOf is the badge of an Issue's local and remote agents: the state word comes from the local ones, the count includes the
@@ -337,6 +344,9 @@ func agentsRefreshed(m Model, msg AgentsRefreshed) (Model, []Cmd) {
 	}
 	m.Agents.inFlight = false
 	m, raised := raiseAgentAttention(m, false)
+	var asked []Cmd
+	m, asked = askDaemonUID(m)
+	raised = append(raised, asked...)
 	m, raised = askWorktreeAfterLeft(m, left, raised)
 	if freed {
 		var driven []Cmd

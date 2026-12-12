@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -14,8 +16,8 @@ import (
 
 const (
 	agentsUsage  = "usage: tern-kata agents [--issue <ref>]"
-	messageUsage = "usage: tern-kata message <address|ref> -m <text> [--re <comment>] [--as <actor>]"
-	teamUsage    = "usage: tern-kata team <ref>"
+	messageUsage = "usage: tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]"
+	teamUsage    = "usage: tern-kata team <ref> [--daemon <name>]"
 )
 
 // agentsFlags is the flag table of `agents`; only its parser reads it (completion names --issue by hand).
@@ -44,10 +46,17 @@ func planAgents(args []string, lookup func(string) (string, bool)) (LaunchPlan, 
 func planTeam(args []string) (LaunchPlan, error) {
 	plan := LaunchPlan{Subcommand: "team"}
 	flagsEnded := false
-	for _, arg := range args[1:] {
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
 		switch {
 		case !flagsEnded && arg == "--":
 			flagsEnded = true
+		case !flagsEnded && (arg == "--daemon" || strings.HasPrefix(arg, "--daemon=")):
+			value, err := parseFlagValue(args, &i, "--daemon", "a daemon catalog name", false)
+			if err != nil {
+				return LaunchPlan{}, fmt.Errorf("team: %w; %s", err, teamUsage)
+			}
+			plan.Daemon = value
 		case !flagsEnded && strings.HasPrefix(arg, "--"):
 			return LaunchPlan{}, fmt.Errorf("team: unknown flag %s", arg)
 		case plan.TargetRef != "":
@@ -86,6 +95,12 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 				return LaunchPlan{}, fmt.Errorf("message: --re given twice; %s", messageUsage)
 			}
 			plan.MessageRe = value
+		case arg == "--daemon" || strings.HasPrefix(arg, "--daemon="):
+			value, err := parseFlagValue(args, &i, "--daemon", "a daemon catalog name", false)
+			if err != nil {
+				return LaunchPlan{}, fmt.Errorf("message: %w; %s", err, messageUsage)
+			}
+			plan.Daemon = value
 		case arg == "-m":
 			if i+1 >= len(args) {
 				return LaunchPlan{}, fmt.Errorf("message: -m needs the text; %s", messageUsage)
@@ -142,17 +157,22 @@ func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, se
 		}
 	} else {
 		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(table, "ISSUE\tAGENT\tHOST\tSTATE\tADDRESS\tBRANCH")
+		fmt.Fprintln(table, "ISSUE\tAGENT\tHOST\tDAEMON\tSTATE\tADDRESS\tBRANCH")
 		for _, a := range rows {
-			host := ""
+			host, daemon := "", ""
 			if a.Remote() {
 				host = hostName(a)
+			} else if a.DaemonUID != "" {
+				daemon = model.DaemonLabel(a.DaemonName)
 			}
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(string(a.State)), dash(a.Address), dash(a.Branch))
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(daemon), dash(string(a.State)), dash(a.Address), dash(a.Branch))
 		}
 		if err := table.Flush(); err != nil {
 			return err
 		}
+	}
+	if err := printPending(out, plan); err != nil {
+		return err
 	}
 	switch {
 	case errors.Is(remote.Err, model.ErrNoRemoteScope):
@@ -160,6 +180,54 @@ func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, se
 		return err
 	case remote.Err != nil:
 		return subcommandError{fmt.Errorf("agents on other hosts are not listed: %w", remote.Err)}
+	}
+	return nil
+}
+
+// printPending says, per daemon, what is kept for it (see model.PendingRemoval and the kinds beside it): what a Pane does when it is next
+// connected to that daemon. It prints nothing when none waits, and names only the kinds that do.
+func printPending(out io.Writer, plan LaunchPlan) error {
+	type waiting struct {
+		label                                       string
+		removals, handOffs, exits, clears, branches int
+	}
+	byDaemon := map[string]*waiting{}
+	note := func(uid, name string) *waiting {
+		if byDaemon[uid] == nil {
+			byDaemon[uid] = &waiting{label: model.DaemonLabel(name)}
+		}
+		return byDaemon[uid]
+	}
+	p := plan.Pending
+	for _, x := range p.Removals {
+		note(x.DaemonUID, x.DaemonName).removals++
+	}
+	for _, x := range p.HandOffs {
+		note(x.DaemonUID, x.DaemonName).handOffs++
+	}
+	for _, x := range p.Exits {
+		note(x.Entry.DaemonUID, x.Entry.DaemonName).exits++
+	}
+	for _, x := range p.Clears {
+		note(x.DaemonUID, x.DaemonName).clears++
+	}
+	for _, x := range p.Branches {
+		note(x.DaemonUID, x.DaemonName).branches++
+	}
+	rows := slices.SortedFunc(maps.Values(byDaemon), func(a, b *waiting) int { return strings.Compare(a.label, b.label) })
+	for _, w := range rows {
+		var parts []string
+		for _, k := range []struct {
+			n         int
+			one, many string
+		}{{w.removals, "agent record removal", ""}, {w.handOffs, "hand-off", ""}, {w.exits, "exit request", ""}, {w.clears, "request clear", ""}, {w.branches, "branch", "branches"}} {
+			if k.n > 0 {
+				parts = append(parts, model.Count(k.n, k.one, k.many))
+			}
+		}
+		if _, err := fmt.Fprintf(out, "Waiting for %s: %s.\n", w.label, strings.Join(parts, ", ")); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -173,12 +241,24 @@ func runTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []mo
 	if !found {
 		return subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
 	}
+	if t.OnOtherDaemon(plan.DaemonUID) {
+		return subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, daemonRefusal(plan, t.DaemonName))}
+	}
 	loaded := send(model.LoadTeamKids{Workspace: workspace, ProjectID: t.ProjectID, ParentUID: t.ParentUID}).(model.TeamKidsLoaded)
 	if loaded.Err != nil {
 		return subcommandError{fmt.Errorf("cannot read the children of %s: %w", t.ParentRef, loaded.Err)}
 	}
 	_, err = io.WriteString(out, model.TeamReport(t, model.TeamRows(t, entries, states, loaded.Kids, now)))
 	return err
+}
+
+// daemonRefusal is why `message` and `team` do not reach an agent or team started on the daemon called name: it is another one than the
+// daemon the command reaches, or, when that daemon did not say which it is, they cannot tell yet.
+func daemonRefusal(plan LaunchPlan, name string) string {
+	if plan.DaemonUID == "" {
+		return fmt.Sprintf("cannot tell which daemon %s is: it did not answer; try again", cmp.Or(plan.Daemon, "this one"))
+	}
+	return model.OtherDaemonRefusal(name)
 }
 
 func dash(s string) string {
@@ -212,6 +292,13 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 	auth := daemonVerified(workspace, send)
 	missed := 0
 	for _, a := range targets {
+		if !a.Remote() && a.OnOtherDaemon(plan.DaemonUID) {
+			missed++
+			if _, err := fmt.Fprintf(out, "Cannot message %s on %s: %s\n", cmp.Or(a.Address, "the agent"), a.IssueRef, daemonRefusal(plan, a.DaemonName)); err != nil {
+				return err
+			}
+			continue
+		}
 		line, written := writeSlot(plan, workspace, a, text, auth, send)
 		if !written {
 			missed++

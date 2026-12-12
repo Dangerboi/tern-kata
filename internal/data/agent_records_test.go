@@ -357,7 +357,7 @@ func TestAReconcileKeepsTheRecordOfAnAgentAddedToTheMappingMeanwhile(t *testing.
 	// The entry is in agents.json when the reconcile looks, though a Pane read the file before it was written.
 	seedAgent(t, worker.Dirs{Config: f.state, State: f.state}, model.AgentEntry{IssueUID: f.uid, IssueRef: "demo#ab12", ProjectID: f.project.ID, Block: "55", PaneBlock: "7", Teammate: "omp",
 		Address: "dana/omp-55", Actor: "dana", StartedAt: time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)})
-	if err := f.gateway.syncAgentRecords(context.Background(), f.work, agentDirs{config: f.state, state: f.state}, filepath.Join(f.state, AgentsFile)); err != nil {
+	if err := f.gateway.syncAgentRecords(context.Background(), f.work, agentDirs{config: f.state, state: f.state}, filepath.Join(f.state, AgentsFile), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := blocksOf(f.records(t)); !slices.Equal(got, []string{hostID + "/55"}) {
@@ -621,7 +621,7 @@ func TestAReconcileSkipsAnIssueKataNoLongerHas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.gateway.syncAgentRecords(context.Background(), f.work, agentDirs{config: f.state, state: f.state}, filepath.Join(f.state, AgentsFile)); err != nil {
+	if err := f.gateway.syncAgentRecords(context.Background(), f.work, agentDirs{config: f.state, state: f.state}, filepath.Join(f.state, AgentsFile), "", nil); err != nil {
 		t.Fatalf("reconcile: %v, want no error for a gone Issue", err)
 	}
 }
@@ -658,7 +658,7 @@ func TestAReconcileClearsTheMessageAtTheAddressOfARecordWithNoEntry(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.gateway.syncAgentRecords(context.Background(), f.work, agentDirs{config: f.state, state: f.state}, filepath.Join(f.state, AgentsFile)); err != nil {
+	if err := f.gateway.syncAgentRecords(context.Background(), f.work, agentDirs{config: f.state, state: f.state}, filepath.Join(f.state, AgentsFile), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	metadata := issueFixture{kata: f.kata}.issue(t, f.uid).Metadata

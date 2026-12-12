@@ -26,6 +26,16 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		gateway.Run(ctx, cmd, results)
 		return <-results
 	}
+	if plan.Subcommand == "team" || plan.Subcommand == "message" {
+		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
+		if plan.Daemon != "" {
+			switched := send(model.SwitchDaemon{Workspace: workspace, Name: plan.Daemon}).(model.DaemonSwitched)
+			if switched.Err != nil {
+				return subcommandError{fmt.Errorf("daemon %q: %w", plan.Daemon, switched.Err)}
+			}
+		}
+		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+	}
 	if plan.Subcommand == "team" {
 		return runTeam(plan, workspace, gateway.ReadTeamFiles, time.Now(), send, out)
 	}
@@ -35,6 +45,7 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 			return subcommandError{err}
 		}
 		if plan.Subcommand == "agents" {
+			plan.Pending, _ = gateway.ReadPendingWrites()
 			return runAgents(plan, workspace, running, send, out)
 		}
 		return runMessage(plan, workspace, running, send, out)

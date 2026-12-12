@@ -138,7 +138,7 @@ func TestAgentsListsTheRunningOnesAndCutsToAnIssue(t *testing.T) {
 	if err := runAgents(LaunchPlan{TargetRef: "aa11"}, "/w", list, (&sender{}).send, &one); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"demo#aa11  omp    -     waiting_input  dana/omp-1", "demo#bb22  omp    -     -              dana/omp-2", "demo#aa11  other  -     -              -"} {
+	for _, want := range []string{"demo#aa11  omp    -     -       waiting_input  dana/omp-1", "demo#bb22  omp    -     -       -              dana/omp-2", "demo#aa11  other  -     -       -              -"} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("all agents:\n%s\nwant a line %q", all.String(), want)
 		}
@@ -333,7 +333,7 @@ func TestAgentsHasAHostColumnAndListsAgentsOnOtherHostsWithNoState(t *testing.T)
 	if err := runAgents(LaunchPlan{}, "/w", local, s.send, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ISSUE      AGENT  HOST    STATE    ADDRESS", "demo#aa11  omp    -       working  dana/omp-1", "demo#aa11  omp    laptop  -        dana/omp-7", "demo#bb22  omp    desk    -        dana/omp-8"} {
+	for _, want := range []string{"ISSUE      AGENT  HOST    DAEMON  STATE    ADDRESS", "demo#aa11  omp    -       -       working  dana/omp-1", "demo#aa11  omp    laptop  -       -        dana/omp-7", "demo#bb22  omp    desk    -       -        dana/omp-8"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output:\n%s\nwant a line %q", out.String(), want)
 		}
@@ -350,8 +350,8 @@ func TestAgentsHasABranchColumnForLocalAndRemoteAgentsBlankAsADash(t *testing.T)
 	if err := runAgents(LaunchPlan{}, "/w", local, s.send, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ISSUE AGENT HOST STATE ADDRESS BRANCH", "demo#aa11 omp - - dana/omp-1 -", "demo#aa11 omp - - dana/omp-2 omp/aa11-fix-login",
-		"demo#aa11 omp laptop - dana/omp-7 omp/aa11-docs", "demo#bb22 omp desk - dana/omp-8 -"} {
+	for _, want := range []string{"ISSUE AGENT HOST DAEMON STATE ADDRESS BRANCH", "demo#aa11 omp - - - dana/omp-1 -", "demo#aa11 omp - - - dana/omp-2 omp/aa11-fix-login",
+		"demo#aa11 omp laptop - - dana/omp-7 omp/aa11-docs", "demo#bb22 omp desk - - dana/omp-8 -"} {
 		if !hasRow(out.String(), want) {
 			t.Errorf("output:\n%s\nwant a row %q", out.String(), want)
 		}
@@ -563,5 +563,127 @@ func TestMessageToAnUnknownTargetNamesWhyTheOtherHostsCouldNotBeRead(t *testing.
 	err = runMessage(message(t, map[string]string{"KATA_AUTHOR": "dana"}, "demo#zz99", "-m", "hi"), "/w", running(omp("demo#aa11", "1", "dana/omp-1")), s.send, &out)
 	if err == nil || !strings.Contains(err.Error(), "daemon unreachable") || len(s.sent) != 0 {
 		t.Errorf("lookup failing with no local target: err %v, sent %+v, want the read error", err, s.sent)
+	}
+}
+
+// An agent started on a daemon names it in the DAEMON column; one with no tag, and one on another host, show a dash.
+func TestAgentsHasADaemonColumn(t *testing.T) {
+	tagged := omp("demo#aa11", "1", "dana/omp-1")
+	tagged.DaemonUID, tagged.DaemonName = "uid-home", "home"
+	bare := omp("demo#bb22", "2", "dana/omp-2")
+	s := &sender{remote: []model.IssueAgent{remoteOmp("demo#aa11", "7", "dana/omp-7", "laptop")}}
+	var out bytes.Buffer
+	if err := runAgents(LaunchPlan{}, "/w", running(tagged, bare), s.send, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ISSUE AGENT HOST DAEMON STATE ADDRESS BRANCH", "demo#aa11 omp - home - dana/omp-1 -", "demo#bb22 omp - - - dana/omp-2 -", "demo#aa11 omp laptop - - dana/omp-7 -"} {
+		if !hasRow(out.String(), want) {
+			t.Errorf("output:\n%s\nwant a row %q", out.String(), want)
+		}
+	}
+}
+
+// `message` refuses an agent that runs on another daemon, writes nothing for it and exits non-zero; an agent of the daemon it reaches,
+// or with no tag, is written as before.
+func TestMessageRefusesAnAgentOfAnotherDaemon(t *testing.T) {
+	away := omp("demo#aa11", "1", "dana/omp-1")
+	away.DaemonUID, away.DaemonName = "uid-home", "home"
+	here := omp("demo#bb22", "2", "dana/omp-2")
+	here.DaemonUID = "uid-away"
+	untagged := omp("demo#cc33", "3", "dana/omp-3")
+	plan := func(address string) LaunchPlan {
+		p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, address, "-m", "hi")
+		p.DaemonUID = "uid-away"
+		return p
+	}
+	s := &sender{}
+	var out bytes.Buffer
+	err := runMessage(plan("dana/omp-1"), "/w", running(away, here, untagged), s.send, &out)
+	var failed subcommandError
+	if !errors.As(err, &failed) || len(s.sent) != 0 {
+		t.Fatalf("err %v, sent %+v, want a refusal and nothing written", err, s.sent)
+	}
+	if want := "it runs on daemon home; use --daemon home"; !strings.Contains(out.String(), want) {
+		t.Errorf("output %q lacks %q", out.String(), want)
+	}
+	for _, address := range []string{"dana/omp-2", "dana/omp-3"} {
+		out.Reset()
+		if err := runMessage(plan(address), "/w", running(away, here, untagged), s.send, &out); err != nil {
+			t.Errorf("%s: %v\n%s", address, err, out.String())
+		}
+	}
+	if len(s.sent) != 2 {
+		t.Errorf("sent %+v, want the two agents of this daemon written", s.sent)
+	}
+}
+
+// `message` and `team` take --daemon NAME, which the refusal of another daemon's agent advises.
+func TestMessageAndTeamTakeADaemon(t *testing.T) {
+	plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi", "--daemon", "home")
+	if plan.Daemon != "home" || plan.TargetRef != "dana/omp-1" || plan.MessageText != "hi" {
+		t.Errorf("message plan %+v", plan)
+	}
+	plan, err := planTeam([]string{"team", "--daemon=home", "demo#aa11"})
+	if err != nil || plan.Daemon != "home" || plan.TargetRef != "demo#aa11" {
+		t.Errorf("team plan %+v, %v", plan, err)
+	}
+	if _, err := planTeam([]string{"team", "demo#aa11", "--daemon"}); err == nil {
+		t.Error("--daemon without a name was accepted")
+	}
+}
+
+// A daemon with no catalog name has none to pass: the refusal says so without advising a flag.
+func TestMessageRefusesAnUnnamedDaemonsAgentWithoutAdvisingAFlag(t *testing.T) {
+	away := omp("demo#aa11", "1", "dana/omp-1")
+	away.DaemonUID = "uid-home"
+	p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi")
+	p.DaemonUID = "uid-away"
+	var out bytes.Buffer
+	if err := runMessage(p, "/w", running(away), (&sender{}).send, &out); err == nil || !strings.Contains(out.String(), "it runs on another daemon than this one (unnamed)") || strings.Contains(out.String(), "--daemon") {
+		t.Fatalf("err %v, output %q", err, out.String())
+	}
+}
+
+// `agents` says, per daemon, what waits for it.
+func TestAgentsListsWhatWaitsForEachDaemon(t *testing.T) {
+	plan := LaunchPlan{
+		Pending: model.PendingWrites{
+			Removals: []model.PendingRemoval{{DaemonUID: "a", DaemonName: "home"}, {DaemonUID: "a", DaemonName: "home", Block: "2"}, {DaemonUID: "b"}},
+			HandOffs: []model.PendingHandOff{{DaemonUID: "a", DaemonName: "home"}},
+			Exits:    []model.PendingExit{{Entry: model.AgentEntry{DaemonUID: "a", DaemonName: "home"}}},
+			Clears:   []model.PendingClear{{DaemonUID: "a", DaemonName: "home"}},
+			Branches: []model.PendingBranch{{DaemonUID: "b"}, {DaemonUID: "b", Branch: "x"}},
+		},
+	}
+	var out bytes.Buffer
+	if err := runAgents(plan, "/w", nil, (&sender{}).send, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Waiting for home: 2 agent record removals, 1 hand-off, 1 exit request, 1 request clear.", "Waiting for the unnamed default daemon: 1 agent record removal, 2 branches."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output %q lacks %q", out.String(), want)
+		}
+	}
+}
+
+// When the daemon the command reaches does not say which it is, the refusal says so instead of advising --daemon.
+func TestMessageAndTeamSayWhenTheirDaemonDidNotAnswer(t *testing.T) {
+	away := omp("demo#aa11", "1", "dana/omp-1")
+	away.DaemonUID, away.DaemonName = "uid-home", "home"
+	p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi")
+	var out bytes.Buffer
+	_ = runMessage(p, "/w", running(away), (&sender{}).send, &out)
+	want := "cannot tell which daemon this one is: it did not answer; try again"
+	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "use --daemon") {
+		t.Errorf("message output %q, want %q", out.String(), want)
+	}
+	team, _, _, _ := teamFixture()
+	team.DaemonUID, team.DaemonName = "uid-home", "home"
+	files := func() ([]model.Team, []model.AgentEntry, []model.AgentState, error) {
+		return []model.Team{team}, nil, nil, nil
+	}
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", Daemon: "home"}, "/w", files, teamNow, func(model.Cmd) model.Msg { return nil }, &out)
+	if err == nil || !strings.Contains(err.Error(), "cannot tell which daemon home is: it did not answer; try again") {
+		t.Errorf("team err %v", err)
 	}
 }

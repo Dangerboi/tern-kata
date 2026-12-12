@@ -24,9 +24,11 @@ func (AgentClosed) msg() {}
 
 // ReadAgentIssue reads the status of an Issue the Collection does not list, through the Daemon, by its Project and UID.
 type ReadAgentIssue struct {
-	Workspace string
-	ProjectID int64
-	UID       string
+	// Connection is the daemon connection the read was asked on: the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
 }
 
 func (ReadAgentIssue) cmd() {}
@@ -35,6 +37,12 @@ type AgentIssueRead struct {
 	UID    string
 	Status string
 	Err    error
+	// Gone says the daemon answered that the Issue is not there (a 404), as against any other failure to read it.
+	Gone bool
+	// Connection is the connection the read was asked on; an answer from an older one is dropped. NotSent says the Gateway never sent
+	// it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (AgentIssueRead) msg() {}
@@ -95,7 +103,7 @@ func closeFinishedAgents(m Model, trigger agentCloseTrigger) (Model, []Cmd) {
 	}
 	var cmds []Cmd
 	for _, e := range m.AgentMapping {
-		if e.Open || (e.Background && m.Agents.seenShown(e.Block)) || e.PaneBlock != m.PaneBlock ||
+		if e.Open || (e.Background && m.Agents.seenShown(e.Block)) || e.PaneBlock != m.PaneBlock || m.onOtherDaemon(e) ||
 			!agentFinished(m.Agents.States, e.Block) || slices.Contains(m.AgentClose.tried, e.Block) ||
 			(!e.Background && slices.Contains(m.AgentClose.refused, e.Block)) {
 			continue
@@ -113,7 +121,7 @@ func closeFinishedAgents(m Model, trigger agentCloseTrigger) (Model, []Cmd) {
 		case listed || e.ProjectID == 0 || slices.Contains(m.AgentClose.reading, e.IssueUID) || slices.Contains(m.AgentClose.unreadable, e.IssueUID):
 		case status == "" || trigger == closeOnIssues || (trigger == closeOnRelay && m.Agents.enteredFinished(e.Block)):
 			m.AgentClose.reading = append(slices.Clone(m.AgentClose.reading), e.IssueUID)
-			cmds = append(cmds, ReadAgentIssue{Workspace: m.Workspace, ProjectID: e.ProjectID, UID: e.IssueUID})
+			cmds = append(cmds, ReadAgentIssue{Connection: m.Connection, Workspace: m.Workspace, ProjectID: e.ProjectID, UID: e.IssueUID})
 		}
 	}
 	return m, cmds
@@ -124,8 +132,14 @@ func agentIssueRead(m Model, msg AgentIssueRead) (Model, []Cmd) {
 	if msg.Err != nil {
 		// An Issue that can't be read is not read again, and nothing is raised for an agent gone from it.
 		m.AgentClose.unreadable = append(slices.Clone(m.AgentClose.unreadable), msg.UID)
+		before := m.AgentGone
 		m.AgentGone = slices.DeleteFunc(slices.Clone(m.AgentGone), func(g AgentEntry) bool { return g.IssueUID == msg.UID })
-		return m, nil
+		// The exit kept for the agent's daemon goes only when that daemon said the Issue is not there; any other failure leaves it kept,
+		// to be handed back.
+		if !msg.Gone {
+			return m, nil
+		}
+		return m, m.confirmExited(before, nil, nil)
 	}
 	m.AgentClose.known = maps.Clone(m.AgentClose.known)
 	if m.AgentClose.known == nil {
@@ -163,17 +177,29 @@ func agentClosed(m Model, msg AgentClosed) (Model, []Cmd) {
 
 // StopAgent is the Agent card's Stop: it closes the agent's block with `tern close` and removes its entry and prompt file, whatever
 // the agent's placement and whichever Pane started it. The entry is read from agents.json again just before the close.
-type StopAgent struct{ Block string }
+type StopAgent struct {
+	// Connection is the daemon connection the stop was pressed on. A stop whose connection has been left by the time the Gateway writes
+	// to kata keeps its hand-off for the agent's daemon.
+	Connection int
+	Block      string
+	// HoldHandOff says the Pane takes the agent for another daemon's, so the Gateway keeps the hand-off to a person for that daemon
+	// instead of the Pane writing it. The Pane decides; the Gateway never does.
+	HoldHandOff bool
+}
 
 func (StopAgent) cmd() {}
 
 // AgentStopped answers StopAgent. Agents is agents.json after the entry went; Err carries Tern's words for a close that failed, and
 // then the entry stays. Gone says the entry was already gone from agents.json, so nothing was stopped.
 type AgentStopped struct {
-	Block  string
-	Agents []AgentEntry
-	Gone   bool
-	Err    error
+	// Connection is the connection the stop was asked on: an answer from an older one builds no hand-off (the Gateway kept it).
+	Connection int
+	// HoldHandOff echoes the command's: the hand-off was kept for the agent's daemon, so the Pane writes none.
+	HoldHandOff bool
+	Block       string
+	Agents      []AgentEntry
+	Gone        bool
+	Err         error
 }
 
 func (AgentStopped) msg() {}
@@ -246,7 +272,10 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	}
 	var handOff []Cmd
 	if entry != nil && !msg.Gone {
-		handOff = m.stopHandOff(*entry)
+		// An agent the stop was asked for as another daemon's is handed off by the Gateway, which holds it (PendingHandOff).
+		if !msg.HoldHandOff && msg.Connection == m.Connection {
+			handOff = m.stopHandOff(*entry)
+		}
 	}
 	freed := m.freesTeamPlace(msg.Agents)
 	m = m.noteGoneAgents(msg.Agents)

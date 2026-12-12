@@ -228,6 +228,16 @@ func (g *Gateway) staleFor(ctx context.Context) bool {
 	return ok && asked != g.connection
 }
 
+// checkConnection is errStaleConnection when ctx names a daemon connection other than the one installed last, else nil.
+func (g *Gateway) checkConnection(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.staleFor(ctx) {
+		return errStaleConnection
+	}
+	return nil
+}
+
 // errStaleConnection says a write asked on an earlier daemon connection was not sent.
 var errStaleConnection = errors.New("the daemon connection changed before the write was sent")
 

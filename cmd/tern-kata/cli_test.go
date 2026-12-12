@@ -306,7 +306,7 @@ func TestCompletionOffersExactlyWhatAgentsAndTeamAccept(t *testing.T) {
 		want  []string
 	}{
 		{[]string{"agents"}, []string{"--issue"}},
-		{[]string{"team", "x"}, nil},
+		{[]string{"team", "x"}, []string{"--daemon"}},
 	} {
 		bash := complete(t, append(slices.Clone(tc.words), "--")...)
 		slices.Sort(bash)

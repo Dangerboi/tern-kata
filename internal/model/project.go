@@ -7,7 +7,7 @@ func updateProject(m Model, msg ProjectLoaded) (Model, []Cmd) {
 	if msg.Project.UID != "" {
 		m.Collection = ProjectCollection(msg.Project.UID, msg.Project.Name)
 	}
-	m.Daemon = msg.Daemon
+	m, reconcile := m.withDaemon(msg.Daemon)
 	m.DefaultFilters = msg.Default
 	if m.Filters == (Filters{}) {
 		m.Filters = msg.Default
@@ -25,9 +25,10 @@ func updateProject(m Model, msg ProjectLoaded) (Model, []Cmd) {
 	// A Page the person opened while the Project loaded stays. Without a Project the Board says it needs one and opens
 	// Projects, as its key does.
 	if start != StartBoard || m.Page != PageIssues {
-		return snapshotChanged(m)
+		m, cmds := snapshotChanged(m)
+		return m, append(cmds, reconcile...)
 	}
 	m, cmds := switchPage(m, PageBoard)
 	m, more := snapshotChanged(m)
-	return m, append(cmds, more...)
+	return m, append(append(cmds, more...), reconcile...)
 }

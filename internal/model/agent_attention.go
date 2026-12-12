@@ -17,7 +17,11 @@ const agentAttentionMaxBytes = 1024
 type RaisedAttention struct {
 	UID       string
 	ProjectID int64
-	Message   string
+	// DaemonUID is the instance uid of the daemon the request was raised on ("" when the Pane did not know it). Its clear goes only
+	// to that daemon: while the Pane is on another, the record is kept and the clear waits.
+	DaemonUID  string
+	DaemonName string
+	Message    string
 	// Exited says the request is the one for an agent that exited leaving its Issue open. It lives with the Issue, not with the
 	// agent's entry in the mapping: pruning the entry leaves it, and only the Issue closing, another agent on the Issue waiting
 	// (its request replaces this one) or the Pane quitting clears it.
@@ -145,6 +149,39 @@ func (m Model) agentWaitingOn(uid string) bool {
 	return false
 }
 
+// onOtherDaemon says e was started on a daemon other than the one the Pane is connected to. An entry with no tag, or a Pane that
+// did not read its daemon's uid, counts as the current daemon's.
+func (m Model) onOtherDaemon(e AgentEntry) bool { return e.OnOtherDaemon(m.Daemon.UID) }
+
+// DaemonUnknownWords is what a marker says while the Pane cannot tell which daemon it is on.
+const DaemonUnknownWords = "daemon not known yet"
+
+// AgentDaemonLine is the marker of an agent started on another daemon, or while the Pane's daemon is not known "daemon not known yet";
+// "" for an agent the Pane need not mark.
+func (m Model) AgentDaemonLine(e AgentEntry) string {
+	switch {
+	case !m.onOtherDaemon(e):
+		return ""
+	case m.Daemon.UID == "":
+		return DaemonUnknownWords
+	}
+	return e.OnDaemonLine()
+}
+
+// TeamWaitsLine is the line of a team that waits for its daemon, "" for a team the Pane need not mark.
+func (m Model) TeamWaitsLine(t Team) string {
+	switch {
+	case !t.OnOtherDaemon(m.Daemon.UID):
+		return ""
+	case m.Daemon.UID == "":
+		return "waits: " + DaemonUnknownWords
+	}
+	return t.WaitsLine()
+}
+
+// OnOtherDaemon is onOtherDaemon for the view: the agent runs on a daemon the Pane is not connected to.
+func (m Model) OnOtherDaemon(e AgentEntry) bool { return m.onOtherDaemon(e) }
+
 func (m Model) projectOf(e AgentEntry) int64 {
 	if e.ProjectID != 0 {
 		return e.ProjectID
@@ -154,6 +191,10 @@ func (m Model) projectOf(e AgentEntry) int64 {
 	}
 	return 0
 }
+
+// heldRaise says the request r was raised on a daemon other than the one the Pane is on (or one it cannot identify), so its clear
+// waits for that daemon.
+func (m Model) heldRaise(r RaisedAttention) bool { return OtherDaemon(r.DaemonUID, m.Daemon.UID) }
 
 func (m Model) raised(uid string) bool { return m.raisedIndex(uid) >= 0 }
 
@@ -188,7 +229,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 		return m, cmds
 	}
 	for _, e := range m.AgentMapping {
-		if e.PaneBlock != m.PaneBlock || !agentWaiting(m.Agents.States, e.Block) {
+		if e.PaneBlock != m.PaneBlock || !agentWaiting(m.Agents.States, e.Block) || m.onOtherDaemon(e) {
 			continue
 		}
 		if !(relayed && m.Agents.entered(e.Block, AgentWaitingInput)) && m.raised(e.IssueUID) {
@@ -212,7 +253,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 	kept := m.AgentAttention[:0:0]
 	for _, r := range m.AgentAttention {
 		waiting := m.agentWaitingOn(r.UID)
-		if waiting || (r.Exited && m.issueStatus(r.UID) != "closed") {
+		if waiting || (r.Exited && m.issueStatus(r.UID) != "closed") || m.heldRaise(r) {
 			if waiting {
 				r.Exited = false
 			}
@@ -230,7 +271,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 // putRaise records the request this Pane writes for an Issue, replacing its record, and queues the write; an Issue gets at most one
 // write per pass, the last.
 func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address, message string, exited bool) (Model, []Cmd) {
-	raised := RaisedAttention{UID: uid, ProjectID: project, Message: message, Exited: exited, Teammate: teammate}
+	raised := RaisedAttention{UID: uid, ProjectID: project, DaemonUID: m.Daemon.UID, DaemonName: m.Daemon.Name, Message: message, Exited: exited, Teammate: teammate}
 	if i := m.raisedIndex(uid); i >= 0 {
 		old := m.AgentAttention[i]
 		raised.Seen, raised.From = old.Seen, old.From
@@ -332,6 +373,8 @@ func agentExited(states []AgentState, block string) bool {
 // writes nothing. An Issue the Collection does not list is read through the Daemon first, as for ending a finished Background
 // agent, and again when the Issues change (reread); the answer runs the pass again.
 func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Model, []Cmd) {
+	before := slices.Clone(m.AgentGone)
+	var undecided []string
 	exited := slices.Clone(m.AgentGone)
 	for _, e := range m.AgentMapping {
 		if e.PaneBlock == m.PaneBlock && agentExited(m.Agents.States, e.Block) {
@@ -339,6 +382,10 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		}
 	}
 	for _, e := range exited {
+		// The exit request is written to the agent's own daemon: it stays until the Pane is back on it (AgentGone keeps the entry).
+		if m.onOtherDaemon(e) {
+			continue
+		}
 		if m.agentWaitingOn(e.IssueUID) {
 			m.AgentGone = m.withoutGone(e)
 			continue
@@ -351,6 +398,7 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		status := m.issueStatus(e.IssueUID)
 		if status == "" && slices.Contains(m.AgentClose.unreadable, e.IssueUID) {
 			m.AgentGone = m.withoutGone(e)
+			undecided = append(undecided, e.Block)
 			continue
 		}
 		if status == "" || (reread && m.issueByUID(e.IssueUID) == nil) {
@@ -369,14 +417,14 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 			m.AgentAttention[i].Tried = append(slices.Clone(m.AgentAttention[i].Tried), e.Block)
 		}
 	}
-	return m, cmds
+	return m, m.confirmExited(before, cmds, undecided)
 }
 
 // retryExitRaises writes again the exit request kata failed, from its record: the agent's entry may be gone (AgentGone trimmed, the
 // mapping pruned) by the next pass. Up to maxExitRaiseRetries times; one whose Issue closed or whose agent waits is not raised.
 func retryExitRaises(m Model, cmds []Cmd, address string) (Model, []Cmd) {
 	for _, r := range slices.Clone(m.AgentAttention) {
-		if r.Exited && r.Failed && !r.GaveUp && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
+		if r.Exited && r.Failed && !r.GaveUp && !m.heldRaise(r) && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
 			m, cmds = putRaise(m, cmds, r.UID, r.ProjectID, r.Teammate, address, r.Message, true)
 		}
 	}
@@ -393,7 +441,7 @@ func (m Model) withoutGone(e AgentEntry) []AgentEntry {
 func readIssueStatus(m Model, cmds []Cmd, project int64, uid string) (Model, []Cmd) {
 	if m.issueByUID(uid) == nil && !slices.Contains(m.AgentClose.reading, uid) && !slices.Contains(m.AgentClose.unreadable, uid) {
 		m.AgentClose.reading = append(slices.Clone(m.AgentClose.reading), uid)
-		cmds = append(cmds, ReadAgentIssue{Workspace: m.Workspace, ProjectID: project, UID: uid})
+		cmds = append(cmds, ReadAgentIssue{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: uid})
 	}
 	return m, cmds
 }
@@ -443,7 +491,7 @@ func (m Model) QuitAgentAttention() []Cmd {
 	}
 	var cmds []Cmd
 	for _, r := range m.AgentAttention {
-		if !m.agentWaitingOnOthers(r.UID) {
+		if !m.agentWaitingOnOthers(r.UID) && !m.heldRaise(r) {
 			c := m.clearOf(r, address)
 			if i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == r.UID }); i >= 0 {
 				for _, word := range m.agentWrites[i].Words {
@@ -461,6 +509,24 @@ func (m Model) QuitAgentAttention() []Cmd {
 		}
 	}
 	return cmds
+}
+
+// QuitHeldClears is what a quitting Pane keeps for the daemons it cannot reach: the clears of the requests raised on another daemon
+// than the one it is on, written to agents.json to run when a Pane is on that daemon again. Nothing is returned when none is held.
+func (m Model) QuitHeldClears() HoldAgentClears {
+	address, err := m.InboxAddress()
+	if err != nil {
+		return HoldAgentClears{}
+	}
+	var held HoldAgentClears
+	for _, r := range m.AgentAttention {
+		if m.heldRaise(r) && !m.agentWaitingOnOthers(r.UID) {
+			c := m.clearOf(r, address)
+			held.Clears = append(held.Clears, PendingClear{DaemonUID: r.DaemonUID, DaemonName: r.DaemonName, ProjectID: r.ProjectID, IssueUID: r.UID,
+				Actor: c.Actor, From: c.From, Address: c.Address, Messages: c.Messages})
+		}
+	}
+	return held
 }
 
 func (m Model) agentWaitingOnOthers(uid string) bool {

@@ -185,6 +185,27 @@ func releaseNotSent(m Model, msg Msg) (Model, bool) {
 		if !msg.NotSent {
 			return m, false
 		}
+	case AgentAddressCleared:
+		if !msg.NotSent {
+			return m, false
+		}
+		// The clear was not sent: the mark goes, so the sweep asks again once the Pane is on the agent's daemon.
+		clears := m.clonedGoneAgentClears()
+		delete(clears, msg.Block)
+		m.goneAgentClears = clears
+	case AgentStarted:
+		if !msg.NotSent {
+			return m, false
+		}
+	case TeamStarted:
+		if !msg.NotSent {
+			return m, false
+		}
+	case TeamsDriven:
+		if !msg.NotSent {
+			return m, false
+		}
+		m.teamDrive = teamDriveState{}
 	default:
 		return m, false
 	}
@@ -415,6 +436,12 @@ func outcomeOf(msg Msg) (connection int, how outcome, err error, ok bool) {
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case AgentHandedOff:
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case AgentStarted:
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case TeamStarted:
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case TeamsDriven:
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case BoardCardMoved:
 		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, len(msg.Landed) > 0, msg.Conflict), msg.Err, true
 	case AttentionCleared:
@@ -524,6 +551,15 @@ func phraseOf(m Model, msg Msg) (string, bool) {
 		return "forgetting the agent on " + msg.Host, true
 	case AgentHandedOff:
 		return "the handoff of " + ref(msg.UID) + " to a person", true
+	case AgentStarted:
+		return "starting an agent on " + m.RefOf(msg.IssueRef), true
+	case TeamStarted:
+		return "starting a team on " + m.RefOf(msg.IssueRef), true
+	case TeamsDriven:
+		if msg.Refused != "" {
+			return msg.Refused, true
+		}
+		return "starting the next agent of a team", true
 	case TokenCreated:
 		if name := m.tokenNameTyped(); name != "" {
 			return "creating token " + name, false

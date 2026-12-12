@@ -119,9 +119,12 @@ func sweepLayer(m model.Model) tern.Element {
 
 func skippedAndClose(m model.Model, children []tern.Element, withClose bool) []tern.Element {
 	for i, t := range m.AgentMessage.Targets {
-		if t.Skipped != "" {
+		if t.Skipped != "" && !t.OtherDaemon {
 			children = append(children, toneText(fmt.Sprintf("skipped-%d", i), ui.ToneMuted, fmt.Sprintf("Skipped %s on %s: %s", t.Agent, m.RefOf(t.IssueRef), t.Skipped)))
 		}
+	}
+	if n := m.AgentMessage.BroadcastOtherDaemon(); n > 0 {
+		children = append(children, toneText("skipped-other-daemon", ui.ToneMuted, fmt.Sprintf("Skipped %d %s of another daemon.", n, model.Noun(n, "agent", "agents"))))
 	}
 	if withClose {
 		children = append(children, formFootExit(exitButton("close", model.ModeAgentBroadcastOutcome, model.AgentMessageCancel, "Close")))
