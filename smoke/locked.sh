@@ -6,7 +6,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-lock=${TERN_KATA_SMOKE_LOCK:-/tmp/tern-kata-smoke.lock}
+lock=$(realpath -m "${TERN_KATA_SMOKE_LOCK:-/tmp/tern-kata-smoke.lock}") # absolute, as /proc/*/fd links name it
 wait_seconds=${TERN_KATA_SMOKE_LOCK_WAIT:-900}
 
 # Every process with the lock file open (the holder, a child that inherited its descriptor, other waiters), with its parent,
@@ -35,9 +35,14 @@ report() {
 }
 
 exec 9>>"$lock"
-if ! flock -w "$wait_seconds" 9; then
+s=0
+flock -w "$wait_seconds" 9 || s=$?
+if (( s == 1 )); then # flock's status for a timeout
   report
   exit 1
+elif (( s != 0 )); then
+  printf 'smoke: flock failed (status %s)\n' "$s" >&2
+  exit "$s"
 fi
 # run.sh closes the descriptors it inherits, so only this script keeps the lock.
 child=

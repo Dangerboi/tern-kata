@@ -4,20 +4,14 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-# Every artifacts folder the run names (the first failure's, and a failed rerun's) is removed with the scratch folder, on every
-# exit.
-cleanup() {
-  local dirs=()
-  [[ -f $work/out ]] && mapfile -t dirs < <(sed -n 's/.*artifacts: \(\/[^)]*\))$/\1/p' "$work/out")
-  rm -rf "$work" ${dirs[@]+"${dirs[@]}"}
-}
-trap cleanup EXIT
+# The shards make their folders under TMPDIR, which is the scratch folder, so removing it removes every artifacts folder too.
+trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/steps" "$work/bin"
 (cd "$repo" && CGO_ENABLED=0 go build -buildvcs=false -o "$work/tern-kata" ./cmd/tern-kata)
 for n in 01-a 02-b 03-c; do printf 'echo %s >>"$MARK"\n' "$n" >"$work/steps/$n.sh"; done
 printf 'echo 02-b >>"$MARK"\nif [[ ! -e "$MARK.failed" ]]; then touch "$MARK.failed"; echo boom >&2; false; fi\n' >"$work/steps/02-b.sh"
 # The functions come from run.sh itself; $0 inside them must be run.sh, as in a real run.
-export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$work/tern-kata" MARK="$work/mark" WORK="$work" REPO="$repo"
+export TMPDIR=$work SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$work/tern-kata" MARK="$work/mark" WORK="$work" REPO="$repo"
 bash -c '
   bin_dir=$WORK/bin durations=$WORK/bin/durations extra_scripts=(plugin.sh) repo=$REPO
   source <(sed -n "/^  load_now()/,/^  export SMOKE_RUN_ID/p" "$REPO/smoke/run.sh" | sed "\$d")
