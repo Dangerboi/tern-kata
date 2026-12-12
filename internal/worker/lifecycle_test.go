@@ -94,16 +94,20 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 	h.eventually("the first job to be known", func() bool { return r.w.Status().Projects[0].AdapterJobs == 1 })
 	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "second", Prompt: "Do it.", Checkout: "repo"})
 	var failed atomic.Int32
+	var firstFailAt atomic.Pointer[time.Time]
 	h.kata.Fail(func(req *http.Request) bool {
 		if !isJobList(req) {
 			return false
 		}
-		failed.Add(1)
+		if failed.Add(1) == 1 {
+			at := h.clock.Now()
+			firstFailAt.Store(&at)
+		}
 		return true
 	})
 	// The event reaches the worker whenever the stream delivers it, and the clock stands still until it has: the worker lists
 	// once it has taken the event and the debounce has passed, which this moves in small steps until that listing fails.
-	h.eventually("the listing the event asks for to fail", func() bool { return failed.Load() > 0 })
+	h.eventually("the listing the event asks for to fail", func() bool { return firstFailAt.Load() != nil })
 	// A minute of failures in 3 s steps: at 2, 4, 8, 16 and 32 s apart that is about 5 listings, not one per step. The steps
 	// go on until a second listing has come (it is waited for, not timed), and a slow loop that coalesces steps only lists less.
 	step := func() {
@@ -113,9 +117,11 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 	for range 20 {
 		step()
 	}
+	// The clock is bounded too: a failed listing is tried again within about a minute, not at the refresh a quarter of an
+	// hour on, which real-time steps would reach in seconds.
 	for deadline := time.Now().Add(15 * time.Second); failed.Load() < 2; step() {
-		if time.Now().After(deadline) {
-			t.Fatalf("a minute of failing listings tried %d times, want a few that back off", failed.Load())
+		if time.Now().After(deadline) || h.clock.Now().Sub(*firstFailAt.Load()) > 2*time.Minute {
+			t.Fatalf("a minute of failing listings tried %d times, the second not within 2 minutes of the first, want a few that back off", failed.Load())
 		}
 	}
 	if n := failed.Load(); n > 7 {
@@ -125,10 +131,12 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 	if n := r.w.Status().Projects[0].AdapterJobs; n != 1 {
 		t.Fatalf("%d jobs known while the listing failed, want 1", n)
 	}
-	// The next listing is at most 70 s away on the clock; it is reached in steps the loop can act on, not one jump.
+	// The next listing is at most the backoff away on the clock (under 4 minutes), not the refresh a quarter of an hour on; it
+	// is reached in steps the loop can act on, not one jump.
+	healedAt := h.clock.Now()
 	for deadline := time.Now().Add(15 * time.Second); r.w.Status().Projects[0].AdapterJobs != 2; step() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for the second job to be known")
+		if time.Now().After(deadline) || h.clock.Now().Sub(healedAt) > 4*time.Minute {
+			t.Fatal("the second job was not known within 4 minutes of the clock after the listing healed")
 		}
 	}
 }
