@@ -10,6 +10,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The kata Pane no longer puts the requests held for your Inbox address on Tern's needs-you card or in its Notification Center: the card stayed up for as long as any request waited. The Attention Page still lists them.
 
+### Fixed
+
+#### Agents
+
+- An agent's waiting request no longer drops off the Attention Page until the next read when kata refused every "agent exited without closing" request the Pane raised for it.
+
 ## [0.24.0] - 2026-12-12
 
 ### Added
