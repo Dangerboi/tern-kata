@@ -25,7 +25,7 @@ func foldLegend(msg Msg, next Model) Model {
 		return next
 	}
 	switch msg.(type) {
-	case KeyMsg:
+	case KeyMsg, ContextMenuPickMsg, ToastPressMsg: // every way a chord runs: a key, a menu pick, a toast's button
 		next.LegendOpen = false
 	default:
 		if next.CurrentMode() != next.legendMode {

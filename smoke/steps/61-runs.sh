@@ -76,7 +76,7 @@ ctl click "[data-id='main.columns.list.runs.$rn_run']"
 expect_tree "[data-id='main.columns.list.runs.$rn_run']" '.ok and (.nodes[0].class | contains("selected"))'
 ctl dblclick "[data-id='main.columns.list.runs.$rn_second']"
 expect_tree "[data-id='main.columns.list.runs.$rn_second']" '.ok and (.nodes[0].class | contains("selected"))'
-expect_legend "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back"))'
+expect_tree "[data-id='dock.hints'][data-role~='tern-kata.keys.run-inspector']" '.ok and .count == 1'
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Tokens in777"))) and ([.nodes[].text] | any(. == "55"))'
 ctl key escape
 expect_legend "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back") | not)'

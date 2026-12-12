@@ -35,13 +35,13 @@ expect_tree "[data-id='main.columns.list.jobs.$jb_job']" '.ok and (.nodes[0].cla
 expect_legend "[data-id^='dock.hints.grid.']" '.ok and .count > 1 and ([.nodes[].text | contains("open parent")] | any | not)'
 ctl dblclick "[data-id='main.columns.list.jobs.$jb_second']"
 expect_tree "[data-id='main.columns.list.jobs.$jb_second']" '.ok and (.nodes[0].class | contains("selected"))'
-expect_legend "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("open parent"))'
+expect_tree "[data-id='dock.hints'][data-role~='tern-kata.keys.job-inspector']" '.ok and .count == 1'
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Smoke second report")))'
 ctl key escape
 expect_legend "[data-id^='dock.hints.grid.']" '.ok and .count > 1 and ([.nodes[].text | contains("open parent")] | any | not)'
 # A double click on the job already selected does the same.
 ctl dblclick "[data-id='main.columns.list.jobs.$jb_second']"
-expect_legend "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("open parent"))'
+expect_tree "[data-id='dock.hints'][data-role~='tern-kata.keys.job-inspector']" '.ok and .count == 1'
 ctl key escape
 expect_legend "[data-id^='dock.hints.grid.']" '.ok and .count > 1 and ([.nodes[].text | contains("open parent")] | any | not)'
 ctl click "[data-id='main.columns.list.jobs.$jb_job']"

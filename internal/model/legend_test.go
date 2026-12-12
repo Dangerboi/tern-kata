@@ -126,3 +126,18 @@ func TestLegendShowsWhileALayerIsOpenAndFoldsWhenItCloses(t *testing.T) {
 		}
 	}
 }
+
+// A context menu pick and a toast's button run a chord with no key: the open legend folds for them too.
+func TestOpenLegendFoldsOnAMenuPickAndAToastButton(t *testing.T) {
+	m := dragBoard(t, dragCard("a"))
+	m, _ = model.Update(m, model.ToggleLegendMsg{})
+	picked, _ := model.Update(m, model.ContextMenuPickMsg{UID: m.SelectedUID, Chord: "j", Mode: m.CurrentMode()})
+	if !picked.LegendFolded() {
+		t.Error("a context menu pick left the legend open")
+	}
+	m.Toast = &model.Toast{Seq: 1, UID: m.SelectedUID, Chord: "j", Mode: m.CurrentMode()}
+	pressed, _ := model.Update(m, model.ToastPressMsg{Seq: 1})
+	if !pressed.LegendFolded() {
+		t.Error("a toast button left the legend open")
+	}
+}
