@@ -352,7 +352,7 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 		err = errors.New(model.TeamExistsReason)
 	}
 	if err != nil {
-		_, closeErr := g.closeAndForget(ctx, agentsFile, entry.Block, "")
+		_, closeErr := g.closeAndForget(ctx, agentsFile, entry.Block)
 		return failed(closeStartError("coordinator", entry.Block, "the team could not be recorded", err, closeErr))
 	}
 	return model.TeamStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry, Note: started.Note}

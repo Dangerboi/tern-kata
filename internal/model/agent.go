@@ -220,6 +220,8 @@ type ReconcileAgents struct {
 	Workspace  string
 	// PaneBlock is the Pane's block: the exits held for the daemon of agents this Pane, or a Pane that is gone, started come back to it.
 	PaneBlock string
+	// HeldOnly runs what is kept for the daemon and publishes nothing: the periodic retry of held items.
+	HeldOnly bool
 }
 
 func (ReconcileAgents) cmd() {}
@@ -250,6 +252,8 @@ func (PruneAgents) cmd() {}
 
 // AgentsPruned answers PruneAgents with the entries that remain, or the reason they could not be read.
 type AgentsPruned struct {
+	// UID is the instance uid of the daemon the Pane start synced the records with ("" when it did not or could not say).
+	UID string
 	// Exited is AgentsReconciled's.
 	Exited []AgentEntry
 	Agents []AgentEntry
@@ -381,7 +385,8 @@ func (m Model) RefOf(qualified string) string {
 
 // agentsPruned takes in the entries even when tern could not be asked: they are the file as read, as a later refresh keeps them.
 func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
-	m, confirm := m.withExited(msg.Exited)
+	m = m.withExited(msg.Exited)
+	m.prunedUID = msg.UID
 	left := m.cardAgentLeft(msg.Agents)
 	next, m := m.keepFresh(msg.Agents, msg.Seq)
 	m.AgentMapping = next
@@ -391,5 +396,5 @@ func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
 	m, raised = askWorktreeAfterLeft(m, left, raised)
 	m, swept := runPendingSweep(m)
 	m, driven := driveTeams(m, false)
-	return m, append(append(append(raised, swept...), driven...), confirm...)
+	return m, append(append(raised, swept...), driven...)
 }

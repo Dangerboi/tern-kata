@@ -200,17 +200,8 @@ func daemonError(err error) error {
 	if hint := envelope.ErrorData.Hint; hint != nil && *hint != "" {
 		message += "\n" + *hint
 	}
-	return shownError{message: message, cause: err}
+	return errors.New(message)
 }
-
-// shownError is kata's message as the Pane shows it; it unwraps to kata's own error, so its status is still there to read.
-type shownError struct {
-	message string
-	cause   error
-}
-
-func (e shownError) Error() string { return e.message }
-func (e shownError) Unwrap() error { return e.cause }
 
 func daemonCode(err error) string {
 	envelope, _ := errors.AsType[g.ErrorEnvelope](err)

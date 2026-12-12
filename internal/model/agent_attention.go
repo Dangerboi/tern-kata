@@ -373,6 +373,7 @@ func agentExited(states []AgentState, block string) bool {
 // writes nothing. An Issue the Collection does not list is read through the Daemon first, as for ending a finished Background
 // agent, and again when the Issues change (reread); the answer runs the pass again.
 func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Model, []Cmd) {
+	before := slices.Clone(m.AgentGone)
 	exited := slices.Clone(m.AgentGone)
 	for _, e := range m.AgentMapping {
 		if e.PaneBlock == m.PaneBlock && agentExited(m.Agents.States, e.Block) {
@@ -414,7 +415,7 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 			m.AgentAttention[i].Tried = append(slices.Clone(m.AgentAttention[i].Tried), e.Block)
 		}
 	}
-	return m, cmds
+	return m, m.confirmExited(before, cmds)
 }
 
 // retryExitRaises writes again the exit request kata failed, from its record: the agent's entry may be gone (AgentGone trimmed, the

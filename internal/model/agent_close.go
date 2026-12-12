@@ -124,8 +124,9 @@ func agentIssueRead(m Model, msg AgentIssueRead) (Model, []Cmd) {
 	if msg.Err != nil {
 		// An Issue that can't be read is not read again, and nothing is raised for an agent gone from it.
 		m.AgentClose.unreadable = append(slices.Clone(m.AgentClose.unreadable), msg.UID)
+		before := m.AgentGone
 		m.AgentGone = slices.DeleteFunc(slices.Clone(m.AgentGone), func(g AgentEntry) bool { return g.IssueUID == msg.UID })
-		return m, nil
+		return m, m.confirmExited(before, nil)
 	}
 	m.AgentClose.known = maps.Clone(m.AgentClose.known)
 	if m.AgentClose.known == nil {
@@ -164,10 +165,9 @@ func agentClosed(m Model, msg AgentClosed) (Model, []Cmd) {
 // StopAgent is the Agent card's Stop: it closes the agent's block with `tern close` and removes its entry and prompt file, whatever
 // the agent's placement and whichever Pane started it. The entry is read from agents.json again just before the close.
 type StopAgent struct {
-	// Connection is the daemon connection the stop was pressed on, and PaneBlock the Pane that pressed it. A stop whose connection has
-	// been left by the time the Gateway writes to kata keeps its hand-off for the agent's daemon.
+	// Connection is the daemon connection the stop was pressed on. A stop whose connection has been left by the time the Gateway writes
+	// to kata keeps its hand-off for the agent's daemon.
 	Connection int
-	PaneBlock  string
 	Block      string
 	// HoldHandOff says the Pane takes the agent for another daemon's, so the Gateway keeps the hand-off to a person for that daemon
 	// instead of the Pane writing it. The Pane decides; the Gateway never does.

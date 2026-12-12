@@ -154,6 +154,8 @@ type Model struct {
 	goneAgentClears map[string]goneAgentClear
 	// uidAsked says a ReadDaemonUID is out: the Pane could not read its daemon's uid when it connected, and asks again at an agents refresh.
 	uidAsked bool
+	// prunedUID is the uid the Pane-start prune synced the records for: a reconcile for that uid is not asked again when it becomes known.
+	prunedUID string
 	// notSent names the actions a daemon switch refused that have no card to show it (see refused); the switch's Notice names them.
 	notSent []string
 	// lateNotSent names the actions whose refusal arrived after the switch was stepped; switchNotice is that switch's Notice, which

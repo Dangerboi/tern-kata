@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/pkg/client"
+	g "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -107,6 +108,15 @@ func (g *Gateway) holdHandOff(h model.PendingHandOff) error {
 	return err
 }
 
+// holds says the document keeps something for the daemon with instance uid.
+func (d agentsDoc) holds(uid string) bool {
+	return slices.ContainsFunc(d.Pending, func(p model.PendingRemoval) bool { return p.DaemonUID == uid }) ||
+		slices.ContainsFunc(d.HandOffs, func(p model.PendingHandOff) bool { return p.DaemonUID == uid }) ||
+		slices.ContainsFunc(d.Exits, func(p model.PendingExit) bool { return p.Entry.DaemonUID == uid }) ||
+		slices.ContainsFunc(d.Clears, func(p model.PendingClear) bool { return p.DaemonUID == uid }) ||
+		slices.ContainsFunc(d.Branches, func(p model.PendingBranch) bool { return p.DaemonUID == uid })
+}
+
 // pendingWork is what a Pane has claimed in agents.json for one daemon.
 type pendingWork struct {
 	removals []model.PendingRemoval
@@ -125,7 +135,7 @@ func sameClear(a, b model.PendingClear) bool {
 }
 
 func sameBranch(a, b model.PendingBranch) bool {
-	return a.DaemonUID == b.DaemonUID && a.IssueUID == b.IssueUID
+	return a.DaemonUID == b.DaemonUID && a.IssueUID == b.IssueUID && a.Branch == b.Branch && a.Was == b.Was
 }
 
 func sameExit(a, b model.PendingExit) bool {
@@ -226,6 +236,11 @@ func (g *Gateway) confirmExits(_ context.Context, cmd model.ConfirmExits) model.
 	if err != nil {
 		return model.ExitsConfirmed{Err: err}
 	}
+	if doc, err := readJSONDoc[agentsDoc](file); err == nil && !slices.ContainsFunc(doc.Exits, func(p model.PendingExit) bool {
+		return slices.ContainsFunc(cmd.Exits, func(e model.AgentEntry) bool { return e.DaemonUID == p.Entry.DaemonUID && e.Block == p.Entry.Block })
+	}) {
+		return model.ExitsConfirmed{}
+	}
 	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
 		d.Exits = slices.DeleteFunc(d.Exits, func(p model.PendingExit) bool {
 			return slices.ContainsFunc(cmd.Exits, func(e model.AgentEntry) bool { return e.DaemonUID == p.Entry.DaemonUID && e.Block == p.Entry.Block })
@@ -257,7 +272,14 @@ func (g *Gateway) holdBranch(b model.PendingBranch) error {
 		return err
 	}
 	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
-		if i := slices.IndexFunc(d.Branches, func(q model.PendingBranch) bool { return sameBranch(b, q) }); i >= 0 {
+		// One item per (daemon, Issue, branch, value held); an unclaimed one for the same Issue with another branch is replaced, a claimed one
+		// is left to its Pane (finishPending removes it by its own key) and the new one is added beside it.
+		if slices.ContainsFunc(d.Branches, func(q model.PendingBranch) bool { return sameBranch(b, q) }) {
+			return
+		}
+		if i := slices.IndexFunc(d.Branches, func(q model.PendingBranch) bool {
+			return q.DaemonUID == b.DaemonUID && q.IssueUID == b.IssueUID && !q.Claimed()
+		}); i >= 0 {
 			d.Branches[i] = b
 		} else {
 			d.Branches = append(d.Branches, b)
@@ -287,8 +309,37 @@ func (g *Gateway) holdExits(exits []model.AgentEntry) error {
 	return err
 }
 
+// statusError is an error shown as daemonError words it that still says the HTTP status kata answered, which daemonError's text loses.
+// Only the writes that decide on the status make one (statusOf reads it); daemonError itself is unchanged.
+type statusError struct {
+	status int
+	error
+}
+
+func (e statusError) Unwrap() error { return e.error }
+
+// withStatus is daemonError(err) that keeps the status of err.
+func withStatus(err error) error {
+	if err == nil {
+		return nil
+	}
+	status := client.StatusCode(err)
+	if envelope, ok := errors.AsType[g.ErrorEnvelope](err); ok && status == 0 {
+		status = int(envelope.Status)
+	}
+	return statusError{status: status, error: daemonError(err)}
+}
+
+// statusOf is the HTTP status an error of withStatus (or kata's own) carries, 0 when it says none.
+func statusOf(err error) int {
+	if s, ok := errors.AsType[statusError](err); ok {
+		return s.status
+	}
+	return client.StatusCode(err)
+}
+
 // gone says err is the daemon's answer that what the write names does not exist: for a removal, it is removed.
-func gone(err error) bool { return client.StatusCode(err) == http.StatusNotFound }
+func gone(err error) bool { return statusOf(err) == http.StatusNotFound }
 
 // runPending runs what the daemon with instance uid is owed, claiming each item first (claimPending) so that another Pane does not run it
 // too, and settling it after (finishPending): for each removal, what is left at the agent's Agent address and then the record (an
@@ -302,6 +353,10 @@ func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock stri
 	}
 	file, err := g.agentsFile()
 	if err != nil {
+		return nil, err
+	}
+	// Tern is asked, and the file written, only when something is kept for this daemon.
+	if doc, err := readJSONDoc[agentsDoc](file); err != nil || !doc.holds(uid) {
 		return nil, err
 	}
 	live, _, liveErr := g.liveBlocks(ctx, false)
@@ -377,21 +432,31 @@ func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock stri
 	return exited, errors.Join(errs...)
 }
 
-// writeBranchIfUnchanged writes the held work.branch only while the Issue's work.branch is still what it was when the item was kept;
-// one that changed since is someone's own and is left (the item is done).
+// writeBranchIfUnchanged writes the held work.branch only while the Issue's work.branch is still what it was when the item was kept,
+// as one guarded write (kata checks the value it replaces): one that changed since, before the read or between it and the write, is
+// someone's own and is left, and the item is done.
 func (c *Client) writeBranchIfUnchanged(ctx context.Context, p model.PendingBranch) error {
 	metadata, found, err := c.readMetadata(ctx, p.ProjectID, p.IssueUID)
 	if err != nil || !found {
 		return err
 	}
+	var seen *string
 	var current string
 	if raw, ok := metadata[model.WorkBranchKey]; ok {
 		_ = json.Unmarshal(raw, &current)
+		text := string(raw)
+		seen = &text
 	}
 	if current != p.Was {
 		return nil
 	}
-	return c.patchRecords(ctx, p.ProjectID, p.IssueUID, p.Actor, map[string]any{model.WorkBranchKey: p.Branch})
+	if _, err := c.patchMetadataKey(ctx, p.ProjectID, p.IssueUID, p.Actor, model.WorkBranchKey, p.Branch, seen); err != nil {
+		if daemonCode(err) == "metadata_guard_failed" {
+			return nil
+		}
+		return withStatus(err)
+	}
+	return nil
 }
 
 // releaseHandOff hands the Issue of a stopped agent to a person, as a stop on its own daemon does: only an Issue that is open, with the
@@ -446,6 +511,9 @@ func (g *Gateway) reconcileAgentsOnSwitch(ctx context.Context, cmd model.Reconci
 	}
 	exited, perr := g.runPending(ctx, cmd.Workspace, uid, cmd.PaneBlock)
 	errs := []error{perr}
+	if cmd.HeldOnly {
+		return model.AgentsReconciled{Exited: exited, Err: errors.Join(errs...)}
+	}
 	dirs, derr := g.workerDirs()
 	file, ferr := g.agentsFile()
 	if derr != nil || dirs.State == "" || ferr != nil {

@@ -218,27 +218,38 @@ type DaemonUIDRead struct {
 func (DaemonUIDRead) msg() {}
 
 // withExited takes in the agents that went while the Pane was on another daemon and whose daemon the Pane is on again: their exit
-// requests are due, and go through the same pass as the exits seen here (AgentGone). It returns the command that tells the Gateway
-// they are taken, which removes them from agents.json.
-func (m Model) withExited(exited []AgentEntry) (Model, []Cmd) {
-	if len(exited) == 0 {
-		return m, nil
-	}
+// requests are due, and go through the same pass as the exits seen here (AgentGone). The Gateway keeps each exit, claimed, until the
+// pass has decided it (confirmExited), so one the Pane never gets to is handed back after the claim expires.
+func (m Model) withExited(exited []AgentEntry) Model {
 	for _, e := range exited {
 		if !slices.ContainsFunc(m.AgentGone, func(g AgentEntry) bool { return g.Block == e.Block }) {
 			m.AgentGone = append(slices.Clone(m.AgentGone), e)
 		}
 	}
-	return m, []Cmd{ConfirmExits{Exits: slices.Clone(exited)}}
+	return m
 }
 
 func agentsReconciled(m Model, msg AgentsReconciled) (Model, []Cmd) {
-	m, confirm := m.withExited(msg.Exited)
-	if len(confirm) == 0 {
+	if len(msg.Exited) == 0 {
 		return m, nil
 	}
-	m, raised := raiseAgentAttention(m, false)
-	return m, append(raised, confirm...)
+	return raiseAgentAttention(m.withExited(msg.Exited), false)
+}
+
+// confirmExited tells the Gateway about the exits of before (the Pane's AgentGone) that the pass has decided and dropped, which it then
+// removes from agents.json: an exit raised, one whose Issue is closed or gone, one another agent's request covers. Only agents that
+// have a daemon were kept there.
+func (m Model) confirmExited(before []AgentEntry, cmds []Cmd) []Cmd {
+	var decided []AgentEntry
+	for _, e := range before {
+		if e.DaemonUID != "" && !slices.ContainsFunc(m.AgentGone, func(g AgentEntry) bool { return g.Block == e.Block }) {
+			decided = append(decided, e)
+		}
+	}
+	if len(decided) == 0 {
+		return cmds
+	}
+	return append(cmds, ConfirmExits{Exits: decided})
 }
 
 // askDaemonUID asks the Gateway for the uid of the Pane's daemon while the Pane does not know it, once at a time. A daemon that
@@ -274,7 +285,7 @@ func (m Model) withDaemon(d Daemon) (Model, []Cmd) {
 		d.UID = had
 	}
 	m.Daemon = d
-	if had == "" && d.UID != "" && m.agentsPruned {
+	if had == "" && d.UID != "" && m.agentsPruned && m.prunedUID != d.UID {
 		return m, []Cmd{m.reconcile()}
 	}
 	return askDaemonUID(m)

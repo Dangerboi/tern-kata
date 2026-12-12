@@ -302,7 +302,7 @@ func TestTheStopHandOffIsDecidedByTheModelAndEchoed(t *testing.T) {
 		m.Daemon.UID = c.current
 		m, _ = press(m, "x")
 		_, cmds := press(m, "y")
-		if want := []model.Cmd{model.StopAgent{PaneBlock: "10", Block: "11", HoldHandOff: c.hold}}; !slices.Equal(cmds, want) {
+		if want := []model.Cmd{model.StopAgent{Block: "11", HoldHandOff: c.hold}}; !slices.Equal(cmds, want) {
 			t.Errorf("uid %q: cmds %#v, want %#v", c.current, cmds, want)
 		}
 	}
@@ -422,5 +422,56 @@ func TestAUidThatBecomesKnownByARetryRunsTheHeldItemsOnce(t *testing.T) {
 	}
 	if m, _ = model.Update(m, down); m.Daemon.UID != "uidA" {
 		t.Fatalf("a load that could not read the uid forgot it: %q", m.Daemon.UID)
+	}
+}
+
+// An exit raised from the Pane's memory and handed back from the file raises once, and the Pane tells the Gateway it is decided.
+func TestAnExitInMemoryAndInTheFileIsRaisedOnce(t *testing.T) {
+	m := exitedPane("open")
+	m.Daemon = model.Daemon{Name: "home", Kind: model.DaemonRemote, UID: "uidA"}
+	gone := m.AgentMapping[0]
+	gone.DaemonUID = "uidA"
+	m.AgentGone = []model.AgentEntry{gone}
+	m, cmds := model.Update(m, model.StreamEvent{})
+	want := raise("u1", 3, "agent exited without closing kata-u1")
+	if !hasCmd(cmds, want) || !hasCmd(cmds, model.ConfirmExits{Exits: []model.AgentEntry{gone}}) {
+		t.Fatalf("the raise from memory wrote %v, want the exit request and its confirmation", cmds)
+	}
+	_, cmds = model.Update(m, model.AgentsReconciled{Exited: []model.AgentEntry{gone}, Connection: m.Connection})
+	if hasCmd(cmds, want) {
+		t.Fatalf("the exit handed back from the file raised again: %v", cmds)
+	}
+	if !hasCmd(cmds, model.ConfirmExits{Exits: []model.AgentEntry{gone}}) {
+		t.Fatalf("the exit handed back was not confirmed once decided: %v", cmds)
+	}
+}
+
+// A reconcile for the uid the Pane-start prune synced is not asked again when the uid becomes known.
+func TestTheReconcileIsSkippedForTheUidThePaneStartSynced(t *testing.T) {
+	for _, pruned := range []string{"uidA", ""} {
+		m := model.Model{Actor: "dana", Workspace: "/w", PaneBlock: "10"}
+		m, _ = model.Update(m, model.AgentsPruned{UID: pruned})
+		_, cmds := model.Update(m, model.ProjectLoaded{Daemon: model.Daemon{Name: "home", Kind: model.DaemonRemote, UID: "uidA"}})
+		got := slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.ReconcileAgents); return ok })
+		if got != (pruned == "") {
+			t.Errorf("prune synced %q: reconcile asked %v", pruned, got)
+		}
+	}
+}
+
+// At each version check the Pane retries what is kept for its daemon, which publishes nothing.
+func TestAVersionCheckRetriesWhatIsKeptForTheDaemon(t *testing.T) {
+	m := model.Model{Actor: "dana", PaneBlock: "10"}
+	m, started := model.Update(m, model.Start{Workspace: "/w"})
+	var check model.CheckVersions
+	for _, c := range started {
+		if v, ok := c.(model.CheckVersions); ok {
+			check = v
+		}
+	}
+	m.Daemon = model.Daemon{Name: "home", Kind: model.DaemonRemote, UID: "uidA"}
+	_, cmds := model.Update(m, model.VersionsChecked{Request: check.Request, Connection: m.Connection})
+	if want := (model.ReconcileAgents{Workspace: "/w", PaneBlock: "10", HeldOnly: true}); !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want %v", cmds, want)
 	}
 }

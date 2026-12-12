@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"go.kenn.io/kata/pkg/client"
-
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -308,7 +306,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	if err != nil {
 		return current, nil, nil, err
 	}
-	return kept, live, nil, g.retireAgents(ctx, gone, locks, paneBlock)
+	return kept, live, nil, g.retireAgents(ctx, gone, locks)
 }
 
 func (g *Gateway) pruneAgents(ctx context.Context, cmd model.PruneAgents) model.AgentsPruned {
@@ -319,30 +317,31 @@ func (g *Gateway) pruneAgents(ctx context.Context, cmd model.PruneAgents) model.
 	forks := g.forkFilesNow()
 	agents, live, askErr, err := g.reconcileAgents(ctx, file, cmd.PaneBlock, true, func(string) bool { return true })
 	var exited []model.AgentEntry
+	var uid string
 	if askErr == nil && err == nil {
-		exited = g.syncAgentRecordsAtStart(ctx, cmd.Workspace, cmd.PaneBlock, file)
+		exited, uid = g.syncAgentRecordsAtStart(ctx, cmd.Workspace, cmd.PaneBlock, file)
 		g.retireForkFiles(ctx, forks, live)
 	}
-	return model.AgentsPruned{Seq: cmd.Seq, Agents: agents, Exited: exited, Err: cmp.Or(askErr, err)}
+	return model.AgentsPruned{Seq: cmd.Seq, Agents: agents, Exited: exited, UID: uid, Err: cmp.Or(askErr, err)}
 }
 
 // syncAgentRecordsAtStart reconciles the Pane's records with the agents that remain (syncAgentRecords). Only a read of the blocks
 // that succeeded gets here: an entry whose block is gone for good must not be published. A failure waits for the next start.
-func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, paneBlock, file string) []model.AgentEntry {
+func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, paneBlock, file string) ([]model.AgentEntry, string) {
 	dirs, err := g.workerDirs()
 	if err != nil || dirs.State == "" {
-		return nil
+		return nil, ""
 	}
 	// One connection for all of it: the uid read on it is the daemon every write below goes to, or is refused.
 	ctx = g.pinned(ctx)
 	uid, _, err := g.daemonOf(ctx, workspace)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	// What is held for this daemon runs first, so the sync finds the records the removals leave.
 	exited, _ := g.runPending(ctx, workspace, uid, paneBlock)
 	_ = g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
-	return exited
+	return exited, uid
 }
 
 // forkFilesNow lists, by full path, the fork copies (forkFilePrefix) that exist now. A prune reads it before it asks Tern which
@@ -624,7 +623,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			// daemon to keep it for says so.
 			held := daemonUID != "" && branchRetryable(err) && g.holdBranch(model.PendingBranch{DaemonUID: daemonUID, DaemonName: daemonName, ProjectID: cmd.ProjectID,
 				IssueUID: cmd.IssueUID, Actor: cmd.Actor, Branch: wt.Branch, Was: cmd.WorkBranch}) == nil
-			if !held {
+			if held {
+				notes = append(notes, "could not record its branch yet; it is written when the daemon answers")
+			} else {
 				notes = append(notes, "cannot record its branch: "+err.Error())
 			}
 		}
@@ -723,7 +724,7 @@ func shortIDOf(ref string) string {
 // branchRetryable says a branch write failed in a way another try may mend: refused as not sent, or the daemon was not reached or failed
 // (no answer, or a 5xx). A refusal the daemon answered with a 4xx is permanent: its note stands.
 func branchRetryable(err error) bool {
-	status := client.StatusCode(err)
+	status := statusOf(err)
 	return notSent(err) || status == 0 || status >= http.StatusInternalServerError
 }
 
@@ -751,7 +752,7 @@ func closeStartError(who, block, failure string, cause, closeErr error) error {
 // Then, for each Issue worktree of an entry whose lock the caller holds (locks, which includes entries another Pane's write dropped
 // first) that no entry of agents.json uses (read again under the lock), it removes the worktree when it is clean and merged, and lets the
 // locks go. A worktree that stays or whose removal fails is a leftover on the Agent card, never the caller's failure.
-func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, locks leavingLocks, by string) error {
+func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, locks leavingLocks) error {
 	for _, e := range gone {
 		removePrompt(e.PromptFile)
 	}
@@ -759,7 +760,7 @@ func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, loc
 	// worktree's final state (the removal and that read take the same lock).
 	g.removeFinishedWorktrees(ctx, locks)
 	locks.release()
-	return g.removeAgentRecordsOf(ctx, gone, by)
+	return g.removeAgentRecordsOf(ctx, gone)
 }
 
 // startBackground starts the agent in the hidden session: a new tab when `tern ls --json` lists the session, a new session when
@@ -900,14 +901,14 @@ func (g *Gateway) closeAgent(ctx context.Context, cmd model.CloseAgent) model.Ag
 	if slices.ContainsFunc(list, func(e model.AgentEntry) bool { return e.Block == cmd.Block && (e.Open || !e.Background) }) {
 		return model.AgentClosed{Block: cmd.Block, Agents: list, Kept: true}
 	}
-	agents, err := g.closeAndForget(ctx, file, cmd.Block, "")
+	agents, err := g.closeAndForget(ctx, file, cmd.Block)
 	if err != nil {
 		return model.AgentClosed{Block: cmd.Block, Err: err}
 	}
 	return model.AgentClosed{Block: cmd.Block, Agents: agents}
 }
 
-func (g *Gateway) closeAndForget(ctx context.Context, file, block, by string) ([]model.AgentEntry, error) {
+func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]model.AgentEntry, error) {
 	if _, err := g.ternOnBlock(ctx, block, CloseBlockArgs(block)); err != nil {
 		return nil, err
 	}
@@ -932,7 +933,7 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block, by string) ([
 	if err != nil {
 		return nil, fmt.Errorf("the block closed but agents.json could not be written: %w", err)
 	}
-	if err := g.retireAgents(ctx, gone, locks, by); err != nil {
+	if err := g.retireAgents(ctx, gone, locks); err != nil {
 		return kept, fmt.Errorf("the block closed but the removal of its agent record could not be kept for its daemon: %w", err)
 	}
 	return kept, nil
@@ -955,7 +956,7 @@ func (g *Gateway) stopAgent(ctx context.Context, cmd model.StopAgent) model.Agen
 		return model.AgentStopped{Block: cmd.Block, Agents: list, Gone: true, Connection: cmd.Connection}
 	}
 	stopped := list[i]
-	agents, err := g.closeAndForget(withConnection(ctx, cmd.Connection), file, cmd.Block, cmd.PaneBlock)
+	agents, err := g.closeAndForget(withConnection(ctx, cmd.Connection), file, cmd.Block)
 	if err != nil {
 		return model.AgentStopped{Block: cmd.Block, Err: err}
 	}

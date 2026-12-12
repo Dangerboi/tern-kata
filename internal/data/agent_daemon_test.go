@@ -1023,28 +1023,31 @@ func TestAClaimedItemIsTakenOverOnlyOnceItsClaimerIsGone(t *testing.T) {
 	}
 }
 
-// An agent that went is held for its daemon only when no live Pane will raise its exit: its starting Pane does when it is live.
-func TestAnExitIsHeldOnlyWhenNoLivePaneWillRaiseIt(t *testing.T) {
-	for _, c := range []struct {
-		removedBy, startedBy string
-		held                 int
-	}{{"7", "9", 0}, {"9", "9", 1}, {"7", "5", 1}} { // block 9 is live (p.live), block 5 is not
-		p := newDaemonPair(t)
-		e := p.entry("55", p.uidA, p.uid, p.project.ID)
-		e.PaneBlock = c.startedBy
-		p.seed(t, e)
-		p.live = []string{"7", "9"} // the agent's own block 55 is gone
-		p.switchTo(p.b, 1)
-		got := as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: c.removedBy}))
-		if got.Err != nil {
-			t.Fatal(got.Err)
-		}
-		if n := len(p.doc(t).Exits); n != c.held {
-			t.Errorf("removed by %s, started by %s: %d exits held, want %d", c.removedBy, c.startedBy, n, c.held)
-		}
-		if len(p.doc(t).Pending) != 1 {
-			t.Errorf("the record removal is held whoever raises the exit: %+v", p.doc(t).Pending)
-		}
+// An agent that went while the Pane was on another daemon is always kept for its daemon, whichever Pane removed it: Pane 7 prunes it on B
+// while its starting Pane 9 is live, 9 restarts (as block 11) before it is back on A, and the exit is still raised by the new Pane.
+func TestAnExitSurvivesAnotherPanesPruneAndTheStartingPanesRestart(t *testing.T) {
+	p := newDaemonPair(t)
+	e := p.entry("55", p.uidA, p.uid, p.project.ID)
+	e.PaneBlock = "9"
+	p.seed(t, e)
+	p.live = []string{"7", "9"} // the agent's own block 55 is gone; its starting Pane 9 is live
+	p.switchTo(p.b, 1)
+	if got := as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: "7"})); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if n := len(p.doc(t).Exits); n != 1 {
+		t.Fatalf("%d exits kept, want the pruned agent's exit kept though its Pane is live", n)
+	}
+	// Pane 7, the pruner, does not take it: the starting Pane (or one that replaces it) does.
+	p.switchTo(p.kata, 2)
+	if got := as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Connection: 2, Workspace: p.work, PaneBlock: "7"})); len(got.Exited) != 0 {
+		t.Fatalf("a Pane that did not start the agent, while its starter is live, was handed %+v", got.Exited)
+	}
+	p.live = []string{"7", "11"} // Pane 9 was restarted as 11
+	restarted := p.restartedPane(t)
+	got := as[model.AgentsReconciled](t, run(t, restarted, model.ReconcileAgents{Workspace: p.work, PaneBlock: "11"}))
+	if len(got.Exited) != 1 || got.Exited[0].Block != "55" {
+		t.Fatalf("the restarted Pane was handed %+v, want the exit", got.Exited)
 	}
 }
 
@@ -1105,8 +1108,8 @@ func TestABranchThatFailedOnTheDaemonIsKept(t *testing.T) {
 	}
 	f.kata.intercept.Store(&hook)
 	got := f.shiftStart(t, "", f.project.ID)
-	if got.Err != nil || strings.Contains(got.Note, "cannot record its branch") {
-		t.Fatalf("start %+v, want no note", got)
+	if got.Err != nil || strings.Contains(got.Note, "cannot record its branch") || !strings.Contains(got.Note, "could not record its branch yet; it is written when the daemon answers") {
+		t.Fatalf("start %+v, want the note that the branch is written when the daemon answers", got)
 	}
 	doc, err := readJSONDoc[agentsDoc](filepath.Join(f.state, AgentsFile))
 	if err != nil || len(doc.Branches) != 1 || doc.Branches[0].Was != "" || doc.Branches[0].Branch != got.Entry.Branch {
@@ -1122,5 +1125,98 @@ func TestARemovalOfAnIssueTheDaemonLacksIsDropped(t *testing.T) {
 	}
 	if done := as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})); done.Err != nil || len(p.doc(t).Pending) != 0 {
 		t.Fatalf("reconcile %+v, pending %+v, want the removal counted done", done, p.doc(t).Pending)
+	}
+}
+
+// A held branch is written as one guarded write: an Issue whose branch is set between the read and the write is left, and the item is done.
+func TestAHeldBranchLosesARaceToSomeonesOwn(t *testing.T) {
+	p := newDaemonPair(t)
+	if err := p.gateway.holdBranch(model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/ab12-x"}); err != nil {
+		t.Fatal(err)
+	}
+	var raced atomic.Bool
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet && raced.CompareAndSwap(false, true) {
+			_ = p.patchBranch("someone/else") // lands after the Pane's read, before its write
+		}
+		return false
+	}
+	p.kata.intercept.Store(&hook)
+	if done := as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})); done.Err != nil {
+		t.Fatalf("reconcile: %v", done.Err)
+	}
+	if got, _ := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkBranchKey].(string); got != "someone/else" || len(p.doc(t).Branches) != 0 {
+		t.Fatalf("work.branch %q, branches %+v, want the other branch kept and the item dropped", got, p.doc(t).Branches)
+	}
+}
+
+// A branch held beside a claimed one for the same Issue is added, not written over it, so the claimer's finish does not remove it.
+func TestAHeldBranchIsAddedBesideAClaimedOne(t *testing.T) {
+	p := newDaemonPair(t)
+	claimed := model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Branch: "omp/one"}
+	claimed.ClaimedBy, claimed.ClaimedAt = "7", time.Now()
+	if err := p.gateway.holdBranch(claimed); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.gateway.holdBranch(model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Branch: "omp/two"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.doc(t).Branches; len(got) != 2 || got[0].Branch != "omp/one" || !got[0].Claimed() {
+		t.Fatalf("branches %+v, want the claimed one kept and the new one added", got)
+	}
+	if err := p.gateway.finishPending(filepath.Join(p.state, AgentsFile), "7", pendingWork{branches: []model.PendingBranch{claimed}}, pendingWork{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.doc(t).Branches; len(got) != 1 || got[0].Branch != "omp/two" {
+		t.Fatalf("branches %+v after the claimer finished, want the new one left", got)
+	}
+}
+
+// The held-only retry runs what is kept and publishes nothing: a Pane that stays on one daemon gets its held branch written soon.
+func TestAHeldOnlyReconcileRunsWhatIsKeptAndPublishesNothing(t *testing.T) {
+	p := newDaemonPair(t)
+	p.seed(t, p.entry("55", p.uidA, p.uid, p.project.ID)) // a live agent with no record yet
+	if err := p.gateway.holdBranch(model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/ab12-x"}); err != nil {
+		t.Fatal(err)
+	}
+	run(t, p.gateway, model.ReconcileAgents{Workspace: p.work, HeldOnly: true})
+	if got, _ := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkBranchKey].(string); got != "omp/ab12-x" {
+		t.Errorf("work.branch %q, want the held branch written", got)
+	}
+	if got := p.records(t); len(got) != 0 {
+		t.Errorf("records %+v, want none published by a held-only run", got)
+	}
+}
+
+// Nothing kept for the daemon costs Tern a listing.
+func TestRunningNothingHeldAsksTernNothing(t *testing.T) {
+	p := newDaemonPair(t)
+	var asked atomic.Int32
+	inner := p.gateway.runTern
+	p.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		asked.Add(1)
+		return inner(ctx, args)
+	}
+	run(t, p.gateway, model.ReconcileAgents{Workspace: p.work, HeldOnly: true})
+	if asked.Load() != 0 {
+		t.Fatalf("tern was asked %d times with nothing kept", asked.Load())
+	}
+}
+
+// Removing an agent's record asks Tern nothing: a Pane on one daemon pays no `tern ls` for it.
+func TestRemovingRecordsAsksTernNothing(t *testing.T) {
+	p := newDaemonPair(t)
+	var asked atomic.Int32
+	inner := p.gateway.runTern
+	p.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		asked.Add(1)
+		return inner(ctx, args)
+	}
+	own, other := p.entry("55", "", p.uid, p.project.ID), p.entry("56", p.uidB, p.uid, p.project.ID)
+	if err := p.gateway.removeAgentRecordsOf(context.Background(), []model.AgentEntry{own, other}); err != nil {
+		t.Fatal(err)
+	}
+	if asked.Load() != 0 {
+		t.Fatalf("tern was asked %d times to remove records", asked.Load())
 	}
 }
