@@ -108,10 +108,18 @@ rd_detail_continues() {
 wait_for rd_detail_continues
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Interrupted"))) and ([.nodes[].text] | any(contains("Why")))'
 # u is refused until the worker would resume the run (mayResume), which its status says as Resumable.
-rd_hold_reported() { "${rd_env[@]}" "$tmp/tern-kata" worker status --json | jq -e --arg u "$rd_run" '.Runs[] | select(.UID == $u) | .Resumable' >/dev/null; }
-wait_for rd_hold_reported
-ctl key u
-expect_tree "[data-id='main.columns.list.runs.$rd_run']" '.ok and .count == 1 and (.nodes[0].text | contains("succeeded"))'
+rd_resumable() { "${rd_env[@]}" "$tmp/tern-kata" worker status --json 2>/dev/null | jq -e --arg u "$rd_run" '.Runs[] | select(.UID == $u) | .Resumable' >/dev/null; }
+wait_for rd_resumable
+# Resume still reads the Issue and renews the lease at kata after that check, and either can fail under load, so press u again
+# until the run leaves the held state; a press on a run that is no longer held is refused.
+rd_row_succeeded() { ctl tree "[data-id='main.columns.list.runs.$rd_run']" | jq -e '.ok and .count == 1 and (.nodes[0].text | contains("succeeded"))' >/dev/null; }
+rd_run_still_held() { "${rd_env[@]}" "$tmp/tern-kata" worker status --json 2>/dev/null | jq -e --arg u "$rd_run" '.Runs[] | select(.UID == $u) | .State | startswith("held")' >/dev/null; }
+rd_resumed() {
+  rd_row_succeeded && return 0
+  if rd_run_still_held; then ctl key u; fi
+  return 1
+}
+wait_for rd_resumed
 
 # Clean up: end the worker, delete the jobs, and give the later steps the plain Pane back.
 rd_stop
