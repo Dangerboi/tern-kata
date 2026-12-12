@@ -34,6 +34,9 @@ type BoardCardMoved struct {
 	Err        error
 	// Landed names the steps that were applied before the move stopped, in words ("claimed"); empty when none was.
 	Landed []string
+	// NotSent says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
+	// no failure, and costs no read.
+	NotSent bool
 }
 
 func (BoardCardMoved) msg() {}
@@ -96,6 +99,12 @@ func moveCardToColumn(m Model, at int, target string) (Model, []Cmd) {
 // updateBoardMoved reads the snapshot again and keeps Moving until it lands, so a further move is never planned from the Issues
 // the move has already changed.
 func updateBoardMoved(m Model, msg BoardCardMoved) (Model, []Cmd) {
+	if msg.NotSent {
+		if m.Moving == msg.UID {
+			m.Moving, m.moveAnswered = "", false
+		}
+		return m, nil
+	}
 	m.Moving, m.moveAnswered = msg.UID, true
 	ref := msg.UID
 	if i := slices.IndexFunc(m.Issues, func(i Issue) bool { return i.UID == msg.UID }); i >= 0 {

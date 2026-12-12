@@ -50,6 +50,9 @@ type EmbeddingsTurnedOn struct {
 	Status     EmbeddingsStatus
 	Err        error
 	Connection int
+	// NotSent says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
+	// no failure, and costs no read.
+	NotSent bool
 }
 
 func (EmbeddingsTurnedOn) msg() {}
@@ -73,6 +76,9 @@ func (RestartKataDaemon) cmd() {}
 type KataDaemonRestarted struct {
 	Err        error
 	Connection int
+	// NotSent says the Pane had switched daemons before the restart was sent, or before its outcome was known: nothing is reported. It counts as
+	// answered and is no failure, and costs no read.
+	NotSent bool
 }
 
 func (KataDaemonRestarted) msg() {}
@@ -283,6 +289,9 @@ func (m Model) embeddingsFailed(text string) Model {
 // status the job starts with, which is read like any other, so polling begins while the card or the Config Page shows it.
 func embeddingsTurnedOn(m Model, msg EmbeddingsTurnedOn) (Model, []Cmd) {
 	m.Embeddings.Turning = false
+	if msg.NotSent {
+		return m, nil
+	}
 	if msg.Err != nil {
 		m.EmbeddingsCard.Asking = false
 		m = m.embeddingsFailed(Cannot("turn on", "search by meaning", msg.Err))
@@ -332,6 +341,9 @@ func confirmRestartDaemon(m Model) (Model, []Cmd) {
 // between (embeddingsRead ends it). A failure is reported by embeddingsFailed, and the status is read again, as it may have
 // changed under the card (kata answers 404 or 409 when the setup is gone or its restart already happened).
 func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
+	if msg.NotSent {
+		return restartNotSent(m), nil
+	}
 	if m.Versions.restarting {
 		return noticeRestartDone(m, msg)
 	}
@@ -347,6 +359,23 @@ func kataDaemonRestarted(m Model, msg KataDaemonRestarted) (Model, []Cmd) {
 	m = m.withEmbeddingsRow()
 	m = m.restartFailed(Cannot("restart", "the kata daemon", msg.Err))
 	return m, []Cmd{askEmbeddings(&m, 0)}
+}
+
+// restartNotSent releases the restart that was out, the daemon notice's or the card's, without a failure or a read: the restart never
+// reached a daemon.
+func restartNotSent(m Model) Model {
+	if m.Versions.restarting {
+		m.Versions.restarting = false
+		if errors.Is(m.EmbeddingsCard.Err, errRestartOut) {
+			m.EmbeddingsCard.Err = nil
+		}
+		return m
+	}
+	if m.Embeddings.restartOut {
+		m.Embeddings.restartOut, m.Embeddings.Restarting = false, false
+		m = m.withEmbeddingsRow()
+	}
+	return m
 }
 
 // embeddingsRestartFailed shows why kata's restart did not complete after it answered 202: its helper failed and left its reason
