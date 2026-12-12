@@ -198,6 +198,9 @@ func editInTerminal(t *terminal, draft model.OpenDraftEditor, build func(editor,
 	}
 	var result model.DraftEditorClosed
 	var kept string
+	// The editor owns the console: an interrupt it takes for itself must not reach the Pane's stop handling, until reconnected.
+	release := paneGate.hold()
+	defer release()
 	err = t.Suspend(func() { result, kept = editDraft(draft, editor, build) })
 	if err != nil && kept != "" {
 		fmt.Fprintf(os.Stderr, "tern-kata: could not reconnect to Tern; your edited Draft is kept in %s\n", kept)
