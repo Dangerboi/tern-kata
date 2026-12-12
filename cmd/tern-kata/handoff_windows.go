@@ -32,8 +32,9 @@ func editorCommand(editor, file string) *exec.Cmd {
 var paneInterrupt = []os.Signal{os.Interrupt}
 
 // paneInput leaves the SDK's own input, as its poll is not a Unix one, and puts the console in raw mode the way the SDK's own
-// default does. What the SDK's default does besides, closing the session on a signal, the Pane does itself: a terminate or an
-// interrupt (paneStopSignals) ends its loop, which closes the session.
+// default does, so the interrupt is the Pane's to handle: the SDK's default would close the session on it, even one an editor
+// the Pane handed the console to received. A terminate or an interrupt (paneStopSignals) ends the Pane's loop, which closes the
+// session.
 func paneInput(opts *tern.Options) {
 	in := int(os.Stdin.Fd())
 	if !term.IsTerminal(in) || !term.IsTerminal(int(os.Stdout.Fd())) {

@@ -193,8 +193,8 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	// holds as cleared must not be asked again.
 	m.Jobs.Writing, m.notSent, m.lateNotSent, m.lateFailed, m.lateShown, m.lateBase, m.old = "", nil, nil, nil, "", "", old
 	m.Attention = AttentionState{reads: m.Attention.reads.Discarded()}
-	// The writes out on agents' requests went to the old daemon, so the new daemon's card does not wait on them: their answers then
-	// find nothing counted. An answer asked on the old connection (staleConnection) changes nothing: it sends no clear to the new
+	// The writes out on agents' requests went to the old daemon, so the new daemon's Attention Page does not wait on them: their
+	// answers then find nothing counted. An answer asked on the old connection (staleConnection) changes nothing: it sends no clear to the new
 	// daemon and costs it no Attention read. The sender the old daemon wrote on a request is not the new one's either.
 	m.agentWrites, m.agentSender = nil, ""
 	// A drive out on the old daemon is answered as an older connection's and dropped: it no longer holds the next drive back.

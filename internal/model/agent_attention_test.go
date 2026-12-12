@@ -700,6 +700,21 @@ func agentRequest(uid, words string) model.AttentionRequest {
 		Slot:    model.NotificationSlot{From: "dana", Teammate: "omp", Message: words}}
 }
 
+// Two agents waiting on one Issue in one relay send one raise, counted once: when it and the clear that follows are answered, the
+// Issue has no write out, so quitting sends no clear for it.
+func TestTwoAgentsWaitingInOneRelayCountOneRaise(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("11", "waiting_input", "a"), st("12", "waiting_input", "b"))
+	if len(attentionWrites(cmds)) != 1 {
+		t.Fatalf("cmds %v, want one raise", cmds)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: attentionWrites(cmds)[0].(model.RaiseAgentAttention), From: "dana"})
+	m, _ = relay(t, m, st("11", "working", ""), st("12", "working", ""))
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Clear: true})
+	if quit := m.QuitAgentAttention(); slices.ContainsFunc(quit, func(c model.Cmd) bool { cl, ok := c.(model.ClearAgentAttention); return ok && cl.UID == "u1" }) {
+		t.Fatalf("after every write was answered the quit sends %v, want no clear for the Issue", quit)
+	}
+}
+
 // A raise answered while its agent still waits releases its Issue's writes, and the row stays on the Page: the record of the raise
 // still holds its words.
 func TestAnAnsweredRaiseWhoseAgentStillWaitsKeepsItsRow(t *testing.T) {
