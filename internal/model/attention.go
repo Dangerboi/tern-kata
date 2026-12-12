@@ -195,6 +195,29 @@ func (m Model) NeedsYou() NeedsYou {
 	return needs
 }
 
+// NeedsVersion changes whenever an input of NeedsYou does, so a caller that shows the card recomputes it only when this differs
+// from the version it last showed.
+func (m Model) NeedsVersion() uint64 { return m.needsVersion }
+
+// needsInputsChanged says the step from prev to next changed what NeedsYou reads: the daemon's name and kind, the Page's Loaded
+// flag and Requests, the writes out (agentWrites) and the Pane's AgentAttention records. Requests and agentWrites are only ever
+// replaced by a copy (every writer clones before it changes one), so a different backing array or length is a change; the
+// records are compared by value, as they are few and changed in place after a clone.
+func needsInputsChanged(prev, next Model) bool {
+	return prev.Daemon.Name != next.Daemon.Name || prev.Daemon.Kind != next.Daemon.Kind ||
+		prev.Attention.Loaded != next.Attention.Loaded ||
+		!sameBacking(prev.Attention.Requests, next.Attention.Requests) ||
+		!sameBacking(prev.agentWrites, next.agentWrites) ||
+		!slices.EqualFunc(prev.AgentAttention, next.AgentAttention, func(a, b RaisedAttention) bool {
+			return a.UID == b.UID && a.ProjectID == b.ProjectID && a.Message == b.Message && a.Exited == b.Exited && a.Failed == b.Failed &&
+				a.From == b.From && slices.Equal(a.Seen, b.Seen)
+		})
+}
+
+func sameBacking[T any](a, b []T) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
 // raisedForWaitingAgent says the Issue's request holds words this Pane wrote for an agent of its own: words of a raise or clear
 // kata has not answered yet (agentWrite), or of the raise it keeps for an agent that waits (its own words, or another Pane's
 // agent's seen waiting on the Issue). The request for an agent that exited leaving its Issue open is not left off once the writes

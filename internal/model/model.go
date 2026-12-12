@@ -139,6 +139,8 @@ type Model struct {
 	AgentAttention []RaisedAttention
 	// agentWrites are the Issues this Pane has raises or clears of an agent's request out for (see agentWrite).
 	agentWrites []agentWrite
+	// needsVersion steps in Update whenever an input of NeedsYou changes.
+	needsVersion uint64
 	// AgentGone are the entries of agents this Pane started whose block went (pruned from agents.json) without a relay showing them
 	// exited, until the exit request for their Issue is decided.
 	AgentGone    []AgentEntry
@@ -244,7 +246,16 @@ type Model struct {
 	startPage string
 }
 
+// Update applies one message. The needs-you card's version steps here, once, when the step changed any input of the card.
 func Update(m Model, msg Msg) (Model, []Cmd) {
+	next, cmds := updateStep(m, msg)
+	if needsInputsChanged(m, next) {
+		next.needsVersion++
+	}
+	return next, cmds
+}
+
+func updateStep(m Model, msg Msg) (Model, []Cmd) {
 	if staleConnection(m, msg) {
 		return m, nil
 	}

@@ -299,6 +299,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 		gateway = gateway.WithExecutable(exe)
 	}
 	defer gateway.Close()
+	shownNeeds := ^uint64(0) // no version equals it, so the first step shows the card
 	input := any(model.Start{Workspace: workspace, IssueRef: plan.IssueRef, Nonce: rand.Text(), Page: plan.StartPage})
 	loopErr := func() error {
 		for {
@@ -319,7 +320,10 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 					return err
 				}
 			}
-			term.ShowNeeds(state.Model)
+			if v := state.Model.NeedsVersion(); v != shownNeeds {
+				term.ShowNeeds(state.Model)
+				shownNeeds = v
+			}
 			for _, op := range out.Ops {
 				if err := term.surface.Send(op); err != nil {
 					return err
