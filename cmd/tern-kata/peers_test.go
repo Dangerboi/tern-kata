@@ -660,3 +660,25 @@ func TestAgentsListsWhatWaitsForEachDaemon(t *testing.T) {
 		}
 	}
 }
+
+// When the daemon the command reaches does not say which it is, the refusal says so instead of advising --daemon.
+func TestMessageAndTeamSayWhenTheirDaemonDidNotAnswer(t *testing.T) {
+	away := omp("demo#aa11", "1", "dana/omp-1")
+	away.DaemonUID, away.DaemonName = "uid-home", "home"
+	p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi")
+	var out bytes.Buffer
+	_ = runMessage(p, "/w", running(away), (&sender{}).send, &out)
+	want := "cannot tell which daemon this one is: it did not answer; try again"
+	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "use --daemon") {
+		t.Errorf("message output %q, want %q", out.String(), want)
+	}
+	team, _, _, _ := teamFixture()
+	team.DaemonUID, team.DaemonName = "uid-home", "home"
+	files := func() ([]model.Team, []model.AgentEntry, []model.AgentState, error) {
+		return []model.Team{team}, nil, nil, nil
+	}
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", Daemon: "home"}, "/w", files, teamNow, func(model.Cmd) model.Msg { return nil }, &out)
+	if err == nil || !strings.Contains(err.Error(), "cannot tell which daemon home is: it did not answer; try again") {
+		t.Errorf("team err %v", err)
+	}
+}

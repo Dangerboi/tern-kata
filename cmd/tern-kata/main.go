@@ -498,6 +498,10 @@ func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan
 			return answer
 		}, func(model.Msg) {}))
 	}
+	// The requests raised on another daemon cannot be cleared from here: they are kept for that daemon (agents.json).
+	if held := m.QuitHeldClears(); len(held.Clears) > 0 {
+		run(ctx, held, make(chan model.Msg, 1))
+	}
 	for _, done := range dones {
 		<-done
 	}

@@ -223,7 +223,7 @@ func runTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []mo
 		return subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
 	}
 	if t.OnOtherDaemon(plan.DaemonUID) {
-		return subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, model.OtherDaemonRefusal(t.DaemonName))}
+		return subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, daemonRefusal(plan, t.DaemonName))}
 	}
 	loaded := send(model.LoadTeamKids{Workspace: workspace, ProjectID: t.ProjectID, ParentUID: t.ParentUID}).(model.TeamKidsLoaded)
 	if loaded.Err != nil {
@@ -231,6 +231,15 @@ func runTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []mo
 	}
 	_, err = io.WriteString(out, model.TeamReport(t, model.TeamRows(t, entries, states, loaded.Kids, now)))
 	return err
+}
+
+// daemonRefusal is why `message` and `team` do not reach an agent or team started on the daemon called name: it is another one than the
+// daemon the command reaches, or, when that daemon did not say which it is, they cannot tell yet.
+func daemonRefusal(plan LaunchPlan, name string) string {
+	if plan.DaemonUID == "" {
+		return fmt.Sprintf("cannot tell which daemon %s is: it did not answer; try again", cmp.Or(plan.Daemon, "this one"))
+	}
+	return model.OtherDaemonRefusal(name)
 }
 
 func dash(s string) string {
@@ -266,7 +275,7 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 	for _, a := range targets {
 		if !a.Remote() && a.OnOtherDaemon(plan.DaemonUID) {
 			missed++
-			if _, err := fmt.Fprintf(out, "Cannot message %s on %s: %s\n", cmp.Or(a.Address, "the agent"), a.IssueRef, model.OtherDaemonRefusal(a.DaemonName)); err != nil {
+			if _, err := fmt.Fprintf(out, "Cannot message %s on %s: %s\n", cmp.Or(a.Address, "the agent"), a.IssueRef, daemonRefusal(plan, a.DaemonName)); err != nil {
 				return err
 			}
 			continue
