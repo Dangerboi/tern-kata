@@ -32,7 +32,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Command line
 
 - `tern-kata agents` has a `DAEMON` column and lists, per daemon, the record removals and hand-offs kept for it.
-- `tern-kata message` and `tern-kata team` refuse an agent or team of another daemon with `it runs on daemon home; use --daemon home`, and take `--daemon <name>` to reach that daemon.
+- `tern-kata message` and `tern-kata team` refuse an agent or team of another daemon with `it runs on daemon home; use --daemon home`, and take `--daemon <name>` to reach that daemon; when that daemon does not say which it is they ask you to try again.
 
 ### Changed
 
@@ -61,10 +61,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Switching daemons stops the retries.
 - After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
 - An agent's kata records stay on the daemon it was started on: after you switch daemons, its clear, exit request, stop hand-off, record, team children, team end message and the clear of a request raised for it no longer go to the new daemon.
-  - What waits for the old daemon, such as the removal of a stopped agent's record and the hand-off of its Issue, is kept in `agents.json` and runs when you are connected to it again, also after a restart of the Pane.
-  - While the Pane cannot read its daemon's identity, agents that have a daemon are held the same way and the read is tried again at the next refresh.
+  - What waits for the old daemon is kept in `agents.json` and runs when a Pane is connected to it again, also after a restart of the Pane: the removal of a stopped or gone agent's record, its exit request, a stopped agent's hand-off, the clear of a raised request you quit on another daemon with, and the Issue's branch when its daemon did not take it. Each item runs once, in the Pane that takes it first.
+  - While the Pane cannot read its daemon's identity, agents that have a daemon are held the same way and marked "daemon not known yet"; the Pane asks again at each refresh of its agents and runs what was kept when the daemon answers.
   - A start that was under way when you switched is undone and named in the switch's Notice.
-  - A tern-kata older than this fix drops the daemon tags and the kept lists when it rewrites `agents.json`.
+  - A tern-kata older than this fix drops the daemon tags and the kept items when it rewrites `agents.json`.
 
 #### Issues and Pages
 
