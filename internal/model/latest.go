@@ -41,6 +41,16 @@ func (l *Latest) Supersede() {
 	l.out = false
 }
 
+// Stale makes the read out stale without asking another right away: its answer is dropped and then asks for one fresh read, however
+// many times Stale was called meanwhile. It reports whether a read was out; when none is, nothing changes and the caller asks.
+func (l *Latest) Stale() bool {
+	if !l.out {
+		return false
+	}
+	l.live, l.queued = false, true
+	return true
+}
+
 // Discard makes every read asked for so far stale and wants none: a Page that starts over drops what is out without asking again.
 func (l *Latest) Discard() {
 	l.live = false
@@ -68,6 +78,11 @@ func (l *Latest) Answer(n int64) (current, again bool) {
 		again = l.queued
 		l.out, l.queued = false, false
 		return true, again
+	}
+	if !l.live && l.out && n == l.last {
+		again = l.queued
+		l.out, l.queued = false, false
+		return false, again
 	}
 	if l.queued && !l.out {
 		l.queued = false

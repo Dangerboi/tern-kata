@@ -139,6 +139,12 @@ type Model struct {
 	AgentAttention []RaisedAttention
 	// agentWrites are the Issues this Pane has raises or clears of an agent's request out for (see agentWrite).
 	agentWrites []agentWrite
+	// agentSender is the sender kata reported on an answered raise of this connection, "" until one is. kata writes the same
+	// sender (the credential's account) on every request this Pane raises, so the clear of a request whose own raise was never
+	// answered uses it.
+	agentSender string
+	// needsVersion steps in Update whenever an input of NeedsYou changes.
+	needsVersion uint64
 	// AgentGone are the entries of agents this Pane started whose block went (pruned from agents.json) without a relay showing them
 	// exited, until the exit request for their Issue is decided.
 	AgentGone    []AgentEntry
@@ -244,7 +250,16 @@ type Model struct {
 	startPage string
 }
 
+// Update applies one message. The needs-you card's version steps here, once, when the step changed any input of the card.
 func Update(m Model, msg Msg) (Model, []Cmd) {
+	next, cmds := updateStep(m, msg)
+	if needsInputsChanged(m, next) {
+		next.needsVersion++
+	}
+	return next, cmds
+}
+
+func updateStep(m Model, msg Msg) (Model, []Cmd) {
 	if staleConnection(m, msg) {
 		return m, nil
 	}
@@ -295,6 +310,8 @@ func staleConnection(m Model, msg Msg) bool {
 	case ProjectLoaded:
 		return msg.Connection != m.Connection
 	case AttentionCleared:
+		return msg.Connection != m.Connection
+	case AgentAttentionWritten:
 		return msg.Connection != m.Connection
 	case BoardCardMoved:
 		return msg.Connection != m.Connection

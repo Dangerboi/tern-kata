@@ -45,6 +45,9 @@ type Gateway struct {
 	current    string
 	// epoch counts daemon switches, so a connect that raced one is dropped rather than cached against the new daemon.
 	epoch uint64
+	// connection is the model's number for the daemon connection installed last (0 until a switch): an agent-request write asked
+	// on another one is not sent.
+	connection int
 	// switches counts the kata runs Close waits for (Docbank switches, daemon restarts); Add happens under mu while closed is false,
 	// so Close's Wait never races it.
 	switches sync.WaitGroup
@@ -215,6 +218,19 @@ func unreachable(err error) bool {
 // errGatewayClosed is what a call gets once Close has run: no connection may be cached after it.
 var errGatewayClosed = errors.New("gateway closed")
 
+// connectionKey carries, on the context of an agent-request write, the daemon connection the write was asked on.
+type connectionKey struct{}
+
+// staleFor says ctx names a daemon connection other than the one installed last. It is checked under g.mu in the same hold that
+// hands out a client, so a switch cannot land between the check and the client the write gets. Called with g.mu held.
+func (g *Gateway) staleFor(ctx context.Context) bool {
+	asked, ok := ctx.Value(connectionKey{}).(int)
+	return ok && asked != g.connection
+}
+
+// errStaleConnection says a write asked on an earlier daemon connection was not sent.
+var errStaleConnection = errors.New("the daemon connection changed before the write was sent")
+
 func (g *Gateway) client(ctx context.Context, workspace string) (*Client, error) {
 	// The deadline counts from the call, so a command queued behind another's connect gives up after one deadline in all.
 	connectCtx, cancel := context.WithTimeout(ctx, g.deadline)
@@ -230,6 +246,10 @@ func (g *Gateway) client(ctx context.Context, workspace string) (*Client, error)
 		if g.closed {
 			g.mu.Unlock()
 			return nil, errGatewayClosed
+		}
+		if g.staleFor(ctx) {
+			g.mu.Unlock()
+			return nil, errStaleConnection
 		}
 		c, locate, current, epoch := g.clients[workspace], g.locate, g.current, g.epoch
 		if c != nil {

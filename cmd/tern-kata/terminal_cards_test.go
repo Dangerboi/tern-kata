@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -58,5 +59,51 @@ func TestTheNeedsCardGoesWithThePaneAndComesBackAfterTheEditor(t *testing.T) {
 	term.Close()
 	if got, want := out.String(), "\x1b]7501;state=clear:id=kata/needs\x1b\\"; got != want {
 		t.Fatalf("closing wrote %q, want %q", got, want)
+	}
+}
+
+type failingWriter struct {
+	bytes.Buffer
+	fail bool
+}
+
+func (w *failingWriter) WriteString(p string) (int, error) { return w.Write([]byte(p)) }
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	if w.fail {
+		return 0, errors.New("write failed")
+	}
+	return w.Buffer.Write(p)
+}
+
+// The Pane asks for the card on every step; the card is written again after an editor round trip and after a failed write,
+// though the requests did not change.
+func TestTheNeedsCardIsWrittenAgainAfterTheEditorAndAfterAFailedWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &failingWriter{}
+	reconnect := func(context.Context) (paneSession, paneSurface, error) { return stubSession{}, stubSurface{}, nil }
+	term := newTerminal(ctx, stubSession{}, stubSurface{}, reconnect, ttyRows{})
+	term.cards = progress.NewCardReporter(out, needsCardID, needsCardKind)
+	m := waitingModel()
+	writes := func() int { return strings.Count(out.String(), "state=blocked") }
+
+	out.fail = true
+	term.ShowNeeds(m)
+	out.fail = false
+	term.ShowNeeds(m)
+	if writes() != 1 {
+		t.Fatalf("after a failed write the next step wrote %d records, want 1", writes())
+	}
+	term.ShowNeeds(m)
+	if writes() != 1 {
+		t.Fatalf("an unchanged step wrote again: %d records", writes())
+	}
+	if err := term.Suspend(func() {}); err != nil {
+		t.Fatal(err)
+	}
+	term.ShowNeeds(m)
+	if writes() != 2 {
+		t.Fatalf("after the editor %d records were written, want 2", writes())
 	}
 }

@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -147,6 +148,9 @@ func TestGatewayFailedSwitchKeepsTheCurrentConnection(t *testing.T) {
 	}
 	if answer := switched(t, gateway, workspace, "down"); answer.Err == nil {
 		t.Error("switching to a daemon that does not answer succeeded")
+	}
+	if gateway.connection != 0 {
+		t.Fatalf("failed switches left the gateway on connection %d", gateway.connection)
 	}
 	loaded := as[model.ProjectLoaded](t, run(t, gateway, model.LoadProject{Workspace: workspace}))
 	if loaded.Project.UID != bound.UID {
@@ -580,5 +584,50 @@ func TestClientConnectsWithoutHoldingTheGatewayLockAndSharesOneClientPerWorkspac
 	}
 	if clients[0] == nil || clients[0] != clients[1] {
 		t.Fatalf("clients %p and %p, want one shared client for the workspace", clients[0], clients[1])
+	}
+}
+
+// An agent-request write asked on a connection the Gateway has since left is not sent; one asked on the current connection is.
+func TestGatewayDoesNotSendAnAgentWriteAskedOnAnOlderConnection(t *testing.T) {
+	unreachable := Locator(func(context.Context, string) (Target, error) { return Target{}, errors.New("no daemon") })
+	gateway := newGateway(t, newLocator(Target{}))
+	gateway.install("beta", unreachable, "", nil, 2)
+	for _, cmd := range []model.Cmd{
+		model.RaiseAgentAttention{Connection: 1, UID: "u1"},
+		model.ClearAgentAttention{Connection: 1, UID: "u1"},
+	} {
+		written := as[model.AgentAttentionWritten](t, run(t, gateway, cmd))
+		if !written.NotSent || !errors.Is(written.Err, errStaleConnection) || written.Connection != 1 {
+			t.Errorf("%T asked on connection 1 answered %+v, want the stale answer", cmd, written)
+		}
+	}
+	written := as[model.AgentAttentionWritten](t, run(t, gateway, model.ClearAgentAttention{Connection: 2, UID: "u1"}))
+	if errors.Is(written.Err, errStaleConnection) {
+		t.Error("a write on the current connection was refused as stale")
+	}
+}
+
+// A switch that lands while a write waits on its dial does not send the write to the new daemon.
+func TestGatewayDoesNotSendAnAgentWriteDialedAcrossASwitch(t *testing.T) {
+	alpha := startKata(t, "0.21.0")
+	beta := newLocator(alpha.target())
+	gateway := newGateway(t, newLocator(Target{}))
+	dialing, release := make(chan struct{}), make(chan struct{})
+	gateway.locate = func(context.Context, string) (Target, error) {
+		close(dialing)
+		<-release
+		return alpha.target(), nil
+	}
+	answered := make(chan model.Msg, 1)
+	go gateway.Run(context.Background(), model.RaiseAgentAttention{Connection: 0, UID: "u1"}, answered)
+	<-dialing
+	gateway.install("beta", beta.locate, "", nil, 1)
+	close(release)
+	written := as[model.AgentAttentionWritten](t, <-answered)
+	if !written.NotSent {
+		t.Fatalf("the raise answered %+v, want it not sent (Stale)", written)
+	}
+	if n := beta.calls.Load(); n != 0 {
+		t.Fatalf("the new daemon was located %d times for the old connection's raise", n)
 	}
 }

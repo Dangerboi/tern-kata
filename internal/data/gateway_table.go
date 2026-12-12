@@ -111,6 +111,20 @@ func daemonCall[C model.Cmd, R model.Msg](
 	local(daemonHandler(call, fail), after...)
 }
 
+// agentWriteCall is daemonCall for a write of an agent's request, which is not sent when the daemon connection it was asked on is
+// no longer the Gateway's: its request is the old daemon's, not the new one's. The Gateway checks that where it hands out the
+// client, and the answer says it was never sent (Stale).
+func agentWriteCall[C model.Cmd, R model.Msg](
+	connection func(C) int,
+	call func(c *Client, ctx context.Context, cmd C) (R, error),
+	fail func(cmd C, err error) model.Msg,
+) {
+	handle := daemonHandler(call, fail)
+	local(func(g *Gateway, ctx context.Context, cmd C) model.Msg {
+		return handle(g, context.WithValue(ctx, connectionKey{}, connection(cmd)), cmd)
+	})
+}
+
 // hostCall declares a daemon call that needs this machine's Host id, read where the state folder is. A failure to read it is
 // the command's failure, before any call.
 func hostCall[C model.Cmd, R model.Msg](
@@ -603,13 +617,14 @@ func init() {
 			return model.AttentionCleared{Connection: cmd.Connection, UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	agentWriteCall(
+		func(cmd model.RaiseAgentAttention) int { return cmd.Connection },
 		func(c *Client, ctx context.Context, cmd model.RaiseAgentAttention) (model.AgentAttentionWritten, error) {
 			from, err := c.RaiseAgentAttention(ctx, cmd)
-			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, From: from}, err
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, From: from}, err
 		},
 		func(cmd model.RaiseAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{UID: cmd.UID, Err: err}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, Err: err, NotSent: errors.Is(err, errStaleConnection)}
 		})
 
 	daemonCall(
@@ -624,12 +639,13 @@ func init() {
 			return model.SweepCommentsRead{UID: cmd.UID, Address: cmd.Address, Err: err}
 		})
 
-	daemonCall(
+	agentWriteCall(
+		func(cmd model.ClearAgentAttention) int { return cmd.Connection },
 		func(c *Client, ctx context.Context, cmd model.ClearAgentAttention) (model.AgentAttentionWritten, error) {
-			return model.AgentAttentionWritten{UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
 		},
 		func(cmd model.ClearAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{UID: cmd.UID, Clear: true, Err: err}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true, Err: err, NotSent: errors.Is(err, errStaleConnection)}
 		})
 
 	daemonCall(

@@ -22,6 +22,16 @@ type RaisedAttention struct {
 	// agent's entry in the mapping: pruning the entry leaves it, and only the Issue closing, another agent on the Issue waiting
 	// (its request replaces this one) or the Pane quitting clears it.
 	Exited bool
+	// Failed says kata refused or failed the raise of Message, so the next pass writes it again.
+	Failed bool
+	// Fails counts the failed raises of an exit request's Message, which the next pass writes again until maxExitRaiseRetries
+	// retries have failed too. Teammate is what the retry names.
+	Fails    int
+	Teammate string
+	// GaveUp says the retries are spent: the needs-you card no longer counts the Seen words as raised (a waiting request shows
+	// there again), though a quit clear still takes them, and only the exit of an agent not in Tried raises again. Tried are the blocks whose exit this record's raises were written for.
+	GaveUp bool
+	Tried  []string
 	// Seen are the messages of the agents on the Issue, this Pane's or another Pane's, seen waiting while this Pane held the
 	// record, in the order seen. Another Pane's request may have replaced Message in the slot, and this Pane's clear takes any.
 	Seen []string
@@ -29,6 +39,18 @@ type RaisedAttention struct {
 	// held no slot. kata's notify route writes the credential's account (or a federated spoke's bound actor), not the actor the
 	// Pane sent, and the clear only takes a request that reads as this sender, so it must match what kata holds.
 	From string
+}
+
+// maxExitRaiseRetries bounds the raises of one exit request written again after kata failed them, so a refusal that will not pass
+// (a token that may not notify) is not sent, noticed and re-read on every relay event.
+const maxExitRaiseRetries = 3
+
+// shown are the words of this record that keep a request off the needs-you card: a record that gave up covers only its own.
+func (r RaisedAttention) shown() []string {
+	if r.GaveUp {
+		return []string{r.Message}
+	}
+	return r.messages()
 }
 
 func (r RaisedAttention) messages() []string {
@@ -44,10 +66,12 @@ func (r RaisedAttention) messages() []string {
 // RaiseAgentAttention writes the Attention request for Address on an Issue, replacing any earlier one. Actor is sent as the writer;
 // kata decides who the request reads as written by (see RaisedAttention.From).
 type RaiseAgentAttention struct {
-	Workspace string
-	ProjectID int64
-	UID       string
-	Actor     string
+	// Connection is the daemon connection the raise was asked on; its answer echoes it.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
 	// Teammate is the waiting agent's name, written as the request's teammate; "" writes none.
 	Teammate string
 	Address  string
@@ -59,13 +83,14 @@ func (RaiseAgentAttention) cmd() {}
 // ClearAgentAttention clears the request for Address on an Issue when it still reads as From wrote it with one of Messages; a
 // request someone else wrote since, or one of From's with another message, is left alone. Actor writes the clear.
 type ClearAgentAttention struct {
-	Workspace string
-	ProjectID int64
-	UID       string
-	Actor     string
-	From      string
-	Address   string
-	Messages  []string
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
+	From       string
+	Address    string
+	Messages   []string
 }
 
 func (ClearAgentAttention) cmd() {}
@@ -74,11 +99,16 @@ func (ClearAgentAttention) cmd() {}
 // its answer held no readable one or kata refused the request because the Issue is closed. Raise is the raise answered, for a
 // clear that has to follow it.
 type AgentAttentionWritten struct {
-	UID   string
-	Raise RaiseAgentAttention
-	From  string
-	Clear bool
-	Err   error
+	// Connection is the daemon connection the write was asked on; an answer from an older one is dropped.
+	Connection int
+	UID        string
+	Raise      RaiseAgentAttention
+	From       string
+	Clear      bool
+	Err        error
+	// NotSent says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
+	// no failure, and costs no Attention read.
+	NotSent bool
 }
 
 func (AgentAttentionWritten) msg() {}
@@ -177,6 +207,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, agentAttentionMessage(last), false)
 	}
 	m, cmds = raiseExitedAttention(m, cmds, address, reread)
+	m, cmds = retryExitRaises(m, cmds, address)
 	m, cmds = readExitedIssues(m, cmds, reread)
 	kept := m.AgentAttention[:0:0]
 	for _, r := range m.AgentAttention {
@@ -190,7 +221,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 			continue
 		}
 		cmds = append(cmds, m.clearOf(r, address))
-		m = m.writing(r.UID, true, r.messages()...)
+		m = m.writing(r.UID, r.ProjectID, true, r.messages()...)
 	}
 	m.AgentAttention = kept
 	return m, cmds
@@ -199,21 +230,26 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 // putRaise records the request this Pane writes for an Issue, replacing its record, and queues the write; an Issue gets at most one
 // write per pass, the last.
 func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address, message string, exited bool) (Model, []Cmd) {
-	raised := RaisedAttention{UID: uid, ProjectID: project, Message: message, Exited: exited}
+	raised := RaisedAttention{UID: uid, ProjectID: project, Message: message, Exited: exited, Teammate: teammate}
 	if i := m.raisedIndex(uid); i >= 0 {
-		raised.Seen, raised.From = m.AgentAttention[i].Seen, m.AgentAttention[i].From
+		old := m.AgentAttention[i]
+		raised.Seen, raised.From = old.Seen, old.From
+		raised.Tried = old.Tried
+		if exited && old.Exited && old.Message == message && !old.GaveUp {
+			raised.Fails = old.Fails
+		}
 		m.AgentAttention = slices.Clone(m.AgentAttention)
 		m.AgentAttention[i] = raised
 	} else {
 		m.AgentAttention = append(slices.Clone(m.AgentAttention), raised)
 	}
-	raise := RaiseAgentAttention{Workspace: m.Workspace, ProjectID: project, UID: uid, Actor: m.Actor, Teammate: teammate, Address: address, Message: message}
+	raise := RaiseAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: uid, Actor: m.Actor, Teammate: teammate, Address: address, Message: message}
 	if i := slices.IndexFunc(cmds, func(c Cmd) bool { r, ok := c.(RaiseAgentAttention); return ok && r.UID == uid }); i >= 0 {
 		cmds[i] = raise
-		m = m.writing(uid, false, message)
+		m = m.writing(uid, project, false, message)
 	} else {
 		cmds = append(cmds, raise)
-		m = m.writing(uid, true, message)
+		m = m.writing(uid, project, true, message)
 	}
 	return m, cmds
 }
@@ -222,18 +258,19 @@ func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address,
 // Words are every message they carry. kata may apply them in any order, so until each is answered a read can show the request
 // with any of those words, before or after the Pane's record of the raise is gone; the needs-you card leaves them off.
 type agentWrite struct {
-	UID   string
-	Out   int
-	Words []string
+	UID       string
+	ProjectID int64
+	Out       int
+	Words     []string
 }
 
 // writing notes words going out in a write on uid's request; sent counts a new write (a raise that replaces one not yet sent in
 // the same pass adds only its words).
-func (m Model) writing(uid string, sent bool, words ...string) Model {
+func (m Model) writing(uid string, project int64, sent bool, words ...string) Model {
 	m.agentWrites = slices.Clone(m.agentWrites)
 	i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == uid })
 	if i < 0 {
-		m.agentWrites, i = append(m.agentWrites, agentWrite{UID: uid}), len(m.agentWrites)
+		m.agentWrites, i = append(m.agentWrites, agentWrite{UID: uid, ProjectID: project}), len(m.agentWrites)
 	}
 	w := &m.agentWrites[i]
 	if sent {
@@ -249,8 +286,9 @@ func (m Model) writing(uid string, sent bool, words ...string) Model {
 
 // writeAnswered counts one of uid's writes answered. When the last is, kata holds what the Pane's writes left, so a row the Page
 // holds with their words, other than the words of a raise still live, is stale: it leaves the Page, an answer to a read out is
-// dropped and the Page reads again (throttled while hidden), as after a successful `c`.
-func writeAnswered(m Model, uid string) (Model, []Cmd) {
+// dropped and the Page reads again (throttled while hidden), as after a successful `c`. With a read out the one more read waits
+// for its answer.
+func writeAnswered(m Model, uid string, read bool) (Model, []Cmd) {
 	i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == uid })
 	if i < 0 {
 		return m, nil
@@ -263,6 +301,14 @@ func writeAnswered(m Model, uid string) (Model, []Cmd) {
 	words := m.agentWrites[i].Words
 	m.agentWrites = slices.Delete(m.agentWrites, i, i+1)
 	m = m.withoutStaleRow(uid, words)
+	if !read {
+		return m, nil
+	}
+	// A read already out is made stale and costs one read once it answers, however many releases come meanwhile (a relay flapping
+	// between windows), instead of one more read per release.
+	if m.Attention.reads.Stale() {
+		return m, nil
+	}
 	m.Attention.reads.Supersede()
 	return askAttentionCount(m)
 }
@@ -313,10 +359,26 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		}
 		m.AgentGone = m.withoutGone(e)
 		message := agentExitedMessage(e.IssueRef)
-		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool { return r.UID == e.IssueUID && r.Message == message }) {
+		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool {
+			return r.UID == e.IssueUID && r.Message == message && (!r.GaveUp || slices.Contains(r.Tried, e.Block))
+		}) {
 			continue
 		}
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, message, true)
+		if i := m.raisedIndex(e.IssueUID); i >= 0 {
+			m.AgentAttention[i].Tried = append(slices.Clone(m.AgentAttention[i].Tried), e.Block)
+		}
+	}
+	return m, cmds
+}
+
+// retryExitRaises writes again the exit request kata failed, from its record: the agent's entry may be gone (AgentGone trimmed, the
+// mapping pruned) by the next pass. Up to maxExitRaiseRetries times; one whose Issue closed or whose agent waits is not raised.
+func retryExitRaises(m Model, cmds []Cmd, address string) (Model, []Cmd) {
+	for _, r := range slices.Clone(m.AgentAttention) {
+		if r.Exited && r.Failed && !r.GaveUp && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
+			m, cmds = putRaise(m, cmds, r.UID, r.ProjectID, r.Teammate, address, r.Message, true)
+		}
 	}
 	return m, cmds
 }
@@ -362,12 +424,18 @@ func (m Model) seenWaiting(r RaisedAttention) []string {
 	return seen
 }
 
+// sender is who a request of this Pane reads as written by: the sender kata reported on the record's raise, else on any answered
+// raise of this connection, else the actor a Pane writes as (the credential's account on a daemon that verifies senders).
+func (m Model) sender(from string) string { return cmp.Or(from, m.agentSender, m.MessageActor()) }
+
 func (m Model) clearOf(r RaisedAttention, address string) ClearAgentAttention {
-	return ClearAgentAttention{Workspace: m.Workspace, ProjectID: r.ProjectID, UID: r.UID, Actor: m.Actor, From: cmp.Or(r.From, m.Actor), Address: address, Messages: r.messages()}
+	return ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: r.ProjectID, UID: r.UID, Actor: m.Actor, From: m.sender(r.From), Address: address, Messages: r.messages()}
 }
 
 // QuitAgentAttention is what a quitting Pane still owes: the clears of the requests it raised, except where another Pane's
-// mapped agent on the Issue still waits.
+// mapped agent on the Issue still waits. The clear of an Issue with writes still out also takes their words (an older raise out
+// may land after the record's), and one with no record (its raise was cleared before kata answered it, and kata may apply the
+// raise after that clear) takes only those.
 func (m Model) QuitAgentAttention() []Cmd {
 	address, err := m.InboxAddress()
 	if err != nil {
@@ -376,7 +444,20 @@ func (m Model) QuitAgentAttention() []Cmd {
 	var cmds []Cmd
 	for _, r := range m.AgentAttention {
 		if !m.agentWaitingOnOthers(r.UID) {
-			cmds = append(cmds, m.clearOf(r, address))
+			c := m.clearOf(r, address)
+			if i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == r.UID }); i >= 0 {
+				for _, word := range m.agentWrites[i].Words {
+					if !slices.Contains(c.Messages, word) {
+						c.Messages = append(c.Messages, word)
+					}
+				}
+			}
+			cmds = append(cmds, c)
+		}
+	}
+	for _, w := range m.agentWrites {
+		if !m.raised(w.UID) && !m.agentWaitingOnOthers(w.UID) {
+			cmds = append(cmds, ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: w.ProjectID, UID: w.UID, Actor: m.Actor, From: m.sender(""), Address: address, Messages: w.Words})
 		}
 	}
 	return cmds
@@ -397,19 +478,35 @@ func (m Model) agentWaitingOnOthers(uid string) bool {
 // read as all answered in between. The clear is guarded on sender and message, so a redundant one costs a write.
 func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 	var cmds []Cmd
+	if msg.NotSent {
+		return writeAnswered(m, msg.UID, false)
+	}
 	if msg.Err == nil && !msg.Clear && msg.From != "" {
+		m.agentSender = msg.From
 		if i := m.raisedIndex(msg.UID); i >= 0 {
 			m.AgentAttention = slices.Clone(m.AgentAttention)
 			m.AgentAttention[i].From = msg.From
 		} else {
 			r := msg.Raise
-			cmds = append(cmds, ClearAgentAttention{Workspace: m.Workspace, ProjectID: r.ProjectID, UID: msg.UID, Actor: m.Actor, From: msg.From, Address: r.Address, Messages: []string{r.Message}})
-			m = m.writing(msg.UID, true, r.Message)
+			cmds = append(cmds, ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: r.ProjectID, UID: msg.UID, Actor: m.Actor, From: msg.From, Address: r.Address, Messages: []string{r.Message}})
+			m = m.writing(msg.UID, r.ProjectID, true, r.Message)
 		}
 	}
-	m, read := writeAnswered(m, msg.UID)
+	repeated := false
+	if msg.Err != nil && !msg.Clear {
+		if i := m.raisedIndex(msg.UID); i >= 0 && m.AgentAttention[i].Exited && m.AgentAttention[i].Message == msg.Raise.Message {
+			m.AgentAttention = slices.Clone(m.AgentAttention)
+			m.AgentAttention[i].Failed = true
+			m.AgentAttention[i].Fails++
+			repeated = m.AgentAttention[i].Fails > 1
+			if m.AgentAttention[i].Fails > maxExitRaiseRetries {
+				m.AgentAttention[i].GaveUp = true
+			}
+		}
+	}
+	m, read := writeAnswered(m, msg.UID, true)
 	cmds = append(cmds, read...)
-	if msg.Err != nil {
+	if msg.Err != nil && !repeated { // a retry that fails again says nothing more than the first failure did
 		verb := "raise"
 		if msg.Clear {
 			verb = "clear"

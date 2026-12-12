@@ -47,16 +47,19 @@ func NewCardReporter(out io.Writer, id, kind string) *CardReporter {
 	return &CardReporter{out: out, id: id, kind: kind}
 }
 
-// Show reports c.
-func (r *CardReporter) Show(c Card) {
+// Show reports c, and says whether the terminal is now in step with it: false when a write failed, so the caller tries again.
+func (r *CardReporter) Show(c Card) bool {
 	if r == nil || r.out == nil {
-		return
+		return true
 	}
 	if len(c.Items) == 0 {
-		if (!r.started || r.shown != nil) && r.write(clearID(r.id)) {
+		if !r.started || r.shown != nil {
+			if !r.write(clearID(r.id)) {
+				return false
+			}
 			r.started, r.shown, r.last = true, nil, ""
 		}
-		return
+		return true
 	}
 	// shown is nil before the first record and after a clear, so every Item counts as gained then.
 	gained := r.shown == nil || slices.ContainsFunc(c.Items, func(item string) bool { return !slices.Contains(r.shown, item) })
@@ -64,7 +67,7 @@ func (r *CardReporter) Show(c Card) {
 		if len(c.Items) != len(r.shown) { // Items left: one coming back later is gained again
 			r.shown = slices.Clone(c.Items)
 		}
-		return
+		return true
 	}
 	record, clear := r.record, ""
 	if gained {
@@ -76,9 +79,11 @@ func (r *CardReporter) Show(c Card) {
 		}
 	}
 	report := r.blocked(record, c)
-	if r.write(clear + report) {
-		r.started, r.record, r.last, r.shown, r.card = true, record, report, slices.Clone(c.Items), c
+	if !r.write(clear + report) {
+		return false
 	}
+	r.started, r.record, r.last, r.shown, r.card = true, record, report, slices.Clone(c.Items), c
+	return true
 }
 
 // Resend makes the next Show write the record again under its number, for when the terminal may have lost it (a program that

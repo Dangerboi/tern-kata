@@ -763,3 +763,250 @@ func TestTheReleaseDropsAReadAskedBeforeIt(t *testing.T) {
 		t.Fatalf("the card holds %q", items)
 	}
 }
+
+// An answer from a daemon the Pane has switched away from changes no count, sends no clear and asks no read.
+func TestAnAgentAttentionAnswerFromAnOlderConnectionChangesNothing(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("11", "waiting_input", "a"))
+	raised := attentionWrites(cmds)[0].(model.RaiseAgentAttention)
+	m, _ = relay(t, m, st("11", "working", ""))
+	m.Connection = 2
+	m.Attention.Loaded = true
+	m.Attention.Requests = []model.AttentionRequest{agentRequest("u1", "a")}
+
+	for _, late := range []model.AgentAttentionWritten{
+		{Connection: 1, UID: "u1", Raise: raised, From: "account"},
+		{Connection: 1, UID: "u1", Clear: true},
+		{Connection: 1, UID: "u1", Err: errors.New("down")},
+	} {
+		got, cmds := model.Update(m, late)
+		if len(cmds) != 0 || got.Notice != m.Notice || len(got.Attention.Requests) != 1 {
+			t.Fatalf("%+v: cmds %v, notice %q, rows %v; want nothing changed", late, cmds, got.Notice, got.Attention.Requests)
+		}
+	}
+	// The same answer on the current connection still re-clears.
+	if _, cmds := model.Update(m, model.AgentAttentionWritten{Connection: 2, UID: "u1", Raise: raised, From: "account"}); len(attentionWrites(cmds)) != 1 {
+		t.Fatalf("a current answer queued %v, want the re-clear", cmds)
+	}
+}
+
+// A raise still out when the Pane quits (its agent stopped and the clear went first) is cleared at quit too, with every word of
+// the writes out, since kata may apply the raise after that clear.
+func TestQuitClearsAnIssueWhoseRaiseIsStillOut(t *testing.T) {
+	m, _ := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
+	m, _ = relay(t, m, st("13", "working", ""))
+	if len(m.AgentAttention) != 0 {
+		t.Fatalf("record %v, want it gone with the agent", m.AgentAttention)
+	}
+	if want := []model.Cmd{clearOf("u2", 4, "which table?")}; !reflect.DeepEqual(m.QuitAgentAttention(), want) {
+		t.Fatalf("quit cmds %v, want %v", m.QuitAgentAttention(), want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2"})
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Clear: true})
+	if got := m.QuitAgentAttention(); len(got) != 0 {
+		t.Fatalf("after every write was answered quit cmds %v, want none", got)
+	}
+}
+
+func TestAFailedExitRaiseIsRaisedAgainOnTheNextPass(t *testing.T) {
+	m, _ := relay(t, exitedPane("open"), st("11", "working", ""))
+	m, cmds := relay(t, m, st("11", "exited", ""))
+	want := raise("u1", 3, "agent exited without closing kata-u1")
+	if !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want %v", cmds, want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("refused")})
+	if m, cmds = relay(t, m, st("11", "exited", "")); !hasCmd(cmds, want) {
+		t.Fatalf("the next pass wrote %v, want the failed raise again", cmds)
+	}
+	// An answer that succeeded stays raised once.
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, From: "dana"})
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("after a successful answer the pass wrote %v", cmds)
+	}
+}
+
+func loads(cmds []model.Cmd) int {
+	n := 0
+	for _, c := range cmds {
+		if _, ok := c.(model.LoadAttention); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// Two Issues' writes released while an Attention read is out (a relay flapping between windows) cost one more read, asked once the
+// read out answers, and the answer of the read out is dropped.
+func TestReleasesWhileAnAttentionReadIsOutCostOneMoreRead(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("13", "waiting_input", "a"), st("11", "waiting_input", "b"))
+	writes := attentionWrites(cmds)
+	if len(writes) != 2 {
+		t.Fatalf("cmds %v, want two raises", cmds)
+	}
+	m, opened := model.Update(m, model.StreamOpened{Generation: m.StreamGeneration})
+	if loads(opened) != 1 {
+		t.Fatalf("opening the stream asked %v, want one read", opened)
+	}
+	asked := 0
+	for _, w := range writes {
+		var more []model.Cmd
+		m, more = model.Update(m, model.AgentAttentionWritten{UID: w.(model.RaiseAgentAttention).UID, Raise: w.(model.RaiseAgentAttention), From: "dana"})
+		asked += loads(more)
+	}
+	if asked != 0 {
+		t.Fatalf("the releases asked %d reads while one was out, want none", asked)
+	}
+	m, more := answerReads(m, opened, agentRequest("u2", "a"))
+	if loads(more) != 1 {
+		t.Fatalf("the read out answered with %v, want one more read", more)
+	}
+	if slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
+		t.Fatal("the answer of the read asked before the releases was applied")
+	}
+}
+
+func failExitRaise(t *testing.T, m model.Model, cmds []model.Cmd) model.Model {
+	t.Helper()
+	want := raise("u1", 3, "agent exited without closing kata-u1")
+	if !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want %v", cmds, want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("refused")})
+	return m
+}
+
+// A failed exit raise is written again from its record, whether its agent's entry went with AgentGone or was pruned later.
+func TestAFailedExitRaiseOfAnAgentWhoseBlockWentIsRaisedAgainOnTheNextPass(t *testing.T) {
+	m, _ := relay(t, exitedPane("open"), st("11", "working", ""))
+	m, cmds := pruned(m, "11")
+	m = failExitRaise(t, m, cmds)
+	if _, cmds = pruned(m, "11"); !hasCmd(cmds, raise("u1", 3, "agent exited without closing kata-u1")) {
+		t.Fatalf("the next pass wrote %v, want the failed raise again", cmds)
+	}
+}
+
+func TestAFailedExitRaiseWhoseEntryWasPrunedIsRaisedAgainOnTheNextPass(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	m = failExitRaise(t, m, cmds)
+	m, cmds = pruned(m, "11")
+	m = failExitRaise(t, m, cmds) // the retry fails too, and now no entry of the agent is left anywhere
+	if _, cmds = relay(t, m, st("13", "working", "")); !hasCmd(cmds, raise("u1", 3, "agent exited without closing kata-u1")) {
+		t.Fatalf("the next pass wrote %v, want the failed raise again", cmds)
+	}
+}
+
+// A refusal that does not pass is written three more times, noticed once, and then left.
+func TestAFailedExitRaiseIsRetriedThreeTimesAndNoticedOnce(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	for attempt := 1; attempt <= 4; attempt++ {
+		m.Notice = ""
+		m = failExitRaise(t, m, cmds)
+		if (m.Notice != "") != (attempt == 1) {
+			t.Fatalf("failure %d: notice %q, want one on the first failure only", attempt, m.Notice)
+		}
+		m, cmds = relay(t, m, st("11", "exited", ""))
+		if sent := len(attentionWrites(cmds)); (sent == 1) != (attempt < 4) || sent > 1 {
+			t.Fatalf("after failure %d the next pass wrote %v", attempt, cmds)
+		}
+	}
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("a later pass wrote %v", cmds)
+	}
+}
+
+// kata writes the credential's account as the sender of every request: a raise of another Issue answered tells the quit clear of one
+// whose own raise is still out whose request it is to take.
+func TestQuitClearsARequestWhoseRaiseIsOutAsTheSenderAnotherRaiseAnswered(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("13", "waiting_input", "a"), st("11", "waiting_input", "b"))
+	for _, w := range attentionWrites(cmds) {
+		if r := w.(model.RaiseAgentAttention); r.UID == "u1" {
+			m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: r, From: "account"})
+		}
+	}
+	m, _ = relay(t, m, st("13", "working", ""), st("11", "waiting_input", "b"))
+	want := clearOf("u2", 4, "a")
+	want.From = "account"
+	if !hasCmd(m.QuitAgentAttention(), want) {
+		t.Fatalf("quit cmds %v, want %v", m.QuitAgentAttention(), want)
+	}
+}
+
+// An older raise still out may land after the record's: the quit clear of its Issue takes that raise's words too.
+func TestQuitClearTakesTheWordsOfAnOlderRaiseStillOut(t *testing.T) {
+	m, _ := relay(t, attentionPane(), st("11", "waiting_input", "A"))
+	m, _ = relay(t, m, st("11", "working", ""))
+	m, _ = relay(t, m, st("12", "waiting_input", "B"))
+	want := clearOf("u1", 3, "B", "A")
+	if got := m.QuitAgentAttention(); !hasCmd(got, want) {
+		t.Fatalf("quit cmds %v, want %v", got, want)
+	}
+}
+
+// An exit request whose retries are spent stops covering the waiting words it replaced on the needs-you card, so the agent's own
+// request shows there again, while the quit clear still carries those words; the exit of another agent on the Issue is raised afresh.
+func TestSpentExitRetriesLeaveTheWaitingRequestOnTheCardAndAnotherExitRaisesAgain(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "waiting_input", "which table?"), st("12", "working", ""))
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: cmds[0].(model.RaiseAgentAttention), From: "dana"})
+	m, cmds = relay(t, m, st("11", "exited", ""), st("12", "working", ""))
+	for attempt := 1; attempt <= 4; attempt++ {
+		m = failExitRaise(t, m, cmds)
+		m, cmds = relay(t, m, st("11", "exited", ""), st("12", "working", ""))
+	}
+	if len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("after the fourth failure the pass wrote %v", cmds)
+	}
+	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{agentRequest("u1", "which table?")}}
+	if items := m.NeedsYou().Items; !slices.Equal(items, []string{"u1\nwhich table?"}) {
+		t.Fatalf("the card holds %q, want the waiting request back on it", items)
+	}
+	if want := clearOf("u1", 3, "agent exited without closing kata-u1", "which table?"); !hasCmd(m.QuitAgentAttention(), want) {
+		t.Fatalf("quit cmds %v, want %v", m.QuitAgentAttention(), want)
+	}
+	_, cmds = relay(t, m, st("11", "exited", ""), st("12", "exited", ""))
+	if !hasCmd(cmds, raise("u1", 3, "agent exited without closing kata-u1")) {
+		t.Fatalf("a later exit wrote %v, want a raise", cmds)
+	}
+}
+
+// A failed exit raise is not retried on another daemon, whose Issues the statuses it was raised for no longer describe.
+func TestAFailedExitRaiseIsNotRetriedAfterADaemonSwitch(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	m = failExitRaise(t, m, cmds)
+	m, ask := switchDaemon(t, m)
+	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other"})
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("after the switch the pass wrote %v", cmds)
+	}
+}
+
+// A write the Gateway never sent (the Pane switched daemons meanwhile) is answered without a notice or a failure mark on the
+// exit raise.
+func TestAWriteNeverSentIsNoFailure(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	want := raise("u1", 3, "agent exited without closing kata-u1")
+	if !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want %v", cmds, want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("not sent"), NotSent: true})
+	if m.Notice != "" {
+		t.Fatalf("a write never sent raised the notice %q", m.Notice)
+	}
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("a write never sent marked the raise failed: the next pass wrote %v", cmds)
+	}
+}
+
+// The last write answered as never sent costs no Attention read, where an answered one does.
+func TestANotSentWriteAsksNoAttentionRead(t *testing.T) {
+	for _, notSent := range []bool{false, true} {
+		m, cmds := relay(t, attentionPane(), st("11", "waiting_input", "a"))
+		writes := attentionWrites(cmds)
+		if len(writes) != 1 {
+			t.Fatalf("cmds %v, want one raise", cmds)
+		}
+		_, got := model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: writes[0].(model.RaiseAgentAttention), NotSent: notSent})
+		if want := map[bool]int{false: 1, true: 0}[notSent]; loads(got) != want {
+			t.Errorf("notSent=%v: the answer asked %v, want %d read(s)", notSent, got, want)
+		}
+	}
+}
