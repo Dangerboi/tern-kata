@@ -73,3 +73,13 @@ func TestAReconnectedEventStreamLetsAFailedStatusReadBeAskedAgain(t *testing.T) 
 		t.Fatalf("after the reconnect: cmds %v", cmds)
 	}
 }
+
+// The switch carries the number the Pane's connection has once it succeeds, which the Model steps on the answer.
+func TestSwitchDaemonCarriesTheConnectionTheSwitchWillHave(t *testing.T) {
+	m, ask := switchDaemon(t, failedStatusRead(t))
+	before := m.Connection
+	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other"})
+	if ask.Connection != before+1 || m.Connection != ask.Connection {
+		t.Fatalf("the ask carried connection %d, the Pane went from %d to %d", ask.Connection, before, m.Connection)
+	}
+}
