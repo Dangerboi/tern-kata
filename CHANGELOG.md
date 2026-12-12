@@ -14,7 +14,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- An agent's waiting request no longer drops off the Attention Page until the next read when kata refused every "agent exited without closing" request the Pane raised for it.
+- An agent's waiting request no longer drops off the Attention Page until the next read when kata failed every "agent exited without closing" request the Pane raised for it while the waiting request's own write was still unanswered.
 
 ## [0.24.0] - 2026-12-12
 
