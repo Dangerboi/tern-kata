@@ -34,6 +34,9 @@ type terminal struct {
 	inputErrors chan error
 	// cards reports the needs-you card; nil on a terminal that is no Tern pane (tern-kata serve's), which shows none.
 	cards *progress.CardReporter
+	// shownNeeds is the NeedsVersion the card was last written for; syncedNeeds says it holds one.
+	shownNeeds  uint64
+	syncedNeeds bool
 }
 
 // The OSC 7501 record the Pane's needs-you card lives under, and the kind of card.
@@ -52,12 +55,17 @@ func newCardReporter(ver string) *progress.CardReporter {
 }
 
 // ShowNeeds puts the requests that wait on the user on Tern's needs-you card (see model.NeedsYou).
+// It computes the card only when the requests changed since the last write that reached the terminal.
 func (t *terminal) ShowNeeds(m model.Model) {
 	if t.cards == nil {
 		return
 	}
+	v := m.NeedsVersion()
+	if t.syncedNeeds && v == t.shownNeeds {
+		return
+	}
 	needs := m.NeedsYou()
-	t.cards.Show(progress.Card{Items: needs.Items, Msg: needs.Line, Title: needs.Title})
+	t.shownNeeds, t.syncedNeeds = v, t.cards.Show(progress.Card{Items: needs.Items, Msg: needs.Line, Title: needs.Title})
 }
 
 func newTerminal(ctx context.Context, session paneSession, surface paneSurface, reconnect reconnect, rows paneRows) *terminal {
@@ -100,6 +108,7 @@ func (t *terminal) Suspend(run func()) error {
 	t.stopInput = startInputReader(t.ctx, session, t.rows, t.inputs, t.inputErrors)
 	// What ran meanwhile had the terminal, and may have reset it, which drops the card's record.
 	t.cards.Resend()
+	t.syncedNeeds = false
 	return nil
 }
 
