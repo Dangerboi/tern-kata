@@ -22,6 +22,8 @@ type RaisedAttention struct {
 	// agent's entry in the mapping: pruning the entry leaves it, and only the Issue closing, another agent on the Issue waiting
 	// (its request replaces this one) or the Pane quitting clears it.
 	Exited bool
+	// Failed says kata refused or failed the raise of Message, so the next pass writes it again.
+	Failed bool
 	// Seen are the messages of the agents on the Issue, this Pane's or another Pane's, seen waiting while this Pane held the
 	// record, in the order seen. Another Pane's request may have replaced Message in the slot, and this Pane's clear takes any.
 	Seen []string
@@ -319,7 +321,7 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		}
 		m.AgentGone = m.withoutGone(e)
 		message := agentExitedMessage(e.IssueRef)
-		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool { return r.UID == e.IssueUID && r.Message == message }) {
+		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool { return r.UID == e.IssueUID && r.Message == message && !r.Failed }) {
 			continue
 		}
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, message, true)
@@ -417,6 +419,12 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 			r := msg.Raise
 			cmds = append(cmds, ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: r.ProjectID, UID: msg.UID, Actor: m.Actor, From: msg.From, Address: r.Address, Messages: []string{r.Message}})
 			m = m.writing(msg.UID, r.ProjectID, true, r.Message)
+		}
+	}
+	if msg.Err != nil && !msg.Clear {
+		if i := m.raisedIndex(msg.UID); i >= 0 && m.AgentAttention[i].Exited && m.AgentAttention[i].Message == msg.Raise.Message {
+			m.AgentAttention = slices.Clone(m.AgentAttention)
+			m.AgentAttention[i].Failed = true
 		}
 	}
 	m, read := writeAnswered(m, msg.UID)

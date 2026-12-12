@@ -806,3 +806,21 @@ func TestQuitClearsAnIssueWhoseRaiseIsStillOut(t *testing.T) {
 		t.Fatalf("after every write was answered quit cmds %v, want none", got)
 	}
 }
+
+func TestAFailedExitRaiseIsRaisedAgainOnTheNextPass(t *testing.T) {
+	m, _ := relay(t, exitedPane("open"), st("11", "working", ""))
+	m, cmds := relay(t, m, st("11", "exited", ""))
+	want := raise("u1", 3, "agent exited without closing kata-u1")
+	if !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want %v", cmds, want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("refused")})
+	if m, cmds = relay(t, m, st("11", "exited", "")); !hasCmd(cmds, want) {
+		t.Fatalf("the next pass wrote %v, want the failed raise again", cmds)
+	}
+	// An answer that succeeded stays raised once.
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, From: "dana"})
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("after a successful answer the pass wrote %v", cmds)
+	}
+}

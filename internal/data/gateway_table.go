@@ -609,7 +609,7 @@ func init() {
 			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, From: from}, err
 		},
 		func(cmd model.RaiseAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Err: err}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, Err: err}
 		})
 
 	daemonCall(
