@@ -8,27 +8,19 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 lock=${TERN_KATA_SMOKE_LOCK:-/tmp/tern-kata-smoke.lock}
 wait_seconds=${TERN_KATA_SMOKE_LOCK_WAIT:-900}
 
-# holders: "<pid> <cmdline>" of every process with the lock file open.
+# holders: "<pid> <cmdline>" of the process holding the lock, from /proc/locks (matched by the lock file's inode). Waiters are
+# listed there too, marked "->", and processes that merely have the file open (children that inherited the descriptor) are not
+# holders; neither is named.
 holders() {
-  if command -v lsof >/dev/null 2>&1; then
-    local pid
-    for pid in $(lsof -t -- "$lock" 2>/dev/null | sort -u); do
-      printf '%s %s\n' "$pid" "$(tr '\0' ' ' 2>/dev/null </proc/"$pid"/cmdline || echo '?')"
-    done
-    return 0
-  fi
-  local fd target
-  for fd in /proc/[0-9]*/fd/*; do
-    target=$(readlink "$fd" 2>/dev/null) || continue
-    [[ $target == "$lock" ]] || continue
-    fd=${fd#/proc/}
-    printf '%s %s\n' "${fd%%/*}" "$(tr '\0' ' ' 2>/dev/null </proc/"${fd%%/*}"/cmdline || echo '?')"
-  done | sort -u
+  local inode pid
+  inode=$(stat -c %i -- "$lock") || return 0
+  while read -r pid; do
+    printf '%s %s\n' "$pid" "$(tr '\0' ' ' 2>/dev/null </proc/"$pid"/cmdline || echo '?')"
+  done < <(awk -v inode="$inode" '$2 != "->" && $2 == "FLOCK" { n = split($6, p, ":"); if (p[n] == inode) print $5 }' /proc/locks | sort -u)
 }
 
 exec 9>>"$lock"
 if ! flock -w "$wait_seconds" 9; then
-  exec 9>&- # not a holder: this script's own descriptor (and its pipeline's copies) would be listed
   printf 'smoke: the lock %s was not free after %s s; held by:\n' "$lock" "$wait_seconds" >&2
   holders | sed 's/^/  /' >&2
   exit 1
