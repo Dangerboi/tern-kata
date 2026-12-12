@@ -218,6 +218,19 @@ func unreachable(err error) bool {
 // errGatewayClosed is what a call gets once Close has run: no connection may be cached after it.
 var errGatewayClosed = errors.New("gateway closed")
 
+// connectionKey carries, on the context of an agent-request write, the daemon connection the write was asked on.
+type connectionKey struct{}
+
+// staleFor says ctx names a daemon connection other than the one installed last. It is checked under g.mu in the same hold that
+// hands out a client, so a switch cannot land between the check and the client the write gets. Called with g.mu held.
+func (g *Gateway) staleFor(ctx context.Context) bool {
+	asked, ok := ctx.Value(connectionKey{}).(int)
+	return ok && asked != g.connection
+}
+
+// errStaleConnection says a write asked on an earlier daemon connection was not sent.
+var errStaleConnection = errors.New("the daemon connection changed before the write was sent")
+
 func (g *Gateway) client(ctx context.Context, workspace string) (*Client, error) {
 	// The deadline counts from the call, so a command queued behind another's connect gives up after one deadline in all.
 	connectCtx, cancel := context.WithTimeout(ctx, g.deadline)
@@ -233,6 +246,10 @@ func (g *Gateway) client(ctx context.Context, workspace string) (*Client, error)
 		if g.closed {
 			g.mu.Unlock()
 			return nil, errGatewayClosed
+		}
+		if g.staleFor(ctx) {
+			g.mu.Unlock()
+			return nil, errStaleConnection
 		}
 		c, locate, current, epoch := g.clients[workspace], g.locate, g.current, g.epoch
 		if c != nil {
@@ -287,6 +304,9 @@ func (g *Gateway) client(ctx context.Context, workspace string) (*Client, error)
 			// A switch landed while this connected: start over against the new daemon.
 			g.mu.Unlock()
 			continue
+		case g.staleFor(ctx):
+			g.mu.Unlock()
+			return nil, errStaleConnection
 		}
 		g.clients[workspace] = c
 		g.mu.Unlock()

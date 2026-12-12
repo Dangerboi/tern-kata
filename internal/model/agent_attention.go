@@ -106,6 +106,9 @@ type AgentAttentionWritten struct {
 	From       string
 	Clear      bool
 	Err        error
+	// Stale says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
+	// no failure.
+	Stale bool
 }
 
 func (AgentAttentionWritten) msg() {}
@@ -472,6 +475,9 @@ func (m Model) agentWaitingOnOthers(uid string) bool {
 // read as all answered in between. The clear is guarded on sender and message, so a redundant one costs a write.
 func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 	var cmds []Cmd
+	if msg.Stale {
+		return writeAnswered(m, msg.UID)
+	}
 	if msg.Err == nil && !msg.Clear && msg.From != "" {
 		m.agentSender = msg.From
 		if i := m.raisedIndex(msg.UID); i >= 0 {

@@ -195,7 +195,11 @@ func TestQuitClearIgnoresTheSenderFromAnotherConnection(t *testing.T) {
 	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1", Connection: 1}, results, ended)
 	<-results
 	quitAgentAttention(quitModel(t), f.run, &chains, time.Minute)
-	if got := sentClear(f, "u1").From; got == "account" {
+	sent := sentClear(f, "u1")
+	if sent.UID != "u1" {
+		t.Fatal("no clear for u1 was sent")
+	}
+	if got := sent.From; got == "account" {
 		t.Fatalf("the quit clear took the sender %q of another connection", got)
 	}
 }

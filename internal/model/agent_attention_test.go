@@ -978,3 +978,20 @@ func TestAFailedExitRaiseIsNotRetriedAfterADaemonSwitch(t *testing.T) {
 		t.Fatalf("after the switch the pass wrote %v", cmds)
 	}
 }
+
+// A write the Gateway never sent (the Pane switched daemons meanwhile) is answered without a notice or a failure mark on the
+// exit raise.
+func TestAWriteNeverSentIsNoFailure(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	want := raise("u1", 3, "agent exited without closing kata-u1")
+	if !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want %v", cmds, want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("not sent"), Stale: true})
+	if m.Notice != "" {
+		t.Fatalf("a write never sent raised the notice %q", m.Notice)
+	}
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("a write never sent marked the raise failed: the next pass wrote %v", cmds)
+	}
+}
