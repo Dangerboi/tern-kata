@@ -26,24 +26,27 @@ type userAction interface {
 	userAction()
 }
 
-func (ActionMsg) userAction()          {}
-func (JumpIssueMsg) userAction()       {}
-func (AgentJumpMsg) userAction()       {}
-func (ShowCardMsg) userAction()        {}
-func (OpenJobMsg) userAction()         {}
-func (JobOpenMsg) userAction()         {}
-func (RunOpenMsg) userAction()         {}
-func (AttentionOpenMsg) userAction()   {}
-func (WorkflowOpenMsg) userAction()    {}
-func (ActivityTabMsg) userAction()     {}
-func (DetailItemMsg) userAction()      {}
-func (ShowLaneMsg) userAction()        {}
-func (Retry) userAction()              {}
-func (MoveCardMsg) userAction()        {}
-func (ConfigActMsg) userAction()       {}
-func (ShowMoreDoneMsg) userAction()    {}
-func (ContextMenuPickMsg) userAction() {}
-func (ToastPressMsg) userAction()      {}
+func (ActionMsg) userAction()                 {}
+func (JumpIssueMsg) userAction()              {}
+func (AgentJumpMsg) userAction()              {}
+func (ShowCardMsg) userAction()               {}
+func (OpenJobMsg) userAction()                {}
+func (JobOpenMsg) userAction()                {}
+func (RunOpenMsg) userAction()                {}
+func (AttentionOpenMsg) userAction()          {}
+func (WorkflowOpenMsg) userAction()           {}
+func (ActivityTabMsg) userAction()            {}
+func (DetailItemMsg) userAction()             {}
+func (ShowLaneMsg) userAction()               {}
+func (Retry) userAction()                     {}
+func (MoveCardMsg) userAction()               {}
+func (ConfigActMsg) userAction()              {}
+func (ShowMoreDoneMsg) userAction()           {}
+func (ContextMenuPickMsg) userAction()        {}
+func (ToastPressMsg) userAction()             {}
+func (CardDropped) userAction()               {}
+func (CollectionPointerSelected) userAction() {}
+func (CardMenuMsg) userAction()               {}
 
 // foldLegend closes an open legend once a key or another user action (a tap on a hint or a card's button arrives as its key) has
 // run, or the Pane has changed mode.
@@ -60,4 +63,10 @@ func foldLegend(msg Msg, next Model) Model {
 		}
 	}
 	return next
+}
+
+// FoldsLegend reports whether msg is a user action that folds an open legend (see userAction).
+func FoldsLegend(msg Msg) bool {
+	_, ok := msg.(userAction)
+	return ok
 }
