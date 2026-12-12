@@ -37,8 +37,9 @@ _tern_kata() {
 		case ${COMP_WORDS[1]} in
 		migrate-attachments) [[ $cur == -* ]] && words="--as" ;;
 		agents) [[ $cur == -* ]] && words="--issue" ;;
-		run | team) ;;
-		message) [[ $cur == -* ]] && words="--as --re" ;;
+		team) [[ $cur == -* ]] && words="--daemon" ;;
+		run) ;;
+		message) [[ $cur == -* ]] && words="--as --re --daemon" ;;
 		recur) [[ $cur == -* ]] && words="%[2]s --stop --as" ;;
 		views)
 			if [[ $COMP_CWORD -eq 2 ]]; then
@@ -110,6 +111,7 @@ func fishCompletion() string {
 	line("-n '__fish_seen_subcommand_from migrate-attachments recur run views completion worker update agent agents team message' -f")
 	line("-n '__fish_seen_subcommand_from agents' -l issue -r -d 'only this Issue'")
 	line("-n '__fish_seen_subcommand_from message' -l re -r -d 'comment the message asks the agent to answer'")
+	line("-n '__fish_seen_subcommand_from message team' -l daemon -r -d 'the daemon the agent or team runs on'")
 	fishTableFlags(line, agentFlags, "agent; and not contains -- -- (commandline -opc)") // after the lone -- the words are the command's, which bash completion leaves alone too
 	line("-n '__fish_seen_subcommand_from update' -l force -d 'install even when a check refuses'")
 	line("-n '__fish_seen_subcommand_from update' -l pause -d 'wait for Enter after a success'")

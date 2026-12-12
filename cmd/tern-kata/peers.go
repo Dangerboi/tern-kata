@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -15,8 +16,8 @@ import (
 
 const (
 	agentsUsage  = "usage: tern-kata agents [--issue <ref>]"
-	messageUsage = "usage: tern-kata message <address|ref> -m <text> [--re <comment>] [--as <actor>]"
-	teamUsage    = "usage: tern-kata team <ref>"
+	messageUsage = "usage: tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]"
+	teamUsage    = "usage: tern-kata team <ref> [--daemon <name>]"
 )
 
 // agentsFlags is the flag table of `agents`; only its parser reads it (completion names --issue by hand).
@@ -45,10 +46,17 @@ func planAgents(args []string, lookup func(string) (string, bool)) (LaunchPlan, 
 func planTeam(args []string) (LaunchPlan, error) {
 	plan := LaunchPlan{Subcommand: "team"}
 	flagsEnded := false
-	for _, arg := range args[1:] {
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
 		switch {
 		case !flagsEnded && arg == "--":
 			flagsEnded = true
+		case !flagsEnded && (arg == "--daemon" || strings.HasPrefix(arg, "--daemon=")):
+			value, err := parseFlagValue(args, &i, "--daemon", "a daemon catalog name", false)
+			if err != nil {
+				return LaunchPlan{}, fmt.Errorf("team: %w; %s", err, teamUsage)
+			}
+			plan.Daemon = value
 		case !flagsEnded && strings.HasPrefix(arg, "--"):
 			return LaunchPlan{}, fmt.Errorf("team: unknown flag %s", arg)
 		case plan.TargetRef != "":
@@ -87,6 +95,12 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 				return LaunchPlan{}, fmt.Errorf("message: --re given twice; %s", messageUsage)
 			}
 			plan.MessageRe = value
+		case arg == "--daemon" || strings.HasPrefix(arg, "--daemon="):
+			value, err := parseFlagValue(args, &i, "--daemon", "a daemon catalog name", false)
+			if err != nil {
+				return LaunchPlan{}, fmt.Errorf("message: %w; %s", err, messageUsage)
+			}
+			plan.Daemon = value
 		case arg == "-m":
 			if i+1 >= len(args) {
 				return LaunchPlan{}, fmt.Errorf("message: -m needs the text; %s", messageUsage)
@@ -157,12 +171,44 @@ func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, se
 			return err
 		}
 	}
+	if err := printPending(out, plan); err != nil {
+		return err
+	}
 	switch {
 	case errors.Is(remote.Err, model.ErrNoRemoteScope):
 		_, err := fmt.Fprintf(out, "Agents on other hosts are not listed: %s.\n", remote.Err)
 		return err
 	case remote.Err != nil:
 		return subcommandError{fmt.Errorf("agents on other hosts are not listed: %w", remote.Err)}
+	}
+	return nil
+}
+
+// printPending says, per daemon, how many record removals and hand-offs wait for it (see model.PendingRemoval): what the Pane does
+// when it is next connected to that daemon. It prints nothing when none waits.
+func printPending(out io.Writer, plan LaunchPlan) error {
+	type waiting struct {
+		label              string
+		removals, handOffs int
+	}
+	byDaemon := map[string]*waiting{}
+	note := func(uid, name string) *waiting {
+		if byDaemon[uid] == nil {
+			byDaemon[uid] = &waiting{label: model.DaemonLabel(name)}
+		}
+		return byDaemon[uid]
+	}
+	for _, p := range plan.Pending {
+		note(p.DaemonUID, p.DaemonName).removals++
+	}
+	for _, h := range plan.PendingHandOffs {
+		note(h.DaemonUID, h.DaemonName).handOffs++
+	}
+	rows := slices.SortedFunc(maps.Values(byDaemon), func(a, b *waiting) int { return strings.Compare(a.label, b.label) })
+	for _, w := range rows {
+		if _, err := fmt.Fprintf(out, "Waiting for %s: %s, %s.\n", w.label, model.Count(w.removals, "agent record removal", ""), model.Count(w.handOffs, "hand-off", "")); err != nil {
+			return err
+		}
 	}
 	return nil
 }

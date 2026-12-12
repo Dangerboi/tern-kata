@@ -167,7 +167,9 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "it runs on daemon home; use --daemon home") || out.Len() != 0 {
 		t.Fatalf("err %v, output %q, want the refusal", err, out.String())
 	}
+	// A tagged team while the daemon's uid is unknown is held too, and an untagged one is reached.
+	team.DaemonUID = ""
 	if _, err := runTeamFixture(t, "aa11", []model.Team{team}, nil); err != nil {
-		t.Fatalf("a team asked with no daemon read: %v", err)
+		t.Fatalf("an untagged team: %v", err)
 	}
 }
