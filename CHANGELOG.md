@@ -36,9 +36,17 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- The kata Pane sends its agent requests for one Issue in order, so a clear never overtakes the raise before it; quitting clears its waiting agents' requests, including raises still out, and gives up on them after a few seconds if kata does not answer, and a stop signal no longer cuts a raise already sent.
-- When kata fails the "agent exited without closing" request the kata Pane raises for its agent, the Pane raises it again on its next pass, up to three more times and with one notice, even once the agent's entry is gone, and then the agent's earlier waiting request shows on the needs-you card again; a daemon switch stops the retries; before, the Issue kept the agent's old waiting words and showed on neither needs-you card.
+- A request the kata Pane raised for its waiting agent no longer stays on the Issue after the agent stops or the Pane quits.
+  - The Pane sends the requests for one Issue in order, so a clear never overtakes the raise before it, and a stop signal no longer cuts off a raise already sent.
+  - Quitting also clears the requests whose raises kata has not answered yet; it gives up after a few seconds if kata does not answer.
+- When kata fails the "agent exited without closing" request the kata Pane raises for its agent, the Pane raises it again on its next pass, even once the agent's tab is gone.
+  - It tries up to three more times with one notice, then shows the agent's earlier waiting request on the needs-you card again; before, the Issue showed on neither needs-you card.
+  - Switching daemons stops the retries.
 - After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
+
+#### Issues and Pages
+
+- On Windows, pressing Ctrl+C or Ctrl+Break in the editor the kata Pane opens for a Draft no longer ends the Pane once the editor returns: the Pane ignores both while the editor runs.
 
 #### Jobs and worker
 

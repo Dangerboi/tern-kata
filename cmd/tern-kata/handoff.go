@@ -194,10 +194,14 @@ func resolveEditor() (string, error) {
 func editInTerminal(t *terminal, draft model.OpenDraftEditor, build func(editor, file string) *exec.Cmd) (model.DraftEditorClosed, error) {
 	editor, err := resolveEditor()
 	if err != nil {
-		return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text, Err: err}, nil //nolint:nilerr // the refusal is the edit's result for the card to show; the Pane carries on
+		// The refusal is the edit's result for the card to show; the Pane carries on.
+		return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text, Err: err}, nil
 	}
 	var result model.DraftEditorClosed
 	var kept string
+	// The editor owns the console: an interrupt meant for it must not end the Pane, until the Pane has reconnected.
+	release := paneGate.hold()
+	defer release()
 	err = t.Suspend(func() { result, kept = editDraft(draft, editor, build) })
 	if err != nil && kept != "" {
 		fmt.Fprintf(os.Stderr, "tern-kata: could not reconnect to Tern; your edited Draft is kept in %s\n", kept)
