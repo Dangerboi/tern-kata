@@ -6,6 +6,8 @@
 #   sweep          stops daemons whose mktemp folder is gone or whose owner has exited. A run killed before its cleanup
 #                  (SIGKILL from a command timeout, the OOM killer) leaves those running, and nothing else stops them.
 #                  Daemons of live runs, and daemons whose home is in no mktemp folder (the user's own), are left alone.
+#   run-processes <id>  lists "<pid> <command line>" of the tern, kata, Docbank and python3 (http.server) processes that carry
+#                  SMOKE_RUN_ID=<id> in their environment: what a full run (run.sh exports its pid as the id) started and left running
 #   sweep-folders  removes the folders of smoke runs that are over a day old, from ${TMPDIR:-/tmp}: a failed run keeps its folder
 #                  for diagnosis and a killed run leaves one, and nothing else removes them. A folder is removed only if it
 #                  is a tmp.* folder of the current user (not a symlink), last modified over 24 h ago, holding a smoke-owner
@@ -192,7 +194,18 @@ sweep_folders() {
   done < <(find "$root/" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
 }
 
-usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders\n' >&2; exit 2; }
+# run_processes <id>: the processes of one full run that still run, found by the SMOKE_RUN_ID every child of that run inherits.
+run_processes() {
+  local dir comm
+  for dir in /proc/[0-9]*; do
+    read -r comm 2>/dev/null <"$dir/comm" || continue
+    case $comm in tern | tern-kata | kata | docbank | python3) ;; *) continue ;; esac
+    tr '\0' '\n' 2>/dev/null <"$dir/environ" | grep -qx "SMOKE_RUN_ID=$1" || continue
+    printf '%s %s\n' "${dir#/proc/}" "$(tr '\0' ' ' 2>/dev/null <"$dir/cmdline")"
+  done
+}
+
+usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders | run-processes <id>\n' >&2; exit 2; }
 [[ -d /proc ]] || exit 0
 case ${1:-} in
   own | stop)
@@ -209,5 +222,6 @@ case ${1:-} in
     ;;
   sweep) each_daemon stop_stale ;;
   sweep-folders) sweep_folders ;;
+  run-processes) [[ -n ${2:-} ]] || usage; run_processes "$2" ;;
   *) usage ;;
 esac

@@ -71,6 +71,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   durations="$bin_dir/durations"
   # Each job gets its own fail log, where its shard appends "<step>; artifacts: <folder>"; a job that fails without a
   # line there (killed, or a script) is named by this function, so the last line always names every failure.
+  load_now() { cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime; }
   timed() { # timed <name> <command...>
     local start=$SECONDS status=0 log
     log=$(mktemp "$bin_dir/failure.XXXXXX")
@@ -78,10 +79,10 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
     printf '%s\n' "${@:2}" >"$log.args"
     SMOKE_FAIL_LOG=$log "${@:2}" || status=$?
     printf '%s %s\n' "$((SECONDS - start))" "$1" >>"$durations"
-    if (( status )) && [[ ! -s $log ]]; then printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
+    if (( status )) && [[ ! -s $log ]]; then load_now >"$log.load"; printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
     return "$status"
   }
-  export SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_DIST="$bin_dir/dist"
+  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_DIST="$bin_dir/dist"
   for group in "${groups[@]}"; do
     set -- $group
     first=$(basename "$1") last=$(basename "${!#}")
@@ -93,51 +94,41 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   done
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
-  # A failed step or script reruns once alone, after everything else has ended and the load has dropped. One that passes then is
-  # reported as FLAKY (with the load and the servers still running, which is what makes a step flaky) and does not fail the
-  # run; one that fails again fails it, as before. The steps behind a flaky step in its shard never ran, so they run next,
-  # together, as the shard would have. A failure naming no step or script (setup, a killed job) is not rerun.
+  # A failed job (a shard of steps, or one script) reruns once as a whole, from its first step, on a fresh server, after everything
+  # else has ended and the load has dropped: a step that fails because an earlier step of its shard left state fails again.
+  # A job that passes the second time is reported as FLAKY with the load average from the moment it failed and this run's
+  # servers still running, and does not fail the run; one that fails again at any step fails it, as before.
   still_running() {
-    printf '  load average: %s\n' "$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
-    printf '  servers still running:\n'
-    { pgrep -af 'http\.server' || true; pgrep -ax kata | grep ' daemon' || true; } | sed 's/^/    /'
+    printf '  servers of this run still running:\n'
+    "$repo/smoke/daemons.sh" run-processes "$SMOKE_RUN_ID" | sed 's/^/    /'
   }
   rerun_failures() { # leaves the failure lines still standing in $bin_dir/final
-    local log line name rest step file args pos
+    local log line name rerun load args file status
     : >"$bin_dir/final"
     for log in "$bin_dir"/failure.*; do
-      [[ $log == *.args ]] && continue
+      [[ $log == *.args || $log == *.load ]] && continue
       [[ -s $log ]] || continue
       line=$(head -n1 "$log")
       name=${line%%;*}
-      rerun=$(mktemp "$bin_dir/rerun.XXXXXX")
+      load=$(cat "$log.load" 2>/dev/null || echo unknown)
       args=()
       while IFS= read -r file; do args+=("$file"); done <"$log.args"
-      pos=-1
-      for i in "${!args[@]}"; do [[ $(basename "${args[i]}") == "$name" ]] && pos=$i; done
-      if [[ " ${extra_scripts[*]} " == *" $name "* ]]; then
-        printf '\nRerunning %s alone\n' "$name"
-        if SMOKE_FAIL_LOG=$rerun "$repo/smoke/$name" "$SMOKE_BIN"; then
-          printf '\nFLAKY %s (failed in the full run, passed alone; first failure: %s)\n' "$name" "$line"
-          still_running
-        else
-          printf '%s; failed again alone\n' "$name" >>"$bin_dir/final"
-        fi
-      elif (( pos >= 0 )) && [[ -f ${args[pos]} ]]; then
-        printf '\nRerunning %s alone\n' "$name"
-        if SMOKE_FAIL_LOG=$rerun "$0" "${args[pos]}"; then
-          printf '\nFLAKY %s (failed in the full run, passed alone; first failure: %s)\n' "$name" "$line"
-          still_running
-          rest=("${args[@]:pos+1}")
-          if (( ${#rest[@]} )); then
-            printf '\nRunning the %d steps after %s that the failure kept from running\n' "${#rest[@]}" "$name"
-            if ! SMOKE_FAIL_LOG=$rerun "$0" "${rest[@]}"; then cat "$rerun" >>"$bin_dir/final"; fi
-          fi
-        else
-          { cat "$rerun"; [[ -s $rerun ]] || printf '%s; failed again alone\n' "$name"; } >>"$bin_dir/final"
-        fi
+      rerun=$(mktemp "$bin_dir/rerun.XXXXXX")
+      printf '\nRerunning the whole job that failed at %s\n' "$name"
+      status=0
+      if [[ " ${extra_scripts[*]} " == *" $(basename "${args[0]}") "* ]]; then
+        SMOKE_FAIL_LOG=$rerun "${args[@]}" || status=$?
       else
-        printf '%s\n' "$line" >>"$bin_dir/final"
+        SMOKE_FAIL_LOG=$rerun "$0" "${args[@]}" || status=$?
+      fi
+      if (( status == 0 )); then
+        printf '\nFLAKY %s (failed in the full run, passed on a rerun of its whole job; first failure: %s)\n' "$name" "$line"
+        printf '  load average when it failed: %s\n' "$load"
+        still_running
+      elif [[ -s $rerun ]]; then
+        cat "$rerun" >>"$bin_dir/final"
+      else
+        printf '%s; failed again on rerun without naming a step (see its output above)\n' "$name" >>"$bin_dir/final"
       fi
     done
   }
@@ -237,7 +228,10 @@ cleanup() {
       [[ ! -f "$tmp/tern.log" ]] || cat "$tmp/tern.log" >&2
       printf 'Smoke failed at %s; artifacts: %s\n' "${current:-setup}" "$tmp" >&2
     fi
-    [[ -z ${SMOKE_FAIL_LOG:-} ]] || printf '%s; artifacts: %s\n' "${current:-setup}" "$tmp" >>"$SMOKE_FAIL_LOG"
+    if [[ -n ${SMOKE_FAIL_LOG:-} ]]; then
+      printf '%s; artifacts: %s\n' "${current:-setup}" "$tmp" >>"$SMOKE_FAIL_LOG"
+      cut -d' ' -f1-3 /proc/loadavg >"$SMOKE_FAIL_LOG.load" 2>/dev/null || true
+    fi
   else
     rm -rf "$tmp"
   fi
