@@ -987,11 +987,26 @@ func TestAWriteNeverSentIsNoFailure(t *testing.T) {
 	if !hasCmd(cmds, want) {
 		t.Fatalf("cmds %v, want %v", cmds, want)
 	}
-	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("not sent"), Stale: true})
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("not sent"), NotSent: true})
 	if m.Notice != "" {
 		t.Fatalf("a write never sent raised the notice %q", m.Notice)
 	}
 	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
 		t.Fatalf("a write never sent marked the raise failed: the next pass wrote %v", cmds)
+	}
+}
+
+// The last write answered as never sent costs no Attention read, where an answered one does.
+func TestANotSentWriteAsksNoAttentionRead(t *testing.T) {
+	for _, notSent := range []bool{false, true} {
+		m, cmds := relay(t, attentionPane(), st("11", "waiting_input", "a"))
+		writes := attentionWrites(cmds)
+		if len(writes) != 1 {
+			t.Fatalf("cmds %v, want one raise", cmds)
+		}
+		_, got := model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: writes[0].(model.RaiseAgentAttention), NotSent: notSent})
+		if want := map[bool]int{false: 1, true: 0}[notSent]; loads(got) != want {
+			t.Errorf("notSent=%v: the answer asked %v, want %d read(s)", notSent, got, want)
+		}
 	}
 }

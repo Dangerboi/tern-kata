@@ -106,9 +106,9 @@ type AgentAttentionWritten struct {
 	From       string
 	Clear      bool
 	Err        error
-	// Stale says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
-	// no failure.
-	Stale bool
+	// NotSent says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
+	// no failure, and costs no Attention read.
+	NotSent bool
 }
 
 func (AgentAttentionWritten) msg() {}
@@ -288,7 +288,7 @@ func (m Model) writing(uid string, project int64, sent bool, words ...string) Mo
 // holds with their words, other than the words of a raise still live, is stale: it leaves the Page, an answer to a read out is
 // dropped and the Page reads again (throttled while hidden), as after a successful `c`. With a read out the one more read waits
 // for its answer.
-func writeAnswered(m Model, uid string) (Model, []Cmd) {
+func writeAnswered(m Model, uid string, read bool) (Model, []Cmd) {
 	i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == uid })
 	if i < 0 {
 		return m, nil
@@ -301,6 +301,9 @@ func writeAnswered(m Model, uid string) (Model, []Cmd) {
 	words := m.agentWrites[i].Words
 	m.agentWrites = slices.Delete(m.agentWrites, i, i+1)
 	m = m.withoutStaleRow(uid, words)
+	if !read {
+		return m, nil
+	}
 	// A read already out is made stale and costs one read once it answers, however many releases come meanwhile (a relay flapping
 	// between windows), instead of one more read per release.
 	if m.Attention.reads.Stale() {
@@ -475,8 +478,8 @@ func (m Model) agentWaitingOnOthers(uid string) bool {
 // read as all answered in between. The clear is guarded on sender and message, so a redundant one costs a write.
 func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 	var cmds []Cmd
-	if msg.Stale {
-		return writeAnswered(m, msg.UID)
+	if msg.NotSent {
+		return writeAnswered(m, msg.UID, false)
 	}
 	if msg.Err == nil && !msg.Clear && msg.From != "" {
 		m.agentSender = msg.From
@@ -501,7 +504,7 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 			}
 		}
 	}
-	m, read := writeAnswered(m, msg.UID)
+	m, read := writeAnswered(m, msg.UID, true)
 	cmds = append(cmds, read...)
 	if msg.Err != nil && !repeated { // a retry that fails again says nothing more than the first failure did
 		verb := "raise"

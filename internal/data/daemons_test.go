@@ -597,7 +597,7 @@ func TestGatewayDoesNotSendAnAgentWriteAskedOnAnOlderConnection(t *testing.T) {
 		model.ClearAgentAttention{Connection: 1, UID: "u1"},
 	} {
 		written := as[model.AgentAttentionWritten](t, run(t, gateway, cmd))
-		if !written.Stale || !errors.Is(written.Err, errStaleConnection) || written.Connection != 1 {
+		if !written.NotSent || !errors.Is(written.Err, errStaleConnection) || written.Connection != 1 {
 			t.Errorf("%T asked on connection 1 answered %+v, want the stale answer", cmd, written)
 		}
 	}
@@ -624,7 +624,7 @@ func TestGatewayDoesNotSendAnAgentWriteDialedAcrossASwitch(t *testing.T) {
 	gateway.install("beta", beta.locate, "", nil, 1)
 	close(release)
 	written := as[model.AgentAttentionWritten](t, <-answered)
-	if !written.Stale {
+	if !written.NotSent {
 		t.Fatalf("the raise answered %+v, want it not sent (Stale)", written)
 	}
 	if n := beta.calls.Load(); n != 0 {

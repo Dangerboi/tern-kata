@@ -304,9 +304,6 @@ func (g *Gateway) client(ctx context.Context, workspace string) (*Client, error)
 			// A switch landed while this connected: start over against the new daemon.
 			g.mu.Unlock()
 			continue
-		case g.staleFor(ctx):
-			g.mu.Unlock()
-			return nil, errStaleConnection
 		}
 		g.clients[workspace] = c
 		g.mu.Unlock()

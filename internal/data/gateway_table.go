@@ -624,7 +624,7 @@ func init() {
 			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, From: from}, err
 		},
 		func(cmd model.RaiseAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, Err: err, Stale: errors.Is(err, errStaleConnection)}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, Err: err, NotSent: errors.Is(err, errStaleConnection)}
 		})
 
 	daemonCall(
@@ -645,7 +645,7 @@ func init() {
 			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
 		},
 		func(cmd model.ClearAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true, Err: err, Stale: errors.Is(err, errStaleConnection)}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true, Err: err, NotSent: errors.Is(err, errStaleConnection)}
 		})
 
 	daemonCall(
