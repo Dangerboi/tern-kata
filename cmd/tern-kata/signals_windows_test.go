@@ -47,8 +47,22 @@ func TestConsoleBreakIsDroppedWhileTheGateIsHeld(t *testing.T) {
 }
 
 func gateChild() int {
-	var offset atomic.Int64 // added to the clock, so the grace passes without waiting
-	gate := &handoffGate{ignored: paneInterrupt, now: func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }}
+	// The clock is frozen at base plus offset, so load cannot age the grace; the test moves it.
+	base := time.Now()
+	var offset atomic.Int64
+	gate := &handoffGate{ignored: paneInterrupt, now: func() time.Time { return base.Add(time.Duration(offset.Load())) }}
+	// waitDropped waits until the gate itself has dropped n signals: its decision, not a guessed delay.
+	waitDropped := func(n int64) bool {
+		deadline := time.After(10 * time.Second)
+		for gate.dropped.Load() < n {
+			select {
+			case <-deadline:
+				return false
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		return true
+	}
 	ctx, _, stop := withGatedSignals(context.Background(), gate, os.Interrupt)
 	defer stop()
 	seen := make(chan os.Signal, 4)
@@ -73,11 +87,13 @@ func gateChild() int {
 		os.Stderr.WriteString("the first Ctrl+Break never reached the process\n")
 		return 1
 	}
-	select {
-	case <-ctx.Done():
+	if !waitDropped(1) {
+		os.Stderr.WriteString("the gate never dropped the Ctrl+Break during the hand-off\n")
+		return 1
+	}
+	if ctx.Err() != nil {
 		os.Stderr.WriteString("Ctrl+Break during the hand-off stopped the Pane\n")
 		return 1
-	case <-time.After(200 * time.Millisecond): // the gate's goroutine saw the same event; give it time to wrongly stop
 	}
 
 	release()
@@ -92,11 +108,13 @@ func gateChild() int {
 		os.Stderr.WriteString("the second Ctrl+Break never reached the process\n")
 		return 1
 	}
-	select {
-	case <-ctx.Done():
+	if !waitDropped(2) {
+		os.Stderr.WriteString("the gate did not drop the Ctrl+Break within the grace\n")
+		return 1
+	}
+	if ctx.Err() != nil {
 		os.Stderr.WriteString("Ctrl+Break within the grace after the hand-off stopped the Pane\n")
 		return 1
-	case <-time.After(200 * time.Millisecond):
 	}
 
 	offset.Store(int64(2 * handoffGrace))

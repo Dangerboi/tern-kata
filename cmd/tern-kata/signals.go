@@ -29,8 +29,11 @@ const handoffGrace = time.Second
 type handoffGate struct {
 	ignored []os.Signal
 	held    atomic.Int32
-	// released is the time of the last release in Unix nanoseconds, 0 before any.
-	released atomic.Int64
+	// released is the time of the last release, nil before any. It keeps its monotonic reading, so a step of the wall clock
+	// cannot lengthen or cut the grace.
+	released atomic.Pointer[time.Time]
+	// dropped counts the signals drops swallowed; the Windows child test waits on it.
+	dropped atomic.Int64
 	// now is the clock; nil means time.Now.
 	now func() time.Time
 }
@@ -51,7 +54,8 @@ func (g *handoffGate) hold() (release func()) {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			g.released.Store(g.clock().UnixNano())
+			t := g.clock()
+			g.released.Store(&t)
 			g.held.Add(-1)
 		})
 	}
@@ -62,10 +66,14 @@ func (g *handoffGate) drops(s os.Signal) bool {
 		return false
 	}
 	if g.held.Load() > 0 {
+		g.dropped.Add(1)
 		return true
 	}
-	at := g.released.Load()
-	return at != 0 && g.clock().Sub(time.Unix(0, at)) < handoffGrace
+	if p := g.released.Load(); p != nil && g.clock().Sub(*p) < handoffGrace {
+		g.dropped.Add(1)
+		return true
+	}
+	return false
 }
 
 // withSignals is parent ended by the first of signals as well; received is that signal, nil until one came, and stop
