@@ -359,3 +359,42 @@ func TestEditDraftDropsTheNewlineAnEditorAppends(t *testing.T) {
 		})
 	}
 }
+
+func TestEditInTerminalHoldsPaneGateOnlyWhileTheEditorRuns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake editors use sh")
+	}
+	ok := func(context.Context) (paneSession, paneSurface, error) { return stubSession{}, stubSurface{}, nil }
+	fail := func(context.Context) (paneSession, paneSurface, error) { return nil, nil, errors.New("tern gone") }
+	for name, tc := range map[string]struct {
+		script string
+		resume func(context.Context) (paneSession, paneSurface, error)
+	}{
+		"success":      {`printf edited > "$1"`, ok},
+		"editor fails": {`exit 3`, ok},
+		"resume fails": {`printf edited > "$1"`, fail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TMPDIR", t.TempDir())
+			t.Setenv("EDITOR", "x")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			term := newTerminal(ctx, stubSession{}, stubSurface{}, tc.resume, ttyRows{})
+			if paneGate.held.Load() != 0 {
+				t.Fatal("gate held before the edit")
+			}
+			var duringEditor int32 = -1
+			build := func(_, file string) *exec.Cmd {
+				duringEditor = paneGate.held.Load()
+				return fakeEditor(tc.script)("x", file)
+			}
+			editInTerminal(term, model.OpenDraftEditor{Text: "original"}, build)
+			if duringEditor != 1 {
+				t.Errorf("gate held %d times while the editor ran, want 1", duringEditor)
+			}
+			if got := paneGate.held.Load(); got != 0 {
+				t.Errorf("gate still held %d after editInTerminal returned", got)
+			}
+		})
+	}
+}

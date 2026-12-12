@@ -36,7 +36,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- On Windows, pressing Ctrl+C in the editor the kata Pane opens for a Draft no longer ends the Pane once the editor returns; Ctrl+C reaches only the editor while it runs.
+- On Windows, pressing Ctrl+C or Ctrl+Break in the editor the kata Pane opens for a Draft no longer ends the Pane once the editor returns: the Pane ignores both while the editor runs.
 
 #### Jobs and worker
 

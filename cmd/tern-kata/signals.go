@@ -55,8 +55,10 @@ func withGatedSignals(parent context.Context, gate *handoffGate, signals ...os.S
 	signal.Notify(arrived, signals...)
 	var got atomic.Pointer[os.Signal]
 	go func() {
-		defer signal.Stop(arrived)
-		if s := firstStop(ctx, arrived, gate); s != nil {
+		s := firstStop(ctx, arrived, gate)
+		// Stop before cancelling, so a second signal is no longer caught and ends the process.
+		signal.Stop(arrived)
+		if s != nil {
 			got.Store(&s)
 			cancel()
 		}
