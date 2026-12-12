@@ -158,6 +158,7 @@ func restartRoute(t *testing.T, version string, code int, body map[string]any) (
 
 func TestRestartThroughTheRouteDoesNotRunKata(t *testing.T) {
 	f, hits := restartRoute(t, "0.24.0", http.StatusAccepted, map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+	f.g.connection = 3 // the Pane asked on connection 3, the one the Gateway holds
 	done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true, Connection: 3}))
 	if done.Err != nil || done.Connection != 3 || hits.Load() != 1 {
 		t.Fatalf("answer %+v after %d POSTs, want success for connection 3 after one", done, hits.Load())
@@ -593,5 +594,73 @@ func TestRestartThroughTheRouteReadsTheStatusLessOftenThanTheHealth(t *testing.T
 	}
 	if got := statusReads.Load(); got != 1 {
 		t.Errorf("%d status reads over %d health reads, want one", got, healthReads.Load())
+	}
+}
+
+// A switch that lands after kata accepted the restart, while the Pane reconnects, ends the restart at once and answers it as not sent.
+func TestRestartThroughTheRouteAnswersNotSentWhenASwitchLandsBeforeTheReconnect(t *testing.T) {
+	newRestartFixture(t, false, "exit 0\n")
+	setRestartTiming(t, time.Millisecond, 30*time.Second)
+	server, other := startKata(t, "0.24.0"), startKata(t, "0.21.0")
+	var gateway *Gateway
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/embeddings/local/restart" || r.Method != http.MethodPost {
+			return false
+		}
+		server.replace("0.24.0")
+		gateway.install("other", newLocator(other.target()).locate, "", nil, 4)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+		return true
+	}
+	server.intercept.Store(&hook)
+	gateway = newGateway(t, newLocator(server.target()))
+	gateway.connection = 3
+	start := time.Now()
+	done := as[model.KataDaemonRestarted](t, run(t, gateway, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true, Connection: 3}))
+	if !done.NotSent || time.Since(start) > 10*time.Second {
+		t.Fatalf("answer %+v after %s, want not sent at once", done, time.Since(start))
+	}
+}
+
+// A switch that lands while the Pane waits for the old daemon to be replaced ends the wait at once as not sent, and the left daemon
+// is read no more.
+func TestRestartThroughTheRouteAnswersNotSentWhenASwitchLandsDuringTheWait(t *testing.T) {
+	newRestartFixture(t, false, "exit 0\n")
+	setRestartTiming(t, time.Millisecond, time.Hour)
+	server, other := startKata(t, "0.24.0"), startKata(t, "0.21.0")
+	var gateway *Gateway
+	var accepted atomic.Bool
+	var healthReads, readsAtSwitch atomic.Int32
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path == "/api/v1/embeddings/local/restart" && r.Method == http.MethodPost:
+			accepted.Store(true)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+			return true
+		case r.URL.Path == "/api/v1/health" && accepted.Load():
+			if n := healthReads.Add(1); n == 3 {
+				gateway.install("other", newLocator(other.target()).locate, "", nil, 4)
+				readsAtSwitch.Store(n)
+			}
+		}
+		return false
+	}
+	server.intercept.Store(&hook)
+	gateway = newGateway(t, newLocator(server.target()))
+	gateway.connection = 3
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	messages := make(chan model.Msg, 1)
+	gateway.Run(ctx, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true, Connection: 3}, messages)
+	done := as[model.KataDaemonRestarted](t, <-messages)
+	if !done.NotSent {
+		t.Fatalf("answer %+v after %d health reads, want not sent at once", done, healthReads.Load())
+	}
+	if got, at := healthReads.Load(), readsAtSwitch.Load(); got != at {
+		t.Errorf("the left daemon was read %d times, %d by the switch: it was polled after the switch", got, at)
 	}
 }

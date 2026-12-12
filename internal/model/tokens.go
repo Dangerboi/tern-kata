@@ -173,6 +173,9 @@ type TokenCreated struct {
 	ID         int64
 	File       string
 	Err        error
+	// NotSent says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
+	// no failure, and costs no read.
+	NotSent bool
 }
 
 func (TokenCreated) msg() {}
@@ -389,6 +392,9 @@ func updateTokens(m Model, msg Msg) (Model, []Cmd, bool) {
 			return m, nil, true
 		}
 		f.Saving = false
+		if msg.NotSent {
+			return m, nil, true
+		}
 		if msg.Err != nil {
 			f.Err = cardFailure("create", "token", msg.Err)
 		} else {

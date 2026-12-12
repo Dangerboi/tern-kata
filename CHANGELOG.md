@@ -63,6 +63,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A run request for a job with a workflow step kind the worker does not know is answered with a failed run (reason `unsupported_step`) instead of expiring unanswered; while the Project's cron is paused, or when the job's workflow cannot be read for the moment, the request waits and is tried again.
 - A run whose agent text is full of `<`, `>` or `&` no longer overflows kata's size limit when the worker reports it: the message sent to kata is cut by the size kata receives (the run's own record and Issue comment keep the text), and a final report kata still refuses as too large (a 413, or a 400 that names the size) is sent again with a short summary and logged, so the run ends instead of staying open.
 
+#### Daemons and Federation
+
+- If marking a request handled, moving a Board card, creating a token, turning on search by meaning or restarting the kata daemon is still being sent when you switch daemons, it is no longer applied on the new daemon, and the Pane shows no failure.
+
 ## [0.23.0] - 2026-12-09
 
 ### Added

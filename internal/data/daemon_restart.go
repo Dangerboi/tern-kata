@@ -66,16 +66,22 @@ const restartRouteFloor = "v0.24.0"
 // restartKataDaemon answers the Pane's RestartKataDaemon with the restart's outcome: through kata's restart route when the Pane
 // asked for it and the daemon is new enough, otherwise by `kata daemon restart`.
 func (g *Gateway) restartKataDaemon(ctx context.Context, cmd model.RestartKataDaemon) model.Msg {
+	ctx = withConnection(ctx, cmd.Connection)
+	var err error
 	if cmd.Route && g.daemonAtLeast(ctx, cmd.Workspace, restartRouteFloor) {
-		return model.KataDaemonRestarted{Err: g.restartThroughRoute(ctx, cmd.Workspace), Connection: cmd.Connection}
+		err = g.restartThroughRoute(ctx, cmd.Workspace)
+	} else {
+		err = g.RestartDaemon(ctx, cmd.Workspace)
 	}
-	return model.KataDaemonRestarted{Err: g.RestartDaemon(ctx, cmd.Workspace), Connection: cmd.Connection}
+	return model.KataDaemonRestarted{Err: err, Connection: cmd.Connection, NotSent: notSent(err)}
 }
 
 // restartThroughRoute has the daemon restart itself. kata answers 202 before the restart is done, while the old daemon still
 // serves, so the connection, which holds the old daemon's version, is kept until that daemon has gone away or been replaced; only
 // then is it dropped and made again, against the new one. A daemon that is still the old one after restartWait fails the restart
-// and keeps its connection.
+// and keeps its connection. A switch to another daemon after kata accepted the restart ends the wait at once, in the wait and in the
+// reconnect, and the restart answers as not sent: its outcome is the old connection's, which the Pane has left, so nothing is
+// reported.
 func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) error {
 	c, err := g.client(ctx, workspace)
 	if err != nil {
@@ -86,13 +92,13 @@ func (g *Gateway) restartThroughRoute(ctx context.Context, workspace string) err
 		return err
 	}
 	deadline := time.Now().Add(restartWait)
-	if err := waitForReplacement(ctx, c, old, deadline); err != nil {
+	if err := g.waitForReplacement(ctx, c, old, deadline); err != nil {
 		return err
 	}
 	g.forget(workspace, c)
 	// The replacement may not be listening yet: connect until it does.
 	for {
-		if _, err = g.client(ctx, workspace); err == nil || ctx.Err() != nil || !time.Now().Before(deadline) {
+		if _, err = g.client(ctx, workspace); err == nil || notSent(err) || ctx.Err() != nil || !time.Now().Before(deadline) {
 			return err
 		}
 		if !sleepContext(ctx, restartPoll) {
@@ -129,10 +135,17 @@ func bootTime(ctx context.Context, c *Client) string {
 
 // waitForReplacement returns once the daemon c reaches has gone away or answers with a start time other than old: it was
 // replaced at the same address. A daemon that stops answering in time is hung, not gone. With no old start time only a daemon that
-// went away ends the wait. The wait running out is an error.
-func waitForReplacement(ctx context.Context, c *Client, old string, deadline time.Time) error {
+// went away ends the wait. The wait running out is an error. A switch to another daemon, seen before each read, ends it with
+// errStaleConnection, and the left daemon is read no more.
+func (g *Gateway) waitForReplacement(ctx context.Context, c *Client, old string, deadline time.Time) error {
 	var statusAt time.Time
 	for {
+		g.mu.Lock()
+		stale := g.staleFor(ctx)
+		g.mu.Unlock()
+		if stale {
+			return errStaleConnection
+		}
 		readCtx, cancel := context.WithDeadline(ctx, deadline)
 		health, err := c.HealthWithResponse(readCtx)
 		cancel()
