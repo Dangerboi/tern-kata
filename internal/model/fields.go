@@ -43,6 +43,8 @@ type FieldFormState struct {
 	Err          error
 }
 type WriteField struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                   int
 	Workspace, UID, Actor, Value string
 	ProjectID                    int64
 	Action                       Action
@@ -73,6 +75,10 @@ type FieldWritten struct {
 	UID    string
 	Err    error
 	Record WriteRecord
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (FieldWritten) msg() {}
@@ -289,7 +295,7 @@ func writeFieldValue(m Model, value string) (Model, []Cmd) {
 	f := &m.FieldForm
 	f.Saving = true
 	f.Err = nil
-	return m, []Cmd{WriteField{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Action: f.Action, Value: value, Actor: m.Actor}}
+	return m, []Cmd{WriteField{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Action: f.Action, Value: value, Actor: m.Actor}}
 }
 
 func sendAttach(m Model) (Model, []Cmd) {
@@ -299,7 +305,7 @@ func sendAttach(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	f.Saving = true
-	return m, []Cmd{AttachFile{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, Path: f.Value}}
+	return m, []Cmd{AttachFile{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, Path: f.Value}}
 }
 
 // sendDetach unlinks the Attachment typed in full, else the highlighted one.
@@ -324,7 +330,7 @@ func sendDetach(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	f.Saving = true
-	return m, []Cmd{UnlinkAttachment{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, ID: f.Attachments[i].ID, Name: f.Attachments[i].Name}}
+	return m, []Cmd{UnlinkAttachment{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, ID: f.Attachments[i].ID, Name: f.Attachments[i].Name}}
 }
 
 func updateFieldKey(m Model, msg KeyMsg) (Model, []Cmd) {

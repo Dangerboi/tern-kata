@@ -94,6 +94,8 @@ type DateChange struct {
 // SetDatesCmd describes a save of the Dates card in plain values: every changed key in one patch, all or nothing, written only
 // while each key still holds its Was. The Daemon gateway turns it into kata's requests.
 type SetDatesCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 	Changes               []DateChange
@@ -107,6 +109,10 @@ type DatesResultMsg struct {
 	UID    string
 	Err    error
 	Record WriteRecord
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (DatesResultMsg) msg() {}
@@ -269,7 +275,7 @@ func submitDates(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	f.Saving, f.Err = true, nil
-	return m, []Cmd{SetDatesCmd{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, Changes: changes}}
+	return m, []Cmd{SetDatesCmd{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, Changes: changes}}
 }
 
 // updateDates applies the answer to a save. A failure keeps the card open with kata's reason, and a refusal for a changed date

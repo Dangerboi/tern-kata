@@ -130,19 +130,46 @@ func withConnection(ctx context.Context, connection int) context.Context {
 // notSent says err is the Gateway's refusal of a write asked on a daemon connection that is no longer the installed one.
 func notSent(err error) bool { return errors.Is(err, errStaleConnection) }
 
-// writeCall is daemonCall for a write that carries the daemon connection it was asked on (its Connection field). It is not sent when
-// that connection is no longer the Gateway's: the Issue it names is the old daemon's, not the new one's, and a replica shares Issue
-// uids with its hub. The Gateway checks that where it hands out the client; fail turns the refusal into the answer's not-sent
-// form (see notSent).
+// stamped is a write's answer carrying the connection it was asked on, and NotSent when its Err is the Gateway's refusal (see
+// notSent). The model drops an answer from an older connection, so every answer of a write carries the number, the successful
+// ones too. An answer type without a Connection field fails loudly instead of being dropped without a word.
+func stamped(msg model.Msg, connection int) model.Msg {
+	v := reflect.ValueOf(msg)
+	if !v.IsValid() || v.Kind() != reflect.Struct || !v.FieldByName("Connection").IsValid() {
+		return model.Failed{Err: fmt.Errorf("tern-kata: %T carries no Connection", msg)}
+	}
+	answer := reflect.New(v.Type()).Elem()
+	answer.Set(v)
+	answer.FieldByName("Connection").SetInt(int64(connection))
+	if failure := v.FieldByName("Err"); failure.IsValid() {
+		if refused, ok := failure.Interface().(error); ok && notSent(refused) {
+			if flag := answer.FieldByName("NotSent"); flag.IsValid() {
+				flag.SetBool(true)
+			}
+		}
+	}
+	return answer.Interface().(model.Msg)
+}
+
+// write declares a write that carries the daemon connection it was asked on (its Connection field) and answers with its own
+// handler. It is not sent when that connection is no longer the Gateway's: the Issue it names is the old daemon's, not the new
+// one's, and a replica shares Issue uids with its hub. The Gateway checks that where it hands out the client, and the answer, of
+// whatever type, carries the connection and, for a refusal, NotSent.
+func write[C model.Cmd](handle func(g *Gateway, ctx context.Context, cmd C) model.Msg, after ...afterStep) {
+	connection := connectionOf[C]()
+	local(func(g *Gateway, ctx context.Context, cmd C) model.Msg {
+		return stamped(handle(g, withConnection(ctx, connection(cmd)), cmd), connection(cmd))
+	}, after...)
+}
+
+// writeCall is daemonCall for a write that carries the daemon connection it was asked on (see write). fail turns an error into
+// the answer's failure form; a refusal passes through it like any other error.
 func writeCall[C model.Cmd, R model.Msg](
 	call func(c *Client, ctx context.Context, cmd C) (R, error),
 	fail func(cmd C, err error) model.Msg,
+	after ...afterStep,
 ) {
-	connection := connectionOf[C]()
-	handle := daemonHandler(call, fail)
-	local(func(g *Gateway, ctx context.Context, cmd C) model.Msg {
-		return handle(g, withConnection(ctx, connection(cmd)), cmd)
-	})
+	write(daemonHandler(call, fail), after...)
 }
 
 // hostCall declares a daemon call that needs this machine's Host id, read where the state folder is. A failure to read it is
@@ -223,7 +250,7 @@ func init() {
 	local((*Gateway).openAgent)
 	local(withoutCtx((*Gateway).setAgentOpenFlag))
 	local((*Gateway).sendAgentBack)
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.HandOffAgent) (model.AgentHandedOff, error) {
 			return model.AgentHandedOff{UID: cmd.UID}, c.HandOffAgent(ctx, cmd)
 		},
@@ -235,7 +262,7 @@ func init() {
 	local((*Gateway).pruneAgents)
 	local(withoutCtx((*Gateway).saveAgentStates))
 
-	daemonCall(
+	writeCall(
 		(*Client).CreateIssue,
 		func(cmd model.CreateIssueCmd, err error) model.Msg { return model.IssueCreated{Err: err} })
 
@@ -259,11 +286,11 @@ func init() {
 			return model.SearchByMeaningDone{Request: cmd.Request, RankedAnswer: model.RankedAnswer{Query: cmd.Query}, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).SaveDraft,
 		func(cmd model.SaveDraft, err error) model.Msg { return model.DraftFailed{UID: cmd.UID, Err: err} })
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.CloseIssueCmd) (model.CloseResultMsg, error) {
 			rec, err := c.CloseRecorded(ctx, cmd)
 			return recorded(err, rec.Unknown, model.CloseResultMsg{UID: cmd.UID, Err: err, Record: rec})
@@ -275,16 +302,16 @@ func init() {
 	writeCall(
 		(*Client).MoveBoardCard,
 		func(cmd model.MoveBoardCardCmd, err error) model.Msg {
-			return model.BoardCardMoved{Connection: cmd.Connection, UID: cmd.UID, Err: err, NotSent: notSent(err)}
+			return model.BoardCardMoved{UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).MoveToProject,
 		func(cmd model.MoveToProjectCmd, err error) model.Msg {
 			return model.ProjectMoveAnswer{UID: cmd.UID, ToProjectUID: cmd.ToProjectUID, DryRun: cmd.DryRun, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.CreateRecurrenceCmd) (model.RecurrenceResultMsg, error) {
 			return model.RecurrenceResultMsg{UID: cmd.UID}, c.CreateRecurrence(ctx, cmd)
 		},
@@ -292,7 +319,7 @@ func init() {
 			return model.RecurrenceResultMsg{UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.ChangeRecurrenceCmd) (model.RecurrenceResultMsg, error) {
 			changed, err := c.ChangeRecurrence(ctx, cmd)
 			return model.RecurrenceResultMsg{UID: cmd.UID, Changed: changed}, err
@@ -301,7 +328,7 @@ func init() {
 			return model.RecurrenceResultMsg{UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.StopRecurrenceCmd) (model.RecurrenceResultMsg, error) {
 			changed, err := c.StopRecurrence(ctx, cmd)
 			return model.RecurrenceResultMsg{UID: cmd.UID, Changed: changed}, err
@@ -314,7 +341,7 @@ func init() {
 		(*Client).ReadRecurTarget,
 		func(cmd model.LoadRecurTarget, err error) model.Msg { return model.RecurTarget{Ref: cmd.Ref, Err: err} })
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.ReopenIssueCmd) (model.CloseResultMsg, error) {
 			rec, err := c.ReopenRecorded(ctx, cmd)
 			return recorded(err, rec.Unknown, model.CloseResultMsg{UID: cmd.UID, Err: err, Record: rec})
@@ -323,7 +350,7 @@ func init() {
 			return model.CloseResultMsg{UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.WriteField) (model.FieldWritten, error) {
 			rec, err := c.WriteFieldRecorded(ctx, cmd)
 			return recorded(err, rec.Unknown, model.FieldWritten{UID: cmd.UID, Err: err, Record: rec})
@@ -331,7 +358,7 @@ func init() {
 		func(cmd model.WriteField, err error) model.Msg { return model.FieldWritten{UID: cmd.UID, Err: err} })
 
 	// An undo's answer carries its own failure: the Issue changed or it did not, and a retry could write twice.
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.UndoChange) (model.Msg, error) {
 			return c.Undo(ctx, cmd), nil
 		},
@@ -340,7 +367,7 @@ func init() {
 		})
 
 	// A write has landed: the result and its error travel together, and nothing is retried.
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.SetDatesCmd) (model.DatesResultMsg, error) {
 			rec, err := c.SetDatesRecorded(ctx, cmd)
 			if err == nil || rec.Unknown {
@@ -350,7 +377,7 @@ func init() {
 		},
 		func(cmd model.SetDatesCmd, err error) model.Msg { return model.DatesResultMsg{UID: cmd.UID, Err: err} })
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.DeleteIssueCmd) (model.IssueDeleted, error) {
 			rec, err := c.DeleteRecorded(ctx, cmd)
 			return recorded(err, rec.Unknown, model.IssueDeleted{UID: cmd.UID, Err: err, Record: rec})
@@ -363,19 +390,19 @@ func init() {
 			return model.DeletedLooked{Ref: cmd.Typed, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).RestoreIssue,
 		func(cmd model.RestoreIssueCmd, err error) model.Msg {
 			return model.IssueRestored{UID: cmd.UID, Err: err}
 		})
 
 	// An upload takes as long as the file: ctx alone ends it.
-	local(func(g *Gateway, ctx context.Context, cmd model.AttachFile) model.Msg {
+	write(func(g *Gateway, ctx context.Context, cmd model.AttachFile) model.Msg {
 		return answerWithin(g, ctx, cmd.Workspace, 0, func(err error) model.Msg { return model.FileAttached{UID: cmd.UID, Err: err} },
 			func(ctx context.Context, c *Client) (model.FileAttached, error) { return c.AttachFile(ctx, cmd) })
 	})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.UnlinkAttachment) (model.AttachmentUnlinked, error) {
 			return model.AttachmentUnlinked{UID: cmd.UID, Name: cmd.Name, FromQuestion: cmd.FromQuestion}, c.UnlinkAttachment(ctx, cmd)
 		},
@@ -398,14 +425,14 @@ func init() {
 			return model.FieldLabelsLoaded{UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.CreateProject) (model.ProjectSaved, error) {
 			project, err := c.CreateProject(ctx, cmd)
 			return model.ProjectSaved{Project: project}, err
 		},
 		func(cmd model.CreateProject, err error) model.Msg { return model.ProjectSaved{Err: err} })
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.BindProject) (model.ProjectSaved, error) {
 			project, err := c.BindProject(ctx, cmd)
 			return model.ProjectSaved{Project: project}, err
@@ -446,9 +473,7 @@ func init() {
 
 	writeCall(
 		(*Client).TurnOnEmbeddings,
-		func(cmd model.TurnOnEmbeddings, err error) model.Msg {
-			return model.EmbeddingsTurnedOn{Err: err, Connection: cmd.Connection, NotSent: notSent(err)}
-		})
+		func(cmd model.TurnOnEmbeddings, err error) model.Msg { return model.EmbeddingsTurnedOn{Err: err} })
 
 	local((*Gateway).restartKataDaemon)
 
@@ -498,17 +523,11 @@ func init() {
 	})
 
 	writeCall(
-		func(c *Client, ctx context.Context, cmd model.CreateTokenCmd) (model.TokenCreated, error) {
-			done, err := c.CreateToken(ctx, cmd)
-			done.Connection = cmd.Connection
-			return done, err
-		},
-		func(cmd model.CreateTokenCmd, err error) model.Msg {
-			return model.TokenCreated{Connection: cmd.Connection, Err: err, NotSent: notSent(err)}
-		})
+		(*Client).CreateToken,
+		func(cmd model.CreateTokenCmd, err error) model.Msg { return model.TokenCreated{Err: err} })
 
 	// A revoke's answer carries its own failure: the token was revoked or it was not, and nothing is retried.
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.RevokeTokenCmd) (model.TokenRevoked, error) {
 			_, err := c.RevokeToken(ctx, cmd.ID)
 			return model.TokenRevoked{ID: cmd.ID, Err: err}, nil
@@ -561,7 +580,7 @@ func init() {
 		(*Client).ShowRun,
 		func(cmd model.ShowRun, err error) model.Msg { return model.RunShown{UID: cmd.UID, Err: err} })
 
-	daemonCall(
+	writeCall(
 		(*Client).SaveJob,
 		func(cmd model.SaveJobCmd, err error) model.Msg {
 			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}
@@ -573,29 +592,29 @@ func init() {
 			return model.JobValidated{UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).ArchiveJob,
 		func(cmd model.ArchiveJobCmd, err error) model.Msg {
 			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).RequestJobRun,
 		func(cmd model.RequestJobRun, err error) model.Msg {
 			return model.JobRunAsked{JobName: cmd.JobName, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).RequestRunCancel,
 		func(cmd model.RequestRunCancel, err error) model.Msg { return model.RunCancelAsked{Err: err} })
 
-	daemonCall(
+	writeCall(
 		(*Client).ReapRun,
 		func(cmd model.ReapRun, err error) model.Msg {
 			return model.RunReaped{Token: cmd.Token, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).RestoreJob,
 		func(cmd model.RestoreJobCmd, err error) model.Msg {
 			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}
@@ -628,22 +647,18 @@ func init() {
 
 	// A write has landed: the result and its error travel together, and nothing is retried.
 	writeCall(
-		func(c *Client, ctx context.Context, cmd model.ClearAttention) (model.AttentionCleared, error) {
-			cleared, err := c.ClearAttention(ctx, cmd)
-			cleared.Connection = cmd.Connection
-			return cleared, err
-		},
+		(*Client).ClearAttention,
 		func(cmd model.ClearAttention, err error) model.Msg {
-			return model.AttentionCleared{Connection: cmd.Connection, UID: cmd.UID, Err: err, NotSent: notSent(err)}
+			return model.AttentionCleared{UID: cmd.UID, Err: err}
 		})
 
 	writeCall(
 		func(c *Client, ctx context.Context, cmd model.RaiseAgentAttention) (model.AgentAttentionWritten, error) {
 			from, err := c.RaiseAgentAttention(ctx, cmd)
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, From: from}, err
+			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, From: from}, err
 		},
 		func(cmd model.RaiseAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, Err: err, NotSent: notSent(err)}
+			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, Err: err}
 		})
 
 	daemonCall(
@@ -660,13 +675,13 @@ func init() {
 
 	writeCall(
 		func(c *Client, ctx context.Context, cmd model.ClearAgentAttention) (model.AgentAttentionWritten, error) {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
+			return model.AgentAttentionWritten{UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
 		},
 		func(cmd model.ClearAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true, Err: err, NotSent: notSent(err)}
+			return model.AgentAttentionWritten{UID: cmd.UID, Clear: true, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).SendAgentMessage,
 		func(cmd model.SendAgentMessage, err error) model.Msg {
 			return model.AgentMessageSent{UID: cmd.UID, Address: cmd.Address, Err: err}
@@ -699,7 +714,7 @@ func init() {
 			})
 	})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.ForgetAgentRecord) (model.AgentRecordForgotten, error) {
 			return model.AgentRecordForgotten{Host: cmd.Host}, c.ForgetAgentRecord(ctx, cmd)
 		},
@@ -707,21 +722,21 @@ func init() {
 			return model.AgentRecordForgotten{Host: cmd.Host, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).SaveWorkflow,
 		func(cmd model.SaveWorkflow, err error) model.Msg {
 			return model.WorkflowWritten{ProjectUID: cmd.ProjectUID, Op: model.WorkflowOpSave, UID: cmd.UID, Name: cmd.Name, Err: err}
 		},
 		readWrittenWorkflowAfter)
 
-	daemonCall(
+	writeCall(
 		(*Client).ArchiveWorkflow,
 		func(cmd model.ArchiveWorkflow, err error) model.Msg {
 			return model.WorkflowWritten{ProjectUID: cmd.ProjectUID, Op: model.WorkflowOpArchive, UID: cmd.UID, Name: cmd.Name, Err: err}
 		},
 		readWrittenWorkflowAfter)
 
-	daemonCall(
+	writeCall(
 		(*Client).RestoreWorkflow,
 		func(cmd model.RestoreWorkflow, err error) model.Msg {
 			return model.WorkflowWritten{ProjectUID: cmd.ProjectUID, Op: model.WorkflowOpRestore, UID: cmd.UID, Name: cmd.Name, Err: err}

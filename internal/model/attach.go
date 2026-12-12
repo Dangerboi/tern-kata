@@ -8,6 +8,8 @@ import (
 // AttachFile uploads the file at Path through kata's attachment API to the Issue UID of ProjectID. Path is as typed: quoted, starting
 // with ~, or relative to Workspace.
 type AttachFile struct {
+	// Connection is the daemon connection the upload was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                  int
 	Workspace, UID, Actor, Path string
 	ProjectID                   int64
 }
@@ -17,6 +19,10 @@ func (AttachFile) cmd() {}
 type FileAttached struct {
 	UID, ID, Name string
 	Err           error
+	// Connection is the connection the upload was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (FileAttached) msg() {}
@@ -25,6 +31,8 @@ func (FileAttached) msg() {}
 // kata has no call that deletes them. Name is for the report. FromQuestion is set when the unlink question sent it rather than the U
 // card, and the answer repeats it.
 type UnlinkAttachment struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                      int
 	Workspace, UID, Actor, ID, Name string
 	ProjectID                       int64
 	FromQuestion                    bool
@@ -36,6 +44,10 @@ type AttachmentUnlinked struct {
 	UID, Name    string
 	FromQuestion bool
 	Err          error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (AttachmentUnlinked) msg() {}

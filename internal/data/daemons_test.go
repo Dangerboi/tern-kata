@@ -3,10 +3,12 @@ package data
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -634,24 +636,52 @@ func TestGatewayDoesNotSendAnAgentWriteDialedAcrossASwitch(t *testing.T) {
 }
 
 // A switch that lands while any write that carries a connection waits on its dial does not send the write to the new daemon, and the
-// write answers as not sent.
+// write answers as not sent, with the connection it was asked on.
 func TestGatewayDoesNotSendAnyWriteDialedAcrossASwitch(t *testing.T) {
-	writes := []struct {
-		name    string
-		cmd     model.Cmd
-		notSent func(model.Msg) bool
-	}{
-		{"clear attention", model.ClearAttention{UID: "u1"}, func(m model.Msg) bool { return m.(model.AttentionCleared).NotSent }},
-		{"move board card", model.MoveBoardCardCmd{UID: "u1"}, func(m model.Msg) bool { return m.(model.BoardCardMoved).NotSent }},
-		{"create token", model.CreateTokenCmd{Name: "t", File: filepath.Join(t.TempDir(), "secret")}, func(m model.Msg) bool { return m.(model.TokenCreated).NotSent }},
-		{"turn on embeddings", model.TurnOnEmbeddings{}, func(m model.Msg) bool { return m.(model.EmbeddingsTurnedOn).NotSent }},
-		{"restart daemon", model.RestartKataDaemon{}, func(m model.Msg) bool { return m.(model.KataDaemonRestarted).NotSent }},
-		{"restart daemon by route", model.RestartKataDaemon{Route: true}, func(m model.Msg) bool { return m.(model.KataDaemonRestarted).NotSent }},
-		{"raise agent attention", model.RaiseAgentAttention{UID: "u1"}, func(m model.Msg) bool { return m.(model.AgentAttentionWritten).NotSent }},
-		{"clear agent attention", model.ClearAgentAttention{UID: "u1"}, func(m model.Msg) bool { return m.(model.AgentAttentionWritten).NotSent }},
+	writes := []model.Cmd{
+		model.ClearAttention{UID: "u1"},
+		model.MoveBoardCardCmd{UID: "u1"},
+		model.CreateTokenCmd{Name: "t", File: filepath.Join(t.TempDir(), "secret")},
+		model.TurnOnEmbeddings{},
+		model.RestartKataDaemon{},
+		model.RestartKataDaemon{Route: true},
+		model.RaiseAgentAttention{UID: "u1"},
+		model.ClearAgentAttention{UID: "u1"},
+		model.SaveDraft{UID: "u1", Comment: true},
+		model.SaveDraft{UID: "u1"},
+		model.CreateIssueCmd{Title: "t"},
+		model.CloseIssueCmd{UID: "u1"},
+		model.ReopenIssueCmd{UID: "u1"},
+		model.MoveToProjectCmd{UID: "u1", ToProjectUID: "p2"},
+		model.MoveToProjectCmd{UID: "u1", ToProjectUID: "p2", DryRun: true},
+		model.WriteField{UID: "u1", Action: model.AddLabelAction, Value: "x"},
+		model.SetDatesCmd{UID: "u1"},
+		model.DeleteIssueCmd{UID: "u1"},
+		model.RestoreIssueCmd{UID: "u1"},
+		model.UnlinkAttachment{UID: "u1", ID: "a1"},
+		model.AttachFile{UID: "u1", Path: "f"},
+		model.CreateRecurrenceCmd{UID: "u1"},
+		model.ChangeRecurrenceCmd{UID: "u1"},
+		model.StopRecurrenceCmd{UID: "u1"},
+		model.CreateProject{Name: "p"},
+		model.BindProject{Name: "p"},
+		model.RevokeTokenCmd{ID: 7},
+		model.SaveJobCmd{UID: "j1"},
+		model.ArchiveJobCmd{UID: "j1"},
+		model.RestoreJobCmd{UID: "j1"},
+		model.RequestJobRun{JobUID: "j1"},
+		model.RequestRunCancel{RunUID: "r1"},
+		model.ReapRun{RunUID: "r1", Token: 3},
+		model.SaveWorkflow{UID: "w1", Definition: "{}"},
+		model.ArchiveWorkflow{UID: "w1"},
+		model.RestoreWorkflow{UID: "w1"},
+		model.SendAgentMessage{UID: "u1", Address: "a", Message: "m"},
+		model.ForgetAgentRecord{UID: "u1"},
+		model.HandOffAgent{UID: "u1"},
+		model.UndoChange{Entry: model.UndoEntry{ID: 4}},
 	}
-	for _, w := range writes {
-		t.Run(w.name, func(t *testing.T) {
+	for _, cmd := range writes {
+		t.Run(fmt.Sprintf("%T", cmd), func(t *testing.T) {
 			alpha, beta := startKata(t, "0.21.0"), startKata(t, "0.21.0")
 			var received atomic.Int32
 			hook := func(http.ResponseWriter, *http.Request) bool { received.Add(1); return false }
@@ -665,17 +695,50 @@ func TestGatewayDoesNotSendAnyWriteDialedAcrossASwitch(t *testing.T) {
 				return alpha.target(), nil
 			}, "", nil, 0)
 			answered := make(chan model.Msg, 1)
-			go gateway.Run(context.Background(), w.cmd, answered)
+			go gateway.Run(context.Background(), cmd, answered)
 			<-dialing
 			gateway.install("beta", betaLocator.locate, "", nil, 1)
 			close(release)
 			msg := <-answered
-			if !w.notSent(msg) {
-				t.Fatalf("answered %+v, want it not sent", msg)
+			answer := reflect.ValueOf(msg)
+			if answer.Kind() != reflect.Struct || !answer.FieldByName("NotSent").IsValid() || !answer.FieldByName("NotSent").Bool() {
+				t.Fatalf("answered %T %+v, want it not sent", msg, msg)
+			}
+			if answer.FieldByName("Connection").Int() != 0 {
+				t.Errorf("the answer carries connection %d, want the 0 the write was asked on", answer.FieldByName("Connection").Int())
 			}
 			if n, calls := received.Load(), betaLocator.calls.Load(); n != 0 || calls != 0 {
 				t.Fatalf("the new daemon received %d requests and was located %d times for the old connection's write", n, calls)
 			}
 		})
+	}
+}
+
+// A write that is sent answers with the connection it was asked on, whether it landed or failed, so the Pane does not drop it as an
+// older daemon's answer. The answers a client builds itself (a draft's, a move's) carry it too.
+func TestGatewayWriteAnswersCarryTheConnectionTheyWereAskedOn(t *testing.T) {
+	kata := startKata(t, "0.21.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	gateway.install("alpha", newLocator(kata.target()).locate, "", nil, 3)
+	workspace := t.TempDir()
+	saved := as[model.ProjectSaved](t, run(t, gateway, model.BindProject{Connection: 3, Workspace: workspace, Actor: "tester", Name: "demo"}))
+	if saved.Err != nil || saved.Connection != 3 || saved.NotSent {
+		t.Fatalf("bound %+v, want a sent answer on connection 3", saved)
+	}
+	created := as[model.IssueCreated](t, run(t, gateway, model.CreateIssueCmd{Connection: 3, Workspace: workspace, Actor: "tester", ProjectID: saved.Project.ID, Title: "t", Body: "b"}))
+	if created.Err != nil || created.Connection != 3 || created.NotSent {
+		t.Fatalf("created %+v, want a sent answer on connection 3", created)
+	}
+	drafted := as[model.DraftSaved](t, run(t, gateway, model.SaveDraft{Connection: 3, Workspace: workspace, UID: created.UID, ProjectID: saved.Project.ID, Actor: "tester", BaseText: "b", Text: "b2"}))
+	if drafted.Connection != 3 {
+		t.Fatalf("draft answer %+v, want connection 3", drafted)
+	}
+	written := as[model.FieldWritten](t, run(t, gateway, model.WriteField{Connection: 3, Workspace: workspace, UID: created.UID, ProjectID: saved.Project.ID, Actor: "tester", Action: model.AddLabelAction, Value: "x"}))
+	if written.Err != nil || written.Connection != 3 || written.NotSent {
+		t.Fatalf("field answer %+v, want a sent answer on connection 3", written)
+	}
+	failed := as[model.FieldWritten](t, run(t, gateway, model.WriteField{Connection: 3, Workspace: workspace, UID: "no-such", ProjectID: saved.Project.ID, Actor: "tester", Action: model.AddLabelAction, Value: "x"}))
+	if failed.Err == nil || failed.Connection != 3 || failed.NotSent {
+		t.Fatalf("failed field answer %+v, want a failure that was sent, on connection 3", failed)
 	}
 }

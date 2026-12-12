@@ -166,6 +166,8 @@ func (d Draft) validReply() error {
 }
 
 type SaveDraft struct {
+	// Connection is the daemon connection the save was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                  int
 	Workspace, UID, Text, Actor string
 	BaseText                    string
 	ProjectID                   int64
@@ -201,6 +203,8 @@ func (UndoMsg) msg() {}
 type DraftSaved struct {
 	UID    string
 	Record WriteRecord
+	// Connection is the connection the save was asked on; an answer from an older one is dropped.
+	Connection int
 }
 
 func (DraftSaved) msg() {}
@@ -209,6 +213,10 @@ type DraftFailed struct {
 	UID    string
 	Err    error
 	Record WriteRecord
+	// Connection is the connection the save was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (DraftFailed) msg() {}
@@ -216,6 +224,8 @@ func (DraftFailed) msg() {}
 type DraftConflict struct {
 	UID   string
 	Issue Issue
+	// Connection is the connection the save was asked on; an answer from an older one is dropped.
+	Connection int
 }
 
 func (DraftConflict) msg() {}
@@ -338,7 +348,7 @@ func sendDraftOf(m Model, uid string, force bool) (Model, []Cmd) {
 	if !draft.Comment && text == normalizeLineBreaks(draft.BaseText) {
 		text = draft.BaseText // the Draft opened with line breaks normalised; unedited, it saves the stored bytes, so kata sees no change; an edited body saves with LF line breaks
 	}
-	cmd := SaveDraft{Workspace: m.Workspace, UID: uid, ProjectID: draft.ProjectID, BaseText: draft.BaseText, Text: text, Comment: draft.Comment, Actor: m.Actor, ReplyTo: draft.ReplyTo, ReplyKind: draft.ReplyKind, Force: force}
+	cmd := SaveDraft{Connection: m.Connection, Workspace: m.Workspace, UID: uid, ProjectID: draft.ProjectID, BaseText: draft.BaseText, Text: text, Comment: draft.Comment, Actor: m.Actor, ReplyTo: draft.ReplyTo, ReplyKind: draft.ReplyKind, Force: force}
 	if draft.Comment {
 		request := cmd
 		request.BaseText, request.Force = "", false // kata fingerprints neither, so a resend that differs in them keeps its key

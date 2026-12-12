@@ -179,6 +179,8 @@ func (m Model) asksKata() bool {
 
 // RequestJobRun asks kata for a run of the job: the worker that holds the Project's lease starts it.
 type RequestJobRun struct {
+	// Connection is the daemon connection the request was asked on; the Gateway does not send it once another daemon is installed.
+	Connection      int
 	Workspace       string
 	ProjectID       int64
 	JobUID, JobName string
@@ -191,28 +193,42 @@ func (RequestJobRun) cmd() {}
 type JobRunAsked struct {
 	JobName string
 	Err     error
+	// Connection is the connection the request was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (JobRunAsked) msg() {}
 
 // RequestRunCancel asks kata to cancel a running run: the worker that holds it ends it.
 type RequestRunCancel struct {
-	Workspace string
-	ProjectID int64
-	RunUID    string
-	Actor     string
+	// Connection is the daemon connection the request was asked on; the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	RunUID     string
+	Actor      string
 }
 
 func (RequestRunCancel) cmd() {}
 
 // RunCancelAsked answers RequestRunCancel.
-type RunCancelAsked struct{ Err error }
+type RunCancelAsked struct {
+	Err error
+	// Connection is the connection the request was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
+}
 
 func (RunCancelAsked) msg() {}
 
 // ReapRun asks kata to mark a stale running run unknown (kata v0.26's reap), at the revision the Pane read. Token comes back in
 // the answer.
 type ReapRun struct {
+	// Connection is the daemon connection the request was asked on; the Gateway does not send it once another daemon is installed.
+	Connection       int
 	Workspace        string
 	ProjectID        int64
 	RunUID           string
@@ -228,6 +244,10 @@ type RunReaped struct {
 	Token int64
 	Run   *Run
 	Err   error
+	// Connection is the connection the request was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (RunReaped) msg() {}
@@ -552,7 +572,7 @@ func runJobNow(m Model) (Model, []Cmd) {
 	// kata takes run requests for execute jobs only; a notify job goes through the worker's socket.
 	if m.asksKata() && job.Definition.Action.Kind == cronjob.ActionExecute {
 		return m.say(Progress("Asking kata to have the worker run", fmt.Sprintf("%q", job.Name))),
-			[]Cmd{RequestJobRun{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, JobUID: job.UID, JobName: job.Name, Actor: m.Actor}}
+			[]Cmd{RequestJobRun{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, JobUID: job.UID, JobName: job.Name, Actor: m.Actor}}
 	}
 	if notice := m.runNowRefusal(*job); notice != "" {
 		return m.fail(notice), nil
@@ -626,7 +646,7 @@ func reapRun(m Model) (Model, []Cmd) {
 	}
 	m.reapTokens++
 	m.Runs.reaping = append(slices.Clone(m.Runs.reaping), reapMark{uid: run.UID, token: m.reapTokens})
-	return m, []Cmd{ReapRun{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor, Token: m.reapTokens}}
+	return m, []Cmd{ReapRun{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, ExpectedRevision: run.Revision, Actor: m.Actor, Token: m.reapTokens}}
 }
 
 func runReaped(m Model, msg RunReaped) (Model, []Cmd) {
@@ -715,7 +735,7 @@ func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 		}
 		local, ok := m.LocalRunOf(run.UID)
 		if !resume && m.asksKata() && run.Status == cronjob.RunRunning && !(ok && local.Held) {
-			return m, []Cmd{RequestRunCancel{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, Actor: m.Actor}}
+			return m, []Cmd{RequestRunCancel{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, Actor: m.Actor}}
 		}
 		if notice := m.notLocal(*run, verb, "the run"); notice != "" {
 			return m.fail(notice), nil

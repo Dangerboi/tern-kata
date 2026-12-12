@@ -30,6 +30,8 @@ const moveListLimit = 8
 // with, sent as If-Match, and zero for the fresh preview that follows a conflict. Single moves the Issue alone; without it kata
 // moves the Issue with its descendants.
 type MoveToProjectCmd struct {
+	// Connection is the daemon connection the request was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 	ToProjectUID          string
@@ -56,6 +58,10 @@ type ProjectMoveAnswer struct {
 	Conflict          bool
 	Subtree           bool
 	Err               error
+	// Connection is the connection the request was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (ProjectMoveAnswer) msg() {}
@@ -165,7 +171,7 @@ func sendMoveProject(m Model, dryRun bool) (Model, []Cmd) {
 		f.Err = cardFailure("move", m.MoveRef(), ErrDisconnected)
 		return m, nil
 	}
-	cmd := MoveToProjectCmd{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, ToProjectUID: f.Target.UID, DryRun: dryRun, Single: f.Single, Revision: f.Revision}
+	cmd := MoveToProjectCmd{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, ToProjectUID: f.Target.UID, DryRun: dryRun, Single: f.Single, Revision: f.Revision}
 	if f.Conflict {
 		cmd.Revision = 0 // the fresh preview reads the revision as it stands now
 	}

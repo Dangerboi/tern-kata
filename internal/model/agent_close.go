@@ -197,6 +197,8 @@ const AgentStopHandOffMessage = "Stopped from the Agent card; unsaved work in it
 // HandOffAgent writes what an agent that stops without closing its Issue writes, for an agent that was stopped and cannot: the
 // work.attention and work.attention_msg metadata, and, when SwapLabels is set, ready-for-agent replaced by ready-for-human. Message is the reason.
 type HandOffAgent struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection int
 	Workspace  string
 	ProjectID  int64
 	UID        string
@@ -210,6 +212,10 @@ func (HandOffAgent) cmd() {}
 type AgentHandedOff struct {
 	UID string
 	Err error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (AgentHandedOff) msg() {}
@@ -281,7 +287,7 @@ func (m Model) stopHandOff(e AgentEntry) []Cmd {
 	if project == 0 || m.issueStatus(e.IssueUID) != "open" {
 		return nil
 	}
-	cmd := HandOffAgent{Workspace: m.Workspace, ProjectID: project, UID: e.IssueUID, Actor: m.Actor, Message: AgentStopHandOffMessage}
+	cmd := HandOffAgent{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: e.IssueUID, Actor: m.Actor, Message: AgentStopHandOffMessage}
 	if issue := m.issueByUID(e.IssueUID); issue != nil {
 		cmd.SwapLabels = slices.Contains(issue.Labels, "ready-for-agent")
 	}

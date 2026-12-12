@@ -176,6 +176,10 @@ type CloseResultMsg struct {
 	UID    string
 	Err    error
 	Record WriteRecord
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (CloseResultMsg) msg() {}
@@ -210,6 +214,8 @@ type CloseEvidence struct {
 }
 
 type CloseIssueCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 	// Quick is the owner-local close: reason done, no message, no evidence.
@@ -224,6 +230,8 @@ type CloseIssueCmd struct {
 func (CloseIssueCmd) cmd() {}
 
 type ReopenIssueCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 }
@@ -263,7 +271,7 @@ func submitClose(m Model, quick bool) (Model, []Cmd) {
 	if f.refuseSubmit(m, "close", "") {
 		return m, nil
 	}
-	cmd := CloseIssueCmd{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, Quick: quick, Reason: CloseReasonKind(strings.TrimSpace(f.Values.Reason))}
+	cmd := CloseIssueCmd{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, Quick: quick, Reason: CloseReasonKind(strings.TrimSpace(f.Values.Reason))}
 	if quick {
 		cmd.Reason = ReasonDone
 	} else {

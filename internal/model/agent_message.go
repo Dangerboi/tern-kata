@@ -73,14 +73,16 @@ type AgentMessageState struct {
 // it is not "" (an agent sending names itself, which the receiving extension words as from a peer). Replacing is the slot value the
 // person agreed to replace; "" writes only while the address holds nothing, for kata keeps one request per Issue and address.
 type SendAgentMessage struct {
-	Workspace string
-	ProjectID int64
-	UID       string
-	Actor     string
-	Teammate  string
-	Address   string
-	Message   string
-	Replacing string
+	// Connection is the daemon connection the message was asked on; the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
+	Teammate   string
+	Address    string
+	Message    string
+	Replacing  string
 	// Re is the UID of the comment the message asks the agent to answer ("" for none), as kata stores `kata notify --re`: kata settles
 	// the request only when its answer targets exactly that UID.
 	Re string
@@ -98,6 +100,10 @@ type AgentMessageSent struct {
 	// UnreadFrom is the actor that wrote the held message ("" when it does not read as a request).
 	UnreadFrom string
 	Err        error
+	// Connection is the connection the message was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (AgentMessageSent) msg() {}
@@ -357,7 +363,7 @@ func sendAgentMessage(m Model, replacing string) (Model, []Cmd) {
 	}
 	f := &m.AgentMessage
 	f.Sending, f.Err = true, nil
-	return m, []Cmd{SendAgentMessage{Workspace: m.Workspace, ProjectID: f.ProjectID, UID: f.IssueUID, Actor: m.MessageActor(), Address: f.Address, Message: text, Replacing: replacing, Re: f.Re}}
+	return m, []Cmd{SendAgentMessage{Connection: m.Connection, Workspace: m.Workspace, ProjectID: f.ProjectID, UID: f.IssueUID, Actor: m.MessageActor(), Address: f.Address, Message: text, Replacing: replacing, Re: f.Re}}
 }
 
 // agentMessageSent applies kata's answer: a failure stays on the card, an unread message held at the address asks before replacing

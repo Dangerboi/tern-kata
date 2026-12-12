@@ -28,19 +28,31 @@ type ProjectFormState struct {
 }
 
 // CreateProject creates a Project and changes no workspace file: kata projects create.
-type CreateProject struct{ Workspace, Actor, Name string }
+type CreateProject struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection             int
+	Workspace, Actor, Name string
+}
 
 func (CreateProject) cmd() {}
 
 // BindProject creates a Project, or finds the active one of that name, and
 // binds Workspace to it: kata init --project.
-type BindProject struct{ Workspace, Actor, Name string }
+type BindProject struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection             int
+	Workspace, Actor, Name string
+}
 
 func (BindProject) cmd() {}
 
 type ProjectSaved struct {
 	Project Project
 	Err     error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (ProjectSaved) msg() {}
@@ -69,9 +81,9 @@ func submitProject(m Model) (Model, []Cmd) {
 	}
 	form.Saving, form.Err = true, nil
 	if form.Bind {
-		return m, []Cmd{BindProject{Workspace: m.Workspace, Actor: m.Actor, Name: name}}
+		return m, []Cmd{BindProject{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, Name: name}}
 	}
-	return m, []Cmd{CreateProject{Workspace: m.Workspace, Actor: m.Actor, Name: name}}
+	return m, []Cmd{CreateProject{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, Name: name}}
 }
 
 func updateProjectForm(m Model, msg Msg) (Model, []Cmd, bool) {
