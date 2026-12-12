@@ -156,8 +156,10 @@ type Model struct {
 	notSent []string
 	// lateNotSent names the actions whose refusal arrived after the switch was stepped; switchNotice is that switch's Notice, which
 	// the late Notice follows.
-	lateNotSent  []string
-	switchNotice string
+	lateNotSent, lateFailed           []string
+	switchNotice, lateShown, lateBase string
+	// old holds the names the last switch cleared (see oldNames).
+	old *oldNames
 	// federationOut counts the federation runs (leave, enroll, rename) asked and not yet answered. Unlike the Federation Page's own
 	// flags it survives esc and leaving the Page, so a daemon switch waits for the run's answer.
 	federationOut int
@@ -270,15 +272,17 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 
 func updateStep(m Model, msg Msg) (Model, []Cmd) {
 	m = m.federationAnswered(msg)
-	if r, ok := refusalOf(m, msg); ok && r.connection == m.Connection-1 {
-		return m.lateRefused(r.phrase), nil
+	if a, ok := lateOutcome(m, msg); ok {
+		return m.late(a), nil
 	}
 	if staleConnection(m, msg) {
 		return m, nil
 	}
-	if next, released := notSentAnswer(m, msg); released {
+	next, released := notSentAnswer(m, msg)
+	if released {
 		return next, nil
 	}
+	m = next // an answer a handler releases itself still leaves its refusal remembered
 	if _, ok := msg.(ToggleLegendMsg); ok {
 		return toggleLegend(m), nil
 	}

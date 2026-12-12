@@ -159,6 +159,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 		return m.fail(Cannot("connect to", oneLine(msg.Name), msg.Err)), nil
 	}
 	work, refused := m.typedWork(), m.notSent
+	old := m.namesBefore()
 	m.Connection++
 	m = m.leavePage()
 	m.Create, m.pending, m.etag, m.etagQuery = CreateState{}, "", "", SnapshotQuery{}
@@ -188,7 +189,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	}
 	// Jobs.Writing waits on an answer the old daemon's write never brings to the new one. goneAgentClears stays: it is per host, and what it
 	// holds as cleared must not be asked again.
-	m.Jobs.Writing, m.notSent, m.lateNotSent = "", nil, nil
+	m.Jobs.Writing, m.notSent, m.lateNotSent, m.lateFailed, m.lateShown, m.lateBase, m.old = "", nil, nil, nil, "", "", old
 	m.Attention = AttentionState{reads: m.Attention.reads.Discarded()}
 	// The writes out on agents' requests went to the old daemon, so the new daemon's card does not wait on them: their answers then
 	// find nothing counted. An answer asked on the old connection (staleConnection) changes nothing: it sends no clear to the new

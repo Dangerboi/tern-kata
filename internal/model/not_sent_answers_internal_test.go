@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
@@ -472,17 +473,17 @@ func TestARefusalThatArrivesAfterTheSwitchNamesItsActionAndChangesNothingElse(t 
 	}
 	before := m
 	m, cmds := Update(m, AgentHandedOff{UID: "u1", Connection: 0, Err: refused, NotSent: true})
-	want := "Connected to other. The handoff of u1 to a person was not sent: the Pane had switched daemons."
+	want := "Connected to other. The handoff of abcd to a person was not sent: the Pane had switched daemons."
 	if m.Notice != want || len(cmds) != 0 {
 		t.Fatalf("notice %q, cmds %v; want %q", m.Notice, cmds, want)
 	}
 	m, _ = Update(m, FieldWritten{UID: "u1", Connection: 0, Err: refused, NotSent: true})
 	m, _ = Update(m, AgentHandedOff{UID: "u1", Connection: 0, Err: refused, NotSent: true})
-	want = "Connected to other. The handoff of u1 to a person and the change to u1 were not sent: the Pane had switched daemons."
+	want = "Connected to other. The handoff of abcd to a person and the change to abcd were not sent: the Pane had switched daemons."
 	if m.Notice != want {
 		t.Errorf("notice %q, want one Notice for both: %q", m.Notice, want)
 	}
-	m.Notice, m.NoticeKind, m.lateNotSent = before.Notice, before.NoticeKind, before.lateNotSent
+	m.Notice, m.NoticeKind, m.lateNotSent, m.lateShown, m.lateBase = before.Notice, before.NoticeKind, before.lateNotSent, before.lateShown, before.lateBase
 	if !reflect.DeepEqual(m, before) {
 		t.Errorf("a late refusal changed more than the Notice:\n got %+v\nwant %+v", m, before)
 	}
@@ -491,5 +492,97 @@ func TestARefusalThatArrivesAfterTheSwitchNamesItsActionAndChangesNothingElse(t 
 	m2, _ := Update(Model{Connection: 3}, AgentHandedOff{UID: "u1", Connection: 1, NotSent: true})
 	if m2.Notice != "" {
 		t.Errorf("an answer two switches old said %q", m2.Notice)
+	}
+}
+
+// The writes PR 53 routed are named too, whether the refusal comes before the switch is stepped or after.
+func TestTheRoutedWritesOfEarlierAreNamedWhenRefused(t *testing.T) {
+	refused := errors.New("the daemon connection changed before the write was sent")
+	m := Model{Issues: []Issue{{UID: "u1", ShortID: "abcd"}}}
+	tests := []struct {
+		msg  Msg
+		want string
+	}{
+		{BoardCardMoved{UID: "u1", Err: refused, NotSent: true}, "moving card abcd"},
+		{AttentionCleared{UID: "u1", Err: refused, NotSent: true}, "marking abcd handled"},
+		{KataDaemonRestarted{Err: refused, NotSent: true}, "the daemon restart"},
+		{EmbeddingsTurnedOn{Err: refused, NotSent: true}, "turning on search by meaning"},
+	}
+	var want []string
+	got := m
+	for _, tt := range tests {
+		got, _ = Update(got, tt.msg)
+		want = append(want, tt.want)
+	}
+	if !reflect.DeepEqual(got.notSent, want) {
+		t.Errorf("remembered %q, want %q", got.notSent, want)
+	}
+}
+
+// A write that reached the old daemon and failed there after the switch is told in a Notice of its own; a success says nothing.
+func TestAFailureThatArrivesAfterTheSwitchIsNamedAndASuccessIsNot(t *testing.T) {
+	m := Model{Issues: []Issue{{UID: "u1", ShortID: "abcd"}}}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	ok, _ := Update(m, IssueCreated{UID: "u9", Connection: 0})
+	if !reflect.DeepEqual(ok, m) {
+		t.Errorf("a success from the old daemon changed the Pane: %+v", ok)
+	}
+	failed, cmds := Update(m, IssueCreated{Connection: 0, Err: errors.New("title is too long\nsecond line")})
+	want := "Connected to other. The new Issue (title is too long) failed on the old daemon."
+	if failed.Notice != want || failed.NoticeKind != NoticeFail || len(cmds) != 0 {
+		t.Errorf("notice %q (kind %v), cmds %v; want %q in the failure tone", failed.Notice, failed.NoticeKind, cmds, want)
+	}
+}
+
+// A late refusal never replaces a failure the person has not seen, and once its Notice is gone the next one lists only what is new.
+func TestALateNoticeKeepsAFailureAndNeverRelistsWhatItShowed(t *testing.T) {
+	refused := errors.New("the daemon connection changed before the write was sent")
+	m := Model{Issues: []Issue{{UID: "u1", ShortID: "abcd"}}}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	m = m.fail("Cannot save the filter: disk full.")
+	m, _ = Update(m, AgentHandedOff{UID: "u1", Err: refused, NotSent: true})
+	if want := "Cannot save the filter: disk full. The handoff of abcd to a person was not sent: the Pane had switched daemons."; m.Notice != want {
+		t.Fatalf("notice %q, want %q", m.Notice, want)
+	}
+	m = m.clearNotice()
+	m, _ = Update(m, RunCancelAsked{Err: refused, NotSent: true})
+	if want := "The request to cancel a run was not sent: the Pane had switched daemons."; m.Notice != want {
+		t.Errorf("after the first Notice was dismissed: %q, want only the new refusal: %q", m.Notice, want)
+	}
+}
+
+// Past three, a late Notice counts the rest.
+func TestALateNoticeNamesAtMostThreeRefusals(t *testing.T) {
+	refused := errors.New("refused")
+	m := Model{}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	for _, host := range []string{"a", "b", "c", "d", "e"} {
+		m, _ = Update(m, AgentRecordForgotten{Host: host, Err: refused, NotSent: true})
+	}
+	want := "Connected to other. Forgetting the agent on a, forgetting the agent on b, forgetting the agent on c and 2 more were not sent: the Pane had switched daemons."
+	if m.Notice != want {
+		t.Errorf("notice %q, want %q", m.Notice, want)
+	}
+}
+
+// The names a switch clears are kept for the Notice of an answer that arrives after it.
+func TestALateRefusalNamesTheIssueAndJobTheSwitchCleared(t *testing.T) {
+	refused := errors.New("refused")
+	job := CronJob{Job: cronjob.Job{UID: "j1", Name: "nightly"}}
+	m := Model{Issues: []Issue{{UID: "u1", ShortID: "abcd", QualifiedID: "work#abcd"}}, Jobs: JobsState{Jobs: []CronJob{job}},
+		Undo: UndoHistory{Entries: []UndoEntry{{ID: 4, UID: "u1", ShortID: "abcd"}}}}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	for _, tt := range []struct {
+		msg  Msg
+		want string
+	}{
+		{AgentHandedOff{UID: "u1", NotSent: true, Err: refused}, "The handoff of work#abcd to a person was not sent"},
+		{JobWritten{UID: "j1", Op: JobArchived, NotSent: true, Err: refused}, `Archiving job "nightly" was not sent`},
+		{ChangeUndone{EntryID: 4, NotSent: true, Err: refused}, "The undo of #abcd was not sent"},
+	} {
+		got, _ := Update(m, tt.msg)
+		if !strings.Contains(got.Notice, tt.want) || strings.Contains(got.Notice, "u1") {
+			t.Errorf("notice %q, want it to say %q and not the uid", got.Notice, tt.want)
+		}
 	}
 }
