@@ -275,7 +275,7 @@ func (c *Client) ReadSweepComments(ctx context.Context, cmd model.ReadSweepComme
 func (c *Client) ReadAgentIssue(ctx context.Context, cmd model.ReadAgentIssue) (model.AgentIssueRead, error) {
 	shown, err := c.showIssue(ctx, cmd.ProjectID, cmd.UID)
 	if err != nil {
-		return model.AgentIssueRead{}, daemonError(err)
+		return model.AgentIssueRead{}, withStatus(err)
 	}
 	return model.AgentIssueRead{UID: cmd.UID, Status: shown.Issue.Status}, nil
 }

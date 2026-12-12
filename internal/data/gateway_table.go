@@ -677,10 +677,11 @@ func init() {
 			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, Err: err}
 		})
 
-	daemonCall(
+	// A read of an agent's Issue goes to the daemon the Pane asked it on: after a switch it is refused, not answered by another daemon.
+	writeCall(
 		(*Client).ReadAgentIssue,
 		func(cmd model.ReadAgentIssue, err error) model.Msg {
-			return model.AgentIssueRead{UID: cmd.UID, Err: err}
+			return model.AgentIssueRead{UID: cmd.UID, Err: err, Gone: gone(err)}
 		})
 
 	daemonCall(

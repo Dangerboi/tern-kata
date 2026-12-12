@@ -414,6 +414,8 @@ func staleConnection(m Model, msg Msg) bool {
 		return msg.Connection != m.Connection
 	case AgentsReconciled:
 		return msg.Connection != m.Connection
+	case AgentIssueRead:
+		return msg.Connection != m.Connection
 	case DaemonUIDRead:
 		return msg.Connection != m.Connection
 	case AgentAddressCleared:

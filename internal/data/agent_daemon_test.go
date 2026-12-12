@@ -1220,3 +1220,188 @@ func TestRemovingRecordsAsksTernNothing(t *testing.T) {
 		t.Fatalf("tern was asked %d times to remove records", asked.Load())
 	}
 }
+
+// The Pane's read of an agent's Issue goes to the daemon it was asked on, and says when the daemon answers it is not there.
+func TestReadAgentIssueSaysGoneAndIsNotSentAfterASwitch(t *testing.T) {
+	p := newDaemonPair(t)
+	got := as[model.AgentIssueRead](t, run(t, p.gateway, model.ReadAgentIssue{Workspace: p.work, ProjectID: p.project.ID + 1000, UID: p.uid}))
+	if got.Err == nil || !got.Gone {
+		t.Fatalf("read %+v, want it gone", got)
+	}
+	if open := as[model.AgentIssueRead](t, run(t, p.gateway, model.ReadAgentIssue{Workspace: p.work, ProjectID: p.project.ID, UID: p.uid})); open.Err != nil || open.Status != "open" || open.Gone {
+		t.Fatalf("read %+v, want the open Issue", open)
+	}
+	p.switchTo(p.b, 1)
+	stale := as[model.AgentIssueRead](t, run(t, p.gateway, model.ReadAgentIssue{Connection: 0, Workspace: p.work, ProjectID: p.project.ID, UID: p.uid}))
+	if !stale.NotSent || stale.Gone || stale.Connection != 0 || p.onB.reads.Load() != 0 {
+		t.Fatalf("read %+v, %d reads of B, want it refused", stale, p.onB.reads.Load())
+	}
+}
+
+// The exit is kept by the write that drops the entry: a confirmation that lands while the removal is still being retired finds it, and
+// nothing is handed back after.
+func TestAnExitConfirmedWhileTheEntryIsBeingRetiredIsNotHandedBack(t *testing.T) {
+	p := newDaemonPair(t)
+	e := p.entry("55", p.uidA, p.uid, p.project.ID)
+	e.PaneBlock = "9"
+	p.seed(t, e)
+	p.live = []string{"7", "9"}
+	p.switchTo(p.b, 1) // a client with no uid yet: the retire reads it
+	heldMidRetire := -1
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/instance") {
+			if heldMidRetire < 0 {
+				heldMidRetire = len(p.doc(t).Exits)
+			}
+			run(t, p.gateway, model.ConfirmExits{Exits: []model.AgentEntry{e}}) // the starting Pane's confirmation, mid-retire
+		}
+		return false
+	}
+	p.b.intercept.Store(&hook)
+	if got := as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: "7"})); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if heldMidRetire != 1 {
+		t.Fatalf("%d exits were kept when the starting Pane confirmed, want the one the dropping write kept", heldMidRetire)
+	}
+	if left := p.doc(t).Exits; len(left) != 0 {
+		t.Fatalf("exits %+v kept after the starting Pane confirmed them", left)
+	}
+}
+
+// Held items older than 30 days are dropped when the list is read, and left out of what `agents` lists.
+func TestOldHeldItemsAreDropped(t *testing.T) {
+	p := newDaemonPair(t)
+	old, fresh := time.Now().Add(-model.HeldExpiry-time.Hour), time.Now()
+	doc := agentsDoc{Pending: []model.PendingRemoval{{DaemonUID: "A", Block: "1", HeldAt: old}, {DaemonUID: "A", Block: "2", HeldAt: fresh}, {DaemonUID: "A", Block: "3"}}}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeAgentFile(t, filepath.Join(p.state, AgentsFile), string(raw))
+	pending, err := p.gateway.ReadPendingWrites()
+	if err != nil || len(pending.Removals) != 2 {
+		t.Fatalf("listed %+v (%v), want the 30-day-old one dropped and the undated one kept", pending.Removals, err)
+	}
+	if err := p.gateway.holdRemovals([]model.PendingRemoval{{DaemonUID: "A", Block: "4"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range p.doc(t).Pending {
+		if r.Block == "1" {
+			t.Fatal("the stale item stayed in the file after a write")
+		}
+	}
+}
+
+// A held branch the daemon refuses with a 4xx is dropped (one with no actor is such a refusal: kata requires an actor, as patchRecords
+// finds too); one with an actor is written; and a run with nothing to take leaves the file as it is.
+func TestHeldBranchesDropOn4xxWriteWithoutAnActorAndAnIdleRunWritesNothing(t *testing.T) {
+	p := newDaemonPair(t)
+	if err := p.gateway.holdBranch(model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/ab12-x"}); err != nil {
+		t.Fatal(err)
+	}
+	run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})
+	if got, _ := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkBranchKey].(string); got != "omp/ab12-x" || len(p.doc(t).Branches) != 0 {
+		t.Fatalf("work.branch %q, items %+v, want the branch written", got, p.doc(t).Branches)
+	}
+	n := newDaemonPair(t)
+	if err := n.gateway.holdBranch(model.PendingBranch{DaemonUID: n.uidA, ProjectID: n.project.ID, IssueUID: n.uid, Branch: "omp/ab12-x"}); err != nil {
+		t.Fatal(err)
+	}
+	if done := as[model.AgentsReconciled](t, run(t, n.gateway, model.ReconcileAgents{Workspace: n.work})); done.Err != nil || len(n.doc(t).Branches) != 0 {
+		t.Fatalf("reconcile %+v, items %+v, want a branch no actor can write dropped", done, n.doc(t).Branches)
+	}
+	q := newDaemonPair(t)
+	if err := q.gateway.holdBranch(model.PendingBranch{DaemonUID: q.uidA, ProjectID: q.project.ID, IssueUID: q.uid, Actor: "dana", Branch: "omp/ab12-x"}); err != nil {
+		t.Fatal(err)
+	}
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(model.WorkBranchKey)) {
+				http.Error(w, "no", http.StatusBadRequest)
+				return true
+			}
+		}
+		return false
+	}
+	q.kata.intercept.Store(&hook)
+	if done := as[model.AgentsReconciled](t, run(t, q.gateway, model.ReconcileAgents{Workspace: q.work})); done.Err != nil || len(q.doc(t).Branches) != 0 {
+		t.Fatalf("reconcile %+v, items %+v, want a refused branch dropped", done, q.doc(t).Branches)
+	}
+	r := newDaemonPair(t)
+	claimed := model.PendingBranch{DaemonUID: r.uidA, ProjectID: r.project.ID, IssueUID: r.uid, Branch: "omp/x"}
+	claimed.ClaimedBy, claimed.ClaimedAt = "7", time.Now()
+	if err := r.gateway.holdBranch(claimed); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(r.state, AgentsFile)
+	before, _ := os.Stat(file)
+	run(t, r.restartedPane(t), model.ReconcileAgents{Workspace: r.work, PaneBlock: "8"})
+	if after, _ := os.Stat(file); !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("a run with nothing to take rewrote agents.json (%v, then %v)", before.ModTime(), after.ModTime())
+	}
+}
+
+// The Pane start names the uid it synced only when the sync succeeded, so a failed one is tried again when the uid becomes known.
+func TestThePaneStartNamesItsUidOnlyWhenTheSyncSucceeded(t *testing.T) {
+	p := newDaemonPair(t)
+	p.seed(t, p.entry("55", p.uidA, p.uid, p.project.ID))
+	if got := as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: "7"})); got.UID != p.uidA {
+		t.Fatalf("a sync that worked named uid %q, want %q", got.UID, p.uidA)
+	}
+	var down atomic.Bool
+	down.Store(true)
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if down.Load() && r.Method == http.MethodGet && !strings.HasSuffix(r.URL.Path, "/instance") {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return true
+		}
+		return false
+	}
+	p.kata.intercept.Store(&hook)
+	if got := as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: "7"})); got.UID != "" {
+		t.Fatalf("a sync that failed named uid %q", got.UID)
+	}
+}
+
+// Of two held branches for one Issue the newer is the one written; one written first hands its branch to the newer as the value it
+// replaces.
+func TestAnOlderClaimedBranchDoesNotBeatANewerOne(t *testing.T) {
+	p := newDaemonPair(t)
+	older := model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/old", HeldAt: time.Now().Add(-time.Hour)}
+	older.ClaimedBy, older.ClaimedAt = "99", time.Now() // claimed by a block that is gone: this run takes it over with the newer one
+	newer := model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/new", HeldAt: time.Now()}
+	if err := p.gateway.holdBranch(older); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.gateway.holdBranch(newer); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.doc(t).Branches) != 2 {
+		t.Fatalf("branches %+v, want both kept (the older is claimed)", p.doc(t).Branches)
+	}
+	run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})
+	if got, _ := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkBranchKey].(string); got != "omp/new" || len(p.doc(t).Branches) != 0 {
+		t.Fatalf("work.branch %q, items %+v, want the newer branch written and both done", got, p.doc(t).Branches)
+	}
+}
+
+func TestAWrittenBranchIsTheValueTheNewerOneReplaces(t *testing.T) {
+	p := newDaemonPair(t)
+	older := model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Branch: "omp/old", HeldAt: time.Now().Add(-time.Hour)}
+	older.ClaimedBy, older.ClaimedAt = "7", time.Now()
+	newer := model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Branch: "omp/new", HeldAt: time.Now()}
+	for _, b := range []model.PendingBranch{older, newer} {
+		if err := p.gateway.holdBranch(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.gateway.finishPending(filepath.Join(p.state, AgentsFile), "7", pendingWork{branches: []model.PendingBranch{older}, wrote: []model.PendingBranch{older}}, pendingWork{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.doc(t).Branches; len(got) != 1 || got[0].Branch != "omp/new" || got[0].Was != "omp/old" {
+		t.Fatalf("branches %+v, want the newer one now replacing the written branch", got)
+	}
+}

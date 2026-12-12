@@ -14,6 +14,9 @@ import (
 // ClaimExpiry is how long a claim on a kept item holds against other Panes when the claiming Pane cannot be shown to be gone.
 const ClaimExpiry = 5 * time.Minute
 
+// HeldExpiry is how long an item is kept for a daemon no Pane reaches again: older ones are dropped when the list is read.
+const HeldExpiry = 30 * 24 * time.Hour
+
 // Claim marks a kept item a Pane is running: the item stays in agents.json until it is done, so a Pane that dies loses nothing.
 // Another Pane may take it once the claiming block is no longer live, or the claim is older than ClaimExpiry.
 type Claim struct {
@@ -47,7 +50,8 @@ func (c *Claim) Release(block string) {
 // PendingExit is the entry of an agent that went while the Pane was on another daemon: its exit request is due when a Pane is on that
 // daemon again. It stays claimed until the Pane that took it has taken it into its model (ConfirmExits).
 type PendingExit struct {
-	Entry AgentEntry `json:"entry"`
+	Entry  AgentEntry `json:"entry"`
+	HeldAt time.Time  `json:"held_at,omitzero"`
 	Claim
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -93,7 +97,8 @@ type PendingRemoval struct {
 	IssueUID   string `json:"issue_uid"`
 	Block      string `json:"block"`
 	// Address is the agent's Agent address, whose slot is cleared first; "" for an agent with none.
-	Address string `json:"address,omitempty"`
+	Address string    `json:"address,omitempty"`
+	HeldAt  time.Time `json:"held_at,omitzero"`
 	Claim
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -109,6 +114,7 @@ type PendingHandOff struct {
 	Block      string    `json:"block"`
 	Actor      string    `json:"actor,omitempty"`
 	StoppedAt  time.Time `json:"stopped_at,omitzero"`
+	HeldAt     time.Time `json:"held_at,omitzero"`
 	Claim
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -116,14 +122,15 @@ type PendingHandOff struct {
 // PendingClear is the clear of a request the Pane raised on a daemon for a waiting agent, which the Pane quit before it could clear
 // because it was connected to another daemon.
 type PendingClear struct {
-	DaemonUID  string   `json:"daemon_uid"`
-	DaemonName string   `json:"daemon_name,omitempty"`
-	ProjectID  int64    `json:"project_id"`
-	IssueUID   string   `json:"issue_uid"`
-	Actor      string   `json:"actor,omitempty"`
-	From       string   `json:"from,omitempty"`
-	Address    string   `json:"address,omitempty"`
-	Messages   []string `json:"messages,omitempty"`
+	DaemonUID  string    `json:"daemon_uid"`
+	DaemonName string    `json:"daemon_name,omitempty"`
+	ProjectID  int64     `json:"project_id"`
+	IssueUID   string    `json:"issue_uid"`
+	Actor      string    `json:"actor,omitempty"`
+	From       string    `json:"from,omitempty"`
+	Address    string    `json:"address,omitempty"`
+	Messages   []string  `json:"messages,omitempty"`
+	HeldAt     time.Time `json:"held_at,omitzero"`
 	Claim
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -138,7 +145,8 @@ type PendingBranch struct {
 	Branch     string `json:"branch"`
 	// Was is the Issue's work.branch when the item was kept: it is written only while the Issue still holds it, so a branch someone
 	// set meanwhile is not overwritten.
-	Was string `json:"was"`
+	Was    string    `json:"was"`
+	HeldAt time.Time `json:"held_at,omitzero"`
 	Claim
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -237,12 +245,12 @@ func agentsReconciled(m Model, msg AgentsReconciled) (Model, []Cmd) {
 }
 
 // confirmExited tells the Gateway about the exits of before (the Pane's AgentGone) that the pass has decided and dropped, which it then
-// removes from agents.json: an exit raised, one whose Issue is closed or gone, one another agent's request covers. Only agents that
-// have a daemon were kept there.
-func (m Model) confirmExited(before []AgentEntry, cmds []Cmd) []Cmd {
+// removes from agents.json: an exit raised, one whose Issue is closed or gone, one another agent's request covers. An exit dropped only
+// because its Issue could not be read (undecided) stays kept. Only agents that have a daemon were kept there.
+func (m Model) confirmExited(before []AgentEntry, cmds []Cmd, undecided []string) []Cmd {
 	var decided []AgentEntry
 	for _, e := range before {
-		if e.DaemonUID != "" && !slices.ContainsFunc(m.AgentGone, func(g AgentEntry) bool { return g.Block == e.Block }) {
+		if e.DaemonUID != "" && !slices.Contains(undecided, e.Block) && !slices.ContainsFunc(m.AgentGone, func(g AgentEntry) bool { return g.Block == e.Block }) {
 			decided = append(decided, e)
 		}
 	}

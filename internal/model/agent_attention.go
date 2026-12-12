@@ -374,6 +374,7 @@ func agentExited(states []AgentState, block string) bool {
 // agent, and again when the Issues change (reread); the answer runs the pass again.
 func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Model, []Cmd) {
 	before := slices.Clone(m.AgentGone)
+	var undecided []string
 	exited := slices.Clone(m.AgentGone)
 	for _, e := range m.AgentMapping {
 		if e.PaneBlock == m.PaneBlock && agentExited(m.Agents.States, e.Block) {
@@ -397,6 +398,7 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		status := m.issueStatus(e.IssueUID)
 		if status == "" && slices.Contains(m.AgentClose.unreadable, e.IssueUID) {
 			m.AgentGone = m.withoutGone(e)
+			undecided = append(undecided, e.Block)
 			continue
 		}
 		if status == "" || (reread && m.issueByUID(e.IssueUID) == nil) {
@@ -415,7 +417,7 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 			m.AgentAttention[i].Tried = append(slices.Clone(m.AgentAttention[i].Tried), e.Block)
 		}
 	}
-	return m, m.confirmExited(before, cmds)
+	return m, m.confirmExited(before, cmds, undecided)
 }
 
 // retryExitRaises writes again the exit request kata failed, from its record: the agent's entry may be gone (AgentGone trimmed, the
@@ -439,7 +441,7 @@ func (m Model) withoutGone(e AgentEntry) []AgentEntry {
 func readIssueStatus(m Model, cmds []Cmd, project int64, uid string) (Model, []Cmd) {
 	if m.issueByUID(uid) == nil && !slices.Contains(m.AgentClose.reading, uid) && !slices.Contains(m.AgentClose.unreadable, uid) {
 		m.AgentClose.reading = append(slices.Clone(m.AgentClose.reading), uid)
-		cmds = append(cmds, ReadAgentIssue{Workspace: m.Workspace, ProjectID: project, UID: uid})
+		cmds = append(cmds, ReadAgentIssue{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: uid})
 	}
 	return m, cmds
 }

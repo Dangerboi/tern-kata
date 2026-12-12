@@ -195,6 +195,7 @@ func updateAgentsDoc(path string, change func(*agentsDoc)) (agentsDoc, error) {
 		}
 		current.Agents, current.Pending, current.HandOffs = slices.Clone(current.Agents), slices.Clone(current.Pending), slices.Clone(current.HandOffs)
 		current.Exits, current.Clears, current.Branches = slices.Clone(current.Exits), slices.Clone(current.Clears), slices.Clone(current.Branches)
+		current.dropStale(time.Now())
 		change(&current)
 		next = current
 		return current, nil
@@ -208,6 +209,7 @@ func updateAgentsDoc(path string, change func(*agentsDoc)) (agentsDoc, error) {
 // ReadPending is the record removals and hand-offs agents.json holds for daemons the Pane was not on when they were due.
 func ReadPending(path string) ([]model.PendingRemoval, []model.PendingHandOff, error) {
 	doc, err := readJSONDoc[agentsDoc](path)
+	doc.dropStale(time.Now())
 	return doc.Pending, doc.HandOffs, err
 }
 
@@ -287,11 +289,11 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	locks := g.lockLeaving(ctx, leaving)
 	defer locks.release()
 	var gone []model.AgentEntry
-	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
-		gone = gone[:0]
+	kept, err := g.dropEntries(file, func(list []model.AgentEntry) ([]model.AgentEntry, []model.AgentEntry) {
+		var dropped []model.AgentEntry
 		list = slices.DeleteFunc(list, func(e model.AgentEntry) bool {
 			if drop, _ := verdict(e); drop {
-				gone = append(gone, e)
+				dropped = append(dropped, e)
 				return true
 			}
 			return false
@@ -301,12 +303,31 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 				list[i].PaneBlock = paneBlock
 			}
 		}
-		return list
-	})
+		return list, dropped
+	}, &gone)
 	if err != nil {
 		return current, nil, nil, err
 	}
 	return kept, live, nil, g.retireAgents(ctx, gone, locks)
+}
+
+// dropEntries is UpdateAgents for a change that removes entries: it returns, in gone, the entries change dropped (as the write that landed
+// saw them), and keeps the exit request of each that has a daemon in the same guarded write, before anything else is done for it: a
+// Pane that confirms the exit from its memory always finds it kept, and none is kept after its confirmation has passed.
+func (g *Gateway) dropEntries(file string, change func([]model.AgentEntry) (kept, dropped []model.AgentEntry), gone *[]model.AgentEntry) ([]model.AgentEntry, error) {
+	now := time.Now().UTC() // wall clock: dropStale ages items by it
+	doc, err := updateAgentsDoc(file, func(d *agentsDoc) {
+		var dropped []model.AgentEntry
+		d.Agents, dropped = change(d.Agents)
+		*gone = dropped
+		for _, e := range dropped {
+			p := model.PendingExit{Entry: e, HeldAt: now}
+			if e.DaemonUID != "" && e.ProjectID != 0 && e.IssueUID != "" && !slices.ContainsFunc(d.Exits, func(q model.PendingExit) bool { return sameExit(p, q) }) {
+				d.Exits = append(d.Exits, p)
+			}
+		}
+	})
+	return doc.Agents, err
 }
 
 func (g *Gateway) pruneAgents(ctx context.Context, cmd model.PruneAgents) model.AgentsPruned {
@@ -339,8 +360,12 @@ func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, paneBl
 		return nil, ""
 	}
 	// What is held for this daemon runs first, so the sync finds the records the removals leave.
-	exited, _ := g.runPending(ctx, workspace, uid, paneBlock)
-	_ = g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
+	exited, pendingErr := g.runPending(ctx, workspace, uid, paneBlock)
+	syncErr := g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
+	if pendingErr != nil || syncErr != nil || uid == "" {
+		// A sync that failed is tried again when the uid becomes known (or at the next reconcile): the answer names no synced uid.
+		return exited, ""
+	}
 	return exited, uid
 }
 
@@ -920,16 +945,17 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	locks := g.lockLeaving(ctx, leaving)
 	defer locks.release()
 	var gone []model.AgentEntry
-	kept, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
-		gone = gone[:0]
-		return slices.DeleteFunc(list, func(e model.AgentEntry) bool {
+	kept, err := g.dropEntries(file, func(list []model.AgentEntry) ([]model.AgentEntry, []model.AgentEntry) {
+		var dropped []model.AgentEntry
+		list = slices.DeleteFunc(list, func(e model.AgentEntry) bool {
 			if e.Block != block {
 				return false
 			}
-			gone = append(gone, e)
+			dropped = append(dropped, e)
 			return true
 		})
-	})
+		return list, dropped
+	}, &gone)
 	if err != nil {
 		return nil, fmt.Errorf("the block closed but agents.json could not be written: %w", err)
 	}

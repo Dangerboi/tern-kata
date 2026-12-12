@@ -24,9 +24,11 @@ func (AgentClosed) msg() {}
 
 // ReadAgentIssue reads the status of an Issue the Collection does not list, through the Daemon, by its Project and UID.
 type ReadAgentIssue struct {
-	Workspace string
-	ProjectID int64
-	UID       string
+	// Connection is the daemon connection the read was asked on: the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
 }
 
 func (ReadAgentIssue) cmd() {}
@@ -35,6 +37,12 @@ type AgentIssueRead struct {
 	UID    string
 	Status string
 	Err    error
+	// Gone says the daemon answered that the Issue is not there (a 404), as against any other failure to read it.
+	Gone bool
+	// Connection is the connection the read was asked on; an answer from an older one is dropped. NotSent says the Gateway never sent
+	// it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (AgentIssueRead) msg() {}
@@ -113,7 +121,7 @@ func closeFinishedAgents(m Model, trigger agentCloseTrigger) (Model, []Cmd) {
 		case listed || e.ProjectID == 0 || slices.Contains(m.AgentClose.reading, e.IssueUID) || slices.Contains(m.AgentClose.unreadable, e.IssueUID):
 		case status == "" || trigger == closeOnIssues || (trigger == closeOnRelay && m.Agents.enteredFinished(e.Block)):
 			m.AgentClose.reading = append(slices.Clone(m.AgentClose.reading), e.IssueUID)
-			cmds = append(cmds, ReadAgentIssue{Workspace: m.Workspace, ProjectID: e.ProjectID, UID: e.IssueUID})
+			cmds = append(cmds, ReadAgentIssue{Connection: m.Connection, Workspace: m.Workspace, ProjectID: e.ProjectID, UID: e.IssueUID})
 		}
 	}
 	return m, cmds
@@ -126,7 +134,12 @@ func agentIssueRead(m Model, msg AgentIssueRead) (Model, []Cmd) {
 		m.AgentClose.unreadable = append(slices.Clone(m.AgentClose.unreadable), msg.UID)
 		before := m.AgentGone
 		m.AgentGone = slices.DeleteFunc(slices.Clone(m.AgentGone), func(g AgentEntry) bool { return g.IssueUID == msg.UID })
-		return m, m.confirmExited(before, nil)
+		// The exit kept for the agent's daemon goes only when that daemon said the Issue is not there; any other failure leaves it kept,
+		// to be handed back.
+		if !msg.Gone {
+			return m, nil
+		}
+		return m, m.confirmExited(before, nil, nil)
 	}
 	m.AgentClose.known = maps.Clone(m.AgentClose.known)
 	if m.AgentClose.known == nil {

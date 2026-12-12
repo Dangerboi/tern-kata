@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
@@ -84,9 +85,13 @@ func (g *Gateway) holdRemovals(held []model.PendingRemoval) (err error) {
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC() // wall clock: dropStale ages items by it
 	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
 		for _, p := range held {
 			if !slices.ContainsFunc(d.Pending, func(q model.PendingRemoval) bool { return sameRemoval(p, q) }) {
+				if p.HeldAt.IsZero() {
+					p.HeldAt = now
+				}
 				d.Pending = append(d.Pending, p)
 			}
 		}
@@ -100,12 +105,37 @@ func (g *Gateway) holdHandOff(h model.PendingHandOff) error {
 	if err != nil {
 		return err
 	}
+	h.HeldAt = cmpOrNow(h.HeldAt, time.Now())
 	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
 		if !slices.ContainsFunc(d.HandOffs, func(q model.PendingHandOff) bool { return sameHandOff(h, q) }) {
 			d.HandOffs = append(d.HandOffs, h)
 		}
 	})
 	return err
+}
+
+func cmpOrNow(at, now time.Time) time.Time {
+	if at.IsZero() {
+		return now.UTC()
+	}
+	return at
+}
+
+// dropStale removes the items held longer than model.HeldExpiry before now: the daemon they wait for was never reached again. The 30 days
+// alone bound the lists (kata's catalog names only local profiles' uids, so a removed daemon's items cannot be told apart from its name). Items with no
+// date (written before it was kept) stay.
+func (d *agentsDoc) dropStale(now time.Time) {
+	old := func(at time.Time) bool { return !at.IsZero() && now.Sub(at) > model.HeldExpiry }
+	d.Pending = slices.DeleteFunc(d.Pending, func(p model.PendingRemoval) bool { return old(p.HeldAt) })
+	d.HandOffs = slices.DeleteFunc(d.HandOffs, func(p model.PendingHandOff) bool { return old(p.HeldAt) })
+	d.Exits = slices.DeleteFunc(d.Exits, func(p model.PendingExit) bool { return old(p.HeldAt) })
+	d.Clears = slices.DeleteFunc(d.Clears, func(p model.PendingClear) bool { return old(p.HeldAt) })
+	d.Branches = slices.DeleteFunc(d.Branches, func(p model.PendingBranch) bool { return old(p.HeldAt) })
+}
+
+func (d agentsDoc) holdsFresh(uid string) bool {
+	d.dropStale(time.Now())
+	return d.holds(uid)
 }
 
 // holds says the document keeps something for the daemon with instance uid.
@@ -124,6 +154,8 @@ type pendingWork struct {
 	exits    []model.PendingExit
 	clears   []model.PendingClear
 	branches []model.PendingBranch
+	// wrote are the branches among them that were written: a newer item for the same Issue then takes the branch as the value it replaces.
+	wrote []model.PendingBranch
 }
 
 func (w pendingWork) empty() bool {
@@ -147,50 +179,63 @@ func sameExit(a, b model.PendingExit) bool {
 // once the claimer's block is no longer live (live, nil when Tern could not be asked) or the claim is old (model.Claim.Takeable).
 func (g *Gateway) claimPending(file, uid, by string, live map[string]bool) (pendingWork, error) {
 	now := g.now()
+	// Nothing takeable: the file is not written.
+	if doc, err := readJSONDoc[agentsDoc](file); err == nil {
+		probe := doc
+		probe.Pending, probe.HandOffs, probe.Exits = slices.Clone(doc.Pending), slices.Clone(doc.HandOffs), slices.Clone(doc.Exits)
+		probe.Clears, probe.Branches = slices.Clone(doc.Clears), slices.Clone(doc.Branches)
+		if claimInto(&probe, uid, by, live, now).empty() {
+			return pendingWork{}, nil
+		}
+	}
 	var w pendingWork
-	_, err := updateAgentsDoc(file, func(d *agentsDoc) {
-		w = pendingWork{}
-		for i := range d.Pending {
-			if p := &d.Pending[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
-				p.Take(by, now)
-				w.removals = append(w.removals, *p)
-			}
-		}
-		for i := range d.HandOffs {
-			if p := &d.HandOffs[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
-				p.Take(by, now)
-				w.handOffs = append(w.handOffs, *p)
-			}
-		}
-		for i := range d.Exits {
-			// Exits are handed to a Pane that started the agent, or to one of a Pane that is no longer live.
-			p := &d.Exits[i]
-			mine := by != "" && p.Entry.PaneBlock == by || live != nil && !live[p.Entry.PaneBlock]
-			if p.Entry.DaemonUID == uid && mine && p.Takeable(now, live, blockID) {
-				p.Take(by, now)
-				w.exits = append(w.exits, *p)
-			}
-		}
-		for i := range d.Clears {
-			if p := &d.Clears[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
-				p.Take(by, now)
-				w.clears = append(w.clears, *p)
-			}
-		}
-		for i := range d.Branches {
-			if p := &d.Branches[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
-				p.Take(by, now)
-				w.branches = append(w.branches, *p)
-			}
-		}
-	})
+	_, err := updateAgentsDoc(file, func(d *agentsDoc) { w = claimInto(d, uid, by, live, now) })
 	return w, err
+}
+
+// claimInto marks what is takeable in d for the daemon uid as claimed by the Pane with block by, and returns it.
+func claimInto(d *agentsDoc, uid, by string, live map[string]bool, now time.Time) pendingWork {
+	var w pendingWork
+	for i := range d.Pending {
+		if p := &d.Pending[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
+			p.Take(by, now)
+			w.removals = append(w.removals, *p)
+		}
+	}
+	for i := range d.HandOffs {
+		if p := &d.HandOffs[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
+			p.Take(by, now)
+			w.handOffs = append(w.handOffs, *p)
+		}
+	}
+	for i := range d.Exits {
+		// Exits are handed to a Pane that started the agent, or to one of a Pane that is no longer live.
+		p := &d.Exits[i]
+		mine := by != "" && p.Entry.PaneBlock == by || live != nil && !live[p.Entry.PaneBlock]
+		if p.Entry.DaemonUID == uid && mine && p.Takeable(now, live, blockID) {
+			p.Take(by, now)
+			w.exits = append(w.exits, *p)
+		}
+	}
+	for i := range d.Clears {
+		if p := &d.Clears[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
+			p.Take(by, now)
+			w.clears = append(w.clears, *p)
+		}
+	}
+	for i := range d.Branches {
+		if p := &d.Branches[i]; p.DaemonUID == uid && p.Takeable(now, live, blockID) {
+			p.Take(by, now)
+			w.branches = append(w.branches, *p)
+		}
+	}
+	return w
 }
 
 // finishPending settles what a Pane ran: an item that is done leaves the lists, one that failed has its claim released (it stays, to be run
 // next time). Exits are neither: they stay claimed until the Pane confirms it has taken them (ConfirmExits), or the claim expires.
 func (g *Gateway) finishPending(file, by string, done, failed pendingWork) error {
-	if done.empty() && failed.empty() {
+	if done.empty() && failed.empty() && len(done.wrote) == 0 {
 		return nil
 	}
 	_, err := updateAgentsDoc(file, func(d *agentsDoc) {
@@ -206,6 +251,14 @@ func (g *Gateway) finishPending(file, by string, done, failed pendingWork) error
 		d.Branches = slices.DeleteFunc(d.Branches, func(p model.PendingBranch) bool {
 			return slices.ContainsFunc(done.branches, func(r model.PendingBranch) bool { return sameBranch(p, r) })
 		})
+		// A branch that was written is what a newer item for the same Issue now replaces.
+		for i := range d.Branches {
+			for _, r := range done.wrote {
+				if q := &d.Branches[i]; q.DaemonUID == r.DaemonUID && q.IssueUID == r.IssueUID && q.HeldAt.After(r.HeldAt) {
+					q.Was = r.Branch
+				}
+			}
+		}
 		for i := range d.Pending {
 			if slices.ContainsFunc(failed.removals, func(r model.PendingRemoval) bool { return sameRemoval(d.Pending[i], r) }) {
 				d.Pending[i].Release(by)
@@ -255,9 +308,11 @@ func (g *Gateway) holdAgentClears(_ context.Context, cmd model.HoldAgentClears) 
 	if err != nil {
 		return model.AgentClearsHeld{Err: err}
 	}
+	now := time.Now().UTC()
 	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
 		for _, p := range cmd.Clears {
 			if !slices.ContainsFunc(d.Clears, func(q model.PendingClear) bool { return sameClear(p, q) }) {
+				p.HeldAt = cmpOrNow(p.HeldAt, now)
 				d.Clears = append(d.Clears, p)
 			}
 		}
@@ -271,6 +326,7 @@ func (g *Gateway) holdBranch(b model.PendingBranch) error {
 	if err != nil {
 		return err
 	}
+	b.HeldAt = cmpOrNow(b.HeldAt, time.Now())
 	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
 		// One item per (daemon, Issue, branch, value held); an unclaimed one for the same Issue with another branch is replaced, a claimed one
 		// is left to its Pane (finishPending removes it by its own key) and the new one is added beside it.
@@ -283,27 +339,6 @@ func (g *Gateway) holdBranch(b model.PendingBranch) error {
 			d.Branches[i] = b
 		} else {
 			d.Branches = append(d.Branches, b)
-		}
-	})
-	return err
-}
-
-// holdExits keeps the entries of agents that went for the daemons they were started on: their exit requests are due when a Pane is on
-// it again, also after a restart.
-func (g *Gateway) holdExits(exits []model.AgentEntry) error {
-	if len(exits) == 0 {
-		return nil
-	}
-	file, err := g.agentsFile()
-	if err != nil {
-		return err
-	}
-	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
-		for _, e := range exits {
-			p := model.PendingExit{Entry: e}
-			if !slices.ContainsFunc(d.Exits, func(q model.PendingExit) bool { return sameExit(p, q) }) {
-				d.Exits = append(d.Exits, p)
-			}
 		}
 	})
 	return err
@@ -356,7 +391,7 @@ func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock stri
 		return nil, err
 	}
 	// Tern is asked, and the file written, only when something is kept for this daemon.
-	if doc, err := readJSONDoc[agentsDoc](file); err != nil || !doc.holds(uid) {
+	if doc, err := readJSONDoc[agentsDoc](file); err != nil || !doc.holdsFresh(uid) {
 		return nil, err
 	}
 	live, _, liveErr := g.liveBlocks(ctx, false)
@@ -417,12 +452,25 @@ func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock stri
 		}
 	}
 	for _, p := range w.branches {
-		err := g.withDaemon(ctx, workspace, func(c *Client) error { return c.writeBranchIfUnchanged(ctx, p) })
-		if err != nil && !gone(err) {
+		// An older item whose Issue has a newer one is not written: the newer one is the branch the person ended with.
+		if g.newerBranchHeld(file, w.branches, p) {
+			done.branches = append(done.branches, p)
+			continue
+		}
+		var wrote bool
+		err := g.withDaemon(ctx, workspace, func(c *Client) (err error) { wrote, err = c.writeBranchIfUnchanged(ctx, p); return err })
+		switch status := statusOf(err); {
+		case err == nil:
+			done.branches = append(done.branches, p)
+			if wrote {
+				done.wrote = append(done.wrote, p)
+			}
+		case gone(err) || status >= http.StatusBadRequest && status < http.StatusInternalServerError:
+			// The daemon refused it for good (a 4xx): retrying changes nothing.
+			done.branches = append(done.branches, p)
+		default:
 			errs = append(errs, err)
 			failed.branches = append(failed.branches, p)
-		} else {
-			done.branches = append(done.branches, p)
 		}
 	}
 	errs = append(errs, g.finishPending(file, paneBlock, done, failed))
@@ -435,10 +483,10 @@ func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock stri
 // writeBranchIfUnchanged writes the held work.branch only while the Issue's work.branch is still what it was when the item was kept,
 // as one guarded write (kata checks the value it replaces): one that changed since, before the read or between it and the write, is
 // someone's own and is left, and the item is done.
-func (c *Client) writeBranchIfUnchanged(ctx context.Context, p model.PendingBranch) error {
+func (c *Client) writeBranchIfUnchanged(ctx context.Context, p model.PendingBranch) (wrote bool, err error) {
 	metadata, found, err := c.readMetadata(ctx, p.ProjectID, p.IssueUID)
 	if err != nil || !found {
-		return err
+		return false, err
 	}
 	var seen *string
 	var current string
@@ -448,15 +496,27 @@ func (c *Client) writeBranchIfUnchanged(ctx context.Context, p model.PendingBran
 		seen = &text
 	}
 	if current != p.Was {
-		return nil
+		return false, nil
 	}
 	if _, err := c.patchMetadataKey(ctx, p.ProjectID, p.IssueUID, p.Actor, model.WorkBranchKey, p.Branch, seen); err != nil {
 		if daemonCode(err) == "metadata_guard_failed" {
-			return nil
+			return false, nil
 		}
-		return withStatus(err)
+		return false, withStatus(err)
 	}
-	return nil
+	return true, nil
+}
+
+// newerBranchHeld says another branch item for the same daemon and Issue, held after p, waits in this run or in the file.
+func (g *Gateway) newerBranchHeld(file string, claimed []model.PendingBranch, p model.PendingBranch) bool {
+	newer := func(q model.PendingBranch) bool {
+		return q.DaemonUID == p.DaemonUID && q.IssueUID == p.IssueUID && !sameBranch(p, q) && q.HeldAt.After(p.HeldAt)
+	}
+	if slices.ContainsFunc(claimed, newer) {
+		return true
+	}
+	doc, err := readJSONDoc[agentsDoc](file)
+	return err == nil && slices.ContainsFunc(doc.Branches, newer)
 }
 
 // releaseHandOff hands the Issue of a stopped agent to a person, as a stop on its own daemon does: only an Issue that is open, with the
@@ -534,5 +594,6 @@ func (g *Gateway) ReadPendingWrites() (model.PendingWrites, error) {
 		return model.PendingWrites{}, err
 	}
 	doc, err := readJSONDoc[agentsDoc](file)
+	doc.dropStale(time.Now())
 	return model.PendingWrites{Removals: doc.Pending, HandOffs: doc.HandOffs, Exits: doc.Exits, Clears: doc.Clears, Branches: doc.Branches}, err
 }

@@ -252,7 +252,7 @@ func (PruneAgents) cmd() {}
 
 // AgentsPruned answers PruneAgents with the entries that remain, or the reason they could not be read.
 type AgentsPruned struct {
-	// UID is the instance uid of the daemon the Pane start synced the records with ("" when it did not or could not say).
+	// UID is the instance uid of the daemon the Pane start synced the records with, "" when it could not say it or its sync failed.
 	UID string
 	// Exited is AgentsReconciled's.
 	Exited []AgentEntry

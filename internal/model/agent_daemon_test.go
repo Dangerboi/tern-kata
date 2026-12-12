@@ -475,3 +475,39 @@ func TestAVersionCheckRetriesWhatIsKeptForTheDaemon(t *testing.T) {
 		t.Fatalf("cmds %v, want %v", cmds, want)
 	}
 }
+
+func goneOnA(t *testing.T) (model.Model, model.AgentEntry) {
+	t.Helper()
+	m := exitedPane("open")
+	m.Daemon = model.Daemon{Name: "home", Kind: model.DaemonRemote, UID: "uidA"}
+	gone := m.AgentMapping[0]
+	gone.DaemonUID = "uidA"
+	m.AgentGone = []model.AgentEntry{gone}
+	m.Issues = nil // the Issue is not listed: its status is read
+	return m, gone
+}
+
+func confirmed(cmds []model.Cmd) bool {
+	return slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.ConfirmExits); return ok })
+}
+
+// An exit is confirmed (removed from the file) only when the agent's own daemon answered that the Issue is not there. A read that failed
+// any other way (a timeout) leaves it kept, also when the exit is handed back and met again; an answer from a connection the Pane left
+// changes nothing.
+func TestAnUnreadableIssueConfirmsAnExitOnlyWhenItIsGone(t *testing.T) {
+	m, gone := goneOnA(t)
+	failed, cmds := model.Update(m, model.AgentIssueRead{UID: "u1", Err: errors.New("timeout"), Connection: m.Connection})
+	if confirmed(cmds) {
+		t.Fatalf("a read that timed out confirmed the exit: %v", cmds)
+	}
+	if _, cmds = model.Update(failed, model.AgentsReconciled{Exited: []model.AgentEntry{gone}, Connection: failed.Connection}); confirmed(cmds) {
+		t.Fatalf("the exit handed back for an unreadable Issue was confirmed: %v", cmds)
+	}
+	if _, cmds = model.Update(m, model.AgentIssueRead{UID: "u1", Err: errors.New("not found"), Gone: true, Connection: m.Connection}); !confirmed(cmds) {
+		t.Fatalf("an Issue the daemon says is gone did not confirm the exit: %v", cmds)
+	}
+	stale, cmds := model.Update(m, model.AgentIssueRead{UID: "u1", Err: errors.New("not found"), Gone: true, Connection: m.Connection + 1})
+	if confirmed(cmds) || len(stale.AgentGone) != 1 {
+		t.Fatalf("an answer of another connection changed things: %v, gone %v", cmds, stale.AgentGone)
+	}
+}

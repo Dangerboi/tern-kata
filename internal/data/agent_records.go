@@ -158,7 +158,7 @@ func (c *Client) readMetadata(ctx context.Context, projectID int64, uid string) 
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, daemonError(err)
+		return nil, false, withStatus(err)
 	}
 	var body struct {
 		Issue struct {
@@ -315,20 +315,16 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 	ctx = g.pinned(ctx)
 	current, _, err := g.daemonOf(ctx, g.workspace)
 	var held []model.PendingRemoval
-	var exits []model.AgentEntry
-	// The exit request of an agent of another daemon is always kept with its removal: the Pane that raises it (the starting Pane from its
-	// memory, or any Pane from this list) confirms it, and it goes then. A raise from both is guarded by the Pane's own record.
+	// The exit request of an agent that has a daemon is kept by the write that dropped the entry (dropEntries), not here.
 	for _, e := range entries {
 		if err != nil {
 			if e.DaemonUID != "" {
 				held = append(held, pendingOf(e))
-				exits = append(exits, e)
 			}
 			continue
 		}
 		if e.OnOtherDaemon(current) {
 			held = append(held, pendingOf(e))
-			exits = append(exits, e)
 			continue
 		}
 		if notSent(g.withDaemon(ctx, g.workspace, func(c *Client) error {
@@ -337,7 +333,7 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 			held = append(held, pendingOf(e))
 		}
 	}
-	return errors.Join(g.holdRemovals(held), g.holdExits(exits))
+	return g.holdRemovals(held)
 }
 
 func (g *Gateway) removeAgentRecordOf(ctx context.Context, c *Client, projectID int64, uid, block string) error {
