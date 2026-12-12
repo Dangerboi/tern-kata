@@ -4,8 +4,14 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-first_failure=
-trap 'rm -rf "$work" ${first_failure:+"$first_failure"}' EXIT
+# Every artifacts folder the run names (the first failure's, and a failed rerun's) is removed with the scratch folder, on every
+# exit.
+cleanup() {
+  local dirs=()
+  [[ -f $work/out ]] && mapfile -t dirs < <(sed -n 's/.*artifacts: \(\/[^)]*\))$/\1/p' "$work/out")
+  rm -rf "$work" ${dirs[@]+"${dirs[@]}"}
+}
+trap cleanup EXIT
 mkdir -p "$work/steps" "$work/bin"
 (cd "$repo" && CGO_ENABLED=0 go build -buildvcs=false -o "$work/tern-kata" ./cmd/tern-kata)
 for n in 01-a 02-b 03-c; do printf 'echo %s >>"$MARK"\n' "$n" >"$work/steps/$n.sh"; done
@@ -21,7 +27,6 @@ bash -c '
   [[ ! -s $bin_dir/final ]] || { echo "rerun left failures:"; cat "$bin_dir/final"; exit 1; }
 ' "$repo/smoke/run.sh" | tee "$work/out"
 grep -q '^FLAKY 02-b.sh' "$work/out" || { echo "no FLAKY line" >&2; exit 1; }
-first_failure=$(sed -n 's/.*artifacts: \(\/[^)]*\))$/\1/p' "$work/out" | head -1) # the first failure keeps its folder; the trap removes it
 grep -q '^  load average when it failed: ' "$work/out" || { echo "no load line" >&2; exit 1; }
 grep -q "^  this run's servers running when it failed:" "$work/out" || { echo "no servers heading" >&2; exit 1; }
 [[ $(paste -sd' ' "$MARK") == "01-a 02-b 01-a 02-b 03-c" ]] || { echo "unexpected steps run: $(paste -sd' ' "$MARK")" >&2; exit 1; }
