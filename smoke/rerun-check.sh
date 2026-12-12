@@ -5,6 +5,8 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 # The shards make their folders under TMPDIR, which is the scratch folder, so removing it removes every artifacts folder too.
+# `own` marks it as this script's, so if the check is killed the next run's sweeps stop its daemons and remove it.
+"$repo/smoke/daemons.sh" own "$work"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/steps" "$work/bin"
 (cd "$repo" && CGO_ENABLED=0 go build -buildvcs=false -o "$work/tern-kata" ./cmd/tern-kata)

@@ -6,7 +6,8 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-lock=$(realpath -m "${TERN_KATA_SMOKE_LOCK:-/tmp/tern-kata-smoke.lock}") # absolute, as /proc/*/fd links name it
+lock=${TERN_KATA_SMOKE_LOCK:-/tmp/tern-kata-smoke.lock}
+[[ $lock == /* ]] || lock=$PWD/$lock # absolute, as /proc/*/fd links name it
 wait_seconds=${TERN_KATA_SMOKE_LOCK_WAIT:-900}
 
 # Every process with the lock file open (the holder, a child that inherited its descriptor, other waiters), with its parent,
