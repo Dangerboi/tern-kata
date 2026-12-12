@@ -24,6 +24,10 @@ type RaisedAttention struct {
 	Exited bool
 	// Failed says kata refused or failed the raise of Message, so the next pass writes it again.
 	Failed bool
+	// Fails counts the failed raises of an exit request's Message, which the next pass writes again until maxExitRaiseRetries
+	// retries have failed too. Teammate is what the retry names.
+	Fails    int
+	Teammate string
 	// Seen are the messages of the agents on the Issue, this Pane's or another Pane's, seen waiting while this Pane held the
 	// record, in the order seen. Another Pane's request may have replaced Message in the slot, and this Pane's clear takes any.
 	Seen []string
@@ -32,6 +36,10 @@ type RaisedAttention struct {
 	// Pane sent, and the clear only takes a request that reads as this sender, so it must match what kata holds.
 	From string
 }
+
+// maxExitRaiseRetries bounds the raises of one exit request written again after kata failed them, so a refusal that will not pass
+// (a token that may not notify) is not sent, noticed and re-read on every relay event.
+const maxExitRaiseRetries = 3
 
 func (r RaisedAttention) messages() []string {
 	out := []string{r.Message}
@@ -184,6 +192,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, agentAttentionMessage(last), false)
 	}
 	m, cmds = raiseExitedAttention(m, cmds, address, reread)
+	m, cmds = retryExitRaises(m, cmds, address)
 	m, cmds = readExitedIssues(m, cmds, reread)
 	kept := m.AgentAttention[:0:0]
 	for _, r := range m.AgentAttention {
@@ -206,9 +215,13 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 // putRaise records the request this Pane writes for an Issue, replacing its record, and queues the write; an Issue gets at most one
 // write per pass, the last.
 func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address, message string, exited bool) (Model, []Cmd) {
-	raised := RaisedAttention{UID: uid, ProjectID: project, Message: message, Exited: exited}
+	raised := RaisedAttention{UID: uid, ProjectID: project, Message: message, Exited: exited, Teammate: teammate}
 	if i := m.raisedIndex(uid); i >= 0 {
-		raised.Seen, raised.From = m.AgentAttention[i].Seen, m.AgentAttention[i].From
+		old := m.AgentAttention[i]
+		raised.Seen, raised.From = old.Seen, old.From
+		if exited && old.Exited && old.Message == message {
+			raised.Fails = old.Fails
+		}
 		m.AgentAttention = slices.Clone(m.AgentAttention)
 		m.AgentAttention[i] = raised
 	} else {
@@ -327,10 +340,21 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		}
 		m.AgentGone = m.withoutGone(e)
 		message := agentExitedMessage(e.IssueRef)
-		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool { return r.UID == e.IssueUID && r.Message == message && !r.Failed }) {
+		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool { return r.UID == e.IssueUID && r.Message == message }) {
 			continue
 		}
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, message, true)
+	}
+	return m, cmds
+}
+
+// retryExitRaises writes again the exit request kata failed, from its record: the agent's entry may be gone (AgentGone trimmed, the
+// mapping pruned) by the next pass. Up to maxExitRaiseRetries times; one whose Issue closed or whose agent waits is not raised.
+func retryExitRaises(m Model, cmds []Cmd, address string) (Model, []Cmd) {
+	for _, r := range slices.Clone(m.AgentAttention) {
+		if r.Exited && r.Failed && r.Fails <= maxExitRaiseRetries && m.issueStatus(r.UID) != "closed" && !m.agentWaitingOn(r.UID) {
+			m, cmds = putRaise(m, cmds, r.UID, r.ProjectID, r.Teammate, address, r.Message, true)
+		}
 	}
 	return m, cmds
 }
@@ -435,12 +459,15 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 	}
 	m, read := writeAnswered(m, msg.UID)
 	cmds = append(cmds, read...)
-	if msg.Err != nil {
+	if msg.Err != nil && !repeated { // a retry that fails again says nothing more than the first failure did
 		verb := "raise"
 		if msg.Clear {
 			verb = "clear"
 		}
 		return m.fail(Cannot(verb, "the Attention request for an agent", msg.Err)), cmds
+	repeated := false
 	}
 	return m, cmds
 }
+			m.AgentAttention[i].Fails++
+			repeated = m.AgentAttention[i].Fails > 1

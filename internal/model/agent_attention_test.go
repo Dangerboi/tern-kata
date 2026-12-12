@@ -865,3 +865,52 @@ func TestReleasesWhileAnAttentionReadIsOutCostOneMoreRead(t *testing.T) {
 	}
 }
 
+func failExitRaise(t *testing.T, m model.Model, cmds []model.Cmd) model.Model {
+	t.Helper()
+	want := raise("u1", 3, "agent exited without closing kata-u1")
+	if !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want %v", cmds, want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: want, Err: errors.New("refused")})
+	return m
+}
+
+// A failed exit raise is written again from its record, whether its agent's entry went with AgentGone or was pruned later.
+func TestAFailedExitRaiseOfAnAgentWhoseBlockWentIsRaisedAgainOnTheNextPass(t *testing.T) {
+	m, _ := relay(t, exitedPane("open"), st("11", "working", ""))
+	m, cmds := pruned(m, "11")
+	m = failExitRaise(t, m, cmds)
+	if _, cmds = pruned(m, "11"); !hasCmd(cmds, raise("u1", 3, "agent exited without closing kata-u1")) {
+		t.Fatalf("the next pass wrote %v, want the failed raise again", cmds)
+	}
+}
+
+func TestAFailedExitRaiseWhoseEntryWasPrunedIsRaisedAgainOnTheNextPass(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	m = failExitRaise(t, m, cmds)
+	m, cmds = pruned(m, "11")
+	m = failExitRaise(t, m, cmds) // the retry fails too, and now no entry of the agent is left anywhere
+	if _, cmds = relay(t, m, st("13", "working", "")); !hasCmd(cmds, raise("u1", 3, "agent exited without closing kata-u1")) {
+		t.Fatalf("the next pass wrote %v, want the failed raise again", cmds)
+	}
+}
+
+// A refusal that does not pass is written three more times, noticed once, and then left.
+func TestAFailedExitRaiseIsRetriedThreeTimesAndNoticedOnce(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "exited", ""))
+	for attempt := 1; attempt <= 4; attempt++ {
+		m.Notice = ""
+		m = failExitRaise(t, m, cmds)
+		if (m.Notice != "") != (attempt == 1) {
+			t.Fatalf("failure %d: notice %q, want one on the first failure only", attempt, m.Notice)
+		}
+		m, cmds = relay(t, m, st("11", "exited", ""))
+		if sent := len(attentionWrites(cmds)); (sent == 1) != (attempt < 4) || sent > 1 {
+			t.Fatalf("after failure %d the next pass wrote %v", attempt, cmds)
+		}
+	}
+	if _, cmds = relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("a later pass wrote %v", cmds)
+	}
+}
+
