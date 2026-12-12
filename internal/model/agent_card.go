@@ -193,7 +193,7 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 			if i := slices.IndexFunc(m.AgentMapping, func(e AgentEntry) bool { return e.Block == block }); i >= 0 {
 				hold = m.onOtherDaemon(m.AgentMapping[i])
 			}
-			return m, []Cmd{StopAgent{Block: block, HoldHandOff: hold}}
+			return m, []Cmd{StopAgent{Connection: m.Connection, PaneBlock: m.PaneBlock, Block: block, HoldHandOff: hold}}
 		}
 		return m, nil
 	}

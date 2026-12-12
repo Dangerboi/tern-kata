@@ -147,7 +147,7 @@ func TestStoppingAnAgentOfAnotherDaemonHoldsItsRecordRemovalUntilThePaneIsBack(t
 	p := newDaemonPair(t)
 	started := p.start(t, model.AgentSplit)
 	p.switchTo(p.b, 1)
-	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: started.Entry.Block}))
+	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Connection: 1, Block: started.Entry.Block}))
 	if stopped.Err != nil || len(stopped.Agents) != 0 {
 		t.Fatalf("stop: %+v", stopped)
 	}
@@ -255,7 +255,7 @@ func TestAnUntaggedEntryIsRemovedFromTheCurrentDaemonAtOnce(t *testing.T) {
 	p := newDaemonPair(t)
 	p.seed(t, p.entry("55", "", p.bIssue, p.bProject.ID))
 	p.switchTo(p.b, 1)
-	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: "55"}))
+	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Connection: 1, Block: "55"}))
 	if stopped.Err != nil {
 		t.Fatal(stopped.Err)
 	}
@@ -432,6 +432,7 @@ func (p *daemonPair) restartedPane(t *testing.T) *Gateway {
 	t.Helper()
 	g := newGateway(t, newLocator(p.kata.target()))
 	g.workerDirs = p.gateway.workerDirs
+	g.runTern = p.gateway.runTern
 	return g
 }
 
@@ -447,7 +448,7 @@ func TestAnUnreadableDaemonHoldsTaggedWritesAndAPaneRestartRunsThemOnceItIsKnown
 	var issuesDown atomic.Bool
 	failing(p.kata, &instance, &issuesDown)
 	p.switchTo(p.kata, 1) // a client that has not read the uid yet
-	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: started.Entry.Block, HoldHandOff: true}))
+	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Connection: 1, Block: started.Entry.Block, HoldHandOff: true}))
 	if stopped.Err != nil {
 		t.Fatalf("stop: %+v", stopped)
 	}
@@ -728,7 +729,7 @@ func TestAStopHoldsTheHandOffOnlyWhenAskedTo(t *testing.T) {
 		p := newDaemonPair(t)
 		started := p.start(t, model.AgentSplit)
 		p.switchTo(p.b, 1)
-		stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: started.Entry.Block, HoldHandOff: hold}))
+		stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Connection: 1, Block: started.Entry.Block, HoldHandOff: hold}))
 		if stopped.Err != nil || stopped.HoldHandOff != hold {
 			t.Fatalf("hold %v: %+v", hold, stopped)
 		}
@@ -795,7 +796,7 @@ func TestTwoPanesRunWhatIsHeldOnce(t *testing.T) {
 	p := newDaemonPair(t)
 	started := p.start(t, model.AgentSplit)
 	p.switchTo(p.b, 1)
-	run(t, p.gateway, model.StopAgent{Block: started.Entry.Block, HoldHandOff: true})
+	run(t, p.gateway, model.StopAgent{Connection: 1, Block: started.Entry.Block, HoldHandOff: true})
 	p.switchTo(p.kata, 2)
 	second := p.restartedPane(t)
 	var handOffs atomic.Int32
@@ -859,7 +860,7 @@ func TestHeldExitsComeBackAtASwitchAndAtAPaneStart(t *testing.T) {
 		p.live = []string{"7"}
 		p.switchTo(p.b, 1)
 		p.prune(t)
-		if got := p.doc(t).Exits; len(got) != 1 || got[0].Block != started.Entry.Block {
+		if got := p.doc(t).Exits; len(got) != 1 || got[0].Entry.Block != started.Entry.Block {
 			t.Fatalf("exits %+v, want the gone agent held", got)
 		}
 		p.switchTo(p.kata, 2)
@@ -869,8 +870,11 @@ func TestHeldExitsComeBackAtASwitchAndAtAPaneStart(t *testing.T) {
 		} else {
 			exited = as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Connection: 2, Workspace: p.work, PaneBlock: "7"})).Exited
 		}
-		if len(exited) != 1 || exited[0].Block != started.Entry.Block || len(p.doc(t).Exits) != 0 {
-			t.Fatalf("atStart %v: exited %+v, held %+v, want the exit handed back once", atStart, exited, p.doc(t).Exits)
+		if len(exited) != 1 || exited[0].Block != started.Entry.Block || len(p.doc(t).Exits) != 1 {
+			t.Fatalf("atStart %v: exited %+v, held %+v, want the exit handed back and kept, claimed, until the Pane confirms it", atStart, exited, p.doc(t).Exits)
+		}
+		if confirmed := as[model.ExitsConfirmed](t, run(t, p.gateway, model.ConfirmExits{Exits: exited})); confirmed.Err != nil || len(p.doc(t).Exits) != 0 {
+			t.Fatalf("atStart %v: confirmed %+v, held %+v, want the exit gone once confirmed", atStart, confirmed, p.doc(t).Exits)
 		}
 	}
 }
@@ -936,5 +940,187 @@ func TestADescribeThatFailedIsNotFollowedByAnotherInstanceRead(t *testing.T) {
 	}
 	if got := instance.Load(); got != 1 {
 		t.Fatalf("%d instance reads, want the one describe made", got)
+	}
+}
+
+// Stop is pressed, the Pane switches while the block closes: the Gateway sees the connection left at the kata part and keeps the hand-off
+// for the agent's daemon though the Pane asked for none held; the answer carries the connection it was asked on.
+func TestAStopThatStraddlesASwitchHoldsTheHandOff(t *testing.T) {
+	p := newDaemonPair(t)
+	started := p.start(t, model.AgentSplit)
+	inner := p.gateway.runTern
+	p.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		out, err := inner(ctx, args)
+		if args[0] == "close" {
+			p.switchTo(p.b, 1)
+		}
+		return out, err
+	}
+	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Connection: 0, Block: started.Entry.Block}))
+	if stopped.Err != nil || stopped.Connection != 0 || !stopped.HoldHandOff {
+		t.Fatalf("stopped %+v, want the hand-off kept and the connection echoed", stopped)
+	}
+	if got := p.doc(t).HandOffs; len(got) != 1 || got[0].DaemonUID != p.uidA {
+		t.Fatalf("hand-offs %+v, want one for daemon A", got)
+	}
+	if got := p.onB.writes.Load(); got != 0 {
+		t.Fatalf("daemon B was written %d times", got)
+	}
+}
+
+// A held hand-off is dropped for an agent started at the second of the stop, but not for this host's own record of a block with no entry.
+func TestAHandOffSkipIsPreciseAboutLiveAgents(t *testing.T) {
+	stoppedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	p := newDaemonPair(t)
+	e := p.entry("60", p.uidA, p.uid, p.project.ID)
+	e.StartedAt = stoppedAt // the same second
+	p.seed(t, e)
+	hold := func(p *daemonPair) {
+		if err := p.gateway.holdHandOff(model.PendingHandOff{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Block: "59", Actor: "dana", StoppedAt: stoppedAt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold(p)
+	run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})
+	if v := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkAttentionKey]; v != nil {
+		t.Errorf("an agent started in the second of the stop did not stop the hand-off: %v", v)
+	}
+	q := newDaemonPair(t)
+	// This host's own record of a block agents.json does not hold is no live agent: the hand-off goes.
+	q.put(t, model.AgentRecord{Address: "dana/omp-80", Host: "laptop", HostID: q.hostID(t), Block: "80", Name: "omp", Actor: "dana", MessageFrom: []string{}})
+	hold(q)
+	run(t, q.gateway, model.ReconcileAgents{Workspace: q.work})
+	if v := (issueFixture{kata: q.kata}).issue(t, q.uid).Metadata[model.WorkAttentionKey]; v != model.WorkAttentionNeedsHuman {
+		t.Errorf("work.attention is %v, want the hand-off written past a record with no live agent", v)
+	}
+}
+
+// A kept item stays in the list, claimed. A Pane takes it over once its claimer's block is no longer live, not before.
+func TestAClaimedItemIsTakenOverOnlyOnceItsClaimerIsGone(t *testing.T) {
+	for _, claimer := range []string{"99", "7"} { // block 99 is not listed by tern; block 7 is
+		p := newDaemonPair(t)
+		removal := model.PendingRemoval{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Block: "31", Address: "dana/omp-31"}
+		removal.ClaimedBy, removal.ClaimedAt = claimer, time.Now()
+		if err := p.gateway.holdRemovals([]model.PendingRemoval{removal}); err != nil {
+			t.Fatal(err)
+		}
+		other := p.restartedPane(t)
+		run(t, other, model.ReconcileAgents{Workspace: p.work, PaneBlock: "8"})
+		left := p.doc(t).Pending
+		if gone := claimer == "99"; gone && len(left) != 0 || !gone && (len(left) != 1 || left[0].ClaimedBy != claimer) {
+			t.Errorf("claimer %s: pending %+v after another Pane ran", claimer, left)
+		}
+	}
+	p := newDaemonPair(t)
+	old := model.PendingRemoval{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Block: "31"}
+	old.ClaimedBy, old.ClaimedAt = "7", time.Now().Add(-model.ClaimExpiry-time.Minute)
+	if err := p.gateway.holdRemovals([]model.PendingRemoval{old}); err != nil {
+		t.Fatal(err)
+	}
+	run(t, p.restartedPane(t), model.ReconcileAgents{Workspace: p.work, PaneBlock: "8"})
+	if left := p.doc(t).Pending; len(left) != 0 {
+		t.Errorf("an expired claim was not taken over: %+v", left)
+	}
+}
+
+// An agent that went is held for its daemon only when no live Pane will raise its exit: its starting Pane does when it is live.
+func TestAnExitIsHeldOnlyWhenNoLivePaneWillRaiseIt(t *testing.T) {
+	for _, c := range []struct {
+		removedBy, startedBy string
+		held                 int
+	}{{"7", "9", 0}, {"9", "9", 1}, {"7", "5", 1}} { // block 9 is live (p.live), block 5 is not
+		p := newDaemonPair(t)
+		e := p.entry("55", p.uidA, p.uid, p.project.ID)
+		e.PaneBlock = c.startedBy
+		p.seed(t, e)
+		p.live = []string{"7", "9"} // the agent's own block 55 is gone
+		p.switchTo(p.b, 1)
+		got := as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: c.removedBy}))
+		if got.Err != nil {
+			t.Fatal(got.Err)
+		}
+		if n := len(p.doc(t).Exits); n != c.held {
+			t.Errorf("removed by %s, started by %s: %d exits held, want %d", c.removedBy, c.startedBy, n, c.held)
+		}
+		if len(p.doc(t).Pending) != 1 {
+			t.Errorf("the record removal is held whoever raises the exit: %+v", p.doc(t).Pending)
+		}
+	}
+}
+
+// Clears are one per request: another request of the Issue is kept beside, the same one once.
+func TestHeldClearsAreKeyedByRequest(t *testing.T) {
+	p := newDaemonPair(t)
+	one := model.PendingClear{DaemonUID: p.uidA, IssueUID: "u1", Address: "dana", Messages: []string{"a"}}
+	two := one
+	two.Messages = []string{"b"}
+	run(t, p.gateway, model.HoldAgentClears{Clears: []model.PendingClear{one, two, one}})
+	run(t, p.gateway, model.HoldAgentClears{Clears: []model.PendingClear{one}})
+	if got := p.doc(t).Clears; len(got) != 2 {
+		t.Fatalf("clears %+v, want one per request", got)
+	}
+}
+
+// A held branch is written only while the Issue still holds the value it had when it was kept.
+func TestAHeldBranchIsWrittenOnlyIfTheIssueIsUnchanged(t *testing.T) {
+	for _, current := range []string{"", "someone/else"} {
+		p := newDaemonPair(t)
+		if current != "" {
+			if err := p.patchBranch(current); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := p.gateway.holdBranch(model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/ab12-x", Was: ""}); err != nil {
+			t.Fatal(err)
+		}
+		run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})
+		got, _ := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkBranchKey].(string)
+		if want := map[string]string{"": "omp/ab12-x", "someone/else": "someone/else"}[current]; got != want || len(p.doc(t).Branches) != 0 {
+			t.Errorf("Issue held %q: work.branch %q, branches %+v, want %q and the item done", current, got, p.doc(t).Branches, want)
+		}
+	}
+}
+
+func (p *daemonPair) patchBranch(branch string) error {
+	_, err := p.kata.target().Client.PatchIssueMetadataWithResponse(context.Background(), &g.PatchIssueMetadataRequestOptions{
+		PathParams: &g.PatchIssueMetadataPath{ProjectID: p.project.ID, Ref: p.uid},
+		Body:       &g.PatchIssueMetadataBody{Actor: new("tester"), Patch: map[string]any{model.WorkBranchKey: branch}},
+	})
+	return err
+}
+
+// A branch the daemon fails to take (a 5xx) is kept for it; the note is gone.
+func TestABranchThatFailedOnTheDaemonIsKept(t *testing.T) {
+	f := branchFixture(t)
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(model.WorkBranchKey)) {
+				http.Error(w, "no", http.StatusInternalServerError)
+				return true
+			}
+		}
+		return false
+	}
+	f.kata.intercept.Store(&hook)
+	got := f.shiftStart(t, "", f.project.ID)
+	if got.Err != nil || strings.Contains(got.Note, "cannot record its branch") {
+		t.Fatalf("start %+v, want no note", got)
+	}
+	doc, err := readJSONDoc[agentsDoc](filepath.Join(f.state, AgentsFile))
+	if err != nil || len(doc.Branches) != 1 || doc.Branches[0].Was != "" || doc.Branches[0].Branch != got.Entry.Branch {
+		t.Fatalf("branches %+v (%v), want the branch kept with the value the Issue held", doc.Branches, err)
+	}
+}
+
+// A removal the daemon answers is gone counts as removed.
+func TestARemovalOfAnIssueTheDaemonLacksIsDropped(t *testing.T) {
+	p := newDaemonPair(t)
+	if err := p.gateway.holdRemovals([]model.PendingRemoval{{DaemonUID: p.uidA, ProjectID: p.project.ID + 1000, IssueUID: p.uid, Block: "31", Address: "dana/omp-31"}}); err != nil {
+		t.Fatal(err)
+	}
+	if done := as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})); done.Err != nil || len(p.doc(t).Pending) != 0 {
+		t.Fatalf("reconcile %+v, pending %+v, want the removal counted done", done, p.doc(t).Pending)
 	}
 }

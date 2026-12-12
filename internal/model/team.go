@@ -114,7 +114,13 @@ type Team struct {
 func JSONFieldNames(t reflect.Type) map[string]bool {
 	known := make(map[string]bool, t.NumField())
 	for f := range t.Fields() {
-		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch {
+		case f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct:
+			for n := range JSONFieldNames(f.Type) {
+				known[n] = true
+			}
+		case name != "" && name != "-":
 			known[name] = true
 		}
 	}

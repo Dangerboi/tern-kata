@@ -130,7 +130,8 @@ func versionsChecked(m Model, msg VersionsChecked) (Model, []Cmd) {
 	if msg.Daemon != "" && msg.Connection == m.Connection && m.Daemon.Kind != "" {
 		m.Daemon.Version = msg.Daemon
 	}
-	return m, []Cmd{askVersions(&m, VersionCheckEvery)}
+	m, asked := askDaemonUID(m)
+	return m, append([]Cmd{askVersions(&m, VersionCheckEvery)}, asked...)
 }
 
 // noticeKeyPrefix keys a notice's Menu entry, followed by its VersionNoticeKind.

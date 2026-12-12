@@ -381,7 +381,7 @@ func (m Model) RefOf(qualified string) string {
 
 // agentsPruned takes in the entries even when tern could not be asked: they are the file as read, as a later refresh keeps them.
 func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
-	m = m.withExited(msg.Exited)
+	m, confirm := m.withExited(msg.Exited)
 	left := m.cardAgentLeft(msg.Agents)
 	next, m := m.keepFresh(msg.Agents, msg.Seq)
 	m.AgentMapping = next
@@ -391,5 +391,5 @@ func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
 	m, raised = askWorktreeAfterLeft(m, left, raised)
 	m, swept := runPendingSweep(m)
 	m, driven := driveTeams(m, false)
-	return m, append(append(raised, swept...), driven...)
+	return m, append(append(append(raised, swept...), driven...), confirm...)
 }

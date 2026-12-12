@@ -302,7 +302,7 @@ func TestTheStopHandOffIsDecidedByTheModelAndEchoed(t *testing.T) {
 		m.Daemon.UID = c.current
 		m, _ = press(m, "x")
 		_, cmds := press(m, "y")
-		if want := []model.Cmd{model.StopAgent{Block: "11", HoldHandOff: c.hold}}; !slices.Equal(cmds, want) {
+		if want := []model.Cmd{model.StopAgent{PaneBlock: "10", Block: "11", HoldHandOff: c.hold}}; !slices.Equal(cmds, want) {
 			t.Errorf("uid %q: cmds %#v, want %#v", c.current, cmds, want)
 		}
 	}
@@ -326,6 +326,9 @@ func TestExitsHeldForADaemonAreRaisedWhenTheyComeBack(t *testing.T) {
 	m, cmds := model.Update(m, model.AgentsReconciled{Exited: []model.AgentEntry{gone}, Connection: m.Connection})
 	if want := raise("u1", 3, "agent exited without closing kata-u1"); !hasCmd(cmds, want) {
 		t.Fatalf("cmds %v, want the exit request %v", cmds, want)
+	}
+	if want := (model.ConfirmExits{Exits: []model.AgentEntry{gone}}); !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want the Gateway told the exits are taken: %v", cmds, want)
 	}
 }
 
@@ -362,5 +365,62 @@ func TestALateClearThatDidNotLandIsAskedAgain(t *testing.T) {
 		if _, cmds := model.Update(m, model.StreamEvent{}); !slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.ClearAgentAddress); return ok }) {
 			t.Errorf("%s: the sweep wrote %v, want the clear asked again", name, cmds)
 		}
+	}
+}
+
+// Stop is pressed on the Pane's own daemon, the Pane switches while `tern close` runs, and the answer comes back: it carries the connection
+// the stop was asked on, so the Pane builds no hand-off (the Gateway kept it for the agent's daemon); without a switch it builds it.
+func TestAStopAnsweredAfterASwitchBuildsNoHandOff(t *testing.T) {
+	for _, switched := range []bool{false, true} {
+		m := openCard("open", st("11", model.AgentWorking, ""))
+		m.Daemon = model.Daemon{Name: "home", Kind: model.DaemonRemote, UID: "uidA"}
+		m.AgentMapping[0].DaemonUID = "uidA"
+		m, _ = press(m, "x")
+		m, cmds := press(m, "y")
+		stop := cmds[0].(model.StopAgent)
+		if switched {
+			// The Pane moved to another connection while the stop ran (the Issue's status is still known here, so a hand-off could be built).
+			m.Connection++
+		}
+		rest := slices.Delete(slices.Clone(m.AgentMapping), 0, 1)
+		_, cmds = model.Update(m, model.AgentStopped{Block: "11", Agents: rest, Connection: stop.Connection})
+		wrote := slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.HandOffAgent); return ok })
+		if wrote == switched {
+			t.Errorf("switched %v: hand-off written %v: %v", switched, wrote, cmds)
+		}
+	}
+}
+
+// The uid that becomes known by any path runs what was held, once: a Project load that could not read it asks again, the retry that
+// reads it reconciles, and a later load does not reconcile again nor forget the uid.
+func TestAUidThatBecomesKnownByARetryRunsTheHeldItemsOnce(t *testing.T) {
+	m := model.Model{Actor: "dana", Workspace: "/w", PaneBlock: "10"}
+	m, _ = model.Update(m, model.AgentsPruned{})
+	down := model.ProjectLoaded{Daemon: model.Daemon{Name: "home", Kind: model.DaemonRemote}}
+	m, cmds := model.Update(m, down)
+	if len(readsUID(cmds)) != 1 {
+		t.Fatalf("a load that could not read the uid asked %v, want one read", cmds)
+	}
+	up := model.ProjectLoaded{Daemon: model.Daemon{Name: "home", Kind: model.DaemonRemote, UID: "uidA"}}
+	m, cmds = model.Update(m, up)
+	reconcile := model.ReconcileAgents{Connection: m.Connection, Workspace: "/w", PaneBlock: "10"}
+	count := func(cmds []model.Cmd) int {
+		n := 0
+		for _, c := range cmds {
+			if c == model.Cmd(reconcile) {
+				n++
+			}
+		}
+		return n
+	}
+	if count(cmds) != 1 || m.Daemon.UID != "uidA" {
+		t.Fatalf("the retry that read the uid ran %v, want one reconcile", cmds)
+	}
+	m, cmds = model.Update(m, up)
+	if count(cmds) != 0 {
+		t.Fatalf("a later load reconciled again: %v", cmds)
+	}
+	if m, _ = model.Update(m, down); m.Daemon.UID != "uidA" {
+		t.Fatalf("a load that could not read the uid forgot it: %q", m.Daemon.UID)
 	}
 }

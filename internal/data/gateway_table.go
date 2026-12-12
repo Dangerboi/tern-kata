@@ -250,6 +250,7 @@ func init() {
 		return model.DaemonUIDRead{UID: uid}
 	})
 	local((*Gateway).holdAgentClears)
+	local((*Gateway).confirmExits)
 	local(withoutCtx((*Gateway).setTeamPaused))
 	local((*Gateway).refreshAgents)
 	local((*Gateway).readAgentSessions)

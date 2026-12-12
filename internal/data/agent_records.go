@@ -301,7 +301,7 @@ func (c *Client) dropAgentRecords(ctx context.Context, projectID int64, uid, hos
 // reconcile, which removes any record of this host with no entry. The removal of an agent of another daemon, or of one tagged while the
 // Pane cannot tell its daemon, is kept in agents.json until the Pane is on that daemon (holdRemovals); the error is that keeping failing, the
 // only way a removal is lost.
-func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.AgentEntry) error {
+func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.AgentEntry, by string) error {
 	entries = slices.DeleteFunc(slices.Clone(entries), func(e model.AgentEntry) bool { return e.ProjectID == 0 || e.IssueUID == "" })
 	if len(entries) == 0 {
 		return nil
@@ -316,17 +316,28 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 	current, _, err := g.daemonOf(ctx, g.workspace)
 	var held []model.PendingRemoval
 	var exits []model.AgentEntry
+	// The exit request of an agent of another daemon is kept only when no live Pane is going to raise it: its starting Pane raises it
+	// itself (it sees the entry go, and holds it in memory until it is on that daemon), so the removing Pane keeps it only when it is
+	// that Pane (a restart would lose the memory) or the starting Pane is gone.
+	live, _, liveErr := g.liveBlocks(ctx, false)
+	keepsExit := func(e model.AgentEntry) bool {
+		return e.PaneBlock == by || liveErr != nil || !live[e.PaneBlock]
+	}
 	for _, e := range entries {
 		if err != nil {
 			if e.DaemonUID != "" {
 				held = append(held, pendingOf(e))
-				exits = append(exits, e)
+				if keepsExit(e) {
+					exits = append(exits, e)
+				}
 			}
 			continue
 		}
 		if e.OnOtherDaemon(current) {
 			held = append(held, pendingOf(e))
-			exits = append(exits, e)
+			if keepsExit(e) {
+				exits = append(exits, e)
+			}
 			continue
 		}
 		if notSent(g.withDaemon(ctx, g.workspace, func(c *Client) error {

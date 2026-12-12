@@ -36,6 +36,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{ReconcileAgents{}, false},
 		{ReadDaemonUID{}, false},
 		{HoldAgentClears{}, false},
+		{ConfirmExits{}, false},
 		{LoadRemoteAgents{}, false},
 		{ClearAttention{}, true},
 		{CloseAgent{}, false},

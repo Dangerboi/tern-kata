@@ -298,7 +298,7 @@ func TestXAsksBeforeStoppingAndOnlyYStops(t *testing.T) {
 		t.Errorf("another key left the question: cmds %#v, stopping %q", cmds, other.AgentCard.Stopping)
 	}
 	stopped, cmds := press(asked, "y")
-	if want := []model.Cmd{model.StopAgent{Block: "11"}}; !reflect.DeepEqual(cmds, want) || stopped.AgentCard.Open {
+	if want := []model.Cmd{model.StopAgent{PaneBlock: "10", Block: "11"}}; !reflect.DeepEqual(cmds, want) || stopped.AgentCard.Open {
 		t.Errorf("y: cmds %#v, card open %v; want %v and the card closed", cmds, stopped.AgentCard.Open, want)
 	}
 }
