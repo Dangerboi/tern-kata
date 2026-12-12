@@ -23,9 +23,9 @@ var nonFolding = map[string]string{
 	"model.JobSelectMsg":       "selection-only",
 	"model.RunSelectMsg":       "selection-only",
 	"model.AttentionSelectMsg": "selection-only",
-	"model.PickerSelected":     "selection-only (the Menu is a card)",
+	"model.PickerSelected":     "in-card, runs an action; the legend folds when the card closes",
 	"model.AgentCardSelected":  "selection-only (the agent card)",
-	"model.MoveTargetSelected": "selection-only (the move card)",
+	"model.MoveTargetSelected": "in-card, runs an action; the legend folds when the card closes",
 	"model.FocusColumnMsg":     "focus-only",
 	"model.ToggleLegendMsg":    "the legend's own toggle",
 	"model.ButtonPressMsg":     "in-card: converted to the card button's key",
@@ -39,7 +39,7 @@ var nonFolding = map[string]string{
 	"model.AgentStatesMsg":     "not a click: the relay's agent list",
 }
 
-// Every message the decoders can build from a click, a select, a change or a drop folds the legend (it is a user action) or is
+// Every message the decoders can build from a click, a select, a change, a toggle, a focus or a drop folds the legend (it is a user action) or is
 // named in nonFolding.
 func TestEveryClickMessageEitherFoldsTheLegendOrIsListed(t *testing.T) {
 	acts := map[string]string{ // act → a value the decoder accepts
@@ -52,8 +52,29 @@ func TestEveryClickMessageEitherFoldsTheLegendOrIsListed(t *testing.T) {
 	}
 	var msgs []model.Msg
 	for act, value := range acts {
-		if msg := view.DecodeAction("x", act, value); msg != nil {
-			msgs = append(msgs, msg)
+		msg := view.DecodeAction("x", act, value)
+		if msg == nil {
+			t.Errorf("act %q with value %q decodes to nothing: the table's value is not one the decoder accepts", act, value)
+			continue
+		}
+		msgs = append(msgs, msg)
+	}
+	card, field := firstCardField(t)
+	control := view.LayerID(card) + "." + string(field) + ".control"
+	for name, msg := range map[string]model.Msg{
+		"choice": view.DecodeChange(control, "0"), "switch": view.DecodeChange(control, true),
+		"calendar day": view.DecodeChange(view.CalendarID(card), "2026-01-02"),
+		"toggle":       view.DecodeToggle(control, true), "focus": view.DecodeFocus(view.FieldID(card, field)),
+	} {
+		if msg == nil {
+			t.Errorf("%s decodes to nothing", name)
+			continue
+		}
+		msgs = append(msgs, msg)
+	}
+	for _, uid := range view.UIDActs() {
+		if _, ok := acts[uid]; !ok {
+			t.Errorf("uid act %q is decoded by DecodeAction but not in this test's table", uid)
 		}
 	}
 	msgs = append(msgs, view.DecodeAction(view.RetryID, view.RetryClick, ""))
@@ -79,4 +100,15 @@ func TestEveryClickMessageEitherFoldsTheLegendOrIsListed(t *testing.T) {
 	if seen < 25 {
 		t.Errorf("only %d messages decoded; the table no longer reaches the decoders", seen)
 	}
+}
+
+func firstCardField(t *testing.T) (model.Card, model.Field) {
+	t.Helper()
+	for _, card := range model.Cards() {
+		if fields, _ := model.CardFields(card); len(fields) > 0 {
+			return card, fields[0].Name
+		}
+	}
+	t.Fatal("no card has a field")
+	return model.NoCard, ""
 }

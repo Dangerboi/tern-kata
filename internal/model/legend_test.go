@@ -171,3 +171,21 @@ func TestOpenLegendFoldsOnEveryUserActionAndNotOnAPassiveMessage(t *testing.T) {
 		}
 	}
 }
+
+// An edit made in place in the Issue body's doc is a user action too.
+func TestOpenLegendFoldsOnABodyDocEdit(t *testing.T) {
+	base := dragBoard(t, dragCard("a"))
+	base, _ = model.Update(base, model.ToggleLegendMsg{})
+	for name, msg := range map[string]model.Msg{
+		"body edited":       model.BodyEdited{UID: "a", Text: "x"},
+		"body editing":      model.BodyEditing{UID: "a", On: true},
+		"selection comment": model.SelectionComment{UID: "a", Quote: "q", Note: "n"},
+	} {
+		if !model.FoldsLegend(msg) {
+			t.Errorf("%s is not marked as a user action", name)
+		}
+	}
+	if m, _ := model.Update(base, model.BodyEditing{UID: "a", On: true}); !m.LegendFolded() {
+		t.Error("starting an in-place edit left the legend open")
+	}
+}

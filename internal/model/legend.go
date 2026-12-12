@@ -44,6 +44,9 @@ func (ConfigActMsg) userAction()              {}
 func (ShowMoreDoneMsg) userAction()           {}
 func (ContextMenuPickMsg) userAction()        {}
 func (ToastPressMsg) userAction()             {}
+func (BodyEdited) userAction()                {}
+func (BodyEditing) userAction()               {}
+func (SelectionComment) userAction()          {}
 func (CardDropped) userAction()               {}
 func (CollectionPointerSelected) userAction() {}
 func (CardMenuMsg) userAction()               {}
