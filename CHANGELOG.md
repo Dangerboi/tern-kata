@@ -36,7 +36,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- Quitting the kata Pane clears the request it raised for its waiting agent even while kata has not answered that raise yet; a raise kata applied after its clear no longer stays on the Issue, and the clear names the sender kata wrote and the words of every raise still out.
+- Quitting the kata Pane clears the request it raised for its waiting agent even while kata has not answered that raise yet; a raise kata applied after its clear no longer stays on the Issue, and the clear names the sender kata wrote and the words of every raise still out, including a raise that failed because the Pane was stopped; Issues with no raise out are cleared at once and a slow raise delays only its own Issue's clear.
 - When kata fails the "agent exited without closing" request the kata Pane raises for its agent, the Pane raises it again on its next pass, up to three more times and with one notice, even once the agent's entry is gone, and then the agent's earlier waiting request shows on the needs-you card again; a daemon switch stops the retries; before, the Issue kept the agent's old waiting words and showed on neither needs-you card.
 - After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
 
