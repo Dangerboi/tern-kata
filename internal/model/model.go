@@ -139,6 +139,10 @@ type Model struct {
 	AgentAttention []RaisedAttention
 	// agentWrites are the Issues this Pane has raises or clears of an agent's request out for (see agentWrite).
 	agentWrites []agentWrite
+	// agentSender is the sender kata reported on an answered raise of this connection, "" until one is. kata writes the same
+	// sender (the credential's account) on every request this Pane raises, so the clear of a request whose own raise was never
+	// answered uses it.
+	agentSender string
 	// needsVersion steps in Update whenever an input of NeedsYou changes.
 	needsVersion uint64
 	// AgentGone are the entries of agents this Pane started whose block went (pruned from agents.json) without a relay showing them

@@ -294,6 +294,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: gates.inPlaceBody, HidesMenuItems: gates.hidesMenuItems, SendsOutside: gates.sendsOutside,
 		Versions: model.Versions{Running: buildVersion()}}}
 	results := make(chan model.Msg)
+	var raisesOut sync.WaitGroup // the raises of agents' requests not yet answered, which a quit waits for
 	gateway := data.NewGateway(data.LocateWithKata).WithHost(host).WithWorkspace(workspace)
 	if exe, err := os.Executable(); err == nil {
 		gateway = gateway.WithExecutable(exe)
@@ -331,8 +332,15 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			}
 			for _, cmd := range out.Cmds {
 				paneCommands.Add(1)
+				_, isRaise := cmd.(model.RaiseAgentAttention)
+				if isRaise {
+					raisesOut.Add(1)
+				}
 				go func() {
 					defer paneCommands.Done()
+					if isRaise {
+						defer raisesOut.Done()
+					}
 					gateway.Run(ctx, cmd, results)
 				}()
 			}
@@ -357,24 +365,43 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			}
 		}
 	}()
-	quitAgentAttention(state.Model, gateway)
+	quitAgentAttention(state.Model, gateway.Run, results, &raisesOut)
 	return quit, loopErr
 }
 
 // quitAgentAttention clears the Attention requests the Pane raised for waiting agents. The loop drops the Cmds of a quitting Step
 // and a stop signal has cancelled the Pane's context, so this runs the clears itself, on a context of its own, before the gateway
-// closes; one that does not finish in time is left, as after a kill.
-func quitAgentAttention(m model.Model, gateway *data.Gateway) {
+// closes; one that does not finish in time is left, as after a kill. It first waits for the raises still out to be answered
+// (reading their answers, which the loop no longer does): kata applies a clear and a raise in the order they arrive, so a clear
+// sent first would leave the request, and an answer tells the clear which sender kata wrote.
+func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan<- model.Msg), results <-chan model.Msg, raisesOut *sync.WaitGroup) {
+	ctx, cancel := context.WithTimeout(context.Background(), quitClearDeadline)
+	defer cancel()
+	settled := make(chan struct{})
+	go func() {
+		raisesOut.Wait()
+		close(settled)
+	}()
+	for waiting := true; waiting; {
+		select {
+		case msg := <-results:
+			if written, ok := msg.(model.AgentAttentionWritten); ok {
+				m, _ = model.Update(m, written)
+			}
+		case <-settled:
+			waiting = false
+		case <-ctx.Done():
+			waiting = false
+		}
+	}
 	cmds := m.QuitAgentAttention()
 	if len(cmds) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), quitClearDeadline)
-	defer cancel()
 	answers := make(chan model.Msg, len(cmds))
 	var done sync.WaitGroup
 	for _, cmd := range cmds {
-		done.Go(func() { gateway.Run(ctx, cmd, answers) })
+		done.Go(func() { run(ctx, cmd, answers) })
 	}
 	done.Wait()
 }

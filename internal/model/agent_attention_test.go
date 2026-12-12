@@ -914,3 +914,30 @@ func TestAFailedExitRaiseIsRetriedThreeTimesAndNoticedOnce(t *testing.T) {
 	}
 }
 
+// kata writes the credential's account as the sender of every request: a raise of another Issue answered tells the quit clear of one
+// whose own raise is still out whose request it is to take.
+func TestQuitClearsARequestWhoseRaiseIsOutAsTheSenderAnotherRaiseAnswered(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("13", "waiting_input", "a"), st("11", "waiting_input", "b"))
+	for _, w := range attentionWrites(cmds) {
+		if r := w.(model.RaiseAgentAttention); r.UID == "u1" {
+			m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: r, From: "account"})
+		}
+	}
+	m, _ = relay(t, m, st("13", "working", ""), st("11", "waiting_input", "b"))
+	want := clearOf("u2", 4, "a")
+	want.From = "account"
+	if !hasCmd(m.QuitAgentAttention(), want) {
+		t.Fatalf("quit cmds %v, want %v", m.QuitAgentAttention(), want)
+	}
+}
+
+// An older raise still out may land after the record's: the quit clear of its Issue takes that raise's words too.
+func TestQuitClearTakesTheWordsOfAnOlderRaiseStillOut(t *testing.T) {
+	m, _ := relay(t, attentionPane(), st("11", "waiting_input", "A"))
+	m, _ = relay(t, m, st("11", "working", ""))
+	m, _ = relay(t, m, st("12", "waiting_input", "B"))
+	want := clearOf("u1", 3, "B", "A")
+	if got := m.QuitAgentAttention(); !hasCmd(got, want) {
+		t.Fatalf("quit cmds %v, want %v", got, want)
+	}
+}
