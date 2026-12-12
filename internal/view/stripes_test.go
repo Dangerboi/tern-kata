@@ -119,30 +119,52 @@ func TestListMarksOnlyTheSelectedIssueRow(t *testing.T) {
 	}
 }
 
+// declarations returns the property values the sheet sets for exactly this selector, whatever the spacing and order of its rules.
+func declarations(css, selector string) map[string]string {
+	got := map[string]string{}
+	for _, rule := range strings.Split(css, "}") {
+		sel, body, ok := strings.Cut(rule, "{")
+		if !ok || strings.TrimSpace(sel) != selector {
+			continue
+		}
+		for _, decl := range strings.Split(body, ";") {
+			if prop, value, ok := strings.Cut(decl, ":"); ok {
+				got[strings.TrimSpace(prop)] = strings.TrimSpace(value)
+			}
+		}
+	}
+	return got
+}
+
 // Tern caps the value area of an Item and ellipsizes what outgrows it, which cut the Updated cell to an ellipsis on a narrow list:
 // the rows lift the cap, and keep the cells of the label (flags included) whole while the title, its fourth span, takes the room
-// that is left.
+// that is left and ellipsizes. The sheet is checked for those declarations; whether a browser honours them is not.
 func TestRowCSSLiftsTheValueCapAndLetsTheTitleShrinkBesideFlags(t *testing.T) {
 	row := ".sf-item[data-role~='" + view.ListRowRole + "']"
-	for _, want := range []string{
-		row + " .sf-item-value { flex: none; max-width: none; }",
-		row + " .sf-item-label { display: flex; min-width: 0; }",
-		row + " .sf-item-label > span { flex: none; }",
-		row + " .sf-item-label > span:nth-child(4) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;",
+	for selector, want := range map[string]map[string]string{
+		row + " .sf-item-value":                     {"flex": "none", "max-width": "none"},
+		row + " .sf-item-label":                     {"display": "flex", "min-width": "0"},
+		row + " .sf-item-label > span":              {"flex": "none"},
+		row + " .sf-item-label > span:nth-child(4)": {"flex": "0 1 auto", "min-width": "0", "overflow": "hidden", "text-overflow": "ellipsis"},
 	} {
-		if !strings.Contains(view.CSS, want) {
-			t.Errorf("style sheet lacks %q", want)
+		got := declarations(view.CSS, selector)
+		for prop, value := range want {
+			if got[prop] != value {
+				t.Errorf("%s: %s is %q, want %q", selector, prop, got[prop], value)
+			}
 		}
 	}
 }
 
-// The plain cells (open status, owner) are drawn by the em token, which Tern sets in italics: the rule outweighs any other.
+// The plain cells (open status, owner) are drawn by the em token, which Tern sets in italics: the upright rule is !important so
+// no other rule outweighs it, and the default colour leaves the selected row's on-accent text alone. The sheet is checked for those
+// declarations; whether a browser honours them is not.
 func TestPlainCellsAreUprightInTheDefaultColour(t *testing.T) {
 	row := ".sf-item[data-role~='" + view.ListRowRole + "']"
-	if !strings.Contains(view.PlainCellCSS, row+" .sf-t-em { font-style: normal !important; }") {
-		t.Errorf("no upright rule for plain cells: %s", view.PlainCellCSS)
+	if got := declarations(view.PlainCellCSS, row+" .sf-t-em")["font-style"]; got != "normal !important" {
+		t.Errorf("plain cells' font-style is %q, want normal !important", got)
 	}
-	if !strings.Contains(view.PlainCellCSS, row+":not(.sel) .sf-t-em { color: var(--t1); }") {
-		t.Errorf("no default-colour rule for plain cells: %s", view.PlainCellCSS)
+	if got := declarations(view.PlainCellCSS, row+":not(.sel) .sf-t-em")["color"]; got != "var(--t1)" {
+		t.Errorf("unselected plain cells' colour is %q, want var(--t1)", got)
 	}
 }
