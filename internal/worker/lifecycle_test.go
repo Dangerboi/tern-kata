@@ -104,21 +104,33 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 	// The event reaches the worker whenever the stream delivers it, and the clock stands still until it has: the worker lists
 	// once it has taken the event and the debounce has passed, which this moves in small steps until that listing fails.
 	h.eventually("the listing the event asks for to fail", func() bool { return failed.Load() > 0 })
-	// A minute of failures in 3 s steps: at 2, 4, 8, 16 and 32 s apart that is about 5 listings, not one per step.
-	for range 20 {
+	// A minute of failures in 3 s steps: at 2, 4, 8, 16 and 32 s apart that is about 5 listings, not one per step. The steps
+	// go on until a second listing has come (it is waited for, not timed), and a slow loop that coalesces steps only lists less.
+	step := func() {
 		time.Sleep(20 * time.Millisecond)
 		h.clock.Advance(3 * time.Second)
 	}
-	time.Sleep(100 * time.Millisecond)
-	if n := failed.Load(); n < 2 || n > 7 {
+	for range 20 {
+		step()
+	}
+	for deadline := time.Now().Add(15 * time.Second); failed.Load() < 2; step() {
+		if time.Now().After(deadline) {
+			t.Fatalf("a minute of failing listings tried %d times, want a few that back off", failed.Load())
+		}
+	}
+	if n := failed.Load(); n > 7 {
 		t.Fatalf("a minute of failing listings tried %d times, want a few that back off", n)
 	}
 	h.kata.Heal()
 	if n := r.w.Status().Projects[0].AdapterJobs; n != 1 {
 		t.Fatalf("%d jobs known while the listing failed, want 1", n)
 	}
-	h.clock.Advance(70 * time.Second)
-	h.within("the second job to be known", func() bool { return r.w.Status().Projects[0].AdapterJobs == 2 })
+	// The next listing is at most 70 s away on the clock; it is reached in steps the loop can act on, not one jump.
+	for deadline := time.Now().Add(15 * time.Second); r.w.Status().Projects[0].AdapterJobs != 2; step() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the second job to be known")
+		}
+	}
 }
 
 // A notify job has no readiness requirement: its Issue being closed is no reason to refuse it.

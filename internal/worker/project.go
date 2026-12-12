@@ -194,6 +194,9 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 			if retry := w.pollRequests(ctx, ps); retry > 0 {
 				nextRequests = w.clock.Now().Add(retry)
 			}
+			if hook := w.opt.Hooks.RequestsPolled; hook != nil {
+				hook()
+			}
 		}
 		if !nextRequests.IsZero() && w.leaseHeld(ps) {
 			wake = minTime(wake, nextRequests)

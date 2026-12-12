@@ -192,10 +192,11 @@ func countGets(h *harness, suffix string) *atomic.Int32 {
 func TestARunRequestForAJobWithAnUnknownStepKindWaitsOutAProjectPause(t *testing.T) {
 	h := newHarness(t)
 	job := unknownKindJob(h, t, nil, nil)
-	listings, polls := countGets(h, "/cron/jobs"), countGets(h, "/cron/requests")
+	polls := countGets(h, "/cron/requests")
+	var listings requestListings // the request's own listings: the Project loop's refreshes, which a late event may bring, read the jobs too
 	id := h.kata.RequestRun(t, h.proj, job)
 	h.kata.PauseProject(t, h.proj, "away")
-	r := h.start(worker.Hooks{})
+	r := h.start(worker.Hooks{RequestListing: listings.hook})
 	h.admitting(r)
 	h.eventually("the pause to be seen", func() bool { return h.status(r).CronPaused != "" })
 	h.eventually("the request to be polled", func() bool { return polls.Load() >= 1 })
@@ -206,10 +207,10 @@ func TestARunRequestForAJobWithAnUnknownStepKindWaitsOutAProjectPause(t *testing
 	}
 	poll() // the Project loop's own refresh after the pause event is due by now
 	poll()
-	listed := listings.Load()
+	listed := listings.of(id)
 	poll()
 	poll()
-	if n := listings.Load(); n != listed {
+	if n := listings.of(id); n != listed {
 		t.Fatalf("the jobs were listed %d more times while the request waited out the pause", n-listed)
 	}
 	if runs := h.requestRuns(job, id); len(runs) != 0 {
@@ -362,7 +363,7 @@ func TestARunRequestCutShortByAStopIsAnsweredByTheNextWorker(t *testing.T) {
 
 // A request waiting for a workflow that cannot be read lists the jobs and reads every workflow again, so it is tried at
 // the normal 30 second poll, not every 5.
-func TestARunRequestWaitingOnAnUnreadWorkflowIsPolledAtTheNormalInterval(t *testing.T) {
+func TestARunRequestWaitingOnAnUnreadWorkflowIsNotRelistedBeforeTheNormalInterval(t *testing.T) {
 	h := newHarness(t)
 	var failing atomic.Bool
 	var reads atomic.Int32
@@ -371,15 +372,18 @@ func TestARunRequestWaitingOnAnUnreadWorkflowIsPolledAtTheNormalInterval(t *test
 	id := h.kata.RequestRun(t, h.proj, job)
 	var log logLines
 	var listings requestListings
-	r := h.start(worker.Hooks{RequestListing: listings.hook}, func(o *worker.Options) { o.Log = log.add })
+	var waits waitMarks
+	r := h.start(worker.Hooks{RequestListing: listings.hook, RequestWaiting: waits.waiting, RequestsPolled: waits.polled}, func(o *worker.Options) { o.Log = log.add })
 	h.admitting(r)
 	h.eventually("the stream to open", func() bool { return h.status(r).Following })
 	h.eventually("the request to wait on its workflow", func() bool { return log.count("waits: its workflow could not be read") == 1 })
 	// The request's own events may still wake a poll or two; they do not list the jobs again before the wait is over. The
 	// poll the clock brings once it is over is the one the next wait is measured from.
-	first := listings.of(id)
+	first, stamped := listings.of(id), waits.stamps(id)
 	h.clock.Advance(31 * time.Second)
-	h.eventually("the listing the clock brings", func() bool { return listings.of(id) > first })
+	// The clock stands still while that poll runs, or the wait it stamps and the next time it sets would start from a moved clock.
+	waitReal(t, "the listing the clock brings", func() bool { return listings.of(id) > first })
+	waitReal(t, "the poll that listed to have stamped its wait and ended", func() bool { return waits.settled(id, stamped) })
 	before := listings.of(id)
 	h.clock.Advance(6 * time.Second)
 	// Nothing signals a listing that does not happen: this sleep is the time for a 5 second retry, were there one, to have run.
@@ -390,6 +394,44 @@ func TestARunRequestWaitingOnAnUnreadWorkflowIsPolledAtTheNormalInterval(t *test
 	}
 	h.clock.Advance(25 * time.Second)
 	h.eventually("the listing after 30 seconds", func() bool { return listings.of(id) > before })
+}
+
+// waitMarks records, per request, how often it was set to wait for kata, and how many polls of the requests had ended
+// when it was last set: a wait is settled once a poll has ended after it was stamped.
+type waitMarks struct {
+	mu     sync.Mutex
+	ends   int
+	stamp  map[string]int
+	endsAt map[string]int
+}
+
+func (m *waitMarks) waiting(uid string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stamp == nil {
+		m.stamp, m.endsAt = map[string]int{}, map[string]int{}
+	}
+	m.stamp[uid]++
+	m.endsAt[uid] = m.ends
+}
+
+func (m *waitMarks) polled() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ends++
+}
+
+func (m *waitMarks) stamps(uid string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stamp[uid]
+}
+
+// settled is whether the request was stamped again since it had stamps stamps, and the poll that did has ended.
+func (m *waitMarks) settled(uid string, stamps int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stamp[uid] > stamps && m.ends > m.endsAt[uid]
 }
 
 // A request waiting on an unread workflow is tried every 30 seconds whatever another request needs: the 5 second retry of a
@@ -419,7 +461,17 @@ func TestAnUnreadWorkflowRequestKeepsItsOwnIntervalBesideARequestRetriedEvery5Se
 	polled := polls.Load()
 	// The 30 second wait began at the poll that logged it. The clock moves 28 seconds in 1 second steps; the other
 	// request's 5 second retry polls in between and must not bring the waiting one back to a listing.
-	advanceSteps(h, time.Second, 28)
+	// A poll is waited for whenever 5 seconds of the clock have passed since the last one seen, so a slow machine's loop
+	// cannot be left behind by the steps.
+	lastPoll, seen := h.clock.Now(), polls.Load()
+	for range 28 {
+		h.clock.Advance(time.Second)
+		time.Sleep(20 * time.Millisecond)
+		if h.clock.Now().Sub(lastPoll) >= 5*time.Second {
+			waitReal(t, "a poll the 5 second retry is due for", func() bool { return polls.Load() > seen })
+			lastPoll, seen = h.clock.Now(), polls.Load()
+		}
+	}
 	if n := listings.of(oddID); n != 1 {
 		t.Fatalf("the waiting request listed the jobs %d more times within 30 seconds", n-1)
 	}

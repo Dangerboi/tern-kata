@@ -344,6 +344,11 @@ type Hooks struct {
 	// RequestListing is called with a run request's uid each time the request lists the Project's jobs itself, which the
 	// Project loop's own refreshes do not.
 	RequestListing func(requestUID string)
+	// RequestWaiting is called with a run request's uid each time it is set to wait for kata, once the time it is tried
+	// next has been stamped.
+	RequestWaiting func(requestUID string)
+	// RequestsPolled is called each time the Project loop has polled the requests and set when it polls next.
+	RequestsPolled func()
 	// ProjectWoke is called when a Project loop takes a wake an event left (a job or workflow changed), after it has noted
 	// the time its job list went dirty.
 	ProjectWoke func()
