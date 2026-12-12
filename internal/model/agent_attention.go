@@ -32,8 +32,8 @@ type RaisedAttention struct {
 	// retries have failed too. Teammate is what the retry names.
 	Fails    int
 	Teammate string
-	// GaveUp says the retries are spent: shown then holds only Message, though a quit clear still takes the Seen words, and only
-	// the exit of an agent not in Tried raises again. Tried are the blocks whose exit this record's raises were written for.
+	// GaveUp says the retries are spent: only the exit raise of an agent not in Tried is written again. Tried are the blocks whose
+	// exit this record's raises were written for.
 	GaveUp bool
 	Tried  []string
 	// Seen are the messages of the agents on the Issue, this Pane's or another Pane's, seen waiting while this Pane held the
@@ -49,15 +49,8 @@ type RaisedAttention struct {
 // (a token that may not notify) is not sent, noticed and re-read on every relay event.
 const maxExitRaiseRetries = 3
 
-// shown are the words of this record for which withoutStaleRow keeps a request's row on the Attention Page: a record that gave up
-// keeps only its own Message.
-func (r RaisedAttention) shown() []string {
-	if r.GaveUp {
-		return []string{r.Message}
-	}
-	return r.messages()
-}
-
+// messages are the words a request this record raised may hold: its Message, the Seen words it replaced (which kata still holds
+// while the replacing raise has not landed, or after it failed), and another Pane's words that replaced its Message.
 func (r RaisedAttention) messages() []string {
 	out := []string{r.Message}
 	for _, s := range r.Seen {

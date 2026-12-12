@@ -924,6 +924,26 @@ func TestQuitClearTakesTheWordsOfAnOlderRaiseStillOut(t *testing.T) {
 	}
 }
 
+// Every exit raise failed, so kata still holds the agent's waiting request: when the waiting raise, still out through the
+// retries, is answered at last, its row stays on the Attention Page.
+func TestAWaitingRaiseAnsweredAfterSpentExitRetriesKeepsItsRow(t *testing.T) {
+	m, cmds := relay(t, exitedPane("open"), st("11", "waiting_input", "which table?"), st("12", "working", ""))
+	waiting := cmds[0].(model.RaiseAgentAttention)
+	m, cmds = relay(t, m, st("11", "exited", ""), st("12", "working", ""))
+	for attempt := 1; attempt <= 4; attempt++ {
+		m = failExitRaise(t, m, cmds)
+		m, cmds = relay(t, m, st("11", "exited", ""), st("12", "working", ""))
+	}
+	if len(attentionWrites(cmds)) != 0 {
+		t.Fatalf("after the fourth failure the pass wrote %v", cmds)
+	}
+	m.Attention = model.AttentionState{Loaded: true, Requests: []model.AttentionRequest{agentRequest("u1", "which table?")}}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u1", Raise: waiting, From: "dana"})
+	if !slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u1" }) {
+		t.Fatal("the waiting request kata still holds left the Page")
+	}
+}
+
 // An exit request whose retries are spent stops raising, while the quit clear still carries the waiting words it replaced; the
 // exit of another agent on the Issue is raised afresh.
 func TestSpentExitRetriesKeepTheQuitClearAndAnotherExitRaisesAgain(t *testing.T) {

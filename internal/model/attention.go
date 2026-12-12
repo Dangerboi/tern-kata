@@ -154,7 +154,7 @@ func (m Model) OnAttention() bool { return m.Page == PageAttention }
 func (m Model) withoutStaleRow(uid string, words []string) Model {
 	kept := func(message string) bool {
 		r := m.raisedIndex(uid)
-		return r >= 0 && slices.Contains(m.AgentAttention[r].shown(), message)
+		return r >= 0 && slices.Contains(m.AgentAttention[r].messages(), message)
 	}
 	i := slices.IndexFunc(m.Attention.Requests, func(q AttentionRequest) bool {
 		return q.IssueUID == uid && slices.Contains(words, q.Slot.Message) && !kept(q.Slot.Message)
