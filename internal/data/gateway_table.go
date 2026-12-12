@@ -606,10 +606,10 @@ func init() {
 	daemonCall(
 		func(c *Client, ctx context.Context, cmd model.RaiseAgentAttention) (model.AgentAttentionWritten, error) {
 			from, err := c.RaiseAgentAttention(ctx, cmd)
-			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, From: from}, err
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, From: from}, err
 		},
 		func(cmd model.RaiseAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{UID: cmd.UID, Err: err}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Err: err}
 		})
 
 	daemonCall(
@@ -626,10 +626,10 @@ func init() {
 
 	daemonCall(
 		func(c *Client, ctx context.Context, cmd model.ClearAgentAttention) (model.AgentAttentionWritten, error) {
-			return model.AgentAttentionWritten{UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
 		},
 		func(cmd model.ClearAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{UID: cmd.UID, Clear: true, Err: err}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true, Err: err}
 		})
 
 	daemonCall(

@@ -44,10 +44,12 @@ func (r RaisedAttention) messages() []string {
 // RaiseAgentAttention writes the Attention request for Address on an Issue, replacing any earlier one. Actor is sent as the writer;
 // kata decides who the request reads as written by (see RaisedAttention.From).
 type RaiseAgentAttention struct {
-	Workspace string
-	ProjectID int64
-	UID       string
-	Actor     string
+	// Connection is the daemon connection the raise was asked on; its answer echoes it.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
 	// Teammate is the waiting agent's name, written as the request's teammate; "" writes none.
 	Teammate string
 	Address  string
@@ -59,13 +61,14 @@ func (RaiseAgentAttention) cmd() {}
 // ClearAgentAttention clears the request for Address on an Issue when it still reads as From wrote it with one of Messages; a
 // request someone else wrote since, or one of From's with another message, is left alone. Actor writes the clear.
 type ClearAgentAttention struct {
-	Workspace string
-	ProjectID int64
-	UID       string
-	Actor     string
-	From      string
-	Address   string
-	Messages  []string
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
+	From       string
+	Address    string
+	Messages   []string
 }
 
 func (ClearAgentAttention) cmd() {}
@@ -74,11 +77,13 @@ func (ClearAgentAttention) cmd() {}
 // its answer held no readable one or kata refused the request because the Issue is closed. Raise is the raise answered, for a
 // clear that has to follow it.
 type AgentAttentionWritten struct {
-	UID   string
-	Raise RaiseAgentAttention
-	From  string
-	Clear bool
-	Err   error
+	// Connection is the daemon connection the write was asked on; an answer from an older one is dropped.
+	Connection int
+	UID        string
+	Raise      RaiseAgentAttention
+	From       string
+	Clear      bool
+	Err        error
 }
 
 func (AgentAttentionWritten) msg() {}
@@ -207,7 +212,7 @@ func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address,
 	} else {
 		m.AgentAttention = append(slices.Clone(m.AgentAttention), raised)
 	}
-	raise := RaiseAgentAttention{Workspace: m.Workspace, ProjectID: project, UID: uid, Actor: m.Actor, Teammate: teammate, Address: address, Message: message}
+	raise := RaiseAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: uid, Actor: m.Actor, Teammate: teammate, Address: address, Message: message}
 	if i := slices.IndexFunc(cmds, func(c Cmd) bool { r, ok := c.(RaiseAgentAttention); return ok && r.UID == uid }); i >= 0 {
 		cmds[i] = raise
 		m = m.writing(uid, false, message)
@@ -363,7 +368,7 @@ func (m Model) seenWaiting(r RaisedAttention) []string {
 }
 
 func (m Model) clearOf(r RaisedAttention, address string) ClearAgentAttention {
-	return ClearAgentAttention{Workspace: m.Workspace, ProjectID: r.ProjectID, UID: r.UID, Actor: m.Actor, From: cmp.Or(r.From, m.Actor), Address: address, Messages: r.messages()}
+	return ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: r.ProjectID, UID: r.UID, Actor: m.Actor, From: cmp.Or(r.From, m.Actor), Address: address, Messages: r.messages()}
 }
 
 // QuitAgentAttention is what a quitting Pane still owes: the clears of the requests it raised, except where another Pane's
@@ -403,7 +408,7 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 			m.AgentAttention[i].From = msg.From
 		} else {
 			r := msg.Raise
-			cmds = append(cmds, ClearAgentAttention{Workspace: m.Workspace, ProjectID: r.ProjectID, UID: msg.UID, Actor: m.Actor, From: msg.From, Address: r.Address, Messages: []string{r.Message}})
+			cmds = append(cmds, ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: r.ProjectID, UID: msg.UID, Actor: m.Actor, From: msg.From, Address: r.Address, Messages: []string{r.Message}})
 			m = m.writing(msg.UID, true, r.Message)
 		}
 	}

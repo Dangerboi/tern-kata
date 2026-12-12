@@ -296,6 +296,8 @@ func staleConnection(m Model, msg Msg) bool {
 		return msg.Connection != m.Connection
 	case AttentionCleared:
 		return msg.Connection != m.Connection
+	case AgentAttentionWritten:
+		return msg.Connection != m.Connection
 	case BoardCardMoved:
 		return msg.Connection != m.Connection
 	case TokenCreated:

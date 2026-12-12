@@ -763,3 +763,28 @@ func TestTheReleaseDropsAReadAskedBeforeIt(t *testing.T) {
 		t.Fatalf("the card holds %q", items)
 	}
 }
+
+// An answer from a daemon the Pane has switched away from changes no count, sends no clear and asks no read.
+func TestAnAgentAttentionAnswerFromAnOlderConnectionChangesNothing(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("11", "waiting_input", "a"))
+	raised := attentionWrites(cmds)[0].(model.RaiseAgentAttention)
+	m, _ = relay(t, m, st("11", "working", ""))
+	m.Connection = 2
+	m.Attention.Loaded = true
+	m.Attention.Requests = []model.AttentionRequest{agentRequest("u1", "a")}
+
+	for _, late := range []model.AgentAttentionWritten{
+		{Connection: 1, UID: "u1", Raise: raised, From: "account"},
+		{Connection: 1, UID: "u1", Clear: true},
+		{Connection: 1, UID: "u1", Err: errors.New("down")},
+	} {
+		got, cmds := model.Update(m, late)
+		if len(cmds) != 0 || got.Notice != m.Notice || len(got.Attention.Requests) != 1 {
+			t.Fatalf("%+v: cmds %v, notice %q, rows %v; want nothing changed", late, cmds, got.Notice, got.Attention.Requests)
+		}
+	}
+	// The same answer on the current connection still re-clears.
+	if _, cmds := model.Update(m, model.AgentAttentionWritten{Connection: 2, UID: "u1", Raise: raised, From: "account"}); len(attentionWrites(cmds)) != 1 {
+		t.Fatalf("a current answer queued %v, want the re-clear", cmds)
+	}
+}
