@@ -17,14 +17,18 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- A running kata Pane puts the requests held for your Inbox address on Tern's needs-you card and in its Notification Center, the worker's held and failed runs included. Issues that are only stuck, need a human or carry the needs-review label make no card (a request asking you for a review does), and neither do the requests the Pane raises for its own waiting agents, which Tern shows cards for itself.
+- A running kata Pane puts the requests held for your Inbox address on Tern's needs-you card and in its Notification Center, the worker's held and failed runs included.
+  - Issues that are only stuck, need a human or carry the needs-review label make no card; a request asking you for a review does.
+  - The requests the Pane raises for its own waiting agents make no card either: Tern shows cards for those itself.
   - The card names the Issue updated last and how many wait, and its title names the daemon; clicking it brings the Pane up over the current tab.
   - A new request on the card posts a system notification while Tern is in the background and brings back a card you put off; the card goes when nothing waits or the Pane quits.
   - Tern 0.9.52 or newer draws the card.
 - The **Toggle tern-kata in a tab** palette command makes **Open tern-kata** and `F9` open the kata Pane in a new tab instead of a split beside the focused Pane; run it again to go back to the split.
   - Links and the other commands still open a kata Pane in the current tab.
 - The kata Pane's restore after a Tern session daemon restart comes back on the daemon the Pane ran on: a Pane started with `KATA_HOME` or `KATA_SERVER` exported no longer returns on the default daemon, and a Pane on the default daemon is pinned to its home, so a restore in another environment cannot pick another daemon.
-  - The Pane writes the daemon into its command as `--env NAME=VALUE` options, new and repeatable: `KATA_HOME` (always: the Pane's home, the default one when unset), `KATA_AUTH_TOKEN_FILE` and `KATA_TRUST_PRIVATE_NETWORK`, and with `KATA_SERVER` also `KATA_ALLOW_INSECURE`, or without it `KATA_DB` and `KATA_POSTGRES_SCHEMA`. Paths are made absolute, and `KATA_AUTHOR` becomes `--as` when the Pane had none. A Pane started with `--env` takes its whole daemon route from those options, never from the environment Tern restores it in; a `KATA_HOME` that names the default home is left unset, which is the same daemon.
+  - The Pane writes the daemon into its command as `--env NAME=VALUE` options, new and repeatable: `KATA_HOME` (always; the default home when unset), `KATA_AUTH_TOKEN_FILE`, `KATA_TRUST_PRIVATE_NETWORK`, and with `KATA_SERVER` also `KATA_ALLOW_INSECURE`, or without it `KATA_DB` and `KATA_POSTGRES_SCHEMA`.
+  - Paths are made absolute, and `KATA_AUTHOR` becomes `--as` when the Pane had none.
+  - A Pane started with `--env` takes its whole daemon route from those options, never from the environment Tern restores it in; a `KATA_HOME` that names the default home is left unset, which is the same daemon.
   - `KATA_AUTH_TOKEN` is never written into the command. A restored Pane keeps the token its environment holds only when that environment's `KATA_SERVER` is the server the Pane ran on; otherwise it shows its sign-in error until the token reaches it.
   - A Pane whose daemon cannot be written safely is not restored, and a restore it inherited is removed: `KATA_DSN` set, a `KATA_SERVER` with a user name or password, a control character in a value, or a command line too long for the restore record.
   - Switching daemons on the Daemons Page is not carried.
@@ -61,9 +65,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Switching daemons stops the retries.
 - After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
 - An agent's kata records stay on the daemon it was started on: after you switch daemons, its clear, exit request, stop hand-off, record, team children, team end message and the clear of a request raised for it no longer go to the new daemon.
-  - What waits for the old daemon is kept in `agents.json` and retried until it lands, when a Pane is connected to that daemon again, also after a restart of the Pane: the removal of a stopped or gone agent's record, its exit request, a stopped agent's hand-off (also when you switched while the stop ran), the clear of a raised request you quit on another daemon with, and the Issue's branch when its daemon did not answer. A Pane claims an item while it runs it and another takes it over once that Pane is closed or after five minutes, so a hand-off may be written again after a claim expires; a Pane that closes midway loses nothing.
-  - A held hand-off is dropped when an agent works on its Issue again, and a held branch is written only while the Issue still holds the one it had, and not when a newer branch is held for the Issue. An exit request is kept only for an agent of another daemon (nothing is kept on one daemon), and goes when the Pane has decided it or the daemon says the Issue is not there. A held branch that the daemon answers with 401, 408 or 429 stays held; another 4xx drops it. Items kept for more than 30 days are dropped.
-  - While the Pane cannot read its daemon's identity, agents that have a daemon are held the same way and marked "daemon not known yet"; the Pane asks again at each refresh of its agents, after each load of the Project and at each version check, and runs what was kept once the identity is known; a Pane that stays on one daemon retries what is kept at each version check.
+  - What waits for the old daemon is kept in `agents.json` and retried until it lands, whenever a Pane is connected to that daemon again, also after a restart of the Pane.
+  - Kept are the removal of a stopped or gone agent's record, its exit request, a stopped agent's hand-off (also when you switched while the stop ran), the clear of a raised request you quit on another daemon with, and the Issue's branch when its daemon did not answer.
+  - A Pane claims an item while it runs it, and another takes it over once that Pane is closed or after five minutes, so a hand-off may be written again after a claim expires; a Pane that closes midway loses nothing.
+  - A held hand-off is dropped when an agent works on its Issue again. A held branch is written only while the Issue still holds the branch it had and no newer branch is held for it; a 401, 408 or 429 keeps it held, another 4xx drops it.
+  - An exit request is kept only for an agent of another daemon, and goes when the Pane has decided it or the daemon says the Issue is not there. Items kept for more than 30 days are dropped.
+  - While the Pane cannot read its daemon's identity, agents that have a daemon are held the same way and marked "daemon not known yet".
+  - The Pane asks for the identity again at each refresh of its agents, after each load of the Project and at each version check, and runs what was kept once it is known; a Pane that stays on one daemon retries what is kept at each version check.
   - A start that was under way when you switched is undone and named in the switch's Notice.
   - A tern-kata older than this fix drops the daemon tags and the kept items when it rewrites `agents.json`.
 
@@ -77,7 +85,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - A run request for a job with a workflow step kind the worker does not know is answered with a failed run (reason `unsupported_step`) instead of expiring unanswered; while the Project's cron is paused, or when the job's workflow cannot be read for the moment, the request waits and is tried again.
-- A run whose agent text is full of `<`, `>` or `&` no longer overflows kata's size limit when the worker reports it: the message sent to kata is cut by the size kata receives (the run's own record and Issue comment keep the text), and a final report kata still refuses as too large (a 413, or a 400 that names the size) is sent again with a short summary and logged, so the run ends instead of staying open.
+- A run whose agent text is full of `<`, `>` or `&` no longer overflows kata's size limit when the worker reports it: the message sent to kata is cut by the size kata receives, and the run's own record and Issue comment keep the text.
+  - A final report kata still refuses as too large (a 413, or a 400 that names the size) is sent again with a short summary and logged, so the run ends instead of staying open.
 
 #### Daemons and Federation
 
