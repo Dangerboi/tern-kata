@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -142,13 +143,15 @@ func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, se
 		}
 	} else {
 		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(table, "ISSUE\tAGENT\tHOST\tSTATE\tADDRESS\tBRANCH")
+		fmt.Fprintln(table, "ISSUE\tAGENT\tHOST\tDAEMON\tSTATE\tADDRESS\tBRANCH")
 		for _, a := range rows {
-			host := ""
+			host, daemon := "", ""
 			if a.Remote() {
 				host = hostName(a)
+			} else if a.DaemonUID != "" {
+				daemon = model.DaemonLabel(a.DaemonName)
 			}
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(string(a.State)), dash(a.Address), dash(a.Branch))
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.IssueRef, dash(a.Teammate), dash(host), dash(daemon), dash(string(a.State)), dash(a.Address), dash(a.Branch))
 		}
 		if err := table.Flush(); err != nil {
 			return err
@@ -172,6 +175,9 @@ func runTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []mo
 	t, found := model.TeamOnRef(teams, plan.TargetRef)
 	if !found {
 		return subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
+	}
+	if t.OnOtherDaemon(plan.DaemonUID) {
+		return subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, model.OtherDaemonRefusal(t.DaemonName))}
 	}
 	loaded := send(model.LoadTeamKids{Workspace: workspace, ProjectID: t.ProjectID, ParentUID: t.ParentUID}).(model.TeamKidsLoaded)
 	if loaded.Err != nil {
@@ -212,6 +218,13 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 	auth := daemonVerified(workspace, send)
 	missed := 0
 	for _, a := range targets {
+		if !a.Remote() && a.OnOtherDaemon(plan.DaemonUID) {
+			missed++
+			if _, err := fmt.Fprintf(out, "Cannot message %s on %s: %s\n", cmp.Or(a.Address, "the agent"), a.IssueRef, model.OtherDaemonRefusal(a.DaemonName)); err != nil {
+				return err
+			}
+			continue
+		}
 		line, written := writeSlot(plan, workspace, a, text, auth, send)
 		if !written {
 			missed++

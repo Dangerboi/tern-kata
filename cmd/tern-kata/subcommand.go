@@ -26,6 +26,9 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		gateway.Run(ctx, cmd, results)
 		return <-results
 	}
+	if plan.Subcommand == "team" || plan.Subcommand == "message" {
+		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+	}
 	if plan.Subcommand == "team" {
 		return runTeam(plan, workspace, gateway.ReadTeamFiles, time.Now(), send, out)
 	}

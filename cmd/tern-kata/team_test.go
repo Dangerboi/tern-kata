@@ -151,3 +151,23 @@ func TestTeamAcceptsALoneDoubleDashBeforeTheRef(t *testing.T) {
 		t.Errorf("a ref after --: %+v, %v", plan, err)
 	}
 }
+
+func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
+	team, _, _, _ := teamFixture()
+	team.DaemonUID, team.DaemonName = "uid-home", "home"
+	files := func() ([]model.Team, []model.AgentEntry, []model.AgentState, error) {
+		return []model.Team{team}, nil, nil, nil
+	}
+	send := func(cmd model.Cmd) model.Msg {
+		t.Errorf("sent %T for a team of another daemon", cmd)
+		return nil
+	}
+	var out bytes.Buffer
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", DaemonUID: "uid-away"}, "/w", files, teamNow, send, &out)
+	if err == nil || !strings.Contains(err.Error(), "it runs on daemon home; use --daemon home") || out.Len() != 0 {
+		t.Fatalf("err %v, output %q, want the refusal", err, out.String())
+	}
+	if _, err := runTeamFixture(t, "aa11", []model.Team{team}, nil); err != nil {
+		t.Fatalf("a team asked with no daemon read: %v", err)
+	}
+}

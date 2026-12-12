@@ -16,6 +16,9 @@ const gitUserNameKey = "git config user.name"
 
 type LaunchPlan struct {
 	IssueRef string
+	// DaemonUID is the instance uid of the daemon `agents`, `message` and `team` reach, which the subcommand reads before it runs;
+	// "" when unknown, which counts as every agent's and team's daemon.
+	DaemonUID string
 	// StartPage is the Page or Collection the Pane opens on (model.Start.Page); only a serve client sets it.
 	StartPage string
 	Actor     string
