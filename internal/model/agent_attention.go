@@ -195,7 +195,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 			continue
 		}
 		cmds = append(cmds, m.clearOf(r, address))
-		m = m.writing(r.UID, true, r.messages()...)
+		m = m.writing(r.UID, r.ProjectID, true, r.messages()...)
 	}
 	m.AgentAttention = kept
 	return m, cmds
@@ -215,10 +215,10 @@ func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address,
 	raise := RaiseAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: uid, Actor: m.Actor, Teammate: teammate, Address: address, Message: message}
 	if i := slices.IndexFunc(cmds, func(c Cmd) bool { r, ok := c.(RaiseAgentAttention); return ok && r.UID == uid }); i >= 0 {
 		cmds[i] = raise
-		m = m.writing(uid, false, message)
+		m = m.writing(uid, project, false, message)
 	} else {
 		cmds = append(cmds, raise)
-		m = m.writing(uid, true, message)
+		m = m.writing(uid, project, true, message)
 	}
 	return m, cmds
 }
@@ -227,18 +227,19 @@ func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address,
 // Words are every message they carry. kata may apply them in any order, so until each is answered a read can show the request
 // with any of those words, before or after the Pane's record of the raise is gone; the needs-you card leaves them off.
 type agentWrite struct {
-	UID   string
-	Out   int
-	Words []string
+	UID       string
+	ProjectID int64
+	Out       int
+	Words     []string
 }
 
 // writing notes words going out in a write on uid's request; sent counts a new write (a raise that replaces one not yet sent in
 // the same pass adds only its words).
-func (m Model) writing(uid string, sent bool, words ...string) Model {
+func (m Model) writing(uid string, project int64, sent bool, words ...string) Model {
 	m.agentWrites = slices.Clone(m.agentWrites)
 	i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == uid })
 	if i < 0 {
-		m.agentWrites, i = append(m.agentWrites, agentWrite{UID: uid}), len(m.agentWrites)
+		m.agentWrites, i = append(m.agentWrites, agentWrite{UID: uid, ProjectID: project}), len(m.agentWrites)
 	}
 	w := &m.agentWrites[i]
 	if sent {
@@ -372,7 +373,8 @@ func (m Model) clearOf(r RaisedAttention, address string) ClearAgentAttention {
 }
 
 // QuitAgentAttention is what a quitting Pane still owes: the clears of the requests it raised, except where another Pane's
-// mapped agent on the Issue still waits.
+// mapped agent on the Issue still waits. An Issue with writes still out and no record (its raise was cleared before kata
+// answered it, and kata may apply the raise after that clear) is cleared with the words of those writes.
 func (m Model) QuitAgentAttention() []Cmd {
 	address, err := m.InboxAddress()
 	if err != nil {
@@ -382,6 +384,11 @@ func (m Model) QuitAgentAttention() []Cmd {
 	for _, r := range m.AgentAttention {
 		if !m.agentWaitingOnOthers(r.UID) {
 			cmds = append(cmds, m.clearOf(r, address))
+		}
+	}
+	for _, w := range m.agentWrites {
+		if !m.raised(w.UID) && !m.agentWaitingOnOthers(w.UID) {
+			cmds = append(cmds, ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: w.ProjectID, UID: w.UID, Actor: m.Actor, From: m.Actor, Address: address, Messages: w.Words})
 		}
 	}
 	return cmds
@@ -409,7 +416,7 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 		} else {
 			r := msg.Raise
 			cmds = append(cmds, ClearAgentAttention{Connection: m.Connection, Workspace: m.Workspace, ProjectID: r.ProjectID, UID: msg.UID, Actor: m.Actor, From: msg.From, Address: r.Address, Messages: []string{r.Message}})
-			m = m.writing(msg.UID, true, r.Message)
+			m = m.writing(msg.UID, r.ProjectID, true, r.Message)
 		}
 	}
 	m, read := writeAnswered(m, msg.UID)

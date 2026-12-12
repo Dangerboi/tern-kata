@@ -788,3 +788,21 @@ func TestAnAgentAttentionAnswerFromAnOlderConnectionChangesNothing(t *testing.T)
 		t.Fatalf("a current answer queued %v, want the re-clear", cmds)
 	}
 }
+
+// A raise still out when the Pane quits (its agent stopped and the clear went first) is cleared at quit too, with every word of
+// the writes out, since kata may apply the raise after that clear.
+func TestQuitClearsAnIssueWhoseRaiseIsStillOut(t *testing.T) {
+	m, _ := relay(t, attentionPane(), st("13", "waiting_input", "which table?"))
+	m, _ = relay(t, m, st("13", "working", ""))
+	if len(m.AgentAttention) != 0 {
+		t.Fatalf("record %v, want it gone with the agent", m.AgentAttention)
+	}
+	if want := []model.Cmd{clearOf("u2", 4, "which table?")}; !reflect.DeepEqual(m.QuitAgentAttention(), want) {
+		t.Fatalf("quit cmds %v, want %v", m.QuitAgentAttention(), want)
+	}
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2"})
+	m, _ = model.Update(m, model.AgentAttentionWritten{UID: "u2", Clear: true})
+	if got := m.QuitAgentAttention(); len(got) != 0 {
+		t.Fatalf("after every write was answered quit cmds %v, want none", got)
+	}
+}
