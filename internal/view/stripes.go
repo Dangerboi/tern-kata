@@ -58,12 +58,15 @@ const ColumnFillCSS = `.sf-card[data-role~='` + ColumnRole + `'] { display: flex
 .sf-col[data-role~='` + ColumnRole + `'] .sf-list[data-role~='` + FillRole + `'] { flex: 1 1 0 !important; min-height: 0 !important; display: flex !important; flex-direction: column !important; }
 .sf-col[data-role~='` + ColumnRole + `'] .sf-list[data-role~='` + FillRole + `'] > .sf-list-scroll { flex: 1 1 0 !important; min-height: 0 !important; max-height: none !important; }`
 
-// PlainCellCSS draws the plain cells at a row's right end (the owner, the Date of an Issue without a badge tone) in the default
-// text colour: Tern draws that side muted, and a plain cell (plainStyle) takes the colour of its container. Tern draws the em
+// PlainCellCSS draws the status cell (the label's third span) and the owner (the value's third span while the column shows) in the
+// default text colour: Tern draws the value side muted, and a plain cell (plainStyle) takes the colour of its container. The title
+// and the flags are plain spans too but are not given a colour, so a closed row's muted title and an untoned Date flag keep
+// Tern's. Tern draws the em
 // token in italics, so every plain cell, the open status too, is set upright, with !important so no rule of Tern's outweighs it.
 // The selected row keeps its on-accent text colour (SelectedCSS).
 const PlainCellCSS = `.sf-item[data-role~='` + ListRowRole + `'] .sf-t-em { font-style: normal !important; }
-.sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-t-em { color: var(--t1); }`
+.sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-item-label > span:nth-child(3).sf-t-em { color: var(--t1); }
+.sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-item-value > span:nth-child(3).sf-t-em { color: var(--t1); }`
 
 // ModeChipCSS hides the mode label Tern draws at the end of an input. Every
 // single-line input sets a mode so Tern's native editing stays off (the model
@@ -138,7 +141,13 @@ var cellBoxCSS = func() string {
 	fmt.Fprintf(&css, "%s .sf-item-value { flex: none; max-width: none; }\n%s .sf-item-label { display: flex; min-width: 0; }\n", row, row)
 	// The label is a flex row: its cells keep their width and the title, the fourth span, takes the rest and ellipsizes at its real
 	// width, so a flag after it (Date badge, Agent badge, attention word) stays whole and the title is not cut from an estimate.
-	fmt.Fprintf(&css, "%s .sf-item-label > span { flex: none; }\n%s .sf-item-label > span:nth-child(4) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }\n", row, row)
+	fmt.Fprintf(&css, "%s .sf-item-label > span { flex: none; white-space: pre; }\n%s .sf-item-label > span:nth-child(4) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }\n", row, row)
+	// Past the title the flags keep their width, except the Agent badge (the spans a row's agent role names): its shrink factor is
+	// next to nothing, so a deficit comes out of the title first, and only once the title is down to nothing does the badge shrink
+	// (flex-shrink scales by the factor times the width) and Tern clip it. The attention word, which has no role, never shrinks.
+	for n := 5; n <= 7; n++ {
+		fmt.Fprintf(&css, ".sf-item[data-role~='%s%d'] .sf-item-label > span:nth-child(%d) { flex: 0 0.001 auto; min-width: 0; overflow: hidden; }\n", ListAgentRole, n, n)
+	}
 	box(row+" .sf-item-label > span:nth-child(2)", gap+prioWidth)
 	box(row+" .sf-item-label > span:nth-child(3)", gap+statusWidth)
 	box(row+" .sf-item-value > span:nth-child(2)", kidsWidth)

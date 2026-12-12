@@ -15,7 +15,19 @@ const (
 	ListNoStatusRole = "tern-kata.nost"
 	ListNoKidsRole   = "tern-kata.nokd"
 	ListDateRole     = "tern-kata.dt"
+	// ListAgentRole is followed by the label child index of an Agent badge span (5 to 7: after the title, and the Date badge
+	// when there is one). cellBoxCSS lets Tern shrink that span to nothing when the row has no room.
+	ListAgentRole = "tern-kata.agt"
 )
+
+// agentRoles are the role tokens naming the label children that hold the row's Agent badge spans.
+func agentRoles(agentAt []int) string {
+	roles := make([]string, len(agentAt))
+	for i, at := range agentAt {
+		roles[i] = ListAgentRole + strconv.Itoa(at)
+	}
+	return strings.Join(roles, " ")
+}
 
 // maxDateWidth caps the Date column: a badge such as "scheduled 2026-12-01" is the longest the Board's words give.
 const maxDateWidth = 20
@@ -175,6 +187,9 @@ const hiddenCell = "\u200b"
 type listRow struct {
 	label, value []ui.Span
 	tip          string
+	// agentAt are the label's child indexes (1-based) of the Agent badge spans: the row's role names them (agentRole) so the
+	// style sheet lets Tern hide them at the row's real width.
+	agentAt []int
 }
 
 // headerStyle is the style of a header cell over a mono cell: muted, and in the mono face. A box is sized in em, and a span's em
@@ -214,10 +229,10 @@ func cellText(shown bool, text string, width int) string {
 	return cellGap + cell(text, width)
 }
 
-// layoutRow measures a row once, by display width, against the list's width. The title has priority over the Agent badge, which
-// goes when the whole row is wider than the list; the Work attention word is never dropped, so a title that still does not fit
-// is cut instead. The list's width less the row's padding and the one cell of the Detail between label and value is all the
-// cells the row has.
+// layoutRow measures a row once, by display width, against the list's width. The title is never cut here: it is an element Tern
+// ellipsizes at its real width beside the flags (see cellBoxCSS). A row too narrow for its flags drops the Agent badge first, and
+// the Date badge shows compact before it goes; the Work attention word is never dropped. The list's width less the row's padding
+// and the one cell of the Detail between label and value is all the cells the row has.
 func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	label := []ui.Span{
 		{T: cell(p.id.T, cols.id), S: p.id.S},
@@ -249,39 +264,44 @@ func layoutRow(cols listColumns, width int, p rowParts) listRow {
 	}
 	// room is in mono cells, the unit the boxes are sized in, but the title and flags are sans, whose letters run about 15% narrower
 	// than a mono cell (sansCells); measuring them in mono cells dropped a Date badge that Tern had room to draw.
+	// The Agent badge is left out: it gives way in the style sheet, at Tern's real width, and is no reason to compact the Date badge.
+	agentStart := btoi(dateFlag)
 	flagsWidth := func() int {
 		total := 0
-		for _, flag := range flags {
+		for i, flag := range flags {
+			if i >= agentStart && i < agentStart+p.agentFlags {
+				continue
+			}
 			total += sansCells(displayWidth(cellGap + flag.T))
 		}
 		return total
 	}
 	title, tip := p.title, ""
 	room -= displayWidth(cellGap)
-	// A row too narrow for its flags gives way in this order: the Agent badge goes when fewer than minTitleCells of title would
-	// be left beside it; the Date badge shows in its compact form before it goes, and goes only when not even that leaves
-	// minFlaggedTitle cells. The attention word is never dropped. The title itself is never cut here: it is an element Tern
-	// ellipsizes at its real width beside the flags (see cellBoxCSS), where an estimate from the mono cells would cut it far short.
+	// The title is never cut here: it is an element Tern ellipsizes at its real width beside the flags, and the Agent badge goes
+	// when even an empty title leaves it no room, both by the style sheet (see cellBoxCSS), where an estimate from the mono cells
+	// would cut far short. Only the Date badge is chosen here, as its compact form is other text: it shows compact before it goes,
+	// and goes only when not even that leaves minFlaggedTitle cells. The attention word is never dropped.
 	titleCells := sansCells(displayWidth(title))
-	if p.agentFlags > 0 && len(flags) >= p.agentFlags+btoi(dateFlag) && min(titleCells, sansCells(minTitleCells))+flagsWidth() > room {
-		start := btoi(dateFlag)
-		flags = append(flags[:start:start], flags[start+p.agentFlags:]...)
-	}
 	keep := sansCells(min(displayWidth(title), minFlaggedTitle))
 	if dateFlag && keep > room-flagsWidth() && titleCells+flagsWidth() > room {
 		full := flags[0].T
 		flags[0].T = compactDate(full)
 		if keep > room-flagsWidth() {
-			flags = flags[1:]
+			flags, dateFlag = flags[1:], false
 		} else if flags[0].T != full {
 			tip = full
 		}
 	}
 	label = append(label, ui.Span{T: cellGap + title, S: plainStyle})
-	for _, flag := range flags {
+	var agentAt []int
+	for i, flag := range flags {
+		if i >= btoi(dateFlag) && i < btoi(dateFlag)+p.agentFlags {
+			agentAt = append(agentAt, len(label)+1)
+		}
 		label = append(label, ui.Span{T: cellGap + flag.T, S: flag.S})
 	}
-	return listRow{label: label, value: value, tip: tip}
+	return listRow{label: label, value: value, tip: tip, agentAt: agentAt}
 }
 
 // rightCells are the cells at a row's right end: the Date badge (empty while the column is hidden), Children, the owner when it

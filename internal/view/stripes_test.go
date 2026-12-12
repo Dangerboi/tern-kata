@@ -1,6 +1,7 @@
 package view_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -164,7 +165,51 @@ func TestPlainCellsAreUprightInTheDefaultColour(t *testing.T) {
 	if got := declarations(view.PlainCellCSS, row+" .sf-t-em")["font-style"]; got != "normal !important" {
 		t.Errorf("plain cells' font-style is %q, want normal !important", got)
 	}
-	if got := declarations(view.PlainCellCSS, row+":not(.sel) .sf-t-em")["color"]; got != "var(--t1)" {
-		t.Errorf("unselected plain cells' colour is %q, want var(--t1)", got)
+	// The colour belongs to the status and Owner cells alone: a title or an untoned Date flag is an em span too, and a closed
+	// row's muted title (and a muted flag) must keep Tern's colour.
+	for _, selector := range []string{
+		row + ":not(.sel) .sf-t-em",
+		row + ":not(.sel) .sf-item-label > .sf-t-em",
+		row + ":not(.sel) .sf-item-label > span:nth-child(4).sf-t-em",
+		row + ":not(.sel) .sf-item-value > .sf-t-em",
+	} {
+		if got := declarations(view.PlainCellCSS, selector)["color"]; got != "" {
+			t.Errorf("%s sets colour %q: it would recolour titles and flags", selector, got)
+		}
+	}
+	for _, selector := range []string{
+		row + ":not(.sel) .sf-item-label > span:nth-child(3).sf-t-em",
+		row + ":not(.sel) .sf-item-value > span:nth-child(3).sf-t-em",
+	} {
+		if got := declarations(view.PlainCellCSS, selector)["color"]; got != "var(--t1)" {
+			t.Errorf("%s colour is %q, want var(--t1)", selector, got)
+		}
+	}
+}
+
+// The Agent badge's spans shrink after the title: a shrink factor next to nothing makes the title give up its room first, and the
+// badge may reach zero width and clips; the attention word and the other flags keep flex: none.
+func TestRowCSSLetsTheAgentBadgeShrinkOnlyAfterTheTitle(t *testing.T) {
+	row := ".sf-item[data-role~='" + view.ListAgentRole
+	for n := 5; n <= 7; n++ {
+		got := declarations(view.CSS, fmt.Sprintf("%s%d'] .sf-item-label > span:nth-child(%d)", row, n, n))
+		for prop, want := range map[string]string{"flex": "0 0.001 auto", "min-width": "0", "overflow": "hidden"} {
+			if got[prop] != want {
+				t.Errorf("agent span %d: %s is %q, want %q", n, prop, got[prop], want)
+			}
+		}
+	}
+	base := declarations(view.CSS, ".sf-item[data-role~='"+view.ListRowRole+"'] .sf-item-label > span")
+	title := declarations(view.CSS, ".sf-item[data-role~='"+view.ListRowRole+"'] .sf-item-label > span:nth-child(4)")
+	if base["flex"] != "none" || title["flex"] != "0 1 auto" {
+		t.Errorf("flags flex %q and title flex %q: the flags must not shrink and the title must", base["flex"], title["flex"])
+	}
+}
+
+// The row's flags keep the space that leads each of them: the label is a flex row, which would strip it unless the spans are pre.
+func TestRowCSSKeepsTheFlagsLeadingGap(t *testing.T) {
+	row := ".sf-item[data-role~='" + view.ListRowRole + "']"
+	if got := declarations(view.CSS, row+" .sf-item-label > span")["white-space"]; got != "pre" {
+		t.Errorf("label spans' white-space is %q, want pre", got)
 	}
 }

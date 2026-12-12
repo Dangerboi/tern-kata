@@ -645,7 +645,7 @@ func TestDetailSpacesTheBodyFromTheFactsAndEndsWithRoom(t *testing.T) {
 	if p, g, b := at("properties"), at("gap-body"), at("body"); g != p+1 || b != g+1 {
 		t.Errorf("order %v, want a spacer between properties and body", ids)
 	}
-	if !strings.Contains(view.DocCSS, "tern-kata.detailcontent'] { padding-right: 12px; padding-bottom: 16px; }") {
+	if !strings.Contains(view.DocCSS, "tern-kata.detailcontent'] { padding-top: 8px; padding-right: 12px; padding-bottom: 16px; }") {
 		t.Error("DocCSS leaves no bottom room under the detail content")
 	}
 }

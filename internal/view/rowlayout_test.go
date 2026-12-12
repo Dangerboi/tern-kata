@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,17 +33,28 @@ func labelText(row listRow) string {
 	return b.String()
 }
 
-// The flags follow the title; the Agent badge goes first when the whole row does not fit and the attention word stays.
-func TestLayoutRowDropsTheAgentBadgeBeforeTheAttentionWord(t *testing.T) {
-	parts := flagged("agent working", "needs review")
-	parts.agentFlags = 1
-	wide := labelText(layoutRow(rowCols(), 200, parts))
-	if !strings.Contains(wide, "agent working") || !strings.HasSuffix(wide, cellGap+"needs review") {
-		t.Errorf("wide row %q, want the title then both flags", wide)
+// The flags follow the title, and the row keeps all of them at every width: the Agent badge gives way in the style sheet, at
+// Tern's real width, not here from the mono-cell estimate. layoutRow names the label children that hold it.
+func TestLayoutRowKeepsTheAgentBadgeAtEveryWidthAndNamesItsSpans(t *testing.T) {
+	parts := flagged("agent working", "message unread", "needs review")
+	parts.agentFlags = 2
+	for _, width := range []int{50, 70, 100, 200} {
+		laid := layoutRow(rowCols(), width, parts)
+		if text := labelText(laid); !strings.Contains(text, "agent working") || !strings.Contains(text, "message unread") || !strings.HasSuffix(text, cellGap+"needs review") {
+			t.Errorf("width %d: row %q, want the title then every flag", width, text)
+		}
+		if want := []int{5, 6}; !slices.Equal(laid.agentAt, want) {
+			t.Errorf("width %d: agent spans at %v, want %v", width, laid.agentAt, want)
+		}
 	}
-	narrow := labelText(layoutRow(rowCols(), 70, parts))
-	if strings.Contains(narrow, "agent working") || !strings.HasSuffix(narrow, cellGap+"needs review") {
-		t.Errorf("narrow row %q, want the Agent badge dropped and the attention word kept", narrow)
+	dated := flagged("agent working", "needs review")
+	dated.agentFlags = 1
+	dated.date = ui.Span{T: "due 2026-12-01"}
+	if laid := layoutRow(listColumns{id: 5}, 200, dated); !slices.Equal(laid.agentAt, []int{6}) {
+		t.Errorf("with a Date badge before it the agent span is at %v, want [6]", laid.agentAt)
+	}
+	if got := agentRoles([]int{5, 6}); got != ListAgentRole+"5 "+ListAgentRole+"6" {
+		t.Errorf("agentRoles = %q", got)
 	}
 }
 
@@ -59,6 +71,18 @@ func TestLayoutRowLeavesTheTitleWholeBesideFlags(t *testing.T) {
 		if text := labelText(laid); !strings.HasSuffix(text, cellGap+"needs review") || strings.Contains(text, "…") {
 			t.Errorf("width %d: row %q, want the whole title and the attention word", width, text)
 		}
+	}
+}
+
+// cellBoxCSS reaches the title as the label's fourth span (nth-child(4)), so it must stay an element: a span with no style is
+// drawn as bare text and leaves the child index.
+func TestLayoutRowTitleIsTheStyledFourthSpan(t *testing.T) {
+	laid := layoutRow(rowCols(), 100, flagged("needs review"))
+	if len(laid.label) < 4 || !strings.Contains(laid.label[3].T, "A rather long Dated title") {
+		t.Fatalf("label %+v: the fourth span is not the title", laid.label)
+	}
+	if laid.label[3].S == "" {
+		t.Error("the title span has no style, so Tern draws it as bare text and it leaves the index the CSS targets")
 	}
 }
 
