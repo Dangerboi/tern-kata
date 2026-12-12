@@ -27,7 +27,7 @@ func TestLegendTapUnfoldsAtEveryWidthAndFoldsOnAKeyOrAModeChange(t *testing.T) {
 		if !folded.LegendFolded() {
 			t.Errorf("%d columns: a key leaves the legend open", cols)
 		}
-		moded, _ := model.Update(m, model.KeyMsg{Chord: "n"})
+		moded, _ := model.Update(m, model.KeyMsg{Chord: "/"})
 		if !moded.LegendFolded() {
 			t.Errorf("%d columns: a mode change leaves the legend open", cols)
 		}
@@ -48,5 +48,81 @@ func TestOpenLegendSurvivesAResizePastEightyColumns(t *testing.T) {
 	m, _ = model.Update(m, model.ResizeMsg{Cols: model.FoldedLegendCols - 1})
 	if m.LegendFolded() {
 		t.Error("widening the Pane past eighty columns and back folded the open legend")
+	}
+}
+
+// A message that is not a key can change the mode (a tap that moves the focus): the open legend folds with it.
+func TestOpenLegendFoldsOnAModeChangeFromANonKeyMessage(t *testing.T) {
+	m := dragBoard(t, dragCard("a"))
+	before := m.CurrentMode()
+	m, _ = model.Update(m, model.ToggleLegendMsg{})
+	moved, _ := model.Update(m, model.FocusColumnMsg{Column: model.ColumnCollections})
+	if moved.CurrentMode() == before {
+		t.Fatalf("FocusColumnMsg left the mode at %q: the case does not change mode", before)
+	}
+	if !moved.LegendFolded() {
+		t.Error("a mode change from a non-key message left the legend open")
+	}
+	same, _ := model.Update(m, model.PaneRowsMsg{Rows: 40})
+	if same.LegendFolded() {
+		t.Error("a message that keeps the mode folded the legend")
+	}
+}
+
+// Esc closes a Board card's menu and does nothing else; the open legend folds with it, as with every key.
+func TestEscThatClosesACardMenuFoldsTheOpenLegend(t *testing.T) {
+	m := dragBoard(t, dragCard("a"))
+	m, _ = model.Update(m, model.CardMenuMsg{UID: m.SelectedUID, Open: true})
+	if _, ok := m.CardMenu(); !ok {
+		t.Fatal("the card menu did not open")
+	}
+	m, _ = model.Update(m, model.ToggleLegendMsg{})
+	m, _ = model.Update(m, model.KeyMsg{Chord: "escape"})
+	if _, ok := m.CardMenu(); ok {
+		t.Error("Esc left the card menu open")
+	}
+	if !m.LegendFolded() {
+		t.Error("the Esc that closed the card menu left the legend open")
+	}
+}
+
+// While a popup card, a select inside it or the Menu is open the legend shows its clickable hints, at any width, and folds again
+// once the layer closes.
+func TestLegendShowsWhileALayerIsOpenAndFoldsWhenItCloses(t *testing.T) {
+	for _, cols := range []int{model.MinCols, 160} {
+		for name, layer := range map[string]struct {
+			open  func(model.Model) model.Model
+			close string
+		}{
+			"card":   {func(m model.Model) model.Model { return cardKeys(m, "f") }, "escape"},
+			"menu":   {func(m model.Model) model.Model { return cardKeys(m, "escape") }, "escape"},
+			"select": {func(m model.Model) model.Model {
+				m = cardKeys(m, "f")
+				m, _ = model.Update(m, model.FocusFieldMsg{Field: model.FilterProject})
+				m, _ = model.Update(m, model.DropdownToggleMsg{Field: model.FilterProject, Open: true})
+				if !m.Dropdown.Open {
+					t.Fatal("the select did not open")
+				}
+				return m
+			}, "escape"},
+		} {
+			m, _ := model.Update(dragBoard(t, dragCard("a")), model.ResizeMsg{Cols: cols})
+			if !m.LegendFolded() {
+				t.Fatalf("%s at %d columns: legend starts open", name, cols)
+			}
+			m = layer.open(m)
+			if m.TopCard() == model.NoCard {
+				t.Fatalf("%s at %d columns: no layer open", name, cols)
+			}
+			if m.LegendFolded() {
+				t.Errorf("%s at %d columns: the layer's legend is folded", name, cols)
+			}
+			for m.TopCard() != model.NoCard {
+				m, _ = model.Update(m, model.KeyMsg{Chord: layer.close})
+			}
+			if !m.LegendFolded() {
+				t.Errorf("%s at %d columns: the legend stays open after the layer closed", name, cols)
+			}
+		}
 	}
 }

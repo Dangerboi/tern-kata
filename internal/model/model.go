@@ -264,7 +264,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	}
 	var taken bool
 	if m, taken = closeCardMenu(m, msg); taken {
-		return m, nil
+		return foldLegend(msg, m), nil
 	}
 	if _, ok := msg.(KeyMsg); ok {
 		m = m.clearNotice()

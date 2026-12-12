@@ -6,9 +6,10 @@ type ToggleLegendMsg struct{}
 func (ToggleLegendMsg) msg() {}
 
 // LegendFolded reports whether the key legend shows only the counter, esc and the keys chip, at every width, until a tap on the
-// chip opens the full grid.
+// chip opens the full grid. While a popup card (a select is inside one) or the Menu is open the legend is never folded: its clickable hints
+// are that layer's, and it folds again once the layer closes.
 func (m Model) LegendFolded() bool {
-	return !m.LegendOpen
+	return !m.LegendOpen && m.TopCard() == NoCard
 }
 
 func toggleLegend(m Model) Model {

@@ -555,12 +555,15 @@ func TestFooterAndHelpSheetListTheBoardKeys(t *testing.T) {
 	}
 }
 
+// footerModeRole is the footer's role naming its mode, which is not text the user reads.
+var footerModeRole = regexp.MustCompile(`"role":"` + view.FooterModeRolePrefix + `[^"]*",?`)
+
 func footerText(t *testing.T, s driver.State) string {
 	t.Helper()
 	footer := ""
 	for _, n := range wireNodes(t, view.Render(s.Model, now)) {
 		if n.ID == "dock.hints" || strings.HasPrefix(n.ID, "dock.hints.") {
-			footer += wireText(n)
+			footer += footerModeRole.ReplaceAllString(wireText(n), "")
 		}
 	}
 	return footer

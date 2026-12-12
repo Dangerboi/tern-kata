@@ -75,9 +75,9 @@ expect_tree "$(oc_card dates)" '.ok and .count == 0'
 ctl key O
 expect_tree "$(oc_card recurrence.frequency)" '.ok and .count == 1'
 ctl click "$(oc_card recurrence.frequency.control) .sf-select-btn"
-expect_tree "[data-id^='dock.hints.grid.'][data-id\$='.escape']" '.ok and (.nodes[0].text | contains("close choices"))'
+expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("pick choice"))'
 oc_press recurrence
-expect_tree "[data-id^='dock.hints.grid.'][data-id\$='.escape']" '.ok and ([.nodes[].text | contains("close choices")] | any | not)'
+expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("pick choice") | not)'
 expect_tree "$(oc_card recurrence)" '.ok and .count == 1'
 oc_press recurrence
 expect_tree "$(oc_card recurrence)" '.ok and .count == 0'

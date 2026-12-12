@@ -30,6 +30,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The key legend at the bottom of the kata Pane folds to one line at every width: Esc, a **keys** chip and the position counter.
   - Resting the pointer on the chip lists the keys of the current screen; clicking it unfolds the full legend, which folds again once a key runs or the screen changes.
+  - While a popup card, a select or the Menu is open the legend shows that layer's keys, and folds again when it closes.
   - `?` still opens the full help sheet.
 
 #### Command line
@@ -43,7 +44,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Issues and Pages
 
 - On the Issues list the Children, Owner and Updated headers sit over their columns, and Updated no longer shows as `…` when its column fits; `open` status and Owner cells are upright in the normal text colour.
-- A flagged row on the Issues list (needs human, stuck, or a date or Agent badge) keeps as much of its title as the row has room for, instead of a few characters beside an empty gap.
+- A flagged row on the Issues list (needs human, stuck, or a date or Agent badge) keeps as much of its title as the row has room for, instead of a few characters beside an empty gap; on a narrow Pane the Agent badge gives way after the title, and the attention word stays.
 - The Issue detail leaves space between the facts panel and the body, and room below the end of its content.
 
 #### Jobs and worker

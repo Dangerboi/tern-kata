@@ -281,24 +281,30 @@ expect_legend() {
   printf 'Native tree assertion failed: %s\n' "$2" >&2
   return 1
 }
-# The mode the footer hints show the keys are in: collections, detail, list or other. The Menu is the footer of only move, open
-# and back (no "new"): Board, Config and Attention footers also say " open" but carry other words.
+# The mode the footer's keys are in: collections, detail, list or other, read from the footer's role (tern-kata.keys.<mode>), so
+# it takes no click on the keys chip: the last click before an Esc stays the one under test.
 hint_mode() {
-  legend_open
-  ctl tree "[data-id='dock.hints']" | jq -r '.nodes[0].text | if contains("J/K row") then "detail" elif contains("layout") or contains("expand") then "list" elif contains(" move") and contains(" open") and contains(" back") and (contains(" new") | not) then "collections" else "other" end'
+  local mode
+  for mode in collections detail list; do
+    if ctl tree "[data-id='dock.hints'][data-role~='tern-kata.keys.$mode']" | jq -e '.count == 1' >/dev/null; then
+      echo "$mode"
+      return 0
+    fi
+  done
+  echo other
 }
 hint_in_mode() { [[ $(hint_mode) == "$1" ]]; }
 hint_expect_mode() {
   wait_for -i 0.02 hint_in_mode "$1" || { printf 'Expected keys in %s, found %s\n' "$1" "$(hint_mode)" >&2; return 1; }
 }
 # pick_option <field data-id> <nth>: picks a popup card's select option with clicks, each acknowledged by the Pane before the
-# next: the button click, until the footer's Esc reads "close choices" (the Pane has the menu open; the folded footer shows only Esc, and a click on its keys chip would close the menu), then the option click, until it
+# next: the button click, until the footer offers "pick choice" (the Pane has the menu open; a card's footer shows its hints unfolded), then the option click, until it
 # no longer does. A step then reads the Pane's state, not only Tern's, before its next click.
 pick_option() {
   ctl click "[data-id='$1.control'] .sf-select-btn"
-  expect_tree "[data-id^='dock.hints.grid.'][data-id\$='.escape']" '.ok and .count == 1 and (.nodes[0].text | contains("close choices"))'
+  expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("pick choice"))'
   ctl click "[data-id='$1.control'] .sf-select-opt:nth-child($2)"
-  expect_tree "[data-id^='dock.hints.grid.'][data-id\$='.escape']" '.ok and ([.nodes[].text | contains("close choices")] | any | not)'
+  expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("pick choice") | not)'
 }
 quit_app() {
   ctl key q

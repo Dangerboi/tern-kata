@@ -702,6 +702,10 @@ func keysCard(hints []footerHint) ui.Hovercard {
 	return ui.Hovercard{Element: ui.Row{Common: ui.Common{Key: "keys"}, Gap: ui.GapMD, Wrap: true, Children: cells}}
 }
 
+// FooterModeRolePrefix starts the footer's role naming the mode its keys are in (tern-kata.keys.list), so the smoke steps read the
+// mode while the legend is folded, without a click on the keys chip.
+const FooterModeRolePrefix = "tern-kata.keys."
+
 func footer(m model.Model) tern.Element {
 	hints, position := footerHints(m)
 	shown := hints
@@ -718,7 +722,7 @@ func footer(m model.Model) tern.Element {
 	if position != "" {
 		row = append(row, ui.Text{Common: ui.Common{Key: "position", Shrink: new(float64), Tone: ui.ToneMuted}, Spans: []ui.Span{{T: position, S: "muted"}}, Wrap: ui.WrapNone})
 	}
-	return ui.Nodes(ui.Row{Common: ui.Common{Key: "hints"}, Gap: ui.GapMD, Align: ui.AlignStart, Children: row})
+	return ui.Nodes(ui.Row{Common: ui.Common{Key: "hints", Role: FooterModeRolePrefix + string(m.CurrentMode())}, Gap: ui.GapMD, Align: ui.AlignStart, Children: row})
 }
 
 // headerRow labels the Issue rows. It is an Item like the rows, so its cells sit

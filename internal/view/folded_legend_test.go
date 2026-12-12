@@ -39,8 +39,9 @@ func TestFoldedLegendIsOneLineOfCounterEscAndKeysChipAtEveryWidth(t *testing.T) 
 		for name, m := range legendModes(t) {
 			m = apply(m, model.ResizeMsg{Cols: cols})
 			hints, _, nodes := legendOf(t, m)
-			if len(hints) > 1 {
-				t.Errorf("%s at %d: folded legend holds %q", name, cols, hints)
+			// A popup card is a layer: its legend is unfolded without a tap, and folds again when the card closes.
+			if layer := name == "card"; layer != (len(hints) > 1) {
+				t.Errorf("%s at %d: legend holds %q, want %s", name, cols, hints, map[bool]string{true: "the card's hints", false: "only Esc"}[layer])
 			}
 			if _, ok := nodes["dock.hints.position"]; !ok {
 				t.Errorf("%s at %d: no counter", name, cols)
