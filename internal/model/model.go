@@ -152,6 +152,8 @@ type Model struct {
 	// goneAgentClears says, by block, how far the clear of an exited agent's Agent address and record has got: asked, or done (kept
 	// while the agent is mapped or gone). A failed clear is dropped, so the next sweep asks again.
 	goneAgentClears map[string]goneAgentClear
+	// uidAsked says a ReadDaemonUID is out: the Pane could not read its daemon's uid when it connected, and asks again at an agents refresh.
+	uidAsked bool
 	// notSent names the actions a daemon switch refused that have no card to show it (see refused); the switch's Notice names them.
 	notSent []string
 	// lateNotSent names the actions whose refusal arrived after the switch was stepped; switchNotice is that switch's Notice, which
@@ -276,6 +278,13 @@ func updateStep(m Model, msg Msg) (Model, []Cmd) {
 	m = m.federationAnswered(msg)
 	if a, ok := lateOutcome(m, msg); ok {
 		return m.late(a), nil
+	}
+	if cleared, ok := msg.(AgentAddressCleared); ok && cleared.Connection != m.Connection && (cleared.NotSent || cleared.Err != nil) {
+		// A clear of an old connection that did not land: its mark goes, so the sweep asks again on the daemon the agent lives on.
+		clears := m.clonedGoneAgentClears()
+		delete(clears, cleared.Block)
+		m.goneAgentClears = clears
+		return m, nil
 	}
 	if staleConnection(m, msg) {
 		return m, nil
@@ -402,6 +411,8 @@ func staleConnection(m Model, msg Msg) bool {
 	case TeamsDriven:
 		return msg.Connection != m.Connection
 	case AgentsReconciled:
+		return msg.Connection != m.Connection
+	case DaemonUIDRead:
 		return msg.Connection != m.Connection
 	case AgentAddressCleared:
 		return msg.Connection != m.Connection
@@ -652,6 +663,10 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case AgentHandedOff:
 		m = agentHandedOff(m, msg)
 	case AgentsReconciled:
+		return agentsReconciled(m, msg)
+	case DaemonUIDRead:
+		return daemonUIDRead(m, msg)
+	case AgentClearsHeld:
 		return m, nil
 	case AgentIssueRead:
 		return agentIssueRead(m, msg)

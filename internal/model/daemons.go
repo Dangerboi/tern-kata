@@ -199,6 +199,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m.agentWrites, m.agentSender = nil, ""
 	// A drive out on the old daemon is answered as an older connection's and dropped: it no longer holds the next drive back.
 	m.teamDrive = teamDriveState{}
+	m.uidAsked = false
 	// A failed exit raise is for an Issue of the old daemon; its statuses are gone, so no retry may go to the new one.
 	m.AgentAttention = slices.Clone(m.AgentAttention)
 	for i := range m.AgentAttention {
@@ -217,7 +218,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	account := askAccount(&m)
 	// The agents the Pane started on the daemon it is back on get their records and their waiting removals; the ones of the daemon it
 	// left wait for the next switch to them.
-	return m, []Cmd{LoadProject{Workspace: m.Workspace, Switched: true, Connection: m.Connection}, ReconcileAgents{Connection: m.Connection, Workspace: m.Workspace}, account}
+	return m, []Cmd{LoadProject{Workspace: m.Workspace, Switched: true, Connection: m.Connection}, ReconcileAgents{Connection: m.Connection, Workspace: m.Workspace, PaneBlock: m.PaneBlock}, account}
 }
 
 func moveDaemon(m Model, action Action) Model {

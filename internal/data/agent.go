@@ -109,9 +109,13 @@ func hiddenSession(l ternListing) (exists bool, blocks []string) {
 
 type agentsDoc struct {
 	Agents []model.AgentEntry `json:"agents"`
-	// Pending are the record removals, and HandOffs the hand-offs, that wait for the daemon their agents were started on.
+	// Pending are the record removals, HandOffs the hand-offs, Exits the agents that went (their exit requests are due), Clears the
+	// clears of raised requests and Branches the work.branch writes, that wait for the daemon they belong to.
 	Pending  []model.PendingRemoval `json:"pending_removals,omitempty"`
 	HandOffs []model.PendingHandOff `json:"pending_handoffs,omitempty"`
+	Exits    []model.AgentEntry     `json:"pending_exits,omitempty"`
+	Clears   []model.PendingClear   `json:"pending_clears,omitempty"`
+	Branches []model.PendingBranch  `json:"pending_branches,omitempty"`
 	// Extra keeps the fields of the document this binary does not know, so a rewrite does not lose what a newer Pane wrote.
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -189,6 +193,7 @@ func updateAgentsDoc(path string, change func(*agentsDoc)) (agentsDoc, error) {
 			return agentsDoc{}, err
 		}
 		current.Agents, current.Pending, current.HandOffs = slices.Clone(current.Agents), slices.Clone(current.Pending), slices.Clone(current.HandOffs)
+		current.Exits, current.Clears, current.Branches = slices.Clone(current.Exits), slices.Clone(current.Clears), slices.Clone(current.Branches)
 		change(&current)
 		next = current
 		return current, nil
@@ -310,29 +315,31 @@ func (g *Gateway) pruneAgents(ctx context.Context, cmd model.PruneAgents) model.
 	}
 	forks := g.forkFilesNow()
 	agents, live, askErr, err := g.reconcileAgents(ctx, file, cmd.PaneBlock, true, func(string) bool { return true })
+	var exited []model.AgentEntry
 	if askErr == nil && err == nil {
-		g.syncAgentRecordsAtStart(ctx, cmd.Workspace, file)
+		exited = g.syncAgentRecordsAtStart(ctx, cmd.Workspace, cmd.PaneBlock, file)
 		g.retireForkFiles(ctx, forks, live)
 	}
-	return model.AgentsPruned{Seq: cmd.Seq, Agents: agents, Err: cmp.Or(askErr, err)}
+	return model.AgentsPruned{Seq: cmd.Seq, Agents: agents, Exited: exited, Err: cmp.Or(askErr, err)}
 }
 
 // syncAgentRecordsAtStart reconciles the Pane's records with the agents that remain (syncAgentRecords). Only a read of the blocks
 // that succeeded gets here: an entry whose block is gone for good must not be published. A failure waits for the next start.
-func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, file string) {
+func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, paneBlock, file string) []model.AgentEntry {
 	dirs, err := g.workerDirs()
 	if err != nil || dirs.State == "" {
-		return
+		return nil
 	}
 	// One connection for all of it: the uid read on it is the daemon every write below goes to, or is refused.
 	ctx = g.pinned(ctx)
 	uid, _, err := g.daemonOf(ctx, workspace)
 	if err != nil {
-		return
+		return nil
 	}
 	// What is held for this daemon runs first, so the sync finds the records the removals leave.
-	_ = g.runPending(ctx, workspace, uid)
+	exited, _ := g.runPending(ctx, workspace, uid, paneBlock)
 	_ = g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
+	return exited
 }
 
 // forkFilesNow lists, by full path, the fork copies (forkFilePrefix) that exist now. A prune reads it before it asks Tern which
@@ -607,10 +614,15 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		started.Entry = published
 	}
 	// The branch is recorded after the record is published: a start refused for a switch has then written nothing to roll back, and one
-	// refused here is the agent's own daemon's, which stays correct, so it is a note.
+	// refused here is the agent's own daemon's, which stays correct: the branch is kept for that daemon.
 	if wt != nil && wt.Branch != cmd.WorkBranch {
 		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
-			notes = append(notes, "cannot record its branch: "+err.Error())
+			// A branch the agent's daemon did not take is kept for it and written when the Pane is next on it; an agent that has no
+			// daemon to keep it for says so.
+			held := daemonUID != "" && g.holdBranch(model.PendingBranch{DaemonUID: daemonUID, DaemonName: daemonName, ProjectID: cmd.ProjectID, IssueUID: cmd.IssueUID, Actor: cmd.Actor, Branch: wt.Branch}) == nil
+			if !held {
+				notes = append(notes, "cannot record its branch: "+err.Error())
+			}
 		}
 	}
 	if entry.Background {
@@ -936,13 +948,15 @@ func (g *Gateway) stopAgent(ctx context.Context, cmd model.StopAgent) model.Agen
 	if err != nil {
 		return model.AgentStopped{Block: cmd.Block, Err: err}
 	}
-	// What a stop hands the Issue to a person with is written on the agent's own daemon: for another's it is kept until the Pane is there.
-	if daemon := g.currentDaemonUID(ctx); stopped.OnOtherDaemon(daemon) && stopped.ProjectID != 0 && stopped.IssueUID != "" {
-		if err := g.holdHandOff(model.PendingHandOff{DaemonUID: stopped.DaemonUID, DaemonName: stopped.DaemonName, ProjectID: stopped.ProjectID, IssueUID: stopped.IssueUID, Block: stopped.Block, Actor: stopped.Actor}); err != nil {
-			return model.AgentStopped{Block: cmd.Block, Agents: agents, Err: fmt.Errorf("the agent stopped but its hand-off to a person could not be kept for its daemon: %w", err)}
+	// The Pane decides, from its own view of the daemons, whether the hand-off is written now or kept for the agent's daemon; the
+	// Gateway keeps it exactly when asked to, so the two never both write it or both leave it.
+	if cmd.HoldHandOff && stopped.DaemonUID != "" && stopped.ProjectID != 0 && stopped.IssueUID != "" {
+		if err := g.holdHandOff(model.PendingHandOff{DaemonUID: stopped.DaemonUID, DaemonName: stopped.DaemonName, ProjectID: stopped.ProjectID, IssueUID: stopped.IssueUID,
+			Block: stopped.Block, Actor: stopped.Actor, StoppedAt: g.now().UTC()}); err != nil {
+			return model.AgentStopped{Block: cmd.Block, Agents: agents, HoldHandOff: true, Err: fmt.Errorf("the agent stopped but its hand-off to a person could not be kept for its daemon: %w", err)}
 		}
 	}
-	return model.AgentStopped{Block: cmd.Block, Agents: agents}
+	return model.AgentStopped{Block: cmd.Block, Agents: agents, HoldHandOff: cmd.HoldHandOff}
 }
 
 // PaneTitle is the title that identifies a kata Pane to the window half (window.luau); the Pane writes it at startup.

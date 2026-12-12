@@ -106,75 +106,229 @@ func (g *Gateway) holdHandOff(h model.PendingHandOff) error {
 	return err
 }
 
-// runPending runs what the daemon with instance uid is owed: for each removal held for it, what is left at the agent's Agent address
-// and then the record; for each held hand-off, the Issue read and, when it is open, handed to a person as a stop does. What landed is
-// dropped from the lists; a failed one, an Issue that cannot be read included, stays for the next time.
-func (g *Gateway) runPending(ctx context.Context, workspace, uid string) error {
-	if uid == "" {
+// pendingWork is what agents.json holds for one daemon.
+type pendingWork struct {
+	removals []model.PendingRemoval
+	handOffs []model.PendingHandOff
+	exits    []model.AgentEntry
+	clears   []model.PendingClear
+	branches []model.PendingBranch
+}
+
+func (w pendingWork) empty() bool {
+	return len(w.removals)+len(w.handOffs)+len(w.exits)+len(w.clears)+len(w.branches) == 0
+}
+
+// claimPending takes what is held for the daemon with instance uid out of agents.json, under the file's guard, so that only one Pane
+// runs each item: what a Pane has taken, another does not see. own says which exits this Pane takes (those of agents it, or a Pane that
+// is gone, started); the rest stay.
+func (g *Gateway) claimPending(file, uid string, own func(model.AgentEntry) bool) (pendingWork, error) {
+	var w pendingWork
+	_, err := updateAgentsDoc(file, func(d *agentsDoc) {
+		w = pendingWork{}
+		d.Pending = slices.DeleteFunc(d.Pending, func(p model.PendingRemoval) bool {
+			if p.DaemonUID == uid {
+				w.removals = append(w.removals, p)
+			}
+			return p.DaemonUID == uid
+		})
+		d.HandOffs = slices.DeleteFunc(d.HandOffs, func(p model.PendingHandOff) bool {
+			if p.DaemonUID == uid {
+				w.handOffs = append(w.handOffs, p)
+			}
+			return p.DaemonUID == uid
+		})
+		d.Exits = slices.DeleteFunc(d.Exits, func(e model.AgentEntry) bool {
+			if e.DaemonUID == uid && own(e) {
+				w.exits = append(w.exits, e)
+				return true
+			}
+			return false
+		})
+		d.Clears = slices.DeleteFunc(d.Clears, func(p model.PendingClear) bool {
+			if p.DaemonUID == uid {
+				w.clears = append(w.clears, p)
+			}
+			return p.DaemonUID == uid
+		})
+		d.Branches = slices.DeleteFunc(d.Branches, func(p model.PendingBranch) bool {
+			if p.DaemonUID == uid {
+				w.branches = append(w.branches, p)
+			}
+			return p.DaemonUID == uid
+		})
+	})
+	return w, err
+}
+
+// putBackPending returns what failed to the lists, once per key.
+func (g *Gateway) putBackPending(file string, w pendingWork) error {
+	if w.empty() {
+		return nil
+	}
+	_, err := updateAgentsDoc(file, func(d *agentsDoc) {
+		for _, p := range w.removals {
+			if !slices.ContainsFunc(d.Pending, func(q model.PendingRemoval) bool { return sameRemoval(p, q) }) {
+				d.Pending = append(d.Pending, p)
+			}
+		}
+		for _, p := range w.handOffs {
+			if !slices.ContainsFunc(d.HandOffs, func(q model.PendingHandOff) bool { return sameHandOff(p, q) }) {
+				d.HandOffs = append(d.HandOffs, p)
+			}
+		}
+		for _, p := range w.clears {
+			if !slices.ContainsFunc(d.Clears, func(q model.PendingClear) bool { return q.DaemonUID == p.DaemonUID && q.IssueUID == p.IssueUID }) {
+				d.Clears = append(d.Clears, p)
+			}
+		}
+		for _, p := range w.branches {
+			if !slices.ContainsFunc(d.Branches, func(q model.PendingBranch) bool { return q.DaemonUID == p.DaemonUID && q.IssueUID == p.IssueUID }) {
+				d.Branches = append(d.Branches, p)
+			}
+		}
+	})
+	return err
+}
+
+// holdAgentClears keeps the clears a quitting Pane could not send for the daemons they belong to.
+func (g *Gateway) holdAgentClears(_ context.Context, cmd model.HoldAgentClears) model.Msg {
+	file, err := g.agentsFile()
+	if err != nil {
+		return model.AgentClearsHeld{Err: err}
+	}
+	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
+		for _, p := range cmd.Clears {
+			if i := slices.IndexFunc(d.Clears, func(q model.PendingClear) bool { return q.DaemonUID == p.DaemonUID && q.IssueUID == p.IssueUID }); i >= 0 {
+				d.Clears[i] = p
+			} else {
+				d.Clears = append(d.Clears, p)
+			}
+		}
+	})
+	return model.AgentClearsHeld{Err: err}
+}
+
+// holdBranch keeps the work.branch of an Issue an agent's start could not record, for the agent's daemon.
+func (g *Gateway) holdBranch(b model.PendingBranch) error {
+	file, err := g.agentsFile()
+	if err != nil {
+		return err
+	}
+	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
+		if i := slices.IndexFunc(d.Branches, func(q model.PendingBranch) bool { return q.DaemonUID == b.DaemonUID && q.IssueUID == b.IssueUID }); i >= 0 {
+			d.Branches[i] = b
+		} else {
+			d.Branches = append(d.Branches, b)
+		}
+	})
+	return err
+}
+
+// holdExits keeps the entries of agents that went for the daemons they were started on: their exit requests are due when the Pane is
+// on it again, also after a restart.
+func (g *Gateway) holdExits(exits []model.AgentEntry) error {
+	if len(exits) == 0 {
 		return nil
 	}
 	file, err := g.agentsFile()
 	if err != nil {
 		return err
 	}
-	removals, handOffs, err := ReadPending(file)
-	if err != nil {
-		return err
+	_, err = updateAgentsDoc(file, func(d *agentsDoc) {
+		for _, e := range exits {
+			if !slices.ContainsFunc(d.Exits, func(q model.AgentEntry) bool { return q.DaemonUID == e.DaemonUID && q.Block == e.Block }) {
+				d.Exits = append(d.Exits, e)
+			}
+		}
+	})
+	return err
+}
+
+// runPending runs what the daemon with instance uid is owed, each item taken out of agents.json first (claimPending) so another Pane
+// does not run it too, and put back when it fails: for each removal, what is left at the agent's Agent address and then the record;
+// for each hand-off, the Issue read and, when it is open and no agent started on it since the stop runs there, handed to a person;
+// each held clear of a raised request, and each work.branch. The exits held for it are returned for the Pane to raise. An item the
+// daemon answers is gone (a 404) is dropped; any other failure puts it back for the next time. paneBlock and live say which Panes'
+// exits this one takes: its own, and those of Panes that are no longer live.
+func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock string) (exited []model.AgentEntry, err error) {
+	if uid == "" {
+		return nil, nil
 	}
-	removals = slices.DeleteFunc(removals, func(p model.PendingRemoval) bool { return p.DaemonUID != uid })
-	handOffs = slices.DeleteFunc(handOffs, func(p model.PendingHandOff) bool { return p.DaemonUID != uid })
-	if len(removals) == 0 && len(handOffs) == 0 {
-		return nil
+	file, err := g.agentsFile()
+	if err != nil {
+		return nil, err
+	}
+	live, _, liveErr := g.liveBlocks(ctx, false)
+	own := func(e model.AgentEntry) bool {
+		return paneBlock != "" && e.PaneBlock == paneBlock || liveErr == nil && !live[e.PaneBlock]
+	}
+	w, err := g.claimPending(file, uid, own)
+	if err != nil || w.empty() {
+		return nil, err
 	}
 	var errs []error
-	var removed []model.PendingRemoval
-	if len(removals) > 0 {
+	var failed pendingWork
+	if len(w.removals) > 0 {
 		hostID, err := g.thisHostID()
 		if err != nil {
-			return err
-		}
-		for _, p := range removals {
-			err := g.withDaemon(ctx, workspace, func(c *Client) error {
-				if p.Address != "" {
-					if err := c.ClearAgentAddress(ctx, model.ClearAgentAddress{ProjectID: p.ProjectID, UID: p.IssueUID, Actor: model.AgentAddressActor(p.Address), Address: p.Address}); err != nil {
-						return err
-					}
-				}
-				return c.removeHostRecord(ctx, p.ProjectID, p.IssueUID, hostID, p.Block)
-			})
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			removed = append(removed, p)
-		}
-	}
-	var handed []model.PendingHandOff
-	for _, h := range handOffs {
-		err := g.withDaemon(ctx, workspace, func(c *Client) error { return c.releaseHandOff(ctx, h) })
-		if err != nil {
 			errs = append(errs, err)
-			continue
+			failed.removals = w.removals
+		} else {
+			for _, p := range w.removals {
+				err := g.withDaemon(ctx, workspace, func(c *Client) error {
+					if p.Address != "" {
+						if err := c.ClearAgentAddress(ctx, model.ClearAgentAddress{ProjectID: p.ProjectID, UID: p.IssueUID, Actor: model.AgentAddressActor(p.Address), Address: p.Address}); err != nil {
+							return err
+						}
+					}
+					return c.removeHostRecord(ctx, p.ProjectID, p.IssueUID, hostID, p.Block)
+				})
+				if err != nil {
+					errs = append(errs, err)
+					failed.removals = append(failed.removals, p)
+				}
+			}
 		}
-		handed = append(handed, h)
 	}
-	if len(removed) > 0 || len(handed) > 0 {
-		_, err = updateAgentsDoc(file, func(d *agentsDoc) {
-			d.Pending = slices.DeleteFunc(d.Pending, func(p model.PendingRemoval) bool {
-				return slices.ContainsFunc(removed, func(r model.PendingRemoval) bool { return sameRemoval(p, r) })
-			})
-			d.HandOffs = slices.DeleteFunc(d.HandOffs, func(p model.PendingHandOff) bool {
-				return slices.ContainsFunc(handed, func(r model.PendingHandOff) bool { return sameHandOff(p, r) })
-			})
+	for _, h := range w.handOffs {
+		if err := g.withDaemon(ctx, workspace, func(c *Client) error { return g.releaseHandOff(ctx, c, file, h) }); err != nil {
+			errs = append(errs, err)
+			failed.handOffs = append(failed.handOffs, h)
+		}
+	}
+	for _, p := range w.clears {
+		err := g.withDaemon(ctx, workspace, func(c *Client) error {
+			return c.ClearAgentAttention(ctx, model.ClearAgentAttention{ProjectID: p.ProjectID, UID: p.IssueUID, Actor: p.Actor, From: p.From, Address: p.Address, Messages: p.Messages})
 		})
-		errs = append(errs, err)
+		if err != nil && client.StatusCode(err) != http.StatusNotFound {
+			errs = append(errs, err)
+			failed.clears = append(failed.clears, p)
+		}
 	}
-	return errors.Join(errs...)
+	for _, p := range w.branches {
+		err := g.withDaemon(ctx, workspace, func(c *Client) error {
+			return c.patchRecords(ctx, p.ProjectID, p.IssueUID, p.Actor, map[string]any{model.WorkBranchKey: p.Branch})
+		})
+		if err != nil && client.StatusCode(err) != http.StatusNotFound {
+			errs = append(errs, err)
+			failed.branches = append(failed.branches, p)
+		}
+	}
+	errs = append(errs, g.putBackPending(file, failed))
+	return w.exits, errors.Join(errs...)
 }
 
 // releaseHandOff hands the Issue of a stopped agent to a person, as a stop on its own daemon does: only an Issue that is open, with the
-// labels swapped when it holds ready-for-agent. An Issue kata no longer has needs nothing; one that cannot be read is an error.
-func (c *Client) releaseHandOff(ctx context.Context, h model.PendingHandOff) error {
+// labels swapped when it holds ready-for-agent. It is dropped (nil) when it is stale: an agent started on the Issue since the stop (agents.json
+// holds an entry that began after StoppedAt) or one whose Agent record is on the Issue (the stopped agent's own is not counted) works on it
+// again. An Issue kata no longer has needs nothing; one that cannot be read is an error.
+func (g *Gateway) releaseHandOff(ctx context.Context, c *Client, file string, h model.PendingHandOff) error {
+	if entries, err := ReadAgents(file); err == nil && slices.ContainsFunc(entries, func(e model.AgentEntry) bool {
+		return e.IssueUID == h.IssueUID && e.Block != h.Block && e.StartedAt.After(h.StoppedAt)
+	}) {
+		return nil
+	}
 	shown, err := c.showIssue(ctx, h.ProjectID, h.IssueUID)
 	if client.StatusCode(err) == http.StatusNotFound {
 		return nil
@@ -184,6 +338,16 @@ func (c *Client) releaseHandOff(ctx context.Context, h model.PendingHandOff) err
 	}
 	if shown.Issue.Status != "open" {
 		return nil
+	}
+	records, _, err := c.readIssueRecords(ctx, h.ProjectID, h.IssueUID)
+	if err != nil {
+		return err
+	}
+	hostID, _ := g.thisHostID()
+	for key := range records {
+		if host, block, ok := model.ParseAgentRecordKey(key); ok && !(host == hostID && block == h.Block) {
+			return nil
+		}
 	}
 	return c.HandOffAgent(ctx, model.HandOffAgent{ProjectID: h.ProjectID, UID: h.IssueUID, Actor: h.Actor, Message: model.AgentStopHandOffMessage,
 		SwapLabels: slices.Contains(shown.Issue.Labels, "ready-for-agent")})
@@ -200,18 +364,19 @@ func (g *Gateway) reconcileAgentsOnSwitch(ctx context.Context, cmd model.Reconci
 	if uid == "" {
 		return model.AgentsReconciled{}
 	}
-	errs := []error{g.runPending(ctx, cmd.Workspace, uid)}
+	exited, perr := g.runPending(ctx, cmd.Workspace, uid, cmd.PaneBlock)
+	errs := []error{perr}
 	dirs, derr := g.workerDirs()
 	file, ferr := g.agentsFile()
 	if derr != nil || dirs.State == "" || ferr != nil {
-		return model.AgentsReconciled{Err: errors.Join(append(errs, derr, ferr)...)}
+		return model.AgentsReconciled{Exited: exited, Err: errors.Join(append(errs, derr, ferr)...)}
 	}
 	live, _, lerr := g.liveBlocks(ctx, true)
 	if lerr != nil {
-		return model.AgentsReconciled{Err: errors.Join(append(errs, lerr)...)}
+		return model.AgentsReconciled{Exited: exited, Err: errors.Join(append(errs, lerr)...)}
 	}
 	errs = append(errs, g.syncAgentRecords(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, live))
-	return model.AgentsReconciled{Err: errors.Join(errs...)}
+	return model.AgentsReconciled{Exited: exited, Err: errors.Join(errs...)}
 }
 
 // ReadPendingWrites is what agents.json holds for daemons the Pane was not on when it was due, for `tern-kata agents`.

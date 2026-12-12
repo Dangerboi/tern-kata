@@ -43,6 +43,8 @@ type Client struct {
 	// instanceFailedAt is when the last instance read failed (zero when none did since the last answer): another read waits for
 	// instanceRetryAfter, so a stream of callers does not each send one to a daemon that does not answer it.
 	instanceFailedAt time.Time
+	// instanceReadFailed says describe's read failed and instanceUID has not yet dated it.
+	instanceReadFailed bool
 	// titles caches the titles of Issues read for a list that names them, by Issue UID: a detail's Links and a page of Runs (see issueTitles).
 	titles sync.Map
 }

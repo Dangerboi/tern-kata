@@ -15,7 +15,7 @@ func onDaemon(current string) model.Model {
 	for i := range m.AgentMapping {
 		m.AgentMapping[i].DaemonUID, m.AgentMapping[i].DaemonName = "uidA", "home"
 	}
-	m.Daemon = model.Daemon{Name: "away", UID: current}
+	m.Daemon = model.Daemon{Name: "away", Kind: model.DaemonRemote, UID: current}
 	return m
 }
 
@@ -78,7 +78,7 @@ func TestStoppingAnAgentOfAnotherDaemonWritesNoHandOffToTheCurrentOne(t *testing
 		}
 		m.Daemon.UID = current
 		rest := slices.Delete(slices.Clone(m.AgentMapping), 0, 1)
-		m, cmds := model.Update(m, model.AgentStopped{Block: "11", Agents: rest})
+		m, cmds := model.Update(m, model.AgentStopped{Block: "11", Agents: rest, HoldHandOff: true})
 		if got := slices.DeleteFunc(slices.Clone(cmds), func(c model.Cmd) bool { return !isConnectionWrite(c) }); len(got) != 0 {
 			t.Fatalf("uid %q: the stop wrote %v for an agent of A", current, got)
 		}
@@ -166,7 +166,7 @@ func TestAClearNotSentIsAskedAgain(t *testing.T) {
 func TestASwitchReconcilesTheAgentRecordsOfTheNewDaemon(t *testing.T) {
 	m, ask := switchDaemon(t, onDaemon("uidA"))
 	_, cmds := model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other", Daemon: model.Daemon{Name: "other", UID: "uidB"}})
-	want := model.ReconcileAgents{Connection: m.Connection + 1, Workspace: m.Workspace}
+	want := model.ReconcileAgents{Connection: m.Connection + 1, Workspace: m.Workspace, PaneBlock: m.PaneBlock}
 	if !hasCmd(cmds, want) {
 		t.Fatalf("cmds %v, want %v", cmds, want)
 	}
@@ -221,5 +221,146 @@ func TestAnUnnamedDaemonReadsAsTheUnnamedDefaultDaemon(t *testing.T) {
 	}
 	if got := (model.Team{DaemonUID: "uidA", DaemonName: "home"}).WaitsLine(); got != "waits for daemon home" {
 		t.Errorf("named team line %q", got)
+	}
+}
+
+func refreshed(m model.Model) (model.Model, []model.Cmd) {
+	return model.Update(m, model.AgentsRefreshed{Agents: m.AgentMapping})
+}
+
+func readsUID(cmds []model.Cmd) []model.ReadDaemonUID {
+	var got []model.ReadDaemonUID
+	for _, c := range cmds {
+		if r, ok := c.(model.ReadDaemonUID); ok {
+			got = append(got, r)
+		}
+	}
+	return got
+}
+
+// While the Pane does not know its daemon's uid it asks at each refresh, one read at a time; the answer that carries a uid runs what was
+// held (the reconcile a switch runs) and the markers go from "not known yet" to the daemon.
+func TestAPaneThatDoesNotKnowItsDaemonAsksAgainAndHealsWhenItAnswers(t *testing.T) {
+	m := onDaemon("")
+	m, cmds := refreshed(m)
+	if got := readsUID(cmds); len(got) != 1 || got[0].Connection != m.Connection {
+		t.Fatalf("cmds %v, want one read of the daemon's uid", cmds)
+	}
+	if _, cmds = refreshed(m); len(readsUID(cmds)) != 0 {
+		t.Fatalf("a second read asked while one is out: %v", cmds)
+	}
+	entry := m.AgentMapping[0]
+	if got := m.AgentDaemonLine(entry); got != "daemon not known yet" {
+		t.Errorf("marker %q while the daemon is unknown", got)
+	}
+	m, cmds = model.Update(m, model.DaemonUIDRead{UID: "", Connection: m.Connection})
+	if len(cmds) != 0 {
+		t.Fatalf("an answer with no uid ran %v", cmds)
+	}
+	if _, cmds = refreshed(m); len(readsUID(cmds)) != 1 {
+		t.Fatalf("after a failed read the next refresh asked %v, want another read", cmds)
+	}
+	m, _ = refreshed(m)
+	m, cmds = model.Update(m, model.DaemonUIDRead{UID: "uidB", Connection: m.Connection})
+	if want := (model.ReconcileAgents{Connection: m.Connection, Workspace: m.Workspace, PaneBlock: m.PaneBlock}); !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want the reconcile %v", cmds, want)
+	}
+	if m.Daemon.UID != "uidB" || m.AgentDaemonLine(entry) != "on daemon home" {
+		t.Errorf("uid %q, marker %q after the read answered", m.Daemon.UID, m.AgentDaemonLine(entry))
+	}
+	if _, cmds = refreshed(m); len(readsUID(cmds)) != 0 {
+		t.Fatalf("a Pane that knows its daemon asked again: %v", cmds)
+	}
+}
+
+func TestADaemonUIDAnswerOfAnOlderConnectionChangesNothing(t *testing.T) {
+	m, _ := refreshed(onDaemon(""))
+	m, _ = model.Update(m, model.DaemonUIDRead{UID: "uidB", Connection: m.Connection + 1})
+	if m.Daemon.UID != "" {
+		t.Fatalf("uid %q from another connection's answer", m.Daemon.UID)
+	}
+}
+
+func TestTheMessageCardSaysItCannotTellYetWhileTheDaemonIsUnknown(t *testing.T) {
+	m := openCard("open", st("11", model.AgentWorking, ""))
+	m.AgentMapping[0].DaemonUID = "uidA"
+	if got := m.AgentCardUnavailable(model.AgentCardMessage); got != "cannot tell yet which daemon this Pane is on; try again in a moment" {
+		t.Errorf("refusal %q", got)
+	}
+}
+
+// The Pane decides whether a stop's hand-off is kept for the agent's daemon: the command says so, and the answer's echo decides whether the
+// Pane writes it. A stop the Pane took for its own daemon's is written by the Pane though the entry reads as another's by the time it
+// answers, and one it took for another's is never written by it.
+func TestTheStopHandOffIsDecidedByTheModelAndEchoed(t *testing.T) {
+	for _, c := range []struct {
+		current string
+		hold    bool
+	}{{"uidB", true}, {"uidA", false}, {"", true}} {
+		m := openCard("open", st("11", model.AgentWorking, ""))
+		m.AgentMapping[0].DaemonUID = "uidA"
+		m.Daemon.UID = c.current
+		m, _ = press(m, "x")
+		_, cmds := press(m, "y")
+		if want := []model.Cmd{model.StopAgent{Block: "11", HoldHandOff: c.hold}}; !slices.Equal(cmds, want) {
+			t.Errorf("uid %q: cmds %#v, want %#v", c.current, cmds, want)
+		}
+	}
+	m := openCard("open", st("11", model.AgentWorking, ""))
+	m.AgentMapping[0].DaemonUID = "uidA"
+	m.Daemon.UID = "uidB"
+	rest := slices.Delete(slices.Clone(m.AgentMapping), 0, 1)
+	// Asked as the current daemon's (the flag is off): the Pane writes the hand-off, however the entry reads now.
+	if _, cmds := model.Update(m, model.AgentStopped{Block: "11", Agents: rest, HoldHandOff: false}); !slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.HandOffAgent); return ok }) {
+		t.Errorf("a stop asked without the hold wrote no hand-off: %v", cmds)
+	}
+}
+
+// The agents that went while the Pane was on another daemon come back when it is on that daemon again, and their exit requests are
+// raised as for any exit.
+func TestExitsHeldForADaemonAreRaisedWhenTheyComeBack(t *testing.T) {
+	m := exitedPane("open")
+	m.Daemon.UID = "uidA"
+	gone := m.AgentMapping[0]
+	gone.DaemonUID = "uidA"
+	m, cmds := model.Update(m, model.AgentsReconciled{Exited: []model.AgentEntry{gone}, Connection: m.Connection})
+	if want := raise("u1", 3, "agent exited without closing kata-u1"); !hasCmd(cmds, want) {
+		t.Fatalf("cmds %v, want the exit request %v", cmds, want)
+	}
+}
+
+// Quitting on another daemon keeps the clears of the requests raised on the one the Pane left.
+func TestQuittingKeepsTheClearsOfRequestsRaisedOnAnotherDaemon(t *testing.T) {
+	m := attentionPane()
+	m.Daemon = model.Daemon{Name: "home", UID: "uidA"}
+	m, _ = relay(t, m, st("11", "waiting_input", "which table?"))
+	if held := m.QuitHeldClears(); len(held.Clears) != 0 {
+		t.Fatalf("on its own daemon the Pane kept %+v", held)
+	}
+	m.Daemon = model.Daemon{Name: "away", UID: "uidB"}
+	held := m.QuitHeldClears()
+	if len(held.Clears) != 1 || held.Clears[0].DaemonUID != "uidA" || held.Clears[0].DaemonName != "home" || held.Clears[0].IssueUID != "u1" || held.Clears[0].ProjectID != 3 ||
+		!slices.Contains(held.Clears[0].Messages, "which table?") {
+		t.Fatalf("held %+v, want the raised request's clear for daemon A", held)
+	}
+}
+
+// A clear of an exited agent's address that came back refused or failed from the connection the Pane left drops its mark, so the sweep
+// asks again, on the daemon the agent is on.
+func TestALateClearThatDidNotLandIsAskedAgain(t *testing.T) {
+	for name, answer := range map[string]model.AgentAddressCleared{
+		"refused": {UID: "u1", Block: "11", Err: errors.New("changed"), NotSent: true},
+		"failed":  {UID: "u1", Block: "11", Err: errors.New("down")},
+	} {
+		m, _ := relay(t, addressPane(), st("11", "working", ""))
+		m, _ = relay(t, m, st("11", "exited", ""))
+		old := m.Connection
+		m, ask := switchDaemon(t, m)
+		m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other"})
+		answer.Connection = old
+		m, _ = model.Update(m, answer)
+		if _, cmds := model.Update(m, model.StreamEvent{}); !slices.ContainsFunc(cmds, func(c model.Cmd) bool { _, ok := c.(model.ClearAgentAddress); return ok }) {
+			t.Errorf("%s: the sweep wrote %v, want the clear asked again", name, cmds)
+		}
 	}
 }

@@ -19,8 +19,9 @@ type RaisedAttention struct {
 	ProjectID int64
 	// DaemonUID is the instance uid of the daemon the request was raised on ("" when the Pane did not know it). Its clear goes only
 	// to that daemon: while the Pane is on another, the record is kept and the clear waits.
-	DaemonUID string
-	Message   string
+	DaemonUID  string
+	DaemonName string
+	Message    string
 	// Exited says the request is the one for an agent that exited leaving its Issue open. It lives with the Issue, not with the
 	// agent's entry in the mapping: pruning the entry leaves it, and only the Issue closing, another agent on the Issue waiting
 	// (its request replaces this one) or the Pane quitting clears it.
@@ -152,6 +153,32 @@ func (m Model) agentWaitingOn(uid string) bool {
 // did not read its daemon's uid, counts as the current daemon's.
 func (m Model) onOtherDaemon(e AgentEntry) bool { return e.OnOtherDaemon(m.Daemon.UID) }
 
+// DaemonUnknownWords is what a marker says while the Pane cannot tell which daemon it is on.
+const DaemonUnknownWords = "daemon not known yet"
+
+// AgentDaemonLine is the marker of an agent started on another daemon, or while the Pane's daemon is not known "daemon not known yet";
+// "" for an agent the Pane need not mark.
+func (m Model) AgentDaemonLine(e AgentEntry) string {
+	switch {
+	case !m.onOtherDaemon(e):
+		return ""
+	case m.Daemon.UID == "":
+		return DaemonUnknownWords
+	}
+	return e.OnDaemonLine()
+}
+
+// TeamWaitsLine is the line of a team that waits for its daemon, "" for a team the Pane need not mark.
+func (m Model) TeamWaitsLine(t Team) string {
+	switch {
+	case !t.OnOtherDaemon(m.Daemon.UID):
+		return ""
+	case m.Daemon.UID == "":
+		return "waits: " + DaemonUnknownWords
+	}
+	return t.WaitsLine()
+}
+
 // OnOtherDaemon is onOtherDaemon for the view: the agent runs on a daemon the Pane is not connected to.
 func (m Model) OnOtherDaemon(e AgentEntry) bool { return m.onOtherDaemon(e) }
 
@@ -244,7 +271,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 // putRaise records the request this Pane writes for an Issue, replacing its record, and queues the write; an Issue gets at most one
 // write per pass, the last.
 func putRaise(m Model, cmds []Cmd, uid string, project int64, teammate, address, message string, exited bool) (Model, []Cmd) {
-	raised := RaisedAttention{UID: uid, ProjectID: project, DaemonUID: m.Daemon.UID, Message: message, Exited: exited, Teammate: teammate}
+	raised := RaisedAttention{UID: uid, ProjectID: project, DaemonUID: m.Daemon.UID, DaemonName: m.Daemon.Name, Message: message, Exited: exited, Teammate: teammate}
 	if i := m.raisedIndex(uid); i >= 0 {
 		old := m.AgentAttention[i]
 		raised.Seen, raised.From = old.Seen, old.From
@@ -479,6 +506,24 @@ func (m Model) QuitAgentAttention() []Cmd {
 		}
 	}
 	return cmds
+}
+
+// QuitHeldClears is what a quitting Pane keeps for the daemons it cannot reach: the clears of the requests raised on another daemon
+// than the one it is on, written to agents.json to run when a Pane is on that daemon again. Nothing is returned when none is held.
+func (m Model) QuitHeldClears() HoldAgentClears {
+	address, err := m.InboxAddress()
+	if err != nil {
+		return HoldAgentClears{}
+	}
+	var held HoldAgentClears
+	for _, r := range m.AgentAttention {
+		if m.heldRaise(r) && !m.agentWaitingOnOthers(r.UID) {
+			c := m.clearOf(r, address)
+			held.Clears = append(held.Clears, PendingClear{DaemonUID: r.DaemonUID, DaemonName: r.DaemonName, ProjectID: r.ProjectID, IssueUID: r.UID,
+				Actor: c.Actor, From: c.From, Address: c.Address, Messages: c.Messages})
+		}
+	}
+	return held
 }
 
 func (m Model) agentWaitingOnOthers(uid string) bool {

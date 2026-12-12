@@ -153,30 +153,6 @@ func OtherDaemonMessageRefusal(name string) string {
 // OnDaemonLine is the marker of an agent started on another daemon, "on daemon home".
 func (e AgentEntry) OnDaemonLine() string { return "on " + daemonWords(e.DaemonName) }
 
-// PendingRemoval is the removal of an agent's kata record that waits for the daemon the agent was started on: the agent's entry is
-// gone from agents.json, and its Agent address and record are on a daemon the Pane is not connected to. It goes when the Pane is
-// back on that daemon. agents.json holds the list beside the entries. It is keyed by the daemon, the block and the Issue.
-type PendingRemoval struct {
-	DaemonUID  string `json:"daemon_uid"`
-	DaemonName string `json:"daemon_name,omitempty"`
-	ProjectID  int64  `json:"project_id"`
-	IssueUID   string `json:"issue_uid"`
-	Block      string `json:"block"`
-	// Address is the agent's Agent address, whose slot is cleared first; "" for an agent with none.
-	Address string `json:"address,omitempty"`
-}
-
-// PendingHandOff is the hand-off to a person of an Issue whose agent was stopped from the Agent card while the Pane was on another
-// daemon: it waits for the agent's daemon, where the Issue is read and, when it is open, handed off as a stop does.
-type PendingHandOff struct {
-	DaemonUID  string `json:"daemon_uid"`
-	DaemonName string `json:"daemon_name,omitempty"`
-	ProjectID  int64  `json:"project_id"`
-	IssueUID   string `json:"issue_uid"`
-	Block      string `json:"block"`
-	Actor      string `json:"actor,omitempty"`
-}
-
 // MessageFromActors is the actors in MessageFrom, none for ""; a zero or legacy entry takes messages from its own actor only.
 func (e AgentEntry) MessageFromActors() []string {
 	if e.MessageFrom == "" {
@@ -242,6 +218,8 @@ func (AgentStarted) msg() {}
 type ReconcileAgents struct {
 	Connection int
 	Workspace  string
+	// PaneBlock is the Pane's block: the exits held for the daemon of agents this Pane, or a Pane that is gone, started come back to it.
+	PaneBlock string
 }
 
 func (ReconcileAgents) cmd() {}
@@ -249,6 +227,8 @@ func (ReconcileAgents) cmd() {}
 // AgentsReconciled answers ReconcileAgents. The Pane shows nothing of it: a record that could not be written is written again by the
 // next reconcile.
 type AgentsReconciled struct {
+	// Exited are the agents of this daemon that went while the Pane was on another one (their exit request was held, and now is due).
+	Exited     []AgentEntry
 	Err        error
 	Connection int
 	NotSent    bool
@@ -270,6 +250,8 @@ func (PruneAgents) cmd() {}
 
 // AgentsPruned answers PruneAgents with the entries that remain, or the reason they could not be read.
 type AgentsPruned struct {
+	// Exited is AgentsReconciled's.
+	Exited []AgentEntry
 	Agents []AgentEntry
 	Err    error
 	Seq    int64
@@ -399,6 +381,7 @@ func (m Model) RefOf(qualified string) string {
 
 // agentsPruned takes in the entries even when tern could not be asked: they are the file as read, as a later refresh keeps them.
 func agentsPruned(m Model, msg AgentsPruned) (Model, []Cmd) {
+	m = m.withExited(msg.Exited)
 	left := m.cardAgentLeft(msg.Agents)
 	next, m := m.keepFresh(msg.Agents, msg.Seq)
 	m.AgentMapping = next

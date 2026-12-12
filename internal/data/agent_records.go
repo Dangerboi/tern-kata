@@ -315,15 +315,18 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 	ctx = g.pinned(ctx)
 	current, _, err := g.daemonOf(ctx, g.workspace)
 	var held []model.PendingRemoval
+	var exits []model.AgentEntry
 	for _, e := range entries {
 		if err != nil {
 			if e.DaemonUID != "" {
 				held = append(held, pendingOf(e))
+				exits = append(exits, e)
 			}
 			continue
 		}
 		if e.OnOtherDaemon(current) {
 			held = append(held, pendingOf(e))
+			exits = append(exits, e)
 			continue
 		}
 		if notSent(g.withDaemon(ctx, g.workspace, func(c *Client) error {
@@ -332,7 +335,7 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 			held = append(held, pendingOf(e))
 		}
 	}
-	return g.holdRemovals(held)
+	return errors.Join(g.holdRemovals(held), g.holdExits(exits))
 }
 
 func (g *Gateway) removeAgentRecordOf(ctx context.Context, c *Client, projectID int64, uid, block string) error {

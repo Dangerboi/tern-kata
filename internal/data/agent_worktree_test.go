@@ -425,15 +425,19 @@ func TestAShiftStartWritesTheBranchOnTheIssueThroughTheMetadataPatch(t *testing.
 	}
 }
 
-func TestAWorkBranchThatCannotBeWrittenIsANoteNotARefusal(t *testing.T) {
+func TestAWorkBranchThatCannotBeWrittenIsKeptForItsDaemonNotARefusal(t *testing.T) {
 	f := branchFixture(t)
 	// No Project of this id: the metadata patch fails.
 	got := f.shiftStart(t, "", f.project.ID+1000)
 	if got.Err != nil {
 		t.Fatalf("the start was refused: %v", got.Err)
 	}
-	if !strings.Contains(got.Note, "cannot record its branch: ") || got.Entry.Branch == "" {
-		t.Errorf("note %q, entry %+v", got.Note, got.Entry)
+	if strings.Contains(got.Note, "cannot record its branch") || got.Entry.Branch == "" {
+		t.Errorf("note %q, entry %+v, want no note: the branch is kept for the agent's daemon", got.Note, got.Entry)
+	}
+	doc, err := readJSONDoc[agentsDoc](filepath.Join(f.state, AgentsFile))
+	if err != nil || len(doc.Branches) != 1 || doc.Branches[0].Branch != got.Entry.Branch || doc.Branches[0].DaemonUID != got.Entry.DaemonUID {
+		t.Errorf("pending branches %+v (%v), want the branch kept for the agent's daemon", doc.Branches, err)
 	}
 	if issue := (issueFixture{kata: f.kata}).issue(t, f.uid); issue.Metadata[model.WorkBranchKey] != nil {
 		t.Errorf("work.branch is %v", issue.Metadata[model.WorkBranchKey])

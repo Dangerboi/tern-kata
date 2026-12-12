@@ -242,6 +242,14 @@ func init() {
 	write(func(g *Gateway, ctx context.Context, cmd model.StartTeam) model.Msg { return g.startTeam(ctx, cmd) })
 	write(func(g *Gateway, ctx context.Context, cmd model.DriveTeams) model.Msg { return g.driveTeams(ctx, cmd) })
 	write((*Gateway).reconcileAgentsOnSwitch)
+	write(func(g *Gateway, ctx context.Context, cmd model.ReadDaemonUID) model.Msg {
+		uid, _, err := g.daemonOf(ctx, cmd.Workspace)
+		if err != nil {
+			return model.DaemonUIDRead{}
+		}
+		return model.DaemonUIDRead{UID: uid}
+	})
+	local((*Gateway).holdAgentClears)
 	local(withoutCtx((*Gateway).setTeamPaused))
 	local((*Gateway).refreshAgents)
 	local((*Gateway).readAgentSessions)

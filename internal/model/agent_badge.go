@@ -154,8 +154,8 @@ func ChooseAgent(agents []IssueAgent) (IssueAgent, bool) {
 func (m Model) AgentBadgeFor(issueUID string) (AgentBadge, bool) {
 	agents := m.IssueAgents(issueUID)
 	badge, ok := badgeOf(agents, m.RemoteAgents(issueUID))
-	if best, local := ChooseAgent(agents); ok && local && m.onOtherDaemon(best.AgentEntry) {
-		badge.Daemon = best.OnDaemonLine()
+	if best, local := ChooseAgent(agents); ok && local {
+		badge.Daemon = m.AgentDaemonLine(best.AgentEntry)
 	}
 	return badge, ok
 }
@@ -344,6 +344,9 @@ func agentsRefreshed(m Model, msg AgentsRefreshed) (Model, []Cmd) {
 	}
 	m.Agents.inFlight = false
 	m, raised := raiseAgentAttention(m, false)
+	var asked []Cmd
+	m, asked = askDaemonUID(m)
+	raised = append(raised, asked...)
 	m, raised = askWorktreeAfterLeft(m, left, raised)
 	if freed {
 		var driven []Cmd

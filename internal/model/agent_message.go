@@ -187,6 +187,8 @@ func (m Model) newestAgentOn(issueUID string, match func(AgentEntry) bool) (Agen
 // before it had an Agent address.
 func (m Model) agentMessageRefusal(e AgentEntry) string {
 	switch {
+	case m.onOtherDaemon(e) && m.Daemon.UID == "":
+		return "cannot tell yet which daemon this Pane is on; try again in a moment"
 	case m.onOtherDaemon(e):
 		return OtherDaemonMessageRefusal(e.DaemonName)
 	case agentExited(m.Agents.States, e.Block):

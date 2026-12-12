@@ -163,17 +163,24 @@ func agentClosed(m Model, msg AgentClosed) (Model, []Cmd) {
 
 // StopAgent is the Agent card's Stop: it closes the agent's block with `tern close` and removes its entry and prompt file, whatever
 // the agent's placement and whichever Pane started it. The entry is read from agents.json again just before the close.
-type StopAgent struct{ Block string }
+type StopAgent struct {
+	Block string
+	// HoldHandOff says the Pane takes the agent for another daemon's, so the Gateway keeps the hand-off to a person for that daemon
+	// instead of the Pane writing it. The Pane decides; the Gateway never does.
+	HoldHandOff bool
+}
 
 func (StopAgent) cmd() {}
 
 // AgentStopped answers StopAgent. Agents is agents.json after the entry went; Err carries Tern's words for a close that failed, and
 // then the entry stays. Gone says the entry was already gone from agents.json, so nothing was stopped.
 type AgentStopped struct {
-	Block  string
-	Agents []AgentEntry
-	Gone   bool
-	Err    error
+	// HoldHandOff echoes the command's: the hand-off was kept for the agent's daemon, so the Pane writes none.
+	HoldHandOff bool
+	Block       string
+	Agents      []AgentEntry
+	Gone        bool
+	Err         error
 }
 
 func (AgentStopped) msg() {}
@@ -246,8 +253,8 @@ func agentStopped(m Model, msg AgentStopped) (Model, []Cmd) {
 	}
 	var handOff []Cmd
 	if entry != nil && !msg.Gone {
-		// An agent of another daemon is handed off by the Gateway, which holds it for that daemon (PendingHandOff).
-		if !m.onOtherDaemon(*entry) {
+		// An agent the stop was asked for as another daemon's is handed off by the Gateway, which holds it (PendingHandOff).
+		if !msg.HoldHandOff {
 			handOff = m.stopHandOff(*entry)
 		}
 	}

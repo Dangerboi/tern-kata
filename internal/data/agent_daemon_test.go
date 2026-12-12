@@ -3,6 +3,7 @@ package data
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -446,7 +447,7 @@ func TestAnUnreadableDaemonHoldsTaggedWritesAndAPaneRestartRunsThemOnceItIsKnown
 	var issuesDown atomic.Bool
 	failing(p.kata, &instance, &issuesDown)
 	p.switchTo(p.kata, 1) // a client that has not read the uid yet
-	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: started.Entry.Block}))
+	stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: started.Entry.Block, HoldHandOff: true}))
 	if stopped.Err != nil {
 		t.Fatalf("stop: %+v", stopped)
 	}
@@ -708,5 +709,232 @@ func TestATaggedTeamWaitsWhileTheDaemonIsUnknown(t *testing.T) {
 	started := h.runCount()
 	if got := h.driveOn(h.gateway, 1); len(got.Started) != 0 || h.runCount() != started {
 		t.Fatalf("a drive with an unknown daemon started %+v", got.Started)
+	}
+}
+
+func (p *daemonPair) doc(t *testing.T) agentsDoc {
+	t.Helper()
+	doc, err := readJSONDoc[agentsDoc](filepath.Join(p.state, AgentsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// The Gateway keeps a stop's hand-off exactly when the Pane asks it to: it never decides on its own, so the hand-off is neither lost
+// (the Pane thinks the Gateway holds it) nor written twice.
+func TestAStopHoldsTheHandOffOnlyWhenAskedTo(t *testing.T) {
+	for _, hold := range []bool{false, true} {
+		p := newDaemonPair(t)
+		started := p.start(t, model.AgentSplit)
+		p.switchTo(p.b, 1)
+		stopped := as[model.AgentStopped](t, run(t, p.gateway, model.StopAgent{Block: started.Entry.Block, HoldHandOff: hold}))
+		if stopped.Err != nil || stopped.HoldHandOff != hold {
+			t.Fatalf("hold %v: %+v", hold, stopped)
+		}
+		if got := len(p.doc(t).HandOffs); got != map[bool]int{false: 0, true: 1}[hold] {
+			t.Errorf("hold %v: %d hand-offs kept", hold, got)
+		}
+		if hold && p.doc(t).HandOffs[0].StoppedAt.IsZero() {
+			t.Error("the kept hand-off does not say when the agent was stopped")
+		}
+	}
+}
+
+// The uid read that failed at the Pane's connect is asked again, and answered once the daemon does.
+func TestReadDaemonUIDHealsWhenTheDaemonAnswers(t *testing.T) {
+	p := newDaemonPair(t)
+	clock := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	p.gateway.now = func() time.Time { return clock }
+	var instance atomic.Int32
+	failing(p.kata, &instance, nil)
+	p.switchTo(p.kata, 1)
+	if got := as[model.DaemonUIDRead](t, run(t, p.gateway, model.ReadDaemonUID{Connection: 1, Workspace: p.work})); got.UID != "" || got.Connection != 1 {
+		t.Fatalf("answer %+v while the daemon does not say", got)
+	}
+	failing(p.kata, nil, nil)
+	clock = clock.Add(instanceRetryAfter + time.Second)
+	if got := as[model.DaemonUIDRead](t, run(t, p.gateway, model.ReadDaemonUID{Connection: 1, Workspace: p.work})); got.UID != p.uidA {
+		t.Fatalf("answer %+v after it heals, want uid %q", got, p.uidA)
+	}
+}
+
+// A held hand-off is dropped, not written, when an agent started on the Issue since the stop, or an agent's record on it shows one works there.
+func TestAHeldHandOffIsDroppedWhenAnAgentWorksOnTheIssueAgain(t *testing.T) {
+	stoppedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for name, setup := range map[string]func(p *daemonPair){
+		"an agent started since": func(p *daemonPair) {
+			e := p.entry("60", p.uidA, p.uid, p.project.ID)
+			e.StartedAt = stoppedAt.Add(time.Hour)
+			p.seed(t, e)
+		},
+		"a record of another host's agent": func(p *daemonPair) {
+			p.put(t, model.AgentRecord{Address: "dana/omp-70", Host: "desk", HostID: "feed0001", Block: "70", Name: "omp", Actor: "dana", MessageFrom: []string{}})
+		},
+	} {
+		p := newDaemonPair(t)
+		setup(p)
+		if err := p.gateway.holdHandOff(model.PendingHandOff{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Block: "59", Actor: "dana", StoppedAt: stoppedAt}); err != nil {
+			t.Fatal(err)
+		}
+		if done := as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})); done.Err != nil {
+			t.Fatalf("%s: %v", name, done.Err)
+		}
+		if v := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkAttentionKey]; v != nil {
+			t.Errorf("%s: work.attention is %v, want no hand-off written", name, v)
+		}
+		if left := p.doc(t).HandOffs; len(left) != 0 {
+			t.Errorf("%s: %+v left, want the stale hand-off dropped", name, left)
+		}
+	}
+}
+
+// Two Panes running what is held for a daemon run each item once: what one has taken, the other does not see. The second Pane runs
+// while the first reads the Issue for its hand-off.
+func TestTwoPanesRunWhatIsHeldOnce(t *testing.T) {
+	p := newDaemonPair(t)
+	started := p.start(t, model.AgentSplit)
+	p.switchTo(p.b, 1)
+	run(t, p.gateway, model.StopAgent{Block: started.Entry.Block, HoldHandOff: true})
+	p.switchTo(p.kata, 2)
+	second := p.restartedPane(t)
+	var handOffs atomic.Int32
+	var inner atomic.Bool
+	hook := func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet && strings.Contains(r.URL.Path, "metadata") {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(model.WorkAttentionKey)) {
+				handOffs.Add(1)
+			}
+		}
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/issues/") && inner.CompareAndSwap(false, true) {
+			run(t, second, model.ReconcileAgents{Workspace: p.work})
+		}
+		return false
+	}
+	p.kata.intercept.Store(&hook)
+	if done := as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Connection: 2, Workspace: p.work})); done.Err != nil {
+		t.Fatal(done.Err)
+	}
+	if got := handOffs.Load(); got != 1 {
+		t.Fatalf("the hand-off was written %d times, want once", got)
+	}
+}
+
+// A held item that fails is put back for the next time; one the daemon says is gone is dropped.
+func TestAHeldItemThatFailsIsPutBack(t *testing.T) {
+	p := newDaemonPair(t)
+	if err := p.gateway.holdBranch(model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/ab12-x"}); err != nil {
+		t.Fatal(err)
+	}
+	down := true
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if down && r.Method != http.MethodGet && !strings.HasSuffix(r.URL.Path, "/instance") {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return true
+		}
+		return false
+	}
+	p.kata.intercept.Store(&hook)
+	if done := as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})); done.Err == nil {
+		t.Fatal("a failed release reported no error")
+	}
+	if got := p.doc(t).Branches; len(got) != 1 {
+		t.Fatalf("branches %+v, want the failed one put back", got)
+	}
+	down = false
+	run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})
+	if v := (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.WorkBranchKey]; v != "omp/ab12-x" || len(p.doc(t).Branches) != 0 {
+		t.Fatalf("work.branch %v, branches %+v, want it written and dropped", v, p.doc(t).Branches)
+	}
+}
+
+// An agent that went while the Pane was on another daemon is held with its entry, and comes back as an exit when a Pane is on its
+// daemon: at a switch, or at a Pane start.
+func TestHeldExitsComeBackAtASwitchAndAtAPaneStart(t *testing.T) {
+	for _, atStart := range []bool{false, true} {
+		p := newDaemonPair(t)
+		started := p.start(t, model.AgentSplit)
+		p.live = []string{"7"}
+		p.switchTo(p.b, 1)
+		p.prune(t)
+		if got := p.doc(t).Exits; len(got) != 1 || got[0].Block != started.Entry.Block {
+			t.Fatalf("exits %+v, want the gone agent held", got)
+		}
+		p.switchTo(p.kata, 2)
+		var exited []model.AgentEntry
+		if atStart {
+			exited = as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: "7"})).Exited
+		} else {
+			exited = as[model.AgentsReconciled](t, run(t, p.gateway, model.ReconcileAgents{Connection: 2, Workspace: p.work, PaneBlock: "7"})).Exited
+		}
+		if len(exited) != 1 || exited[0].Block != started.Entry.Block || len(p.doc(t).Exits) != 0 {
+			t.Fatalf("atStart %v: exited %+v, held %+v, want the exit handed back once", atStart, exited, p.doc(t).Exits)
+		}
+	}
+}
+
+// What a quitting Pane held for a daemon is cleared when a Pane is on it again.
+func TestAHeldClearRunsWhenThePaneIsBackOnItsDaemon(t *testing.T) {
+	p := newDaemonPair(t)
+	raised := as[model.AgentAttentionWritten](t, run(t, p.gateway, model.RaiseAgentAttention{Workspace: p.work, ProjectID: p.project.ID, UID: p.uid, Actor: "dana", Address: "dana", Message: "which table?"}))
+	if raised.Err != nil {
+		t.Fatal(raised.Err)
+	}
+	slot := func() any {
+		return (issueFixture{kata: p.kata}).issue(t, p.uid).Metadata[model.NotificationKey("dana")]
+	}
+	if slot() == nil {
+		t.Fatal("the raise left no slot")
+	}
+	held := as[model.AgentClearsHeld](t, run(t, p.gateway, model.HoldAgentClears{Clears: []model.PendingClear{{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", From: raised.From, Address: "dana", Messages: []string{"which table?"}}}}))
+	if held.Err != nil || len(p.doc(t).Clears) != 1 {
+		t.Fatalf("held %+v, %+v", held, p.doc(t).Clears)
+	}
+	run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})
+	if slot() != nil || len(p.doc(t).Clears) != 0 {
+		t.Fatalf("slot %v, clears %+v, want it cleared and dropped", slot(), p.doc(t).Clears)
+	}
+}
+
+// The held items keep the fields this binary does not know.
+func TestPendingItemsKeepUnknownFields(t *testing.T) {
+	raw := `{"pending_removals":[{"daemon_uid":"A","block":"1","future":1}],"pending_handoffs":[{"daemon_uid":"A","block":"1","future":2}],` +
+		`"pending_clears":[{"daemon_uid":"A","future":3}],"pending_branches":[{"daemon_uid":"A","future":4}]}`
+	var doc agentsDoc
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"future":1`, `"future":2`, `"future":3`, `"future":4`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("a rewrite lost %s: %s", want, out)
+		}
+	}
+}
+
+// A describe whose instance read failed is not followed by another read at once: the Gateway would otherwise read what the Pane
+// did not, and the two would disagree about which daemon the agents belong to.
+func TestADescribeThatFailedIsNotFollowedByAnotherInstanceRead(t *testing.T) {
+	p := newDaemonPair(t)
+	var instance atomic.Int32
+	failing(p.kata, &instance, nil)
+	p.switchTo(p.kata, 1)
+	c, err := p.gateway.client(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.describe(context.Background()); got.UID != "" || instance.Load() != 1 {
+		t.Fatalf("describe %+v after %d reads", got, instance.Load())
+	}
+	for range 3 {
+		p.gateway.currentDaemonUID(context.Background())
+	}
+	if got := instance.Load(); got != 1 {
+		t.Fatalf("%d instance reads, want the one describe made", got)
 	}
 }
