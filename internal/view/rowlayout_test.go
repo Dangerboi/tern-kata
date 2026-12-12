@@ -199,3 +199,26 @@ func TestLayoutRowKeepsABadgeBesideAShortTitle(t *testing.T) {
 		}
 	}
 }
+
+// The header's cells are the data cells' siblings in the same boxes (the style sheet names a box by child index), so a header span
+// that goes missing or a cell of another width shifts every label after it off its column.
+func TestLayoutHeaderCellsMatchTheDataCells(t *testing.T) {
+	cols := rowCols()
+	cols.ownerShown, cols.owner = true, 12
+	parts := flagged()
+	parts.kids, parts.owner, parts.updated, parts.cellStyle = "2/3", "ada", "4m ago", "mono muted"
+	row, header := layoutRow(cols, 200, parts), layoutHeader(cols)
+	if len(header.label) != len(row.label) || len(header.value) != len(row.value) {
+		t.Fatalf("header has %d+%d cells, a row %d+%d", len(header.label), len(header.value), len(row.label), len(row.value))
+	}
+	last := len(row.value) - 1
+	if got, want := displayWidth(header.value[last].T), displayWidth(row.value[last].T); got != want {
+		t.Errorf("Updated header is %d cells, its data cell %d", got, want)
+	}
+	if !strings.HasSuffix(header.value[last].T, "Updated") {
+		t.Errorf("Updated header %q does not end flush with the right-aligned data", header.value[last].T)
+	}
+	if got := strings.TrimSpace(header.value[last-1].T); got != "Owner" {
+		t.Errorf("owner header cell %q", got)
+	}
+}

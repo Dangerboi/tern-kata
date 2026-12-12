@@ -202,7 +202,7 @@ func layoutHeader(cols listColumns) listRow {
 	if cols.ownerShown {
 		value = append(value, ui.Span{T: cellGap + "Owner", S: "muted"})
 	}
-	value = append(value, ui.Span{T: cellGap + "Updated", S: headerStyle})
+	value = append(value, ui.Span{T: cellGap + alignRight("Updated", updatedWidth), S: headerStyle})
 	return listRow{label: label, value: value}
 }
 

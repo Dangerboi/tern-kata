@@ -60,10 +60,10 @@ const ColumnFillCSS = `.sf-card[data-role~='` + ColumnRole + `'] { display: flex
 
 // PlainCellCSS draws the plain cells at a row's right end (the owner, the Date of an Issue without a badge tone) in the default
 // text colour: Tern draws that side muted, and a plain cell (plainStyle) takes the colour of its container. Tern draws the em
-// token in italics, so every plain cell, the open status too, is set upright. The selected row's
-// rule outweighs it.
-const PlainCellCSS = `.sf-item[data-role~='` + ListRowRole + `'] .sf-t-em { font-style: normal; }
-.sf-item[data-role~='` + ListRowRole + `'] .sf-item-value > .sf-t-em { color: var(--t1); }`
+// token in italics, so every plain cell, the open status too, is set upright, with !important so no rule of Tern's outweighs it.
+// The selected row keeps its on-accent text colour (SelectedCSS).
+const PlainCellCSS = `.sf-item[data-role~='` + ListRowRole + `'] .sf-t-em { font-style: normal !important; }
+.sf-item[data-role~='` + ListRowRole + `']:not(.sel) .sf-t-em { color: var(--t1); }`
 
 // ModeChipCSS hides the mode label Tern draws at the end of an input. Every
 // single-line input sets a mode so Tern's native editing stays off (the model
@@ -134,7 +134,8 @@ var cellBoxCSS = func() string {
 	// The right-hand cells (date, children, owner, updated) keep their boxes whole and the label side gives way: with a date badge
 	// and a Children count together they are wider than the value area Tern leaves them, and Tern cut the last of them, Updated, to
 	// an ellipsis.
-	fmt.Fprintf(&css, "%s .sf-item-value { flex: none; }\n%s .sf-item-label { min-width: 0; }\n", row, row)
+	// Tern caps the value area at a share of the row (40%), which clips the cells it holds to an ellipsis on a narrow list.
+	fmt.Fprintf(&css, "%s .sf-item-value { flex: none; max-width: none; }\n%s .sf-item-label { min-width: 0; }\n", row, row)
 	box(row+" .sf-item-label > span:nth-child(2)", gap+prioWidth)
 	box(row+" .sf-item-label > span:nth-child(3)", gap+statusWidth)
 	box(row+" .sf-item-value > span:nth-child(2)", kidsWidth)

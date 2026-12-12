@@ -118,3 +118,27 @@ func TestListMarksOnlyTheSelectedIssueRow(t *testing.T) {
 		t.Errorf("list selected = %q, want %q", got, want)
 	}
 }
+
+// Tern caps the value area of an Item and ellipsizes what outgrows it, which cut the Updated cell to an ellipsis on a narrow list:
+// the rows lift the cap.
+func TestRowCSSLiftsTheValueCap(t *testing.T) {
+	row := ".sf-item[data-role~='" + view.ListRowRole + "']"
+	for _, want := range []string{
+		row + " .sf-item-value { flex: none; max-width: none; }",
+	} {
+		if !strings.Contains(view.CSS, want) {
+			t.Errorf("style sheet lacks %q", want)
+		}
+	}
+}
+
+// The plain cells (open status, owner) are drawn by the em token, which Tern sets in italics: the rule outweighs any other.
+func TestPlainCellsAreUprightInTheDefaultColour(t *testing.T) {
+	row := ".sf-item[data-role~='" + view.ListRowRole + "']"
+	if !strings.Contains(view.PlainCellCSS, row+" .sf-t-em { font-style: normal !important; }") {
+		t.Errorf("no upright rule for plain cells: %s", view.PlainCellCSS)
+	}
+	if !strings.Contains(view.PlainCellCSS, row+":not(.sel) .sf-t-em { color: var(--t1); }") {
+		t.Errorf("no default-colour rule for plain cells: %s", view.PlainCellCSS)
+	}
+}
