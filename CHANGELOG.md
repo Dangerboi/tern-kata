@@ -12,8 +12,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Agents
 
-- An agent's row on the Agent card, the Issue's Agent line and a team's line say "on daemon home" or "waits for daemon home" when the agent or team was started on another daemon than the Pane is connected to.
-  - `tern-kata agents` has a `DAEMON` column, and `tern-kata message` and `tern-kata team` refuse an agent or team of another daemon with `it runs on daemon home; use --daemon home`.
+- An agent's row on the Agent card, the Issue's Agent line and a team's line say "on daemon home" or "waits for daemon home" when the agent or team was started on another daemon than the Pane is connected to ("the unnamed default daemon" for one that is no catalog entry).
+  - The Message card refuses such an agent, and a broadcast or the wrap-up sweep skips it and counts it.
 
 #### Tern window
 
@@ -28,6 +28,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - `KATA_AUTH_TOKEN` is never written into the command. A restored Pane keeps the token its environment holds only when that environment's `KATA_SERVER` is the server the Pane ran on; otherwise it shows its sign-in error until the token reaches it.
   - A Pane whose daemon cannot be written safely is not restored, and a restore it inherited is removed: `KATA_DSN` set, a `KATA_SERVER` with a user name or password, a control character in a value, or a command line too long for the restore record.
   - Switching daemons on the Daemons Page is not carried.
+
+#### Command line
+
+- `tern-kata agents` has a `DAEMON` column and lists, per daemon, the record removals and hand-offs kept for it.
+- `tern-kata message` and `tern-kata team` refuse an agent or team of another daemon with `it runs on daemon home; use --daemon home`, and take `--daemon <name>` to reach that daemon.
 
 ### Changed
 
@@ -55,8 +60,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - It tries up to three more times with one notice, then shows the agent's earlier waiting request on the needs-you card again; before, the Issue showed on neither needs-you card.
   - Switching daemons stops the retries.
 - After the kata Pane switches daemons, a late answer from the old daemon to an agent request no longer sends a clear to the new daemon or makes the Pane read its Attention Page again.
-- An agent's kata records stay on the daemon it was started on: after you switch daemons, its clear, exit request, stop hand-off, record, branch, team children and team end message no longer go to the new daemon.
-  - What waits for the old daemon, such as the removal of a stopped agent's record, runs when you are connected to it again; a start that was under way when you switched is undone and named in the switch's Notice.
+- An agent's kata records stay on the daemon it was started on: after you switch daemons, its clear, exit request, stop hand-off, record, team children, team end message and the clear of a request raised for it no longer go to the new daemon.
+  - What waits for the old daemon, such as the removal of a stopped agent's record and the hand-off of its Issue, is kept in `agents.json` and runs when you are connected to it again, also after a restart of the Pane.
+  - While the Pane cannot read its daemon's identity, agents that have a daemon are held the same way and the read is tried again at the next refresh.
+  - A start that was under way when you switched is undone and named in the switch's Notice.
+  - A tern-kata older than this fix drops the daemon tags and the kept lists when it rewrites `agents.json`.
 
 #### Issues and Pages
 
