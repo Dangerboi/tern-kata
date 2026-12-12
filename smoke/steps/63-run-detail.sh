@@ -107,6 +107,10 @@ rd_detail_continues() {
 }
 wait_for rd_detail_continues
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Interrupted"))) and ([.nodes[].text] | any(contains("Why")))'
+# u is refused while the worker still owes kata the hold's comment or notification (mayResume: the run is not settled).
+rd_hold_reported() { "${rd_env[@]}" "$tmp/tern-kata" worker status | grep "^Run $rd_run " | grep -v 'not yet reported'; }
+wait_for rd_hold_reported
+ctl key ctrl+r # the Pane re-reads the worker's refusal, which it cached while the report was pending
 ctl key u
 expect_tree "[data-id='main.columns.list.runs.$rd_run']" '.ok and .count == 1 and (.nodes[0].text | contains("succeeded"))'
 
