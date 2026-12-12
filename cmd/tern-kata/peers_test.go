@@ -652,14 +652,14 @@ func TestAgentsListsWhatWaitsForEachDaemon(t *testing.T) {
 			HandOffs: []model.PendingHandOff{{DaemonUID: "a", DaemonName: "home"}},
 			Exits:    []model.PendingExit{{Entry: model.AgentEntry{DaemonUID: "a", DaemonName: "home"}}},
 			Clears:   []model.PendingClear{{DaemonUID: "a", DaemonName: "home"}},
-			Branches: []model.PendingBranch{{DaemonUID: "b"}},
+			Branches: []model.PendingBranch{{DaemonUID: "b"}, {DaemonUID: "b", Branch: "x"}},
 		},
 	}
 	var out bytes.Buffer
 	if err := runAgents(plan, "/w", nil, (&sender{}).send, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Waiting for home: 2 agent record removals, 1 hand-off, 1 exit request, 1 request clear.", "Waiting for the unnamed default daemon: 1 agent record removal, 1 branch."} {
+	for _, want := range []string{"Waiting for home: 2 agent record removals, 1 hand-off, 1 exit request, 1 request clear.", "Waiting for the unnamed default daemon: 1 agent record removal, 2 branches."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output %q lacks %q", out.String(), want)
 		}

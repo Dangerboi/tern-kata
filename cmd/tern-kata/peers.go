@@ -220,7 +220,7 @@ func printPending(out io.Writer, plan LaunchPlan) error {
 		for _, k := range []struct {
 			n         int
 			one, many string
-		}{{w.removals, "agent record removal", ""}, {w.handOffs, "hand-off", ""}, {w.exits, "exit request", ""}, {w.clears, "request clear", ""}, {w.branches, "branch", ""}} {
+		}{{w.removals, "agent record removal", ""}, {w.handOffs, "hand-off", ""}, {w.exits, "exit request", ""}, {w.clears, "request clear", ""}, {w.branches, "branch", "branches"}} {
 			if k.n > 0 {
 				parts = append(parts, model.Count(k.n, k.one, k.many))
 			}
