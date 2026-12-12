@@ -45,4 +45,8 @@ func TestOpenLegendSurvivesAResizePastEightyColumns(t *testing.T) {
 	if m.LegendFolded() {
 		t.Error("widening the Pane folded the open legend")
 	}
+	m, _ = model.Update(m, model.ResizeMsg{Cols: model.FoldedLegendCols - 1})
+	if m.LegendFolded() {
+		t.Error("widening the Pane past eighty columns and back folded the open legend")
+	}
 }
