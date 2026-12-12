@@ -8,37 +8,85 @@ on:
 permissions:
   contents: read
 
-# The static checks and the tests run as separate jobs, side by side.
+# The static checks and the tests run as separate jobs, side by side. Both are required checks on main, so a pull request that
+# changes only docs (scripts/ci-changes.sh) still runs each job, which then skips its steps and passes.
+# Each job keeps Go's build and module caches (and static golangci-lint's cache and binary) under a key per commit, restored
+# from the newest one, so a run rebuilds, re-lints and re-tests only what changed. go test reuses a result only when its
+# package, its dependencies and the files it reads are unchanged.
 jobs:
   static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+        with:
+          fetch-depth: 2
+      - id: changes
+        run: scripts/ci-changes.sh
+      - if: steps.changes.outputs.code == 'true'
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # Built with the job's Go: a golangci-lint built with an older Go fails to load a newer toolchain's standard library.
-      - run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          cache: false
+      - if: steps.changes.outputs.code == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+            ~/go/bin/golangci-lint
+          key: static-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-${{ github.sha }}
+          restore-keys: |
+            static-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-
+            static-${{ runner.os }}-
+      # Built with the job's Go: a golangci-lint built with an older Go fails to load a newer toolchain's standard library. A
+      # cached binary is kept only when it is this version, built with this Go.
+      - if: steps.changes.outputs.code == 'true'
+        run: |
+          bin="$(go env GOPATH)/bin"
+          if ! "$bin/golangci-lint" version 2>/dev/null | grep -q "version 2.15.0 .*$(go env GOVERSION)"; then
+            go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          fi
+          echo "$bin" >> "$GITHUB_PATH"
       # The Luau tests run on the Luau command line, pinned to a release.
-      - run: |
+      - if: steps.changes.outputs.code == 'true'
+        run: |
           curl -fsSL -o luau.zip https://github.com/luau-lang/luau/releases/download/0.745/luau-ubuntu.zip
           echo "186e5ddaa2b048ebc7390c11ed1b00c04e7d3beaffed429250329e3575d2ece2  luau.zip" | sha256sum -c -
           unzip -q luau.zip luau -d "$RUNNER_TEMP/luau"
           chmod +x "$RUNNER_TEMP/luau/luau"
           echo "$RUNNER_TEMP/luau" >> "$GITHUB_PATH"
-      - run: scripts/check.sh static
+      - if: steps.changes.outputs.code == 'true'
+        run: scripts/check.sh static
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+        with:
+          fetch-depth: 2
+      - id: changes
+        run: scripts/ci-changes.sh
+      - if: steps.changes.outputs.code == 'true'
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go test ./...
+          cache: false
+      - if: steps.changes.outputs.code == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            test-${{ runner.os }}-
+      - if: steps.changes.outputs.code == 'true'
+        run: go test ./...
       # tern-kata's omp extension (internal/data/ompext) is TypeScript; its tests run under Bun.
-      - uses: oven-sh/setup-bun@v2
+      - if: steps.changes.outputs.code == 'true'
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - run: bun test internal/data/ompext
+      - if: steps.changes.outputs.code == 'true'
+        run: bun test internal/data/ompext
