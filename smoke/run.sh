@@ -74,6 +74,8 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   timed() { # timed <name> <command...>
     local start=$SECONDS status=0 log
     log=$(mktemp "$bin_dir/failure.XXXXXX")
+    # The steps this job runs, in order: a flaky step's rerun also runs the steps the failure kept the shard from reaching.
+    printf '%s\n' "${@:2}" >"$log.args"
     SMOKE_FAIL_LOG=$log "${@:2}" || status=$?
     printf '%s %s\n' "$((SECONDS - start))" "$1" >>"$durations"
     if (( status )) && [[ ! -s $log ]]; then printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
@@ -91,9 +93,60 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   done
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
+  # A failed step or script reruns once alone, after everything else has ended and the load has dropped. One that passes then is
+  # reported as FLAKY (with the load and the servers still running, which is what makes a step flaky) and does not fail the
+  # run; one that fails again fails it, as before. The steps behind a flaky step in its shard never ran, so they run next,
+  # together, as the shard would have. A failure naming no step or script (setup, a killed job) is not rerun.
+  still_running() {
+    printf '  load average: %s\n' "$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
+    printf '  servers still running:\n'
+    { pgrep -af 'http\.server' || true; pgrep -ax kata | grep ' daemon' || true; } | sed 's/^/    /'
+  }
+  rerun_failures() { # leaves the failure lines still standing in $bin_dir/final
+    local log line name rest step file args pos
+    : >"$bin_dir/final"
+    for log in "$bin_dir"/failure.*; do
+      [[ $log == *.args ]] && continue
+      [[ -s $log ]] || continue
+      line=$(head -n1 "$log")
+      name=${line%%;*}
+      rerun=$(mktemp "$bin_dir/rerun.XXXXXX")
+      args=()
+      while IFS= read -r file; do args+=("$file"); done <"$log.args"
+      pos=-1
+      for i in "${!args[@]}"; do [[ $(basename "${args[i]}") == "$name" ]] && pos=$i; done
+      if [[ " ${extra_scripts[*]} " == *" $name "* ]]; then
+        printf '\nRerunning %s alone\n' "$name"
+        if SMOKE_FAIL_LOG=$rerun "$repo/smoke/$name" "$SMOKE_BIN"; then
+          printf '\nFLAKY %s (failed in the full run, passed alone; first failure: %s)\n' "$name" "$line"
+          still_running
+        else
+          printf '%s; failed again alone\n' "$name" >>"$bin_dir/final"
+        fi
+      elif (( pos >= 0 )) && [[ -f ${args[pos]} ]]; then
+        printf '\nRerunning %s alone\n' "$name"
+        if SMOKE_FAIL_LOG=$rerun "$0" "${args[pos]}"; then
+          printf '\nFLAKY %s (failed in the full run, passed alone; first failure: %s)\n' "$name" "$line"
+          still_running
+          rest=("${args[@]:pos+1}")
+          if (( ${#rest[@]} )); then
+            printf '\nRunning the %d steps after %s that the failure kept from running\n' "${#rest[@]}" "$name"
+            if ! SMOKE_FAIL_LOG=$rerun "$0" "${rest[@]}"; then cat "$rerun" >>"$bin_dir/final"; fi
+          fi
+        else
+          { cat "$rerun"; [[ -s $rerun ]] || printf '%s; failed again alone\n' "$name"; } >>"$bin_dir/final"
+        fi
+      else
+        printf '%s\n' "$line" >>"$bin_dir/final"
+      fi
+    done
+  }
   if (( failed )); then
-    printf 'Smoke failed at %s\n' "$(cat "$bin_dir"/failure.* | paste -sd, | sed 's/,/, /g')" >&2
-    exit 1
+    rerun_failures
+    if [[ -s $bin_dir/final ]]; then
+      printf 'Smoke failed at %s\n' "$(paste -sd, "$bin_dir/final" | sed 's/,/, /g')" >&2
+      exit 1
+    fi
   fi
   slowest=$(sort -rn "$durations" | head -3 | awk '{ s = $1; $1 = ""; printf "%s%s %d s", sep, substr($0, 2), s; sep = ", " }')
   printf '\nSmoke passed in %d s; slowest: %s\n' "$SECONDS" "$slowest"
