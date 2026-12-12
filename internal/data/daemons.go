@@ -87,14 +87,15 @@ func (g *Gateway) switchDaemon(ctx context.Context, cmd model.SwitchDaemon) mode
 		return fail(err)
 	}
 	c.name, c.entry, c.deadline = cmd.Name, entry, g.deadline
-	g.install(cmd.Name, LocateNamed(cmd.Name, ""), cmd.Workspace, c)
+	g.install(cmd.Name, LocateNamed(cmd.Name, ""), cmd.Workspace, c, cmd.Connection)
 	return model.DaemonSwitched{Request: cmd.Request, Name: cmd.Name, Daemon: c.describe(ctx)}
 }
 
 // install makes c, the connection to the catalog entry called name, the one every workspace uses from now on: the cached
-// clients of the old daemon go, a reconnect locates the new one, and the old daemon's event stream ends.
-func (g *Gateway) install(name string, locate Locator, workspace string, c *Client) {
+// clients of the old daemon go, connection is the Pane's number for the new one, a reconnect locates the new one, and the old daemon's event stream ends.
+func (g *Gateway) install(name string, locate Locator, workspace string, c *Client, connection int) {
 	g.mu.Lock()
+	g.connection = connection
 	g.locate, g.current = locate, name
 	g.epoch++
 	clear(g.clients)

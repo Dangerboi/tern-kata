@@ -16,8 +16,6 @@ type fakeWrites struct {
 	release map[string]chan struct{}
 	started chan string
 	ctxErr  chan error
-	// connection is the daemon connection startWrite treats as current.
-	connection atomic.Int64
 	// from is the sender a raise answers with; ran records the commands run.
 	from string
 	ran  chan model.Cmd
@@ -53,7 +51,8 @@ func (f *fakeWrites) run(ctx context.Context, cmd model.Cmd, out chan<- model.Ms
 	f.ctxErr <- ctx.Err()
 	f.ran <- cmd
 	_, isRaise := cmd.(model.RaiseAgentAttention)
-	out <- model.AgentAttentionWritten{UID: k, From: map[bool]string{true: f.from}[isRaise]}
+	conn, _ := agentWriteConnection(cmd)
+	out <- model.AgentAttentionWritten{UID: k, Connection: conn, From: map[bool]string{true: f.from}[isRaise]}
 }
 
 func (f *fakeWrites) let(k string) { close(f.release[k]) }
@@ -78,7 +77,7 @@ func (f *fakeWrites) expectNone(t *testing.T, why string) {
 func startWrite(chains *writeChains, ctx context.Context, f *fakeWrites, cmd model.Cmd, results chan model.Msg, ended chan struct{}) {
 	paneCommands.Add(1)
 	uid, _ := agentWriteIssue(cmd)
-	chains.start(ctx, uid, cmd, f.run, results, ended, &f.connection)
+	chains.start(ctx, uid, cmd, f.run, results, ended)
 }
 
 // A clear issued while its Issue's raise is out waits for that raise to return; another Issue's write is not held up.
@@ -166,43 +165,48 @@ func TestQuitReturnsAtTheDeadlineWhenARaiseNeverReturns(t *testing.T) {
 	paneCommands.Wait()
 }
 
-// The quit clear of an Issue whose first raise is still out is sent as the sender kata wrote on that raise.
-func TestQuitClearTakesTheSenderOfTheRaiseStillOut(t *testing.T) {
-	f := newFakeWrites("raise u1")
+func agentWriteConnection(cmd model.Cmd) (int, bool) {
+	_, connection, ok := agentWriteOf(cmd)
+	return connection, ok
+}
+
+// The quit clear of an Issue whose raise answered, though the loop never stepped the answer, is sent as the sender kata wrote.
+func TestQuitClearTakesTheSenderOfARaiseTheLoopNeverStepped(t *testing.T) {
+	f := newFakeWrites()
 	f.from = "account"
 	var chains writeChains
 	results, ended := make(chan model.Msg, 8), make(chan struct{})
 	defer close(ended)
-	m := quitModel(t)
 	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1"}, results, ended)
-	f.expect(t, "raise u1")
-	go f.let("raise u1")
-	quitAgentAttention(m, f.run, &chains, time.Minute)
-	var got model.ClearAgentAttention
-	for len(f.ran) > 0 {
-		if c, ok := (<-f.ran).(model.ClearAgentAttention); ok && c.UID == "u1" {
-			got = c
-		}
-	}
-	if got.From != "account" {
-		t.Fatalf("the quit clear for u1 was sent as %q, want %q", got.From, "account")
+	<-results // the answer reached the loop's channel, which the Pane never reads again
+	quitAgentAttention(quitModel(t), f.run, &chains, time.Minute)
+	if got := sentClear(f, "u1").From; got != "account" {
+		t.Fatalf("the quit clear for u1 was sent as %q, want %q", got, "account")
 	}
 }
 
-// A write queued behind another whose daemon connection is no longer current when its turn comes is not run.
-func TestAQueuedWriteForAnOldConnectionIsNotRun(t *testing.T) {
-	f := newFakeWrites("raise u1")
+// A sender kata reported on another daemon connection is not the clear's.
+func TestQuitClearIgnoresTheSenderFromAnotherConnection(t *testing.T) {
+	f := newFakeWrites()
+	f.from = "account"
 	var chains writeChains
 	results, ended := make(chan model.Msg, 8), make(chan struct{})
 	defer close(ended)
-	paneCommands.Wait()
-	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1"}, results, ended)
-	f.expect(t, "raise u1")
-	startWrite(&chains, context.Background(), f, model.ClearAgentAttention{UID: "u1"}, results, ended)
-	f.connection.Store(1) // the Pane switched daemons
-	f.let("raise u1")
-	paneCommands.Wait()
-	f.expectNone(t, "its connection was old")
+	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1", Connection: 1}, results, ended)
+	<-results
+	quitAgentAttention(quitModel(t), f.run, &chains, time.Minute)
+	if got := sentClear(f, "u1").From; got == "account" {
+		t.Fatalf("the quit clear took the sender %q of another connection", got)
+	}
+}
+
+func sentClear(f *fakeWrites, uid string) (got model.ClearAgentAttention) {
+	for len(f.ran) > 0 {
+		if c, ok := (<-f.ran).(model.ClearAgentAttention); ok && c.UID == uid {
+			got = c
+		}
+	}
+	return got
 }
 
 // Quit returns only once the clear it started has returned, which the deadline cancels.

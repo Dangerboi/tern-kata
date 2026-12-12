@@ -51,6 +51,9 @@ type SwitchDaemon struct {
 	Workspace string
 	Request   int64
 	Name      string
+	// Connection is the number the Pane's connection has once the switch succeeds (Model.Connection stepped), which the Gateway
+	// records so it can refuse a write asked on an older one.
+	Connection int
 }
 
 func (SwitchDaemon) cmd() {}
@@ -110,7 +113,7 @@ func switchSelectedDaemon(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	d.Switching = entry.Name
-	return m, []Cmd{SwitchDaemon{Workspace: m.Workspace, Request: d.switches.Ask(), Name: entry.Name}}
+	return m, []Cmd{SwitchDaemon{Workspace: m.Workspace, Request: d.switches.Ask(), Name: entry.Name, Connection: m.Connection + 1}}
 }
 
 func updateDaemons(m Model, msg Msg) (Model, []Cmd, bool) {

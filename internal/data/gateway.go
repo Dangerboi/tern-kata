@@ -45,6 +45,9 @@ type Gateway struct {
 	current    string
 	// epoch counts daemon switches, so a connect that raced one is dropped rather than cached against the new daemon.
 	epoch uint64
+	// connection is the model's number for the daemon connection installed last (0 until a switch): an agent-request write asked
+	// on another one is not sent.
+	connection int
 	// switches counts the kata runs Close waits for (Docbank switches, daemon restarts); Add happens under mu while closed is false,
 	// so Close's Wait never races it.
 	switches sync.WaitGroup

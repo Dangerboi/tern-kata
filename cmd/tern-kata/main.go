@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	_ "time/tzdata" // zone database for hosts without one, such as Windows
 
@@ -297,7 +296,6 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	results := make(chan model.Msg)
 	var chains writeChains // orders the agent-request writes of each Issue
 	loopEnded := make(chan struct{})
-	var connection atomic.Int64 // the daemon connection the model holds, which a queued write must still match
 	gateway := data.NewGateway(data.LocateWithKata).WithHost(host).WithWorkspace(workspace)
 	if exe, err := os.Executable(); err == nil {
 		gateway = gateway.WithExecutable(exe)
@@ -311,7 +309,6 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			}
 			out := driver.Step(state, input, time.Now())
 			state = out.State
-			connection.Store(int64(state.Model.Connection))
 			if out.Err != nil {
 				return out.Err
 			}
@@ -333,7 +330,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			for _, cmd := range out.Cmds {
 				paneCommands.Add(1)
 				if uid, ok := agentWriteIssue(cmd); ok {
-					chains.start(ctx, uid, cmd, gateway.Run, results, loopEnded, &connection)
+					chains.start(ctx, uid, cmd, gateway.Run, results, loopEnded)
 					continue
 				}
 				go func() {
@@ -388,73 +385,83 @@ func agentWriteOf(cmd model.Cmd) (uid string, connection int, ok bool) {
 // clear only after the raise before it has returned. Writes for different Issues run in parallel.
 type writeChains struct {
 	mu    sync.Mutex
-	tails map[string]*writeLink
+	tails map[string]chan struct{}
+	// senders is, per Issue, the sender kata reported on the last raise it answered and the daemon connection that answer came from.
+	// It is set by the write's own goroutine, so it holds whether or not the loop ever stepped the answer.
+	senders map[string]writeSender
 }
 
-// writeLink is the last write queued for an Issue: done closes when it has returned or been skipped, and from, set before that,
-// is the sender kata wrote on the latest raise answered on the chain.
-type writeLink struct {
-	done chan struct{}
-	from string
+type writeSender struct {
+	from       string
+	connection int
 }
 
-// enqueue runs write on its Issue's chain once the Issue's earlier writes have returned, then passes its answer to deliver. write
-// is given the sender kata reported for the chain so far. It returns at once; the channel closes when the write has returned. A
-// write whose ctx ends before its turn does not run.
-func (c *writeChains) enqueue(ctx context.Context, uid string, write func(prevFrom string) <-chan model.Msg, deliver func(model.Msg)) <-chan struct{} {
-	link := &writeLink{done: make(chan struct{})}
+// senderOf is the sender kata reported for uid's raise on connection, or "".
+func (c *writeChains) senderOf(uid string, connection int) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s := c.senders[uid]; s.connection == connection {
+		return s.from
+	}
+	return ""
+}
+
+// enqueue runs write on its Issue's chain once the Issue's earlier writes have returned, then passes its answer to deliver. It
+// returns at once; the channel closes when the write has returned. A write whose ctx ends before its turn does not run.
+func (c *writeChains) enqueue(ctx context.Context, uid string, write func() <-chan model.Msg, deliver func(model.Msg)) <-chan struct{} {
+	done := make(chan struct{})
 	c.mu.Lock()
 	if c.tails == nil {
-		c.tails = map[string]*writeLink{}
+		c.tails, c.senders = map[string]chan struct{}{}, map[string]writeSender{}
 	}
 	prev := c.tails[uid]
-	c.tails[uid] = link
+	c.tails[uid] = done
 	c.mu.Unlock()
 	go func() {
 		var answer <-chan model.Msg
 		ran := prev == nil
 		if prev != nil {
 			select {
-			case <-prev.done:
+			case <-prev:
 				ran = true
-				link.from = prev.from
 			case <-ctx.Done():
 			}
 		}
 		if ran {
-			answer = write(link.from)
+			answer = write()
 		}
+		var got model.Msg
 		if answer != nil {
 			select {
-			case m := <-answer:
-				if w, ok := m.(model.AgentAttentionWritten); ok && w.Err == nil && !w.Clear && w.From != "" {
-					link.from = w.From
-				}
-				defer deliver(m)
+			case got = <-answer:
 			default:
 			}
 		}
-		close(link.done)
 		c.mu.Lock()
-		if c.tails[uid] == link {
+		if w, ok := got.(model.AgentAttentionWritten); ok && w.Err == nil && !w.Clear && w.From != "" {
+			c.senders[uid] = writeSender{from: w.From, connection: w.Connection}
+		}
+		c.mu.Unlock()
+		close(done)
+		c.mu.Lock()
+		if c.tails[uid] == done {
 			delete(c.tails, uid)
 		}
 		c.mu.Unlock()
+		if got != nil {
+			deliver(got)
+		}
 	}()
-	return link.done
+	return done
 }
 
 // start runs the agent-request write cmd on its Issue's chain and sends its answer to results until loopEnded closes. The write
-// runs on a context a stop signal does not cancel, so one already sent is not aborted; the gateway's budget still bounds it. A
-// write whose daemon connection is no longer current when its turn comes is dropped: the old daemon's request is not the new one's.
-func (c *writeChains) start(ctx context.Context, uid string, cmd model.Cmd, run func(context.Context, model.Cmd, chan<- model.Msg), results chan<- model.Msg, loopEnded <-chan struct{}, current *atomic.Int64) {
+// runs on a context a stop signal does not cancel, so one already sent is not aborted; the gateway's call budget still bounds it,
+// and the gateway refuses a write asked on a daemon connection it no longer holds.
+func (c *writeChains) start(ctx context.Context, uid string, cmd model.Cmd, run func(context.Context, model.Cmd, chan<- model.Msg), results chan<- model.Msg, loopEnded <-chan struct{}) {
 	wctx := context.WithoutCancel(ctx)
-	_, connection, _ := agentWriteOf(cmd)
-	c.enqueue(wctx, uid, func(string) <-chan model.Msg {
+	c.enqueue(wctx, uid, func() <-chan model.Msg {
 		defer paneCommands.Done()
-		if int64(connection) != current.Load() {
-			return nil
-		}
 		answer := make(chan model.Msg, 1)
 		run(wctx, cmd, answer)
 		return answer
@@ -468,7 +475,7 @@ func (c *writeChains) start(ctx context.Context, uid string, cmd model.Cmd, run 
 
 // quitAgentAttention clears the Attention requests the Pane raised for waiting agents. The loop drops the Cmds of a quitting
 // Step and a stop signal ended its context, so this runs the clears itself: each after its Issue's writes still out, all within
-// wait, and with the sender kata reported on a raise of the Issue that returned meanwhile. When wait passes the clears still
+// wait, and as the sender kata reported on a raise of the Issue on the clear's connection. When wait passes the clears still
 // queued are dropped and the started ones are cancelled; it returns once they have, so none outlives it.
 func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan<- model.Msg), chains *writeChains, wait time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
@@ -479,10 +486,12 @@ func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan
 		if !ok {
 			continue
 		}
-		dones = append(dones, chains.enqueue(ctx, uid, func(from string) <-chan model.Msg {
-			if clear, ok := cmd.(model.ClearAgentAttention); ok && from != "" {
-				clear.From = from
-				cmd = clear
+		dones = append(dones, chains.enqueue(ctx, uid, func() <-chan model.Msg {
+			if clear, ok := cmd.(model.ClearAgentAttention); ok {
+				if from := chains.senderOf(uid, clear.Connection); from != "" {
+					clear.From = from
+					cmd = clear
+				}
 			}
 			answer := make(chan model.Msg, 1) // read by no one: the Pane is leaving
 			run(ctx, cmd, answer)
