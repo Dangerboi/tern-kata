@@ -824,3 +824,44 @@ func TestAFailedExitRaiseIsRaisedAgainOnTheNextPass(t *testing.T) {
 		t.Fatalf("after a successful answer the pass wrote %v", cmds)
 	}
 }
+
+func loads(cmds []model.Cmd) int {
+	n := 0
+	for _, c := range cmds {
+		if _, ok := c.(model.LoadAttention); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// Two Issues' writes released while an Attention read is out (a relay flapping between windows) cost one more read, asked once the
+// read out answers, and the answer of the read out is dropped.
+func TestReleasesWhileAnAttentionReadIsOutCostOneMoreRead(t *testing.T) {
+	m, cmds := relay(t, attentionPane(), st("13", "waiting_input", "a"), st("11", "waiting_input", "b"))
+	writes := attentionWrites(cmds)
+	if len(writes) != 2 {
+		t.Fatalf("cmds %v, want two raises", cmds)
+	}
+	m, opened := model.Update(m, model.StreamOpened{Generation: m.StreamGeneration})
+	if loads(opened) != 1 {
+		t.Fatalf("opening the stream asked %v, want one read", opened)
+	}
+	asked := 0
+	for _, w := range writes {
+		var more []model.Cmd
+		m, more = model.Update(m, model.AgentAttentionWritten{UID: w.(model.RaiseAgentAttention).UID, Raise: w.(model.RaiseAgentAttention), From: "dana"})
+		asked += loads(more)
+	}
+	if asked != 0 {
+		t.Fatalf("the releases asked %d reads while one was out, want none", asked)
+	}
+	m, more := answerReads(m, opened, agentRequest("u2", "a"))
+	if loads(more) != 1 {
+		t.Fatalf("the read out answered with %v, want one more read", more)
+	}
+	if slices.ContainsFunc(m.Attention.Requests, func(r model.AttentionRequest) bool { return r.IssueUID == "u2" }) {
+		t.Fatal("the answer of the read asked before the releases was applied")
+	}
+}
+

@@ -182,8 +182,8 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	}
 	m.Attention = AttentionState{reads: m.Attention.reads.Discarded()}
 	// The writes out on agents' requests went to the old daemon, so the new daemon's card does not wait on them: their answers then
-	// find nothing counted. A raise answered after its record went still sends its clear again, to the daemon now connected as before,
-	// and that costs the new daemon one more Attention read.
+	// find nothing counted. An answer asked on the old connection (staleConnection) changes nothing: it sends no clear to the new
+	// daemon and costs it no Attention read.
 	m.agentWrites = nil
 	m.AgentClose = m.AgentClose.forDaemon()
 	m = clearCredentials(clearFederation(m))

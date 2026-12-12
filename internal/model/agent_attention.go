@@ -257,7 +257,8 @@ func (m Model) writing(uid string, project int64, sent bool, words ...string) Mo
 
 // writeAnswered counts one of uid's writes answered. When the last is, kata holds what the Pane's writes left, so a row the Page
 // holds with their words, other than the words of a raise still live, is stale: it leaves the Page, an answer to a read out is
-// dropped and the Page reads again (throttled while hidden), as after a successful `c`.
+// dropped and the Page reads again (throttled while hidden), as after a successful `c`. With a read out the one more read waits
+// for its answer.
 func writeAnswered(m Model, uid string) (Model, []Cmd) {
 	i := slices.IndexFunc(m.agentWrites, func(w agentWrite) bool { return w.UID == uid })
 	if i < 0 {
@@ -284,6 +285,11 @@ func (m Model) issueStatus(uid string) string {
 	return m.AgentClose.known[uid]
 }
 
+	// A read already out is made stale and costs one read once it answers, however many releases come meanwhile (a relay flapping
+	// between windows), instead of one more read per release.
+	if m.Attention.reads.Stale() {
+		return m, nil
+	}
 func agentExited(states []AgentState, block string) bool {
 	return slices.ContainsFunc(states, func(s AgentState) bool { return s.Block == block && s.State == AgentExited })
 }
