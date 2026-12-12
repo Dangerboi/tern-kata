@@ -289,7 +289,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	locks := g.lockLeaving(ctx, leaving)
 	defer locks.release()
 	var gone []model.AgentEntry
-	kept, err := g.dropEntries(file, func(list []model.AgentEntry) ([]model.AgentEntry, []model.AgentEntry) {
+	kept, err := g.dropEntries(ctx, file, current, func(list []model.AgentEntry) ([]model.AgentEntry, []model.AgentEntry) {
 		var dropped []model.AgentEntry
 		list = slices.DeleteFunc(list, func(e model.AgentEntry) bool {
 			if drop, _ := verdict(e); drop {
@@ -314,15 +314,22 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 // dropEntries is UpdateAgents for a change that removes entries: it returns, in gone, the entries change dropped (as the write that landed
 // saw them), and keeps the exit request of each that has a daemon in the same guarded write, before anything else is done for it: a
 // Pane that confirms the exit from its memory always finds it kept, and none is kept after its confirmation has passed.
-func (g *Gateway) dropEntries(file string, change func([]model.AgentEntry) (kept, dropped []model.AgentEntry), gone *[]model.AgentEntry) ([]model.AgentEntry, error) {
+func (g *Gateway) dropEntries(ctx context.Context, file string, before []model.AgentEntry, change func([]model.AgentEntry) (kept, dropped []model.AgentEntry), gone *[]model.AgentEntry) ([]model.AgentEntry, error) {
 	now := time.Now().UTC() // wall clock: dropStale ages items by it
+	// Only the exit of an agent of another daemon, or of one the Pane cannot place while it does not know its own, is kept: an agent of the
+	// daemon the Pane is on, or one with no daemon, goes as it always did. The daemon is read before the write, and only when an entry of
+	// before (the list as read) has a daemon.
+	var current string
+	if slices.ContainsFunc(before, func(e model.AgentEntry) bool { return e.DaemonUID != "" }) {
+		current, _, _ = g.daemonOf(ctx, g.workspace)
+	}
 	doc, err := updateAgentsDoc(file, func(d *agentsDoc) {
 		var dropped []model.AgentEntry
 		d.Agents, dropped = change(d.Agents)
 		*gone = dropped
 		for _, e := range dropped {
 			p := model.PendingExit{Entry: e, HeldAt: now}
-			if e.DaemonUID != "" && e.ProjectID != 0 && e.IssueUID != "" && !slices.ContainsFunc(d.Exits, func(q model.PendingExit) bool { return sameExit(p, q) }) {
+			if e.OnOtherDaemon(current) && e.ProjectID != 0 && e.IssueUID != "" && !slices.ContainsFunc(d.Exits, func(q model.PendingExit) bool { return sameExit(p, q) }) {
 				d.Exits = append(d.Exits, p)
 			}
 		}
@@ -945,7 +952,7 @@ func (g *Gateway) closeAndForget(ctx context.Context, file, block string) ([]mod
 	locks := g.lockLeaving(ctx, leaving)
 	defer locks.release()
 	var gone []model.AgentEntry
-	kept, err := g.dropEntries(file, func(list []model.AgentEntry) ([]model.AgentEntry, []model.AgentEntry) {
+	kept, err := g.dropEntries(ctx, file, leaving, func(list []model.AgentEntry) ([]model.AgentEntry, []model.AgentEntry) {
 		var dropped []model.AgentEntry
 		list = slices.DeleteFunc(list, func(e model.AgentEntry) bool {
 			if e.Block != block {

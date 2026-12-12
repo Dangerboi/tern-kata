@@ -1238,18 +1238,18 @@ func TestReadAgentIssueSaysGoneAndIsNotSentAfterASwitch(t *testing.T) {
 	}
 }
 
-// The exit is kept by the write that drops the entry: a confirmation that lands while the removal is still being retired finds it, and
-// nothing is handed back after.
-func TestAnExitConfirmedWhileTheEntryIsBeingRetiredIsNotHandedBack(t *testing.T) {
+// The exit is kept by the write that drops the entry, so there is no moment after the entry is gone when a confirmation would not find it:
+// the first request to the daemon after the write (the Pane start's sync) is such a moment, and nothing is handed back after it.
+func TestAnExitConfirmedRightAfterTheEntryIsDroppedIsNotHandedBack(t *testing.T) {
 	p := newDaemonPair(t)
 	e := p.entry("55", p.uidA, p.uid, p.project.ID)
 	e.PaneBlock = "9"
 	p.seed(t, e)
 	p.live = []string{"7", "9"}
-	p.switchTo(p.b, 1) // a client with no uid yet: the retire reads it
+	p.switchTo(p.b, 1)
 	heldMidRetire := -1
 	hook := func(_ http.ResponseWriter, r *http.Request) bool {
-		if strings.HasSuffix(r.URL.Path, "/instance") {
+		if !strings.HasSuffix(r.URL.Path, "/instance") && !strings.HasSuffix(r.URL.Path, "/ping") && !strings.HasSuffix(r.URL.Path, "/health") {
 			if heldMidRetire < 0 {
 				heldMidRetire = len(p.doc(t).Exits)
 			}
@@ -1403,5 +1403,50 @@ func TestAWrittenBranchIsTheValueTheNewerOneReplaces(t *testing.T) {
 	}
 	if got := p.doc(t).Branches; len(got) != 1 || got[0].Branch != "omp/new" || got[0].Was != "omp/old" {
 		t.Fatalf("branches %+v, want the newer one now replacing the written branch", got)
+	}
+}
+
+// On one daemon nothing of this is kept: a prune of the agents of a dead Pane drops their entries as it always did, keeping no exit for
+// a Pane to raise, whether the entry is tagged with the daemon the Pane is on or has no tag.
+func TestAPruneOnOneDaemonKeepsNoExit(t *testing.T) {
+	p := newDaemonPair(t)
+	for _, daemon := range []string{p.uidA, ""} {
+		e := p.entry("5"+map[string]string{p.uidA: "5", "": "6"}[daemon], daemon, p.uid, p.project.ID)
+		e.PaneBlock = "9" // a Pane that is gone
+		p.seed(t, e)
+	}
+	p.live = []string{"7"}
+	got := as[model.AgentsPruned](t, run(t, p.gateway, model.PruneAgents{Workspace: p.work, PaneBlock: "7"}))
+	if got.Err != nil || len(got.Agents) != 0 {
+		t.Fatalf("prune %+v, want the dead Pane's agents dropped", got)
+	}
+	if doc := p.doc(t); len(doc.Exits) != 0 || len(doc.Pending) != 0 || len(got.Exited) != 0 {
+		t.Fatalf("kept exits %+v, removals %+v, handed back %+v, want nothing kept on one daemon", doc.Exits, doc.Pending, got.Exited)
+	}
+}
+
+// A held branch answered with a passing 4xx (401, 408, 429) stays held; any other 4xx drops it.
+func TestHeldBranchesStayOnAPassingRefusal(t *testing.T) {
+	for status, stays := range map[int]bool{http.StatusUnauthorized: true, http.StatusRequestTimeout: true, http.StatusTooManyRequests: true, http.StatusBadRequest: false, http.StatusForbidden: false} {
+		p := newDaemonPair(t)
+		if err := p.gateway.holdBranch(model.PendingBranch{DaemonUID: p.uidA, ProjectID: p.project.ID, IssueUID: p.uid, Actor: "dana", Branch: "omp/ab12-x"}); err != nil {
+			t.Fatal(err)
+		}
+		hook := func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method != http.MethodGet {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if bytes.Contains(body, []byte(model.WorkBranchKey)) {
+					http.Error(w, "no", status)
+					return true
+				}
+			}
+			return false
+		}
+		p.kata.intercept.Store(&hook)
+		run(t, p.gateway, model.ReconcileAgents{Workspace: p.work})
+		if left := p.doc(t).Branches; (len(left) == 1) != stays {
+			t.Errorf("status %d: %d items left, want stays=%v", status, len(left), stays)
+		}
 	}
 }

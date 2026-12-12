@@ -465,8 +465,8 @@ func (g *Gateway) runPending(ctx context.Context, workspace, uid, paneBlock stri
 			if wrote {
 				done.wrote = append(done.wrote, p)
 			}
-		case gone(err) || status >= http.StatusBadRequest && status < http.StatusInternalServerError:
-			// The daemon refused it for good (a 4xx): retrying changes nothing.
+		case gone(err) || status >= http.StatusBadRequest && status < http.StatusInternalServerError && !temporaryRefusal(status):
+			// The daemon refused it for good (a 4xx that is not a passing one): retrying changes nothing.
 			done.branches = append(done.branches, p)
 		default:
 			errs = append(errs, err)
@@ -505,6 +505,11 @@ func (c *Client) writeBranchIfUnchanged(ctx context.Context, p model.PendingBran
 		return false, withStatus(err)
 	}
 	return true, nil
+}
+
+// temporaryRefusal says a 4xx answer that passes: not signed in yet, a request that timed out, too many requests.
+func temporaryRefusal(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 }
 
 // newerBranchHeld says another branch item for the same daemon and Issue, held after p, waits in this run or in the file.
