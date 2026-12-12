@@ -119,11 +119,46 @@ func (c *Client) describe(ctx context.Context) model.Daemon {
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	if instance, err := c.InstanceWithResponse(ctx); err == nil {
+		c.noteInstance(instance.JSON200.InstanceUID)
 		if actor := instance.JSON200.Auth.Actor; actor != nil {
 			daemon.Account = strings.TrimSpace(*actor)
 		}
 	}
+	daemon.UID = c.knownInstance()
 	return daemon
+}
+
+// noteInstance keeps the instance uid a read answered.
+func (c *Client) noteInstance(uid string) {
+	if uid = strings.TrimSpace(uid); uid != "" {
+		c.instanceMu.Lock()
+		c.instance = uid
+		c.instanceMu.Unlock()
+	}
+}
+
+func (c *Client) knownInstance() string {
+	c.instanceMu.Lock()
+	defer c.instanceMu.Unlock()
+	return c.instance
+}
+
+// instanceUID is the daemon's kata instance uid: the one describe read when the connection was made, else one read now. A daemon that
+// does not answer leaves it empty, which counts as untagged.
+func (c *Client) instanceUID(ctx context.Context) string {
+	if uid := c.knownInstance(); uid != "" {
+		return uid
+	}
+	deadline := c.deadline
+	if deadline == 0 {
+		deadline = connectDeadline
+	}
+	ctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	if instance, err := c.InstanceWithResponse(ctx); err == nil {
+		c.noteInstance(instance.JSON200.InstanceUID)
+	}
+	return c.knownInstance()
 }
 
 // saveDaemon writes an entry to kata's config.toml. It needs no daemon: the file is the client's own.

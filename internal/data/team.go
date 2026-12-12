@@ -288,6 +288,9 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 	if reason := teamRefusal(settings, cmd.Actor); reason != "" {
 		return failed(errors.New(reason))
 	}
+	if err := g.checkConnection(ctx); err != nil {
+		return failed(err)
+	}
 	teamsFile, agentsFile, err := g.teamPaths()
 	if err != nil {
 		return failed(err)
@@ -335,7 +338,8 @@ func (g *Gateway) startTeam(ctx context.Context, cmd model.StartTeam) model.Team
 	}
 	entry := started.Entry
 	team := model.Team{ParentUID: cmd.IssueUID, ParentRef: cmd.IssueRef, ProjectID: cmd.ProjectID, Project: cmd.ProjectName,
-		CoordinatorBlock: entry.Block, CoordinatorAddress: entry.Address, Actor: cmd.Actor, Limit: cmd.Limit, State: model.TeamRunning, Worktree: cmd.Worktree, Children: []model.TeamChild{}}
+		CoordinatorBlock: entry.Block, CoordinatorAddress: entry.Address, Actor: cmd.Actor, Limit: cmd.Limit, State: model.TeamRunning, Worktree: cmd.Worktree, Children: []model.TeamChild{},
+		DaemonUID: entry.DaemonUID, DaemonName: entry.DaemonName}
 	recorded := false
 	_, _, err = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		recorded = !slices.ContainsFunc(list, func(t model.Team) bool { return t.ParentUID == cmd.IssueUID })
@@ -441,9 +445,15 @@ func (g *Gateway) driveTeams(ctx context.Context, cmd model.DriveTeams) model.Te
 	if err != nil {
 		return model.TeamsDriven{Err: err}
 	}
+	// A team of another daemon is left as it is, but for the local bookkeeping of a coordinator that exited: its children and its end
+	// message are kata writes of its own daemon, which the Pane writes once it is connected to it again.
+	daemon, _, err := g.daemonOf(ctx, cmd.Workspace)
+	if err != nil {
+		return model.TeamsDriven{Err: err}
+	}
 	var out model.TeamsDriven
 	for _, t := range teams {
-		if err := g.driveTeam(ctx, cmd, teamsFile, agentsFile, t.ParentUID, &out); err != nil {
+		if err := g.driveTeam(ctx, cmd, teamsFile, agentsFile, t.ParentUID, daemon, &out); err != nil {
 			out.Err = err
 			return out
 		}
@@ -453,7 +463,7 @@ func (g *Gateway) driveTeams(ctx context.Context, cmd model.DriveTeams) model.Te
 	return out
 }
 
-func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, agentsFile, uid string, out *model.TeamsDriven) error {
+func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, agentsFile, uid, daemon string, out *model.TeamsDriven) error {
 	teams, err := ReadTeams(teamsFile)
 	if err != nil {
 		return err
@@ -500,7 +510,7 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		noteTeamWrite(out, note)
 		return err
 	case model.TeamEnding, model.TeamRunning:
-		if !own {
+		if !own || t.OnOtherDaemon(daemon) {
 			return nil
 		}
 		if t.State == model.TeamEnding {
@@ -535,7 +545,10 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		parent, ready, err = c.readTeamParent(ctx, t.ProjectID, t.ParentUID)
 		return nil, err
 	}); err != nil {
-		return nil //nolint:nilerr // the parent is another daemon's, or kata is not reachable now: the team waits for the next trigger
+		if notSent(err) {
+			return err
+		}
+		return nil //nolint:nilerr // the parent is not on this daemon, or kata is not reachable now: the team waits for the next trigger
 	}
 	childOf := make(map[string]bool, len(parent.Children))
 	// A child another host's record holds is neither startable nor finished: the team waits for that agent (Forget on the card
@@ -586,6 +599,12 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		stopRenewing := g.renewClaim(ctx, teamsFile, t.ParentUID, c.UID)
 		started := g.startAgent(ctx, start)
 		stopRenewing()
+		if notSent(started.Err) {
+			// The Pane switched daemons under the start: it was rolled back, and the child is not claimed, so it starts when the
+			// team's daemon is back.
+			g.dropClaim(teamsFile, t.ParentUID, c.UID)
+			return started.Err
+		}
 		if started.Err != nil {
 			failed = true
 			out.Failures = append(out.Failures, model.Cannot("start", "an agent on "+c.QualifiedID+" for the team on "+t.ParentRef, started.Err))
@@ -699,6 +718,16 @@ func (g *Gateway) renewClaim(ctx context.Context, teamsFile, parentUID, childUID
 	}
 }
 
+// dropClaim removes the claim of the child a start did not make (a child with a block is the team's).
+func (g *Gateway) dropClaim(teamsFile, parentUID, childUID string) {
+	_, _, _ = g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
+		if i := teamIndex(list, parentUID); i >= 0 {
+			list[i].Children = slices.DeleteFunc(list[i].Children, func(c model.TeamChild) bool { return c.UID == childUID && c.Block == "" })
+		}
+		return list
+	})
+}
+
 func (g *Gateway) setChildBlock(teamsFile, parentUID, childUID, block string) error {
 	_, _, err := g.updateTeams(teamsFile, func(list []model.Team) []model.Team {
 		i := teamIndex(list, parentUID)
@@ -754,6 +783,9 @@ func (g *Gateway) writeEndMessage(ctx context.Context, cmd model.DriveTeams, tea
 			Address: t.CoordinatorAddress, Message: TeamEndMessage(t, shown.Children)})
 		return nil, err
 	})
+	if notSent(err) {
+		return err
+	}
 	if err != nil || sent.Held != "" {
 		return nil //nolint:nilerr // the next drive tries again
 	}

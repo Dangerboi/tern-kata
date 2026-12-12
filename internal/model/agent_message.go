@@ -412,7 +412,8 @@ func sweepGoneAgents(m Model) (Model, []Cmd) {
 	clears := m.clonedGoneAgentClears()
 	clearOnce := func(e AgentEntry) {
 		project := m.projectOf(e)
-		if _, noted := clears[e.Block]; project == 0 || noted {
+		// An agent of another daemon is cleared when the Pane is back on that daemon: the mark stays unset, so the sweep then asks.
+		if _, noted := clears[e.Block]; project == 0 || noted || m.onOtherDaemon(e) {
 			return
 		}
 		clears[e.Block] = clearAsked

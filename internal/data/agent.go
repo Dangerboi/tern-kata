@@ -107,6 +107,8 @@ func hiddenSession(l ternListing) (exists bool, blocks []string) {
 
 type agentsDoc struct {
 	Agents []model.AgentEntry `json:"agents"`
+	// Pending are the record removals that wait for the daemon their agents were started on (see model.PendingRemoval).
+	Pending []model.PendingRemoval `json:"pending_removals,omitempty"`
 }
 
 func jsonDoc[D any](path string, token guardedfile.Token) (D, error) {
@@ -153,19 +155,34 @@ func ReadAgents(path string) ([]model.AgentEntry, error) {
 // being called more than once and must start its own results afresh. A file that keeps changing is an error wrapping
 // guardedfile.ErrChanged, with the other writer's file left as it is.
 func UpdateAgents(path string, change func([]model.AgentEntry) []model.AgentEntry) ([]model.AgentEntry, error) {
-	var next []model.AgentEntry
+	entries, _, err := updateAgentsDoc(path, func(entries []model.AgentEntry, pending []model.PendingRemoval) ([]model.AgentEntry, []model.PendingRemoval) {
+		return change(entries), pending
+	})
+	return entries, err
+}
+
+// updateAgentsDoc is UpdateAgents over the whole document: change sees the entries and the pending record removals and returns both
+// as they should be. A change that leaves the pending list alone keeps it, so the writes that know only entries cannot lose it.
+func updateAgentsDoc(path string, change func([]model.AgentEntry, []model.PendingRemoval) ([]model.AgentEntry, []model.PendingRemoval)) ([]model.AgentEntry, []model.PendingRemoval, error) {
+	var next agentsDoc
 	err := updateJSONDoc(path, func(token guardedfile.Token) (agentsDoc, error) {
 		current, err := jsonDoc[agentsDoc](path, token)
 		if err != nil {
 			return agentsDoc{}, err
 		}
-		next = change(slices.Clone(current.Agents))
-		return agentsDoc{Agents: next}, nil
+		next.Agents, next.Pending = change(slices.Clone(current.Agents), slices.Clone(current.Pending))
+		return next, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return next, nil
+	return next.Agents, next.Pending, nil
+}
+
+// ReadPendingRemovals is the record removals agents.json holds for daemons the Pane was not on when they were due.
+func ReadPendingRemovals(path string) ([]model.PendingRemoval, error) {
+	doc, err := readJSONDoc[agentsDoc](path)
+	return doc.Pending, err
 }
 
 func (g *Gateway) agentsFile() (string, error) {
@@ -197,6 +214,8 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 		read[e.Block] = e.PaneBlock
 	}
 	var cached bool
+	// A Pane never adopts an agent of another daemon: its kata writes belong to that daemon.
+	daemon := g.currentDaemonUID(ctx)
 	verdict := func(e model.AgentEntry) (drop, adopt bool) {
 		if starter, ok := read[e.Block]; !ok || starter != e.PaneBlock {
 			return false, false
@@ -204,7 +223,7 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 		if suspect(e.Block) && !live[e.Block] {
 			return true, false
 		}
-		return false, paneBlock != "" && e.PaneBlock != paneBlock && !live[e.PaneBlock]
+		return false, paneBlock != "" && e.PaneBlock != paneBlock && !live[e.PaneBlock] && !e.OnOtherDaemon(daemon)
 	}
 	changes := func() bool {
 		return slices.ContainsFunc(current, func(e model.AgentEntry) bool { drop, adopt := verdict(e); return drop || adopt })
@@ -275,7 +294,10 @@ func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, file s
 	if err != nil || dirs.State == "" {
 		return
 	}
-	_ = g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file)
+	uid := g.currentDaemonUID(ctx)
+	// The removals held for this daemon run first, so the sync finds the records they leave.
+	_ = g.runPendingRemovals(g.pinned(ctx), workspace, uid)
+	_ = g.syncAgentRecords(g.pinned(ctx), workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
 }
 
 // forkFilesNow lists, by full path, the fork copies (forkFilePrefix) that exist now. A prune reads it before it asks Tern which
@@ -366,8 +388,17 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		return failed(err)
 	}
 	dir, settings, dirs := site.dir, site.settings, site.dirs
+	// The agent belongs to the daemon the start was asked on: its uid and name are read there, and a start asked on a connection the
+	// Pane has left is refused before it makes anything.
+	daemonUID, daemonName, err := g.daemonOf(ctx, cmd.Workspace)
+	if err != nil {
+		return failed(err)
+	}
 	route, err := g.CurrentAgentRoute()
 	if err != nil {
+		return failed(err)
+	}
+	if err := g.checkConnection(ctx); err != nil {
 		return failed(err)
 	}
 	if route, err = route.Preflight(ctx, dir); err != nil {
@@ -496,7 +527,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	entry := model.AgentEntry{IssueUID: cmd.IssueUID, IssueRef: cmd.IssueRef, ProjectID: cmd.ProjectID, Block: block, StartedAt: g.now().UTC().Truncate(time.Second),
 		Teammate: settings.Name, PromptFile: promptFile, PaneBlock: cmd.PaneBlock, Placement: cmd.Placement, Background: cmd.Placement == model.AgentBackground,
-		NoAddress: noAddress, Actor: cmd.Actor, Coordinator: cmd.Coordinator}
+		NoAddress: noAddress, Actor: cmd.Actor, Coordinator: cmd.Coordinator, DaemonUID: daemonUID, DaemonName: daemonName}
 	if wt != nil {
 		entry.Worktree, entry.Branch, entry.Backend = wt.Path, wt.Branch, wt.Backend
 		entry.WorktreeCheckout = wt.Checkout
@@ -534,10 +565,16 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	if wt != nil && wt.Branch != cmd.WorkBranch {
 		if err := g.recordBranch(ctx, cmd, wt.Branch); err != nil {
+			if notSent(err) {
+				return failed(g.rollBackStart(ctx, agentsFile, entry, err))
+			}
 			notes = append(notes, "cannot record its branch: "+err.Error())
 		}
 	}
 	if published, err := g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: dirs.State}, agentsFile, entry); err != nil {
+		if notSent(err) {
+			return failed(g.rollBackStart(ctx, agentsFile, entry, err))
+		}
 		notes = append(notes, "cannot publish its agent record: "+err.Error())
 	} else {
 		started.Entry = published
@@ -552,6 +589,21 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	started.Note = strings.Join(notes, "; ")
 	return started
+}
+
+// rollBackStart undoes a start the Pane switched daemons under: the agent's route and tag are the old daemon's, and its record could not
+// be written there, so the agent is closed again and its entry and prompt files go. No record was written, so none is held for a
+// removal. The Issue's worktree stays, as it does for any agent that exits. cause is the refusal, which the answer carries as not
+// sent; when the block cannot be closed the agent runs on, and the error says so instead.
+func (g *Gateway) rollBackStart(ctx context.Context, agentsFile string, entry model.AgentEntry, cause error) error {
+	if _, err := g.ternOnBlock(ctx, entry.Block, CloseBlockArgs(entry.Block)); err != nil {
+		return fmt.Errorf("the Pane switched daemons while the agent started in block %s, and the block could not be closed (%v): close block %s by hand", entry.Block, err, entry.Block)
+	}
+	_, _ = UpdateAgents(agentsFile, func(list []model.AgentEntry) []model.AgentEntry {
+		return slices.DeleteFunc(list, func(e model.AgentEntry) bool { return e.Block == entry.Block })
+	})
+	removePrompt(entry.PromptFile)
+	return cause
 }
 
 // launchedError is the error of a start whose agent runs but whose block is not known: nothing the agent uses (its prompt and secret

@@ -34,6 +34,9 @@ func teamSection(m model.Model) []tern.Element {
 			items = append(items, ui.Item{Common: ui.Common{Key: r.UID}, Label: ui.T(TeamRowText(r))})
 		}
 		out := []tern.Element{propGrid(propRow("Team", toneText("team-head", ui.ToneNeutral, TeamHeadText(t))))}
+		if t.OnOtherDaemon(m.Daemon.UID) {
+			out = append(out, toneText("team-daemon", ui.ToneMuted, t.WaitsLine()))
+		}
 		if len(items) > 0 {
 			out = append(out, ui.List{CommonWithoutMax: ui.CommonWithoutMax{Key: "team"}, Max: ui.MaxLines(8), Children: items})
 		}
@@ -76,6 +79,9 @@ func agentRowSpans(m model.Model, a model.IssueAgent) []ui.Span {
 	}
 	if a.Branch != "" {
 		spans = append(spans, ui.Span{T: " · ", S: "muted"}, ui.Span{T: a.Branch})
+	}
+	if m.OnOtherDaemon(a.AgentEntry) {
+		spans = append(spans, ui.Span{T: " · ", S: "muted"}, ui.Span{T: a.OnDaemonLine(), S: "muted"})
 	}
 	return spans
 }

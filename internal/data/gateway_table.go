@@ -236,9 +236,12 @@ func init() {
 	})
 	local((*Gateway).openRunSession)
 
-	local((*Gateway).startAgent)
-	local((*Gateway).startTeam)
-	local((*Gateway).driveTeams)
+	// An agent or team belongs to the daemon it is started on, and what a start writes (its record, its branch) goes there: a start asked
+	// on a connection the Pane has left is refused, rolled back when it had started.
+	write(func(g *Gateway, ctx context.Context, cmd model.StartAgent) model.Msg { return g.startAgent(ctx, cmd) })
+	write(func(g *Gateway, ctx context.Context, cmd model.StartTeam) model.Msg { return g.startTeam(ctx, cmd) })
+	write(func(g *Gateway, ctx context.Context, cmd model.DriveTeams) model.Msg { return g.driveTeams(ctx, cmd) })
+	write((*Gateway).reconcileAgentsOnSwitch)
 	local(withoutCtx((*Gateway).setTeamPaused))
 	local((*Gateway).refreshAgents)
 	local((*Gateway).readAgentSessions)

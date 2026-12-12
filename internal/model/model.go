@@ -152,6 +152,9 @@ type Model struct {
 	// goneAgentClears says, by block, how far the clear of an exited agent's Agent address and record has got: asked, or done (kept
 	// while the agent is mapped or gone). A failed clear is dropped, so the next sweep asks again.
 	goneAgentClears map[string]goneAgentClear
+	// heldHandOffs are the agents of another daemon the Pane stopped: their hand-off to a person waits until the Pane is on their
+	// daemon again (releaseHeldHandOffs), for it writes the Issue's own request.
+	heldHandOffs []AgentEntry
 	// notSent names the actions a daemon switch refused that have no card to show it (see refused); the switch's Notice names them.
 	notSent []string
 	// lateNotSent names the actions whose refusal arrived after the switch was stepped; switchNotice is that switch's Notice, which
@@ -394,6 +397,14 @@ func staleConnection(m Model, msg Msg) bool {
 	case AgentRecordForgotten:
 		return msg.Connection != m.Connection
 	case AgentHandedOff:
+		return msg.Connection != m.Connection
+	case AgentStarted:
+		return msg.Connection != m.Connection
+	case TeamStarted:
+		return msg.Connection != m.Connection
+	case TeamsDriven:
+		return msg.Connection != m.Connection
+	case AgentsReconciled:
 		return msg.Connection != m.Connection
 	case ChangeUndone:
 		return msg.Connection != m.Connection
@@ -641,6 +652,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		return toastExpired(m, msg), nil
 	case AgentHandedOff:
 		m = agentHandedOff(m, msg)
+	case AgentsReconciled:
+		return m, nil
 	case AgentIssueRead:
 		return agentIssueRead(m, msg)
 	case TeamStarted:

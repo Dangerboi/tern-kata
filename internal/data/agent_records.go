@@ -308,11 +308,29 @@ func (g *Gateway) removeAgentRecordsOf(ctx context.Context, entries []model.Agen
 	if err != nil {
 		return
 	}
+	// An agent of another daemon keeps its record there: the removal is held until the Pane is on that daemon again. The connection the
+	// daemon was read on is the one the removals are sent on, so a switch between the read and a removal holds that one too.
+	ctx = g.pinned(ctx)
+	current, _, err := g.daemonOf(ctx, g.workspace)
+	var held []model.PendingRemoval
 	for _, e := range entries {
-		_ = g.withDaemon(ctx, g.workspace, func(c *Client) error {
+		if err != nil {
+			if e.DaemonUID != "" {
+				held = append(held, pendingOf(e))
+			}
+			continue
+		}
+		if e.OnOtherDaemon(current) {
+			held = append(held, pendingOf(e))
+			continue
+		}
+		if notSent(g.withDaemon(ctx, g.workspace, func(c *Client) error {
 			return c.removeHostRecord(ctx, e.ProjectID, e.IssueUID, hostID, e.Block)
-		})
+		})) && e.DaemonUID != "" {
+			held = append(held, pendingOf(e))
+		}
 	}
+	g.holdRemovals(held)
 }
 
 func (g *Gateway) removeAgentRecordOf(ctx context.Context, c *Client, projectID int64, uid, block string) error {
@@ -430,8 +448,10 @@ func (c *Client) listIssueRecords(ctx context.Context, workspace string, entries
 // syncAgentRecords is the Pane's reconcile of its records with agents.json (read again after the slow listing of records, so an
 // agent started meanwhile keeps its record): a mapped agent whose record is missing or differs gets one (written, unless another host id's record holds its Address, which is kept on the entry), and a record carrying
 // this host id with no entry, or whose agent exited, goes. An agent whose state says it exited is not published again: its record went with its address.
-// Records of other host ids are never touched.
-func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs agentDirs, file string) error {
+// Records of other host ids are never touched. Only the agents started on daemon (the instance uid of the daemon the Pane is on, "" when
+// it has none) are published or read; the agents of another daemon count as mapped, so their records are not dropped, and are left for
+// that daemon. alive, when not nil, is the set of blocks Tern lists: an agent whose block is not in it is not published.
+func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs agentDirs, file, daemon string, alive map[string]bool) error {
 	host, err := g.hostOf(dirs)
 	if err != nil {
 		return err
@@ -447,7 +467,7 @@ func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs a
 		if err != nil {
 			return err
 		}
-		issues, err := c.listIssueRecords(ctx, workspace, listed)
+		issues, err := c.listIssueRecords(ctx, workspace, slices.DeleteFunc(slices.Clone(listed), func(e model.AgentEntry) bool { return e.OnOtherDaemon(daemon) }))
 		if err != nil {
 			return err
 		}
@@ -468,7 +488,7 @@ func (g *Gateway) syncAgentRecords(ctx context.Context, workspace string, dirs a
 			}))
 		}
 		for _, e := range fresh {
-			if e.ProjectID == 0 || e.IssueUID == "" || exited[e.Block] {
+			if e.ProjectID == 0 || e.IssueUID == "" || exited[e.Block] || e.OnOtherDaemon(daemon) || alive != nil && !alive[e.Block] {
 				continue
 			}
 			usedBy, skip, err := c.publishListed(ctx, host, e, issues[e.IssueUID])

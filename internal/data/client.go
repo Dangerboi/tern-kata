@@ -36,6 +36,10 @@ type Client struct {
 	// deadline bounds the instance read that names the daemon's account; the data client has no HTTP timeout of its own: each one-shot call is bounded by the Gateway's callBudget. Zero reads
 	// as connectDeadline.
 	deadline time.Duration
+	// instance is the daemon's kata instance uid, read once (see instanceUID) and kept for the connection's life; empty until a read
+	// answers it.
+	instanceMu sync.Mutex
+	instance   string
 	// titles caches the titles of Issues read for a list that names them, by Issue UID: a detail's Links and a page of Runs (see issueTitles).
 	titles sync.Map
 }

@@ -145,6 +145,13 @@ func (m Model) agentWaitingOn(uid string) bool {
 	return false
 }
 
+// onOtherDaemon says e was started on a daemon other than the one the Pane is connected to. An entry with no tag, or a Pane that
+// did not read its daemon's uid, counts as the current daemon's.
+func (m Model) onOtherDaemon(e AgentEntry) bool { return e.OnOtherDaemon(m.Daemon.UID) }
+
+// OnOtherDaemon is onOtherDaemon for the view: the agent runs on a daemon the Pane is not connected to.
+func (m Model) OnOtherDaemon(e AgentEntry) bool { return m.onOtherDaemon(e) }
+
 func (m Model) projectOf(e AgentEntry) int64 {
 	if e.ProjectID != 0 {
 		return e.ProjectID
@@ -188,7 +195,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 		return m, cmds
 	}
 	for _, e := range m.AgentMapping {
-		if e.PaneBlock != m.PaneBlock || !agentWaiting(m.Agents.States, e.Block) {
+		if e.PaneBlock != m.PaneBlock || !agentWaiting(m.Agents.States, e.Block) || m.onOtherDaemon(e) {
 			continue
 		}
 		if !(relayed && m.Agents.entered(e.Block, AgentWaitingInput)) && m.raised(e.IssueUID) {
@@ -207,6 +214,7 @@ func attentionPass(m Model, relayed, reread bool) (Model, []Cmd) {
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, agentAttentionMessage(last), false)
 	}
 	m, cmds = raiseExitedAttention(m, cmds, address, reread)
+	m, cmds = releaseHeldHandOffs(m, cmds, reread)
 	m, cmds = retryExitRaises(m, cmds, address)
 	m, cmds = readExitedIssues(m, cmds, reread)
 	kept := m.AgentAttention[:0:0]
@@ -339,6 +347,10 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		}
 	}
 	for _, e := range exited {
+		// The exit request is written to the agent's own daemon: it stays until the Pane is back on it (AgentGone keeps the entry).
+		if m.onOtherDaemon(e) {
+			continue
+		}
 		if m.agentWaitingOn(e.IssueUID) {
 			m.AgentGone = m.withoutGone(e)
 			continue

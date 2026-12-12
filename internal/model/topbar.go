@@ -11,6 +11,9 @@ type Daemon struct {
 	Kind    DaemonKind
 	Version string
 	Account string
+	// UID is the daemon's kata instance uid, which names it for good (a catalog name can change and "" is many daemons); empty when
+	// the daemon did not answer the instance read.
+	UID string
 }
 
 // DaemonKind is whether the daemon runs on this machine; the zero value means the Daemon has not been read yet.

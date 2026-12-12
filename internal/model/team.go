@@ -102,6 +102,10 @@ type Team struct {
 	// shared checkout) reads as false.
 	Worktree bool        `json:"worktree,omitempty"`
 	Children []TeamChild `json:"children"`
+	// DaemonUID and DaemonName are AgentEntry's: the daemon the team was started on, whose children and end message only that daemon
+	// takes. A Pane on another daemon leaves the team paused, waiting for it. "" in a record written before they were kept.
+	DaemonUID  string `json:"daemon_uid,omitempty"`
+	DaemonName string `json:"daemon_name,omitempty"`
 	// Extra holds the fields of the record this binary does not know, so that rewriting teams.json keeps what a newer Pane wrote.
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -173,6 +177,12 @@ func (t *Team) UnmarshalJSON(raw []byte) error {
 
 func (t Team) MarshalJSON() ([]byte, error) { return marshalWithExtra(teamRecord(t), t.Extra) }
 
+// OnOtherDaemon says the team was started on a daemon other than the one whose instance uid is current.
+func (t Team) OnOtherDaemon(current string) bool { return OtherDaemon(t.DaemonUID, current) }
+
+// WaitsLine is the line a team of another daemon shows, "waits for daemon home".
+func (t Team) WaitsLine() string { return "waits for daemon " + DaemonLabel(t.DaemonName) }
+
 func (t Team) Started(uid string) bool {
 	return slices.ContainsFunc(t.Children, func(c TeamChild) bool { return c.UID == uid })
 }
@@ -190,6 +200,8 @@ func (m Model) TeamOn(uid string) (Team, bool) {
 // The fields besides Limit are StartAgent's. The gateway also refuses what only agent.toml and the Issue's children can tell:
 // a command that is not omp, an agent name too long for a teammate, no open child in the Issue's own Project.
 type StartTeam struct {
+	// Connection is the daemon connection the start was asked on (see StartAgent).
+	Connection                        int
 	Placement                         AgentPlacement
 	IssueUID, IssueRef, IssueTitle    string
 	ProjectID                         int64
@@ -208,6 +220,9 @@ type TeamStarted struct {
 	Entry     AgentEntry
 	Note      string
 	Err       error
+	// Connection and NotSent are StartAgent's.
+	Connection int
+	NotSent    bool
 }
 
 func (TeamStarted) msg() {}
@@ -217,6 +232,8 @@ func (TeamStarted) msg() {}
 // listed as exited; the entries come from agents.json as it stands. Workspace reaches the daemon, BoundProjectID is the Project
 // of the Pane's Binding (0 when unbound), whose children start in the Pane's workspace.
 type DriveTeams struct {
+	// Connection is the daemon connection the drive was asked on (see StartAgent).
+	Connection     int
 	Workspace      string
 	PaneBlock      string
 	Actor          string
@@ -235,6 +252,9 @@ type TeamsDriven struct {
 	Failures []string
 	Note     string
 	Err      error
+	// Connection and NotSent are StartAgent's.
+	Connection int
+	NotSent    bool
 }
 
 func (TeamsDriven) msg() {}
@@ -256,7 +276,7 @@ func driveTeams(m Model, probe bool) (Model, []Cmd) {
 		return m, nil
 	}
 	m.teamDrive.inFlight = true
-	cmd := DriveTeams{Workspace: m.Workspace, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
+	cmd := DriveTeams{Connection: m.Connection, Workspace: m.Workspace, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
 	if m.Bound {
 		cmd.BoundProjectID = m.Project.ID
 	}

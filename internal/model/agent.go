@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -84,6 +85,47 @@ type AgentEntry struct {
 	// Pane rewrote agents.json without (it does not know the key and drops it). The cleanup then finds the ovnfs worktree by its name and
 	// branch alone, without the test that it was made from the Issue's checkout.
 	WorktreeCheckout string `json:"worktree_checkout,omitempty"`
+	// DaemonUID and DaemonName say which kata daemon the agent was started on: its instance uid, which compares, and the catalog
+	// name it was reached by, which only displays. Every kata write for the agent goes to that daemon alone. "" in an entry written
+	// before they were kept, or when the instance read failed at the start: such an entry counts as the current daemon's.
+	DaemonUID  string `json:"daemon_uid,omitempty"`
+	DaemonName string `json:"daemon_name,omitempty"`
+}
+
+// OtherDaemon says tag, the instance uid an agent or team was started on, names a daemon other than current. An empty uid on
+// either side (an untagged entry, a failed instance read) counts as the current daemon's.
+func OtherDaemon(tag, current string) bool { return tag != "" && current != "" && tag != current }
+
+// OnOtherDaemon says the agent was started on a daemon other than the one whose instance uid is current.
+func (e AgentEntry) OnOtherDaemon(current string) bool { return OtherDaemon(e.DaemonUID, current) }
+
+// DaemonLabel is how a daemon is named to a person: its catalog name, or "default" for a connection that is not a catalog entry.
+func DaemonLabel(name string) string { return cmp.Or(oneLine(name), "default") }
+
+// OtherDaemonRefusal is why `tern-kata message` and `team` do not reach an agent or team of another daemon: it runs on the daemon
+// called name, which `--daemon` selects. A daemon that is no catalog entry has no name to select it by.
+func OtherDaemonRefusal(name string) string {
+	if name == "" {
+		return "it runs on the default daemon; leave out --daemon"
+	}
+	label := DaemonLabel(name)
+	return "it runs on daemon " + label + "; use --daemon " + label
+}
+
+// OnDaemonLine is the marker of an agent started on another daemon, "on daemon home".
+func (e AgentEntry) OnDaemonLine() string { return "on daemon " + DaemonLabel(e.DaemonName) }
+
+// PendingRemoval is the removal of an agent's kata record that waits for the daemon the agent was started on: the agent's entry is
+// gone from agents.json, and its Agent address and record are on a daemon the Pane is not connected to. It goes when the Pane is
+// back on that daemon. agents.json holds the list beside the entries.
+type PendingRemoval struct {
+	DaemonUID  string `json:"daemon_uid"`
+	DaemonName string `json:"daemon_name,omitempty"`
+	ProjectID  int64  `json:"project_id"`
+	IssueUID   string `json:"issue_uid"`
+	Block      string `json:"block"`
+	// Address is the agent's Agent address, whose slot is cleared first; "" for an agent with none.
+	Address string `json:"address,omitempty"`
 }
 
 // MessageFromActors is the actors in MessageFrom, none for ""; a zero or legacy entry takes messages from its own actor only.
@@ -106,6 +148,8 @@ const (
 // Project is the Binding and "" otherwise; the gateway picks the directory from it, agent.toml and worker.toml. Actor is the
 // Pane's actor, the one the agent's Attention requests come from and the only sender whose messages it acts on.
 type StartAgent struct {
+	// Connection is the daemon connection the start was asked on; the Gateway refuses it once another daemon is installed.
+	Connection                        int
 	Placement                         AgentPlacement
 	IssueUID, IssueRef, IssueTitle    string
 	ProjectID                         int64
@@ -129,15 +173,39 @@ type StartAgent struct {
 func (StartAgent) cmd() {}
 
 type AgentStarted struct {
-	Placement AgentPlacement
-	IssueRef  string
-	Entry     AgentEntry
+	// Connection is the connection the start was asked on; an answer from an older one is dropped. NotSent says the Gateway refused
+	// the start because the Pane had switched daemons since (the agent was not started, or was closed again).
+	Connection int
+	NotSent    bool
+	Placement  AgentPlacement
+	IssueRef   string
+	Entry      AgentEntry
 	// Note is a step after the start that failed (naming a background agent's tab); the agent runs.
 	Note string
 	Err  error
 }
 
 func (AgentStarted) msg() {}
+
+// ReconcileAgents asks the Gateway to settle the agent records of the daemon the Pane has just switched to: it publishes the records
+// of the agents started on that daemon, and runs the record removals that waited for it. Pane start does the same inside PruneAgents.
+// It carries the connection the Pane was switched to, so a switch that lands meanwhile does not send it to the next daemon.
+type ReconcileAgents struct {
+	Connection int
+	Workspace  string
+}
+
+func (ReconcileAgents) cmd() {}
+
+// AgentsReconciled answers ReconcileAgents. The Pane shows nothing of it: a record that could not be written is written again by the
+// next reconcile.
+type AgentsReconciled struct {
+	Err        error
+	Connection int
+	NotSent    bool
+}
+
+func (AgentsReconciled) msg() {}
 
 // PruneAgents asks for agents.json to lose the entries whose block `tern ls --json` no longer lists; the Pane sends it once, at start.
 // PaneBlock is this Pane's block: an entry whose starting Pane is no longer a live block is adopted by it ("" adopts nothing).
@@ -237,7 +305,7 @@ func startAgent(m Model, action Action, placement AgentPlacement, worktree bool)
 	if reason != "" {
 		return m.fail(notice), nil
 	}
-	cmd := StartAgent{Placement: placement, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
+	cmd := StartAgent{Connection: m.Connection, Placement: placement, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
 		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
 	cmd.Worktree = worktree
 	cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
