@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -46,7 +47,8 @@ func TestConsoleBreakIsDroppedWhileTheGateIsHeld(t *testing.T) {
 }
 
 func gateChild() int {
-	gate := &handoffGate{ignored: paneInterrupt}
+	var offset atomic.Int64 // added to the clock, so the grace passes without waiting
+	gate := &handoffGate{ignored: paneInterrupt, now: func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }}
 	ctx, _, stop := withGatedSignals(context.Background(), gate, os.Interrupt)
 	defer stop()
 	seen := make(chan os.Signal, 4)
@@ -81,6 +83,25 @@ func gateChild() int {
 	release()
 	if send() != 0 {
 		os.Stderr.WriteString("the second Ctrl+Break could not be sent, though the first was\n")
+		return 1
+	}
+	// An interrupt that arrives just after the release is still the editor's.
+	select {
+	case <-seen:
+	case <-time.After(10 * time.Second):
+		os.Stderr.WriteString("the second Ctrl+Break never reached the process\n")
+		return 1
+	}
+	select {
+	case <-ctx.Done():
+		os.Stderr.WriteString("Ctrl+Break within the grace after the hand-off stopped the Pane\n")
+		return 1
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	offset.Store(int64(2 * handoffGrace))
+	if send() != 0 {
+		os.Stderr.WriteString("the third Ctrl+Break could not be sent\n")
 		return 1
 	}
 	select {
