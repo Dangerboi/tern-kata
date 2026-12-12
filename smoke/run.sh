@@ -112,12 +112,14 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
       rerun=$(mktemp "$bin_dir/rerun.XXXXXX")
       printf '\nRerunning the whole job that failed at %s\n' "$name"
       status=0
-      SMOKE_FAIL_LOG=$rerun "${args[@]}" || status=$?
+      # In the background, so a TERM to this script is handled at once and stop_jobs reaches the rerun's children.
+      ( SMOKE_FAIL_LOG=$rerun "${args[@]}"; exit $? ) &
+      wait $! || status=$?
       if (( status == 0 )); then
         printf '\nFLAKY %s (failed in the full run, passed on a rerun of its whole job; first failure: %s)\n' "$name" "$line"
         printf '  load average when it failed: %s\n' "$load"
         printf '  this run'"'"'s servers running when it failed:\n'
-        sed 's/^/    /' "$log.running" 2>/dev/null || true
+        if [[ -s $log.running ]]; then sed 's/^/    /' "$log.running"; else echo '    none recorded'; fi
       elif [[ -s $rerun ]]; then
         cat "$rerun" >>"$bin_dir/final"
       else
