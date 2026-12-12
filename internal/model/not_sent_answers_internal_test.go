@@ -586,3 +586,84 @@ func TestALateRefusalNamesTheIssueAndJobTheSwitchCleared(t *testing.T) {
 		}
 	}
 }
+
+// A late answer that may have landed says its outcome is unknown, and a write its guard stopped says it was not done, not that it failed.
+func TestALateAnswerWithAnUnknownOrGuardedOutcomeSaysSo(t *testing.T) {
+	boom := errors.New("boom")
+	m := Model{Issues: []Issue{{UID: "u1", ShortID: "abcd"}}}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	for _, tt := range []struct {
+		name string
+		msg  Msg
+		want string
+	}{
+		{"close, outcome unknown", CloseResultMsg{UID: "u1", Err: boom, Record: WriteRecord{Unknown: true}}, "The close of abcd was sent to the old daemon: the outcome is unknown."},
+		{"undo, outcome unknown", ChangeUndone{Result: UndoUnknown, Err: boom}, "The undo was sent to the old daemon: the outcome is unknown."},
+		{"board move that landed steps", BoardCardMoved{UID: "u1", Err: boom, Landed: []string{"claimed"}}, "Moving card abcd was sent to the old daemon: the outcome is unknown."},
+		{"undo conflict", ChangeUndone{Result: UndoConflict, Conflict: "changed"}, "The undo was not done on the old daemon: it had changed."},
+		{"job changed", JobWritten{UID: "j1", Name: "nightly", Op: JobReplaced, Changed: &CronJob{}}, `Changing job "nightly" was not done on the old daemon: it had changed.`},
+		{"board move conflict", BoardCardMoved{UID: "u1", Conflict: true}, "Moving card abcd was not done on the old daemon: it had changed."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, cmds := Update(m, tt.msg)
+			if !strings.HasSuffix(got.Notice, tt.want) || got.NoticeKind != NoticeFail || len(cmds) != 0 || strings.Contains(got.Notice, "failed") {
+				t.Errorf("notice %q (kind %v), cmds %v; want it to end %q", got.Notice, got.NoticeKind, cmds, tt.want)
+			}
+		})
+	}
+}
+
+// A late answer never follows the Notice of a switch that failed: the failure of a connection to C says nothing of A's write.
+func TestALateAnswerDoesNotFollowAFailedSwitchNotice(t *testing.T) {
+	refused := errors.New("refused")
+	m := Model{Issues: []Issue{{UID: "u1", ShortID: "abcd"}}}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "B"})
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "C", Err: errors.New("down")})
+	if !strings.HasPrefix(m.Notice, "Cannot connect to C") {
+		t.Fatalf("notice %q, want the failed switch's", m.Notice)
+	}
+	m, _ = Update(m, AgentHandedOff{UID: "u1", Connection: 0, Err: refused, NotSent: true})
+	if want := "The handoff of abcd to a person was not sent: the Pane had switched daemons."; m.Notice != want {
+		t.Errorf("notice %q, want it alone: %q", m.Notice, want)
+	}
+}
+
+// The token card is typed work, and creating a token is named when it is refused.
+func TestATokenCardIsTypedWorkAndItsRefusalIsNamed(t *testing.T) {
+	m := Model{TokenForm: TokenFormState{formCard: formCard{Open: true}, Values: TokenValues{Name: "laptop"}}}
+	got, _ := Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	if want := "Connected to other and dropped a token."; got.Notice != want {
+		t.Errorf("notice %q, want %q", got.Notice, want)
+	}
+	untouched := Model{TokenForm: TokenFormState{formCard: formCard{Open: true}}}
+	if got, _ := Update(untouched, DaemonSwitched{Request: untouched.Daemons.switches.Ask(), Name: "other"}); got.Notice != "Connected to other." {
+		t.Errorf("an empty token card was named: %q", got.Notice)
+	}
+	// The refusal arrives after the switch: the card is gone, but its name was kept.
+	m.TokenForm.Saving = true
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	late, _ := Update(m, TokenCreated{Connection: 0, NotSent: true, Err: errors.New("refused")})
+	if !strings.Contains(late.Notice, "Creating token laptop was not sent") {
+		t.Errorf("notice %q, want the token named", late.Notice)
+	}
+}
+
+// An Issue known only from the Attention Page or an agent's record is named by its ref, not its uid.
+func TestARefusalNamesIssuesKnownOnlyFromAttentionAndAgents(t *testing.T) {
+	refused := errors.New("refused")
+	m := Model{
+		Attention:    AttentionState{Requests: []AttentionRequest{{IssueUID: "u7", ProjectName: "other", ShortID: "wxyz"}}},
+		AgentMapping: []AgentEntry{{IssueUID: "u8", IssueRef: "other#qrst"}},
+	}
+	before, _ := Update(m, AttentionCleared{UID: "u7", Err: refused, NotSent: true})
+	if want := []string{"marking other#wxyz handled"}; !reflect.DeepEqual(before.notSent, want) {
+		t.Errorf("before the switch %q, want %q", before.notSent, want)
+	}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	for uid, want := range map[string]string{"u7": "other#wxyz", "u8": "other#qrst"} {
+		got, _ := Update(m, AgentHandedOff{UID: uid, NotSent: true, Err: refused})
+		if !strings.Contains(got.Notice, "handoff of "+want+" to a person") {
+			t.Errorf("late notice %q, want %s named", got.Notice, want)
+		}
+	}
+}

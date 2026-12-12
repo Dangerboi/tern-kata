@@ -268,6 +268,7 @@ func (m Model) typedWork() []string {
 	add(m.FieldForm.Open && !m.FieldForm.Saving && m.typedSinceOpen(CardField, m.FieldForm.Value), "a field edit")
 	add(m.DatesForm.Open && !m.DatesForm.Saving && m.DatesForm.Text != m.DatesForm.Prefill, "a date edit")
 	add(m.RecurrenceForm.Open && !m.RecurrenceForm.Saving && m.recurrenceFormChanged(), "a recurrence")
+	add(m.TokenForm.Open && !m.TokenForm.Saving && !m.TokenForm.Done && strings.TrimSpace(m.TokenForm.Values.Name) != "", "a token")
 	add(m.ProjectForm.Open && !m.ProjectForm.Saving && m.typedSinceOpen(CardProject, m.ProjectForm.Name), "a Project name")
 	return work
 }
@@ -336,64 +337,98 @@ func wordList(items []string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
-// outcomeOf reads what the answer to a write says without building any words: the connection it was asked on, whether the Gateway
-// refused to send it, and its failure. ok is false for an answer that is not a write's.
-func outcomeOf(msg Msg) (connection int, notSent bool, err error, ok bool) {
+// outcome is how a write ended, as far as its answer says.
+type outcome int
+
+const (
+	// landed is an answer that says nothing went wrong.
+	landed outcome = iota
+	// refusedUnsent is a write the Gateway did not send because the Pane had switched daemons.
+	refusedUnsent
+	// failedOutcome is a write that failed.
+	failedOutcome
+	// unknownOutcome is a write that failed or ended in a way that may have changed something.
+	unknownOutcome
+	// guardedOutcome is a write that wrote nothing because what it guarded had changed.
+	guardedOutcome
+)
+
+func outcomeFor(notSent bool, err error, unknown, guarded bool) outcome {
+	switch {
+	case notSent:
+		return refusedUnsent
+	case unknown:
+		return unknownOutcome
+	case err != nil:
+		return failedOutcome
+	case guarded:
+		return guardedOutcome
+	}
+	return landed
+}
+
+// outcomeOf reads what the answer to a write says without building any words: the connection it was asked on, how it ended and its
+// failure. ok is false for an answer that is not a write's.
+func outcomeOf(msg Msg) (connection int, how outcome, err error, ok bool) {
 	switch msg := msg.(type) {
 	case DraftFailed:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case IssueCreated:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case CloseResultMsg:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case ProjectMoveAnswer:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, msg.Conflict), msg.Err, true
 	case FieldWritten:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case FileAttached:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case AttachmentUnlinked:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case DatesResultMsg:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case IssueDeleted:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Record.Unknown, false), msg.Err, true
 	case IssueRestored:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case RecurrenceResultMsg:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, msg.Changed != nil), msg.Err, true
 	case ProjectSaved:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case TokenRevoked:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case JobWritten:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, msg.Changed != nil), msg.Err, true
 	case WorkflowWritten:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, msg.Workflow == nil && msg.Current != nil), msg.Err, true
 	case AgentMessageSent:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case ChangeUndone:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, msg.Result == UndoUnknown, msg.Result == UndoConflict), msg.Err, true
 	case JobRunAsked:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case RunCancelAsked:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case RunReaped:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case AgentRecordForgotten:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case AgentHandedOff:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case BoardCardMoved:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, len(msg.Landed) > 0, msg.Conflict), msg.Err, true
 	case AttentionCleared:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, msg.Changed), msg.Err, true
 	case KataDaemonRestarted:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
 	case EmbeddingsTurnedOn:
-		return msg.Connection, msg.NotSent, msg.Err, true
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case TokenCreated:
+		return msg.Connection, outcomeFor(msg.NotSent, msg.Err, false, false), msg.Err, true
+	case DraftConflict:
+		return msg.Connection, guardedOutcome, nil, true
 	}
-	return 0, false, nil, false
+	return 0, landed, nil, false
 }
 
 // refusal is what a not-sent answer was for: how to word it ("the handoff of abcd to a person"), and whether the action has no card
@@ -405,11 +440,22 @@ type refusal struct {
 
 // refusalOf words the not-sent answer msg. It reports false for any answer that is not one.
 func refusalOf(m Model, msg Msg) (refusal, bool) {
-	if _, notSent, _, ok := outcomeOf(msg); !ok || !notSent {
+	if _, how, _, ok := outcomeOf(msg); !ok || how != refusedUnsent {
 		return refusal{}, false
 	}
 	phrase, cardless := phraseOf(m, msg)
 	return refusal{phrase, cardless}, true
+}
+
+// tokenNameTyped is the name the token card holds, or the one it held before the last switch.
+func (m Model) tokenNameTyped() string {
+	if name := strings.TrimSpace(m.TokenForm.Values.Name); name != "" {
+		return name
+	}
+	if m.old != nil {
+		return m.old.tokenName
+	}
+	return ""
 }
 
 // phraseOf words what the write whose answer is msg was for, and whether it has no card. It builds words, so it runs only for an
@@ -478,6 +524,13 @@ func phraseOf(m Model, msg Msg) (string, bool) {
 		return "forgetting the agent on " + msg.Host, true
 	case AgentHandedOff:
 		return "the handoff of " + ref(msg.UID) + " to a person", true
+	case TokenCreated:
+		if name := m.tokenNameTyped(); name != "" {
+			return "creating token " + name, false
+		}
+		return "creating a token", false
+	case DraftConflict:
+		return "the draft saved to " + ref(msg.UID), false
 	case BoardCardMoved:
 		return "moving card " + ref(msg.UID), true
 	case AttentionCleared:
@@ -525,47 +578,59 @@ func (m Model) jobPhrase(msg JobWritten) string {
 	return "changing " + job
 }
 
-// lateAnswer is a write's answer that arrived after the switch was stepped, from the connection the Pane just left: a refusal, or
-// the failure of a write sent before the switch. The switch could not name it, and nothing of the answer is applied.
+// lateAnswer is a write's answer that arrived after the switch was stepped, from the connection the Pane just left: a refusal, a
+// failure, an unknown outcome or a write its guard stopped. The switch could not name it, and nothing of the answer is applied.
 type lateAnswer struct {
-	phrase  string
-	notSent bool
-	reason  string
+	phrase string
+	how    outcome
+	reason string
 }
 
-// lateOutcome reads msg as a late answer: one asked on exactly the previous connection that was refused or failed. A success says
-// nothing.
+// lateOutcome reads msg as a late answer: one asked on exactly the previous connection that did not land. A success says nothing. An
+// answer that is two or more switches late is not named: the Pane has kept no names for it.
 func lateOutcome(m Model, msg Msg) (lateAnswer, bool) {
-	connection, notSent, err, ok := outcomeOf(msg)
-	if !ok || connection != m.Connection-1 || (!notSent && err == nil) {
+	connection, how, err, ok := outcomeOf(msg)
+	if !ok || connection != m.Connection-1 || how == landed {
 		return lateAnswer{}, false
 	}
 	phrase, _ := phraseOf(m, msg)
-	late := lateAnswer{phrase: phrase, notSent: notSent}
-	if !notSent {
+	late := lateAnswer{phrase: phrase, how: how}
+	if how == failedOutcome {
 		late.reason = Reason(err)
 	}
 	return late, true
 }
 
-// late shows a late answer in a Notice in the failure tone, since something asked was not done. It follows the switch's Notice while
-// that is still the Notice, and a failure Notice it finds is kept before it, never replaced. Answers that arrive one after another
-// share the Notice while it shows; once it was replaced or dismissed, the next starts a list of its own.
+// sentence is what a late answer says once it is not a refusal: the write's phrase and how it ended on the old daemon.
+func (a lateAnswer) sentence() string {
+	switch a.how {
+	case unknownOutcome:
+		return upperFirst(a.phrase) + " was sent to the old daemon: the outcome is unknown."
+	case guardedOutcome:
+		return upperFirst(a.phrase) + " was not done on the old daemon: it had changed."
+	}
+	return upperFirst(a.phrase) + " (" + a.reason + ") failed on the old daemon."
+}
+
+// late shows a late answer in a Notice in the failure tone, since something asked was not done. It follows the switch's own Notice
+// while that is still the Notice, and a failure Notice of the new connection it finds is kept before it, never replaced. A failed
+// switch's Notice is neither: the late text stands alone. Answers that arrive one after another share the Notice while it shows;
+// once it was replaced or dismissed, the next starts a list of its own.
 func (m Model) late(a lateAnswer) Model {
 	if m.lateShown == "" || m.Notice != m.lateShown {
 		m.lateNotSent, m.lateFailed, m.lateBase = nil, nil, ""
 		switch {
 		case m.Notice == m.switchNotice && m.switchNotice != "":
 			m.lateBase = m.switchNotice
-		case m.Notice != "" && m.NoticeKind == NoticeFail:
+		case m.Notice != "" && m.NoticeKind == NoticeFail && m.Notice != m.failedSwitch:
 			m.lateBase = m.Notice
 		}
 	}
-	if a.notSent {
+	if a.how == refusedUnsent {
 		if !slices.Contains(m.lateNotSent, a.phrase) {
 			m.lateNotSent = append(slices.Clip(m.lateNotSent), a.phrase)
 		}
-	} else if item := a.phrase + " (" + a.reason + ")"; !slices.Contains(m.lateFailed, item) {
+	} else if item := a.sentence(); !slices.Contains(m.lateFailed, item) {
 		m.lateFailed = append(slices.Clip(m.lateFailed), item)
 	}
 	var sentences []string
@@ -576,9 +641,11 @@ func (m Model) late(a lateAnswer) Model {
 		}
 		sentences = append(sentences, upperFirst(wordList(capped(m.lateNotSent)))+verb+" not sent: the Pane had switched daemons.")
 	}
-	if len(m.lateFailed) > 0 {
-		sentences = append(sentences, upperFirst(wordList(capped(m.lateFailed)))+" failed on the old daemon.")
+	others := m.lateFailed
+	if len(others) > maxNamedRefusals {
+		others = append(slices.Clone(others[:maxNamedRefusals]), fmt.Sprintf("%d more did not finish on the old daemon.", len(others)-maxNamedRefusals))
 	}
+	sentences = append(sentences, others...)
 	text := strings.Join(sentences, " ")
 	if m.lateBase != "" {
 		text = m.lateBase + " " + text
@@ -609,6 +676,8 @@ type oldNames struct {
 	refs  map[string]string
 	jobs  map[string]string
 	undos map[uint64]string
+	// tokenName is the name the token card held.
+	tokenName string
 }
 
 // issueRef is how a Notice names the Issue: its project#id, else its short id.
@@ -627,6 +696,18 @@ func (m Model) refOf(uid string) string {
 	if issue := m.issueByUID(uid); issue != nil {
 		return m.issueRef(issue)
 	}
+	for _, r := range m.Attention.Requests {
+		if r.IssueUID == uid && r.ShortID != "" {
+			return m.RefName(r.ProjectName, r.ShortID)
+		}
+	}
+	for _, entries := range [][]AgentEntry{m.AgentMapping, m.AgentGone} {
+		for _, e := range entries {
+			if e.IssueUID == uid && e.IssueRef != "" {
+				return m.RefOf(e.IssueRef)
+			}
+		}
+	}
 	if m.old != nil {
 		if ref, ok := m.old.refs[uid]; ok {
 			return ref
@@ -638,12 +719,26 @@ func (m Model) refOf(uid string) string {
 // namesBefore snapshots the names a late answer may need, before a switch clears the Pane.
 func (m Model) namesBefore() *oldNames {
 	old := &oldNames{refs: make(map[string]string, len(m.Issues)+1), jobs: map[string]string{}, undos: map[uint64]string{}}
+	note := func(uid string) {
+		if ref := m.refOf(uid); ref != uid {
+			old.refs[uid] = ref
+		}
+	}
 	for i := range m.Issues {
-		old.refs[m.Issues[i].UID] = m.issueRef(&m.Issues[i])
+		note(m.Issues[i].UID)
 	}
 	if issue := m.shownIssue(); issue != nil {
-		old.refs[issue.UID] = m.issueRef(issue)
+		note(issue.UID)
 	}
+	for _, r := range m.Attention.Requests {
+		note(r.IssueUID)
+	}
+	for _, entries := range [][]AgentEntry{m.AgentMapping, m.AgentGone} {
+		for _, e := range entries {
+			note(e.IssueUID)
+		}
+	}
+	old.tokenName = strings.TrimSpace(m.TokenForm.Values.Name)
 	for _, job := range m.Jobs.Jobs {
 		old.jobs[job.UID] = job.Name
 	}

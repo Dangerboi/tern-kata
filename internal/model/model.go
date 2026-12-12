@@ -160,6 +160,8 @@ type Model struct {
 	switchNotice, lateShown, lateBase string
 	// old holds the names the last switch cleared (see oldNames).
 	old *oldNames
+	// failedSwitch is the Notice of the last switch that failed, which a late answer never follows.
+	failedSwitch string
 	// federationOut counts the federation runs (leave, enroll, rename) asked and not yet answered. Unlike the Federation Page's own
 	// flags it survives esc and leaving the Page, so a daemon switch waits for the run's answer.
 	federationOut int

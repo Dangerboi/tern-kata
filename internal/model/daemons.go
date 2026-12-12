@@ -156,7 +156,9 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	}
 	m.Daemons.Switching = ""
 	if msg.Err != nil {
-		return m.fail(Cannot("connect to", oneLine(msg.Name), msg.Err)), nil
+		m = m.fail(Cannot("connect to", oneLine(msg.Name), msg.Err))
+		m.failedSwitch = m.Notice
+		return m, nil
 	}
 	work, refused := m.typedWork(), m.notSent
 	old := m.namesBefore()
