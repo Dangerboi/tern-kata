@@ -345,7 +345,9 @@ func raiseExitedAttention(m Model, cmds []Cmd, address string, reread bool) (Mod
 		}
 		m.AgentGone = m.withoutGone(e)
 		message := agentExitedMessage(e.IssueRef)
-		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool { return r.UID == e.IssueUID && r.Message == message && (!r.GaveUp || slices.Contains(r.Tried, e.Block)) }) {
+		if status == "closed" || slices.ContainsFunc(m.AgentAttention, func(r RaisedAttention) bool {
+			return r.UID == e.IssueUID && r.Message == message && (!r.GaveUp || slices.Contains(r.Tried, e.Block))
+		}) {
 			continue
 		}
 		m, cmds = putRaise(m, cmds, e.IssueUID, project, e.Teammate, address, message, true)
