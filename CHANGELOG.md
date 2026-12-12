@@ -26,6 +26,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Changed
 
+#### Issues and Pages
+
+- The key legend at the bottom of the kata Pane folds to one line at every width: Esc, a **keys** chip and the position counter.
+  - Resting the pointer on the chip lists the keys of the current screen; clicking it unfolds the full legend, which folds again once a key runs or the screen changes.
+  - `?` still opens the full help sheet.
+
 #### Command line
 
 - `tern-kata serve` stops when the tern-kata binary it was started from is replaced, so kata-herdr starts the new one.
@@ -33,6 +39,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Open Panes close and lose what they held in memory, such as unsent Drafts, and a kata save still in flight in an open Pane is cut too; kata-herdr reopens the Panes.
 
 ### Fixed
+
+#### Issues and Pages
+
+- On the Issues list the Children, Owner and Updated headers sit over their columns, and Updated no longer shows as `…` when its column fits; `open` status and Owner cells are upright in the normal text colour.
+- A flagged row on the Issues list (needs human, stuck, or a date or Agent badge) keeps as much of its title as the row has room for, instead of a few characters beside an empty gap.
+- The Issue detail leaves space between the facts panel and the body, and room below the end of its content.
 
 #### Jobs and worker
 
