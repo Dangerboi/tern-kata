@@ -154,6 +154,13 @@ type Model struct {
 	goneAgentClears map[string]goneAgentClear
 	// notSent names the actions a daemon switch refused that have no card to show it (see refused); the switch's Notice names them.
 	notSent []string
+	// lateNotSent names the actions whose refusal arrived after the switch was stepped; switchNotice is that switch's Notice, which
+	// the late Notice follows.
+	lateNotSent  []string
+	switchNotice string
+	// federationOut counts the federation runs (leave, enroll, rename) asked and not yet answered. Unlike the Federation Page's own
+	// flags it survives esc and leaving the Page, so a daemon switch waits for the run's answer.
+	federationOut int
 	// agentFresh are the agents started since a request was asked, by block, with the number of the last request asked before the
 	// start: an answer that read the file before the start wrote the entry does not hold it, and that is no sign the agent is gone.
 	// Only an answer to a later request settles it.
@@ -262,6 +269,10 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 }
 
 func updateStep(m Model, msg Msg) (Model, []Cmd) {
+	m = m.federationAnswered(msg)
+	if r, ok := refusalOf(m, msg); ok && r.connection == m.Connection-1 {
+		return m.lateRefused(r.phrase), nil
+	}
 	if staleConnection(m, msg) {
 		return m, nil
 	}
@@ -303,7 +314,7 @@ func updateStep(m Model, msg Msg) (Model, []Cmd) {
 		next, ended = closeFinishedAgents(next, closeOnIssues)
 		cmds = append(append(cmds, raised...), ended...)
 	}
-	next = next.recordWrite(msg).noteWrites(cmds)
+	next = next.recordWrite(msg).noteWrites(cmds).federationAsked(cmds)
 	next = next.cancelPending(m, msg).settleDropdown()
 	next, cmds = next.showSelect(prev, pointer, cmds)
 	return foldLegend(msg, next.settleCalendar().withCollectionRows().noteTyped()), cmds
@@ -325,6 +336,12 @@ func staleConnection(m Model, msg Msg) bool {
 	case EmbeddingsTurnedOn:
 		return msg.Connection != m.Connection
 	case KataDaemonRestarted:
+		return msg.Connection != m.Connection
+	case FederationLeft:
+		return msg.Connection != m.Connection
+	case FederationEnrolled:
+		return msg.Connection != m.Connection
+	case FederationSpokeNamed:
 		return msg.Connection != m.Connection
 	case DraftSaved:
 		return msg.Connection != m.Connection

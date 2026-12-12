@@ -344,10 +344,10 @@ func init() {
 	writeCall(
 		func(c *Client, ctx context.Context, cmd model.ReopenIssueCmd) (model.CloseResultMsg, error) {
 			rec, err := c.ReopenRecorded(ctx, cmd)
-			return recorded(err, rec.Unknown, model.CloseResultMsg{UID: cmd.UID, Err: err, Record: rec})
+			return recorded(err, rec.Unknown, model.CloseResultMsg{UID: cmd.UID, Err: err, Record: rec, Reopen: true})
 		},
 		func(cmd model.ReopenIssueCmd, err error) model.Msg {
-			return model.CloseResultMsg{UID: cmd.UID, Err: err}
+			return model.CloseResultMsg{UID: cmd.UID, Err: err, Reopen: true}
 		})
 
 	writeCall(
@@ -540,7 +540,7 @@ func init() {
 			return model.FederationLoaded{Request: cmd.Request, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).LeaveFederation,
 		func(cmd model.LeaveFederation, err error) model.Msg {
 			return model.FederationLeft{Attempt: cmd.Attempt, Err: err}
@@ -564,13 +564,13 @@ func init() {
 			return model.FederationBrowsed{Request: cmd.Request, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).EnrollFederation,
 		func(cmd model.EnrollFederation, err error) model.Msg {
 			return model.FederationEnrolled{Attempt: cmd.Attempt, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).SetFederationSpokeName,
 		func(cmd model.SetFederationSpokeName, err error) model.Msg {
 			return model.FederationSpokeNamed{Attempt: cmd.Attempt, Hub: cmd.HubURL, Err: err}
@@ -583,7 +583,11 @@ func init() {
 	writeCall(
 		(*Client).SaveJob,
 		func(cmd model.SaveJobCmd, err error) model.Msg {
-			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}
+			op := model.JobReplaced
+			if cmd.ExpectedEventUID == "" {
+				op = model.JobCreated
+			}
+			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Op: op, Name: cmd.Name, Err: err}
 		})
 
 	daemonCall(
@@ -595,7 +599,7 @@ func init() {
 	writeCall(
 		(*Client).ArchiveJob,
 		func(cmd model.ArchiveJobCmd, err error) model.Msg {
-			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}
+			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Op: model.JobArchived, Err: err}
 		})
 
 	writeCall(
@@ -617,7 +621,7 @@ func init() {
 	writeCall(
 		(*Client).RestoreJob,
 		func(cmd model.RestoreJobCmd, err error) model.Msg {
-			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Err: err}
+			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Op: model.JobRestored, Err: err}
 		})
 
 	daemonCall(

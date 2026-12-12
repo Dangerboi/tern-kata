@@ -173,6 +173,8 @@ type CloseFieldMsg struct {
 func (CloseFieldMsg) msg() {}
 
 type CloseResultMsg struct {
+	// Reopen says the answer is a reopen's, not a close's.
+	Reopen bool
 	UID    string
 	Err    error
 	Record WriteRecord

@@ -13,6 +13,8 @@ import (
 // SetFederationSpokeName sets, or with an empty Name clears, the name the hub at HubURL gives the instance InstanceUID. Attempt
 // numbers the runs: an answer to an older one is dropped.
 type SetFederationSpokeName struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection    int
 	Workspace     string
 	Attempt       int64
 	HubURL        string
@@ -26,6 +28,10 @@ func (SetFederationSpokeName) cmd() {}
 // FederationSpokeNamed answers SetFederationSpokeName: the name now held for the hub at Hub (empty once cleared), or why the hub
 // refused. Err is kata's own wording.
 type FederationSpokeNamed struct {
+	// Connection is the connection the write was asked on; an answer from an older one is dropped.
+	Connection int
+	// NotSent says the Gateway never sent the run because the Pane had switched daemons since.
+	NotSent bool
 	Attempt int64
 	Hub     string
 	Name    string
@@ -113,7 +119,7 @@ func federationNameKey(m Model, msg KeyMsg) (Model, []Cmd) {
 			return m, nil
 		}
 		n.Saving, n.Err = true, nil
-		return m, []Cmd{SetFederationSpokeName{Workspace: m.Workspace, Attempt: f.attempts.Ask(), HubURL: n.HubURL, AllowInsecure: n.AllowInsecure,
+		return m, []Cmd{SetFederationSpokeName{Connection: m.Connection, Workspace: m.Workspace, Attempt: f.attempts.Ask(), HubURL: n.HubURL, AllowInsecure: n.AllowInsecure,
 			InstanceUID: strings.TrimSpace(f.InstanceUID), Name: name}}
 	case bound && binding.Action == FederationNameCancel:
 		*n = FederationName{}

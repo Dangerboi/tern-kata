@@ -3,8 +3,9 @@ package model
 import (
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
+
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 )
 
 // The writes the Pane asks of a daemon each answer NotSent when the Gateway did not send them because the Pane had switched
@@ -307,7 +308,20 @@ func TestTheSwitchNoticeNamesTheTypedWorkItDropsAndTheActionsNotSent(t *testing.
 		{"a date edit", func() Model {
 			return Model{DatesForm: DatesFormState{formCard: formCard{Open: true}, Text: DatesPair{Deadline: "2026-12-30"}}}
 		}, "Connected to other and dropped a date edit."},
-		{"a recurrence", func() Model { return Model{RecurrenceForm: RecurrenceFormState{formCard: formCard{Open: true}}} }, "Connected to other and dropped a recurrence."},
+		{"a recurrence left as it opened", func() Model { return recurrenceModel(false) }, "Connected to other."},
+		{"a recurrence edited", func() Model { return recurrenceModel(true) }, "Connected to other and dropped a recurrence."},
+		{"a job being changed, untouched", func() Model { return jobModel(false) }, "Connected to other."},
+		{"a job being changed, edited", func() Model { return jobModel(true) }, "Connected to other and dropped a job."},
+		{"a prefilled field card, untouched", func() Model {
+			return Model{FieldForm: FieldFormState{Open: true, Value: "2"}, openedWith: map[Card]string{CardField: "2"}}
+		}, "Connected to other."},
+		{"a prefilled field card, edited", func() Model {
+			return Model{FieldForm: FieldFormState{Open: true, Value: "3"}, openedWith: map[Card]string{CardField: "2"}}
+		}, "Connected to other and dropped a field edit."},
+		{"a card whose write is being sent", func() Model {
+			return Model{Create: CreateState{Open: true, Draft: Draft{Saving: true}, Title: "t"}, FieldForm: FieldFormState{Open: true, Saving: true, Value: "x"},
+				Drafts: map[string]Draft{"u1": {Saving: true}}}
+		}, "Connected to other."},
 		{"a Project name", func() Model { return Model{ProjectForm: ProjectFormState{Open: true, Name: "demo"}} }, "Connected to other and dropped a Project name."},
 		{"several kinds", func() Model {
 			return Model{
@@ -344,41 +358,6 @@ func TestTheSwitchNoticeNamesTheTypedWorkItDropsAndTheActionsNotSent(t *testing.
 	}
 }
 
-// The state a switch must not leave behind, because only an answer from the old daemon would release it, is reset with the switch.
-func TestASwitchResetsWhatOnlyAnOldDaemonsAnswerWouldRelease(t *testing.T) {
-	m := Model{Jobs: JobsState{Writing: "j1"}, goneAgentClears: map[string]goneAgentClear{"b1": clearAsked}}
-	got, _ := Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
-	if got.Jobs.Writing != "" || got.goneAgentClears != nil {
-		t.Errorf("Jobs.Writing %q and goneAgentClears %v survived the switch", got.Jobs.Writing, got.goneAgentClears)
-	}
-}
-
-// A switch waits for a federation run: its answer, with what the run found, would be dropped by the switch.
-func TestASwitchIsRefusedWhileAFederationRunIsOut(t *testing.T) {
-	runs := map[string]func(*FederationState){
-		"leave":  func(f *FederationState) { f.Leaving = true },
-		"enroll": func(f *FederationState) { f.Enrolling = true },
-		"rename": func(f *FederationState) { f.Name.Saving = true },
-	}
-	for name, out := range runs {
-		t.Run(name, func(t *testing.T) {
-			m := Model{Daemons: DaemonsState{Entries: []DaemonEntry{{Name: "other"}}}}
-			out(&m.Federation)
-			got, cmds := switchSelectedDaemon(m)
-			if len(cmds) != 0 || got.Daemons.Switching != "" {
-				t.Fatalf("asked %v with Switching %q, want the switch refused", cmds, got.Daemons.Switching)
-			}
-			if !strings.Contains(got.Notice, "Wait for the federation run to finish") || got.NoticeKind != NoticeFail {
-				t.Errorf("notice %q (kind %v), want the refusal", got.Notice, got.NoticeKind)
-			}
-		})
-	}
-	m := Model{Daemons: DaemonsState{Entries: []DaemonEntry{{Name: "other"}}}}
-	if _, cmds := switchSelectedDaemon(m); len(cmds) != 1 {
-		t.Errorf("with no run out the switch asked %v, want one SwitchDaemon", cmds)
-	}
-}
-
 // A rename does not start while a switch is out, as a leave and an enrollment do not.
 func TestASpokeRenameIsRefusedWhileASwitchIsOut(t *testing.T) {
 	m := Model{Daemons: DaemonsState{Switching: "other"}}
@@ -386,5 +365,131 @@ func TestASpokeRenameIsRefusedWhileASwitchIsOut(t *testing.T) {
 	got, cmds := federationNameKey(m, KeyMsg{Chord: "enter"})
 	if len(cmds) != 0 || got.Federation.Name.Saving || !errors.Is(got.Federation.Name.Err, errDaemonSwitching) {
 		t.Fatalf("cmds %v, Saving %v, Err %v; want the rename refused with errDaemonSwitching", cmds, got.Federation.Name.Saving, got.Federation.Name.Err)
+	}
+}
+
+func recurrenceModel(edited bool) Model {
+	issue := Issue{UID: "u1", ProjectID: 1}
+	m := Model{Issues: []Issue{issue}, SelectedUID: "u1"}
+	m.Calendar.Date = "2026-12-14"
+	m.RecurrenceForm = newRecurrenceForm(m.Calendar, &issue)
+	if edited {
+		m.RecurrenceForm.Every = "3"
+	}
+	return m
+}
+
+func jobModel(edited bool) Model {
+	job := CronJob{Job: cronjob.Job{UID: "j1", Name: "nightly", Definition: cronjob.Definition{
+		Enabled: true, Overlap: "forbid", Catchup: "skip", GraceSeconds: 60, Profile: "fast",
+		Trigger: cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 9 * * 1-5", Timezone: "Europe/Berlin"},
+		Action:  cronjob.Action{Kind: cronjob.ActionExecute, Prompt: "triage the inbox"},
+		Issue:   &cronjob.IssuePolicy{Kind: cronjob.IssuePerRun, Title: "Triage"},
+	}}}
+	form, ok := changeJobForm(1, job)
+	if !ok {
+		panic("no card edits the job")
+	}
+	if edited {
+		form.Name = "weekly"
+	}
+	return Model{JobForm: form}
+}
+
+// A switch resets what only an old daemon's answer would release, but not the record of the exited agents already cleared, which
+// would be asked again with the old daemon's ids against the new one.
+func TestASwitchResetsJobsWritingAndKeepsTheClearedAgentsCleared(t *testing.T) {
+	gone := AgentEntry{Block: "b1", IssueUID: "u1", ProjectID: 4}
+	m := Model{Jobs: JobsState{Writing: "j1"}, AgentGone: []AgentEntry{gone}, goneAgentClears: map[string]goneAgentClear{"b1": clearDone}}
+	if _, cmds := sweepGoneAgents(Model{AgentGone: m.AgentGone}); len(cmds) != 1 {
+		t.Fatalf("a sweep that has cleared nothing asked %v, want the one clear", cmds)
+	}
+	got, _ := Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	if got.Jobs.Writing != "" {
+		t.Errorf("Jobs.Writing %q survived the switch", got.Jobs.Writing)
+	}
+	if _, cmds := sweepGoneAgents(got); len(cmds) != 0 {
+		t.Errorf("after the switch the sweep asked %v for an agent already cleared", cmds)
+	}
+}
+
+// A refused action with no card is named by its own phrase, and each is named in the switch Notice.
+func TestEveryRefusedActionWithoutACardIsNamed(t *testing.T) {
+	refused := errors.New("the daemon connection changed before the write was sent")
+	issue := Issue{UID: "u1", ShortID: "abcd"}
+	job := CronJob{Job: cronjob.Job{UID: "j1", Name: "nightly", Definition: cronjob.Definition{Enabled: true}}}
+	tests := []struct {
+		name  string
+		model Model
+		msg   Msg
+		want  string
+	}{
+		{"undo", Model{Issues: []Issue{issue}, Undo: UndoHistory{InFlight: true, Entries: []UndoEntry{{ID: 4, UID: "u1", ShortID: "abcd"}}}},
+			ChangeUndone{EntryID: 4, Err: refused, NotSent: true}, "the undo of #abcd"},
+		{"reopen", Model{Issues: []Issue{issue}, CloseForm: CloseFormState{UID: "u1", formCard: formCard{Saving: true}}},
+			CloseResultMsg{UID: "u1", Reopen: true, Err: refused, NotSent: true}, "the reopen of abcd"},
+		{"unlink from the question", Model{Issues: []Issue{issue}},
+			AttachmentUnlinked{UID: "u1", Name: "notes.md", FromQuestion: true, Err: refused, NotSent: true}, "the unlink of notes.md from abcd"},
+		{"pause", Model{Jobs: JobsState{Writing: "j1", Jobs: []CronJob{job}}},
+			JobWritten{UID: "j1", Op: JobReplaced, Name: "nightly", Err: refused, NotSent: true}, `pausing job "nightly"`},
+		{"archive", Model{Jobs: JobsState{Writing: "j1", Jobs: []CronJob{job}}},
+			JobWritten{UID: "j1", Op: JobArchived, Err: refused, NotSent: true}, `archiving job "nightly"`},
+		{"workflow archive", Model{}, WorkflowWritten{Op: WorkflowOpArchive, Name: "flow", Err: refused, NotSent: true}, `archiving workflow "flow"`},
+		{"workflow restore", Model{}, WorkflowWritten{Op: WorkflowOpRestore, Name: "flow", Err: refused, NotSent: true}, `restoring workflow "flow"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, cmds := Update(tt.model, tt.msg)
+			if !reflect.DeepEqual(got.notSent, []string{tt.want}) || got.Notice != "" || len(cmds) != 0 {
+				t.Fatalf("remembered %q, notice %q, cmds %v; want %q remembered", got.notSent, got.Notice, cmds, tt.want)
+			}
+			if tt.name == "pause" || tt.name == "archive" {
+				if got.Jobs.Writing != "" {
+					t.Errorf("Jobs.Writing %q still waits", got.Jobs.Writing)
+				}
+			}
+		})
+	}
+	// A card's own refused write is not named: its content is in the card.
+	card := Model{CloseForm: CloseFormState{UID: "u1", formCard: formCard{Open: true, Saving: true}}}
+	if got, _ := Update(card, CloseResultMsg{UID: "u1", Err: refused, NotSent: true}); got.notSent != nil {
+		t.Errorf("a close from its card was named: %q", got.notSent)
+	}
+	workflow := Model{Workflows: WorkflowsState{Card: WorkflowCard{Open: true, Saving: true}}}
+	if got, _ := Update(workflow, WorkflowWritten{Op: WorkflowOpSave, Err: refused, NotSent: true}); got.notSent != nil {
+		t.Errorf("a workflow save from its card was named: %q", got.notSent)
+	}
+}
+
+// A refusal that arrives after the switch was stepped names its action in its own Notice, several share one, and nothing else of the
+// answer applies.
+func TestARefusalThatArrivesAfterTheSwitchNamesItsActionAndChangesNothingElse(t *testing.T) {
+	refused := errors.New("the daemon connection changed before the write was sent")
+	m := Model{Issues: []Issue{{UID: "u1", ShortID: "abcd"}}}
+	m, _ = Update(m, DaemonSwitched{Request: m.Daemons.switches.Ask(), Name: "other"})
+	if m.Connection != 1 {
+		t.Fatalf("connection %d, want the switch stepped", m.Connection)
+	}
+	before := m
+	m, cmds := Update(m, AgentHandedOff{UID: "u1", Connection: 0, Err: refused, NotSent: true})
+	want := "Connected to other. The handoff of u1 to a person was not sent: the Pane had switched daemons."
+	if m.Notice != want || len(cmds) != 0 {
+		t.Fatalf("notice %q, cmds %v; want %q", m.Notice, cmds, want)
+	}
+	m, _ = Update(m, FieldWritten{UID: "u1", Connection: 0, Err: refused, NotSent: true})
+	m, _ = Update(m, AgentHandedOff{UID: "u1", Connection: 0, Err: refused, NotSent: true})
+	want = "Connected to other. The handoff of u1 to a person and the change to u1 were not sent: the Pane had switched daemons."
+	if m.Notice != want {
+		t.Errorf("notice %q, want one Notice for both: %q", m.Notice, want)
+	}
+	m.Notice, m.NoticeKind, m.lateNotSent = before.Notice, before.NoticeKind, before.lateNotSent
+	if !reflect.DeepEqual(m, before) {
+		t.Errorf("a late refusal changed more than the Notice:\n got %+v\nwant %+v", m, before)
+	}
+	// An answer from an older connection than the one before is dropped without a word.
+	m, _ = Update(m, AgentHandedOff{UID: "u1", Connection: 0, NotSent: true})
+	m2, _ := Update(Model{Connection: 3}, AgentHandedOff{UID: "u1", Connection: 1, NotSent: true})
+	if m2.Notice != "" {
+		t.Errorf("an answer two switches old said %q", m2.Notice)
 	}
 }

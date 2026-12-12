@@ -45,15 +45,21 @@ type FederationLeaveOutcome struct {
 
 // LeaveFederation runs a leave. Attempt numbers the runs: an answer to an older one is dropped.
 type LeaveFederation struct {
-	Workspace string
-	Attempt   int64
-	Draft     FederationLeaveDraft
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	Attempt    int64
+	Draft      FederationLeaveDraft
 }
 
 func (LeaveFederation) cmd() {}
 
 // FederationLeft answers LeaveFederation: the outcome, or kata tui's error for the step that failed.
 type FederationLeft struct {
+	// Connection is the connection the write was asked on; an answer from an older one is dropped.
+	Connection int
+	// NotSent says the Gateway never sent the run because the Pane had switched daemons since.
+	NotSent bool
 	Attempt int64
 	Outcome FederationLeaveOutcome
 	Err     error
@@ -96,7 +102,7 @@ func runFederationLeave(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	f.Leaving, f.LeaveErr = true, nil
-	return m, []Cmd{LeaveFederation{Workspace: m.Workspace, Attempt: f.attempts.Ask(), Draft: f.Leave}}
+	return m, []Cmd{LeaveFederation{Connection: m.Connection, Workspace: m.Workspace, Attempt: f.attempts.Ask(), Draft: f.Leave}}
 }
 
 // cancelFederationLeave is esc and backspace in the preview: back to the list, dropping a run still out.

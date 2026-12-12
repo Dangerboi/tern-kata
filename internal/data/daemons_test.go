@@ -679,6 +679,9 @@ func TestGatewayDoesNotSendAnyWriteDialedAcrossASwitch(t *testing.T) {
 		model.ForgetAgentRecord{UID: "u1"},
 		model.HandOffAgent{UID: "u1"},
 		model.UndoChange{Entry: model.UndoEntry{ID: 4}},
+		model.LeaveFederation{Draft: model.FederationLeaveDraft{ProjectID: 5}},
+		model.EnrollFederation{},
+		model.SetFederationSpokeName{HubURL: "https://hub", Name: "alpha"},
 	}
 	for _, cmd := range writes {
 		t.Run(fmt.Sprintf("%T", cmd), func(t *testing.T) {

@@ -111,6 +111,8 @@ func (RestoreJobCmd) cmd() {}
 // JobWritten answers a job write. Job is the job as it stands after the write. Changed is the current job when the guard had
 // moved: nothing was written and Err is nil. Op is what the write did.
 type JobWritten struct {
+	// Name is the job's name as the write knew it, for saying which job a refused write was for.
+	Name      string
 	ProjectID int64
 	UID       string
 	Op        JobOp

@@ -112,7 +112,7 @@ func switchSelectedDaemon(m Model) (Model, []Cmd) {
 	if entry == nil || d.Switching != "" {
 		return m, nil
 	}
-	if m.federationRunOut() {
+	if m.federationOut > 0 {
 		return m.fail("Wait for the federation run to finish."), nil
 	}
 	d.Switching = entry.Name
@@ -186,8 +186,9 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 			m = def.reset(m, "")
 		}
 	}
-	// Jobs.Writing and the clears of exited agents wait on answers the old daemon's writes never bring to the new one.
-	m.Jobs.Writing, m.goneAgentClears, m.notSent = "", nil, nil
+	// Jobs.Writing waits on an answer the old daemon's write never brings to the new one. goneAgentClears stays: it is per host, and what it
+	// holds as cleared must not be asked again.
+	m.Jobs.Writing, m.notSent, m.lateNotSent = "", nil, nil
 	m.Attention = AttentionState{reads: m.Attention.reads.Discarded()}
 	// The writes out on agents' requests went to the old daemon, so the new daemon's card does not wait on them: their answers then
 	// find nothing counted. An answer asked on the old connection (staleConnection) changes nothing: it sends no clear to the new
@@ -207,6 +208,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 		wakeGeneration: m.wakeGeneration, resubscribe: true,
 	}
 	m = m.say(switchNotice(msg.Name, work, refused))
+	m.switchNotice = m.Notice
 	account := askAccount(&m)
 	return m, []Cmd{LoadProject{Workspace: m.Workspace, Switched: true, Connection: m.Connection}, account}
 }

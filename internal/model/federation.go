@@ -480,9 +480,22 @@ var federationRows = []actionEntry{
 	letteredBackRow(ModeFederation, federationBack),
 }
 
-// federationRunOut says a leave, an enrollment or a rename is out: a daemon switch would drop its answer, and with it what the run
-// found (an enrollment's join command, say), so the switch waits for it.
-func (m Model) federationRunOut() bool {
-	f := m.Federation
-	return f.Leaving || f.Enrolling || f.Name.Saving
+// federationAsked counts the federation runs among cmds as out.
+func (m Model) federationAsked(cmds []Cmd) Model {
+	for _, cmd := range cmds {
+		switch cmd.(type) {
+		case LeaveFederation, EnrollFederation, SetFederationSpokeName:
+			m.federationOut++
+		}
+	}
+	return m
+}
+
+// federationAnswered counts a federation run's answer, whatever became of its attempt: the run is no longer out.
+func (m Model) federationAnswered(msg Msg) Model {
+	switch msg.(type) {
+	case FederationLeft, FederationEnrolled, FederationSpokeNamed:
+		m.federationOut = max(m.federationOut-1, 0)
+	}
+	return m
 }
