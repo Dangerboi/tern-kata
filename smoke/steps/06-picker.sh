@@ -18,7 +18,9 @@ expect_tree "[data-id='layer.collections']" '.ok and .count == 1'
 expect_tree "$picker_items" '.ok and ([.nodes[] | select(.role == "option")] | length) == 9 and .nodes[0].text == "smokecurrent" and .nodes[0]["aria-selected"] == "true" and .nodes[1].text == "Views" and .nodes[2].text == "Projects" and .nodes[-1].text == "New Project"'
 expect_tree "$picker_items" '([.nodes[] | select(.role == "option") | .text] | .[-2] == "Restore a deleted Issue" and .[-3] == "ConfigShift+K" and .[-4] == "DaemonsShift+D" and .[-5] == "FederationShift+F" and .[-6] == "CredentialsShift+C") and ([.nodes[].text] | index("Pages") != null and index("Actions") != null)'
 expect_tree "[data-id^='layer.collections.list.project.']" '.ok and .count == 1'
-expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("move") and contains("open") and contains("close"))'
+# The footer is one line: the Menu's other hints are not read here, as a click on the keys chip would take the focus off the Menu.
+expect_tree "[data-id^='dock.hints.grid.'][data-id\$='.escape']" '.count == 1 and (.nodes[0].text | contains("Esc close"))'
+expect_tree "[data-id='dock.hints.keys']" '.ok and .count == 1'
 ctl key End
 expect_tree "$picker_items" '.nodes[-1]["aria-selected"] == "true"'
 ctl key Up

@@ -70,16 +70,16 @@ expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(c
 # A double click on a run that is not selected does what selecting it and pressing Enter does: the keys move to its
 # detail, which shows that run, and Esc gives them back to the list.
 ctl key escape
-expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back") | not)'
+expect_legend "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back") | not)'
 expect_tree "[data-id='main.columns.list.runs.$rn_second']" '.ok and .count == 1 and (.nodes[0].text | contains("triaged nine items"))'
 ctl click "[data-id='main.columns.list.runs.$rn_run']"
 expect_tree "[data-id='main.columns.list.runs.$rn_run']" '.ok and (.nodes[0].class | contains("selected"))'
 ctl dblclick "[data-id='main.columns.list.runs.$rn_second']"
 expect_tree "[data-id='main.columns.list.runs.$rn_second']" '.ok and (.nodes[0].class | contains("selected"))'
-expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back"))'
+expect_legend "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back"))'
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Tokens in777"))) and ([.nodes[].text] | any(. == "55"))'
 ctl key escape
-expect_tree "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back") | not)'
+expect_legend "[data-id='dock.hints']" '.ok and (.nodes[0].text | contains("back") | not)'
 ctl key i
 expect_tree "[data-id='main.columns.list.issues']" '.count == 1'
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Smoke run Issue")))'

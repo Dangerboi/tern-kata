@@ -12,7 +12,7 @@ import (
 // footerHints are the legend's hints at a Pane cols wide, in reading order, each as its key and label joined.
 func footerHints(t *testing.T, cols int) []string {
 	t.Helper()
-	nodes := render(t, apply(browsing(), model.ResizeMsg{Cols: cols}))
+	nodes := render(t, apply(browsing(), model.ResizeMsg{Cols: cols}, model.ToggleLegendMsg{}))
 	var hints []string
 	for _, cell := range nodes["dock.hints.grid"].C {
 		hints = append(hints, text(nodes[cell.ID]))
@@ -21,13 +21,13 @@ func footerHints(t *testing.T, cols int) []string {
 }
 
 // The footer is a key legend: every hint is a muted label after a key span, in a row that wraps instead of a grid counted
-// in characters, and from FoldedLegendCols up every width keeps the same hints in the same order.
+// in characters, and once unfolded every width keeps the same hints in the same order.
 func TestFooterIsAKeyLegendThatKeepsEveryHintAtAnyWidth(t *testing.T) {
 	roomy, narrow := footerHints(t, model.SideBySideCols-1), footerHints(t, model.FoldedLegendCols)
 	if len(roomy) < 2 || !slices.Equal(roomy, narrow) {
 		t.Errorf("hints differ:\n%q\n%q", narrow, roomy)
 	}
-	nodes := render(t, apply(browsing(), model.ResizeMsg{Cols: model.FoldedLegendCols}))
+	nodes := render(t, apply(browsing(), model.ResizeMsg{Cols: model.FoldedLegendCols}, model.ToggleLegendMsg{}))
 	if row := nodes["dock.hints.grid"]; row.P["wrap"] != true {
 		t.Errorf("the legend does not wrap: %v", row.P)
 	}
@@ -62,7 +62,7 @@ func TestFooterDrawsShiftedLettersApartFromPlainOnes(t *testing.T) {
 		"detail": apply(browsing(), model.FocusColumnMsg{Column: model.ColumnDetail}),
 	} {
 		seen := map[string]string{}
-		for id, n := range render(t, m) {
+		for id, n := range render(t, apply(m, model.ToggleLegendMsg{})) {
 			if !strings.HasPrefix(id, "dock.hints.grid.") {
 				continue
 			}

@@ -1,19 +1,14 @@
 package model
 
-// ToggleLegendMsg is a tap on the keys chip of the key legend under FoldedLegendCols: it unfolds the legend, or folds it again.
+// ToggleLegendMsg is a tap on the keys chip of the key legend: it unfolds the legend, or folds it again.
 type ToggleLegendMsg struct{}
 
 func (ToggleLegendMsg) msg() {}
 
-// LegendFolded reports whether the key legend shows only the counter, esc and the keys chip. From FoldedLegendCols up the legend
-// is always the full grid and LegendOpen is ignored.
+// LegendFolded reports whether the key legend shows only the counter, esc and the keys chip, at every width, until a tap on the
+// chip opens the full grid.
 func (m Model) LegendFolded() bool {
-	return m.NarrowerThan(FoldedLegendCols) && !m.LegendOpen
-}
-
-// LegendChip reports whether the legend has its keys chip.
-func (m Model) LegendChip() bool {
-	return m.NarrowerThan(FoldedLegendCols)
+	return !m.LegendOpen
 }
 
 func toggleLegend(m Model) Model {
@@ -23,7 +18,7 @@ func toggleLegend(m Model) Model {
 }
 
 // foldLegend closes an open legend once a key (a tap on a hint or a card's button arrives as its key) has run, or the Pane has
-// changed mode or grown past the width the legend folds at.
+// changed mode.
 func foldLegend(msg Msg, next Model) Model {
 	if !next.LegendOpen {
 		return next
@@ -32,7 +27,7 @@ func foldLegend(msg Msg, next Model) Model {
 	case KeyMsg:
 		next.LegendOpen = false
 	default:
-		if !next.NarrowerThan(FoldedLegendCols) || next.CurrentMode() != next.legendMode {
+		if next.CurrentMode() != next.legendMode {
 			next.LegendOpen = false
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 func TestFooterShowsTabDetailOnlyWhenSideBySide(t *testing.T) {
 	tabHint := func(m model.Model) bool {
+		m, _ = model.Update(m, model.ToggleLegendMsg{})
 		for id := range pickerNodes(t, m) {
 			if id == "dock.hints.grid.tab" {
 				return true

@@ -31,6 +31,8 @@ Pages and lists with nothing to show draw an empty state saying so. A Notice dra
 
 On every Page the footer ends with `Esc` (Back or Menu), `?` (help) and `Q` (quit); the Page's own keys come first. A footer key that toggles shows the state it switches to: `V` reads "nested" or "flat", `O` "graph order", `S` "status filter", `Shift+E` "expand all". The selected row is filled with the theme's accent colour. Its text is white, and in a theme with a light accent colour (a Tern that supports relative colours) it turns black so it stays readable. Accent colour marks the selected row or tab and links, never a state.
 
+At every width the footer is one line: the `Esc` hint, a `keys` chip and the position counter. Resting the pointer on the chip shows every key for the current screen in a hovercard (display-only; an older Tern skips it). Clicking the chip unfolds the full clickable legend, which folds again once a key runs or the screen changes. `?` still opens the full help sheet.
+
 ## Attention Page
 
 `6`, or `Shift+T` from any Page and the Menu, opens the Attention Page: every open Issue on the daemon that needs attention, in every Project, in kata's own groups, as one full-width list. An Issue needs attention for one of these **reasons**, the same rules kata's web Board uses:

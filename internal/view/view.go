@@ -691,20 +691,30 @@ func footerHints(m model.Model) (hints []footerHint, position string) {
 	return hints, fmt.Sprintf("%d of %d", selected, total)
 }
 
-func footer(m model.Model) tern.Element {
-	hints, position := footerHints(m)
-	if m.LegendFolded() {
-		hints = slices.DeleteFunc(hints, func(h footerHint) bool { return h.chord != "escape" })
-	}
+// keysCard is the keys chip's hovercard: every hint of the mode in the legend's order, a keycap and its description. It is
+// display-only, as Tern ignores actions in a hovercard; the unfolded legend holds the clickable hints.
+func keysCard(hints []footerHint) ui.Hovercard {
 	cells := make([]tern.Element, len(hints))
 	for i, hint := range hints {
+		cells[i] = ui.Text{Common: ui.Common{Key: hint.chord},
+			Spans: []ui.Span{keySpan(keycap(hint.chord, hint.key)), {T: " " + hint.description, S: "muted"}}, Wrap: ui.WrapNone}
+	}
+	return ui.Hovercard{Element: ui.Row{Common: ui.Common{Key: "keys"}, Gap: ui.GapMD, Wrap: true, Children: cells}}
+}
+
+func footer(m model.Model) tern.Element {
+	hints, position := footerHints(m)
+	shown := hints
+	if m.LegendFolded() {
+		shown = slices.DeleteFunc(slices.Clone(hints), func(h footerHint) bool { return h.chord != "escape" })
+	}
+	cells := make([]tern.Element, len(shown))
+	for i, hint := range shown {
 		cells[i] = ui.Text{Common: ui.Common{Key: hint.chord, Actions: &ui.Actions{Click: KeyClick(hint.chord)}},
 			Spans: []ui.Span{keySpan(keycap(hint.chord, hint.key)), {T: " " + hint.description, S: "muted"}}, Wrap: ui.WrapNone}
 	}
 	row := ui.Nodes(ui.Row{Common: ui.Common{Key: "grid", Grow: 1}, Gap: ui.GapMD, Wrap: true, Children: cells})
-	if m.LegendChip() {
-		row = append(row, ui.Button{Common: ui.Common{Key: "keys", Shrink: new(float64), Actions: &ui.Actions{Click: LegendClick()}}, Text: "keys"})
-	}
+	row = append(row, ui.Button{Common: ui.Common{Key: "keys", Shrink: new(float64), Hovercard: keysCard(hints), Actions: &ui.Actions{Click: LegendClick()}}, Text: "keys"})
 	if position != "" {
 		row = append(row, ui.Text{Common: ui.Common{Key: "position", Shrink: new(float64), Tone: ui.ToneMuted}, Spans: []ui.Span{{T: position, S: "muted"}}, Wrap: ui.WrapNone})
 	}
