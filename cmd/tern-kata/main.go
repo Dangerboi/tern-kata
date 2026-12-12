@@ -190,7 +190,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		return stoppedBy(received(), err)
 	}
 	// A terminate or a hangup ends the Pane cleanly: the loop returns, so the surface and the gateway close.
-	ctx, _, stop := withSignals(context.Background(), paneStopSignals...)
+	ctx, _, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
 	defer stop()
 	session, err := tern.Connect(ctx, editorOptions())
 	if errors.Is(err, tern.ErrUnsupported) {

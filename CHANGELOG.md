@@ -46,6 +46,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - On the Issues list the Children, Owner and Updated headers sit over their columns, and Updated no longer shows as `…` when its column fits; `open` status and Owner cells are upright in the normal text colour.
 - A flagged row on the Issues list (needs human, stuck, or a date or Agent badge) keeps as much of its title as the row has room for, instead of a few characters beside an empty gap; on a narrow Pane the title keeps a minimum width, then the Agent badge gives way, and the attention word stays.
 - The Issue detail leaves space between the facts panel and the body, and room below the end of its content.
+- On Windows, pressing Ctrl+C or Ctrl+Break in the editor the kata Pane opens for a Draft no longer ends the Pane once the editor returns: the Pane ignores both while the editor runs.
 
 #### Jobs and worker
 
