@@ -76,8 +76,8 @@ func (RestartKataDaemon) cmd() {}
 type KataDaemonRestarted struct {
 	Err        error
 	Connection int
-	// NotSent says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
-	// no failure, and costs no read.
+	// NotSent says the Pane had switched daemons before the restart was sent, or before its outcome was known: nothing is reported. It counts as
+	// answered and is no failure, and costs no read.
 	NotSent bool
 }
 
