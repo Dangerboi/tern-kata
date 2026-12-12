@@ -181,8 +181,11 @@ type TokenCreated struct {
 func (TokenCreated) msg() {}
 
 type RevokeTokenCmd struct {
-	Workspace string
-	ID        int64
+	// Connection is the daemon connection the revoke was asked on; token ids belong to one daemon, so the Gateway does not send it
+	// once another is installed.
+	Connection int
+	Workspace  string
+	ID         int64
 }
 
 func (RevokeTokenCmd) cmd() {}
@@ -190,6 +193,10 @@ func (RevokeTokenCmd) cmd() {}
 type TokenRevoked struct {
 	ID  int64
 	Err error
+	// Connection is the connection the revoke was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (TokenRevoked) msg() {}
@@ -369,7 +376,7 @@ func updateRevokeKey(m Model, msg KeyMsg) (Model, []Cmd) {
 			return m, nil
 		}
 		r.Saving, r.Err = true, nil
-		return m, []Cmd{RevokeTokenCmd{Workspace: m.Workspace, ID: r.Token.ID}}
+		return m, []Cmd{RevokeTokenCmd{Connection: m.Connection, Workspace: m.Workspace, ID: r.Token.ID}}
 	}
 	return m, nil
 }

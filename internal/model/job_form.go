@@ -1009,7 +1009,7 @@ func submitJob(m Model) (Model, []Cmd) {
 		}
 		return m, nil
 	}
-	cmd := SaveJobCmd{Workspace: m.Workspace, ProjectID: f.ProjectID, Actor: m.Actor, UID: f.UID, Name: terms.Name, Definition: terms.Definition, ParentRef: terms.ParentRef, IssueRef: terms.IssueRef, ReportRef: terms.ReportRef}
+	cmd := SaveJobCmd{Connection: m.Connection, Workspace: m.Workspace, ProjectID: f.ProjectID, Actor: m.Actor, UID: f.UID, Name: terms.Name, Definition: terms.Definition, ParentRef: terms.ParentRef, IssueRef: terms.IssueRef, ReportRef: terms.ReportRef}
 	if f.Change {
 		cmd.ExpectedEventUID = f.Opened.DefinitionEventUID
 	}

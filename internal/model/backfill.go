@@ -122,7 +122,7 @@ func restoreJob(m Model, job CronJob) (Model, []Cmd) {
 
 func restoreJobNow(m Model, job CronJob) (Model, []Cmd) {
 	m.Jobs.Writing = job.UID
-	return m, []Cmd{RestoreJobCmd{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID}}
+	return m, []Cmd{RestoreJobCmd{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID}}
 }
 
 // A parent of native jobs first reads them afresh, because its progress stopped advancing when it closed, and asks if reopening owes a Backfill.
@@ -146,7 +146,7 @@ func reopenIssue(m Model) (Model, []Cmd) {
 
 func reopenNow(m Model, issue Issue) (Model, []Cmd) {
 	m.CloseForm = CloseFormState{UID: issue.UID, Saving: true}
-	return m, []Cmd{ReopenIssueCmd{Workspace: m.Workspace, UID: issue.UID, ProjectID: issue.ProjectID, Actor: m.Actor}}
+	return m, []Cmd{ReopenIssueCmd{Connection: m.Connection, Workspace: m.Workspace, UID: issue.UID, ProjectID: issue.ProjectID, Actor: m.Actor}}
 }
 
 func backfillJobsRead(m Model, msg JobsLoaded) (Model, []Cmd) {
@@ -235,7 +235,7 @@ func writeNextLatest(m Model) (Model, []Cmd) {
 	}
 	m.Backfill.Saving = true
 	m.Jobs.Writing = job.UID
-	return m, []Cmd{SaveJobCmd{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID,
+	return m, []Cmd{SaveJobCmd{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID,
 		ExpectedEventUID: job.DefinitionEventUID, Name: job.Name, Definition: def}}
 }
 

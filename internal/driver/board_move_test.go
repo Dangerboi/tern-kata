@@ -280,13 +280,21 @@ func TestEveryCardsMenuOffersItsMoveRowsSelectedOrNot(t *testing.T) {
 	}
 }
 
-func TestAMoveAnsweredOnAnotherConnectionIsIgnored(t *testing.T) {
+func TestABoardMoveAnsweredOnAnotherConnectionOnlyNamesItsFailure(t *testing.T) {
 	out := step(t, boardPane(t, boardCard("a")), key(">"))
 	late := out.State
 	late.Model.Connection++ // the Pane switched daemons meanwhile
+	landed := step(t, late, model.BoardCardMoved{Connection: out.State.Model.Connection, UID: "a"})
+	if landed.State.Model.Notice != "" || len(landed.Cmds) != 0 {
+		t.Errorf("a stale success left notice %q and cmds %#v", landed.State.Model.Notice, landed.Cmds)
+	}
+	// A failure from the daemon the Pane left is only named: it applies nothing and asks nothing.
 	stale := step(t, late, model.BoardCardMoved{Connection: out.State.Model.Connection, UID: "a", Err: errors.New("old daemon")})
-	if stale.State.Model.Notice != "" || len(stale.Cmds) != 0 {
-		t.Errorf("a stale answer left notice %q and cmds %#v", stale.State.Model.Notice, stale.Cmds)
+	if n := stale.State.Model.Notice; !strings.Contains(n, "Moving card a (old daemon) failed on the old daemon") || len(stale.Cmds) != 0 {
+		t.Errorf("a stale failure left notice %q and cmds %#v, want the card named and nothing asked", n, stale.Cmds)
+	}
+	if kind := stale.State.Model.NoticeKind; kind != model.NoticeFail {
+		t.Errorf("the stale failure's notice kind %v, want the failure tone", kind)
 	}
 }
 

@@ -365,6 +365,8 @@ func (FederationBrowsed) msg() {}
 // EnrollFederation runs an enrollment. Attempt numbers the runs: an answer to an older one is dropped. InstanceUID is the active
 // daemon's, which the hub's enrollment is made for.
 type EnrollFederation struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection  int
 	Workspace   string
 	Attempt     int64
 	InstanceUID string
@@ -376,6 +378,10 @@ func (EnrollFederation) cmd() {}
 // FederationEnrolled answers EnrollFederation: the outcome, or the failure. A failure after the hub granted the enrollment carries
 // Recovery, which keeps what finishing it by hand needs.
 type FederationEnrolled struct {
+	// Connection is the connection the write was asked on; an answer from an older one is dropped.
+	Connection int
+	// NotSent says the Gateway never sent the run because the Pane had switched daemons since.
+	NotSent  bool
 	Attempt  int64
 	Outcome  FederationEnrollOutcome
 	Recovery *FederationEnrollRecovery
@@ -896,7 +902,7 @@ func runFederationEnroll(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	f.Enrolling, f.EnrollErr = true, nil
-	return m, []Cmd{EnrollFederation{Workspace: m.Workspace, Attempt: f.attempts.Ask(), InstanceUID: strings.TrimSpace(f.InstanceUID), Draft: f.Draft}}
+	return m, []Cmd{EnrollFederation{Connection: m.Connection, Workspace: m.Workspace, Attempt: f.attempts.Ask(), InstanceUID: strings.TrimSpace(f.InstanceUID), Draft: f.Draft}}
 }
 
 // federationAdoptKey is one key for the card asking to type the local Project's name: Enter runs the adoption when the name is

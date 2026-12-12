@@ -236,7 +236,7 @@ func confirmUnlinkAttachment(m Model) (Model, []Cmd) {
 	if ask == nil {
 		return m, nil
 	}
-	return m, []Cmd{UnlinkAttachment{Workspace: m.Workspace, UID: ask.UID, ProjectID: ask.ProjectID, Actor: m.Actor, ID: ask.Attachment.ID, Name: ask.Attachment.Name, FromQuestion: true}}
+	return m, []Cmd{UnlinkAttachment{Connection: m.Connection, Workspace: m.Workspace, UID: ask.UID, ProjectID: ask.ProjectID, Actor: m.Actor, ID: ask.Attachment.ID, Name: ask.Attachment.Name, FromQuestion: true}}
 }
 
 // attachmentMenuPick is a ContextMenuPickMsg from the menu of the Attachment row with msg.Row: the detail's cursor moves to that

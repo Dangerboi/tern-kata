@@ -115,6 +115,8 @@ func (WorkflowsLoaded) msg() {}
 // SaveWorkflow creates a workflow (UID "") or replaces one, guarded on Expected, the definition_event_uid the text started
 // against. Definition is the checked definition as JSON.
 type SaveWorkflow struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                                                    int
 	Workspace, Actor, ProjectUID, UID, Expected, Name, Definition string
 	ProjectID                                                     int64
 }
@@ -123,6 +125,8 @@ func (SaveWorkflow) cmd() {}
 
 // ArchiveWorkflow archives the workflow, guarded on Expected. Kata refuses while a live job uses it.
 type ArchiveWorkflow struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                                        int
 	Workspace, Actor, ProjectUID, UID, Name, Expected string
 	ProjectID                                         int64
 }
@@ -130,6 +134,8 @@ type ArchiveWorkflow struct {
 func (ArchiveWorkflow) cmd() {}
 
 type RestoreWorkflow struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                                        int
 	Workspace, Actor, ProjectUID, UID, Name, Expected string
 	ProjectID                                         int64
 }
@@ -148,6 +154,10 @@ type WorkflowWritten struct {
 	// Reading is the Worker's reading of the Workflow a write stored, or of Current when the guard refused.
 	Reading *WorkerReading
 	Err     error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (WorkflowWritten) msg() {}
@@ -403,9 +413,9 @@ func changeWorkflowState(restore bool) func(Model) (Model, []Cmd) {
 		}
 		s := m.Workflows
 		if restore {
-			return m, []Cmd{RestoreWorkflow{Workspace: m.Workspace, Actor: m.Actor, ProjectID: s.ProjectID, ProjectUID: s.ProjectUID, UID: w.UID, Name: w.Name, Expected: w.EventUID}}
+			return m, []Cmd{RestoreWorkflow{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, ProjectID: s.ProjectID, ProjectUID: s.ProjectUID, UID: w.UID, Name: w.Name, Expected: w.EventUID}}
 		}
-		return m, []Cmd{ArchiveWorkflow{Workspace: m.Workspace, Actor: m.Actor, ProjectID: s.ProjectID, ProjectUID: s.ProjectUID, UID: w.UID, Name: w.Name, Expected: w.EventUID}}
+		return m, []Cmd{ArchiveWorkflow{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, ProjectID: s.ProjectID, ProjectUID: s.ProjectUID, UID: w.UID, Name: w.Name, Expected: w.EventUID}}
 	}
 }
 
@@ -650,7 +660,7 @@ func saveWorkflowCard(m Model) (Model, []Cmd) {
 	}
 	c.Saving, c.Err = true, nil
 	s := m.Workflows
-	return m, []Cmd{SaveWorkflow{Workspace: m.Workspace, Actor: m.Actor, ProjectID: s.ProjectID, ProjectUID: s.ProjectUID, UID: c.UID, Expected: c.Base, Name: doc.Name, Definition: doc.Definition}}
+	return m, []Cmd{SaveWorkflow{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, ProjectID: s.ProjectID, ProjectUID: s.ProjectUID, UID: c.UID, Expected: c.Base, Name: doc.Name, Definition: doc.Definition}}
 }
 
 var workflowModes = []Mode{ModeWorkflows}

@@ -28,6 +28,8 @@ const (
 // of a create that landed is no second job; otherwise it is a replace that writes nothing unless the job still has that
 // definition_event_uid.
 type SaveJobCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection       int
 	Workspace        string
 	ProjectID        int64
 	Actor            string
@@ -83,6 +85,8 @@ type JobValidated struct {
 func (JobValidated) msg() {}
 
 type ArchiveJobCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection       int
 	Workspace        string
 	ProjectID        int64
 	Actor            string
@@ -93,6 +97,8 @@ type ArchiveJobCmd struct {
 func (ArchiveJobCmd) cmd() {}
 
 type RestoreJobCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection       int
 	Workspace        string
 	ProjectID        int64
 	Actor            string
@@ -105,12 +111,18 @@ func (RestoreJobCmd) cmd() {}
 // JobWritten answers a job write. Job is the job as it stands after the write. Changed is the current job when the guard had
 // moved: nothing was written and Err is nil. Op is what the write did.
 type JobWritten struct {
+	// Name is the job's name as the write knew it, for saying which job a refused write was for.
+	Name      string
 	ProjectID int64
 	UID       string
 	Op        JobOp
 	Job       *CronJob
 	Changed   *CronJob
 	Err       error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (JobWritten) msg() {}
@@ -172,7 +184,7 @@ func writeJobEnabled(m Model, job CronJob, enabled bool) (Model, []Cmd) {
 	def := job.Definition
 	def.Enabled = enabled
 	m.Jobs.Writing = job.UID
-	return m, []Cmd{SaveJobCmd{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID,
+	return m, []Cmd{SaveJobCmd{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID,
 		ExpectedEventUID: job.DefinitionEventUID, Name: job.Name, Definition: def}}
 }
 
@@ -186,7 +198,7 @@ func archiveJob(m Model) (Model, []Cmd) {
 		return restoreJob(m, job)
 	}
 	m.Jobs.Writing = job.UID
-	return m, []Cmd{ArchiveJobCmd{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID}}
+	return m, []Cmd{ArchiveJobCmd{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, Actor: m.Actor, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID}}
 }
 
 // putJob puts job into the Jobs Page's list in kata's order, name then uid, in place of the one it replaces.

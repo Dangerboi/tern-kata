@@ -48,6 +48,8 @@ type DeleteFormState struct {
 // DeleteIssueCmd is one request to kata's delete action. QualifiedID is the Issue's project#short id, which the gateway sends
 // in kata's confirmation header as "DELETE <QualifiedID>".
 type DeleteIssueCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                                 int
 	Workspace, UID, Actor, QualifiedID, Reason string
 	ProjectID                                  int64
 }
@@ -58,6 +60,10 @@ type IssueDeleted struct {
 	UID    string
 	Err    error
 	Record WriteRecord
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (IssueDeleted) msg() {}
@@ -94,7 +100,7 @@ func submitDelete(m Model) (Model, []Cmd) {
 		return m, nil
 	}
 	f.Saving, f.Err = true, nil
-	return m, []Cmd{DeleteIssueCmd{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, QualifiedID: f.QualifiedID, Reason: strings.TrimSpace(f.Reason)}}
+	return m, []Cmd{DeleteIssueCmd{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, QualifiedID: f.QualifiedID, Reason: strings.TrimSpace(f.Reason)}}
 }
 
 func updateDelete(m Model, msg IssueDeleted) (Model, []Cmd) {

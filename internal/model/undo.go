@@ -149,9 +149,11 @@ func (h UndoHistory) without(id uint64) UndoHistory {
 // UndoChange asks the Daemon gateway to take back Entry. Close is the evidence-bearing close the Close card collected when kata
 // requires evidence to close.
 type UndoChange struct {
-	Workspace string
-	Entry     UndoEntry
-	Close     *CloseIssueCmd
+	// Connection is the daemon connection the undo was asked on; the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	Entry      UndoEntry
+	Close      *CloseIssueCmd
 }
 
 func (UndoChange) cmd() {}
@@ -175,6 +177,10 @@ type ChangeUndone struct {
 	// Peers are the other Issues the undo moved the revision of (the far end of a removed link).
 	Peers []PeerRevision
 	Err   error
+	// Connection is the connection the undo was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (ChangeUndone) msg() {}
@@ -348,7 +354,7 @@ func newestUndoDeletes(m Model, uid string) bool {
 func (m Model) sendUndo(entry UndoEntry, closeCmd *CloseIssueCmd) (Model, []Cmd) {
 	m.Undo.InFlight = true
 	m.Undo.out = entry
-	return m, []Cmd{UndoChange{Workspace: m.Workspace, Entry: entry, Close: closeCmd}}
+	return m, []Cmd{UndoChange{Connection: m.Connection, Workspace: m.Workspace, Entry: entry, Close: closeCmd}}
 }
 
 func (m Model) undoTarget(e UndoEntry, ref string) string {

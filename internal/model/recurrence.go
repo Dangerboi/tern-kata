@@ -33,6 +33,8 @@ func (r Recurrence) Text() string {
 // CreateRecurrenceCmd makes the Issue the first Occurrence of a new recurrence; the Daemon gateway builds the template from the
 // Issue as it stands.
 type CreateRecurrenceCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 	RecurrenceTerms
@@ -43,6 +45,8 @@ func (CreateRecurrenceCmd) cmd() {}
 // ChangeRecurrenceCmd is a Guarded write of the schedule: the Daemon gateway sends the terms at the recurrence's current
 // revision, and writes nothing when the recurrence's terms differ from the Opened ones the card read. The template is never sent.
 type ChangeRecurrenceCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 	RecurrenceUID         string
@@ -55,6 +59,8 @@ func (ChangeRecurrenceCmd) cmd() {}
 // StopRecurrenceCmd is a Guarded write: the Daemon gateway deletes the recurrence at its current revision and writes nothing
 // when its terms differ from the Opened ones the card read; the Occurrences stay.
 type StopRecurrenceCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 	RecurrenceUID         string
@@ -69,6 +75,10 @@ type RecurrenceResultMsg struct {
 	UID     string
 	Err     error
 	Changed *Recurrence
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (RecurrenceResultMsg) msg() {}

@@ -152,6 +152,19 @@ type Model struct {
 	// goneAgentClears says, by block, how far the clear of an exited agent's Agent address and record has got: asked, or done (kept
 	// while the agent is mapped or gone). A failed clear is dropped, so the next sweep asks again.
 	goneAgentClears map[string]goneAgentClear
+	// notSent names the actions a daemon switch refused that have no card to show it (see refused); the switch's Notice names them.
+	notSent []string
+	// lateNotSent names the actions whose refusal arrived after the switch was stepped; switchNotice is that switch's Notice, which
+	// the late Notice follows.
+	lateNotSent, lateFailed           []string
+	switchNotice, lateShown, lateBase string
+	// old holds the names the last switch cleared (see oldNames).
+	old *oldNames
+	// failedSwitch is the Notice of the last switch that failed, which a late answer never follows.
+	failedSwitch string
+	// federationOut counts the federation runs (leave, enroll, rename) asked and not yet answered. Unlike the Federation Page's own
+	// flags it survives esc and leaving the Page, so a daemon switch waits for the run's answer.
+	federationOut int
 	// agentFresh are the agents started since a request was asked, by block, with the number of the last request asked before the
 	// start: an answer that read the file before the start wrote the entry does not hold it, and that is no sign the agent is gone.
 	// Only an answer to a later request settles it.
@@ -260,9 +273,18 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 }
 
 func updateStep(m Model, msg Msg) (Model, []Cmd) {
+	m = m.federationAnswered(msg)
+	if a, ok := lateOutcome(m, msg); ok {
+		return m.late(a), nil
+	}
 	if staleConnection(m, msg) {
 		return m, nil
 	}
+	next, released := notSentAnswer(m, msg)
+	if released {
+		return next, nil
+	}
+	m = next // an answer a handler releases itself still leaves its refusal remembered
 	if _, ok := msg.(ToggleLegendMsg); ok {
 		return toggleLegend(m), nil
 	}
@@ -298,7 +320,7 @@ func updateStep(m Model, msg Msg) (Model, []Cmd) {
 		next, ended = closeFinishedAgents(next, closeOnIssues)
 		cmds = append(append(cmds, raised...), ended...)
 	}
-	next = next.recordWrite(msg).noteWrites(cmds)
+	next = next.recordWrite(msg).noteWrites(cmds).federationAsked(cmds)
 	next = next.cancelPending(m, msg).settleDropdown()
 	next, cmds = next.showSelect(prev, pointer, cmds)
 	return foldLegend(msg, next.settleCalendar().withCollectionRows().noteTyped()), cmds
@@ -320,6 +342,60 @@ func staleConnection(m Model, msg Msg) bool {
 	case EmbeddingsTurnedOn:
 		return msg.Connection != m.Connection
 	case KataDaemonRestarted:
+		return msg.Connection != m.Connection
+	case FederationLeft:
+		return msg.Connection != m.Connection
+	case FederationEnrolled:
+		return msg.Connection != m.Connection
+	case FederationSpokeNamed:
+		return msg.Connection != m.Connection
+	case DraftSaved:
+		return msg.Connection != m.Connection
+	case DraftFailed:
+		return msg.Connection != m.Connection
+	case DraftConflict:
+		return msg.Connection != m.Connection
+	case IssueCreated:
+		return msg.Connection != m.Connection
+	case CloseResultMsg:
+		return msg.Connection != m.Connection
+	case ProjectMoveAnswer:
+		return msg.Connection != m.Connection
+	case FieldWritten:
+		return msg.Connection != m.Connection
+	case FileAttached:
+		return msg.Connection != m.Connection
+	case AttachmentUnlinked:
+		return msg.Connection != m.Connection
+	case DatesResultMsg:
+		return msg.Connection != m.Connection
+	case IssueDeleted:
+		return msg.Connection != m.Connection
+	case IssueRestored:
+		return msg.Connection != m.Connection
+	case RecurrenceResultMsg:
+		return msg.Connection != m.Connection
+	case ProjectSaved:
+		return msg.Connection != m.Connection
+	case TokenRevoked:
+		return msg.Connection != m.Connection
+	case JobWritten:
+		return msg.Connection != m.Connection
+	case JobRunAsked:
+		return msg.Connection != m.Connection
+	case RunCancelAsked:
+		return msg.Connection != m.Connection
+	case RunReaped:
+		return msg.Connection != m.Connection
+	case WorkflowWritten:
+		return msg.Connection != m.Connection
+	case AgentMessageSent:
+		return msg.Connection != m.Connection
+	case AgentRecordForgotten:
+		return msg.Connection != m.Connection
+	case AgentHandedOff:
+		return msg.Connection != m.Connection
+	case ChangeUndone:
 		return msg.Connection != m.Connection
 	}
 	return false

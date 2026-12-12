@@ -202,7 +202,7 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 			return m, nil
 		}
 		m.AgentCard = AgentCardState{}
-		return m, []Cmd{ForgetAgentRecord{Workspace: m.Workspace, ProjectID: issue.ProjectID, UID: issue.UID, Actor: m.Actor, HostID: target.HostID,
+		return m, []Cmd{ForgetAgentRecord{Connection: m.Connection, Workspace: m.Workspace, ProjectID: issue.ProjectID, UID: issue.UID, Actor: m.Actor, HostID: target.HostID,
 			Block: target.Block, Address: target.Address, Host: target.HostLabel()}}
 	}
 	if m.AgentCard.RemovingWorktree {

@@ -26,6 +26,8 @@ type CreateState struct {
 	Caret                                     Caret
 }
 type CreateIssueCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection                                      int
 	Workspace, Actor, Title, Body, Owner, ParentUID string
 	ProjectID                                       int64
 	Labels                                          []string
@@ -41,6 +43,10 @@ func (CreateIssueCmd) cmd() {}
 type IssueCreated struct {
 	UID string
 	Err error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (IssueCreated) msg() {}
@@ -179,7 +185,7 @@ func submitCreate(m Model) (Model, []Cmd) {
 	}
 	f.Saving = true
 	f.Err = nil
-	cmd := CreateIssueCmd{Workspace: m.Workspace, Actor: m.Actor, ProjectID: f.ProjectID, Title: strings.TrimSpace(f.Title), Body: f.Editor.Text, Labels: labels, Owner: strings.TrimSpace(f.Owner), Priority: priority, ParentUID: f.ParentUID, ScheduledOn: scheduled, DeadlineOn: deadline}
+	cmd := CreateIssueCmd{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, ProjectID: f.ProjectID, Title: strings.TrimSpace(f.Title), Body: f.Editor.Text, Labels: labels, Owner: strings.TrimSpace(f.Owner), Priority: priority, ParentUID: f.ParentUID, ScheduledOn: scheduled, DeadlineOn: deadline}
 	var keyed Keyed
 	m, keyed = m.mintKey(f.Keyed, cmd)
 	f.Keyed, cmd.Key = keyed, keyed.Key

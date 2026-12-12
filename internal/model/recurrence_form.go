@@ -363,10 +363,10 @@ func submitRecurrence(m Model) (Model, []Cmd) {
 	}
 	f.Saving, f.Err = true, nil
 	if f.Change {
-		return m, []Cmd{ChangeRecurrenceCmd{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, RecurrenceUID: f.Opened.UID,
+		return m, []Cmd{ChangeRecurrenceCmd{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, RecurrenceUID: f.Opened.UID,
 			RecurrenceTerms: terms, Opened: f.Opened.RecurrenceTerms}}
 	}
-	return m, []Cmd{CreateRecurrenceCmd{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, RecurrenceTerms: terms}}
+	return m, []Cmd{CreateRecurrenceCmd{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, RecurrenceTerms: terms}}
 }
 
 func updateRecurrence(m Model, msg Msg) (Model, []Cmd) {
@@ -502,7 +502,7 @@ func answerStop(m Model, msg KeyMsg) (Model, []Cmd) {
 			return m, nil
 		}
 		f.Saving, f.Stopping, f.Err = true, true, nil
-		return m, []Cmd{StopRecurrenceCmd{Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, RecurrenceUID: f.Opened.UID, Opened: f.Opened.RecurrenceTerms}}
+		return m, []Cmd{StopRecurrenceCmd{Connection: m.Connection, Workspace: m.Workspace, UID: f.UID, ProjectID: f.ProjectID, Actor: m.Actor, RecurrenceUID: f.Opened.UID, Opened: f.Opened.RecurrenceTerms}}
 	}
 	return m, nil
 }

@@ -479,3 +479,23 @@ var federationRows = []actionEntry{
 	{action: StartFederationBrowse, modes: []Mode{ModeFederation}, keys: keys("b", "b"), help: "browse hubs", footer: []Mode{ModeFederation}, sheet: []sheetLine{{sheetLettered, 31, "Browse hub Projects"}}, handle: startFederationBrowse},
 	letteredBackRow(ModeFederation, federationBack),
 }
+
+// federationAsked counts the federation runs among cmds as out.
+func (m Model) federationAsked(cmds []Cmd) Model {
+	for _, cmd := range cmds {
+		switch cmd.(type) {
+		case LeaveFederation, EnrollFederation, SetFederationSpokeName:
+			m.federationOut++
+		}
+	}
+	return m
+}
+
+// federationAnswered counts a federation run's answer, whatever became of its attempt: the run is no longer out.
+func (m Model) federationAnswered(msg Msg) Model {
+	switch msg.(type) {
+	case FederationLeft, FederationEnrolled, FederationSpokeNamed:
+		m.federationOut = max(m.federationOut-1, 0)
+	}
+	return m
+}

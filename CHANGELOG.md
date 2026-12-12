@@ -65,7 +65,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Daemons and Federation
 
-- If marking a request handled, moving a Board card, creating a token, turning on search by meaning or restarting the kata daemon is still being sent when you switch daemons, it is no longer applied on the new daemon, and the Pane shows no failure.
+- An action still being sent when you switch daemons is no longer applied on the new daemon. The refused write shows no failure on its card, and the notice after the switch names it instead.
+  - This covers every change to an Issue, a Project, a job, a run, a workflow, a token or an agent's message, as well as marking a request handled, moving a Board card, creating a token, turning on search by meaning and restarting the kata daemon.
+  - A token revoke no longer revokes the token with the same number on the other daemon.
+- The notice after a daemon switch names the typed work the switch drops and the actions that were not sent.
+  - Typed work is named only when you changed it: unsent drafts, a new Issue, a close message, a job, a workflow, a message, a field or date edit, a recurrence, a Project name. A card you had already sent is not counted.
+  - Actions without a card are named too, such as the handoff of a stopped agent's Issue to a person, an undo, a reopen, pausing a job or archiving a workflow.
+  - A refusal, or the failure of a write sent just before the switch, that arrives after it is named after the switch notice while that notice still shows, and otherwise in a notice of its own that keeps any failure notice already showing.
+- A daemon switch waits for a federation leave, enrollment or spoke rename that is still out, even after you leave its preview with esc, and a spoke rename does not start while a switch is connecting.
 
 ## [0.23.0] - 2026-12-09
 

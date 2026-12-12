@@ -56,6 +56,8 @@ type DeletedLooked struct {
 func (DeletedLooked) msg() {}
 
 type RestoreIssueCmd struct {
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection            int
 	Workspace, UID, Actor string
 	ProjectID             int64
 }
@@ -67,6 +69,10 @@ type IssueRestored struct {
 	UID     string
 	Changed bool
 	Err     error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (IssueRestored) msg() {}
@@ -128,7 +134,7 @@ func sendRestore(m Model) (Model, []Cmd) {
 	f := &m.FieldForm
 	if found := f.Found; found != nil {
 		f.Saving, f.Err = true, nil
-		return m, []Cmd{RestoreIssueCmd{Workspace: m.Workspace, UID: found.UID, ProjectID: found.ProjectID, Actor: m.Actor}}
+		return m, []Cmd{RestoreIssueCmd{Connection: m.Connection, Workspace: m.Workspace, UID: found.UID, ProjectID: found.ProjectID, Actor: m.Actor}}
 	}
 	cmd, err := m.lookupDeleted(f.Value)
 	if err != nil {

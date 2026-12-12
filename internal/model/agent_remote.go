@@ -118,10 +118,12 @@ func RemoteBadgeWords(remote []RemoteAgent) string {
 // ForgetAgentRecord removes the Agent record of an agent on another host from its Issue, and clears any message left at its
 // address. It never touches the other host. Actor is the Pane's, for kata's attribution.
 type ForgetAgentRecord struct {
-	Workspace string
-	ProjectID int64
-	UID       string
-	Actor     string
+	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
+	Connection int
+	Workspace  string
+	ProjectID  int64
+	UID        string
+	Actor      string
 	// HostID and Block make the record's key; Address is the agent's address ("" when it had none).
 	HostID  string
 	Block   string
@@ -134,6 +136,10 @@ func (ForgetAgentRecord) cmd() {}
 type AgentRecordForgotten struct {
 	Host string
 	Err  error
+	// Connection is the connection the write was asked on; an answer from an older one is dropped. NotSent says the Gateway never
+	// sent it because the Pane had switched daemons since.
+	Connection int
+	NotSent    bool
 }
 
 func (AgentRecordForgotten) msg() {}
