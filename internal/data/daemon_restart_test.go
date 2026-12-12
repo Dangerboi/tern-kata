@@ -158,6 +158,7 @@ func restartRoute(t *testing.T, version string, code int, body map[string]any) (
 
 func TestRestartThroughTheRouteDoesNotRunKata(t *testing.T) {
 	f, hits := restartRoute(t, "0.24.0", http.StatusAccepted, map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "restart_in_progress": true})
+	f.g.connection = 3 // the Pane asked on connection 3, the one the Gateway holds
 	done := as[model.KataDaemonRestarted](t, run(t, f.g, model.RestartKataDaemon{Workspace: t.TempDir(), Route: true, Connection: 3}))
 	if done.Err != nil || done.Connection != 3 || hits.Load() != 1 {
 		t.Fatalf("answer %+v after %d POSTs, want success for connection 3 after one", done, hits.Load())

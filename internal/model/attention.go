@@ -113,6 +113,9 @@ type AttentionCleared struct {
 	UID        string
 	Changed    bool
 	Err        error
+	// NotSent says the Gateway never sent the write: the Pane had switched daemons since it was asked. It counts as answered and is
+	// no failure, and costs no read.
+	NotSent bool
 }
 
 func (AttentionCleared) msg() {}
@@ -368,6 +371,9 @@ func (m Model) attentionClearing(uid string) bool { return slices.Contains(m.Att
 // says so in a Notice. All but success read again, which shows what is held now, and so does success, to confirm.
 func attentionCleared(m Model, msg AttentionCleared) (Model, []Cmd) {
 	m.Attention.Clearing = slices.DeleteFunc(slices.Clone(m.Attention.Clearing), func(uid string) bool { return uid == msg.UID })
+	if msg.NotSent {
+		return m, nil
+	}
 	switch {
 	case msg.Err != nil:
 		m = m.fail(Cannot("mark", "it handled", msg.Err))

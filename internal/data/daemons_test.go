@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -629,5 +630,52 @@ func TestGatewayDoesNotSendAnAgentWriteDialedAcrossASwitch(t *testing.T) {
 	}
 	if n := beta.calls.Load(); n != 0 {
 		t.Fatalf("the new daemon was located %d times for the old connection's raise", n)
+	}
+}
+
+// A switch that lands while any write that carries a connection waits on its dial does not send the write to the new daemon, and the
+// write answers as not sent.
+func TestGatewayDoesNotSendAnyWriteDialedAcrossASwitch(t *testing.T) {
+	writes := []struct {
+		name    string
+		cmd     model.Cmd
+		notSent func(model.Msg) bool
+	}{
+		{"clear attention", model.ClearAttention{UID: "u1"}, func(m model.Msg) bool { return m.(model.AttentionCleared).NotSent }},
+		{"move board card", model.MoveBoardCardCmd{UID: "u1"}, func(m model.Msg) bool { return m.(model.BoardCardMoved).NotSent }},
+		{"create token", model.CreateTokenCmd{Name: "t", File: filepath.Join(t.TempDir(), "secret")}, func(m model.Msg) bool { return m.(model.TokenCreated).NotSent }},
+		{"turn on embeddings", model.TurnOnEmbeddings{}, func(m model.Msg) bool { return m.(model.EmbeddingsTurnedOn).NotSent }},
+		{"restart daemon", model.RestartKataDaemon{}, func(m model.Msg) bool { return m.(model.KataDaemonRestarted).NotSent }},
+		{"restart daemon by route", model.RestartKataDaemon{Route: true}, func(m model.Msg) bool { return m.(model.KataDaemonRestarted).NotSent }},
+		{"raise agent attention", model.RaiseAgentAttention{UID: "u1"}, func(m model.Msg) bool { return m.(model.AgentAttentionWritten).NotSent }},
+		{"clear agent attention", model.ClearAgentAttention{UID: "u1"}, func(m model.Msg) bool { return m.(model.AgentAttentionWritten).NotSent }},
+	}
+	for _, w := range writes {
+		t.Run(w.name, func(t *testing.T) {
+			alpha, beta := startKata(t, "0.21.0"), startKata(t, "0.21.0")
+			var received atomic.Int32
+			hook := func(http.ResponseWriter, *http.Request) bool { received.Add(1); return false }
+			beta.intercept.Store(&hook)
+			betaLocator := newLocator(beta.target())
+			gateway := newGateway(t, newLocator(Target{}))
+			dialing, release := make(chan struct{}), make(chan struct{})
+			gateway.install("alpha", func(context.Context, string) (Target, error) {
+				close(dialing)
+				<-release
+				return alpha.target(), nil
+			}, "", nil, 0)
+			answered := make(chan model.Msg, 1)
+			go gateway.Run(context.Background(), w.cmd, answered)
+			<-dialing
+			gateway.install("beta", betaLocator.locate, "", nil, 1)
+			close(release)
+			msg := <-answered
+			if !w.notSent(msg) {
+				t.Fatalf("answered %+v, want it not sent", msg)
+			}
+			if n, calls := received.Load(), betaLocator.calls.Load(); n != 0 || calls != 0 {
+				t.Fatalf("the new daemon received %d requests and was located %d times for the old connection's write", n, calls)
+			}
+		})
 	}
 }

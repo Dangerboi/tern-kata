@@ -66,10 +66,14 @@ const restartRouteFloor = "v0.24.0"
 // restartKataDaemon answers the Pane's RestartKataDaemon with the restart's outcome: through kata's restart route when the Pane
 // asked for it and the daemon is new enough, otherwise by `kata daemon restart`.
 func (g *Gateway) restartKataDaemon(ctx context.Context, cmd model.RestartKataDaemon) model.Msg {
+	ctx = withConnection(ctx, cmd.Connection)
+	var err error
 	if cmd.Route && g.daemonAtLeast(ctx, cmd.Workspace, restartRouteFloor) {
-		return model.KataDaemonRestarted{Err: g.restartThroughRoute(ctx, cmd.Workspace), Connection: cmd.Connection}
+		err = g.restartThroughRoute(ctx, cmd.Workspace)
+	} else {
+		err = g.RestartDaemon(ctx, cmd.Workspace)
 	}
-	return model.KataDaemonRestarted{Err: g.RestartDaemon(ctx, cmd.Workspace), Connection: cmd.Connection}
+	return model.KataDaemonRestarted{Err: err, Connection: cmd.Connection, NotSent: notSent(err)}
 }
 
 // restartThroughRoute has the daemon restart itself. kata answers 202 before the restart is done, while the old daemon still

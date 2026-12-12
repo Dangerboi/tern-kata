@@ -111,17 +111,37 @@ func daemonCall[C model.Cmd, R model.Msg](
 	local(daemonHandler(call, fail), after...)
 }
 
-// agentWriteCall is daemonCall for a write of an agent's request, which is not sent when the daemon connection it was asked on is
-// no longer the Gateway's: its request is the old daemon's, not the new one's. The Gateway checks that where it hands out the
-// client, and the answer says it was never sent (Stale).
-func agentWriteCall[C model.Cmd, R model.Msg](
-	connection func(C) int,
+// connectionOf reads the Connection field every write that asks on a daemon connection carries. A command type without an int
+// Connection field fails when it is declared, not when it first runs.
+func connectionOf[C model.Cmd]() func(C) int {
+	field, ok := reflect.TypeFor[C]().FieldByName("Connection")
+	if !ok || field.Type.Kind() != reflect.Int {
+		panic(fmt.Sprintf("data: %T has no int Connection field", *new(C)))
+	}
+	return func(cmd C) int { return int(reflect.ValueOf(cmd).FieldByIndex(field.Index).Int()) }
+}
+
+// withConnection is ctx naming the daemon connection a write was asked on. The Gateway refuses it, where it hands out the client,
+// once another daemon is installed.
+func withConnection(ctx context.Context, connection int) context.Context {
+	return context.WithValue(ctx, connectionKey{}, connection)
+}
+
+// notSent says err is the Gateway's refusal of a write asked on a daemon connection that is no longer the installed one.
+func notSent(err error) bool { return errors.Is(err, errStaleConnection) }
+
+// writeCall is daemonCall for a write that carries the daemon connection it was asked on (its Connection field). It is not sent when
+// that connection is no longer the Gateway's: the Issue it names is the old daemon's, not the new one's, and a replica shares Issue
+// uids with its hub. The Gateway checks that where it hands out the client; fail turns the refusal into the answer's not-sent
+// form (see notSent).
+func writeCall[C model.Cmd, R model.Msg](
 	call func(c *Client, ctx context.Context, cmd C) (R, error),
 	fail func(cmd C, err error) model.Msg,
 ) {
+	connection := connectionOf[C]()
 	handle := daemonHandler(call, fail)
 	local(func(g *Gateway, ctx context.Context, cmd C) model.Msg {
-		return handle(g, context.WithValue(ctx, connectionKey{}, connection(cmd)), cmd)
+		return handle(g, withConnection(ctx, connection(cmd)), cmd)
 	})
 }
 
@@ -252,10 +272,10 @@ func init() {
 			return model.CloseResultMsg{UID: cmd.UID, Err: err}
 		})
 
-	daemonCall(
+	writeCall(
 		(*Client).MoveBoardCard,
 		func(cmd model.MoveBoardCardCmd, err error) model.Msg {
-			return model.BoardCardMoved{Connection: cmd.Connection, UID: cmd.UID, Err: err}
+			return model.BoardCardMoved{Connection: cmd.Connection, UID: cmd.UID, Err: err, NotSent: notSent(err)}
 		})
 
 	daemonCall(
@@ -424,10 +444,10 @@ func init() {
 		return loadEmbeddings(g, ctx, cmd)
 	})
 
-	daemonCall(
+	writeCall(
 		(*Client).TurnOnEmbeddings,
 		func(cmd model.TurnOnEmbeddings, err error) model.Msg {
-			return model.EmbeddingsTurnedOn{Err: err, Connection: cmd.Connection}
+			return model.EmbeddingsTurnedOn{Err: err, Connection: cmd.Connection, NotSent: notSent(err)}
 		})
 
 	local((*Gateway).restartKataDaemon)
@@ -477,14 +497,14 @@ func init() {
 		return loadCredentials(g, ctx, cmd)
 	})
 
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.CreateTokenCmd) (model.TokenCreated, error) {
 			done, err := c.CreateToken(ctx, cmd)
 			done.Connection = cmd.Connection
 			return done, err
 		},
 		func(cmd model.CreateTokenCmd, err error) model.Msg {
-			return model.TokenCreated{Connection: cmd.Connection, Err: err}
+			return model.TokenCreated{Connection: cmd.Connection, Err: err, NotSent: notSent(err)}
 		})
 
 	// A revoke's answer carries its own failure: the token was revoked or it was not, and nothing is retried.
@@ -607,24 +627,23 @@ func init() {
 		})
 
 	// A write has landed: the result and its error travel together, and nothing is retried.
-	daemonCall(
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.ClearAttention) (model.AttentionCleared, error) {
 			cleared, err := c.ClearAttention(ctx, cmd)
 			cleared.Connection = cmd.Connection
 			return cleared, err
 		},
 		func(cmd model.ClearAttention, err error) model.Msg {
-			return model.AttentionCleared{Connection: cmd.Connection, UID: cmd.UID, Err: err}
+			return model.AttentionCleared{Connection: cmd.Connection, UID: cmd.UID, Err: err, NotSent: notSent(err)}
 		})
 
-	agentWriteCall(
-		func(cmd model.RaiseAgentAttention) int { return cmd.Connection },
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.RaiseAgentAttention) (model.AgentAttentionWritten, error) {
 			from, err := c.RaiseAgentAttention(ctx, cmd)
 			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, From: from}, err
 		},
 		func(cmd model.RaiseAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, Err: err, NotSent: errors.Is(err, errStaleConnection)}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Raise: cmd, Err: err, NotSent: notSent(err)}
 		})
 
 	daemonCall(
@@ -639,13 +658,12 @@ func init() {
 			return model.SweepCommentsRead{UID: cmd.UID, Address: cmd.Address, Err: err}
 		})
 
-	agentWriteCall(
-		func(cmd model.ClearAgentAttention) int { return cmd.Connection },
+	writeCall(
 		func(c *Client, ctx context.Context, cmd model.ClearAgentAttention) (model.AgentAttentionWritten, error) {
 			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true}, c.ClearAgentAttention(ctx, cmd)
 		},
 		func(cmd model.ClearAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true, Err: err, NotSent: errors.Is(err, errStaleConnection)}
+			return model.AgentAttentionWritten{Connection: cmd.Connection, UID: cmd.UID, Clear: true, Err: err, NotSent: notSent(err)}
 		})
 
 	daemonCall(
