@@ -93,7 +93,6 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 	h.admitting(r)
 	h.eventually("the first job to be known", func() bool { return r.w.Status().Projects[0].AdapterJobs == 1 })
 	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "second", Prompt: "Do it.", Checkout: "repo"})
-	time.Sleep(200 * time.Millisecond) // the job event reaches the worker, which waits for the debounce
 	var failed atomic.Int32
 	h.kata.Fail(func(req *http.Request) bool {
 		if !isJobList(req) {
@@ -102,8 +101,9 @@ func TestAJobEventWhoseListingFailsListsAgainWithABackoff(t *testing.T) {
 		failed.Add(1)
 		return true
 	})
-	h.clock.Advance(3 * time.Second)
-	h.within("the listing the event asks for to fail", func() bool { return failed.Load() > 0 })
+	// The event reaches the worker whenever the stream delivers it, and the clock stands still until it has: the worker lists
+	// once it has taken the event and the debounce has passed, which this moves in small steps until that listing fails.
+	h.eventually("the listing the event asks for to fail", func() bool { return failed.Load() > 0 })
 	// A minute of failures in 3 s steps: at 2, 4, 8, 16 and 32 s apart that is about 5 listings, not one per step.
 	for range 20 {
 		time.Sleep(20 * time.Millisecond)

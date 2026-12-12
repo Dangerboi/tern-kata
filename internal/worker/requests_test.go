@@ -368,26 +368,28 @@ func TestARunRequestWaitingOnAnUnreadWorkflowIsPolledAtTheNormalInterval(t *test
 	var reads atomic.Int32
 	failing.Store(true)
 	job := unknownKindJob(h, t, &failing, &reads)
-	polls := countGets(h, "/cron/requests")
-	h.kata.RequestRun(t, h.proj, job)
+	id := h.kata.RequestRun(t, h.proj, job)
 	var log logLines
-	r := h.start(worker.Hooks{}, func(o *worker.Options) { o.Log = log.add })
+	var listings requestListings
+	r := h.start(worker.Hooks{RequestListing: listings.hook}, func(o *worker.Options) { o.Log = log.add })
 	h.admitting(r)
 	h.eventually("the stream to open", func() bool { return h.status(r).Following })
 	h.eventually("the request to wait on its workflow", func() bool { return log.count("waits: its workflow could not be read") == 1 })
-	// The request's own events may still wake a poll or two; the poll the clock brings is the one the wait is measured from.
+	// The request's own events may still wake a poll or two; they do not list the jobs again before the wait is over. The
+	// poll the clock brings once it is over is the one the next wait is measured from.
+	first := listings.of(id)
 	h.clock.Advance(31 * time.Second)
-	h.eventually("the poll the clock brings", func() bool { return log.count("waits: its workflow could not be read") >= 1 && polls.Load() >= 2 })
-	time.Sleep(300 * time.Millisecond)
-	before := polls.Load()
+	h.eventually("the listing the clock brings", func() bool { return listings.of(id) > first })
+	before := listings.of(id)
 	h.clock.Advance(6 * time.Second)
-	// Nothing signals a poll that does not happen: this sleep is the bound for a 5 second retry, were there one, to have run.
+	// Nothing signals a listing that does not happen: this sleep is the time for a 5 second retry, were there one, to have run.
+	// A slow machine can only make it miss one, never fail the test.
 	time.Sleep(300 * time.Millisecond)
-	if n := polls.Load(); n != before {
-		t.Fatalf("the requests were polled %d more times 6 seconds after a wait on an unread workflow", n-before)
+	if n := listings.of(id); n != before {
+		t.Fatalf("the request listed the jobs %d more times 6 seconds after a wait on an unread workflow", n-before)
 	}
 	h.clock.Advance(25 * time.Second)
-	h.eventually("the poll after 30 seconds", func() bool { return polls.Load() > before })
+	h.eventually("the listing after 30 seconds", func() bool { return listings.of(id) > before })
 }
 
 // A request waiting on an unread workflow is tried every 30 seconds whatever another request needs: the 5 second retry of a
