@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
@@ -17,28 +18,62 @@ var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 // interrupt the Pane receives meanwhile.
 var paneStopSignals = append([]os.Signal{syscall.SIGTERM, syscall.SIGHUP}, paneInterrupt...)
 
-// handoffGate drops the ignored signals while a hand-off holds it, so a console event meant for the program the Pane gave the
-// terminal to does not end the Pane. A nil gate drops nothing.
+// handoffGrace is how long the gate keeps dropping after its last release. On Windows the console control handler runs on a
+// thread Windows creates, and Go's signal goroutine forwards the interrupt later, so an editor that exits on ctrl+c can have its
+// interrupt reach the Pane after the hand-off returned. A second is long enough for a handler thread stalled by heavy load,
+// and short enough that a deliberate ctrl+c right after the editor returns is a rare loss; one more press still stops the Pane.
+const handoffGrace = time.Second
+
+// handoffGate drops the ignored signals while a hand-off holds it and for handoffGrace after the last release, so a console
+// event meant for the program the Pane gave the terminal to does not end the Pane. A nil gate drops nothing.
 type handoffGate struct {
 	ignored []os.Signal
 	held    atomic.Int32
+	// released is the time of the last release, nil before any. It keeps its monotonic reading, so a step of the wall clock
+	// cannot lengthen or cut the grace.
+	released atomic.Pointer[time.Time]
+	// dropped counts the signals drops swallowed; the Windows child test waits on it.
+	dropped atomic.Int64
+	// now is the clock; nil means time.Now.
+	now func() time.Time
 }
 
 // paneGate gates the Pane's stop signals while $EDITOR has the terminal; paneInterrupt is empty on Unix, so there it drops nothing.
 var paneGate = &handoffGate{ignored: paneInterrupt}
 
-// hold starts dropping the ignored signals until release is called.
+func (g *handoffGate) clock() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+// hold starts dropping the ignored signals until release is called, and for handoffGrace after.
 func (g *handoffGate) hold() (release func()) {
 	g.held.Add(1)
 	var once sync.Once
-	return func() { once.Do(func() { g.held.Add(-1) }) }
+	return func() {
+		once.Do(func() {
+			t := g.clock()
+			g.released.Store(&t)
+			g.held.Add(-1)
+		})
+	}
 }
 
 func (g *handoffGate) drops(s os.Signal) bool {
-	if g == nil || g.held.Load() == 0 {
+	if g == nil || !slices.Contains(g.ignored, s) {
 		return false
 	}
-	return slices.Contains(g.ignored, s)
+	if g.held.Load() > 0 {
+		g.dropped.Add(1)
+		return true
+	}
+	if p := g.released.Load(); p != nil && g.clock().Sub(*p) < handoffGrace {
+		g.dropped.Add(1)
+		return true
+	}
+	return false
 }
 
 // withSignals is parent ended by the first of signals as well; received is that signal, nil until one came, and stop
