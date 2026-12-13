@@ -142,9 +142,9 @@ func TestEscBackLandsOnTheClosedChildAfterUnfoldingAnotherIssue(t *testing.T) {
 	}
 }
 
-// Every Issue's fold row has the same key: an Issue opened from the list starts at its first row, not on the fold row the
-// Issue shown before had the cursor on, whether its detail or a live refresh brings it, and a click on the old Issue's fold
-// row while the new one loads does nothing.
+// Every Issue's fold row has the same key: an Issue opened from the list starts at its first row, whether its detail or a
+// live refresh brings it, wherever the cursor stood on the Issue before (its fold row first, or a fold row the keys or a
+// click moved to while the new Issue loaded).
 func TestAnotherIssueStartsAtItsFirstRowNotOnTheFoldRowOfTheOneBefore(t *testing.T) {
 	a := model.Issue{UID: "a", ShortID: "aaa1", Title: "A", Status: "open", ProjectName: "work"}
 	b := model.Issue{UID: "b", ShortID: "bbb1", Title: "B", Status: "open", ProjectName: "work"}
@@ -169,24 +169,37 @@ func TestAnotherIssueStartsAtItsFirstRowNotOnTheFoldRowOfTheOneBefore(t *testing
 			return m
 		},
 	}
-	for name, arrive := range arrivals {
-		for _, staleClick := range []bool{false, true} {
-			m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "a", Issues: []model.Issue{a, b}},
-				&model.IssueDetailData{Issue: &a, Links: []model.Link{openLink(4, "a-open", "a"), closedLink(1, "a-done", "a")}})
+	// Each case leaves A shown, B selected and loading, and the cursor on A's fold row.
+	cases := map[string]struct {
+		links  []model.Link
+		before func(model.Model) model.Model
+	}{
+		// A has closed children only: its fold row is its first row, where the cursor stays when j selects B.
+		"A's fold row first": {[]model.Link{closedLink(1, "a-done", "a")}, func(m model.Model) model.Model { return m }},
+		"a click on A's fold row": {[]model.Link{openLink(4, "a-open", "a"), closedLink(1, "a-done", "a")}, func(m model.Model) model.Model {
 			m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "a"})
-			if cursorKey(m) != model.ClosedChildrenKey {
-				t.Fatalf("A's cursor on %q, want its fold row", cursorKey(m))
-			}
-			m, _ = model.Update(m, model.FocusColumnMsg{Column: model.ColumnList})
+			return m
+		}},
+		"j and enter on A's fold row": {[]model.Link{openLink(4, "a-open", "a"), closedLink(1, "a-done", "a")}, func(m model.Model) model.Model {
+			m, _ = model.Update(m, model.FocusColumnMsg{Column: model.ColumnDetail})
+			m, _ = model.Update(m, model.KeyMsg{Chord: "j"})
+			m, _ = model.Update(m, model.KeyMsg{Chord: "enter"})
+			return m
+		}},
+	}
+	for arrival, arrive := range arrivals {
+		for name, tt := range cases {
+			m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "a", Issues: []model.Issue{a, b}},
+				&model.IssueDetailData{Issue: &a, Links: tt.links})
 			m, _ = model.Update(m, model.KeyMsg{Chord: "j"})
 			if m.SelectedUID != "b" {
 				t.Fatalf("j selected %q", m.SelectedUID)
 			}
-			if staleClick {
-				m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "a"})
+			if m = tt.before(m); cursorKey(m) != model.ClosedChildrenKey || m.DetailIssueUID() != "a" {
+				t.Fatalf("%s: cursor on %q of %q, want A's fold row", name, cursorKey(m), m.DetailIssueUID())
 			}
 			if m = arrive(m); cursorKey(m) != "2" {
-				t.Errorf("%s, stale click %v: B opened with the cursor on %q, want its first child", name, staleClick, cursorKey(m))
+				t.Errorf("%s, then B's %s: B opened with the cursor on %q, want its first child", name, arrival, cursorKey(m))
 			}
 		}
 	}

@@ -195,7 +195,12 @@ func (m Model) conflictResolved(uid string, stored *Issue) Model {
 	return m
 }
 
+// adopt shows authority. Another Issue than the one shown starts at its first row, wherever keys or clicks moved the cursor
+// over the previous Issue's rows while it loaded.
 func (m Model) adopt(authority *IssueDetailData) Model {
+	if authority != nil && authority.Issue != nil && authority.Issue.UID != m.DetailIssueUID() {
+		m.cursor = 0
+	}
 	m.authority, m.loading, m.err = authority, false, nil
 	return m
 }
