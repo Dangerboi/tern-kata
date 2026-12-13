@@ -152,4 +152,29 @@ printf 'palette "Toggle update checks"\nkey Enter\n' >"$tmp/palette.ctl"
 ctl --file "$tmp/palette.ctl"
 expect_toast 'A linked plugin never checks'
 stop_tern
+
+# A release toasts at two checks an hour apart, since Tern drops an info toast that arrives under an error toast, and never
+# at a third. The checks an hour later are made by moving the stored last check back while Tern is stopped.
+plugin_dir="$installed_dir"
+clear_kv
+fetches_now=$(fetches)
+start_tern
+expect_toast "$out_toast"
+stop_tern
+an_hour_ago() {
+  local kv
+  kv=$(find "$TERN_CONFIG_DIR" -name kv.json)
+  jq --argjson at "$(($(date +%s) - 3700))" '.["release_check.last"] = $at' "$kv" >"$kv.new" && mv "$kv.new" "$kv"
+}
+an_hour_ago
+start_tern
+expect_toast "$out_toast"
+[[ $(fetches) -eq $((fetches_now + 2)) ]]
+stop_tern
+an_hour_ago
+start_tern
+fetched_third() { [[ $(fetches) -eq $((fetches_now + 3)) ]] || { pump; [[ $(fetches) -eq $((fetches_now + 3)) ]]; }; }
+wait_for fetched_third
+expect_no_toast "$out_toast"
+stop_tern
 printf '\nRelease check smoke passed\n'

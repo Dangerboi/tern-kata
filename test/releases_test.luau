@@ -61,15 +61,28 @@ test("a plugin dir that could not be asked counts the copy as installed", functi
 end)
 
 test("a newer release is toasted with the specified text", function()
-    local text, version = releases.toast("0.7.0\n", "0.6.0", nil)
+    local text, toasted = releases.toast("0.7.0\n", "0.6.0", nil)
     assert(text == "tern-kata v0.7.0 is available (this window has v0.6.0). Run Update tern-kata.", text)
-    assert(version == "0.7.0")
+    assert(toasted and toasted.version == "0.7.0" and toasted.times == 1)
 end)
 
-test("a version is toasted once", function()
+-- Tern drops an info toast under an error, warning or button toast: the next check shows the release once more.
+test("a version is toasted at two checks, then not again", function()
+    local text, toasted = releases.toast("0.7.0\n", "0.6.0", {version = "0.7.0", times = 1})
+    assert(text ~= nil and toasted and toasted.version == "0.7.0" and toasted.times == 2)
+    assert(releases.toast("0.7.0\n", "0.6.0", toasted) == nil)
+    local newer, again = releases.toast("0.8.0\n", "0.6.0", toasted)
+    assert(newer ~= nil and again and again.version == "0.8.0" and again.times == 1)
+end)
+
+test("a version stored bare, before releases were toasted twice, is not toasted again", function()
     assert(releases.toast("0.7.0\n", "0.6.0", "0.7.0") == nil)
-    local text, version = releases.toast("0.8.0\n", "0.6.0", "0.7.0")
-    assert(text ~= nil and version == "0.8.0")
+    local text, toasted = releases.toast("0.8.0\n", "0.6.0", "0.7.0")
+    assert(text ~= nil and toasted and toasted.version == "0.8.0" and toasted.times == 1)
+end)
+
+test("a release older than the one toasted is not toasted", function()
+    assert(releases.toast("0.7.0\n", "0.6.0", {version = "0.8.0", times = 1}) == nil)
 end)
 
 test("an equal or older release isn't toasted", function()

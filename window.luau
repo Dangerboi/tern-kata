@@ -736,9 +736,9 @@ local function releaseCheck()
                 if not cx2 or result.error ~= nil or result.status ~= 200 then return end
                 local own = ownVersion()
                 if not own then return end
-                local text, version = releases.toast(result.body, own, tern.kv.get(KV_TOASTED) :: string?)
-                if text and version then
-                    tern.kv.set(KV_TOASTED, version)
+                local text, toasted = releases.toast(result.body, own, tern.kv.get(KV_TOASTED))
+                if text and toasted then
+                    tern.kv.set(KV_TOASTED, toasted)
                     cx2:toast("info", text)
                 end
             end)
