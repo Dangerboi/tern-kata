@@ -82,7 +82,7 @@ func (m Model) otherProjectNamed(name string) (CatalogProject, bool) {
 }
 
 func (m Model) placeEntry() jumpEntry {
-	row, hasRow := m.cursorRowID()
+	row, hasRow := m.selectedRowID()
 	return jumpEntry{uid: m.SelectedUID, tab: m.tab, row: row, hasRow: hasRow, cross: &crossPlace{
 		collection: m.Collection, page: m.Page, mode: m.Board.Mode, column: m.Board.Column, focus: m.Focus, hidden: m.hidden,
 	}}

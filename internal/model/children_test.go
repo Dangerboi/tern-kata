@@ -229,6 +229,55 @@ func TestARefreshThatBringsBackTheIssueBeforeStartsItAtItsFirstRow(t *testing.T)
 	}
 }
 
+// While the next Issue loads, the shown Issue keeps its rows: when a refresh brings the selection back to it, the cursor stays
+// on the row it stood on (here its fold row, clicked while Y loaded), not on whatever row now sits at that index.
+func TestARefreshBackToTheShownIssueKeepsTheCursorOnItsRow(t *testing.T) {
+	x := model.Issue{UID: "x", ShortID: "xxx1", Title: "X", Status: "open", ProjectName: "work"}
+	y := model.Issue{UID: "y", ShortID: "yyy1", Title: "Y", Status: "open", ProjectName: "work"}
+	openLink := func(id int64, child string) model.Link {
+		return model.Link{ID: id, Type: "parent", FromIssueUID: child, FromQualifiedID: "work#" + child, FromStatus: "open", ToIssueUID: "x", ToQualifiedID: "work#x"}
+	}
+	m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "x", Issues: []model.Issue{x, y}},
+		&model.IssueDetailData{Issue: &x, Links: []model.Link{openLink(4, "x-open"), closedLink(1, "x-done", "x")}})
+	m, cmds := model.Update(m, model.StreamEvent{ID: 1, Type: "issue.updated"})
+	read := cmds[0].(model.ReadSnapshot)
+	m, _ = model.Update(m, model.KeyMsg{Chord: "j"})
+	m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "x"})
+	if m.SelectedUID != "y" || cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("selected %q with the cursor on %q, want Y selected and X's fold row under the cursor", m.SelectedUID, cursorKey(m))
+	}
+	// X gained an open child, which now sits at the fold row's old index.
+	grown := &model.IssueDetailData{Issue: &x, Links: []model.Link{openLink(4, "x-open"), openLink(5, "x-new"), closedLink(1, "x-done", "x")}}
+	m, _ = model.Update(m, model.SnapshotLoaded{Request: read.Request, Query: read.Query, Snapshot: model.Snapshot{Cursor: 1, Issues: []model.Issue{x}}, Selected: grown})
+	if m.SelectedUID != "x" || cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("after the refresh: selected %q, cursor on %q; want X's fold row", m.SelectedUID, cursorKey(m))
+	}
+}
+
+// A jump made while the detail still shows the Issue before does not record that Issue's row for the selected one: coming back
+// with esc, the selected Issue does not land on its own fold row because the cursor stood on the shown Issue's.
+func TestAJumpWhileTheNextIssueLoadsRecordsNoRowOfTheIssueShown(t *testing.T) {
+	a := model.Issue{UID: "a", ShortID: "aaa1", Title: "A", Status: "open", ProjectName: "work"}
+	b := model.Issue{UID: "b", ShortID: "bbb1", Title: "B", Status: "open", ProjectName: "work"}
+	kid := model.Issue{UID: "a-open", ShortID: "kid1", Title: "Kid", Status: "open", ProjectName: "work"}
+	openLink := func(id int64, child, parent string) model.Link {
+		return model.Link{ID: id, Type: "parent", FromIssueUID: child, FromQualifiedID: "work#" + child, FromStatus: "open", ToIssueUID: parent, ToQualifiedID: "work#" + parent}
+	}
+	m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "a", Issues: []model.Issue{a, b, kid}},
+		&model.IssueDetailData{Issue: &a, Links: []model.Link{openLink(4, "a-open", "a"), closedLink(1, "a-done", "a")}})
+	m, _ = model.Update(m, model.KeyMsg{Chord: "j"})
+	m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "a"}) // the cursor on A's fold row while B loads
+	m, _ = model.Update(m, model.JumpIssueMsg{UID: "a-open"})       // a click on A's open child
+	if m.SelectedUID != "a-open" {
+		t.Fatalf("the click selected %q", m.SelectedUID)
+	}
+	m, _ = model.Update(m, model.KeyMsg{Chord: "escape"})
+	m, _ = model.Update(m, model.DetailLoaded{UID: "b", Selected: &model.IssueDetailData{Issue: &b, Links: []model.Link{openLink(2, "b-open", "b"), closedLink(3, "b-done", "b")}}})
+	if m.SelectedUID != "b" || cursorKey(m) == model.ClosedChildrenKey {
+		t.Fatalf("esc came back to %q with the cursor on %q, want B off its fold row", m.SelectedUID, cursorKey(m))
+	}
+}
+
 func TestNoChildrenWithoutChildLinks(t *testing.T) {
 	m := parentDetail(model.Link{ID: 1, Type: "related", FromIssueUID: "parent", ToIssueUID: "new", ToQualifiedID: "work#new1"})
 	if got := enterOpens(m, 0); got != "parent" {

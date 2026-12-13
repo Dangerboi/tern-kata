@@ -346,14 +346,21 @@ func (m Model) cursorRow() (DetailItem, bool) {
 	return m.rows.items[m.cursor], true
 }
 
-// cursorRowID is the row under the cursor, to find again once the rows change. It has none while the detail still shows
-// another Issue than the selected one: a row key such as the fold row's or a Cron row's is the same in every Issue.
+// cursorRowID is the row under the cursor of the Issue shown, to find again once that Issue's rows change. A row key such as
+// the fold row's or a Cron row's is the same in every Issue, so the row is the shown Issue's alone: see arrive and
+// selectedRowID.
 func (m Model) cursorRowID() (rowID, bool) {
+	row, ok := m.withRows().cursorRow()
+	return row.id(), ok
+}
+
+// selectedRowID is the row under the cursor as a row of the selected Issue, for a jump entry that comes back to it: none while
+// the detail still shows another Issue.
+func (m Model) selectedRowID() (rowID, bool) {
 	if m.DetailIssueUID() != m.SelectedUID {
 		return rowID{}, false
 	}
-	row, ok := m.withRows().cursorRow()
-	return row.id(), ok
+	return m.cursorRowID()
 }
 
 func (m Model) reanchor(anchor rowID, anchored bool) Model {

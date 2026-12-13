@@ -329,7 +329,7 @@ func (m Model) jumpWithin(uid string, landing *jumpEntry) Model {
 	if uid == "" || uid == m.SelectedUID {
 		return m
 	}
-	row, hasRow := m.cursorRowID()
+	row, hasRow := m.selectedRowID()
 	m.back = append(m.back[:len(m.back):len(m.back)], jumpEntry{uid: m.SelectedUID, tab: m.tab, row: row, hasRow: hasRow})
 	m.SelectedUID, m.landedOn = uid, uid
 	m.landing = nil
