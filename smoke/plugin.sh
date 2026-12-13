@@ -68,6 +68,9 @@ expect_no_kata_toast() {
   expect_no_toast "$didnt_start_toast"
 }
 expect_toast() { wait_for tree_has "$1"; }
+# Tern (0.9.54 on) drops an info or success toast while an error, warning or button toast is up, so a step whose check reads
+# an info or success toast (that it shows, or that it does not) first waits for an earlier failure's toast to leave.
+toast_gone() { ! tree_has "$1"; }
 mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app" "$tmp/crates/tern/goldens" "$tmp/crates/plugins/fixtures"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
 (cd "$repo" && go build -o "$tmp/app/omp" ./internal/worker/workertest/stub)
@@ -562,6 +565,7 @@ chmod +x "$tmp/pane-bin/tern-kata"
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
 chmod +x "$tmp/bin/curl"
 printf 'palette "Update tern-kata"\nkey Enter\n' >"$tmp/update.ctl"
+wait_for no_kata_toast # the startup-failure toasts above would hide an "Updated" toast the check below must not see
 ctl --file "$tmp/update.ctl"
 wait_for test -s "$tmp/update-args.txt"
 [[ $(cat "$tmp/update-args.txt") == "update --pause" ]]
@@ -630,6 +634,7 @@ reload_during_step() {
   pending_cleared() { ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
   wait_for pending_cleared
 }
+wait_for toast_gone 'Cannot update the tern-kata plugin'
 reload_during_step 'echo "exit 0"'
 expect_toast 'Updated the tern-kata plugin to v9.9.9.'
 ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded success" >&2; exit 1; }
@@ -643,6 +648,7 @@ wait_for second_tab_has_one_pane
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
 chmod +x "$tmp/bin/curl"
 # A window plugin already at the release's version is left alone: no plugin step, and the toast says it is up to date.
+wait_for toast_gone 'Cannot update the tern-kata plugin'
 own_version=$(plugin_version "$repo/plugin.toml")
 printf '%s\n' "$own_version" >"$tmp/dist/version.txt"
 rm -f "$tmp/plugin-step.log" "$tmp/update-args.txt"
