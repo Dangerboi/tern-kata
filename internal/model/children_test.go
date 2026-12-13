@@ -205,6 +205,30 @@ func TestAnotherIssueStartsAtItsFirstRowNotOnTheFoldRowOfTheOneBefore(t *testing
 	}
 }
 
+// A live refresh read for X that returns after the user moved to Y, and drops Y from the list, shows X again: X starts at its
+// first row, not on its fold row because the cursor stood on Y's.
+func TestARefreshThatBringsBackTheIssueBeforeStartsItAtItsFirstRow(t *testing.T) {
+	x := model.Issue{UID: "x", ShortID: "xxx1", Title: "X", Status: "open", ProjectName: "work"}
+	y := model.Issue{UID: "y", ShortID: "yyy1", Title: "Y", Status: "open", ProjectName: "work"}
+	xOpen := model.Link{ID: 4, Type: "parent", FromIssueUID: "x-open", FromQualifiedID: "work#x-open", FromStatus: "open", ToIssueUID: "x", ToQualifiedID: "work#x"}
+	xDetail := &model.IssueDetailData{Issue: &x, Links: []model.Link{xOpen, closedLink(1, "x-done", "x")}}
+	m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "x", Issues: []model.Issue{x, y}}, xDetail)
+	m, cmds := model.Update(m, model.StreamEvent{ID: 1, Type: "issue.updated"})
+	read, ok := cmds[0].(model.ReadSnapshot)
+	if !ok {
+		t.Fatalf("no snapshot read after the stream event: %v", cmds)
+	}
+	m, _ = model.Update(m, model.KeyMsg{Chord: "j"})
+	m, _ = model.Update(m, model.DetailLoaded{UID: "y", Selected: &model.IssueDetailData{Issue: &y, Links: []model.Link{closedLink(2, "y-done", "y")}}})
+	if m.SelectedUID != "y" || cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("selected %q with the cursor on %q, want Y on its fold row", m.SelectedUID, cursorKey(m))
+	}
+	m, _ = model.Update(m, model.SnapshotLoaded{Request: read.Request, Query: read.Query, Snapshot: model.Snapshot{Cursor: 1, Issues: []model.Issue{x}}, Selected: xDetail})
+	if m.SelectedUID != "x" || m.DetailIssueUID() != "x" || cursorKey(m) != "4" {
+		t.Fatalf("after the refresh: selected %q, shown %q, cursor on %q; want X at its first row", m.SelectedUID, m.DetailIssueUID(), cursorKey(m))
+	}
+}
+
 func TestNoChildrenWithoutChildLinks(t *testing.T) {
 	m := parentDetail(model.Link{ID: 1, Type: "related", FromIssueUID: "parent", ToIssueUID: "new", ToQualifiedID: "work#new1"})
 	if got := enterOpens(m, 0); got != "parent" {
