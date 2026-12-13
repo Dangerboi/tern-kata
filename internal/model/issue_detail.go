@@ -32,6 +32,8 @@ type IssueDetail struct {
 	follow *followState
 	// listJump keeps the jump history alive while the list has focus, as on the Board after a follow lands on a card.
 	listJump bool
+	// closedKidsShown holds the Issues whose closed children are unfolded in their Children table.
+	closedKidsShown map[string]bool
 }
 
 func (d IssueDetail) cleared() IssueDetail { return IssueDetail{hidden: d.hidden} }
@@ -193,7 +195,20 @@ func (m Model) conflictResolved(uid string, stored *Issue) Model {
 	return m
 }
 
+// arrive shows authority and places the cursor: on the row under it before (anchor) when the same Issue is shown again, else
+// as adopt and a pending landing say. A row key such as the fold row's is the same in every Issue, so another Issue's anchor
+// never applies.
+func (m Model) arrive(authority *IssueDetailData, anchor rowID, anchored bool) Model {
+	anchored = anchored && authority != nil && authority.Issue != nil && authority.Issue.UID == m.DetailIssueUID()
+	return m.adopt(authority).arrived(anchor, anchored)
+}
+
+// adopt shows authority. Another Issue than the one shown starts at its first row, wherever keys or clicks moved the cursor
+// over the previous Issue's rows while it loaded.
 func (m Model) adopt(authority *IssueDetailData) Model {
+	if authority != nil && authority.Issue != nil && authority.Issue.UID != m.DetailIssueUID() {
+		m.cursor = 0
+	}
 	m.authority, m.loading, m.err = authority, false, nil
 	return m
 }
@@ -201,7 +216,7 @@ func (m Model) adopt(authority *IssueDetailData) Model {
 func (m Model) detailLoaded(msg DetailLoaded) Model {
 	if msg.UID == m.SelectedUID && msg.UID == m.uid {
 		anchor, anchored := m.cursorRowID()
-		m = m.adopt(msg.Selected).arrived(anchor, anchored)
+		m = m.arrive(msg.Selected, anchor, anchored)
 	}
 	return m
 }
@@ -225,7 +240,7 @@ func (m Model) snapshotArrived(authority *IssueDetailData, selected string, anch
 	}
 	if authority != nil && authority.Issue != nil && authority.Issue.UID == m.SelectedUID {
 		m.uid, m.stale = m.SelectedUID, false
-		m = m.adopt(authority).arrived(anchor, anchored)
+		m = m.arrive(authority, anchor, anchored)
 	} else if m.uid == m.SelectedUID {
 		m.stale = true
 	}
@@ -314,7 +329,7 @@ func (m Model) jumpWithin(uid string, landing *jumpEntry) Model {
 	if uid == "" || uid == m.SelectedUID {
 		return m
 	}
-	row, hasRow := m.cursorRowID()
+	row, hasRow := m.selectedRowID()
 	m.back = append(m.back[:len(m.back):len(m.back)], jumpEntry{uid: m.SelectedUID, tab: m.tab, row: row, hasRow: hasRow})
 	m.SelectedUID, m.landedOn = uid, uid
 	m.landing = nil
@@ -374,6 +389,9 @@ func (m Model) chooseRow(tab ActivityTab, key string) Model {
 // the comment it answers.
 func (m Model) openCursorRow() (Model, []Cmd) {
 	if row, ok := m.withRows().cursorRow(); ok {
+		if row.Child.Fold != nil {
+			return m.toggleClosedChildren(), nil
+		}
 		if row.Kind == RowCron {
 			return openJob(m, row.JobUID)
 		}

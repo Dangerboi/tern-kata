@@ -91,7 +91,7 @@ The four Lettered Pages (`Shift+C`, `Shift+D`, `Shift+K`, `Shift+F`) are describ
 | `Shift+X` | Delete the Issue |
 | `U` | Undo the last change |
 
-In the Children table, `J`/`K` move between children, `↑`/`↓` scroll the detail and `Enter` opens a child.
+In the Children table, `J`/`K` move between children, `↑`/`↓` scroll the detail and `Enter` opens a child. Closed children are folded behind an "N closed" row after the open ones, which `J`/`K` stop on too: `Enter` or a click on it shows or hides them.
 
 ## Cards
 

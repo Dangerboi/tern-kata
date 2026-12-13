@@ -264,6 +264,9 @@ func DecodeSelect(id, item string) model.Msg {
 	case MoveListID:
 		return model.MoveTargetSelected{Key: itemKey(MoveListID, item)}
 	case ChildrenTableID:
+		if parent, ok := strings.CutPrefix(item, foldRowPrefix); ok {
+			return model.ToggleClosedChildrenMsg{UID: parent}
+		}
 		return model.JumpIssueMsg{UID: item}
 	}
 	if field, ok := controlField(id); ok {

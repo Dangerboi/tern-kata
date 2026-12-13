@@ -36,6 +36,11 @@ func parenting(tab model.ActivityTab) model.Model {
 	)
 }
 
+// unfolded is m with its closed children listed below the fold row, as a click on that row lists them.
+func unfolded(m model.Model) model.Model {
+	return apply(m, model.ToggleClosedChildrenMsg{UID: "alpha"})
+}
+
 func TestFactsShowTheChildCountsAndNoChildLines(t *testing.T) {
 	nodes := render(t, parenting(model.TabLinks))
 	if got := text(nodes[view.DetailContentID+".properties.facts.right.children.v"]); got != "1 of 3 open" {
@@ -165,13 +170,50 @@ func TestChildrenAreANativeTableWithFiveColumnsInTheListsOrder(t *testing.T) {
 	for _, r := range table["rows"].([]any) {
 		rows = append(rows, r.(map[string]any)["id"].(string))
 	}
-	if want := []string{"kid", "done", "ghost"}; !slices.Equal(rows, want) {
-		t.Errorf("row ids = %v, want the children's UIDs %v", rows, want)
+	if want := []string{"kid", view.FoldRowID("alpha")}; !slices.Equal(rows, want) {
+		t.Errorf("row ids = %v, want the open child then the fold row %v", rows, want)
+	}
+}
+
+// The closed children sit behind one row after the open ones, which counts them; unfolded, they are listed below it.
+func TestClosedChildrenFoldBehindARowThatCountsThem(t *testing.T) {
+	ids := func(nodes shown) (rows []string) {
+		for _, r := range nodes[view.ChildrenTableID].P["rows"].([]any) {
+			rows = append(rows, r.(map[string]any)["id"].(string))
+		}
+		return rows
+	}
+	m := parenting(model.TabComments)
+	nodes := render(t, m)
+	if got := cellText(t, nodes, view.FoldRowID("alpha"), "ticket") + " " + cellText(t, nodes, view.FoldRowID("alpha"), "title"); got != "▸ 2 closed" {
+		t.Errorf("folded row = %q", got)
+	}
+	if got := text(nodes[childrenID+".heading"]); got != "Children 3" {
+		t.Errorf("heading = %q, want every child counted", got)
+	}
+	nodes = render(t, unfolded(m))
+	if got, want := ids(nodes), []string{"kid", view.FoldRowID("alpha"), "done", "ghost"}; !slices.Equal(got, want) {
+		t.Errorf("unfolded row ids = %v, want %v", got, want)
+	}
+	if got := cellText(t, nodes, view.FoldRowID("alpha"), "ticket"); got != "▾" {
+		t.Errorf("unfolded row's gutter = %q", got)
+	}
+	if got := ids(render(t, unfolded(unfolded(m)))); !slices.Equal(got, []string{"kid", view.FoldRowID("alpha")}) {
+		t.Errorf("folded again, row ids = %v", got)
+	}
+	// A parent whose children are all closed still draws the table: its heading and the fold row alone.
+	closed := model.Link{ID: 2, Type: "parent", FromIssueUID: "done", FromStatus: "closed", FromQualifiedID: "work#done", ToIssueUID: "alpha", ToQualifiedID: "work#aaaa"}
+	nodes = render(t, apply(m, model.DetailLoaded{UID: "alpha", Selected: &model.IssueDetailData{Issue: &alpha, Links: []model.Link{closed}}}))
+	if got := ids(nodes); !slices.Equal(got, []string{view.FoldRowID("alpha")}) || text(nodes[childrenID+".heading"]) != "Children 1" {
+		t.Errorf("only closed children: row ids = %v, heading %q", got, text(nodes[childrenID+".heading"]))
+	}
+	if got := cellText(t, nodes, view.FoldRowID("alpha"), "title"); got != "1 closed" {
+		t.Errorf("only closed children: fold row says %q", got)
 	}
 }
 
 func TestChildCellsShowReferenceStatusTitleOwnerAndUpdated(t *testing.T) {
-	nodes := render(t, parenting(model.TabComments))
+	nodes := render(t, unfolded(parenting(model.TabComments)))
 	for row, want := range map[string][5]string{
 		"kid":  {"#kid", "open", "Open kid", "dana until 13:00", "38m ago"},
 		"done": {"#done", "closed", "Closed kid", "", "3h ago"},
@@ -185,7 +227,7 @@ func TestChildCellsShowReferenceStatusTitleOwnerAndUpdated(t *testing.T) {
 }
 
 func TestStatusCellHasADotInTheStatusTone(t *testing.T) {
-	nodes := render(t, parenting(model.TabComments))
+	nodes := render(t, unfolded(parenting(model.TabComments)))
 	for row, want := range map[string]string{"kid": "", "done": "muted"} {
 		cell, ok := tableCell(t, nodes, row, "status").(map[string]any)
 		if got, _ := cell["dot"].(string); !ok || got != want {
@@ -200,10 +242,13 @@ func TestSelectingAChildRowJumpsToTheChild(t *testing.T) {
 			t.Errorf("select %s = %v, want %v", uid, got, want)
 		}
 	}
+	if got := view.DecodeSelect(view.ChildrenTableID, view.FoldRowID("alpha")); got != (model.ToggleClosedChildrenMsg{UID: "alpha"}) {
+		t.Errorf("select on the fold row = %v, want the toggle", got)
+	}
 }
 
 func TestClosedChildIsMutedAndOpenChildIsNot(t *testing.T) {
-	nodes := render(t, parenting(model.TabComments))
+	nodes := render(t, unfolded(parenting(model.TabComments)))
 	for _, tt := range []struct {
 		row, col, want string
 	}{
@@ -217,7 +262,7 @@ func TestClosedChildIsMutedAndOpenChildIsNot(t *testing.T) {
 }
 
 func TestUnloadedChildShowsItsReferenceOnly(t *testing.T) {
-	nodes := render(t, parenting(model.TabComments))
+	nodes := render(t, unfolded(parenting(model.TabComments)))
 	if got := cellText(t, nodes, "ghost", "ticket"); got != "#ghost" {
 		t.Errorf("ticket = %q", got)
 	}
@@ -239,12 +284,16 @@ func TestNoChildrenTableNorCountsLineWithoutChildren(t *testing.T) {
 
 func TestChildRowUnderTheCursorIsMarkedAndTheActivityRowIsNotWhileItIsOnAChild(t *testing.T) {
 	selected := func(nodes shown) any { return nodes[view.ChildrenTableID].P["selected"] }
-	m := apply(parenting(model.TabComments), model.KeyMsg{Chord: "k"}, model.KeyMsg{Chord: "k"}) // from the comment up to the 2nd child; focus is the detail
+	m := apply(unfolded(parenting(model.TabComments)), model.KeyMsg{Chord: "k"}) // from the fold row up to the open child; focus is the detail
 	nodes := render(t, m)
-	if selected(nodes) != "done" || nodes[view.DetailActivityID+".c1"].P["mark"] != nil {
+	if selected(nodes) != "kid" || nodes[view.DetailActivityID+".c1"].P["mark"] != nil {
 		t.Errorf("selected = %v, comment mark = %v", selected(nodes), nodes[view.DetailActivityID+".c1"].P["mark"])
 	}
-	m = apply(m, model.KeyMsg{Chord: "j"}, model.KeyMsg{Chord: "j"}) // down past the 3 children: the comment
+	nodes = render(t, apply(m, model.KeyMsg{Chord: "j"}))
+	if selected(nodes) != view.FoldRowID("alpha") {
+		t.Errorf("selected = %v, want the fold row", selected(nodes))
+	}
+	m = apply(m, model.KeyMsg{Chord: "j"}, model.KeyMsg{Chord: "j"}, model.KeyMsg{Chord: "j"}, model.KeyMsg{Chord: "j"}) // down past the fold row and the 2 closed children: the comment
 	nodes = render(t, m)
 	if selected(nodes) != nil || nodes[view.DetailActivityID+".c1"].P["mark"] != "pick" {
 		t.Errorf("selected = %v, comment mark = %v", selected(nodes), nodes[view.DetailActivityID+".c1"].P["mark"])
