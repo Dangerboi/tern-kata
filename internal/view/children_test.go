@@ -37,7 +37,7 @@ func parenting(tab model.ActivityTab) model.Model {
 }
 
 // unfolded is m with its closed children listed below the fold row, as a click on that row lists them.
-func unfolded(m model.Model) model.Model { return apply(m, model.ToggleClosedChildrenMsg{}) }
+func unfolded(m model.Model) model.Model { return apply(m, model.ToggleClosedChildrenMsg{UID: "alpha"}) }
 
 func TestFactsShowTheChildCountsAndNoChildLines(t *testing.T) {
 	nodes := render(t, parenting(model.TabLinks))
@@ -168,7 +168,7 @@ func TestChildrenAreANativeTableWithFiveColumnsInTheListsOrder(t *testing.T) {
 	for _, r := range table["rows"].([]any) {
 		rows = append(rows, r.(map[string]any)["id"].(string))
 	}
-	if want := []string{"kid", model.ClosedChildrenKey}; !slices.Equal(rows, want) {
+	if want := []string{"kid", view.FoldRowID("alpha")}; !slices.Equal(rows, want) {
 		t.Errorf("row ids = %v, want the open child then the fold row %v", rows, want)
 	}
 }
@@ -183,20 +183,20 @@ func TestClosedChildrenFoldBehindARowThatCountsThem(t *testing.T) {
 	}
 	m := parenting(model.TabComments)
 	nodes := render(t, m)
-	if got := cellText(t, nodes, model.ClosedChildrenKey, "ticket") + " " + cellText(t, nodes, model.ClosedChildrenKey, "title"); got != "▸ 2 closed" {
+	if got := cellText(t, nodes, view.FoldRowID("alpha"), "ticket") + " " + cellText(t, nodes, view.FoldRowID("alpha"), "title"); got != "▸ 2 closed" {
 		t.Errorf("folded row = %q", got)
 	}
 	if got := text(nodes[childrenID+".heading"]); got != "Children 3" {
 		t.Errorf("heading = %q, want every child counted", got)
 	}
 	nodes = render(t, unfolded(m))
-	if got, want := ids(nodes), []string{"kid", model.ClosedChildrenKey, "done", "ghost"}; !slices.Equal(got, want) {
+	if got, want := ids(nodes), []string{"kid", view.FoldRowID("alpha"), "done", "ghost"}; !slices.Equal(got, want) {
 		t.Errorf("unfolded row ids = %v, want %v", got, want)
 	}
-	if got := cellText(t, nodes, model.ClosedChildrenKey, "ticket"); got != "▾" {
+	if got := cellText(t, nodes, view.FoldRowID("alpha"), "ticket"); got != "▾" {
 		t.Errorf("unfolded row's gutter = %q", got)
 	}
-	if got := ids(render(t, unfolded(unfolded(m)))); !slices.Equal(got, []string{"kid", model.ClosedChildrenKey}) {
+	if got := ids(render(t, unfolded(unfolded(m)))); !slices.Equal(got, []string{"kid", view.FoldRowID("alpha")}) {
 		t.Errorf("folded again, row ids = %v", got)
 	}
 }
@@ -231,7 +231,7 @@ func TestSelectingAChildRowJumpsToTheChild(t *testing.T) {
 			t.Errorf("select %s = %v, want %v", uid, got, want)
 		}
 	}
-	if got := view.DecodeSelect(view.ChildrenTableID, model.ClosedChildrenKey); got != (model.ToggleClosedChildrenMsg{}) {
+	if got := view.DecodeSelect(view.ChildrenTableID, view.FoldRowID("alpha")); got != (model.ToggleClosedChildrenMsg{UID: "alpha"}) {
 		t.Errorf("select on the fold row = %v, want the toggle", got)
 	}
 }
@@ -279,7 +279,7 @@ func TestChildRowUnderTheCursorIsMarkedAndTheActivityRowIsNotWhileItIsOnAChild(t
 		t.Errorf("selected = %v, comment mark = %v", selected(nodes), nodes[view.DetailActivityID+".c1"].P["mark"])
 	}
 	nodes = render(t, apply(m, model.KeyMsg{Chord: "j"}))
-	if selected(nodes) != model.ClosedChildrenKey {
+	if selected(nodes) != view.FoldRowID("alpha") {
 		t.Errorf("selected = %v, want the fold row", selected(nodes))
 	}
 	m = apply(m, model.KeyMsg{Chord: "j"}, model.KeyMsg{Chord: "j"}, model.KeyMsg{Chord: "j"}, model.KeyMsg{Chord: "j"}) // down past the fold row and the 2 closed children: the comment

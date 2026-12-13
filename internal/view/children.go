@@ -10,19 +10,25 @@ import (
 	"github.com/stencil-hq/tern-sdk/go/tern/ui"
 )
 
-// ChildrenTableID is the id of the Children table; a Select on it carries the chosen child's UID as the item, or
-// model.ClosedChildrenKey for the fold row.
+// ChildrenTableID is the id of the Children table; a Select on it carries the chosen child's UID as the item, or the fold
+// row's id, which names the Issue whose closed children it folds.
 const ChildrenTableID = DetailContentID + ".children.table"
+
+const foldRowPrefix = model.ClosedChildrenKey + ":"
+
+// FoldRowID is the id of the fold row in the Children table of Issue parent.
+func FoldRowID(parent string) string { return foldRowPrefix + parent }
 
 func childrenTable(m model.Model, children []detailChild, now time.Time) tern.Element {
 	rows := make([]ui.TableRow, len(children))
 	selected, owners := "", false
 	for i, child := range children {
 		if child.Fold != nil {
+			row := foldRow(m.DetailIssueUID(), *child.Fold)
 			if child.mark == ui.MarkPick {
-				selected = model.ClosedChildrenKey
+				selected = row.ID
 			}
-			rows[i] = foldRow(*child.Fold)
+			rows[i] = row
 			continue
 		}
 		if child.mark == ui.MarkPick {
@@ -59,12 +65,12 @@ func childrenTable(m model.Model, children []detailChild, now time.Time) tern.El
 }
 
 // foldRow is the row the closed children sit behind: the gutter's ▸ when they are folded, ▾ when they are listed below it.
-func foldRow(fold model.ChildFold) ui.TableRow {
+func foldRow(parent string, fold model.ChildFold) ui.TableRow {
 	gutter, tip := "▸", "Show the closed children"
 	if fold.Shown {
 		gutter, tip = "▾", "Hide the closed children"
 	}
-	return ui.TableRow{ID: model.ClosedChildrenKey, Cells: map[string]ui.Cell{
+	return ui.TableRow{ID: FoldRowID(parent), Cells: map[string]ui.Cell{
 		"ticket": ui.TextCell{Text: ui.Spans(ui.Span{T: gutter, S: "muted"}), Title: tip},
 		"title":  ui.Spans(ui.Span{T: strconv.Itoa(fold.Closed) + " closed", S: "muted"}),
 	}}

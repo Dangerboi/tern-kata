@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -122,7 +123,7 @@ func (m Model) DetailChildCounts() ChildCounts {
 func (m Model) withRows() Model {
 	in := rowInputs{authority: m.authority, firstIssue: first(m.Issues), issueN: len(m.Issues), tab: m.tab, calendar: m.Calendar,
 		jobsProject: m.Jobs.ProjectID, jobsRequest: m.Jobs.reads.Newest(), jobsRev: m.Jobs.rev, jobsLoading: m.Jobs.Loading,
-		closedShown: m.closedKidsOf != "" && m.closedKidsOf == m.DetailIssueUID()}
+		closedShown: m.closedKidsShown[m.DetailIssueUID()]}
 	if in == m.rows.inputs {
 		return m
 	}
@@ -318,14 +319,23 @@ func (m Model) childItems(links []DetailRow) []DetailItem {
 	return items
 }
 
-// toggleClosedChildren folds or unfolds the shown Issue's closed children and leaves the cursor on the fold row. Only one Issue
-// keeps its closed children unfolded: showing another Issue's folds them again.
+// toggleClosedChildren folds or unfolds the shown Issue's closed children and leaves the cursor on the fold row. Each Issue
+// keeps its own choice, so a jump back lands on the closed child it left from.
 func (m Model) toggleClosedChildren() Model {
-	if uid := m.DetailIssueUID(); m.closedKidsOf != uid {
-		m.closedKidsOf = uid
-	} else {
-		m.closedKidsOf = ""
+	uid := m.DetailIssueUID()
+	if uid == "" {
+		return m
 	}
+	shown := maps.Clone(m.closedKidsShown) // the map is shared with earlier copies of the model
+	if shown[uid] {
+		delete(shown, uid)
+	} else {
+		if shown == nil {
+			shown = map[string]bool{}
+		}
+		shown[uid] = true
+	}
+	m.closedKidsShown = shown
 	return m.reanchor(rowID{RowChild, ClosedChildrenKey}, true)
 }
 

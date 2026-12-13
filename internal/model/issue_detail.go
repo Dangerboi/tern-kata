@@ -32,8 +32,8 @@ type IssueDetail struct {
 	follow *followState
 	// listJump keeps the jump history alive while the list has focus, as on the Board after a follow lands on a card.
 	listJump bool
-	// closedKidsOf is the Issue whose closed children are unfolded in its Children table, "" when every Issue folds them.
-	closedKidsOf string
+	// closedKidsShown holds the Issues whose closed children are unfolded in their Children table.
+	closedKidsShown map[string]bool
 }
 
 func (d IssueDetail) cleared() IssueDetail { return IssueDetail{hidden: d.hidden} }
@@ -203,6 +203,8 @@ func (m Model) adopt(authority *IssueDetailData) Model {
 func (m Model) detailLoaded(msg DetailLoaded) Model {
 	if msg.UID == m.SelectedUID && msg.UID == m.uid {
 		anchor, anchored := m.cursorRowID()
+		// Only the same Issue's row anchors the cursor: another Issue's fold row or Cron row shares its key.
+		anchored = anchored && m.DetailIssueUID() == msg.UID
 		m = m.adopt(msg.Selected).arrived(anchor, anchored)
 	}
 	return m
@@ -226,6 +228,7 @@ func (m Model) snapshotArrived(authority *IssueDetailData, selected string, anch
 		m.SelectedUID = selected // the Issue jumped to stays shown
 	}
 	if authority != nil && authority.Issue != nil && authority.Issue.UID == m.SelectedUID {
+		anchored = anchored && m.DetailIssueUID() == authority.Issue.UID // the row before is another Issue's
 		m.uid, m.stale = m.SelectedUID, false
 		m = m.adopt(authority).arrived(anchor, anchored)
 	} else if m.uid == m.SelectedUID {

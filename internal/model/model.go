@@ -596,7 +596,9 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case JumpIssueMsg:
 		return m.jumpTo(msg.UID, nil)
 	case ToggleClosedChildrenMsg:
-		m = m.toggleClosedChildren()
+		if msg.UID != "" && msg.UID == m.DetailIssueUID() {
+			m = m.focusDetail().toggleClosedChildren() // a click on a detail row focuses the detail, as on any other row
+		}
 	case ShowCardMsg:
 		return showCard(m, msg.UID)
 	case FocusColumnMsg:

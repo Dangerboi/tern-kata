@@ -2,6 +2,7 @@ package model_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -47,29 +48,45 @@ func TestEnterOnChildRowsOpensTheLinkedChildrenInTheListsOrderUnloadedLast(t *te
 	}
 }
 
-// A closed child sits behind the fold row after the open children. Enter on that row, or a click on it, lists the closed
-// children below it and leaves the cursor there; enter again folds them.
-func TestClosedChildrenFoldBehindARowThatEnterUnfolds(t *testing.T) {
-	closedOld := model.Link{ID: 2, Type: "parent", FromIssueUID: "old", FromQualifiedID: "work#old", FromStatus: "closed", ToIssueUID: "parent", ToQualifiedID: "work#parent"}
-	m := parentDetail(childLink(1, "gone"), closedOld, childLink(3, "new"))
+// closedLink is "<child> is a closed child of parent".
+func closedLink(id int64, child, parent string) model.Link {
+	return model.Link{ID: id, Type: "parent", FromIssueUID: child, FromQualifiedID: "work#" + child, FromStatus: "closed", ToIssueUID: parent, ToQualifiedID: "work#" + parent}
+}
+
+// closedChildDetail is parentDetail with "old" closed: "new" and "gone" are open, "old" sits behind the fold row.
+func closedChildDetail() model.Model {
+	m := parentDetail(childLink(1, "gone"), closedLink(2, "old", "parent"), childLink(3, "new"))
 	m.Issues[2].Status = "closed"
-	m, _ = model.Update(m, model.DetailLoaded{UID: "parent", Selected: &model.IssueDetailData{
-		Issue: &model.Issue{UID: "parent", ProjectName: "work"}, Links: []model.Link{childLink(1, "gone"), closedOld, childLink(3, "new")},
+	m, _ = model.Update(m, model.DetailLoaded{UID: "parent", Selected: closedChildAuthority()})
+	return m
+}
+
+func closedChildAuthority() *model.IssueDetailData {
+	return &model.IssueDetailData{
+		Issue: &model.Issue{UID: "parent", ProjectName: "work"}, Links: []model.Link{childLink(1, "gone"), closedLink(2, "old", "parent"), childLink(3, "new")},
 		Comments: []model.Comment{{UID: "c1"}, {UID: "c2"}},
-	}})
-	keys := func(m model.Model) (out []string) {
-		for _, row := range m.DetailRows() {
-			out = append(out, row.Key)
-		}
-		return out
 	}
-	if got, want := keys(m), []string{"3", "1", model.ClosedChildrenKey, "c1", "c2"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("folded rows = %v, want %v", got, want)
+}
+
+func rowKeys(m model.Model) (out []string) {
+	for _, row := range m.DetailRows() {
+		out = append(out, row.Key)
+	}
+	return out
+}
+
+// A closed child sits behind the fold row after the open children. Enter on that row, or a click on it, lists the closed
+// children below it and leaves the cursor there; enter again folds them. A live refresh keeps them listed.
+func TestClosedChildrenFoldBehindARowThatEnterUnfolds(t *testing.T) {
+	m := closedChildDetail()
+	folded, unfolded := []string{"3", "1", model.ClosedChildrenKey, "c1", "c2"}, []string{"3", "1", model.ClosedChildrenKey, "2", "c1", "c2"}
+	if got := rowKeys(m); !reflect.DeepEqual(got, folded) {
+		t.Fatalf("folded rows = %v, want %v", got, folded)
 	}
 	m = cursorAt(m, 2)
 	m, cmds := model.Update(m, model.KeyMsg{Chord: "enter"})
-	if got, want := keys(m), []string{"3", "1", model.ClosedChildrenKey, "2", "c1", "c2"}; !reflect.DeepEqual(got, want) || len(cmds) != 0 {
-		t.Fatalf("unfolded rows = %v, commands %v; want %v", got, cmds, want)
+	if got := rowKeys(m); !reflect.DeepEqual(got, unfolded) || len(cmds) != 0 {
+		t.Fatalf("unfolded rows = %v, commands %v; want %v", got, cmds, unfolded)
 	}
 	if cursorKey(m) != model.ClosedChildrenKey || m.SelectedUID != "parent" {
 		t.Fatalf("enter on the fold row moved the cursor to %q, selected %q", cursorKey(m), m.SelectedUID)
@@ -77,9 +94,71 @@ func TestClosedChildrenFoldBehindARowThatEnterUnfolds(t *testing.T) {
 	if got := enterOpens(m, 3); got != "old" {
 		t.Fatalf("enter on the unfolded closed child opened %q", got)
 	}
-	m, _ = model.Update(m, model.ToggleClosedChildrenMsg{})
-	if got, want := keys(m), []string{"3", "1", model.ClosedChildrenKey, "c1", "c2"}; !reflect.DeepEqual(got, want) || cursorKey(m) != model.ClosedChildrenKey {
-		t.Fatalf("after the click rows = %v, cursor %q; want %v on the fold row", got, cursorKey(m), want)
+	m, cmds = model.Update(m, model.StreamEvent{ID: 1, Type: "issue.updated"})
+	refresh := cmds[0].(model.ReadSnapshot)
+	m, _ = model.Update(m, model.SnapshotLoaded{Request: refresh.Request, Query: refresh.Query, Snapshot: model.Snapshot{Cursor: 1, Issues: m.Issues}, Selected: closedChildAuthority()})
+	if got := rowKeys(m); !reflect.DeepEqual(got, unfolded) || cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("after a refresh rows = %v, cursor %q; want %v on the fold row", got, cursorKey(m), unfolded)
+	}
+	m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "parent"})
+	if got := rowKeys(m); !reflect.DeepEqual(got, folded) || cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("after the click rows = %v, cursor %q; want %v on the fold row", got, cursorKey(m), folded)
+	}
+}
+
+// A click on the fold row focuses the detail, as a click on any detail row does; a click drawn for another Issue's row does
+// nothing once the detail shows this one.
+func TestAClickOnTheFoldRowFocusesTheDetailAndTogglesOnlyItsIssue(t *testing.T) {
+	m := closedChildDetail()
+	m.Focus = model.ColumnList
+	stale, _ := model.Update(m, model.ToggleClosedChildrenMsg{UID: "other"})
+	if got := rowKeys(stale); slices.Contains(got, "2") || stale.Focus != model.ColumnList {
+		t.Fatalf("a click for another Issue: rows %v, focus %v", got, stale.Focus)
+	}
+	m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "parent"})
+	if got := rowKeys(m); !slices.Contains(got, "2") || m.Focus != model.ColumnDetail || cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("after the click rows = %v, focus %v, cursor %q", got, m.Focus, cursorKey(m))
+	}
+}
+
+// Each Issue keeps its own fold: unfolding a closed child's own closed children and coming back with esc lands on that child.
+// An Issue whose children are all closed shows the fold row alone.
+func TestEscBackLandsOnTheClosedChildAfterUnfoldingAnotherIssue(t *testing.T) {
+	m := cursorAt(closedChildDetail(), 2)
+	m, _ = model.Update(m, model.KeyMsg{Chord: "enter"}) // unfold the parent's closed children
+	m = cursorAt(m, 3)                                   // "old"
+	m, _ = model.Update(m, model.KeyMsg{Chord: "enter"})
+	old := model.Issue{UID: "old", ShortID: "old1", Title: "Older", Status: "closed", ProjectName: "work"}
+	m, _ = model.Update(m, model.DetailLoaded{UID: "old", Selected: &model.IssueDetailData{Issue: &old, Links: []model.Link{closedLink(2, "old", "parent"), closedLink(5, "older", "old")}}})
+	if got := rowKeys(m); !reflect.DeepEqual(got, []string{model.ClosedChildrenKey}) {
+		t.Fatalf("rows of an Issue with only closed children = %v, want the fold row alone", got)
+	}
+	m = cursorAt(m, 0)
+	m, _ = model.Update(m, model.KeyMsg{Chord: "enter"}) // unfold old's own closed child
+	m, _ = model.Update(m, model.KeyMsg{Chord: "escape"})
+	m, _ = model.Update(m, model.DetailLoaded{UID: "parent", Selected: closedChildAuthority()})
+	if m.SelectedUID != "parent" || cursorKey(m) != "2" {
+		t.Fatalf("esc came back to %q with the cursor on %q, want parent on its closed child 2", m.SelectedUID, cursorKey(m))
+	}
+}
+
+// Every Issue's fold row has the same key: an Issue opened from the list starts at its first row, not on the fold row the
+// Issue shown before had the cursor on.
+func TestAnotherIssueStartsAtItsFirstRowNotOnTheFoldRowOfTheOneBefore(t *testing.T) {
+	a := model.Issue{UID: "a", ShortID: "aaa1", Title: "A", Status: "open", ProjectName: "work"}
+	b := model.Issue{UID: "b", ShortID: "bbb1", Title: "B", Status: "open", ProjectName: "work"}
+	m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "a", Issues: []model.Issue{a, b}},
+		&model.IssueDetailData{Issue: &a, Links: []model.Link{closedLink(1, "a-done", "a")}})
+	if cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("A's cursor on %q, want its fold row", cursorKey(m))
+	}
+	m, cmds := model.Update(m, model.KeyMsg{Chord: "j"})
+	if m.SelectedUID != "b" || len(cmds) == 0 {
+		t.Fatalf("j selected %q, commands %v", m.SelectedUID, cmds)
+	}
+	m, _ = model.Update(m, model.DetailLoaded{UID: "b", Selected: &model.IssueDetailData{Issue: &b, Links: []model.Link{{ID: 2, Type: "parent", FromIssueUID: "b-open", FromQualifiedID: "work#b-open", FromStatus: "open", ToIssueUID: "b", ToQualifiedID: "work#b"}, closedLink(3, "b-done", "b")}}})
+	if cursorKey(m) != "2" {
+		t.Fatalf("B opened with the cursor on %q, want its first child", cursorKey(m))
 	}
 }
 
