@@ -10,6 +10,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - An Issue's Children table lists its open children first and folds the closed ones behind an "N closed" row; enter or a click on that row lists them below it, and again folds them.
 
+### Fixed
+
+#### Install and update
+
+- A new tern-kata release gets a second "is available" toast at the next check that reads the release, an hour or more later, in case Tern dropped the first because an error, warning or button toast was up.
+
 ## [0.25.0] - 2026-12-12
 
 ### Removed

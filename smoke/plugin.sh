@@ -69,8 +69,9 @@ expect_no_kata_toast() {
 }
 expect_toast() { wait_for tree_has "$1"; }
 # Tern (0.9.54 on) drops an info or success toast while an error, warning or button toast is up, so a step whose check reads
-# an info or success toast (that it shows, or that it does not) first waits for an earlier failure's toast to leave.
-toast_gone() { ! tree_has "$1"; }
+# an info or success toast first waits until no toast shows: the toast before it (6 s at most, then its fade) has left,
+# whatever its kind or text. Tern's toast layer draws each toast as one `.toast` element.
+no_toast_up() { ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
 mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app" "$tmp/crates/tern/goldens" "$tmp/crates/plugins/fixtures"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
 (cd "$repo" && go build -o "$tmp/app/omp" ./internal/worker/workertest/stub)
@@ -565,7 +566,6 @@ chmod +x "$tmp/pane-bin/tern-kata"
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
 chmod +x "$tmp/bin/curl"
 printf 'palette "Update tern-kata"\nkey Enter\n' >"$tmp/update.ctl"
-wait_for no_kata_toast # the startup-failure toasts above would hide an "Updated" toast the check below must not see
 ctl --file "$tmp/update.ctl"
 wait_for test -s "$tmp/update-args.txt"
 [[ $(cat "$tmp/update-args.txt") == "update --pause" ]]
@@ -577,7 +577,8 @@ expect_panes 1
 # The watcher polls once a second: 5 s let it act on the closed Pane.
 sleep 5 # proves a bound: the watcher (once a second) must not run a plugin step within 5 s of the closed Pane
 [[ ! -e "$tmp/plugin-step.log" ]]
-expect_no_toast 'Updated the tern-kata plugin'
+# Only a plugin step leaves the pending key that an "Updated" toast reports, so no key means no such toast.
+! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending set by a local update" >&2; exit 1; }
 # A plugin reload while a second update Pane is open (a local update brings the plugin along) must not turn that Pane into a
 # kata Pane: a link opens a new kata Pane instead of focusing the update Pane.
 rm -f "$tmp/update-args.txt"
@@ -634,7 +635,7 @@ reload_during_step() {
   pending_cleared() { ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
   wait_for pending_cleared
 }
-wait_for toast_gone 'Cannot update the tern-kata plugin'
+wait_for no_toast_up
 reload_during_step 'echo "exit 0"'
 expect_toast 'Updated the tern-kata plugin to v9.9.9.'
 ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded success" >&2; exit 1; }
@@ -648,7 +649,7 @@ wait_for second_tab_has_one_pane
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
 chmod +x "$tmp/bin/curl"
 # A window plugin already at the release's version is left alone: no plugin step, and the toast says it is up to date.
-wait_for toast_gone 'Cannot update the tern-kata plugin'
+wait_for no_toast_up
 own_version=$(plugin_version "$repo/plugin.toml")
 printf '%s\n' "$own_version" >"$tmp/dist/version.txt"
 rm -f "$tmp/plugin-step.log" "$tmp/update-args.txt"
@@ -672,6 +673,8 @@ expect_toast 'The tern-kata plugin is linked, so it stays as it is.'
 [[ ! -e "$tmp/plugin-step.log" ]]
 wait_for second_tab_has_one_pane
 ctl remote disconnect loop
+# Tern toasts the disconnect a moment later; the Attachments toggle below waits it out (no_toast_up) once it has shown.
+expect_toast 'Disconnected from loop'
 jq -Rse 'contains("plugin window halves loaded count=2") and (contains("plugin bind left out") | not) and (contains("plugin hook exceeded its budget") | not)' "$tmp/tern.log" >/dev/null
 # An Attachment the kata Pane opens with `tern open --preview <its download folder>/...` floats over the tab; the palette toggle
 # puts it back in the side panel, and a file outside that folder is left to Tern.
@@ -685,6 +688,7 @@ open_preview() {
 }
 jq -e '.focused.prompt == true' <(ctl state) >/dev/null || { echo "attachment check needs a shell focused" >&2; exit 1; }
 printf 'palette "Toggle Attachments panel"\nkey Enter\n' >"$tmp/attachment-toggle.ctl"
+wait_for no_toast_up
 ctl --file "$tmp/attachment-toggle.ctl"
 expect_toast "tern-kata Attachments open in the side panel beside the Pane."
 open_preview "$attachment_dir/note.md"

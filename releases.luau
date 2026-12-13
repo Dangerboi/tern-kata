@@ -68,15 +68,30 @@ function M.shouldCheck(check: Check): boolean
     return M.offBecause(check) == nil and M.checkDue(check.now, check.lastCheck)
 end
 
--- The toast for the release `version.txt` names, and the version to store as toasted; nil when the release is not
--- newer than this plugin, was toasted before, or is no version. A newer release than the one toasted toasts again.
-function M.toast(releaseText: string, own: string, toasted: string?): (string?, string?)
+-- TOAST_TIMES is how many checks toast one release. Tern drops an info toast that arrives while an error, warning or button
+-- toast is up and cannot say so, so the next check that fetches (an hour or more later) toasts it once more.
+M.TOAST_TIMES = 2
+
+-- The toast for the release `version.txt` names, the version to store as toasted and how many checks have toasted it with
+-- this one; nil when the release is not newer than this plugin, is no version, or was toasted TOAST_TIMES times. toasted is
+-- the version stored last and times its count; a version without a count, as plugins before TOAST_TIMES stored it, counts as
+-- toasted every time. A newer release than the one toasted starts its own count.
+function M.toast(releaseText: string, own: string, toasted: string?, times: number?): (string?, string?, number?)
     local release = M.release(releaseText)
-    if not release then return nil, nil end
-    if M.compare(release, own) ~= 1 then return nil, nil end
-    if toasted ~= nil and M.compare(release, toasted) ~= 1 then return nil, nil end
+    if not release then return nil, nil, nil end
+    if M.compare(release, own) ~= 1 then return nil, nil, nil end
+    local count = 1
+    if toasted ~= nil then
+        local newer = M.compare(release, toasted)
+        local done = times or M.TOAST_TIMES
+        if newer == 0 and done < M.TOAST_TIMES then
+            count = done + 1
+        elseif newer ~= 1 then
+            return nil, nil, nil
+        end
+    end
     local ownText = own:match("^%s*v?(.-)%s*$") :: string
-    return "tern-kata v" .. release .. " is available (this window has v" .. ownText .. "). Run Update tern-kata.", release
+    return "tern-kata v" .. release .. " is available (this window has v" .. ownText .. "). Run Update tern-kata.", release, count
 end
 
 function M.toggle(check: Check): (boolean, string)
