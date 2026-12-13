@@ -68,6 +68,8 @@ expect_no_kata_toast() {
   expect_no_toast "$didnt_start_toast"
 }
 expect_toast() { wait_for tree_has "$1"; }
+# Tern (0.9.54 on) drops an info or success toast while an error toast is up, so a step that waits for one after a failed
+# update first waits for the failure's toast to leave.
 toast_gone() { ! tree_has "$1"; }
 mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app" "$tmp/crates/tern/goldens" "$tmp/crates/plugins/fixtures"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
@@ -631,6 +633,7 @@ reload_during_step() {
   pending_cleared() { ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
   wait_for pending_cleared
 }
+wait_for toast_gone 'Cannot update the tern-kata plugin'
 reload_during_step 'echo "exit 0"'
 expect_toast 'Updated the tern-kata plugin to v9.9.9.'
 ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded success" >&2; exit 1; }
@@ -644,7 +647,6 @@ wait_for second_tab_has_one_pane
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
 chmod +x "$tmp/bin/curl"
 # A window plugin already at the release's version is left alone: no plugin step, and the toast says it is up to date.
-# Tern (0.9.54 on) drops an info toast while an error toast is up, so the failure toasts above must leave first.
 wait_for toast_gone 'Cannot update the tern-kata plugin'
 own_version=$(plugin_version "$repo/plugin.toml")
 printf '%s\n' "$own_version" >"$tmp/dist/version.txt"
