@@ -14,7 +14,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Install and update
 
-- A new tern-kata release is no longer missed when Tern drops its "is available" toast because an error, warning or button toast is up: the next check, an hour or more later, shows it once more.
+- A new tern-kata release gets a second "is available" toast at the next check that reads the release, an hour or more later, in case Tern dropped the first because an error, warning or button toast was up.
 
 ## [0.25.0] - 2026-12-12
 
