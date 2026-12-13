@@ -346,7 +346,12 @@ func (m Model) cursorRow() (DetailItem, bool) {
 	return m.rows.items[m.cursor], true
 }
 
+// cursorRowID is the row under the cursor, to find again once the rows change. It has none while the detail still shows
+// another Issue than the selected one: a row key such as the fold row's or a Cron row's is the same in every Issue.
 func (m Model) cursorRowID() (rowID, bool) {
+	if m.DetailIssueUID() != m.SelectedUID {
+		return rowID{}, false
+	}
 	row, ok := m.withRows().cursorRow()
 	return row.id(), ok
 }

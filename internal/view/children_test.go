@@ -37,7 +37,9 @@ func parenting(tab model.ActivityTab) model.Model {
 }
 
 // unfolded is m with its closed children listed below the fold row, as a click on that row lists them.
-func unfolded(m model.Model) model.Model { return apply(m, model.ToggleClosedChildrenMsg{UID: "alpha"}) }
+func unfolded(m model.Model) model.Model {
+	return apply(m, model.ToggleClosedChildrenMsg{UID: "alpha"})
+}
 
 func TestFactsShowTheChildCountsAndNoChildLines(t *testing.T) {
 	nodes := render(t, parenting(model.TabLinks))
@@ -198,6 +200,15 @@ func TestClosedChildrenFoldBehindARowThatCountsThem(t *testing.T) {
 	}
 	if got := ids(render(t, unfolded(unfolded(m)))); !slices.Equal(got, []string{"kid", view.FoldRowID("alpha")}) {
 		t.Errorf("folded again, row ids = %v", got)
+	}
+	// A parent whose children are all closed still draws the table: its heading and the fold row alone.
+	closed := model.Link{ID: 2, Type: "parent", FromIssueUID: "done", FromStatus: "closed", FromQualifiedID: "work#done", ToIssueUID: "alpha", ToQualifiedID: "work#aaaa"}
+	nodes = render(t, apply(m, model.DetailLoaded{UID: "alpha", Selected: &model.IssueDetailData{Issue: &alpha, Links: []model.Link{closed}}}))
+	if got := ids(nodes); !slices.Equal(got, []string{view.FoldRowID("alpha")}) || text(nodes[childrenID+".heading"]) != "Children 1" {
+		t.Errorf("only closed children: row ids = %v, heading %q", got, text(nodes[childrenID+".heading"]))
+	}
+	if got := cellText(t, nodes, view.FoldRowID("alpha"), "title"); got != "1 closed" {
+		t.Errorf("only closed children: fold row says %q", got)
 	}
 }
 

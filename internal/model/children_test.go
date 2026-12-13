@@ -143,22 +143,52 @@ func TestEscBackLandsOnTheClosedChildAfterUnfoldingAnotherIssue(t *testing.T) {
 }
 
 // Every Issue's fold row has the same key: an Issue opened from the list starts at its first row, not on the fold row the
-// Issue shown before had the cursor on.
+// Issue shown before had the cursor on, whether its detail or a live refresh brings it, and a click on the old Issue's fold
+// row while the new one loads does nothing.
 func TestAnotherIssueStartsAtItsFirstRowNotOnTheFoldRowOfTheOneBefore(t *testing.T) {
 	a := model.Issue{UID: "a", ShortID: "aaa1", Title: "A", Status: "open", ProjectName: "work"}
 	b := model.Issue{UID: "b", ShortID: "bbb1", Title: "B", Status: "open", ProjectName: "work"}
-	m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "a", Issues: []model.Issue{a, b}},
-		&model.IssueDetailData{Issue: &a, Links: []model.Link{closedLink(1, "a-done", "a")}})
-	if cursorKey(m) != model.ClosedChildrenKey {
-		t.Fatalf("A's cursor on %q, want its fold row", cursorKey(m))
+	openLink := func(id int64, child, parent string) model.Link {
+		return model.Link{ID: id, Type: "parent", FromIssueUID: child, FromQualifiedID: "work#" + child, FromStatus: "open", ToIssueUID: parent, ToQualifiedID: "work#" + parent}
 	}
-	m, cmds := model.Update(m, model.KeyMsg{Chord: "j"})
-	if m.SelectedUID != "b" || len(cmds) == 0 {
-		t.Fatalf("j selected %q, commands %v", m.SelectedUID, cmds)
+	bDetail := &model.IssueDetailData{Issue: &b, Links: []model.Link{openLink(2, "b-open", "b"), closedLink(3, "b-done", "b")}}
+	arrivals := map[string]func(model.Model) model.Model{
+		"detail": func(m model.Model) model.Model {
+			m, _ = model.Update(m, model.DetailLoaded{UID: "b", Selected: bDetail})
+			return m
+		},
+		"refresh": func(m model.Model) model.Model {
+			m, cmds := model.Update(m, model.StreamEvent{ID: 1, Type: "issue.updated"})
+			for _, cmd := range cmds {
+				if read, ok := cmd.(model.ReadSnapshot); ok {
+					m, _ = model.Update(m, model.SnapshotLoaded{Request: read.Request, Query: read.Query, Snapshot: model.Snapshot{Cursor: 1, Issues: m.Issues}, Selected: bDetail})
+					return m
+				}
+			}
+			t.Fatalf("no snapshot read after the stream event: %v", cmds)
+			return m
+		},
 	}
-	m, _ = model.Update(m, model.DetailLoaded{UID: "b", Selected: &model.IssueDetailData{Issue: &b, Links: []model.Link{{ID: 2, Type: "parent", FromIssueUID: "b-open", FromQualifiedID: "work#b-open", FromStatus: "open", ToIssueUID: "b", ToQualifiedID: "work#b"}, closedLink(3, "b-done", "b")}}})
-	if cursorKey(m) != "2" {
-		t.Fatalf("B opened with the cursor on %q, want its first child", cursorKey(m))
+	for name, arrive := range arrivals {
+		for _, staleClick := range []bool{false, true} {
+			m := withDetail(model.Model{Workspace: "/repo", Cols: 160, Focus: model.ColumnList, SelectedUID: "a", Issues: []model.Issue{a, b}},
+				&model.IssueDetailData{Issue: &a, Links: []model.Link{openLink(4, "a-open", "a"), closedLink(1, "a-done", "a")}})
+			m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "a"})
+			if cursorKey(m) != model.ClosedChildrenKey {
+				t.Fatalf("A's cursor on %q, want its fold row", cursorKey(m))
+			}
+			m, _ = model.Update(m, model.FocusColumnMsg{Column: model.ColumnList})
+			m, _ = model.Update(m, model.KeyMsg{Chord: "j"})
+			if m.SelectedUID != "b" {
+				t.Fatalf("j selected %q", m.SelectedUID)
+			}
+			if staleClick {
+				m, _ = model.Update(m, model.ToggleClosedChildrenMsg{UID: "a"})
+			}
+			if m = arrive(m); cursorKey(m) != "2" {
+				t.Errorf("%s, stale click %v: B opened with the cursor on %q, want its first child", name, staleClick, cursorKey(m))
+			}
+		}
 	}
 }
 

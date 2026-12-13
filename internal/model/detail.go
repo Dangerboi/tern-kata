@@ -38,7 +38,7 @@ type JumpIssueMsg struct{ UID string }
 func (JumpIssueMsg) msg() {}
 
 // ToggleClosedChildrenMsg is a click on the Children table's fold row of Issue UID: it folds or unfolds that Issue's closed
-// children, and does nothing once the detail shows another Issue.
+// children, and does nothing once another Issue is selected or shown.
 type ToggleClosedChildrenMsg struct{ UID string }
 
 func (ToggleClosedChildrenMsg) msg() {}
