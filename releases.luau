@@ -69,39 +69,29 @@ function M.shouldCheck(check: Check): boolean
 end
 
 -- TOAST_TIMES is how many checks toast one release. Tern drops an info toast that arrives while an error, warning or button
--- toast is up and cannot say so, so the check after (an hour later) toasts it once more.
+-- toast is up and cannot say so, so the next check that fetches (an hour or more later) toasts it once more.
 M.TOAST_TIMES = 2
 
--- Toasted is what the store keeps of the release toasted last: its version and how many checks toasted it. A bare version
--- string, as plugins before TOAST_TIMES stored it, counts as toasted every time.
-export type Toasted = { version: string, times: number }
-
-local function toastedOf(stored: any): Toasted?
-    if type(stored) == "string" then return {version = stored, times = M.TOAST_TIMES} end
-    if type(stored) == "table" and type(stored.version) == "string" and type(stored.times) == "number" then
-        return {version = stored.version, times = stored.times}
-    end
-    return nil
-end
-
--- The toast for the release `version.txt` names, and what to store as toasted; nil when the release is not newer than this
--- plugin, is no version, or was toasted TOAST_TIMES times. A newer release than the one toasted starts its own count.
-function M.toast(releaseText: string, own: string, stored: any): (string?, Toasted?)
+-- The toast for the release `version.txt` names, the version to store as toasted and how many checks have toasted it with
+-- this one; nil when the release is not newer than this plugin, is no version, or was toasted TOAST_TIMES times. toasted is
+-- the version stored last and times its count; a version without a count, as plugins before TOAST_TIMES stored it, counts as
+-- toasted every time. A newer release than the one toasted starts its own count.
+function M.toast(releaseText: string, own: string, toasted: string?, times: number?): (string?, string?, number?)
     local release = M.release(releaseText)
-    if not release then return nil, nil end
-    if M.compare(release, own) ~= 1 then return nil, nil end
-    local times = 1
-    local toasted = toastedOf(stored)
-    if toasted then
-        local newer = M.compare(release, toasted.version)
-        if newer == 0 and toasted.times < M.TOAST_TIMES then
-            times = toasted.times + 1
+    if not release then return nil, nil, nil end
+    if M.compare(release, own) ~= 1 then return nil, nil, nil end
+    local count = 1
+    if toasted ~= nil then
+        local newer = M.compare(release, toasted)
+        local done = times or M.TOAST_TIMES
+        if newer == 0 and done < M.TOAST_TIMES then
+            count = done + 1
         elseif newer ~= 1 then
-            return nil, nil
+            return nil, nil, nil
         end
     end
     local ownText = own:match("^%s*v?(.-)%s*$") :: string
-    return "tern-kata v" .. release .. " is available (this window has v" .. ownText .. "). Run Update tern-kata.", {version = release, times = times}
+    return "tern-kata v" .. release .. " is available (this window has v" .. ownText .. "). Run Update tern-kata.", release, count
 end
 
 function M.toggle(check: Check): (boolean, string)

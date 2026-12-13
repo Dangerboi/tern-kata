@@ -69,8 +69,8 @@ expect_no_kata_toast() {
 }
 expect_toast() { wait_for tree_has "$1"; }
 # Tern (0.9.54 on) drops an info or success toast while an error, warning or button toast is up, so a step whose check reads
-# an info or success toast first waits until no toast shows: the toast before it (at most 6 s) has left, whatever its kind
-# or text. Tern's toast layer draws each toast as one `.toast` element.
+# an info or success toast first waits until no toast shows: the toast before it (6 s at most, then its fade) has left,
+# whatever its kind or text. Tern's toast layer draws each toast as one `.toast` element.
 no_toast_up() { ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
 mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app" "$tmp/crates/tern/goldens" "$tmp/crates/plugins/fixtures"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
@@ -673,6 +673,8 @@ expect_toast 'The tern-kata plugin is linked, so it stays as it is.'
 [[ ! -e "$tmp/plugin-step.log" ]]
 wait_for second_tab_has_one_pane
 ctl remote disconnect loop
+# Tern toasts the disconnect a moment later; the Attachments toggle below waits it out (no_toast_up) once it has shown.
+expect_toast 'Disconnected from loop'
 jq -Rse 'contains("plugin window halves loaded count=2") and (contains("plugin bind left out") | not) and (contains("plugin hook exceeded its budget") | not)' "$tmp/tern.log" >/dev/null
 # An Attachment the kata Pane opens with `tern open --preview <its download folder>/...` floats over the tab; the palette toggle
 # puts it back in the side panel, and a file outside that folder is left to Tern.

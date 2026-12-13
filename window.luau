@@ -670,6 +670,9 @@ end)
 -- reads the clock, the environment, the store and the network. A failed fetch is a check like any other and stays silent.
 local KV_LAST_CHECK = "release_check.last"
 local KV_TOASTED = "release_check.toasted"
+-- How many checks toasted the release KV_TOASTED names. A key of its own keeps KV_TOASTED a bare version, which a plugin
+-- from before the second toast reads as a string.
+local KV_TOASTED_TIMES = "release_check.toasted_times"
 local KV_OFF = "release_check.off"
 
 local function envOff(): boolean
@@ -736,9 +739,12 @@ local function releaseCheck()
                 if not cx2 or result.error ~= nil or result.status ~= 200 then return end
                 local own = ownVersion()
                 if not own then return end
-                local text, toasted = releases.toast(result.body, own, tern.kv.get(KV_TOASTED))
-                if text and toasted then
-                    tern.kv.set(KV_TOASTED, toasted)
+                local stored, times = tern.kv.get(KV_TOASTED), tern.kv.get(KV_TOASTED_TIMES)
+                local text, version, count = releases.toast(result.body, own, if type(stored) == "string" then stored else nil,
+                    if type(times) == "number" then times else nil)
+                if text and version then
+                    tern.kv.set(KV_TOASTED, version)
+                    tern.kv.set(KV_TOASTED_TIMES, count)
                     cx2:toast("info", text)
                 end
             end)

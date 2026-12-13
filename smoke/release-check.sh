@@ -161,6 +161,9 @@ fetches_now=$(fetches)
 start_tern
 expect_toast "$out_toast"
 stop_tern
+# The toasted version stays a bare string, which plugins from before the second toast read; the count has its own key.
+kv=$(find "$TERN_CONFIG_DIR" -name kv.json)
+jq -e '(.["release_check.toasted"] | type == "string") and .["release_check.toasted_times"] == 1' "$kv" >/dev/null
 an_hour_ago() {
   local kv
   kv=$(find "$TERN_CONFIG_DIR" -name kv.json)
