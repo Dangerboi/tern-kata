@@ -116,7 +116,7 @@ func TestBoardFactsRowAndBlockedMarkerCarryTheIssuesCard(t *testing.T) {
 }
 
 func TestChildTicketCellsCarryTheCardsFactsAsATooltip(t *testing.T) {
-	nodes := render(t, parenting(model.TabComments))
+	nodes := render(t, unfolded(parenting(model.TabComments)))
 	title := func(row string) string {
 		cell, _ := tableCell(t, nodes, row, "ticket").(map[string]any)
 		s, _ := cell["title"].(string)

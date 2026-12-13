@@ -66,6 +66,17 @@ type ChildRow struct {
 	OwnerExpires                 *time.Time
 	UpdatedAt                    time.Time
 	Loaded, Closed               bool
+	// Fold is set on the fold row alone: the row after the open children that the closed ones sit behind.
+	Fold *ChildFold
+}
+
+// ClosedChildrenKey is the fold row's Key, and its row id in the Children table.
+const ClosedChildrenKey = "closed-children"
+
+// ChildFold is what the fold row says: how many closed children it holds and whether they are listed below it.
+type ChildFold struct {
+	Closed int
+	Shown  bool
 }
 
 type rowID struct {
@@ -80,7 +91,7 @@ type rowInputs struct {
 	tab                               ActivityTab
 	calendar                          PaneCalendar
 	jobsProject, jobsRequest, jobsRev int64
-	jobsLoading                       bool
+	jobsLoading, closedShown          bool
 }
 
 type detailRows struct {
@@ -110,7 +121,8 @@ func (m Model) DetailChildCounts() ChildCounts {
 
 func (m Model) withRows() Model {
 	in := rowInputs{authority: m.authority, firstIssue: first(m.Issues), issueN: len(m.Issues), tab: m.tab, calendar: m.Calendar,
-		jobsProject: m.Jobs.ProjectID, jobsRequest: m.Jobs.reads.Newest(), jobsRev: m.Jobs.rev, jobsLoading: m.Jobs.Loading}
+		jobsProject: m.Jobs.ProjectID, jobsRequest: m.Jobs.reads.Newest(), jobsRev: m.Jobs.rev, jobsLoading: m.Jobs.Loading,
+		closedShown: m.closedKidsOf != "" && m.closedKidsOf == m.DetailIssueUID()}
 	if in == m.rows.inputs {
 		return m
 	}
@@ -271,9 +283,16 @@ func (m Model) childItems(links []DetailRow) []DetailItem {
 			uids = append(uids, link.ReferenceUID)
 		}
 	}
-	items := make([]DetailItem, 0, len(uids))
+	// The open children come first; the closed ones sit behind the fold row after them, listed below it once it is unfolded.
+	items := make([]DetailItem, 0, len(uids)+1)
+	var closed []DetailItem
 	add := func(child ChildRow) {
-		items = append(items, DetailItem{Kind: RowChild, Key: child.Key, ReferenceUID: child.UID, Child: child})
+		item := DetailItem{Kind: RowChild, Key: child.Key, ReferenceUID: child.UID, Child: child}
+		if child.Closed {
+			closed = append(closed, item)
+		} else {
+			items = append(items, item)
+		}
 		delete(byUID, child.UID)
 	}
 	for _, issue := range m.Issues {
@@ -288,7 +307,26 @@ func (m Model) childItems(links []DetailRow) []DetailItem {
 			add(ChildRow{Key: link.Key, UID: uid, Ref: link.Ref, Qualified: link.Qualified, Status: link.Status, Title: link.RefTitle, Loaded: link.RefTitle != "", Closed: link.Status != "" && link.Status != "open"})
 		}
 	}
+	if len(closed) == 0 {
+		return items
+	}
+	shown := m.rows.inputs.closedShown
+	items = append(items, DetailItem{Kind: RowChild, Key: ClosedChildrenKey, Child: ChildRow{Key: ClosedChildrenKey, Fold: &ChildFold{Closed: len(closed), Shown: shown}}})
+	if shown {
+		items = append(items, closed...)
+	}
 	return items
+}
+
+// toggleClosedChildren folds or unfolds the shown Issue's closed children and leaves the cursor on the fold row. Only one Issue
+// keeps its closed children unfolded: showing another Issue's folds them again.
+func (m Model) toggleClosedChildren() Model {
+	if uid := m.DetailIssueUID(); m.closedKidsOf != uid {
+		m.closedKidsOf = uid
+	} else {
+		m.closedKidsOf = ""
+	}
+	return m.reanchor(rowID{RowChild, ClosedChildrenKey}, true)
 }
 
 func (m Model) cursorRow() (DetailItem, bool) {

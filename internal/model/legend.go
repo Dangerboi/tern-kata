@@ -28,6 +28,7 @@ type userAction interface {
 
 func (ActionMsg) userAction()                 {}
 func (JumpIssueMsg) userAction()              {}
+func (ToggleClosedChildrenMsg) userAction()   {}
 func (AgentJumpMsg) userAction()              {}
 func (ShowCardMsg) userAction()               {}
 func (OpenJobMsg) userAction()                {}

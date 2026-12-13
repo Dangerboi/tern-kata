@@ -32,6 +32,8 @@ type IssueDetail struct {
 	follow *followState
 	// listJump keeps the jump history alive while the list has focus, as on the Board after a follow lands on a card.
 	listJump bool
+	// closedKidsOf is the Issue whose closed children are unfolded in its Children table, "" when every Issue folds them.
+	closedKidsOf string
 }
 
 func (d IssueDetail) cleared() IssueDetail { return IssueDetail{hidden: d.hidden} }
@@ -374,6 +376,9 @@ func (m Model) chooseRow(tab ActivityTab, key string) Model {
 // the comment it answers.
 func (m Model) openCursorRow() (Model, []Cmd) {
 	if row, ok := m.withRows().cursorRow(); ok {
+		if row.Child.Fold != nil {
+			return m.toggleClosedChildren(), nil
+		}
 		if row.Kind == RowCron {
 			return openJob(m, row.JobUID)
 		}

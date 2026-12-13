@@ -4,6 +4,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+#### Issues and Pages
+
+- An Issue's Children table lists its open children first and folds the closed ones behind an "N closed" row; enter or a click on that row lists them below it, and again folds them.
+
 ## [0.25.0] - 2026-12-12
 
 ### Removed

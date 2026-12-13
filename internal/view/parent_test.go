@@ -113,6 +113,7 @@ func TestChildrenTableShowsStatusTitleAndUpdatedForEveryChild(t *testing.T) {
 		model.ResizeMsg{Cols: 160},
 		model.ProjectLoaded{Project: model.Project{UID: "p", Name: "work"}}, snap{model.SnapshotLoaded{Snapshot: model.Snapshot{Issues: []model.Issue{parent, listed}, Links: links}}},
 		model.DetailLoaded{UID: parent.UID, Selected: &model.IssueDetailData{Issue: &parent, Links: links}},
+		model.ToggleClosedChildrenMsg{},
 	)
 	table := render(t, m)[view.ChildrenTableID]
 	for uid, want := range map[string][2]string{"listed": {"open", "Listed child"}, "gone": {"closed", "Closed child"}} {

@@ -12,7 +12,7 @@ func childLink(id int64, child string) model.Link {
 	return model.Link{ID: id, Type: "parent", FromIssueUID: child, FromQualifiedID: "work#" + child, ToIssueUID: "parent", ToQualifiedID: "work#parent"}
 }
 
-// parentDetail is Issue "parent" with the keys in its detail: children "new"
+// parentDetail is Issue "parent" with the keys in its detail: open children "new"
 // and "old" are loaded (in the list's order, "new" first), "gone" is not, and
 // there are two comments.
 func parentDetail(links ...model.Link) model.Model {
@@ -24,7 +24,7 @@ func parentDetail(links ...model.Link) model.Model {
 		Issues: []model.Issue{
 			{UID: "parent", ShortID: "par1", Title: "Parent", Status: "open", ProjectName: "work"},
 			{UID: "new", ShortID: "new1", Title: "Newer", Status: "open", ProjectName: "work", UpdatedAt: ago(1)},
-			{UID: "old", ShortID: "old1", Title: "Older", Status: "closed", ProjectName: "work", UpdatedAt: ago(5)},
+			{UID: "old", ShortID: "old1", Title: "Older", Status: "open", ProjectName: "work", UpdatedAt: ago(5)},
 		},
 	}, &model.IssueDetailData{
 		Issue:    &model.Issue{UID: "parent", ProjectName: "work"},
@@ -44,6 +44,42 @@ func TestEnterOnChildRowsOpensTheLinkedChildrenInTheListsOrderUnloadedLast(t *te
 		if got := enterOpens(parentDetail(), index); got != want {
 			t.Errorf("enter on child row %d opened %q, want %q", index, got, want)
 		}
+	}
+}
+
+// A closed child sits behind the fold row after the open children. Enter on that row, or a click on it, lists the closed
+// children below it and leaves the cursor there; enter again folds them.
+func TestClosedChildrenFoldBehindARowThatEnterUnfolds(t *testing.T) {
+	closedOld := model.Link{ID: 2, Type: "parent", FromIssueUID: "old", FromQualifiedID: "work#old", FromStatus: "closed", ToIssueUID: "parent", ToQualifiedID: "work#parent"}
+	m := parentDetail(childLink(1, "gone"), closedOld, childLink(3, "new"))
+	m.Issues[2].Status = "closed"
+	m, _ = model.Update(m, model.DetailLoaded{UID: "parent", Selected: &model.IssueDetailData{
+		Issue: &model.Issue{UID: "parent", ProjectName: "work"}, Links: []model.Link{childLink(1, "gone"), closedOld, childLink(3, "new")},
+		Comments: []model.Comment{{UID: "c1"}, {UID: "c2"}},
+	}})
+	keys := func(m model.Model) (out []string) {
+		for _, row := range m.DetailRows() {
+			out = append(out, row.Key)
+		}
+		return out
+	}
+	if got, want := keys(m), []string{"3", "1", model.ClosedChildrenKey, "c1", "c2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("folded rows = %v, want %v", got, want)
+	}
+	m = cursorAt(m, 2)
+	m, cmds := model.Update(m, model.KeyMsg{Chord: "enter"})
+	if got, want := keys(m), []string{"3", "1", model.ClosedChildrenKey, "2", "c1", "c2"}; !reflect.DeepEqual(got, want) || len(cmds) != 0 {
+		t.Fatalf("unfolded rows = %v, commands %v; want %v", got, cmds, want)
+	}
+	if cursorKey(m) != model.ClosedChildrenKey || m.SelectedUID != "parent" {
+		t.Fatalf("enter on the fold row moved the cursor to %q, selected %q", cursorKey(m), m.SelectedUID)
+	}
+	if got := enterOpens(m, 3); got != "old" {
+		t.Fatalf("enter on the unfolded closed child opened %q", got)
+	}
+	m, _ = model.Update(m, model.ToggleClosedChildrenMsg{})
+	if got, want := keys(m), []string{"3", "1", model.ClosedChildrenKey, "c1", "c2"}; !reflect.DeepEqual(got, want) || cursorKey(m) != model.ClosedChildrenKey {
+		t.Fatalf("after the click rows = %v, cursor %q; want %v on the fold row", got, cursorKey(m), want)
 	}
 }
 
@@ -140,7 +176,7 @@ func TestCursorStaysOnItsChildWhenARefreshReordersTheChildren(t *testing.T) {
 	snapshot := model.Snapshot{Cursor: 1,
 		Issues: []model.Issue{
 			parent,
-			{UID: "old", ShortID: "old1", Title: "Older", Status: "closed", ProjectName: "work", UpdatedAt: ago(0)},
+			{UID: "old", ShortID: "old1", Title: "Older", Status: "open", ProjectName: "work", UpdatedAt: ago(0)},
 			{UID: "new", ShortID: "new1", Title: "Newer", Status: "open", ProjectName: "work", UpdatedAt: ago(1)},
 		},
 	}
