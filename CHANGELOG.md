@@ -18,6 +18,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
+- The worker's writes to an Issue name its executor as the teammate in kata's own history, and a message an agent sends with `tern-kata message` names that agent. An executor kata won't take as a teammate name writes as before, without one.
 - While kata says the worker may not report cron runs in a Project (kata's `observe` grant), the worker sets every job of that Project aside, says why in `worker doctor`, and runs them again once kata reports the grant.
   - A run kata refuses before the worker knows is held as "Not allowed to report runs", and its per-run Issue is closed.
 

@@ -13,6 +13,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/teammate"
 	"github.com/Dangerboi/tern-kata/internal/view"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 )
@@ -107,8 +108,8 @@ func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string 
 		if block != "" {
 			env = append(env, "KATA_INBOX_USER="+data.AgentAddress(plan.AgentAddressPrefix, block))
 			name := plan.AgentAddressPrefix[strings.LastIndex(plan.AgentAddressPrefix, "/")+1:]
-			if teammate := name + "-" + block; model.ValidTeammate(teammate) {
-				env = append(env, "KATA_TEAMMATE="+teammate)
+			if handle := name + "-" + block; teammate.Valid(handle) {
+				env = append(env, "KATA_TEAMMATE="+handle)
 				if plan.AgentForwardComments {
 					env = append(env, "TERN_KATA_FORWARD_COMMENTS=1")
 				}

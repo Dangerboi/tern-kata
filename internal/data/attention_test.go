@@ -753,3 +753,43 @@ func TestAMessageTheNotifyRouteRefusesAsInvalidIsSentByTheGuardedWrite(t *testin
 		t.Fatalf("slot %q held=%v err=%v, want the message", raw, held, err)
 	}
 }
+
+// attributedTeammates is the teammate kata recorded on each event of type typ for the Issue, "" for one that has none.
+func (f attentionFixture) attributedTeammates(t *testing.T, uid, typ string) []string {
+	t.Helper()
+	resp, err := f.kata.target().Client.PollEventsWithResponse(context.Background(), &g.PollEventsRequestOptions{Query: &g.PollEventsQuery{Limit: new(int64(500))}})
+	if err != nil || resp.JSON200 == nil {
+		t.Fatalf("reading events: %v", err)
+	}
+	var got []string
+	for _, e := range resp.JSON200.Events {
+		if e.Type == typ && e.IssueUID != nil && *e.IssueUID == uid {
+			name := ""
+			if e.AttributedTeammate != nil {
+				name = *e.AttributedTeammate
+			}
+			got = append(got, name)
+		}
+	}
+	return got
+}
+
+func TestAnAgentsMessageIsRecordedInKatasHistoryAsTheAgentsAndAPersonsIsNot(t *testing.T) {
+	f := newAttentionFixture(t)
+	uid := createIssue(t, f.gateway, f.work, f.workP, "Agent talk")
+	send := func(address, teammate string) {
+		t.Helper()
+		sent := as[model.AgentMessageSent](t, run(t, f.gateway, model.SendAgentMessage{
+			Workspace: f.work, ProjectID: f.workP.ID, UID: uid, Actor: "dana", Teammate: teammate, Address: address, Message: "hello",
+		}))
+		if sent.Err != nil || sent.Held != "" {
+			t.Fatalf("message to %s: %+v", address, sent)
+		}
+	}
+	send("dana/omp-31", "agent-b1")
+	send("dana/omp-32", "")
+	send("dana/omp-33", "host:agent")
+	if got, want := f.attributedTeammates(t, uid, "issue.metadata_updated"), []string{"agent-b1", "", ""}; !slices.Equal(got, want) {
+		t.Fatalf("teammates recorded on the three messages: %q, want %q", got, want)
+	}
+}

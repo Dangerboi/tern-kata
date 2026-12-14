@@ -12,6 +12,7 @@ import (
 	g "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/teammate"
 )
 
 // ListAttention reads every open Issue of the daemon, in every Project, in one snapshot of the all-open view (metadata and labels
@@ -122,10 +123,11 @@ func (c *Client) ClearAgentAttention(ctx context.Context, cmd model.ClearAgentAt
 }
 
 // SendAgentMessage writes a message to an agent's Agent address on an Issue as `kata notify` does, as cmd.Actor (the Pane's actor,
-// or an agent's) with cmd.Teammate on the slot when set, guarded on the address holding nothing or, when the person agreed to
+// or an agent's) with cmd.Teammate on the slot and as the teammate kata records for the write when set, guarded on the address holding nothing or, when the person agreed to
 // replace it, the value they saw. A guard that fails reads the slot again: a value there is held and nothing is written; a slot gone
 // since is written as an empty one.
 func (c *Client) SendAgentMessage(ctx context.Context, cmd model.SendAgentMessage) (model.AgentMessageSent, error) {
+	ctx = teammate.With(ctx, cmd.Teammate)
 	key := model.NotificationKey(cmd.Address)
 	value := notifyValue(cmd.Actor, cmd.Message, cmd.Re, cmd.Teammate)
 	sent := model.AgentMessageSent{UID: cmd.UID, Address: cmd.Address}
