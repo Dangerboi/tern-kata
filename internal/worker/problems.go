@@ -27,12 +27,13 @@ type JobNote struct {
 	// Upgrade is set when the job is set aside only for a secret its Project does not list or a command step its
 	// Project does not allow, which `worker upgrade` can add.
 	Upgrade bool
-	// NoReport is set for a job set aside because of the daemon's execution policy: kata would refuse an unsupported
-	// report for it with the same 403, so none is sent.
+	// NoReport is set for a job set aside for a Policy cause, whose unsupported report kata would refuse too, and for an
+	// unreadable discard cutoff: no unsupported report is sent for it.
 	NoReport bool
 	// Unread is set when the job is set aside only because kata or the network did not give its workflow, which may pass.
 	Unread bool
-	// Policy is set when the cause is the daemon's execution policy or kata's refusal under it.
+	// Policy is set when the cause is the daemon's execution policy, the worker's missing observe grant, or kata's refusal
+	// under them: kata would refuse every report of the job, so neither its unsupported report nor its condition skips are sent.
 	Policy bool
 	// Fix is what to do about it when that is not the usual edit of the job or worker.toml.
 	Fix string
@@ -81,6 +82,17 @@ func isStaleDefinition(err error) bool {
 func isObserveDenied(err error) bool {
 	e, ok := errors.AsType[*APIError](err)
 	return ok && e.Code == "cron_permission_denied"
+}
+
+// sendsNoReport is whether kata would refuse every report of the job: a Policy note of the last job listing, or the
+// execution policy or missing observe grant the last route check read, which the listing may not show yet.
+func (w *Worker) sendsNoReport(ps *projectState, jobUID string) bool {
+	w.mu.Lock()
+	job, listed := ps.jobs[jobUID]
+	policy := slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID && n.Policy })
+	exec := ps.route.execution
+	w.mu.Unlock()
+	return policy || listed && executionProblem(exec, job, nil) != ""
 }
 
 // closeRefusedIssue comments on and closes the per-run Issue a refused run created, so it is not left open with nothing

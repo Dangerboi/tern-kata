@@ -56,6 +56,9 @@ func (w *Worker) checkRoute(ctx context.Context, ps *projectState, force bool) e
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err == nil {
+		if policyKey(caps.Execution) != policyKey(r.execution) || caps.Execution.denies() != r.execution.denies() {
+			poke(ps.wake) // the jobs it sets aside change: the next pass lists them again
+		}
 		ps.route = routeState{passedAt: now, features: caps.Features, controls: caps.Controls, execution: caps.Execution}
 		return nil
 	}
@@ -134,8 +137,11 @@ func (w *Worker) executionPolicy(ps *projectState) *ExecutionPolicy {
 func (w *Worker) observeDenied(ps *projectState) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return ps.route.execution != nil && ps.route.execution.ObserveDenied
+	return ps.route.execution.denies()
 }
+
+// denies is whether the policy says the worker lacks the cron observe grant; false for no policy.
+func (p *ExecutionPolicy) denies() bool { return p != nil && p.ObserveDenied }
 
 func (w *Worker) routeFailing(ps *projectState) (retryAt time.Time, failing bool) {
 	w.mu.Lock()

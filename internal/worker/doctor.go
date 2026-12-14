@@ -265,6 +265,9 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 		aside, warnings, _ := definitionNotes(ctx, o.Kata, cfg, pc, p.ID, list.Jobs, o.Clock.Now(), caps.Execution)
 		aside = withCutoffNotes(list.Jobs, list.Passovers, aside)
 		for _, n := range aside {
+			if n.Text == observeProblem {
+				continue // the Project's own line above says it once
+			}
 			fix := "Edit the job, or worker.toml, so the worker can run it."
 			if n.Fix != "" {
 				fix = n.Fix

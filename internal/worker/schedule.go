@@ -300,10 +300,6 @@ type projectSchedule struct {
 	dropCheckpoint func(jobUID string) (checkpoint, bool)
 	gateClosed     func(jobUID string) bool
 	setAside       func(jobUID string) bool
-	// refused says the job is kept from running for a cause kata would refuse its reports for too: the daemon's execution
-	// policy or the worker's missing observe grant as the route last read them, kata's own refusal, or a set-aside note that
-	// sends no report (NoReport). nil for a schedule without one.
-	refused func(jobUID string) bool
 	// passover is the job's discard cutoff in kata (ADR-0023); nil for a schedule built without one.
 	passover func(jobUID string) (Passover, bool)
 }
@@ -363,13 +359,6 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			return slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID })
-		},
-		refused: func(jobUID string) bool {
-			w.mu.Lock()
-			job, listed := ps.jobs[jobUID]
-			noReport := slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID && n.NoReport })
-			w.mu.Unlock()
-			return noReport || listed && w.executionBlock(ps, job) != ""
 		},
 	}
 }
@@ -946,9 +935,7 @@ func (s *projectSchedule) admitDue(ctx context.Context) {
 			}
 			continue
 		}
-		// a job kept from running for a cause that sends no report goes straight to admit, which refuses it: its gate would
-		// report skips that kata would refuse too, or that the cause says not to send
-		if st.gated() && (s.refused == nil || !s.refused(d.job)) {
+		if st.gated() {
 			if !s.applyGate(ctx, d.job, st, d.at) {
 				blocked[d.job] = st.blockedBy != ""
 				continue

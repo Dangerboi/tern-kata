@@ -377,7 +377,7 @@ func TestAReportKataRefusesForAMissingObserveGrantWaitsForTheGrant(t *testing.T)
 	})
 }
 
-func TestAJobSetAsideForAMissingObserveGrantCountsNoConditionSkips(t *testing.T) {
+func TestAJobSetAsideForAMissingObserveGrantSendsNoConditionSkips(t *testing.T) {
 	h := newHarness(t)
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "daily", Prompt: "Do it.", Checkout: "repo", Trigger: interval(60), Catchup: "latest",
 		GraceSeconds: workertest.Seconds(3600), Conditions: map[string]any{"runs_per_day": 1}})
@@ -391,18 +391,16 @@ func TestAJobSetAsideForAMissingObserveGrantCountsNoConditionSkips(t *testing.T)
 		h.clock.Advance(time.Second)
 		return len(h.status(r).Aside) == 1
 	})
-	h.fire(r, prev) // the gate would skip it, and kata would refuse that skip's report
+	h.fire(r, prev) // the gate skips it, and kata would refuse that skip's report
+	h.waitSkips(r, 1)
 	h.quiet(job, 1)
-	if skips, _ := h.skipsOf(r); skips != 0 {
-		t.Fatalf("%d condition skips counted for a job set aside, want none", skips)
-	}
 	if s := h.status(r); s.ReportsPending != 0 || len(s.ReportsRefused) != 0 {
 		t.Fatalf("reports pending %d, refused %v, want none", s.ReportsPending, s.ReportsRefused)
 	}
 }
 
-// A job whose workflow another member wrote, under `owned`, sends no report (kata refuses it): its gate counts no skips.
-func TestAJobWhoseWorkflowAnotherMemberWroteCountsNoConditionSkipsUnderOwned(t *testing.T) {
+// A job whose workflow another member wrote, under `owned`, sends no report (kata refuses it): not its condition skips either.
+func TestAJobWhoseWorkflowAnotherMemberWroteSendsNoConditionSkipsUnderOwned(t *testing.T) {
 	h := newHarness(t)
 	wf := h.kata.CreateWorkflow(t, h.proj, "pipeline", workertest.Step{Key: "build", Command: "true"})
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "pipeline job", Workflow: wf.UID, Checkout: "repo", Trigger: interval(60),
@@ -433,10 +431,16 @@ func TestAJobWhoseWorkflowAnotherMemberWroteCountsNoConditionSkipsUnderOwned(t *
 		h.clock.Advance(time.Minute)
 		return len(h.status(r).Aside) == 1
 	})
-	h.fire(r, prev) // the gate would skip it, and kata would refuse that skip's report
+	h.fire(r, prev) // the gate skips it, and kata would refuse that skip's report
+	h.waitSkips(r, 1)
 	h.quiet(job, 1)
-	if skips, _ := h.skipsOf(r); skips != 0 {
-		t.Fatalf("%d condition skips counted for a job kata refuses to hear of, want none", skips)
+	h.clock.Advance(time.Minute) // a delivery pass
+	time.Sleep(300 * time.Millisecond)
+	if skipped := conditionSkips(h.jobReports(job)); len(skipped) != 0 {
+		t.Fatalf("kata got %d skipped reports of a job it refuses to hear of, want none", len(skipped))
+	}
+	if s := h.status(r); s.ReportsPending != 0 {
+		t.Fatalf("%d reports pending, want none", s.ReportsPending)
 	}
 }
 

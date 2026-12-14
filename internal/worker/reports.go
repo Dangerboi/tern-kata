@@ -355,7 +355,7 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 // instant. A daemon without skipped Runs gets nothing. An occurrence at or before the report's last one was counted
 // already (a crash replayed it), so it changes nothing.
 func (w *Worker) reportSkip(ps *projectState, jobUID string, st *jobSchedule, skip Skip) error {
-	if !w.hasFeature(ps, featureRunSkipped) {
+	if !w.hasFeature(ps, featureRunSkipped) || w.sendsNoReport(ps, jobUID) {
 		return nil
 	}
 	at := skip.Occurrence.UTC()
