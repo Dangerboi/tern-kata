@@ -444,8 +444,9 @@ func TestAJobWhoseWorkflowAnotherMemberWroteSendsNoConditionSkipsUnderOwned(t *t
 	}
 }
 
-// A job set aside for a cause admit does not refuse (a secret worker.toml does not list) keeps its condition gate.
-func TestAJobSetAsideForASecretStillCountsItsConditionSkips(t *testing.T) {
+// A job set aside for a cause kata does not refuse reports for (a secret worker.toml does not list) keeps its condition
+// gate, and its skips reach kata.
+func TestAJobSetAsideForASecretStillReportsItsConditionSkips(t *testing.T) {
 	h := newHarness(t)
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "daily", Prompt: "Do it.", Checkout: "repo", Trigger: interval(60), Catchup: "latest",
 		GraceSeconds: workertest.Seconds(3600), Conditions: map[string]any{"runs_per_day": 1}, Secrets: map[string]string{"TOKEN": "unlisted"}})
@@ -456,6 +457,10 @@ func TestAJobSetAsideForASecretStillCountsItsConditionSkips(t *testing.T) {
 	h.fire(r, prev)
 	h.waitSkips(r, 1)
 	h.quiet(job, 1)
+	h.eventually("the skip to reach kata", func() bool {
+		h.clock.Advance(time.Minute)
+		return len(conditionSkips(h.jobReports(job))) == 1
+	})
 }
 
 // withExecution makes the daemon's capabilities carry an execution policy, as a replica that is not enabled would.

@@ -32,8 +32,9 @@ type JobNote struct {
 	NoReport bool
 	// Unread is set when the job is set aside only because kata or the network did not give its workflow, which may pass.
 	Unread bool
-	// Policy is set when the cause is the daemon's execution policy, the worker's missing observe grant, or kata's refusal
-	// under them: kata would refuse every report of the job, so neither its unsupported report nor its condition skips are sent.
+	// Policy is set when the cause is the daemon's execution policy, the worker's missing observe grant, or kata's
+	// `cron_execution_not_enabled` refusal: kata would refuse new reports of the job, so neither its unsupported report nor
+	// its condition skips are sent.
 	Policy bool
 	// Fix is what to do about it when that is not the usual edit of the job or worker.toml.
 	Fix string
@@ -84,7 +85,7 @@ func isObserveDenied(err error) bool {
 	return ok && e.Code == "cron_permission_denied"
 }
 
-// sendsNoReport is whether kata would refuse every report of the job: a Policy note of the last job listing, or the
+// sendsNoReport is whether kata would refuse new reports of the job: a Policy note of the last job listing, or the
 // execution policy or missing observe grant the last route check read, which the listing may not show yet.
 func (w *Worker) sendsNoReport(ps *projectState, jobUID string) bool {
 	w.mu.Lock()

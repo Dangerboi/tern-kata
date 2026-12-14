@@ -56,7 +56,7 @@ func (w *Worker) checkRoute(ctx context.Context, ps *projectState, force bool) e
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err == nil {
-		if policyKey(caps.Execution) != policyKey(r.execution) || caps.Execution.denies() != r.execution.denies() {
+		if was := ps.route.execution; policyKey(caps.Execution) != policyKey(was) || caps.Execution.denies() != was.denies() {
 			poke(ps.wake) // the jobs it sets aside change: the next pass lists them again
 		}
 		ps.route = routeState{passedAt: now, features: caps.Features, controls: caps.Controls, execution: caps.Execution}
