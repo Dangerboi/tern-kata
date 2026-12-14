@@ -208,10 +208,19 @@ func TestAttachmentsOmitsReferencesKataTreatsAsInvalid(t *testing.T) {
 	nilUUID := reference("nil.txt", "text/plain", 1)
 	nilUUID["docbank_version"] = "00000000-0000-0000-0000-000000000000"
 	good := reference("good.txt", "text/plain", 1)
+	// kata v0.27 adds the content digest, and an origin-routed reference names its origin.
+	hashed := reference("hashed.txt", "text/plain", 1)
+	hashed["sha256"] = "6ec9c2b0eb14010746c8bce8939303b382344b296206612eb8a907a37b2b2f37"
+	hashed["origin"] = "01M9V2041MBKCFQNFWH9P1YCSY"
+	badHash := reference("bad-hash.txt", "text/plain", 1)
+	badHash["sha256"] = "6EC9"
+	badOrigin := reference("bad-origin.txt", "text/plain", 1)
+	badOrigin["origin"] = 7.0
 	list := model.Attachments(map[string]any{
 		"attachment.a": withMember, "attachment.b": notUUID, "attachment.c": nilUUID, "attachment.d": good,
+		"attachment.e": hashed, "attachment.f": badHash, "attachment.g": badOrigin,
 	})
-	if len(list) != 1 || list[0].Name != "good.txt" {
+	if len(list) != 2 || list[0].Name != "good.txt" || list[1].Name != "hashed.txt" {
 		t.Fatalf("listed %+v", list)
 	}
 }

@@ -47,6 +47,8 @@ type Client struct {
 	instanceReadFailed bool
 	// titles caches the titles of Issues read for a list that names them, by Issue UID: a detail's Links and a page of Runs (see issueTitles).
 	titles sync.Map
+	// successors caches the Issue a duplicate or superseded close names, by closed Issue UID and revision (see closeSuccessor).
+	successors sync.Map
 }
 
 type Target struct {
@@ -185,6 +187,10 @@ func daemonError(err error) error {
 		return err
 	}
 	message := envelope.ErrorData.Message
+	if envelope.ErrorData.Code == "cron_permission_denied" {
+		// kata's hint names the missing grant and how to read the policy.
+		message = "The daemon owner lets only some teams change cron jobs or report their runs in this Project, and you are in none of them."
+	}
 	if message == "" {
 		status := client.StatusCode(err)
 		if status == 0 {

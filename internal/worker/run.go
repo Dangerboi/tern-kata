@@ -231,6 +231,13 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 		}
 		w.refuseJob(ps, j.JobUID, j.DefinitionEventUID, msg)
 		return w.preAdmissionHold(j, HoldExecutionNotEnabled, msg)
+	case isObserveDenied(err):
+		msg := observeRefusal(err)
+		if err := w.closeRefusedIssue(ctx, j, msg); err != nil {
+			return err // tried again: the comment and the close are keyed
+		}
+		w.refuseEveryJob(ps, msg)
+		return w.preAdmissionHold(j, HoldObserveDenied, msg)
 	case err != nil:
 		return err
 	}

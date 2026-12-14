@@ -1,5 +1,6 @@
 // Package docbanktest is a small fake Docbank HTTP server for tests of kata's native attachments. It speaks the part of
-// Docbank's API that kata's attachment handlers call: make folders, upload a file as a new version, and read a version's bytes.
+// Docbank's API that kata's attachment handlers call: make folders, upload a file as a new version, and read a version's
+// metadata and bytes.
 // kata's own fake is internal to kata and cannot be imported.
 package docbanktest
 
@@ -126,6 +127,16 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		version := fmt.Sprintf("6f1c2e8a-2222-4222-8222-%012d", f.uploads)
 		f.content[version] = body
 		send(map[string]any{"node": map[string]string{"current_version_id": version}})
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/versions/") && !strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/v1/versions/"), "/"):
+		// a version's metadata without its bytes, which kata v0.27 reads before it serves an attachment
+		version := strings.TrimPrefix(r.URL.Path, "/api/v1/versions/")
+		body, ok := f.content[version]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		sum := sha256.Sum256(body)
+		send(map[string]any{"id": version, "node_id": 1, "size": len(body), "blob_hash": hex.EncodeToString(sum[:])})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/versions/") && strings.HasSuffix(r.URL.Path, "/content"):
 		version := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/versions/"), "/content")
 		body, ok := f.content[version]

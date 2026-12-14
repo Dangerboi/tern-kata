@@ -46,6 +46,7 @@ local HOLD_WORDS: { [string]: string } = {
     admission_rejected = "Admission rejected",
     create_rejected = "Create rejected",
     execution_not_enabled = "Not allowed to run here",
+    cron_permission_denied = "Not allowed to report runs",
     inputs_unavailable = "Inputs unavailable",
     invalid_inputs = "Invalid inputs",
     secret_unavailable = "Secret unavailable",

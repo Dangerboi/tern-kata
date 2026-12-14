@@ -274,7 +274,12 @@ type Capabilities struct {
 	Controls     []string
 	Execution    *ExecutionPolicy
 	ProjectPause *ProjectPause
+	Access       CronAccess
 }
+
+// CronAccess is the cron grants kata says the worker's identity holds in the Project (API 0.128.0): Define edits execution
+// jobs and workflows, Observe reports runs. An older daemon sends neither, which reads as both false.
+type CronAccess struct{ Define, Observe bool }
 
 func (c Capabilities) Has(feature string) bool { return slices.Contains(c.Features, feature) }
 
@@ -302,7 +307,8 @@ func (k *Kata) Capabilities(ctx context.Context, projectID int64) (Capabilities,
 		return Capabilities{}, apiError(err)
 	}
 	b := r.JSON200
-	c := Capabilities{Features: b.EventFeatures, ProjectUID: b.ProjectUID, Controls: b.Controls, Execution: executionOf(b.Execution)}
+	c := Capabilities{Features: b.EventFeatures, ProjectUID: b.ProjectUID, Controls: b.Controls, Execution: executionOf(b.Execution),
+		Access: CronAccess{Define: b.Access.Define, Observe: b.Access.Observe}}
 	if p := b.ProjectPause; p != nil {
 		c.ProjectPause = projectPauseOf(p.Reason, p.PausedBy, p.PausedAt, p.Invalid)
 	}

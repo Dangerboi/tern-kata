@@ -14,6 +14,15 @@ type IssueDetailData struct {
 	Recurrence *Recurrence
 	// AttachmentsOff says the daemon has no Docbank configured, so no Attachment can be added or opened.
 	AttachmentsOff bool
+	// Successor is the Issue a duplicate or superseded close names, as kata resolves it for this access (API 0.121.0); nil
+	// when the close names none, the access cannot read it, or the daemon is older.
+	Successor *Successor
+}
+
+// Successor is an Issue a close names as the one that replaces the closed Issue.
+type Successor struct {
+	RelationshipRef
+	Title string
 }
 
 type Comment struct {

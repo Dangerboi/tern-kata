@@ -2,9 +2,12 @@ package data
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strconv"
+
 	"github.com/Dangerboi/tern-kata/internal/model"
 	g "go.kenn.io/kata/pkg/client/generated"
-	"strconv"
 )
 
 type issueWrite struct {
@@ -98,18 +101,35 @@ var fieldUndoKinds = map[model.Action]model.UndoKind{
 	model.AddRelatedAction:  model.UndoLinkAdd,
 }
 
+// fieldError is the text of a refused field write: kata's two refusals of a Link between Projects on different kata servers in
+// the Pane's words, any other failure as daemonError gives it.
+func fieldError(err error) error {
+	envelope, _ := errors.AsType[g.ErrorEnvelope](err)
+	switch envelope.ErrorData.Code {
+	case "link_server_mismatch":
+		if to, _ := envelope.ErrorData.Data["other_project"].(string); to != "" {
+			from, _ := envelope.ErrorData.Data["spoke_project"].(string)
+			return fmt.Errorf("Project %s is not on the same kata server as %s, so their Issues cannot be linked. Connect %s to that server first.", to, from, to)
+		}
+		return errors.New("These Projects are not on the same kata server, so their Issues cannot be linked. Connect both to one server first.")
+	case "relay_link_unsupported":
+		return errors.New("kata cannot link Issues of different Projects when one of them is relayed from another kata server.")
+	}
+	return daemonError(err)
+}
+
 func (c *Client) WriteFieldRecorded(ctx context.Context, cmd model.WriteField) (model.WriteRecord, error) {
 	kind, undoable := fieldUndoKinds[cmd.Action]
 	if !undoable {
 		_, e := c.writeField(ctx, cmd)
-		return model.WriteRecord{Unknown: ambiguousWrite(e)}, daemonError(e)
+		return model.WriteRecord{Unknown: ambiguousWrite(e)}, fieldError(e)
 	}
 	done := c.recorder(ctx, kind, cmd.ProjectID, cmd.UID, cmd.Actor)
 	res, e := c.writeField(ctx, cmd)
 	return done(res, ambiguousWrite(e), func(entry *model.UndoEntry) {
 		entry.Label = cmd.Value
 		entry.Peers = c.linkPeer(ctx, entry.UID, entry.Link)
-	}), daemonError(e)
+	}), fieldError(e)
 }
 
 func (c *Client) removeLink(ctx context.Context, projectID int64, uid, actor string, linkID int64) (issueWrite, error) {

@@ -42,13 +42,17 @@ const (
 	// HoldExecutionNotEnabled: kata refused the run with `cron_execution_not_enabled` (403): this daemon does not
 	// execute the job for this member. Held before admission; the job is set aside until the policy or definition changes.
 	HoldExecutionNotEnabled = "execution_not_enabled"
-	HoldSecretUnavailable   = "secret_unavailable"
-	HoldLaunchUnproven      = "launch_unproven"
-	HoldInterrupted         = "interrupted"
-	HoldNoReceipt           = "no_receipt"
-	HoldGroupUnproven       = "group_unproven"
-	HoldInvalidPrompt       = "invalid_prompt"
-	HoldExecutionError      = "execution_error"
+	// HoldObserveDenied: kata refused the run with `cron_permission_denied`: the daemon owner limited the cron observe
+	// grant to teams the worker's identity is not in. Held before admission; every job of the Project is set aside until
+	// the grants kata reports change.
+	HoldObserveDenied     = "cron_permission_denied"
+	HoldSecretUnavailable = "secret_unavailable"
+	HoldLaunchUnproven    = "launch_unproven"
+	HoldInterrupted       = "interrupted"
+	HoldNoReceipt         = "no_receipt"
+	HoldGroupUnproven     = "group_unproven"
+	HoldInvalidPrompt     = "invalid_prompt"
+	HoldExecutionError    = "execution_error"
 	// HoldAgentLogin and HoldAgentQuota: omp ended a turn with a provider failure that a retry cannot fix until the
 	// user logs in again (401, 403) or the usage limit resets (429). Resume continues the session afterwards.
 	HoldAgentLogin = "agent_login"

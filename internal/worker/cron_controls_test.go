@@ -245,6 +245,72 @@ func TestKatasExecutionRefusalHoldsTheRunBeforeAdmissionAndSetsTheJobAside(t *te
 	}
 }
 
+// denyObserve makes kata refuse every run observation for a missing observe grant, and its capabilities report the
+// grant missing, as a daemon whose owner limited the grant to other teams would. Its restore grants it again.
+func denyObserve(h *harness) (restore func()) {
+	runs := h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "error": map[string]any{
+			"code": "cron_permission_denied", "message": "cron permission denied",
+			"hint": "ask the daemon owner to add you to a team with the observe grant (kata cron access show <project>)",
+		}})
+	})
+	caps := h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			h.t.Errorf("capabilities: %v", err)
+		}
+		body["access"] = map[string]any{"define": true, "observe": false}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	})
+	return func() { runs(); caps() }
+}
+
+func TestAMissingObserveGrantHoldsTheRunAndSetsEveryJobAsideUntilTheGrantComes(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
+	other := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "other", Prompt: "Do that.", Trigger: interval(60), Catchup: "all"})
+	grant := denyObserve(h)
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 2)
+
+	h.fire(r, time.Time{})
+	var uid string
+	h.eventually("the run to be held", func() bool {
+		for _, s := range r.w.Status().Runs {
+			if s.Held && s.Hold == worker.HoldObserveDenied {
+				uid = s.UID
+				return true
+			}
+		}
+		return false
+	})
+	if rs, _ := h.runStatus(r, uid); !strings.Contains(rs.Detail, "observe grant") || rs.Resumable {
+		t.Fatalf("held run %+v, want kata's hint naming the grant and no resume", rs)
+	}
+	h.eventually("both jobs to be set aside", func() bool {
+		aside := h.status(r).Aside
+		return len(aside) == 2 && strings.Contains(aside[0].Text, "report cron runs") && strings.Contains(aside[1].Text, "report cron runs")
+	})
+	if resp := h.ask(worker.Request{Op: "run", Job: other.UID}); resp.OK {
+		t.Fatalf("a job of a Project whose runs kata refuses was run: %+v", resp)
+	}
+
+	// Once kata reports the grant, the next job listing forgets the refusal and the jobs run again.
+	grant()
+	h.eventually("the jobs to be set aside no more", func() bool {
+		h.clock.Advance(20 * time.Minute)
+		return len(h.status(r).Aside) == 0
+	})
+	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); !resp.OK {
+		t.Fatalf("run once the grant came: %+v", resp)
+	}
+}
+
 // withExecution makes the daemon's capabilities carry an execution policy, as a replica that is not enabled would.
 func (h *harness) withExecution(mode, member string) (restore func()) {
 	return h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
