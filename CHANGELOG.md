@@ -18,7 +18,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- While kata says the worker may not report cron runs in a Project (kata's `observe` grant, which the daemon owner can limit to some teams), the worker sets every job of that Project aside with that reason, also in `worker doctor`, and runs them again once kata reports the grant. A run kata refuses before the worker knows is held as "Not allowed to report runs" and its per-run Issue is closed with kata's reason.
+- While kata says the worker may not report cron runs in a Project (kata's `observe` grant), the worker sets every job of that Project aside, says why in `worker doctor`, and runs them again once kata reports the grant.
+  - A run kata refuses before the worker knows is held as "Not allowed to report runs", and its per-run Issue is closed.
 
 ### Fixed
 
