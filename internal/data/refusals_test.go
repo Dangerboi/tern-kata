@@ -1,35 +1,62 @@
 package data
 
 import (
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/model"
 	g "go.kenn.io/kata/pkg/client/generated"
 )
 
-func TestRefusedLinkAndCronWritesSayWhyInThePanesWords(t *testing.T) {
-	refusal := func(status int64, code, message string, hint *string, data map[string]any) error {
-		return g.ErrorEnvelope{Status: status, ErrorData: g.ErrorBody{Code: code, Message: message, Hint: hint, Data: data}}
-	}
+// TestARefusedLinkSaysWhyInThePanesWords sends each link action through the Gateway to a kata that refuses the link as one
+// between kata servers does, so the words reach the Pane whichever way the write is recorded.
+func TestARefusedLinkSaysWhyInThePanesWords(t *testing.T) {
+	f := newIssueFixture(t)
+	other := createIssue(t, f.gateway, f.repo, f.project, "Other")
 	for _, tt := range []struct {
-		name string
-		got  error
-		want []string
+		name, code string
+		data       map[string]any
+		want       []string
 	}{
-		{"link across servers", fieldError(refusal(409, "link_server_mismatch", "can't link: connect project b to the same server as a first", nil,
-			map[string]any{"spoke_project": "a", "other_project": "b"})), []string{"Project b is not on the same kata server as a", "Connect b to that server first."}},
-		{"link across servers, no projects named", fieldError(refusal(409, "link_server_mismatch", "can't link", nil, nil)), []string{"not on the same kata server"}},
-		{"link to a relayed project", fieldError(refusal(409, "relay_link_unsupported", "cross-project links involving a relayed project are unsupported", nil, nil)), []string{"relayed from another kata server"}},
-		{"other field refusal keeps kata's words", fieldError(refusal(409, "federated_read_only", "federated spoke project is read-only", nil, nil)), []string{"federated spoke project is read-only"}},
-		{"missing cron grant", daemonError(refusal(403, "cron_permission_denied", "cron permission denied",
-			new("ask the daemon owner to add you to a team with the define grant (kata cron access show <project>)"), nil)), []string{"only some teams change cron jobs", "\nask the daemon owner to add you to a team with the define grant"}},
+		{"server mismatch", "link_server_mismatch", map[string]any{"spoke_project": "demo", "other_project": "elsewhere"},
+			[]string{"Project elsewhere is not on the same kata server as demo", "Connect elsewhere to that server first."}},
+		{"server mismatch without the projects", "link_server_mismatch", nil, []string{"not on the same kata server"}},
+		{"relayed project", "relay_link_unsupported", nil, []string{"relayed from another kata server"}},
+		{"another refusal keeps kata's words", "federated_read_only", nil, []string{"kata's own words"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, w := range tt.want {
-				if !strings.Contains(tt.got.Error(), w) {
-					t.Fatalf("%q, want it to contain %q", tt.got, w)
+			hook := func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/links") {
+					return false
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": 409, "error": map[string]any{"code": tt.code, "message": "kata's own words", "data": tt.data}})
+				return true
+			}
+			f.kata.intercept.Store(&hook)
+			t.Cleanup(func() { f.kata.intercept.Store(nil) })
+			for _, action := range []model.Action{model.SetParentAction, model.AddBlockerAction, model.AddRelatedAction} {
+				got := as[model.FieldWritten](t, run(t, f.gateway, model.WriteField{Workspace: f.repo, UID: f.uid, ProjectID: f.project.ID, Actor: "tester", Action: action, Value: other}))
+				for _, w := range tt.want {
+					if got.Err == nil || !strings.Contains(got.Err.Error(), w) {
+						t.Fatalf("%s answered %v, want it to contain %q", action, got.Err, w)
+					}
 				}
 			}
 		})
+	}
+}
+
+func TestAMissingCronGrantSaysWhoDecidesAndKatasHint(t *testing.T) {
+	refusal := g.ErrorEnvelope{Status: 403, ErrorData: g.ErrorBody{Code: "cron_permission_denied", Message: "cron permission denied",
+		Hint: new("ask the daemon owner to add you to a team with the define grant (kata cron access show <project>)")}}
+	got := daemonError(refusal).Error()
+	for _, w := range []string{"limits who may change cron jobs", "\nask the daemon owner to add you to a team with the define grant"} {
+		if !strings.Contains(got, w) {
+			t.Fatalf("%q, want it to contain %q", got, w)
+		}
 	}
 }

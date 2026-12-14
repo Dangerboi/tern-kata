@@ -266,7 +266,7 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 			if n.Fix != "" {
 				fix = n.Fix
 			}
-			if n.Policy {
+			if n.Policy && n.Fix == "" {
 				fix = "Ask the daemon's owner to set [cron].replica_execute or [[cron.project]] execute, or run the job on the hub."
 			}
 			add("FAIL", subject, fmt.Sprintf("job %q is set aside: %s", n.Name, n.Text), fix)

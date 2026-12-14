@@ -31,8 +31,12 @@ func TestAClosedIssueNamesTheIssueItsCloseReplacesItWith(t *testing.T) {
 	} {
 		t.Run(tt.reason, func(t *testing.T) {
 			nodes := render(t, closedAs(tt.reason, tt.successor))
-			if got := text(nodes[view.DetailContentID+".properties.facts.right."+tt.key+".v"]); got != tt.want {
+			fact := nodes[view.DetailContentID+".properties.facts.right."+tt.key+".v"]
+			if got := text(fact); got != tt.want {
 				t.Errorf("%s fact = %q, want %q", tt.key, got, tt.want)
+			}
+			if click := fact.P["actions"].(map[string]any)["click"]; click != view.JumpClick(tt.successor.UID) {
+				t.Errorf("%s fact clicks %v, want the jump to %s", tt.key, click, tt.successor.UID)
 			}
 		})
 	}

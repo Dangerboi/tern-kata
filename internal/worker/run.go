@@ -232,11 +232,13 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 		w.refuseJob(ps, j.JobUID, j.DefinitionEventUID, msg)
 		return w.preAdmissionHold(j, HoldExecutionNotEnabled, msg)
 	case isObserveDenied(err):
-		msg := observeRefusal(err)
+		msg := err.Error() // apiError's words for the refusal, with kata's hint naming the grant
 		if err := w.closeRefusedIssue(ctx, j, msg); err != nil {
 			return err // tried again: the comment and the close are keyed
 		}
-		w.refuseEveryJob(ps, msg)
+		// kata's capabilities say so too: read them again and list the jobs again, which then sets every job aside
+		_ = w.checkRoute(ctx, ps, true)
+		poke(ps.wake)
 		return w.preAdmissionHold(j, HoldObserveDenied, msg)
 	case err != nil:
 		return err

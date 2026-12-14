@@ -216,9 +216,11 @@ func TestAttachmentsOmitsReferencesKataTreatsAsInvalid(t *testing.T) {
 	badHash["sha256"] = "6EC9"
 	badOrigin := reference("bad-origin.txt", "text/plain", 1)
 	badOrigin["origin"] = 7.0
+	notULID := reference("not-ulid.txt", "text/plain", 1)
+	notULID["origin"] = "hub"
 	list := model.Attachments(map[string]any{
 		"attachment.a": withMember, "attachment.b": notUUID, "attachment.c": nilUUID, "attachment.d": good,
-		"attachment.e": hashed, "attachment.f": badHash, "attachment.g": badOrigin,
+		"attachment.e": hashed, "attachment.f": badHash, "attachment.g": badOrigin, "attachment.h": notULID,
 	})
 	if len(list) != 2 || list[0].Name != "good.txt" || list[1].Name != "hashed.txt" {
 		t.Fatalf("listed %+v", list)

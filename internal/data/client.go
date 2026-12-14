@@ -189,7 +189,7 @@ func daemonError(err error) error {
 	message := envelope.ErrorData.Message
 	if envelope.ErrorData.Code == "cron_permission_denied" {
 		// kata's hint names the missing grant and how to read the policy.
-		message = "The daemon owner lets only some teams change cron jobs or report their runs in this Project, and you are in none of them."
+		message = "The daemon owner limits who may change cron jobs or report their runs in this Project, and you are not among them."
 	}
 	if message == "" {
 		status := client.StatusCode(err)

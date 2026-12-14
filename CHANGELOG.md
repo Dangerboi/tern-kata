@@ -18,7 +18,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- When the daemon owner lets only some teams report cron runs (kata's `observe` grant) and the worker is in none of them, the worker holds the refused run as "Not allowed to report runs", closes its per-run Issue with kata's reason and sets every job of the Project aside until the grant comes, instead of retrying the run.
+- While kata says the worker may not report cron runs in a Project (kata's `observe` grant, which the daemon owner can limit to some teams), the worker sets every job of that Project aside with that reason, also in `worker doctor`, and runs them again once kata reports the grant. A run kata refuses before the worker knows is held as "Not allowed to report runs" and its per-run Issue is closed with kata's reason.
 
 ### Fixed
 
@@ -30,10 +30,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Files attached under kata v0.27, whose references carry the file's SHA-256, and files reached through another kata server, which name their origin, are listed in the Attachments tab again; the Pane skipped them.
 
+#### Jobs and worker
+
+- A cron job change, run or report kata refuses for a missing cron grant says that the daemon owner limits who may make it, followed by kata's hint naming the grant.
+
 #### Daemons and Federation
 
 - Linking Issues of Projects on different kata servers, or with a Project relayed from another server, says why kata refused the link instead of kata's raw error.
-- A cron job change or run kata refuses for a missing cron grant says that the daemon owner limits it to some teams, followed by kata's hint naming the grant.
 
 ## [0.25.0] - 2026-12-12
 

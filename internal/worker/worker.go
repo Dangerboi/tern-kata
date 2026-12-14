@@ -151,8 +151,8 @@ type projectState struct {
 	// unsupported is each job set aside as of the last job listing that kata could report as unsupported, by job UID.
 	unsupported map[string]unsupportedJob
 	pauseSaid   string
-	// refusedJobs are the jobs kata answered `cron_execution_not_enabled` or `cron_permission_denied` for: each is set
-	// aside until its definition, the daemon's execution policy or the worker's cron grants change (guarded by Worker.mu).
+	// refusedJobs are the jobs kata answered `cron_execution_not_enabled` for: each is set aside until its definition or
+	// the daemon's execution policy changes (guarded by Worker.mu).
 	refusedJobs map[string]refusedJob
 	// reports is the Project's reports folder; reportsPending counts the reports not yet in kata and reportsRefused
 	// lists the ones kata refused, as of the last delivery (guarded by Worker.mu).
@@ -340,7 +340,7 @@ func (w *Worker) resolve(ctx context.Context, ps *projectState) (blocked string,
 	}
 	w.mu.Lock()
 	ps.project, ps.instanceUID = p, instance.UID
-	ps.route = routeState{passedAt: w.clock.Now(), features: caps.Features, controls: caps.Controls, execution: caps.Execution, access: caps.Access}
+	ps.route = routeState{passedAt: w.clock.Now(), features: caps.Features, controls: caps.Controls, execution: caps.Execution}
 	w.mu.Unlock()
 	return "", nil
 }

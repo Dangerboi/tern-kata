@@ -32,6 +32,11 @@ func (m Model) projectNameOf(uid string) string {
 	if m.authority != nil && m.authority.Issue != nil && m.authority.Issue.UID == uid {
 		return m.authority.Issue.ProjectName
 	}
+	if s := m.authority.successor(); s != nil && s.UID == uid {
+		if name, _, ok := cutQualified(s.QualifiedID); ok {
+			return name
+		}
+	}
 	links := append(m.Snapshot.Links[:len(m.Snapshot.Links):len(m.Snapshot.Links)], m.authority.links()...)
 	for _, link := range links {
 		qualified := ""
@@ -46,6 +51,13 @@ func (m Model) projectNameOf(uid string) string {
 		}
 	}
 	return ""
+}
+
+func (d *IssueDetailData) successor() *Successor {
+	if d == nil {
+		return nil
+	}
+	return d.Successor
 }
 
 func (d *IssueDetailData) links() []Link {

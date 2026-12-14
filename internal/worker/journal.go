@@ -43,8 +43,8 @@ const (
 	// execute the job for this member. Held before admission; the job is set aside until the policy or definition changes.
 	HoldExecutionNotEnabled = "execution_not_enabled"
 	// HoldObserveDenied: kata refused the run with `cron_permission_denied`: the daemon owner limited the cron observe
-	// grant to teams the worker's identity is not in. Held before admission; every job of the Project is set aside until
-	// the grants kata reports change.
+	// grant to teams the worker's identity is not in. Held before admission; while kata's capabilities report the grant
+	// missing, every job of the Project is set aside.
 	HoldObserveDenied     = "cron_permission_denied"
 	HoldSecretUnavailable = "secret_unavailable"
 	HoldLaunchUnproven    = "launch_unproven"

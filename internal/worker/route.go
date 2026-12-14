@@ -27,11 +27,10 @@ type routeState struct {
 	err      string
 	retryAt  time.Time
 	backoff  time.Duration
-	// features, controls, execution and access are what the daemon advertised at the last passing check.
+	// features, controls and execution are what the daemon advertised at the last passing check.
 	features  []string
 	controls  []string
 	execution *ExecutionPolicy
-	access    CronAccess
 }
 
 // checkRoute confirms the Project's route. force asks for a fresh probe even when a passing one is recent (a stream
@@ -57,7 +56,7 @@ func (w *Worker) checkRoute(ctx context.Context, ps *projectState, force bool) e
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err == nil {
-		ps.route = routeState{passedAt: now, features: caps.Features, controls: caps.Controls, execution: caps.Execution, access: caps.Access}
+		ps.route = routeState{passedAt: now, features: caps.Features, controls: caps.Controls, execution: caps.Execution}
 		return nil
 	}
 	backoff := routeBackoffStart
@@ -65,7 +64,7 @@ func (w *Worker) checkRoute(ctx context.Context, ps *projectState, force bool) e
 		backoff = min(ps.route.backoff*2, routeBackoffMax)
 	}
 	ps.route = routeState{passedAt: ps.route.passedAt, err: err.Error(), backoff: backoff, retryAt: now.Add(jitter(backoff/2, backoff)),
-		features: ps.route.features, controls: ps.route.controls, execution: ps.route.execution, access: ps.route.access}
+		features: ps.route.features, controls: ps.route.controls, execution: ps.route.execution}
 	return err
 }
 

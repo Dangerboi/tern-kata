@@ -41,19 +41,19 @@ type JobNote struct {
 // cutoffProblem is why a job whose discard cutoff kata holds in a form the worker cannot read is set aside.
 const cutoffProblem = "its discard cutoff in kata is unreadable; discard missed runs again to repair it"
 
-// refusedJob is a job kata refused to run with `cron_execution_not_enabled` or `cron_permission_denied`: the worker sets
-// it aside until the job's definition, the daemon's execution policy or the worker's cron grants are no longer what was
-// refused (policy is refusalKey's).
+// refusedJob is a job kata refused to run with `cron_execution_not_enabled`: the worker sets it aside until the job's
+// definition or the daemon's execution policy is no longer what was refused.
 type refusedJob struct {
 	definitionEventUID string
 	policy             string
 	text               string
 }
 
-// refusalKey is the part of a route a refusal depends on: the execution policy and the cron grants kata reported.
-func refusalKey(r routeState) string {
-	return fmt.Sprintf("%s grants %t/%t", policyKey(r.execution), r.access.Define, r.access.Observe)
-}
+// observeProblem is why no job runs while kata's capabilities say the worker lacks the cron observe grant.
+const observeProblem = "the daemon owner limits who may report cron runs in this Project, and the worker's identity is not among them (kata's observe grant)"
+
+// observeFix is what `worker doctor` says to do about it.
+const observeFix = "Ask the daemon's owner to add the worker's identity to a team with the observe grant (`kata cron access show <project>`)."
 
 func policyKey(p *ExecutionPolicy) string {
 	if p == nil {
@@ -80,11 +80,6 @@ func isStaleDefinition(err error) bool {
 func isObserveDenied(err error) bool {
 	e, ok := errors.AsType[*APIError](err)
 	return ok && e.Code == "cron_permission_denied"
-}
-
-// observeRefusal is what the worker says about such a refusal; kata's own text names the grant and the command to read the policy.
-func observeRefusal(err error) string {
-	return "the daemon owner lets only some teams report cron runs in this Project, and the worker's identity is in none of them: " + err.Error()
 }
 
 // closeRefusedIssue comments on and closes the per-run Issue a refused run created, so it is not left open with nothing
@@ -131,24 +126,10 @@ func executionRefusal(err error) string {
 func (w *Worker) refuseJob(ps *projectState, jobUID, definitionEventUID, text string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.refuseJobLocked(ps, jobUID, definitionEventUID, text)
-}
-
-// refuseEveryJob sets aside every job of the Project for a refusal that holds for the whole Project, such as a missing cron
-// grant, so no other job makes a run kata would refuse the same way.
-func (w *Worker) refuseEveryJob(ps *projectState, text string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for uid, j := range ps.jobs {
-		w.refuseJobLocked(ps, uid, j.DefinitionEventUID, text)
-	}
-}
-
-func (w *Worker) refuseJobLocked(ps *projectState, jobUID, definitionEventUID, text string) {
 	if ps.refusedJobs == nil {
 		ps.refusedJobs = map[string]refusedJob{}
 	}
-	ps.refusedJobs[jobUID] = refusedJob{definitionEventUID: definitionEventUID, policy: refusalKey(ps.route), text: text}
+	ps.refusedJobs[jobUID] = refusedJob{definitionEventUID: definitionEventUID, policy: policyKey(ps.route.execution), text: text}
 	name := jobUID
 	if j, ok := ps.jobs[jobUID]; ok {
 		name = j.Name
@@ -158,13 +139,13 @@ func (w *Worker) refuseJobLocked(ps *projectState, jobUID, definitionEventUID, t
 	}
 }
 
-// withRefusedLocked adds to aside the jobs kata refused that are still what was refused (and forgets the others: a job
-// gone, its definition changed, or the daemon's policy or the worker's cron grants changed), and the jobs whose discard
-// cutoff in kata is unreadable. The caller holds Worker.mu.
+// withRefusedLocked adds to aside the jobs kata refused with `cron_execution_not_enabled` that are still what was
+// refused (and forgets the others: a job gone, its definition changed or the daemon's policy changed), and the jobs
+// whose discard cutoff in kata is unreadable. The caller holds Worker.mu.
 func (w *Worker) withRefusedLocked(ps *projectState, jobs []cronjob.Job, aside []JobNote) []JobNote {
 	for uid, r := range ps.refusedJobs {
 		i := slices.IndexFunc(jobs, func(j cronjob.Job) bool { return j.UID == uid })
-		if i < 0 || jobs[i].DefinitionEventUID != r.definitionEventUID || refusalKey(ps.route) != r.policy {
+		if i < 0 || jobs[i].DefinitionEventUID != r.definitionEventUID || policyKey(ps.route.execution) != r.policy {
 			delete(ps.refusedJobs, uid)
 			continue
 		}
@@ -197,7 +178,7 @@ func (w *Worker) executionBlock(ps *projectState, job cronjob.Job) string {
 	if ps.passovers[job.UID].Invalid {
 		return cutoffProblem
 	}
-	if r, ok := ps.refusedJobs[job.UID]; ok && r.definitionEventUID == job.DefinitionEventUID && r.policy == refusalKey(ps.route) {
+	if r, ok := ps.refusedJobs[job.UID]; ok && r.definitionEventUID == job.DefinitionEventUID && r.policy == policyKey(ps.route.execution) {
 		return r.text
 	}
 	return ""
@@ -207,7 +188,13 @@ func (w *Worker) executionBlock(ps *projectState, job cronjob.Job) string {
 // Like kata, it exempts a notify job (its definition here is the current one) and, under `owned`, also checks the author
 // of the workflow the job runs, when wf is known.
 func executionProblem(p *ExecutionPolicy, job cronjob.Job, wf *Workflow) string {
-	if p == nil || job.Definition.Action.Kind == cronjob.ActionNotify {
+	if p == nil {
+		return ""
+	}
+	if p.ObserveDenied { // a notify run is reported too
+		return observeProblem
+	}
+	if job.Definition.Action.Kind == cronjob.ActionNotify {
 		return ""
 	}
 	switch {
@@ -254,6 +241,9 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 			note.Text, note.Upgrade, note.Unread = why, upgrade, passing
 			note.Policy = executionProblem(exec, job, wf) == why
 			note.NoReport = note.Policy
+			if why == observeProblem {
+				note.Fix = observeFix
+			}
 			aside = append(aside, note)
 			if schedulable(job) && !note.NoReport && (wfErr == nil || errors.Is(wfErr, ErrNotFound)) {
 				u := unsupportedJob{job: job, why: why, code: unsupportedCode(wf)}

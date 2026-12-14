@@ -245,10 +245,10 @@ func TestKatasExecutionRefusalHoldsTheRunBeforeAdmissionAndSetsTheJobAside(t *te
 	}
 }
 
-// denyObserve makes kata refuse every run observation for a missing observe grant, and its capabilities report the
-// grant missing, as a daemon whose owner limited the grant to other teams would. Its restore grants it again.
-func denyObserve(h *harness) (restore func()) {
-	runs := h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
+// refuseObserve makes kata refuse every run observation for a missing observe grant, as a daemon whose owner limited the
+// grant to other teams does.
+func refuseObserve(h *harness) (restore func()) {
+	return h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "error": map[string]any{
@@ -256,27 +256,67 @@ func denyObserve(h *harness) (restore func()) {
 			"hint": "ask the daemon owner to add you to a team with the observe grant (kata cron access show <project>)",
 		}})
 	})
-	caps := h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+}
+
+// reportObserve makes kata's capabilities report the worker's observe grant as observe.
+func (h *harness) reportObserve(observe bool) (restore func()) {
+	return h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		rec := httptest.NewRecorder()
+		r.Header.Del("Accept-Encoding")
 		next.ServeHTTP(rec, r)
 		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			h.t.Errorf("capabilities: %v", err)
 		}
-		body["access"] = map[string]any{"define": true, "observe": false}
+		body["access"] = map[string]any{"define": true, "observe": observe}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)
 	})
-	return func() { runs(); caps() }
 }
 
-func TestAMissingObserveGrantHoldsTheRunAndSetsEveryJobAsideUntilTheGrantComes(t *testing.T) {
+func TestWhileKataReportsNoObserveGrantEveryJobIsSetAsideUntilTheGrantComes(t *testing.T) {
 	h := newHarness(t)
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
-	other := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "other", Prompt: "Do that.", Trigger: interval(60), Catchup: "all"})
-	grant := denyObserve(h)
+	issue := h.kata.Issue(t, h.proj, "Notified")
+	note := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "note", ExistingUID: issue.UID, Notify: &workertest.Notify{Recipient: "tester", Message: "look"}, Trigger: interval(60), Catchup: "all"})
+	grant := h.reportObserve(false)
 	r := h.start(worker.Hooks{})
-	h.scheduled(r, 2)
+	h.admitting(r)
+	h.eventually("both jobs to be set aside", func() bool {
+		aside := h.status(r).Aside
+		return len(aside) == 2 && strings.Contains(aside[0].Text, "observe grant") && strings.Contains(aside[1].Text, "observe grant")
+	})
+	// A job made while the grant is missing is set aside as well, and nothing runs, so no Issue is made for a run.
+	later := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "later", Prompt: "Later.", Trigger: interval(60), Catchup: "all"})
+	h.eventually("the new job to be set aside too", func() bool {
+		h.clock.Advance(20 * time.Minute)
+		return len(h.status(r).Aside) == 3
+	})
+	for _, j := range []cronjob.Job{job, note, later} {
+		h.quiet(j, 0)
+		if resp := h.ask(worker.Request{Op: "run", Job: j.UID}); resp.OK || !strings.Contains(resp.Error, "observe grant") {
+			t.Fatalf("run of %s without the grant: %+v", j.Name, resp)
+		}
+	}
+
+	grant()
+	h.eventually("the jobs to be set aside no more", func() bool {
+		h.clock.Advance(20 * time.Minute)
+		return len(h.status(r).Aside) == 0
+	})
+	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); !resp.OK {
+		t.Fatalf("run once the grant came: %+v", resp)
+	}
+}
+
+func TestARunKataRefusesForAMissingObserveGrantIsHeldAndTheJobsAreSetAsideOnceKataSaysSo(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 1)
+	// The grant goes after the worker last read the capabilities: kata refuses the next run before the worker knows.
+	refuseObserve(h)
+	h.reportObserve(false)
 
 	h.fire(r, time.Time{})
 	var uid string
@@ -289,26 +329,13 @@ func TestAMissingObserveGrantHoldsTheRunAndSetsEveryJobAsideUntilTheGrantComes(t
 		}
 		return false
 	})
-	if rs, _ := h.runStatus(r, uid); !strings.Contains(rs.Detail, "observe grant") || rs.Resumable {
-		t.Fatalf("held run %+v, want kata's hint naming the grant and no resume", rs)
+	if rs, _ := h.runStatus(r, uid); !strings.Contains(rs.Detail, "limits who may") || !strings.Contains(rs.Detail, "observe grant") || rs.Resumable {
+		t.Fatalf("held run %+v, want the worker's words, kata's hint naming the grant and no resume", rs)
 	}
-	h.eventually("both jobs to be set aside", func() bool {
+	h.eventually("the job to be set aside", func() bool {
 		aside := h.status(r).Aside
-		return len(aside) == 2 && strings.Contains(aside[0].Text, "report cron runs") && strings.Contains(aside[1].Text, "report cron runs")
+		return len(aside) == 1 && aside[0].UID == job.UID && strings.Contains(aside[0].Text, "observe grant")
 	})
-	if resp := h.ask(worker.Request{Op: "run", Job: other.UID}); resp.OK {
-		t.Fatalf("a job of a Project whose runs kata refuses was run: %+v", resp)
-	}
-
-	// Once kata reports the grant, the next job listing forgets the refusal and the jobs run again.
-	grant()
-	h.eventually("the jobs to be set aside no more", func() bool {
-		h.clock.Advance(20 * time.Minute)
-		return len(h.status(r).Aside) == 0
-	})
-	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); !resp.OK {
-		t.Fatalf("run once the grant came: %+v", resp)
-	}
 }
 
 // withExecution makes the daemon's capabilities carry an execution policy, as a replica that is not enabled would.
