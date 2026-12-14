@@ -441,6 +441,9 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 			r.State, r.Error = reportDone, ""
 		case errors.Is(err, errReportResync):
 			r.Error = "" // kata holds a newer revision of the Run, read back: the next pass sends the report on top of it
+		case isObserveDenied(err):
+			// the grant can come back: the report waits for it, and nothing else is sent while kata refuses this one
+			r.Error, stopped = err.Error(), true
 		case errors.As(err, &inspect) || refused(err):
 			r.State, r.Error = reportRefused, err.Error()
 			w.opt.Log("Project %s: kata refused the %s report of job %q; it is not sent again: %v", ps.cfg.Name, r.Kind, r.JobName, err)

@@ -935,7 +935,8 @@ func (s *projectSchedule) admitDue(ctx context.Context) {
 			}
 			continue
 		}
-		if st.gated() {
+		// a job set aside goes straight to admit, which refuses it: its gate would report skips kata may refuse too
+		if st.gated() && (s.setAside == nil || !s.setAside(d.job)) {
 			if !s.applyGate(ctx, d.job, st, d.at) {
 				blocked[d.job] = st.blockedBy != ""
 				continue

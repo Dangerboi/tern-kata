@@ -49,11 +49,12 @@ type refusedJob struct {
 	text               string
 }
 
-// observeProblem is why no job runs while kata's capabilities say the worker lacks the cron observe grant.
-const observeProblem = "the daemon owner limits who may report cron runs in this Project, and the worker's identity is not among them (kata's observe grant)"
+// observeProblem is why no job runs while kata's capabilities say the worker lacks the cron observe grant. kata says so too
+// for a token that cannot write and for a spoke Project that does not push.
+const observeProblem = "kata says the worker may not report cron runs in this Project (kata's observe grant): the daemon owner limits who may, or the worker's token cannot write, or the Project is a spoke that does not push"
 
 // observeFix is what `worker doctor` says to do about it.
-const observeFix = "Ask the daemon's owner to add the worker's identity to a team with the observe grant (`kata cron access show <project>`)."
+const observeFix = "Ask the daemon's owner for the observe grant (`kata cron access show <project>`), give the worker a token that can write, or enable push for a spoke Project."
 
 func policyKey(p *ExecutionPolicy) string {
 	if p == nil {
