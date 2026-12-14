@@ -25,8 +25,9 @@ pc_start() {
   printf 'tern-kata did not start in the new tab\n' >&2
   return 1
 }
-# Tern's close prompt: since Tern 0.9.12 its own dialog in the window, no longer a native one in `ctl system`.
-pc_dialog=".mdl-alert[role='dialog']"
+# Tern's close prompt: since Tern 0.9.12 its own dialog in the window, no longer a native one in `ctl system`. Tern 0.9.55's
+# dialog no longer matches [role='dialog'], so the class alone finds it.
+pc_dialog=".mdl-alert"
 pc_dialogs() { ctl tree "$pc_dialog" | jq '.count'; }
 # Presses Tern's close chord and prints the milliseconds until its prompt is up; the prompt stays open. It waits wait_limit seconds.
 # The close-prompt bound itself is the relative check against the reference, not this wait.
