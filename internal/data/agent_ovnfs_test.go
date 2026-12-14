@@ -583,6 +583,14 @@ func realOvnfs(t *testing.T) (mount string) {
 	}
 	t.Setenv("OVNFS_STATE", filepath.Join(root, "s"))
 	t.Setenv("OVNFS_MOUNT", mount)
+	// A process tree with no_new_privs set (an agent sandbox, some CI runners) cannot run the setuid fusermount3 that mounts for an
+	// unprivileged user: the daemon exits at once with "Operation not permitted". That is the host refusing, not the code failing.
+	if out, err := exec.Command("ovnfs", "ls", "--json").CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "mount failed: Operation not permitted") {
+			t.Skipf("this host refuses the FUSE mount for an unprivileged process (fusermount3: Operation not permitted; no_new_privs): %s", out)
+		}
+		t.Fatalf("ovnfs ls: %v\n%s", err, out)
+	}
 	t.Cleanup(func() {
 		if out, err := exec.Command("ovnfs", "stop").CombinedOutput(); err != nil {
 			t.Errorf("ovnfs stop: %v\n%s", err, out)
