@@ -401,6 +401,20 @@ func TestAJobSetAsideForAMissingObserveGrantCountsNoConditionSkips(t *testing.T)
 	}
 }
 
+// A job set aside for a cause admit does not refuse (a secret worker.toml does not list) keeps its condition gate.
+func TestAJobSetAsideForASecretStillCountsItsConditionSkips(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "daily", Prompt: "Do it.", Checkout: "repo", Trigger: interval(60), Catchup: "latest",
+		GraceSeconds: workertest.Seconds(3600), Conditions: map[string]any{"runs_per_day": 1}, Secrets: map[string]string{"TOKEN": "unlisted"}})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the job to be set aside", func() bool { return len(h.status(r).Aside) == 1 })
+	prev := h.fire(r, time.Time{})
+	h.fire(r, prev)
+	h.waitSkips(r, 1)
+	h.quiet(job, 1)
+}
+
 // withExecution makes the daemon's capabilities carry an execution policy, as a replica that is not enabled would.
 func (h *harness) withExecution(mode, member string) (restore func()) {
 	return h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {

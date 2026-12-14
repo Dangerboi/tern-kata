@@ -131,6 +131,12 @@ func (w *Worker) executionPolicy(ps *projectState) *ExecutionPolicy {
 	return ps.route.execution
 }
 
+func (w *Worker) observeDenied(ps *projectState) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return ps.route.execution != nil && ps.route.execution.ObserveDenied
+}
+
 func (w *Worker) routeFailing(ps *projectState) (retryAt time.Time, failing bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

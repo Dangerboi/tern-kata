@@ -206,7 +206,7 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 	// The route check above may have read a policy or grant the job listing has not yet set the job aside for: kata would
 	// refuse the run, so no per-run Issue is made for it.
 	if hold, why := w.admissionBlock(ps, j); why != "" {
-		if err := w.closeRefusedIssue(ctx, j, why); err != nil {
+		if err := w.closeRefusedIssue(ctx, j, why, false); err != nil {
 			return err
 		}
 		poke(ps.wake)
@@ -232,7 +232,7 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 		return w.preAdmissionHold(j, HoldAdmissionRejected, "kata holds a different observation of this run: "+err.Error())
 	case isExecutionNotEnabled(err):
 		msg := executionRefusal(err)
-		if err := w.closeRefusedIssue(ctx, j, msg); err != nil {
+		if err := w.closeRefusedIssue(ctx, j, msg, true); err != nil {
 			return err // tried again: the comment and the close are keyed
 		}
 		if isStaleDefinition(err) { // kata lacks this definition (yet): not a policy, so the job is not set aside
@@ -242,7 +242,7 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 		return w.preAdmissionHold(j, HoldExecutionNotEnabled, msg)
 	case isObserveDenied(err):
 		msg := err.Error() // apiError's words for the refusal, with kata's hint naming the grant
-		if err := w.closeRefusedIssue(ctx, j, msg); err != nil {
+		if err := w.closeRefusedIssue(ctx, j, msg, true); err != nil {
 			return err // tried again: the comment and the close are keyed
 		}
 		// kata's capabilities say so too: read them again and list the jobs again, which then sets every job aside

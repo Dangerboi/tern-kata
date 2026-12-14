@@ -321,8 +321,8 @@ func (k *Kata) Capabilities(ctx context.Context, projectID int64) (Capabilities,
 	b := r.JSON200
 	c := Capabilities{Features: b.EventFeatures, ProjectUID: b.ProjectUID, Controls: b.Controls, Execution: executionOf(b.Execution)}
 	if observeDenied(r.Body) {
-		if c.Execution == nil {
-			c.Execution = &ExecutionPolicy{Mode: "all"}
+		if c.Execution == nil { // no policy: Mode stays empty, which policyKey reads as none
+			c.Execution = &ExecutionPolicy{}
 		}
 		c.Execution.ObserveDenied = true
 	}

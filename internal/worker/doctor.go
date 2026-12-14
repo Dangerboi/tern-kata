@@ -252,7 +252,7 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 	default:
 		add("ok", subject, "the lease is free", "")
 	}
-	if e := caps.Execution; e != nil && e.Mode != "all" {
+	if e := caps.Execution; e != nil && e.Mode != "all" && e.Mode != "" {
 		add("note", subject, fmt.Sprintf("kata runs %s replicated cron jobs here (member %s)", e.Mode, e.MemberActor), "")
 	}
 	if text := projectPauseText(p.Name, caps.ProjectPause); text != "" {

@@ -420,7 +420,8 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	slices.SortFunc(reports, func(a, b report) int {
 		return cmp.Or(a.TriedAt.Compare(b.TriedAt), a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.name, b.name))
 	})
-	stopped := false
+	// while kata's capabilities say the worker may not report runs, nothing is sent: kata would refuse each report
+	stopped := w.observeDenied(ps)
 	for i := range reports {
 		r := &reports[i]
 		switch {

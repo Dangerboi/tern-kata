@@ -57,7 +57,7 @@ const observeProblem = "kata says the worker may not report cron runs in this Pr
 const observeFix = "Ask the daemon's owner for the observe grant (`kata cron access show <project>`), give the worker a token that can write, or enable push for a spoke Project."
 
 func policyKey(p *ExecutionPolicy) string {
-	if p == nil {
+	if p == nil || p.Mode == "" {
 		return ""
 	}
 	return p.Mode + "/" + p.MemberActor
@@ -84,12 +84,16 @@ func isObserveDenied(err error) bool {
 }
 
 // closeRefusedIssue comments on and closes the per-run Issue a refused run created, so it is not left open with nothing
-// to say; an existing Issue is not the run's to touch.
-func (w *Worker) closeRefusedIssue(ctx context.Context, j *Journal, why string) error {
+// to say; an existing Issue is not the run's to touch. byKata says kata refused the run, rather than the worker holding it
+// on what kata's capabilities say.
+func (w *Worker) closeRefusedIssue(ctx context.Context, j *Journal, why string, byKata bool) error {
 	if j.Issue == nil || j.Issue.Existing {
 		return nil
 	}
-	text := "The run did not start: kata refused it. " + why
+	text := "The run did not start: " + why
+	if byKata {
+		text = "The run did not start: kata refused it. " + why
+	}
 	// A refusal by kata is final: it is logged and the hold goes on. Only a transport failure is tried again.
 	for _, step := range []struct {
 		what string
