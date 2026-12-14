@@ -401,6 +401,45 @@ func TestAJobSetAsideForAMissingObserveGrantCountsNoConditionSkips(t *testing.T)
 	}
 }
 
+// A job whose workflow another member wrote, under `owned`, sends no report (kata refuses it): its gate counts no skips.
+func TestAJobWhoseWorkflowAnotherMemberWroteCountsNoConditionSkipsUnderOwned(t *testing.T) {
+	h := newHarness(t)
+	wf := h.kata.CreateWorkflow(t, h.proj, "pipeline", workertest.Step{Key: "build", Command: "true"})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "pipeline job", Workflow: wf.UID, Checkout: "repo", Trigger: interval(60),
+		Catchup: "latest", GraceSeconds: workertest.Seconds(3600), Conditions: map[string]any{"runs_per_day": 1}})
+	h.withExecution("owned", job.Author)
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 1)
+	prev := h.fire(r, time.Time{}) // the day's one run, while the workflow is still the member's
+	h.waitRuns(job, 1)
+
+	h.kata.Intercept(func(r *http.Request) bool {
+		return strings.Contains(r.URL.Path, "/cron/workflows/") && r.Method == http.MethodGet
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		rec := httptest.NewRecorder()
+		r.Header.Del("Accept-Encoding")
+		next.ServeHTTP(rec, r)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			h.t.Errorf("workflow: %v", err)
+		}
+		if wf, ok := body["workflow"].(map[string]any); ok {
+			wf["author"] = "someone-else"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	})
+	h.eventually("the job to be set aside", func() bool {
+		h.clock.Advance(time.Minute)
+		return len(h.status(r).Aside) == 1
+	})
+	h.fire(r, prev) // the gate would skip it, and kata would refuse that skip's report
+	h.quiet(job, 1)
+	if skips, _ := h.skipsOf(r); skips != 0 {
+		t.Fatalf("%d condition skips counted for a job kata refuses to hear of, want none", skips)
+	}
+}
+
 // A job set aside for a cause admit does not refuse (a secret worker.toml does not list) keeps its condition gate.
 func TestAJobSetAsideForASecretStillCountsItsConditionSkips(t *testing.T) {
 	h := newHarness(t)

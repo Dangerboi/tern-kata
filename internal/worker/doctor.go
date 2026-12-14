@@ -255,6 +255,9 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 	if e := caps.Execution; e != nil && e.Mode != "all" && e.Mode != "" {
 		add("note", subject, fmt.Sprintf("kata runs %s replicated cron jobs here (member %s)", e.Mode, e.MemberActor), "")
 	}
+	if e := caps.Execution; e != nil && e.ObserveDenied {
+		add("FAIL", subject, observeProblem, observeFix)
+	}
 	if text := projectPauseText(p.Name, caps.ProjectPause); text != "" {
 		add("warn", subject, text, "Resume it with `kata cron resume`.")
 	}
