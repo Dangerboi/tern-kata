@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -276,9 +277,10 @@ func (h *harness) reportObserve(observe bool) (restore func()) {
 
 func TestWhileKataReportsNoObserveGrantEveryJobIsSetAsideUntilTheGrantComes(t *testing.T) {
 	h := newHarness(t)
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
+	// Manual jobs: the clock advances below run no occurrence, so the run asked for at the end finds a free slot.
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it."})
 	issue := h.kata.Issue(t, h.proj, "Notified")
-	note := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "note", ExistingUID: issue.UID, Notify: &workertest.Notify{Recipient: "tester", Message: "look"}, Trigger: interval(60), Catchup: "all"})
+	note := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "note", ExistingUID: issue.UID, Notify: &workertest.Notify{Recipient: "tester", Message: "look"}})
 	grant := h.reportObserve(false)
 	r := h.start(worker.Hooks{})
 	h.admitting(r)
@@ -287,7 +289,7 @@ func TestWhileKataReportsNoObserveGrantEveryJobIsSetAsideUntilTheGrantComes(t *t
 		return len(aside) == 2 && strings.Contains(aside[0].Text, "observe grant") && strings.Contains(aside[1].Text, "observe grant")
 	})
 	// A job made while the grant is missing is set aside as well, and nothing runs, so no Issue is made for a run.
-	later := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "later", Prompt: "Later.", Trigger: interval(60), Catchup: "all"})
+	later := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "later", Prompt: "Later."})
 	h.eventually("the new job to be set aside too", func() bool {
 		h.clock.Advance(20 * time.Minute)
 		return len(h.status(r).Aside) == 3
@@ -377,20 +379,37 @@ func TestAReportKataRefusesForAMissingObserveGrantWaitsForTheGrant(t *testing.T)
 	})
 }
 
+// hourlyGated is an hourly job allowed one run a day, made at 01:00 UTC so its next occurrences fall on the same UTC day.
+func hourlyGated(h *harness, job workertest.Job) cronjob.Job {
+	h.t.Helper()
+	h.advanceTo(h.clock.Now().Truncate(24 * time.Hour).Add(49 * time.Hour))
+	job.Checkout, job.Trigger, job.Catchup = "repo", interval(3600), "latest"
+	job.GraceSeconds, job.Conditions = workertest.Seconds(3600), map[string]any{"runs_per_day": 1}
+	return h.kata.CreateJob(h.t, h.proj, job)
+}
+
+// untilSetAside advances the clock a minute at a time, never past the next hourly occurrence, until n jobs are set aside.
+func untilSetAside(h *harness, r *running, n int) {
+	h.t.Helper()
+	start := h.clock.Now()
+	h.eventually(fmt.Sprintf("%d jobs to be set aside", n), func() bool {
+		if h.clock.Now().Sub(start) < 50*time.Minute {
+			h.clock.Advance(time.Minute)
+		}
+		return len(h.status(r).Aside) == n
+	})
+}
+
 func TestAJobSetAsideForAMissingObserveGrantSendsNoConditionSkips(t *testing.T) {
 	h := newHarness(t)
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "daily", Prompt: "Do it.", Checkout: "repo", Trigger: interval(60), Catchup: "latest",
-		GraceSeconds: workertest.Seconds(3600), Conditions: map[string]any{"runs_per_day": 1}})
+	job := hourlyGated(h, workertest.Job{Name: "daily", Prompt: "Do it."})
 	r := h.start(worker.Hooks{})
 	h.scheduled(r, 1)
 	prev := h.fire(r, time.Time{}) // the day's one run
 	h.waitRuns(job, 1)
 
 	h.reportObserve(false)
-	h.eventually("the job to be set aside", func() bool {
-		h.clock.Advance(time.Second)
-		return len(h.status(r).Aside) == 1
-	})
+	untilSetAside(h, r, 1)
 	h.fire(r, prev) // the gate skips it, and kata would refuse that skip's report
 	h.waitSkips(r, 1)
 	h.quiet(job, 1)
@@ -403,8 +422,7 @@ func TestAJobSetAsideForAMissingObserveGrantSendsNoConditionSkips(t *testing.T) 
 func TestAJobWhoseWorkflowAnotherMemberWroteSendsNoConditionSkipsUnderOwned(t *testing.T) {
 	h := newHarness(t)
 	wf := h.kata.CreateWorkflow(t, h.proj, "pipeline", workertest.Step{Key: "build", Command: "true"})
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "pipeline job", Workflow: wf.UID, Checkout: "repo", Trigger: interval(60),
-		Catchup: "latest", GraceSeconds: workertest.Seconds(3600), Conditions: map[string]any{"runs_per_day": 1}})
+	job := hourlyGated(h, workertest.Job{Name: "pipeline job", Workflow: wf.UID})
 	h.withExecution("owned", job.Author)
 	r := h.start(worker.Hooks{})
 	h.scheduled(r, 1)
@@ -427,10 +445,7 @@ func TestAJobWhoseWorkflowAnotherMemberWroteSendsNoConditionSkipsUnderOwned(t *t
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)
 	})
-	h.eventually("the job to be set aside", func() bool {
-		h.clock.Advance(time.Minute)
-		return len(h.status(r).Aside) == 1
-	})
+	untilSetAside(h, r, 1)
 	h.fire(r, prev) // the gate skips it, and kata would refuse that skip's report
 	h.waitSkips(r, 1)
 	h.quiet(job, 1)
