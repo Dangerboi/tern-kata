@@ -4,17 +4,40 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Issues and Pages
+
+- An Issue closed as a duplicate or superseded names the Issue its close points at in its facts, as "Duplicate of" or "Superseded by" with that Issue's id and title; a click opens it. Needs kata v0.27 or newer.
+
 ### Changed
 
 #### Issues and Pages
 
 - An Issue's Children table lists its open children first and folds the closed ones behind an "N closed" row; enter or a click on that row lists them below it, and again folds them.
 
+#### Jobs and worker
+
+- While kata says the worker may not report cron runs in a Project (kata's `observe` grant), the worker sets every job of that Project aside, says why in `worker doctor`, and runs them again once kata reports the grant.
+  - A run kata refuses before the worker knows is held as "Not allowed to report runs", and its per-run Issue is closed.
+
 ### Fixed
 
 #### Install and update
 
 - A new tern-kata release gets a second "is available" toast at the next check that reads the release, an hour or more later, in case Tern dropped the first because an error, warning or button toast was up.
+
+#### Attachments
+
+- Files attached under kata v0.27, whose references carry the file's SHA-256, and files reached through another kata server, which name their origin, are listed in the Attachments tab again; the Pane skipped them.
+
+#### Jobs and worker
+
+- A cron job change, run or report kata refuses for a missing cron grant says that the daemon owner limits who may make it, followed by kata's hint naming the grant.
+
+#### Daemons and Federation
+
+- Linking Issues of Projects on different kata servers, or with a Project relayed from another server, says why kata refused the link instead of kata's raw error.
 
 ## [0.25.0] - 2026-12-12
 

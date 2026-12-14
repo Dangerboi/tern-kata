@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 	"uuid"
+
+	"github.com/oklog/ulid/v2"
 )
 
 // attachmentKeyPrefix starts the kata meta key of every Attachment: "attachment." + its id. The value is kata's reference to the
@@ -42,8 +44,9 @@ func validAttachmentName(name string) bool {
 }
 
 // attachmentRef reads one reference object, a meta value or the copy a close froze into its evidence: the Attachment it names
-// as id. ok is false for a value kata would not accept as a reference (no valid name, media type, size
-// or Docbank version UUID, or any member besides those four). A size is a float64 or, in a decoded event payload, a json.Number.
+// as id. ok is false for a value kata would not accept as a reference (no valid name, media type, size or Docbank version
+// UUID, an origin that is not a ULID, a sha256 that is not a lowercase hex digest, or any other member). A size is a float64
+// or, in a decoded event payload, a json.Number.
 func attachmentRef(id string, value any) (Attachment, bool) {
 	ref, isObject := value.(map[string]any)
 	if !isObject {
@@ -52,7 +55,20 @@ func attachmentRef(id string, value any) (Attachment, bool) {
 	name, nameOK := ref["name"].(string)
 	mediaType, typeOK := ref["media_type"].(string)
 	version, versionOK := ref["docbank_version"].(string)
-	if len(ref) != 4 {
+	members := 4
+	if origin, ok := ref["origin"]; ok {
+		if s, isString := origin.(string); !isString || !validULID(s) {
+			return Attachment{}, false
+		}
+		members++
+	}
+	if sum, ok := ref["sha256"]; ok {
+		if s, isString := sum.(string); !isString || !validSHA256(s) {
+			return Attachment{}, false
+		}
+		members++
+	}
+	if len(ref) != members {
 		return Attachment{}, false
 	}
 	var size float64
@@ -69,6 +85,17 @@ func attachmentRef(id string, value any) (Attachment, bool) {
 		return Attachment{ID: id, Name: name, MediaType: mediaType, Version: version, Size: int64(size)}, true
 	}
 	return Attachment{}, false
+}
+
+// validULID is kata's check on an attachment's origin: a full ULID, strictly parsed.
+func validULID(s string) bool {
+	_, err := ulid.ParseStrict(s)
+	return err == nil
+}
+
+// validSHA256 is kata's check on an attachment's sha256 (kata v0.27): 64 lowercase hex digits.
+func validSHA256(s string) bool {
+	return len(s) == 64 && !strings.ContainsFunc(s, func(r rune) bool { return (r < '0' || r > '9') && (r < 'a' || r > 'f') })
 }
 
 // validDocbankVersion is kata's check on docbank_version: a UUID, and not the nil one.

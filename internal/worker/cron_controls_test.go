@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -243,6 +244,238 @@ func TestKatasExecutionRefusalHoldsTheRunBeforeAdmissionAndSetsTheJobAside(t *te
 	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); resp.OK {
 		t.Fatalf("a job kata refused was run: %+v", resp)
 	}
+}
+
+// refuseObserve makes kata refuse every run observation for a missing observe grant, as a daemon whose owner limited the
+// grant to other teams does.
+func refuseObserve(h *harness) (restore func()) {
+	return h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "error": map[string]any{
+			"code": "cron_permission_denied", "message": "cron permission denied",
+			"hint": "ask the daemon owner to add you to a team with the observe grant (kata cron access show <project>)",
+		}})
+	})
+}
+
+// reportObserve makes kata's capabilities report the worker's observe grant as observe.
+func (h *harness) reportObserve(observe bool) (restore func()) {
+	return h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		rec := httptest.NewRecorder()
+		r.Header.Del("Accept-Encoding")
+		next.ServeHTTP(rec, r)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			h.t.Errorf("capabilities: %v", err)
+		}
+		body["access"] = map[string]any{"define": true, "observe": observe}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	})
+}
+
+func TestWhileKataReportsNoObserveGrantEveryJobIsSetAsideUntilTheGrantComes(t *testing.T) {
+	h := newHarness(t)
+	// Manual jobs: the clock advances below run no occurrence, so the run asked for at the end finds a free slot.
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it."})
+	issue := h.kata.Issue(t, h.proj, "Notified")
+	note := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "note", ExistingUID: issue.UID, Notify: &workertest.Notify{Recipient: "tester", Message: "look"}})
+	grant := h.reportObserve(false)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("both jobs to be set aside", func() bool {
+		aside := h.status(r).Aside
+		return len(aside) == 2 && strings.Contains(aside[0].Text, "observe grant") && strings.Contains(aside[1].Text, "observe grant")
+	})
+	// A job made while the grant is missing is set aside as well, and nothing runs, so no Issue is made for a run.
+	later := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "later", Prompt: "Later."})
+	h.eventually("the new job to be set aside too", func() bool {
+		h.clock.Advance(20 * time.Minute)
+		return len(h.status(r).Aside) == 3
+	})
+	for _, j := range []cronjob.Job{job, note, later} {
+		h.quiet(j, 0)
+		if resp := h.ask(worker.Request{Op: "run", Job: j.UID}); resp.OK || !strings.Contains(resp.Error, "observe grant") {
+			t.Fatalf("run of %s without the grant: %+v", j.Name, resp)
+		}
+	}
+
+	grant()
+	h.eventually("the jobs to be set aside no more", func() bool {
+		h.clock.Advance(20 * time.Minute)
+		return len(h.status(r).Aside) == 0
+	})
+	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); !resp.OK {
+		t.Fatalf("run once the grant came: %+v", resp)
+	}
+}
+
+// observeHeld waits for the one run held for a missing observe grant and returns its status.
+func observeHeld(h *harness, r *running) worker.RunStatus {
+	h.t.Helper()
+	var held worker.RunStatus
+	h.eventually("the run to be held", func() bool {
+		for _, s := range r.w.Status().Runs {
+			if s.Held && s.Hold == worker.HoldObserveDenied {
+				held = s
+				return true
+			}
+		}
+		return false
+	})
+	return held
+}
+
+func TestARunKataRefusesForAMissingObserveGrantIsHeldAndTheJobsAreSetAsideOnceKataSaysSo(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 1)
+	// kata refuses the next run while its capabilities, read moments ago, still report the grant.
+	refuseObserve(h)
+	h.fire(r, time.Time{})
+	held := observeHeld(h, r)
+	if rs, _ := h.runStatus(r, held.UID); !strings.Contains(rs.Detail, "limits who may") || !strings.Contains(rs.Detail, "observe grant (kata cron access") || rs.Resumable {
+		t.Fatalf("held run %+v, want the worker's words, kata's hint naming the grant and no resume", rs)
+	}
+	h.reportObserve(false)
+	h.eventually("the job to be set aside", func() bool {
+		h.clock.Advance(20 * time.Minute)
+		aside := h.status(r).Aside
+		return len(aside) == 1 && aside[0].UID == job.UID && strings.Contains(aside[0].Text, "observe grant")
+	})
+}
+
+func TestARunWhoseRouteCheckReadsTheGrantGoneMakesNoIssue(t *testing.T) {
+	h := newHarness(t)
+	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 1)
+	// The grant goes after the last job listing: the admission's own route check reads it before any Issue is made.
+	h.reportObserve(false)
+	h.clock.Advance(10 * time.Second) // past the reuse of the last route check
+	h.fire(r, time.Time{})
+	if held := observeHeld(h, r); held.Issue != "" || !strings.Contains(held.Detail, "observe grant") {
+		t.Fatalf("held run %+v, want no per-run Issue and the grant named", held)
+	}
+}
+
+func TestAReportKataRefusesForAMissingObserveGrantWaitsForTheGrant(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Review.", Profile: "missing"})
+	grant := refuseObserve(h)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the unsupported report to wait", func() bool {
+		h.clock.Advance(time.Minute)
+		p := h.status(r)
+		return p.ReportsPending == 1 && len(p.ReportsRefused) == 0
+	})
+	grant()
+	h.eventually("the report to reach kata once the grant came", func() bool {
+		h.clock.Advance(time.Minute)
+		return len(h.jobReports(job)) == 1
+	})
+}
+
+// hourlyGated is an hourly job allowed one run a day, made at 01:00 UTC so its next occurrences fall on the same UTC day.
+func hourlyGated(h *harness, job workertest.Job) cronjob.Job {
+	h.t.Helper()
+	h.advanceTo(h.clock.Now().Truncate(24 * time.Hour).Add(49 * time.Hour))
+	job.Checkout, job.Trigger, job.Catchup = "repo", interval(3600), "latest"
+	job.GraceSeconds, job.Conditions = workertest.Seconds(3600), map[string]any{"runs_per_day": 1}
+	return h.kata.CreateJob(h.t, h.proj, job)
+}
+
+// untilSetAside advances the clock a minute at a time, never past the next hourly occurrence, until n jobs are set aside.
+func untilSetAside(h *harness, r *running, n int) {
+	h.t.Helper()
+	start := h.clock.Now()
+	h.eventually(fmt.Sprintf("%d jobs to be set aside", n), func() bool {
+		if h.clock.Now().Sub(start) < 50*time.Minute {
+			h.clock.Advance(time.Minute)
+		}
+		return len(h.status(r).Aside) == n
+	})
+}
+
+func TestAJobSetAsideForAMissingObserveGrantSendsNoConditionSkips(t *testing.T) {
+	h := newHarness(t)
+	job := hourlyGated(h, workertest.Job{Name: "daily", Prompt: "Do it."})
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 1)
+	prev := h.fire(r, time.Time{}) // the day's one run
+	h.waitRuns(job, 1)
+
+	h.reportObserve(false)
+	untilSetAside(h, r, 1)
+	h.fire(r, prev) // the gate skips it, and kata would refuse that skip's report
+	h.waitSkips(r, 1)
+	h.quiet(job, 1)
+	if s := h.status(r); s.ReportsPending != 0 || len(s.ReportsRefused) != 0 {
+		t.Fatalf("reports pending %d, refused %v, want none", s.ReportsPending, s.ReportsRefused)
+	}
+}
+
+// A job whose workflow another member wrote, under `owned`, sends no report (kata refuses it): not its condition skips either.
+func TestAJobWhoseWorkflowAnotherMemberWroteSendsNoConditionSkipsUnderOwned(t *testing.T) {
+	h := newHarness(t)
+	wf := h.kata.CreateWorkflow(t, h.proj, "pipeline", workertest.Step{Key: "build", Command: "true"})
+	job := hourlyGated(h, workertest.Job{Name: "pipeline job", Workflow: wf.UID})
+	h.withExecution("owned", job.Author)
+	r := h.start(worker.Hooks{})
+	h.scheduled(r, 1)
+	prev := h.fire(r, time.Time{}) // the day's one run, while the workflow is still the member's
+	h.waitRuns(job, 1)
+
+	h.kata.Intercept(func(r *http.Request) bool {
+		return strings.Contains(r.URL.Path, "/cron/workflows/") && r.Method == http.MethodGet
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		rec := httptest.NewRecorder()
+		r.Header.Del("Accept-Encoding")
+		next.ServeHTTP(rec, r)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			h.t.Errorf("workflow: %v", err)
+		}
+		if wf, ok := body["workflow"].(map[string]any); ok {
+			wf["author"] = "someone-else"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	})
+	untilSetAside(h, r, 1)
+	h.fire(r, prev) // the gate skips it, and kata would refuse that skip's report
+	h.waitSkips(r, 1)
+	h.quiet(job, 1)
+	h.clock.Advance(time.Minute) // a delivery pass
+	time.Sleep(300 * time.Millisecond)
+	if skipped := conditionSkips(h.jobReports(job)); len(skipped) != 0 {
+		t.Fatalf("kata got %d skipped reports of a job it refuses to hear of, want none", len(skipped))
+	}
+	if s := h.status(r); s.ReportsPending != 0 {
+		t.Fatalf("%d reports pending, want none", s.ReportsPending)
+	}
+}
+
+// A job set aside for a cause kata does not refuse reports for (a secret worker.toml does not list) keeps its condition
+// gate, and its skips reach kata.
+func TestAJobSetAsideForASecretStillReportsItsConditionSkips(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "daily", Prompt: "Do it.", Checkout: "repo", Trigger: interval(60), Catchup: "latest",
+		GraceSeconds: workertest.Seconds(3600), Conditions: map[string]any{"runs_per_day": 1}, Secrets: map[string]string{"TOKEN": "unlisted"}})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the job to be set aside", func() bool { return len(h.status(r).Aside) == 1 })
+	prev := h.fire(r, time.Time{})
+	h.fire(r, prev)
+	h.waitSkips(r, 1)
+	h.quiet(job, 1)
+	h.eventually("the skip to reach kata", func() bool {
+		h.clock.Advance(time.Minute)
+		return len(conditionSkips(h.jobReports(job))) == 1
+	})
 }
 
 // withExecution makes the daemon's capabilities carry an execution policy, as a replica that is not enabled would.

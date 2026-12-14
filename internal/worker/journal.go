@@ -39,16 +39,21 @@ const (
 const (
 	HoldAdmissionRejected = "admission_rejected"
 	HoldCreateRejected    = "create_rejected"
-	// HoldExecutionNotEnabled: kata refused the run with `cron_execution_not_enabled` (403): this daemon does not
-	// execute the job for this member. Held before admission; the job is set aside until the policy or definition changes.
+	// HoldExecutionNotEnabled: this daemon does not execute the job for this member, as kata's `cron_execution_not_enabled`
+	// (403) or the execution policy its capabilities report says. Held before admission; the job is set aside until the
+	// policy or definition changes.
 	HoldExecutionNotEnabled = "execution_not_enabled"
-	HoldSecretUnavailable   = "secret_unavailable"
-	HoldLaunchUnproven      = "launch_unproven"
-	HoldInterrupted         = "interrupted"
-	HoldNoReceipt           = "no_receipt"
-	HoldGroupUnproven       = "group_unproven"
-	HoldInvalidPrompt       = "invalid_prompt"
-	HoldExecutionError      = "execution_error"
+	// HoldObserveDenied: kata may not take the worker's report of the run, as its `cron_permission_denied` or its
+	// capabilities' observe grant says (the daemon owner limits who may, a token that cannot write, a spoke that does
+	// not push). Held before admission; while the capabilities report the grant missing, every job of the Project is set aside.
+	HoldObserveDenied     = "cron_permission_denied"
+	HoldSecretUnavailable = "secret_unavailable"
+	HoldLaunchUnproven    = "launch_unproven"
+	HoldInterrupted       = "interrupted"
+	HoldNoReceipt         = "no_receipt"
+	HoldGroupUnproven     = "group_unproven"
+	HoldInvalidPrompt     = "invalid_prompt"
+	HoldExecutionError    = "execution_error"
 	// HoldAgentLogin and HoldAgentQuota: omp ended a turn with a provider failure that a retry cannot fix until the
 	// user logs in again (401, 403) or the usage limit resets (429). Resume continues the session afterwards.
 	HoldAgentLogin = "agent_login"

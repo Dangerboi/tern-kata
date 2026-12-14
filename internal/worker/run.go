@@ -203,6 +203,15 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 	if !state.Held || state.Generation != j.Generation {
 		return w.preAdmissionHold(j, HoldAdmissionRejected, fmt.Sprintf("the Project's lease is no longer held at generation %d (%s)", j.Generation, state.Why()))
 	}
+	// The route check above may have read a policy or grant the job listing has not yet set the job aside for: kata would
+	// refuse the run, so no per-run Issue is made for it.
+	if hold, why := w.admissionBlock(ps, j); why != "" {
+		if err := w.closeRefusedIssue(ctx, j, why, false); err != nil {
+			return err
+		}
+		poke(ps.wake)
+		return w.preAdmissionHold(j, hold, why)
+	}
 	if j.Issue == nil {
 		issue, err := w.resolveIssue(ctx, j)
 		if err != nil {
@@ -223,7 +232,7 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 		return w.preAdmissionHold(j, HoldAdmissionRejected, "kata holds a different observation of this run: "+err.Error())
 	case isExecutionNotEnabled(err):
 		msg := executionRefusal(err)
-		if err := w.closeRefusedIssue(ctx, j, msg); err != nil {
+		if err := w.closeRefusedIssue(ctx, j, msg, true); err != nil {
 			return err // tried again: the comment and the close are keyed
 		}
 		if isStaleDefinition(err) { // kata lacks this definition (yet): not a policy, so the job is not set aside
@@ -231,11 +240,40 @@ func (w *Worker) admit(ctx context.Context, ps *projectState, j *Journal) error 
 		}
 		w.refuseJob(ps, j.JobUID, j.DefinitionEventUID, msg)
 		return w.preAdmissionHold(j, HoldExecutionNotEnabled, msg)
+	case isObserveDenied(err):
+		msg := err.Error() // apiError's words for the refusal, with kata's hint naming the grant
+		if err := w.closeRefusedIssue(ctx, j, msg, true); err != nil {
+			return err // tried again: the comment and the close are keyed
+		}
+		// kata's capabilities say so too: read them again and list the jobs again, which then sets every job aside
+		_ = w.checkRoute(ctx, ps, true)
+		poke(ps.wake)
+		return w.preAdmissionHold(j, HoldObserveDenied, msg)
 	case err != nil:
 		return err
 	}
 	_, err = w.store.Update(j.RunUID, "admitted", func(j *Journal) error { return j.admit(run.Revision, obs.Message) })
 	return err
+}
+
+// admissionBlock is the hold and the reason when the daemon's execution policy or the worker's missing observe grant, as the
+// last route check read them, keeps the run's job from running; empty when nothing does or the job is no longer listed.
+func (w *Worker) admissionBlock(ps *projectState, j *Journal) (hold, why string) {
+	w.mu.Lock()
+	job, listed := ps.jobs[j.JobUID]
+	policy := ps.route.execution
+	w.mu.Unlock()
+	if !listed {
+		return "", ""
+	}
+	switch why := executionProblem(policy, job, nil); why {
+	case "":
+		return "", ""
+	case observeProblem:
+		return HoldObserveDenied, why
+	default:
+		return HoldExecutionNotEnabled, why
+	}
 }
 
 func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message string, revision int64) Observation {

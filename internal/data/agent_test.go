@@ -1763,7 +1763,12 @@ func catalogHome(t *testing.T, config string) string {
 
 func tokenFile(t *testing.T, text string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "token")
+	dir := t.TempDir()
+	// kata v0.27 also refuses a token file whose folder others may write, as t.TempDir's is under a 002 umask
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "token")
 	f, err := safefileio.CreatePrivateFile(path) // private as kata checks it on every OS: 0600 on Unix, a current-user-only ACL on Windows
 	if err != nil {
 		t.Fatal(err)

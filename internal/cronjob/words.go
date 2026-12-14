@@ -38,6 +38,8 @@ func HoldWords(code string) string {
 		return "Invalid inputs"
 	case "execution_not_enabled":
 		return "Not allowed to run here"
+	case "cron_permission_denied":
+		return "Not allowed to report runs"
 	case "secret_unavailable":
 		return "Secret unavailable"
 	case "occupant_changed":

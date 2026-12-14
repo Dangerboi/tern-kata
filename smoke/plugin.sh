@@ -550,8 +550,8 @@ ctl --file "$tmp/install.ctl"
 ctl ready
 tree_has 'Linux or macOS'
 ctl key Enter
-ctl state >"$tmp/install-state.json"
-jq -e '.tabs[0].panes == 2' "$tmp/install-state.json" >/dev/null
+# Under Tern 0.9.55 the Pane may open only after this key returns: wait for it.
+expect_panes 2
 # The Pane waits for Enter after the script, then closes.
 ctl expect Press
 ctl key Enter

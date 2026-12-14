@@ -107,6 +107,14 @@ func statusText(issue *model.Issue) string {
 	return issue.Status
 }
 
+// successorKey names the Issue a close points at by the close's reason: a duplicate's original, a superseded Issue's replacement.
+func successorKey(reason string) string {
+	if reason == string(model.ReasonDuplicate) {
+		return "Duplicate of"
+	}
+	return "Superseded by"
+}
+
 // activityTabs draws the tab row: each tab is its name and a muted count, with no brackets or parentheses. The active tab is
 // accent and strong and carries ActiveTabRole, which underlines it, so it is not told by colour alone. A zero count is not drawn.
 // Below FoldedLegendCols the tabs never wrap or shrink, so the four fit a phone's width without a word broken.
@@ -383,6 +391,10 @@ func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
 	}
 	if link, ok := m.DetailParent(); ok {
 		right = append(right, fact("Parent", referenceText("v", link.ReferenceUID, link.Ref, link.RefTitle, refCard(m, rowFacts(link), now))))
+	}
+	if s := m.DetailAuthority().Successor; s != nil && issue.ClosedReason != nil {
+		facts := refFacts{UID: s.UID, Qualified: s.QualifiedID, Status: s.Status}
+		right = append(right, fact(successorKey(*issue.ClosedReason), referenceText("v", s.UID, relativeRef(m, s.QualifiedID), s.Title, refCard(m, facts, now))))
 	}
 	if counts := m.DetailChildCounts(); counts.Total > 0 {
 		right = append(right, fact("Children", text(fmt.Sprintf("%d of %d open", counts.Open, counts.Total))))

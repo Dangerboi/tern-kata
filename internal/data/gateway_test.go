@@ -538,7 +538,21 @@ func TestGatewayClosesWithEveryReason(t *testing.T) {
 			if closed := as[model.CloseResultMsg](t, run(t, gateway, tt.cmd)); closed.UID != uid || closed.Err != nil {
 				t.Fatalf("close %+v", closed)
 			}
-			got := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected.Issue
+			detail := as[model.DetailLoaded](t, run(t, gateway, model.LoadDetail{Workspace: workspace, UID: uid})).Selected
+			got := detail.Issue
+			// a live refresh replaces the shown detail with the snapshot's, which must name the successor too
+			view, history := "project", true
+			refreshed := as[model.SnapshotLoaded](t, run(t, gateway, model.ReadSnapshot{Workspace: workspace, Request: 1,
+				Query: model.SnapshotQuery{View: &view, ProjectUID: &demo.UID, SelectedIssueUID: &uid, IncludeHistory: &history}})).Selected
+			for name, d := range map[string]*model.IssueDetailData{"opened": detail, "refreshed": refreshed} {
+				if names := tt.cmd.Reason == model.ReasonDuplicate || tt.cmd.Reason == model.ReasonSuperseded; names {
+					if s := d.Successor; s == nil || s.UID != target || s.Title != "Target" || s.Status != "open" || s.QualifiedID == "" {
+						t.Fatalf("%s successor %+v, want the open Issue Target", name, s)
+					}
+				} else if d.Successor != nil {
+					t.Fatalf("%s successor %+v for a %s close, want none", name, d.Successor, tt.name)
+				}
+			}
 			stored := closePayload(t, gateway, workspace, uid)
 			wantReason := string(tt.cmd.Reason)
 			if tt.cmd.Quick {

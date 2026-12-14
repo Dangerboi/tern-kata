@@ -150,6 +150,9 @@ func apiError(err error) error {
 		status = int(envelope.Status)
 	}
 	text := envelope.ErrorData.Message
+	if envelope.ErrorData.Code == "cron_permission_denied" { // any run report or job write; kata's hint names the grant
+		text = "the daemon owner limits who may change cron jobs or report their runs in this Project, and the worker's identity is not among them"
+	}
 	if hint := envelope.ErrorData.Hint; hint != nil && *hint != "" {
 		text += " (" + *hint + ")"
 	}
@@ -253,11 +256,14 @@ func (k *Kata) PatchProjectMetadata(ctx context.Context, id, revision int64, act
 }
 
 // ExecutionPolicy is what the daemon lets this member execute of a replicated Project's cron jobs (kata's
-// `cron_execution_not_enabled`): Mode is "all", "none" or "owned" (only jobs created by MemberActor).
+// `cron_execution_not_enabled`): Mode is "all", "none" or "owned" (only jobs created by MemberActor). ObserveDenied is set
+// when kata's capabilities say the worker's identity lacks the cron observe grant (kata v0.27), so kata would refuse every
+// run it reports (`cron_permission_denied`); a daemon that reports no grants leaves it unset.
 type ExecutionPolicy struct {
-	Mode        string
-	MemberActor string
-	Replica     bool
+	Mode          string
+	MemberActor   string
+	Replica       bool
+	ObserveDenied bool
 }
 
 // ProjectPause is a Project's cron pause in kata. Invalid is set when kata holds a pause it cannot read.
@@ -287,6 +293,17 @@ func projectPauseOf(reason string, by *string, at *time.Time, invalid *bool) *Pr
 	return p
 }
 
+// observeDenied reads kata's cron grants from the capabilities body (API 0.128.0). The generated type reads an absent
+// `access`, as an older daemon sends, as no grants, so the body is read again to tell the two apart.
+func observeDenied(body []byte) bool {
+	var raw struct {
+		Access *struct {
+			Observe bool `json:"observe"`
+		} `json:"access"`
+	}
+	return json.Unmarshal(body, &raw) == nil && raw.Access != nil && !raw.Access.Observe
+}
+
 func executionOf(e *g.CronExecutionPolicy) *ExecutionPolicy {
 	if e == nil {
 		return nil
@@ -303,6 +320,12 @@ func (k *Kata) Capabilities(ctx context.Context, projectID int64) (Capabilities,
 	}
 	b := r.JSON200
 	c := Capabilities{Features: b.EventFeatures, ProjectUID: b.ProjectUID, Controls: b.Controls, Execution: executionOf(b.Execution)}
+	if observeDenied(r.Body) {
+		if c.Execution == nil { // no policy: Mode stays empty, which policyKey reads as none
+			c.Execution = &ExecutionPolicy{}
+		}
+		c.Execution.ObserveDenied = true
+	}
 	if p := b.ProjectPause; p != nil {
 		c.ProjectPause = projectPauseOf(p.Reason, p.PausedBy, p.PausedAt, p.Invalid)
 	}

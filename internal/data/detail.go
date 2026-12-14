@@ -29,14 +29,61 @@ func (c *Client) ReadDetail(ctx context.Context, uid string) (model.DetailLoaded
 	return model.DetailLoaded{UID: uid, Selected: detail}, nil
 }
 
-// ReadDetailWithLinkTitles is ReadDetail for a read that shows the detail: opening an Issue. The Links carry the titles of their ends.
+// ReadDetailWithLinkTitles is ReadDetail for a read that shows the detail: opening an Issue. The Links carry the titles of their
+// ends, and a duplicate or superseded Issue the Issue that replaces it.
 func (c *Client) ReadDetailWithLinkTitles(ctx context.Context, uid string) (model.DetailLoaded, error) {
 	loaded, err := c.ReadDetail(ctx, uid)
 	if err != nil {
 		return loaded, err
 	}
-	c.linkTitles(ctx, loaded.Selected)
+	c.detailReferences(ctx, loaded.Selected)
 	return loaded, nil
+}
+
+// detailReferences gives a detail that is shown what the snapshot leaves out: its Links' titles and its close's successor, read at once.
+func (c *Client) detailReferences(ctx context.Context, d *model.IssueDetailData) {
+	var wg sync.WaitGroup
+	wg.Go(func() { c.closeSuccessor(ctx, d) })
+	c.linkTitles(ctx, d)
+	wg.Wait()
+}
+
+type cachedSuccessor struct {
+	successor *model.Successor
+	at        time.Time
+}
+
+// closeSuccessor gives a duplicate or superseded Issue the Issue its close names. The UI snapshot does not carry it, so it is
+// kata's issue read, cached by the closed Issue's revision for linkTitleTTL (a reopen and a new close change the revision; the
+// successor's title may change meanwhile). A read that fails leaves the successor as the cache had it.
+func (c *Client) closeSuccessor(ctx context.Context, d *model.IssueDetailData) {
+	if d == nil || d.Issue == nil || d.Issue.Status != "closed" || d.Issue.ClosedReason == nil {
+		return
+	}
+	if reason := *d.Issue.ClosedReason; reason != string(model.ReasonDuplicate) && reason != string(model.ReasonSuperseded) {
+		return
+	}
+	key := fmt.Sprintf("%s@%d", d.Issue.UID, d.Issue.Revision)
+	v, ok := c.successors.Load(key)
+	if ok {
+		cached := v.(cachedSuccessor)
+		d.Successor = cached.successor
+		if time.Since(cached.at) < linkTitleTTL {
+			return
+		}
+	}
+	budget, cancel := context.WithTimeout(ctx, linkTitleBudget)
+	defer cancel()
+	r, err := c.ShowIssueByUIDWithResponse(budget, &g.ShowIssueByUIDRequestOptions{PathParams: &g.ShowIssueByUIDPath{UID: d.Issue.UID}})
+	if err != nil || r.JSON200 == nil {
+		return
+	}
+	var successor *model.Successor
+	if s := r.JSON200.Issue.Successor; s != nil {
+		successor = &model.Successor{RelationshipRef: model.RelationshipRef{UID: s.UID, QualifiedID: s.QualifiedID, Status: s.Status}, Title: s.Title}
+	}
+	c.successors.Store(key, cachedSuccessor{successor: successor, at: time.Now()})
+	d.Successor = successor
 }
 
 // linkTitleTTL is how long a title read for a Link's far end is trusted before it is read again. A title that cannot be read again

@@ -252,8 +252,11 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 	default:
 		add("ok", subject, "the lease is free", "")
 	}
-	if e := caps.Execution; e != nil && e.Mode != "all" {
+	if e := caps.Execution; e != nil && e.Mode != "all" && e.Mode != "" {
 		add("note", subject, fmt.Sprintf("kata runs %s replicated cron jobs here (member %s)", e.Mode, e.MemberActor), "")
+	}
+	if e := caps.Execution; e != nil && e.ObserveDenied {
+		add("FAIL", subject, observeProblem, observeFix)
 	}
 	if text := projectPauseText(p.Name, caps.ProjectPause); text != "" {
 		add("warn", subject, text, "Resume it with `kata cron resume`.")
@@ -262,11 +265,14 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 		aside, warnings, _ := definitionNotes(ctx, o.Kata, cfg, pc, p.ID, list.Jobs, o.Clock.Now(), caps.Execution)
 		aside = withCutoffNotes(list.Jobs, list.Passovers, aside)
 		for _, n := range aside {
+			if n.Text == observeProblem {
+				continue // the Project's own line above says it once
+			}
 			fix := "Edit the job, or worker.toml, so the worker can run it."
 			if n.Fix != "" {
 				fix = n.Fix
 			}
-			if n.Policy {
+			if n.Policy && n.Fix == "" {
 				fix = "Ask the daemon's owner to set [cron].replica_execute or [[cron.project]] execute, or run the job on the hub."
 			}
 			add("FAIL", subject, fmt.Sprintf("job %q is set aside: %s", n.Name, n.Text), fix)

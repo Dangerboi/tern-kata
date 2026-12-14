@@ -27,12 +27,14 @@ type JobNote struct {
 	// Upgrade is set when the job is set aside only for a secret its Project does not list or a command step its
 	// Project does not allow, which `worker upgrade` can add.
 	Upgrade bool
-	// NoReport is set for a job set aside because of the daemon's execution policy: kata would refuse an unsupported
-	// report for it with the same 403, so none is sent.
+	// NoReport is set for a job set aside for a Policy cause, whose unsupported report kata would refuse too, and for an
+	// unreadable discard cutoff: no unsupported report is sent for it.
 	NoReport bool
 	// Unread is set when the job is set aside only because kata or the network did not give its workflow, which may pass.
 	Unread bool
-	// Policy is set when the cause is the daemon's execution policy or kata's refusal under it.
+	// Policy is set when the cause is the daemon's execution policy, the worker's missing observe grant, or kata's
+	// `cron_execution_not_enabled` refusal: kata would refuse new reports of the job, so neither its unsupported report nor
+	// its condition skips are sent.
 	Policy bool
 	// Fix is what to do about it when that is not the usual edit of the job or worker.toml.
 	Fix string
@@ -49,8 +51,15 @@ type refusedJob struct {
 	text               string
 }
 
+// observeProblem is why no job runs while kata's capabilities say the worker lacks the cron observe grant. kata says so too
+// for a token that cannot write and for a spoke Project that does not push.
+const observeProblem = "kata says the worker may not report cron runs in this Project (kata's observe grant): the daemon owner limits who may, or the worker's token cannot write, or the Project is a spoke that does not push"
+
+// observeFix is what `worker doctor` says to do about it.
+const observeFix = "Ask the daemon's owner for the observe grant (`kata cron access show <project>`), give the worker a token that can write, or enable push for a spoke Project."
+
 func policyKey(p *ExecutionPolicy) string {
-	if p == nil {
+	if p == nil || p.Mode == "" {
 		return ""
 	}
 	return p.Mode + "/" + p.MemberActor
@@ -69,13 +78,35 @@ func isStaleDefinition(err error) bool {
 	return ok && (strings.Contains(e.Message, "definition was not found on this daemon") || strings.Contains(e.Message, "definition revision is outdated on this daemon"))
 }
 
+// isObserveDenied reports kata's refusal of a run observation because the daemon owner limited the cron observe grant
+// (kata API 0.128.0) to teams the worker's identity is not in.
+func isObserveDenied(err error) bool {
+	e, ok := errors.AsType[*APIError](err)
+	return ok && e.Code == "cron_permission_denied"
+}
+
+// sendsNoReport is whether kata would refuse new reports of the job: a Policy note of the last job listing, or the
+// execution policy or missing observe grant the last route check read, which the listing may not show yet.
+func (w *Worker) sendsNoReport(ps *projectState, jobUID string) bool {
+	w.mu.Lock()
+	job, listed := ps.jobs[jobUID]
+	policy := slices.ContainsFunc(ps.aside, func(n JobNote) bool { return n.UID == jobUID && n.Policy })
+	exec := ps.route.execution
+	w.mu.Unlock()
+	return policy || listed && executionProblem(exec, job, nil) != ""
+}
+
 // closeRefusedIssue comments on and closes the per-run Issue a refused run created, so it is not left open with nothing
-// to say; an existing Issue is not the run's to touch.
-func (w *Worker) closeRefusedIssue(ctx context.Context, j *Journal, why string) error {
+// to say; an existing Issue is not the run's to touch. byKata says kata refused the run, rather than the worker holding it
+// on what kata's capabilities say.
+func (w *Worker) closeRefusedIssue(ctx context.Context, j *Journal, why string, byKata bool) error {
 	if j.Issue == nil || j.Issue.Existing {
 		return nil
 	}
-	text := "The run did not start: kata refused it. " + why
+	text := "The run did not start: " + why
+	if byKata {
+		text = "The run did not start: kata refused it. " + why
+	}
 	// A refusal by kata is final: it is logged and the hold goes on. Only a transport failure is tried again.
 	for _, step := range []struct {
 		what string
@@ -175,7 +206,13 @@ func (w *Worker) executionBlock(ps *projectState, job cronjob.Job) string {
 // Like kata, it exempts a notify job (its definition here is the current one) and, under `owned`, also checks the author
 // of the workflow the job runs, when wf is known.
 func executionProblem(p *ExecutionPolicy, job cronjob.Job, wf *Workflow) string {
-	if p == nil || job.Definition.Action.Kind == cronjob.ActionNotify {
+	if p == nil {
+		return ""
+	}
+	if p.ObserveDenied { // a notify run is reported too
+		return observeProblem
+	}
+	if job.Definition.Action.Kind == cronjob.ActionNotify {
 		return ""
 	}
 	switch {
@@ -222,6 +259,9 @@ func definitionNotes(ctx context.Context, k *Kata, cfg Config, pc ProjectConfig,
 			note.Text, note.Upgrade, note.Unread = why, upgrade, passing
 			note.Policy = executionProblem(exec, job, wf) == why
 			note.NoReport = note.Policy
+			if why == observeProblem {
+				note.Fix = observeFix
+			}
 			aside = append(aside, note)
 			if schedulable(job) && !note.NoReport && (wfErr == nil || errors.Is(wfErr, ErrNotFound)) {
 				u := unsupportedJob{job: job, why: why, code: unsupportedCode(wf)}
