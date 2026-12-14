@@ -34,6 +34,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - A cron job change, run or report kata refuses for a missing cron grant says that the daemon owner limits who may make it, followed by kata's hint naming the grant.
+- A job the worker paused after three failed runs in a row could be lifted again and run when two reads of the job list overlapped; the pause now holds until you resume it.
 
 #### Daemons and Federation
 
