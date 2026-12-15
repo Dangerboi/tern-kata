@@ -81,7 +81,8 @@ ctl key esc
 hint_expect_mode list
 expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" '.ok and (.nodes[0].text | contains("Esc blocker"))'
 
-# An Activity tab clicked gives detail the keys, and esc leaves it.
+# An Activity tab clicked gives detail the keys, and esc leaves it. The Issue's detail loads first: a click before its redraw can land on a tab node the redraw replaces.
+expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" '.ok and (.nodes[0].text | contains("Esc blocker") and (contains("loading") | not))'
 ctl click "[data-id='main.columns.detail.viewport.content.activity.tabs.tab0']"
 hint_expect_mode detail
 ctl key esc
