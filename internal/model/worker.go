@@ -815,12 +815,13 @@ func settleAbandons(m Model, msg WorkerLoaded) (Model, []Cmd) {
 	var cmds []Cmd
 	for _, uid := range pending {
 		var cmd Cmd
-		switch local, known := m.LocalRunOf(uid); {
+		// Only the answer that has just arrived decides: its status lines, not the Pane's older detail of the run.
+		switch idx := slices.IndexFunc(msg.Status.Runs, func(r LocalRun) bool { return r.UID == uid }); {
 		case msg.Err != nil:
 			m, cmd = m.raiseToast(Toast{Text: Cannot("abandon", "the run", msg.Err)})
 		case !msg.Running:
 			m, cmd = m.raiseToast(Toast{Text: Refused("abandon", "the run", "no worker is running on this machine")})
-		case known && local.Held:
+		case idx >= 0 && msg.Status.Runs[idx].Held:
 			cmds = append(cmds, AbandonLocalRun{UID: uid, Toast: true})
 			continue
 		default:

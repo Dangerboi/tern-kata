@@ -100,6 +100,19 @@ func TestAbandonRunRefusesARunTheWorkerDoesNotListAndAMissingWorker(t *testing.T
 	}
 }
 
+// The fresh status decides alone: a run it does not list is refused though an older detail the Pane read says it was held.
+func TestAbandonRunRefusesARunTheFreshStatusOmitsWhateverAnOlderDetailSays(t *testing.T) {
+	withDetail := localRunsPane(t, servingWorker(heldRun("R1")), heldKataRun("R1"))
+	s := step(t, withDetail.State, model.LocalRunLoaded{UID: "R1", Detail: localDetail("R1", heldRun("R1"))}).State
+	cmds, last := abandonAfterRead(t, s, servingWorker())
+	if movesRun(cmds) {
+		t.Fatalf("an abandon was sent for a run the fresh status does not list: %#v", cmds)
+	}
+	if got := toastText(t, last); got != "Cannot abandon the run: it is no longer held." {
+		t.Errorf("toast %q, want the refusal that it is no longer held", got)
+	}
+}
+
 func TestResumeRunRefusesARunThePaneKnowsIsNotHeld(t *testing.T) {
 	s := localRunsPane(t, servingWorker(runningRun("R1")), heldKataRun("R1")).State
 	out := step(t, s, cardAct("resume-run", "R1"))
