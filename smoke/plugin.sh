@@ -500,7 +500,8 @@ wait_for sb_reads .sb-count 1
 # The bound workspace: the Project's name, its ready count and a row for each ready Issue.
 sb_at "$tmp/workspace"
 wait_for sb_reads .sb-name smoke
-wait_for sb_reads .sb-count 3
+# The worker card section above left its two held-run Issues ready, so the Project lists them with the three plugin Issues.
+wait_for sb_reads .sb-count 5
 sb_has_title 'Plugin first Issue' || die "sidebar rows: $(sb_text .sb-title)"
 sb_has_title 'Plugin second Issue' || die "sidebar rows: $(sb_text .sb-title)"
 sb_has_title 'Plugin third Issue' || die "sidebar rows: $(sb_text .sb-title)"
@@ -521,7 +522,7 @@ expect_panes "$sb_panes"
 wait_for focused_cwd_is "$tmp/workspace"
 # An Issue closed in kata leaves the list within a host poll.
 kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke to see the sidebar drop it.' --evidence 'external:smoke' >/dev/null
-wait_for sb_reads .sb-count 2
+wait_for sb_reads .sb-count 4
 if sb_has_title 'Plugin third Issue'; then die "a closed Issue stayed in the sidebar"; fi
 # Turned off, the sidebar is gone and the choice with it; the tabs go back to the top.
 ctl --file "$tmp/toggle-sidebar.ctl"
