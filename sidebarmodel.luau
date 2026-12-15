@@ -20,6 +20,8 @@ export type Model = {
     more: number,
     -- The list is the last good one after a failed read.
     stale: boolean,
+    -- The head offers ＋, which opens the quick-create modal for the Project: only a bound folder has one.
+    create: boolean,
 }
 
 local MESSAGES: { [string]: string } = {
@@ -38,13 +40,14 @@ local function tone(priority: number?): string
 end
 
 function M.of(focus: focusproject.Focus): Model
-    local model: Model = { title = "Kata", count = nil, message = MESSAGES[focus.kind], rows = {}, more = 0, stale = false }
+    local model: Model = { title = "Kata", count = nil, message = MESSAGES[focus.kind], rows = {}, more = 0, stale = false, create = false }
     if focus.kind == "error" then
         model.message = "Cannot read this folder's Binding: " .. (focus.err or "")
     end
     if focus.kind ~= "project" then return model end
     local project = focus.project :: string
     model.title = project
+    model.create = true
     model.stale = focus.stale
     if not focus.onDaemon then
         model.message = "Project not on the daemon"

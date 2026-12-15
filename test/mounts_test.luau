@@ -274,4 +274,21 @@ test("a folder set before the mount is on is what it opens with", function()
     eq(f.live.side.folder, "/b")
 end)
 
+test("read gives a command the snapshot last received and the folder the window sees focused", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:focus("/a")
+    c:receive({ worker = nil, bindings = { folders = { ["/a"] = { project = "alpha" } }, status = "ok" } }, "raw")
+    local state, view = c:read()
+    eq(view.folder, "/a"); eq(state.bindings ~= nil and state.bindings.folders["/a"].project, "alpha")
+end)
+
+test("read before any push gives the copy kept in tern.kv", function()
+    local f = fake()
+    f.kv[snapshot.KV_KEY] = { v = 1, bindings = { folders = { ["/k"] = { project = "kept" } }, status = "ok" } }
+    local c = mounts.new(f.api)
+    local state = c:read()
+    eq(state.bindings ~= nil and state.bindings.folders["/k"].project, "kept")
+end)
+
 harness.finish()

@@ -17,6 +17,8 @@ local sidebarmount = require("./sidebarmount")
 local snapshot = require("./snapshot")
 local workermount = require("./workermount")
 local menumount = require("./menumount")
+local createmount = require("./createmount")
+local focusproject = require("./focusproject")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -556,7 +558,9 @@ local controller = mounts.new({
     log = function(text: string) tern.log.warn(text) end,
 })
 controller:define(workermount)
-local sidebar = sidebarmount.def(openKata)
+-- The sidebar's ＋ opens the quick-create modal, defined below with the commands.
+local openCreate: (cx: WindowCx) -> ()
+local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end)
 controller:define(sidebar)
 
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
@@ -574,6 +578,25 @@ controller:define(issueMenu.def)
 local function openIssueMenu(project: string, shortID: string)
     issueMenu.open(project, shortID)
 end
+
+-- The quick-create modal (createmount.luau, rules in quickcreate.luau): Create sends the kata Pane a `create-issue` act, as a link sends
+-- `select-issue`, which starts the Pane when none runs and moves focus to it; the Pane's toast says how it went. The idempotency key
+-- is made when the modal opens, from the clock and a counter, so another window or a later opening never repeats it.
+local keysMade = 0
+local function mintKey(): string
+    keysMade += 1
+    return string.format("tk-%x-%x-%x-%x", os.time(), math.floor(os.clock() * 1000000), keysMade, math.random(0, 0xffffff))
+end
+local quickCreate = createmount.new(controller, mintKey,
+    function(cx: WindowCx, request: any)
+        local sent: { [string]: any } = {
+            project = request.project, title = request.title, priority = request.priority,
+            labels = tern.json.array(request.labels), body = request.body, claim = request.claim, key = request.key,
+        }
+        openKata(cx, "create-issue", tern.json.encode(sent))
+    end,
+    function(cx: WindowCx) openKata(cx, nil, "") end)
+controller:define(quickCreate.def)
 
 -- `refuse` is asked when a toggle is turned on and answers a message when the mount cannot show, which then stays off.
 local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?)
@@ -612,6 +635,19 @@ tern.on("focus", function(ev: FocusEvent, cx: WindowCx) syncFocus(cx, ev.pane) e
 tern.on("cwd", function(ev: CwdEvent, cx: WindowCx)
     if ev.pane == cx.session:focused() then syncFocus(cx, ev.pane, ev.path) end
 end)
+
+-- The modal files the Issue in the Project bound to the focused pane's folder, as the sidebar shows it.
+openCreate = function(cx: WindowCx)
+    syncFocus(cx)
+    local state, view = controller:read()
+    quickCreate.open(focusproject.of(state, view.folder))
+end
+tern.command({
+    id = "new-kata-issue",
+    title = "New kata Issue…",
+    keys = {"ctrl+shift+f9"},
+    run = function(cx) openCreate(cx) end,
+})
 
 -- Window start, and the load of a plugin reloaded: a reload drops every mount and runs this file again, not window_start.
 tern.on("window_start", function(cx: WindowCx)

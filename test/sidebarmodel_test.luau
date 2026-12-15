@@ -26,6 +26,14 @@ local function model(s: snapshot.Snapshot, folder: string?): sidebarmodel.Model
     return sidebarmodel.of(focusproject.of(s, folder))
 end
 
+test("only a bound folder offers the plus that files an Issue in its Project", function()
+    eq(model(state(3, 3), "/a").create, true)
+    eq(model(state(0, 0), "/g").create, true)
+    eq(model(state(3, 3), "/free").create, false)
+    eq(model(state(3, 3), "/bad").create, false)
+    eq(model(state(3, 3), nil).create, false)
+end)
+
 test("a bound folder shows the Project, the count and a row per Issue", function()
     local m = model(state(3, 3), "/a")
     eq(m.title, "alpha")

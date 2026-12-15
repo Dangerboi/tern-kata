@@ -62,6 +62,7 @@ export type Controller = {
     dismissed: (self: Controller, id: string) -> (),
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?) -> (),
+    read: (self: Controller) -> (snapshot.Snapshot, View),
     _view: View,
     _api: Api,
     _defs: { Def },
@@ -181,6 +182,12 @@ function Controller.focus(self: Controller, folder: string?)
     for _, def in self._defs do
         if def.follows_focus and not def.on_demand then refreshOne(self, def) end
     end
+end
+
+-- What a command that is no mount asks focusproject.of: the snapshot as last received and the folder the window sees focused.
+function Controller.read(self: Controller): (snapshot.Snapshot, View)
+    load(self)
+    return self._state, self._view
 end
 
 -- A snapshot from the push, and the raw text it came as: the same text as the last is ignored, since the host sends it once per window

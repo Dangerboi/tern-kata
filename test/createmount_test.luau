@@ -1,0 +1,124 @@
+--!strict
+
+-- Tests of the quick-create modal mount on a fake controller, outside Tern: `luau test/createmount_test.luau`.
+
+local createmount = require("../createmount")
+local quickcreate = require("../quickcreate")
+local harness = require("./harness")
+
+local test = harness.test
+
+local function eq(got: any, want: any)
+    if got ~= want then error("got " .. tostring(got) .. ", want " .. tostring(want), 2) end
+end
+
+local function setup()
+    local calls: { string } = {}
+    local models: { quickcreate.Model } = {}
+    local sent: { quickcreate.Request } = {}
+    local opened = 0
+    local made = 0
+    local controller: any = {
+        open = function(_, id: string, model: quickcreate.Model) table.insert(calls, "open " .. id); table.insert(models, model) end,
+        close = function(_, id: string) table.insert(calls, "close " .. id) end,
+    }
+    local create = createmount.new(controller,
+        function(): string made += 1; return "k" .. made end,
+        function(_, request: quickcreate.Request) table.insert(sent, request) end,
+        function() opened += 1 end)
+    return create, calls, models, sent, function(): number return opened end
+end
+
+local function submit(create: createmount.Create, over: { [string]: any }?)
+    local form: any = { title = "Water", priority = 3, labels = "a, b", body = "", claim = true }
+    if over ~= nil then for key, value in over do form[key] = value end end
+    ;(create.def.event :: any)({ ev = "create", value = quickcreate.encode(form) }, {})
+end
+
+test("it is an on-demand mount in the modal slot", function()
+    local create = setup()
+    eq(create.def.slot, "overlay.modal"); eq(create.def.ui, "create"); eq(create.def.on_demand, true)
+end)
+
+test("a bound folder opens the form for its Project", function()
+    local create, calls, models = setup()
+    create.open({ kind = "project", project = "work" })
+    eq(calls[1], "open create"); eq(models[1].project, "work")
+end)
+
+test("Create sends the request with the key made at opening and closes the modal", function()
+    local create, calls, _, sent = setup()
+    create.open({ kind = "project", project = "work" })
+    submit(create)
+    eq(#sent, 1); eq(sent[1].project, "work"); eq(sent[1].title, "Water"); eq(sent[1].priority, 1)
+    eq(sent[1].claim, true); eq(sent[1].key, "k1"); eq(#sent[1].labels, 2)
+    eq(calls[2], "close create")
+end)
+
+test("a blank title is refused in the foot and sends nothing", function()
+    local create, calls, models, sent = setup()
+    create.open({ kind = "project", project = "work" })
+    submit(create, { title = "  " })
+    eq(#sent, 0); eq(#calls, 2); eq(calls[2], "open create")
+    eq(models[2].error, "Enter a title to create the Issue.")
+end)
+
+test("a refusal does not spend the key: the corrected form goes out with the key the modal opened with", function()
+    local create, _, _, sent = setup()
+    create.open({ kind = "project", project = "work" })
+    submit(create, { title = "" })
+    submit(create)
+    eq(sent[1].key, "k1")
+end)
+
+test("a second Create after the modal went sends nothing more", function()
+    local create, _, _, sent = setup()
+    create.open({ kind = "project", project = "work" })
+    submit(create)
+    submit(create)
+    eq(#sent, 1)
+end)
+
+test("opening again while open focuses the open one: same Project, no new key, no second Issue", function()
+    local create, calls, models, sent = setup()
+    create.open({ kind = "project", project = "work" })
+    create.open({ kind = "project", project = "other" })
+    eq(models[2].project, "work"); eq(models[2].again, 1); eq(calls[2], "open create")
+    submit(create)
+    eq(#sent, 1); eq(sent[1].project, "work"); eq(sent[1].key, "k1")
+end)
+
+test("a folder with no Project shows its message and sends nothing for Create", function()
+    local create, _, models, sent = setup()
+    create.open({ kind = "unbound" })
+    eq(models[1].project, nil); eq(models[1].message, "This folder has no kata Project.")
+    submit(create)
+    eq(#sent, 0)
+end)
+
+test("Open kata Pane closes the modal and opens the Pane", function()
+    local create, calls, _, sent, opened = setup()
+    create.open({ kind = "unbound" })
+    ;(create.def.event :: any)({ ev = "open-pane", value = "" }, {})
+    eq(calls[2], "close create"); eq(opened(), 1); eq(#sent, 0)
+end)
+
+test("Cancel closes the modal and sends nothing, and the next opening makes its own key", function()
+    local create, calls, _, sent = setup()
+    create.open({ kind = "project", project = "work" })
+    ;(create.def.event :: any)({ ev = "cancel", value = "" }, {})
+    eq(calls[2], "close create")
+    create.open({ kind = "project", project = "work" })
+    submit(create)
+    eq(#sent, 1); eq(sent[1].key, "k2")
+end)
+
+test("Tern removing the modal itself leaves nothing to send", function()
+    local create, _, _, sent = setup()
+    create.open({ kind = "project", project = "work" })
+    ;(create.def.closed :: any)("dismissed", nil, {})
+    submit(create)
+    eq(#sent, 0)
+end)
+
+harness.finish()

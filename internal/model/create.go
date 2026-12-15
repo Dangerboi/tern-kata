@@ -36,6 +36,9 @@ type CreateIssueCmd struct {
 	ScheduledOn, DeadlineOn string
 	// Key is kata's Idempotency-Key for this create.
 	Key string
+	// Quick marks a create-issue act (quickcreate.go): its answer carries the request back and never touches the Create card. Claim
+	// asks for the new Issue to be claimed, without a TTL, once it exists.
+	Quick, Claim bool
 }
 
 func (CreateIssueCmd) cmd() {}
@@ -47,6 +50,11 @@ type IssueCreated struct {
 	// sent it because the Pane had switched daemons since.
 	Connection int
 	NotSent    bool
+	// Quick is the request of a create-issue act, set on its answer whether it landed or not. ShortID names the new Issue and
+	// ClaimErr is why claiming it failed, the Issue being created all the same.
+	Quick    *CreateIssueCmd
+	ShortID  string
+	ClaimErr error
 }
 
 func (IssueCreated) msg() {}
@@ -154,13 +162,26 @@ func submitCreate(m Model) (Model, []Cmd) {
 		f.Err = errDraftReadOnly
 		return m, nil
 	}
-	if strings.TrimSpace(f.Title) == "" {
-		f.Err = errors.New(Refused("create", "Issue", "enter a title"))
+	cmd, err := createRequest(m, *f)
+	if err != nil {
+		f.Err = err
 		return m, nil
 	}
+	f.Saving = true
+	f.Err = nil
+	var keyed Keyed
+	m, keyed = m.mintKey(f.Keyed, cmd)
+	f.Keyed, cmd.Key = keyed, keyed.Key
+	return m, []Cmd{cmd}
+}
+
+// createRequest is what the Create card f sends, without its key, or why it cannot be sent.
+func createRequest(m Model, f CreateState) (CreateIssueCmd, error) {
+	if strings.TrimSpace(f.Title) == "" {
+		return CreateIssueCmd{}, errors.New(Refused("create", "Issue", "enter a title"))
+	}
 	if f.ProjectID == 0 {
-		f.Err = errors.New("Select a Project before creating an Issue.")
-		return m, nil
+		return CreateIssueCmd{}, errors.New("Select a Project before creating an Issue.")
 	}
 	var priority *int64
 	if at := priorityIndex(f.Priority); at > 0 {
@@ -169,31 +190,32 @@ func submitCreate(m Model) (Model, []Cmd) {
 	}
 	scheduled, err := m.dateDay("Scheduled", f.Dates.Scheduled)
 	if err != nil {
-		f.Err = err
-		return m, nil
+		return CreateIssueCmd{}, err
 	}
 	deadline, err := m.dateDay("Deadline", f.Dates.Deadline)
 	if err != nil {
-		f.Err = err
-		return m, nil
+		return CreateIssueCmd{}, err
 	}
+	return CreateIssueCmd{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, ProjectID: f.ProjectID, Title: strings.TrimSpace(f.Title), Body: f.Editor.Text, Labels: splitLabels(f.Labels), Owner: strings.TrimSpace(f.Owner), Priority: priority, ParentUID: f.ParentUID, ScheduledOn: scheduled, DeadlineOn: deadline}, nil
+}
+
+// splitLabels are the words of a comma-separated Labels field, trimmed, with the empty ones dropped; never nil.
+func splitLabels(text string) []string {
 	labels := []string{}
-	for _, label := range strings.Split(f.Labels, ",") {
+	for _, label := range strings.Split(text, ",") {
 		if label = strings.TrimSpace(label); label != "" {
 			labels = append(labels, label)
 		}
 	}
-	f.Saving = true
-	f.Err = nil
-	cmd := CreateIssueCmd{Connection: m.Connection, Workspace: m.Workspace, Actor: m.Actor, ProjectID: f.ProjectID, Title: strings.TrimSpace(f.Title), Body: f.Editor.Text, Labels: labels, Owner: strings.TrimSpace(f.Owner), Priority: priority, ParentUID: f.ParentUID, ScheduledOn: scheduled, DeadlineOn: deadline}
-	var keyed Keyed
-	m, keyed = m.mintKey(f.Keyed, cmd)
-	f.Keyed, cmd.Key = keyed, keyed.Key
-	return m, []Cmd{cmd}
+	return labels
 }
 func updateCreate(m Model, msg Msg) (Model, []Cmd, bool) {
 	switch msg := msg.(type) {
 	case IssueCreated:
+		if msg.Quick != nil {
+			next, cmds := quickCreated(m, msg)
+			return next, cmds, true
+		}
 		if !m.Create.Open || !m.Create.Saving {
 			return m, nil, true
 		}
