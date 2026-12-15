@@ -15,6 +15,7 @@ unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
 cleanup() {
   status=$?
   trap - EXIT
+  unlink_failed=
   if [[ -n "$pid" ]]; then
     if [[ $status -ne 0 ]]; then
       ctl tree >"$tmp/tree.json" 2>/dev/null || true
@@ -31,9 +32,15 @@ cleanup() {
     "$tmp/app/tern-kata" worker stop >/dev/null 2>&1 || true
   fi
   if [[ -f "$TERN_CONFIG_DIR/plugins/tern-kata.path" ]]; then
-    tern plugin unlink tern-kata --json || status=1
-    [[ ! -f "$TERN_CONFIG_DIR/plugins/tern-kata.path" ]] || status=1
+    was_ok=$((status == 0))
+    tern plugin unlink tern-kata --json || unlink_failed=1
+    [[ ! -f "$TERN_CONFIG_DIR/plugins/tern-kata.path" ]] || unlink_failed=1
+    if [[ -n $unlink_failed ]]; then
+      status=1
+      if (( was_ok )); then trace_last="cleanup: plugin unlink did not remove the link"; fi
+    fi
   fi
+  if [[ $status -ne 0 ]] && declare -F note_failure >/dev/null; then note_failure plugin.sh "$tmp"; fi
   [[ -z "$serve_pid" ]] || { kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; }
   kata daemon stop >/dev/null 2>&1 || true
   "$repo/smoke/daemons.sh" stop "$tmp"
@@ -109,7 +116,7 @@ ln -s "$(command -v tern)" "$tmp/bin/tern"
 # its prompt every 0.1 s while it waits at it, so frames keep coming; nothing is written while a program runs in the Pane.
 # The redraw runs in zle's own read loop, woken by a ticking pipe (`zle -F`): redrawn from a SIGALRM trap instead, zsh
 # 5.9 crashed now and then when the trap landed while it redrew for a resize, such as a split.
-command -v zsh >/dev/null 2>&1 || { echo "plugin.sh needs zsh" >&2; exit 1; }
+command -v zsh >/dev/null 2>&1 || die "plugin.sh needs zsh"
 export SHELL="$(command -v zsh)"
 # Window process PATH lacks tern-kata; Pane shells resolve it via their shell rc.
 export ZDOTDIR="$tmp" BASH_ENV="$tmp/.bashrc"
@@ -152,7 +159,7 @@ kata --workspace "$tmp/odd" init --project "$odd_project" --json
 kata --workspace "$tmp/odd" create 'Plugin odd Issue' --body 'Plugin odd body' --json >"$tmp/odd.json"
 odd=$(jq -r '.issue.short_id' "$tmp/odd.json")
 (cd "$repo" && tern plugin link . --json)
-! command -v tern-kata >/dev/null 2>&1 || { echo "tern-kata must not be on window PATH" >&2; exit 1; }
+! command -v tern-kata >/dev/null 2>&1 || die "tern-kata must not be on window PATH"
 SHELL="$smoke_shell" tern serve --control "$tmp/control.sock" --out "$tmp/shots" --dir "$tmp/workspace" >"$tmp/tern.log" 2>&1 &
 pid=$!
 wait_for socket_ready "$pid" "$tmp/control.sock"
@@ -227,7 +234,7 @@ ctl state | jq -e '.widgets.ids == ["clock", "tern-kata/worker"]' >/dev/null
 ctl widgets set tern-kata/worker
 ctl state | jq -e '.widgets.ids == ["tern-kata/worker"]' >/dev/null
 [[ $(tern plugin list --json | jq '[.problems[] | select(tostring | contains("tern-kata"))] | length') == 0 ]]
-! grep -qE 'could not register (the worker )?widget|hook="command add-widgets"' "$tmp/tern.log" || { echo "tern-kata widget registration failed" >&2; exit 1; }
+! grep -qE 'could not register (the worker )?widget|hook="command add-widgets"' "$tmp/tern.log" || die "tern-kata widget registration failed"
 # The host half draws the worker widget: with a worker running (the host half starts one within a poll of worker.toml
 # appearing), the bar shows it with a tooltip naming the session host's worker, and it goes again when the worker stops and
 # nothing starts another. This fails if the host half stopped rendering it.
@@ -238,7 +245,7 @@ worker_widget_gone() { [[ $(worker_widgets 'on the session host') == 0 ]]; }
 mkdir -p "$XDG_CONFIG_HOME/tern-kata"
 printf 'executor = "plugin-smoke"\nactor = "smoke"\n[[projects]]\nname = "smoke"\n[checkouts]\nrepo = "%s"\n[profiles.default]\ncommand = "omp"\n' "$tmp/workspace" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
 wait_for worker_widget_shown
-[[ $(worker_widgets 'Worker on the session host' ', plugin-smoke') == 1 ]] || { echo "worker widget tooltip lacks the session host or executor plugin-smoke: $(ctl tree '#widgetbar .wg' | jq -c '[.nodes[].title]')" >&2; exit 1; }
+[[ $(worker_widgets 'Worker on the session host' ', plugin-smoke') == 1 ]] || die "worker widget tooltip lacks the session host or executor plugin-smoke: $(ctl tree '#widgetbar .wg' | jq -c '[.nodes[].title]')"
 : >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
 "$tmp/app/tern-kata" worker stop >/dev/null
 wait_for worker_widget_gone
@@ -300,7 +307,7 @@ expect_no_kata_toast
 ctl remote loopback loop
 ctl ready
 remote_pane=$(ctl state | jq -r '.focused.id')
-(( remote_pane >= 1 << 44 )) || { echo "remote Pane id $remote_pane carries no host tag" >&2; exit 1; }
+(( remote_pane >= 1 << 44 )) || die "remote Pane id $remote_pane carries no host tag"
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
 ctl state >"$tmp/remote-open.json"
@@ -473,7 +480,7 @@ shell_is_kata() {
   ctl state | jq -e --argjson id "$quit_shell" '.focused.id == $id and (.focused.running // "" | tostring | test("sleep"))' >/dev/null &&
     [[ $(ctl tree ".tn-face[data-pane='$quit_shell']" | jq '.count') == 1 && $(ctl tree ".tn-face[data-pane='$quit_shell'] > *" | jq '.count') == 0 ]]
 }
-wait_for shell_is_kata || { echo "shell not taken for kata: $(ctl state | jq -c '.focused')" >&2; exit 1; }
+wait_for shell_is_kata || die "shell not taken for kata: $(ctl state | jq -c '.focused')"
 # The title also starts the plugin's title pump, which reuses the Pane while it waits for a surface: 50 ticks of a 200 ms timer
 # (10 s plus the queries between ticks) and nothing observable marks its end, so the wait is three times that; once the pump
 # gives up, only a surface would make the Pane live. The sleep outlasts the wait, so it is ended with Ctrl+c below.
@@ -508,7 +515,7 @@ failing_pane_closed() {
   if [[ $panes == 2 && $seen == 0 ]]; then seen=1; ctl focus left; fi
   [[ $seen == 1 && $panes == 1 ]]
 }
-wait_for failing_pane_closed || { echo "failing tern-kata Pane did not close (seen=$seen panes=$panes)" >&2; exit 1; }
+wait_for failing_pane_closed || die "failing tern-kata Pane did not close (seen=$seen panes=$panes)"
 expect_no_kata_toast
 # A launch of tern-kata that fails inside the 2 s window closes its Pane and toasts by exit status: 2 (Go panic) and 3
 # (the binary's own error) are a failed start; 1 can be either (PowerShell's not-found, and Windows reports every failing
@@ -578,7 +585,7 @@ expect_panes 1
 sleep 5 # proves a bound: the watcher (once a second) must not run a plugin step within 5 s of the closed Pane
 [[ ! -e "$tmp/plugin-step.log" ]]
 # Only a plugin step leaves the pending key that an "Updated" toast reports, so no key means no such toast.
-! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending set by a local update" >&2; exit 1; }
+! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending set by a local update"
 # A plugin reload while a second update Pane is open (a local update brings the plugin along) must not turn that Pane into a
 # kata Pane: a link opens a new kata Pane instead of focusing the update Pane.
 rm -f "$tmp/update-args.txt"
@@ -614,7 +621,7 @@ ctl key Enter
 expect_toast 'Cannot update the tern-kata plugin'
 expect_toast 'curl: smoke stand-in refuses'
 [[ -s "$tmp/plugin-step.log" ]]
-! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind" >&2; exit 1; }
+! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending left behind"
 wait_for second_tab_has_one_pane
 # A plugin reload while the plugin step still runs delivers the step's end to the reloaded window VM as a
 # process_exit event: the toast then comes from the marker match, not from the old VM's callback. The curl stand-in records
@@ -629,7 +636,7 @@ reload_during_step() {
   ctl expect Press
   ctl key Enter
   wait_for test -e "$tmp/step-started"
-  grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending not set while the step runs" >&2; exit 1; }
+  grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending not set while the step runs"
   ctl plugins fixtures
   # The stand-in is still asleep, so only the reloaded VM can see the step end.
   pending_cleared() { ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
@@ -638,12 +645,12 @@ reload_during_step() {
 wait_for no_toast_up
 reload_during_step 'echo "exit 0"'
 expect_toast 'Updated the tern-kata plugin to v9.9.9.'
-! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded success" >&2; exit 1; }
+! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending left behind after a reloaded success"
 wait_for second_tab_has_one_pane
 reload_during_step 'echo "curl: smoke stand-in refuses after a reload" >&2; exit 1'
 expect_toast 'curl: smoke stand-in refuses after a reload'
 expect_toast 'Cannot update the tern-kata plugin'
-! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || { echo "update.pending left behind after a reloaded failure" >&2; exit 1; }
+! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending left behind after a reloaded failure"
 wait_for second_tab_has_one_pane
 # The original refusing stand-in again, for the checks below.
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"
@@ -686,14 +693,14 @@ open_preview() {
   printf 'run %s\n' "$(jq -rRn --arg command "tern open --preview $1" '$command | @json')" >"$tmp/attachment.ctl"
   ctl --file "$tmp/attachment.ctl"
 }
-jq -e '.focused.prompt == true' <(ctl state) >/dev/null || { echo "attachment check needs a shell focused" >&2; exit 1; }
+jq -e '.focused.prompt == true' <(ctl state) >/dev/null || die "attachment check needs a shell focused"
 printf 'palette "Toggle Attachments panel"\nkey Enter\n' >"$tmp/attachment-toggle.ctl"
 wait_for no_toast_up
 ctl --file "$tmp/attachment-toggle.ctl"
 expect_toast "tern-kata Attachments open in the side panel beside the Pane."
 open_preview "$attachment_dir/note.md"
 wait_for tree_has Glimpseable
-! glimpse_shown || { echo "the side panel choice still floated the Attachment" >&2; exit 1; }
+! glimpse_shown || die "the side panel choice still floated the Attachment"
 ctl focus left
 ctl --file "$tmp/attachment-toggle.ctl"
 expect_toast "tern-kata Attachments open floating over the tab."
