@@ -25,7 +25,7 @@ local function setup(): (pushqueue.Queue, { string }, { (cx: any) -> () }, { str
         if not may_decode then return "deferred" end
         table.insert(handled, pane .. ":" .. url .. ":" .. tostring(cx))
         return "decoded"
-    end, function(run: (cx: any) -> ()) table.insert(timers, run) end, function(text: string) table.insert(logs, text) end, function() end)
+    end, function(run: (cx: any) -> ()) table.insert(timers, run) end, function(text: string) table.insert(logs, text) end)
     return queue, handled, timers, logs
 end
 
@@ -124,26 +124,6 @@ test("a closed pane's pending push is dropped, so no tick reads it after the pan
     queue:add(1, "again")
     timers[2]("cx")
     eq(handled[2], "1:again:cx")
-end)
-
-test("the queue hears a pane close by itself: the pane's pending push is dropped, and no other pane's", function()
-    local handled: { string } = {}
-    local timers: { (cx: any) -> () } = {}
-    local closers: { (pane: number) -> () } = {}
-    local function handle(pane: number, url: string, cx: any, may_decode: boolean): string
-        table.insert(handled, pane .. ":" .. url)
-        return "placed"
-    end
-    local function later(run: (cx: any) -> ()) table.insert(timers, run) end
-    local function hear(closed: (pane: number) -> ()) table.insert(closers, closed) end
-    local queue = pushqueue.new(handle, later, function(text: string) end, hear)
-    eq(#closers, 1)
-    queue:add(1, "a")
-    queue:add(2, "b")
-    closers[1](1)
-    timers[1]("cx")
-    eq(#handled, 1)
-    eq(handled[1], "2:b")
 end)
 
 harness.finish()

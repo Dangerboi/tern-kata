@@ -3,6 +3,7 @@
 -- Tests of the window mount controller, on a fake Tern, outside it: `luau test/mounts_test.luau`.
 
 local mounts = require("../mounts")
+local pushqueue = require("../pushqueue")
 local snapshot = require("../snapshot")
 local harness = require("./harness")
 
@@ -493,6 +494,25 @@ test("a pane that is gone is forgotten", function()
     c:focus("/b", 2, false)
     c:focus("/x", 2, false)
     eq(f.live.worker, nil)
+end)
+
+
+test("forgetting a pane drops the push it still has queued, so the read never makes state for a closed pane", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    local read: { string } = {}
+    local timers: { (cx: any) -> () } = {}
+    local queue = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
+        table.insert(read, pane .. ":" .. url)
+        return "decoded"
+    end, function(run: (cx: any) -> ()) table.insert(timers, run) end, function() end)
+    c:attach(queue)
+    queue:add(1, "u1")
+    queue:add(2, "u2")
+    c:forget(1)
+    for _, run in timers do run("cx") end
+    eq(#read, 1)
+    eq(read[1], "2:u2")
 end)
 
 harness.finish()

@@ -72,6 +72,7 @@ export type Controller = {
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
     forget: (self: Controller, pane: number) -> (),
+    attach: (self: Controller, pushes: { drop: (self: any, pane: number) -> () }) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     _view: View,
     _api: Api,
@@ -85,6 +86,7 @@ export type Controller = {
     _mounted: { [string]: boolean },
     _timers: { [string]: { cancel: (any) -> () } },
     _broken: boolean,
+    _pushes: { drop: (self: any, pane: number) -> () }?,
 }
 
 local Controller = {}
@@ -260,8 +262,15 @@ function Controller.focus(self: Controller, folder: string?, pane: number?, own:
     end
 end
 
--- A pane is gone: what a push said of its host goes with it, and the state it alone sent without an id (no other key is touched).
+-- The queue of state pushes whose waiting push a closed pane takes with it (see forget).
+function Controller.attach(self: Controller, pushes: { drop: (self: any, pane: number) -> () })
+    self._pushes = pushes
+end
+
+-- A pane is gone: what a push said of its host goes with it, the state it alone sent without an id (no other key is touched), and a
+-- push of its own still waiting in the attached queue, which would make that state again.
 function Controller.forget(self: Controller, pane: number)
+    if self._pushes then self._pushes:drop(pane) end
     self._pane_host[pane] = nil
     local key = paneKey(pane)
     self._states[key], self._raws[key] = nil, nil
