@@ -207,17 +207,24 @@ func (m Model) putJob(projectID int64, job CronJob) Model {
 		return m
 	}
 	if i := slices.IndexFunc(m.Jobs.Jobs, func(j CronJob) bool { return j.UID == job.UID }); i >= 0 && job.Delivery == nil {
-		// Kata's write answers carry no delivery view. What a write cannot change stays until the next read of the jobs: where
-		// delivery has got and the last child. The state, next due, pending count and error may all have changed, so they go.
+		// Kata's write answers carry no delivery view. What a write cannot change stays until the next read of the jobs: the
+		// authority, the last child and a parent kata does not have. Everything else may have changed (the state, next due,
+		// pending count and error), and where delivery has got moves with the sweeps, not the write: the answer's parent has the
+		// progress as it is now.
 		if held := m.Jobs.Jobs[i].Delivery; held != nil {
-			job.Delivery = &cronjob.Delivery{Authority: held.Authority, Through: held.Through, LastChild: held.LastChild}
+			job.Delivery = &cronjob.Delivery{Authority: held.Authority, LastChild: held.LastChild}
+			if held.Reason == deliveryParentMissing {
+				job.Delivery.Reason = held.Reason
+			}
 		}
 	}
-	if (m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID) || m.Jobs.dispatchFor == job.UID {
-		// The explanation may be wrong now and an answer on its way is for the old definition. The reload a write brings asks
-		// again.
-		m.Jobs.Dispatch = nil
+	if m.Jobs.dispatchFor == job.UID {
+		// An answer on its way is for the old definition. The reload a write brings asks again.
 		m.Jobs.dispatchReads = m.Jobs.dispatchReads.Discarded()
+	}
+	if m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID {
+		// The explanation may be wrong now. Another job's, and the ask for it, are not touched.
+		m.Jobs.Dispatch = nil
 	}
 	jobs := slices.DeleteFunc(slices.Clone(m.Jobs.Jobs), func(j CronJob) bool { return j.UID == job.UID })
 	jobs = append(jobs, job)
@@ -303,6 +310,18 @@ func jobWritten(m Model, msg JobWritten) Model {
 	return m
 }
 
+// heldJob is the job as putJob put it: with the delivery a write carries over, which a notice needs to word a hub binding
+// that is disabled or a parent kata does not have. The job as the answer has it when the Page holds no other.
+func (m Model) heldJob(projectID int64, job CronJob) CronJob {
+	if projectID != m.Jobs.ProjectID {
+		return job
+	}
+	if i := slices.IndexFunc(m.Jobs.Jobs, func(j CronJob) bool { return j.UID == job.UID }); i >= 0 {
+		return m.Jobs.Jobs[i]
+	}
+	return job
+}
+
 // jobState is the state the job reads in a notice and in the Job card.
 func jobState(m Model, job CronJob) string {
 	state, _ := m.stateWords(job)
@@ -319,7 +338,7 @@ func jobWrittenNotice(m Model, msg JobWritten, fromCard bool) string {
 }
 
 func jobWrittenWords(m Model, msg JobWritten, fromCard bool) string {
-	job := *msg.Job
+	job := m.heldJob(msg.ProjectID, *msg.Job)
 	switch {
 	case msg.Op == JobCreated:
 		return fmt.Sprintf("Created job %q.", job.Name)

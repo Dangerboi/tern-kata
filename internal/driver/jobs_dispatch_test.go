@@ -178,7 +178,7 @@ func TestJobsPageRowFlagsAnErrorAndThePausesTheClientCannotDerive(t *testing.T) 
 		want string
 	}{
 		{"error", cronjob.Delivery{State: cronjob.DeliveryError, Error: "bad progress"}, "error"},
-		{"hub binding", cronjob.Delivery{State: cronjob.DeliveryPaused, Reason: "not_owning_hub"}, "paused: hub binding disabled"},
+		{"hub binding", cronjob.Delivery{State: cronjob.DeliveryPaused, Reason: "not_owning_hub", Authority: "hub_disabled"}, "paused: hub binding disabled"},
 	} {
 		s := jobsPane(t, 160, withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), c.d))
 		wantText(t, c.name+" row", jobCardText(t, s, "job-a"), c.want)
@@ -261,4 +261,67 @@ func TestJobsPageAfterAWriteKeepsOnlyWhatAWriteCannotChangeAndAsksWhyWithTheRelo
 		t.Fatalf("the reload asked %+v, want the explanation once", again)
 	}
 	wantText(t, "inspector", inspectorText(t, why(t, reloaded.State, again[0], cronjob.Dispatch{Reason: "idle"})), "Why", "idle")
+}
+
+func TestJobsPageAfterAWriteStillReadsAHubBindingDisabledAndAParentMissing(t *testing.T) {
+	hub := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{State: cronjob.DeliveryPaused, Reason: "not_owning_hub", Authority: "hub_disabled"})
+	purged := withDelivery(nativeJob("job-b", "Other", &model.CronJobParent{UID: "parent-a", Deleted: true}), cronjob.Delivery{State: cronjob.DeliveryPaused, Reason: "parent_missing"})
+	s := jobsPane(t, 160, hub, purged)
+	for uid, want := range map[string]string{"job-a": "paused: hub binding disabled", "job-b": "paused: parent missing"} {
+		written := map[string]model.CronJob{"job-a": hub, "job-b": purged}[uid]
+		written.Delivery = nil // kata's write answer carries none
+		out := step(t, s, model.JobWritten{ProjectID: 7, UID: uid, Op: model.JobReplaced, Job: &written})
+		wantText(t, uid+" row", jobCardText(t, out.State, uid), want)
+		if !strings.Contains(out.State.Model.Notice, want) {
+			t.Errorf("%s: notice %q, want it to say %q", uid, out.State.Model.Notice, want)
+		}
+		out.State.Model.Jobs.Selected = uid
+		if runs := out.State.Model.JobFacts(now); !strings.Contains(factsText(runs), "Next runs") || !strings.Contains(factsText(runs), want) {
+			t.Errorf("%s: facts %q, want the state and no runs", uid, factsText(runs))
+		}
+	}
+}
+
+func factsText(facts []model.JobFact) string {
+	var text string
+	for _, f := range facts {
+		text += f.Label + " " + f.Value + "\n"
+	}
+	return text
+}
+
+func TestJobsPageAfterAWriteShowsTheProgressItsAnswerCarriesNotTheHeldOne(t *testing.T) {
+	held := now.Add(-72 * time.Hour)
+	a := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{State: cronjob.DeliveryActive, Authority: "local", Through: held})
+	s := jobsPane(t, 160, a)
+	fresh := nativeJob("job-a", "Report", jobParent("open", false)) // Progress.Through is now
+	out := step(t, s, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &fresh})
+	m := out.State.Model
+	text := factsText(m.JobFacts(now))
+	wantText(t, "facts", text, "Delivered through "+m.Calendar.Stamp(now))
+	wantNoText(t, "facts", text, m.Calendar.Stamp(held))
+}
+
+func TestJobsPageKeepsAnotherJobsPendingWhyThroughAWriteToTheOneBefore(t *testing.T) {
+	a, b := nativeJob("job-a", "Report", jobParent("open", false)), nativeJob("job-b", "Other", jobParent("open", false))
+	s, first := asking(t, a, b)
+	s = why(t, s, first, cronjob.Dispatch{Reason: "idle"})
+	moved := step(t, s, key("j"))
+	second := askedDispatches(moved.Cmds)
+	if len(second) != 1 || second[0].JobUID != "job-b" {
+		t.Fatalf("moving asked %+v", second)
+	}
+	written := a
+	out := step(t, moved.State, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &written})
+	wantText(t, "inspector", inspectorText(t, why(t, out.State, second[0], cronjob.Dispatch{Reason: "schedule_invalid"})), "Why", "schedule_invalid")
+}
+
+func TestJobsPageDropsTheHeldWhyOfTheJobAWriteChanged(t *testing.T) {
+	a := nativeJob("job-a", "Report", jobParent("open", false))
+	s, asked := asking(t, a)
+	s = why(t, s, asked, cronjob.Dispatch{Reason: "idle"})
+	wantText(t, "inspector before", inspectorText(t, s), "Why")
+	written := a
+	out := step(t, s, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &written})
+	wantNoText(t, "inspector after a write", inspectorText(t, out.State), "Why")
 }

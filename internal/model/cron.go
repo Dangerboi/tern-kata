@@ -73,37 +73,40 @@ const (
 	PauseFailedRuns PauseReason = "failed runs"
 )
 
+// deliveryParentMissing is the reason code of kata's delivery view for a parent kata does not have at all.
+const deliveryParentMissing = "parent_missing"
+
 // Pause is why j is not running, with the Project archived taken from the Project's own state: kata answers no job of an
-// archived Project. An archived job is archived whatever else holds; a disabled one reads as disabled before its parent's
-// state matters.
+// archived Project. The order is kata's own gate order below that: a disabled hub binding, then a disabled job, then the parent's
+// missing, deleted or closed state (Model.kataPause puts the Project's cron pause ahead of the parent's state). An archived job
+// is archived whatever else holds.
 func (j CronJob) Pause(projectArchived bool) PauseReason {
 	switch {
 	case j.Archived():
 		return PauseArchived
 	case projectArchived:
 		return PauseProjectArchived
+	case j.hubDisabled():
+		return PauseHubDisabled
 	case !j.Definition.Enabled:
 		return PauseDisabled
 	case j.Parent != nil && j.Parent.Deleted:
 		// A parent kata does not have at all reads as deleted here; kata's delivery view tells the two apart.
-		if d := j.Delivery; d != nil && d.State == cronjob.DeliveryPaused && d.Reason == "parent_missing" {
+		if d := j.Delivery; d != nil && d.Reason == deliveryParentMissing {
 			return PauseParentMissing
 		}
 		return PauseParentDeleted
 	case j.Parent != nil && j.Parent.Status != "open":
 		return PauseParentClosed
 	}
-	return j.deliveryPause()
+	return NotPaused
 }
 
-// deliveryPause is the pause kata's delivery view reports that the client's own rules above cannot derive: a disabled hub binding.
-// The view is a snapshot of the last read of the jobs, so a reason the client derives (a closed parent, a disabled job) is never
-// taken from it: the newer read of that state wins. None when the job has no delivery view (a daemon before kata v0.27).
-func (j CronJob) deliveryPause() PauseReason {
-	if d := j.Delivery; d != nil && d.State == cronjob.DeliveryPaused && d.Reason == "not_owning_hub" {
-		return PauseHubDisabled
-	}
-	return NotPaused
+// hubDisabled is kata's delivery view saying the Project's hub binding is disabled: its authority is hub_disabled, which is
+// exactly when kata's pause reason is not_owning_hub. It is a snapshot of the last read of the jobs (a write carries it over:
+// a write cannot change it). None when the job has no delivery view (a daemon before kata v0.27).
+func (j CronJob) hubDisabled() bool {
+	return j.Delivery != nil && j.Delivery.Authority == "hub_disabled"
 }
 
 func (r PauseReason) StateText() string {

@@ -15,7 +15,7 @@ func deliveryJob(d cronjob.Delivery, parent model.CronJobParent) model.CronJob {
 	return job
 }
 
-func TestAProjectCronPauseIsEveryJobsPauseAheadOfItsOwnStateButNotAnArchivedProjects(t *testing.T) {
+func TestAProjectCronPauseIsThePauseOfEveryJobNotArchivedDisabledOrHubDisabledAndNotOfAnArchivedProject(t *testing.T) {
 	adapter := model.CronJob{Job: cronjob.Job{UID: "b", Name: "prompt", Definition: cronjob.Definition{Enabled: true, Trigger: cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 9 * * *"}}}}
 	native := namedJob("a", "job", cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 3600})
 	m := jobsPage(t, adapter, native)
@@ -40,12 +40,15 @@ func TestKatasDeliveryViewTellsAMissingParentFromADeletedOneAndALaterReadOfThePa
 		job  model.CronJob
 		want model.PauseReason
 	}{
-		"purged parent":             {deliveryJob(paused("parent_missing"), model.CronJobParent{Deleted: true}), model.PauseParentMissing},
-		"purged parent, older kata": {namedJobWith(model.CronJobParent{Deleted: true}), model.PauseParentDeleted},
-		"deleted parent":            {deliveryJob(paused("parent_deleted"), model.CronJobParent{Deleted: true}), model.PauseParentDeleted},
-		"hub binding":               {deliveryJob(paused("not_owning_hub"), model.CronJobParent{Status: "open"}), model.PauseHubDisabled},
-		"reopened since the read":   {deliveryJob(paused("parent_not_open"), model.CronJobParent{Status: "open"}), model.NotPaused},
-		"enabled since the read":    {deliveryJob(paused("disabled"), model.CronJobParent{Status: "open"}), model.NotPaused},
+		"purged parent":                       {deliveryJob(paused("parent_missing"), model.CronJobParent{Deleted: true}), model.PauseParentMissing},
+		"purged parent, older kata":           {namedJobWith(model.CronJobParent{Deleted: true}), model.PauseParentDeleted},
+		"deleted parent":                      {deliveryJob(paused("parent_deleted"), model.CronJobParent{Deleted: true}), model.PauseParentDeleted},
+		"hub binding":                         {deliveryJob(cronjob.Delivery{State: cronjob.DeliveryPaused, Reason: "not_owning_hub", Authority: "hub_disabled"}, model.CronJobParent{Status: "open"}), model.PauseHubDisabled},
+		"hub binding, disabled job":           {disabledJob(deliveryJob(cronjob.Delivery{Authority: "hub_disabled"}, model.CronJobParent{Status: "open"})), model.PauseHubDisabled},
+		"hub binding, closed parent":          {deliveryJob(cronjob.Delivery{Authority: "hub_disabled"}, model.CronJobParent{Status: "closed"}), model.PauseHubDisabled},
+		"parent missing carried over a write": {deliveryJob(cronjob.Delivery{Reason: "parent_missing"}, model.CronJobParent{Deleted: true}), model.PauseParentMissing},
+		"reopened since the read":             {deliveryJob(paused("parent_not_open"), model.CronJobParent{Status: "open"}), model.NotPaused},
+		"enabled since the read":              {deliveryJob(paused("disabled"), model.CronJobParent{Status: "open"}), model.NotPaused},
 	} {
 		if got := m.JobPause(c.job); got != c.want {
 			t.Errorf("%s: pause %q, want %q", name, got, c.want)
@@ -100,5 +103,19 @@ func TestADisabledJobKeepsReadingDisabledInACronPausedProject(t *testing.T) {
 		if row.Job.UID == "d" && row.State != "disabled" {
 			t.Errorf("disabled row reads %q", row.State)
 		}
+	}
+}
+
+func disabledJob(job model.CronJob) model.CronJob {
+	job.Definition.Enabled = false
+	return job
+}
+
+func TestAHubBindingDisabledReadsAheadOfTheCronPauseAndTheJobsOwnState(t *testing.T) {
+	hub := deliveryJob(cronjob.Delivery{Authority: "hub_disabled"}, model.CronJobParent{Status: "closed"})
+	m := jobsPage(t, hub)
+	m.Jobs.CronPause = &model.CronPause{}
+	if got := m.JobPause(hub); got != model.PauseHubDisabled {
+		t.Errorf("pause %q, want the hub binding", got)
 	}
 }
