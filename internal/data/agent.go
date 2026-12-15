@@ -229,6 +229,12 @@ func (g *Gateway) agentsFile() (string, error) {
 // that started after the cache would look gone. live is the set of blocks Tern listed, nil when it was not asked (no entries, or
 // nothing to decide). When tern cannot be asked nothing changes: current is the file as read and askErr says why.
 func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, fresh bool, suspect func(block string) bool) (current []model.AgentEntry, live map[string]bool, askErr, err error) {
+	return g.reconcileAgentsWith(ctx, file, paneBlock, fresh, false, suspect)
+}
+
+// reconcileAgentsWith is reconcileAgents; distrustEmpty makes a listing that shows no block at all (the first or the one that confirms
+// a drop) an askErr, errNoBlocksListed, with nothing changed: the headless drive has no window to vouch that Tern is attached.
+func (g *Gateway) reconcileAgentsWith(ctx context.Context, file, paneBlock string, fresh, distrustEmpty bool, suspect func(block string) bool) (current []model.AgentEntry, live map[string]bool, askErr, err error) {
 	g.retryBusyLeaving(ctx)
 	current, err = ReadAgents(file)
 	if err != nil || len(current) == 0 {
@@ -270,10 +276,16 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 	if live, cached, err = g.liveBlocks(ctx, fresh); err != nil {
 		return current, nil, err, nil
 	}
+	if distrustEmpty && len(live) == 0 {
+		return current, nil, errNoBlocksListed, nil
+	}
 	// A suspect block still in a cached answer may have closed since it: only a fresh answer can say.
 	if cached && (changes() || slices.ContainsFunc(current, func(e model.AgentEntry) bool { return suspect(e.Block) })) {
 		if live, _, err = g.liveBlocks(ctx, true); err != nil {
 			return current, nil, err, nil
+		}
+		if distrustEmpty && len(live) == 0 {
+			return current, nil, errNoBlocksListed, nil
 		}
 	}
 	if !changes() {

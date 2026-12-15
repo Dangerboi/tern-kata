@@ -312,3 +312,40 @@ func TestAHeadlessDriveKeepsDrivingTheOtherTeamsWhenOneFails(t *testing.T) {
 		t.Fatalf("drive %+v: a team the drive cannot move must not starve the next", got)
 	}
 }
+
+// The listing a drop is confirmed with is as untrusted as the first: an entry goes only on a listing that shows blocks.
+func TestAHeadlessDriveRetiresNothingWhenTheConfirmingListingIsEmptyOrFails(t *testing.T) {
+	for name, second := range map[string]func(h *headlessHost){
+		"zero blocks": func(h *headlessHost) { h.ls = lsListing() },
+		"ls fails":    func(h *headlessHost) { h.lsErr = fmt.Errorf("tern is not running") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHeadlessHost(t, 1)
+			coordinator := h.started(1)
+			prompt := filepath.Join(t.TempDir(), "prompt.md")
+			if err := os.WriteFile(prompt, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			seedAgent(t, h.dirs, model.AgentEntry{IssueUID: "u-gone", IssueRef: "demo#gone", Block: "555", PromptFile: prompt, Background: true})
+			h.setLs("7", coordinator.Block)
+			inner := h.gateway.runTern
+			asked := 0
+			h.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+				if len(args) > 0 && args[0] == "ls" {
+					h.lsMu.Lock()
+					asked++
+					if asked == 2 {
+						second(h)
+					}
+					h.lsMu.Unlock()
+				}
+				return inner(ctx, args)
+			}
+			got := h.headless(h.gateway)
+			entries, _ := ReadAgents(h.agentsFile())
+			if _, err := os.Stat(prompt); err != nil || !slices_ContainsBlock(entries, "555") || !slices_ContainsBlock(entries, coordinator.Block) {
+				t.Fatalf("entries %+v, prompt file %v: nothing may be retired on a confirming listing that shows no block (drive %+v, %d ls)", entries, err, got, asked)
+			}
+		})
+	}
+}

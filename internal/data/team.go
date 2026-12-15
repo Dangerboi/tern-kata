@@ -974,7 +974,7 @@ func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model
 	}
 	if len(entries) > 0 {
 		// Whatever the cached listing says is confirmed with a fresh one before an entry goes (reconcileAgents).
-		if _, _, askErr, err := g.reconcileAgents(ctx, agentsFile, "", false, func(string) bool { return true }); err != nil || askErr != nil {
+		if _, _, askErr, err := g.reconcileAgentsWith(ctx, agentsFile, "", false, true, func(string) bool { return true }); err != nil || askErr != nil {
 			return model.TeamsDriven{Err: cmp.Or(err, askErr)}
 		}
 	}
