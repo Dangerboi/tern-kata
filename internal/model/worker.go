@@ -255,11 +255,19 @@ func (RunReaped) msg() {}
 // reapFloor is the first kata that reaps a run.
 const reapFloor = "v0.26.0"
 
-type ResumeLocalRun struct{ UID string }
+// ResumeLocalRun and AbandonLocalRun ask the worker to move a run. Toast says the ask came from the worker widget's card, whose answer
+// is a toast: nobody is looking at the Runs Page's notice line then.
+type ResumeLocalRun struct {
+	UID   string
+	Toast bool
+}
 
 func (ResumeLocalRun) cmd() {}
 
-type AbandonLocalRun struct{ UID string }
+type AbandonLocalRun struct {
+	UID   string
+	Toast bool
+}
 
 func (AbandonLocalRun) cmd() {}
 
@@ -269,6 +277,8 @@ type LocalRunMoved struct {
 	Resumed bool
 	State   string
 	Err     error
+	// Toast is the ask's: the answer goes to a toast.
+	Toast bool
 }
 
 func (LocalRunMoved) msg() {}
@@ -765,26 +775,61 @@ func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 	}
 }
 
+// moveHeldRunByUID is the resume-run and abandon-run Pane actions of the worker widget's card: the worker moves the run whose uid
+// the card names, whatever is selected, and the answer is a toast. The card is up to a poll old, so a run this Pane has read and
+// finds no longer held is refused: the worker's abandon cancels a run that is running. A run the Pane has not read (it has only
+// just started) is left to the worker, whose answer says what it could not do.
+func moveHeldRunByUID(resume bool) func(Model, string) (Model, []Cmd) {
+	verb := "abandon"
+	if resume {
+		verb = "resume"
+	}
+	return func(m Model, uid string) (Model, []Cmd) {
+		if local, known := m.LocalRunOf(uid); known && !local.Held {
+			m, wait := m.raiseToast(Toast{Text: Refused(verb, "the run", "it is no longer held")})
+			return m, []Cmd{wait}
+		}
+		if resume {
+			return m, []Cmd{ResumeLocalRun{UID: uid, Toast: true}}
+		}
+		return m, []Cmd{AbandonLocalRun{UID: uid, Toast: true}}
+	}
+}
+
 func localRunMoved(m Model, msg LocalRunMoved) (Model, []Cmd) {
 	verb := "abandon"
 	if msg.Resumed {
 		verb = "resume"
 	}
-	if msg.Err != nil {
-		return m.fail(Cannot(verb, "the run", msg.Err)), nil
-	}
+	var text string
 	switch {
+	case msg.Err != nil:
+		text = Cannot(verb, "the run", msg.Err)
 	case msg.Resumed:
-		m = m.say(Progress("Resuming", "the run"))
+		text = Progress("Resuming", "the run")
 	case msg.State == "cancelling":
-		m = m.say(Progress("Cancelling", "the run"))
+		text = Progress("Cancelling", "the run")
 	default:
-		m = m.say("Abandoned the run.")
+		text = "Abandoned the run."
+	}
+	var cmds []Cmd
+	switch {
+	case msg.Toast:
+		var wait Cmd
+		m, wait = m.raiseToast(Toast{Text: text})
+		cmds = append(cmds, wait)
+	case msg.Err != nil:
+		return m.fail(text), nil
+	default:
+		m = m.say(text)
+	}
+	if msg.Err != nil {
+		return m, cmds
 	}
 	m.Runs.stale = true
 	m.Worker.detailStale = true
 	m, cmd := m.askWorker(0)
-	return m, []Cmd{cmd}
+	return m, append(cmds, cmd)
 }
 
 func runSessionOpened(m Model, msg RunSessionOpened) Model {

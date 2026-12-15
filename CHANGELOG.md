@@ -28,13 +28,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- **Toggle worker widget** (palette) shows tern-kata's own worker widget in the widget bar: the same text and ring as the kata worker widget ("2 running", "1 held" in the warning tone, "idle"), shown while a worker runs on the session host. A click opens its card above it with each held run (its Issue ref, title, job and how long it has been held, and the hold's reason in full in words) and a footer naming the worker's executor and "N running · X of Y slots"; Esc or a click outside closes it. The widget is off by default and the choice is kept across restarts and plugin reloads.
+- **Toggle worker widget** (palette) shows tern-kata's own worker widget in the widget bar: the same text and ring as the kata worker widget ("2 running", "1 held" in the warning tone, "idle"), shown while a worker runs on the session host. A click opens its card above it with each held run (its Issue ref, title, job and how long it has been held, and the hold's reason in full in words) and a footer naming the worker's executor and "N running · X of Y slots"; A held run the worker would resume has a **Resume** button and one it would only abandon an **Abandon** button (outlined in the error colour); both, and **Open Jobs page**, go to the kata Pane, which it opens when there is none, and its answer is a toast there. ↑ and ↓ move between the runs, Enter presses the selected run's button, and Esc or a click outside closes the card, which scrolls when many runs are held. The widget is off by default and the choice is kept across restarts and plugin reloads.
 
 ### Changed
 
 #### Requirements
 
 - **Breaking:** tern-kata needs Tern 0.9.55 or newer, which added the window mounts the worker widget is drawn with; the plugin declares them, so an older Tern does not load it as before, and the Pane opens `kata tui` and says so. Update Tern.
+- **Breaking:** the kata worker widget is now toggled with **Toggle worker widget**, not placed from Edit widgets… or **Add worker widget**, which is gone; the widget is drawn by the window, not by Tern's widget card. The first time a window loads this version, an old `tern-kata/worker` in the `widgets` setting is removed and the widget is turned on in its place; with none there it stays off until you turn it on. Resume and Abandon on a held run now run in the kata Pane, which opens when none is, instead of in the background.
 
 #### Issues and Pages
 

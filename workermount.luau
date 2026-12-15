@@ -2,23 +2,73 @@
 
 -- The mounted worker widget (workercard.luau is its model, ui-worker.luau its bundle) as a mount for the controller (mounts.luau):
 -- in the widget bar, on while the user's choice (Toggle worker widget) is on and a worker runs on the session host, its model
--- built again every minute while runs are held, for their ages.
+-- built again every minute while runs are held, for their ages. What its card sends (Resume, Abandon, Open Jobs page) is turned
+-- into a kata Pane act here; window.luau delivers it. It is also the only worker widget: the host-drawn one it replaced is moved from
+-- the bar's `widgets` setting by `migrate`.
 
 local mounts = require("./mounts")
 local snapshot = require("./snapshot")
+local widgets = require("./widgets")
 local workercard = require("./workercard")
 
-local def: mounts.Def = {
-    id = "worker",
-    ui = "worker",
-    slot = "statusbar.widget",
-    toggle = "mounts.worker",
-    model = function(state: snapshot.Snapshot, now: number): any?
-        return workercard.of(state.worker, now)
-    end,
-    tick = function(state: snapshot.Snapshot): number?
-        return workercard.tick(state.worker)
-    end,
+local M = {}
+
+local TOGGLE = "mounts.worker"
+-- Set once the move from the host-drawn widget has been looked at in this window's machine, so it runs once.
+local MIGRATED = "mounts.worker.migrated"
+-- The id the host-drawn widget had in the widget bar.
+local OLD_WIDGET = "tern-kata/worker"
+
+-- What the card's buttons send (ui-worker.luau `ui.send`): the verb, with the run's uid for Resume and Abandon.
+local ACTS: { [string]: string } = { resume = "resume-run", abandon = "abandon-run", jobs = "show-jobs" }
+
+-- The kata Pane act and its value for what the bundle sent; nil for anything else, and for a run button that names no run.
+function M.act(ev: { key: string, ev: string, value: string, [string]: any }): (string?, string?)
+    local act = ACTS[ev.ev]
+    if act == nil or ev.ev ~= "jobs" and ev.value == "" then return nil, nil end
+    return act, if ev.ev == "jobs" then "" else ev.value
+end
+
+-- The mount: `send` delivers an act to the kata Pane (window.luau's openKata).
+function M.def(send: (cx: any, act: string, value: string) -> ()): mounts.Def
+    return {
+        id = "worker",
+        ui = "worker",
+        slot = "statusbar.widget",
+        toggle = TOGGLE,
+        model = function(state: snapshot.Snapshot, now: number): any?
+            return workercard.of(state.worker, now)
+        end,
+        tick = function(state: snapshot.Snapshot): number?
+            return workercard.tick(state.worker)
+        end,
+        event = function(ev: any, cx: any)
+            local act, value = M.act(ev)
+            if act ~= nil then send(cx, act, value :: string) end
+        end,
+    }
+end
+
+-- The window's settings and `tern.kv`, as `migrate` reads and writes them.
+export type Migration = {
+    get: (name: string) -> any,
+    set: (name: string, value: any) -> (),
+    kv: { get: (key: string) -> any, set: (key: string, value: any) -> () },
 }
 
-return def
+-- Once per window machine: an old `tern-kata/worker` in the bar's `widgets` setting (a host-drawn widget no plugin offers any more)
+-- is removed and the mount turned on in its place; a bar without it leaves the mount off. The choice is remembered only after the
+-- settings write went through, so a failed one is tried again at the next window. Other entries, the dead `tern-kata/waiting`
+-- included, stay as they are.
+function M.migrate(api: Migration)
+    if api.kv.get(MIGRATED) == true then return end
+    local list = api.get("widgets")
+    local kept, found = widgets.retire(if type(list) == "table" then list else {}, OLD_WIDGET)
+    if found then
+        if not pcall(api.set, "widgets", kept) then return end
+        api.kv.set(TOGGLE, true)
+    end
+    api.kv.set(MIGRATED, true)
+end
+
+return M
