@@ -2,9 +2,11 @@ package driver_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
 )
@@ -13,46 +15,106 @@ import (
 
 func cardAct(name, value string) model.Msg { return view.DecodeAction("", name, value) }
 
-func TestResumeRunAndAbandonRunAskTheWorkerForAHeldRun(t *testing.T) {
+func movesRun(cmds []model.Cmd) bool {
+	for _, cmd := range cmds {
+		switch cmd.(type) {
+		case model.AbandonLocalRun, model.RequestRunCancel:
+			return true
+		}
+	}
+	return false
+}
+
+func runningRun(uid string) model.LocalRun {
+	r := heldRun(uid)
+	r.Held, r.State, r.Hold, r.Resumable = false, "running", "", false
+	return r
+}
+
+// abandonAfterRead sends abandon-run to s and answers the worker read it asks for with status (nil: no worker); it returns every
+// command the act and the answer produced.
+func abandonAfterRead(t *testing.T, s driver.State, status *model.WorkerStatus) (cmds []model.Cmd, last driver.Output) {
+	t.Helper()
+	out := step(t, s, cardAct("abandon-run", "R1"))
+	cmds = append(cmds, out.Cmds...)
+	if _, asked := askedWorker(out.Cmds); !asked {
+		t.Fatalf("abandon-run asked the worker for no status first: %#v", out.Cmds)
+	}
+	last = answerWorker(t, out, status)
+	return append(cmds, last.Cmds...), last
+}
+
+func TestResumeRunAsksTheWorkerForAHeldRun(t *testing.T) {
 	s := localRunsPane(t, servingWorker(heldRun("R1")), heldKataRun("R1")).State
 	if got := step(t, s, cardAct("resume-run", "R1")).Cmds; len(got) != 1 || got[0] != (model.ResumeLocalRun{UID: "R1", Toast: true}) {
 		t.Errorf("resume-run: cmds %#v, want the worker's resume with its answer as a toast", got)
 	}
-	if got := step(t, s, cardAct("abandon-run", "R1")).Cmds; len(got) != 1 || got[0] != (model.AbandonLocalRun{UID: "R1", Toast: true}) {
-		t.Errorf("abandon-run: cmds %#v, want the worker's abandon with its answer as a toast", got)
-	}
 }
 
-// The card is up to a poll old: a run that resumed since was running when the Pane last read the worker, and the worker's abandon
-// would cancel it, as A does on the Runs Page. The act refuses it instead.
-func TestAbandonRunNeverCancelsARunThatHasResumed(t *testing.T) {
-	running := heldRun("R1")
-	running.Held, running.State, running.Hold = false, "running", ""
-	s := localRunsPane(t, servingWorker(running), heldKataRun("R1")).State
-	for _, name := range []string{"abandon-run", "resume-run"} {
-		out := step(t, s, cardAct(name, "R1"))
-		for _, cmd := range out.Cmds {
-			if _, wait := cmd.(model.WaitToast); !wait {
-				t.Errorf("%s of a run that is running asked %#v", name, cmd)
+// The card is up to a poll old, and the worker's abandon cancels a run that is running. abandon-run reads the worker first and
+// abandons only what that read shows held: a run that resumed since is refused, whatever this Pane knew before.
+func TestAbandonRunNeverCancelsARunThatIsRunning(t *testing.T) {
+	cases := map[string]driver.State{
+		"fresh Pane":                     projectPane(t, 160, boardCard("p")),
+		"Pane that last read it as held": localRunsPane(t, servingWorker(heldRun("R1")), heldKataRun("R1")).State,
+		"Pane that read it as running":   localRunsPane(t, servingWorker(runningRun("R1")), heldKataRun("R1")).State,
+	}
+	for name, s := range cases {
+		t.Run(name, func(t *testing.T) {
+			cmds, last := abandonAfterRead(t, s, servingWorker(runningRun("R1")))
+			if movesRun(cmds) {
+				t.Fatalf("a running run was sent an abandon or cancel: %#v", cmds)
 			}
+			if got := toastText(t, last); got != "Cannot abandon the run: it is no longer held." {
+				t.Errorf("toast %q, want the refusal that it is no longer held", got)
+			}
+		})
+	}
+}
+
+func TestAbandonRunAbandonsARunTheWorkerReportsHeld(t *testing.T) {
+	for name, s := range map[string]driver.State{
+		"fresh Pane":                projectPane(t, 160, boardCard("p")),
+		"Pane that read it as held": localRunsPane(t, servingWorker(heldRun("R1")), heldKataRun("R1")).State,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, last := abandonAfterRead(t, s, servingWorker(heldRun("R1")))
+			if !slices.Contains(last.Cmds, model.Cmd(model.AbandonLocalRun{UID: "R1", Toast: true})) {
+				t.Errorf("cmds %#v, want the worker's abandon with its answer as a toast", last.Cmds)
+			}
+		})
+	}
+}
+
+func TestAbandonRunRefusesARunTheWorkerDoesNotListAndAMissingWorker(t *testing.T) {
+	s := projectPane(t, 160, boardCard("p"))
+	for name, status := range map[string]*model.WorkerStatus{"unlisted run": servingWorker(), "no worker": nil} {
+		cmds, last := abandonAfterRead(t, s, status)
+		if movesRun(cmds) {
+			t.Errorf("%s: sent %#v", name, cmds)
 		}
-		if got := toastText(t, out); !strings.Contains(got, "it is no longer held") || !strings.HasPrefix(got, "Cannot "+strings.TrimSuffix(name, "-run")) {
-			t.Errorf("%s of a run that is running toasted %q, want the refusal that it is no longer held", name, got)
+		wantText(t, name+" toast", toastText(t, last), "Cannot abandon the run")
+	}
+}
+
+func TestResumeRunRefusesARunThePaneKnowsIsNotHeld(t *testing.T) {
+	s := localRunsPane(t, servingWorker(runningRun("R1")), heldKataRun("R1")).State
+	out := step(t, s, cardAct("resume-run", "R1"))
+	if got := toastText(t, out); got != "Cannot resume the run: it is no longer held." {
+		t.Errorf("toast %q", got)
+	}
+	for _, cmd := range out.Cmds {
+		if _, wait := cmd.(model.WaitToast); !wait {
+			t.Errorf("resume of a run that is running asked %#v", cmd)
 		}
 	}
 }
 
-// A Pane the plugin has just started has not read the worker yet, so it knows no run: the worker decides.
-func TestResumeRunAndAbandonRunOnAFreshPaneAskTheWorkerAnyway(t *testing.T) {
+// A Pane the plugin has just started knows no run: resume goes to the worker, which refuses a run that is not held.
+func TestResumeRunOnAFreshPaneAsksTheWorker(t *testing.T) {
 	s := projectPane(t, 160, boardCard("p"))
-	if _, known := s.Model.LocalRunOf("R1"); known {
-		t.Fatal("fixture: the fresh Pane already knows the run")
-	}
 	if got := step(t, s, cardAct("resume-run", "R1")).Cmds; len(got) != 1 || got[0] != (model.ResumeLocalRun{UID: "R1", Toast: true}) {
 		t.Errorf("resume-run on a fresh Pane: cmds %#v", got)
-	}
-	if got := step(t, s, cardAct("abandon-run", "R1")).Cmds; len(got) != 1 || got[0] != (model.AbandonLocalRun{UID: "R1", Toast: true}) {
-		t.Errorf("abandon-run on a fresh Pane: cmds %#v", got)
 	}
 }
 

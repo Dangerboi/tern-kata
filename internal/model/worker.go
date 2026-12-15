@@ -312,6 +312,8 @@ type WorkerState struct {
 	polling     bool
 	asked       string
 	detailStale bool
+	// pendingAbandon are the uids of abandon-run acts waiting for the next worker read (abandonHeldRunByUID).
+	pendingAbandon []string
 }
 
 func (m Model) askWorker(after time.Duration) (Model, Cmd) {
@@ -325,6 +327,12 @@ func workerLoaded(m Model, msg WorkerLoaded) (Model, []Cmd) {
 	if !m.Worker.reads.IsCurrent(msg.Request) {
 		return m, nil
 	}
+	m, cmds := readWorker(m, msg)
+	m, settled := settleAbandons(m, msg)
+	return m, append(cmds, settled...)
+}
+
+func readWorker(m Model, msg WorkerLoaded) (Model, []Cmd) {
 	w := &m.Worker
 	polled := w.polling
 	w.inflight, w.polling = false, false
@@ -775,25 +783,52 @@ func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 	}
 }
 
-// moveHeldRunByUID is the resume-run and abandon-run Pane actions of the worker widget's card: the worker moves the run whose uid
-// the card names, whatever is selected, and the answer is a toast. The card is up to a poll old, so a run this Pane has read and
-// finds no longer held is refused: the worker's abandon cancels a run that is running. A run the Pane has not read (it has only
-// just started) is left to the worker, whose answer says what it could not do.
-func moveHeldRunByUID(resume bool) func(Model, string) (Model, []Cmd) {
-	verb := "abandon"
-	if resume {
-		verb = "resume"
+// resumeHeldRunByUID is the resume-run Pane action of the worker widget's card: the worker resumes the run whose uid the card
+// names, whatever is selected, and the answer is a toast. A run this Pane has read and finds no longer held is refused here; one
+// it has not read is left to the worker, which refuses a run that is not held.
+func resumeHeldRunByUID(m Model, uid string) (Model, []Cmd) {
+	if local, known := m.LocalRunOf(uid); known && !local.Held {
+		return m.refuseCardAct("resume")
 	}
-	return func(m Model, uid string) (Model, []Cmd) {
-		if local, known := m.LocalRunOf(uid); known && !local.Held {
-			m, wait := m.raiseToast(Toast{Text: Refused(verb, "the run", "it is no longer held")})
-			return m, []Cmd{wait}
+	return m, []Cmd{ResumeLocalRun{UID: uid, Toast: true}}
+}
+
+func (m Model) refuseCardAct(verb string) (Model, []Cmd) {
+	m, wait := m.raiseToast(Toast{Text: Refused(verb, "the run", "it is no longer held")})
+	return m, []Cmd{wait}
+}
+
+// abandonHeldRunByUID is the abandon-run Pane action of the card. The card is up to a poll old and the worker's abandon cancels a run
+// that is running, so the act abandons nothing on what this Pane last read: it reads the worker, and settleAbandons sends the
+// abandon only for a run that read shows held.
+func abandonHeldRunByUID(m Model, uid string) (Model, []Cmd) {
+	m.Worker.pendingAbandon = append(slices.Clone(m.Worker.pendingAbandon), uid)
+	m, cmd := m.askWorker(0)
+	return m, []Cmd{cmd}
+}
+
+// settleAbandons answers the abandon-run acts waiting for a worker read, with the read that has just arrived: a held run is
+// abandoned, anything else (running or settled since, not listed, no worker) is refused with a toast, and nothing is cancelled.
+func settleAbandons(m Model, msg WorkerLoaded) (Model, []Cmd) {
+	pending := m.Worker.pendingAbandon
+	m.Worker.pendingAbandon = nil
+	var cmds []Cmd
+	for _, uid := range pending {
+		var cmd Cmd
+		switch local, known := m.LocalRunOf(uid); {
+		case msg.Err != nil:
+			m, cmd = m.raiseToast(Toast{Text: Cannot("abandon", "the run", msg.Err)})
+		case !msg.Running:
+			m, cmd = m.raiseToast(Toast{Text: Refused("abandon", "the run", "no worker is running on this machine")})
+		case known && local.Held:
+			cmds = append(cmds, AbandonLocalRun{UID: uid, Toast: true})
+			continue
+		default:
+			m, cmd = m.raiseToast(Toast{Text: Refused("abandon", "the run", "it is no longer held")})
 		}
-		if resume {
-			return m, []Cmd{ResumeLocalRun{UID: uid, Toast: true}}
-		}
-		return m, []Cmd{AbandonLocalRun{UID: uid, Toast: true}}
+		cmds = append(cmds, cmd)
 	}
+	return m, cmds
 }
 
 func localRunMoved(m Model, msg LocalRunMoved) (Model, []Cmd) {

@@ -710,9 +710,9 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		// resume-run and abandon-run here are the worker widget's buttons, which carry the run's uid: they share their names with the
 		// keymap Actions of the selected run's u and A, and run their own handlers.
 		case ResumeRunAction:
-			return moveHeldRunByUID(true)(m, msg.Value)
+			return resumeHeldRunByUID(m, msg.Value)
 		case AbandonRunAction:
-			return moveHeldRunByUID(false)(m, msg.Value)
+			return abandonHeldRunByUID(m, msg.Value)
 		case ToggleExpansion:
 			return toggleRow(m, msg.Value)
 		case OpenRow:
