@@ -17,7 +17,6 @@ local menumount = require("./menumount")
 local issueref = require("./issueref")
 local createmount = require("./createmount")
 local focusproject = require("./focusproject")
-local pushqueue = require("./pushqueue")
 local pushread = require("./pushread")
 local panewatch = require("./panewatch")
 local faceid = require("./faceid")
@@ -547,6 +546,8 @@ local function goToAgent(cx: WindowCx, pane: number)
     cx.layout:focus(pane)
 end
 
+-- The environment of the push read (pushread.luau); the window machine's pieces it needs are defined below.
+local pushEnv: pushread.Env
 local controller = mounts.new({
     mount = function(id: string, spec: any) tern.ui.mount(id, spec) end,
     update = function(id: string, model: any) tern.ui.update(id, model) end,
@@ -558,6 +559,10 @@ local controller = mounts.new({
         return { cancel = function() handle:cancel() end }
     end,
     log = function(text: string) tern.log.warn(text) end,
+    later = function(run: (cx: any) -> ()) tern.timer(1, run) end,
+    read_push = function(c: mounts.Controller, pane: number, url: string, cx: any, mayDecode: boolean): string
+        return pushread.read(c, pushEnv, pane, url, cx, mayDecode)
+    end,
 })
 local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)
 controller:define(workerMount)
@@ -1191,24 +1196,20 @@ local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.
         kv = tern.kv,
     }
 end, function() controller:refresh() end)
-local pushEnv: pushread.Env = {
+pushEnv = {
     json = tern.json,
     own = function(cx: any, pane: number): boolean? return ownPane(cx, pane) end,
     migrate = migrateWorkerWidget,
 }
 -- The host sends its state at every event of every pane it keeps, so most pushes repeat the text last read for their key: those only
--- say which host the pane is of (pushread.luau).
-local pushes = pushqueue.new(function(pane: number, url: string, cx: any, mayDecode: boolean): string
-    return pushread.read(controller, pushEnv, pane, url, cx, mayDecode)
-end, function(run: (cx: any) -> ()) tern.timer(1, run) end, function(text: string) tern.log.warn(text) end)
--- A closed pane's queued push is dropped by controller:forget, in pane_closed.
-controller:attach(pushes)
+-- say which host the pane is of (pushread.luau). The controller owns the queue: a closed pane's queued push is dropped by
+-- controller:forget, in pane_closed.
 
 tern.route.link(function(link, cx)
     -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
     if snapshot.claims(link.url) then
         -- Queued: the route has 50 ms and a push is decoded and drawn from a timer (pushqueue.luau).
-        pushes:add(link.pane, link.url)
+        controller:push(link.pane, link.url)
         return {handled = true}
     end
     local project, shortID = issueref.link(link.url)

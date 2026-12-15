@@ -3,7 +3,6 @@
 -- Tests of the window mount controller, on a fake Tern, outside it: `luau test/mounts_test.luau`.
 
 local mounts = require("../mounts")
-local pushqueue = require("../pushqueue")
 local snapshot = require("../snapshot")
 local harness = require("./harness")
 
@@ -22,10 +21,12 @@ type Fake = {
     clock: { now: number },
     logs: { string },
     failMount: boolean,
+    later: { (cx: any) -> () },
+    pushed: { string },
 }
 
 local function fake(): Fake
-    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, api = nil :: any }
+    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, later = {}, pushed = {}, api = nil :: any }
     f.api = {
         mount = function(id: string, spec: any)
             if f.failMount then error("no mounts here") end
@@ -53,6 +54,11 @@ local function fake(): Fake
             return { cancel = function() t.cancelled = true end }
         end,
         log = function(text: string) table.insert(f.logs, text) end,
+        later = function(run: (cx: any) -> ()) table.insert(f.later, run) end,
+        read_push = function(_c: mounts.Controller, pane: number, url: string, _cx: any, _mayDecode: boolean): string
+            table.insert(f.pushed, pane .. ":" .. url)
+            return "decoded"
+        end,
     }
     return f
 end
@@ -497,22 +503,16 @@ test("a pane that is gone is forgotten", function()
 end)
 
 
-test("forgetting a pane drops the push it still has queued, so the read never makes state for a closed pane", function()
+test("a pane's push is read by the Api's handler from a later run, and forgetting the pane drops it first", function()
     local f = fake()
     local c = mounts.new(f.api)
-    local read: { string } = {}
-    local timers: { (cx: any) -> () } = {}
-    local queue = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
-        table.insert(read, pane .. ":" .. url)
-        return "decoded"
-    end, function(run: (cx: any) -> ()) table.insert(timers, run) end, function() end)
-    c:attach(queue)
-    queue:add(1, "u1")
-    queue:add(2, "u2")
+    c:push(1, "u1")
+    c:push(2, "u2")
+    eq(#f.pushed, 0)
     c:forget(1)
-    for _, run in timers do run("cx") end
-    eq(#read, 1)
-    eq(read[1], "2:u2")
+    for _, run in f.later do run("cx") end
+    eq(#f.pushed, 1)
+    eq(f.pushed[1], "2:u2")
 end)
 
 harness.finish()

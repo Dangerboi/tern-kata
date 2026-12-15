@@ -22,6 +22,7 @@
 -- host it has heard from.
 
 local snapshot = require("./snapshot")
+local pushqueue = require("./pushqueue")
 
 local M = {}
 
@@ -34,6 +35,10 @@ export type Api = {
     now: () -> number,
     timer: (ms: number, fn: () -> ()) -> { cancel: (any) -> () },
     log: (text: string) -> (),
+    -- Runs a function once soon, outside the caller's budget, with the context Tern gives it (`tern.timer(1, run)`).
+    later: (run: (cx: any) -> ()) -> (),
+    -- Reads one state push of `pane` (pushread.luau) and says what it cost: "decoded", "placed" or "deferred" (pushqueue.luau).
+    read_push: (controller: Controller, pane: number, url: string, cx: any, may_decode: boolean) -> string,
 }
 
 -- What the window knows that the host's snapshot does not: the focused pane and its folder (nil when there is none), and whether that
@@ -72,7 +77,7 @@ export type Controller = {
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
     forget: (self: Controller, pane: number) -> (),
-    attach: (self: Controller, pushes: { drop: (self: any, pane: number) -> () }) -> (),
+    push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     _view: View,
     _api: Api,
@@ -86,7 +91,7 @@ export type Controller = {
     _mounted: { [string]: boolean },
     _timers: { [string]: { cancel: (any) -> () } },
     _broken: boolean,
-    _pushes: { drop: (self: any, pane: number) -> () }?,
+    _pushes: pushqueue.Queue,
 }
 
 local Controller = {}
@@ -95,8 +100,12 @@ Controller.__index = Controller
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
         _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _own_host = nil, _view = { folder = nil, pane = nil, own = nil },
-        _loaded = false, _mounted = {}, _timers = {}, _broken = false,
+        _loaded = false, _mounted = {}, _timers = {}, _broken = false, _pushes = nil :: any,
     }, Controller) :: any
+    -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
+    self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
+        return api.read_push(self, pane, url, cx, may_decode)
+    end, api.later, api.log)
     return self
 end
 
@@ -262,15 +271,15 @@ function Controller.focus(self: Controller, folder: string?, pane: number?, own:
     end
 end
 
--- The queue of state pushes whose waiting push a closed pane takes with it (see forget).
-function Controller.attach(self: Controller, pushes: { drop: (self: any, pane: number) -> () })
-    self._pushes = pushes
+-- A state push of `pane`, read from a timer (pushqueue.luau) because the link route that receives it has 50 ms.
+function Controller.push(self: Controller, pane: number, url: string)
+    self._pushes:add(pane, url)
 end
 
 -- A pane is gone: what a push said of its host goes with it, the state it alone sent without an id (no other key is touched), and a
--- push of its own still waiting in the attached queue, which would make that state again.
+-- push of its own still waiting in its queue, which would make that state again.
 function Controller.forget(self: Controller, pane: number)
-    if self._pushes then self._pushes:drop(pane) end
+    self._pushes:drop(pane)
     self._pane_host[pane] = nil
     local key = paneKey(pane)
     self._states[key], self._raws[key] = nil, nil

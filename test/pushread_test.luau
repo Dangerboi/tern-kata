@@ -34,6 +34,10 @@ local function rig(): Rig
         now = function(): number return 0 end,
         timer = function(_ms: number, _fn: () -> ()): { cancel: (any) -> () } return { cancel = function() end } end,
         log = function() end,
+        later = function() end,
+        read_push = function(c: mounts.Controller, pane: number, url: string, cx: any, mayDecode: boolean): string
+            return pushread.read(c, r.env, pane, url, cx, mayDecode)
+        end,
     })
     r.controller:define({
         id = "worker", ui = "worker", slot = "statusbar.widget", toggle = "mounts.worker", follows_focus = true,
