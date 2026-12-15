@@ -59,7 +59,11 @@ wait_for() {
   deadline=$((deadline + limit * 1000000))
   until "$@"; do
     epoch_us now
-    (( now < deadline )) || { printf 'timed out after %s s waiting for: %s\n' "$limit" "$*" >&2; return 1; }
+    (( now < deadline )) || {
+      printf 'timed out after %s s waiting for: %s\n' "$limit" "$*" >&2
+      [[ -z ${tmp:-} ]] || printf 'timed out after %s s waiting for: %s\n' "$limit" "$*" >"$tmp/failure-reason"
+      return 1
+    }
     sleep "$interval"
   done
 }

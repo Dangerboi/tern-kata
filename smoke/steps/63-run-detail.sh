@@ -117,14 +117,17 @@ rd_resumed() {
   rd_row_succeeded && return 0
   local run state refusal notice
   run=$(rd_run_json) || true
+  [[ -n $run ]] || return 1 # the status call failed (the worker's socket under load): ask again
   state=$(jq -r '.State // ""' <<<"$run")
-  if [[ $state != held* ]]; then # the Pane's row follows the worker a moment later
-    # finished: the agent ended and the worker has not yet reported it to kata (the Pane's row says running until it has).
+  if [[ $state != held* ]]; then
+    # Only an end other than success is fatal; every state on the way (admitted, launching, running, resuming, ...) keeps waiting,
+    # and the Pane's row follows the worker a moment later.
     case $state in
-      running* | resuming* | finished | succeeded) return 1 ;;
+      failed* | cancel* | skipped | unknown*)
+        rd_fatal="the run is $state, not succeeded"
+        return 0 ;;
     esac
-    rd_fatal="the run is $state, not succeeded"
-    return 0
+    return 1
   fi
   refusal=$(jq -r '.ResumeRefusal // ""' <<<"$run")
   notice=$(ctl tree "[data-id^='main.notice']" | jq -r '[.nodes[]?.text] | join(" ")')
