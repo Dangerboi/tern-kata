@@ -32,7 +32,8 @@ test("Tern 0.9.57: the logged sample 2^56 + 4, host 1 and id 4, packed as 457396
     has(faceid.of(4573968371548164), "72057594037927940")
 end)
 
-test("Tern 0.9.57: host 3 with bits 32-55 and 0-19 of the id set", function()
+-- Not observed: the layout of host 3 and the id's bits 32-55 is inferred from the 0.9.57 binary; only the sample above was logged.
+test("Tern 0.9.57, layout inferred from the binary: host 3 with bits 32-55 and 0-19 of the id set", function()
     has(faceid.of(4715956859310644), "221296875666412084")
 end)
 
