@@ -1,4 +1,4 @@
-/* The worker widget and its card (ui-worker.luau). Every rule is confined to the mount by its prefix: Tern 0.9.56 does not apply a
+/* The worker widget and its card (ui-worker.luau): the run rows with their Resume and Abandon buttons, and Open Jobs page. Every rule is confined to the mount by its prefix: Tern 0.9.56 does not apply a
    [ui.worker] entry's own styles to a window mount. */
 
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk {
@@ -124,9 +124,20 @@
 	min-height: 0;
 	overflow-y: auto;
 }
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-list:focus {
+	outline: none;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run {
+	padding: 6px 8px;
+	margin: 0 -8px;
+	border-radius: 8px;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run.sel {
+	background: var(--l1);
+}
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run + .wk-run,
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run + .wk-more {
-	margin-top: 12px;
+	margin-top: 4px;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-head {
 	display: flex;
@@ -153,9 +164,43 @@
 	font-weight: 600;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-by {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 22px;
 	margin-top: 2px;
 	font-size: 12px;
 	color: var(--t3);
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-byt {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act {
+	flex: none;
+	height: 20px;
+	padding: 0 10px;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background: var(--accent-fill);
+	color: #fff;
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act:hover {
+	background: color-mix(in srgb, var(--accent-fill) 85%, #000);
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act.abandon {
+	background: transparent;
+	color: var(--bad);
+	border-color: color-mix(in srgb, var(--bad) 55%, transparent);
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act.abandon:hover {
+	background: color-mix(in srgb, var(--bad) 14%, transparent);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-why {
 	margin: 4px 0 0 2px;
@@ -177,6 +222,21 @@
 	border-top: 1px solid var(--l2);
 	font-size: 12px;
 	color: var(--t3);
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-jobs {
+	flex: none;
+	margin-left: auto;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--t2);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-jobs:hover {
+	color: var(--accent);
+	text-decoration: underline;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-foot-name {
 	min-width: 0;

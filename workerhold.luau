@@ -1,7 +1,6 @@
 --!strict
 
--- What the worker widget's tooltip and card (workerwidget.luau) and the mounted worker card (workercard.luau) say about a held run
--- in common, as plain data: no Tern call is made here, so the rules are tested by `luau test/workerhold_test.luau`.
+-- What the worker widget's card (workercard.luau) says about a held run, as plain data: no Tern call is made here, so the rules are tested by `luau test/workerhold_test.luau`.
 
 local M = {}
 
