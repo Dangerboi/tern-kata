@@ -64,6 +64,9 @@ jc_paused=$(jc_children)
 sleep 75 # proves a bound: no further child may be made in 75 s (more than a minute) while the job is paused
 [[ $(jc_children) == "$jc_paused" ]]
 
+# The inspector says why kata's gate is shut: the definition is disabled. The delivery lines are checked in 59-jobs.sh and the driver tests.
+expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[] | .. | objects | .text? // empty] | join(" ") | contains("Why") and contains("disabled") and contains("The definition was disabled, deleted, or absent."))'
+
 # p resumes: the row reads active and the next sweep delivers again.
 ctl key p
 expect_tree "[data-id='main.columns.list.jobs.$jc_job']" '.ok and .count == 1 and (.nodes[0].text | contains("active"))'

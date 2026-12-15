@@ -61,6 +61,11 @@ const (
 	PauseProjectArchived PauseReason = "Project archived"
 	PauseDisabled        PauseReason = "disabled"
 	PauseArchived        PauseReason = "archived"
+	// The reasons below are the ones only kata can tell (its delivery view, from v0.27): the Project's cron pause, a disabled hub
+	// binding and a parent kata cannot find.
+	PauseProjectCron   PauseReason = "Project cron paused"
+	PauseHubDisabled   PauseReason = "hub binding disabled"
+	PauseParentMissing PauseReason = "parent missing"
 	// PauseFailedRuns is the worker's own pause: its runs on this machine failed in a row. kata stores none of it, so it is read
 	// from the worker's status, never from the job (see Model.JobPause).
 	PauseFailedRuns PauseReason = "failed runs"
@@ -82,7 +87,17 @@ func (j CronJob) Pause(projectArchived bool) PauseReason {
 	case j.Parent != nil && j.Parent.Status != "open":
 		return PauseParentClosed
 	}
-	return NotPaused
+	return j.deliveryPause()
+}
+
+// deliveryPause is the pause kata's delivery view reports that the client's own rules above cannot derive; none when the job has
+// no delivery view (a daemon before kata v0.27) or kata reports no pause. A reason a newer kata adds reads as its code.
+func (j CronJob) deliveryPause() PauseReason {
+	d := j.Delivery
+	if d == nil || d.State != cronjob.DeliveryPaused {
+		return NotPaused
+	}
+	return PauseReason(cronjob.DeliveryReasonWords(d.Reason))
 }
 
 func (r PauseReason) StateText() string {

@@ -66,6 +66,8 @@ func updateWithDetail(m Model, msg Msg) (Model, []Cmd) {
 	cmds = append(cmds, reading...)
 	m, jobs := m.settleJobs()
 	cmds = append(cmds, jobs...)
+	m, dispatch := m.settleDispatch()
+	cmds = append(cmds, dispatch...)
 	m, runs := m.settleRuns()
 	cmds = append(cmds, runs...)
 	m, local := m.settleLocalRun()

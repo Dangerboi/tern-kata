@@ -111,7 +111,7 @@ func pageSearchEscape(m Model) (Model, []Cmd) {
 }
 
 func (m Model) jobSearchWords(job CronJob) []string {
-	return []string{job.Name, m.JobPause(job).StateText(), job.Kind(), jobTriggerWords(job.Job), storedZone(job.Definition.Trigger), job.Definition.Profile, m.lastActivity(job, m.Now)}
+	return []string{job.Name, jobStateWords(m, job), job.Kind(), jobTriggerWords(job.Job), storedZone(job.Definition.Trigger), job.Definition.Profile, m.lastActivity(job, m.Now)}
 }
 
 // storedZone is the zone a cron trigger names, by its CRON_TZ=/TZ= prefix or its timezone and never the UTC it defaults to, so
@@ -158,4 +158,9 @@ func (m Model) searchedRuns() []Run {
 		runs[i] = row.Run
 	}
 	return runs
+}
+
+func jobStateWords(m Model, job CronJob) string {
+	state, _ := m.jobState(job)
+	return state
 }

@@ -93,6 +93,35 @@ const JobActivityShown = 5
 
 func (JobsLoaded) msg() {}
 
+// LoadDispatch asks kata why the Native job JobUID does or does not dispatch (kata v0.27). Request numbers the asks: an answer to
+// an older one is dropped.
+type LoadDispatch struct {
+	Workspace string
+	ProjectID int64
+	JobUID    string
+	Request   int64
+}
+
+func (LoadDispatch) cmd() {}
+
+// DispatchLoaded answers LoadDispatch. Dispatch is nil when kata has no explanation to give: a daemon before kata v0.27, a job
+// that is gone (kata answers 404) and a daemon that could not evaluate it (500); each shows nothing, so none is an Err. An Err is
+// any other failure, which the Page drops as well: the Jobs read carries the connection's own errors.
+type DispatchLoaded struct {
+	Request  int64
+	JobUID   string
+	Dispatch *cronjob.Dispatch
+	Err      error
+}
+
+func (DispatchLoaded) msg() {}
+
+// DispatchRead is an explanation held for the job it was read for.
+type DispatchRead struct {
+	JobUID string
+	cronjob.Dispatch
+}
+
 type JobSelectMsg struct{ UID string }
 
 func (JobSelectMsg) msg() {}
@@ -117,9 +146,16 @@ type JobsState struct {
 	Err          error
 	// Writing is the uid of the job a pause, resume, archive or restore is writing; the keys wait for its answer.
 	Writing string
+	// Dispatch is kata's explanation of why the selected Native job does or does not dispatch, nil when none was read: a daemon
+	// before kata v0.27, a failed read, or an answer still to come.
+	Dispatch *DispatchRead
 	// reads numbers the reads asked for; stale asks for another.
 	reads Latest
 	stale bool
+	// dispatchReads numbers the explanations asked for; dispatchFor is the job the last one was asked about, empty when the next
+	// settle should ask again (a new read of the jobs, or a selection that is not a Native job).
+	dispatchReads Latest
+	dispatchFor   string
 	// pick is the job the next read selects: the one an Issue detail's Cron job property opened.
 	pick string
 	// cronRead is what the Issue detail last read the list for; rev counts the answers, for the detail's rows.
@@ -182,6 +218,8 @@ type JobRow struct {
 	LastStatus cronjob.RunStatus
 	Last       string
 	Warning    string
+	// Alert says kata reports the job's delivery as behind or in error: State then reads so, and the row is drawn as a warning.
+	Alert bool
 }
 
 // HiddenArchivedJobs is how many archived jobs the list holds but does not show.
@@ -215,7 +253,8 @@ func (m Model) JobRows(now time.Time) []JobRow {
 	rows := make([]JobRow, len(jobs))
 	for i, job := range jobs {
 		pause := m.JobPause(job)
-		row := JobRow{Job: job, Pause: pause, State: pause.StateText(), Kind: job.Kind(), Schedule: jobTriggerWords(job.Job), Profile: job.Definition.Profile, Unsupported: m.workerUnsupported(job.UID), WorkerPause: m.workerPauseWords(job.UID)}
+		state, alert := m.jobState(job)
+		row := JobRow{Job: job, Pause: pause, State: state, Alert: alert, Kind: job.Kind(), Schedule: jobTriggerWords(job.Job), Profile: job.Definition.Profile, Unsupported: m.workerUnsupported(job.UID), WorkerPause: m.workerPauseWords(job.UID)}
 		if next, ok := job.NextRun(now, m.Jobs.ProjectArchived); ok && pause != PauseFailedRuns {
 			row.Next = m.Calendar.Read(next, now)
 		}
@@ -226,6 +265,16 @@ func (m Model) JobRows(now time.Time) []JobRow {
 		rows[i] = row
 	}
 	return rows
+}
+
+// jobState is the state the Jobs Page words for a job: its pause reason's, or for a running Native job whose delivery kata
+// reports as behind or in error, that. alert says it is one of those two.
+func (m Model) jobState(job CronJob) (state string, alert bool) {
+	pause := m.JobPause(job)
+	if d := job.Delivery; d != nil && pause == NotPaused && (d.State == cronjob.DeliveryBehind || d.State == cronjob.DeliveryError) {
+		return string(d.State), true
+	}
+	return pause.StateText(), false
 }
 
 // lastActivityParts is the job's latest run or child as a status and the rest of the line, both empty when none is on record.
@@ -329,6 +378,8 @@ type JobFact struct {
 	Label, Value string
 	Parent       bool
 	Status       cronjob.RunStatus
+	// Warn says the line reports a fault kata sees: delivery behind or in error, a dispatch gate shut by invalid state.
+	Warn bool
 }
 
 // JobFacts are the inspector's lines for the selected job: its state, what it does and when, the Issue policy, and for a
@@ -357,8 +408,11 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 			facts = append(facts, fact)
 		}
 	}
-	pause := m.JobPause(*job)
-	add("State", pause.StateText())
+	state, _ := m.jobState(*job)
+	add("State", state)
+	if w := m.dispatchWhy(*job); w.Value != "" {
+		facts = append(facts, w)
+	}
 	add("Worker", m.workerPauseWords(job.UID))
 	add("Set aside", m.workerUnsupported(job.UID))
 	add("Kind", job.Kind())
@@ -451,9 +505,14 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 			status = "deleted"
 		}
 		facts = append(facts, JobFact{Label: "Parent", Value: ref + " · " + status, Parent: true})
-		if p.Progress != nil {
+		d := job.Delivery
+		switch {
+		case d != nil && !d.Through.IsZero():
+			add("Delivered through", m.Calendar.Stamp(d.Through))
+		case p.Progress != nil:
 			add("Delivered through", m.Calendar.Stamp(p.Progress.Through))
 		}
+		facts = append(facts, m.deliveryFacts(*job, now)...)
 		if missed := job.Missed(now); missed > 0 {
 			add("Missed", strconv.Itoa(missed))
 		} else if job.MissedUnknown(now) {
@@ -591,6 +650,38 @@ func (m Model) settleJobs() (Model, []Cmd) {
 	return m, []Cmd{LoadJobs{Workspace: m.Workspace, ProjectID: id, Archived: m.Jobs.ShowArchived, Request: m.Jobs.reads.Ask(), Activity: true}}
 }
 
+// settleDispatch asks kata why the selected Native job does or does not dispatch, once per selection of it and once per read of the
+// jobs. An archived job is not asked about: kata would answer that its definition was deleted, which the row already says. A
+// daemon before kata v0.27 has no such question; the Gateway answers it without a request.
+func (m Model) settleDispatch() (Model, []Cmd) {
+	if !m.OnJobs() || m.Jobs.ProjectID == 0 || m.Jobs.ProjectArchived {
+		return m, nil
+	}
+	job := m.SelectedJob()
+	if job == nil || !job.Native() || job.Archived() {
+		m.Jobs.dispatchFor = ""
+		return m, nil
+	}
+	if m.Jobs.dispatchFor == job.UID {
+		return m, nil
+	}
+	m.Jobs.dispatchFor = job.UID
+	return m, []Cmd{LoadDispatch{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, JobUID: job.UID, Request: m.Jobs.dispatchReads.Ask()}}
+}
+
+// dispatchLoaded keeps the answer to the latest explanation asked for. An answer without an explanation (an older daemon, a job
+// kata does not know, a failed read) leaves none, and the Page shows nothing about why.
+func dispatchLoaded(m Model, msg DispatchLoaded) Model {
+	if !m.Jobs.dispatchReads.IsCurrent(msg.Request) {
+		return m
+	}
+	m.Jobs.Dispatch = nil
+	if msg.Err == nil && msg.Dispatch != nil {
+		m.Jobs.Dispatch = &DispatchRead{JobUID: msg.JobUID, Dispatch: *msg.Dispatch}
+	}
+	return m
+}
+
 // jobsLoaded applies the answer to the latest read. A Project that is archived keeps the jobs already held: they are what is
 // paused.
 func jobsLoaded(m Model, msg JobsLoaded) Model {
@@ -600,6 +691,7 @@ func jobsLoaded(m Model, msg JobsLoaded) Model {
 	m.Jobs.Loading = false
 	m.Jobs.rev++
 	m.Jobs.Err = msg.Err
+	m.Jobs.dispatchFor = ""
 	if msg.Err != nil {
 		m.Jobs.pick = ""
 		return m.settleJobSelection()
@@ -685,6 +777,8 @@ func updateJobs(m Model, msg Msg) (Model, []Cmd, bool) {
 		}
 		next, cmds := backfillJobsRead(jobsLoaded(m, msg), msg)
 		return next, cmds, true
+	case DispatchLoaded:
+		return dispatchLoaded(m, msg), nil, true
 	case JobValidated:
 		next, cmds := jobValidated(m, msg)
 		return next, cmds, true

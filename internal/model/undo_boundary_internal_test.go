@@ -69,6 +69,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{LoadFederationHubs{}, false},
 		{LoadFieldLabels{}, false},
 		{LoadJobs{}, false},
+		{LoadDispatch{}, false},
 		{LoadJobWorkflows{}, false},
 		{LoadLocalRun{}, false},
 		{LoadProject{}, false},

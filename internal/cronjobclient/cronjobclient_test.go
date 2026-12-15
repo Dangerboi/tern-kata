@@ -133,3 +133,45 @@ func TestJobReadsWhoLastEditedIt(t *testing.T) {
 		t.Errorf("UpdatedBy %q with none sent", got.UpdatedBy)
 	}
 }
+
+func TestJobReadsTheDeliveryViewWithScanPendingAndLastChild(t *testing.T) {
+	through := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	next := through.Add(time.Hour)
+	reason, failure := "project_paused", "invalid progress"
+	wire := g.CronJob{Delivery: &g.CronJobDelivery{
+		State: "paused", Reason: &reason, ErrorData: &failure, Authority: "spoke", Through: &through, NextDueAt: &next,
+		Pending:   &g.RecurringDeliveryPending{Count: 50, More: true},
+		LastChild: &g.RecurringChild{UID: "C1", ScheduledAt: through},
+	}}
+	d := cronjobclient.Job(wire).Delivery
+	if d == nil || d.State != cronjob.DeliveryPaused || d.Reason != reason || d.Error != failure || !d.OnSpoke() || !d.Through.Equal(through) || !d.NextDue.Equal(next) {
+		t.Fatalf("delivery %+v", d)
+	}
+	if d.Pending != 50 || !d.PendingMore || d.LastChild == nil || d.LastChild.UID != "C1" || !d.LastChild.ScheduledAt.Equal(through) {
+		t.Errorf("pending and last child %+v", d)
+	}
+	if cronjobclient.Job(g.CronJob{}).Delivery != nil {
+		t.Error("a job without a delivery view reads one")
+	}
+}
+
+func TestDispatchReadsTheGateAndTheRecordedSweeps(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	detail := "Dispatch failed; inspect daemon logs."
+	wire := g.CronDispatchExplanation{
+		Gate:           g.RecurringExplanation{Reason: "error", Detail: &detail},
+		ObservingSince: &at,
+		Last:           &g.CronDispatchExplanation_Last{At: at, Reason: "idle"},
+		LastNonIdle:    &g.CronDispatchExplanation_LastNonIdle{At: at, Reason: "delivered", Delivered: 3, More: true},
+	}
+	d := cronjobclient.Dispatch(wire)
+	if d.Reason != "error" || d.Detail != detail || !d.ObservingSince.Equal(at) || d.Last == nil || d.Last.Reason != "idle" {
+		t.Fatalf("dispatch %+v", d)
+	}
+	if l := d.LastNonIdle; l == nil || l.Delivered != 3 || !l.More || l.Reason != "delivered" {
+		t.Errorf("last non-idle %+v", l)
+	}
+	if bare := cronjobclient.Dispatch(g.CronDispatchExplanation{Gate: g.RecurringExplanation{Reason: "idle"}}); bare.Last != nil || bare.LastNonIdle != nil || !bare.ObservingSince.IsZero() {
+		t.Errorf("a bare explanation %+v", bare)
+	}
+}

@@ -10,6 +10,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - An Issue closed as a duplicate or superseded names the Issue its close points at in its facts, as "Duplicate of" or "Superseded by" with that Issue's id and title; a click opens it. Needs kata v0.27 or newer.
 
+#### Jobs and worker
+
+- The Jobs Page shows why a Recurring Issue does or does not dispatch ("Why", in kata's words) and its delivery: state, next due, pending, last child and last sweep. A row reads `behind` or `error`, or the pause only kata knows. Needs kata v0.27
+
 ### Changed
 
 #### Issues and Pages
