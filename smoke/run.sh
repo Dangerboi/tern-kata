@@ -226,10 +226,12 @@ cleanup() {
       printf 'Smoke failed at %s; its artifacts are named above\n' "$current" >&2
     else
       [[ ! -f "$tmp/tern.log" ]] || cat "$tmp/tern.log" >&2
-      printf 'Smoke failed at %s; artifacts: %s\n' "${current:-setup}" "$tmp" >&2
+      # A step that knows why it failed writes the reason to $tmp/failure-reason: tern.log above buries what it printed.
+      reason=$(head -c 400 "$tmp/failure-reason" 2>/dev/null | tr '\n' ' ') || reason=
+      printf 'Smoke failed at %s; artifacts: %s%s\n' "${current:-setup}" "$tmp" "${reason:+; reason: $reason}" >&2
     fi
     if [[ -n ${SMOKE_FAIL_LOG:-} ]]; then
-      printf '%s; artifacts: %s\n' "${current:-setup}" "$tmp" >>"$SMOKE_FAIL_LOG"
+      printf '%s; artifacts: %s%s\n' "${current:-setup}" "$tmp" "${reason:+; reason: $reason}" >>"$SMOKE_FAIL_LOG"
     fi
   else
     rm -rf "$tmp"

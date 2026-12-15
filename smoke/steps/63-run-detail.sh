@@ -83,6 +83,10 @@ rd_run_started() { rd_run=$("${rd_env[@]}" "$tmp/tern-kata" run "$rd_hang" 2>/de
 wait_for rd_run_started
 rd_hang_stub_running() { pgrep -f -- "$rd_hang_stub" >/dev/null; }
 wait_for rd_hang_stub_running
+# The process exists before the worker saves its start record; a kill in between leaves the run held as "Launch not confirmed",
+# which is a different hold than the one this step shows. Kill once the journal says started.
+rd_run_started_saved() { jq -e '.phase == "started"' "$rd_state/tern-kata/runs/$rd_run/run.json" >/dev/null 2>&1; }
+wait_for rd_run_started_saved
 kill -9 "$rd_worker_pid"
 wait "$rd_worker_pid" 2>/dev/null || true
 rd_worker_pid=
@@ -115,8 +119,9 @@ rd_resumed() {
   run=$(rd_run_json) || true
   state=$(jq -r '.State // ""' <<<"$run")
   if [[ $state != held* ]]; then # the Pane's row follows the worker a moment later
+    # finished: the agent ended and the worker has not yet reported it to kata (the Pane's row says running until it has).
     case $state in
-      running* | resuming* | succeeded) return 1 ;;
+      running* | resuming* | finished | succeeded) return 1 ;;
     esac
     rd_fatal="the run is $state, not succeeded"
     return 0
@@ -134,6 +139,7 @@ rd_resumed() {
 }
 if ! wait_for rd_resumed || [[ -n $rd_fatal ]] || ! rd_row_succeeded; then
   echo "run $rd_run did not resume: ${rd_fatal:-timed out}" >&2
+  echo "run $rd_run did not resume: ${rd_fatal:-timed out}; worker state: $(rd_run_json | jq -r ".State" || true)" >"$tmp/failure-reason"
   "${rd_env[@]}" "$tmp/tern-kata" worker status >&2 2>&1 || true
   ctl tree "[data-id='main.columns.list.runs.$rd_run']" >&2 || true
   ctl tree "[data-id^='main.notice']" >&2 || true
