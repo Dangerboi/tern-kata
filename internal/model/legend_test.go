@@ -155,6 +155,7 @@ func TestOpenLegendFoldsOnEveryUserActionAndNotOnAPassiveMessage(t *testing.T) {
 		"open row":     model.ActionMsg{Action: model.OpenRow, Value: "a"},
 		"jump":         model.JumpIssueMsg{UID: "a"},
 		"activity tab": model.ActivityTabMsg{Tab: 0},
+		"detail fact":  model.DetailFactPressMsg{UID: base.SelectedUID, Chord: "shift+b"},
 	} {
 		if m, _ := model.Update(base, msg); !m.LegendFolded() {
 			t.Errorf("%s left the legend open", name)

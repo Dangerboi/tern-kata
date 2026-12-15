@@ -28,6 +28,7 @@ func TestClicksDecodeToTheirMessages(t *testing.T) {
 		{"", view.OpenRowClick("leaf"), model.ActionMsg{Action: model.OpenRow, Value: "leaf"}},
 		{"", view.MenuClick, model.ActionMsg{Action: model.OpenPicker}},
 		{view.RetryID, view.RetryClick, model.Retry{}},
+		{"", view.DetailFactClick("alpha", "shift+b"), model.DetailFactPressMsg{UID: "alpha", Chord: "shift+b"}},
 	} {
 		if got := decodeClick(tt.id, tt.click); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%q decodes to %#v, want %#v", tt.click, got, tt.want)
