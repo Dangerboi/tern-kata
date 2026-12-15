@@ -53,6 +53,9 @@ func TestEveryWriteWithoutAnInverseClearsTheHistory(t *testing.T) {
 			m, _ = model.Update(m, model.FieldValueMsg{Value: "a.png"})
 			return press(m, "enter")
 		}, model.AttachmentUnlinked{UID: "issue", Name: "a.png"}, "unlinking an attachment cannot be undone"},
+		{"unblock notice", editorModel, func(m model.Model) model.Model {
+			return press(m, "shift+b")
+		}, model.FieldWritten{UID: "a"}, "the unblock notice cannot be undone"},
 		{"recurrence made", recurrenceBase, func(m model.Model) model.Model {
 			m, _ = saveRecurrence(openRecurrenceCard(m))
 			return m

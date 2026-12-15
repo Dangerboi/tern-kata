@@ -15,13 +15,22 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
+// cronDeliveryFloor is the first kata whose Jobs list sends each Native job's delivery view (`include=delivery`, API 0.119.0) and
+// that explains a job's dispatch (API 0.118.0): both ship in kata v0.27.0, and the Pane tells daemons apart by release.
+const cronDeliveryFloor = "v0.27.0"
+
 // ListJobs reads the Cron jobs of the Project, the archived ones too when asked, each native one with its parent. Kata answers no
 // job of an archived Project, so there the answer is the Project's own state: ProjectArchived and no jobs.
 func (c *Client) ListJobs(ctx context.Context, cmd model.LoadJobs) (model.JobsLoaded, error) {
 	archived := cmd.Archived
+	query := &g.ListCronJobsQuery{IncludeDeleted: &archived}
+	if cmd.Activity && c.atLeast(cronDeliveryFloor) {
+		include := "delivery"
+		query.Include = &include
+	}
 	response, err := c.ListCronJobsWithResponse(ctx, &g.ListCronJobsRequestOptions{
 		PathParams: &g.ListCronJobsPath{ProjectID: cmd.ProjectID},
-		Query:      &g.ListCronJobsQuery{IncludeDeleted: &archived},
+		Query:      query,
 	})
 	if err != nil {
 		if gone, checkErr := c.projectArchived(ctx, cmd.ProjectID, err); checkErr != nil || gone {

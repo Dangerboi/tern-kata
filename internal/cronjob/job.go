@@ -70,6 +70,8 @@ type Job struct {
 	// DeletedAt is set on an archived job (kata calls it deleted).
 	DeletedAt  *time.Time
 	Definition Definition
+	// Delivery is kata's delivery view of a Native job, nil when the daemon (before kata v0.27) or the read did not send one.
+	Delivery *Delivery
 }
 
 // Native says kata's own daemon delivers the job: it notifies with a fresh Issue per run, whether or not it is enabled. Every

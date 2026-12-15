@@ -511,6 +511,12 @@ func init() {
 		})
 
 	daemonCall(
+		(*Client).ExplainDispatch,
+		func(cmd model.LoadDispatch, err error) model.Msg {
+			return model.DispatchLoaded{Request: cmd.Request, JobUID: cmd.JobUID, Err: err}
+		})
+
+	daemonCall(
 		(*Client).ReadRunStats,
 		func(cmd model.LoadRunStats, err error) model.Msg {
 			return model.RunStatsLoaded{Request: cmd.Request, Err: err}

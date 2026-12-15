@@ -23,6 +23,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/cronjobclient"
 	"github.com/Dangerboi/tern-kata/internal/kataversion"
+	"github.com/Dangerboi/tern-kata/internal/teammate"
 )
 
 // Limits on the worker's calls (ADR-0004): at most four one-shot kata calls at once across Projects, each with a
@@ -42,11 +43,23 @@ type Kata struct {
 	slots   chan struct{}
 	timeout time.Duration
 	retries [readAttempts - 1]time.Duration
+	// teammate is the executor name every call sends as kata's teammate; empty when the executor is not a name kata takes.
+	teammate string
 }
 
 type KataOption func(*Kata)
 
 func WithCallTimeout(d time.Duration) KataOption { return func(k *Kata) { k.timeout = d } }
+
+// WithTeammate makes every call carry name as the teammate kata records for the Issue writes. A name kata would refuse is
+// dropped, and the calls go out as before.
+func WithTeammate(name string) KataOption {
+	return func(k *Kata) {
+		if teammate.Valid(name) {
+			k.teammate = name
+		}
+	}
+}
 
 func WithReadRetryDelays(first, second time.Duration) KataOption {
 	return func(k *Kata) { k.retries = [readAttempts - 1]time.Duration{first, second} }
@@ -76,7 +89,7 @@ func call[T any](ctx context.Context, k *Kata, readOnly bool, f func(context.Con
 			return zero, ctx.Err()
 		}
 		callCtx, cancel := context.WithTimeout(ctx, k.timeout)
-		out, err := f(callCtx)
+		out, err := f(teammate.With(callCtx, k.teammate))
 		expired := err != nil && callCtx.Err() != nil && ctx.Err() == nil
 		cancel()
 		<-k.slots

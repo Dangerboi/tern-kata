@@ -277,6 +277,8 @@ func (w *Worker) refreshEvery(ps *projectState) time.Duration {
 // refusal) but are never run. While the worker holds the Project's lease, each job it sets aside is reported to kata as
 // unsupported, once per cause (ADR-0020).
 func (w *Worker) refreshJobs(ctx context.Context, ps *projectState) error {
+	ps.refreshMu.Lock()
+	defer ps.refreshMu.Unlock()
 	err := w.readJobs(ctx, ps)
 	if err == nil {
 		w.syncPauses(ctx, ps)

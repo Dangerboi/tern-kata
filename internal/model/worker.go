@@ -442,10 +442,25 @@ func (m Model) workerPausedJobs(uid string) int {
 // JobPause is why the job is not running as the Jobs Page words it: kata's own pause reason, else this machine's worker pausing
 // it after repeated failed runs.
 func (m Model) JobPause(job CronJob) PauseReason {
-	if pause := job.Pause(m.Jobs.ProjectArchived); pause != NotPaused || m.workerPausedJobs(job.UID) == 0 {
+	if pause := m.kataPause(job); pause != NotPaused || m.workerPausedJobs(job.UID) == 0 {
 		return pause
 	}
 	return PauseFailedRuns
+}
+
+// kataPause is CronJob.Pause with the Project's cron pause in kata taken in, for every kind of job. The order is the Pane's:
+// archived job, archived Project, a disabled hub binding, disabled, the cron pause, then the parent's missing, deleted or
+// closed. A disabled job keeps reading disabled in a Project whose cron is paused, as kata's own preview reports it.
+func (m Model) kataPause(job CronJob) PauseReason {
+	pause := job.Pause(m.Jobs.ProjectArchived)
+	switch pause {
+	case PauseArchived, PauseProjectArchived, PauseHubDisabled, PauseDisabled:
+		return pause
+	}
+	if m.Jobs.CronPause != nil {
+		return PauseProjectCron
+	}
+	return pause
 }
 
 // workerPauseWords is why this machine's worker admits none of the job's runs, empty when it does.

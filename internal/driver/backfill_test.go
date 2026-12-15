@@ -119,7 +119,7 @@ func TestResumingANativeJobThatMissedRunsAsksBeforeWritingAndCountsThem(t *testi
 	job := owing("J1", "open", "latest")
 	job.Definition, job.DefinitionEventUID = save.Definition, "EV2"
 	done := step(t, latest.State, model.JobWritten{ProjectID: 7, UID: "J1", Op: model.JobReplaced, Job: &job})
-	if backfillOpen(done.State) || len(done.Cmds) != 0 || !strings.Contains(done.State.Model.Notice, "latest") {
+	if backfillOpen(done.State) || !onlyDispatchReads(done.Cmds) || !strings.Contains(done.State.Model.Notice, "latest") {
 		t.Fatalf("after the write: card on top %v, cmds %#v, notice %q", backfillOpen(done.State), done.Cmds, done.State.Model.Notice)
 	}
 	wantText(t, "row", jobCardText(t, done.State, "J1"), "active")
@@ -230,7 +230,7 @@ func TestASwitchToLatestThatFailsOrFindsTheJobChangedDoesNotGoOn(t *testing.T) {
 	newer := owing("J1", "open", "all")
 	newer.DefinitionEventUID = "EV9"
 	moved := step(t, latest.State, model.JobWritten{ProjectID: 7, UID: "J1", Changed: &newer})
-	if backfillOpen(moved.State) || len(moved.Cmds) != 0 || !strings.Contains(moved.State.Model.Notice, "changed since you opened it") {
+	if backfillOpen(moved.State) || !onlyDispatchReads(moved.Cmds) || !strings.Contains(moved.State.Model.Notice, "changed since you opened it") {
 		t.Fatalf("a moved guard: card on top %v, cmds %#v, notice %q", backfillOpen(moved.State), moved.Cmds, moved.State.Model.Notice)
 	}
 

@@ -402,6 +402,9 @@ func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
 	if w, ok := model.IssueWorkAttention(*issue); ok {
 		right = append(right, fact("Work attention", workAttention(w)))
 	}
+	if !model.IsClosed(*issue) && (model.IssueNotifyOnUnblock(*issue) || m.DetailBlockedBy()) {
+		right = append(right, fact("When unblocked", unblockNotice(m, issue)))
+	}
 	if issue.RecurrenceID != nil {
 		recurring := "Yes" // kata did not say more: it withholds recurrences from a scoped access
 		if d := m.DetailAuthority(); d != nil && d.Recurrence != nil {
@@ -431,6 +434,23 @@ func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
 		children = append(children, plainText("creation", ui.ToneMuted, line))
 	}
 	return ui.Col{Common: ui.Common{Key: "properties", Role: PropertiesRole}, Gap: ui.GapSM, Children: children}
+}
+
+// unblockNotice is the value of the When unblocked fact: who kata tells when the last blocker closes, or a muted Off. A click
+// presses Shift+B.
+func unblockNotice(m model.Model, issue *model.Issue) tern.Element {
+	common := ui.Common{Key: "v", Actions: &ui.Actions{Click: DetailFactClick(issue.UID, "shift+b")}}
+	if !model.IssueNotifyOnUnblock(*issue) {
+		return ui.Text{Common: common, Spans: []ui.Span{{T: "Off", S: "muted"}}}
+	}
+	if model.DaemonOlderThan(m.Daemon.Version, model.NotifyOnUnblockFloor) {
+		return ui.Text{Common: common, Spans: []ui.Span{{T: "Needs kata v0.27", S: "muted"}}}
+	}
+	spans := []ui.Span{{T: "Tell " + model.NotifyOnUnblockRecipient(*issue)}}
+	if !m.DetailBlockedBy() {
+		spans = append(spans, ui.Span{T: " · no blockers yet", S: "muted"})
+	}
+	return ui.Text{Common: common, Spans: spans}
 }
 
 // message is read to its last word instead of being cut at the edge of a one-line chip.

@@ -290,6 +290,7 @@ func cardMenuLayer(m model.Model) tern.Element {
 func boardMenuKeys(m model.Model) contextMenuKeys {
 	menu := newContextMenuKeys(model.ModeBoard, model.OpenLane)
 	menu.moves = m.CardMoveTargets
+	menu.daemon = m.Daemon.Version
 	return menu
 }
 

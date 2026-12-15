@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	generated "go.kenn.io/kata/pkg/client/generated"
+
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -124,6 +126,26 @@ func TestRunAsksTheWorkerAndTheRunEndsRecordedInKata(t *testing.T) {
 		status, err := f.run(t, LaunchPlan{Subcommand: "worker", Operands: []string{"status"}})
 		return err == nil && strings.Contains(status, "Run "+uid) && strings.Contains(status, "succeeded")
 	})
+
+	// The run's own Issue is written by the foreground worker's Kata: kata's history names the executor as the teammate and the
+	// configured actor as the actor.
+	run, err := f.kata.Kata.ShowRun(context.Background(), f.proj.ID, uid)
+	if err != nil || run.IssueUID == "" {
+		t.Fatalf("the run's Issue: %q, %v", run.IssueUID, err)
+	}
+	resp, err := f.kata.Client.PollEventsWithResponse(context.Background(), &generated.PollEventsRequestOptions{Query: &generated.PollEventsQuery{Limit: new(int64(500))}})
+	if err != nil || resp.JSON200 == nil {
+		t.Fatalf("reading events: %v", err)
+	}
+	for _, e := range resp.JSON200.Events {
+		if e.IssueUID != nil && *e.IssueUID == run.IssueUID && e.Type == "issue.created" {
+			if e.AttributedTeammate == nil || *e.AttributedTeammate != "laptop" || e.Actor != "robot" {
+				t.Fatalf("issue.created: teammate %v, actor %q; want teammate laptop, actor robot", e.AttributedTeammate, e.Actor)
+			}
+			return
+		}
+	}
+	t.Fatal("no issue.created event for the run's Issue")
 }
 
 func TestRunRefusalsSayWhy(t *testing.T) {

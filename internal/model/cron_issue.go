@@ -88,7 +88,7 @@ func (m Model) parentPause(job CronJob, parent *Issue) PauseReason {
 		held.Status = parent.Status
 		job.Parent = &held
 	}
-	return job.Pause(m.Jobs.ProjectArchived)
+	return m.kataPause(job)
 }
 
 func (m Model) CronJobsClosed() bool {

@@ -32,6 +32,14 @@ func jobTone(pause model.PauseReason) ui.Tone {
 	return ui.ToneWarning
 }
 
+// jobRowTone is the tone of a row's state badge: a delivery kata reports as behind or in error is a warning.
+func jobRowTone(row model.JobRow) ui.Tone {
+	if row.Alert {
+		return ui.ToneWarning
+	}
+	return jobTone(row.Pause)
+}
+
 func jobs(m model.Model, now time.Time) tern.Element {
 	rows := m.JobRows(now)
 	cards := make([]tern.Element, len(rows))
@@ -109,7 +117,7 @@ func scheduleSpans(schedule string) []ui.Span {
 func jobCard(row model.JobRow, selected bool) tern.Element {
 	quiet := row.Pause == model.PauseDisabled || row.Pause == model.PauseArchived
 	head := headRow(
-		ui.Badge{Common: ui.Common{Key: "state", Tone: jobTone(row.Pause)}, Text: row.State},
+		ui.Badge{Common: ui.Common{Key: "state", Tone: jobRowTone(row)}, Text: row.State},
 		ui.Text{Common: ui.Common{Key: "name"}, Spans: []ui.Span{{T: row.Job.Name, S: "strong"}}},
 	)
 	what := []ui.Span{{T: row.Kind, S: "muted"}}
@@ -167,7 +175,7 @@ func inspector(m model.Model, now time.Time) tern.Element {
 		case fact.Status != "":
 			status := string(fact.Status)
 			lines[i].Spans = []ui.Span{{T: status, S: toneStyle(runStateTone(status))}, {T: " · " + fact.Value, S: "muted"}}
-		case fact.Label == "Worker" || fact.Label == "Warning":
+		case fact.Warn || fact.Label == "Worker" || fact.Label == "Warning":
 			lines[i].Style = toneStyle(ui.ToneWarning)
 		case fact.Label == "Created":
 			when, by, _ := strings.Cut(fact.Value, " · ")
@@ -187,7 +195,7 @@ func inspector(m model.Model, now time.Time) tern.Element {
 // isTimeFact says an inspector row holds a time, which is drawn in the mono face.
 func isTimeFact(label string) bool {
 	switch label {
-	case "Next runs", "Created", "Updated", "Started", "Ended", "Duration", "Delivered through":
+	case "Next runs", "Next due", "Created", "Updated", "Started", "Ended", "Duration", "Delivered through":
 		return true
 	}
 	return false

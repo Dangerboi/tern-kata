@@ -164,6 +164,9 @@ func StartKata(t *testing.T) *Daemon {
 		}
 		d.mu.Unlock()
 		if intercepted != nil {
+			// kata gzips a large answer for a client that accepts gzip, and Go's transport does unasked. An intercept
+			// reads or rewrites what next recorded, so it must get plain JSON.
+			r.Header.Del("Accept-Encoding")
 			intercepted(w, r, next)
 			return
 		}
