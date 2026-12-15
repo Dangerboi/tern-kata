@@ -61,7 +61,7 @@ func (s *sender) send(cmd model.Cmd) model.Msg {
 		if s.target != nil {
 			return model.AgentTarget{Issue: *s.target}
 		}
-		return model.AgentTarget{Err: errors.New("the daemon is down")}
+		return model.AgentTarget{Err: errors.New("the daemon is down"), Unreachable: true}
 	}
 	if l, ok := cmd.(model.LoadRemoteAgents); ok {
 		s.loads = append(s.loads, l)
@@ -755,16 +755,17 @@ func TestShortIdVerbsMatchLocallyWithTheDaemonDown(t *testing.T) {
 			t.Errorf("message aa11 in %s: %v, sent %+v, want the local agent messaged and exit 1", ws, err, s.sent)
 		}
 	}
-	// two Projects: the Binding that picks one reaches its agent, with no Binding the verbs ask and send nothing
+	// two Projects: the Binding names the Issue; with no Binding the verbs ask and send nothing, an unreadable one is named, and a
+	// Binding of another name matches neither
 	out.Reset()
 	if err := runAgents(LaunchPlan{TargetRef: "aa11"}, boundWorkspace(t, "demo"), list, downSender().send, &out); !strings.Contains(out.String(), "omp-1") || strings.Contains(out.String(), "omp-2") {
 		t.Errorf("agents aa11 on two Projects, bound to demo: %q, %v", out.String(), err)
 	}
-	for _, ws := range []string{"/unbound", boundWorkspace(t, "renamed"), brokenWorkspace(t)} {
+	for ws, want := range map[string]string{"/unbound": "<project>#aa11", brokenWorkspace(t): ".kata.toml"} {
 		out.Reset()
 		err := runAgents(LaunchPlan{TargetRef: "aa11"}, ws, list, downSender().send, &out)
-		if err == nil || !strings.Contains(err.Error(), "<project>#aa11") && !strings.Contains(err.Error(), ".kata.toml") {
-			t.Errorf("agents aa11 on two Projects in %s: %q, %v, want the ask for <project>#aa11 or the unreadable file", ws, out.String(), err)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("agents aa11 on two Projects in %s: %q, %v, want %s", ws, out.String(), err, want)
 		}
 		s := downSender()
 		plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")

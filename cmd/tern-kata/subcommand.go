@@ -56,6 +56,9 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		}
 		return runTeamCommand(plan, workspace, currentDaemon, gateway.ReadTeamFiles, time.Now(), send, out)
 	}
+	if plan.Subcommand == "agents" {
+		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+	}
 	if plan.Subcommand == "message" {
 		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
 		if err := switchDaemon(plan, workspace, send); err != nil {

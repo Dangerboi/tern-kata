@@ -65,16 +65,17 @@ func TestStopAndWorktreeRefuseABadCommandLineAsUsage(t *testing.T) {
 
 // stopFake answers the commands of a stop; sent lists them in order.
 type stopFake struct {
-	issue      model.Issue
-	loadErr    error
-	notFound   bool
-	remote     []model.IssueAgent
-	remoteErr  error
-	stopped    model.AgentStopped
-	handedOff  model.AgentHandedOff
-	verified   bool
-	sent       []model.Cmd
-	hostAgents []model.IssueAgent
+	issue       model.Issue
+	loadErr     error
+	notFound    bool
+	unreachable bool
+	remote      []model.IssueAgent
+	remoteErr   error
+	stopped     model.AgentStopped
+	handedOff   model.AgentHandedOff
+	verified    bool
+	sent        []model.Cmd
+	hostAgents  []model.IssueAgent
 }
 
 func newStopFake() *stopFake {
@@ -91,7 +92,7 @@ func (f *stopFake) send(cmd model.Cmd) model.Msg {
 	f.sent = append(f.sent, cmd)
 	switch cmd := cmd.(type) {
 	case model.LoadAgentTarget:
-		return model.AgentTarget{Issue: f.issue, HostID: "00aa00aa", Err: f.loadErr, NotFound: f.notFound}
+		return model.AgentTarget{Issue: f.issue, HostID: "00aa00aa", Err: f.loadErr, NotFound: f.notFound, Unreachable: f.unreachable}
 	case model.LoadRemoteAgents:
 		return model.RemoteAgentsLoaded{Agents: f.remote, Err: f.remoteErr}
 	case model.LoadAuthCapabilities:
@@ -606,17 +607,17 @@ func TestStopByShortIdStopsTheAgentOfTheIssueTheDaemonNames(t *testing.T) {
 	}
 }
 
-// With the daemon down (the Issue read fails) `stop <short id>` matches by the names agents.json holds: it still stops the agent of
-// this host when one Project has it; with the short id on two Projects the Binding picks one, and with none that picks it asks for
-// <project>#<short id> and stops nothing.
+// With the daemon unreachable `stop <short id>` matches by the folder's Binding: it still stops the agent of the Binding's Project;
+// in a folder with no Binding it takes the one Project that has the short id, and with two it asks for <project>#<short id> and
+// stops nothing.
 func TestStopByShortIdWorksWithTheDaemonDown(t *testing.T) {
 	f := newStopFake()
-	f.loadErr, f.remoteErr = errors.New("the daemon is down"), errors.New("the daemon is down")
+	f.loadErr, f.remoteErr, f.unreachable = errors.New("the daemon is down"), errors.New("the daemon is down"), true
 	if _, err := runStopFake(t, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || len(f.sentOf("LoadRemoteAgents")) != 0 {
 		t.Fatalf("err %v, sent %+v, want the stop of block 77", err, f.sent)
 	}
 	f = newStopFake()
-	f.loadErr, f.remoteErr = errors.New("the daemon is down"), errors.New("the daemon is down")
+	f.loadErr, f.remoteErr, f.unreachable = errors.New("the daemon is down"), errors.New("the daemon is down"), true
 	f.hostAgents = append(f.hostAgents, model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: "uid-other-aa11", IssueRef: "other#aa11", ProjectID: 4, Block: "88", Teammate: "omp"}, State: model.AgentWorking})
 	_, err := runStopFake(t, f, nil, "aa11")
 	if err == nil || !strings.Contains(err.Error(), "<project>#aa11") || len(f.sentOf("StopAgent")) != 0 {

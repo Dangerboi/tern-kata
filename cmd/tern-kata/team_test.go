@@ -69,7 +69,7 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 	}
 	send := func(cmd model.Cmd) model.Msg {
 		if _, ok := cmd.(model.LoadAgentTarget); ok {
-			return model.AgentTarget{Err: errors.New("the daemon is down")}
+			return model.AgentTarget{Err: errors.New("the daemon is down"), Unreachable: true}
 		}
 		load := cmd.(model.LoadTeamKids)
 		if load.ProjectID != 3 || load.ParentUID != "uid-aa11" {
@@ -84,7 +84,7 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 
 func TestTeamPrintsTheTeamAndARowForEachChildState(t *testing.T) {
 	team, _, _, _ := teamFixture()
-	for _, ref := range []string{"demo#aa11", "demo/aa11", "aa11", "uid-aa11"} {
+	for _, ref := range []string{"demo#aa11", "demo/aa11", "aa11"} {
 		out, err := runTeamFixture(t, ref, []model.Team{{ParentUID: "uid-other"}, team}, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", ref, err)
@@ -163,7 +163,7 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 	}
 	send := func(cmd model.Cmd) model.Msg {
 		if _, read := cmd.(model.LoadAgentTarget); read {
-			return model.AgentTarget{Issue: model.Issue{UID: "uid-aa11"}}
+			return model.AgentTarget{Issue: model.Issue{UID: "uid-away-aa11", QualifiedID: "demo#aa11"}}
 		}
 		t.Errorf("sent %T for a team of another daemon", cmd)
 		return nil

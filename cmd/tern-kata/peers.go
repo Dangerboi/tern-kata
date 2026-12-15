@@ -111,7 +111,7 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if plan.TargetRef != "" {
 		var err error
-		if running, err = onIssueRef(workspace, running, plan.TargetRef, send); err != nil {
+		if running, err = onIssueRef(workspace, running, plan.TargetRef, plan.DaemonUID, send); err != nil {
 			return subcommandError{errors.New(model.Cannot("list", "the agents on "+plan.TargetRef, err))}
 		}
 	}
@@ -263,7 +263,7 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 }
 
 // messageTargets finds who plan.TargetRef reaches. An address one of this host's agents holds needs no daemon read. Otherwise the
-// target is read as an Issue first (a bare short id against the workspace's Binding, locally; its records join the local agents on
+// target is read as an Issue first (a bare short id as `start` reads it, issueMatcher; its records join the local agents on
 // it), and when it names none, as an address among the agents on other hosts in the Project agents lists. A read that fails is the error unless the local agents already reach the
 // target: then they get the message, and unread is the failed read, which runMessage reports and turns into a failed exit, for
 // an agent on another host may have been missed.
@@ -272,7 +272,7 @@ func messageTargets(plan LaunchPlan, workspace string, running []model.IssueAgen
 		targets, err = model.MessageTargets(running, plan.TargetRef, plan.InboxUser)
 		return targets, nil, err
 	}
-	if running, err = onIssueRef(workspace, running, plan.TargetRef, send); err != nil {
+	if running, err = onIssueRef(workspace, running, plan.TargetRef, plan.DaemonUID, send); err != nil {
 		return nil, nil, err
 	}
 	onIssue := send(model.LoadRemoteAgents{Workspace: workspace, Issue: plan.TargetRef}).(model.RemoteAgentsLoaded)

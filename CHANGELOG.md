@@ -31,8 +31,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - `--daemon <name>` starts it on that daemon and `--json` prints the started agent.
 - `tern-kata stop <ref|block>` stops an agent as the Agent card's `X` does, by Issue or by block.
   - Unlike `X`, it writes the hand-off to a person only with `--hand-off`.
-  - `stop`, `agents`, `message` and `team` read a short id as `start` does and match agents and teams by that Issue only, so another Project's agent or team with the same short id is never taken for it, and a short id no Issue has is refused as `start` refuses it.
-  - With the daemon down, `stop`, `agents` and `message` still reach this host's agents by the Project names `agents.json` holds; `team` needs the daemon. The folder's `.kata.toml` Project picks among several Projects; if it names none, or cannot be read, they ask for `project#id`.
+  - `stop`, `agents`, `message` and `team` read a short id as `start` does, on the daemon they reach: an agent or team of that daemon matches by the Issue, one of another daemon by its `project#id`. Another Project's is never taken for it, and an unknown short id is refused as `start` refuses it.
+  - With no daemon running, the folder's `.kata.toml` Project names the Issue (`team <ref>` still needs the daemon for the children). A folder with no `.kata.toml` takes the one Project with that short id, else asks for `project#id`.
 - `tern-kata worktree remove <ref>` removes the Issue worktree as `Shift+W` does.
   - It never forces a tree with changes and keeps an unmerged branch.
   - Like `stop`, it refuses as the card does and takes `--json`.

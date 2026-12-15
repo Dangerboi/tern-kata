@@ -29,6 +29,9 @@ type AgentTarget struct {
 	// NotFound marks Err as the daemon's answer that Ref names no Issue (kata's 404 or 400, an unknown Project, a bare ref in an
 	// unbound folder), as against a read that failed: the daemon is up, and a verb refuses instead of matching by names.
 	NotFound bool
+	// Unreachable marks Err as the connection's failure: no daemon answered (none running, connection refused, the connect gave up),
+	// as against a daemon that answered with a refusal. A verb then names the Issue by the folder's Binding alone.
+	Unreachable bool
 }
 
 func (AgentTarget) msg() {}

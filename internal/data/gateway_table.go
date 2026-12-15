@@ -358,7 +358,9 @@ func init() {
 	// The Host id tells the branches of agents on other hosts from this one's, so it is read where the state folder is.
 	hostCall(
 		(*Client).ReadAgentTarget,
-		func(cmd model.LoadAgentTarget, err error) model.Msg { return model.AgentTarget{Ref: cmd.Ref, Err: err} })
+		func(cmd model.LoadAgentTarget, err error) model.Msg {
+			return model.AgentTarget{Ref: cmd.Ref, Err: err, Unreachable: DaemonUnreachable(err)}
+		})
 
 	daemonCall(
 		(*Client).ReadRecurTarget,

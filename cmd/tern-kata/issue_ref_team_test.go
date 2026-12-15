@@ -36,7 +36,7 @@ func TestTeamByShortIdWithTheDaemonUpActsOnTheBoundIssuesTeamOnly(t *testing.T) 
 	}
 }
 
-// A qualified ref or a uid never reads the Issue nor the Binding; the read failing falls back to the names.
+// A qualified ref or a uid never reads the Issue nor the Binding; the read is never made for them.
 func TestQualifiedRefsAndUidsSkipTheIssueRead(t *testing.T) {
 	read := false
 	send := func(cmd model.Cmd) model.Msg {
@@ -45,7 +45,7 @@ func TestQualifiedRefsAndUidsSkipTheIssueRead(t *testing.T) {
 	}
 	entries := []model.AgentEntry{{IssueUID: "01HZZZZZZZZZZZZZZZZZZZZZZZ", IssueRef: "other#aa11"}}
 	for _, ref := range []string{"other#aa11", "other/aa11", "01HZZZZZZZZZZZZZZZZZZZZZZZ"} {
-		match, err := issueMatcher(brokenWorkspace(t), ref, entries, send)
+		match, err := issueMatcher(brokenWorkspace(t), ref, "d1", entries, send)
 		if err != nil || !match(entries[0]) {
 			t.Errorf("%s: %v", ref, err)
 		}

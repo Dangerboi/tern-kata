@@ -298,8 +298,8 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, re
 // teamOnRef is the first team whose Issue the ref names, matched per daemon: a team of this daemon is found first; only when none of
 // this daemon's teams answers is a team of another daemon returned, for the verbs to refuse by daemon. A team of another daemon with
 // the same short id never shadows this daemon's. The ref is read as the agents' is (issueMatcher), over the teams of every daemon
-// together: a short id is the Issue the daemon says it names, matched by uid, so another Project's team of the same short id is
-// neither taken for it nor refused as the team "on daemon X"; with the daemon down the teams' names decide.
+// together: a short id is the Issue the daemon says it names, so another Project's team of the same short id is neither taken
+// for it nor refused as the team "on daemon X"; with the daemon unreachable the folder's Binding decides.
 func teamOnRef(teams []model.Team, ref, daemonUID, workspace string, send func(model.Cmd) model.Msg) (model.Team, bool, error) {
 	var here, elsewhere []model.Team
 	for _, t := range teams {
@@ -311,14 +311,14 @@ func teamOnRef(teams []model.Team, ref, daemonUID, workspace string, send func(m
 	}
 	entries := make([]model.AgentEntry, 0, len(teams))
 	for _, t := range append(slices.Clone(here), elsewhere...) {
-		entries = append(entries, model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef})
+		entries = append(entries, model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef, DaemonUID: t.DaemonUID})
 	}
-	match, err := issueMatcher(workspace, ref, entries, send)
+	match, err := issueMatcher(workspace, ref, daemonUID, entries, send)
 	if err != nil {
 		return model.Team{}, false, err
 	}
 	answers := func(t model.Team) bool {
-		return match(model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef})
+		return match(model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef, DaemonUID: t.DaemonUID})
 	}
 	for _, t := range here {
 		if answers(t) {

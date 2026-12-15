@@ -85,7 +85,7 @@ func connect(ctx context.Context, target Target) (*Client, error) {
 		noStatus := client.StatusCode(err) == 0
 		err = daemonError(err)
 		if noStatus {
-			err = fmt.Errorf("%w\n%s", err, noDaemonHint)
+			err = unreachableError{fmt.Errorf("%w\n%s", err, noDaemonHint)}
 		}
 		return nil, err
 	}
@@ -94,6 +94,19 @@ func connect(ctx context.Context, target Target) (*Client, error) {
 		kind = model.DaemonRemote
 	}
 	return &Client{Client: c, kind: kind, version: normalized}, nil
+}
+
+// unreachableError marks a failure to reach the daemon at all: the connection was refused or the ping got no answer, as against
+// a daemon that answered with a refusal.
+type unreachableError struct{ error }
+
+func (e unreachableError) Unwrap() error { return e.error }
+
+// DaemonUnreachable says err is the connection's failure, from the gateway's own connect and locate steps: no daemon answered. A
+// daemon that answered with any status, or a call that ran out of its budget after connecting, is not.
+func DaemonUnreachable(err error) bool {
+	_, marked := errors.AsType[unreachableError](err)
+	return marked || errors.Is(err, client.ErrDaemonUnavailable)
 }
 
 // versionRefused is a ping that answered with a daemon tern-kata cannot work with: a version it cannot read, or one older than it
