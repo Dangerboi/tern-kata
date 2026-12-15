@@ -1031,14 +1031,22 @@ func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model
 	return out
 }
 
-// markMissing sets missing_since, from the gateway's clock, on the entries of before whose block listed does not show and have none,
-// and clears it on those it shows: the mark keeps the time of the first miss across drives.
-func (g *Gateway) markMissing(file string, before []model.AgentEntry, listed blockListing) error {
-	known := make(map[string]bool, len(before))
+// markMissing sets missing_since, from the gateway's clock, on the entries of agents.json whose block listed does not show and have
+// none, and clears it on those it shows: the mark keeps the time of the first miss across drives. Only the entries of known (those the
+// drive read first) are judged, since a block started since is in no listing yet; what is marked now is read from the file each time,
+// so the confirming listing undoes what the first one marked.
+func (g *Gateway) markMissing(file string, known []model.AgentEntry, listed blockListing) error {
+	current, err := ReadAgents(file)
+	if err != nil {
+		return err
+	}
+	judged := make(map[string]bool, len(known))
+	for _, e := range known {
+		judged[e.Block] = true
+	}
 	changed := false
-	for _, e := range before {
-		known[e.Block] = true
-		if listed.live[e.Block] == (e.MissingSince != nil) {
+	for _, e := range current {
+		if judged[e.Block] && listed.live[e.Block] == (e.MissingSince != nil) {
 			changed = true
 		}
 	}
@@ -1046,11 +1054,11 @@ func (g *Gateway) markMissing(file string, before []model.AgentEntry, listed blo
 		return nil
 	}
 	now := g.now().UTC().Truncate(time.Second)
-	_, err := UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
+	_, err = UpdateAgents(file, func(list []model.AgentEntry) []model.AgentEntry {
 		for i := range list {
 			e := &list[i]
 			switch {
-			case !known[e.Block]:
+			case !judged[e.Block]:
 			case listed.live[e.Block]:
 				e.MissingSince = nil
 			case e.MissingSince == nil:

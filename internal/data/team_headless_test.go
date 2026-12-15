@@ -486,6 +486,41 @@ func TestAHeadlessDriveJudgesExitedOnTheConfirmingListing(t *testing.T) {
 	}
 }
 
+// A block the first listing omits and the confirming one shows was marked by the first pass, and the second pass takes the mark off.
+func TestAHeadlessDriveClearsTheMarkTheFirstListingMadeWhenTheConfirmingListingShowsTheBlock(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	coordinator := h.started(1)
+	// Block 666 has been missing for two minutes, so the drive confirms with a fresh listing before it retires it.
+	longAgo := h.clock().Add(-2 * time.Minute).UTC().Truncate(time.Second)
+	seedAgent(t, h.dirs, model.AgentEntry{IssueUID: "u-late", IssueRef: "demo#late", Block: "555", Background: true})
+	seedAgent(t, h.dirs, model.AgentEntry{IssueUID: "u-gone", IssueRef: "demo#gone", Block: "666", Background: true, MissingSince: &longAgo})
+	withBlock := lsListing("7", coordinator.Block, "555")
+	h.ls = lsListing("7", coordinator.Block)
+	inner := h.gateway.runTern
+	asked := 0
+	h.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "ls" {
+			h.lsMu.Lock()
+			asked++
+			if asked == 2 {
+				h.ls = withBlock
+			}
+			h.lsMu.Unlock()
+		}
+		return inner(ctx, args)
+	}
+	if got := h.headless(h.gateway); got.Err != nil || asked < 2 {
+		t.Fatalf("drive %+v after %d ls", got, asked)
+	}
+	entries, _ := ReadAgents(h.agentsFile())
+	if i := slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == "555" }); i < 0 || entries[i].MissingSince != nil {
+		t.Fatalf("entries %+v: the block the confirming listing shows keeps no mark", entries)
+	}
+	if slices_ContainsBlock(entries, "666") {
+		t.Fatalf("entries %+v: the block missing on both listings for two minutes is retired", entries)
+	}
+}
+
 // Two teams of two actors on one host: one drive moves both, each child under its own team's actor.
 func TestAHeadlessDriveDrivesTheTeamsOfTwoActors(t *testing.T) {
 	h := newHeadlessHost(t, 1)
