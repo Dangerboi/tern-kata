@@ -1,0 +1,241 @@
+--!strict
+
+-- Tests of the window mount controller, on a fake Tern, outside it: `luau test/mounts_test.luau`.
+
+local mounts = require("../mounts")
+local snapshot = require("../snapshot")
+local harness = require("./harness")
+
+local test = harness.test
+
+local function eq(got: any, want: any)
+    if got ~= want then error("got " .. tostring(got) .. ", want " .. tostring(want), 2) end
+end
+
+type Fake = {
+    api: mounts.Api,
+    calls: { string },
+    live: { [string]: any },
+    kv: { [string]: any },
+    timers: { { ms: number, fn: () -> (), cancelled: boolean } },
+    clock: { now: number },
+    logs: { string },
+    failMount: boolean,
+}
+
+local function fake(): Fake
+    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, api = nil :: any }
+    f.api = {
+        mount = function(id: string, spec: any)
+            if f.failMount then error("no mounts here") end
+            table.insert(f.calls, "mount " .. id .. " " .. spec.slot .. " " .. spec.ui)
+            f.live[id] = spec.model
+        end,
+        update = function(id: string, model: any)
+            table.insert(f.calls, "update " .. id)
+            f.live[id] = model
+        end,
+        unmount = function(id: string): boolean
+            table.insert(f.calls, "unmount " .. id)
+            local was = f.live[id] ~= nil
+            f.live[id] = nil
+            return was
+        end,
+        kv = {
+            get = function(key: string): any return f.kv[key] end,
+            set = function(key: string, value: any) f.kv[key] = value end,
+        },
+        now = function(): number return f.clock.now end,
+        timer = function(ms: number, fn: () -> ()): { cancel: (any) -> () }
+            local t = { ms = ms, fn = fn, cancelled = false }
+            table.insert(f.timers, t)
+            return { cancel = function() t.cancelled = true end }
+        end,
+        log = function(text: string) table.insert(f.logs, text) end,
+    }
+    return f
+end
+
+local function snap(text: string?): snapshot.Snapshot
+    if text == nil then return {} end
+    return { worker = { executor = text, pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+end
+
+-- A toggled mount whose model is the worker's executor name, nothing without a worker.
+local function widget(ticks: number?): mounts.Def
+    return {
+        id = "worker", ui = "worker", slot = "statusbar.widget", toggle = "mounts.worker",
+        model = function(state: snapshot.Snapshot, now: number): any?
+            if state.worker == nil then return nil end
+            return { name = state.worker.executor, now = now }
+        end,
+        tick = function(state: snapshot.Snapshot): number?
+            return if state.worker ~= nil and state.worker.executor == "ticking" then ticks else nil
+        end,
+    }
+end
+
+test("a toggled mount stays off until its toggle is on, whatever the snapshot says", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:receive(snap("box"))
+    eq(#f.calls, 0)
+    eq(c:enabled("worker"), false)
+end)
+
+test("toggling on mounts it with the model, off unmounts it, and the choice is kept in tern.kv", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:receive(snap("box"))
+    eq(c:toggle("worker"), true)
+    eq(f.calls[1], "mount worker statusbar.widget worker")
+    eq(f.live.worker.name, "box")
+    eq(f.kv["mounts.worker"], true)
+    eq(c:toggle("worker"), false)
+    eq(f.calls[2], "unmount worker")
+    eq(f.kv["mounts.worker"], nil)
+end)
+
+test("a snapshot with no worker takes the mount away, and one with a worker brings it back", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:toggle("worker")
+    c:receive(snap("box"))
+    eq(f.live.worker.name, "box")
+    c:receive(snap(nil))
+    eq(f.live.worker, nil)
+    c:receive(snap("again"))
+    eq(f.live.worker.name, "again")
+    local mountsMade = 0
+    for _, call in f.calls do if call:sub(1, 5) == "mount" then mountsMade += 1 end end
+    eq(mountsMade, 2)
+end)
+
+test("a snapshot that changes the model updates the live mount rather than mounting it again", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:toggle("worker")
+    c:receive(snap("one"))
+    c:receive(snap("two"))
+    eq(f.calls[#f.calls], "update worker")
+    eq(f.live.worker.name, "two")
+end)
+
+test("the same payload twice is heard once", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:toggle("worker")
+    c:receive(snap("one"), "raw-1")
+    local before = #f.calls
+    c:receive(snap("one"), "raw-1")
+    eq(#f.calls, before)
+    c:receive(snap("two"), "raw-2")
+    assert(#f.calls > before)
+end)
+
+test("start remounts what a reload dropped, from the toggle and the copy of the snapshot in tern.kv", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 1, worker = { executor = "kept", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:start()
+    eq(f.live.worker.name, "kept")
+    c:start()
+    eq(f.calls[#f.calls], "update worker")
+end)
+
+test("start with a toggle on and no snapshot anywhere mounts nothing", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:start()
+    eq(#f.calls, 0)
+end)
+
+test("a snapshot kept by an unknown version is ignored at start", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 9, worker = { executor = "future" } }
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:start()
+    eq(#f.calls, 0)
+end)
+
+test("a Tern whose mount raises is logged once and the controller keeps working", function()
+    local f = fake()
+    f.failMount = true
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:toggle("worker")
+    c:receive(snap("one"))
+    c:receive(snap("two"))
+    eq(#f.logs, 1)
+    f.failMount = false
+    c:receive(snap("three"))
+    eq(f.live.worker, nil)
+end)
+
+test("a mount that asks for a tick is refreshed on the timer while it is mounted, and not after it goes", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget(60000))
+    c:toggle("worker")
+    c:receive(snap("ticking"))
+    eq(#f.timers, 1); eq(f.timers[1].ms, 60000)
+    f.clock.now = 1060
+    f.timers[1].fn()
+    eq(f.live.worker.now, 1060)
+    eq(#f.timers, 2)
+    c:receive(snap(nil))
+    f.timers[2].fn()
+    eq(#f.timers, 2)
+    eq(f.live.worker, nil)
+end)
+
+test("two receives while a tick is pending arm one timer", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget(60000))
+    c:toggle("worker")
+    c:receive(snap("ticking"))
+    c:receive(snap("ticking"), "x")
+    local live = 0
+    for _, t in f.timers do if not t.cancelled then live += 1 end end
+    eq(live, 1)
+end)
+
+test("an on-demand mount is opened with the model it is given and goes when it closes", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define({ id = "create", ui = "create", slot = "overlay.modal", on_demand = true })
+    c:receive(snap("box"))
+    eq(#f.calls, 0)
+    c:open("create", { title = "" })
+    eq(f.calls[1], "mount create overlay.modal create")
+    c:close("create")
+    eq(f.calls[2], "unmount create")
+    eq(f.live.create, nil)
+end)
+
+test("a mount's closed hook drops it from the controller, so the next refresh mounts it again", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    local d = widget()
+    c:define(d)
+    c:toggle("worker")
+    c:receive(snap("box"))
+    c:dismissed("worker")
+    f.live.worker = nil
+    c:receive(snap("box2"))
+    eq(f.calls[#f.calls], "mount worker statusbar.widget worker")
+end)
+
+harness.finish()

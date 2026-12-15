@@ -1,0 +1,107 @@
+--!strict
+
+-- The host half's side of the Host state push, as plain data and callbacks: no Tern call is made here, so the rules are tested by
+-- `luau test/statepush_test.luau`. host.luau gives it Tern's `tern.json`, `tern.kv.set` and clock, and feeds it
+-- the host's state one section at a time (`section`) and the context of each host event (`keep`).
+--
+-- The host half cannot see its windows. A host event (`cwd`, `command_finished`, `pane_exited`) hands it the context of the pane
+-- it came from, and `cx:open` on that context reaches every window showing that pane's window key; so it keeps the newest
+-- context of each pane (at most MAX_KEPT, the oldest leaving first) and opens the state url (snapshot.luau) on each of them when
+-- the state changes. A window that is not attached to any pane that has had an event learns nothing until one has: it starts from the copy
+-- of the state in `tern.kv` (written on every change, on the session host's own machine) or shows nothing.
+-- Several kept panes can reach one window; the window ignores a payload it has just seen.
+
+local snapshot = require("./snapshot")
+
+local M = {}
+
+-- Panes whose context is kept.
+M.MAX_KEPT = 16
+-- A context kept by an event is sent the current state when its pane was last sent one this long ago (ms), whatever the
+-- change: a window that attached after the last change fills in from the next event.
+M.RESEND_MS = 30000
+
+export type Cx = { open: (self: Cx, url: string) -> () }
+export type Env = {
+    json: snapshot.Json,
+    kv_set: (key: string, value: any) -> (),
+    now_ms: () -> number,
+    log: (text: string) -> (),
+}
+export type Push = {
+    section: (self: Push, name: string, value: any?) -> (),
+    keep: (self: Push, pane: number, cx: Cx) -> (),
+    drop: (self: Push, pane: number) -> (),
+    _env: Env,
+    _parts: { [string]: any },
+    _known: boolean,
+    _text: string,
+    _url: string,
+    _kept: { [number]: Cx },
+    _order: { number },
+    _sent_at: { [number]: number },
+    _logged: string?,
+}
+
+local Push = {}
+Push.__index = Push
+
+function M.new(env: Env): Push
+    local self: Push = setmetatable({
+        _env = env, _parts = {}, _known = false, _text = "", _url = "", _kept = {}, _order = {}, _sent_at = {}, _logged = nil,
+    }, Push) :: any
+    return self
+end
+
+local function send(self: Push, pane: number, cx: Cx)
+    self._sent_at[pane] = self._env.now_ms()
+    local url = self._url
+    local ok, err = pcall(function() cx:open(url) end)
+    if ok then return end
+    -- A window or pane that is gone: said once for the same reason, since every change would say it again.
+    local text = tostring(err)
+    if text ~= self._logged then
+        self._logged = text
+        self._env.log("tern-kata: could not send the state to a window (" .. text .. ")")
+    end
+end
+
+-- Sets one section of the state (nil takes it away) and, when the state that results differs from the last one, writes it to
+-- tern.kv and opens its url on every kept context. The first call, even of a nil, makes the state known.
+function Push.section(self: Push, name: string, value: any?)
+    self._parts[name] = value
+    local cut = snapshot.cut(self._parts :: any, self._env.json)
+    local text = self._env.json.encode(cut)
+    if self._known and text == self._text then return end
+    self._known = true
+    self._text = text
+    self._url = snapshot.url(text)
+    pcall(self._env.kv_set, snapshot.KV_KEY, cut)
+    for pane, cx in self._kept do send(self, pane, cx) end
+end
+
+-- A host event's context for `pane`: kept as the pane's newest, and sent the current state when that pane has not had it lately.
+function Push.keep(self: Push, pane: number, cx: Cx)
+    if self._kept[pane] == nil then
+        table.insert(self._order, pane)
+        if #self._order > M.MAX_KEPT then
+            local oldest = table.remove(self._order, 1) :: number
+            self._kept[oldest] = nil
+            self._sent_at[oldest] = nil
+        end
+    end
+    self._kept[pane] = cx
+    if not self._known then return end
+    local last = self._sent_at[pane]
+    if last == nil or self._env.now_ms() - last >= M.RESEND_MS then send(self, pane, cx) end
+end
+
+function Push.drop(self: Push, pane: number)
+    if self._kept[pane] == nil then return end
+    self._kept[pane] = nil
+    self._sent_at[pane] = nil
+    local at = table.find(self._order, pane)
+    if at ~= nil then table.remove(self._order, at) end
+end
+
+return M

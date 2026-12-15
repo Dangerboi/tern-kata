@@ -11,6 +11,9 @@ local workerwidget = require("./workerwidget")
 local widgets = require("./widgets")
 local attachmentview = require("./attachmentview")
 local promptfile = require("./promptfile")
+local mounts = require("./mounts")
+local snapshot = require("./snapshot")
+local workermount = require("./workermount")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -538,6 +541,36 @@ local function waitingPanes(cx: WindowCx): { number }
     return waitingagents.waiting(agents, waitOrder, isPromptCommand)
 end
 
+-- The window mounts: the plugin's own UI in Tern's window slots (mounts.luau). Each mount is a Def in a module of its own, defined here;
+-- the host half's state push (snapshot.luau) is what they are drawn from. A command that toggles a mount is `toggleCommand`.
+local controller = mounts.new({
+    mount = function(id: string, spec: any) tern.ui.mount(id, spec) end,
+    update = function(id: string, model: any) tern.ui.update(id, model) end,
+    unmount = function(id: string): boolean return tern.ui.unmount(id) end,
+    kv = tern.kv,
+    now = os.time,
+    timer = function(ms: number, fn: () -> ()): TimerHandle return tern.timer(ms, function() fn() end) end,
+    log = function(text: string) tern.log.warn(text) end,
+})
+controller:define(workermount)
+
+local function toggleCommand(def: mounts.Def, title: string, on: string, off: string)
+    tern.command({
+        id = "toggle-" .. def.id,
+        title = title,
+        run = function(cx)
+            cx:toast("info", if controller:toggle(def.id) then on else off)
+        end,
+    })
+end
+toggleCommand(workermount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
+
+-- Window start, and the load of a plugin reloaded: a reload drops every mount and runs this file again, not window_start.
+tern.on("window_start", function() controller:start() end)
+tern.timer(1, function(cx)
+    if cx then controller:start() end
+end)
+
 -- The kata worker widget (workerwidget.luau) is drawn by the host half (host.luau). This half styles its card (workerwidget.css:
 -- styles live in the window) and offers the command that places the widget in the widget bar.
 tern.css("worker-card", workerwidget.css(PLUGIN))
@@ -991,6 +1024,12 @@ tern.command({
 })
 
 tern.route.link(function(link, cx)
+    -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
+    if snapshot.claims(link.url) then
+        local snap = snapshot.decode(link.url, tern.json)
+        if snap ~= nil then controller:receive(snap, link.url) end
+        return {handled = true}
+    end
     local project, shortID = link.url:match("^kata://([^/]+)/([^/?#]+)$")
     -- Tern's chat markdown links https but not custom schemes; .invalid never resolves, so only this route opens it.
     if not project then project, shortID = link.url:match("^https://kata%.invalid/([^/]+)/([^/?#]+)$") end

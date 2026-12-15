@@ -5,3 +5,10 @@ version = "0.25.0"
 description = "Browse and edit kata Issues in a Tern Pane; kata links open the Issue."
 window = "window.luau"
 host = "host.luau"
+styles = ["ui-worker.css"]
+
+# The plugin's own UI in Tern's window slots (window.luau mounts each with tern.ui.mount); a UI bundle has no I/O and none declares a capability.
+# Tern 0.9.56 does not apply a `[ui.<name>]` entry's `styles` to a window mount, so the mounts' styles are this sheet, each rule
+# confined to its mount by `.plugin-mount[data-plugin='tern-kata'][data-ui='<name>']`.
+[ui.worker]
+entry = "ui-worker.luau"

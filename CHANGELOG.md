@@ -26,7 +26,15 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - `tern-kata team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab]`, `team pause <ref>` and `team resume <ref>` start, pause and resume a team as the Agent card's **Start a team…** and `P` do, refused as the card refuses; a start and a resume then drive the queue once, so the first child is running when the command returns. `tern-kata team <ref> --json` and these verbs print the team as one JSON object.
 - `tern-kata team drive [--daemon <name>]` runs one drive of the teams by hand: it prints a line per agent it started, nothing when there is nothing to do, and exits 1 with one line on a failure.
 
+#### Tern window
+
+- **Toggle worker widget** (palette) shows tern-kata's own worker widget in the widget bar: the same text and ring as the kata worker widget ("2 running", "1 held" in the warning tone, "idle"), shown while a worker runs on the session host. A click opens its card above it with each held run (its Issue ref, title, job and how long it has been held, and the hold's reason in full in words) and a footer naming the worker's executor and "N running · X of Y slots"; Esc or a click outside closes it. The widget is off by default and the choice is kept across restarts and plugin reloads.
+
 ### Changed
+
+#### Requirements
+
+- **Breaking:** tern-kata needs Tern 0.9.55 or newer, which added the window mounts the worker widget is drawn with; the plugin declares them, so an older Tern does not load it as before, and the Pane opens `kata tui` and says so. Update Tern.
 
 #### Issues and Pages
 

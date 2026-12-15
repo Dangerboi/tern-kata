@@ -150,6 +150,12 @@ tern-kata offers a **kata worker widget** for the widget bar. It shows "N runnin
 
 The widget is drawn by the plugin's host half, on the session host, so every window attached to that host shows the session host's worker, a remote window included, and the card says "on the session host". A click runs in the window you clicked. The widget shows nothing while no worker runs there. It also shows nothing for a worker the plugin did not start (one you started by hand, or one left from an earlier daemon) while `worker.manual` or a missing `worker.toml` turns supervision off; a worker the plugin started stays shown until it exits. A worker the plugin starts shows in the widget about 2 seconds after it starts. The widget goes away when the installed `tern-kata` can no longer be found. A status answer the plugin cannot read is logged and the last summary stays.
 
+### The mounted worker widget
+
+**Toggle worker widget** (palette) shows a second widget of tern-kata's own, drawn by the window instead of Tern's widget card: it reads like the kata worker widget ("N running", "idle", or "N held" in the warning tone, and a ring of the slots in use), and a click opens a card above it. The card lists each held run, headed by its Issue's ref and title, with its job and how long it has been held (`review · 2h`) and the hold's reason in words, whole rather than cut to three lines, and every held run has its row, the card scrolling when they are many. Its footer names the worker's executor and "1 running · 2 of 3 slots". Esc, the × or a click outside closes the card. The card shows runs only: Resume and Abandon stay on the Jobs Page and the host-drawn widget's card.
+
+The widget shows while a worker runs on the session host and is gone while none does. It is off until the palette command turns it on, and the command turns it off again; the choice is kept on each machine and survives a plugin reload. The window learns the worker's state from the host half's state push: a window on the session host's machine starts from the copy the host half keeps, and any window hears the host half's next change once a pane in it has had a folder change or a finished command. A remote window that has had neither since it loaded shows nothing until one comes. It needs Tern 0.9.55.
+
 ## Commands
 
 ```sh

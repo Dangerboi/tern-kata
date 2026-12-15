@@ -14,6 +14,9 @@
 -- This half draws the kata worker widget (workerwidget.luau is its definition), on the session host, so every window attached
 -- to that host shows the session host's worker, a remote one included; the summary stays in memory and the widget is drawn
 -- again whenever it changes or goes.
+-- It also pushes the host's state to windows (statepush.luau, snapshot.luau): whenever the summary changes it opens a state url on
+-- the context of each pane that had a host event, and writes the same snapshot to tern.kv. The mounted worker widget a window
+-- draws (workercard.luau) reads it.
 -- This load's worker is summarized until it exits, even after worker.manual appears, since nothing asks `worker supervised`
 -- while it runs; the summary is dropped when no worker runs or, for a worker this load did not start, when the rule does not
 -- hold (worker.manual, no worker.toml), and when a running worker's binary can no longer be found. A failed read keeps the
@@ -28,6 +31,7 @@
 local panecommands = require("./panecommands")
 local questions = require("./questions")
 local reopen = require("./reopen")
+local statepush = require("./statepush")
 local teamdrive = require("./teamdrive")
 local workersummary = require("./workersummary")
 local workerwidget = require("./workerwidget")
@@ -65,6 +69,17 @@ local warned_status = false
 local last_summary: workersummary.Summary? = nil
 -- The encoded summary the worker widget last showed.
 local shown_text = ""
+-- The host's state, sent to the windows as the host events bring their contexts (the state push). A section of it is set where
+-- its source answers.
+local push = statepush.new({
+    json = tern.json,
+    kv_set = tern.kv.set,
+    now_ms = tern.now,
+    log = function(text: string) tern.log.warn(text) end,
+})
+-- A look has run and told the push what it found, even if that was nothing: the state is known then, with no worker if
+-- none was found.
+local state_known = false
 local ASK_LIMIT_MS = 10000
 local STATUS = "status"
 local SUPERVISED = "supervised"
@@ -202,6 +217,8 @@ end
 -- summary changed, or the minute did while runs are held (their ages, workerwidget.clockKey): a poll that finds the same
 -- worker in the same minute makes no refresh.
 local function show_worker()
+    state_known = true
+    push:section("worker", last_summary)
     local text = if last_summary ~= nil then tern.json.encode(last_summary) .. workerwidget.clockKey(last_summary, os.time()) else ""
     if text == shown_text then return end
     shown_text = text
@@ -393,6 +410,9 @@ function start()
         chain.again = true
         return
     end
+    -- The state is known from the first look on, even when no worker answers it: tern.kv keeps the last copy, which a worker
+    -- that ended since would otherwise leave showing in windows.
+    if not state_known then show_worker() end
     local binary = find_binary()
     if binary == nil then
         clear_summary()
@@ -481,6 +501,19 @@ end
 -- Tern adds the resume flag and the session. A synchronous filter under a 50 ms budget: string work only.
 tern.on("reopen", function(ev: any): string?
     return reopen.command(ev)
+end)
+
+-- The context of each pane's newest host event is what the state push reaches windows by. Only the events that name a pane's
+-- folder or the end of a command are listened to (not `title`, which an agent's spinner sets many times a second), and a
+-- handler stores a context: nothing else runs.
+tern.on("cwd", function(ev: CwdEvent, cx: EffectCx)
+    push:keep(ev.pane, cx)
+end)
+tern.on("command_finished", function(ev: CommandFinishedEvent, cx: EffectCx)
+    push:keep(ev.pane, cx)
+end)
+tern.on("pane_exited", function(ev: PaneExitedEvent)
+    push:drop(ev.pane)
 end)
 
 -- Last, so the worker's supervision above is registered before any handler a Tern might not know.

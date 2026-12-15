@@ -12,16 +12,16 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 )
 
-// workerwidget.luau keeps a Lua twin of HoldWords; a hold code in one and not the other, or with other words, shows a different
+// workerhold.luau keeps a Lua twin of HoldWords; a hold code in one and not the other, or with other words, shows a different
 // reason in the worker widget than in the Pane.
 func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
-	src, err := os.ReadFile("../../workerwidget.luau")
+	src, err := os.ReadFile("../../workerhold.luau")
 	if err != nil {
 		t.Fatal(err)
 	}
 	table := regexp.MustCompile(`(?s)local HOLD_WORDS[^=]*=\s*\{(.*?)\n\}`).FindSubmatch(src)
 	if table == nil {
-		t.Fatal("workerwidget.luau has no HOLD_WORDS table")
+		t.Fatal("workerhold.luau has no HOLD_WORDS table")
 	}
 	lua := map[string]string{}
 	for _, m := range regexp.MustCompile(`(?:(\w+)|\["([^"]+)"\])\s*=\s*"((?:[^"\\]|\\.)*)"`).FindAllSubmatch(table[1], -1) {
@@ -35,7 +35,7 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 	for _, code := range holdCodes(t) {
 		words, ok := lua[code]
 		if !ok {
-			t.Errorf("HOLD_WORDS in workerwidget.luau lacks %q", code)
+			t.Errorf("HOLD_WORDS in workerhold.luau lacks %q", code)
 			continue
 		}
 		if want := cronjob.HoldWords(code); words != want {
@@ -44,7 +44,7 @@ func TestLuauHoldWordsMatchHoldWords(t *testing.T) {
 		delete(lua, code)
 	}
 	for code := range lua {
-		t.Errorf("HOLD_WORDS in workerwidget.luau has %q, which HoldWords does not know", code)
+		t.Errorf("HOLD_WORDS in workerhold.luau has %q, which HoldWords does not know", code)
 	}
 }
 

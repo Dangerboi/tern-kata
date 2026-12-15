@@ -3,6 +3,7 @@
 -- Tests of what the kata worker widget shows, on plain data, outside Tern: `luau test/workerwidget_test.luau`.
 
 local workersummary = require("../workersummary")
+local workerhold = require("../workerhold")
 local workerwidget = require("../workerwidget")
 local harness = require("./harness")
 
@@ -138,10 +139,10 @@ test("the footer names the worker and says idle or what runs and the slots in us
 end)
 
 test("a held run's age is in its largest whole unit, and a run without a held time shows none", function()
-    assert(workerwidget.age(NOW - 59, NOW) == "<1m" and workerwidget.age(NOW + 30, NOW) == "<1m")
-    assert(workerwidget.age(NOW - 60, NOW) == "1m" and workerwidget.age(NOW - 3599, NOW) == "59m")
-    assert(workerwidget.age(NOW - 3600, NOW) == "1h" and workerwidget.age(NOW - 86399, NOW) == "23h")
-    assert(workerwidget.age(NOW - 3 * 86400, NOW) == "3d" and workerwidget.age(NOW - 7 * 86400, NOW) == "1w" and workerwidget.age(NOW - 20 * 86400, NOW) == "2w")
+    assert(workerhold.age(NOW - 59, NOW) == "<1m" and workerhold.age(NOW + 30, NOW) == "<1m")
+    assert(workerhold.age(NOW - 60, NOW) == "1m" and workerhold.age(NOW - 3599, NOW) == "59m")
+    assert(workerhold.age(NOW - 3600, NOW) == "1h" and workerhold.age(NOW - 86399, NOW) == "23h")
+    assert(workerhold.age(NOW - 3 * 86400, NOW) == "3d" and workerhold.age(NOW - 7 * 86400, NOW) == "1w" and workerhold.age(NOW - 20 * 86400, NOW) == "2w")
     assert(cardRows(summary(0, {held({job = "review"})}))[2].label == "review")
     assert(cardRows(summary(0, {held({job = "", heldAt = NOW - 120})}))[2].label == "Held · 2m")
 end)
