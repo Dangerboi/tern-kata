@@ -59,6 +59,9 @@ func TestAbandonRunNeverCancelsARunThatIsRunning(t *testing.T) {
 		"Pane that last read it as held": localRunsPane(t, servingWorker(heldRun("R1")), heldKataRun("R1")).State,
 		"Pane that read it as running":   localRunsPane(t, servingWorker(runningRun("R1")), heldKataRun("R1")).State,
 	}
+	// The detail read earlier says held, the run was resumed (elsewhere) since: only the fresh status answers.
+	withDetail := localRunsPane(t, servingWorker(heldRun("R1")), heldKataRun("R1"))
+	cases["Pane whose run detail says held"] = step(t, withDetail.State, model.LocalRunLoaded{UID: "R1", Detail: localDetail("R1", heldRun("R1"))}).State
 	for name, s := range cases {
 		t.Run(name, func(t *testing.T) {
 			cmds, last := abandonAfterRead(t, s, servingWorker(runningRun("R1")))

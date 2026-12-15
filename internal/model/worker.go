@@ -368,16 +368,16 @@ func (m Model) IsLocalRun(r Run) bool {
 	return m.Worker.Running && r.ExecutorLabel != "" && r.ExecutorLabel == m.Worker.Executor
 }
 
-// LocalRunOf is the worker's local state for the Run with uid, when the worker reports one: its detail if that is the run's, else
-// its status line.
+// LocalRunOf is the worker's local state for the Run with uid, when the worker reports one: its status line, which every status read
+// replaces, else its detail, which is read separately and may be older than the status (the run may have been resumed elsewhere since).
 func (m Model) LocalRunOf(uid string) (LocalRun, bool) {
-	if d := m.Worker.Detail; d != nil && d.UID == uid {
-		return d.LocalRun, true
-	}
 	for _, r := range m.Worker.Runs {
 		if r.UID == uid {
 			return r, true
 		}
+	}
+	if d := m.Worker.Detail; d != nil && d.UID == uid {
+		return d.LocalRun, true
 	}
 	return LocalRun{}, false
 }
