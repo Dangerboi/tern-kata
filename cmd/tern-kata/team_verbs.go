@@ -121,7 +121,7 @@ func readTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []m
 	if err != nil {
 		return model.Team{}, nil, subcommandError{err}
 	}
-	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace)
+	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
 	if err != nil {
 		return model.Team{}, nil, subcommandError{err}
 	}
@@ -235,7 +235,7 @@ func runTeamPause(plan LaunchPlan, workspace string, files func() ([]model.Team,
 		return subcommandError{err}
 	}
 	paused := plan.TeamVerb == "pause"
-	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace)
+	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
 	if err != nil {
 		return subcommandError{errors.New(model.Cannot(plan.TeamVerb, "the team on "+plan.TargetRef, err))}
 	}
@@ -295,11 +295,12 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, re
 	return driveErr
 }
 
-// teamOnRef is model.TeamOnRef (the first team whose Issue the ref names), matched per daemon: a team of this daemon is found first; only when none of this daemon's teams answers
-// is a team of another daemon returned, for the verbs to refuse by daemon. A team of another daemon with the same short id never
-// shadows this daemon's. A bare short id is read as the agents' is (otherProject), over the teams of every daemon together, so another
-// Project's team of the same short id is neither taken for it nor refused as the team "on daemon X".
-func teamOnRef(teams []model.Team, ref, daemonUID, workspace string) (model.Team, bool, error) {
+// teamOnRef is the first team whose Issue the ref names, matched per daemon: a team of this daemon is found first; only when none of
+// this daemon's teams answers is a team of another daemon returned, for the verbs to refuse by daemon. A team of another daemon with
+// the same short id never shadows this daemon's. The ref is read as the agents' is (issueMatcher), over the teams of every daemon
+// together: a short id is the Issue the daemon says it names, matched by uid, so another Project's team of the same short id is
+// neither taken for it nor refused as the team "on daemon X"; with the daemon down the teams' names decide.
+func teamOnRef(teams []model.Team, ref, daemonUID, workspace string, send func(model.Cmd) model.Msg) (model.Team, bool, error) {
 	var here, elsewhere []model.Team
 	for _, t := range teams {
 		if t.OnOtherDaemon(daemonUID) {
@@ -312,13 +313,12 @@ func teamOnRef(teams []model.Team, ref, daemonUID, workspace string) (model.Team
 	for _, t := range append(slices.Clone(here), elsewhere...) {
 		entries = append(entries, model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef})
 	}
-	drop, err := otherProject(workspace, ref, entries)
+	match, err := issueMatcher(workspace, ref, entries, send)
 	if err != nil {
 		return model.Team{}, false, err
 	}
 	answers := func(t model.Team) bool {
-		e := model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef}
-		return e.OnIssue(ref) && !drop(e)
+		return match(model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef})
 	}
 	for _, t := range here {
 		if answers(t) {

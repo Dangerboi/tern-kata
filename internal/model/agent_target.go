@@ -2,8 +2,15 @@ package model
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 )
+
+// IssueUIDPattern is the shape of a kata Issue UID; any other ref is a short id, optionally behind "<project>#".
+var IssueUIDPattern = regexp.MustCompile(`(?i)^[0-9A-HJKMNP-TV-Z]{26}$`)
+
+// IsIssueUID says ref has the shape of an Issue's uid.
+func IsIssueUID(ref string) bool { return IssueUIDPattern.MatchString(ref) }
 
 // LoadAgentTarget reads the Issue Ref names, as `kata show` takes it (a short id in the workspace's Binding, <project>#<short id>
 // or a ULID), with what a command on an agent needs of it: the Issue as the Agent card holds it, and this host's id, which the

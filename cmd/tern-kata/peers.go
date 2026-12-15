@@ -111,7 +111,7 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if plan.TargetRef != "" {
 		var err error
-		if running, err = onIssueRef(workspace, running, plan.TargetRef); err != nil {
+		if running, err = onIssueRef(workspace, running, plan.TargetRef, send); err != nil {
 			return subcommandError{errors.New(model.Cannot("list", "the agents on "+plan.TargetRef, err))}
 		}
 	}
@@ -272,7 +272,7 @@ func messageTargets(plan LaunchPlan, workspace string, running []model.IssueAgen
 		targets, err = model.MessageTargets(running, plan.TargetRef, plan.InboxUser)
 		return targets, nil, err
 	}
-	if running, err = notOnOtherIssues(workspace, running, plan.TargetRef); err != nil {
+	if running, err = onIssueRef(workspace, running, plan.TargetRef, send); err != nil {
 		return nil, nil, err
 	}
 	onIssue := send(model.LoadRemoteAgents{Workspace: workspace, Issue: plan.TargetRef}).(model.RemoteAgentsLoaded)

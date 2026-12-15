@@ -52,10 +52,15 @@ type sender struct {
 	remoteErr error
 	issueErr  error
 	loads     []model.LoadRemoteAgents
+	// target is the Issue a short id names when the daemon answers the read `start` makes; nil is a daemon that is down.
+	target *model.Issue
 }
 
 func (s *sender) send(cmd model.Cmd) model.Msg {
 	if _, ok := cmd.(model.LoadAgentTarget); ok {
+		if s.target != nil {
+			return model.AgentTarget{Issue: *s.target}
+		}
 		return model.AgentTarget{Err: errors.New("the daemon is down")}
 	}
 	if l, ok := cmd.(model.LoadRemoteAgents); ok {

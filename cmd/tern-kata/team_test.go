@@ -162,6 +162,9 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 		return []model.Team{team}, nil, nil, nil
 	}
 	send := func(cmd model.Cmd) model.Msg {
+		if _, read := cmd.(model.LoadAgentTarget); read {
+			return model.AgentTarget{Issue: model.Issue{UID: "uid-aa11"}}
+		}
 		t.Errorf("sent %T for a team of another daemon", cmd)
 		return nil
 	}
@@ -195,7 +198,7 @@ func TestTeamByShortIdIsMatchedPerDaemon(t *testing.T) {
 	away.ParentUID, away.ParentRef, away.DaemonUID = "uid-away-aa11", "demo#aa11", "uid-away"
 	team.DaemonUID = "uid-here"
 	for _, teams := range [][]model.Team{{away, team}, {team, away}} {
-		got, found, err := teamOnRef(teams, "aa11", "uid-here", boundWorkspace(t, "demo"))
+		got, found, err := teamOnRef(teams, "aa11", "uid-here", boundWorkspace(t, "demo"), downSender().send)
 		if err != nil || !found || got.ParentUID != "uid-aa11" {
 			t.Errorf("order %s first: %+v, %v, %v, want this daemon's team", teams[0].ParentUID, got.ParentUID, found, err)
 		}

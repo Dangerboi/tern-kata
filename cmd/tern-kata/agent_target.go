@@ -53,24 +53,48 @@ func callerActor(fallback string, lookup func(string) (string, bool)) (actor, in
 }
 
 // bareIssueRef says ref names an Issue by a short id or uid alone, with no Project in it: agents.json of a host serving several
-// Projects can hold an agent on another Project's Issue with the same short id, so such a ref is matched by the Project each entry's
-// IssueRef carries (otherProject). Addresses and qualified refs (<project>#<short id>, <project>/<short id>) carry a Project already.
+// Projects can hold an agent on another Project's Issue with the same short id, so such a ref is resolved to its Issue (issueMatcher).
+// Addresses and qualified refs (<project>#<short id>, <project>/<short id>) carry a Project already.
 func bareIssueRef(ref string) bool {
 	return ref != "" && !strings.ContainsAny(ref, "#/")
 }
 
-// otherProject returns what tells an entry a bare ref reaches by its short id alone apart from the Issue of the workspace's Project:
-// true for an entry on another Project's Issue. The match is local, read from each entry's IssueRef, so it needs no daemon. The
-// workspace's Binding (.kata.toml) is read only to choose among matches that span more than one Project, since its name can differ
-// from the Project an IssueRef names (a Project renamed on the daemon, an identity that gave the name): when the matches are of one
-// Project the ref is accepted whatever the Binding says, and when the Binding names none of several, or none can be read, err names the
-// Projects (or the unreadable file) and asks for <project>#<short id>. A ref that is not bare, or the uid of an entry's Issue, never
-// drops an entry.
+// issueMatcher is the one reading of an Issue ref every verb that takes one for the agents or teams on it uses (stop, agents,
+// message, team read, pause and resume): the predicate that says an entry is on the Issue ref names. start, team start and
+// worktree remove read the Issue the same way, through loadAgentTarget.
+//
+//   - A ref that names its Project (<project>#<short id>, <project>/<short id>) or is an Issue's uid matches the entry's own
+//     fields (AgentEntry.OnIssue), with no read and no Binding.
+//   - A short id alone is read as `start` reads it, through the daemon with the workspace's Binding, and matches the entries of that
+//     Issue by uid only: another Project's entry of the same short id is never on it, and no name is compared.
+//   - With that read failing (the daemon is down, or no Issue of the Binding has the short id) it falls back to the names the
+//     entries carry (otherProject): one Project among the matches is accepted, several are chosen by the Binding, and none that
+//     picks one is an error naming the Projects and asking for <project>#<short id>.
+//
+// entries are every entry the verb could match, for the fallback's choice among Projects.
+func issueMatcher(workspace, ref string, entries []model.AgentEntry, send func(model.Cmd) model.Msg) (func(model.AgentEntry) bool, error) {
+	if !bareIssueRef(ref) || model.IsIssueUID(ref) {
+		return func(e model.AgentEntry) bool { return e.OnIssue(ref) }, nil
+	}
+	if target, err := loadAgentTarget(workspace, ref, send); err == nil {
+		uid := target.Issue.UID
+		return func(e model.AgentEntry) bool { return e.IssueUID == uid }, nil
+	}
+	drop, err := otherProject(workspace, ref, entries)
+	if err != nil {
+		return nil, err
+	}
+	return func(e model.AgentEntry) bool { return e.OnIssue(ref) && !drop(e) }, nil
+}
+
+// otherProject is the fallback of issueMatcher, for a bare ref whose Issue could not be read: it returns what tells an entry the
+// short id reaches apart from the Issue of the workspace's Project: true for an entry on another Project's Issue. The match is
+// local, read from each entry's IssueRef. The workspace's Binding (.kata.toml) is read only to choose among matches that span more
+// than one Project, since its name can differ from the Project an IssueRef names (a Project renamed on the daemon, an identity that
+// gave the name): when the matches are of one Project the ref is accepted whatever the Binding says, and when the Binding names none
+// of several, or none can be read, err names the Projects (or the unreadable file) and asks for <project>#<short id>.
 func otherProject(workspace, ref string, entries []model.AgentEntry) (drop func(model.AgentEntry) bool, err error) {
 	keep := func(model.AgentEntry) bool { return false }
-	if !bareIssueRef(ref) {
-		return keep, nil
-	}
 	var projects []string
 	for _, e := range entries {
 		if e.OnIssue(ref) && e.IssueUID != ref {
@@ -105,23 +129,13 @@ func issueProject(issueRef string) string {
 	return project
 }
 
-// onIssueRef is agents cut to the ones on the Issue ref names (model.AgentsOnIssue), without those on another Project's Issue when
-// ref is a bare short id (otherProject).
-func onIssueRef(workspace string, agents []model.IssueAgent, ref string) ([]model.IssueAgent, error) {
-	drop, err := otherProject(workspace, ref, agentEntries(agents))
+// onIssueRef is agents cut to the ones on the Issue ref names (issueMatcher).
+func onIssueRef(workspace string, agents []model.IssueAgent, ref string, send func(model.Cmd) model.Msg) ([]model.IssueAgent, error) {
+	match, err := issueMatcher(workspace, ref, agentEntries(agents), send)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(model.AgentsOnIssue(agents, ref), func(a model.IssueAgent) bool { return drop(a.AgentEntry) }), nil
-}
-
-// notOnOtherIssues is agents without those a bare ref reaches by short id only: on another Project's Issue than the workspace's.
-func notOnOtherIssues(workspace string, agents []model.IssueAgent, ref string) ([]model.IssueAgent, error) {
-	drop, err := otherProject(workspace, ref, agentEntries(agents))
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(slices.Clone(agents), func(a model.IssueAgent) bool { return drop(a.AgentEntry) }), nil
+	return slices.DeleteFunc(slices.Clone(agents), func(a model.IssueAgent) bool { return !match(a.AgentEntry) }), nil
 }
 
 func agentEntries(agents []model.IssueAgent) []model.AgentEntry {

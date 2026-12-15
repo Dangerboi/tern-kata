@@ -586,34 +586,32 @@ func TestWorktreeRemoveJSONIsOneObjectWithGoFieldNames(t *testing.T) {
 	}
 }
 
-// `stop <short id>` reads the Issue the short id names: with the short id on two Projects, the workspace's Binding picks its Project's
-// agent and another Project's agent is not stopped. With one Project's agent on it, that agent is the one, whatever the Binding says.
-func TestStopByShortIdChoosesTheBoundProjectsAgentAmongSeveral(t *testing.T) {
-	f := newStopFake()
+// `stop <short id>` reads the Issue the short id names, as `start` does, and stops the agent on that Issue by uid: with the short id
+// on two Projects the Issue of the daemon's answer picks the agent, whatever name the Binding or the entries carry.
+func TestStopByShortIdStopsTheAgentOfTheIssueTheDaemonNames(t *testing.T) {
 	other := model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: "uid-other-aa11", IssueRef: "other#aa11", ProjectID: 4, Block: "88", Teammate: "omp"}, State: model.AgentWorking}
-	f.hostAgents = append([]model.IssueAgent{other}, f.hostAgents...)
-	if _, err := runStopFakeIn(t, boundWorkspace(t, "demo"), f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || f.sentOf("StopAgent")[0].(model.StopAgent).Block != "77" {
-		t.Fatalf("err %v, sent %+v, want the stop of block 77 alone", err, f.sent)
+	for _, ws := range []string{boundWorkspace(t, "demo"), boundWorkspace(t, "renamed")} {
+		f := newStopFake()
+		f.hostAgents = append([]model.IssueAgent{other}, f.hostAgents...)
+		if _, err := runStopFakeIn(t, ws, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || f.sentOf("StopAgent")[0].(model.StopAgent).Block != "77" {
+			t.Fatalf("%s: err %v, sent %+v, want the stop of block 77 alone", ws, err, f.sent)
+		}
 	}
-	f = newStopFake()
-	f.hostAgents = append([]model.IssueAgent{other}, f.hostAgents...)
-	_, err := runStopFakeIn(t, boundWorkspace(t, "renamed"), f, nil, "aa11")
-	if err == nil || !strings.Contains(err.Error(), "<project>#aa11") || !strings.Contains(err.Error(), "demo, other") || len(f.sentOf("StopAgent")) != 0 {
-		t.Fatalf("err %v, sent %+v, want the ask for <project>#aa11 naming both Projects and no stop", err, f.sent)
-	}
-	f = newStopFake()
+	// the Issue the daemon names has no agent here: another Project's agent of the same short id is not stopped
+	f := newStopFake()
 	f.hostAgents = []model.IssueAgent{other}
-	if _, err := runStopFakeIn(t, boundWorkspace(t, "renamed"), f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || f.sentOf("StopAgent")[0].(model.StopAgent).Block != "88" {
-		t.Fatalf("err %v, sent %+v, want the stop of block 88: the one agent on that short id", err, f.sent)
+	if _, err := runStopFakeIn(t, boundWorkspace(t, "demo"), f, nil, "aa11"); err == nil || !strings.Contains(err.Error(), "no agent runs on it") || len(f.sentOf("StopAgent")) != 0 {
+		t.Fatalf("err %v, sent %+v, want no stop", err, f.sent)
 	}
 }
 
-// With the daemon down `stop <short id>` still stops the agent of this host; with no Binding and the short id on two Projects it
-// asks for <project>#<short id> and stops nothing.
+// With the daemon down (the Issue read fails) `stop <short id>` matches by the names agents.json holds: it still stops the agent of
+// this host when one Project has it; with the short id on two Projects the Binding picks one, and with none that picks it asks for
+// <project>#<short id> and stops nothing.
 func TestStopByShortIdWorksWithTheDaemonDown(t *testing.T) {
 	f := newStopFake()
 	f.loadErr, f.remoteErr = errors.New("the daemon is down"), errors.New("the daemon is down")
-	if _, err := runStopFake(t, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || len(f.sentOf("LoadRemoteAgents"))+len(f.sentOf("LoadAgentTarget")) != 0 {
+	if _, err := runStopFake(t, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || len(f.sentOf("LoadRemoteAgents")) != 0 {
 		t.Fatalf("err %v, sent %+v, want the stop of block 77", err, f.sent)
 	}
 	f = newStopFake()
@@ -622,5 +620,8 @@ func TestStopByShortIdWorksWithTheDaemonDown(t *testing.T) {
 	_, err := runStopFake(t, f, nil, "aa11")
 	if err == nil || !strings.Contains(err.Error(), "<project>#aa11") || len(f.sentOf("StopAgent")) != 0 {
 		t.Fatalf("err %v, sent %+v, want the ask for <project>#aa11", err, f.sent)
+	}
+	if _, err := runStopFakeIn(t, boundWorkspace(t, "demo"), f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || f.sentOf("StopAgent")[0].(model.StopAgent).Block != "77" {
+		t.Fatalf("bound to demo: err %v, sent %+v, want the stop of block 77", err, f.sent)
 	}
 }

@@ -58,7 +58,7 @@ func stopTarget(plan LaunchPlan, workspace string, agents []model.IssueAgent, se
 		found = agents[i : i+1]
 	} else {
 		var err error
-		if found, err = onIssueRef(workspace, agents, ref); err != nil {
+		if found, err = onIssueRef(workspace, agents, ref, send); err != nil {
 			return model.IssueAgent{}, "", subcommandError{errors.New(model.Cannot("stop", "an agent on "+ref, err))}
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"go.kenn.io/kata/pkg/client"
@@ -28,8 +27,8 @@ func issueReadError(err error) error {
 	return daemonError(err)
 }
 
-// ulid is the shape of a kata Issue UID; any other ref is a short id, optionally behind "<project>#".
-var ulid = regexp.MustCompile(`(?i)^[0-9A-HJKMNP-TV-Z]{26}$`)
+// ulid is the shape of a kata Issue UID.
+var ulid = model.IssueUIDPattern
 
 type issueTarget struct {
 	issue   g.ShowIssueOut
