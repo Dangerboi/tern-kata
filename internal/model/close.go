@@ -240,23 +240,11 @@ type ReopenIssueCmd struct {
 
 func (ReopenIssueCmd) cmd() {}
 
-func closeIssue(m Model) *Issue {
-	if issue := m.shownIssue(); issue != nil {
-		return issue
-	}
-	for i := range m.Issues {
-		if m.Issues[i].UID == m.SelectedUID {
-			return &m.Issues[i]
-		}
-	}
-	return nil
-}
-
 func openClose(m Model) Model {
 	if m.Stale {
 		return m
 	}
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if issue == nil {
 		return m
 	}

@@ -266,7 +266,7 @@ func issueWorktreeRead(m Model, msg IssueWorktreeRead) (Model, []Cmd) {
 	mode := m.IssueWorktrees.openingMode
 	m.IssueWorktrees.opening, m.IssueWorktrees.openingRequest, m.IssueWorktrees.openingMode = "", 0, ""
 	issue := m.issueByUID(msg.IssueUID)
-	if selected := closeIssue(m); issue == nil || m.CurrentMode() != mode || selected == nil || selected.UID != msg.IssueUID {
+	if selected := m.fieldIssue(); issue == nil || m.CurrentMode() != mode || selected == nil || selected.UID != msg.IssueUID {
 		return m, reread
 	}
 	if IssueRefusal(*issue, OpenAgentCardAction) != "" && !w.Found {

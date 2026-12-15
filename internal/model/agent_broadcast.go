@@ -94,7 +94,7 @@ func (m Model) broadcastTarget(e AgentEntry, issueRef string) BroadcastTarget {
 // openAgentBroadcast is `S`: the Message card for the agents of the selected Issue and its open children, or the reason there is
 // none in a Notice.
 func openAgentBroadcast(m Model) (Model, []Cmd) {
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if issue == nil {
 		return m, nil
 	}

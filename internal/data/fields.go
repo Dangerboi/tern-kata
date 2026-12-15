@@ -59,6 +59,17 @@ func (c *Client) writeField(ctx context.Context, cmd model.WriteField) (issueWri
 			return issueWrite{}, e
 		}
 		return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
+	case model.NotifyOnUnblockAction:
+		var value any // a null patch value removes the key, as `kata meta unset` does
+		if cmd.Value == "on" {
+			value = true
+		}
+		options, _ := metadataPatch(cmd.ProjectID, cmd.UID, cmd.Actor, map[string]any{model.NotifyOnUnblockKey: value})
+		r, e := c.PatchIssueMetadataWithResponse(ctx, options)
+		if e != nil {
+			return issueWrite{}, e
+		}
+		return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
 	case model.PriorityAction:
 		var priority *int64
 		if cmd.Value != "-" {

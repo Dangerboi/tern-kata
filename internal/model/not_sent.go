@@ -319,7 +319,7 @@ func (m Model) jobFormChanged() bool {
 // recurrenceFormChanged says the Recurrence card's terms differ from those of a card freshly opened on the same Issue.
 func (m Model) recurrenceFormChanged() bool {
 	f := m.RecurrenceForm
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if f.Refused || issue == nil || issue.UID != f.UID {
 		return false
 	}

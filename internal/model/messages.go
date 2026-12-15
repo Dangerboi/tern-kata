@@ -57,6 +57,15 @@ type ContextMenuPickMsg struct {
 
 func (ContextMenuPickMsg) msg() {}
 
+// DetailFactPressMsg is a click on a fact's value in the shown Issue's detail: run what Chord is bound to in the detail on Issue UID,
+// in place, leaving the focus where it is. It acts on nothing unless UID is the selected Issue and the one the detail shows.
+type DetailFactPressMsg struct {
+	UID   string
+	Chord string
+}
+
+func (DetailFactPressMsg) msg() {}
+
 // ResizeMsg is the Pane's new size: its width in columns and its height in rows. Rows is zero when the terminal does not say.
 type ResizeMsg struct{ Cols, Rows int }
 

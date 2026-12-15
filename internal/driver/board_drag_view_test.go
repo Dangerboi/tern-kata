@@ -258,3 +258,19 @@ func TestAMenuRowSentAsAWholeActOpensTheCloseCard(t *testing.T) {
 		t.Errorf("Close card = %+v, want open on a", form)
 	}
 }
+
+func TestTheCardMenuRefusesTurningOnTheUnblockNoticeUnderAnOldDaemon(t *testing.T) {
+	s := dragPane(t)
+	s.Model.Daemon.Version = "v0.26.0"
+	s = step(t, s, model.CardMenuMsg{UID: "a", Open: true}).State
+	for _, row := range node(t, wireNodes(t, view.Render(s.Model, now)), "layer."+view.CardMenuKey).C {
+		if row.P["label"] != "Tell when unblocked" {
+			continue
+		}
+		if disabled, _ := row.P["disabled"].(bool); !disabled {
+			t.Errorf("row %v is enabled under v0.26.0", row.P)
+		}
+		return
+	}
+	t.Fatal("no Tell when unblocked row in the card menu")
+}

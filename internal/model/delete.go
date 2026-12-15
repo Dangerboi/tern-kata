@@ -76,7 +76,7 @@ func openDelete(m Model) Model {
 	if m.Stale || m.DeleteForm.Saving {
 		return m
 	}
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if issue == nil {
 		return m
 	}

@@ -65,6 +65,7 @@ func TestIssueRowMenuListsTheKeysActionsAndDisablesWhatCannotRun(t *testing.T) {
 			{"Dates…", view.ContextMenuPickClick(alpha.UID, model.ModeList, "", "d"), "", []string{"D"}},
 			{"Owner…", view.ContextMenuPickClick(alpha.UID, model.ModeList, "", "a"), "", []string{"A"}},
 			{"Labels…", view.ContextMenuPickClick(alpha.UID, model.ModeList, "", "+"), "", []string{"+"}},
+			{"Tell when unblocked", view.ContextMenuPickClick(alpha.UID, model.ModeList, "", "shift+b"), "", []string{"Shift+B"}},
 			{"Move to Project…", view.ContextMenuPickClick(alpha.UID, model.ModeList, "", "shift+m"), "", []string{"Shift+M"}},
 			{"Agents…", view.ContextMenuPickClick(alpha.UID, model.ModeList, "", "w"), "", []string{"W"}},
 			{"New child…", view.ContextMenuPickClick(alpha.UID, model.ModeList, "", "shift+n"), "", []string{"Shift+N"}},
@@ -77,6 +78,7 @@ func TestIssueRowMenuListsTheKeysActionsAndDisablesWhatCannotRun(t *testing.T) {
 			{"Dates…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "d"), "", []string{"D"}},
 			{"Owner…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "a"), "", []string{"A"}},
 			{"Labels…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "+"), "", []string{"+"}},
+			{"Tell when unblocked", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "shift+b"), model.ClosedIssueRefusal, []string{"Shift+B"}},
 			{"Move to Project…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "shift+m"), "", []string{"Shift+M"}},
 			{"Agents…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "w"), "", []string{"W"}},
 			{"New child…", view.ContextMenuPickClick(closed.UID, model.ModeList, "", "shift+n"), "", []string{"Shift+N"}},
@@ -98,14 +100,14 @@ func TestBoardCardAndColumnRowMenusPressTheirModesKeys(t *testing.T) {
 	)
 	board := render(t, wide)
 	card := menuOf(t, board, "main.columns.list.board.lane0.cards."+alpha.UID)
-	if len(card) != 10 || card[0].Label != "Open" || card[0].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "enter") ||
+	if len(card) != 11 || card[0].Label != "Open" || card[0].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "enter") ||
 		card[2].Label != "Move to In progress" || card[2].ID != view.CardMoveClick(alpha.UID, model.ColumnInProgress) ||
-		card[7].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "shift+m") {
+		card[8].ID != view.ContextMenuPickClick(alpha.UID, model.ModeBoard, "", "shift+m") {
 		t.Errorf("Board card menu: %+v", card)
 	}
 	lane := apply(wide, model.KeyMsg{Chord: "enter"})
 	rows := menuOf(t, render(t, lane), view.IssueID(alpha.UID))
-	if len(rows) != 9 || rows[0].ID != view.ContextMenuPickClick(alpha.UID, model.ModeLane, "", "enter") || rows[1].Label != "Close…" {
+	if len(rows) != 10 || rows[0].ID != view.ContextMenuPickClick(alpha.UID, model.ModeLane, "", "enter") || rows[1].Label != "Close…" {
 		t.Errorf("Column view row menu: %+v", rows)
 	}
 }

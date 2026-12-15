@@ -746,6 +746,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 			m = selectRow(m, msg.UID)
 		}
 		return runChordOn(m, msg.UID, msg.Chord, msg.Mode)
+	case DetailFactPressMsg:
+		return pressDetailFact(m, msg)
 	case ResizeMsg:
 		m.Cols, m.Rows = msg.Cols, msg.Rows
 	case PaneRowsMsg:
