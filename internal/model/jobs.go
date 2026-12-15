@@ -253,9 +253,9 @@ func (m Model) JobRows(now time.Time) []JobRow {
 	rows := make([]JobRow, len(jobs))
 	for i, job := range jobs {
 		pause := m.JobPause(job)
-		state, alert := m.jobState(job)
+		state, alert := m.stateWords(job)
 		row := JobRow{Job: job, Pause: pause, State: state, Alert: alert, Kind: job.Kind(), Schedule: jobTriggerWords(job.Job), Profile: job.Definition.Profile, Unsupported: m.workerUnsupported(job.UID), WorkerPause: m.workerPauseWords(job.UID)}
-		if next, ok := job.NextRun(now, m.Jobs.ProjectArchived); ok && pause != PauseFailedRuns {
+		if next, ok := job.NextRun(now, m.Jobs.ProjectArchived); ok && pause != PauseFailedRuns && pause != PauseProjectCron {
 			row.Next = m.Calendar.Read(next, now)
 		}
 		row.LastStatus, row.Last = m.lastActivityParts(job, now)
@@ -267,9 +267,9 @@ func (m Model) JobRows(now time.Time) []JobRow {
 	return rows
 }
 
-// jobState is the state the Jobs Page words for a job: its pause reason's, or for a running Native job whose delivery kata
+// stateWords is the state the Jobs Page words for a job: its pause reason's, or for a running Native job whose delivery kata
 // reports as behind or in error, that. alert says it is one of those two.
-func (m Model) jobState(job CronJob) (state string, alert bool) {
+func (m Model) stateWords(job CronJob) (state string, alert bool) {
 	pause := m.JobPause(job)
 	if d := job.Delivery; d != nil && pause == NotPaused && (d.State == cronjob.DeliveryBehind || d.State == cronjob.DeliveryError) {
 		return string(d.State), true
@@ -408,7 +408,7 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 			facts = append(facts, fact)
 		}
 	}
-	state, _ := m.jobState(*job)
+	state, _ := m.stateWords(*job)
 	add("State", state)
 	if w := m.dispatchWhy(*job); w.Value != "" {
 		facts = append(facts, w)
@@ -505,7 +505,7 @@ func (m Model) JobFacts(now time.Time) []JobFact {
 			status = "deleted"
 		}
 		facts = append(facts, JobFact{Label: "Parent", Value: ref + " · " + status, Parent: true})
-		d := job.Delivery
+		d := m.deliveryOf(*job)
 		switch {
 		case d != nil && !d.Through.IsZero():
 			add("Delivered through", m.Calendar.Stamp(d.Through))
@@ -654,12 +654,12 @@ func (m Model) settleJobs() (Model, []Cmd) {
 // jobs. An archived job is not asked about: kata would answer that its definition was deleted, which the row already says. A
 // daemon before kata v0.27 has no such question; the Gateway answers it without a request.
 func (m Model) settleDispatch() (Model, []Cmd) {
-	if !m.OnJobs() || m.Jobs.ProjectID == 0 || m.Jobs.ProjectArchived {
+	if !m.OnJobs() || m.Jobs.ProjectID == 0 {
 		return m, nil
 	}
 	job := m.SelectedJob()
-	if job == nil || !job.Native() || job.Archived() {
-		m.Jobs.dispatchFor = ""
+	if m.Jobs.ProjectArchived || job == nil || !job.Native() || job.Archived() {
+		m.Jobs.dispatchFor, m.Jobs.Dispatch = "", nil
 		return m, nil
 	}
 	if m.Jobs.dispatchFor == job.UID {

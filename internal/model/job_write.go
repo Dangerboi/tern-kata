@@ -206,6 +206,17 @@ func (m Model) putJob(projectID int64, job CronJob) Model {
 	if projectID != m.Jobs.ProjectID {
 		return m
 	}
+	if i := slices.IndexFunc(m.Jobs.Jobs, func(j CronJob) bool { return j.UID == job.UID }); i >= 0 && job.Delivery == nil {
+		// Kata's write answers carry no delivery view: the one held stays until the next read of the jobs replaces it. The
+		// explanation of the job is asked again, as the write may have changed why it does or does not dispatch.
+		job.Delivery = m.Jobs.Jobs[i].Delivery
+	}
+	if m.Jobs.dispatchFor == job.UID {
+		m.Jobs.dispatchFor = ""
+	}
+	if m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID {
+		m.Jobs.Dispatch = nil
+	}
 	jobs := slices.DeleteFunc(slices.Clone(m.Jobs.Jobs), func(j CronJob) bool { return j.UID == job.UID })
 	jobs = append(jobs, job)
 	slices.SortFunc(jobs, func(a, b CronJob) int {
@@ -290,8 +301,10 @@ func jobWritten(m Model, msg JobWritten) Model {
 	return m
 }
 
+// jobState is the state the job reads in a notice and in the Job card.
 func jobState(m Model, job CronJob) string {
-	return m.JobPause(job).StateText()
+	state, _ := m.stateWords(job)
+	return state
 }
 
 // jobWrittenNotice words what a landed write did.

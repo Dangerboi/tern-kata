@@ -14,7 +14,7 @@ import (
 // reason. Empty value when no explanation is held for the job.
 func (m Model) dispatchWhy(job CronJob) JobFact {
 	held := m.Jobs.Dispatch
-	if held == nil || held.JobUID != job.UID {
+	if held == nil || held.JobUID != job.UID || job.Archived() || m.Jobs.ProjectArchived {
 		return JobFact{}
 	}
 	words := held.Detail
@@ -31,7 +31,7 @@ func (m Model) dispatchWhy(job CronJob) JobFact {
 // lastSweep is the "Last sweep" line, from the sweep kata's daemon last saw do something. Empty when the daemon records none.
 func (m Model) lastSweep(job CronJob, now time.Time) string {
 	held := m.Jobs.Dispatch
-	if held == nil || held.JobUID != job.UID || held.ObservingSince.IsZero() || held.LastNonIdle == nil {
+	if held == nil || held.JobUID != job.UID || job.Archived() || m.Jobs.ProjectArchived || held.ObservingSince.IsZero() || held.LastNonIdle == nil {
 		return ""
 	}
 	l := held.LastNonIdle
@@ -50,10 +50,10 @@ func (m Model) lastSweep(job CronJob, now time.Time) string {
 // delivered last and the sweep that last did something.
 func (m Model) deliveryFacts(job CronJob, now time.Time) []JobFact {
 	var facts []JobFact
-	d := job.Delivery
+	d := m.deliveryOf(job)
 	if d != nil {
 		state := string(d.State)
-		warn := false
+		warn := d.Error != ""
 		switch d.State {
 		case cronjob.DeliveryPaused:
 			state += " · " + cronjob.DeliveryReasonWords(d.Reason)
@@ -100,4 +100,13 @@ func (m Model) lastChildWords(job CronJob, c cronjob.DeliveryChild, now time.Tim
 		}
 	}
 	return ref + " · " + m.Calendar.Read(c.ScheduledAt, now)
+}
+
+// deliveryOf is the job's delivery view, nil when it has none or its Project is archived: kata answers no job of an archived
+// Project, so what the Page holds is a stale snapshot.
+func (m Model) deliveryOf(job CronJob) *cronjob.Delivery {
+	if m.Jobs.ProjectArchived || job.Archived() {
+		return nil
+	}
+	return job.Delivery
 }

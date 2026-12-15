@@ -18,7 +18,7 @@ ctl key 2
 expect_tree "[data-id='main.columns.list.jobs.$jb_job']" '.ok and .count == 1 and (.nodes[0].text | contains("active") and contains("Smoke hourly report") and contains("Recurring Issue") and contains("every hour") and contains("Next run"))'
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Smoke jobs parent")))'
 # kata v0.27 explains the selected job: nothing is due for an hour, and delivery is caught up.
-expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[] | .. | objects | .text? // empty] | join(" ") | contains("Why") and contains("idle") and contains("no occurrence was due") and contains("Delivery") and contains("active") and contains("Next due"))'
+expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[] | .. | objects | .text? // empty] | join(" ") | contains("Why") and contains("idle") and contains("no occurrence was due") and test("Delivery ?active") and contains("Next due"))'
 ctl key enter
 ctl key enter
 expect_tree "[data-id='main.columns.list.issues']" '.count == 1'
