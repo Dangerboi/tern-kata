@@ -119,6 +119,28 @@ func TestACreateIssueBeforeTheCatalogLoadedWaitsForIt(t *testing.T) {
 	}
 }
 
+// A create waiting for the catalog is answered when the first read fails: a toast naming the title and the error, saying the text was
+// not kept; a later read does not send it.
+func TestACreateIssueWaitingForACatalogThatFailsToLoadIsToastedAsLost(t *testing.T) {
+	s := feed(t, driver.State{}, model.Start{Workspace: "/repo"}, resize(160)).State
+	out := step(t, s, createIssueAct(quickRequest))
+	loaded := step(t, out.State, model.ProjectLoaded{Project: model.Project{ID: 7, UID: "p", Name: "work"}})
+	var read model.ReadSnapshot
+	for _, c := range loaded.Cmds {
+		if r, ok := c.(model.ReadSnapshot); ok {
+			read = r
+		}
+	}
+	failed := step(t, loaded.State, model.SnapshotFailed{Request: read.Request, Err: errors.New("daemon is down")})
+	toast := failed.State.Model.Toast
+	if toast == nil || !strings.Contains(toast.Text, "Water the plants") || !strings.Contains(strings.ToLower(toast.Text), "daemon is down") || !strings.Contains(toast.Text, "not kept") {
+		t.Fatalf("toast %+v; want the title, the error and that the text was not kept", toast)
+	}
+	if len(createCmds(failed)) != 0 {
+		t.Errorf("a create that was refused was sent: %#v", failed.Cmds)
+	}
+}
+
 func quickAnswer(cmd model.CreateIssueCmd, answer model.IssueCreated) model.IssueCreated {
 	answer.Quick = &cmd
 	return answer
@@ -186,7 +208,7 @@ func TestAFailedQuickCreateUnderAnOpenCardOnlyToastsItsError(t *testing.T) {
 	cmd := model.CreateIssueCmd{ProjectID: 8, Title: "Water", Quick: true}
 	out := step(t, s, quickAnswer(cmd, model.IssueCreated{Err: errors.New("boom")}))
 	m := out.State.Model
-	if m.Create.Title != "mine" || m.Toast == nil || !strings.Contains(strings.ToLower(m.Toast.Text), "boom") || !strings.Contains(m.Toast.Text, "Water") {
+	if m.Create.Title != "mine" || m.Toast == nil || !strings.Contains(strings.ToLower(m.Toast.Text), "boom") || !strings.Contains(m.Toast.Text, "Water") || !strings.Contains(m.Toast.Text, "not kept") {
 		t.Errorf("create title %q toast %+v; want the open card kept and a toast naming the title and error", m.Create.Title, m.Toast)
 	}
 }

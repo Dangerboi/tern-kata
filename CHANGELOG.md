@@ -57,7 +57,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - **New kata Issue…** (palette, `Ctrl+Shift+F9`, or the ＋ in the Kata sidebar's head) opens the **Quick-create** modal for the focused pane's folder's Project. Needs `tern-kata` and the plugin from the same release.
   - It takes a Title, a Priority (none, P0 to P4), Labels (comma-separated), a Body and a **Claim it** switch, which claims with no timer.
   - `Enter` in the title, or **Create**, files the Issue through the kata Pane, which starts if none runs and takes focus. Its toast names the new ref with an **Open** button, or kata's error.
-  - On an error the text stays in the Pane's Create card, which sends the same request again, so a retry never files the Issue twice.
+  - On an error the text stays in the Pane's Create card, which sends the same request again, so a retry never files the Issue twice. When another card is open, or the Pane's first read of kata fails before the request could be sent, only a toast names the title and the error and says the text was not kept.
   - A blank title is refused, `Esc` and **Cancel** send nothing, and a folder with no Project says so and offers **Open kata Pane**.
 - While a kata agent waits for you, the Kata sidebar's **Waiting on you** section tops it, the agent that began waiting last first.
   - Each row is the agent's Issue ref, how long it has waited and the first line of what it asks; the row leaves when the agent stops waiting.

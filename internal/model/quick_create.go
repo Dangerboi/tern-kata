@@ -104,11 +104,30 @@ func quickCreated(m Model, msg IssueCreated) (Model, []Cmd) {
 	return m, append(cmds, wait)
 }
 
+// quickLost is the toast of a create whose text has nowhere to wait (another card is open, or the Pane shows no Page, or the
+// catalog never loaded): it names the title and says the text was not kept.
+func quickLost(m Model, title string, failure error) (Model, []Cmd) {
+	m, wait := m.raiseToast(Toast{Text: "Could not create " + strconv.Quote(title) + ": " + failure.Error() + " Its text was not kept."})
+	return m, []Cmd{wait}
+}
+
+// quickParkedFailed answers the creates that waited for a catalog that did not load: none can be sent, and nothing keeps their text.
+func quickParkedFailed(m Model, err error) (Model, []Cmd) {
+	parked := m.parked
+	m.parked = nil
+	var cmds []Cmd
+	for _, req := range parked {
+		var more []Cmd
+		m, more = quickLost(m, strings.TrimSpace(req.Title), sentenceError(err))
+		cmds = append(cmds, more...)
+	}
+	return m, cmds
+}
+
 func quickFailed(m Model, cmd CreateIssueCmd, err error) (Model, []Cmd) {
 	failure := sentenceError(err)
 	if m.Create.Open || !slices.Contains(pageModes, m.CurrentMode()) {
-		m, wait := m.raiseToast(Toast{Text: "Could not create " + strconv.Quote(cmd.Title) + ": " + failure.Error()})
-		return m, []Cmd{wait}
+		return quickLost(m, cmd.Title, failure)
 	}
 	card := CreateState{Open: true, Field: CreateFields[0].Name, Title: cmd.Title, Labels: strings.Join(cmd.Labels, ", "), Draft: Draft{DraftBase: DraftBase{ProjectID: cmd.ProjectID}, Editor: NewTextEditor(cmd.Body)}}
 	if cmd.Priority != nil {

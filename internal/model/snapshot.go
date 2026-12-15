@@ -290,7 +290,7 @@ func snapshotFailed(m Model, msg SnapshotFailed) (Model, []Cmd) {
 	if m.Loading {
 		m.Loading = false
 		m.Err = msg.Err
-		return m, nil
+		return quickParkedFailed(m, msg.Err)
 	}
 	return streamLost(m, msg.Err)
 }
