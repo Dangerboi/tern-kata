@@ -4,15 +4,17 @@
 -- redrawing every mount from it is more than a route should do, so the route only queues the url and a timer does the rest. The queue
 -- keeps the newest url of each pane (a newer push of the same pane replaces an older one it has not read yet) and runs one timer for
 -- all of them. A timer tick reads pushes oldest first and decodes at most one: `handle` is told whether it may decode, and answers
--- "decoded", "placed" (its text is the one already shown for a host, so it needed no decode) or "deferred" (it needs a decode it may not
--- do). Sixteen panes of one host sending the same state decode it once and place the other fifteen in the same tick; a deferred push
--- waits, in its place, for the next timer. This file holds no Tern calls, so `luau test/pushqueue_test.luau` tests it outside Tern; window.luau gives it
+-- "decoded", "placed" (its text repeats the last one read for its key, the host's id or, for a push with none, the pane, so it needed
+-- no decode) or "deferred" (it needs a decode it may not do). Sixteen panes of one host sending the same state decode it once and
+-- place the other fifteen in the same tick; a deferred push waits, in its place, for the next timer. `drop` removes the push of a
+-- pane that closed. This file holds no Tern calls, so `luau test/pushqueue_test.luau` tests it outside Tern; window.luau gives it
 -- `tern.timer`.
 
 local M = {}
 
 export type Queue = {
     add: (self: Queue, pane: number, url: string) -> (),
+    drop: (self: Queue, pane: number) -> (),
     _handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string,
     _later: (run: (cx: any) -> ()) -> (),
     _pending: { [number]: string },
@@ -66,6 +68,14 @@ function drain(self: Queue, cx: any)
         end
     end
     if #self._order > 0 then arm(self) end
+end
+
+-- A pane that closed: its push, if one waits, is never read, or the read would make state for a pane that is gone.
+function Queue.drop(self: Queue, pane: number)
+    if self._pending[pane] == nil then return end
+    self._pending[pane] = nil
+    local at = table.find(self._order, pane)
+    if at then table.remove(self._order, at) end
 end
 
 function Queue.add(self: Queue, pane: number, url: string)

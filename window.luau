@@ -1255,3 +1255,8 @@ tern.route.link(function(link, cx)
     openKata(cx, "select-issue", project .. "/" .. shortID)
     return {handled = true}
 end)
+
+-- A push still queued for a pane that closed would make state for it again after the controller forgot it.
+tern.on("pane_closed", function(ev)
+    pushes:drop(ev.pane)
+end)

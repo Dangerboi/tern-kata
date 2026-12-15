@@ -57,7 +57,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A window that shows panes of several hosts draws the worker widget, the Kata sidebar, the waiting agents and the Issue actions picker from the focused pane's host.
   - The copy of the state in `tern.kv` fills in only the window machine's own host; a pane of another host shows nothing until its host sends its state.
   - The host half sends its state with its host id once its first ask for the id has answered, then at every folder change and every finished command in a pane, so a window reloaded or attached later fills in at its next one. A host that cannot read its id (no binary, a failed ask, a binary from before ids) sends without one.
-  - A state that names no host id belongs to the pane that sent it: it is never shared with another pane or host, however alike their texts, and it goes when that pane closes or sends one with an id.
+  - A state that names no host id belongs to the pane that sent it: no other host's pane shows it, however alike their texts, and it goes when that pane closes or sends one with an id. This window's own host's panes that have not sent one show this host's state without an id.
+  - A state sent for a pane that closes before it is read is dropped.
 - **Toggle Kata sidebar** (palette) shows the ready Issues of the focused folder's Project in Tern's sidebar. It is off until you turn it on, and remembered.
   - It shows only with side tabs that stay shown, and the toggle says so with top tabs or side tabs that auto-hide.
   - The head names the Project and its ready count ("20 of 37" when the list is cut); each row is a priority dot, the Issue's id and its title.
