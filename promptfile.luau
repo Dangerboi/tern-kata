@@ -21,6 +21,14 @@ function M.span(text: string?): (number?, number?)
     end
 end
 
+-- The prompt file `text` names, as one key whatever its folder, slash or surroundings: `agent-prompts/prompt-<...>.md`. The host half's
+-- agents section (snapshot.luau) and an agent's command line both reach it, so the two meet on the same text. nil when there is none.
+function M.key(text: string?): string?
+    local s, e = M.span(text)
+    if s == nil or e == nil or type(text) ~= "string" then return nil end
+    return (text:sub(s, e):gsub("\\", "/"))
+end
+
 function M.has(text: string?): boolean
     return (M.span(text)) ~= nil
 end

@@ -134,3 +134,65 @@
 	color: var(--t1);
 	outline: none;
 }
+
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw:not(.on) {
+	display: none;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw {
+	flex: none;
+	margin-bottom: 8px;
+	padding-bottom: 6px;
+	border-bottom: 1px solid var(--l2);
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-head {
+	padding: 0 6px 4px;
+	font-weight: 600;
+	color: var(--warn);
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	width: 100%;
+	min-width: 0;
+	padding: 3px 6px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row:hover,
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row:focus-visible {
+	background: var(--l1);
+	outline: none;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-top {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-ref {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--mono);
+	font-size: 11.5px;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-age {
+	flex: none;
+	color: var(--t3);
+	font-variant-numeric: tabular-nums;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--t2);
+}

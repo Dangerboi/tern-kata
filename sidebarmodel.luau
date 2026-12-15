@@ -4,9 +4,11 @@
 -- push). Pure data: `luau test/sidebarmodel_test.luau`.
 
 local focusproject = require("./focusproject")
+local waitingmodel = require("./waitingmodel")
 
 local M = {}
 
+export type Wait = waitingmodel.Row
 export type Row = { id: string, title: string, ref: string, tone: string }
 export type Model = {
     -- The Project's name, or "Kata" when no Project is shown.
@@ -20,6 +22,8 @@ export type Model = {
     more: number,
     -- The list is the last good one after a failed read.
     stale: boolean,
+    -- The kata agents that wait for you (waitingmodel.luau), whatever folder is shown; no section when there are none.
+    waiting: { Wait },
 }
 
 local MESSAGES: { [string]: string } = {
@@ -37,8 +41,8 @@ local function tone(priority: number?): string
     return "p" .. math.floor(priority)
 end
 
-function M.of(focus: focusproject.Focus): Model
-    local model: Model = { title = "Kata", count = nil, message = MESSAGES[focus.kind], rows = {}, more = 0, stale = false }
+function M.of(focus: focusproject.Focus, waiting: { Wait }?): Model
+    local model: Model = { title = "Kata", count = nil, message = MESSAGES[focus.kind], rows = {}, more = 0, stale = false, waiting = waiting or {} }
     if focus.kind == "error" then
         model.message = "Cannot read this folder's Binding: " .. (focus.err or "")
     end

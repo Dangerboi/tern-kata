@@ -10,7 +10,7 @@
 -- drops the url (Tern logs "no plugin claimed the link" and shows nothing), so the push is safe to send to every window. A
 -- version the reader does not know is ignored, whole.
 --
--- A snapshot is a set of sections, each a field of the table (`worker`, `bindings` and `ready`). A section is one entry of `SECTIONS`: how it is
+-- A snapshot is a set of sections, each a field of the table (`worker`, `bindings`, `agents` and `ready`). A section is one entry of `SECTIONS`: how it is
 -- cut to what the push may carry, how a value read back is checked, and how one unit of it is shed when the encoding is over
 -- MAX_BYTES. A new section is a new entry there and a field in `Snapshot`; no existing section or reader changes. A field the
 -- table has no section for is left out, and a section that fails its check is dropped without taking the others.
@@ -35,6 +35,7 @@ M.MAX_READY = 20
 M.STATUSES = { ok = true, stale = true, outdated = true, missing = true }
 M.REASON_CHARS = 300
 M.NAME_CHARS = 80
+M.PATH_CHARS = 120
 
 export type Held = workersummary.Held
 -- The worker's summary as the push carries it: `heldMore` held runs came after the last of `held` and were left out (a summary
@@ -55,7 +56,9 @@ export type FolderBinding = { project: string?, err: string? }
 export type Bindings = { folders: { [string]: FolderBinding }, status: string }
 export type ReadyIssue = { id: string, title: string, priority: number? }
 export type ReadyProject = { total: number, issues: { ReadyIssue }, onDaemon: boolean }
-export type Snapshot = { worker: Worker?, bindings: Bindings?, ready: { [string]: ReadyProject }? }
+-- `agents`: the kata agents of the session host, each prompt file's key (promptfile.key) to the ref of the Issue the agent works on
+--   (`<Project>#<short id>`); the window joins it to its own agents by their command line (the Waiting on you section).
+export type Snapshot = { worker: Worker?, bindings: Bindings?, ready: { [string]: ReadyProject }?, agents: { [string]: string }? }
 
 export type Json = { encode: (any) -> string, decode: (string) -> any }
 
@@ -192,10 +195,38 @@ local function shedReady(value: any): boolean
     return true
 end
 
+local function cutAgents(value: any): any?
+    local agents: { [string]: string } = {}
+    for key, ref in value :: { [string]: string } do agents[widgets.cut(key, M.PATH_CHARS)] = widgets.cut(ref, M.NAME_CHARS) end
+    return agents
+end
+
+local function cleanAgents(value: any): any?
+    if type(value) ~= "table" then return nil end
+    local agents: { [string]: string } = {}
+    for key, ref in value do
+        if type(key) == "string" and key ~= "" and type(ref) == "string" and ref ~= "" then agents[key] = ref end
+    end
+    return agents
+end
+
+-- Drops the agent whose key sorts last.
+local function shedAgents(value: any): boolean
+    local agents = value :: { [string]: string }
+    local last: string? = nil
+    for key in agents do
+        if last == nil or key > last then last = key end
+    end
+    if last == nil then return false end
+    agents[last] = nil
+    return true
+end
+
 -- In the order a snapshot's fields are written; the last section sheds first.
 local SECTIONS: { Section } = {
     { name = "worker", cut = cutWorker, clean = cleanWorker, shed = shedWorker },
     { name = "bindings", cut = cutBindings, clean = cleanBindings, shed = function(_value: any): boolean return false end },
+    { name = "agents", cut = cutAgents, clean = cleanAgents, shed = shedAgents },
     { name = "ready", cut = cutReady, clean = cleanReady, shed = shedReady },
 }
 

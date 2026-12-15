@@ -13,6 +13,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
 // snapshot runs `tern-kata snapshot --json folders...` as main does, against the fixture's daemon.
@@ -238,5 +239,61 @@ func TestSnapshotRequiresJSON(t *testing.T) {
 	}
 	if _, err := PlanLaunch([]string{"views", "--json"}, func(string) (string, bool) { return "", false }, "test"); err == nil {
 		t.Fatal("--json still belongs to views show only")
+	}
+}
+
+// seedAgents writes agents.json in the state folder the test's environment names, as the Pane that started the agents would.
+func seedAgents(t *testing.T, entries ...model.AgentEntry) {
+	t.Helper()
+	dirs, err := worker.DefaultDirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := data.UpdateAgents(filepath.Join(dirs.State, data.AgentsFile), func([]model.AgentEntry) []model.AgentEntry { return entries }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSnapshotListsTheRunningAgentsWithTheirPromptFilesAndIssueRefs(t *testing.T) {
+	f := newSubcommandFixture(t)
+	seedAgents(t,
+		model.AgentEntry{IssueRef: "demo#aa11", Block: "1", PromptFile: "/state/agent-prompts/prompt-1-abc.md"},
+		model.AgentEntry{IssueRef: "demo#bb22", Block: "2", PromptFile: ""},
+		model.AgentEntry{IssueRef: "demo#cc33", Block: "3", PromptFile: "/state/agent-prompts/prompt-3-def.md"},
+	)
+	out, err := f.snapshot(t, f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := decodeSnapshot(t, out).Agents
+	want := []model.SnapshotAgent{
+		{PromptFile: "/state/agent-prompts/prompt-1-abc.md", IssueRef: "demo#aa11"},
+		{PromptFile: "/state/agent-prompts/prompt-3-def.md", IssueRef: "demo#cc33"},
+	}
+	if len(agents) != len(want) || agents[0] != want[0] || agents[1] != want[1] {
+		t.Fatalf("agents %+v, want %+v (an agent with no prompt file is left out)", agents, want)
+	}
+}
+
+func TestSnapshotListsAgentsEvenWhenNoFolderNeedsTheDaemon(t *testing.T) {
+	f := newSubcommandFixture(t)
+	seedAgents(t, model.AgentEntry{IssueRef: "demo#aa11", Block: "1", PromptFile: "/s/agent-prompts/prompt-9.md"})
+	out, err := f.snapshot(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agents := decodeSnapshot(t, out).Agents; len(agents) != 1 || agents[0].IssueRef != "demo#aa11" {
+		t.Fatalf("agents %+v", agents)
+	}
+}
+
+func TestSnapshotWithNoAgentsFileHasNoAgents(t *testing.T) {
+	f := newSubcommandFixture(t)
+	out, err := f.snapshot(t, f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agents := decodeSnapshot(t, out).Agents; len(agents) != 0 {
+		t.Fatalf("agents %+v", agents)
 	}
 }

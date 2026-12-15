@@ -26,6 +26,15 @@ local function model(s: snapshot.Snapshot, folder: string?): sidebarmodel.Model
     return sidebarmodel.of(focusproject.of(s, folder))
 end
 
+test("the waiting rows go in the model as given, none by default", function()
+    eq(#model(state(3, 3), "/a").waiting, 0)
+    local waiting: { sidebarmodel.Wait } = { { pane = 4, ref = "alpha#a1", text = "Which branch?", age = "2m" } }
+    local m = sidebarmodel.of(focusproject.of(state(3, 3), "/free"), waiting)
+    eq(#m.waiting, 1)
+    eq(m.waiting[1].ref, "alpha#a1")
+    eq(m.message, "No Project here")
+end)
+
 test("a bound folder shows the Project, the count and a row per Issue", function()
     local m = model(state(3, 3), "/a")
     eq(m.title, "alpha")
