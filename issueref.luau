@@ -21,9 +21,19 @@ end
 
 local NO_PROJECT = "A bare id needs a folder bound to a Project: type project#id instead."
 
--- What was typed: `project#id`, a kata link, or a bare `id` of the focused folder's Project `bound`. Returns the Project and short
--- id, or nil and the reason the text is refused.
-function M.typed(text: string, bound: string?): (string?, string?, string?)
+-- Why a bare id has no Project to go with, by what is known of the focused folder (`focusproject.of`'s kind): a folder the host has not
+-- read yet or cannot read now, or a host whose tern-kata cannot say, is not a folder with no Project.
+local NO_PROJECT_YET: { [string]: string } = {
+    reading = "The session host is still reading this folder: try again in a moment, or type project#id.",
+    unreadable = "The session host cannot be read right now: try again later, or type project#id.",
+    outdated = "The tern-kata on the session host is older than the plugin (run `tern-kata update`): type project#id instead.",
+    missing = "tern-kata is not installed on the session host: type project#id instead.",
+}
+
+-- What was typed: `project#id`, a kata link, or a bare `id` of the focused folder's Project `bound`; `kind` is what is known of the
+-- folder (`focusproject.of`'s kind), which words the refusal of a bare id with no Project. Returns the Project and short id, or nil and
+-- the reason the text is refused.
+function M.typed(text: string, bound: string?, kind: string?): (string?, string?, string?)
     text = text:match("^%s*(.-)%s*$") :: string
     local url: string
     if text:find("://", 1, true) then
@@ -33,7 +43,7 @@ function M.typed(text: string, bound: string?): (string?, string?, string?)
         if project == nil or shortID == nil then return nil, nil, "Not an Issue reference: " .. text end
         url = "kata://" .. (project :: string) .. "/" .. (shortID :: string)
     elseif text:find("^[^/%s]+$") then
-        if bound == nil then return nil, nil, NO_PROJECT end
+        if bound == nil then return nil, nil, NO_PROJECT_YET[kind or ""] or NO_PROJECT end
         url = "kata://" .. bound .. "/" .. text
     else
         return nil, nil, if text == "" then "Type an Issue reference." else "Not an Issue reference: " .. text

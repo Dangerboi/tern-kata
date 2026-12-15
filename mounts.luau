@@ -13,6 +13,11 @@
 -- A Def that sets `follows_focus` also reads the window's `View` (the focused pane's folder) and is drawn again when it changes.
 -- A Def's `tick` asks for the model again after that many ms while it is mounted, for what the clock changes (ages).
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
+-- A window can show panes of several hosts, each with its own host half pushing its own state. The controller keeps one state per host (the
+-- snapshot's `host`) and draws every mount from the state of the focused pane's host. It learns a pane's host from the push: the url is
+-- opened on the context of a pane of that host, and the link route says which pane it came in. A pane no push has named yet is the
+-- window machine's own host's when the window says so (`View.own`), whose last state `tern.kv` seeds at load; a pane of another host
+-- shows nothing until its host pushes. A window that cannot tell (`own` nil) falls back to the one host it has heard from.
 
 local snapshot = require("./snapshot")
 
@@ -29,8 +34,9 @@ export type Api = {
     log: (text: string) -> (),
 }
 
--- What the window knows that the host's snapshot does not: the folder of the focused pane, nil when there is none.
-export type View = { folder: string? }
+-- What the window knows that the host's snapshot does not: the focused pane and its folder (nil when there is none), and whether that
+-- pane is on the window machine's own host (nil: not known).
+export type View = { folder: string?, pane: number?, own: boolean? }
 
 export type Def = {
     id: string,
@@ -54,22 +60,25 @@ export type Def = {
 export type Controller = {
     define: (self: Controller, def: Def) -> (),
     start: (self: Controller) -> (),
-    receive: (self: Controller, snap: snapshot.Snapshot, raw: string?) -> (),
+    receive: (self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?) -> (),
     enabled: (self: Controller, id: string) -> boolean,
     toggle: (self: Controller, id: string) -> boolean,
     open: (self: Controller, id: string, model: any) -> (),
     close: (self: Controller, id: string) -> (),
     dismissed: (self: Controller, id: string) -> (),
     refresh: (self: Controller) -> (),
-    focus: (self: Controller, folder: string?) -> (),
+    focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
+    forget: (self: Controller, pane: number) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     _view: View,
     _api: Api,
     _defs: { Def },
     _by_id: { [string]: Def },
-    _state: snapshot.Snapshot,
+    _states: { [string]: snapshot.Snapshot },
+    _raws: { [string]: string },
+    _pane_host: { [number]: string },
+    _own_host: string?,
     _loaded: boolean,
-    _raw: string?,
     _mounted: { [string]: boolean },
     _timers: { [string]: { cancel: (any) -> () } },
     _broken: boolean,
@@ -80,7 +89,8 @@ Controller.__index = Controller
 
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
-        _api = api, _defs = {}, _by_id = {}, _state = {}, _view = { folder = nil }, _loaded = false, _raw = nil, _mounted = {}, _timers = {}, _broken = false,
+        _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _own_host = nil, _view = { folder = nil, pane = nil, own = nil },
+        _loaded = false, _mounted = {}, _timers = {}, _broken = false,
     }, Controller) :: any
     return self
 end
@@ -139,12 +149,35 @@ local function hide(self: Controller, def: Def)
     pcall(function() self._api.unmount(def.id) end)
 end
 
+-- The host whose state the focused pane shows: the host a push named for the pane, else the own host for a pane of the window machine,
+-- else (a window that cannot tell) the one host heard from. nil: no state is known for it.
+local function shownHost(self: Controller): string?
+    local pane = self._view.pane
+    local named = if pane ~= nil then self._pane_host[pane] else nil
+    if named ~= nil then return named end
+    if self._view.own == true then return self._own_host end
+    if self._view.own == nil then
+        local only: string? = nil
+        for host in self._states do
+            if only ~= nil then return nil end
+            only = host
+        end
+        return only
+    end
+    return nil
+end
+
+local function shownState(self: Controller): snapshot.Snapshot
+    local host = shownHost(self)
+    return if host ~= nil then self._states[host] or {} else {}
+end
+
 local function refreshOne(self: Controller, def: Def)
     local model: any? = nil
-    if self:enabled(def.id) and def.model ~= nil then model = def.model(self._state, self._api.now(), self._view) end
+    if self:enabled(def.id) and def.model ~= nil then model = def.model(shownState(self), self._api.now(), self._view) end
     if model == nil then return hide(self, def) end
     show(self, def, model)
-    local ms = if def.tick ~= nil then def.tick(self._state) else nil
+    local ms = if def.tick ~= nil then def.tick(shownState(self)) else nil
     if ms == nil then return stopTimer(self, def.id) end
     if self._timers[def.id] ~= nil then return end
     self._timers[def.id] = self._api.timer(ms, function()
@@ -165,7 +198,11 @@ local function load(self: Controller)
     self._loaded = true
     local ok, stored = pcall(self._api.kv.get, snapshot.KV_KEY)
     local snap = if ok then snapshot.read(stored) else nil
-    if snap ~= nil then self._state = snap end
+    if snap == nil then return end
+    -- The copy is this machine's own host's: the host half writes it on the machine it runs on.
+    local host = snap.host or ""
+    if self._states[host] == nil then self._states[host] = snap end
+    if self._own_host == nil then self._own_host = host end
 end
 
 -- Window start, and the load of a reloaded plugin (a reload drops every mount and runs the file again without window_start).
@@ -174,29 +211,44 @@ function Controller.start(self: Controller)
     self:refresh()
 end
 
--- The folder of the focused pane, as the window sees it: the mounts that follow focus are drawn for it.
-function Controller.focus(self: Controller, folder: string?)
-    if self._view.folder == folder then return end
-    self._view = { folder = folder }
+-- The focused pane, its folder and whether it is on the window machine's own host, as the window sees them: the mounts that follow
+-- focus are drawn for them, from the state of the pane's host.
+function Controller.focus(self: Controller, folder: string?, pane: number?, own: boolean?)
     load(self)
+    local before = shownHost(self)
+    local view = self._view
+    self._view = { folder = folder, pane = pane, own = own }
+    if view.folder == folder and before == shownHost(self) then return end
     for _, def in self._defs do
         if def.follows_focus and not def.on_demand then refreshOne(self, def) end
     end
 end
 
--- What a command that is no mount asks focusproject.of: the snapshot as last received and the folder the window sees focused.
-function Controller.read(self: Controller): (snapshot.Snapshot, View)
-    load(self)
-    return self._state, self._view
+-- A pane is gone: what a push said of its host goes with it.
+function Controller.forget(self: Controller, pane: number)
+    self._pane_host[pane] = nil
 end
 
--- A snapshot from the push, and the raw text it came as: the same text as the last is ignored, since the host sends it once per window
--- it keeps a context for.
-function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: string?)
-    if raw ~= nil and raw == self._raw then return end
-    self._raw = raw
-    self._loaded = true
-    self._state = snap
+-- What a command that is no mount asks focusproject.of: the snapshot of the focused pane's host as last received and the folder the
+-- window sees focused.
+function Controller.read(self: Controller): (snapshot.Snapshot, View)
+    load(self)
+    return shownState(self), self._view
+end
+
+-- A snapshot from the push, the raw text it came as, the pane whose context carried it (so the pane's host is known) and whether that
+-- pane is on the window machine's own host. The same text as the last of the same host is ignored, since the host sends it at every
+-- event of every pane it keeps a context for; only what it tells of the pane's host can still change what is shown.
+function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?)
+    load(self)
+    local host = snap.host or ""
+    local before = shownHost(self)
+    if pane ~= nil then self._pane_host[pane] = host end
+    if own == true then self._own_host = host end
+    local same = raw ~= nil and raw == self._raws[host]
+    if same and before == shownHost(self) then return end
+    if raw ~= nil then self._raws[host] = raw end
+    self._states[host] = snap
     self:refresh()
 end
 

@@ -58,7 +58,9 @@ export type ReadyIssue = { id: string, title: string, priority: number? }
 export type ReadyProject = { total: number, issues: { ReadyIssue }, onDaemon: boolean }
 -- `agents`: the kata agents of the session host, each prompt file's key (promptfile.key) to the ref of the Issue the agent works on
 --   (`<Project>#<short id>`); the window joins it to its own agents by their command line (the Waiting on you section).
-export type Snapshot = { worker: Worker?, bindings: Bindings?, ready: { [string]: ReadyProject }?, agents: { [string]: string }? }
+--- `host`: the id of the host the snapshot is of (tern-kata's host id, ADR-0018), so a window that shows panes of several hosts keeps their
+--   states apart; absent from a host plugin before ids, whose state is then the window's only one.
+export type Snapshot = { host: string?, worker: Worker?, bindings: Bindings?, ready: { [string]: ReadyProject }?, agents: { [string]: string }? }
 
 export type Json = { encode: (any) -> string, decode: (string) -> any }
 
@@ -222,8 +224,18 @@ local function shedAgents(value: any): boolean
     return true
 end
 
+local function cutHost(value: any): any?
+    return widgets.cut(tostring(value), M.NAME_CHARS)
+end
+
+local function cleanHost(value: any): any?
+    if type(value) ~= "string" or value == "" then return nil end
+    return value
+end
+
 -- In the order a snapshot's fields are written; the last section sheds first.
 local SECTIONS: { Section } = {
+    { name = "host", cut = cutHost, clean = cleanHost, shed = function(_value: any): boolean return false end },
     { name = "worker", cut = cutWorker, clean = cleanWorker, shed = shedWorker },
     { name = "bindings", cut = cutBindings, clean = cleanBindings, shed = function(_value: any): boolean return false end },
     { name = "agents", cut = cutAgents, clean = cleanAgents, shed = shedAgents },

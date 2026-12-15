@@ -29,8 +29,9 @@ export type Env = {
     -- The panes of this host (`tern.pane.list`).
     panes: () -> { Pane },
     json: snapshot.Json,
-    -- Sets the snapshot's three sections together; nil takes them away.
-    set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?) -> (),
+    -- Sets the snapshot's three sections together; nil takes them away. `host` is this host's id as the binary last told it (nil until
+    -- it has): it is never taken away, for the host stays the same host while no pane has a folder.
+    set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?, host: string?) -> (),
     log: questions.Log,
     warn: (line: string) -> (),
 }
@@ -97,7 +98,7 @@ local function read(decoded: any): (snapshot.Bindings?, { [string]: snapshot.Rea
 end
 
 -- Tells `set` there is no tern-kata to ask: the sidebar says so.
-function M.missing(set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?) -> ())
+function M.missing(set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?, host: string?) -> ())
     set({ folders = {}, status = "missing" }, nil, nil)
 end
 
@@ -105,6 +106,7 @@ function M.question(env: Env): questions.Question
     local bindings: snapshot.Bindings? = nil
     local ready: { [string]: snapshot.ReadyProject }? = nil
     local agents: { [string]: string }? = nil
+    local host: string? = nil
     local look_folders: { string } = {}
 
     local function failed(why: string)
@@ -113,7 +115,7 @@ function M.question(env: Env): questions.Question
         end
         local kept: { [string]: snapshot.FolderBinding } = if bindings ~= nil then bindings.folders else {}
         bindings = { folders = kept, status = "stale" }
-        env.set(bindings, ready, agents)
+        env.set(bindings, ready, agents, host)
     end
 
     local function handle(result: any)
@@ -123,7 +125,7 @@ function M.question(env: Env): questions.Question
                 env.warn("tern-kata: the tern-kata binary has no `snapshot` (" .. last_line(result.stderr or "") .. "), so the Kata sidebar cannot list ready Issues: run `tern-kata update`")
             end
             bindings, ready, agents = { folders = {}, status = "outdated" }, nil, nil
-            return env.set(bindings, ready, agents)
+            return env.set(bindings, ready, agents, host)
         end
         if result.status ~= 0 then return failed("status " .. result.status .. ": " .. last_line(result.stderr or "")) end
         local ok, decoded = pcall(env.json.decode, result.stdout)
@@ -132,7 +134,8 @@ function M.question(env: Env): questions.Question
         if fresh == nil then return failed("unexpected output") end
         questions.succeeded(env.log, M.NAME)
         bindings, ready, agents = fresh, lists, running
-        env.set(bindings, ready, agents)
+        if type(decoded.HostID) == "string" and decoded.HostID ~= "" then host = decoded.HostID end
+        env.set(bindings, ready, agents, host)
     end
 
     return {
@@ -151,7 +154,7 @@ function M.question(env: Env): questions.Question
             if bindings ~= nil or ready ~= nil then
                 bindings, ready, agents = nil, nil, nil
                 questions.succeeded(env.log, M.NAME)
-                env.set(nil, nil, nil)
+                env.set(nil, nil, nil, host)
             end
             return false
         end,

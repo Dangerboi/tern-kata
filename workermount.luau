@@ -36,6 +36,8 @@ function M.def(send: (cx: any, act: string, value: string) -> ()): mounts.Def
         ui = "worker",
         slot = "statusbar.widget",
         toggle = TOGGLE,
+        -- The worker is the focused pane's host's.
+        follows_focus = true,
         model = function(state: snapshot.Snapshot, now: number): any?
             return workercard.of(state.worker, now)
         end,
@@ -59,9 +61,11 @@ export type Migration = {
 -- Once per window machine: an old `tern-kata/worker` in the bar's `widgets` setting (a host-drawn widget no plugin offers any more)
 -- is removed and the mount turned on in its place; a bar without it leaves the mount off. The choice is remembered only after the
 -- settings write went through, so a failed one is tried again at the next window. Other entries, the dead `tern-kata/waiting`
--- included, stay as they are.
-function M.migrate(api: Migration)
-    if api.kv.get(MIGRATED) == true then return end
+-- included, stay as they are. `pushed` says this window has received a state push (statepush.luau): only a host plugin that pushes
+-- carries the worker section the mount draws, and the old widget is drawn by the host plugin itself, so with an older host plugin
+-- (no push yet) the old widget is the only one and stays where it is.
+function M.migrate(api: Migration, pushed: boolean)
+    if not pushed or api.kv.get(MIGRATED) == true then return end
     local list = api.get("widgets")
     local kept, found = widgets.retire(if type(list) == "table" then list else {}, OLD_WIDGET)
     if found then

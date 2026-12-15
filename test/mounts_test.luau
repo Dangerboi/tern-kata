@@ -291,4 +291,108 @@ test("read before any push gives the copy kept in tern.kv", function()
     eq(state.bindings ~= nil and state.bindings.folders["/k"].project, "kept")
 end)
 
+-- A snapshot of host `host` with a worker named `name`.
+local function hostSnap(host: string, name: string): snapshot.Snapshot
+    local s = snap(name)
+    s.host = host
+    return s
+end
+
+local function followingWidget(): mounts.Def
+    local d = widget()
+    d.follows_focus = true
+    return d
+end
+
+test("two hosts' states are kept apart: the mount shows the focused pane's host and follows focus between them", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:focus("/a", 1, true)
+    c:receive(hostSnap("A", "alpha"), "ra", 1, true)
+    c:receive(hostSnap("B", "bravo"), "rb", 2, false)
+    eq(f.live.worker.name, "alpha")
+    c:focus("/b", 2, false)
+    eq(f.live.worker.name, "bravo")
+    c:focus("/a", 1, true)
+    eq(f.live.worker.name, "alpha")
+    -- a push of the other host changes nothing on screen while the pane of this host is focused, but is kept
+    c:receive(hostSnap("B", "bravo2"), "rb2", 2, false)
+    eq(f.live.worker.name, "alpha")
+    c:focus("/b", 2, false)
+    eq(f.live.worker.name, "bravo2")
+end)
+
+test("the tern.kv copy seeds the window machine's own host only, never the host of a remote pane", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 1, host = "A", worker = { executor = "seeded", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:focus("/r", 7, false)
+    c:start()
+    eq(f.live.worker, nil)
+    c:focus("/a", 1, true)
+    eq(f.live.worker.name, "seeded")
+    c:focus("/r", 7, false)
+    eq(f.live.worker, nil)
+    c:receive(hostSnap("B", "remote"), "rb", 7, false)
+    eq(f.live.worker.name, "remote")
+end)
+
+test("a window with no tern.kv copy fills in from the next push of its own host", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:focus("/a", 1, true)
+    c:start()
+    eq(f.live.worker, nil)
+    c:receive(hostSnap("A", "alpha"), "ra", 2, true)
+    eq(f.live.worker.name, "alpha")
+end)
+
+test("a payload identical to the last of the same host is skipped, one of another host is not", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:focus("/a", 1, true)
+    c:receive(hostSnap("A", "alpha"), "same", 1, true)
+    local before = #f.calls
+    c:receive(hostSnap("A", "alpha"), "same", 3, true)
+    eq(#f.calls, before)
+    c:receive(hostSnap("B", "bravo"), "same", 2, false)
+    c:focus("/b", 2, false)
+    eq(f.live.worker.name, "bravo")
+end)
+
+test("a push that names the focused pane's host shows it at once, though its text was seen from another pane", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:receive(hostSnap("B", "bravo"), "rb", 2, false)
+    c:focus("/b", 3, false)
+    eq(f.live.worker, nil)
+    c:receive(hostSnap("B", "bravo"), "rb", 3, false)
+    eq(f.live.worker.name, "bravo")
+end)
+
+test("a pane that is gone is forgotten", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:receive(hostSnap("A", "alpha"), "ra", 1, true)
+    c:receive(hostSnap("B", "bravo"), "rb", 2, false)
+    c:focus("/b", 2, false)
+    eq(f.live.worker.name, "bravo")
+    c:forget(2)
+    c:focus("/b", 2, false)
+    c:focus("/x", 2, false)
+    eq(f.live.worker, nil)
+end)
+
 harness.finish()

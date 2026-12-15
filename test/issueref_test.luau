@@ -72,4 +72,22 @@ test("a folder with no Project data offers only the typed row", function()
     end
 end)
 
+test("a bare id with no Project says why: still reading, unreadable, an older binary, no binary; and only a folder with none says it needs one", function()
+    local function why(kind: string?): string
+        local project, _, reason = issueref.typed("ab12", nil, kind)
+        eq(project, nil)
+        return reason :: string
+    end
+    assert(why("reading"):find("still reading", 1, true), why("reading"))
+    assert(why("unreadable"):find("cannot be read", 1, true), why("unreadable"))
+    assert(why("outdated"):find("older than the plugin", 1, true), why("outdated"))
+    assert(why("missing"):find("not installed", 1, true), why("missing"))
+    for _, kind in { "unbound", "none", "error" } do
+        eq(why(kind), "A bare id needs a folder bound to a Project: type project#id instead.")
+    end
+    eq(why(nil), "A bare id needs a folder bound to a Project: type project#id instead.")
+    local project, id = issueref.typed("smoke#ab12", nil, "reading")
+    eq(project, "smoke"); eq(id, "ab12")
+end)
+
 harness.finish()

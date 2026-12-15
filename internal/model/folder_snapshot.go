@@ -15,6 +15,9 @@ func (ReadFolderSnapshot) cmd() {}
 // FolderSnapshot is what `tern-kata snapshot --json` prints, its JSON keys the Go field names. The Kata sidebar and the
 // commands that name the focused folder's Project read it through the Host state push.
 type FolderSnapshot struct {
+	// HostID is this host's id (ADR-0018), "" when it cannot be read. The host half puts it in the state it pushes, so a window that
+	// shows panes of several hosts keeps each host's state apart.
+	HostID string
 	// Folders are the folders asked about, in the order they were given.
 	Folders []FolderBinding
 	// Projects are the Projects the bound folders name, each once, in the order a folder first named them.

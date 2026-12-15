@@ -41,6 +41,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A folder defaults to the working directory; one whose `.kata.toml` names no Project says it has none.
   - Each Project lists at most 20 ready Issues in priority order (short id, title and priority) and the count of all of them.
   - Each agent carries its prompt file and Issue ref.
+  - It also prints this host's id (`HostID`), which the host half sends with the state it pushes.
 
 #### Tern window
 
@@ -48,6 +49,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - It is off by default, and the choice is kept across restarts and plugin reloads.
   - A click opens its card: each held run with its Issue ref, title, job, how long it has been held and the hold's reason in words, and a footer naming the worker's executor and "N running · X of Y slots".
   - A held run the worker would resume has a **Resume** button, one it would only abandon an **Abandon** button. Both, and **Open Jobs page**, act in the kata Pane, which opens when there is none, and answer with a toast there.
+- A window that shows panes of several hosts draws the worker widget, the Kata sidebar, the waiting agents and the Issue actions picker from the focused pane's host.
+  - The host half sends its host's id with its state, and the window learns which pane belongs to which host from the push that reaches it.
+  - The copy of the state in `tern.kv` fills in only the window machine's own host; a pane of another host shows nothing until its host pushes.
+  - The host half now sends the state at every folder change and every finished command in a pane, not at most every 30 seconds, and a window skips a push identical to the last of that host, so a window that attached after a plugin reload fills in at its next folder change.
+- **Toggle Kata sidebar** also refuses while Tern's side tabs auto-hide, which hides the panel with them, and the sidebar reads what a waiting agent asks only while it is on.
+- A bare Issue id typed in the Issue actions picker says when the folder is still being read, cannot be read, or the session host's `tern-kata` is older than the plugin or missing, instead of "needs a folder bound to a Project".
+- The old host-drawn worker widget leaves the widget bar only once the session host's plugin has sent this window a state push, so a window beside an older host plugin keeps it.
   - `↑` and `↓` move between the runs, `Enter` presses the selected run's button, and `Esc` or a click outside closes the card.
 - **Toggle Kata sidebar** (palette) shows the ready Issues of the focused folder's Project in Tern's sidebar. It is off until you turn it on, and remembered.
   - It shows only with side tabs, and the toggle says so with top tabs.

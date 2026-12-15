@@ -17,6 +17,7 @@ local menumount = require("./menumount")
 local issueref = require("./issueref")
 local createmount = require("./createmount")
 local focusproject = require("./focusproject")
+local pushqueue = require("./pushqueue")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -599,6 +600,28 @@ local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx)
 end)
 controller:define(sidebar)
 
+-- Whether `pane` is on the window machine's own host: the host of its own Tern, as against one a remote tab attaches. nil when the window
+-- cannot tell (no pane, no membership list).
+local function ownPane(cx: WindowCx, pane: number?): boolean?
+    if pane == nil then return nil end
+    local ok, hosts = pcall(function(): { ManagedHost } return cx.hosts:list() end)
+    if not ok then return nil end
+    for _, host in hosts do
+        if table.find(host.panes, pane) ~= nil then return host.kind == "local" end
+    end
+    return nil
+end
+
+-- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
+local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
+    local target = pane or cx.session:focused()
+    if folder == nil then
+        local info = if target ~= nil then cx.session:pane(target) else nil
+        folder = if info ~= nil then info.cwd else nil
+    end
+    controller:focus(if folder ~= "" then folder else nil, target, ownPane(cx, target))
+end
+
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
 local issueMenu = menumount.new(controller, function(cx: WindowCx, choice: any)
     if choice.copy ~= nil then
@@ -618,13 +641,13 @@ end
 -- Issue actions…: the picker lists the ready Issues of the focused folder's Project; a row opens the menu of its Issue. The picker takes
 -- choices only, so the last row asks for a typed reference (a bare id of that Project, `project#id` or a kata link), read by the
 -- link route's rule (issueref.luau); a reference the rule refuses toasts and opens no menu.
-local function openTyped(cx: WindowCx, bound: string?)
+local function openTyped(cx: WindowCx, bound: string?, kind: string?)
     cx:prompt({
         placeholder = "Issue id, project#id or a kata link",
         action = "open",
     }):next(function(text, _err, cx2)
         if not text or not cx2 then return end
-        local project, shortID, why = issueref.typed(text, bound)
+        local project, shortID, why = issueref.typed(text, bound, kind)
         if not project or not shortID then
             cx2:toast("error", why or "Not an Issue reference")
             return
@@ -637,6 +660,7 @@ tern.command({
     id = "issue-actions",
     title = "Issue actions…",
     run = function(cx)
+        syncFocus(cx)
         local state, view = controller:read()
         local focus = focusproject.of(state, view.folder)
         local bound = if focus.kind == "project" then focus.project else nil
@@ -647,7 +671,7 @@ tern.command({
         }):next(function(choice, _err, cx2)
             if not choice or not cx2 then return end
             if choice.typed then
-                openTyped(cx2, bound)
+                openTyped(cx2, bound, focus.kind)
             else
                 openIssueMenu(choice.project, choice.id)
             end
@@ -674,8 +698,10 @@ local quickCreate = createmount.new(controller, mintKey,
     function(cx: WindowCx) openKata(cx, nil, "") end)
 controller:define(quickCreate.def)
 
+local watchWaiting: (cx: WindowCx, closed: number?) -> ()
+
 -- `refuse` is asked when a toggle is turned on and answers a message when the mount cannot show, which then stays off.
-local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?)
+local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?, turned_on: ((cx: WindowCx) -> ())?)
     tern.command({
         id = "toggle-" .. def.id,
         title = title,
@@ -687,27 +713,29 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
                     return
                 end
             end
-            cx:toast("info", if controller:toggle(def.id) then on else off)
+            local now_on = controller:toggle(def.id)
+            if now_on and turned_on ~= nil then
+                turned_on(cx)
+                controller:refresh()
+            end
+            cx:toast("info", if now_on then on else off)
         end,
     })
 end
 toggleCommand(workerMount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
 
+-- Whether Tern hides the side tabs (and the panel with them) until the pointer reaches the edge; a Tern without the setting says no.
+local function tabsAutohide(cx: WindowCx): any
+    local ok, value = pcall(function(): any return cx.settings:get("tabs_autohide") end)
+    return if ok then value else nil
+end
 toggleCommand(sidebar, "Toggle Kata sidebar", "The Kata sidebar lists the ready Issues of the focused folder's Project.", "The Kata sidebar is off.",
     function(cx: WindowCx): string?
-        if sidebarmodel.sideTabs(cx.settings:get("tabs")) then return nil end
-        return "The Kata sidebar shows only with side tabs: turn them on in Settings > Appearance > Tabs."
-    end)
+        return sidebarmodel.refusal(cx.settings:get("tabs"), tabsAutohide(cx))
+    end,
+    function(cx: WindowCx) watchWaiting(cx) end)
 
 -- The folder of the focused pane is what the Kata sidebar follows. A `cwd` event of the focused pane carries the new folder itself.
-local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
-    if folder == nil then
-        local target = pane or cx.session:focused()
-        local info = if target ~= nil then cx.session:pane(target) else nil
-        folder = if info ~= nil then info.cwd else nil
-    end
-    controller:focus(if folder ~= "" then folder else nil)
-end
 tern.on("focus", function(ev: FocusEvent, cx: WindowCx) syncFocus(cx, ev.pane) end)
 tern.on("cwd", function(ev: CwdEvent, cx: WindowCx)
     if ev.pane == cx.session:focused() then syncFocus(cx, ev.pane, ev.path) end
@@ -728,7 +756,13 @@ tern.command({
 
 -- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
 -- from its transcript (waitingMessage), which only a waiting agent has.
-local function watchWaiting(cx: WindowCx, closed: number?)
+function watchWaiting(cx: WindowCx, closed: number?)
+    -- Only the Kata sidebar draws what an agent asks, and reading it opens a transcript: nothing is read while the sidebar is off. Turning
+    -- the sidebar on reads once (its toggle).
+    if not controller:enabled(sidebar.id) then
+        waitInputs = {}
+        return
+    end
     local inputs: { waitingmodel.Input } = {}
     for _, agent in cx.agents:list() do
         if agent.pane == closed then continue end
@@ -742,14 +776,7 @@ local function watchWaiting(cx: WindowCx, closed: number?)
     waitInputs = inputs
 end
 
--- The host-drawn worker widget this plugin used to offer is gone: its id leaves the bar's `widgets` setting and the mount shows in
--- its place (workermount.migrate), before the mounts are drawn.
 local function startMounts(cx: WindowCx)
-    pcall(workermount.migrate, {
-        get = function(name: string): any return cx.settings:get(name) end,
-        set = function(name: string, value: any) cx.settings:set(name, value) end,
-        kv = tern.kv,
-    })
     syncFocus(cx)
     watchWaiting(cx)
     controller:start()
@@ -762,6 +789,7 @@ tern.timer(1, function(cx)
 end)
 tern.on("pane_closed", function(ev, cx)
     waitSince[ev.pane] = nil
+    controller:forget(ev.pane)
     watchWaiting(cx, ev.pane)
     controller:refresh()
 end)
@@ -1186,11 +1214,33 @@ tern.command({
     end,
 })
 
+-- A state push read: its pane's host is learned from the pane the push came in, and every mount is drawn from the state of the focused
+-- pane's host (mounts.luau).
+-- The host-drawn worker widget this plugin used to offer is gone: its id leaves the bar's `widgets` setting and the mount shows in
+-- its place (workermount.migrate), once a push has shown that the session host's plugin carries the worker section the mount draws.
+local migrated = false
+local function migrateWorkerWidget(cx: any)
+    if migrated then return end
+    migrated = true
+    pcall(workermount.migrate, {
+        get = function(name: string): any return cx.settings:get(name) end,
+        set = function(name: string, value: any) cx.settings:set(name, value) end,
+        kv = tern.kv,
+    }, true)
+    controller:refresh()
+end
+local pushes = pushqueue.new(function(pane: number, url: string, cx: any)
+    local snap = snapshot.decode(url, tern.json)
+    if snap == nil then return end
+    controller:receive(snap, url, pane, ownPane(cx, pane))
+    migrateWorkerWidget(cx)
+end, function(run: (cx: any) -> ()) tern.timer(1, run) end, function(text: string) tern.log.warn(text) end)
+
 tern.route.link(function(link, cx)
     -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
     if snapshot.claims(link.url) then
-        local snap = snapshot.decode(link.url, tern.json)
-        if snap ~= nil then controller:receive(snap, link.url) end
+        -- Queued: the route has 50 ms and a push is decoded and drawn from a timer (pushqueue.luau).
+        pushes:add(link.pane, link.url)
         return {handled = true}
     end
     local project, shortID = issueref.link(link.url)

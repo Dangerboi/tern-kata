@@ -251,4 +251,17 @@ test("a snapshot with no bindings and no ready carries neither section", functio
     eq(back.ready, nil)
 end)
 
+test("the host's id travels with the snapshot, and a snapshot with none reads back with none", function()
+    local encoded = snapshot.encode({ host = "feed0001", worker = nil }, json)
+    local back = snapshot.decode(encoded, json)
+    assert(back ~= nil)
+    eq(back.host, "feed0001")
+    local bare = snapshot.decode(snapshot.encode({}, json), json)
+    assert(bare ~= nil)
+    eq(bare.host, nil)
+    local junk = snapshot.read({ v = snapshot.VERSION, host = 5 })
+    assert(junk ~= nil)
+    eq(junk.host, nil)
+end)
+
 harness.finish()

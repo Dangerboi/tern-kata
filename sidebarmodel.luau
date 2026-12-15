@@ -66,9 +66,21 @@ function M.of(focus: focusproject.Focus, waiting: { Wait }?): Model
     return model
 end
 
--- The sidebar panel shows only with Tern's side tabs; `value` is `cx.settings:get("tabs")`, "Horizontal" or "Vertical".
-function M.sideTabs(value: any): boolean
-    return value == "Vertical"
+-- The sidebar panel shows only with Tern's side tabs, and not while they auto-hide (the panel is hidden with them). `tabs` is
+-- `cx.settings:get("tabs")`, "Horizontal" or "Vertical"; `autohide` is `cx.settings:get("tabs_autohide")`.
+function M.sideTabs(tabs: any, autohide: any?): boolean
+    return tabs == "Vertical" and autohide ~= true
+end
+
+-- Why Toggle Kata sidebar cannot show the panel now, or nil when it can.
+function M.refusal(tabs: any, autohide: any): string?
+    if tabs ~= "Vertical" then
+        return "The Kata sidebar shows only with side tabs: turn them on in Settings > Appearance > Tabs."
+    end
+    if autohide == true then
+        return "The Kata sidebar is hidden while the side tabs auto-hide: turn auto-hide off in Settings > Appearance > Tabs."
+    end
+    return nil
 end
 
 return M

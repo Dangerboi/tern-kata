@@ -49,6 +49,7 @@ func (g *Gateway) snapshotAgents() []model.SnapshotAgent {
 // name from one daemon. A snapshot of folders with no readable Binding is answered without asking a daemon.
 func readFolderSnapshot(g *Gateway, ctx context.Context, cmd model.ReadFolderSnapshot) model.Msg {
 	snap := model.FolderSnapshot{Agents: g.snapshotAgents()}
+	snap.HostID, _ = g.thisHostID() // unread: the host's state is pushed with no id, as a host before ids was
 	var names []string
 	snap.Folders, names = bindFolders(cmd.Folders)
 	if len(names) == 0 {

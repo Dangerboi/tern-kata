@@ -20,19 +20,17 @@ type Fake = {
     sent: { { pane: string, url: string } },
     kv: { [string]: any },
     kvWrites: number,
-    clock: { ms: number },
     logs: { string },
 }
 
 local function fake(): Fake
-    local f: Fake = { sent = {}, kv = {}, kvWrites = 0, clock = { ms = 0 }, logs = {}, push = nil :: any }
+    local f: Fake = { sent = {}, kv = {}, kvWrites = 0, logs = {}, push = nil :: any }
     f.push = statepush.new({
         json = json,
         kv_set = function(key: string, value: any)
             f.kv[key] = value
             f.kvWrites += 1
         end,
-        now_ms = function(): number return f.clock.ms end,
         log = function(text: string) table.insert(f.logs, text) end,
     })
     return f
@@ -95,18 +93,16 @@ test("no worker is a state too: the section goes, and the copy in tern.kv forget
     eq(stored.worker, nil)
 end)
 
-test("a window that is kept after the push has the current state sent to it once, then again only after the interval", function()
+test("a window that is kept after the push has the current state sent to it, and again on every later event of its pane", function()
     local f = fake()
     f.push:section("worker", worker(1))
     eq(#f.sent, 0)
     f.push:keep(1, cx(f, "a"))
     eq(sentTo(f, "a"), 1)
-    f.clock.ms = 1000
-    f.push:keep(1, cx(f, "a"))
-    eq(sentTo(f, "a"), 1)
-    f.clock.ms = statepush.RESEND_MS + 1
     f.push:keep(1, cx(f, "a"))
     eq(sentTo(f, "a"), 2)
+    f.push:keep(1, cx(f, "a"))
+    eq(sentTo(f, "a"), 3)
 end)
 
 test("a window kept before any state is known is sent nothing", function()
@@ -170,6 +166,19 @@ test("several sections set at once send one url, not one per section", function(
     assert(gone.worker ~= nil)
     f.push:sections({}, { "bindings" })
     eq(#f.sent, 3)
+end)
+
+test("keep evicts the pane least recently kept: a pane that has an event again moves to the back", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    for pane = 1, statepush.MAX_KEPT do f.push:keep(pane, cx(f, "p" .. pane)) end
+    f.push:keep(1, cx(f, "p1"))
+    f.push:keep(statepush.MAX_KEPT + 1, cx(f, "p17"))
+    f.sent = {}
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "p1"), 1)
+    eq(sentTo(f, "p2"), 0)
+    eq(sentTo(f, "p17"), 1)
 end)
 
 harness.finish()

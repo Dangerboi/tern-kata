@@ -7,8 +7,9 @@
 -- The host half cannot see its windows. A host event (`cwd`, `command_finished`, `pane_exited`) hands it the context of the pane
 -- it came from, and `cx:open` on that context reaches every window showing that pane's window key; so it keeps the newest
 -- context of each pane (at most MAX_KEPT, the oldest leaving first) and opens the state url (snapshot.luau) on each of them when
--- the state changes. A window that is not attached to any pane that has had an event learns nothing until one has: it starts from the copy
--- of the state in `tern.kv` (written on every change, on the session host's own machine) or shows nothing.
+-- the state changes, and again at each later event of a kept pane. A window that is not attached to any pane that has had an event
+-- learns nothing until one has: it starts from the copy of the state in `tern.kv` (written on every change, on the session host's own
+-- machine) or shows nothing.
 -- Several kept panes can reach one window; the window ignores a payload it has just seen.
 
 local snapshot = require("./snapshot")
@@ -17,15 +18,11 @@ local M = {}
 
 -- Panes whose context is kept.
 M.MAX_KEPT = 16
--- A context kept by an event is sent the current state when its pane was last sent one this long ago (ms), whatever the
--- change: a window that attached after the last change fills in from the next event.
-M.RESEND_MS = 30000
 
 export type Cx = { open: (self: Cx, url: string) -> () }
 export type Env = {
     json: snapshot.Json,
     kv_set: (key: string, value: any) -> (),
-    now_ms: () -> number,
     log: (text: string) -> (),
 }
 export type Push = {
@@ -40,7 +37,6 @@ export type Push = {
     _url: string,
     _kept: { [number]: Cx },
     _order: { number },
-    _sent_at: { [number]: number },
     _logged: string?,
 }
 
@@ -49,13 +45,12 @@ Push.__index = Push
 
 function M.new(env: Env): Push
     local self: Push = setmetatable({
-        _env = env, _parts = {}, _known = false, _text = "", _url = "", _kept = {}, _order = {}, _sent_at = {}, _logged = nil,
+        _env = env, _parts = {}, _known = false, _text = "", _url = "", _kept = {}, _order = {}, _logged = nil,
     }, Push) :: any
     return self
 end
 
-local function send(self: Push, pane: number, cx: Cx)
-    self._sent_at[pane] = self._env.now_ms()
+local function send(self: Push, _pane: number, cx: Cx)
     local url = self._url
     local ok, err = pcall(function() cx:open(url) end)
     if ok then return end
@@ -94,26 +89,24 @@ function Push.sections(self: Push, set: { [string]: any }, clear: { string })
     commit(self)
 end
 
--- A host event's context for `pane`: kept as the pane's newest, and sent the current state when that pane has not had it lately.
+-- A host event's context for `pane`: kept as the pane's newest (a pane that has an event again moves to the back, so the one kept
+-- least recently is the one that leaves), and sent the current state at every event: a window that attached after the last change,
+-- or after a plugin reload, fills in from the next folder change or finished command. The window skips a payload it has just seen.
 function Push.keep(self: Push, pane: number, cx: Cx)
-    if self._kept[pane] == nil then
-        table.insert(self._order, pane)
-        if #self._order > M.MAX_KEPT then
-            local oldest = table.remove(self._order, 1) :: number
-            self._kept[oldest] = nil
-            self._sent_at[oldest] = nil
-        end
+    local at = table.find(self._order, pane)
+    if at ~= nil then table.remove(self._order, at) end
+    table.insert(self._order, pane)
+    if #self._order > M.MAX_KEPT then
+        local oldest = table.remove(self._order, 1) :: number
+        self._kept[oldest] = nil
     end
     self._kept[pane] = cx
-    if not self._known then return end
-    local last = self._sent_at[pane]
-    if last == nil or self._env.now_ms() - last >= M.RESEND_MS then send(self, pane, cx) end
+    if self._known then send(self, pane, cx) end
 end
 
 function Push.drop(self: Push, pane: number)
     if self._kept[pane] == nil then return end
     self._kept[pane] = nil
-    self._sent_at[pane] = nil
     local at = table.find(self._order, pane)
     if at ~= nil then table.remove(self._order, at) end
 end

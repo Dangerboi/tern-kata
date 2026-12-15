@@ -57,42 +57,54 @@ end
 
 test("a bar that held the old widget loses it, and the mount is turned on in its place", function()
     local s = store({ clock, "tern-kata/worker@text", "tern-kata/waiting" })
-    workermount.migrate(api(s))
+    workermount.migrate(api(s), true)
     eq(#s.settings.widgets, 2); eq(s.settings.widgets[1].id, "clock"); eq(s.settings.widgets[2], "tern-kata/waiting")
     eq(s.kv["mounts.worker"], true)
 end)
 
 test("a bar without it changes nothing and the mount stays off", function()
     local s = store({ clock, "tern-kata/waiting" })
-    workermount.migrate(api(s))
+    workermount.migrate(api(s), true)
     eq(s.sets, 0); eq(s.kv["mounts.worker"], nil)
     local none = store(nil)
-    workermount.migrate(api(none))
+    workermount.migrate(api(none), true)
     eq(none.sets, 0); eq(none.kv["mounts.worker"], nil)
 end)
 
 test("it runs once: a widget added back later is left, and a toggle the user turned off stays off", function()
     local s = store({ "tern-kata/worker" })
-    workermount.migrate(api(s))
+    workermount.migrate(api(s), true)
     s.kv["mounts.worker"] = nil
     s.settings.widgets = { "tern-kata/worker" }
-    workermount.migrate(api(s))
+    workermount.migrate(api(s), true)
     eq(s.sets, 1); eq(#s.settings.widgets, 1); eq(s.kv["mounts.worker"], nil)
     local fresh = store({ "clock" })
-    workermount.migrate(api(fresh))
+    workermount.migrate(api(fresh), true)
     fresh.settings.widgets = { "tern-kata/worker" }
-    workermount.migrate(api(fresh))
+    workermount.migrate(api(fresh), true)
     eq(fresh.sets, 0)
 end)
 
 test("a settings write that fails leaves the bar and the toggle as they were, to try again at the next window", function()
     local s = store({ "tern-kata/worker" })
     s.failSet = true
-    workermount.migrate(api(s))
+    workermount.migrate(api(s), true)
     eq(#s.settings.widgets, 1); eq(s.kv["mounts.worker"], nil)
     s.failSet = false
-    workermount.migrate(api(s))
+    workermount.migrate(api(s), true)
     eq(#s.settings.widgets, 0); eq(s.kv["mounts.worker"], true)
+end)
+
+test("with no push received yet the old widget stays and nothing is remembered, until a push comes", function()
+    local s = store({ clock, "tern-kata/worker@text" })
+    workermount.migrate(api(s), false)
+    eq(s.sets, 0)
+    eq(s.kv["mounts.worker"], nil)
+    eq(s.kv["mounts.worker.migrated"], nil)
+    eq(#(s.settings.widgets :: any), 2)
+    workermount.migrate(api(s), true)
+    eq(#(s.settings.widgets :: any), 1)
+    eq(s.kv["mounts.worker"], true)
 end)
 
 harness.finish()

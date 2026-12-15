@@ -71,14 +71,15 @@ local last_summary: workersummary.Summary? = nil
 local push = statepush.new({
     json = tern.json,
     kv_set = tern.kv.set,
-    now_ms = tern.now,
     log = function(text: string) tern.log.warn(text) end,
 })
 -- The Kata sidebar's data: the Binding of each pane folder, the ready Issues of the Projects they name and the kata agents of this
 -- host with their Issue refs (readyquestion.luau), set as one change of the push. 
-local function set_ready(bindings: any?, ready: any?, agents: any?)
+local function set_ready(bindings: any?, ready: any?, agents: any?, host: string?)
     local set: { [string]: any } = {}
     local clear: { string } = {}
+    -- The host's id stays once known: it names whose state this is, whether or not a pane has a folder.
+    if host ~= nil then set.host = host end
     if bindings ~= nil then set.bindings = bindings else table.insert(clear, "bindings") end
     if ready ~= nil then set.ready = ready else table.insert(clear, "ready") end
     if agents ~= nil then set.agents = agents else table.insert(clear, "agents") end
@@ -545,7 +546,8 @@ end)
 -- The context of each pane's newest host event is what the state push reaches windows by. Only the events that name a pane's
 -- folder or the end of a command are listened to (not `title`, which an agent's spinner sets many times a second), and a
 -- handler stores a context: nothing else runs.
--- The push only needs `open` of the context: it keeps that, not Tern's extern context.
+-- The push only calls `open` on the context, so it is given a table with that one method. The closure keeps Tern's extern context
+-- `cx` itself, until the pane's next event replaces it or the pane exits (`pane_exited` drops it).
 local function pushCx(cx: EffectCx): statepush.Cx
     return { open = function(_self: statepush.Cx, url: string) cx:open(url) end }
 end

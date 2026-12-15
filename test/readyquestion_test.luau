@@ -18,7 +18,7 @@ end
 type Fake = {
     q: questions.Question,
     panes: { { cwd: string? } },
-    pushed: { { bindings: snapshot.Bindings?, ready: any, agents: { [string]: string }? } },
+    pushed: { { bindings: snapshot.Bindings?, ready: any, agents: { [string]: string }?, host: string? } },
     warned: { string },
 }
 
@@ -27,8 +27,8 @@ local function fake(): Fake
     f.q = readyquestion.question({
         panes = function(): { { cwd: string? } } return f.panes end,
         json = json,
-        set = function(bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?)
-            table.insert(f.pushed, { bindings = bindings, ready = ready, agents = agents })
+        set = function(bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?, host: string?)
+            table.insert(f.pushed, { bindings = bindings, ready = ready, agents = agents, host = host })
         end,
         log = questions.newLog(),
         warn = function(line: string) table.insert(f.warned, line) end,
@@ -41,6 +41,7 @@ local function result(status: number, stdout: string?, stderr: string?, timed_ou
 end
 
 local GOOD = json.encode(({
+    HostID = "feed0001",
     Folders = { { Folder = "/a", Project = "alpha", Unbound = false, Err = "" }, { Folder = "/free", Project = "", Unbound = true, Err = "" },
         { Folder = "/bad", Project = "", Unbound = false, Err = "toml" } },
     Projects = { { Project = "alpha", OnDaemon = true, ReadyTotal = 22, Ready = { { ShortID = "a1", Title = "One", Priority = 1 :: any }, { ShortID = "a2", Title = "Two", Priority = nil :: any } } } },
@@ -204,6 +205,26 @@ test("no more folders than the cap are asked", function()
     for n = 1, readyquestion.MAX_FOLDERS + 10 do table.insert(f.panes, { cwd = string.format("/f/%03d", n) }) end
     ask(f)
     eq(#(f.q.args_now :: any)() - 3, readyquestion.MAX_FOLDERS)
+end)
+
+test("the host's id comes with the answer and stays when no pane has a folder any more", function()
+    local f = fake()
+    f.panes = { { cwd = "/a" } }
+    eq(ask(f), true)
+    f.q.on_answer(result(0, GOOD))
+    eq(f.pushed[1].host, "feed0001")
+    f.panes = {}
+    eq(ask(f), false)
+    eq(f.pushed[2].bindings, nil)
+    eq(f.pushed[2].host, "feed0001")
+end)
+
+test("an answer with no host id leaves the host unknown", function()
+    local f = fake()
+    f.panes = { { cwd = "/a" } }
+    ask(f)
+    f.q.on_answer(result(0, json.encode(({ Folders = {}, Projects = {} }) :: any)))
+    eq(f.pushed[1].host, nil)
 end)
 
 harness.finish()
