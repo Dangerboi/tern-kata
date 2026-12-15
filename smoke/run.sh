@@ -11,9 +11,9 @@ if [[ -d /proc/self/fd ]]; then
     (( inherited_fd > 2 && inherited_fd != 255 )) && eval "exec $inherited_fd>&-" 2>/dev/null || true
   done
 fi
-# The plugin and the Pane need Tern 0.9.39 or newer (internal/model.MinTern), so the steps assume it.
+# The plugin and the Pane need Tern 0.9.55 or newer (internal/model.MinTern), so the steps assume it.
 source "$repo/smoke/ctl.sh"
-tern_at_least 0.9.39 || { echo "smoke needs Tern 0.9.39 or newer" >&2; exit 1; }
+tern_at_least 0.9.55 || { echo "smoke needs Tern 0.9.55 or newer" >&2; exit 1; }
 # Before anything else, a run that is not a shard stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh).
 # The daemons of killed runs first, then their day-old folders (owner exited; a recent failure's folder stays).
 if [[ -z ${SMOKE_SHARD:-} ]]; then

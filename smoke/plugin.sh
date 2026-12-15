@@ -108,6 +108,22 @@ end})
 tern.command({id = "plain-tab", title = "Launch plain tab", run = function(cx) tab(cx, "prompt-12345") end})
 tern.command({id = "gone-tab", title = "Launch gone-starter tab", run = function(cx) tab(cx, "prompt-999999-12345") end})
 LUAU
+# A host-half stand-in for tern-kata's own state push: on a folder change it opens the state url of the snapshot in $STATE_PUSH_FILE
+# (the same url tern-kata's host half makes), twice, the second a moment later so it is the last word of a folder change whatever
+# else the host half sent. It stands in where a held run is needed, which the smoke's worker cannot make.
+mkdir -p "$tmp/crates/plugins/fixtures/state-pusher"
+printf 'schema = 1\nid = "state-pusher"\nname = "State pusher"\nversion = "0.0.1"\ndescription = "Smoke stand-in for the state push."\nhost = "host.luau"\n' >"$tmp/crates/plugins/fixtures/state-pusher/plugin.toml"
+cat >"$tmp/crates/plugins/fixtures/state-pusher/host.luau" <<'LUAU'
+tern.on("cwd", function(ev, cx)
+    local path = tern.getenv("STATE_PUSH_FILE")
+    if path == nil or not tern.fs.exists(path) then return end
+    local json = tern.fs.read(path):gsub("[^%w%-_.~]", function(c) return string.format("%%%02X", string.byte(c)) end)
+    local url = "tern-kata:state?v=1&d=" .. json
+    cx:open(url)
+    tern.timer(400, function() cx:open(url) end)
+end)
+LUAU
+export STATE_PUSH_FILE="$tmp/state-push.json"
 ln -s "$(command -v kata)" "$tmp/bin/kata"
 ln -s "$(command -v tern)" "$tmp/bin/tern"
 
@@ -246,6 +262,92 @@ mkdir -p "$XDG_CONFIG_HOME/tern-kata"
 printf 'executor = "plugin-smoke"\nactor = "smoke"\n[[projects]]\nname = "smoke"\n[checkouts]\nrepo = "%s"\n[profiles.default]\ncommand = "omp"\n' "$tmp/workspace" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
 wait_for worker_widget_shown
 [[ $(worker_widgets 'Worker on the session host' ', plugin-smoke') == 1 ]] || die "worker widget tooltip lacks the session host or executor plugin-smoke: $(ctl tree '#widgetbar .wg' | jq -c '[.nodes[].title]')"
+# The mounted worker widget (a window mount, drawn by ui-worker.luau from the host half's state push): off until Toggle worker
+# widget turns it on, then it reads "idle" for the smoke worker, and the choice is kept in tern.kv.
+worker_mount="#widgetbar .plugin-mount[data-plugin='tern-kata'][data-ui='worker']"
+mount_count() { ctl tree "$worker_mount" | jq '.count'; }
+mount_text() { ctl tree "$worker_mount .wk-text" | jq -r '.nodes[0].text // ""'; }
+mount_reads() { [[ $(mount_text) == "$1" ]]; }
+mount_shown() { [[ $(mount_count) == 1 ]]; }
+mount_gone() { [[ $(mount_count) == 0 ]]; }
+card_rows() { ctl tree "$worker_mount .wk-run" | jq '.count'; }
+card_open() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 1 ]]; }
+card_closed() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 0 ]]; }
+card_text() { ctl tree "$worker_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
+mount_gone || die "the worker mount showed before it was turned on"
+printf 'palette "Toggle worker widget"\nkey Enter\n' >"$tmp/toggle-worker.ctl"
+ctl --file "$tmp/toggle-worker.ctl"
+expect_toast "The worker widget shows in the widget bar"
+wait_for mount_reads idle
+grep -q '"mounts.worker": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the worker widget toggle is not kept in tern.kv"
+# A click opens the card above the widget: no held run, the worker's executor and its slots in the footer. A press outside closes
+# it, and so does Escape while focus is in the card (a click in headless Tern does not move focus into a button, so the card is
+# opened through the accessibility action, which keeps focus in the widget as a real click does).
+ctl click .wk
+wait_for card_open
+[[ $(card_rows) == 0 ]]
+[[ $(card_text .wk-foot-name) == plugin-smoke ]] || die "card footer names: $(card_text .wk-foot-name)"
+[[ $(card_text .wk-foot-activity) == 'idle · 0 of '*' slots' ]] || die "card footer activity: $(card_text .wk-foot-activity)"
+ctl click 700 300
+wait_for card_closed
+ctl a11y focus .wk
+ctl a11y click .wk
+wait_for card_open
+ctl key Escape
+wait_for card_closed
+# Held runs as the host half would push them: the card has a row for each, with the Issue ref chip, the title, the job and age,
+# and the whole reason in words, and the widget reads held in the warning tone.
+held_at=$(( $(date +%s) - 7300 ))
+jq -n --argjson at "$held_at" '{v: 1, worker: {executor: "plugin-smoke", pid: 4242, running: 1, capacity: 3, inUse: 1, heldMore: 2, held: [
+  {uid: "01H5MK0000000000000000R001", job: "review", ref: "smoke#a1b2", title: "Review open pull requests", reason: "agent_quota: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent", resumable: true, abandonable: false, heldAt: $at},
+  {uid: "01H5MK0000000000000000R002", job: "triage", ref: "smoke#c3d4", title: "Triage incoming reports", reason: "interrupted", resumable: false, abandonable: true, heldAt: $at}]}}' >"$tmp/state-push.json"
+# A folder change is a host event, which is what makes the host half (and the stand-in) send: each call changes folder.
+push_dirs=("$tmp/odd" "$tmp/workspace")
+push_turn=0
+push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_turn)); }
+push_state
+wait_for mount_reads "4 held"
+ctl a11y focus .wk
+ctl a11y click .wk
+wait_for card_open
+[[ $(card_rows) == 2 ]] || die "held rows: $(card_rows)"
+[[ $(card_text .wk-chip) == 'smoke#a1b2|smoke#c3d4' ]] || die "chips: $(card_text .wk-chip)"
+[[ $(card_text .wk-title) == 'Review open pull requests|Triage incoming reports' ]] || die "titles: $(card_text .wk-title)"
+[[ $(card_text .wk-by) == 'review · 2h|triage · 2h' ]] || die "bylines: $(card_text .wk-by)"
+[[ $(card_text .wk-why) == 'Quota reached: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent|Interrupted' ]] || die "reasons: $(card_text .wk-why)"
+[[ $(card_text .wk-more) == 'and 2 more held' ]] || die "more: $(card_text .wk-more)"
+[[ $(card_text .wk-foot-activity) == '1 running · 1 of 3 slots' ]] || die "footer: $(card_text .wk-foot-activity)"
+[[ $(ctl tree "$worker_mount button:not(.wk):not(.wk-close)" | jq '.count') == 0 ]] || die "the card offers a button other than close"
+ctl key Escape
+wait_for card_closed
+# A snapshot without a worker takes the widget away.
+printf '{"v":1}' >"$tmp/state-push.json"
+push_state
+wait_for mount_gone
+rm -f "$tmp/state-push.json"
+# The real state comes back with the next host event after the real worker changes; stop and start the smoke worker: the widget is
+# gone while no worker runs, and back when one starts.
+: >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
+"$tmp/app/tern-kata" worker stop >/dev/null
+wait_for worker_widget_gone
+push_state
+wait_for mount_gone
+rm -f "$XDG_CONFIG_HOME/tern-kata/worker.manual"
+mount_idle_again() { push_state; mount_reads idle; }
+wait_for -i 4 mount_idle_again
+# A remote-style window has no tern.kv copy until the host's next event: a reload starts the window from the copy in tern.kv, here
+# a snapshot of two running runs put there before it, and the next folder change makes the host send what it knows.
+jq '.["state.snapshot"] = {v: 1, worker: {executor: "seeded", pid: 1, running: 2, capacity: 3, inUse: 2, held: [], heldMore: 0}}' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
+mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
+ctl plugins fixtures
+mount_seeded() { mount_reads "2 running"; }
+wait_for mount_seeded
+reload_filled() { push_state; mount_reads idle; }
+wait_for -i 4 reload_filled
+# Turned off, the widget is gone and stays off; the toggle command says so.
+ctl --file "$tmp/toggle-worker.ctl"
+expect_toast "The worker widget is off."
+wait_for mount_gone
 : >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
 "$tmp/app/tern-kata" worker stop >/dev/null
 wait_for worker_widget_gone

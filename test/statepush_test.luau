@@ -1,0 +1,156 @@
+--!strict
+
+-- Tests of the host half's Host state push, on fakes, outside Tern: `luau test/statepush_test.luau`.
+
+local snapshot = require("../snapshot")
+local statepush = require("../statepush")
+local workersummary = require("../workersummary")
+local codec = require("./jsoncodec")
+local harness = require("./harness")
+
+local test = harness.test
+local json = codec.json
+
+local function eq(got: any, want: any)
+    if got ~= want then error("got " .. tostring(got) .. ", want " .. tostring(want), 2) end
+end
+
+type Fake = {
+    push: statepush.Push,
+    sent: { { pane: string, url: string } },
+    kv: { [string]: any },
+    kvWrites: number,
+    clock: { ms: number },
+    logs: { string },
+}
+
+local function fake(): Fake
+    local f: Fake = { sent = {}, kv = {}, kvWrites = 0, clock = { ms = 0 }, logs = {}, push = nil :: any }
+    f.push = statepush.new({
+        json = json,
+        kv_set = function(key: string, value: any)
+            f.kv[key] = value
+            f.kvWrites += 1
+        end,
+        now_ms = function(): number return f.clock.ms end,
+        log = function(text: string) table.insert(f.logs, text) end,
+    })
+    return f
+end
+
+local function cx(f: Fake, name: string, raises: boolean?): statepush.Cx
+    return {
+        open = function(_self: any, url: string)
+            if raises then error("window gone") end
+            table.insert(f.sent, { pane = name, url = url })
+        end,
+    }
+end
+
+local function worker(running: number): workersummary.Summary
+    return { executor = "box", pid = 1, running = running, capacity = 2, inUse = running, held = {} }
+end
+
+local function sentTo(f: Fake, name: string): number
+    local n = 0
+    for _, s in f.sent do if s.pane == name then n += 1 end end
+    return n
+end
+
+test("a change of a section goes to every kept window as a state url, and to tern.kv as the cut snapshot", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "a"))
+    f.push:keep(2, cx(f, "b"))
+    f.push:section("worker", worker(1))
+    eq(sentTo(f, "a"), 1); eq(sentTo(f, "b"), 1)
+    local snap = snapshot.decode(f.sent[1].url, json)
+    assert(snap ~= nil and snap.worker ~= nil)
+    eq(snap.worker.running, 1)
+    local stored = snapshot.read(f.kv[snapshot.KV_KEY])
+    assert(stored ~= nil and stored.worker ~= nil)
+    eq(stored.worker.running, 1)
+end)
+
+test("the same state again sends nothing and writes nothing", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "a"))
+    f.push:section("worker", worker(1))
+    f.push:section("worker", worker(1))
+    eq(#f.sent, 1); eq(f.kvWrites, 1)
+    f.push:section("worker", worker(2))
+    eq(#f.sent, 2); eq(f.kvWrites, 2)
+end)
+
+test("no worker is a state too: the section goes, and the copy in tern.kv forgets the worker", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "a"))
+    f.push:section("worker", worker(1))
+    f.push:section("worker", nil)
+    eq(#f.sent, 2)
+    local snap = snapshot.decode(f.sent[2].url, json)
+    assert(snap ~= nil)
+    eq(snap.worker, nil)
+    local stored = snapshot.read(f.kv[snapshot.KV_KEY])
+    assert(stored ~= nil)
+    eq(stored.worker, nil)
+end)
+
+test("a window that is kept after the push has the current state sent to it once, then again only after the interval", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    eq(#f.sent, 0)
+    f.push:keep(1, cx(f, "a"))
+    eq(sentTo(f, "a"), 1)
+    f.clock.ms = 1000
+    f.push:keep(1, cx(f, "a"))
+    eq(sentTo(f, "a"), 1)
+    f.clock.ms = statepush.RESEND_MS + 1
+    f.push:keep(1, cx(f, "a"))
+    eq(sentTo(f, "a"), 2)
+end)
+
+test("a window kept before any state is known is sent nothing", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "a"))
+    eq(#f.sent, 0)
+    eq(f.kvWrites, 0)
+end)
+
+test("a pane that exited is no longer sent to", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "a"))
+    f.push:keep(2, cx(f, "b"))
+    f.push:drop(1)
+    f.push:section("worker", worker(1))
+    eq(sentTo(f, "a"), 0); eq(sentTo(f, "b"), 1)
+end)
+
+test("a window that raises does not stop the others, and is logged once per failing text", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "bad", true))
+    f.push:keep(2, cx(f, "good"))
+    f.push:section("worker", worker(1))
+    eq(sentTo(f, "good"), 1)
+    eq(#f.logs, 1)
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "good"), 2)
+    eq(#f.logs, 1)
+end)
+
+test("no more than the cap of panes are kept: the oldest goes", function()
+    local f = fake()
+    for pane = 1, statepush.MAX_KEPT + 3 do f.push:keep(pane, cx(f, "p" .. pane)) end
+    f.push:section("worker", worker(1))
+    eq(#f.sent, statepush.MAX_KEPT)
+    eq(sentTo(f, "p1"), 0); eq(sentTo(f, "p3"), 0); eq(sentTo(f, "p4"), 1)
+end)
+
+test("keeping a pane again replaces its context without making it the newest to leave", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "old"))
+    f.push:keep(1, cx(f, "new"))
+    f.push:section("worker", worker(1))
+    eq(sentTo(f, "old"), 0); eq(sentTo(f, "new"), 1)
+end)
+
+harness.finish()
