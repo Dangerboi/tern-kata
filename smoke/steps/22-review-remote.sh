@@ -8,7 +8,7 @@ git init -q "$remote_workspace"
 git -C "$remote_workspace" remote add origin git@github.com:tern-kata/review-remote.git
 env KATA_SERVER="$remote_upstream" kata --workspace "$remote_workspace" init --project remote-smoke --json >"$tmp/remote-project.json"
 remote_project_uid=$(jq -er '.project.uid' "$tmp/remote-project.json")
-env KATA_SERVER="$remote_upstream" kata --workspace "$remote_workspace" create 'Remote local-binding Issue' --json >"$tmp/remote-issue.json"
+KATA_SERVER="$remote_upstream" kata --workspace "$remote_workspace" create 'Remote local-binding Issue' --json >"$tmp/remote-issue.json"
 remote_issue_uid=$(jq -er '.issue.uid' "$tmp/remote-issue.json")
 env KATA_SERVER="$remote_upstream" kata --workspace "$tmp" projects rename remote-smoke remote-renamed --json
 printf 'version = 1\n[project]\nname = "remote-smoke"\n' >"$remote_workspace/.kata.toml"

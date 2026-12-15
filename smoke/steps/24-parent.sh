@@ -5,23 +5,12 @@
 # by a click. The app records every TSP op it sends and Tern every event it
 # returns (TERN_TSP_RECORD), so a plugin that ended on a surface error would
 # show there too.
-# A create is one write the kata daemon answers inside the client's 5 s budget; with the other shards loading the machine it
-# sometimes takes 8 to 15 s, and the client gives up with no Issue made. Each create carries an idempotency key, so a retry
-# returns the Issue the first try made when the daemon did commit it, and makes it otherwise.
-parent_create() { # parent_create <key> <out> <create args...>
-  local key=$1 out=$2 attempt
-  shift 2
-  for attempt in 1 2 3 4 5; do
-    kata --workspace "$tmp/workspace" create "$@" --idempotency-key "$key" --json >"$out" && return 0
-  done
-  return 1
-}
-parent_create "smoke-parent-spec-$tmp" "$tmp/parent-spec.json" "Smoke parent spec" --body "Parent with many children"
+kata --workspace "$tmp/workspace" create "Smoke parent spec" --body "Parent with many children" --json >"$tmp/parent-spec.json"
 parent_uid=$(jq -r '.issue.uid' "$tmp/parent-spec.json")
 parent_children=()
 parent_shorts=("$(jq -r '.issue.short_id' "$tmp/parent-spec.json")")
 for n in $(seq 1 40); do
-  parent_create "smoke-parent-child-$n-$tmp" "$tmp/parent-child.json" "Smoke parent child $n" --force-new --parent "$parent_uid"
+  kata --workspace "$tmp/workspace" create "Smoke parent child $n" --force-new --parent "$parent_uid" --json >"$tmp/parent-child.json"
   parent_children+=("$(jq -r '.issue.uid' "$tmp/parent-child.json")")
   parent_shorts+=("$(jq -r '.issue.short_id' "$tmp/parent-child.json")")
 done
