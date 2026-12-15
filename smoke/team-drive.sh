@@ -65,7 +65,9 @@ done
 
 # Tern runs a block's program with the PATH its login shell builds (the environment capture), and no profile of this machine
 # lists the folder of the stand-in and of tern-kata. SHELL names a bash that puts that folder first on every -c command it runs,
-# the capture included; the daemon's own PATH stays short, as a desktop launcher leaves it.
+# the capture included; the daemon's own PATH stays short, as a desktop launcher leaves it. Tern then starts the program through
+# the account's zsh, and where ~/.zshenv loads ~/.profile (the WSL gate host) that puts ~/.local/bin, and so the real omp, ahead
+# of the folder again: ZDOTDIR gives that zsh a .zshenv of its own that restores the order.
 cat >"$tmp/shell" <<SH
 #!/bin/bash
 args=()
@@ -75,7 +77,9 @@ done
 exec /bin/bash "\${args[@]}"
 SH
 chmod +x "$tmp/shell"
-env SHELL="$tmp/shell" PATH=/usr/bin:/bin TERN_EXE="$tern_bin" "$tern_bin" daemon --socket "$TERN_DAEMON_SOCKET" >"$tmp/daemon.out" 2>&1 &
+mkdir -p "$tmp/zdotdir"
+printf 'PATH=%s:$PATH\n' "$tmp/bin" >"$tmp/zdotdir/.zshenv"
+env ZDOTDIR="$tmp/zdotdir" SHELL="$tmp/shell" PATH=/usr/bin:/bin TERN_EXE="$tern_bin" "$tern_bin" daemon --socket "$TERN_DAEMON_SOCKET" >"$tmp/daemon.out" 2>&1 &
 daemon_pid=$!
 wait_for socket_ready "$daemon_pid" "$TERN_DAEMON_SOCKET"
 # A block that stays keeps the daemon from stopping as idle before the Coordinator's block exists.
