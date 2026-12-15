@@ -450,6 +450,13 @@ mount_seeded() { mount_reads "2 running"; }
 wait_for mount_seeded
 reload_filled() { push_state; mount_reads idle; }
 wait_for -i 4 reload_filled
+# A window with no tern.kv copy at all (a remote-style window that has heard no push yet) is filled in by the next host event alone: the
+# copy is taken out, the plugin is loaded again, and the folder changes that follow make the host half send its state (it sends at every
+# folder change). The check is the fill; the host half on this machine may have written a copy again first.
+jq 'del(.["state.snapshot"])' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
+mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
+ctl plugins fixtures
+wait_for -i 4 reload_filled
 # Turned off, the widget is gone and stays off; the toggle command says so.
 ctl --file "$tmp/toggle-worker.ctl"
 expect_toast "The worker widget is off."
@@ -461,8 +468,9 @@ ctl widgets set clock tern-kata/worker tern-kata/waiting
 jq 'del(.["mounts.worker.migrated"])' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
 mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
 ctl plugins fixtures
-bar_migrated() { [[ $(ctl state | jq -c '.widgets.ids') == '["clock","tern-kata/waiting"]' ]]; }
-wait_for bar_migrated
+# The widget leaves the bar once the window has had a push from the host half: the folder change that makes it send.
+bar_migrated() { push_state; [[ $(ctl state | jq -c '.widgets.ids') == '["clock","tern-kata/waiting"]' ]]; }
+wait_for -i 4 bar_migrated
 wait_for -i 4 mount_idle_now
 grep -q '"mounts.worker": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the migration did not turn the worker widget on"
 # It looked once: an id put back later stays, and a mount the user turned off stays off.
