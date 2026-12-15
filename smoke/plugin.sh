@@ -661,16 +661,18 @@ open_issue_actions() { ctl --file "$tmp/issue-actions.ctl"; ctl ready; }
 ask_issue_actions() { open_issue_actions; ctl type "$(jq -n --arg text "$1" '$text')"; ctl key Enter; }
 wait_for_toast_gone() { wait_for no_toast_up; }
 open_issue_actions
-wait_for tree_has 'Plugin menu Issue' || die "the Issue picker lacks a ready Issue"
-wait_for tree_has 'Plugin first Issue' || die "the Issue picker lacks a ready Issue"
+wait_for tree_has 'Plugin first Issue' || die "the Issue picker lacks a ready Issue: $(ctl tree | jq -rc '[.. | objects | select(.text? != null) | .text] | join("|")' | cut -c1-600)"
+wait_for tree_has 'Plugin second Issue' || die "the Issue picker lacks a ready Issue"
 wait_for tree_has 'Type an Issue reference' || die "the Issue picker lacks the typed-reference row"
+# The menu Issue was claimed above, so kata's ready list no longer has it; a typed reference still reaches it.
+if tree_has 'Plugin menu Issue'; then die "the Issue picker lists a claimed Issue"; fi
 if tree_has 'Plugin third Issue'; then die "the Issue picker lists a closed Issue"; fi
 ctl key Escape
 menu_gone || die "dismissing the Issue picker opened a menu"
 expect_panes 1
-ask_issue_actions 'Plugin menu Issue'
+ask_issue_actions 'Plugin first Issue'
 wait_for menu_open
-wait_for menu_is_for "smoke#$menu_issue"
+wait_for menu_is_for "smoke#$first"
 [[ $(menu_rows) == 'Open in Kata Pane|Comment…|Claim|Close as done…|Copy ref|Copy link' ]] || die "menu rows: $(menu_rows)"
 ctl key Escape
 wait_for menu_gone
