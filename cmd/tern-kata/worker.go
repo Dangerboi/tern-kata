@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 
-	"go.kenn.io/kata/pkg/client"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -337,11 +336,6 @@ func runDoctor(ctx context.Context, plan LaunchPlan, env workerEnv, out io.Write
 	return nil
 }
 
-// workerKata is the Kata the worker writes through: every call names the executor as the teammate kata records.
-func workerKata(c *client.Client, executor string) *worker.Kata {
-	return worker.NewKata(c, worker.WithTeammate(executor))
-}
-
 func runForeground(ctx context.Context, plan LaunchPlan, env workerEnv, out io.Writer) error {
 	cfg, err := worker.LoadConfig(env.Dirs.ConfigPath())
 	if err != nil {
@@ -357,7 +351,7 @@ func runForeground(ctx context.Context, plan LaunchPlan, env workerEnv, out io.W
 		}
 	}
 	w, err := worker.New(worker.Options{
-		Config: cfg, Dirs: env.Dirs, Kata: workerKata(target.Client, cfg.Executor), Clock: env.Clock, Actor: plan.Actor,
+		Config: cfg, Dirs: env.Dirs, Kata: worker.NewKata(target.Client, worker.WithTeammate(cfg.Executor)), Clock: env.Clock, Actor: plan.Actor,
 		Takeover: plan.Takeover, Version: env.Version, Supervisor: env.Supervisor, Log: logger,
 	})
 	if err != nil {

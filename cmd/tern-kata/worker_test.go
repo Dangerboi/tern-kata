@@ -126,6 +126,26 @@ func TestRunAsksTheWorkerAndTheRunEndsRecordedInKata(t *testing.T) {
 		status, err := f.run(t, LaunchPlan{Subcommand: "worker", Operands: []string{"status"}})
 		return err == nil && strings.Contains(status, "Run "+uid) && strings.Contains(status, "succeeded")
 	})
+
+	// The run's own Issue is written by the foreground worker's Kata: kata's history names the executor as the teammate and the
+	// configured actor as the actor.
+	run, err := f.kata.Kata.ShowRun(context.Background(), f.proj.ID, uid)
+	if err != nil || run.IssueUID == "" {
+		t.Fatalf("the run's Issue: %q, %v", run.IssueUID, err)
+	}
+	resp, err := f.kata.Client.PollEventsWithResponse(context.Background(), &generated.PollEventsRequestOptions{Query: &generated.PollEventsQuery{Limit: new(int64(500))}})
+	if err != nil || resp.JSON200 == nil {
+		t.Fatalf("reading events: %v", err)
+	}
+	for _, e := range resp.JSON200.Events {
+		if e.IssueUID != nil && *e.IssueUID == run.IssueUID && e.Type == "issue.created" {
+			if e.AttributedTeammate == nil || *e.AttributedTeammate != "laptop" || e.Actor != "robot" {
+				t.Fatalf("issue.created: teammate %v, actor %q; want teammate laptop, actor robot", e.AttributedTeammate, e.Actor)
+			}
+			return
+		}
+	}
+	t.Fatal("no issue.created event for the run's Issue")
 }
 
 func TestRunRefusalsSayWhy(t *testing.T) {
@@ -769,26 +789,4 @@ func TestSecondForegroundWorkerPrintsNoBannerAndTheFirstPrintsOne(t *testing.T) 
 	if !strings.HasPrefix(first.String(), "Worker ") || !strings.Contains(first.String(), "serving 1 Project") {
 		t.Errorf("first worker printed %q; want the serving banner", first.String())
 	}
-}
-
-func TestTheForegroundWorkersKataNamesTheExecutorAsTheTeammateInKatasHistory(t *testing.T) {
-	d := workertest.StartKata(t)
-	p := d.Project(t, "demo")
-	issue, err := workerKata(d.Client, "ci-worker").CreateIssue(context.Background(), p.ID, "robot", "k-create", "Run", "body", nil)
-	if err != nil {
-		t.Fatalf("creating the Issue: %v", err)
-	}
-	resp, err := d.Client.PollEventsWithResponse(context.Background(), &generated.PollEventsRequestOptions{Query: &generated.PollEventsQuery{Limit: new(int64(500))}})
-	if err != nil || resp.JSON200 == nil {
-		t.Fatalf("reading events: %v", err)
-	}
-	for _, e := range resp.JSON200.Events {
-		if e.IssueUID != nil && *e.IssueUID == issue.UID && e.Type == "issue.created" {
-			if e.AttributedTeammate == nil || *e.AttributedTeammate != "ci-worker" {
-				t.Fatalf("teammate recorded on the created Issue: %v, want ci-worker", e.AttributedTeammate)
-			}
-			return
-		}
-	}
-	t.Fatal("no issue.created event for the Issue")
 }

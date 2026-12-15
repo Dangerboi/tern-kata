@@ -794,28 +794,20 @@ func TestAnAgentsMessageIsRecordedInKatasHistoryAsTheAgentsAndAPersonsIsNot(t *t
 	}
 }
 
-func TestAReplacingMessageIsRecordedInKatasHistoryAsTheAgents(t *testing.T) {
+func TestAnAgentsMessageToAClosedIssueIsRecordedInKatasHistoryAsTheAgents(t *testing.T) {
 	f := newAttentionFixture(t)
 	uid := createIssue(t, f.gateway, f.work, f.workP, "Agent talk")
-	const address = "dana/omp-41"
-	send := func(message, replacing string) model.AgentMessageSent {
-		t.Helper()
-		return as[model.AgentMessageSent](t, run(t, f.gateway, model.SendAgentMessage{
-			Workspace: f.work, ProjectID: f.workP.ID, UID: uid, Actor: "dana", Teammate: "agent-b1", Address: address, Message: message, Replacing: replacing,
-		}))
+	if done := as[model.CloseResultMsg](t, run(t, f.gateway, model.CloseIssueCmd{Workspace: f.work, UID: uid, ProjectID: f.workP.ID, Actor: "tester", Quick: true, Key: "k-agent-closed"})); done.Err != nil {
+		t.Fatal(done.Err)
 	}
-	if got := send("first", ""); got.Err != nil || got.Held != "" {
-		t.Fatalf("first message: %+v", got)
+	// kata's notify route refuses a closed Issue, so the message takes the guarded metadata write.
+	sent := as[model.AgentMessageSent](t, run(t, f.gateway, model.SendAgentMessage{
+		Workspace: f.work, ProjectID: f.workP.ID, UID: uid, Actor: "dana", Teammate: "agent-b1", Address: "dana/omp-41", Message: "still there?",
+	}))
+	if sent.Err != nil || sent.Held != "" {
+		t.Fatalf("message to the closed Issue: %+v", sent)
 	}
-	held := f.read(t, address).Requests
-	if len(held) != 1 {
-		t.Fatalf("requests for the agent: %+v, want one", held)
-	}
-	// Replacing takes the guarded write, not kata's notify route.
-	if got := send("second", held[0].Slot.Raw); got.Err != nil || got.Held != "" {
-		t.Fatalf("replacing message: %+v", got)
-	}
-	if got, want := f.attributedTeammates(t, uid, "issue.metadata_updated"), []string{"agent-b1", "agent-b1"}; !slices.Equal(got, want) {
-		t.Fatalf("teammates recorded on the two messages: %q, want %q", got, want)
+	if got, want := f.attributedTeammates(t, uid, "issue.metadata_updated"), []string{"agent-b1"}; !slices.Equal(got, want) {
+		t.Fatalf("teammates recorded on the message: %q, want %q", got, want)
 	}
 }
