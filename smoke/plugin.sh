@@ -85,6 +85,15 @@ if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go bui
 printf '#!/bin/sh\nexec env KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 chmod +x "$tmp/pane-bin/tern-kata"
 ln -s "$repo" "$tmp/crates/plugins/fixtures/tern-kata"
+# The host half finds tern-kata and omp in $TERN_KATA_INSTALL_DIR, which is this folder (the window half must not find tern-kata on
+# its PATH). Its tern-kata asks the real one for everything, except `worker status --json` while $worker_status_canned exists: then
+# it prints that file. The held runs the worker card section shows come through the host half this way, so the state a window has
+# is always the host half's own and nothing else sends a different one.
+worker_status_canned="$tmp/worker-status.json"
+mkdir -p "$tmp/host-bin"
+printf '#!/bin/sh\nif [ "$1 $2 $3" = "worker status --json" ] && [ -f %q ]; then exec cat %q; fi\nexec %q "$@"\n' "$worker_status_canned" "$worker_status_canned" "$tmp/app/tern-kata" >"$tmp/host-bin/tern-kata"
+chmod +x "$tmp/host-bin/tern-kata"
+ln -s "$tmp/app/omp" "$tmp/host-bin/omp"
 # A second plugin stands in for the Pane's `W`: its commands open a tab through the window's own new-tab path with a command
 # shaped like an agent's (prompt file named for the starting Pane, here the focused one), as `tern new tab` does.
 mkdir -p "$tmp/crates/plugins/fixtures/tab-launcher"
@@ -122,49 +131,6 @@ tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(
     end
 end})
 LUAU
-# A host-half stand-in for tern-kata's own state push: on a folder change it opens the state url of the snapshot in $STATE_PUSH_FILE
-# (the same url tern-kata's host half makes, with no host id), twice, the second a moment later. It stands in where a held run is
-# needed, which the smoke's worker cannot make. The real host half answers a folder change late: its snapshot question runs after the
-# event, and the push of that answer (which names the host's id, so a window takes it over the stand-in's) lands whenever the question
-# ends, on a slow machine seconds after the event. The stand-in therefore sends once the real push of the folder is out: the host half
-# writes the state to tern.kv in the same step that sends it, so it waits for its copy in kv.json to hold the event's folder.
-mkdir -p "$tmp/crates/plugins/fixtures/state-pusher"
-printf 'schema = 1\nid = "state-pusher"\nname = "State pusher"\nversion = "0.0.1"\ndescription = "Smoke stand-in for the state push."\nhost = "host.luau"\n' >"$tmp/crates/plugins/fixtures/state-pusher/plugin.toml"
-cat >"$tmp/crates/plugins/fixtures/state-pusher/host.luau" <<'LUAU'
-local SETTLE_MS, STEP_MS = 10000, 50
-
-local function settled(folder: string): boolean
-    local kv = tern.getenv("TERN_CONFIG_DIR") .. "/plugin-data/tern-kata/kv.json"
-    if not tern.fs.exists(kv) then return false end
-    local ok, doc = pcall(function() return tern.json.decode(tern.fs.read(kv)) end)
-    if not ok or type(doc) ~= "table" then return false end
-    local snap = doc["state.snapshot"]
-    local bindings = if type(snap) == "table" then snap.bindings else nil
-    local folders = if type(bindings) == "table" then bindings.folders else nil
-    return type(folders) == "table" and folders[folder] ~= nil
-end
-
-local function send(cx: any)
-    local path = tern.getenv("STATE_PUSH_FILE")
-    if path == nil or not tern.fs.exists(path) then return end
-    local json = tern.fs.read(path):gsub("[^%w%-_.~]", function(c) return string.format("%%%02X", string.byte(c)) end)
-    local url = "tern-kata:state?v=1&d=" .. json
-    cx:open(url)
-    tern.timer(400, function() cx:open(url) end)
-end
-
-local function sendWhenSettled(cx: any, folder: string, waited: number)
-    if settled(folder) or waited >= SETTLE_MS then return send(cx) end
-    tern.timer(STEP_MS, function() sendWhenSettled(cx, folder, waited + STEP_MS) end)
-end
-
-tern.on("cwd", function(ev, cx)
-    local path = tern.getenv("STATE_PUSH_FILE")
-    if path == nil or not tern.fs.exists(path) then return end
-    sendWhenSettled(cx, ev.path, 0)
-end)
-LUAU
-export STATE_PUSH_FILE="$tmp/state-push.json"
 # A stand-in for a kata agent that waits for the user (the tab-launcher's "Start waiting agent"): the window starts a block whose command
 # names a prompt file and whose program reports a paused progress (OSC 9;4), which Tern reads as waiting_input. The host half names
 # its Issue from agents.json.
@@ -200,7 +166,7 @@ printf '9.9.9\n' >"$tmp/dist/version.txt"
 serve_dir "$tmp/dist" "$tmp/http.log"
 export TERN_KATA_BASE_URL="$serve_url" TERN_KATA_NO_UPDATE_CHECK=1
 # The host half finds the worker's binary and the omp stub in this folder, not on PATH (the window half must not find tern-kata there).
-export TERN_KATA_INSTALL_DIR="$tmp/app"
+export TERN_KATA_INSTALL_DIR="$tmp/host-bin"
 # The shells get the PATH above, with .zshenv's folders in front (pane-bin holds the only tern-kata they can find), ZDOTDIR,
 # TERN_KATA_NO_UPDATE_CHECK and the rest.
 pass_env_to_shells
@@ -304,11 +270,8 @@ card_rows() { ctl tree "$worker_mount .wk-run" | jq '.count'; }
 card_open() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 1 ]]; }
 card_closed() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 0 ]]; }
 card_text() { ctl tree "$worker_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
-# A folder change is a host event, which is what makes the host half (and the stand-in) send: each call changes folder. The two folders
-# are ones no other pane is in: the stand-in waits for the host half's copy in tern.kv to list the folder it was sent to, and a folder
-# another pane keeps open is listed already (the bound workspace is), so that wait would end at once there.
-mkdir -p "$tmp/odd-push"
-push_dirs=("$tmp/odd" "$tmp/odd-push")
+# A folder change is a host event, which makes the host half send its state to the window: each call changes folder.
+push_dirs=("$tmp/odd" "$tmp/workspace")
 push_turn=0
 push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_turn)); }
 mount_gone || die "the worker mount showed before it was turned on"
@@ -333,15 +296,17 @@ ctl a11y click .wk
 wait_for card_open
 ctl key Escape
 wait_for card_closed
-# Held runs as the host half would push them: the card has a row for each, with the Issue ref chip, the title, the job and age,
-# and the whole reason in words, and the widget reads held in the warning tone.
-held_at=$(( $(date +%s) - 7300 ))
-jq -n --argjson at "$held_at" '{v: 1, worker: {executor: "plugin-smoke", pid: 4242, running: 1, capacity: 3, inUse: 1, heldMore: 2, held: [
-  {uid: "01H5MK0000000000000000R001", job: "review", ref: "smoke#a1b2", title: "Review open pull requests", reason: "agent_quota: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent", resumable: true, abandonable: false, heldAt: $at},
-  {uid: "01H5MK0000000000000000R002", job: "triage", ref: "smoke#c3d4", title: "Triage incoming reports", reason: "interrupted", resumable: false, abandonable: true, heldAt: $at},
-  {uid: "01H5MK0000000000000000R003", job: "digest", ref: "smoke#e5f6", title: "Send the weekly digest", reason: "launch_unproven", resumable: false, abandonable: false, heldAt: $at}]}}' >"$tmp/state-push.json"
-push_state
-wait_for mount_reads "5 held"
+# Held runs as the worker's status would list them: the host half asks for it at its next poll (every 10 s) and pushes what it made of
+# it, so the card has a row for each, with the Issue ref chip, the title, the job and age, and the whole reason in words, and the
+# widget reads held in the warning tone.
+held_at=$(date -u -d "@$(( $(date +%s) - 7300 ))" +%Y-%m-%dT%H:%M:%SZ)
+jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Name: "smoke", Capacity: 3, InUse: 1}], Runs: [
+  {UID: "01H5MK0000000000000000R001", Job: "review", Issue: "smoke#a1b2", IssueTitle: "Review open pull requests", Held: true, HoldLine: "agent_quota: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent", Resumable: true, Abandonable: false, EndedAt: $at},
+  {UID: "01H5MK0000000000000000R002", Job: "triage", Issue: "smoke#c3d4", IssueTitle: "Triage incoming reports", Held: true, HoldLine: "interrupted", Resumable: false, Abandonable: true, EndedAt: $at},
+  {UID: "01H5MK0000000000000000R003", Job: "digest", Issue: "smoke#e5f6", IssueTitle: "Send the weekly digest", Held: true, HoldLine: "launch_unproven", Resumable: false, Abandonable: false, EndedAt: $at},
+  {UID: "01H5MK0000000000000000R004", Job: "nightly", Issue: "smoke#0a0b", IssueTitle: "Nightly sweep", Held: false, EndedAt: "0001-01-01T00:00:00Z"}]}' >"$worker_status_canned.new"
+mv "$worker_status_canned.new" "$worker_status_canned"
+wait_for -t 60 mount_reads "3 held"
 ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
@@ -350,7 +315,7 @@ wait_for card_open
 [[ $(card_text .wk-title) == 'Review open pull requests|Triage incoming reports|Send the weekly digest' ]] || die "titles: $(card_text .wk-title)"
 [[ $(card_text .wk-byt) == 'review · 2h|triage · 2h|digest · 2h' ]] || die "bylines: $(card_text .wk-byt)"
 [[ $(card_text .wk-why) == 'Quota reached: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent|Interrupted|Launch not confirmed' ]] || die "reasons: $(card_text .wk-why)"
-[[ $(card_text .wk-more) == 'and 2 more held' ]] || die "more: $(card_text .wk-more)"
+[[ $(card_text .wk-more) == '' ]] || die "more: $(card_text .wk-more)"
 [[ $(card_text .wk-foot-activity) == '1 running · 1 of 3 slots' ]] || die "footer: $(card_text .wk-foot-activity)"
 # A run the worker would resume has Resume, one it would only abandon has Abandon (outlined in the error colour), and one it would take
 # neither verb for has no button; Open Jobs page is the card's own.
@@ -374,11 +339,8 @@ ctl key Up
 wait_for selected_is 'Triage incoming reports'
 ctl key Escape
 wait_for card_closed
-# A snapshot without a worker takes the widget away.
-printf '{"v":1}' >"$tmp/state-push.json"
-push_state
-wait_for mount_gone
-rm -f "$tmp/state-push.json"
+# The status is the worker's own again: the host half's next poll takes the held runs off the widget.
+rm -f "$worker_status_canned"
 # Held runs of the real worker, settled from the card. Two jobs on the `hang` profile each have a run in flight when the worker is
 # killed; the one the host half starts again holds both as interrupted. The second run's omp session file is removed, so the worker
 # could only abandon it: its card row has Abandon, and the first has Resume.
