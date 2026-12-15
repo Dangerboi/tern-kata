@@ -146,7 +146,7 @@ func TestStopByRefFindsTheOneAgentOfThisHost(t *testing.T) {
 		if _, err := runStopFake(t, f, nil, ref); err != nil {
 			t.Fatalf("%s: %v", ref, err)
 		}
-		if len(f.sent) != 1 || f.sent[0].(model.StopAgent).Block != "77" {
+		if stops := f.sentOf("StopAgent"); len(stops) != 1 || stops[0].(model.StopAgent).Block != "77" {
 			t.Errorf("%s: sent %+v", ref, f.sent)
 		}
 	}
@@ -155,10 +155,11 @@ func TestStopByRefFindsTheOneAgentOfThisHost(t *testing.T) {
 func TestStopReadsAllDigitsAsABlockOnlyWhenOneIsListed(t *testing.T) {
 	f := newStopFake()
 	f.hostAgents = append(f.hostAgents, model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: "uid-1234", IssueRef: "demo#1234", ProjectID: 3, Block: "88"}, State: model.AgentIdle})
+	f.issue.UID = "uid-1234"
 	if _, err := runStopFake(t, f, nil, "1234"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.sent[0].(model.StopAgent).Block; got != "88" {
+	if got := f.sentOf("StopAgent")[0].(model.StopAgent).Block; got != "88" {
 		t.Errorf("stopped block %q, want the agent of the Issue 1234", got)
 	}
 	f = newStopFake()
@@ -577,5 +578,19 @@ func TestWorktreeRemoveJSONIsOneObjectWithGoFieldNames(t *testing.T) {
 	f.read.Worktree = model.IssueWorktree{}
 	if out, _ := runWorktreeFake(t, f, "demo#aa11", "--json"); out != "" {
 		t.Errorf("a refusal prints nothing on stdout: %q", out)
+	}
+}
+
+// `stop <short id>` reads the Issue the short id names; another Project's agent on an Issue with the same short id is not stopped.
+func TestStopByShortIdNeverStopsAnotherProjectsAgent(t *testing.T) {
+	f := newStopFake()
+	f.hostAgents = []model.IssueAgent{{AgentEntry: model.AgentEntry{IssueUID: "uid-other-aa11", IssueRef: "other#aa11", ProjectID: 4, Block: "88", Teammate: "omp"}, State: model.AgentWorking}}
+	out, err := runStopFake(t, f, nil, "aa11")
+	if err == nil || len(f.sentOf("StopAgent")) != 0 {
+		t.Fatalf("out %q, err %v, sent %+v: the agent of the other Project's Issue was stopped", out, err, f.sent)
+	}
+	f.hostAgents = append(f.hostAgents, model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: "uid-aa11", IssueRef: "demo#aa11", ProjectID: 3, Block: "77", Teammate: "omp"}, State: model.AgentWorking})
+	if _, err := runStopFake(t, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || f.sentOf("StopAgent")[0].(model.StopAgent).Block != "77" {
+		t.Fatalf("err %v, sent %+v, want the stop of block 77 alone", err, f.sent)
 	}
 }

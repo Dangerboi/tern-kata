@@ -43,6 +43,13 @@ type sender struct {
 }
 
 func (s *sender) send(cmd model.Cmd) model.Msg {
+	if l, ok := cmd.(model.LoadAgentTarget); ok {
+		_, short, found := strings.Cut(l.Ref, "#")
+		if !found {
+			short = l.Ref
+		}
+		return model.AgentTarget{Issue: model.Issue{UID: "uid-" + short, QualifiedID: "demo#" + short, Status: "open"}}
+	}
 	if l, ok := cmd.(model.LoadRemoteAgents); ok {
 		s.loads = append(s.loads, l)
 		if l.Issue == "" {
@@ -682,8 +689,25 @@ func TestMessageAndTeamSayWhenTheirDaemonDidNotAnswer(t *testing.T) {
 	files := func() ([]model.Team, []model.AgentEntry, []model.AgentState, error) {
 		return []model.Team{team}, nil, nil, nil
 	}
-	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", Daemon: "home"}, "/w", files, teamNow, func(model.Cmd) model.Msg { return nil }, &out)
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", Daemon: "home"}, "/w", files, teamNow, (&sender{}).send, &out)
 	if err == nil || !strings.Contains(err.Error(), "cannot tell which daemon home is: it did not answer; try again") {
 		t.Errorf("team err %v", err)
+	}
+}
+
+// A short id alone names the workspace's Issue: an agent another Project's Issue of the same short id holds is not on it.
+func TestAgentsAndMessageByShortIdLeaveOutAnotherProjectsAgentOnTheSameShortId(t *testing.T) {
+	other := omp("other#aa11", "2", "dana/omp-2")
+	other.IssueUID = "uid-other-aa11"
+	list := running(omp("demo#aa11", "1", "dana/omp-1"), other)
+	var out bytes.Buffer
+	if err := runAgents(LaunchPlan{TargetRef: "aa11"}, "/w", list, (&sender{}).send, &out); err != nil || strings.Contains(out.String(), "omp-2") || !strings.Contains(out.String(), "omp-1") {
+		t.Errorf("agents aa11: %q, %v", out.String(), err)
+	}
+	s := &sender{}
+	plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")
+	out.Reset()
+	if err := runMessage(plan, "/w", list, s.send, &out); err != nil || len(s.sent) != 1 || strings.Contains(out.String(), "omp-2") {
+		t.Errorf("message aa11: %q, %v, sent %+v", out.String(), err, s.sent)
 	}
 }

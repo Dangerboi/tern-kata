@@ -110,7 +110,11 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 // the read fails, the local list still prints and a line or the error says the rest is missing.
 func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if plan.TargetRef != "" {
-		running = model.AgentsOnIssue(running, plan.TargetRef)
+		uid, bare, err := issueUIDOf(workspace, plan.TargetRef, running, send)
+		if err != nil {
+			return subcommandError{errors.New(model.Cannot("list", "the agents on "+plan.TargetRef, err))}
+		}
+		running = onIssueRef(running, plan.TargetRef, uid, bare)
 	}
 	remote := send(model.LoadRemoteAgents{Workspace: workspace, Issue: plan.TargetRef, ScopeRef: plan.ScopeRef}).(model.RemoteAgentsLoaded)
 	rows := append(slices.Clone(running), remote.Agents...)
@@ -268,6 +272,13 @@ func messageTargets(plan LaunchPlan, workspace string, running []model.IssueAgen
 	if slices.ContainsFunc(running, func(a model.IssueAgent) bool { return a.Address != "" && a.Address == plan.TargetRef }) {
 		targets, err = model.MessageTargets(running, plan.TargetRef, plan.InboxUser)
 		return targets, nil, err
+	}
+	uid, bare, err := issueUIDOf(workspace, plan.TargetRef, running, send)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot read the Issue %s: %w", plan.TargetRef, err)
+	}
+	if bare {
+		running = notOnOtherIssues(running, plan.TargetRef, uid)
 	}
 	onIssue := send(model.LoadRemoteAgents{Workspace: workspace, Issue: plan.TargetRef}).(model.RemoteAgentsLoaded)
 	if onIssue.Err != nil {

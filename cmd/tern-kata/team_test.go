@@ -68,6 +68,13 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 		return teams, entries, states, nil
 	}
 	send := func(cmd model.Cmd) model.Msg {
+		if l, ok := cmd.(model.LoadAgentTarget); ok {
+			short := l.Ref
+			if _, after, found := strings.Cut(l.Ref, "#"); found {
+				short = after
+			}
+			return model.AgentTarget{Issue: model.Issue{UID: "uid-" + short, QualifiedID: "demo#" + short}}
+		}
 		load := cmd.(model.LoadTeamKids)
 		if load.ProjectID != 3 || load.ParentUID != "uid-aa11" {
 			t.Errorf("read the children of %+v", load)
@@ -171,5 +178,18 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 	team.DaemonUID = ""
 	if _, err := runTeamFixture(t, "aa11", []model.Team{team}, nil); err != nil {
 		t.Fatalf("an untagged team: %v", err)
+	}
+}
+
+// `team <short id>` is the workspace's Issue: another Project's team on an Issue with the same short id does not answer to it.
+func TestTeamByShortIdLeavesAnotherProjectsTeamAlone(t *testing.T) {
+	team, _, _, _ := teamFixture()
+	other := team
+	other.ParentUID, other.ParentRef, other.ProjectID, other.Project = "uid-other-aa11", "other#aa11", 4, "other"
+	if _, err := runTeamFixture(t, "aa11", []model.Team{other}, nil); err == nil || !strings.Contains(err.Error(), "no team on aa11") {
+		t.Fatalf("err %v, want no team: the only team on that short id is another Project's", err)
+	}
+	if out, err := runTeamFixture(t, "aa11", []model.Team{other, team}, nil); err != nil || !strings.Contains(out, "demo#aa11") {
+		t.Fatalf("out %q, err %v, want the workspace Project's team", out, err)
 	}
 }

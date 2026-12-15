@@ -110,7 +110,10 @@ func readTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []m
 	if err != nil {
 		return model.Team{}, nil, subcommandError{err}
 	}
-	t, found := model.TeamOnRef(teams, plan.TargetRef)
+	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
+	if err != nil {
+		return model.Team{}, nil, subcommandError{err}
+	}
 	if !found {
 		return model.Team{}, nil, subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
 	}
@@ -221,7 +224,10 @@ func runTeamPause(plan LaunchPlan, workspace string, files func() ([]model.Team,
 		return subcommandError{err}
 	}
 	paused := plan.TeamVerb == "pause"
-	t, found := model.TeamOnRef(teams, plan.TargetRef)
+	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
+	if err != nil {
+		return subcommandError{errors.New(model.Cannot(plan.TeamVerb, "the team on "+plan.TargetRef, err))}
+	}
 	refuse := func(reason string) error {
 		return subcommandError{errors.New(model.Refused(plan.TeamVerb, "the team on "+plan.TargetRef, model.Clause(reason)))}
 	}
@@ -276,4 +282,24 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, re
 		}
 	}
 	return driveErr
+}
+
+// teamOnRef is model.TeamOnRef, with a bare ref read as the Issue it names (issueUIDOf) so that another Project's team with the same
+// short id is not taken for it. Teams of another daemon are not read for: the daemon reached cannot tell their Issues, and the verbs
+// refuse them by daemon anyway.
+func teamOnRef(teams []model.Team, ref, daemonUID, workspace string, send func(model.Cmd) model.Msg) (model.Team, bool, error) {
+	t, found := model.TeamOnRef(teams, ref)
+	if !found || !bareIssueRef(ref) || t.OnOtherDaemon(daemonUID) {
+		return t, found, nil
+	}
+	known := make([]model.IssueAgent, len(teams))
+	for i, t := range teams {
+		known[i] = model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: t.ParentUID}}
+	}
+	uid, _, err := issueUIDOf(workspace, ref, known, send)
+	if err != nil {
+		return model.Team{}, false, err
+	}
+	t, found = model.TeamOnRef(teams, uid)
+	return t, found, nil
 }
