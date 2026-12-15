@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 
-
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
