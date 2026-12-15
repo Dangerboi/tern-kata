@@ -221,8 +221,11 @@ func undoBoundary(cmd Cmd) (string, bool) {
 		}
 		return "moving an Issue cannot be undone", true
 	case WriteField:
-		if cmd.Action == TimedAssignAction {
+		switch cmd.Action {
+		case TimedAssignAction:
 			return "timed assignment cannot be undone", true
+		case NotifyOnUnblockAction:
+			return "the unblock notice cannot be undone", true
 		}
 		return "", false
 	case SaveDraft:

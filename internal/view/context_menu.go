@@ -107,10 +107,13 @@ func menuEntries(lines []menuLine) []ui.MenuEntry {
 // issueLines are the rows of an Issue's own menu: Reopen only for a closed Issue.
 func (k contextMenuKeys) issueLines(issue model.Issue) []menuLine {
 	closed := model.IsClosed(issue)
-	k.rows = slices.Clone(k.rows)
-	for i := range k.rows {
-		if k.rows[i].action == model.NotifyOnUnblockAction && model.IssueNotifyOnUnblock(issue) {
-			k.rows[i].label = "Stop unblock notice"
+	if model.IssueNotifyOnUnblock(issue) {
+		for i := range k.rows {
+			if k.rows[i].action == model.NotifyOnUnblockAction {
+				k.rows = slices.Clone(k.rows)
+				k.rows[i].label = "Stop unblock notice"
+				break
+			}
 		}
 	}
 	lines := k.lines(issue.UID, "", func(action model.Action) string {

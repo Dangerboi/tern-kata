@@ -24,12 +24,13 @@ func NotifyOnUnblockRecipient(issue Issue) string {
 }
 
 // NotifyOnUnblockRefusal is why the flag cannot be changed on issue under a daemon of this version, or "" when it can: a closed
-// Issue is never swept, and a daemon known to be older than kata v0.27 would store the flag and do nothing with it.
+// Issue is never swept, and a daemon known to be older than kata v0.27 would store a new flag and do nothing with it. Turning an
+// existing flag off works on any daemon, as the null patch does.
 func NotifyOnUnblockRefusal(issue Issue, daemonVersion string) string {
 	if IsClosed(issue) {
 		return ClosedIssueRefusal
 	}
-	if DaemonOlderThan(daemonVersion, notifyOnUnblockFloor) {
+	if !IssueNotifyOnUnblock(issue) && DaemonOlderThan(daemonVersion, notifyOnUnblockFloor) {
 		return "Unblock notices need kata v0.27 or newer, and this daemon is " + kataversion.Semver(daemonVersion) + "."
 	}
 	return ""
@@ -50,14 +51,17 @@ func notifyOnUnblock(m Model) (Model, []Cmd) {
 	return openField(m, NotifyOnUnblockAction)
 }
 
-// sendNotifyOnUnblock writes the value the flag does not have now, named as "on" or "off", so a stale view never flips it the wrong
-// way and a repeated write changes nothing.
+// sendNotifyOnUnblock writes the value the flag does not have now, named as "on" or "off", read from the Issue the label shows. The
+// first write fixes it in the card's Value, so a retry after a failure sends the same value and changes nothing twice.
 func sendNotifyOnUnblock(m Model) (Model, []Cmd) {
-	target := "on"
-	if issue := m.issueByUID(m.FieldForm.UID); issue != nil && IssueNotifyOnUnblock(*issue) {
-		target = "off"
+	f := &m.FieldForm
+	if f.Value != "on" && f.Value != "off" {
+		f.Value = "on"
+		if issue := m.issueByUID(f.UID); issue != nil && IssueNotifyOnUnblock(*issue) {
+			f.Value = "off"
+		}
 	}
-	return writeFieldValue(m, target)
+	return writeFieldValue(m, f.Value)
 }
 
 // DetailBlockedBy reports whether a blocks Link points at the shown Issue.

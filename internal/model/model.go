@@ -742,7 +742,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		}
 		// A pick is a click on its row and then the key: the list takes the focus even when the row is already selected, so a key
 		// that depends on the focus (enter) acts on the row, never on the detail's cursor row.
-		if !m.covered() {
+		// The detail's own click (a fact's value) acts in place and keeps the focus there.
+		if !m.covered() && msg.Mode != ModeDetail {
 			m = selectRow(m, msg.UID)
 		}
 		return runChordOn(m, msg.UID, msg.Chord, msg.Mode)

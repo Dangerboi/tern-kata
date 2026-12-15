@@ -33,3 +33,8 @@ ctl key B
 expect_tree "$ub_fact" '.ok and .count == 1 and .nodes[0].text == "Off"'
 [ "$(ub_flag)" = absent ]
 ctl key escape
+
+# Later steps run the plain Pane, not the one started with --as smoke-unblock.
+quit_app
+ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke

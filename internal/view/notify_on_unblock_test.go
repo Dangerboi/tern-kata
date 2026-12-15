@@ -85,4 +85,10 @@ func TestContextMenuRowFollowsTheFlagAndIsDisabledOnAClosedIssueAndAnOldDaemon(t
 	if r := row(model.Issue{}, "v0.26.0"); r.Disabled != "Unblock notices need kata v0.27 or newer, and this daemon is v0.26.0." {
 		t.Errorf("old daemon: %+v", r)
 	}
+	if r := row(model.Issue{Metadata: map[string]any{model.NotifyOnUnblockKey: true}}, "v0.26.0"); r.Label != "Stop unblock notice" || r.Disabled != "" {
+		t.Errorf("old daemon, notice on: %+v", r)
+	}
+	if r := row(model.Issue{}, ""); r.Disabled != "" {
+		t.Errorf("unknown daemon version: %+v", r)
+	}
 }

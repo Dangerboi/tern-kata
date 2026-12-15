@@ -9,7 +9,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Issues and Pages
 
 - An Issue closed as a duplicate or superseded names the Issue its close points at in its facts, as "Duplicate of" or "Superseded by" with that Issue's id and title; a click opens it. Needs kata v0.27 or newer.
-- `Shift+B` (and a context-menu row) turns kata's unblock notice on or off for an open Issue, and the detail's "When unblocked" fact shows who kata will tell. Needs kata v0.27 or newer; a federated Project's hub must run it too.
+- `Shift+B` (and a context-menu row) turns kata's unblock notice on or off for an open Issue, and the detail's "When unblocked" fact shows who kata will tell. Turning it on needs kata v0.27 or newer (turning it off works on any daemon); a federated Project's hub must run it too.
 
 ### Changed
 

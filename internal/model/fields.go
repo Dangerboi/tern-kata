@@ -95,26 +95,21 @@ func (m Model) FieldSuggestions() []string {
 	return labels
 }
 
-func (m Model) fieldIssue() *Issue {
-	if issue := m.shownIssue(); issue != nil {
-		return issue
-	}
-	for i := range m.Issues {
-		if m.Issues[i].UID == m.SelectedUID {
-			return &m.Issues[i]
-		}
-	}
-	return nil
-}
+func (m Model) fieldIssue() *Issue { return m.issueByUID(m.SelectedUID) }
 
+// issueByUID is the Issue as the screen draws it: the detail's copy while the detail column is shown and holds uid, else the
+// snapshot's. A hidden detail (the Board and the Pages hide it) is not kept fresh, so it is only the last resort.
 func (m Model) issueByUID(uid string) *Issue {
-	if issue := m.shownIssue(); issue != nil && issue.UID == uid {
-		return issue
+	if shown := m.shownIssue(); shown != nil && shown.UID == uid && !m.hidden {
+		return shown
 	}
 	for i := range m.Issues {
 		if m.Issues[i].UID == uid {
 			return &m.Issues[i]
 		}
+	}
+	if shown := m.shownIssue(); shown != nil && shown.UID == uid {
+		return shown
 	}
 	return nil
 }

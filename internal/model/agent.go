@@ -281,8 +281,6 @@ func IssueRefusal(issue Issue, action Action) string {
 		return ClosedIssueRefusal
 	case action == OpenClose:
 		return ClosedAlreadyRefusal
-	case action == NotifyOnUnblockAction:
-		return ClosedIssueRefusal
 	}
 	return ""
 }
