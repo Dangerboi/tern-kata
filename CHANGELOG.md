@@ -10,6 +10,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - An Issue closed as a duplicate or superseded names the Issue its close points at in its facts, as "Duplicate of" or "Superseded by" with that Issue's id and title; a click opens it. Needs kata v0.27 or newer.
 
+#### Jobs and worker
+
+- The Jobs Page shows why a Recurring Issue does or does not dispatch ("Why", in kata's words) and its delivery: state, next due, pending, last child and last sweep. A row reads `behind` or `error`, or the pause only kata knows. Needs kata v0.27 or newer.
+
 ### Changed
 
 #### Issues and Pages
@@ -18,6 +22,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
+- In a Project whose cron is paused in kata, every job that is not disabled, archived or hub-disabled reads "paused: Project cron paused" on the Jobs Page and in the Issue's Cron jobs, and is left out of the Runs Page's upcoming runs; before, only the page's banner said so.
 - The worker's writes to an Issue name its executor as the teammate in kata's own history, and a message an agent sends with `tern-kata message` names that agent. An executor kata won't take as a teammate name writes as before, without one. Needs kata v0.27 or newer.
 - While kata says the worker may not report cron runs in a Project (kata's `observe` grant), the worker sets every job of that Project aside, says why in `worker doctor`, and runs them again once kata reports the grant.
   - A run kata refuses before the worker knows is held as "Not allowed to report runs", and its per-run Issue is closed.
