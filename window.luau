@@ -1236,7 +1236,10 @@ local pushEnv: pushread.Env = {
 -- say which host the pane is of (pushread.luau).
 local pushes = pushqueue.new(function(pane: number, url: string, cx: any, mayDecode: boolean): string
     return pushread.read(controller, pushEnv, pane, url, cx, mayDecode)
-end, function(run: (cx: any) -> ()) tern.timer(1, run) end, function(text: string) tern.log.warn(text) end)
+end, function(run: (cx: any) -> ()) tern.timer(1, run) end, function(text: string) tern.log.warn(text) end, function(closed: (pane: number) -> ())
+    -- A push still queued for a pane that closed would make state for it again after the controller forgot it.
+    tern.on("pane_closed", function(ev) closed(ev.pane) end)
+end)
 
 tern.route.link(function(link, cx)
     -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
@@ -1254,9 +1257,4 @@ tern.route.link(function(link, cx)
     end
     openKata(cx, "select-issue", project .. "/" .. shortID)
     return {handled = true}
-end)
-
--- A push still queued for a pane that closed would make state for it again after the controller forgot it.
-tern.on("pane_closed", function(ev)
-    pushes:drop(ev.pane)
 end)

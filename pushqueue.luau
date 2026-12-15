@@ -28,8 +28,12 @@ Queue.__index = Queue
 
 -- `handle` reads one push, with the context the timer gave, and says what it cost (see above); `later` runs a function once soon,
 -- outside the caller's budget; `log` hears an error `handle` raises, which never stops the pushes after it (and counts as a decode).
-function M.new(handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string, later: (run: (cx: any) -> ()) -> (), log: (text: string) -> ()): Queue
+-- `onPaneClosed` is how the queue hears a pane close (window.luau hands it `tern.on("pane_closed")`): it is called once with the
+-- function to run for each closed pane, which `drop`s that pane's push. Taking it here, not left to the caller, keeps a queue
+-- from outliving a pane's state.
+function M.new(handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string, later: (run: (cx: any) -> ()) -> (), log: (text: string) -> (), onPaneClosed: (closed: (pane: number) -> ()) -> ()): Queue
     local self: Queue = setmetatable({ _handle = handle, _later = later, _pending = {}, _order = {}, _armed = false, _log = log }, Queue) :: any
+    onPaneClosed(function(pane: number) self:drop(pane) end)
     return self
 end
 
