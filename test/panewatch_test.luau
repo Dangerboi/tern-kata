@@ -34,11 +34,17 @@ test("the startup window is 2 s of real time however far apart the looks fall", 
     eq(sparseLooks, 3)
 end)
 
-test("an exit seen at a sparse look after the window is no startup failure, one inside it is", function()
+test("a Pane that exits at 100 ms and is first looked at at 5000 ms failed at startup", function()
     local watch = panewatch.start(1000)
-    eq(panewatch.exitedAtStartup(watch, 1000 + 1500), true)
-    eq(panewatch.exitedAtStartup(watch, 1000 + 2100), true)
-    eq(panewatch.exitedAtStartup(watch, 1000 + 2600), false)
+    eq(panewatch.exitedAtStartup(watch), true)
+end)
+
+test("an exit seen after a look inside the window that saw the Pane running is a startup failure, one after a later look is not", function()
+    local watch = panewatch.start(1000)
+    panewatch.sawRunning(watch, 1000 + 1900)
+    eq(panewatch.exitedAtStartup(watch), true)
+    panewatch.sawRunning(watch, 1000 + 2000)
+    eq(panewatch.exitedAtStartup(watch), false)
 end)
 
 test("a launched Pane is looked at once a second after its startup window", function()

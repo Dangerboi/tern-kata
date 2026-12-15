@@ -302,10 +302,11 @@ local function pump(pane: number)
         end
         if st.launched then
             if info.exited ~= nil then
-                if panewatch.exitedAtStartup(st.watch, now) then exitedRightAway(cx, pane, info.exited) end
+                if panewatch.exitedAtStartup(st.watch) then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
+            panewatch.sawRunning(st.watch, now)
             deliver(cx, pane)
         else
             local ready = marked[pane] and live(cx, info)

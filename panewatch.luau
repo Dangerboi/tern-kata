@@ -18,7 +18,8 @@ local STARTUP_POLL_MS = 100
 local LAUNCHED_POLL_MS = 1000
 local FOUND_POLL_MS = 200
 
-export type Watch = { since: number }
+-- `ranAt`: when the last look that saw the Pane still running was made, nil while none has.
+export type Watch = { since: number, ranAt: number? }
 
 -- A watch that begins at `now` (milliseconds).
 function M.start(now: number): Watch
@@ -32,10 +33,17 @@ function M.delay(launched: boolean, watch: Watch, now: number): number
     return LAUNCHED_POLL_MS
 end
 
--- Whether a Pane first seen exited at `now` failed at startup. The look that follows the window's end by one poll still counts: it is
--- the first that could see an exit of the last 100 ms.
-function M.exitedAtStartup(watch: Watch, now: number): boolean
-    return now - watch.since <= M.STARTUP_MS + STARTUP_POLL_MS
+-- A look that found the Pane still running, made at `now`.
+function M.sawRunning(watch: Watch, now: number)
+    watch.ranAt = now
+end
+
+-- Whether a Pane seen exited failed at startup. The look that sees an exit may fall long after it (Tern pauses and delays timers), so
+-- it is judged by the last look that saw the Pane running: the Pane failed at startup when that look fell inside the window or when
+-- no look saw it running at all.
+function M.exitedAtStartup(watch: Watch): boolean
+    local ranAt = watch.ranAt
+    return ranAt == nil or ranAt - watch.since < M.STARTUP_MS
 end
 
 -- Whether a Pane found by its title has been waited on for as long as it is.
