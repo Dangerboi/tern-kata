@@ -352,7 +352,13 @@ func TestOOnARecurringIssueWithTheDetailHiddenLoadsItsRecurrenceThenOpensTheCard
 	}
 	// The detail was loaded, then hidden; snapshots no longer refresh it, so what it holds may be old.
 	old, _ := detailWith("FREQ=WEEKLY;INTERVAL=1;BYDAY=MO")
-	m, _ := model.Update(recurrenceBase(), old)
+	m := recurrenceBase()
+	for i := range m.Issues { // the snapshot lists the Issue as recurring, as kata's does
+		if m.Issues[i].UID == "parent" {
+			m.Issues[i].RecurrenceID = &recurrence
+		}
+	}
+	m, _ = model.Update(m, old)
 	m, _ = clickPress(m, "shift+l")
 	if !m.DetailHidden() {
 		t.Fatal("the detail is still shown")

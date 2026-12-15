@@ -127,7 +127,7 @@ func restoreJobNow(m Model, job CronJob) (Model, []Cmd) {
 
 // A parent of native jobs first reads them afresh, because its progress stopped advancing when it closed, and asks if reopening owes a Backfill.
 func reopenIssue(m Model) (Model, []Cmd) {
-	found := closeIssue(m)
+	found := m.fieldIssue()
 	if found == nil || m.Stale || m.CloseForm.Saving {
 		return m, nil
 	}

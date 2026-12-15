@@ -774,6 +774,10 @@ func runChordOn(m Model, uid, chord string, mode Mode) (Model, []Cmd) {
 	if m.covered() {
 		return m, nil
 	}
+	if mode == ModeDetail && uid != "" && m.SelectedUID != uid {
+		// The detail still shows the Issue of an earlier selection while the new one loads: a click there acts on nothing.
+		return m, nil
+	}
 	if uid != "" && m.SelectedUID != uid {
 		if m = selectRow(m, uid); m.SelectedUID != uid {
 			return m, nil

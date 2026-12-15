@@ -92,3 +92,13 @@ func TestContextMenuRowFollowsTheFlagAndIsDisabledOnAClosedIssueAndAnOldDaemon(t
 		t.Errorf("unknown daemon version: %+v", r)
 	}
 }
+
+func TestWhenUnblockedNeedsV027OnAnOlderDaemon(t *testing.T) {
+	issue := model.Issue{Author: "bob", Metadata: map[string]any{model.NotifyOnUnblockKey: true}}
+	if got := text(render(t, unblockDetail(issue, blockedBy, "v0.26.0"))[whenUnblocked]); got != "Needs kata v0.27" {
+		t.Errorf("v0.26: %q", got)
+	}
+	if got := text(render(t, unblockDetail(issue, blockedBy, ""))[whenUnblocked]); got != "Tell bob" {
+		t.Errorf("unknown version: %q", got)
+	}
+}

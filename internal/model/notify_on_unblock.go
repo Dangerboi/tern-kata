@@ -6,8 +6,8 @@ import "github.com/Dangerboi/tern-kata/internal/kataversion"
 // author when unowned, once no open Issue blocks it.
 const NotifyOnUnblockKey = "notify_on_unblock"
 
-// notifyOnUnblockFloor is the first kata daemon whose sweeper acts on NotifyOnUnblockKey; an older one stores it as plain metadata.
-const notifyOnUnblockFloor = "v0.27.0"
+// NotifyOnUnblockFloor is the first kata daemon whose sweeper acts on NotifyOnUnblockKey; an older one stores it as plain metadata.
+const NotifyOnUnblockFloor = "v0.27.0"
 
 // IssueNotifyOnUnblock reads the flag as kata does: only a JSON true counts, and a closed Issue is never swept.
 func IssueNotifyOnUnblock(issue Issue) bool {
@@ -30,7 +30,7 @@ func NotifyOnUnblockRefusal(issue Issue, daemonVersion string) string {
 	if IsClosed(issue) {
 		return ClosedIssueRefusal
 	}
-	if !IssueNotifyOnUnblock(issue) && DaemonOlderThan(daemonVersion, notifyOnUnblockFloor) {
+	if !IssueNotifyOnUnblock(issue) && DaemonOlderThan(daemonVersion, NotifyOnUnblockFloor) {
 		return "Unblock notices need kata v0.27 or newer, and this daemon is " + kataversion.Semver(daemonVersion) + "."
 	}
 	return ""

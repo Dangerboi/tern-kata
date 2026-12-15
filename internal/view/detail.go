@@ -443,6 +443,9 @@ func unblockNotice(m model.Model, issue *model.Issue) tern.Element {
 	if !model.IssueNotifyOnUnblock(*issue) {
 		return ui.Text{Common: common, Spans: []ui.Span{{T: "Off", S: "muted"}}}
 	}
+	if model.DaemonOlderThan(m.Daemon.Version, model.NotifyOnUnblockFloor) {
+		return ui.Text{Common: common, Spans: []ui.Span{{T: "Needs kata v0.27", S: "muted"}}}
+	}
 	spans := []ui.Span{{T: "Tell " + model.NotifyOnUnblockRecipient(*issue)}}
 	if !m.DetailBlockedBy() {
 		spans = append(spans, ui.Span{T: " · no blockers yet", S: "muted"})

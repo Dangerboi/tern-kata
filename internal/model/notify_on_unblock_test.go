@@ -190,3 +190,25 @@ func TestNotifyOnUnblockRecipientShowsTheActorNameAndFallsBackFromAnEmptyOwner(t
 		t.Errorf("empty owner: %q", got)
 	}
 }
+
+func TestXOnTheBoardSeesAnIssueClosedElsewhere(t *testing.T) {
+	m := notifyModel("v0.27.0", model.Issue{})
+	m.Cols, m.Bound, m.Project = 160, true, model.Project{ID: 2, UID: "p", Name: "work"}
+	m = withDetail(m, &model.IssueDetailData{Issue: &model.Issue{UID: "issue", ProjectID: 2, Status: "open"}})
+	m, _ = model.Update(m, model.KeyMsg{Chord: "b"})
+	m.Issues = []model.Issue{{UID: "issue", ProjectID: 2, Status: "closed"}}
+	m, _ = model.Update(m, model.KeyMsg{Chord: "x"})
+	if m.CloseForm.Open {
+		t.Error("X opened the Close card for an Issue the snapshot shows closed")
+	}
+}
+
+func TestAPickOnADetailFactWhileAnotherIssueLoadsActsOnNothing(t *testing.T) {
+	m := withDetail(model.Model{Cols: 160, Actor: "reviewer", Focus: model.ColumnDetail, SelectedUID: "issue", Daemon: model.Daemon{Version: "v0.27.0"},
+		Issues: []model.Issue{{UID: "issue", ProjectID: 2}, {UID: "next", ProjectID: 2}}}, &model.IssueDetailData{Issue: &model.Issue{UID: "issue", ProjectID: 2}})
+	m.SelectedUID = "next"
+	next, cmds := model.Update(m, model.ContextMenuPickMsg{UID: "issue", Mode: model.ModeDetail, Chord: "shift+b"})
+	if _, ok := writeOf(cmds); ok || next.Focus != model.ColumnDetail || next.SelectedUID != "next" {
+		t.Errorf("cmds %#v focus %v selected %q", cmds, next.Focus, next.SelectedUID)
+	}
+}

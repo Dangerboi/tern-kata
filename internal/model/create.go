@@ -61,7 +61,7 @@ func openCreate(m Model, child bool) (Model, []Cmd) {
 	} else if m.Collection.IsProject() {
 		projectID = 0
 	}
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	parent := ""
 	if child {
 		if issue == nil {

@@ -782,7 +782,7 @@ func openNewJob(m Model) (Model, []Cmd) {
 }
 
 func openIssueJob(m Model) (Model, []Cmd) {
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	switch {
 	case m.Stale:
 		return refuse(m, Cannot("create", "a job", ErrDisconnected))

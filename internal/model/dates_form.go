@@ -210,7 +210,7 @@ func openDates(m Model) Model {
 	if m.Stale || m.DatesForm.Saving {
 		return m
 	}
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if issue == nil {
 		return m
 	}
