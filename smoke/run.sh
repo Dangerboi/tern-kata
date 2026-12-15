@@ -226,10 +226,12 @@ cleanup() {
       printf 'Smoke failed at %s; its artifacts are named above\n' "$current" >&2
     else
       [[ ! -f "$tmp/tern.log" ]] || cat "$tmp/tern.log" >&2
-      printf 'Smoke failed at %s; artifacts: %s\n' "${current:-setup}" "$tmp" >&2
+      # A step that knows why it failed writes the reason to $tmp/failure-reason: tern.log above buries what it printed.
+      reason=$(head -c 400 "$tmp/failure-reason" 2>/dev/null | tr '\n' ' ' | sed 's/ $//') || reason=
+      printf 'Smoke failed at %s; artifacts: %s%s\n' "${current:-setup}" "$tmp" "${reason:+; reason: $reason}" >&2
     fi
     if [[ -n ${SMOKE_FAIL_LOG:-} ]]; then
-      printf '%s; artifacts: %s\n' "${current:-setup}" "$tmp" >>"$SMOKE_FAIL_LOG"
+      printf '%s; artifacts: %s%s\n' "${current:-setup}" "$tmp" "${reason:+; reason: $reason}" >>"$SMOKE_FAIL_LOG"
     fi
   else
     rm -rf "$tmp"
@@ -301,6 +303,7 @@ expect_tree() {
   done
   cat "$tmp/assert-tree.json" >&2
   printf 'Native tree assertion failed: %s\n' "$2" >&2
+  printf 'Native tree assertion failed on %s: %s\n' "$1" "$2" >"$tmp/failure-reason"
   return 1
 }
 # The footer is one line (Esc, a keys chip, the position counter) at every width; the chip unfolds the full legend and a key or a
@@ -312,6 +315,7 @@ legend_open() {
   (( hints > 1 )) && return 0
   ctl click "[data-id='dock.hints.keys']" >/dev/null 2>&1 || return 0
   wait_for -i 0.02 legend_unfolded || ctl click "[data-id='dock.hints.keys']" >/dev/null 2>&1
+  rm -f "$tmp/failure-reason" # the miss above is tolerated
   return 0
 }
 legend_unfolded() { ctl tree "[data-id^='dock.hints.grid.']" | jq -e '.count > 1' >/dev/null; }
@@ -325,6 +329,7 @@ expect_legend() {
   done
   cat "$tmp/assert-tree.json" >&2
   printf 'Native tree assertion failed: %s\n' "$2" >&2
+  printf 'Native tree assertion failed on %s: %s\n' "$1" "$2" >"$tmp/failure-reason"
   return 1
 }
 # The mode the footer's keys are in: collections, detail, list or other, read from the footer's role (tern-kata.keys.<mode>), so
@@ -372,6 +377,7 @@ stop_live_daemon() {
 
 for step in "${steps[@]}"; do
   current=$(basename "$step")
+  rm -f "$tmp/failure-reason" # a reason a tolerated wait wrote in an earlier step is not this step's
   printf '\nRunning %s\n' "$(basename "$step")"
   case "$step" in
     *.ctl) ctl --file "$step" ;;
