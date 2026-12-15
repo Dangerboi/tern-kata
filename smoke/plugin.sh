@@ -661,9 +661,9 @@ open_issue_actions() { ctl --file "$tmp/issue-actions.ctl"; ctl ready; }
 ask_issue_actions() { open_issue_actions; ctl type "$(jq -n --arg text "$1" '$text')"; ctl key Enter; }
 wait_for_toast_gone() { wait_for no_toast_up; }
 open_issue_actions
-tree_has 'Plugin menu Issue' || die "the Issue picker lacks a ready Issue"
-tree_has 'Plugin first Issue' || die "the Issue picker lacks a ready Issue"
-tree_has 'Type an Issue reference' || die "the Issue picker lacks the typed-reference row"
+wait_for tree_has 'Plugin menu Issue' || die "the Issue picker lacks a ready Issue"
+wait_for tree_has 'Plugin first Issue' || die "the Issue picker lacks a ready Issue"
+wait_for tree_has 'Type an Issue reference' || die "the Issue picker lacks the typed-reference row"
 if tree_has 'Plugin third Issue'; then die "the Issue picker lists a closed Issue"; fi
 ctl key Escape
 menu_gone || die "dismissing the Issue picker opened a menu"
