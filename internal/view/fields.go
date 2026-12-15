@@ -70,7 +70,7 @@ func fieldIcon(action model.Action) ui.IconName {
 	switch action {
 	case model.AddLabelAction, model.RemoveLabelAction:
 		return ui.IconTag
-	case model.AssignOwnerAction, model.ClearOwnerAction:
+	case model.AssignOwnerAction, model.ClearOwnerAction, model.ClaimAction:
 		return ui.IconUser
 	case model.PriorityAction:
 		return ui.IconGauge
