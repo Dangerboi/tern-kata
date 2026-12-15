@@ -1218,15 +1218,16 @@ tern.command({
 -- pane's host (mounts.luau).
 -- The host-drawn worker widget this plugin used to offer is gone: its id leaves the bar's `widgets` setting and the mount shows in
 -- its place (workermount.migrate), once a push has shown that the session host's plugin carries the worker section the mount draws.
+-- Not over until it ran to its end: a failed settings write is tried again at the next push read.
 local migrated = false
 local function migrateWorkerWidget(cx: any)
     if migrated then return end
-    migrated = true
-    pcall(workermount.migrate, {
+    local ok, done = pcall(workermount.migrate, {
         get = function(name: string): any return cx.settings:get(name) end,
         set = function(name: string, value: any) cx.settings:set(name, value) end,
         kv = tern.kv,
     }, true)
+    migrated = ok and done == true
     controller:refresh()
 end
 local pushes = pushqueue.new(function(pane: number, url: string, cx: any, mayDecode: boolean): string

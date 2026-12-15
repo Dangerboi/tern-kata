@@ -64,15 +64,19 @@ export type Migration = {
 -- included, stay as they are. `pushed` says this window has received a state push (statepush.luau): only a host plugin that pushes
 -- carries the worker section the mount draws, and the old widget is drawn by the host plugin itself, so with an older host plugin
 -- (no push yet) the old widget is the only one and stays where it is.
-function M.migrate(api: Migration, pushed: boolean)
-    if not pushed or api.kv.get(MIGRATED) == true then return end
+-- Returns whether the migration is over for this machine (done now or earlier); false when it waits for a push or its write failed,
+-- so the caller asks again.
+function M.migrate(api: Migration, pushed: boolean): boolean
+    if api.kv.get(MIGRATED) == true then return true end
+    if not pushed then return false end
     local list = api.get("widgets")
     local kept, found = widgets.retire(if type(list) == "table" then list else {}, OLD_WIDGET)
     if found then
-        if not pcall(api.set, "widgets", kept) then return end
+        if not pcall(api.set, "widgets", kept) then return false end
         api.kv.set(TOGGLE, true)
     end
     api.kv.set(MIGRATED, true)
+    return true
 end
 
 return M

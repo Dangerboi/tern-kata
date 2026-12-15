@@ -88,10 +88,11 @@ end)
 test("a settings write that fails leaves the bar and the toggle as they were, to try again at the next window", function()
     local s = store({ "tern-kata/worker" })
     s.failSet = true
-    workermount.migrate(api(s), true)
+    eq(workermount.migrate(api(s), true), false)
     eq(#s.settings.widgets, 1); eq(s.kv["mounts.worker"], nil)
     s.failSet = false
-    workermount.migrate(api(s), true)
+    eq(workermount.migrate(api(s), true), true)
+    eq(workermount.migrate(api(s), true), true)
     eq(#s.settings.widgets, 0); eq(s.kv["mounts.worker"], true)
 end)
 
