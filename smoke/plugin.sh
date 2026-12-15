@@ -1159,8 +1159,10 @@ ctl click "$x" "$y"
 end_hand_started_pane Enter
 # A tern-kata that fails after its Pane drew its screen still closes the Pane, with no install toast. The stub runs the real
 # tern-kata, which draws, and kills it and fails once `stub-fail` exists. The step waits until kata's screen shows (the workspace's
-# name, asserted by `ctl plugins expect`), then makes the stub fail with no fixed wait: the Pane has drawn by then, and a slow
-# start cannot read as a failed one. Tern 0.9.57's `ctl focus` returns only when the stub has exited, hence it comes last.
+# name, asserted by `ctl plugins expect`), then makes the stub fail with no fixed wait, so a slow start cannot read as a failed
+# one. By then kata has drawn and the watch has looked more than twice, so either clause of the rule keeps the close silent: this
+# step pins the silent close, not which clause made it. Tern 0.9.57's `ctl focus` returns only when the stub has exited, hence it
+# comes last.
 cat >"$tmp/pane-bin/tern-kata" <<STUB
 #!/bin/sh
 exec 3<&0

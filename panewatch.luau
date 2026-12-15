@@ -3,9 +3,9 @@
 -- The state of the window half's watch of a Pane the plugin waits on (window.luau `pump`). The watch is a chain of timers whose delay
 -- Tern keeps only as a lower bound (Tern 0.9.57 fires them far apart), so the looks' spacing is the clock's: the pace of the looks
 -- (every 100 ms for the first 2 s of a launched Pane) and the 10 s a shell-started Pane is waited for are judged by the elapsed
--- milliseconds of a monotonic clock. Whether a launched Pane that exits failing failed at startup is not a matter of time: it
--- counts what the looks saw (`failedAtStartup`). This file holds no Tern calls, so `luau test/panewatch_test.luau` tests it outside
--- Tern; window.luau gives it `tern.now()`.
+-- milliseconds of a monotonic clock. Whether a launched Pane that exits failing failed at startup is judged by what the looks saw,
+-- not by a clock (`failedAtStartup`): two looks are about 200 ms when timers fire on time, and longer when Tern fires them late.
+-- This file holds no Tern calls, so `luau test/panewatch_test.luau` tests it outside Tern; window.luau gives it `tern.now()`.
 
 local M = {}
 
