@@ -10,7 +10,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Teams start their next child, end and clean up after exited agents with no kata Pane open: the plugin's host half runs `tern-kata team drive` after each worker poll.
   - It starts children only for a team started under its recorded actor, in the checkout `agent.toml` or `worker.toml` names; a team whose Project has no such checkout waits for a kata Pane.
-  - It retires the entries of agents whose block Tern no longer lists.
+  - It retires the entries of agents whose block Tern no longer lists, but only once the block has stayed missing for a minute across two drives (the first marks it `missing_since`) and the host half has been loaded for a minute: a Tern restoring its panes after a restart lists only some of them. A block missing counts as exited for a team's places and its coordinator only once retired; one listed as exited counts at once.
 
 #### Issues and Pages
 

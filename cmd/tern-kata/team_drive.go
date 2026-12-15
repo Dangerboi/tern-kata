@@ -5,16 +5,18 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
 // driveTeamsNow is one drive of no Pane: it ends the teams whose coordinator closed, retires the agents whose block Tern no longer
-// lists, and starts the next child of every team its recorded actor owns, in the checkout agent.toml or worker.toml names. The
+// lists for good (a block missing is retired by the first drive HeadlessRetireAfter after the one that missed it, never within that
+// long of hostLoadedAt, the host half's load, which only its polls pass), and starts the next child of every team its recorded actor owns, in the checkout agent.toml or worker.toml names. The
 // host half asks for it through `team drive` every poll, and `team start` and `team resume` call it right after their write, so the
 // first child starts at once. With no team and no agent it reaches no daemon and asks Tern nothing.
-func driveTeamsNow(workspace string, send func(model.Cmd) model.Msg) (model.TeamsDriven, error) {
-	driven, ok := send(model.DriveTeams{Workspace: workspace, Headless: true}).(model.TeamsDriven)
+func driveTeamsNow(workspace string, hostLoadedAt time.Time, send func(model.Cmd) model.Msg) (model.TeamsDriven, error) {
+	driven, ok := send(model.DriveTeams{Workspace: workspace, Headless: true, HostLoadedAt: hostLoadedAt}).(model.TeamsDriven)
 	if !ok {
 		return model.TeamsDriven{}, errors.New("the drive was not answered")
 	}
@@ -47,7 +49,7 @@ func runTeamDrive(plan LaunchPlan, workspace string, send func(model.Cmd) model.
 	if err := switchDaemon(plan, workspace, send); err != nil {
 		return err
 	}
-	driven, err := driveTeamsNow(workspace, send)
+	driven, err := driveTeamsNow(workspace, plan.HostLoadedAt, send)
 	for _, line := range driveReport(driven) {
 		if _, werr := fmt.Fprintln(out, line); werr != nil {
 			return werr

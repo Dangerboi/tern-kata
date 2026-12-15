@@ -92,10 +92,18 @@ type AgentEntry struct {
 	// before they were kept, or when the instance read failed at the start: such an entry counts as the current daemon's.
 	DaemonUID  string `json:"daemon_uid,omitempty"`
 	DaemonName string `json:"daemon_name,omitempty"`
+	// MissingSince is when a drive with no Pane first found the agent's block missing from Tern's listing; nil while the block is
+	// listed. The drive retires the entry only once the block has stayed missing for HeadlessRetireAfter, so a listing that lacks
+	// windows (Tern restoring its panes after a restart, a closed keyed window that keeps its sessions) retires nothing.
+	MissingSince *time.Time `json:"missing_since,omitempty"`
 	// Extra holds the fields of the entry this binary does not know, so that rewriting agents.json keeps what a newer Pane wrote (the
 	// daemon tags, before this binary knew them).
 	Extra map[string]json.RawMessage `json:"-"`
 }
+
+// HeadlessRetireAfter is how long a block must stay missing from Tern's listing, and how long the host half must have been loaded,
+// before a drive with no Pane retires the entry of the block or counts it as exited for a Team.
+const HeadlessRetireAfter = time.Minute
 
 // agentEntryRecord is AgentEntry without its JSON methods.
 type agentEntryRecord AgentEntry

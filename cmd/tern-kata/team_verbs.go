@@ -15,6 +15,9 @@ import (
 
 const teamUsage = "usage: tern-kata team <ref> [--json] [--daemon <name>] | tern-kata team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab] [--json] [--daemon <name>] [--as <actor>] | tern-kata team pause|resume <ref> [--json] [--daemon <name>] | tern-kata team drive [--daemon <name>]"
 
+// HostLoadedEnv is the variable the host half sets, in Unix seconds, to the time it was loaded, for the drives it asks for.
+const HostLoadedEnv = "TERN_KATA_HOST_LOADED_AT"
+
 // teamVerbs are the verbs that name a parent Issue and write: a lone one is no verb but the ref of that spelling.
 var teamVerbs = []string{"start", "pause", "resume"}
 
@@ -45,6 +48,14 @@ func planTeam(args []string, lookup func(string) (string, bool)) (LaunchPlan, er
 			return LaunchPlan{}, fmt.Errorf("team: unexpected argument %s; %s", operands[1], teamUsage)
 		}
 		plan.Drive = true
+		// The host half sets the time it was loaded once per load (teamdrive.luau); a drive from a shell has none.
+		if v, ok := lookup(HostLoadedEnv); ok && strings.TrimSpace(v) != "" {
+			secs, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil || secs <= 0 {
+				return LaunchPlan{}, fmt.Errorf("team: %s is not a Unix time in seconds: %q", HostLoadedEnv, v)
+			}
+			plan.HostLoadedAt = time.Unix(secs, 0)
+		}
 	case len(operands) == 2 && slices.Contains(teamVerbs, operands[0]):
 		plan.TeamVerb, plan.TargetRef = operands[0], operands[1]
 	case len(operands) == 1 && slices.Contains(teamVerbs, operands[0]) && operands[0] != "start": // pause and resume are no short id
@@ -262,7 +273,7 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, re
 	var lines []string
 	if drive {
 		var driven model.TeamsDriven
-		driven, driveErr = driveTeamsNow(workspace, send)
+		driven, driveErr = driveTeamsNow(workspace, time.Time{}, send)
 		lines = driveReport(driven)
 	}
 	if plan.JSON {

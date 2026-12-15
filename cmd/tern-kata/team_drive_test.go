@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -101,5 +102,29 @@ func TestTeamDriveWithNothingToDriveContactsNoDaemon(t *testing.T) {
 	plan := LaunchPlan{Subcommand: "team", Drive: true}
 	if err := runSubcommand(context.Background(), plan, data.NewGateway(locate), &out); err != nil || out.Len() != 0 {
 		t.Fatalf("%q, %v", out.String(), err)
+	}
+}
+
+// The host half hands its load time to every drive it asks for through the environment, so a drive retires nothing in the minute
+// after a load; a shell's drive has none.
+func TestTeamDriveReadsTheHostHalfsLoadTimeFromTheEnvironment(t *testing.T) {
+	plan, err := PlanLaunch([]string{"team", "drive"}, peerEnv(map[string]string{HostLoadedEnv: "1765800000"}), "test")
+	if err != nil || !plan.HostLoadedAt.Equal(time.Unix(1765800000, 0)) {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if plan, err = PlanLaunch([]string{"team", "drive"}, peerEnv(nil), "test"); err != nil || !plan.HostLoadedAt.IsZero() {
+		t.Fatalf("no variable: plan %+v, %v", plan, err)
+	}
+	for _, bad := range []string{"soon", "-5", "0"} {
+		if _, err := PlanLaunch([]string{"team", "drive"}, peerEnv(map[string]string{HostLoadedEnv: bad}), "test"); err == nil {
+			t.Errorf("%q was accepted as a load time", bad)
+		}
+	}
+	var sent []model.Cmd
+	if _, err := driveTeamsNow("/w", time.Unix(1765800000, 0), func(c model.Cmd) model.Msg { sent = append(sent, c); return model.TeamsDriven{} }); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || !sent[0].(model.DriveTeams).HostLoadedAt.Equal(time.Unix(1765800000, 0)) {
+		t.Errorf("sent %+v, want the load time on the drive", sent)
 	}
 }

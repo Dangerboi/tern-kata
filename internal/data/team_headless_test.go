@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -21,6 +23,8 @@ type headlessHost struct {
 	ls       string
 	lsErr    error
 	lsCalls  int
+	// skew moves the gateways' clock on: a block missing for HeadlessRetireAfter is retired by a drive that long after the miss.
+	skew time.Duration
 }
 
 func lsListing(blocks ...string) string {
@@ -49,6 +53,7 @@ func newHeadlessHost(t *testing.T, children int) *headlessHost {
 
 // serve makes g answer `ls` from the host's listing and everything else as the team host does.
 func (h *headlessHost) serve(g *Gateway) {
+	g.now = h.clock
 	inner := g.runTern
 	g.runTern = func(ctx context.Context, args []string) ([]byte, error) {
 		if args[0] == "inspect" {
@@ -63,6 +68,11 @@ func (h *headlessHost) serve(g *Gateway) {
 		return inner(ctx, args)
 	}
 }
+
+// later moves the clock of every gateway of the host on by d.
+func (h *headlessHost) later(d time.Duration) { h.skew += d }
+
+func (h *headlessHost) clock() time.Time { return time.Now().Add(h.skew) }
 
 func (h *headlessHost) another() *Gateway {
 	g := h.teamHost.another()
@@ -131,6 +141,10 @@ func TestAHeadlessDriveRetiresATeamWithNoRecordedActorWhoseCoordinatorIsGone(t *
 	if got := h.headless(h.gateway); got.Err != nil {
 		t.Fatal(got.Err)
 	}
+	h.later(model.HeadlessRetireAfter + time.Second)
+	if got := h.headless(h.gateway); got.Err != nil {
+		t.Fatal(got.Err)
+	}
 	if teams, err := ReadTeams(h.teamsFile()); err != nil || len(teams) != 0 {
 		t.Fatalf("teams.json %+v, %v", teams, err)
 	}
@@ -186,38 +200,104 @@ func TestAHeadlessDriveRetiresTheEntryOfABlockTernNoLongerListsAndItsPromptFile(
 	}
 	seedAgent(t, h.dirs, model.AgentEntry{IssueUID: "u-gone", IssueRef: "demo#gone", Block: "555", PromptFile: prompt, Background: true})
 	h.setLs("7", coordinator.Block)
-	got := h.headless(h.gateway)
-	if got.Err != nil {
+	if got := h.headless(h.gateway); got.Err != nil {
 		t.Fatal(got.Err)
 	}
 	entries, _ := ReadAgents(h.agentsFile())
+	if i := slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == "555" }); i < 0 || entries[i].MissingSince == nil {
+		t.Fatalf("entries %+v: the first miss marks the entry missing_since and retires nothing", entries)
+	}
+	if _, err := os.Stat(prompt); err != nil {
+		t.Fatalf("prompt file after the first miss: %v", err)
+	}
+	h.later(model.HeadlessRetireAfter + time.Second)
+	if got := h.headless(h.gateway); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	entries, _ = ReadAgents(h.agentsFile())
 	if slices_ContainsBlock(entries, "555") || !slices_ContainsBlock(entries, coordinator.Block) {
-		t.Fatalf("entries %+v, want the unlisted block's entry retired and the listed coordinator kept", entries)
+		t.Fatalf("entries %+v, want the entry missing for a minute retired and the listed coordinator kept", entries)
 	}
 	if _, err := os.Stat(prompt); !os.IsNotExist(err) {
 		t.Fatalf("prompt file: %v, want it removed with its entry", err)
 	}
 }
 
-func TestAHeadlessDriveStopsATeamWhoseCoordinatorIsGoneAndEndsItWhenNoChildRuns(t *testing.T) {
+// A block listed again before the minute is up loses its mark, so a later miss starts the minute over.
+func TestAHeadlessDriveClearsTheMarkOfABlockListedAgain(t *testing.T) {
 	h := newHeadlessHost(t, 1)
 	coordinator := h.started(1)
+	seedAgent(t, h.dirs, model.AgentEntry{IssueUID: "u-back", IssueRef: "demo#back", Block: "555", Background: true})
+	h.setLs("7", coordinator.Block)
+	h.headless(h.gateway)
+	h.setLs("7", coordinator.Block, "555")
+	h.headless(h.gateway)
+	entries, _ := ReadAgents(h.agentsFile())
+	if i := slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == "555" }); i < 0 || entries[i].MissingSince != nil {
+		t.Fatalf("entries %+v: a block listed again has no mark", entries)
+	}
+	h.later(model.HeadlessRetireAfter + time.Second)
+	h.setLs("7", coordinator.Block)
+	h.headless(h.gateway)
+	if entries, _ = ReadAgents(h.agentsFile()); !slices_ContainsBlock(entries, "555") {
+		t.Fatalf("entries %+v: the miss after the block came back is a first miss", entries)
+	}
+}
+
+// The minute after the host half loaded retires nothing, whatever the marks say.
+func TestAHeadlessDriveRetiresNothingWithinAMinuteOfTheHostHalfLoading(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	coordinator := h.started(1)
+	seedAgent(t, h.dirs, model.AgentEntry{IssueUID: "u-gone", IssueRef: "demo#gone", Block: "555", Background: true})
+	h.setLs("7", coordinator.Block)
+	h.headless(h.gateway)
+	h.later(model.HeadlessRetireAfter + time.Second)
+	loaded := h.clock().Add(-10 * time.Second)
+	drive := func() model.TeamsDriven {
+		return as[model.TeamsDriven](t, run(t, h.gateway, model.DriveTeams{Workspace: h.workspace, Headless: true, HostLoadedAt: loaded}))
+	}
+	if got := drive(); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if entries, _ := ReadAgents(h.agentsFile()); !slices_ContainsBlock(entries, "555") {
+		t.Fatalf("entries %+v: retired 10 s after the host half loaded", entries)
+	}
+	loaded = h.clock().Add(-model.HeadlessRetireAfter - time.Second)
+	if got := drive(); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if entries, _ := ReadAgents(h.agentsFile()); slices_ContainsBlock(entries, "555") {
+		t.Fatalf("entries %+v: still kept a minute after the host half loaded", entries)
+	}
+}
+
+func TestAHeadlessDriveStopsATeamWhoseCoordinatorIsGoneAndEndsItWhenNoChildRuns(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	h.started(1)
 	child := h.headless(h.gateway).Started[0]
 	h.setLs("7", child.Block)
 	if got := h.headless(h.gateway); got.Err != nil || len(got.Started) != 0 {
+		t.Fatalf("drive %+v", got)
+	}
+	if team := h.team(); team.State != model.TeamRunning {
+		t.Fatalf("team %+v, want it running after the coordinator was missing once", team)
+	}
+	h.later(model.HeadlessRetireAfter + time.Second)
+	if got := h.headless(h.gateway); got.Err != nil {
 		t.Fatalf("drive %+v", got)
 	}
 	if team := h.team(); team.State != model.TeamStopping {
 		t.Fatalf("team %+v, want stopping while a child runs", team)
 	}
 	h.setLs("7")
+	h.headless(h.gateway)
+	h.later(model.HeadlessRetireAfter + time.Second)
 	if got := h.headless(h.gateway); got.Err != nil {
 		t.Fatal(got.Err)
 	}
 	if teams, err := ReadTeams(h.teamsFile()); err != nil || len(teams) != 0 {
 		t.Fatalf("teams.json %+v, %v", teams, err)
 	}
-	_ = coordinator
 }
 
 func TestAHeadlessDriveEndsATeamWhoseChildrenAreDone(t *testing.T) {
@@ -225,13 +305,31 @@ func TestAHeadlessDriveEndsATeamWhoseChildrenAreDone(t *testing.T) {
 	h.started(1)
 	child := h.headless(h.gateway).Started[0]
 	h.close(h.children[0])
-	h.setLs("7", h.team().CoordinatorBlock, child.Block+":exited")
+	coordinatorBlock := h.team().CoordinatorBlock
+	h.setLs("7", coordinatorBlock, child.Block+":exited")
 	if got := h.headless(h.gateway); got.Err != nil || len(got.Failures) != 0 {
 		t.Fatalf("drive %+v", got)
 	}
 	if teams, err := ReadTeams(h.teamsFile()); err != nil || len(teams) != 0 {
 		t.Fatalf("teams.json %+v, %v: the end message is written and the record removed", teams, err)
 	}
+	address := entryOfBlock(t, h, coordinatorBlock).Address
+	slot, err := model.ReadNotificationSlot(model.NotificationKey(address), h.slotOnParent(address))
+	if err != nil || !strings.Contains(slot.Message, "Children closed (1)") || !strings.Contains(slot.Message, "Alpha") {
+		t.Fatalf("end message %+v, %v: want the message to the Coordinator naming the closed child", slot, err)
+	}
+}
+
+func entryOfBlock(t *testing.T, h *headlessHost, block string) model.AgentEntry {
+	t.Helper()
+	entries, _ := ReadAgents(h.agentsFile())
+	for _, e := range entries {
+		if e.Block == block {
+			return e
+		}
+	}
+	t.Fatalf("entries %+v lack block %s", entries, block)
+	return model.AgentEntry{}
 }
 
 func TestTwoHeadlessDrivesStartAChildOnce(t *testing.T) {
@@ -356,6 +454,9 @@ func TestAHeadlessDriveJudgesExitedOnTheConfirmingListing(t *testing.T) {
 	h := newHeadlessHost(t, 1)
 	coordinator := h.started(1)
 	child := h.headless(h.gateway).Started[0]
+	h.setLs("7", child.Block)
+	h.headless(h.gateway) // the first miss marks the Coordinator
+	h.later(model.HeadlessRetireAfter + time.Second)
 	h.setLs("7", coordinator.Block, child.Block)
 	withBoth := h.ls
 	h.ls = lsListing("7", child.Block)
@@ -378,5 +479,86 @@ func TestAHeadlessDriveJudgesExitedOnTheConfirmingListing(t *testing.T) {
 	}
 	if team := h.team(); team.State == model.TeamStopping {
 		t.Fatalf("team %+v: the coordinator the confirming listing shows is alive", team)
+	}
+	entries, _ := ReadAgents(h.agentsFile())
+	if i := slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == coordinator.Block }); i < 0 || entries[i].MissingSince != nil {
+		t.Fatalf("entries %+v: the Coordinator listed again keeps its entry and loses its mark", entries)
+	}
+}
+
+// Two teams of two actors on one host: one drive moves both, each child under its own team's actor.
+func TestAHeadlessDriveDrivesTheTeamsOfTwoActors(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	dana := h.startTeam(1).Entry
+	parent2 := createIssue(t, h.gateway, h.workspace, h.project, "Hamster census registry")
+	created := as[model.IssueCreated](t, run(t, h.gateway, model.CreateIssueCmd{Workspace: h.workspace, Actor: "tester", ProjectID: h.project.ID, Title: "Quokka telemetry bridge", Body: "Wire up the quokka dashboards for the sanctuary.", ParentUID: parent2}))
+	if created.Err != nil {
+		t.Fatal(created.Err)
+	}
+	erinStart := as[model.TeamStarted](t, run(t, h.gateway, model.StartTeam{Placement: model.AgentSplit, IssueUID: parent2, IssueRef: "demo#second", IssueTitle: "The second",
+		ProjectID: h.project.ID, ProjectName: "demo", Workspace: h.workspace, PaneBlock: "7", Actor: "erin", Limit: 1}))
+	if erinStart.Err != nil {
+		t.Fatal(erinStart.Err)
+	}
+	h.setLs("7", dana.Block, erinStart.Entry.Block)
+	got := h.headless(h.gateway)
+	if got.Err != nil || len(got.Started) != 2 {
+		t.Fatalf("drive %+v, want a child for each team", got)
+	}
+	actors := map[string]string{}
+	for _, e := range got.Started {
+		actors[e.Actor] = e.IssueUID
+	}
+	if len(actors) != 2 || actors["dana"] == "" || actors["erin"] != created.UID {
+		t.Fatalf("started %+v, want one child under dana's team and erin's child under erin", got.Started)
+	}
+}
+
+// A Coordinator Tern lists as exited stops its team at once, and with no child running the record goes with no end message: there is
+// no one at the address to read it. The entries of blocks listed as exited stay until they close.
+func TestAHeadlessDriveRetiresTheTeamOfACoordinatorListedAsExited(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	coordinator := h.started(1)
+	child := h.headless(h.gateway).Started[0]
+	h.setLs("7", coordinator.Block+":exited", child.Block+":exited")
+	if got := h.headless(h.gateway); got.Err != nil {
+		t.Fatalf("drive %+v", got)
+	}
+	if teams, err := ReadTeams(h.teamsFile()); err != nil || len(teams) != 0 {
+		t.Fatalf("teams.json %+v, %v: a Coordinator listed as exited retires its team", teams, err)
+	}
+	if held := h.slotOnParent(coordinator.Address); held != "" {
+		t.Fatalf("a message %q was written to the address of an exited Coordinator", held)
+	}
+	if entries, _ := ReadAgents(h.agentsFile()); !slices_ContainsBlock(entries, coordinator.Block) || !slices_ContainsBlock(entries, child.Block) {
+		t.Fatalf("entries %+v: blocks listed as exited keep their entries until they close", entries)
+	}
+}
+
+// The Agent record of an agent whose block closed goes with its entry: it names the Issue's Project and the daemon, as every entry a
+// Pane or the CLI wrote does.
+func TestAHeadlessDriveRemovesTheAgentRecordOfARetiredAgent(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	coordinator := h.started(1)
+	parentRecords := func() []model.AgentRecord {
+		return model.AgentRecords(issueFixture{kata: h.kata}.issue(t, h.parent).Metadata)
+	}
+	if len(parentRecords()) != 1 {
+		t.Fatalf("records %+v: the started Coordinator publishes its record", parentRecords())
+	}
+	if coordinator.ProjectID == 0 || coordinator.DaemonUID == "" {
+		t.Fatalf("entry %+v: the fixture must carry the Project and the daemon", coordinator)
+	}
+	h.setLs("7")
+	h.headless(h.gateway)
+	h.later(model.HeadlessRetireAfter + time.Second)
+	if got := h.headless(h.gateway); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if entries, _ := ReadAgents(h.agentsFile()); slices_ContainsBlock(entries, coordinator.Block) {
+		t.Fatalf("entries %+v: the retired block's entry remains", entries)
+	}
+	if got := parentRecords(); len(got) != 0 {
+		t.Fatalf("records %+v: the retired agent's record remains", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -61,6 +62,8 @@ type LaunchPlan struct {
 	Stop       bool
 	// Drive is `team drive`: one headless drive of the teams (see runTeamDrive); TargetRef is empty.
 	Drive bool
+	// HostLoadedAt is when the host half that ran `team drive` was loaded (HostLoadedEnv); zero without it.
+	HostLoadedAt time.Time
 	// Takeover is `worker --takeover`: claim the served Projects' leases even from another live worker.
 	Takeover  bool
 	Now       bool
