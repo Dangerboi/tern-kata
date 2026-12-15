@@ -203,7 +203,7 @@ func undoBoundary(cmd Cmd) (string, bool) {
 		OpenRunSession, StartAgent, StartTeam, DriveTeams, PruneAgents, ReconcileAgents, ReadDaemonUID, HoldAgentClears, ConfirmExits, RefreshAgents, ReadAgentSessions, WaitAgentSessions, WaitToast, WaitAttention, FocusAgent, OpenAgent, SendAgentBack, SetAgentOpen, CloseAgent, StopAgent, HandOffAgent, InterruptAgent, ReadAgentIssue, ReadSweepComments, RaiseAgentAttention, ClearAgentAttention, ClearAgentAddress, CreateProject, BindProject, LookupDeleted, LoadDaemons, SwitchDaemon, SaveDaemonCmd, RemoveDaemonCmd, LoadConfigFiles, LoadDocbankProbe, LoadEmbeddingsStatus, TurnOnEmbeddings, LoadAttention, LoadAuthCapabilities, OpenAttachment,
 		LoadCredentials, LoadFederation, LoadFederationHubs, LoadFederationHubProjects, BrowseFederationHubs,
 		SaveAgentConfig, SwitchDocbank, RestartKataDaemon, CheckVersions, ShowWhatsNew,
-		LoadTeamKids, ResolveComment,
+		LoadTeamKids, ResolveComment, ReadFolderSnapshot,
 		ForgetAgentRecord,
 		LoadRemoteAgents, LoadAgentTarget, ReadIssueWorktree, RemoveIssueWorktree,
 		SetTeamPaused,

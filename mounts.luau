@@ -10,6 +10,7 @@
 --   - the default: wanted while `model(state, now)` is not nil (and, with a `toggle`, while the user's choice in `tern.kv` is on);
 --     the controller mounts it, hands it a new model on each snapshot and unmounts it when it is no longer wanted;
 --   - `on_demand`: only a command opens it, with the model the command built (`open`), until `close` or the user dismisses it.
+-- A Def that sets `follows_focus` also reads the window's `View` (the focused pane's folder) and is drawn again when it changes.
 -- A Def's `tick` asks for the model again after that many ms while it is mounted, for what the clock changes (ages).
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
 
@@ -28,6 +29,9 @@ export type Api = {
     log: (text: string) -> (),
 }
 
+-- What the window knows that the host's snapshot does not: the folder of the focused pane, nil when there is none.
+export type View = { folder: string? }
+
 export type Def = {
     id: string,
     -- The `[ui.<name>]` entry of plugin.toml, and the window slot it goes in.
@@ -36,8 +40,10 @@ export type Def = {
     -- The `tern.kv` key of the user's choice; the mount shows only while it is on. nil: no choice to make.
     toggle: string?,
     on_demand: boolean?,
+    -- Whether `model` reads the View: the mount is drawn again when the focused folder changes.
+    follows_focus: boolean?,
     -- The model for the snapshot at `now`; nil takes the mount away.
-    model: ((state: snapshot.Snapshot, now: number) -> any?)?,
+    model: ((state: snapshot.Snapshot, now: number, view: View) -> any?)?,
     -- Ms until the model is built again, for a mount that shows the clock; nil for none.
     tick: ((state: snapshot.Snapshot) -> number?)?,
     -- What the bundle sends, and why Tern removed it by itself ("dismissed", "failed"), as `tern.ui.mount` hears them.
@@ -55,6 +61,8 @@ export type Controller = {
     close: (self: Controller, id: string) -> (),
     dismissed: (self: Controller, id: string) -> (),
     refresh: (self: Controller) -> (),
+    focus: (self: Controller, folder: string?) -> (),
+    _view: View,
     _api: Api,
     _defs: { Def },
     _by_id: { [string]: Def },
@@ -71,7 +79,7 @@ Controller.__index = Controller
 
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
-        _api = api, _defs = {}, _by_id = {}, _state = {}, _loaded = false, _raw = nil, _mounted = {}, _timers = {}, _broken = false,
+        _api = api, _defs = {}, _by_id = {}, _state = {}, _view = { folder = nil }, _loaded = false, _raw = nil, _mounted = {}, _timers = {}, _broken = false,
     }, Controller) :: any
     return self
 end
@@ -132,7 +140,7 @@ end
 
 local function refreshOne(self: Controller, def: Def)
     local model: any? = nil
-    if self:enabled(def.id) and def.model ~= nil then model = def.model(self._state, self._api.now()) end
+    if self:enabled(def.id) and def.model ~= nil then model = def.model(self._state, self._api.now(), self._view) end
     if model == nil then return hide(self, def) end
     show(self, def, model)
     local ms = if def.tick ~= nil then def.tick(self._state) else nil
@@ -163,6 +171,16 @@ end
 function Controller.start(self: Controller)
     load(self)
     self:refresh()
+end
+
+-- The folder of the focused pane, as the window sees it: the mounts that follow focus are drawn for it.
+function Controller.focus(self: Controller, folder: string?)
+    if self._view.folder == folder then return end
+    self._view = { folder = folder }
+    load(self)
+    for _, def in self._defs do
+        if def.follows_focus and not def.on_demand then refreshOne(self, def) end
+    end
 end
 
 -- A snapshot from the push, and the raw text it came as: the same text as the last is ignored, since the host sends it once per window

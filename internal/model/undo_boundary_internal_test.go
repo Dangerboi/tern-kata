@@ -77,6 +77,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{LoadRecurTarget{}, false},
 		{LoadTeamKids{}, false},
 		{ResolveComment{}, false},
+		{ReadFolderSnapshot{}, false},
 		{LoadRuns{}, false},
 		{LoadRunStats{}, false},
 		{ValidateJob{}, false},

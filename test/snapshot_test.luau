@@ -152,4 +152,84 @@ test("escape and unescape are inverses over every byte", function()
     assert(not snapshot.escape(text):find("[^%w%-_.~%%]"))
 end)
 
+local function issue(n: number, extra: { [string]: any }?): snapshot.ReadyIssue
+    local row: snapshot.ReadyIssue = { id = string.format("ab%02d", n), title = "Issue " .. n, priority = n % 5 }
+    if extra then for key, value in extra do (row :: any)[key] = value end end
+    return row
+end
+
+local function sidebarSnap(count: number): snapshot.Snapshot
+    local issues: { snapshot.ReadyIssue } = {}
+    for n = 1, count do table.insert(issues, issue(n)) end
+    return {
+        bindings = { folders = { ["/work/a"] = { project = "alpha" }, ["/tmp"] = {}, ["/bad"] = { err = "no" } }, status = "ok" },
+        ready = { alpha = { total = count + 7, issues = issues, onDaemon = true }, beta = { total = 0, issues = {}, onDaemon = false } },
+    }
+end
+
+test("the bindings and ready sections travel in the url and read back the same", function()
+    local back = decoded(sidebarSnap(3))
+    assert(back.bindings ~= nil and back.ready ~= nil)
+    eq(back.bindings.status, "ok")
+    eq(back.bindings.folders["/work/a"].project, "alpha")
+    eq(back.bindings.folders["/work/a"].err, nil)
+    eq(back.bindings.folders["/tmp"].project, nil)
+    eq(back.bindings.folders["/tmp"].err, nil)
+    eq(back.bindings.folders["/bad"].err, "no")
+    eq(back.ready.alpha.total, 10)
+    eq(#back.ready.alpha.issues, 3)
+    eq(back.ready.alpha.issues[2].id, "ab02")
+    eq(back.ready.alpha.issues[2].priority, 2)
+    eq(back.ready.alpha.onDaemon, true)
+    eq(back.ready.beta.onDaemon, false)
+end)
+
+test("a row with no priority reads back with none", function()
+    local snap = sidebarSnap(0)
+    snap.ready = { alpha = { total = 1, issues = { { id = "x1", title = "t" } }, onDaemon = true } }
+    local back = decoded(snap)
+    assert(back.ready ~= nil)
+    eq(back.ready.alpha.issues[1].priority, nil)
+end)
+
+test("a title is cut to the title width and an id to the name width", function()
+    local snap = sidebarSnap(0)
+    snap.ready = { alpha = { total = 1, issues = { issue(1, { title = string.rep("y", 200) }) }, onDaemon = true } }
+    local cut = snapshot.cut(snap).ready :: any
+    eq(utf8.len(cut.alpha.issues[1].title), snapshot.TITLE_CHARS)
+end)
+
+test("a status the reader does not know reads as ok no more: the section is dropped", function()
+    local stored = json.decode(json.encode(snapshot.cut(sidebarSnap(1))))
+    stored.bindings.status = "weird"
+    local back = snapshot.read(stored)
+    assert(back ~= nil)
+    eq(back.bindings, nil)
+end)
+
+test("a ready list over the byte ceiling sheds rows from the longest list, never the bindings or the worker", function()
+    local snap = sidebarSnap(0)
+    snap.worker = summary({})
+    local issues: { snapshot.ReadyIssue } = {}
+    for n = 1, 20 do table.insert(issues, issue(n, { title = string.rep("z", 80) })) end
+    local ready: { [string]: snapshot.ReadyProject } = {}
+    for p = 1, 30 do ready["project" .. p] = { total = 20, issues = table.clone(issues), onDaemon = true } end
+    snap.ready = ready
+    local cut = snapshot.cut(snap, json)
+    assert(#json.encode(cut) <= snapshot.MAX_BYTES, #json.encode(cut))
+    assert(cut.worker ~= nil and cut.bindings ~= nil and cut.ready ~= nil)
+    local kept = 0
+    for _, project in cut.ready :: any do
+        kept += #project.issues
+        eq(project.total, 20)
+    end
+    assert(kept > 0 and kept < 600, kept)
+end)
+
+test("a snapshot with no bindings and no ready carries neither section", function()
+    local back = decoded({ worker = summary({}) })
+    eq(back.bindings, nil)
+    eq(back.ready, nil)
+end)
+
 harness.finish()

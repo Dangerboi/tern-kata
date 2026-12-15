@@ -22,7 +22,8 @@
 -- hold (worker.manual, no worker.toml), and when a running worker's binary can no longer be found. A failed read keeps the
 -- last summary.
 -- A look asks the worker question, then the questions of `extras`, one at a time (questions.luau); the last answer arms the next look.
--- The team drive (teamdrive.luau) is the first extra: it has no time limit, so a long drive delays the next look at the worker.
+-- The snapshot question (readyquestion.luau) is the first extra, the team drive (teamdrive.luau) the second: the drive has no time
+-- limit, so a long drive delays the next look at the worker.
 -- Turning it off: create worker.manual beside worker.toml (see docs/guide/worker.md).
 -- This file does not decide the rule, find the config folder or see which worker runs: it asks `tern-kata worker
 -- supervised`, whose answer is worker.SupervisionOn and worker.RunningWorker in internal/worker/supervision.go (the one
@@ -30,6 +31,7 @@
 
 local panecommands = require("./panecommands")
 local questions = require("./questions")
+local readyquestion = require("./readyquestion")
 local reopen = require("./reopen")
 local statepush = require("./statepush")
 local teamdrive = require("./teamdrive")
@@ -77,6 +79,31 @@ local push = statepush.new({
     now_ms = tern.now,
     log = function(text: string) tern.log.warn(text) end,
 })
+-- The Kata sidebar's data: the Binding of each pane folder and the ready Issues of the Projects they name (readyquestion.luau), set
+-- as one change of the push. The question comes before the team drive, which has no time limit.
+local function set_ready(bindings: any?, ready: any?)
+    local set: { [string]: any } = {}
+    local clear: { string } = {}
+    if bindings ~= nil then set.bindings = bindings else table.insert(clear, "bindings") end
+    if ready ~= nil then set.ready = ready else table.insert(clear, "ready") end
+    push:sections(set, clear)
+end
+-- The folder each pane's last `cwd` event named: Tern's pane list can lag a folder change, so the event wins over the list.
+local event_cwd: { [number]: string } = {}
+table.insert(extras, 1, readyquestion.question({
+    panes = function(): { readyquestion.Pane }
+        local ok, panes = pcall(tern.pane.list)
+        local folders: { readyquestion.Pane } = {}
+        if ok then
+            for _, pane in panes do table.insert(folders, { cwd = event_cwd[pane.pane] or pane.cwd }) end
+        end
+        return folders
+    end,
+    json = tern.json,
+    set = set_ready,
+    log = question_log,
+    warn = function(line: string) tern.log.warn(line) end,
+}))
 -- A look has run and told the push what it found, even if that was nothing: the state is known then, with no worker if
 -- none was found.
 local state_known = false
@@ -246,7 +273,9 @@ end
 
 function run(q: questions.Question)
     local command = {look_binary}
-    for _, arg in q.args do table.insert(command, arg) end
+    local args = q.args
+    if q.args_now ~= nil then args = q.args_now() end
+    for _, arg in args do table.insert(command, arg) end
     local ok, err = pcall(function()
         tern.process.run(command, process_options(q.timeout_ms), function(result: ProcessResult)
             if not questions.arrived(chain) then
@@ -416,6 +445,7 @@ function start()
     local binary = find_binary()
     if binary == nil then
         clear_summary()
+        readyquestion.missing(set_ready)
         if not running and not warned_missing then
             warned_missing = true
             tern.log.warn("tern-kata: not installed on the daemon's PATH or in a known folder, so a configured worker cannot be started; looking again every " .. POLL_MS // 1000 .. " s")
@@ -507,12 +537,14 @@ end)
 -- folder or the end of a command are listened to (not `title`, which an agent's spinner sets many times a second), and a
 -- handler stores a context: nothing else runs.
 tern.on("cwd", function(ev: CwdEvent, cx: EffectCx)
+    event_cwd[ev.pane] = ev.path
     push:keep(ev.pane, cx)
 end)
 tern.on("command_finished", function(ev: CommandFinishedEvent, cx: EffectCx)
     push:keep(ev.pane, cx)
 end)
 tern.on("pane_exited", function(ev: PaneExitedEvent)
+    event_cwd[ev.pane] = nil
     push:drop(ev.pane)
 end)
 

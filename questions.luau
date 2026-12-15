@@ -13,6 +13,9 @@ export type Question = {
     name: string,
     -- The arguments after the tern-kata binary.
     args: { string },
+    -- Asked when the question is run (after its `when` held): the arguments of this look, for a question about what changes
+    -- between looks. nil: `args`.
+    args_now: (() -> { string })?,
     -- The longest the process may run, in ms; nil is no limit.
     timeout_ms: number?,
     -- Whether this look runs the question; nil is always.

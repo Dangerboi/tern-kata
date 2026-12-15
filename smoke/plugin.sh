@@ -356,6 +356,71 @@ wait_for focused_cwd_is "$tmp/workspace"
 "$tmp/app/tern-kata" worker stop >/dev/null
 wait_for worker_widget_gone
 ctl widgets set
+# The Kata sidebar (a window mount in Tern's sidebar, drawn by ui-sidebar.luau from the host half's snapshot of each pane folder's
+# Binding and ready Issues): it shows only with side tabs, lists the ready Issues of the focused folder's Project, follows the
+# focus to another folder, says "No Project here" for an unbound one, opens an Issue in the Pane on a click, and drops an Issue that
+# was closed within a host poll. Every toggle and setting it changes is put back before the section ends.
+sidebar_mount="#sidebar .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar']"
+sb_count() { ctl tree "$sidebar_mount" | jq '.count'; }
+sb_gone() { [[ $(sb_count) == 0 ]]; }
+sb_text() { ctl tree "$sidebar_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
+sb_reads() { [[ $(sb_text "$1") == "$2" ]]; }
+sb_has_title() { [[ "|$(sb_text .sb-title)|" == *"|$1|"* ]]; }
+sb_at() { run_in_shell "cd $1"; wait_for focused_cwd_is "$1"; }
+printf 'palette "Toggle Kata sidebar"\nkey Enter\n' >"$tmp/toggle-sidebar.ctl"
+mkdir -p "$tmp/free"
+sb_gone || die "the Kata sidebar showed before it was turned on"
+sb_panes=$(ctl state | jq '.tabs[0].panes')
+# With top tabs the toggle refuses and says why, and nothing is kept.
+ctl tabs horizontal
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar shows only with side tabs"
+sb_gone || die "the Kata sidebar mounted with top tabs"
+! grep -q '"mounts.sidebar"' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "a refused toggle was kept in tern.kv"
+ctl tabs vertical
+wait_for no_toast_up
+kata --workspace "$tmp/workspace" create 'Plugin third Issue' --body 'Plugin third body' --json >"$tmp/third.json"
+third=$(jq -r '.issue.short_id' "$tmp/third.json")
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar lists the ready Issues"
+grep -q '"mounts.sidebar": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the Kata sidebar toggle is not kept in tern.kv"
+# The window learns what the host read from the next host event of a pane (a folder change), as after a plugin reload, so the first
+# folder is a change. A folder bound to the odd Project: its name and its one ready Issue.
+sb_at "$tmp/odd"
+wait_for sb_reads .sb-name "$odd_project"
+wait_for sb_reads .sb-count 1
+# The bound workspace: the Project's name, its ready count and a row for each ready Issue.
+sb_at "$tmp/workspace"
+wait_for sb_reads .sb-name smoke
+wait_for sb_reads .sb-count 3
+sb_has_title 'Plugin first Issue' || die "sidebar rows: $(sb_text .sb-title)"
+sb_has_title 'Plugin second Issue' || die "sidebar rows: $(sb_text .sb-title)"
+sb_has_title 'Plugin third Issue' || die "sidebar rows: $(sb_text .sb-title)"
+# An unbound folder says it has no Project, and lists nothing.
+sb_at "$tmp/free"
+wait_for sb_reads .sb-msg "No Project here"
+sb_reads .sb-title "" || die "an unbound folder lists Issues: $(sb_text .sb-title)"
+sb_at "$tmp/workspace"
+wait_for sb_reads .sb-name smoke
+# A click on a row opens the Issue in the Pane, which takes focus; q puts the window back as it was.
+read -r sb_x sb_y < <(ctl tree "$sidebar_mount .sb-row" | jq -r '.nodes[] | select((.title // "") | endswith("Plugin first Issue")) | .rect | "\(.[0] + 20) \(.[1] + 8)"')
+[[ -n ${sb_x:-} ]] || die "no sidebar row for the first Issue: $(ctl tree "$sidebar_mount .sb-row" | jq -c '[.nodes[].title]')"
+ctl click "$sb_x" "$sb_y"
+ctl plugins expect '"Plugin first body"'
+(( $(ctl state | jq '.tabs[0].panes') == sb_panes + 1 )) || die "the sidebar click opened no kata Pane"
+ctl key q
+expect_panes "$sb_panes"
+wait_for focused_cwd_is "$tmp/workspace"
+# An Issue closed in kata leaves the list within a host poll.
+kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke to see the sidebar drop it.' --evidence 'external:smoke' >/dev/null
+wait_for sb_reads .sb-count 2
+if sb_has_title 'Plugin third Issue'; then die "a closed Issue stayed in the sidebar"; fi
+# Turned off, the sidebar is gone and the choice with it; the tabs go back to the top.
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar is off."
+wait_for sb_gone
+! grep -q '"mounts.sidebar": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the Kata sidebar toggle stayed in tern.kv"
+ctl tabs horizontal
 # A real OSC-8 terminal link exercises route.link, not a plugin-origin cx:open.
 show_issue_link() {
   command="printf '\\033[2J\\033[H\\033]8;;$1\\007Plugin link\\033]8;;\\007\\n'"

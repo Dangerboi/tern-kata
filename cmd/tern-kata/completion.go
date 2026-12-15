@@ -56,6 +56,7 @@ _tern_kata() {
 			;;
 		message) [[ $cur == -* ]] && words="--as --re --daemon" ;;
 		recur) [[ $cur == -* ]] && words="%[2]s --stop --as" ;;
+		snapshot) [[ $cur == -* ]] && words="--json" ;;
 		views)
 			if [[ $COMP_CWORD -eq 2 ]]; then
 				words="%[6]s"
@@ -124,6 +125,7 @@ func fishCompletion() string {
 	line("-l version -d 'print the version and exit'")
 	line("-s h -l help -d 'print the help and exit'")
 	line("-n '__fish_seen_subcommand_from migrate-attachments recur run views completion worker update agent agents team message start stop worktree' -f")
+	line("-n '__fish_seen_subcommand_from snapshot' -l json -d 'print JSON'")
 	line("-n '__fish_seen_subcommand_from agents' -l issue -r -d 'only this Issue'")
 	line("-n '__fish_seen_subcommand_from message' -l re -r -d 'comment the message asks the agent to answer'")
 	line("-n '__fish_seen_subcommand_from message team' -l daemon -r -d 'the daemon the agent or team runs on'")

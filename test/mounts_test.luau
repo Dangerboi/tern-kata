@@ -238,4 +238,40 @@ test("a mount's closed hook drops it from the controller, so the next refresh mo
     eq(f.calls[#f.calls], "mount worker statusbar.widget worker")
 end)
 
+-- A mount whose model is the focused folder.
+local function folderMount(): mounts.Def
+    return {
+        id = "side", ui = "sidebar", slot = "sidebar.panel", toggle = "mounts.side", follows_focus = true,
+        model = function(_state: snapshot.Snapshot, _now: number, view: mounts.View): any?
+            return { folder = view.folder }
+        end,
+    }
+end
+
+test("the focused folder reaches the model, and a change of it redraws the mount", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(folderMount())
+    c:toggle("side")
+    eq(f.live.side.folder, nil)
+    c:focus("/a")
+    eq(f.live.side.folder, "/a")
+    eq(f.calls[#f.calls], "update side")
+    local before = #f.calls
+    c:focus("/a")
+    eq(#f.calls, before)
+    c:focus(nil)
+    eq(f.live.side.folder, nil)
+end)
+
+test("a folder set before the mount is on is what it opens with", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(folderMount())
+    c:focus("/b")
+    eq(#f.calls, 0)
+    c:toggle("side")
+    eq(f.live.side.folder, "/b")
+end)
+
 harness.finish()

@@ -720,6 +720,8 @@ func init() {
 		(*Client).ReadTeamKids,
 		func(_ model.LoadTeamKids, err error) model.Msg { return model.TeamKidsLoaded{Err: err} })
 
+	local(readFolderSnapshot)
+
 	daemonCall(
 		(*Client).ResolveComment,
 		func(cmd model.ResolveComment, err error) model.Msg { return model.CommentResolved{Err: err} })

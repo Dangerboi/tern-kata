@@ -10,7 +10,7 @@
 -- drops the url (Tern logs "no plugin claimed the link" and shows nothing), so the push is safe to send to every window. A
 -- version the reader does not know is ignored, whole.
 --
--- A snapshot is a set of sections, each a field of the table (`worker` today). A section is one entry of `SECTIONS`: how it is
+-- A snapshot is a set of sections, each a field of the table (`worker`, `bindings` and `ready`). A section is one entry of `SECTIONS`: how it is
 -- cut to what the push may carry, how a value read back is checked, and how one unit of it is shed when the encoding is over
 -- MAX_BYTES. A new section is a new entry there and a field in `Snapshot`; no existing section or reader changes. A field the
 -- table has no section for is left out, and a section that fails its check is dropped without taking the others.
@@ -30,6 +30,9 @@ M.MAX_BYTES = 32768
 -- Held runs a snapshot carries; the rest are counted in `heldMore`.
 M.MAX_HELD = 40
 M.TITLE_CHARS = 80
+-- Ready Issues a Project lists (the same cut the `snapshot` subcommand makes).
+M.MAX_READY = 20
+M.STATUSES = { ok = true, stale = true, outdated = true, missing = true }
 M.REASON_CHARS = 300
 M.NAME_CHARS = 80
 
@@ -39,7 +42,20 @@ export type Held = workersummary.Held
 export type Worker = {
     executor: string, pid: number, running: number, capacity: number, inUse: number, held: { Held }, heldMore: number?,
 }
-export type Snapshot = { worker: Worker? }
+
+-- What the Kata sidebar and the commands that name the focused folder's Project read (focusproject.luau is the one reader):
+--   `bindings`: the Binding of each pane folder the host asked about (`tern-kata snapshot --json`), by the folder's path as Tern
+--     gives it, and how far to trust them. A folder is bound (`project`), unbound (neither field) or has a Binding that could not be read
+--     (`err`); a folder not in the table has not been asked about yet. `status` is "ok", "stale" (the last read failed and these are the
+--     last good ones, or none), "outdated" (the tern-kata binary has no `snapshot`) or "missing" (no binary).
+--   `ready`: for each Project a bound folder names, by the Project's name, its ready Issues in kata's priority order, at most
+--     MAX_READY of them, `total` counting every ready Issue; `onDaemon` is false for a Project the daemon does not list.
+-- A row's `id` is the Issue's short id: the ref the Pane opens is `<Project>/<id>`.
+export type FolderBinding = { project: string?, err: string? }
+export type Bindings = { folders: { [string]: FolderBinding }, status: string }
+export type ReadyIssue = { id: string, title: string, priority: number? }
+export type ReadyProject = { total: number, issues: { ReadyIssue }, onDaemon: boolean }
+export type Snapshot = { worker: Worker?, bindings: Bindings?, ready: { [string]: ReadyProject }? }
 
 export type Json = { encode: (any) -> string, decode: (string) -> any }
 
@@ -110,9 +126,77 @@ local function shedWorker(value: any): boolean
     return true
 end
 
+local function cutBindings(value: any): any?
+    local bindings = value :: Bindings
+    local folders: { [string]: FolderBinding } = {}
+    for folder, binding in bindings.folders do
+        folders[folder] = {
+            project = binding.project, err = if binding.err ~= nil then widgets.cut(binding.err, M.REASON_CHARS) else nil,
+        }
+    end
+    return { folders = folders, status = bindings.status }
+end
+
+local function cleanBindings(value: any): any?
+    if type(value) ~= "table" or M.STATUSES[value.status] ~= true then return nil end
+    local folders: { [string]: FolderBinding } = {}
+    for folder, binding in list(value.folders) do
+        if type(folder) ~= "string" or type(binding) ~= "table" then continue end
+        local project, err = text(binding.project), text(binding.err)
+        folders[folder] = { project = if project ~= "" then project else nil, err = if err ~= "" then err else nil }
+    end
+    local bindings: Bindings = { folders = folders, status = value.status }
+    return bindings
+end
+
+local function cutReady(value: any): any?
+    local ready: { [string]: ReadyProject } = {}
+    for name, project in value :: { [string]: ReadyProject } do
+        local issues: { ReadyIssue } = {}
+        for index = 1, math.min(#project.issues, M.MAX_READY) do
+            local issue = project.issues[index]
+            table.insert(issues, { id = widgets.cut(issue.id, M.NAME_CHARS), title = widgets.cut(issue.title, M.TITLE_CHARS), priority = issue.priority })
+        end
+        ready[name] = { total = project.total, issues = issues, onDaemon = project.onDaemon }
+    end
+    return ready
+end
+
+local function cleanReady(value: any): any?
+    if type(value) ~= "table" then return nil end
+    local ready: { [string]: ReadyProject } = {}
+    for name, project in value do
+        if type(name) ~= "string" or type(project) ~= "table" then continue end
+        local issues: { ReadyIssue } = {}
+        for _, row in list(project.issues) do
+            if type(row) ~= "table" or type(row.id) ~= "string" or row.id == "" then continue end
+            table.insert(issues, { id = row.id, title = text(row.title), priority = if type(row.priority) == "number" then row.priority else nil })
+        end
+        ready[name] = { total = whole(project.total), issues = issues, onDaemon = project.onDaemon == true }
+    end
+    return ready
+end
+
+-- Drops the last row of the Project with the most rows (the first by name among equals): the lists lose rows evenly, and the
+-- `total` of each still says how many there are.
+local function shedReady(value: any): boolean
+    local ready = value :: { [string]: ReadyProject }
+    local longest: string? = nil
+    for name, project in ready do
+        if #project.issues == 0 then continue end
+        local best = if longest ~= nil then ready[longest] else nil
+        if best == nil or #project.issues > #best.issues or #project.issues == #best.issues and name < (longest :: string) then longest = name end
+    end
+    if longest == nil then return false end
+    table.remove(ready[longest].issues)
+    return true
+end
+
 -- In the order a snapshot's fields are written; the last section sheds first.
 local SECTIONS: { Section } = {
     { name = "worker", cut = cutWorker, clean = cleanWorker, shed = shedWorker },
+    { name = "bindings", cut = cutBindings, clean = cleanBindings, shed = function(_value: any): boolean return false end },
+    { name = "ready", cut = cutReady, clean = cleanReady, shed = shedReady },
 }
 
 -- The snapshot as the push and `tern.kv` carry it: versioned, every section cut, none over MAX_BYTES once encoded as JSON (the

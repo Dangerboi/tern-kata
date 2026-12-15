@@ -30,6 +30,7 @@ export type Env = {
 }
 export type Push = {
     section: (self: Push, name: string, value: any?) -> (),
+    sections: (self: Push, set: { [string]: any }, clear: { string }) -> (),
     keep: (self: Push, pane: number, cx: Cx) -> (),
     drop: (self: Push, pane: number) -> (),
     _env: Env,
@@ -66,10 +67,8 @@ local function send(self: Push, pane: number, cx: Cx)
     end
 end
 
--- Sets one section of the state (nil takes it away) and, when the state that results differs from the last one, writes it to
--- tern.kv and opens its url on every kept context. The first call, even of a nil, makes the state known.
-function Push.section(self: Push, name: string, value: any?)
-    self._parts[name] = value
+-- When the state differs from the last one, writes it to tern.kv and opens its url on every kept context.
+local function commit(self: Push)
     local cut = snapshot.cut(self._parts :: any, self._env.json)
     local text = self._env.json.encode(cut)
     if self._known and text == self._text then return end
@@ -78,6 +77,21 @@ function Push.section(self: Push, name: string, value: any?)
     self._url = snapshot.url(text)
     pcall(self._env.kv_set, snapshot.KV_KEY, cut)
     for pane, cx in self._kept do send(self, pane, cx) end
+end
+
+-- Sets one section of the state (nil takes it away) and sends the state if that changed it. The first call, even of a nil, makes
+-- the state known.
+function Push.section(self: Push, name: string, value: any?)
+    self._parts[name] = value
+    commit(self)
+end
+
+-- Sets and takes away several sections at once, sending the state at most once: sections that belong together (the sidebar's
+-- bindings and ready lists) never reach a window apart.
+function Push.sections(self: Push, set: { [string]: any }, clear: { string })
+    for _, name in clear do self._parts[name] = nil end
+    for name, value in set do self._parts[name] = value end
+    commit(self)
 end
 
 -- A host event's context for `pane`: kept as the pane's newest, and sent the current state when that pane has not had it lately.

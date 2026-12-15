@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,9 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 	send := func(cmd model.Cmd) model.Msg {
 		gateway.Run(ctx, cmd, results)
 		return <-results
+	}
+	if plan.Subcommand == "snapshot" {
+		return runSnapshot(plan, workspace, send, out)
 	}
 	if plan.Subcommand == "start" {
 		return runStartCommand(plan, workspace, send, out)
@@ -175,4 +179,23 @@ func runRecur(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg,
 		return subcommandError{err}
 	}
 	return say(target.Report())
+}
+
+// runSnapshot is `snapshot --json`: the Bindings of the folders named (the working directory when none is) and the ready Issues
+// of the Projects they name, as one JSON document. A daemon that cannot be read fails the command and prints nothing.
+func runSnapshot(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
+	folders := plan.Operands
+	if len(folders) == 0 {
+		folders = []string{workspace}
+	}
+	read := send(model.ReadFolderSnapshot{Workspace: workspace, Folders: folders}).(model.FolderSnapshotRead)
+	if read.Err != nil {
+		return subcommandError{fmt.Errorf("snapshot: %w", read.Err)}
+	}
+	encoded, err := json.Marshal(read.Snapshot)
+	if err != nil {
+		return subcommandError{err}
+	}
+	_, err = fmt.Fprintln(out, string(encoded))
+	return err
 }

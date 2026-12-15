@@ -12,6 +12,8 @@ local widgets = require("./widgets")
 local attachmentview = require("./attachmentview")
 local promptfile = require("./promptfile")
 local mounts = require("./mounts")
+local sidebarmodel = require("./sidebarmodel")
+local sidebarmount = require("./sidebarmount")
 local snapshot = require("./snapshot")
 local workermount = require("./workermount")
 
@@ -553,22 +555,57 @@ local controller = mounts.new({
     log = function(text: string) tern.log.warn(text) end,
 })
 controller:define(workermount)
+local sidebar = sidebarmount.def(openKata)
+controller:define(sidebar)
 
-local function toggleCommand(def: mounts.Def, title: string, on: string, off: string)
+-- `refuse` is asked when a toggle is turned on and answers a message when the mount cannot show, which then stays off.
+local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?)
     tern.command({
         id = "toggle-" .. def.id,
         title = title,
         run = function(cx)
+            if refuse ~= nil and not controller:enabled(def.id) then
+                local why = refuse(cx)
+                if why ~= nil then
+                    cx:toast("info", why)
+                    return
+                end
+            end
             cx:toast("info", if controller:toggle(def.id) then on else off)
         end,
     })
 end
 toggleCommand(workermount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
+toggleCommand(sidebar, "Toggle Kata sidebar", "The Kata sidebar lists the ready Issues of the focused folder's Project.", "The Kata sidebar is off.",
+    function(cx: WindowCx): string?
+        if sidebarmodel.sideTabs(cx.settings:get("tabs")) then return nil end
+        return "The Kata sidebar shows only with side tabs: turn them on in Settings > Appearance > Tabs."
+    end)
+
+-- The folder of the focused pane is what the Kata sidebar follows. A `cwd` event of the focused pane carries the new folder itself.
+local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
+    if folder == nil then
+        local target = pane or cx.session:focused()
+        local info = if target ~= nil then cx.session:pane(target) else nil
+        folder = if info ~= nil then info.cwd else nil
+    end
+    controller:focus(if folder ~= "" then folder else nil)
+end
+tern.on("focus", function(ev: FocusEvent, cx: WindowCx) syncFocus(cx, ev.pane) end)
+tern.on("cwd", function(ev: CwdEvent, cx: WindowCx)
+    if ev.pane == cx.session:focused() then syncFocus(cx, ev.pane, ev.path) end
+end)
 
 -- Window start, and the load of a plugin reloaded: a reload drops every mount and runs this file again, not window_start.
-tern.on("window_start", function() controller:start() end)
+tern.on("window_start", function(cx: WindowCx)
+    syncFocus(cx)
+    controller:start()
+end)
 tern.timer(1, function(cx)
-    if cx then controller:start() end
+    if cx then
+        syncFocus(cx)
+        controller:start()
+    end
 end)
 
 -- The kata worker widget (workerwidget.luau) is drawn by the host half (host.luau). This half styles its card (workerwidget.css:

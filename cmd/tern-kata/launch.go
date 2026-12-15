@@ -131,7 +131,7 @@ type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
 
-var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "start", "stop", "worktree", "completion"}
+var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "start", "stop", "worktree", "snapshot", "completion"}
 
 var completionShells = []string{"bash", "zsh", "fish"}
 
@@ -179,7 +179,7 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 	case sub == "worker" && arg == "--now":
 		plan.Now = true
 		return true, nil
-	case (sub == "worker" || sub == "views") && arg == "--json":
+	case (sub == "worker" || sub == "views" || sub == "snapshot") && arg == "--json":
 		plan.JSON = true
 		return true, nil
 	case sub == "views" && arg == "--replace":
@@ -208,7 +208,7 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 	case "team":
 		matched, err = parseTableFlag(teamFlags, "team", teamUsage, args, i, plan)
 	}
-	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" || sub == "worktree" {
+	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" || sub == "worktree" || sub == "snapshot" {
 		return matched, err // these write as no actor, or read their own --as
 	}
 	actor, matched, err := parseAs(args, i)
@@ -465,6 +465,8 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return LaunchPlan{}, fmt.Errorf("worker: --json applies to `tern-kata worker status` only")
 	case plan.Subcommand == "worker" && len(operands) >= 1 && plan.Takeover:
 		return LaunchPlan{}, fmt.Errorf("worker: --takeover applies to `tern-kata worker` only")
+	case plan.Subcommand == "snapshot" && !plan.JSON:
+		return LaunchPlan{}, fmt.Errorf("usage: tern-kata snapshot --json [<folder>...]")
 	case plan.Subcommand == "views" && !validViewsForm(operands):
 		return LaunchPlan{}, fmt.Errorf("usage: tern-kata views | tern-kata views show <name> [--json] | tern-kata views add <name> [--base <collection>|project:<name>] [--project <name>] [--status open|closed|all] [--owner <actor>|@me] [--label <label>] [--relationship <kind>] [--search <text>] [--replace] | tern-kata views rm <name>")
 	case plan.Subcommand == "views" && plan.JSON && !(len(operands) > 0 && operands[0] == "show"):
@@ -481,7 +483,7 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return LaunchPlan{}, fmt.Errorf("usage: tern-kata completion bash|zsh|fish")
 	}
 	plan.Actor = resolveActor(plan.fallbackAuthor, lookup)
-	if plan.Subcommand == "worker" || plan.Subcommand == "completion" || plan.Subcommand == "views" || plan.Subcommand == "update" || plan.Subcommand == "migrate-attachments" {
+	if plan.Subcommand == "worker" || plan.Subcommand == "completion" || plan.Subcommand == "views" || plan.Subcommand == "update" || plan.Subcommand == "migrate-attachments" || plan.Subcommand == "snapshot" {
 		plan.Operands = operands
 		return plan, nil
 	}
@@ -608,6 +610,7 @@ Usage:
   tern-kata worker resume <job-uid>
   tern-kata worker abandon <run-uid> [--as <actor>]
   tern-kata worker report --status succeeded|failed|needs-human --summary <text|->
+  tern-kata snapshot --json [<folder>...]
   tern-kata update [--force] [--pause]
   tern-kata agents [--issue <ref>]
   tern-kata team <ref> [--json] [--daemon <name>]
@@ -678,6 +681,13 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 unless --replace saves over it, and a views.toml changed meanwhile
   views rm <name>               delete a saved view without asking; a fixed Collection or an
                                 unknown name is refused
+  snapshot --json [<folder>...] print, as JSON, each folder's Binding (the Project its .kata.toml
+                                names, or that it has none) and the ready Issues of each Project
+                                named: at most 20, in priority order, each with its short id, title
+                                and priority, and the count of all of them. A folder defaults to
+                                the working directory; a Project the daemon does not list says so.
+                                The Kata sidebar and the plugin's host half read it. The keys are
+                                the Go field names (Folders, Projects, ReadyTotal, Ready, ...)
   worker                        run the worker in the foreground: it runs the adapter jobs of the
                                 Projects listed in worker.toml (tern-kata's config folder) through
                                 omp and records each run in kata; --takeover claims the Projects'
