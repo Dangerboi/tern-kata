@@ -764,12 +764,16 @@ done
 # A folder bound to no Project has no ready Issues to list and no Project for a bare id: the bare id toasts, `project#id` still works.
 run_in_shell "cd $tmp/free"
 wait_for focused_cwd_is "$tmp/free"
-wait_for_toast_gone
-ask_issue_actions 'Type an Issue'
-ctl ready
-ctl type "$(jq -n --arg text "$menu_issue" '$text')"
-ctl key Enter
-expect_toast "A bare id needs a folder bound to a Project"
+# Until the host half has read the folder (within a poll) the refusal says it is still reading, which is retried.
+bare_id_without_project() {
+  wait_for_toast_gone
+  ask_issue_actions 'Type an Issue'
+  ctl ready
+  ctl type "$(jq -n --arg text "$menu_issue" '$text')"
+  ctl key Enter
+  wait_for -t 12 tree_has "A bare id needs a folder bound to a Project"
+}
+wait_for -i 1 bare_id_without_project
 menu_gone || die "a bare id with no Project opened a menu"
 ask_issue_actions 'Type an Issue'
 ctl ready
