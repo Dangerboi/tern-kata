@@ -74,13 +74,14 @@ local push = statepush.new({
     now_ms = tern.now,
     log = function(text: string) tern.log.warn(text) end,
 })
--- The Kata sidebar's data: the Binding of each pane folder and the ready Issues of the Projects they name (readyquestion.luau), set
--- as one change of the push. The question comes before the team drive, which has no time limit.
-local function set_ready(bindings: any?, ready: any?)
+-- The Kata sidebar's data: the Binding of each pane folder, the ready Issues of the Projects they name and the kata agents of this
+-- host with their Issue refs (readyquestion.luau), set as one change of the push. The question comes before the team drive, which has no time limit.
+local function set_ready(bindings: any?, ready: any?, agents: any?)
     local set: { [string]: any } = {}
     local clear: { string } = {}
     if bindings ~= nil then set.bindings = bindings else table.insert(clear, "bindings") end
     if ready ~= nil then set.ready = ready else table.insert(clear, "ready") end
+    if agents ~= nil then set.agents = agents else table.insert(clear, "agents") end
     push:sections(set, clear)
 end
 -- The folder each pane's last `cwd` event named: Tern's pane list can lag a folder change, so the event wins over the list.

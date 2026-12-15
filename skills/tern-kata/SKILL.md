@@ -48,7 +48,7 @@ tern-kata team start <ref> [--limit N] [--no-worktrees] [--background|--split|--
 tern-kata team pause <ref> [--json]                  # stop starting children; running ones go on
 tern-kata team resume <ref> [--json]                 # start children again, at once
 tern-kata team drive [--daemon <name>]                # one drive of every team with no Pane: start next children, end, clean up
-tern-kata snapshot --json [<folder>...]                # each folder's Binding and its Project's ready Issues (at most 20, with the total), as JSON; the Kata sidebar reads it
+tern-kata snapshot --json [<folder>...]                # each folder's Binding, its Project's ready Issues (at most 20, with the total) and this host's running agents with their Issue refs, as JSON; the Kata sidebar reads it
 tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json]   # start an agent on an Issue
 tern-kata stop <ref|block> [--hand-off] [--json]     # stop an agent of this host, by Issue or block
 tern-kata worktree remove <ref> [--json]             # remove the Issue's worktree on this host

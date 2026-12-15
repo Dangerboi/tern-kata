@@ -107,6 +107,20 @@ tern.command({id = "first-tab-agent", title = "Launch agent tab for the first ta
 end})
 tern.command({id = "plain-tab", title = "Launch plain tab", run = function(cx) tab(cx, "prompt-12345") end})
 tern.command({id = "gone-tab", title = "Launch gone-starter tab", run = function(cx) tab(cx, "prompt-999999-12345") end})
+local function waitPrompt(): string
+    return tern.getenv("WAIT_AGENT_PROMPT") or ""
+end
+tern.command({id = "start-waiting", title = "Start waiting agent", run = function(cx)
+    cx.agents:start({
+        prompt = "hello", cwd = tern.getenv("WAIT_AGENT_CWD") or "/tmp", how = "tab",
+        command = "sh -c 'printf \"\\033]9;4;4;50\\007\"; sleep 600' # @" .. waitPrompt(),
+    })
+end})
+tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(cx)
+    for _, agent in cx.agents:list() do
+        if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) then cx.agents:stop(agent.pane) end
+    end
+end})
 LUAU
 # A host-half stand-in for tern-kata's own state push: on a folder change it opens the state url of the snapshot in $STATE_PUSH_FILE
 # (the same url tern-kata's host half makes), twice, the second a moment later so it is the last word of a folder change whatever
@@ -124,6 +138,10 @@ tern.on("cwd", function(ev, cx)
 end)
 LUAU
 export STATE_PUSH_FILE="$tmp/state-push.json"
+# A stand-in for a kata agent that waits for the user (the tab-launcher's "Start waiting agent"): the window starts a block whose command
+# names a prompt file and whose program reports a paused progress (OSC 9;4), which Tern reads as waiting_input. The host half names
+# its Issue from agents.json.
+export WAIT_AGENT_CWD="$tmp/workspace" WAIT_AGENT_PROMPT="$XDG_STATE_HOME/tern-kata/agent-prompts/prompt-mf20wait.md"
 ln -s "$(command -v kata)" "$tmp/bin/kata"
 ln -s "$(command -v tern)" "$tmp/bin/tern"
 
@@ -530,6 +548,47 @@ expect_toast "The Kata sidebar is off."
 wait_for sb_gone
 ! grep -q '"mounts.sidebar": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the Kata sidebar toggle stayed in tern.kv"
 ctl tabs horizontal
+# The sidebar's Waiting on you section: a kata agent that waits for the user shows with its Issue ref (named by the host half from
+# agents.json), the first line of what it asks and its age; a click goes to the agent; the row leaves when the agent stops waiting.
+# Everything it changes is put back: the sidebar toggle, the tab orientation, the agent tab and agents.json.
+wait_state="$XDG_STATE_HOME/tern-kata"
+mkdir -p "$wait_state"
+jq -n --arg file "$WAIT_AGENT_PROMPT" '{agents: [{issue_uid: "01H5MK0000000000000000W001", issue_ref: "smoke#wait1", block: "900", started_at: "2026-01-01T00:00:00Z", prompt_file: $file, pane_block: "", background: false, open: true}]}' >"$wait_state/agents.json"
+printf 'palette "Start waiting agent"\nkey Enter\n' >"$tmp/wait-start.ctl"
+printf 'palette "Stop waiting agent"\nkey Enter\n' >"$tmp/wait-stop.ctl"
+wait_tabs() { [[ $(ctl state | jq '.tabs | length') == "$1" ]]; }
+focused_is() { [[ $(ctl state | jq -r '.focused.id') == "$1" ]]; }
+wait_for no_toast_up
+ctl tabs vertical
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar lists the ready Issues"
+sb_reads .sw-ref "" || die "the Waiting on you section showed with no agent waiting: $(sb_text .sw-ref)"
+ctl --file "$tmp/wait-start.ctl"
+wait_for wait_tabs 2
+wait_agent_pane=$(ctl state | jq -r '.focused.id')
+# The host half has named the agent's Issue within a poll; what it asks reads as the stand-in has nothing to say, and it began a moment ago.
+wait_for sb_reads .sw-ref smoke#wait1
+sb_reads .sw-text "Waiting for you" || die "waiting text: $(sb_text .sw-text)"
+sb_reads .sw-age "<1m" || die "waiting age: $(sb_text .sw-age)"
+# A click on the row goes to the agent, from the first tab.
+ctl tab 1
+ctl ready
+focused_is "$wait_agent_pane" && die "the first tab still shows the agent"
+read -r sw_x sw_y < <(ctl tree "$sidebar_mount .sw-row" | jq -r '.nodes[0].rect | "\(.[0] + 20) \(.[1] + 8)"')
+ctl click "$sw_x" "$sw_y"
+wait_for focused_is "$wait_agent_pane"
+# When the agent stops waiting the row leaves and the agent's tab goes with the agent.
+ctl --file "$tmp/wait-stop.ctl"
+wait_for sb_reads .sw-ref ""
+wait_for wait_tabs 1
+rm -f "$wait_state/agents.json"
+wait_for no_toast_up
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar is off."
+wait_for sb_gone
+! grep -q '"mounts.sidebar": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the Kata sidebar toggle stayed in tern.kv after the Waiting on you check"
+ctl tabs horizontal
+wait_for focused_cwd_is "$tmp/workspace"
 # A real OSC-8 terminal link exercises route.link, not a plugin-origin cx:open.
 show_issue_link() {
   command="printf '\\033[2J\\033[H\\033]8;;$1\\007Plugin link\\033]8;;\\007\\n'"
@@ -1256,4 +1315,4 @@ ctl --file "$tmp/attachment-toggle.ctl"
 expect_toast "tern-kata Attachments open floating over the tab."
 open_preview "$attachment_dir/note.md"
 wait_for tree_has "drag the header to keep it"
-printf 'Plugin smoke passed: Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, F9 opening a tab in the focused Pane'"'"'s directory and on a remote host by the palette toggle, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line, the worker widget card settling held runs and opening the Jobs Page through the kata Pane (keyboard included), and the old widget id leaving the bar once\n'
+printf 'Plugin smoke passed: the Kata sidebar'"'"'s Waiting on you section showing a waiting agent with its Issue ref, going to it on a click and dropping it when it stops waiting, Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, F9 opening a tab in the focused Pane'"'"'s directory and on a remote host by the palette toggle, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line, the worker widget card settling held runs and opening the Jobs Page through the kata Pane (keyboard included), and the old widget id leaving the bar once\n'

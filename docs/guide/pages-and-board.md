@@ -23,11 +23,12 @@ In a directory bound to a kata Project, `tern-kata` opens that Project's Issues.
 
 - The head shows the Project the focused pane's folder is bound to and how many Issues are ready; "20 of 37" means the list holds the first 20 in priority order and the Pane has the rest ("and 17 more in the Pane").
 - Each row is a priority dot (urgent to low; an outline for no priority), the Issue's short id and its title, cut to the sidebar's width. A click, or `↑`/`↓` to a row and `Enter`, opens that Issue in the kata Pane of the current tab, launching one when there is none. **Open Kata Pane** at the foot opens the Pane.
+- While a kata agent waits for you, a **Waiting on you** section sits above the head: a row for each waiting agent, the one that began waiting last first, with its Issue ref, how long it has waited ("<1m", "5m", "2h") and the first line of what it asks. A click, or `↑`/`↓` to a row and `Enter`, goes to the agent as **Go to waiting agent** does; the row leaves when the agent stops waiting. The wait counts from when this window saw the agent begin to wait, so an agent already waiting when the window loaded reads "—". Agents not started by kata are left out.
 - The list follows focus: click another pane, or `cd` into another Project's folder, and it shows that Project.
 - A folder with no `.kata.toml` says "No Project here". Right after you `cd` into a folder the sidebar says "reading…" until the session host's next look (about ten seconds); a Binding that cannot be read, a Project the daemon does not have ("Project not on the daemon") and "Nothing ready" each say so.
 - When the session host cannot be read (the kata daemon is down), the last list stays, marked "stale". If the `tern-kata` binary is older than the plugin, the sidebar says "update tern-kata"; run `tern-kata update`.
 
-The data is the session host's, so a window on another machine shows the Projects of the host's folders. The host half asks `tern-kata snapshot --json` for the folders of the panes open on the host once per look, only while a pane has a folder; see [the command](../../skills/tern-kata/SKILL.md).
+The data is the session host's, so a window on another machine shows the Projects of the host's folders. The host half asks `tern-kata snapshot --json` for the folders of the panes open on the host once per look, only while a pane has a folder (the same answer names each kata agent's Issue for **Waiting on you**); see [the command](../../skills/tern-kata/SKILL.md).
 
 ## New kata Issue
 

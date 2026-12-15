@@ -29,10 +29,26 @@ func bindFolders(folders []string) (bindings []model.FolderBinding, projects []s
 	return bindings, projects
 }
 
+// snapshotAgents is the running agents of agents.json that have a prompt file. A file that cannot be read says nothing about the
+// folders, so it leaves the list empty rather than failing the snapshot.
+func (g *Gateway) snapshotAgents() []model.SnapshotAgent {
+	running, err := g.ReadRunningAgents()
+	if err != nil {
+		return nil
+	}
+	var agents []model.SnapshotAgent
+	for _, a := range running {
+		if a.PromptFile != "" {
+			agents = append(agents, model.SnapshotAgent{PromptFile: a.PromptFile, IssueRef: a.IssueRef})
+		}
+	}
+	return agents
+}
+
 // readFolderSnapshot answers model.ReadFolderSnapshot: the Bindings of cmd.Folders, then the ready Issues of the Projects they
 // name from one daemon. A snapshot of folders with no readable Binding is answered without asking a daemon.
 func readFolderSnapshot(g *Gateway, ctx context.Context, cmd model.ReadFolderSnapshot) model.Msg {
-	snap := model.FolderSnapshot{}
+	snap := model.FolderSnapshot{Agents: g.snapshotAgents()}
 	var names []string
 	snap.Folders, names = bindFolders(cmd.Folders)
 	if len(names) == 0 {

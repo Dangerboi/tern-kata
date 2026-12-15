@@ -1,15 +1,17 @@
 --!strict
 
 -- The host half's snapshot question: `tern-kata snapshot --json -- <folders>`, once per look, for the folders of the panes that are
--- open now (the Kata sidebar's data: each folder's Binding and the ready Issues of the Projects they name). It is asked only when a
+-- open now (the Kata sidebar's data: each folder's Binding and the ready Issues of the Projects they name, and the kata agents of this host with their Issue refs, which
+-- `snapshot` reads from agents.json). It is asked only when a
 -- pane has a folder. This file holds no Tern calls, so `luau test/readyquestion_test.luau` tests it outside Tern; host.luau
 -- gives it `tern.pane.list`, `tern.json` and the push.
 --
 -- The folders are read from the pane list at each look: a pane open before the plugin loaded counts, a closed pane's folder is
--- not asked about again, and nothing accumulates. The answer replaces the snapshot's `bindings` and `ready` sections together.
+-- not asked about again, and nothing accumulates. The answer replaces the snapshot's `bindings`, `ready` and `agents` sections together.
 -- When a read fails the last good lists stay, with status "stale"; an older binary (it exits 2 on a `snapshot` it does not know)
 -- says "outdated".
 
+local promptfile = require("./promptfile")
 local questions = require("./questions")
 local snapshot = require("./snapshot")
 
@@ -27,8 +29,8 @@ export type Env = {
     -- The panes of this host (`tern.pane.list`).
     panes: () -> { Pane },
     json: snapshot.Json,
-    -- Sets the snapshot's two sections together; nil takes them away.
-    set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?) -> (),
+    -- Sets the snapshot's three sections together; nil takes them away.
+    set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?) -> (),
     log: questions.Log,
     warn: (line: string) -> (),
 }
@@ -56,8 +58,8 @@ function M.folders(panes: { Pane }): { string }
 end
 
 -- The snapshot of a `snapshot --json` output decoded: nil when it is not one.
-local function read(decoded: any): (snapshot.Bindings?, { [string]: snapshot.ReadyProject }?)
-    if type(decoded) ~= "table" or type(decoded.Folders) ~= "table" then return nil, nil end
+local function read(decoded: any): (snapshot.Bindings?, { [string]: snapshot.ReadyProject }?, { [string]: string }?)
+    if type(decoded) ~= "table" or type(decoded.Folders) ~= "table" then return nil, nil, nil end
     local folders: { [string]: snapshot.FolderBinding } = {}
     for _, row in decoded.Folders do
         if type(row) ~= "table" or type(row.Folder) ~= "string" then continue end
@@ -82,17 +84,27 @@ local function read(decoded: any): (snapshot.Bindings?, { [string]: snapshot.Rea
             }
         end
     end
-    return { folders = folders, status = "ok" }, ready
+    -- Each agent's prompt file, named by its key, to its Issue ref; an agent with no prompt file has no key and is left out.
+    local agents: { [string]: string } = {}
+    if type(decoded.Agents) == "table" then
+        for _, row in decoded.Agents do
+            if type(row) ~= "table" or type(row.IssueRef) ~= "string" or row.IssueRef == "" then continue end
+            local key = promptfile.key(if type(row.PromptFile) == "string" then row.PromptFile else nil)
+            if key ~= nil then agents[key] = row.IssueRef end
+        end
+    end
+    return { folders = folders, status = "ok" }, ready, if next(agents) ~= nil then agents else nil
 end
 
 -- Tells `set` there is no tern-kata to ask: the sidebar says so.
-function M.missing(set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?) -> ())
-    set({ folders = {}, status = "missing" }, nil)
+function M.missing(set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?) -> ())
+    set({ folders = {}, status = "missing" }, nil, nil)
 end
 
 function M.question(env: Env): questions.Question
     local bindings: snapshot.Bindings? = nil
     local ready: { [string]: snapshot.ReadyProject }? = nil
+    local agents: { [string]: string }? = nil
     local look_folders: { string } = {}
 
     local function failed(why: string)
@@ -101,7 +113,7 @@ function M.question(env: Env): questions.Question
         end
         local kept: { [string]: snapshot.FolderBinding } = if bindings ~= nil then bindings.folders else {}
         bindings = { folders = kept, status = "stale" }
-        env.set(bindings, ready)
+        env.set(bindings, ready, agents)
     end
 
     local function handle(result: any)
@@ -110,17 +122,17 @@ function M.question(env: Env): questions.Question
             if questions.failed(env.log, M.NAME, "outdated") then
                 env.warn("tern-kata: the tern-kata binary has no `snapshot` (" .. last_line(result.stderr or "") .. "), so the Kata sidebar cannot list ready Issues: run `tern-kata update`")
             end
-            bindings, ready = { folders = {}, status = "outdated" }, nil
-            return env.set(bindings, ready)
+            bindings, ready, agents = { folders = {}, status = "outdated" }, nil, nil
+            return env.set(bindings, ready, agents)
         end
         if result.status ~= 0 then return failed("status " .. result.status .. ": " .. last_line(result.stderr or "")) end
         local ok, decoded = pcall(env.json.decode, result.stdout)
-        local fresh, lists = nil, nil
-        if ok then fresh, lists = read(decoded) end
+        local fresh, lists, running = nil, nil, nil
+        if ok then fresh, lists, running = read(decoded) end
         if fresh == nil then return failed("unexpected output") end
         questions.succeeded(env.log, M.NAME)
-        bindings, ready = fresh, lists
-        env.set(bindings, ready)
+        bindings, ready, agents = fresh, lists, running
+        env.set(bindings, ready, agents)
     end
 
     return {
@@ -137,9 +149,9 @@ function M.question(env: Env): questions.Question
             look_folders = M.folders(env.panes())
             if #look_folders > 0 then return true end
             if bindings ~= nil or ready ~= nil then
-                bindings, ready = nil, nil
+                bindings, ready, agents = nil, nil, nil
                 questions.succeeded(env.log, M.NAME)
-                env.set(nil, nil)
+                env.set(nil, nil, nil)
             end
             return false
         end,

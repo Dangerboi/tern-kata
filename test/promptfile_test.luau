@@ -40,4 +40,12 @@ test("a file outside the agent-prompts folder, or not named prompt-*.md, is not 
     assert(not promptfile.isPath("/s/agent-prompts/prompt-1-2.md.token"))
 end)
 
+test("key names a prompt file the same whatever its folder or slash", function()
+    assert(promptfile.key("omp @/state/agent-prompts/prompt-12-345.md") == "agent-prompts/prompt-12-345.md")
+    assert(promptfile.key("C:\\state\\agent-prompts\\prompt-12-345.md") == "agent-prompts/prompt-12-345.md")
+    assert(promptfile.key("/s/agent-prompts/prompt-1.md.token") == nil)
+    assert(promptfile.key("omp") == nil)
+    assert(promptfile.key(nil) == nil)
+end)
+
 harness.finish()

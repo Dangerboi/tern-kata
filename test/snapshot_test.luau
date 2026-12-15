@@ -207,6 +207,25 @@ test("a status the reader does not know reads as ok no more: the section is drop
     eq(back.bindings, nil)
 end)
 
+test("the agents section survives the round trip and drops entries that are not text to text", function()
+    local back = decoded({ agents = { ["agent-prompts/prompt-1-abc.md"] = "alpha#a1", ["agent-prompts/prompt-2.md"] = "beta#b2" } })
+    assert(back.agents ~= nil)
+    eq(back.agents["agent-prompts/prompt-1-abc.md"], "alpha#a1")
+    eq(back.agents["agent-prompts/prompt-2.md"], "beta#b2")
+    local read = snapshot.read({ v = 1, agents = { ["agent-prompts/prompt-1.md"] = 7, ["x"] = "", [3] = "a#b", ok = "a#b" } })
+    assert(read ~= nil and read.agents ~= nil)
+    eq(next(read.agents), "ok")
+end)
+
+test("an agent ref is cut to a name's length, and a section of too many agents sheds before the ready lists", function()
+    local cut = snapshot.cut({ agents = { ["agent-prompts/prompt-1.md"] = string.rep("r", 200) } }).agents :: any
+    eq(utf8.len(cut["agent-prompts/prompt-1.md"]), snapshot.NAME_CHARS)
+    local agents: { [string]: string } = {}
+    for n = 1, 2000 do agents[string.format("agent-prompts/prompt-%04d.md", n)] = "project#ref" .. n end
+    local size = #json.encode(snapshot.cut({ agents = agents }, json))
+    assert(size <= snapshot.MAX_BYTES, tostring(size))
+end)
+
 test("a ready list over the byte ceiling sheds rows from the longest list, never the bindings or the worker", function()
     local snap = sidebarSnap(0)
     snap.worker = summary({})

@@ -19,6 +19,14 @@ type FolderSnapshot struct {
 	Folders []FolderBinding
 	// Projects are the Projects the bound folders name, each once, in the order a folder first named them.
 	Projects []ProjectReady
+	// Agents are the kata agents of this host that have not exited, from agents.json, which have a prompt file: the Kata sidebar
+	// joins them to the agents its window lists by that file, to name each one's Issue.
+	Agents []SnapshotAgent
+}
+
+// SnapshotAgent is one agent of FolderSnapshot.Agents: the file it was started with and the ref of its Issue (<project>#<short id>).
+type SnapshotAgent struct {
+	PromptFile, IssueRef string
 }
 
 // FolderBinding is one folder's Binding: the Project's name, Unbound for a folder with no Binding, or Err for a Binding that

@@ -7,6 +7,7 @@ local releases = require("./releases")
 local panecommands = require("./panecommands")
 local waitingtext = require("./waitingtext")
 local waitingagents = require("./waitingagents")
+local waitingmodel = require("./waitingmodel")
 local attachmentview = require("./attachmentview")
 local promptfile = require("./promptfile")
 local mounts = require("./mounts")
@@ -537,6 +538,11 @@ local waitOrder: { [number]: number } = {}
 local waitStamp = 0
 local GO_WAITING_ID = "go-to-waiting-agent"
 
+-- When this window saw each agent begin to wait (os.time), and the agents as the Kata sidebar's Waiting on you section reads them
+-- (`watchWaiting` takes them again on each event). An agent already waiting at load has no time.
+local waitSince: { [number]: number } = {}
+local waitInputs: { waitingmodel.Input } = {}
+
 local function waitingPanes(cx: WindowCx): { number }
     local agents: { waitingagents.Agent } = {}
     for _, agent in cx.agents:list() do
@@ -547,6 +553,33 @@ end
 
 -- The window mounts: the plugin's own UI in Tern's window slots (mounts.luau). Each mount is a Def in a module of its own, defined here;
 -- the host half's state push (snapshot.luau) is what they are drawn from. A command that toggles a mount is `toggleCommand`.
+-- Goes to the agent in `pane`, as Go to waiting agent does: a parked agent is dealt into the current tab first, the agent is opened beside
+-- its kata Pane when it is in the hidden session, its session is shown and it is focused. Tern's `cx.layout:focus` does not say that it
+-- raises the `focus` event, so the agent is opened here by the handler's own path (a no-op for an agent outside the hidden session)
+-- before it is focused.
+local function goToAgent(cx: WindowCx, pane: number)
+    local info = cx.session:pane(pane)
+    if not info then
+        cx:toast("info", "That agent is gone.")
+        return
+    end
+    if info.parked or not info.tab then
+        local ok, err = cx.layout:unpark(pane)
+        if not ok then
+            cx:toast("error", "Cannot bring back the waiting agent", err)
+            return
+        end
+        info = cx.session:pane(pane)
+    end
+    local shown = if info then info.tab else nil
+    if not shown then return end
+    openFocusedAgent(cx, pane, shown)
+    local now = cx.session:pane(pane)
+    local tab = if now then now.tab else nil
+    showSessionOf(cx, tab)
+    cx.layout:focus(pane)
+end
+
 local controller = mounts.new({
     mount = function(id: string, spec: any) tern.ui.mount(id, spec) end,
     update = function(id: string, model: any) tern.ui.update(id, model) end,
@@ -560,7 +593,9 @@ local workerMount = workermount.def(function(cx: WindowCx, act: string, value: s
 controller:define(workerMount)
 -- The sidebar's ＋ opens the quick-create modal, defined below with the commands.
 local openCreate: (cx: WindowCx) -> ()
-local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end)
+local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end, goToAgent, function(): waitingmodel.Watch
+    return { agents = waitInputs, order = waitOrder, since = waitSince }
+end)
 controller:define(sidebar)
 
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
@@ -690,6 +725,22 @@ tern.command({
     run = function(cx) openCreate(cx) end,
 })
 
+-- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
+-- from its transcript (waitingMessage), which only a waiting agent has.
+local function watchWaiting(cx: WindowCx, closed: number?)
+    local inputs: { waitingmodel.Input } = {}
+    for _, agent in cx.agents:list() do
+        if agent.pane == closed then continue end
+        local state = agent.state :: string
+        local message = ""
+        if state == "waiting_input" and isPromptCommand(agent.command) then
+            message = waitingMessage(cx, agent, if type(agent.last_message) == "string" then agent.last_message else "")
+        end
+        table.insert(inputs, { pane = agent.pane, command = agent.command, state = state, message = message })
+    end
+    waitInputs = inputs
+end
+
 -- The host-drawn worker widget this plugin used to offer is gone: its id leaves the bar's `widgets` setting and the mount shows in
 -- its place (workermount.migrate), before the mounts are drawn.
 local function startMounts(cx: WindowCx)
@@ -699,6 +750,7 @@ local function startMounts(cx: WindowCx)
         kv = tern.kv,
     })
     syncFocus(cx)
+    watchWaiting(cx)
     controller:start()
 end
 
@@ -706,6 +758,11 @@ end
 tern.on("window_start", startMounts)
 tern.timer(1, function(cx)
     if cx then startMounts(cx) end
+end)
+tern.on("pane_closed", function(ev, cx)
+    waitSince[ev.pane] = nil
+    watchWaiting(cx, ev.pane)
+    controller:refresh()
 end)
 
 tern.command({
@@ -716,35 +773,17 @@ tern.command({
     end,
 })
 
--- Tern's `cx.layout:focus` does not say that it raises the `focus` event, so the agent is opened here by the handler's own path
--- (a no-op for an agent outside the hidden session) before it is focused. A parked agent is dealt into the current tab first;
--- the agent's session is shown before the focus, as the focus handler's path does, so an agent in another session is reached.
 tern.command({
     id = GO_WAITING_ID,
     title = "Go to waiting agent",
     keys = {"shift+f9"},
     run = function(cx)
         local pane = waitingPanes(cx)[1]
-        local info = if pane then cx.session:pane(pane) else nil
-        if not pane or not info then
+        if not pane then
             cx:toast("info", "No agent is waiting for you.")
             return
         end
-        if info.parked or not info.tab then
-            local ok, err = cx.layout:unpark(pane)
-            if not ok then
-                cx:toast("error", "Cannot bring back the waiting agent", err)
-                return
-            end
-            info = cx.session:pane(pane)
-        end
-        local shown = if info then info.tab else nil
-        if not shown then return end
-        openFocusedAgent(cx, pane, shown)
-        local now = cx.session:pane(pane)
-        local tab = if now then now.tab else nil
-        showSessionOf(cx, tab)
-        cx.layout:focus(pane)
+        goToAgent(cx, pane)
     end,
 })
 
@@ -811,10 +850,14 @@ tern.on("agent_state", function(ev, cx)
         if ev.old ~= "waiting_input" then
             waitStamp += 1
             waitOrder[ev.pane] = waitStamp
+            waitSince[ev.pane] = os.time()
         end
     else
         waitOrder[ev.pane] = nil
+        waitSince[ev.pane] = nil
     end
+    watchWaiting(cx)
+    controller:refresh()
     relayAll(cx, false)
 end)
 

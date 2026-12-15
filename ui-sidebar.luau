@@ -3,8 +3,13 @@
 -- The `[ui.sidebar]` bundle: the Kata sidebar, the ready Issues of the focused folder's Project in Tern's sidebar. It only draws the
 -- model sidebarmodel.luau builds (window.luau mounts it and hands it each new one); a UI bundle has no clock, I/O or window API.
 -- A click on a row, or Enter on a focused one, sends `select-issue` with the Issue's ref; ↑ and ↓ move between rows; the foot button
--- sends `open-pane`; the ＋ in the head, shown for a bound folder, sends `create`. The window half (sidebarmount.luau) turns both into kata Pane acts.
+-- sends `open-pane`; the ＋ in the head, shown for a bound folder, sends `create`. The window half (sidebarmount.luau) turns both into
+-- kata Pane acts. Above the head, while a kata agent waits for you, is the Waiting on you section: a row for each (the Issue's ref, how
+-- long it has waited and the first line of what it asks); a click, or Enter on a focused one, sends `go-waiting` with the agent's pane
+-- id, and the window goes to the agent.
 
+local WAIT = "wait"
+local WAIT_LIST = "wlist"
 local HEAD = "head"
 local NAME = "name"
 local COUNT = "count"
@@ -19,6 +24,11 @@ local FOOT = "foot"
 local rows: { string } = {}
 local refs: { [string]: string } = {}
 local focused = 0
+-- The waiting rows drawn, by key, in order; the pane id each goes to; and the one with focus.
+local waits: { string } = {}
+local panes: { [string]: string } = {}
+local waitFocused = 0
+local waitDrawn = ""
 -- What the rows were last built from, so a model that changes only the head does not rebuild them.
 local drawn = ""
 
@@ -28,6 +38,50 @@ local function signature(model: any): string
         table.insert(parts, table.concat({ row.id, row.title, row.tone, row.ref }, "\31"))
     end
     return table.concat(parts, "\30")
+end
+
+local function waitSignature(model: any): string
+    local parts: { string } = {}
+    for _, item in model.waiting do
+        table.insert(parts, table.concat({ tostring(item.pane), item.ref, item.text, item.age }, "\31"))
+    end
+    return table.concat(parts, "\30")
+end
+
+local function waitRow(ui: any, index: number, item: any)
+    local key = "w" .. index
+    ui.el(key, WAIT_LIST, "button")
+    ui.classes(key, "sw-row")
+    ui.attr(key, "title", item.ref .. ": " .. item.text)
+    ui.bind(key, "click")
+    ui.bind(key, "focus")
+    ui.el(key .. "-top", key, "span")
+    ui.classes(key .. "-top", "sw-top")
+    ui.el(key .. "-ref", key .. "-top", "span")
+    ui.classes(key .. "-ref", "sw-ref")
+    ui.text(key .. "-ref", item.ref)
+    ui.el(key .. "-age", key .. "-top", "span")
+    ui.classes(key .. "-age", "sw-age")
+    ui.text(key .. "-age", item.age)
+    ui.el(key .. "-text", key, "span")
+    ui.classes(key .. "-text", "sw-text")
+    ui.text(key .. "-text", item.text)
+    table.insert(waits, key)
+    panes[key] = tostring(item.pane)
+end
+
+local function drawWaiting(ui: any, model: any)
+    ui.classes(WAIT, if #model.waiting > 0 then "sw on" else "sw")
+    local sig = waitSignature(model)
+    if sig == waitDrawn then return end
+    waitDrawn = sig
+    for _, key in waits do
+        ui.remove(key)
+        panes[key] = nil
+    end
+    waits = {}
+    waitFocused = 0
+    for index, item in model.waiting do waitRow(ui, index, item) end
 end
 
 local function row(ui: any, index: number, item: any)
@@ -51,6 +105,7 @@ local function row(ui: any, index: number, item: any)
 end
 
 local function draw(ui: any, model: any)
+    drawWaiting(ui, model)
     ui.text(NAME, model.title)
     ui.text(COUNT, if model.count ~= nil then model.count else "")
     ui.classes(STALE, if model.stale then "sb-stale on" else "sb-stale")
@@ -77,10 +132,26 @@ local function moveFocus(ui: any, by: number)
     ui.focus(rows[at])
 end
 
+local function moveWaitFocus(ui: any, by: number)
+    if #waits == 0 then return end
+    local at = math.clamp((if waitFocused == 0 then (if by > 0 then 0 else #waits + 1) else waitFocused) + by, 1, #waits)
+    ui.focus(waits[at])
+end
+
 return {
     mount = function(ui: any, model: any)
         ui.el("panel", "", "div")
         ui.classes("panel", "sb")
+        ui.el(WAIT, "panel", "div")
+        ui.classes(WAIT, "sw")
+        ui.el(WAIT .. "-head", WAIT, "div")
+        ui.classes(WAIT .. "-head", "sw-head")
+        ui.text(WAIT .. "-head", "Waiting on you")
+        ui.el(WAIT_LIST, WAIT, "div")
+        ui.attr(WAIT_LIST, "role", "listbox")
+        ui.attr(WAIT_LIST, "aria-label", "Agents waiting on you")
+        ui.shortcut(WAIT_LIST, "down", "wnext")
+        ui.shortcut(WAIT_LIST, "up", "wprev")
         ui.el(HEAD, "panel", "div")
         ui.classes(HEAD, "sb-head")
         ui.el(NAME, HEAD, "span")
@@ -117,7 +188,15 @@ return {
         draw(ui, model)
     end,
     event = function(ui: any, ev: any)
-        if ev.ev == "click" and refs[ev.key] ~= nil then
+        if ev.ev == "click" and panes[ev.key] ~= nil then
+            ui.send("wait", "go-waiting", panes[ev.key])
+        elseif ev.ev == "focus" and panes[ev.key] ~= nil then
+            waitFocused = table.find(waits, ev.key) or 0
+        elseif ev.ev == "shortcut" and ev.value == "wnext" then
+            moveWaitFocus(ui, 1)
+        elseif ev.ev == "shortcut" and ev.value == "wprev" then
+            moveWaitFocus(ui, -1)
+        elseif ev.ev == "click" and refs[ev.key] ~= nil then
             ui.send("row", "select-issue", refs[ev.key])
         elseif ev.ev == "click" and ev.key == CREATE then
             ui.send(CREATE, "create", "")

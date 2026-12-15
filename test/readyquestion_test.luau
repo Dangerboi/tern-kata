@@ -18,7 +18,7 @@ end
 type Fake = {
     q: questions.Question,
     panes: { { cwd: string? } },
-    pushed: { { bindings: snapshot.Bindings?, ready: any } },
+    pushed: { { bindings: snapshot.Bindings?, ready: any, agents: { [string]: string }? } },
     warned: { string },
 }
 
@@ -27,8 +27,8 @@ local function fake(): Fake
     f.q = readyquestion.question({
         panes = function(): { { cwd: string? } } return f.panes end,
         json = json,
-        set = function(bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?)
-            table.insert(f.pushed, { bindings = bindings, ready = ready })
+        set = function(bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?)
+            table.insert(f.pushed, { bindings = bindings, ready = ready, agents = agents })
         end,
         log = questions.newLog(),
         warn = function(line: string) table.insert(f.warned, line) end,
@@ -44,6 +44,8 @@ local GOOD = json.encode(({
     Folders = { { Folder = "/a", Project = "alpha", Unbound = false, Err = "" }, { Folder = "/free", Project = "", Unbound = true, Err = "" },
         { Folder = "/bad", Project = "", Unbound = false, Err = "toml" } },
     Projects = { { Project = "alpha", OnDaemon = true, ReadyTotal = 22, Ready = { { ShortID = "a1", Title = "One", Priority = 1 :: any }, { ShortID = "a2", Title = "Two", Priority = nil :: any } } } },
+    Agents = { { PromptFile = "/state/agent-prompts/prompt-1-abc.md", IssueRef = "alpha#a1" }, { PromptFile = "C:\\state\\agent-prompts\\prompt-xyz.md", IssueRef = "alpha#a2" },
+        { PromptFile = "", IssueRef = "alpha#a3" }, { PromptFile = "/state/notes.md", IssueRef = "alpha#a4" } },
 }) :: any)
 
 local function ask(f: Fake): boolean
@@ -90,6 +92,39 @@ test("the answer becomes the bindings and the ready lists", function()
     eq(pushed.ready.alpha.issues[1].priority, 1)
     eq(pushed.ready.alpha.issues[2].priority, nil)
     eq(pushed.ready.alpha.onDaemon, true)
+end)
+
+test("the agents map each prompt file to its Issue ref; an entry with no prompt file is left out", function()
+    local f = fake()
+    f.panes = { { cwd = "/a" } }
+    ask(f)
+    f.q.on_answer(result(0, GOOD))
+    local agents = f.pushed[1].agents :: { [string]: string }
+    eq(agents["agent-prompts/prompt-1-abc.md"], "alpha#a1")
+    eq(agents["agent-prompts/prompt-xyz.md"], "alpha#a2")
+    local n = 0
+    for _ in agents do n += 1 end
+    eq(n, 2)
+end)
+
+test("an answer with no Agents field has no agents", function()
+    local f = fake()
+    f.panes = { { cwd = "/a" } }
+    ask(f)
+    f.q.on_answer(result(0, json.encode(({ Folders = { { Folder = "/a", Project = "", Unbound = true, Err = "" } }, Projects = {} }) :: any)))
+    eq(f.pushed[1].agents, nil)
+end)
+
+test("a failed read keeps the last agents with the last lists, and no folder forgets them", function()
+    local f = fake()
+    f.panes = { { cwd = "/a" } }
+    ask(f)
+    f.q.on_answer(result(0, GOOD))
+    f.q.on_answer(result(1, "", "daemon down"))
+    eq((f.pushed[2].agents :: { [string]: string })["agent-prompts/prompt-1-abc.md"], "alpha#a1")
+    f.panes = {}
+    ask(f)
+    eq(f.pushed[3].agents, nil)
 end)
 
 test("a failed read keeps the last lists and marks them stale", function()
