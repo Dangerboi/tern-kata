@@ -18,13 +18,14 @@
 -- while it runs; the summary is dropped when no worker runs or, for a worker this load did not start, when the rule does not
 -- hold (worker.manual, no worker.toml), and when a running worker's binary can no longer be found. A failed read keeps the
 -- last summary.
--- At most one question to the binary is out at a time, and every answer arms the next look; see `ask`.
+-- A look asks the worker question, then the questions of `extras`, one at a time (questions.luau); the last answer arms the next look.
 -- Turning it off: create worker.manual beside worker.toml (see docs/guide/worker.md).
 -- This file does not decide the rule, find the config folder or see which worker runs: it asks `tern-kata worker
 -- supervised`, whose answer is worker.SupervisionOn and worker.RunningWorker in internal/worker/supervision.go (the one
 -- place each is held; the Go tests pin them).
 
 local panecommands = require("./panecommands")
+local questions = require("./questions")
 local reopen = require("./reopen")
 local workersummary = require("./workersummary")
 local workerwidget = require("./workerwidget")
@@ -45,21 +46,24 @@ local FIRST_LOOK_MS = 2000
 local WORKER_PREFIX = "tern-kata worker: "
 
 local running = false
+local chain = questions.newChain(POLL_MS)
+-- Failing questions, logged once until the message changes or the question succeeds.
+local question_log = questions.newLog()
+-- The tern-kata binary the look in progress asks.
+local look_binary = ""
+-- Questions a look asks after the worker question, in order; a question is added by inserting a table (name, args,
+-- timeout_ms, when, on_answer, on_fail; see questions.Question) here. timeout_ms nil is no limit.
+local extras: { questions.Question } = {}
 -- worker.toml's text when the worker was last started: a different text on disk means the wait no longer applies.
 local started_text: string? = nil
--- A question (`worker supervised` or `worker status --json`) is out; it is the only one, and its answer arms the next look.
-local out = false
--- What the question asked about changed while it was out (the worker ended): its answer is dropped and the next look comes at once.
-local stale = false
--- A look was asked for while the question was out: the answer's next look comes at once instead of after POLL_MS.
-local again = false
 local warned_missing = false
 local warned_status = false
-local warned_summary = false
 local last_summary: workersummary.Summary? = nil
 -- The encoded summary the worker widget last showed.
 local shown_text = ""
 local ASK_LIMIT_MS = 10000
+local STATUS = "status"
+local SUPERVISED = "supervised"
 -- `worker supervised` exits with HELD, printing one line that names the worker, when the rule holds and a worker this
 -- load did not start already runs. The line is logged once per worker: a reload (a file saved in a checkout linked with
 -- `tern plugin link`, `tern plugin reload`) runs this file again, so the last line logged is kept in tern.kv, which outlives the load.
@@ -200,57 +204,48 @@ end
 
 local function clear_summary()
     last_summary = nil
-    warned_summary = false
+    questions.succeeded(question_log, STATUS)
     show_worker()
 end
 
--- The delay after which the next look comes: at once when one was asked for meanwhile, else `soon` or POLL_MS.
-local function next_look(soon_ms: number?)
-    local asked = again
-    again = false
-    arm(if asked then 1 else soon_ms or POLL_MS)
+-- Runs `q`, which the chain has marked out. Whatever happens to it, the chain moves on: the next question of the look, or
+-- when the look is over the next look (the only place a look is re-armed). An answer that raises is logged; a question
+-- that cannot start gets its error text in `on_fail`. A stale answer (drop_answer was called while it was out) is dropped
+-- with the rest of the look and the next look comes at once.
+local run
+
+local function advance(delay: number?)
+    local step = questions.advance(chain, delay)
+    if step.next ~= nil then return run(step.next) end
+    arm(step.delay_ms)
 end
 
--- Runs one question and, whatever happens to it, arms the next look (the only place a question's chain is re-armed): an
--- answer that raises is logged, and a question that cannot start is returned as its error text. `on_answer` returns the delay
--- of the next look when it is not POLL_MS. A stale answer (drop_answer was called while it was out) is dropped and the next
--- look comes at once.
-local function ask(binary: string, args: { string }, on_answer: (ProcessResult) -> number?): string?
-    local command = { binary }
-    for _, arg in args do table.insert(command, arg) end
-    out = true
+function run(q: questions.Question)
+    local command = {look_binary}
+    for _, arg in q.args do table.insert(command, arg) end
     local ok, err = pcall(function()
-        tern.process.run(command, process_options(ASK_LIMIT_MS), function(result: ProcessResult)
-            out = false
-            if stale then
-                stale = false
-                again = false
-                return arm(1)
-            end
-            local answered_ok, delay = pcall(on_answer, result)
+        tern.process.run(command, process_options(q.timeout_ms), function(result: ProcessResult)
+            if not questions.arrived(chain) then return arm(1) end
+            local answered_ok, delay = pcall(q.on_answer, result)
             if not answered_ok then
-                tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(args, " ") .. "`: " .. tostring(delay))
+                tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(q.args, " ") .. "`: " .. tostring(delay))
                 delay = nil
             end
-            -- An answer may ask a follow-up question, which arms the next look itself.
-            if not out then next_look(delay) end
+            advance(delay)
         end)
     end)
-    if ok then return nil end
-    out = false
-    stale = false
-    next_look()
-    return tostring(err)
+    if ok then return end
+    if q.on_fail ~= nil then q.on_fail(tostring(err)) end
+    advance(nil)
 end
 
 local function drop_answer()
-    if out then stale = true end
+    questions.drop(chain)
 end
 
-local function summarize(binary: string)
+local function status_question(): questions.Question
     local function failed(why: string)
-        if not warned_summary then
-            warned_summary = true
+        if questions.failed(question_log, STATUS, why) then
             tern.log.warn("tern-kata: could not read the worker's status for the worker widget (" .. why .. "); keeping the last summary")
         end
     end
@@ -262,24 +257,27 @@ local function summarize(binary: string)
         failed(why)
         if last_summary ~= nil then store(last_summary) end
     end
-    local err = ask(binary, {"worker", "status", "--json"}, function(result: ProcessResult): number?
-        if result.status ~= 0 or result.timed_out then
-            failed_read(if result.timed_out then "timed out" else "status " .. result.status .. ": " .. last_line(result.stderr))
+    return {
+        name = STATUS,
+        args = {"worker", "status", "--json"},
+        timeout_ms = ASK_LIMIT_MS,
+        on_fail = failed_read,
+        on_answer = function(result: ProcessResult): number?
+            if result.status ~= 0 or result.timed_out then
+                failed_read(if result.timed_out then "timed out" else "status " .. result.status .. ": " .. last_line(result.stderr))
+                return nil
+            end
+            local decoded, status = pcall(tern.json.decode, result.stdout)
+            local summary = decoded and workersummary.of(status) or nil
+            if summary == nil then
+                failed_read("unexpected output")
+                return nil
+            end
+            questions.succeeded(question_log, STATUS)
+            store(summary)
             return nil
-        end
-        local decoded, status = pcall(tern.json.decode, result.stdout)
-        local summary = decoded and workersummary.of(status) or nil
-        if summary == nil then
-            failed_read("unexpected output")
-            return nil
-        end
-        warned_summary = false
-        store(summary)
-        return nil
-    end)
-    if err ~= nil then
-        failed_read(err)
-    end
+        end,
+    }
 end
 
 -- Starts the worker if the backoff allows; returns the delay of the next look. config is worker.toml's text, which `worker
@@ -355,7 +353,7 @@ local function answered(binary: string, result: ProcessResult): number?
             end
         end
         reset_backoff()
-        summarize(binary)
+        questions.insert_next(chain, status_question())
         return nil
     end
     if result.status ~= 0 then
@@ -381,8 +379,8 @@ local function answered(binary: string, result: ProcessResult): number?
 end
 
 function start()
-    if out then
-        again = true
+    if chain.out then
+        chain.again = true
         return
     end
     local binary = find_binary()
@@ -394,14 +392,28 @@ function start()
         end
         return arm(POLL_MS)
     end
-    if running then return summarize(binary) end
-    warned_missing = false
-    local err = ask(binary, {"worker", "supervised"}, function(result: ProcessResult): number?
-        return answered(binary, result)
-    end)
-    if err ~= nil then
-        tern.log.warn("tern-kata: could not ask whether the worker is supervised: " .. err)
+    local first: questions.Question
+    if running then
+        first = status_question()
+    else
+        warned_missing = false
+        first = {
+            name = SUPERVISED,
+            args = {"worker", "supervised"},
+            timeout_ms = ASK_LIMIT_MS,
+            on_fail = function(why: string)
+                if questions.failed(question_log, SUPERVISED, why) then
+                    tern.log.warn("tern-kata: could not ask whether the worker is supervised: " .. why)
+                end
+            end,
+            on_answer = function(result: ProcessResult): number?
+                return answered(binary, result)
+            end,
+        }
     end
+    look_binary = binary
+    local q = questions.begin(chain, questions.due(first, extras, {running = running}))
+    if q ~= nil then run(q) end
 end
 
 -- Tern reports a `tern.process.run` or `tern.process.spawn` child that ends after the VM that started
