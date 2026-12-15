@@ -102,7 +102,7 @@ func runStop(plan LaunchPlan, workspace string, agents []model.IssueAgent, send 
 	}
 	// The Gateway holds the hand-off for another daemon's agent for a Pane of that daemon to write; a stop that asked for none must
 	// leave nothing held, or that Pane writes a hand-off the caller never wanted.
-	hold := plan.HandOff && verdict.other(agent.AgentEntry)
+	hold := plan.HandOff && verdict.held(agent.AgentEntry)
 	stopped, ok := send(model.StopAgent{Block: agent.Block, HoldHandOff: hold}).(model.AgentStopped)
 	label := model.AgentLabel(agent.AgentEntry)
 	switch {
@@ -117,7 +117,7 @@ func runStop(plan LaunchPlan, workspace string, agents []model.IssueAgent, send 
 	var note string
 	var handErr error
 	if plan.HandOff {
-		handedOff, note, handErr = handOffAfterStop(plan, workspace, agent, hold, send)
+		handedOff, note, handErr = handOffAfterStop(plan, workspace, agent, hold, verdict.bindingOnly, send)
 	}
 	if plan.JSON {
 		line, err := json.Marshal(stoppedJSON{Issue: ref, Block: agent.Block, Stopped: true, HandedOff: handedOff, Note: note})
@@ -151,13 +151,15 @@ func cmpErr(write, handOff error) error {
 
 // handOffAfterStop writes what the Pane writes after X: work.attention and its message, and ready-for-agent swapped for ready-for-human
 // when the Issue holds it. It writes nothing for an Issue that is not open, an entry that does not name the Issue's Project, or an
-// agent of another daemon (the Gateway holds that hand-off for the daemon); note says why. err is a hand-off that was asked for and
-// failed, after the stop went through.
-func handOffAfterStop(plan LaunchPlan, workspace string, agent model.IssueAgent, hold bool, send func(model.Cmd) model.Msg) (handedOff bool, note string, err error) {
+// agent of another daemon (the Gateway holds that hand-off for the daemon), nor for a tagged one when no daemon answered the read
+// of the ref (bindingOnly); note says why. err is a hand-off that was asked for and failed, after the stop went through.
+func handOffAfterStop(plan LaunchPlan, workspace string, agent model.IssueAgent, hold, bindingOnly bool, send func(model.Cmd) model.Msg) (handedOff bool, note string, err error) {
 	failed := func(reason error) error {
 		return fmt.Errorf("the agent was stopped but no hand-off was written: %w", reason)
 	}
 	switch {
+	case hold && bindingOnly:
+		return false, "no daemon answered, so its hand-off is held for the daemon it ran on (" + agent.OnDaemonLine() + ")", nil
 	case hold:
 		return false, "it ran " + agent.OnDaemonLine() + ", which holds its hand-off for that daemon", nil
 	case agent.ProjectID == 0:

@@ -69,7 +69,7 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 	}
 	send := func(cmd model.Cmd) model.Msg {
 		if _, ok := cmd.(model.LoadAgentTarget); ok {
-			return model.AgentTarget{Err: errors.New("the daemon is down"), Unreachable: true}
+			return model.AgentTarget{Issue: model.Issue{UID: "uid-aa11", QualifiedID: "demo#aa11", ProjectID: 3, ProjectName: "demo"}, DaemonUID: "d1"}
 		}
 		load := cmd.(model.LoadTeamKids)
 		if load.ProjectID != 3 || load.ParentUID != "uid-aa11" {

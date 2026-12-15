@@ -83,8 +83,10 @@ type issueRef struct {
 	names func(model.AgentEntry) bool
 	// reached is the uid of the daemon this command reaches (D0), "" when unknown; nil is unknown.
 	reached func() string
-	// mine says every matched entry is D0's: the verdict when no daemon could be asked and the folder's Binding named the Issue.
-	mine bool
+	// bindingOnly says no daemon answered the read, so the folder's Binding alone names the Issue for every matched entry: whose
+	// they are is not known. Verbs that write to the local files (message, team pause and resume) take them as this daemon's; stop
+	// holds the hand-off of a tagged one as it does with the daemon down (held), and the team read prints no children.
+	bindingOnly bool
 }
 
 // daemon is D0's uid, "" when unknown.
@@ -96,15 +98,21 @@ func (r issueRef) daemon() string {
 }
 
 // other says a matched entry runs on another daemon than D0 does. An entry tagged with a daemon while D0's uid is unknown counts as
-// another's (model.OtherDaemon).
+// another's (model.OtherDaemon), except under a Binding-only match, which has no D0 to tell it from.
 func (r issueRef) other(e model.AgentEntry) bool {
-	return !r.mine && e.OnOtherDaemon(r.daemon())
+	return !r.bindingOnly && e.OnOtherDaemon(r.daemon())
+}
+
+// held says stop keeps the hand-off of a matched entry for a daemon instead of writing it now: the entry is another daemon's, or
+// no daemon answered and the entry is tagged with one, which is the case of `stop <block> --hand-off` with the daemon down.
+func (r issueRef) held(e model.AgentEntry) bool {
+	return e.OnOtherDaemon(r.daemon())
 }
 
 // refusal is why a matched entry of another daemon is not reached, as the daemon named name: another daemon, or, when D0 did not say
 // which it is, not knowing yet. daemon is `--daemon`'s value.
 func (r issueRef) refusal(daemon, name string) string {
-	if !r.mine && r.daemon() == "" {
+	if !r.bindingOnly && r.daemon() == "" {
 		return fmt.Sprintf("cannot tell which daemon %s is: it did not answer; try again", cmp.Or(daemon, "this one"))
 	}
 	return model.OtherDaemonRefusal(name)
@@ -125,7 +133,8 @@ func reachedUID(uid string) func() string { return func() string { return uid } 
 //     found: D0's entries match by the Issue's uid, entries of other daemons (whose uids differ) by its qualified ref;
 //     no such Issue (a Project the daemon lacks included): entries of other daemons match by the Binding's Project
 //     (<project>#<short id>), D0's none, and the daemon's words are the refusal when nothing matched;
-//     unreachable: no daemon can be asked, so the folder names it: every entry matches by the Binding's Project and is D0's;
+//     unreachable: no daemon can be asked, so the Binding alone names it: every entry matches by the Binding's Project, and the
+//     verbs treat the match as named by the Binding only (issueRef.bindingOnly);
 //     any other failure is the refusal, as for `start`.
 //   - With no Binding (an unbound folder) and the short id not resolvable on D0, entries match by the short part of their ref:
 //     one Project among them is accepted, several are refused naming them and asking for <project>#<short id>.
@@ -150,7 +159,7 @@ func issueMatcher(workspace, ref string, reached func() string, entries []model.
 		}
 		qualified := binding + "#" + ref
 		if read.Unreachable {
-			return issueRef{names: func(e model.AgentEntry) bool { return e.IssueRef == qualified }, mine: true}, nil
+			return issueRef{names: func(e model.AgentEntry) bool { return e.IssueRef == qualified }, bindingOnly: true}, nil
 		}
 		found := issueRef{reached: d0}
 		found.names = func(e model.AgentEntry) bool { return found.other(e) && e.IssueRef == qualified }

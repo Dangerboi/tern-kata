@@ -105,6 +105,8 @@ type teamJSON struct {
 	Coordinator string
 	Worktree    bool
 	Children    []teamChildJSON
+	// Note is set only when the children are not listed because no daemon answered.
+	Note string `json:",omitempty"`
 }
 
 type teamChildJSON struct {
@@ -114,33 +116,52 @@ type teamChildJSON struct {
 	Branch  string
 }
 
-// readTeam is the team plan.TargetRef names with its rows: the one the read prints and the verbs print after they write. A team of
-// another daemon is refused, for the read, pause and resume.
-func readTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg) (model.Team, []model.TeamRow, error) {
+// teamNeedsDaemon is said in place of the children of a team named by the Binding alone: only the daemon lists them.
+const teamNeedsDaemon = "The children need the daemon, which did not answer."
+
+// teamRead is a team with the rows the read and the verbs print for it; note says why there are none when no daemon answered.
+type teamRead struct {
+	team model.Team
+	rows []model.TeamRow
+	note string
+}
+
+// readTeam is the team plan.TargetRef names with its rows, as the read prints it. A team of another daemon is refused.
+func readTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg) (teamRead, error) {
 	teams, entries, states, err := files()
 	if err != nil {
-		return model.Team{}, nil, subcommandError{err}
+		return teamRead{}, subcommandError{err}
 	}
 	t, verdict, found, err := teamOnRef(teams, plan.TargetRef, plan.ReachedDaemon, workspace, send)
 	if err != nil {
-		return model.Team{}, nil, subcommandError{err}
+		return teamRead{}, subcommandError{err}
 	}
 	if !found {
-		return model.Team{}, nil, subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
+		return teamRead{}, subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
 	}
 	if verdict.other(teamEntry(t)) {
-		return model.Team{}, nil, subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, verdict.refusal(plan.Daemon, t.DaemonName))}
+		return teamRead{}, subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, verdict.refusal(plan.Daemon, t.DaemonName))}
+	}
+	return teamWithRows(t, verdict.bindingOnly, workspace, entries, states, now, send)
+}
+
+// teamWithRows lists the children of t. A team that only the folder's Binding named has no daemon to list them: it prints without
+// them, with the note that they need the daemon.
+func teamWithRows(t model.Team, bindingOnly bool, workspace string, entries []model.AgentEntry, states []model.AgentState, now time.Time, send func(model.Cmd) model.Msg) (teamRead, error) {
+	if bindingOnly {
+		return teamRead{team: t, note: teamNeedsDaemon}, nil
 	}
 	loaded := send(model.LoadTeamKids{Workspace: workspace, ProjectID: t.ProjectID, ParentUID: t.ParentUID}).(model.TeamKidsLoaded)
 	if loaded.Err != nil {
-		return model.Team{}, nil, subcommandError{fmt.Errorf("cannot read the children of %s: %w", t.ParentRef, loaded.Err)}
+		return teamRead{}, subcommandError{fmt.Errorf("cannot read the children of %s: %w", t.ParentRef, loaded.Err)}
 	}
-	return t, model.TeamRows(t, entries, states, loaded.Kids, now), nil
+	return teamRead{team: t, rows: model.TeamRows(t, entries, states, loaded.Kids, now)}, nil
 }
 
-func printTeamJSON(out io.Writer, t model.Team, rows []model.TeamRow) error {
-	team := teamJSON{ParentRef: t.ParentRef, State: string(t.State), Limit: t.Limit, Coordinator: t.CoordinatorAddress, Worktree: t.Worktree, Children: []teamChildJSON{}}
-	for _, r := range rows {
+func printTeamJSON(out io.Writer, read teamRead) error {
+	t := read.team
+	team := teamJSON{ParentRef: t.ParentRef, State: string(t.State), Limit: t.Limit, Coordinator: t.CoordinatorAddress, Worktree: t.Worktree, Children: []teamChildJSON{}, Note: read.note}
+	for _, r := range read.rows {
 		team.Children = append(team.Children, teamChildJSON{Ref: r.Ref, State: r.State, Address: r.Address, Branch: r.Branch})
 	}
 	line, err := json.Marshal(team)
@@ -153,18 +174,22 @@ func printTeamJSON(out io.Writer, t model.Team, rows []model.TeamRow) error {
 
 // runTeam is `team <ref>`: the team's state, limit and coordinator, then a row for each child; read-only.
 func runTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg, out io.Writer) error {
-	t, rows, err := readTeam(plan, workspace, files, now, send)
+	read, err := readTeam(plan, workspace, files, now, send)
 	if err != nil {
 		return err
 	}
-	return printTeam(out, plan.JSON, t, rows)
+	return printTeam(out, plan.JSON, read)
 }
 
-func printTeam(out io.Writer, asJSON bool, t model.Team, rows []model.TeamRow) error {
+func printTeam(out io.Writer, asJSON bool, read teamRead) error {
 	if asJSON {
-		return printTeamJSON(out, t, rows)
+		return printTeamJSON(out, read)
 	}
-	_, err := io.WriteString(out, model.TeamReport(t, rows))
+	report := model.TeamReport(read.team, read.rows)
+	if read.note != "" {
+		report = model.TeamHeader(read.team) + read.note + "\n"
+	}
+	_, err := io.WriteString(out, report)
 	return err
 }
 
@@ -224,7 +249,7 @@ func runTeamStart(plan LaunchPlan, workspace string, files func() ([]model.Team,
 	if started.Err != nil {
 		return subcommandError{errors.New(model.Cannot("start", "a team on "+issue.QualifiedID, started.Err))}
 	}
-	return finishTeamWrite(plan, workspace, started.Sentence(), true, issue.QualifiedID, files, now, send, out)
+	return finishTeamWrite(plan, workspace, started.Sentence(), true, false, issue.UID, files, now, send, out)
 }
 
 // runTeamPause is `team pause` and `team resume`: the team is found in teams.json, refused as the card refuses it, and the verb
@@ -262,27 +287,42 @@ func runTeamPause(plan LaunchPlan, workspace string, files func() ([]model.Team,
 		}
 		return subcommandError{errors.New(text)}
 	}
-	return finishTeamWrite(plan, workspace, set.Sentence(), !paused, t.ParentRef, files, now, send, out)
+	sentence := set.Sentence()
+	if verdict.bindingOnly && !paused {
+		sentence += " " + teamNoDriveNeedsDaemon
+	}
+	return finishTeamWrite(plan, workspace, sentence, !paused, verdict.bindingOnly, t.ParentUID, files, now, send, out)
 }
 
-// finishTeamWrite is what a team write ends with: the drive of no Pane when drive is set (a start and a resume), then what was
-// said and what the drive started, or with --json the team as it stands. A failing drive is the exit status, after the lines of
-// what was written and started: the write itself stays.
-func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, ref string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg, out io.Writer) error {
+// teamNoDriveNeedsDaemon is said after a resume that only the Binding named: no daemon answered, so no child was started now.
+const teamNoDriveNeedsDaemon = "No daemon answered, so no child was started now."
+
+// finishTeamWrite is what a team write ends with: the drive of no Pane when drive is set (a start and a resume; a team that only the
+// Binding named has no daemon to drive with, so none), then what was said and what the drive started, or with --json the team as it
+// stands, found again by its parent's uid and with the verdict the write was made under, never resolved a second time. A failing
+// drive is the exit status, after the lines of what was written and started: the write itself stays.
+func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive, bindingOnly bool, parentUID string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg, out io.Writer) error {
 	var driveErr error
 	var lines []string
-	if drive {
+	if drive && !bindingOnly {
 		var driven model.TeamsDriven
 		driven, driveErr = driveTeamsNow(workspace, time.Time{}, send)
 		lines = driveReport(driven)
 	}
 	if plan.JSON {
-		plan.TargetRef = ref
-		t, rows, err := readTeam(plan, workspace, files, now, send)
+		teams, entries, states, err := files()
+		if err != nil {
+			return subcommandError{err}
+		}
+		i := slices.IndexFunc(teams, func(t model.Team) bool { return t.ParentUID == parentUID })
+		if i < 0 {
+			return subcommandError{errors.New("the team is gone")}
+		}
+		read, err := teamWithRows(teams[i], bindingOnly, workspace, entries, states, now, send)
 		if err != nil {
 			return err
 		}
-		if err := printTeamJSON(out, t, rows); err != nil {
+		if err := printTeamJSON(out, read); err != nil {
 			return err
 		}
 		return driveErr
