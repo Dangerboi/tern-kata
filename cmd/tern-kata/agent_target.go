@@ -112,7 +112,7 @@ func (r issueRef) held(e model.AgentEntry) bool {
 // refusal is why a matched entry of another daemon is not reached, as the daemon named name: another daemon, or, when D0 did not say
 // which it is, not knowing yet. daemon is `--daemon`'s value.
 func (r issueRef) refusal(daemon, name string) string {
-	if !r.bindingOnly && r.daemon() == "" {
+	if r.daemon() == "" {
 		return fmt.Sprintf("cannot tell which daemon %s is: it did not answer; try again", cmp.Or(daemon, "this one"))
 	}
 	return model.OtherDaemonRefusal(name)

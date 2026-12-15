@@ -119,3 +119,53 @@ func TestMessageToAnIssueTheBindingNamesDeliversThenFailsWithTheDaemonDown(t *te
 		t.Errorf("sent %d, err %v, want the local agent written and an error", len(s.sent), err)
 	}
 }
+
+// An untagged agent's hand-off cannot be held with no daemon answering (the Gateway holds only tagged entries), so none is written and
+// the output says the hand-off needs the daemon.
+func TestStopHandOffOfAnUntaggedAgentSaysItNeedsTheDaemonWhenNoneAnswers(t *testing.T) {
+	f := newStopFake()
+	f.hostAgents = agentsOf([]ruleEntry{ruleUntagged})
+	var out bytes.Buffer
+	var reads int
+	plan := stopPlan(t, nil, "aa11", "--hand-off")
+	err := runStop(plan, boundWorkspace(t, "demo"), f.hostAgents, ruleSend(ruleUnreachable.answer(), &reads, f.send), &out)
+	if err == nil || !strings.Contains(err.Error(), "the hand-off needs the daemon") || len(f.sentOf("HandOffAgent")) != 0 || len(f.sentOf("StopAgent")) != 1 {
+		t.Errorf("err %v, sent %+v, want the stop and an error saying the hand-off needs the daemon", err, f.sent)
+	}
+}
+
+// Under a match named by the Binding only, two teams of one Issue on different daemons cannot be told apart: neither is picked.
+func TestTeamVerbsRefuseSeveralTeamsTheBindingNamesAndNameTheirDaemons(t *testing.T) {
+	ws := boundWorkspace(t, "demo")
+	home, away := ruleHere.team(), ruleAway.team()
+	home.DaemonName = "home"
+	files := downTeamFiles(home, away)
+	var wrote, driven int
+	for _, verb := range []string{"", "pause", "resume"} {
+		var out bytes.Buffer
+		plan := LaunchPlan{Subcommand: "team", TeamVerb: verb, TargetRef: "aa11"}
+		var err error
+		if verb == "" {
+			err = runTeam(plan, ws, files, teamNow, downTeamSend(&wrote, &driven), &out)
+		} else {
+			err = runTeamPause(plan, ws, files, teamNow, downTeamSend(&wrote, &driven), &out)
+		}
+		if err == nil || !strings.Contains(err.Error(), "home") || !strings.Contains(err.Error(), "away") || wrote != 0 {
+			t.Errorf("%q: err %v, wrote %d, want a refusal naming both daemons and no write", verb, err, wrote)
+		}
+	}
+}
+
+// A resume that only the Binding named starts no child now, and its --json says so in Note.
+func TestTeamResumeJSONOfATeamTheBindingNamesSaysNoChildWasStarted(t *testing.T) {
+	var wrote, driven int
+	var out bytes.Buffer
+	plan := LaunchPlan{Subcommand: "team", TeamVerb: "resume", TargetRef: "aa11", JSON: true}
+	if err := runTeamPause(plan, boundWorkspace(t, "demo"), downTeamFiles(ruleAway.team()), teamNow, downTeamSend(&wrote, &driven), &out); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Note string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !strings.Contains(got.Note, teamNoDriveNeedsDaemon) {
+		t.Errorf("out %q, err %v, want Note to say no child was started now", out.String(), err)
+	}
+}

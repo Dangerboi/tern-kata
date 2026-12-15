@@ -322,6 +322,9 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive, binding
 		if err != nil {
 			return err
 		}
+		if drive && bindingOnly {
+			read.note += " " + teamNoDriveNeedsDaemon
+		}
 		if err := printTeamJSON(out, read); err != nil {
 			return err
 		}
@@ -348,6 +351,25 @@ func teamOnRef(teams []model.Team, ref string, reached func() string, workspace 
 	match, err := issueMatcher(workspace, ref, reached, entries, send)
 	if err != nil {
 		return model.Team{}, issueRef{}, false, err
+	}
+	if match.bindingOnly {
+		var daemons []string
+		var first model.Team
+		for i, t := range teams {
+			if match.names(entries[i]) {
+				if len(daemons) == 0 {
+					first = t
+				}
+				daemons = append(daemons, model.DaemonLabel(t.DaemonName))
+			}
+		}
+		switch len(daemons) {
+		case 0:
+			return model.Team{}, match, false, nil
+		case 1:
+			return first, match, true, nil
+		}
+		return model.Team{}, match, false, fmt.Errorf("%d teams on %s match, and no daemon answered to say which is meant (teams of: %s); try again when it answers", len(daemons), ref, strings.Join(daemons, ", "))
 	}
 	for _, away := range []bool{false, true} {
 		for i, t := range teams {

@@ -164,6 +164,8 @@ func handOffAfterStop(plan LaunchPlan, workspace string, agent model.IssueAgent,
 		return false, "it ran " + agent.OnDaemonLine() + ", which holds its hand-off for that daemon", nil
 	case agent.ProjectID == 0:
 		return false, "its entry does not name the Issue's Project (it started with an older tern-kata)", nil
+	case bindingOnly:
+		return false, "", failed(errors.New("the hand-off needs the daemon, which did not answer, and an agent started before tern-kata tagged its daemon cannot have it held"))
 	}
 	target, loadErr := loadAgentTarget(workspace, agent.IssueUID, send)
 	if loadErr != nil {
