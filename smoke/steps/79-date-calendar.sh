@@ -7,6 +7,7 @@ ctl key ctrl+d
 if ! expect_tree "[data-id='layer.create-calendar.calendar']" '.count == 1' 2>/dev/null; then
   ctl key meta+d
 fi
+rm -f "$tmp/failure-reason" # the first try may fail; only the next check decides
 expect_tree "[data-id='layer.create-calendar.calendar']" '.count == 1'
 ctl key escape
 expect_tree "[data-id='layer.create-calendar.calendar']" '.count == 0'
@@ -15,6 +16,7 @@ ctl key ctrl+d
 if ! expect_tree "[data-id='layer.create-calendar.calendar']" '.count == 1' 2>/dev/null; then
   ctl key meta+d
 fi
+rm -f "$tmp/failure-reason" # the first try may fail; only the next check decides
 ctl key right
 ctl key enter
 expect_tree "[data-id='layer.create-calendar.calendar']" '.count == 0'

@@ -4,6 +4,10 @@
 # starting while a dozen shards run at once can need longer. They are asked again until wait_limit seconds have passed;
 # a condition that never comes still fails, and every other command runs once.
 wait_limit=${SMOKE_WAIT_LIMIT:-120}
+# The kata client gives each request 5 s by default (KATA_HTTP_TIMEOUT, a Go duration: cmd/kata/client.go envHTTPTimeout). While the
+# shards load the machine a write takes 8 to 15 s, the client cancels it and the daemon rolls it back, so the step fails; every smoke
+# script sources this file, so all its kata calls get room.
+export KATA_HTTP_TIMEOUT=${KATA_HTTP_TIMEOUT:-30s}
 source "$repo/scripts/plugin-info.sh"
 # Microseconds since the epoch; EPOCHREALTIME's radix character follows the locale.
 epoch_us() { printf -v "$1" '%s' "${EPOCHREALTIME//[.,]/}"; }
@@ -42,31 +46,6 @@ pass_env_to_shells() {
 kata_daemon_start() {
   mkdir -p "$tmp/daemon-home"
   HOME="$tmp/daemon-home" kata daemon start "$@"
-}
-# kata: the real kata, except that `kata [global flags] create ...` is retried. A create is one write the daemon answers inside the
-# client's 5 s budget; while the other shards load the machine it sometimes takes 8 to 15 s, and the client gives up (the Issue may
-# or may not be made). Every create carries an idempotency key of its own, so a retry returns the Issue the first try made when the
-# daemon did commit it and makes it otherwise. Other subcommands (`cron job create`, `projects create`, ...) run once, as before.
-kata() {
-  local arg skip= sub= out attempt key
-  for arg in "$@"; do
-    if [[ -n $skip ]]; then skip=; continue; fi
-    case $arg in
-      --workspace | --as | --project | --daemon | --format | --teammate) skip=1 ;;
-      -*) ;;
-      *) sub=$arg; break ;;
-    esac
-  done
-  if [[ $sub != create ]]; then command kata "$@"; return; fi
-  epoch_us key
-  key="smoke-create-$key-$RANDOM$RANDOM"
-  for attempt in 1 2 3 4 5; do
-    if out=$(command kata "$@" --idempotency-key "$key"); then
-      [[ -z $out ]] || printf '%s\n' "$out"
-      return 0
-    fi
-  done
-  return 1
 }
 # wait_for [-t seconds] [-i interval] <command...>: polls (every 0.1 s unless -i gives the seconds) until the command succeeds,
 # for up to wait_limit seconds, and names the command when time runs out. Headless Tern runs plugin timers only on frames, so a

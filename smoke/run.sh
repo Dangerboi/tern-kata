@@ -315,6 +315,7 @@ legend_open() {
   (( hints > 1 )) && return 0
   ctl click "[data-id='dock.hints.keys']" >/dev/null 2>&1 || return 0
   wait_for -i 0.02 legend_unfolded || ctl click "[data-id='dock.hints.keys']" >/dev/null 2>&1
+  rm -f "$tmp/failure-reason" # the miss above is tolerated
   return 0
 }
 legend_unfolded() { ctl tree "[data-id^='dock.hints.grid.']" | jq -e '.count > 1' >/dev/null; }
@@ -376,6 +377,7 @@ stop_live_daemon() {
 
 for step in "${steps[@]}"; do
   current=$(basename "$step")
+  rm -f "$tmp/failure-reason" # a reason a tolerated wait wrote in an earlier step is not this step's
   printf '\nRunning %s\n' "$(basename "$step")"
   case "$step" in
     *.ctl) ctl --file "$step" ;;

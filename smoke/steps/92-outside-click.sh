@@ -51,6 +51,7 @@ ctl key ctrl+d
 if ! expect_tree "$(oc_card create-calendar.calendar)" '.count == 1' 2>/dev/null; then
   ctl key meta+d
 fi
+rm -f "$tmp/failure-reason" # the first try may fail; only the next check decides
 expect_tree "$(oc_card create-calendar.calendar)" '.count == 1'
 oc_press create
 expect_tree "$(oc_card create-calendar.calendar)" '.ok and .count == 0'
@@ -100,4 +101,5 @@ for _ in 1 2; do
   ctl key Escape
   if expect_tree "$(oc_card collections)" '.count == 0' 2>/dev/null; then break; fi
 done
+rm -f "$tmp/failure-reason" # the first try may fail; only the next check decides
 expect_tree "$(oc_card collections)" '.ok and .count == 0'
