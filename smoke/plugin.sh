@@ -441,6 +441,9 @@ wait_for mount_gone
 rm -f "$XDG_CONFIG_HOME/tern-kata/worker.manual"
 mount_idle_again() { push_state; mount_reads idle; }
 wait_for -i 4 mount_idle_again
+# `ctl plugins fixtures` reloads the plugin's host and window halves together and there is no ctl command that reloads the window half
+# alone, so a window half that reloads while the host half keeps running (a remote window attached to a session host) is not run here:
+# the controller tests (test/mounts_test.luau) cover a window that starts from the copy in tern.kv and fills in from the host's next event.
 # A remote-style window has no tern.kv copy until the host's next event: a reload starts the window from the copy in tern.kv, here
 # a snapshot of two running runs put there before it, and the next folder change makes the host send what it knows.
 jq '.["state.snapshot"] = {v: 1, worker: {executor: "seeded", pid: 1, running: 2, capacity: 3, inUse: 2, held: [], heldMore: 0}}' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
@@ -928,6 +931,45 @@ ctl remote loopback loop
 ctl ready
 remote_pane=$(ctl state | jq -r '.focused.id')
 (( remote_pane >= 1 << 44 )) || die "remote Pane id $remote_pane carries no host tag"
+# The window keeps one state per host and draws the focused pane's host: a push reaches the window by the link route with the id of the
+# Pane that carried it (link.pane), and the host list (hosts:list) says which Panes are the window machine's own. This machine's worker
+# runs, so its Pane shows "idle". tern.kv holds a copy of a host with another id ("2 running"); the copy is this machine's own host's,
+# so the remote Pane, whose host list entry is not local, never draws it. The loopback remote's events reach this machine's host half,
+# which names that Pane as its own host's from then on, so a second host's state cannot be made here: the controller tests
+# (test/mounts_test.luau) cover two hosts with ids and pushes without one.
+# Tabs are numbered from 1: the first is this machine's, the second the remote host's.
+remote_tab_focused() { [[ $(ctl state | jq -r '.focused.id') == "$remote_pane" ]]; }
+mount_not_seed() { [[ $(mount_text) != "2 running" ]]; }
+rm -f "$XDG_CONFIG_HOME/tern-kata/worker.manual"
+wait_for no_toast_up
+ctl --file "$tmp/toggle-worker.ctl"
+expect_toast "The worker widget shows in the widget bar"
+ctl tab 1
+wait_for -i 4 mount_idle_now
+jq '.["state.snapshot"] = {v: 1, host: "feedfeedfeedfeed", worker: {executor: "seeded", pid: 1, running: 2, capacity: 3, inUse: 2, held: [], heldMore: 0}}' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
+mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
+ctl plugins fixtures
+ctl tab 2
+wait_for remote_tab_focused
+for _ in 1 2 3 4 5 6; do
+  mount_not_seed || die "the remote Pane drew the tern.kv copy of a host that is not its own"
+  sleep 0.5
+done
+ctl tab 1
+wait_for -i 4 mount_idle_now
+ctl tab 2
+wait_for remote_tab_focused
+mount_not_seed || die "the remote Pane drew the tern.kv copy of a host that is not its own, after this machine's host pushed"
+# Back to the section's start: this machine's worker stopped, the widget off, the remote Pane focused.
+ctl tab 1
+wait_for no_toast_up
+ctl --file "$tmp/toggle-worker.ctl"
+expect_toast "The worker widget is off."
+: >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
+"$tmp/app/tern-kata" worker stop >/dev/null
+wait_for worker_down
+ctl tab 2
+wait_for remote_tab_focused
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
 ctl state >"$tmp/remote-open.json"
