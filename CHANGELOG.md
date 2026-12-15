@@ -29,6 +29,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Tern window
 
 - **Toggle worker widget** (palette) shows tern-kata's own worker widget in the widget bar: the same text and ring as the kata worker widget ("2 running", "1 held" in the warning tone, "idle"), shown while a worker runs on the session host. A click opens its card above it with each held run (its Issue ref, title, job and how long it has been held, and the hold's reason in full in words) and a footer naming the worker's executor and "N running · X of Y slots"; Esc or a click outside closes it. The widget is off by default and the choice is kept across restarts and plugin reloads.
+- Alt with the click that opens a kata link (Ctrl+Alt-click in a terminal, Alt-click in a chat) opens the **Issue actions menu**, headed by the Issue's ref, instead of the Issue: Open in Kata Pane, Comment…, Claim, Close as done…, Copy ref and Copy link. A plain click is unchanged. Claim takes the Issue with no time limit.
 
 ### Changed
 

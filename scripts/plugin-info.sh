@@ -2,7 +2,7 @@
 
 # The plugin folder every release archive carries; `tern plugin install <dir>` installs it. A require("./name") in a plugin file
 # needs name.luau beside it, or the installed plugin would fail to load.
-plugin_files="plugin.toml window.luau host.luau placement.luau releases.luau panecommands.luau reopen.luau waitingtext.luau waitingagents.luau widgets.luau workersummary.luau workerwidget.luau workerhold.luau workercard.luau snapshot.luau mounts.luau statepush.luau workermount.luau ui-worker.luau ui-worker.css attachmentview.luau promptfile.luau questions.luau teamdrive.luau"
+plugin_files="plugin.toml window.luau host.luau placement.luau releases.luau panecommands.luau reopen.luau waitingtext.luau waitingagents.luau widgets.luau workersummary.luau workerwidget.luau workerhold.luau workercard.luau snapshot.luau mounts.luau statepush.luau workermount.luau ui-worker.luau ui-worker.css issuemenu.luau menumount.luau ui-menu.luau ui-menu.css attachmentview.luau promptfile.luau questions.luau teamdrive.luau"
 
 plugin_version() { # plugin_version <path to a plugin.toml>
 	sed -n 's/^version *= *"\(.*\)"/\1/p' "$1"

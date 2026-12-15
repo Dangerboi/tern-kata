@@ -19,6 +19,7 @@ const (
 	PriorityAction        Action = "priority"
 	SetParentAction       Action = "set-parent"
 	TimedAssignAction     Action = "timed-assign"
+	ClaimAction           Action = "claim"
 	AddBlockerAction      Action = "add-blocker"
 	AddRelatedAction      Action = "add-related"
 	AttachFileAction      Action = "attach-file"
@@ -151,6 +152,7 @@ var fieldSpecs = map[Action]fieldSpec{
 	PriorityAction:        {title: "Set priority", label: "Priority", placeholder: "P0 to P4, or - to clear", clean: trimPriority, check: checkPriority, send: sendFieldWrite},
 	SetParentAction:       {title: "Set parent", label: "Parent", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
 	TimedAssignAction:     {title: "Assign for a time", label: "Duration", placeholder: "1h (1m to 24h)", needsValue: true, check: checkAssignmentDuration, send: sendTimedAssignment},
+	ClaimAction:           {title: "Claim", open: openImmediate, send: sendFieldWrite},
 	AddBlockerAction:      {title: "Block an Issue", label: "Blocked Issue", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
 	AddRelatedAction:      {title: "Add related Issue", label: "Issue", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
 	AttachFileAction:      {title: "Attach file", label: "File", placeholder: "File path", needsValue: true, send: sendAttach},

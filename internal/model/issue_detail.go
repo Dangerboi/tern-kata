@@ -25,6 +25,8 @@ type IssueDetail struct {
 	// landedOn is the Issue the last jump landed on; the history ends once the detail shows another one.
 	landedOn           string
 	openRef, openedUID string
+	// then is the Issue menu act (comment, close, claim) waiting for openRef to arrive; see issue_actions.go.
+	then *pendingAct
 	// recurrenceWanted is the Issue whose recurrence `O` waits for: the detail loads even while hidden, and the Recurrence card
 	// opens once the loaded detail has it.
 	recurrenceWanted string
@@ -275,13 +277,16 @@ func (m Model) openByReference(ref string, authority *IssueDetailData) (Model, [
 }
 
 func (m Model) openRequested(ref string) Model {
+	if ref != m.openRef {
+		m.then = nil // a request for another Issue replaces what the last one was to do on arrival
+	}
 	m.openRef = ref
 	return m
 }
 
 func (m Model) openFailed(ref string) Model {
 	if ref == m.openRef {
-		m.openRef = ""
+		m.openRef, m.then = "", nil
 	}
 	return m
 }

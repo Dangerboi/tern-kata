@@ -224,6 +224,8 @@ func undoBoundary(cmd Cmd) (string, bool) {
 		switch cmd.Action {
 		case TimedAssignAction:
 			return "timed assignment cannot be undone", true
+		case ClaimAction:
+			return "claiming an Issue cannot be undone", true
 		case NotifyOnUnblockAction:
 			return "the unblock notice cannot be undone", true
 		}

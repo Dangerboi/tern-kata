@@ -700,11 +700,14 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case ActionMsg:
 		switch msg.Action {
 		case SelectIssueAction:
+			m.then = nil
 			return openIssue(m, msg.Value)
 		case WrapUpSweepAction:
 			return sweepAgents(m)
 		case ShowHeldRunsAction:
 			return showHeldRuns(m)
+		case CommentIssueAction, CloseIssueAction, ClaimIssueAction:
+			return issueActOn(m, msg.Action, msg.Value)
 		case ToggleExpansion:
 			return toggleRow(m, msg.Value)
 		case OpenRow:
@@ -717,7 +720,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 			return m, reloadViews()
 		}
 	case IssueOpened:
-		return m.openByReference(msg.Ref, msg.Selected)
+		m, cmds := m.openByReference(msg.Ref, msg.Selected)
+		return m.runPendingAct(msg, cmds)
 	case IssueOpenFailed:
 		if msg.Ref == m.OpenIssueRef() {
 			m = m.openFailed(msg.Ref)
