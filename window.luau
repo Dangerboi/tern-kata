@@ -19,6 +19,7 @@ local createmount = require("./createmount")
 local focusproject = require("./focusproject")
 local pushqueue = require("./pushqueue")
 local pushread = require("./pushread")
+local panewatch = require("./panewatch")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -167,7 +168,8 @@ type PaneState = {
     launched: boolean,
     -- The pump runs: the plugin is waiting on the Pane to go live.
     pumping: boolean,
-    ticks: number,
+    -- When the current watch of the Pane began (panewatch.luau).
+    watch: panewatch.Watch,
     -- The agent states went to the Pane since its title last said tern-kata.
     relayed: boolean,
     owed: { OwedAction },
@@ -177,7 +179,7 @@ local paneStates: { [number]: PaneState } = {}
 local function paneState(pane: number): PaneState
     local st = paneStates[pane]
     if st then return st end
-    local created: PaneState = {launched = false, pumping = false, ticks = 0, relayed = false, owed = {}}
+    local created: PaneState = {launched = false, pumping = false, watch = panewatch.start(tern.now()), relayed = false, owed = {}}
     paneStates[pane] = created
     return created
 end
@@ -325,13 +327,12 @@ local function exitedRightAway(cx: WindowCx, pane: number, status: number)
     end
 end
 
--- A launched kata Pane is watched until it closes, once every 100 ms for the first 2 s and then once a second. Tern closes the
+-- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
 -- within the first 2 s means the binary is missing or failed at startup, and says so; a later one closes silently.
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
--- live, it has been relayed to, or 10 s are up.
-local FRESH_TICKS = 20
-local RELAY_TRIES = 50
+-- live, it has been relayed to, or 10 s are up. The 2 s and the 10 s are real time (panewatch.luau): a timer fires no sooner than
+-- asked, and Tern may fire it much later, so the looks are not counted.
 
 local function dropOwed(cx: WindowCx, st: PaneState)
     if #st.owed == 0 then return end
@@ -341,11 +342,11 @@ end
 
 local function pump(pane: number)
     local st = paneState(pane)
+    if not st.pumping then st.watch = panewatch.start(tern.now()) end
     st.pumping = true
-    local delay = if not st.launched then 200 elseif st.ticks < FRESH_TICKS then 100 else 1000
-    tern.timer(delay, function(cx)
+    tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), function(cx)
         if not cx or paneStates[pane] ~= st then return end
-        st.ticks += 1
+        local now = tern.now()
         local info = cx.session:pane(pane)
         if not info then
             st.pumping = false
@@ -354,7 +355,7 @@ local function pump(pane: number)
         end
         if st.launched then
             if info.exited ~= nil then
-                if st.ticks <= FRESH_TICKS then exitedRightAway(cx, pane, info.exited) end
+                if panewatch.exitedAtStartup(st.watch, now) then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
@@ -362,7 +363,7 @@ local function pump(pane: number)
         else
             local ready = marked[pane] and live(cx, info)
             if ready then deliver(cx, pane) end
-            if ready or not marked[pane] or st.relayed or st.ticks >= RELAY_TRIES then
+            if ready or not marked[pane] or st.relayed or panewatch.waitedLongEnough(st.watch, now) then
                 st.pumping = false
                 if not ready then dropOwed(cx, st) end
                 return
@@ -886,10 +887,7 @@ tern.on("title", function(ev, cx)
         if ev.title == "tern-kata" then st.relayed = false end
         if st.relayed then return end
         deliver(cx, ev.pane)
-        if not st.relayed and not st.pumping then
-            st.ticks = 0
-            pump(ev.pane)
-        end
+        if not st.relayed and not st.pumping then pump(ev.pane) end
     end
 end)
 
