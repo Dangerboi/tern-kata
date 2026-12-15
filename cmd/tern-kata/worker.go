@@ -350,7 +350,7 @@ func runForeground(ctx context.Context, plan LaunchPlan, env workerEnv, out io.W
 		}
 	}
 	w, err := worker.New(worker.Options{
-		Config: cfg, Dirs: env.Dirs, Kata: worker.NewKata(target.Client), Clock: env.Clock, Actor: plan.Actor,
+		Config: cfg, Dirs: env.Dirs, Kata: worker.NewKata(target.Client, worker.WithTeammate(cfg.Executor)), Clock: env.Clock, Actor: plan.Actor,
 		Takeover: plan.Takeover, Version: env.Version, Supervisor: env.Supervisor, Log: logger,
 	})
 	if err != nil {
