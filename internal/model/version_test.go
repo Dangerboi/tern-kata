@@ -26,10 +26,11 @@ func TestTernTooOldBelowTheMinimum(t *testing.T) {
 		want    bool
 	}{
 		{"0.9.38", true},
-		{"v0.9.38", true},
-		{"0.9.39-rc.1", true},
-		{"0.9.39", false},
-		{"0.9.45", false},
+		{"v0.9.54", true},
+		{"0.9.45", true},
+		{"0.9.55-rc.1", true},
+		{"0.9.55", false},
+		{"0.9.56", false},
 		{"0.10.0", false},
 		{"dev", false},
 		{"", false},

@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -16,9 +17,10 @@ const gitUserNameKey = "git config user.name"
 
 type LaunchPlan struct {
 	IssueRef string
-	// DaemonUID is the instance uid of the daemon `agents`, `message` and `team` reach, which the subcommand reads before it runs;
-	// "" when unknown, which counts as every agent's and team's daemon.
-	DaemonUID string
+	// ReachedDaemon asks the instance uid of the daemon `stop`, `message` and `team` reach, for the refs and targets that no read of
+	// the Issue answers (a short id's read carries it); "" is unknown, which counts as every agent's and team's daemon. It connects
+	// once, when first asked.
+	ReachedDaemon func() string
 	// Daemon is `--daemon NAME` of `message` and `team`: the catalog daemon they reach instead of the default one.
 	Daemon string
 	// Pending is what agents.json keeps for daemons, which `agents` lists per daemon.
@@ -39,12 +41,30 @@ type LaunchPlan struct {
 	// environment before anything reads it. kata tui never sees them.
 	Env        []string
 	Subcommand string
+	// Placements are the placement flags `start` was given; StartPlacement is the one it uses (the background when none), Worktree is
+	// `start --worktree`, and PaneBlock the starter block of a --split start: the caller's TERN_PANE.
+	Placements     []model.AgentPlacement
+	StartPlacement model.AgentPlacement
+	Worktree       bool
+	PaneBlock      string
+	// TeamVerb is `team start`, `team pause` or `team resume`, "" for the read; TeamLimit and NoWorktrees are `team start`'s --limit
+	// (1 to 8, default 2) and --no-worktrees. Its placement is StartPlacement and its starter block PaneBlock, as `start`'s.
+	TeamVerb    string
+	TeamLimit   int
+	NoWorktrees bool
+	limitRaw    string
+	// HandOff is `stop --hand-off`.
+	HandOff bool
 	// TargetRef is the Issue as recur and run take it (what `kata show` takes: a short id, <project>#<short id> or a ULID),
 	// unlike IssueRef; Operands are the arguments after it.
 	TargetRef  string
 	Operands   []string
 	RecurFlags map[string]string
 	Stop       bool
+	// Drive is `team drive`: one headless drive of the teams (see runTeamDrive); TargetRef is empty.
+	Drive bool
+	// HostLoadedAt is when the host half that ran `team drive` was loaded (HostLoadedEnv); zero without it.
+	HostLoadedAt time.Time
 	// Takeover is `worker --takeover`: claim the served Projects' leases even from another live worker.
 	Takeover  bool
 	Now       bool
@@ -115,7 +135,7 @@ type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
 
-var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "completion"}
+var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "start", "stop", "worktree", "snapshot", "completion"}
 
 var completionShells = []string{"bash", "zsh", "fish"}
 
@@ -163,7 +183,7 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 	case sub == "worker" && arg == "--now":
 		plan.Now = true
 		return true, nil
-	case (sub == "worker" || sub == "views") && arg == "--json":
+	case (sub == "worker" || sub == "views" || sub == "snapshot") && arg == "--json":
 		plan.JSON = true
 		return true, nil
 	case sub == "views" && arg == "--replace":
@@ -183,8 +203,16 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 		matched, err = parseTableFlag(agentFlags, "agent", agentUsage, args, i, plan)
 	case "agents":
 		matched, err = parseTableFlag(agentsFlags, "agents", agentsUsage, args, i, plan)
+	case "start":
+		matched, err = parseTableFlag(startFlags, "start", startUsage, args, i, plan)
+	case "stop":
+		matched, err = parseTableFlag(stopFlags, "stop", stopUsage, args, i, plan)
+	case "worktree":
+		matched, err = parseTableFlag(worktreeFlags, "worktree", worktreeUsage, args, i, plan)
+	case "team":
+		matched, err = parseTableFlag(teamFlags, "team", teamUsage, args, i, plan)
 	}
-	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" {
+	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" || sub == "worktree" || sub == "snapshot" {
 		return matched, err // these write as no actor, or read their own --as
 	}
 	actor, matched, err := parseAs(args, i)
@@ -405,9 +433,15 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 	case "agents":
 		return planAgents(args, lookup)
 	case "team":
-		return planTeam(args)
+		return planTeam(args, lookup)
 	case "message":
 		return planMessage(args, lookup)
+	case "start":
+		return planStart(args, lookup)
+	case "stop":
+		return planStop(args, lookup)
+	case "worktree":
+		return planWorktree(args)
 	}
 	plan := LaunchPlan{Subcommand: args[0]}
 	operands, err := scanOperands(args, flagReader(plan.Subcommand, args, &plan))
@@ -435,6 +469,8 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return LaunchPlan{}, fmt.Errorf("worker: --json applies to `tern-kata worker status` only")
 	case plan.Subcommand == "worker" && len(operands) >= 1 && plan.Takeover:
 		return LaunchPlan{}, fmt.Errorf("worker: --takeover applies to `tern-kata worker` only")
+	case plan.Subcommand == "snapshot" && !plan.JSON:
+		return LaunchPlan{}, fmt.Errorf("usage: tern-kata snapshot --json [<folder>...]")
 	case plan.Subcommand == "views" && !validViewsForm(operands):
 		return LaunchPlan{}, fmt.Errorf("usage: tern-kata views | tern-kata views show <name> [--json] | tern-kata views add <name> [--base <collection>|project:<name>] [--project <name>] [--status open|closed|all] [--owner <actor>|@me] [--label <label>] [--relationship <kind>] [--search <text>] [--replace] | tern-kata views rm <name>")
 	case plan.Subcommand == "views" && plan.JSON && !(len(operands) > 0 && operands[0] == "show"):
@@ -451,7 +487,7 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return LaunchPlan{}, fmt.Errorf("usage: tern-kata completion bash|zsh|fish")
 	}
 	plan.Actor = resolveActor(plan.fallbackAuthor, lookup)
-	if plan.Subcommand == "worker" || plan.Subcommand == "completion" || plan.Subcommand == "views" || plan.Subcommand == "update" || plan.Subcommand == "migrate-attachments" {
+	if plan.Subcommand == "worker" || plan.Subcommand == "completion" || plan.Subcommand == "views" || plan.Subcommand == "update" || plan.Subcommand == "migrate-attachments" || plan.Subcommand == "snapshot" {
 		plan.Operands = operands
 		return plan, nil
 	}
@@ -578,10 +614,18 @@ Usage:
   tern-kata worker resume <job-uid>
   tern-kata worker abandon <run-uid> [--as <actor>]
   tern-kata worker report --status succeeded|failed|needs-human --summary <text|->
+  tern-kata snapshot --json [<folder>...]
   tern-kata update [--force] [--pause]
   tern-kata agents [--issue <ref>]
-  tern-kata team <ref> [--daemon <name>]
+  tern-kata team <ref> [--json] [--daemon <name>]
+  tern-kata team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab] [--json] [--daemon <name>] [--as <actor>]
+  tern-kata team pause <ref> [--json] [--daemon <name>]
+  tern-kata team resume <ref> [--json] [--daemon <name>]
+  tern-kata team drive [--daemon <name>]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
+  tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
+  tern-kata stop <ref|block> [--hand-off] [--json] [--as <actor>]
+  tern-kata worktree remove <ref> [--json]
   tern-kata agent {agent}
   tern-kata completion bash|zsh|fish
   tern-kata --version [--json]
@@ -641,6 +685,13 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 unless --replace saves over it, and a views.toml changed meanwhile
   views rm <name>               delete a saved view without asking; a fixed Collection or an
                                 unknown name is refused
+  snapshot --json [<folder>...] print, as JSON, each folder's Binding (the Project its .kata.toml
+                                names, or that it has none) and the ready Issues of each Project
+                                named: at most 20, in priority order, each with its short id, title
+                                and priority, and the count of all of them. A folder defaults to
+                                the working directory; a Project the daemon does not list says so.
+                                The Kata sidebar and the plugin's host half read it. The keys are
+                                the Go field names (Folders, Projects, ReadyTotal, Ready, ...)
   worker                        run the worker in the foreground: it runs the adapter jobs of the
                                 Projects listed in worker.toml (tern-kata's config folder) through
                                 omp and records each run in kata; --takeover claims the Projects'
@@ -717,7 +768,36 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 and Agent address. <ref> takes the forms agents --issue does.
                                 A team started on another daemon is refused: --daemon <name>
                                 reaches the daemon (a catalog name) it runs on.
-                                No team on the Issue: says so, exit status 1
+                                No team on the Issue: says so, exit status 1. --json prints the
+                                team as one object: ParentRef, State, Limit, Coordinator,
+                                Worktree and Children (Ref, State, Address, Branch)
+  team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab]
+                [--json] [--daemon <name>] [--as <actor>]
+                                start a team on the parent Issue: its coordinator, then the
+                                queue of its open children. --limit is how many run at once
+                                (default 2); every child works in its own Issue's worktree
+                                unless --no-worktrees. The coordinator goes in the background
+                                by default; --split splits beside this block (TERN_PANE),
+                                --tab opens a tab. The checkout is the one agent.toml or
+                                worker.toml names, whatever the working folder is. It then
+                                drives the queue once, so the first child starts at once, and
+                                prints what it started (--json: the team, as team <ref>
+                                --json). Refused like the Agent card's c: a closed Issue, a
+                                team already on it, no open child in its Project
+  team pause <ref> [--json] [--daemon <name>]
+  team resume <ref> [--json] [--daemon <name>]
+                                pause the team's queue (children running keep running) or
+                                resume it, which drives once at once. Writing the state it is
+                                already in is no error. Refused for a team that is stopping
+                                or ending, as the card's p is; --json prints the team
+  team drive [--daemon <name>]  one drive of the teams with no Pane: end a team whose
+                                coordinator closed, retire the agents whose block Tern no
+                                longer lists, start the next child of each team its own actor
+                                started (in the checkout agent.toml or worker.toml names). The
+                                plugin's host half runs it every poll, so teams move with no
+                                kata Pane open; prints a line per agent started, nothing when
+                                there is nothing to do, exit status 1 on a failure.
+                                --daemon <name> drives the teams of that daemon instead
   message <address|ref> -m <text> [--re <comment>] [--daemon <name>]
                                 write a message to the agent at that Agent address, or to every
                                 agent that can receive one on that Issue, as the --as actor
@@ -737,6 +817,38 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 open Issues of KATA_REF's Project or the workspace's Project.
                                 Unknown address or ref, or no agent that can receive it, is
                                 refused
+  start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json]
+                                start an interactive agent on that Issue exactly as the Agent
+                                card's S, T and G keys do (Shift with --worktree): the prompt is
+                                written, the Issue worktree made or found, the agent launched through
+                                tern and recorded for tern-kata agents, message and the Panes. The
+                                default placement is the background; --split splits right of the
+                                block in TERN_PANE (refused without it), --tab makes a new tab.
+                                The agent runs in the checkout agent.toml names (else worker.toml's),
+                                whatever the working directory is; --daemon <name> starts it on that
+                                daemon. <ref> takes the forms agents --issue does. The agent's actor is
+                                the one message writes as (--as, else the owner of an agent caller's
+                                address, KATA_AUTHOR ...). Another agent on the
+                                Issue does not refuse the start. A closed Issue, an Issue with no
+                                checkout, an unknown ref or a daemon refusal prints one line and exits 1;
+                                --json prints {Issue, Block, Placement, Worktree, Branch, Address, Note}
+  stop <ref|block> [--hand-off] [--json]
+                                stop an agent of this host as the Agent card's X does: its block
+                                is closed and its entry and prompt file removed. <ref> names the
+                                Issue (it must have exactly one running agent here, else the
+                                blocks are listed), <block> the agent's block, which agents lists.
+                                Unlike X it hands nothing off unless --hand-off is given: then
+                                work.attention and its message are set on an open Issue and
+                                ready-for-agent is swapped for ready-for-human (written as --as,
+                                else as start does). An agent of another host, an exited agent
+                                and an Issue with no agent print one line and exit 1;
+                                --json prints {Issue, Block, Stopped, HandedOff, Note}
+  worktree remove <ref> [--json]
+                                remove the Issue's worktree on this host as the Agent card's
+                                Shift+W does: a tree with changes is never forced, and the
+                                branch goes only once it is merged (the output says when it was
+                                kept). Refused while an agent still runs in the worktree and when
+                                the Issue has none here; --json prints {Issue, Branch, BranchKept}
   agent {agent}
                                 run the command with KATA_AUTHOR set to the actor (replacing
                                 any value; without --as it is left as inherited) and KATA_REF

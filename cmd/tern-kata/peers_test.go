@@ -3,12 +3,24 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
+
+// boundWorkspace is a folder whose .kata.toml binds it to project.
+func boundWorkspace(t *testing.T, project string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte("version = 1\n[project]\nname = \""+project+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
 
 func peerEnv(env map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := env[k]; return v, ok }
@@ -40,9 +52,17 @@ type sender struct {
 	remoteErr error
 	issueErr  error
 	loads     []model.LoadRemoteAgents
+	// target is the Issue a short id names when the daemon answers the read `start` makes; nil is a daemon that is down.
+	target *model.Issue
 }
 
 func (s *sender) send(cmd model.Cmd) model.Msg {
+	if _, ok := cmd.(model.LoadAgentTarget); ok {
+		if s.target != nil {
+			return model.AgentTarget{Issue: *s.target}
+		}
+		return model.AgentTarget{Err: errors.New("the daemon is down"), Unreachable: true}
+	}
 	if l, ok := cmd.(model.LoadRemoteAgents); ok {
 		s.loads = append(s.loads, l)
 		if l.Issue == "" {
@@ -593,7 +613,7 @@ func TestMessageRefusesAnAgentOfAnotherDaemon(t *testing.T) {
 	untagged := omp("demo#cc33", "3", "dana/omp-3")
 	plan := func(address string) LaunchPlan {
 		p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, address, "-m", "hi")
-		p.DaemonUID = "uid-away"
+		p.ReachedDaemon = reaches("uid-away")
 		return p
 	}
 	s := &sender{}
@@ -623,11 +643,11 @@ func TestMessageAndTeamTakeADaemon(t *testing.T) {
 	if plan.Daemon != "home" || plan.TargetRef != "dana/omp-1" || plan.MessageText != "hi" {
 		t.Errorf("message plan %+v", plan)
 	}
-	plan, err := planTeam([]string{"team", "--daemon=home", "demo#aa11"})
+	plan, err := planTeam([]string{"team", "--daemon=home", "demo#aa11"}, peerEnv(nil))
 	if err != nil || plan.Daemon != "home" || plan.TargetRef != "demo#aa11" {
 		t.Errorf("team plan %+v, %v", plan, err)
 	}
-	if _, err := planTeam([]string{"team", "demo#aa11", "--daemon"}); err == nil {
+	if _, err := planTeam([]string{"team", "demo#aa11", "--daemon"}, peerEnv(nil)); err == nil {
 		t.Error("--daemon without a name was accepted")
 	}
 }
@@ -637,7 +657,7 @@ func TestMessageRefusesAnUnnamedDaemonsAgentWithoutAdvisingAFlag(t *testing.T) {
 	away := omp("demo#aa11", "1", "dana/omp-1")
 	away.DaemonUID = "uid-home"
 	p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi")
-	p.DaemonUID = "uid-away"
+	p.ReachedDaemon = reaches("uid-away")
 	var out bytes.Buffer
 	if err := runMessage(p, "/w", running(away), (&sender{}).send, &out); err == nil || !strings.Contains(out.String(), "it runs on another daemon than this one (unnamed)") || strings.Contains(out.String(), "--daemon") {
 		t.Fatalf("err %v, output %q", err, out.String())
@@ -682,8 +702,75 @@ func TestMessageAndTeamSayWhenTheirDaemonDidNotAnswer(t *testing.T) {
 	files := func() ([]model.Team, []model.AgentEntry, []model.AgentState, error) {
 		return []model.Team{team}, nil, nil, nil
 	}
-	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", Daemon: "home"}, "/w", files, teamNow, func(model.Cmd) model.Msg { return nil }, &out)
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", Daemon: "home"}, "/w", files, teamNow, (&sender{}).send, &out)
 	if err == nil || !strings.Contains(err.Error(), "cannot tell which daemon home is: it did not answer; try again") {
 		t.Errorf("team err %v", err)
+	}
+}
+
+// A short id alone names the workspace's Issue: an agent another Project's Issue of the same short id holds is not on it.
+func TestAgentsAndMessageByShortIdLeaveOutAnotherProjectsAgentOnTheSameShortId(t *testing.T) {
+	other := omp("other#aa11", "2", "dana/omp-2")
+	other.IssueUID = "uid-other-aa11"
+	list := running(omp("demo#aa11", "1", "dana/omp-1"), other)
+	var out bytes.Buffer
+	ws := boundWorkspace(t, "demo")
+	if err := runAgents(LaunchPlan{TargetRef: "aa11"}, ws, list, (&sender{}).send, &out); err != nil || strings.Contains(out.String(), "omp-2") || !strings.Contains(out.String(), "omp-1") {
+		t.Errorf("agents aa11: %q, %v", out.String(), err)
+	}
+	s := &sender{}
+	plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")
+	out.Reset()
+	if err := runMessage(plan, ws, list, s.send, &out); err != nil || len(s.sent) != 1 || strings.Contains(out.String(), "omp-2") {
+		t.Errorf("message aa11: %q, %v, sent %+v", out.String(), err, s.sent)
+	}
+}
+
+// downSender is a sender whose daemon is down: every read of it fails, the Issue lookups and the scans alike.
+func downSender() *sender {
+	down := errors.New("the daemon is down")
+	return &sender{remoteErr: down, issueErr: down}
+}
+
+// With the daemon down, a short id still reaches the agents of this host: stop, agents and message match it locally, by the
+// workspace's Binding when the short id is on several Projects; with none that picks one they ask for <project>#<short id>. The
+// agents on other hosts cannot be read then, and agents and message say so (and exit 1) after the local result.
+func TestShortIdVerbsMatchLocallyWithTheDaemonDown(t *testing.T) {
+	other := omp("other#aa11", "2", "dana/omp-2")
+	other.IssueUID = "uid-other-aa11"
+	list := running(omp("demo#aa11", "1", "dana/omp-1"), other)
+	var out bytes.Buffer
+	for _, ws := range []string{boundWorkspace(t, "demo"), "/unbound"} {
+		out.Reset()
+		s := downSender()
+		err := runAgents(LaunchPlan{TargetRef: "aa11"}, ws, list[:1], s.send, &out)
+		var failed subcommandError
+		if !errors.As(err, &failed) || !strings.Contains(err.Error(), "the daemon is down") || !strings.Contains(out.String(), "omp-1") {
+			t.Errorf("agents aa11 in %s: %q, %v, want the local agent and the failed read", ws, out.String(), err)
+		}
+		s = downSender()
+		plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")
+		err = runMessage(plan, ws, list[:1], s.send, &out)
+		if !errors.As(err, &failed) || len(s.sent) != 1 || s.sent[0].UID != "uid-aa11" {
+			t.Errorf("message aa11 in %s: %v, sent %+v, want the local agent messaged and exit 1", ws, err, s.sent)
+		}
+	}
+	// two Projects: the Binding names the Issue; with no Binding the verbs ask and send nothing, an unreadable one is named, and a
+	// Binding of another name matches neither
+	out.Reset()
+	if err := runAgents(LaunchPlan{TargetRef: "aa11"}, boundWorkspace(t, "demo"), list, downSender().send, &out); !strings.Contains(out.String(), "omp-1") || strings.Contains(out.String(), "omp-2") {
+		t.Errorf("agents aa11 on two Projects, bound to demo: %q, %v", out.String(), err)
+	}
+	for ws, want := range map[string]string{"/unbound": "<project>#aa11", brokenWorkspace(t): ".kata.toml"} {
+		out.Reset()
+		err := runAgents(LaunchPlan{TargetRef: "aa11"}, ws, list, downSender().send, &out)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("agents aa11 on two Projects in %s: %q, %v, want %s", ws, out.String(), err, want)
+		}
+		s := downSender()
+		plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")
+		if err := runMessage(plan, ws, list, s.send, &out); err == nil || len(s.sent) != 0 {
+			t.Errorf("message aa11 on two Projects in %s: %v, sent %+v", ws, err, s.sent)
+		}
 	}
 }

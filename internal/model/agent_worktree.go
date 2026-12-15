@@ -144,24 +144,13 @@ func (m Model) AgentCardWorktree() (IssueWorktree, bool) {
 	return w, true
 }
 
-// worktreeReason is why the Issue worktree cannot be removed now, or "" when it can.
+// worktreeReason is why the Issue worktree cannot be removed now, or "" when it can (see WorktreeRemoveRefusal).
 func (m Model) worktreeReason() string {
-	if m.issueByUID(m.AgentCard.IssueUID) == nil {
-		return IssueNotLoadedReason
+	var read IssueWorktree
+	if m.IssueWorktrees.IssueUID == m.AgentCard.IssueUID && m.AgentCard.Open {
+		read = m.IssueWorktrees.Worktree
 	}
-	if m.IssueWorktrees.IssueUID == m.AgentCard.IssueUID && m.AgentCard.Open && m.IssueWorktrees.Worktree.Busy {
-		return WorktreeBusyReason
-	}
-	w, ok := m.AgentCardWorktree()
-	if !ok {
-		return NoWorktreeReason
-	}
-	for _, a := range m.AgentCardRows() {
-		if a.Worktree == w.Path && a.State != AgentExited {
-			return WorktreeRunningReason
-		}
-	}
-	return ""
+	return WorktreeRemoveRefusal(m.issueByUID(m.AgentCard.IssueUID) != nil, read, m.AgentCardRows())
 }
 
 // issueWorkspace is the Binding's workspace for a command on issue: the Pane's own when the Issue is in its Project, else none.
@@ -327,13 +316,19 @@ func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
 		WorktreeSite: WorktreeSite{ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue), WorkBranch: w.Branch}, Path: w.Path}}
 }
 
+// Sentence is what a removal that succeeded says, as the Agent card's Notice and `tern-kata worktree remove` print it.
+func (msg IssueWorktreeRemoved) Sentence() string {
+	if msg.BranchKept {
+		return fmt.Sprintf("Removed worktree %s; branch %s kept: not merged.", msg.Branch, msg.Branch)
+	}
+	return fmt.Sprintf("Removed worktree %s and its branch.", msg.Branch)
+}
+
 func issueWorktreeRemoved(m Model, msg IssueWorktreeRemoved) (Model, []Cmd) {
 	if msg.Err != nil {
 		m = m.fail(Cannot("remove", "worktree "+msg.Branch, msg.Err))
-	} else if msg.BranchKept {
-		m = m.say(fmt.Sprintf("Removed worktree %s; branch %s kept: not merged.", msg.Branch, msg.Branch))
 	} else {
-		m = m.say(fmt.Sprintf("Removed worktree %s and its branch.", msg.Branch))
+		m = m.say(msg.Sentence())
 	}
 	return askIssueWorktreeAfter(m, msg.IssueUID, msg.Branch)
 }

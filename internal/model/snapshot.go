@@ -244,6 +244,9 @@ func snapshotLoaded(m Model, msg SnapshotLoaded) (Model, []Cmd) {
 			m, open = openIssue(m, ref)
 			cmds = append(cmds, open...)
 		}
+		var parked []Cmd
+		m, parked = m.runParkedCreates()
+		cmds = append(cmds, parked...)
 	}
 	if rereadForDay {
 		// The read was in flight at the wake and still dated the day that ended: read again.
@@ -287,7 +290,7 @@ func snapshotFailed(m Model, msg SnapshotFailed) (Model, []Cmd) {
 	if m.Loading {
 		m.Loading = false
 		m.Err = msg.Err
-		return m, nil
+		return quickParkedFailed(m, msg.Err)
 	}
 	return streamLost(m, msg.Err)
 }

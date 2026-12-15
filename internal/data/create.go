@@ -28,8 +28,20 @@ func (c *Client) CreateIssue(ctx context.Context, cmd model.CreateIssueCmd) (mod
 	if err != nil {
 		return model.IssueCreated{}, daemonError(err)
 	}
-	return model.IssueCreated{UID: response.JSON200.Issue.UID}, nil
+	created := model.IssueCreated{UID: response.JSON200.Issue.UID, ShortID: response.JSON200.Issue.ShortID}
+	if cmd.Quick {
+		created.Quick = quickRequest(cmd)
+		if cmd.Claim {
+			// A plain claim, no TTL. The Issue exists whatever the claim says, so its failure travels beside the Issue.
+			_, claimErr := c.ClaimIssueWithResponse(ctx, &g.ClaimIssueRequestOptions{PathParams: &g.ClaimIssuePath{ProjectID: cmd.ProjectID, Ref: created.UID}, Body: &g.ClaimIssueBody{Actor: &cmd.Actor}})
+			created.ClaimErr = daemonError(claimErr)
+		}
+	}
+	return created, nil
 }
+
+// quickRequest is a copy of cmd for the answer of a create-issue act, which carries the request back to the Pane.
+func quickRequest(cmd model.CreateIssueCmd) *model.CreateIssueCmd { return &cmd }
 
 func idempotencyKey(key string) *string {
 	if key == "" {

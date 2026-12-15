@@ -184,9 +184,14 @@ func otherChildRow(uid, ref string, sameProject bool, agent *IssueAgent, remoteH
 	return row
 }
 
+// TeamHeader is the first line of a team's report: its parent, state, limit and coordinator.
+func TeamHeader(t Team) string {
+	return fmt.Sprintf("Team on %s: %s, limit %d, coordinator %s\n", t.ParentRef, t.State, t.Limit, dashIfEmpty(t.CoordinatorAddress))
+}
+
 func TeamReport(t Team, rows []TeamRow) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Team on %s: %s, limit %d, coordinator %s\n", t.ParentRef, t.State, t.Limit, dashIfEmpty(t.CoordinatorAddress))
+	b.WriteString(TeamHeader(t))
 	if len(rows) == 0 {
 		b.WriteString("No children.\n")
 		return b.String()

@@ -3,7 +3,6 @@ package model
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -93,10 +92,19 @@ type AgentEntry struct {
 	// before they were kept, or when the instance read failed at the start: such an entry counts as the current daemon's.
 	DaemonUID  string `json:"daemon_uid,omitempty"`
 	DaemonName string `json:"daemon_name,omitempty"`
+	// MissingSince is when a drive with no Pane first found the agent's block missing from Tern's listing; nil while the block is
+	// listed. The drive retires the entry only once the block has stayed missing for HeadlessRetireAfter, so a listing that lacks
+	// windows (Tern restoring its panes after a restart, a closed keyed window that keeps its sessions) retires nothing.
+	MissingSince *time.Time `json:"missing_since,omitempty"`
 	// Extra holds the fields of the entry this binary does not know, so that rewriting agents.json keeps what a newer Pane wrote (the
 	// daemon tags, before this binary knew them).
 	Extra map[string]json.RawMessage `json:"-"`
 }
+
+// HeadlessRetireAfter is how long a block must stay missing from Tern's listing, and how long the host half must have been loaded
+// (a drive that does not know when it was is no host half's poll and retires nothing), before a drive with no Pane retires the entry
+// of the block or counts it as exited for a Team.
+const HeadlessRetireAfter = time.Minute
 
 // agentEntryRecord is AgentEntry without its JSON methods.
 type agentEntryRecord AgentEntry
@@ -340,12 +348,8 @@ func startAgent(m Model, action Action, placement AgentPlacement, worktree bool)
 	if reason != "" {
 		return m.fail(notice), nil
 	}
-	cmd := StartAgent{Connection: m.Connection, Placement: placement, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
-		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
-	cmd.Worktree = worktree
-	cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
-	cmd.RemoteBranches = RemoteBranchesOn(issue.Metadata, m.HostID)
-	cmd.Workspace = m.issueWorkspace(*issue)
+	cmd := NewStartAgent(*issue, AgentStartAsk{Connection: m.Connection, Placement: placement, Worktree: worktree, Workspace: m.issueWorkspace(*issue),
+		PaneBlock: m.PaneBlock, Actor: m.MessageActor(), HostID: m.HostID})
 	m = m.say(Progress("Starting", "an agent on "+m.RefOf(issue.QualifiedID)))
 	return m, []Cmd{cmd}
 }
@@ -355,16 +359,7 @@ func agentStarted(m Model, msg AgentStarted) Model {
 		return m.fail(Cannot("start", "an agent on "+m.RefOf(msg.IssueRef), msg.Err))
 	}
 	m = m.mapStarted(msg.Entry)
-	_, where := msg.Placement.words()
-	text := fmt.Sprintf("Started an agent on %s in %s", m.RefOf(msg.IssueRef), where)
-	if msg.Entry.Branch != "" {
-		text += ", in worktree " + msg.Entry.Branch
-	}
-	text += "."
-	if msg.Note != "" {
-		return m.say(text + " " + noteSentence(msg.Note))
-	}
-	return m.say(text)
+	return m.say(msg.Sentence(m.RefOf(msg.IssueRef)))
 }
 
 // noteSentence is a note the gateway wrote in lower case, as a sentence: its first letter capital and a period at the end.

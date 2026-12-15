@@ -11,23 +11,32 @@
 -- stderr, but only the last 64 KiB reach the `process_exit` event, whose last line is logged with its end.
 -- While this load's worker runs, or the Supervision rule holds and the poll finds a worker already running, it also asks
 -- `tern-kata worker status --json` and keeps a short summary of it (workersummary.luau).
--- This half draws the kata worker widget (workerwidget.luau is its definition), on the session host, so every window attached
--- to that host shows the session host's worker, a remote one included; the summary stays in memory and the widget is drawn
--- again whenever it changes or goes.
+-- It pushes the host's state to windows (statepush.luau, snapshot.luau): whenever the summary changes it opens a state url on
+-- the context of each pane that had a host event, and writes the same snapshot to tern.kv. The worker widget a window draws
+-- (workercard.luau) reads it, so every window attached to this host shows the session host's worker, a remote one included.
+-- The push is held until the snapshot question has answered or failed once (the first look asks it even with no pane folder), so a
+-- state goes out with its host id whenever the binary can say it; a host whose id cannot be read (no binary, a failed ask, a binary
+-- before ids) sends without one.
+-- A Resume or Abandon on its card is not run here: the window sends it to a kata Pane (window.luau), which asks the worker.
 -- This load's worker is summarized until it exits, even after worker.manual appears, since nothing asks `worker supervised`
 -- while it runs; the summary is dropped when no worker runs or, for a worker this load did not start, when the rule does not
 -- hold (worker.manual, no worker.toml), and when a running worker's binary can no longer be found. A failed read keeps the
 -- last summary.
--- At most one question to the binary is out at a time, and every answer arms the next look; see `ask`.
+-- A look asks the worker question, then the questions of `extras`, one at a time (questions.luau); the last answer arms the next look.
+-- The snapshot question (readyquestion.luau) is the first extra. The team drive (teamdrive.luau) has no time limit and runs in a
+-- side slot of its own beside the chain: at most one drive and one other question are out at once, and a long drive delays no look.
 -- Turning it off: create worker.manual beside worker.toml (see docs/guide/worker.md).
 -- This file does not decide the rule, find the config folder or see which worker runs: it asks `tern-kata worker
 -- supervised`, whose answer is worker.SupervisionOn and worker.RunningWorker in internal/worker/supervision.go (the one
 -- place each is held; the Go tests pin them).
 
 local panecommands = require("./panecommands")
+local questions = require("./questions")
+local readyquestion = require("./readyquestion")
 local reopen = require("./reopen")
+local statepush = require("./statepush")
+local teamdrive = require("./teamdrive")
 local workersummary = require("./workersummary")
-local workerwidget = require("./workerwidget")
 
 local os_name = tern.runtime.os
 local windows = os_name == "windows"
@@ -45,21 +54,66 @@ local FIRST_LOOK_MS = 2000
 local WORKER_PREFIX = "tern-kata worker: "
 
 local running = false
+local chain = questions.newChain(POLL_MS)
+-- Failing questions, logged once until the message changes or the question succeeds.
+local question_log = questions.newLog()
+-- The tern-kata binary the look in progress asks.
+local look_binary = ""
+-- Questions a look asks after the worker question, in order; a question is added by inserting a table (name, args,
+-- timeout_ms, when, on_answer, on_fail; see questions.Question) here. timeout_ms nil is no limit.
+local extras: { questions.Question } = {}
+-- Teams and agent cleanup move with no Pane open: `tern-kata team drive` runs at the end of every look.
+table.insert(extras, teamdrive.question(question_log, function(line: string) tern.log.warn(line) end, os.time()))
 -- worker.toml's text when the worker was last started: a different text on disk means the wait no longer applies.
 local started_text: string? = nil
--- A question (`worker supervised` or `worker status --json`) is out; it is the only one, and its answer arms the next look.
-local out = false
--- What the question asked about changed while it was out (the worker ended): its answer is dropped and the next look comes at once.
-local stale = false
--- A look was asked for while the question was out: the answer's next look comes at once instead of after POLL_MS.
-local again = false
 local warned_missing = false
 local warned_status = false
-local warned_summary = false
 local last_summary: workersummary.Summary? = nil
--- The encoded summary the worker widget last showed.
-local shown_text = ""
+-- The host's state, sent to the windows as the host events bring their contexts (the state push). A section of it is set where
+-- its source answers.
+local push = statepush.new({
+    json = tern.json,
+    kv_set = tern.kv.set,
+    log = function(text: string) tern.log.warn(text) end,
+})
+-- Held until the first answer or failure of the snapshot question (set_ready, below): an answer tells this host's id, a failure
+-- releases the push with none, so a window does not wait on a host that cannot say it.
+push:hold()
+-- The Kata sidebar's data: the Binding of each pane folder, the ready Issues of the Projects they name and the kata agents of this
+-- host with their Issue refs (readyquestion.luau), set as one change of the push. 
+local function set_ready(bindings: any?, ready: any?, agents: any?, host: string?)
+    local set: { [string]: any } = {}
+    local clear: { string } = {}
+    -- The host's id stays once known: it names whose state this is, whether or not a pane has a folder.
+    if host ~= nil then set.host = host end
+    if bindings ~= nil then set.bindings = bindings else table.insert(clear, "bindings") end
+    if ready ~= nil then set.ready = ready else table.insert(clear, "ready") end
+    if agents ~= nil then set.agents = agents else table.insert(clear, "agents") end
+    push:sections(set, clear)
+    push:release()
+end
+-- The folder each pane's last `cwd` event named: Tern's pane list can lag a folder change, so the event wins over the list.
+local event_cwd: { [number]: string } = {}
+table.insert(extras, 1, readyquestion.question({
+    panes = function(): { readyquestion.Pane }
+        local ok, panes = pcall(tern.pane.list)
+        local folders: { readyquestion.Pane } = {}
+        if ok then
+            for _, pane in panes do table.insert(folders, { cwd = event_cwd[pane.pane] or pane.cwd }) end
+        end
+        return folders
+    end,
+    json = tern.json,
+    set = set_ready,
+    log = question_log,
+    warn = function(line: string) tern.log.warn(line) end,
+}))
+-- A look has run and told the push what it found, even if that was nothing: the state is known then, with no worker if
+-- none was found.
+local state_known = false
 local ASK_LIMIT_MS = 10000
+local STATUS = "status"
+local SUPERVISED = "supervised"
 -- `worker supervised` exits with HELD, printing one line that names the worker, when the rule holds and a worker this
 -- load did not start already runs. The line is logged once per worker: a reload (a file saved in a checkout linked with
 -- `tern plugin link`, `tern plugin reload`) runs this file again, so the last line logged is kept in tern.kv, which outlives the load.
@@ -103,7 +157,7 @@ local function split_path(): { string }
 end
 
 -- Folders the daemon's own PATH may lack (it takes the PATH of whatever started Tern): where install.sh/install.ps1,
--- Go, Homebrew and Tern's bundled omp put programs.
+-- Go, Homebrew, Tern's bundled omp and Tern itself (`tern`, which the team drive runs) put programs.
 local function known_dirs(): { string }
     local dirs = {}
     local function add(dir: string?)
@@ -117,10 +171,13 @@ local function known_dirs(): { string }
         local profile = env("USERPROFILE")
         add(profile and join(profile, "go", "bin"))
         add(local_app and join(local_app, "Tern", "omp", "bin"))
+        add(local_app and join(local_app, "Tern", "build"))
     else
         add(home and join(home, ".local", "bin"))
         add(home and join(home, ".local", "share", "tern", "omp", "bin"))
         add(home and join(home, "Library", "Application Support", "tern", "omp", "bin"))
+        add(home and join(home, ".local", "share", "tern", "build"))
+        add(home and join(home, "Library", "Application Support", "tern", "build"))
         add(home and join(home, "go", "bin"))
         add("/opt/homebrew/bin")
         add("/home/linuxbrew/.linuxbrew/bin")
@@ -187,70 +244,89 @@ local function last_line(text: string): string
     return line
 end
 
--- The widget rendered here shows `last_summary`; Tern draws it again, in every window attached to this host, only when the
--- summary changed, or the minute did while runs are held (their ages, workerwidget.clockKey): a poll that finds the same
--- worker in the same minute makes no refresh.
+-- The windows' worker widget shows `last_summary`: it goes to the push (which sends only a changed snapshot), a nil summary too,
+-- which takes the widget away.
 local function show_worker()
-    local text = if last_summary ~= nil then tern.json.encode(last_summary) .. workerwidget.clockKey(last_summary, os.time()) else ""
-    if text == shown_text then return end
-    shown_text = text
-    local ok, err = pcall(function() tern.chrome.refresh() end)
-    if not ok then tern.log.warn("tern-kata: could not redraw the worker widget: " .. tostring(err)) end
+    state_known = true
+    push:section("worker", last_summary)
 end
 
 local function clear_summary()
     last_summary = nil
-    warned_summary = false
+    questions.succeeded(question_log, STATUS)
     show_worker()
 end
 
--- The delay after which the next look comes: at once when one was asked for meanwhile, else `soon` or POLL_MS.
-local function next_look(soon_ms: number?)
-    local asked = again
-    again = false
-    arm(if asked then 1 else soon_ms or POLL_MS)
+-- Runs `q`, which the chain has marked out. Whatever happens to it, the chain moves on: the next question of the look, or
+-- when the look is over the next look (the only place a look is re-armed). An answer that raises is logged; a question
+-- that cannot start gets its error text in `on_fail`. A stale answer (drop_answer was called while it was out) is dropped
+-- with the rest of the look and the next look comes at once.
+local run
+
+local function advance(delay: number?)
+    local step = questions.advance(chain, delay)
+    if step.next ~= nil then return run(step.next) end
+    arm(step.delay_ms)
 end
 
--- Runs one question and, whatever happens to it, arms the next look (the only place a question's chain is re-armed): an
--- answer that raises is logged, and a question that cannot start is returned as its error text. `on_answer` returns the delay
--- of the next look when it is not POLL_MS. A stale answer (drop_answer was called while it was out) is dropped and the next
--- look comes at once.
-local function ask(binary: string, args: { string }, on_answer: (ProcessResult) -> number?): string?
-    local command = { binary }
+-- Starts `q`'s process and calls `done` with its result; returns the error text when it could not start (the arguments of this
+-- look included).
+local function spawn_question(q: questions.Question, done: (ProcessResult) -> ()): string?
+    local args, args_err = questions.command_args(q)
+    if args == nil then return args_err end
+    local command = {look_binary}
     for _, arg in args do table.insert(command, arg) end
-    out = true
     local ok, err = pcall(function()
-        tern.process.run(command, process_options(ASK_LIMIT_MS), function(result: ProcessResult)
-            out = false
-            if stale then
-                stale = false
-                again = false
-                return arm(1)
-            end
-            local answered_ok, delay = pcall(on_answer, result)
-            if not answered_ok then
-                tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(args, " ") .. "`: " .. tostring(delay))
-                delay = nil
-            end
-            -- An answer may ask a follow-up question, which arms the next look itself.
-            if not out then next_look(delay) end
-        end)
+        tern.process.run(command, process_options(q.timeout_ms, q.env), done)
     end)
     if ok then return nil end
-    out = false
-    stale = false
-    next_look()
     return tostring(err)
 end
 
-local function drop_answer()
-    if out then stale = true end
+local function report_failure(q: questions.Question, why: string)
+    local err = questions.report_failure(q, why)
+    if err ~= nil then tern.log.warn("tern-kata: could not report that `tern-kata " .. table.concat(q.args, " ") .. "` failed (" .. why .. "): " .. err) end
 end
 
-local function summarize(binary: string)
+function run(q: questions.Question)
+    local err = spawn_question(q, function(result: ProcessResult)
+        if not questions.arrived(chain) then
+            if q.on_dropped ~= nil then pcall(q.on_dropped, result) end
+            return arm(1)
+        end
+        local answered_ok, delay = pcall(q.on_answer, result)
+        if not answered_ok then
+            tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(q.args, " ") .. "`: " .. tostring(delay))
+            delay = nil
+        end
+        advance(delay)
+    end)
+    if err == nil then return end
+    report_failure(q, err)
+    advance(nil)
+end
+
+-- Runs the side question (the team drive) in its slot beside the chain: its answer is never stale, and it moves no look.
+local function run_side(q: questions.Question)
+    local err = spawn_question(q, function(result: ProcessResult)
+        questions.side_done(chain)
+        local answered_ok, failure = pcall(q.on_answer, result)
+        if not answered_ok then
+            tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(q.args, " ") .. "`: " .. tostring(failure))
+        end
+    end)
+    if err == nil then return end
+    questions.side_done(chain)
+    report_failure(q, err)
+end
+
+local function drop_answer()
+    questions.drop(chain)
+end
+
+local function status_question(): questions.Question
     local function failed(why: string)
-        if not warned_summary then
-            warned_summary = true
+        if questions.failed(question_log, STATUS, why) then
             tern.log.warn("tern-kata: could not read the worker's status for the worker widget (" .. why .. "); keeping the last summary")
         end
     end
@@ -262,24 +338,27 @@ local function summarize(binary: string)
         failed(why)
         if last_summary ~= nil then store(last_summary) end
     end
-    local err = ask(binary, {"worker", "status", "--json"}, function(result: ProcessResult): number?
-        if result.status ~= 0 or result.timed_out then
-            failed_read(if result.timed_out then "timed out" else "status " .. result.status .. ": " .. last_line(result.stderr))
+    return {
+        name = STATUS,
+        args = {"worker", "status", "--json"},
+        timeout_ms = ASK_LIMIT_MS,
+        on_fail = failed_read,
+        on_answer = function(result: ProcessResult): number?
+            if result.status ~= 0 or result.timed_out then
+                failed_read(if result.timed_out then "timed out" else "status " .. result.status .. ": " .. last_line(result.stderr))
+                return nil
+            end
+            local decoded, status = pcall(tern.json.decode, result.stdout)
+            local summary = decoded and workersummary.of(status) or nil
+            if summary == nil then
+                failed_read("unexpected output")
+                return nil
+            end
+            questions.succeeded(question_log, STATUS)
+            store(summary)
             return nil
-        end
-        local decoded, status = pcall(tern.json.decode, result.stdout)
-        local summary = decoded and workersummary.of(status) or nil
-        if summary == nil then
-            failed_read("unexpected output")
-            return nil
-        end
-        warned_summary = false
-        store(summary)
-        return nil
-    end)
-    if err ~= nil then
-        failed_read(err)
-    end
+        end,
+    }
 end
 
 -- Starts the worker if the backoff allows; returns the delay of the next look. config is worker.toml's text, which `worker
@@ -355,7 +434,7 @@ local function answered(binary: string, result: ProcessResult): number?
             end
         end
         reset_backoff()
-        summarize(binary)
+        questions.insert_next(chain, status_question())
         return nil
     end
     if result.status ~= 0 then
@@ -381,27 +460,48 @@ local function answered(binary: string, result: ProcessResult): number?
 end
 
 function start()
-    if out then
-        again = true
+    if chain.out then
+        chain.again = true
         return
     end
+    -- The state is known from the first look on, even when no worker answers it: tern.kv keeps the last copy, which a worker
+    -- that ended since would otherwise leave showing in windows.
+    if not state_known then show_worker() end
     local binary = find_binary()
     if binary == nil then
         clear_summary()
+        readyquestion.missing(set_ready)
         if not running and not warned_missing then
             warned_missing = true
             tern.log.warn("tern-kata: not installed on the daemon's PATH or in a known folder, so a configured worker cannot be started; looking again every " .. POLL_MS // 1000 .. " s")
         end
         return arm(POLL_MS)
     end
-    if running then return summarize(binary) end
-    warned_missing = false
-    local err = ask(binary, {"worker", "supervised"}, function(result: ProcessResult): number?
-        return answered(binary, result)
-    end)
-    if err ~= nil then
-        tern.log.warn("tern-kata: could not ask whether the worker is supervised: " .. err)
+    local first: questions.Question
+    if running then
+        first = status_question()
+    else
+        warned_missing = false
+        first = {
+            name = SUPERVISED,
+            args = {"worker", "supervised"},
+            timeout_ms = ASK_LIMIT_MS,
+            on_fail = function(why: string)
+                if questions.failed(question_log, SUPERVISED, why) then
+                    tern.log.warn("tern-kata: could not ask whether the worker is supervised: " .. why)
+                end
+            end,
+            on_answer = questions.answering(question_log, SUPERVISED, function(result: ProcessResult): number?
+                return answered(binary, result)
+            end),
+        }
     end
+    look_binary = binary
+    local list = questions.due(first, extras, {running = running})
+    local q = questions.begin(chain, list)
+    local side = questions.begin_side(chain, list)
+    if side ~= nil then run_side(side) end
+    if q ~= nil then run(q) end
 end
 
 -- Tern reports a `tern.process.run` or `tern.process.spawn` child that ends after the VM that started
@@ -428,17 +528,6 @@ local function worker_ended(ev: any)
     start()
 end
 
--- The worker widget is offered from this half: `render` runs here, with the summary the poll keeps. A registration that raises
--- is logged and leaves the rest as it was.
-do
-    local ok, err = pcall(function()
-        tern.chrome.widget(workerwidget.ID, workerwidget.spec(tern.plugin.id, function() return last_summary end))
-    end)
-    if not ok then
-        tern.log.warn("tern-kata: could not register the worker widget: " .. tostring(err))
-    end
-end
-
 -- The first look waits a moment so loading stays well inside the 2 s budget. A daemon restart or a plugin reload loads this
 -- file again: it starts the worker, or leaves the one still running and starts one when that ends.
 arm(500)
@@ -461,35 +550,22 @@ tern.on("reopen", function(ev: any): string?
     return reopen.command(ev)
 end)
 
--- Last, so the worker's supervision above is registered before any handler a Tern might not know.
--- A Resume or Abandon button on the worker widget's card (workerwidget.luau) runs `tern-kata worker resume
--- <run-uid>` or `worker abandon <run-uid>`, the row's id being the run's uid, toasts the worker's answer and looks at the
--- worker again, so the run leaves the card.
-local function settle_held(verb: string, uid: string, cx: EffectCx)
-    local failed = "Cannot " .. verb .. " the run"
-    local binary = find_binary()
-    if binary == nil then
-        cx:toast("error", failed, "tern-kata is not installed on the session host.")
-        return
-    end
-    local ok, err = pcall(function()
-        tern.process.run({binary, "worker", verb, uid}, process_options(ASK_LIMIT_MS), function(result: ProcessResult)
-            if result.status == 0 and not result.timed_out then
-                cx:toast("success", if verb == "resume" then "Resumed the run." else "Abandoned the run.", last_line(result.stdout))
-            else
-                cx:toast("error", failed, if result.timed_out then "The worker did not answer." else last_line(result.stderr))
-            end
-            start()
-        end)
-    end)
-    if not ok then cx:toast("error", failed, tostring(err)) end
+-- The context of each pane's newest host event is what the state push reaches windows by. Only the events that name a pane's
+-- folder or the end of a command are listened to (not `title`, which an agent's spinner sets many times a second), and a
+-- handler stores a context: nothing else runs.
+-- The push only calls `open` on the context, so it is given a table with that one method. The closure keeps Tern's extern context
+-- `cx` itself, until the pane's next event replaces it or the pane exits (`pane_exited` drops it).
+local function pushCx(cx: EffectCx): statepush.Cx
+    return { open = function(_self: statepush.Cx, url: string) cx:open(url) end }
 end
-
-local CARD_VERBS = {[workerwidget.RESUME_ID] = "resume", [workerwidget.ABANDON_ID] = "abandon"}
-
-tern.on("widget_action", function(ev: WidgetActionEvent, cx: EffectCx): boolean?
-    local verb = CARD_VERBS[ev.act]
-    if ev.widget ~= workerwidget.ID or verb == nil then return nil end
-    settle_held(verb, ev.row, cx)
-    return true
+tern.on("cwd", function(ev: CwdEvent, cx: EffectCx)
+    event_cwd[ev.pane] = ev.path
+    push:keep(ev.pane, pushCx(cx))
+end)
+tern.on("command_finished", function(ev: CommandFinishedEvent, cx: EffectCx)
+    push:keep(ev.pane, pushCx(cx))
+end)
+tern.on("pane_exited", function(ev: PaneExitedEvent)
+    event_cwd[ev.pane] = nil
+    push:drop(ev.pane)
 end)

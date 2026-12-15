@@ -1,0 +1,86 @@
+--!strict
+
+-- Tests of the host half's team drive question, outside Tern: `luau test/teamdrive_test.luau`.
+
+local questions = require("../questions")
+local teamdrive = require("../teamdrive")
+local harness = require("./harness")
+
+local test = harness.test
+
+local function eq(got: any, want: any)
+    if got ~= want then error("got " .. tostring(got) .. ", want " .. tostring(want), 2) end
+end
+
+local function result(status: number, stderr: string?, timed_out: boolean?): any
+    return {status = status, stdout = "", stderr = stderr or "", timed_out = timed_out or false}
+end
+
+local function setup(): (questions.Question, { string })
+    local warned: { string } = {}
+    local q = teamdrive.question(questions.newLog(), function(line: string) table.insert(warned, line) end, 1765800000.4)
+    return q, warned
+end
+
+test("the question runs `team drive` with no time limit", function()
+    local q = setup()
+    eq(table.concat(q.args, " "), "team drive")
+    eq(q.timeout_ms, nil)
+    eq(q.when, nil)
+end)
+
+test("the drive has the side slot, never dropped with the worker's answer, and learns when the host half loaded", function()
+    local q = setup()
+    eq(q.side, true)
+    eq(q.on_dropped, nil)
+    assert(q.env ~= nil)
+    eq(q.env[teamdrive.LOADED_ENV], "1765800000")
+end)
+
+test("a drive that succeeds logs nothing and asks for no sooner look", function()
+    local q, warned = setup()
+    eq(q.on_answer(result(0)), nil)
+    eq(#warned, 0)
+end)
+
+test("a failing drive logs its last stderr line once until the line changes", function()
+    local q, warned = setup()
+    q.on_answer(result(1, "Cannot start an agent on demo#a: no checkout\nCannot drive the teams: tern: not found"))
+    q.on_answer(result(1, "Cannot start an agent on demo#a: no checkout\nCannot drive the teams: tern: not found"))
+    eq(#warned, 1)
+    assert(warned[1]:find("tern: not found", 1, true), warned[1])
+    q.on_answer(result(1, "another"))
+    eq(#warned, 2)
+end)
+
+test("a success makes the next failure log again", function()
+    local q, warned = setup()
+    q.on_answer(result(1, "boom"))
+    q.on_answer(result(0))
+    q.on_answer(result(1, "boom"))
+    eq(#warned, 2)
+end)
+
+test("a timeout, a signal and a binary that cannot run are failures too", function()
+    local q, warned = setup()
+    q.on_answer(result(-1, "", true))
+    assert(warned[1]:find("timed out", 1, true), warned[1])
+    q.on_answer(result(-1, "killed"))
+    eq(#warned, 2)
+end)
+
+test("an older binary reads `drive` as a ref: the log says to update", function()
+    local q, warned = setup()
+    q.on_answer(result(1, "no team on drive; `tern-kata agents` lists the running agents"))
+    assert(warned[1]:find("tern-kata update", 1, true), warned[1])
+end)
+
+test("a process that cannot start is logged once", function()
+    local q, warned = setup()
+    assert(q.on_fail ~= nil)
+    q.on_fail("no such file")
+    q.on_fail("no such file")
+    eq(#warned, 1)
+end)
+
+harness.finish()

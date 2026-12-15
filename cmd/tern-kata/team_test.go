@@ -68,6 +68,9 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 		return teams, entries, states, nil
 	}
 	send := func(cmd model.Cmd) model.Msg {
+		if _, ok := cmd.(model.LoadAgentTarget); ok {
+			return model.AgentTarget{Issue: model.Issue{UID: "uid-aa11", QualifiedID: "demo#aa11", ProjectID: 3, ProjectName: "demo"}, DaemonUID: "d1"}
+		}
 		load := cmd.(model.LoadTeamKids)
 		if load.ProjectID != 3 || load.ParentUID != "uid-aa11" {
 			t.Errorf("read the children of %+v", load)
@@ -75,13 +78,13 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 		return model.TeamKidsLoaded{Kids: kids, Err: kidsErr}
 	}
 	var out bytes.Buffer
-	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: ref}, "/w", files, teamNow, send, &out)
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: ref}, boundWorkspace(t, "demo"), files, teamNow, send, &out)
 	return out.String(), err
 }
 
 func TestTeamPrintsTheTeamAndARowForEachChildState(t *testing.T) {
 	team, _, _, _ := teamFixture()
-	for _, ref := range []string{"demo#aa11", "demo/aa11", "aa11", "uid-aa11"} {
+	for _, ref := range []string{"demo#aa11", "demo/aa11", "aa11"} {
 		out, err := runTeamFixture(t, ref, []model.Team{{ParentUID: "uid-other"}, team}, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", ref, err)
@@ -159,11 +162,14 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 		return []model.Team{team}, nil, nil, nil
 	}
 	send := func(cmd model.Cmd) model.Msg {
+		if _, read := cmd.(model.LoadAgentTarget); read {
+			return model.AgentTarget{Issue: model.Issue{UID: "uid-away-aa11", QualifiedID: "demo#aa11"}, DaemonUID: "uid-away"}
+		}
 		t.Errorf("sent %T for a team of another daemon", cmd)
 		return nil
 	}
 	var out bytes.Buffer
-	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", DaemonUID: "uid-away"}, "/w", files, teamNow, send, &out)
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11"}, "/w", files, teamNow, send, &out)
 	if err == nil || !strings.Contains(err.Error(), "it runs on daemon home; use --daemon home") || out.Len() != 0 {
 		t.Fatalf("err %v, output %q, want the refusal", err, out.String())
 	}
@@ -171,5 +177,34 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 	team.DaemonUID = ""
 	if _, err := runTeamFixture(t, "aa11", []model.Team{team}, nil); err != nil {
 		t.Fatalf("an untagged team: %v", err)
+	}
+}
+
+// `team <short id>` is the workspace's Issue when the short id is on two Projects: another Project's team on it does not answer; with
+// one Project's team on it, that team is the one.
+func TestTeamByShortIdChoosesTheBoundProjectsTeamAmongSeveral(t *testing.T) {
+	team, _, _, _ := teamFixture()
+	other := team
+	other.ParentUID, other.ParentRef, other.ProjectID, other.Project = "uid-other-aa11", "other#aa11", 4, "other"
+	if out, err := runTeamFixture(t, "aa11", []model.Team{other, team}, nil); err != nil || !strings.Contains(out, "demo#aa11") {
+		t.Fatalf("out %q, err %v, want the workspace Project's team", out, err)
+	}
+}
+
+// A team of another daemon with the workspace Issue's short id does not shadow this daemon's team of that short id.
+func TestTeamByShortIdIsMatchedPerDaemon(t *testing.T) {
+	// the daemon the read reached answers with the Issue's uid, which is the uid of this daemon's team only
+	up := func(cmd model.Cmd) model.Msg {
+		return model.AgentTarget{Issue: model.Issue{UID: "uid-aa11", QualifiedID: "demo#aa11"}, DaemonUID: "uid-here"}
+	}
+	team, _, _, _ := teamFixture()
+	away := team
+	away.ParentUID, away.ParentRef, away.DaemonUID = "uid-away-aa11", "demo#aa11", "uid-away"
+	team.DaemonUID = "uid-here"
+	for _, teams := range [][]model.Team{{away, team}, {team, away}} {
+		got, _, found, err := teamOnRef(teams, "aa11", reaches("uid-here"), boundWorkspace(t, "demo"), up)
+		if err != nil || !found || got.ParentUID != "uid-aa11" {
+			t.Errorf("order %s first: %+v, %v, %v, want this daemon's team", teams[0].ParentUID, got.ParentUID, found, err)
+		}
 	}
 }

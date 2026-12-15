@@ -37,7 +37,7 @@ func releaseNotSent(m Model, msg Msg) (Model, bool) {
 			m = putDraft(m, msg.UID, draft)
 		}
 	case IssueCreated:
-		if !msg.NotSent {
+		if !msg.NotSent || msg.Quick != nil { // a quick create holds no card: its failure keeps the draft (quick_create.go)
 			return m, false
 		}
 		m.Create.Saving = false

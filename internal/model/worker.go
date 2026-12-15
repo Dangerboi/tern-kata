@@ -255,11 +255,19 @@ func (RunReaped) msg() {}
 // reapFloor is the first kata that reaps a run.
 const reapFloor = "v0.26.0"
 
-type ResumeLocalRun struct{ UID string }
+// ResumeLocalRun and AbandonLocalRun ask the worker to move a run. Toast says the ask came from the worker widget's card, whose answer
+// is a toast: nobody is looking at the Runs Page's notice line then.
+type ResumeLocalRun struct {
+	UID   string
+	Toast bool
+}
 
 func (ResumeLocalRun) cmd() {}
 
-type AbandonLocalRun struct{ UID string }
+type AbandonLocalRun struct {
+	UID   string
+	Toast bool
+}
 
 func (AbandonLocalRun) cmd() {}
 
@@ -269,6 +277,8 @@ type LocalRunMoved struct {
 	Resumed bool
 	State   string
 	Err     error
+	// Toast is the ask's: the answer goes to a toast.
+	Toast bool
 }
 
 func (LocalRunMoved) msg() {}
@@ -302,6 +312,8 @@ type WorkerState struct {
 	polling     bool
 	asked       string
 	detailStale bool
+	// pendingAbandon are the uids of abandon-run acts waiting for the next worker read (abandonHeldRunByUID).
+	pendingAbandon []string
 }
 
 func (m Model) askWorker(after time.Duration) (Model, Cmd) {
@@ -315,6 +327,12 @@ func workerLoaded(m Model, msg WorkerLoaded) (Model, []Cmd) {
 	if !m.Worker.reads.IsCurrent(msg.Request) {
 		return m, nil
 	}
+	m, cmds := readWorker(m, msg)
+	m, settled := settleAbandons(m, msg)
+	return m, append(cmds, settled...)
+}
+
+func readWorker(m Model, msg WorkerLoaded) (Model, []Cmd) {
 	w := &m.Worker
 	polled := w.polling
 	w.inflight, w.polling = false, false
@@ -350,16 +368,16 @@ func (m Model) IsLocalRun(r Run) bool {
 	return m.Worker.Running && r.ExecutorLabel != "" && r.ExecutorLabel == m.Worker.Executor
 }
 
-// LocalRunOf is the worker's local state for the Run with uid, when the worker reports one: its detail if that is the run's, else
-// its status line.
+// LocalRunOf is the worker's local state for the Run with uid, when the worker reports one: its status line, which every status read
+// replaces, else its detail, which is read separately and may be older than the status (the run may have been resumed elsewhere since).
 func (m Model) LocalRunOf(uid string) (LocalRun, bool) {
-	if d := m.Worker.Detail; d != nil && d.UID == uid {
-		return d.LocalRun, true
-	}
 	for _, r := range m.Worker.Runs {
 		if r.UID == uid {
 			return r, true
 		}
+	}
+	if d := m.Worker.Detail; d != nil && d.UID == uid {
+		return d.LocalRun, true
 	}
 	return LocalRun{}, false
 }
@@ -765,26 +783,89 @@ func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 	}
 }
 
+// resumeHeldRunByUID is the resume-run Pane action of the worker widget's card: the worker resumes the run whose uid the card
+// names, whatever is selected, and the answer is a toast. A run this Pane has read and finds no longer held is refused here; one
+// it has not read is left to the worker, which refuses a run that is not held.
+func resumeHeldRunByUID(m Model, uid string) (Model, []Cmd) {
+	if local, known := m.LocalRunOf(uid); known && !local.Held {
+		return m.refuseCardAct("resume")
+	}
+	return m, []Cmd{ResumeLocalRun{UID: uid, Toast: true}}
+}
+
+func (m Model) refuseCardAct(verb string) (Model, []Cmd) {
+	m, wait := m.raiseToast(Toast{Text: Refused(verb, "the run", "it is no longer held")})
+	return m, []Cmd{wait}
+}
+
+// abandonHeldRunByUID is the abandon-run Pane action of the card. The card is up to a poll old and the worker's abandon cancels a run
+// that is running, so the act abandons nothing on what this Pane last read: it reads the worker, and settleAbandons sends the
+// abandon only for a run that read shows held.
+func abandonHeldRunByUID(m Model, uid string) (Model, []Cmd) {
+	m.Worker.pendingAbandon = append(slices.Clone(m.Worker.pendingAbandon), uid)
+	m, cmd := m.askWorker(0)
+	return m, []Cmd{cmd}
+}
+
+// settleAbandons answers the abandon-run acts waiting for a worker read, with the read that has just arrived: a held run is
+// abandoned, anything else (running or settled since, not listed, no worker) is refused with a toast, and nothing is cancelled.
+func settleAbandons(m Model, msg WorkerLoaded) (Model, []Cmd) {
+	pending := m.Worker.pendingAbandon
+	m.Worker.pendingAbandon = nil
+	var cmds []Cmd
+	for _, uid := range pending {
+		var cmd Cmd
+		// Only the answer that has just arrived decides: its status lines, not the Pane's older detail of the run.
+		switch idx := slices.IndexFunc(msg.Status.Runs, func(r LocalRun) bool { return r.UID == uid }); {
+		case msg.Err != nil:
+			m, cmd = m.raiseToast(Toast{Text: Cannot("abandon", "the run", msg.Err)})
+		case !msg.Running:
+			m, cmd = m.raiseToast(Toast{Text: Refused("abandon", "the run", "no worker is running on this machine")})
+		case idx >= 0 && msg.Status.Runs[idx].Held:
+			cmds = append(cmds, AbandonLocalRun{UID: uid, Toast: true})
+			continue
+		default:
+			m, cmd = m.raiseToast(Toast{Text: Refused("abandon", "the run", "it is no longer held")})
+		}
+		cmds = append(cmds, cmd)
+	}
+	return m, cmds
+}
+
 func localRunMoved(m Model, msg LocalRunMoved) (Model, []Cmd) {
 	verb := "abandon"
 	if msg.Resumed {
 		verb = "resume"
 	}
-	if msg.Err != nil {
-		return m.fail(Cannot(verb, "the run", msg.Err)), nil
-	}
+	var text string
 	switch {
+	case msg.Err != nil:
+		text = Cannot(verb, "the run", msg.Err)
 	case msg.Resumed:
-		m = m.say(Progress("Resuming", "the run"))
+		text = Progress("Resuming", "the run")
 	case msg.State == "cancelling":
-		m = m.say(Progress("Cancelling", "the run"))
+		text = Progress("Cancelling", "the run")
 	default:
-		m = m.say("Abandoned the run.")
+		text = "Abandoned the run."
+	}
+	var cmds []Cmd
+	switch {
+	case msg.Toast:
+		var wait Cmd
+		m, wait = m.raiseToast(Toast{Text: text})
+		cmds = append(cmds, wait)
+	case msg.Err != nil:
+		return m.fail(text), nil
+	default:
+		m = m.say(text)
+	}
+	if msg.Err != nil {
+		return m, cmds
 	}
 	m.Runs.stale = true
 	m.Worker.detailStale = true
 	m, cmd := m.askWorker(0)
-	return m, []Cmd{cmd}
+	return m, append(cmds, cmd)
 }
 
 func runSessionOpened(m Model, msg RunSessionOpened) Model {

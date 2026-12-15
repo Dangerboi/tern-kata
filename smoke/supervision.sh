@@ -126,9 +126,6 @@ run_job() { # $1 how many runs have succeeded when it returns
   wait_for runs_succeeded "$1" || { cat "$tmp/status.txt" >&2; return 1; }
 }
 run_job 1
-# The host half renders the worker widget (plugin.sh reads the widget itself). It logs a failed registration at warn level.
-! grep -q 'could not register the worker widget' "$STENCIL_LOG_DIR/tern-daemon.log" || { echo "the host half could not register the worker widget" >&2; exit 1; }
-
 # A crashing worker is restarted, and each quick crash waits longer than the last.
 kill -9 "$first"
 wait_new_worker "$first"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the project's checks: static (gofmt, go vet and golangci-lint for Linux and Windows, every Luau test (test/*_test.luau) with the
-# luau command line, the ADR frontmatter and index (scripts/adr-index.sh --check), the build and the release cross-builds), test (go
+# luau command line, no merge conflict markers in tracked files, the ADR frontmatter and index (scripts/adr-index.sh --check), the build and the release cross-builds), test (go
 # test, and bun test for the omp extension) or smoke (smoke/run.sh); no argument runs all three.
 # The static checks run side by side; each prints "CHECK <name> ok" or "CHECK <name> FAIL" (after its output) when it ends.
 # Every mode ends with one line: "CHECKS ok", or "CHECKS FAIL: <names>" (static: the failed checks; test, smoke, all: the failed group).
@@ -45,6 +45,12 @@ luau_tests() {
   for t in test/*_test.luau; do luau "$t" || return 1; done
 }
 
+no_conflict_markers() {
+  local hits
+  hits=$(git grep -nE '^(<<<<<<<|>>>>>>>) ' -- . ':!*.patch' || true)
+  [[ -z $hits ]] || { printf 'unresolved merge conflict:\n%s\n' "$hits" >&2; return 1; }
+}
+
 static() {
   local status=0 pid pids=()
   rm -f "$out"/log/*.fail # a kept CHECK_OUT still holds the markers of earlier runs
@@ -55,6 +61,7 @@ static() {
   check lint-linux golangci-lint run --allow-parallel-runners ./...
   check lint-windows env GOOS=windows golangci-lint run --allow-parallel-runners ./...
   check luau-tests luau_tests
+  check conflict-markers no_conflict_markers
   check adr-index scripts/adr-index.sh --check
   check build go build -o /dev/null ./cmd/tern-kata
   for os in linux darwin windows; do

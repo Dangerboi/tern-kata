@@ -203,9 +203,9 @@ func undoBoundary(cmd Cmd) (string, bool) {
 		OpenRunSession, StartAgent, StartTeam, DriveTeams, PruneAgents, ReconcileAgents, ReadDaemonUID, HoldAgentClears, ConfirmExits, RefreshAgents, ReadAgentSessions, WaitAgentSessions, WaitToast, WaitAttention, FocusAgent, OpenAgent, SendAgentBack, SetAgentOpen, CloseAgent, StopAgent, HandOffAgent, InterruptAgent, ReadAgentIssue, ReadSweepComments, RaiseAgentAttention, ClearAgentAttention, ClearAgentAddress, CreateProject, BindProject, LookupDeleted, LoadDaemons, SwitchDaemon, SaveDaemonCmd, RemoveDaemonCmd, LoadConfigFiles, LoadDocbankProbe, LoadEmbeddingsStatus, TurnOnEmbeddings, LoadAttention, LoadAuthCapabilities, OpenAttachment,
 		LoadCredentials, LoadFederation, LoadFederationHubs, LoadFederationHubProjects, BrowseFederationHubs,
 		SaveAgentConfig, SwitchDocbank, RestartKataDaemon, CheckVersions, ShowWhatsNew,
-		LoadTeamKids, ResolveComment,
+		LoadTeamKids, ResolveComment, ReadFolderSnapshot,
 		ForgetAgentRecord,
-		LoadRemoteAgents, ReadIssueWorktree, RemoveIssueWorktree,
+		LoadRemoteAgents, LoadAgentTarget, ReadIssueWorktree, RemoveIssueWorktree,
 		SetTeamPaused,
 		CloseIssueCmd, ReopenIssueCmd, SetDatesCmd, DeleteIssueCmd, UndoChange:
 		return "", false
@@ -224,6 +224,8 @@ func undoBoundary(cmd Cmd) (string, bool) {
 		switch cmd.Action {
 		case TimedAssignAction:
 			return "timed assignment cannot be undone", true
+		case ClaimAction:
+			return "claiming an Issue cannot be undone", true
 		case NotifyOnUnblockAction:
 			return "the unblock notice cannot be undone", true
 		}

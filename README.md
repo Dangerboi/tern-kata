@@ -44,7 +44,7 @@ The full list is in [Keys](docs/guide/keys.md). Outside a folder with a `.kata.t
 ## Requirements
 
 - kata v0.21.0 or newer. kata v0.21 upgrades its database to schema 43 on first start, and older kata binaries cannot open it afterwards; kata keeps a backup from before the upgrade, and PostgreSQL stores need `kata storage postgres migrate` with the daemon stopped.
-- Tern 0.9.39 or newer. On an older Tern, `tern-kata` opens `kata tui` instead and says so.
+- Tern 0.9.55 or newer. On an older Tern, `tern-kata` opens `kata tui` instead and says so.
 - For the worker: [omp](https://github.com/can1357/oh-my-pi) on `PATH`. On Windows also [Git for Windows](https://gitforwindows.org/), whose `sh` runs workflow command steps. The Pane itself needs no Git Bash.
 
 Some features need a newer kata. On an older one the rest of tern-kata works, and the feature says what it needs or falls back as below.

@@ -1,0 +1,89 @@
+--!strict
+
+-- The window half's queue of state pushes (statepush.luau): the link route that receives a push has 50 ms, and decoding a push and
+-- redrawing every mount from it is more than a route should do, so the route only queues the url and a timer does the rest. The queue
+-- keeps the newest url of each pane (a newer push of the same pane replaces an older one it has not read yet) and runs one timer for
+-- all of them. A timer tick reads pushes oldest first and decodes at most one: `handle` is told whether it may decode, and answers
+-- "decoded", "placed" (its text repeats the last one read for its key, the host's id or, for a push with none, the pane, so it needed
+-- no decode) or "deferred" (it needs a decode it may not do). Sixteen panes of one host sending the same state decode it once and
+-- place the other fifteen in the same tick; a deferred push waits, in its place, for the next timer. `drop` removes the push of a
+-- pane that closed. This file holds no Tern calls, so `luau test/pushqueue_test.luau` tests it outside Tern; window.luau gives it
+-- `tern.timer`.
+
+local M = {}
+
+export type Queue = {
+    add: (self: Queue, pane: number, url: string) -> (),
+    drop: (self: Queue, pane: number) -> (),
+    _handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string,
+    _later: (run: (cx: any) -> ()) -> (),
+    _pending: { [number]: string },
+    _order: { number },
+    _armed: boolean,
+    _log: (text: string) -> (),
+}
+
+local Queue = {}
+Queue.__index = Queue
+
+-- `handle` reads one push, with the context the timer gave, and says what it cost (see above); `later` runs a function once soon,
+-- outside the caller's budget; `log` hears an error `handle` raises, which never stops the pushes after it (and counts as a decode).
+-- A pane that closes is dropped through the mount controller (`Controller.forget`, which owns the queue), so one call
+-- ends a pane's state and its queued push together.
+function M.new(handle: (pane: number, url: string, cx: any, may_decode: boolean) -> string, later: (run: (cx: any) -> ()) -> (), log: (text: string) -> ()): Queue
+    local self: Queue = setmetatable({ _handle = handle, _later = later, _pending = {}, _order = {}, _armed = false, _log = log }, Queue) :: any
+    return self
+end
+
+local drain
+
+local function arm(self: Queue)
+    if self._armed then return end
+    self._armed = true
+    self._later(function(cx: any) drain(self, cx) end)
+end
+
+function drain(self: Queue, cx: any)
+    self._armed = false
+    local order, pending = self._order, self._pending
+    self._order, self._pending = {}, {}
+    local decoded = false
+    local deferred: { number } = {}
+    for _, pane in order do
+        local url = pending[pane]
+        local ok, cost = (pcall :: any)(self._handle, pane, url, cx, not decoded)
+        if not ok then
+            self._log("tern-kata: could not read a state push (" .. tostring(cost) .. ")")
+            decoded = true
+        elseif cost == "decoded" then
+            decoded = true
+        elseif cost == "deferred" then
+            table.insert(deferred, pane)
+        end
+    end
+    -- What was deferred keeps its place ahead of anything added during the drain, unless a newer push of the pane came.
+    for index = #deferred, 1, -1 do
+        local pane = deferred[index]
+        if self._pending[pane] == nil then
+            self._pending[pane] = pending[pane]
+            table.insert(self._order, 1, pane)
+        end
+    end
+    if #self._order > 0 then arm(self) end
+end
+
+-- A pane that closed: its push, if one waits, is never read, or the read would make state for a pane that is gone.
+function Queue.drop(self: Queue, pane: number)
+    if self._pending[pane] == nil then return end
+    self._pending[pane] = nil
+    local at = table.find(self._order, pane)
+    if at then table.remove(self._order, at) end
+end
+
+function Queue.add(self: Queue, pane: number, url: string)
+    if self._pending[pane] == nil then table.insert(self._order, pane) end
+    self._pending[pane] = url
+    arm(self)
+end
+
+return M

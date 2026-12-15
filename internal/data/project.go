@@ -62,6 +62,17 @@ func notInitializedError(err error) error {
 	if daemonCode(err) != "project_not_initialized" {
 		return shown
 	}
+	return projectNotInitialized{notInitializedWords(err, shown)}
+}
+
+// projectNotInitialized marks a failure as kata's project_not_initialized: the daemon is up and does not have the Project the
+// workspace is bound to. Its message is the underlying one.
+type projectNotInitialized struct{ error }
+
+func (e projectNotInitialized) Unwrap() error { return e.error }
+
+// notInitializedWords is the message of a project_not_initialized err, shown being daemonError(err).
+func notInitializedWords(err, shown error) error {
 	envelope, _ := errors.AsType[g.ErrorEnvelope](err)
 	if strings.HasSuffix(envelope.ErrorData.Message, "points at an archived project") {
 		return shown
@@ -135,7 +146,7 @@ func readBinding(workspaceRoot string) (string, error) {
 		return "", fmt.Errorf("parse %s: %w", path, err)
 	}
 	if cfg.Version != 1 {
-		return "", fmt.Errorf("unsupported .kata.toml version %d (expected 1)", cfg.Version)
+		return "", fmt.Errorf("unsupported .kata.toml version %d in %s (expected 1)", cfg.Version, path)
 	}
 	name := strings.TrimSpace(cfg.Project.Name)
 	if identity := strings.TrimSpace(cfg.Project.Identity); name == "" && identity != "" {

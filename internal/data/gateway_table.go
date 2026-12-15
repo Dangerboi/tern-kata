@@ -229,10 +229,10 @@ func init() {
 	local((*Gateway).runJobNow)
 	local((*Gateway).resumeJob)
 	local(func(g *Gateway, ctx context.Context, cmd model.ResumeLocalRun) model.Msg {
-		return g.moveRun(ctx, worker.OpResume, cmd.UID)
+		return g.moveRun(ctx, worker.OpResume, cmd.UID, cmd.Toast)
 	})
 	local(func(g *Gateway, ctx context.Context, cmd model.AbandonLocalRun) model.Msg {
-		return g.moveRun(ctx, worker.OpAbandon, cmd.UID)
+		return g.moveRun(ctx, worker.OpAbandon, cmd.UID, cmd.Toast)
 	})
 	local((*Gateway).openRunSession)
 
@@ -276,7 +276,13 @@ func init() {
 
 	writeCall(
 		(*Client).CreateIssue,
-		func(cmd model.CreateIssueCmd, err error) model.Msg { return model.IssueCreated{Err: err} })
+		func(cmd model.CreateIssueCmd, err error) model.Msg {
+			created := model.IssueCreated{Err: err}
+			if cmd.Quick {
+				created.Quick = quickRequest(cmd)
+			}
+			return created
+		})
 
 	daemonCall(
 		(*Client).OpenIssue,
@@ -347,6 +353,13 @@ func init() {
 		},
 		func(cmd model.StopRecurrenceCmd, err error) model.Msg {
 			return model.RecurrenceResultMsg{UID: cmd.UID, Err: err}
+		})
+
+	// The Host id tells the branches of agents on other hosts from this one's, so it is read where the state folder is.
+	hostCall(
+		(*Client).ReadAgentTarget,
+		func(cmd model.LoadAgentTarget, err error) model.Msg {
+			return model.AgentTarget{Ref: cmd.Ref, Err: err, Unreachable: DaemonUnreachable(err)}
 		})
 
 	daemonCall(
@@ -714,6 +727,8 @@ func init() {
 	hostCall(
 		(*Client).ReadTeamKids,
 		func(_ model.LoadTeamKids, err error) model.Msg { return model.TeamKidsLoaded{Err: err} })
+
+	local(readFolderSnapshot)
 
 	daemonCall(
 		(*Client).ResolveComment,

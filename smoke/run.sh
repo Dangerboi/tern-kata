@@ -11,9 +11,9 @@ if [[ -d /proc/self/fd ]]; then
     (( inherited_fd > 2 && inherited_fd != 255 )) && eval "exec $inherited_fd>&-" 2>/dev/null || true
   done
 fi
-# The plugin and the Pane need Tern 0.9.39 or newer (internal/model.MinTern), so the steps assume it.
+# The plugin and the Pane need Tern 0.9.55 or newer (internal/model.MinTern), so the steps assume it.
 source "$repo/smoke/ctl.sh"
-tern_at_least 0.9.39 || { echo "smoke needs Tern 0.9.39 or newer" >&2; exit 1; }
+tern_at_least 0.9.55 || { echo "smoke needs Tern 0.9.55 or newer" >&2; exit 1; }
 # Before anything else, a run that is not a shard stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh).
 # The daemons of killed runs first, then their day-old folders (owner exited; a recent failure's folder stays).
 if [[ -z ${SMOKE_SHARD:-} ]]; then
@@ -22,12 +22,12 @@ if [[ -z ${SMOKE_SHARD:-} ]]; then
 fi
 
 # The scripts that run beside the steps, each given the binary.
-extra_scripts=(plugin.sh supervision.sh release-check.sh)
+extra_scripts=(plugin.sh supervision.sh team-drive.sh release-check.sh)
 
 # With no argument the suite fans out. The steps wait on kata's daemon clocks (a timed claim's sweep, a job's delivery
-# window), so those steps and the two other scripts run beside the rest on their own headless Tern and kata daemon;
+# window), so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
 # a shard is one such run (SMOKE_SHARD set, the steps given as arguments, the binary built once in SMOKE_BIN).
-# With arguments the run is only those: step files in the order given on one server, then plugin.sh, supervision.sh and
+# With arguments the run is only those: step files in the order given on one server, then plugin.sh, supervision.sh, team-drive.sh and
 # release-check.sh when named (./smoke/run.sh smoke/steps/72-x.sh smoke/supervision.sh), handed the binary built once.
 # A failed run ends with a line naming the failing step or script and the artifacts folder.
 if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then

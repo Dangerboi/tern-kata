@@ -258,8 +258,10 @@ type Model struct {
 	moveAnswered bool
 	Undo         UndoHistory
 	// nonce is the random per-run prefix of every idempotency key and keys counts the keys minted.
-	nonce      string
-	keys       int
+	nonce string
+	keys  int
+	// parked holds the create-issue acts that came before the Project catalog loaded; see quick_create.go.
+	parked     []QuickIssue
 	collection collectionRows
 	// startPage is Start.Page until the first Project load applies it.
 	startPage string
@@ -638,6 +640,7 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case Failed:
 		m.Loading = false
 		m.Err = msg.Err
+		return quickParkedFailed(m, msg.Err)
 	case AgentStatesMsg:
 		m, cmds := relayAgents(m, msg)
 		m, tracked := trackSweep(m)
@@ -700,11 +703,24 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case ActionMsg:
 		switch msg.Action {
 		case SelectIssueAction:
+			m.then = nil
 			return openIssue(m, msg.Value)
 		case WrapUpSweepAction:
 			return sweepAgents(m)
 		case ShowHeldRunsAction:
-			return showHeldRuns(m)
+			return showPageAct(PageAttention)(m)
+		case CreateIssueAction:
+			return quickCreate(m, msg.Value)
+		case ShowJobsAction:
+			return showPageAct(PageJobs)(m)
+		case CommentIssueAction, CloseIssueAction, ClaimIssueAction:
+			return issueActOn(m, msg.Action, msg.Value)
+		// resume-run and abandon-run here are the worker widget's buttons, which carry the run's uid: they share their names with the
+		// keymap Actions of the selected run's u and A, and run their own handlers.
+		case ResumeRunAction:
+			return resumeHeldRunByUID(m, msg.Value)
+		case AbandonRunAction:
+			return abandonHeldRunByUID(m, msg.Value)
 		case ToggleExpansion:
 			return toggleRow(m, msg.Value)
 		case OpenRow:
@@ -717,7 +733,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 			return m, reloadViews()
 		}
 	case IssueOpened:
-		return m.openByReference(msg.Ref, msg.Selected)
+		m, cmds := m.openByReference(msg.Ref, msg.Selected)
+		return m.runPendingAct(msg, cmds)
 	case IssueOpenFailed:
 		if msg.Ref == m.OpenIssueRef() {
 			m = m.openFailed(msg.Ref)

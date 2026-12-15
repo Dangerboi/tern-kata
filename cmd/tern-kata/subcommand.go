@@ -1,10 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
@@ -26,19 +30,36 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		gateway.Run(ctx, cmd, results)
 		return <-results
 	}
-	if plan.Subcommand == "team" || plan.Subcommand == "message" {
-		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
-		if plan.Daemon != "" {
-			switched := send(model.SwitchDaemon{Workspace: workspace, Name: plan.Daemon}).(model.DaemonSwitched)
-			if switched.Err != nil {
-				return subcommandError{fmt.Errorf("daemon %q: %w", plan.Daemon, switched.Err)}
-			}
+	if plan.Subcommand == "snapshot" {
+		return runSnapshot(plan, workspace, send, out)
+	}
+	if plan.Subcommand == "start" {
+		return runStartCommand(plan, workspace, send, out)
+	}
+	if plan.Subcommand == "team" && plan.Drive {
+		return runTeamDrive(plan, workspace, send, out)
+	}
+	if plan.Subcommand == "stop" || plan.Subcommand == "worktree" {
+		agents, err := gateway.ReadAllAgents()
+		if err != nil {
+			return subcommandError{err}
 		}
-		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+		if plan.Subcommand == "worktree" {
+			return runWorktree(plan, workspace, agents, send, out)
+		}
+		plan.ReachedDaemon = reachedDaemon(ctx, gateway, workspace)
+		return runStop(plan, workspace, agents, send, out)
 	}
 	if plan.Subcommand == "team" {
-		return runTeam(plan, workspace, gateway.ReadTeamFiles, time.Now(), send, out)
+		return runTeamCommand(plan, workspace, reachedDaemon(ctx, gateway, workspace), gateway.ReadTeamFiles, time.Now(), send, out)
 	}
+	if plan.Subcommand == "message" {
+		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
+		if err := switchDaemon(plan, workspace, send); err != nil {
+			return err
+		}
+	}
+	plan.ReachedDaemon = reachedDaemon(ctx, gateway, workspace)
 	if plan.Subcommand == "agents" || plan.Subcommand == "message" {
 		running, err := gateway.ReadRunningAgents()
 		if err != nil {
@@ -70,6 +91,27 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		return nil
 	}
 	return subcommandError{fmt.Errorf("unknown subcommand %q", plan.Subcommand)}
+}
+
+// reachedDaemon asks the gateway, once and when first called, for the uid of the daemon workspace reaches ("" when unknown). A short
+// id's read carries the uid already, so a command that reads one connects for it no more than it must.
+func reachedDaemon(ctx context.Context, gateway *data.Gateway, workspace string) func() string {
+	return sync.OnceValue(func() string {
+		uid, _ := gateway.CurrentDaemon(ctx, workspace)
+		return uid
+	})
+}
+
+// switchDaemon makes plan.Daemon, when named, this command's daemon: the switch is on connection 0, which the commands after it are asked on.
+func switchDaemon(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg) error {
+	if plan.Daemon == "" {
+		return nil
+	}
+	switched, ok := send(model.SwitchDaemon{Workspace: workspace, Name: plan.Daemon}).(model.DaemonSwitched)
+	if !ok || switched.Err != nil {
+		return subcommandError{fmt.Errorf("daemon %q: %w", plan.Daemon, cmp.Or(switched.Err, errors.New("the switch was not answered")))}
+	}
+	return nil
 }
 
 // runRecur is `recur`: print the schedule, make or change it from the flags, or stop it, through the commands the Recurrence
@@ -143,4 +185,23 @@ func runRecur(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg,
 		return subcommandError{err}
 	}
 	return say(target.Report())
+}
+
+// runSnapshot is `snapshot --json`: the Bindings of the folders named (the working directory when none is) and the ready Issues
+// of the Projects they name, as one JSON document. A daemon that cannot be read fails the command and prints nothing.
+func runSnapshot(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
+	folders := plan.Operands
+	if len(folders) == 0 {
+		folders = []string{workspace}
+	}
+	read := send(model.ReadFolderSnapshot{Workspace: workspace, Folders: folders}).(model.FolderSnapshotRead)
+	if read.Err != nil {
+		return subcommandError{fmt.Errorf("snapshot: %w", read.Err)}
+	}
+	encoded, err := json.Marshal(read.Snapshot)
+	if err != nil {
+		return subcommandError{err}
+	}
+	_, err = fmt.Fprintln(out, string(encoded))
+	return err
 }

@@ -6,6 +6,15 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Added
 
+#### Agents
+
+- Teams start their next child, end and clean up after exited agents with no kata Pane open: the plugin's host half runs `tern-kata team drive` after each worker poll.
+  - It starts children only for a team started under its recorded actor, in the checkout `agent.toml` or `worker.toml` names; a team whose Project has no such checkout waits for a kata Pane.
+  - It runs in a slot of its own beside the host half's other questions, so a long start never delays the look at the worker; a plugin reload can leave the earlier drive running beside the new one, and the guarded writes keep both safe.
+  - It retires the entries of agents whose block Tern no longer lists once the block has stayed missing for a minute across two drives and the host half has been loaded for a minute, since a Tern restoring its panes after a restart lists only some of them.
+  - A drive that does not know when the host half loaded (`team start`, `team resume`, `team drive` run by hand) marks missing blocks and clears the mark of listed ones, but retires nothing.
+  - A missing block counts as exited for a team's places and its Coordinator only once retired; a block Tern lists as exited counts at once.
+
 #### Issues and Pages
 
 - An Issue closed as a duplicate or superseded names the Issue its close points at in its facts, as "Duplicate of" or "Superseded by" with that Issue's id and title; a click opens it. Needs kata v0.27 or newer.
@@ -15,7 +24,73 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Jobs Page shows why a Recurring Issue does or does not dispatch ("Why", in kata's words) and its delivery: state, next due, pending, last child and last sweep. A row reads `behind` or `error`, or the pause only kata knows. Needs kata v0.27 or newer.
 
+#### Command line
+
+- `tern-kata start <ref>` starts an interactive agent on an Issue, as the Agent card's `S`, `T` and `G` do.
+  - It starts in the background by default, `--split` beside the block in `TERN_PANE`, or `--tab`; `--worktree` gives the keys' Shift forms.
+  - `--daemon <name>` starts it on that daemon and `--json` prints the started agent.
+- `tern-kata stop <ref|block>` stops an agent as the Agent card's `X` does, by Issue or by block.
+  - Unlike `X`, it writes the hand-off to a person only with `--hand-off`.
+  - `stop`, `agents`, `message` and `team` read a short id as `start` does, on the daemon they reach: an agent or team of that daemon matches by the Issue, one of another daemon by its `project#id`. Another Project's is never taken for it, and an unknown short id is refused as `start` refuses it.
+  - The exception is an agent or team of another daemon in the folder's Project, which is found: a daemon that lacks the folder's Project says the same as one without the Issue.
+  - With no daemon running, the folder's `.kata.toml` Project alone names the Issue; a folder with no `.kata.toml` takes the one Project with that short id, else asks for `project#id`.
+    - `stop --hand-off` holds a tagged agent's hand-off for its daemon. An untagged agent's cannot be held: it stops and the command exits 1, saying the hand-off needs the daemon.
+    - `team <ref>`, `team pause` and `team resume` refuse several teams of one Issue on different daemons, naming the daemons, when only the folder's Binding names the Issue (no daemon answered). `team <ref>` omits the children.
+    - A hand-off of a tagged agent whose daemon stops answering reports the connection error; the note about agents started before tern-kata tagged their daemon is for untagged agents only.
+- `tern-kata worktree remove <ref>` removes the Issue worktree as `Shift+W` does.
+  - It never forces a tree with changes and keeps an unmerged branch.
+  - Like `stop`, it refuses as the card does and takes `--json`.
+- `tern-kata team start <ref>`, `team pause <ref>` and `team resume <ref>` start, pause and resume a team as the Agent card's **Start a team…** and `P` do, refused as the card refuses.
+  - `team start` takes `--limit <1-8>`, `--no-worktrees` and one of `--background`, `--split` or `--tab`.
+  - A start and a resume drive the queue once, so the first child is running when the command returns.
+  - `tern-kata team <ref> --json` and these verbs print the team as one JSON object.
+- `tern-kata team drive [--daemon <name>]` runs one drive of the teams by hand: it prints a line per agent it started, nothing when there is nothing to do, and exits 1 with one line on a failure.
+- `tern-kata snapshot --json [<folder>...]` prints what the Kata sidebar reads: each folder's Binding, the ready Issues of each Project named and the agents of this host that have not exited.
+  - A folder defaults to the working directory; one whose `.kata.toml` names no Project says it has none.
+  - Each Project lists at most 20 ready Issues in priority order (short id, title and priority) and the count of all of them.
+  - Each agent carries its prompt file and Issue ref.
+  - It also prints this host's id (`HostID`), which the host half sends with the state it pushes.
+
+#### Tern window
+
+- **Toggle worker widget** (palette) shows the kata worker widget in the widget bar while a worker runs on the session host: "2 running", "1 held" in the warning tone, or "idle".
+  - It is off by default, and the choice is kept across restarts and plugin reloads.
+  - A click opens its card: each held run with its Issue ref, title, job, how long it has been held and the hold's reason in words, and a footer naming the worker's executor and "N running · X of Y slots".
+  - A held run the worker would resume has a **Resume** button, one it would only abandon an **Abandon** button. Both, and **Open Jobs page**, act in the kata Pane, which opens when there is none, and answer with a toast there; **Abandon** reads the worker first and acts only on a run its answer lists as held.
+  - `↑` and `↓` move between the runs, `Enter` presses the selected run's button, and `Esc` or a click outside closes the card.
+- A window that shows panes of several hosts draws the worker widget, the Kata sidebar, the waiting agents and the Issue actions picker from the focused pane's host.
+  - The copy of the state in `tern.kv` fills in only the window machine's own host; a pane of another host shows nothing until its host sends its state.
+  - The host half sends its state with its host id once its first ask for the id has answered, then at every folder change and every finished command in a pane, so a window reloaded or attached later fills in at its next one. A host that cannot read its id (no binary, a failed ask, a binary from before ids) sends without one.
+  - A state that names no host id belongs to the pane that sent it: no other host's pane shows it, however alike their texts, and it goes when that pane closes or sends one with an id. This window's own host's panes that have not sent one show this host's state without an id.
+  - A state sent for a pane that closes before it is read is dropped.
+- **Toggle Kata sidebar** (palette) shows the ready Issues of the focused folder's Project in Tern's sidebar. It is off until you turn it on, and remembered.
+  - It shows only with side tabs that stay shown, and the toggle says so with top tabs or side tabs that auto-hide.
+  - The head names the Project and its ready count ("20 of 37" when the list is cut); each row is a priority dot, the Issue's id and its title.
+  - A click, or `↑`/`↓` and `Enter`, opens the Issue in the kata Pane; **Open Kata Pane** is at the foot.
+  - The list follows focus between panes in different Projects. A folder with no Project, a folder not read yet, a Project the daemon lacks and a failed read (the last list stays, marked stale) each say so.
+  - A `tern-kata` binary from before `snapshot` makes it say "update tern-kata".
+- **New kata Issue…** (palette, `Ctrl+Shift+F9`, or the ＋ in the Kata sidebar's head) opens the **Quick-create** modal for the focused pane's folder's Project. Needs `tern-kata` and the plugin from the same release.
+  - It takes a Title, a Priority (none, P0 to P4), Labels (comma-separated), a Body and a **Claim it** switch, which claims with no timer.
+  - `Enter` in the title, or **Create**, files the Issue through the kata Pane, which starts if none runs and takes focus. Its toast names the new ref with an **Open** button, or kata's error.
+  - On an error the text stays in the Pane's Create card, which sends the same request again, so a retry never files the Issue twice. When another card is open, or the Pane's Project or first read of kata fails to load before the request could be sent, only a toast names the title and the error and says the text was not kept.
+  - A blank title is refused, `Esc` and **Cancel** send nothing, and a folder with no Project says so and offers **Open kata Pane**.
+- While a kata agent waits for you, the Kata sidebar's **Waiting on you** section tops it, the agent that began waiting last first.
+  - Each row is the agent's Issue ref, how long it has waited and the first line of what it asks; the row leaves when the agent stops waiting.
+  - A click, or `Enter` on a focused row, goes to the agent as **Go to waiting agent** does.
+  - The wait counts from when the window saw the agent begin to wait, so an agent already waiting when the window loaded reads "—".
+- Alt with the click that opens a kata link (Ctrl+Alt-click in a terminal, Alt-click in a chat) opens the **Issue actions menu**, headed by the Issue's ref, instead of the Issue: Open in Kata Pane, Comment…, Claim, Close as done…, Copy ref and Copy link. A plain click is unchanged. Claim takes the Issue with no time limit.
+- **Issue actions…** (palette) opens the same menu without a link, for an Issue picked from the ready Issues of the focused folder's Project (the Kata sidebar's list).
+  - Its last row, **Type an Issue reference…**, takes a bare id (of that Project), `project#id` or a kata link.
+  - A reference the link rule refuses, or a bare id in a folder with no Project, shows a toast and opens no menu; the toast also says when the folder is still being read or the session host's `tern-kata` is missing or older than the plugin.
+
 ### Changed
+
+#### Requirements
+
+- **Breaking:** tern-kata needs Tern 0.9.55 or newer, which added the window mounts the worker widget is drawn with; the plugin declares them, so an older Tern does not load it as before, and the Pane opens `kata tui` and says so. Update Tern.
+- **Breaking:** the kata worker widget is now turned on and off with **Toggle worker widget** (palette); Edit widgets… no longer places it, and **Add worker widget** is gone.
+  - Once a window has received its first state from a session host on this version, an old `tern-kata/worker` in the `widgets` setting is removed and the widget is turned on in its place; with none there it stays off until you turn it on.
+  - **Resume** and **Abandon** on a held run now run in the kata Pane, which opens when there is none, instead of in the background.
 
 #### Issues and Pages
 
@@ -46,6 +121,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Daemons and Federation
 
 - Linking Issues of Projects on different kata servers, or with a Project relayed from another server, says why kata refused the link instead of kata's raw error.
+
+#### Tern window
+
+- A kata Pane on a remote host wears kata's mark on its tab again on Tern 0.9.57 and newer, which changed how it hands remote Pane ids to plugins; older Tern still works.
+- A tern-kata Pane that fails before it has drawn its screen and before the plugin has seen it running twice shows the "Cannot start tern-kata" toast; one that fails after either closes silently, which covers `kata tui`, the fallback, since it never draws a tern-kata screen.
 
 ## [0.25.0] - 2026-12-12
 

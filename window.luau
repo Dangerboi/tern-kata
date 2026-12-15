@@ -1,16 +1,25 @@
 --!strict
 
-local PLUGIN = tern.plugin.id
-
 local placement = require("./placement")
 local releases = require("./releases")
 local panecommands = require("./panecommands")
 local waitingtext = require("./waitingtext")
 local waitingagents = require("./waitingagents")
-local workerwidget = require("./workerwidget")
-local widgets = require("./widgets")
+local waitingmodel = require("./waitingmodel")
 local attachmentview = require("./attachmentview")
 local promptfile = require("./promptfile")
+local mounts = require("./mounts")
+local sidebarmodel = require("./sidebarmodel")
+local sidebarmount = require("./sidebarmount")
+local snapshot = require("./snapshot")
+local workermount = require("./workermount")
+local menumount = require("./menumount")
+local issueref = require("./issueref")
+local createmount = require("./createmount")
+local focusproject = require("./focusproject")
+local pushread = require("./pushread")
+local panewatch = require("./panewatch")
+local faceid = require("./faceid")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -69,46 +78,11 @@ local MARK = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/s
 local marked: { [number]: boolean } = {}
 local markCss = ""
 
--- A tab face's `data-pane` holds the pane's full id, but Lua gets a remote host's pane ids packed below 2^53 (a double holds no
--- more): bit 52 set, the host slot in bits 44-51, the id's bits 32-47 in bits 24-39 and its bits 0-23 in bits 0-23 (the
--- id's bits 24-31 are always zero, which is what makes the packing fit). The face id is host * 2^56 + that id, above 2^53
--- itself, so it is built as decimal text. A local id (below 2^52) is the face's own.
-local function faceId(pane: number): string
-    if pane < 2 ^ 52 then return string.format("%d", pane) end
-    local host = math.floor(pane / 2 ^ 44) % 256
-    local low = pane % 2 ^ 44
-    -- host * 2^56 + bits 32-47 * 2^32 + bits 0-23 = (host * 2^24 + bits 32-47) * 2^32 + bits 0-23, the first factor under 2^32:
-    -- doubled 32 times in base-10^7 digits (least significant first), then the low bits added.
-    local top = host * 2 ^ 24 + math.floor(low / 2 ^ 24)
-    local digits: { number } = {}
-    while top > 0 do
-        table.insert(digits, top % 1e7)
-        top = math.floor(top / 1e7)
-    end
-    for _ = 1, 32 do
-        local carry = 0
-        for i, digit in digits do
-            local doubled = digit * 2 + carry
-            digits[i] = doubled % 1e7
-            carry = doubled // 1e7
-        end
-        if carry > 0 then table.insert(digits, carry) end
-    end
-    local carry = low % 2 ^ 24
-    for i, digit in digits do
-        local sum = digit + carry
-        digits[i] = sum % 1e7
-        carry = sum // 1e7
-    end
-    if carry > 0 then table.insert(digits, carry) end
-    local text = string.format("%d", digits[#digits])
-    for i = #digits - 1, 1, -1 do text ..= string.format("%07d", digits[i]) end
-    return text
-end
-
 local function restyleMarks()
     local faces: { string } = {}
-    for pane in marked do table.insert(faces, string.format(".tn-face[data-pane='%s']", faceId(pane))) end
+    for pane in marked do
+        for _, id in faceid.of(pane) do table.insert(faces, string.format(".tn-face[data-pane='%s']", id)) end
+    end
     table.sort(faces)
     local css = ""
     if #faces > 0 then
@@ -141,7 +115,8 @@ type PaneState = {
     launched: boolean,
     -- The pump runs: the plugin is waiting on the Pane to go live.
     pumping: boolean,
-    ticks: number,
+    -- When the current watch of the Pane began (panewatch.luau).
+    watch: panewatch.Watch,
     -- The agent states went to the Pane since its title last said tern-kata.
     relayed: boolean,
     owed: { OwedAction },
@@ -151,7 +126,7 @@ local paneStates: { [number]: PaneState } = {}
 local function paneState(pane: number): PaneState
     local st = paneStates[pane]
     if st then return st end
-    local created: PaneState = {launched = false, pumping = false, ticks = 0, relayed = false, owed = {}}
+    local created: PaneState = {launched = false, pumping = false, watch = panewatch.start(tern.now()), relayed = false, owed = {}}
     paneStates[pane] = created
     return created
 end
@@ -163,10 +138,14 @@ end
 -- Whether kata runs in the Pane: it has not quit and its own surface is up, a screen (kata opens `Mode: Screen, Discard: true`, so
 -- once it quits Tern keeps no surface and a shell where it quit has none). The program name is no evidence: a `tern-kata worker`
 -- typed by hand has that name and no surface, and a kata not yet showing its surface is covered by `waiting` (the title pump).
+-- A look that finds the surface live is noted on the Pane's watch: a failure after that is not a startup failure (panewatch.luau).
 local function live(cx: WindowCx, info: PaneInfo?): boolean
     if info == nil or info.exited ~= nil then return false end
     local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
-    return type(tree) == "table" and tree.surface.mode == "screen"
+    local up = type(tree) == "table" and tree.surface.mode == "screen"
+    local st = paneStates[info.pane]
+    if up and st then panewatch.sawSurface(st.watch) end
+    return up
 end
 
 local function waiting(pane: number): boolean
@@ -284,9 +263,9 @@ local function deliver(cx: WindowCx, pane: number)
     if not (st and st.relayed) then relayAll(cx, true) end
 end
 
--- Startup-failure rule, the plugin's half of the contract with cmd/tern-kata: a kata Pane failing within 2 s with
--- status 2 (a Go panic, or a command line tern-kata refused) or 3 (the binary's own error) means tern-kata ran and failed. Status 1 can be either: it is
--- PowerShell's not-found code, and on Windows Tern reports every failing launch as 1, so tern-kata's 3 never arrives.
+-- Startup-failure rule, the plugin's half of the contract with cmd/tern-kata: a kata Pane failing before it drew its screen
+-- (no look saw its own surface live) with status 2 (a Go panic, or a command line tern-kata refused) or 3 (the binary's own
+-- error) means tern-kata ran and failed. Status 1 can be either: it is PowerShell's not-found code, and on Windows Tern reports every failing launch as 1, so tern-kata's 3 never arrives.
 -- Any other failing status is the shell's own not-found code (127, 9009), so it is not installed or not on PATH.
 local function exitedRightAway(cx: WindowCx, pane: number, status: number)
     if status == 0 then return end
@@ -299,13 +278,14 @@ local function exitedRightAway(cx: WindowCx, pane: number, status: number)
     end
 end
 
--- A launched kata Pane is watched until it closes, once every 100 ms for the first 2 s and then once a second. Tern closes the
+-- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
--- within the first 2 s means the binary is missing or failed at startup, and says so; a later one closes silently.
+-- before the Pane drew its screen (no look saw its surface) and before two looks saw it running means the binary is missing or
+-- failed at startup, and says so; one after either closes silently (panewatch.luau `failedAtStartup`). A look that finds the
+-- Pane's surface live counts as the Pane having drawn (`live`); a look that finds it not yet exited counts as one running.
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
--- live, it has been relayed to, or 10 s are up.
-local FRESH_TICKS = 20
-local RELAY_TRIES = 50
+-- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
+-- asked, and Tern may fire it much later, so the looks are not counted.
 
 local function dropOwed(cx: WindowCx, st: PaneState)
     if #st.owed == 0 then return end
@@ -315,11 +295,10 @@ end
 
 local function pump(pane: number)
     local st = paneState(pane)
+    if not st.pumping then st.watch = panewatch.start(tern.now()) end
     st.pumping = true
-    local delay = if not st.launched then 200 elseif st.ticks < FRESH_TICKS then 100 else 1000
-    tern.timer(delay, function(cx)
+    tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), function(cx)
         if not cx or paneStates[pane] ~= st then return end
-        st.ticks += 1
         local info = cx.session:pane(pane)
         if not info then
             st.pumping = false
@@ -328,15 +307,17 @@ local function pump(pane: number)
         end
         if st.launched then
             if info.exited ~= nil then
-                if st.ticks <= FRESH_TICKS then exitedRightAway(cx, pane, info.exited) end
+                if panewatch.failedAtStartup(st.watch) then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
+            panewatch.sawRunning(st.watch)
+            live(cx, info)
             deliver(cx, pane)
         else
             local ready = marked[pane] and live(cx, info)
             if ready then deliver(cx, pane) end
-            if ready or not marked[pane] or st.relayed or st.ticks >= RELAY_TRIES then
+            if ready or not marked[pane] or st.relayed or panewatch.waitedLongEnough(st.watch, tern.now()) then
                 st.pumping = false
                 if not ready then dropOwed(cx, st) end
                 return
@@ -530,6 +511,11 @@ local waitOrder: { [number]: number } = {}
 local waitStamp = 0
 local GO_WAITING_ID = "go-to-waiting-agent"
 
+-- When this window saw each agent begin to wait (os.time), and the agents as the Kata sidebar's Waiting on you section reads them
+-- (`watchWaiting` takes them again on each event). An agent already waiting at load has no time.
+local waitSince: { [number]: number } = {}
+local waitInputs: { waitingmodel.Input } = {}
+
 local function waitingPanes(cx: WindowCx): { number }
     local agents: { waitingagents.Agent } = {}
     for _, agent in cx.agents:list() do
@@ -538,61 +524,275 @@ local function waitingPanes(cx: WindowCx): { number }
     return waitingagents.waiting(agents, waitOrder, isPromptCommand)
 end
 
--- The kata worker widget (workerwidget.luau) is drawn by the host half (host.luau). This half styles its card (workerwidget.css:
--- styles live in the window) and offers the command that places the widget in the widget bar.
-tern.css("worker-card", workerwidget.css(PLUGIN))
-tern.command({
-    id = "add-widgets",
-    title = "Add worker widget",
-    run = function(cx)
-        local list = cx.settings:get("widgets")
-        local merged, added = widgets.merge(if type(list) == "table" then list else {}, {PLUGIN .. "/" .. workerwidget.ID})
-        if #added == 0 then
-            cx:toast("info", "The tern-kata worker widget is already in the widget bar.")
+-- The window mounts: the plugin's own UI in Tern's window slots (mounts.luau). Each mount is a Def in a module of its own, defined here;
+-- the host half's state push (snapshot.luau) is what they are drawn from. A command that toggles a mount is `toggleCommand`.
+-- Goes to the agent in `pane`, as Go to waiting agent does: a parked agent is dealt into the current tab first, the agent is opened beside
+-- its kata Pane when it is in the hidden session, its session is shown and it is focused. Tern's `cx.layout:focus` does not say that it
+-- raises the `focus` event, so the agent is opened here by the handler's own path (a no-op for an agent outside the hidden session)
+-- before it is focused.
+local function goToAgent(cx: WindowCx, pane: number)
+    local info = cx.session:pane(pane)
+    if not info then
+        cx:toast("info", "That agent is gone.")
+        return
+    end
+    if info.parked or not info.tab then
+        local ok, err = cx.layout:unpark(pane)
+        if not ok then
+            cx:toast("error", "Cannot bring back the waiting agent", err)
             return
         end
-        cx.settings:set("widgets", merged)
-        cx:toast("success", "Added the tern-kata worker widget to the widget bar.")
+        info = cx.session:pane(pane)
+    end
+    local shown = if info then info.tab else nil
+    if not shown then return end
+    openFocusedAgent(cx, pane, shown)
+    local now = cx.session:pane(pane)
+    local tab = if now then now.tab else nil
+    showSessionOf(cx, tab)
+    cx.layout:focus(pane)
+end
+
+-- The environment of the push read (pushread.luau); the window machine's pieces it needs are defined below.
+local pushEnv: pushread.Env
+local controller = mounts.new({
+    mount = function(id: string, spec: any) tern.ui.mount(id, spec) end,
+    update = function(id: string, model: any) tern.ui.update(id, model) end,
+    unmount = function(id: string): boolean return tern.ui.unmount(id) end,
+    kv = tern.kv,
+    now = os.time,
+    timer = function(ms: number, fn: () -> ()): { cancel: (any) -> () }
+        local handle = tern.timer(ms, function() fn() end)
+        return { cancel = function() handle:cancel() end }
+    end,
+    log = function(text: string) tern.log.warn(text) end,
+    later = function(run: (cx: any) -> ()) tern.timer(1, run) end,
+    read_push = function(c: mounts.Controller, pane: number, url: string, cx: any, mayDecode: boolean): string
+        return pushread.read(c, pushEnv, pane, url, cx, mayDecode)
+    end,
+})
+local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)
+controller:define(workerMount)
+-- The sidebar's ＋ opens the quick-create modal, defined below with the commands.
+local openCreate: (cx: WindowCx) -> ()
+local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end, goToAgent, function(): waitingmodel.Watch
+    return { agents = waitInputs, order = waitOrder, since = waitSince }
+end)
+controller:define(sidebar)
+
+-- Whether `pane` is on the window machine's own host: the host of its own Tern, as against one a remote tab attaches. nil when the window
+-- cannot tell (no pane, no membership list).
+local function ownPane(cx: WindowCx, pane: number?): boolean?
+    if pane == nil then return nil end
+    local ok, hosts = pcall(function(): { ManagedHost } return cx.hosts:list() end)
+    if not ok then return nil end
+    for _, host in hosts do
+        if table.find(host.panes, pane) ~= nil then return host.kind == "local" end
+    end
+    return nil
+end
+
+-- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
+local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
+    local target = pane or cx.session:focused()
+    if folder == nil then
+        local info = if target ~= nil then cx.session:pane(target) else nil
+        folder = if info ~= nil then info.cwd else nil
+    end
+    controller:focus(if folder ~= "" then folder else nil, target, ownPane(cx, target))
+end
+
+-- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
+local issueMenu = menumount.new(controller, function(cx: WindowCx, choice: any)
+    if choice.copy ~= nil then
+        cx:copy(choice.copy)
+        cx:toast("info", "Copied " .. choice.copy)
+    else
+        openKata(cx, choice.act, choice.value)
+    end
+end)
+controller:define(issueMenu.def)
+
+-- Opens the Issue actions menu for Issue `shortID` of Project `project`. The link route calls it for an Alt-click of a kata link.
+local function openIssueMenu(project: string, shortID: string)
+    issueMenu.open(project, shortID)
+end
+
+-- Issue actions…: the picker lists the ready Issues of the focused folder's Project; a row opens the menu of its Issue. The picker takes
+-- choices only, so the last row asks for a typed reference (a bare id of that Project, `project#id` or a kata link), read by the
+-- link route's rule (issueref.luau); a reference the rule refuses toasts and opens no menu.
+local function openTyped(cx: WindowCx, bound: string?, kind: string?)
+    cx:prompt({
+        placeholder = "Issue id, project#id or a kata link",
+        action = "open",
+    }):next(function(text, _err, cx2)
+        if not text or not cx2 then return end
+        local project, shortID, why = issueref.typed(text, bound, kind)
+        if not project or not shortID then
+            cx2:toast("error", why or "Not an Issue reference")
+            return
+        end
+        openIssueMenu(project, shortID)
+    end)
+end
+
+tern.command({
+    id = "issue-actions",
+    title = "Issue actions…",
+    run = function(cx)
+        syncFocus(cx)
+        local state, view = controller:read()
+        local focus = focusproject.of(state, view.folder)
+        local bound = if focus.kind == "project" then focus.project else nil
+        cx:pick({
+            items = issueref.items(focus),
+            placeholder = if bound ~= nil then "Issue of " .. bound .. ", or type a reference" else "Type an Issue reference (project#id or a kata link)",
+            action = "open",
+        }):next(function(choice, _err, cx2)
+            if not choice or not cx2 then return end
+            if choice.typed then
+                openTyped(cx2, bound, focus.kind)
+            else
+                openIssueMenu(choice.project, choice.id)
+            end
+        end)
     end,
 })
 
+-- The quick-create modal (createmount.luau, rules in quickcreate.luau): Create sends the kata Pane a `create-issue` act, as a link sends
+-- `select-issue`, which starts the Pane when none runs and moves focus to it; the Pane's toast says how it went. The idempotency key
+-- is made when the modal opens, from the clock and a counter, so another window or a later opening never repeats it.
+local keysMade = 0
+local function mintKey(): string
+    keysMade += 1
+    return string.format("tk-%x-%x-%x-%x", os.time(), math.floor(os.clock() * 1000000), keysMade, math.random(0, 0xffffff))
+end
+local quickCreate = createmount.new(controller, mintKey,
+    function(cx: WindowCx, request: any)
+        local sent: { [string]: any } = {
+            project = request.project, title = request.title, priority = request.priority,
+            labels = tern.json.array(request.labels), body = request.body, claim = request.claim, key = request.key,
+        }
+        openKata(cx, "create-issue", tern.json.encode(sent))
+    end,
+    function(cx: WindowCx) openKata(cx, nil, "") end)
+controller:define(quickCreate.def)
+
+local watchWaiting: (cx: WindowCx, closed: number?) -> ()
+
+-- `refuse` is asked when a toggle is turned on and answers a message when the mount cannot show, which then stays off.
+local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?, turned_on: ((cx: WindowCx) -> ())?)
+    tern.command({
+        id = "toggle-" .. def.id,
+        title = title,
+        run = function(cx)
+            if refuse ~= nil and not controller:enabled(def.id) then
+                local why = refuse(cx)
+                if why ~= nil then
+                    cx:toast("info", why)
+                    return
+                end
+            end
+            local now_on = controller:toggle(def.id)
+            if now_on and turned_on ~= nil then
+                turned_on(cx)
+                controller:refresh()
+            end
+            cx:toast("info", if now_on then on else off)
+        end,
+    })
+end
+toggleCommand(workerMount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
+
+-- Whether Tern hides the side tabs (and the panel with them) until the pointer reaches the edge; a Tern without the setting says no.
+local function tabsAutohide(cx: WindowCx): any
+    local ok, value = pcall(function(): any return cx.settings:get("tabs_autohide") end)
+    return if ok then value else nil
+end
+toggleCommand(sidebar, "Toggle Kata sidebar", "The Kata sidebar lists the ready Issues of the focused folder's Project.", "The Kata sidebar is off.",
+    function(cx: WindowCx): string?
+        return sidebarmodel.refusal(cx.settings:get("tabs"), tabsAutohide(cx))
+    end,
+    function(cx: WindowCx) watchWaiting(cx) end)
+
+-- The folder of the focused pane is what the Kata sidebar follows. A `cwd` event of the focused pane carries the new folder itself.
+tern.on("focus", function(ev: FocusEvent, cx: WindowCx) syncFocus(cx, ev.pane) end)
+tern.on("cwd", function(ev: CwdEvent, cx: WindowCx)
+    if ev.pane == cx.session:focused() then syncFocus(cx, ev.pane, ev.path) end
+end)
+
+-- The modal files the Issue in the Project bound to the focused pane's folder, as the sidebar shows it.
+openCreate = function(cx: WindowCx)
+    syncFocus(cx)
+    local state, view = controller:read()
+    quickCreate.open(focusproject.of(state, view.folder))
+end
 tern.command({
-    id = workerwidget.SHOW_HELD_ID,
+    id = "new-kata-issue",
+    title = "New kata Issue…",
+    keys = {"ctrl+shift+f9"},
+    run = function(cx) openCreate(cx) end,
+})
+
+-- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
+-- from its transcript (waitingMessage), which only a waiting agent has.
+function watchWaiting(cx: WindowCx, closed: number?)
+    -- Only the Kata sidebar draws what an agent asks, and reading it opens a transcript: nothing is read while the sidebar is off. Turning
+    -- the sidebar on reads once (its toggle).
+    if not controller:enabled(sidebar.id) then
+        waitInputs = {}
+        return
+    end
+    local inputs: { waitingmodel.Input } = {}
+    for _, agent in cx.agents:list() do
+        if agent.pane == closed then continue end
+        local state = agent.state :: string
+        local message = ""
+        if state == "waiting_input" and isPromptCommand(agent.command) then
+            message = waitingMessage(cx, agent, if type(agent.last_message) == "string" then agent.last_message else "")
+        end
+        table.insert(inputs, { pane = agent.pane, command = agent.command, state = state, message = message })
+    end
+    waitInputs = inputs
+end
+
+local function startMounts(cx: WindowCx)
+    syncFocus(cx)
+    watchWaiting(cx)
+    controller:start()
+end
+
+-- Window start, and the load of a plugin reloaded: a reload drops every mount and runs this file again, not window_start.
+tern.on("window_start", startMounts)
+tern.timer(1, function(cx)
+    if cx then startMounts(cx) end
+end)
+tern.on("pane_closed", function(ev, cx)
+    waitSince[ev.pane] = nil
+    controller:forget(ev.pane)
+    watchWaiting(cx, ev.pane)
+    controller:refresh()
+end)
+
+tern.command({
+    id = "show-held-runs",
     title = "Show held runs",
     run = function(cx)
         openKata(cx, "show-held-runs", "")
     end,
 })
 
--- Tern's `cx.layout:focus` does not say that it raises the `focus` event, so the agent is opened here by the handler's own path
--- (a no-op for an agent outside the hidden session) before it is focused. A parked agent is dealt into the current tab first;
--- the agent's session is shown before the focus, as the focus handler's path does, so an agent in another session is reached.
 tern.command({
     id = GO_WAITING_ID,
     title = "Go to waiting agent",
     keys = {"shift+f9"},
     run = function(cx)
         local pane = waitingPanes(cx)[1]
-        local info = if pane then cx.session:pane(pane) else nil
-        if not pane or not info then
+        if not pane then
             cx:toast("info", "No agent is waiting for you.")
             return
         end
-        if info.parked or not info.tab then
-            local ok, err = cx.layout:unpark(pane)
-            if not ok then
-                cx:toast("error", "Cannot bring back the waiting agent", err)
-                return
-            end
-            info = cx.session:pane(pane)
-        end
-        local shown = if info then info.tab else nil
-        if not shown then return end
-        openFocusedAgent(cx, pane, shown)
-        local now = cx.session:pane(pane)
-        local tab = if now then now.tab else nil
-        showSessionOf(cx, tab)
-        cx.layout:focus(pane)
+        goToAgent(cx, pane)
     end,
 })
 
@@ -647,10 +847,7 @@ tern.on("title", function(ev, cx)
         if ev.title == "tern-kata" then st.relayed = false end
         if st.relayed then return end
         deliver(cx, ev.pane)
-        if not st.relayed and not st.pumping then
-            st.ticks = 0
-            pump(ev.pane)
-        end
+        if not st.relayed and not st.pumping then pump(ev.pane) end
     end
 end)
 
@@ -659,10 +856,14 @@ tern.on("agent_state", function(ev, cx)
         if ev.old ~= "waiting_input" then
             waitStamp += 1
             waitOrder[ev.pane] = waitStamp
+            waitSince[ev.pane] = os.time()
         end
     else
         waitOrder[ev.pane] = nil
+        waitSince[ev.pane] = nil
     end
+    watchWaiting(cx)
+    controller:refresh()
     relayAll(cx, false)
 end)
 
@@ -860,7 +1061,7 @@ else
 end
 
 tern.command({
-    id = workerwidget.OPEN_ID,
+    id = "open",
     title = "Open tern-kata",
     keys = {"f9"},
     run = function(cx) openKata(cx, nil, "", openInTab()) end,
@@ -990,13 +1191,41 @@ tern.command({
     end,
 })
 
+-- A state push read: its pane's host is learned from the pane the push came in, and every mount is drawn from the state of the focused
+-- pane's host (mounts.luau).
+-- The host-drawn worker widget this plugin used to offer is gone: its id leaves the bar's `widgets` setting and the mount shows in
+-- its place (workermount.migrate), once a push has shown that the session host's plugin carries the worker section the mount draws.
+-- Not over until it ran to its end: a failed settings write is tried again at the next push read.
+local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.Migration
+    return {
+        get = function(name: string): any return cx.settings:get(name) end,
+        set = function(name: string, value: any) cx.settings:set(name, value) end,
+        kv = tern.kv,
+    }
+end, function() controller:refresh() end)
+pushEnv = {
+    json = tern.json,
+    own = function(cx: any, pane: number): boolean? return ownPane(cx, pane) end,
+    migrate = migrateWorkerWidget,
+}
+-- The host sends its state at every event of every pane it keeps, so most pushes repeat the text last read for their key: those only
+-- say which host the pane is of (pushread.luau). The controller owns the queue: a closed pane's queued push is dropped by
+-- controller:forget, in pane_closed.
+
 tern.route.link(function(link, cx)
-    local project, shortID = link.url:match("^kata://([^/]+)/([^/?#]+)$")
-    -- Tern's chat markdown links https but not custom schemes; .invalid never resolves, so only this route opens it.
-    if not project then project, shortID = link.url:match("^https://kata%.invalid/([^/]+)/([^/?#]+)$") end
-    -- References are literal URL segments: encoded or ambiguous separators are declined.
-    if not project or not shortID or project:find("[?#%%\\]") or shortID:find("[%%\\]")
-        or (project .. shortID):find("[%z\r\n]") then return nil end
+    -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
+    if snapshot.claims(link.url) then
+        -- Queued: the route has 50 ms and a push is decoded and drawn from a timer (pushqueue.luau).
+        controller:push(link.pane, link.url)
+        return {handled = true}
+    end
+    local project, shortID = issueref.link(link.url)
+    if not project or not shortID then return nil end
+    -- Alt with the click that opens a link (Ctrl+Alt in a terminal, Alt in a chat) opens the Issue actions menu instead of the Issue.
+    if link.mods.alt then
+        openIssueMenu(project, shortID)
+        return {handled = true}
+    end
     openKata(cx, "select-issue", project .. "/" .. shortID)
     return {handled = true}
 end)

@@ -45,38 +45,16 @@ type TeamDialog struct {
 	Worktree bool
 }
 
-// teamRefusal is why a team cannot start on issue, "" when the Pane's data allows it: the closed-Issue rule, a team already on
-// it (a stopping one counts until its record goes) and no open child. Only the gateway can tell the rest: the agent command and
-// name, and whether an open child is in the Issue's own Project.
+// teamRefusal is why a team cannot start on issue, "" when the Pane's data allows it (see TeamStartRefusal).
 func (m Model) teamRefusal(issue Issue) string {
-	if reason := IssueRefusal(issue, AgentCardTeam); reason != "" {
-		return reason
-	}
-	if _, on := m.TeamOn(issue.UID); on {
-		return TeamExistsReason
-	}
 	open := CountChildren(m.Snapshot.Links, issue.UID).Open
 	if m.authority != nil && m.authority.Issue != nil && m.authority.Issue.UID == issue.UID {
 		open = max(open, CountChildren(m.authority.Links, issue.UID).Open)
 	}
-	if open == 0 {
-		return TeamNoChildReason
-	}
-	return ""
+	return TeamStartRefusal(issue, m.Teams, open)
 }
 
-func (m Model) teamPauseRefusal(uid string) string {
-	t, on := m.TeamOn(uid)
-	switch {
-	case !on:
-		return TeamNoneReason
-	case t.State == TeamStopping:
-		return TeamStoppingReason
-	case t.State == TeamEnding:
-		return TeamEndingReason
-	}
-	return ""
-}
+func (m Model) teamPauseRefusal(uid string) string { return TeamPauseRefusal(m.Teams, uid) }
 
 // pauseTeam is `p`: a running team is paused and a paused one resumed. The card stays open, showing the new state once the
 // gateway has written it; a refusal closes it with the reason as a Notice, as the card's other keys do.
@@ -112,6 +90,19 @@ type TeamPausedSet struct {
 
 func (TeamPausedSet) msg() {}
 
+// Sentence is what a pause or resume says when it was written, as the Agent card's Notice and `tern-kata team pause|resume` print it.
+func (msg TeamPausedSet) Sentence() string {
+	done := "Resumed"
+	if msg.Paused {
+		done = "Paused"
+	}
+	text := fmt.Sprintf("%s the team on %s.", done, msg.ParentRef)
+	if msg.Note != "" {
+		text += " " + msg.Note
+	}
+	return text
+}
+
 func teamPausedSet(m Model, msg TeamPausedSet) (Model, []Cmd) {
 	if msg.Err != nil {
 		text := Cannot(map[bool]string{true: "pause", false: "resume"}[msg.Paused], "the team on "+msg.ParentRef, msg.Err)
@@ -121,18 +112,10 @@ func teamPausedSet(m Model, msg TeamPausedSet) (Model, []Cmd) {
 		return m.fail(text), nil
 	}
 	m.Teams = msg.Teams
-	done := "Resumed"
+	m = m.say(msg.Sentence())
 	if msg.Paused {
-		done = "Paused"
+		return m, nil
 	}
-	text := fmt.Sprintf("%s the team on %s.", done, msg.ParentRef)
-	if msg.Note != "" {
-		text += " " + msg.Note
-	}
-	if msg.Paused {
-		return m.say(text), nil
-	}
-	m = m.say(text)
 	m, cmds := driveTeams(m, true)
 	return restartAgentSessions(m, cmds)
 }
