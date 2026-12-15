@@ -22,12 +22,12 @@ if [[ -z ${SMOKE_SHARD:-} ]]; then
 fi
 
 # The scripts that run beside the steps, each given the binary.
-extra_scripts=(plugin.sh supervision.sh release-check.sh)
+extra_scripts=(plugin.sh supervision.sh team-drive.sh release-check.sh)
 
 # With no argument the suite fans out. The steps wait on kata's daemon clocks (a timed claim's sweep, a job's delivery
-# window), so those steps and the two other scripts run beside the rest on their own headless Tern and kata daemon;
+# window), so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
 # a shard is one such run (SMOKE_SHARD set, the steps given as arguments, the binary built once in SMOKE_BIN).
-# With arguments the run is only those: step files in the order given on one server, then plugin.sh, supervision.sh and
+# With arguments the run is only those: step files in the order given on one server, then plugin.sh, supervision.sh, team-drive.sh and
 # release-check.sh when named (./smoke/run.sh smoke/steps/72-x.sh smoke/supervision.sh), handed the binary built once.
 # A failed run ends with a line naming the failing step or script and the artifacts folder.
 if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then

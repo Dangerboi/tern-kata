@@ -1,4 +1,4 @@
-# Sourced by run.sh, plugin.sh, supervision.sh and release-check.sh, which set $repo and $tmp; run.sh, plugin.sh and
+# Sourced by run.sh, plugin.sh, supervision.sh, team-drive.sh and release-check.sh, which set $repo and $tmp; run.sh, plugin.sh and
 # release-check.sh serve Tern on "$tmp/control.sock".
 # Tern's own waits (`ready`, `expect`, ...) give up after a fixed 20 s that `tern ctl` cannot lengthen, and a shell
 # starting while a dozen shards run at once can need longer. They are asked again until wait_limit seconds have passed;
