@@ -31,12 +31,21 @@ func CheckAgentMessage(text string) (string, error) {
 	return text, nil
 }
 
+// AllAgents is every entry with its state, the exited ones included: `tern-kata stop` needs them to say an agent has exited, where
+// RunningAgents hides them.
+func AllAgents(entries []AgentEntry, states []AgentState) []IssueAgent {
+	all := make([]IssueAgent, len(entries))
+	for i, entry := range entries {
+		all[i] = agentWithState(entry, states)
+	}
+	return all
+}
+
 func RunningAgents(entries []AgentEntry, states []AgentState) []IssueAgent {
 	var running []IssueAgent
-	for _, entry := range entries {
-		agent := agentWithState(entry, states)
-		if agent.State != AgentExited {
-			running = append(running, agent)
+	for _, a := range AllAgents(entries, states) {
+		if a.State != AgentExited {
+			running = append(running, a)
 		}
 	}
 	return running
