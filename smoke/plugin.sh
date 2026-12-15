@@ -32,9 +32,13 @@ cleanup() {
     "$tmp/app/tern-kata" worker stop >/dev/null 2>&1 || true
   fi
   if [[ -f "$TERN_CONFIG_DIR/plugins/tern-kata.path" ]]; then
+    was_ok=$((status == 0))
     tern plugin unlink tern-kata --json || unlink_failed=1
     [[ ! -f "$TERN_CONFIG_DIR/plugins/tern-kata.path" ]] || unlink_failed=1
-    [[ -z $unlink_failed ]] || { status=1; [[ -n ${trace_last:-} ]] || trace_last="cleanup: plugin unlink did not remove the link"; }
+    if [[ -n $unlink_failed ]]; then
+      status=1
+      if (( was_ok )); then trace_last="cleanup: plugin unlink did not remove the link"; fi
+    fi
   fi
   if [[ $status -ne 0 ]] && declare -F note_failure >/dev/null; then note_failure plugin.sh "$tmp"; fi
   [[ -z "$serve_pid" ]] || { kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; }

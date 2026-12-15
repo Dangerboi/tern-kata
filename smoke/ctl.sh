@@ -17,23 +17,28 @@ trace_failures() {
   set -E
   trap 'trace_err "$LINENO" "$BASH_COMMAND"' ERR
 }
-# The ERR trap: inside a helper the failing command is the helper's own `return 1`, so a failure in a function is named by the
-# line of the script's top-level call first (the step), then the command that failed inside.
+# source_line <file> <line>: the trimmed text of that line.
+source_line() { sed -n "${2}p" "$1" 2>/dev/null | sed 's/^[[:space:]]*//'; }
+# The ERR trap: names the script's own top-level line and the command written there, at any depth. A failure inside a function
+# adds where it happened (the helper's file, line and command). A trap in a subshell or command substitution only prints: it
+# cannot change the parent's trace_last, and the parent's own trap names the line that ran it.
 trace_err() {
-  local depth=${#FUNCNAME[@]} script top_line top_cmd
-  script=${BASH_SOURCE[1]##*/}
-  trace_last="$script:$1: $2"
+  local depth=${#FUNCNAME[@]} file line
+  file=${BASH_SOURCE[-1]}
   if (( depth >= 3 )); then
-    top_line=${BASH_LINENO[depth - 2]}
-    top_cmd=$(sed -n "${top_line}p" "${BASH_SOURCE[depth - 1]}" 2>/dev/null | sed 's/^[[:space:]]*//')
-    trace_last="${BASH_SOURCE[depth - 1]##*/}:$top_line: $top_cmd (failed inside ${FUNCNAME[1]} at $trace_last)"
+    line=${BASH_LINENO[depth - 2]}
+    trace_last="${file##*/}:$line: $(source_line "$file" "$line") (failed inside ${FUNCNAME[1]} at ${BASH_SOURCE[1]##*/}:$1: $2)"
+  else
+    line=$1
+    trace_last="${file##*/}:$line: $(source_line "$file" "$line")"
   fi
   printf '%s failed\n' "$trace_last" >&2
 }
-# die <message>: ends the script with the message, which the failure line carries too.
+# die <message>: ends the script with the message, which the failure line carries too, and names the line that called it.
 die() {
   printf '%s\n' "$*" >&2
   [[ -z ${tmp:-} ]] || printf '%s\n' "$*" >"$tmp/failure-reason"
+  trace_last="${BASH_SOURCE[1]##*/}:${BASH_LINENO[0]}: $(source_line "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}")"
   exit 1
 }
 # note_failure <script name> <artifacts folder>: the script's cleanup calls it on a failure. Under the full run (SMOKE_FAIL_LOG set)
