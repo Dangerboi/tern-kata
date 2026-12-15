@@ -1,7 +1,5 @@
 --!strict
 
-local PLUGIN = tern.plugin.id
-
 local placement = require("./placement")
 local releases = require("./releases")
 local panecommands = require("./panecommands")
@@ -586,7 +584,10 @@ local controller = mounts.new({
     unmount = function(id: string): boolean return tern.ui.unmount(id) end,
     kv = tern.kv,
     now = os.time,
-    timer = function(ms: number, fn: () -> ()): TimerHandle return tern.timer(ms, function() fn() end) end,
+    timer = function(ms: number, fn: () -> ()): { cancel: (any) -> () }
+        local handle = tern.timer(ms, function() fn() end)
+        return { cancel = function() handle:cancel() end }
+    end,
     log = function(text: string) tern.log.warn(text) end,
 })
 local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)

@@ -32,7 +32,11 @@ end)
 
 type Store = { settings: { [string]: any }, kv: { [string]: any }, sets: number, failSet: boolean }
 
-local function store(widgets: any): Store
+type Widget = string | { id: string }
+
+local clock: Widget = { id = "clock" }
+
+local function store(widgets: { Widget }?): Store
     return { settings = { widgets = widgets }, kv = {}, sets = 0, failSet = false }
 end
 
@@ -52,14 +56,14 @@ local function api(s: Store): workermount.Migration
 end
 
 test("a bar that held the old widget loses it, and the mount is turned on in its place", function()
-    local s = store({ { id = "clock" }, "tern-kata/worker@text", "tern-kata/waiting" })
+    local s = store({ clock, "tern-kata/worker@text", "tern-kata/waiting" })
     workermount.migrate(api(s))
     eq(#s.settings.widgets, 2); eq(s.settings.widgets[1].id, "clock"); eq(s.settings.widgets[2], "tern-kata/waiting")
     eq(s.kv["mounts.worker"], true)
 end)
 
 test("a bar without it changes nothing and the mount stays off", function()
-    local s = store({ { id = "clock" }, "tern-kata/waiting" })
+    local s = store({ clock, "tern-kata/waiting" })
     workermount.migrate(api(s))
     eq(s.sets, 0); eq(s.kv["mounts.worker"], nil)
     local none = store(nil)

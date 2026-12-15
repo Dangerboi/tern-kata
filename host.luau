@@ -515,12 +515,16 @@ end)
 -- The context of each pane's newest host event is what the state push reaches windows by. Only the events that name a pane's
 -- folder or the end of a command are listened to (not `title`, which an agent's spinner sets many times a second), and a
 -- handler stores a context: nothing else runs.
+-- The push only needs `open` of the context: it keeps that, not Tern's extern context.
+local function pushCx(cx: EffectCx): statepush.Cx
+    return { open = function(_self: statepush.Cx, url: string) cx:open(url) end }
+end
 tern.on("cwd", function(ev: CwdEvent, cx: EffectCx)
     event_cwd[ev.pane] = ev.path
-    push:keep(ev.pane, cx)
+    push:keep(ev.pane, pushCx(cx))
 end)
 tern.on("command_finished", function(ev: CommandFinishedEvent, cx: EffectCx)
-    push:keep(ev.pane, cx)
+    push:keep(ev.pane, pushCx(cx))
 end)
 tern.on("pane_exited", function(ev: PaneExitedEvent)
     event_cwd[ev.pane] = nil

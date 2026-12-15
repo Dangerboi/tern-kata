@@ -21,7 +21,7 @@ test("the menu is headed by the Issue's ref and has the six rows in order", func
 end)
 
 test("the Pane rows send their act with the project/id reference", function()
-    local want = { open = "select-issue", comment = "comment-issue", claim = "claim-issue", close = "close-issue" }
+    local want: { [string]: string } = { open = "select-issue", comment = "comment-issue", claim = "claim-issue", close = "close-issue" }
     for id, act in want do
         local choice = issuemenu.choose(id, "smoke", "a1b2")
         assert(choice ~= nil)
