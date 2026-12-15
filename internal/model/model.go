@@ -700,6 +700,7 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case ActionMsg:
 		switch msg.Action {
 		case SelectIssueAction:
+			m.then = nil
 			return openIssue(m, msg.Value)
 		case WrapUpSweepAction:
 			return sweepAgents(m)
@@ -707,6 +708,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 			return showPageAct(PageAttention)(m)
 		case ShowJobsAction:
 			return showPageAct(PageJobs)(m)
+		case CommentIssueAction, CloseIssueAction, ClaimIssueAction:
+			return issueActOn(m, msg.Action, msg.Value)
 		// resume-run and abandon-run here are the worker widget's buttons, which carry the run's uid: they share their names with the
 		// keymap Actions of the selected run's u and A, and run their own handlers.
 		case ResumeRunAction:
@@ -725,7 +728,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 			return m, reloadViews()
 		}
 	case IssueOpened:
-		return m.openByReference(msg.Ref, msg.Selected)
+		m, cmds := m.openByReference(msg.Ref, msg.Selected)
+		return m.runPendingAct(msg, cmds)
 	case IssueOpenFailed:
 		if msg.Ref == m.OpenIssueRef() {
 			m = m.openFailed(msg.Ref)

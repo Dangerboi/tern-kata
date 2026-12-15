@@ -516,6 +516,74 @@ expect_panes 2
 ctl key q
 expect_panes 1
 expect_no_kata_toast
+# The Issue actions menu: the click that opens a link, with Alt added (Ctrl+Alt in a terminal), opens a menu with six rows instead
+# of the Issue. Escape closes it; Copy ref and Copy link copy in the window (read back by pasting into the palette's field, since
+# Tern's control has no clipboard read); Claim claims the Issue in kata; Close as done... and Comment... open the Pane's cards on it.
+kata --workspace "$tmp/workspace" create 'Plugin menu Issue' --body 'Plugin menu body' --json >"$tmp/menu.json"
+menu_issue=$(jq -r '.issue.short_id' "$tmp/menu.json")
+alt_click_issue_link() {
+  show_issue_link "$1"
+  ctl click "$x" "$y" cmd alt
+}
+menu_count() { ctl tree '[role=menu]' | jq '.count'; }
+menu_open() { [[ $(menu_count) == 1 ]]; }
+menu_gone() { [[ $(menu_count) == 0 ]]; }
+menu_rows() { ctl tree '[role=menuitem]' | jq -r '[.nodes[].text] | join("|")'; }
+choose_menu_row() { ctl click "[role=menuitem]:nth-of-type($1)"; }
+printf 'palette ""\n' >"$tmp/palette-empty.ctl"
+# What the clipboard holds: pasted into the open palette's field, then the palette closed again.
+clipboard_is() {
+  ctl --file "$tmp/palette-empty.ctl"
+  ctl key cmd+v
+  [[ $(ctl state | jq -r '.palette') == "$1" ]] || { ctl key Escape; die "clipboard holds $(ctl state | jq -r '.palette'), want $1"; }
+  ctl key Escape
+}
+menu_issue_owner() { kata --workspace "$tmp/workspace" show "$menu_issue" --json | jq -r '.issue.owner // ""'; }
+owner_is_set() { [[ -n $(menu_issue_owner) ]]; }
+# The Pane's cards by layer id: how many are drawn.
+layer_count() { ctl tree "[data-id='$1']" | jq '.count'; }
+layer_is() { [[ $(layer_count "$1") == "$2" ]]; }
+alt_click_issue_link "kata://smoke/$menu_issue"
+wait_for menu_open
+[[ $(menu_rows) == 'Open in Kata Pane|Comment…|Claim|Close as done…|Copy ref|Copy link' ]] || die "menu rows: $(menu_rows)"
+expect_panes 1
+ctl key Escape
+wait_for menu_gone
+expect_panes 1
+[[ -z $(menu_issue_owner) ]] || die "the menu claimed the Issue by itself"
+choose_row_after_alt() { alt_click_issue_link "$2"; wait_for menu_open; choose_menu_row "$1"; wait_for menu_gone; }
+choose_row_after_alt 5 "kata://smoke/$menu_issue"
+clipboard_is "smoke#$menu_issue"
+choose_row_after_alt 6 "https://kata.invalid/smoke/$menu_issue"
+clipboard_is "kata://smoke/$menu_issue"
+expect_panes 1
+# Claim sends the Pane's claim act: the Pane opens beside the shell and the Issue has an owner in kata.
+choose_row_after_alt 3 "kata://smoke/$menu_issue"
+wait_for owner_is_set
+expect_panes 2
+ctl key q
+expect_panes 1
+# Close as done... opens the Close card on the Issue, and Comment... the comment editor on it; neither writes.
+choose_row_after_alt 4 "kata://smoke/$menu_issue"
+wait_for layer_is layer.close 1
+ctl key Escape
+wait_for layer_is layer.close 0
+ctl key q
+expect_panes 1
+choose_row_after_alt 2 "kata://smoke/$menu_issue"
+wait_for layer_is layer.editor.input 1
+ctl key Escape
+wait_for layer_is layer.editor 0
+ctl key q
+expect_panes 1
+[[ $(kata --workspace "$tmp/workspace" show "$menu_issue" --json | jq -r '.issue.status') == open ]] || die "the Close card closed the Issue"
+# Without Alt the same link still opens the Issue in the Pane and no menu appears.
+click_issue_link "kata://smoke/$menu_issue"
+ctl plugins expect '"Plugin menu body"'
+menu_gone || die "a plain link click opened the menu"
+ctl key q
+expect_panes 1
+expect_no_kata_toast
 # A remote host's Pane ids carry its host tag above bit 44, which Tern 0.9.4 dropped for plugins, so they could not split
 # or find such a Pane. A link there opens a kata split and selects its Issue; a second link reuses that Pane.
 ctl remote loopback loop

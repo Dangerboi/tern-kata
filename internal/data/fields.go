@@ -53,6 +53,12 @@ func (c *Client) writeField(ctx context.Context, cmd model.WriteField) (issueWri
 			return issueWrite{}, e
 		}
 		return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
+	case model.ClaimAction:
+		r, e := c.ClaimIssueWithResponse(ctx, &g.ClaimIssueRequestOptions{PathParams: &g.ClaimIssuePath{ProjectID: cmd.ProjectID, Ref: cmd.UID}, Body: &g.ClaimIssueBody{Actor: actor}})
+		if e != nil {
+			return issueWrite{}, e
+		}
+		return written(r.JSON200.Changed, r.JSON200.Issue, nil), nil
 	case model.ClearOwnerAction:
 		r, e := c.UnassignIssueWithResponse(ctx, &g.UnassignIssueRequestOptions{PathParams: &g.UnassignIssuePath{ProjectID: cmd.ProjectID, Ref: cmd.UID}, Body: &g.UnassignIssueBody{Actor: actor}})
 		if e != nil {

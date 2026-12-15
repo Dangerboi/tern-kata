@@ -435,6 +435,8 @@ agentsview_url = "http://127.0.0.1:8080" # optional: also store a link to the se
 
 Tern draws `kata://` links in chat as plain text, so agents should write ticket references as `https://kata.invalid/...` links, which the plugin intercepts. Clicking one focuses the kata Pane in the current tab (or opens one there) and selects that Issue; a kata Pane in another tab is left alone. A tab where kata quit back to the shell, or where a `tern-kata` command other than the Pane runs (such as `tern-kata worker` typed by hand), gets a new kata Pane, even if another kata Pane in that tab still runs. A link waiting for a Pane where kata never started shows an error toast, and an action that fails to send toasts while the queued ones still go. When the Issue belongs to another Project than the one the Pane shows (a Project Collection), the Pane switches to that Project, on the same Page, and Esc goes back to where it was; in Inbox, All Open and the other Collections that span Projects it stays where it is.
 
+Add Alt to the click that opens a link (Ctrl+Alt-click in a terminal, where a plain click opens nothing unless Tern's **Open links with** is set to plain click; Alt-click in a chat) and the link opens the [Issue actions menu](pages-and-board.md#issue-actions-menu) instead of the Issue.
+
 To make your agent do that in every kata-tracked repo, add this to its global rules file (`~/.omp/agent/RULES.md` for OMP):
 
 ```markdown

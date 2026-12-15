@@ -12,6 +12,7 @@ local promptfile = require("./promptfile")
 local mounts = require("./mounts")
 local snapshot = require("./snapshot")
 local workermount = require("./workermount")
+local menumount = require("./menumount")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -553,6 +554,22 @@ local controller = mounts.new({
 local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)
 controller:define(workerMount)
 
+-- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
+local issueMenu = menumount.new(controller, function(cx: WindowCx, choice: any)
+    if choice.copy ~= nil then
+        cx:copy(choice.copy)
+        cx:toast("info", "Copied " .. choice.copy)
+    else
+        openKata(cx, choice.act, choice.value)
+    end
+end)
+controller:define(issueMenu.def)
+
+-- Opens the Issue actions menu for Issue `shortID` of Project `project`. The link route calls it for an Alt-click of a kata link.
+local function openIssueMenu(project: string, shortID: string)
+    issueMenu.open(project, shortID)
+end
+
 local function toggleCommand(def: mounts.Def, title: string, on: string, off: string)
     tern.command({
         id = "toggle-" .. def.id,
@@ -1015,6 +1032,17 @@ tern.command({
     end,
 })
 
+-- The one rule that reads a kata link: its Project and the Issue's short id, nil for any other URL.
+local function issueLinkRef(url: string): (string?, string?)
+    local project, shortID = url:match("^kata://([^/]+)/([^/?#]+)$")
+    -- Tern's chat markdown links https but not custom schemes; .invalid never resolves, so only this route opens it.
+    if not project then project, shortID = url:match("^https://kata%.invalid/([^/]+)/([^/?#]+)$") end
+    -- References are literal URL segments: encoded or ambiguous separators are declined.
+    if not project or not shortID or project:find("[?#%%\\]") or shortID:find("[%%\\]")
+        or (project .. shortID):find("[%z\r\n]") then return nil, nil end
+    return project, shortID
+end
+
 tern.route.link(function(link, cx)
     -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
     if snapshot.claims(link.url) then
@@ -1022,12 +1050,13 @@ tern.route.link(function(link, cx)
         if snap ~= nil then controller:receive(snap, link.url) end
         return {handled = true}
     end
-    local project, shortID = link.url:match("^kata://([^/]+)/([^/?#]+)$")
-    -- Tern's chat markdown links https but not custom schemes; .invalid never resolves, so only this route opens it.
-    if not project then project, shortID = link.url:match("^https://kata%.invalid/([^/]+)/([^/?#]+)$") end
-    -- References are literal URL segments: encoded or ambiguous separators are declined.
-    if not project or not shortID or project:find("[?#%%\\]") or shortID:find("[%%\\]")
-        or (project .. shortID):find("[%z\r\n]") then return nil end
+    local project, shortID = issueLinkRef(link.url)
+    if not project or not shortID then return nil end
+    -- Alt with the click that opens a link (Ctrl+Alt in a terminal, Alt in a chat) opens the Issue actions menu instead of the Issue.
+    if link.mods.alt then
+        openIssueMenu(project, shortID)
+        return {handled = true}
+    end
     openKata(cx, "select-issue", project .. "/" .. shortID)
     return {handled = true}
 end)
