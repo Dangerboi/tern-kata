@@ -138,7 +138,7 @@ end
 -- Whether kata runs in the Pane: it has not quit and its own surface is up, a screen (kata opens `Mode: Screen, Discard: true`, so
 -- once it quits Tern keeps no surface and a shell where it quit has none). The program name is no evidence: a `tern-kata worker`
 -- typed by hand has that name and no surface, and a kata not yet showing its surface is covered by `waiting` (the title pump).
--- A look that finds the surface live is noted on the Pane's watch: a failure after that is not a startup failure.
+-- A look that finds the surface live is noted on the Pane's watch: a failure after that is not a startup failure (panewatch.luau).
 local function live(cx: WindowCx, info: PaneInfo?): boolean
     if info == nil or info.exited ~= nil then return false end
     local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
@@ -280,8 +280,9 @@ end
 
 -- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
--- before the Pane drew its screen means the binary is missing or failed at startup, and says so; one after it drew closes
--- silently, however soon. Every look that finds the Pane's surface live counts as the Pane having drawn (`live`).
+-- before the Pane drew its screen (no look saw its surface) and before two looks saw it running means the binary is missing or
+-- failed at startup, and says so; one after either closes silently (panewatch.luau `failedAtStartup`). A look that finds the
+-- Pane's surface live counts as the Pane having drawn (`live`); a look that finds it not yet exited counts as one running.
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
 -- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
 -- asked, and Tern may fire it much later, so the looks are not counted.
@@ -310,6 +311,7 @@ local function pump(pane: number)
                 cx.layout:close(pane)
                 return
             end
+            panewatch.sawRunning(st.watch)
             live(cx, info)
             deliver(cx, pane)
         else

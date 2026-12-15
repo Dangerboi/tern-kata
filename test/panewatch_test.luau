@@ -45,6 +45,19 @@ test("an exit after a look saw the Pane's own surface is not a startup failure",
     eq(panewatch.failedAtStartup(watch), false)
 end)
 
+test("an exit after two looks saw the Pane running is not a startup failure though it never drew a surface", function()
+    local watch = panewatch.start(1000)
+    panewatch.sawRunning(watch)
+    panewatch.sawRunning(watch)
+    eq(panewatch.failedAtStartup(watch), false)
+end)
+
+test("an exit after one look saw the Pane running with no surface is a startup failure", function()
+    local watch = panewatch.start(1000)
+    panewatch.sawRunning(watch)
+    eq(panewatch.failedAtStartup(watch), true)
+end)
+
 test("a launched Pane is looked at once a second after its startup window", function()
     local watch = panewatch.start(0)
     eq(panewatch.delay(true, watch, 1999), 100)

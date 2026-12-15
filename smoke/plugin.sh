@@ -201,10 +201,8 @@ ctl plugins expect smoke
 ctl state >"$tmp/palette-state.json"
 jq -e --arg cwd "$tmp/workspace" '.tabs[0].panes == 2 and .focused.cwd == $cwd' "$tmp/palette-state.json" >/dev/null
 palette_pane=$(jq -r '.focused.id' "$tmp/palette-state.json")
-# A normal quit of a Pane that has drawn is not an install failure. The watch looks every 100 ms, on frames: 5 s let it
-# see the surface with room for a loaded machine.
+# A normal quit of a Pane (status 0) is never an install failure: Tern closes the Pane and the plugin toasts only on a failing exit.
 ctl focus left
-sleep 5 # not a bound and no wait is possible: nothing observable marks the watch's look, so this only lets it pass; longer is fine
 ctl focus right
 ctl key q
 expect_panes 1
@@ -1159,10 +1157,10 @@ wait_panes 2
 read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[1].rect | "\(.[0]+4) \(.[1]+8)"')
 ctl click "$x" "$y"
 end_hand_started_pane Enter
-# A tern-kata that fails after its Pane drew its screen still closes the Pane, with no install toast, however soon. The stub runs the
-# real tern-kata, which draws, and kills it and fails once `stub-fail` exists. One `ctl wait` lets the watch's looks (every 100 ms of
-# the clock the window sees, which a control run moves only on `ctl wait`) find the surface live first. Tern 0.9.57's `ctl focus`
-# returns only when the stub has exited, hence it comes last.
+# A tern-kata that fails after its Pane drew its screen still closes the Pane, with no install toast. The stub runs the real
+# tern-kata, which draws, and kills it and fails once `stub-fail` exists. The step waits until kata's screen shows (the workspace's
+# name, asserted by `ctl plugins expect`), then makes the stub fail with no fixed wait: the Pane has drawn by then, and a slow
+# start cannot read as a failed one. Tern 0.9.57's `ctl focus` returns only when the stub has exited, hence it comes last.
 cat >"$tmp/pane-bin/tern-kata" <<STUB
 #!/bin/sh
 exec 3<&0
@@ -1173,12 +1171,12 @@ kill -9 \$child
 exit 1
 STUB
 ctl plugins run plugin.tern-kata.open
+ctl plugins expect smoke
 seen=0
 failing_pane_closed() {
   panes=$(ctl state | jq -r '[.tabs[].panes] | add')
   if [[ $panes == 2 && $seen == 0 ]]; then
     seen=1
-    ctl wait 2500 >/dev/null
     touch "$tmp/stub-fail"
     ctl focus left
   fi
