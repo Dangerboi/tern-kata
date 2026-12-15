@@ -201,4 +201,17 @@ test("a held push sends and writes nothing until it is released, then sends the 
     eq(#f.sent, 2)
 end)
 
+test("the url names the host id outside the payload while it is known, and not before", function()
+    local f = fake()
+    f.push:keep(1, cx(f, "a"))
+    f.push:section("worker", worker(1))
+    assert(not f.sent[1].url:find("&h=", 1, true), f.sent[1].url)
+    eq(snapshot.hostOf(f.sent[1].url), nil)
+    f.push:section("host", "feed 0001")
+    eq(snapshot.hostOf(f.sent[2].url), "feed 0001")
+    assert(f.sent[2].url:find("&h=feed%200001&d=", 1, true), f.sent[2].url)
+    -- the id is not read out of the payload text
+    assert(snapshot.payloadOf(f.sent[2].url) ~= nil)
+end)
+
 harness.finish()

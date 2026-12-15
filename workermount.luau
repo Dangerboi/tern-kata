@@ -79,4 +79,17 @@ function M.migrate(api: Migration, pushed: boolean): boolean
     return true
 end
 
+-- The migration as the window asks it after every state push it reads, whether decoded or placed: `migration` gives the window's
+-- settings and `tern.kv` for the context of the push, and `after` runs once the attempt has ended (the mounts are drawn again). An
+-- attempt that raised or whose write failed is made again at the next push; one that ran to its end is not made again.
+function M.migrator(migration: (cx: any) -> Migration, after: () -> ()): (cx: any) -> ()
+    local over = false
+    return function(cx: any)
+        if over then return end
+        local ok, done = pcall(function(): boolean return M.migrate(migration(cx), true) end)
+        over = ok and done == true
+        after()
+    end
+end
+
 return M

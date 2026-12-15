@@ -264,4 +264,16 @@ test("the host's id travels with the snapshot, and a snapshot with none reads ba
     eq(junk.host, nil)
 end)
 
+test("a state url names its host outside the payload, and the payload text is read without decoding", function()
+    local url = snapshot.encode({ host = "feed0001", worker = summary({}) }, json)
+    eq(snapshot.hostOf(url), "feed0001")
+    assert(url:find("?v=1&h=feed0001&d=", 1, true), url)
+    eq(snapshot.payloadOf(url), url:match("&d=(.*)$"))
+    local none = snapshot.encode({ worker = summary({}) }, json)
+    eq(snapshot.hostOf(none), nil)
+    eq(snapshot.hostOf("tern-kata:state?v=1&h=&d=x"), nil)
+    local back = snapshot.decode(url, json)
+    assert(back ~= nil and back.host == "feed0001")
+end)
+
 harness.finish()

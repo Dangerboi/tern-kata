@@ -14,8 +14,9 @@
 -- It pushes the host's state to windows (statepush.luau, snapshot.luau): whenever the summary changes it opens a state url on
 -- the context of each pane that had a host event, and writes the same snapshot to tern.kv. The worker widget a window draws
 -- (workercard.luau) reads it, so every window attached to this host shows the session host's worker, a remote one included.
--- The push is held until the snapshot question has answered once (the first look asks it even with no pane folder), so every state a
--- window receives says which host it is of; a binary that cannot say releases it with no id.
+-- The push is held until the snapshot question has answered or failed once (the first look asks it even with no pane folder), so a
+-- state goes out with its host id whenever the binary can say it; a host whose id cannot be read (no binary, a failed ask, a binary
+-- before ids) sends without one.
 -- A Resume or Abandon on its card is not run here: the window sends it to a kata Pane (window.luau), which asks the worker.
 -- This load's worker is summarized until it exits, even after worker.manual appears, since nothing asks `worker supervised`
 -- while it runs; the summary is dropped when no worker runs or, for a worker this load did not start, when the rule does not
@@ -75,8 +76,8 @@ local push = statepush.new({
     kv_set = tern.kv.set,
     log = function(text: string) tern.log.warn(text) end,
 })
--- Held until the first answer of the snapshot question (set_ready, below), which tells this host's id or that none can be read: a
--- state pushed before it would reach windows with no host id, and two hosts without ids share one state there.
+-- Held until the first answer or failure of the snapshot question (set_ready, below): an answer tells this host's id, a failure
+-- releases the push with none, so a window does not wait on a host that cannot say it.
 push:hold()
 -- The Kata sidebar's data: the Binding of each pane folder, the ready Issues of the Projects they name and the kata agents of this
 -- host with their Issue refs (readyquestion.luau), set as one change of the push. 

@@ -13,11 +13,13 @@
 -- A Def that sets `follows_focus` also reads the window's `View` (the focused pane's folder) and is drawn again when it changes.
 -- A Def's `tick` asks for the model again after that many ms while it is mounted, for what the clock changes (ages).
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
--- A window can show panes of several hosts, each with its own host half pushing its own state. The controller keeps one state per host (the
--- snapshot's `host`) and draws every mount from the state of the focused pane's host. It learns a pane's host from the push: the url is
--- opened on the context of a pane of that host, and the link route says which pane it came in. A pane no push has named yet is the
--- window machine's own host's when the window says so (`View.own`), whose last state `tern.kv` seeds at load; a pane of another host
--- shows nothing until its host pushes. A window that cannot tell (`own` nil) falls back to the one host it has heard from.
+-- A window can show panes of several hosts, each with its own host half pushing its own state. The controller keeps one state per key
+-- and draws every mount from the state of the focused pane's host. A push's key is the host id its url names outside the payload
+-- (snapshot.luau), or `?<pane>` for a push that names none, so hosts that send no id never share a state. It learns a pane's host
+-- from the push: the url is opened on the context of a pane of that host, and the link route says which pane it came in. A pane no
+-- push has named yet is the window machine's own host's when the window says so (`View.own`), whose last state `tern.kv` seeds at
+-- load; a pane of another host shows nothing until its host pushes. A window that cannot tell (`own` nil) falls back to the one
+-- host it has heard from.
 
 local snapshot = require("./snapshot")
 
@@ -60,7 +62,8 @@ export type Def = {
 export type Controller = {
     define: (self: Controller, def: Def) -> (),
     start: (self: Controller) -> (),
-    receive: (self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?) -> (),
+    receive: (self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?, host: string?) -> (),
+    repeated: (self: Controller, host: string?, raw: string, pane: number, own: boolean?) -> boolean,
     enabled: (self: Controller, id: string) -> boolean,
     toggle: (self: Controller, id: string) -> boolean,
     open: (self: Controller, id: string, model: any) -> (),
@@ -69,8 +72,6 @@ export type Controller = {
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
     forget: (self: Controller, pane: number) -> (),
-    hostOfRaw: (self: Controller, raw: string) -> string?,
-    attach: (self: Controller, host: string, pane: number, own: boolean?) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     _view: View,
     _api: Api,
@@ -151,9 +152,9 @@ local function hide(self: Controller, def: Def)
     pcall(function() self._api.unmount(def.id) end)
 end
 
--- A host's states are kept by its id. A push with no id (a host plugin before ids, or a host that could not read its own) must not
--- be taken for another host's: the own host's is kept under "" (what the tern.kv copy of a host before ids seeds too), and that of a
--- pane of any other host under the pane's own key, so two hosts without ids never share a state.
+-- A state is kept under the host id its push named, or, for a push that named none (a host plugin before ids, or a host that could not
+-- read its own), under the pane that sent it: `?<pane>`, so two hosts without ids never share a state. The own host's copy in
+-- `tern.kv` is kept under its id, or "" when it has none.
 local function paneKey(pane: number): string
     return "?" .. tostring(pane)
 end
@@ -162,21 +163,26 @@ local function idless(key: string): boolean
     return key == "" or key:sub(1, 1) == "?"
 end
 
--- The key of the state a push holds.
-local function keyOf(host: string?, pane: number?, own: boolean?): string
+local function keyOf(host: string?, pane: number?): string
     if host ~= nil then return host end
-    if own == true or pane == nil then return "" end
+    if pane == nil then return "" end
     return paneKey(pane)
 end
 
--- A push with an id arrived for `pane`: the state that pane sent without one, and the own host's when the pane is its own, were
--- of this same host and are gone.
-local function dropIdless(self: Controller, pane: number?, own: boolean?)
-    if pane ~= nil then
-        local key = paneKey(pane)
-        self._states[key], self._raws[key] = nil, nil
+-- A push of `key` arrived from `pane`: the pane is of that host. A push with an id takes away the state its pane sent without one;
+-- a push of the own host takes away the seed copy that had no id; the own host's id is never replaced by "no id".
+local function place(self: Controller, key: string, pane: number?, own: boolean?)
+    if not idless(key) then
+        if pane ~= nil then
+            local paneOnly = paneKey(pane)
+            self._states[paneOnly], self._raws[paneOnly] = nil, nil
+        end
     end
-    if own == true then self._states[""], self._raws[""] = nil, nil end
+    if pane ~= nil then self._pane_host[pane] = key end
+    if own == true then
+        if not idless(key) or self._own_host == nil or idless(self._own_host) then self._own_host = key end
+        if self._own_host ~= "" then self._states[""], self._raws[""] = nil, nil end
+    end
 end
 
 -- The host whose state the focused pane shows: the host a push named for the pane, else the own host for a pane of the window machine,
@@ -254,11 +260,12 @@ function Controller.focus(self: Controller, folder: string?, pane: number?, own:
     end
 end
 
--- A pane is gone: what a push said of its host goes with it, and the state it alone sent without an id.
+-- A pane is gone: what a push said of its host goes with it, and the state it alone sent without an id (no other key is touched).
 function Controller.forget(self: Controller, pane: number)
     self._pane_host[pane] = nil
     local key = paneKey(pane)
     self._states[key], self._raws[key] = nil, nil
+    if self._own_host == key then self._own_host = nil end
 end
 
 -- What a command that is no mount asks focusproject.of: the snapshot of the focused pane's host as last received and the folder the
@@ -268,40 +275,31 @@ function Controller.read(self: Controller): (snapshot.Snapshot, View)
     return shownState(self), self._view
 end
 
--- A snapshot from the push, the raw text it came as, the pane whose context carried it (so the pane's host is known) and whether that
--- pane is on the window machine's own host. The same text as the last of the same host is ignored, since the host sends it at every
--- event of every pane it keeps a context for; only what it tells of the pane's host can still change what is shown.
-function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?)
+-- A snapshot from the push, the payload text it came as, the pane whose context carried it (so the pane's host is known), whether that
+-- pane is on the window machine's own host, and the host id the url named (nil: none). The same text as the last push of the same key
+-- is ignored, since the host sends it at every event of every pane it keeps a context for; only what it tells of the pane's host can
+-- still change what is shown.
+function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?, host: string?)
     load(self)
-    local host = keyOf(snap.host, pane, own)
+    local key = keyOf(host, pane)
     local before = shownHost(self)
-    if snap.host ~= nil then dropIdless(self, pane, own) end
-    if pane ~= nil then self._pane_host[pane] = host end
-    -- The own host's id is never replaced by "no id".
-    if own == true and (snap.host ~= nil or self._own_host == nil or idless(self._own_host)) then self._own_host = host end
-    local same = raw ~= nil and raw == self._raws[host]
-    if same and before == shownHost(self) then return end
-    if raw ~= nil then self._raws[host] = raw end
-    self._states[host] = snap
+    place(self, key, pane, own)
+    if raw ~= nil and raw == self._raws[key] and before == shownHost(self) then return end
+    if raw ~= nil then self._raws[key] = raw end
+    self._states[key] = snap
     self:refresh()
 end
 
--- The host whose state was last received as exactly this raw text, or nil: a push of that text needs no decoding, only `attach`.
-function Controller.hostOfRaw(self: Controller, raw: string): string?
-    for host, seen in self._raws do
-        if seen == raw then return host end
-    end
-    return nil
-end
-
--- What `receive` does with a push whose raw text `hostOfRaw` named: the pane is of that host (and its host the own one when `own`), and
--- the mounts are drawn again when that changes which host is shown.
-function Controller.attach(self: Controller, host: string, pane: number, own: boolean?)
+-- Whether a push is a repeat of the last one of its key, so it needs no decoding: only its pane's host can have changed, and the mounts
+-- are drawn again when that changes which host is shown. Compares the text of that key only: another key's identical text is not it.
+function Controller.repeated(self: Controller, host: string?, raw: string, pane: number, own: boolean?): boolean
+    load(self)
+    local key = keyOf(host, pane)
+    if self._raws[key] ~= raw then return false end
     local before = shownHost(self)
-    if not idless(host) then dropIdless(self, pane, own) end
-    self._pane_host[pane] = host
-    if own == true and (not idless(host) or self._own_host == nil or idless(self._own_host)) then self._own_host = host end
+    place(self, key, pane, own)
     if before ~= shownHost(self) then self:refresh() end
+    return true
 end
 
 -- Flips a mount's toggle, remembered in `tern.kv`; returns whether it is on now.

@@ -108,4 +108,35 @@ test("with no push received yet the old widget stays and nothing is remembered, 
     eq(s.kv["mounts.worker"], true)
 end)
 
+test("the migrator tries again at the next push until it ran to its end, then stops", function()
+    local s = store({ "tern-kata/worker" })
+    s.failSet = true
+    local after = 0
+    local migrate = workermount.migrator(function(_cx: any): workermount.Migration return api(s) end, function() after += 1 end)
+    migrate("cx")
+    migrate("cx")
+    eq(#s.settings.widgets, 1)
+    eq(after, 2)
+    s.failSet = false
+    migrate("cx")
+    eq(#s.settings.widgets, 0); eq(s.kv["mounts.worker"], true)
+    s.settings.widgets = { "tern-kata/worker" }
+    migrate("cx")
+    eq(#s.settings.widgets, 1)
+    eq(after, 3)
+end)
+
+test("a migration that raises is tried again at the next push", function()
+    local s = store({ "tern-kata/worker" })
+    local calls = 0
+    local migrate = workermount.migrator(function(_cx: any): workermount.Migration
+        calls += 1
+        if calls == 1 then error("no settings yet") end
+        return api(s)
+    end, function() end)
+    migrate("cx")
+    migrate("cx")
+    eq(#s.settings.widgets, 0)
+end)
+
 harness.finish()

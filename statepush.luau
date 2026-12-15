@@ -73,13 +73,14 @@ local function commit(self: Push)
     if self._known and text == self._text then return end
     self._known = true
     self._text = text
-    self._url = snapshot.url(text)
+    self._url = snapshot.url(text, (cut :: any).host)
     pcall(self._env.kv_set, snapshot.KV_KEY, cut)
     for pane, cx in self._kept do send(self, pane, cx) end
 end
 
 -- Holds the state back: sections and contexts are taken but nothing is sent or written until `release`. The host half holds its push
--- until it knows its host id (or has found it cannot), so no window ever receives a state that does not say whose it is.
+-- until its first ask for its host id has answered or failed, so a state is sent without an id only by a host whose id cannot be
+-- read (no binary, a failed ask, a binary before ids); the url names the id outside the payload (snapshot.luau) when there is one.
 function Push.hold(self: Push)
     self._held = true
 end

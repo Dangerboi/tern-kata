@@ -6,9 +6,11 @@
 -- copy in `tern.kv` (`cut` writes it, `read` reads it back). JSON is not done here (Tern has `tern.json`, a test its own
 -- stand-in): the functions that need it take it as `json`.
 --
--- The url is `tern-kata:state?v=<VERSION>&d=<the snapshot as JSON, percent-encoded>`. A window without this plugin's window half
--- drops the url (Tern logs "no plugin claimed the link" and shows nothing), so the push is safe to send to every window. A
--- version the reader does not know is ignored, whole.
+-- The url is `tern-kata:state?v=<VERSION>&h=<the host's id, percent-encoded>&d=<the snapshot as JSON, percent-encoded>`; `h` is left
+-- out while the host's id is unknown (no binary to ask, a failed ask, a binary before ids). The id sits outside `d` so a window keys
+-- a push by its host, and tells a repeat from the last push of that key by the `d` text alone, without decoding it. A window without
+-- this plugin's window half drops the url (Tern logs "no plugin claimed the link" and shows nothing), so the push is safe to send to
+-- every window. A version the reader does not know is ignored, whole.
 --
 -- A snapshot is a set of sections, each a field of the table (`worker`, `bindings`, `agents` and `ready`). A section is one entry of `SECTIONS`: how it is
 -- cut to what the push may carry, how a value read back is checked, and how one unit of it is shed when the encoding is over
@@ -288,13 +290,27 @@ function M.claims(url: string): boolean
     return url:sub(1, #prefix) == prefix
 end
 
--- The url that carries `text`, a snapshot's `cut` as JSON.
-function M.url(text: string): string
-    return M.PREFIX .. "?v=" .. M.VERSION .. "&d=" .. M.escape(text)
+-- The url that carries `text`, a snapshot's `cut` as JSON, for the host `host` (nil or "": its id is not known).
+function M.url(text: string, host: string?): string
+    local id = if host ~= nil and host ~= "" then "&h=" .. M.escape(host) else ""
+    return M.PREFIX .. "?v=" .. M.VERSION .. id .. "&d=" .. M.escape(text)
 end
 
 function M.encode(snap: Snapshot, json: Json): string
-    return M.url(json.encode(M.cut(snap, json)))
+    local cut = M.cut(snap, json)
+    return M.url(json.encode(cut), cut.host)
+end
+
+-- The host id a state url names outside its payload, or nil when it names none.
+function M.hostOf(url: string): string?
+    local id = url:match("[?&]h=([^&]*)")
+    if id == nil or id == "" then return nil end
+    return M.unescape(id)
+end
+
+-- The payload text of a state url as it travels (percent-encoded JSON), or nil when it has none: what two pushes are compared by.
+function M.payloadOf(url: string): string?
+    return url:match("[?&]d=([^&]*)")
 end
 
 -- The snapshot a state url carries; nil when it is not one, names a version this reader does not know, or its JSON is not a
@@ -303,7 +319,7 @@ function M.decode(url: string, json: Json): Snapshot?
     if not M.claims(url) then return nil end
     local version = url:match("[?&]v=(%d+)")
     if tonumber(version) ~= M.VERSION then return nil end
-    local data = url:match("[?&]d=([^&]*)")
+    local data = M.payloadOf(url)
     if data == nil then return nil end
     local ok, decoded = pcall(json.decode, M.unescape(data))
     if not ok then return nil end

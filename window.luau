@@ -18,6 +18,7 @@ local issueref = require("./issueref")
 local createmount = require("./createmount")
 local focusproject = require("./focusproject")
 local pushqueue = require("./pushqueue")
+local pushread = require("./pushread")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -1219,31 +1220,22 @@ tern.command({
 -- The host-drawn worker widget this plugin used to offer is gone: its id leaves the bar's `widgets` setting and the mount shows in
 -- its place (workermount.migrate), once a push has shown that the session host's plugin carries the worker section the mount draws.
 -- Not over until it ran to its end: a failed settings write is tried again at the next push read.
-local migrated = false
-local function migrateWorkerWidget(cx: any)
-    if migrated then return end
-    local ok, done = pcall(workermount.migrate, {
+local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.Migration
+    return {
         get = function(name: string): any return cx.settings:get(name) end,
         set = function(name: string, value: any) cx.settings:set(name, value) end,
         kv = tern.kv,
-    }, true)
-    migrated = ok and done == true
-    controller:refresh()
-end
+    }
+end, function() controller:refresh() end)
+local pushEnv: pushread.Env = {
+    json = tern.json,
+    own = function(cx: any, pane: number): boolean? return ownPane(cx, pane) end,
+    migrate = migrateWorkerWidget,
+}
+-- The host sends its state at every event of every pane it keeps, so most pushes repeat the text last read for their key: those only
+-- say which host the pane is of (pushread.luau).
 local pushes = pushqueue.new(function(pane: number, url: string, cx: any, mayDecode: boolean): string
-    -- The host sends its state at every event of every pane it keeps, so most pushes repeat the text already shown for their host:
-    -- those only say which host the pane is of.
-    local shown = controller:hostOfRaw(url)
-    if shown ~= nil then
-        controller:attach(shown, pane, ownPane(cx, pane))
-        return "placed"
-    end
-    if not mayDecode then return "deferred" end
-    local snap = snapshot.decode(url, tern.json)
-    if snap == nil then return "decoded" end
-    controller:receive(snap, url, pane, ownPane(cx, pane))
-    migrateWorkerWidget(cx)
-    return "decoded"
+    return pushread.read(controller, pushEnv, pane, url, cx, mayDecode)
 end, function(run: (cx: any) -> ()) tern.timer(1, run) end, function(text: string) tern.log.warn(text) end)
 
 tern.route.link(function(link, cx)
