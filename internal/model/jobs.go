@@ -116,9 +116,11 @@ type DispatchLoaded struct {
 
 func (DispatchLoaded) msg() {}
 
-// DispatchRead is an explanation held for the job it was read for.
+// DispatchRead is an explanation held for the job it was read for, and for the definition (DefinitionEventUID) the page held
+// when it asked: the Page shows it only while the job still has that definition.
 type DispatchRead struct {
-	JobUID string
+	JobUID             string
+	DefinitionEventUID string
 	cronjob.Dispatch
 }
 
@@ -153,9 +155,12 @@ type JobsState struct {
 	reads Latest
 	stale bool
 	// dispatchReads numbers the explanations asked for; dispatchFor is the job the last one was asked about, empty when the next
-	// settle should ask again (a new read of the jobs, or a selection that is not a Native job).
+	// settle should ask again (a new read of the jobs, or a selection that is not a Native job). A write that moved the job's
+	// definition leaves it set, so nothing is asked until the next read of the jobs. dispatchStamp is the definition the page
+	// held for dispatchFor when it asked.
 	dispatchReads Latest
 	dispatchFor   string
+	dispatchStamp string
 	// pick is the job the next read selects: the one an Issue detail's Cron job property opened.
 	pick string
 	// cronRead is what the Issue detail last read the list for; rev counts the answers, for the detail's rows.
@@ -650,9 +655,11 @@ func (m Model) settleJobs() (Model, []Cmd) {
 	return m, []Cmd{LoadJobs{Workspace: m.Workspace, ProjectID: id, Archived: m.Jobs.ShowArchived, Request: m.Jobs.reads.Ask(), Activity: true}}
 }
 
-// settleDispatch asks kata why the selected Native job does or does not dispatch, once per selection of it and once per read of the
-// jobs. An archived job is not asked about: kata would answer that its definition was deleted, which the row already says. A
-// daemon before kata v0.27 has no such question; the Gateway answers it without a request.
+// settleDispatch asks kata why the selected Native job does or does not dispatch, when dispatchFor is not already that job: once
+// per selection of it and once per read of the jobs, and not after a write that moved its definition (putJob leaves dispatchFor
+// set; the stream's reload asks). The ask is stamped with the definition the page holds. An archived job is not asked about: kata
+// would answer that its definition was deleted, which the row already says. A daemon before kata v0.27 has no such question; the
+// Gateway answers it without a request.
 func (m Model) settleDispatch() (Model, []Cmd) {
 	if !m.OnJobs() || m.Jobs.ProjectID == 0 {
 		return m, nil
@@ -665,7 +672,7 @@ func (m Model) settleDispatch() (Model, []Cmd) {
 	if m.Jobs.dispatchFor == job.UID {
 		return m, nil
 	}
-	m.Jobs.dispatchFor = job.UID
+	m.Jobs.dispatchFor, m.Jobs.dispatchStamp = job.UID, job.DefinitionEventUID
 	return m, []Cmd{LoadDispatch{Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, JobUID: job.UID, Request: m.Jobs.dispatchReads.Ask()}}
 }
 
@@ -677,7 +684,7 @@ func dispatchLoaded(m Model, msg DispatchLoaded) Model {
 	}
 	m.Jobs.Dispatch = nil
 	if msg.Err == nil && msg.Dispatch != nil {
-		m.Jobs.Dispatch = &DispatchRead{JobUID: msg.JobUID, Dispatch: *msg.Dispatch}
+		m.Jobs.Dispatch = &DispatchRead{JobUID: msg.JobUID, DefinitionEventUID: m.Jobs.dispatchStamp, Dispatch: *msg.Dispatch}
 	}
 	return m
 }
@@ -787,8 +794,7 @@ func updateJobs(m Model, msg Msg) (Model, []Cmd, bool) {
 		if !ok {
 			next = jobWritten(m, msg)
 		}
-		next, ask := next.settleDispatch()
-		return next, append(cmds, ask...), true
+		return next, cmds, true
 	case WorkerPickersLoaded:
 		return workerPickersLoaded(m, msg), nil, true
 	case JobWorkflowsLoaded:

@@ -14,7 +14,7 @@ import (
 // reason. Empty value when no explanation is held for the job.
 func (m Model) dispatchWhy(job CronJob) JobFact {
 	held := m.Jobs.Dispatch
-	if held == nil || held.JobUID != job.UID || job.Archived() || m.Jobs.ProjectArchived {
+	if held == nil || held.JobUID != job.UID || held.DefinitionEventUID != job.DefinitionEventUID || job.Archived() || m.Jobs.ProjectArchived {
 		return JobFact{}
 	}
 	words := held.Detail
@@ -31,7 +31,7 @@ func (m Model) dispatchWhy(job CronJob) JobFact {
 // lastSweep is the "Last sweep" line, from the sweep kata's daemon last saw do something. Empty when the daemon records none.
 func (m Model) lastSweep(job CronJob, now time.Time) string {
 	held := m.Jobs.Dispatch
-	if held == nil || held.JobUID != job.UID || job.Archived() || m.Jobs.ProjectArchived || held.ObservingSince.IsZero() || held.LastNonIdle == nil {
+	if held == nil || held.JobUID != job.UID || held.DefinitionEventUID != job.DefinitionEventUID || job.Archived() || m.Jobs.ProjectArchived || held.ObservingSince.IsZero() || held.LastNonIdle == nil {
 		return ""
 	}
 	l := held.LastNonIdle
