@@ -76,6 +76,9 @@ func serve(t testing.TB, service http.Handler, version string) *kataServer {
 	t.Helper()
 	srv := &kataServer{handler: service}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// kata gzips a large answer for a client that accepts gzip, and Go's transport does unasked. A hook, a wrapped
+		// handler and the health rewrite all read what kata recorded, so they must get plain JSON.
+		r.Header.Del("Accept-Encoding")
 		if hook := srv.intercept.Load(); hook != nil && (*hook)(w, r) {
 			return
 		}

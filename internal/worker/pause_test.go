@@ -503,7 +503,6 @@ func TestAStaleJobListingDoesNotLiftAFreshPause(t *testing.T) {
 	stalled, release := make(chan struct{}), make(chan struct{})
 	h.kata.Intercept(isJobList, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
 		rec := httptest.NewRecorder()
-		req.Header.Del("Accept-Encoding") // a plain body, so the listing can be read
 		next.ServeHTTP(rec, req)
 		if cur := rw.Load(); cur != nil && len(cur.PausedJobs()) > 0 && listsJobEnabled(rec.Body.Bytes(), job.UID) && held.CompareAndSwap(false, true) {
 			close(stalled)
