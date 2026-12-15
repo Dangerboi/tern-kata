@@ -123,18 +123,45 @@ tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(
 end})
 LUAU
 # A host-half stand-in for tern-kata's own state push: on a folder change it opens the state url of the snapshot in $STATE_PUSH_FILE
-# (the same url tern-kata's host half makes), twice, the second a moment later so it is the last word of a folder change whatever
-# else the host half sent. It stands in where a held run is needed, which the smoke's worker cannot make.
+# (the same url tern-kata's host half makes, with no host id), twice, the second a moment later. It stands in where a held run is
+# needed, which the smoke's worker cannot make. The real host half answers a folder change late: its snapshot question runs after the
+# event, and the push of that answer (which names the host's id, so a window takes it over the stand-in's) lands whenever the question
+# ends, on a slow machine seconds after the event. The stand-in therefore sends once the real push of the folder is out: the host half
+# writes the state to tern.kv in the same step that sends it, so it waits for its copy in kv.json to hold the event's folder.
 mkdir -p "$tmp/crates/plugins/fixtures/state-pusher"
 printf 'schema = 1\nid = "state-pusher"\nname = "State pusher"\nversion = "0.0.1"\ndescription = "Smoke stand-in for the state push."\nhost = "host.luau"\n' >"$tmp/crates/plugins/fixtures/state-pusher/plugin.toml"
 cat >"$tmp/crates/plugins/fixtures/state-pusher/host.luau" <<'LUAU'
-tern.on("cwd", function(ev, cx)
+local SETTLE_MS, STEP_MS = 10000, 50
+
+local function settled(folder: string): boolean
+    local kv = tern.getenv("TERN_CONFIG_DIR") .. "/plugin-data/tern-kata/kv.json"
+    if not tern.fs.exists(kv) then return false end
+    local ok, doc = pcall(function() return tern.json.decode(tern.fs.read(kv)) end)
+    if not ok or type(doc) ~= "table" then return false end
+    local snap = doc["state.snapshot"]
+    local bindings = if type(snap) == "table" then snap.bindings else nil
+    local folders = if type(bindings) == "table" then bindings.folders else nil
+    return type(folders) == "table" and folders[folder] ~= nil
+end
+
+local function send(cx: any)
     local path = tern.getenv("STATE_PUSH_FILE")
     if path == nil or not tern.fs.exists(path) then return end
     local json = tern.fs.read(path):gsub("[^%w%-_.~]", function(c) return string.format("%%%02X", string.byte(c)) end)
     local url = "tern-kata:state?v=1&d=" .. json
     cx:open(url)
     tern.timer(400, function() cx:open(url) end)
+end
+
+local function sendWhenSettled(cx: any, folder: string, waited: number)
+    if settled(folder) or waited >= SETTLE_MS then return send(cx) end
+    tern.timer(STEP_MS, function() sendWhenSettled(cx, folder, waited + STEP_MS) end)
+end
+
+tern.on("cwd", function(ev, cx)
+    local path = tern.getenv("STATE_PUSH_FILE")
+    if path == nil or not tern.fs.exists(path) then return end
+    sendWhenSettled(cx, ev.path, 0)
 end)
 LUAU
 export STATE_PUSH_FILE="$tmp/state-push.json"
