@@ -18,7 +18,7 @@ end
 
 local function setup(): (questions.Question, { string })
     local warned: { string } = {}
-    local q = teamdrive.question(questions.newLog(), function(line: string) table.insert(warned, line) end)
+    local q = teamdrive.question(questions.newLog(), function(line: string) table.insert(warned, line) end, 1765800000.4)
     return q, warned
 end
 
@@ -27,6 +27,14 @@ test("the question runs `team drive` with no time limit", function()
     eq(table.concat(q.args, " "), "team drive")
     eq(q.timeout_ms, nil)
     eq(q.when, nil)
+end)
+
+test("the drive has the side slot, never dropped with the worker's answer, and learns when the host half loaded", function()
+    local q = setup()
+    eq(q.side, true)
+    eq(q.on_dropped, nil)
+    assert(q.env ~= nil)
+    eq(q.env[teamdrive.LOADED_ENV], "1765800000")
 end)
 
 test("a drive that succeeds logs nothing and asks for no sooner look", function()
@@ -72,15 +80,6 @@ test("a process that cannot start is logged once", function()
     assert(q.on_fail ~= nil)
     q.on_fail("no such file")
     q.on_fail("no such file")
-    eq(#warned, 1)
-end)
-
-test("an answer dropped as stale still logs its failure, and does not forget a success", function()
-    local q, warned = setup()
-    assert(q.on_dropped ~= nil)
-    q.on_dropped(result(1, "boom"))
-    eq(#warned, 1)
-    q.on_dropped(result(1, "boom"))
     eq(#warned, 1)
 end)
 

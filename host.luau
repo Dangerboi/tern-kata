@@ -20,8 +20,8 @@
 -- hold (worker.manual, no worker.toml), and when a running worker's binary can no longer be found. A failed read keeps the
 -- last summary.
 -- A look asks the worker question, then the questions of `extras`, one at a time (questions.luau); the last answer arms the next look.
--- The snapshot question (readyquestion.luau) is the first extra, the team drive (teamdrive.luau) the second: the drive has no time
--- limit, so a long drive delays the next look at the worker.
+-- The snapshot question (readyquestion.luau) is the first extra. The team drive (teamdrive.luau) has no time limit and runs in a
+-- side slot of its own beside the chain: at most one drive and one other question are out at once, and a long drive delays no look.
 -- Turning it off: create worker.manual beside worker.toml (see docs/guide/worker.md).
 -- This file does not decide the rule, find the config folder or see which worker runs: it asks `tern-kata worker
 -- supervised`, whose answer is worker.SupervisionOn and worker.RunningWorker in internal/worker/supervision.go (the one
@@ -60,7 +60,7 @@ local look_binary = ""
 -- timeout_ms, when, on_answer, on_fail; see questions.Question) here. timeout_ms nil is no limit.
 local extras: { questions.Question } = {}
 -- Teams and agent cleanup move with no Pane open: `tern-kata team drive` runs at the end of every look.
-table.insert(extras, teamdrive.question(question_log, function(line: string) tern.log.warn(line) end))
+table.insert(extras, teamdrive.question(question_log, function(line: string) tern.log.warn(line) end, os.time()))
 -- worker.toml's text when the worker was last started: a different text on disk means the wait no longer applies.
 local started_text: string? = nil
 local warned_missing = false
@@ -75,7 +75,7 @@ local push = statepush.new({
     log = function(text: string) tern.log.warn(text) end,
 })
 -- The Kata sidebar's data: the Binding of each pane folder, the ready Issues of the Projects they name and the kata agents of this
--- host with their Issue refs (readyquestion.luau), set as one change of the push. The question comes before the team drive, which has no time limit.
+-- host with their Issue refs (readyquestion.luau), set as one change of the push. 
 local function set_ready(bindings: any?, ready: any?, agents: any?)
     local set: { [string]: any } = {}
     local clear: { string } = {}
@@ -261,28 +261,55 @@ local function advance(delay: number?)
     arm(step.delay_ms)
 end
 
-function run(q: questions.Question)
+-- Starts `q`'s process and calls `done` with its result; returns the error text when it could not start (the arguments of this
+-- look included).
+local function spawn_question(q: questions.Question, done: (ProcessResult) -> ()): string?
+    local args, args_err = questions.command_args(q)
+    if args == nil then return args_err end
     local command = {look_binary}
-    local args = q.args
-    if q.args_now ~= nil then args = q.args_now() end
     for _, arg in args do table.insert(command, arg) end
     local ok, err = pcall(function()
-        tern.process.run(command, process_options(q.timeout_ms), function(result: ProcessResult)
-            if not questions.arrived(chain) then
-                if q.on_dropped ~= nil then pcall(q.on_dropped, result) end
-                return arm(1)
-            end
-            local answered_ok, delay = pcall(q.on_answer, result)
-            if not answered_ok then
-                tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(q.args, " ") .. "`: " .. tostring(delay))
-                delay = nil
-            end
-            advance(delay)
-        end)
+        tern.process.run(command, process_options(q.timeout_ms, q.env), done)
     end)
-    if ok then return end
-    if q.on_fail ~= nil then q.on_fail(tostring(err)) end
+    if ok then return nil end
+    return tostring(err)
+end
+
+local function report_failure(q: questions.Question, why: string)
+    local err = questions.report_failure(q, why)
+    if err ~= nil then tern.log.warn("tern-kata: could not report that `tern-kata " .. table.concat(q.args, " ") .. "` failed (" .. why .. "): " .. err) end
+end
+
+function run(q: questions.Question)
+    local err = spawn_question(q, function(result: ProcessResult)
+        if not questions.arrived(chain) then
+            if q.on_dropped ~= nil then pcall(q.on_dropped, result) end
+            return arm(1)
+        end
+        local answered_ok, delay = pcall(q.on_answer, result)
+        if not answered_ok then
+            tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(q.args, " ") .. "`: " .. tostring(delay))
+            delay = nil
+        end
+        advance(delay)
+    end)
+    if err == nil then return end
+    report_failure(q, err)
     advance(nil)
+end
+
+-- Runs the side question (the team drive) in its slot beside the chain: its answer is never stale, and it moves no look.
+local function run_side(q: questions.Question)
+    local err = spawn_question(q, function(result: ProcessResult)
+        questions.side_done(chain)
+        local answered_ok, failure = pcall(q.on_answer, result)
+        if not answered_ok then
+            tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(q.args, " ") .. "`: " .. tostring(failure))
+        end
+    end)
+    if err == nil then return end
+    questions.side_done(chain)
+    report_failure(q, err)
 end
 
 local function drop_answer()
@@ -456,13 +483,16 @@ function start()
                     tern.log.warn("tern-kata: could not ask whether the worker is supervised: " .. why)
                 end
             end,
-            on_answer = function(result: ProcessResult): number?
+            on_answer = questions.answering(question_log, SUPERVISED, function(result: ProcessResult): number?
                 return answered(binary, result)
-            end,
+            end),
         }
     end
     look_binary = binary
-    local q = questions.begin(chain, questions.due(first, extras, {running = running}))
+    local list = questions.due(first, extras, {running = running})
+    local q = questions.begin(chain, list)
+    local side = questions.begin_side(chain, list)
+    if side ~= nil then run_side(side) end
     if q ~= nil then run(q) end
 end
 

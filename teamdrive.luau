@@ -31,9 +31,14 @@ function teamdrive.failure(result: any): string
     return "status " .. result.status .. ": " .. line
 end
 
--- The question for `log`, the failing-question memory of the host (questions.newLog); `warn` writes a line to Tern's daemon log.
--- A failure is logged once until its text changes or a drive succeeds, and the next poll asks again.
-function teamdrive.question(log: questions.Log, warn: (string) -> ()): questions.Question
+-- The environment variable through which every drive learns when this load of the host half began (Unix seconds): a drive retires
+-- no agent in the minute after it, for Tern lists only some blocks while it restores them.
+teamdrive.LOADED_ENV = "TERN_KATA_HOST_LOADED_AT"
+
+-- The question for `log`, the failing-question memory of the host (questions.newLog); `warn` writes a line to Tern's daemon log;
+-- `loaded_at` is the Unix time of this load. A failure is logged once until its text changes or a drive succeeds, and the next
+-- poll asks again.
+function teamdrive.question(log: questions.Log, warn: (string) -> (), loaded_at: number): questions.Question
     local function failed(why: string)
         if questions.failed(log, teamdrive.NAME, why) then
             warn("tern-kata: the team drive failed (" .. why .. "); trying again next poll")
@@ -51,13 +56,13 @@ function teamdrive.question(log: questions.Log, warn: (string) -> ()): questions
         name = teamdrive.NAME,
         args = {"team", "drive"},
         timeout_ms = nil,
+        side = true,
+        env = {[teamdrive.LOADED_ENV] = tostring(math.floor(loaded_at))},
         on_fail = failed,
         on_answer = function(result: any): number?
             handle(result)
             return nil
         end,
-        -- The worker ended while the drive was out, which drops its answer; the drive's own failure is not the worker's to hide.
-        on_dropped = handle,
     }
 end
 
