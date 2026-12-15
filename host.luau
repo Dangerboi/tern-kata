@@ -19,6 +19,7 @@
 -- hold (worker.manual, no worker.toml), and when a running worker's binary can no longer be found. A failed read keeps the
 -- last summary.
 -- A look asks the worker question, then the questions of `extras`, one at a time (questions.luau); the last answer arms the next look.
+-- The team drive (teamdrive.luau) is the first extra: it has no time limit, so a long drive delays the next look at the worker.
 -- Turning it off: create worker.manual beside worker.toml (see docs/guide/worker.md).
 -- This file does not decide the rule, find the config folder or see which worker runs: it asks `tern-kata worker
 -- supervised`, whose answer is worker.SupervisionOn and worker.RunningWorker in internal/worker/supervision.go (the one
@@ -27,6 +28,7 @@
 local panecommands = require("./panecommands")
 local questions = require("./questions")
 local reopen = require("./reopen")
+local teamdrive = require("./teamdrive")
 local workersummary = require("./workersummary")
 local workerwidget = require("./workerwidget")
 
@@ -54,6 +56,8 @@ local look_binary = ""
 -- Questions a look asks after the worker question, in order; a question is added by inserting a table (name, args,
 -- timeout_ms, when, on_answer, on_fail; see questions.Question) here. timeout_ms nil is no limit.
 local extras: { questions.Question } = {}
+-- Teams and agent cleanup move with no Pane open: `tern-kata team drive` runs at the end of every look.
+table.insert(extras, teamdrive.question(question_log, function(line: string) tern.log.warn(line) end))
 -- worker.toml's text when the worker was last started: a different text on disk means the wait no longer applies.
 local started_text: string? = nil
 local warned_missing = false
@@ -107,7 +111,7 @@ local function split_path(): { string }
 end
 
 -- Folders the daemon's own PATH may lack (it takes the PATH of whatever started Tern): where install.sh/install.ps1,
--- Go, Homebrew and Tern's bundled omp put programs.
+-- Go, Homebrew, Tern's bundled omp and Tern itself (`tern`, which the team drive runs) put programs.
 local function known_dirs(): { string }
     local dirs = {}
     local function add(dir: string?)
@@ -121,10 +125,13 @@ local function known_dirs(): { string }
         local profile = env("USERPROFILE")
         add(profile and join(profile, "go", "bin"))
         add(local_app and join(local_app, "Tern", "omp", "bin"))
+        add(local_app and join(local_app, "Tern", "build"))
     else
         add(home and join(home, ".local", "bin"))
         add(home and join(home, ".local", "share", "tern", "omp", "bin"))
         add(home and join(home, "Library", "Application Support", "tern", "omp", "bin"))
+        add(home and join(home, ".local", "share", "tern", "build"))
+        add(home and join(home, "Library", "Application Support", "tern", "build"))
         add(home and join(home, "go", "bin"))
         add("/opt/homebrew/bin")
         add("/home/linuxbrew/.linuxbrew/bin")
@@ -225,7 +232,10 @@ function run(q: questions.Question)
     for _, arg in q.args do table.insert(command, arg) end
     local ok, err = pcall(function()
         tern.process.run(command, process_options(q.timeout_ms), function(result: ProcessResult)
-            if not questions.arrived(chain) then return arm(1) end
+            if not questions.arrived(chain) then
+                if q.on_dropped ~= nil then pcall(q.on_dropped, result) end
+                return arm(1)
+            end
             local answered_ok, delay = pcall(q.on_answer, result)
             if not answered_ok then
                 tern.log.warn("tern-kata: could not handle the answer of `tern-kata " .. table.concat(q.args, " ") .. "`: " .. tostring(delay))

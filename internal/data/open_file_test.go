@@ -91,6 +91,7 @@ func TestOpenAttachmentFallsBackWhenTernIsNotOnThePath(t *testing.T) {
 	f := newDocbankFixture(t)
 	t.Setenv("TERN_PANE", "7")
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("TERN_EXE", "")
 	got := as[model.AttachmentOpened](t, run(t, f.gateway, f.openCmd(t, "shot.png")))
 	if got.Err != nil || !got.OutsideTern || !slices.Equal(*f.opened, []string{got.Path}) {
 		t.Fatalf("opened %+v, OS opener ran for %v (outside Tern %v)", got, *f.opened, got.OutsideTern)
@@ -289,6 +290,33 @@ func TestExecTernKeepsStdoutApartFromStderr(t *testing.T) {
 	_, err := g.ternOutput(context.Background(), 0, []string{"close", "7"})
 	if err == nil || strings.Count(err.Error(), "no such block") != 1 || !strings.Contains(err.Error(), "exit status 1") {
 		t.Fatalf("failure %v, want the exit status and tern's words once", err)
+	}
+}
+
+// A daemon-run process has no `tern` on its PATH: TERN_EXE, which Tern sets for what it starts, names the program that answers. A
+// `tern` on the PATH still wins, so a stand-in a test puts there is the one that runs.
+func TestExecTernFallsBackToTheProgramTernExeNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "my-tern")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho \"ran $*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("TERN_EXE", exe)
+	out, err := execTern(context.Background(), []string{"ls", "--json"})
+	if err != nil || strings.TrimSpace(string(out)) != "ran ls --json" {
+		t.Fatalf("answered %q (%v)", out, err)
+	}
+	onPath := t.TempDir()
+	if err := os.WriteFile(filepath.Join(onPath, "tern"), []byte("#!/bin/sh\necho \"on the path\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", onPath)
+	if out, err := execTern(context.Background(), []string{"ls"}); err != nil || strings.TrimSpace(string(out)) != "on the path" {
+		t.Fatalf("answered %q (%v), want the tern on the PATH", out, err)
 	}
 }
 

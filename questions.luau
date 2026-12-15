@@ -21,6 +21,9 @@ export type Question = {
     on_answer: (result: any) -> number?,
     -- Called with the error text when the process could not start.
     on_fail: ((why: string) -> ())?,
+    -- Called with the answer when it is dropped as stale (`arrived` false), for a question whose result is worth keeping apart
+    -- from what changed under it.
+    on_dropped: ((result: any) -> ())?,
 }
 
 export type Chain = {

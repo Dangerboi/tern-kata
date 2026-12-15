@@ -245,6 +245,10 @@ type DriveTeams struct {
 	Actor          string
 	BoundProjectID int64
 	Exited         []string
+	// Headless is the drive of no Pane (`tern-kata team drive`): the Gateway asks Tern which blocks exited or closed, retires the
+	// entries of those that closed, and drives each team under its recorded Actor; Actor, PaneBlock, BoundProjectID and Exited are
+	// not read.
+	Headless bool
 }
 
 func (DriveTeams) cmd() {}

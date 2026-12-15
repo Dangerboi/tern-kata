@@ -2,10 +2,12 @@ package data
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -56,10 +58,15 @@ func programCommand(ctx context.Context, name string, run func(context.Context, 
 	return out, err
 }
 
-// execTern runs the tern on the PATH with the Pane's environment, which carries the window it answers to. A failed exit leaves what
+// execTern runs the tern on the PATH with the Pane's environment, which carries the window it answers to; with none there (a
+// process Tern's daemon started has the PATH of whatever started the daemon), the one TERN_EXE names. A failed exit leaves what
 // tern wrote to stderr in the *exec.ExitError.
 func execTern(ctx context.Context, args []string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "tern", args...)
+	program := "tern"
+	if _, err := exec.LookPath(program); err != nil {
+		program = cmp.Or(os.Getenv("TERN_EXE"), program)
+	}
+	cmd := exec.CommandContext(ctx, program, args...)
 	consolewindow.Hide(cmd)
 	return cmd.Output()
 }
@@ -69,11 +76,21 @@ type ternSession struct {
 	blocks []string
 }
 
+// ternExit is a block's "exited" in `tern ls --json`: null while its program runs, its status once it ended but the block stayed
+// open (a non-clean exit).
+type ternExit struct{ raw json.RawMessage }
+
+func (e ternExit) is() bool { return len(e.raw) > 0 && string(e.raw) != "null" }
+
+func (e *ternExit) UnmarshalJSON(b []byte) error { e.raw = slices.Clone(b); return nil }
+
 // ternListing is what one window's `tern ls --json` shows: its sessions' blocks, and the ids of its parked panes, which no
 // session holds but whose programs run on.
 type ternListing struct {
 	sessions []ternSession
 	parked   []string
+	// exited are the listed blocks whose program ended while the block stayed open.
+	exited []string
 }
 
 func (l ternListing) holds(block string) bool {
@@ -97,12 +114,14 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing,
 			Name string `json:"name"`
 			Tabs []struct {
 				Blocks []struct {
-					ID json.Number `json:"id"`
+					ID     json.Number `json:"id"`
+					Exited ternExit    `json:"exited"`
 				} `json:"blocks"`
 			} `json:"tabs"`
 		} `json:"sessions"`
 		Detached []struct {
-			ID json.Number `json:"id"`
+			ID     json.Number `json:"id"`
+			Exited ternExit    `json:"exited"`
 		} `json:"detached"`
 	}
 	if err := json.Unmarshal(out, &ls); err != nil {
@@ -114,12 +133,18 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing,
 		for _, t := range s.Tabs {
 			for _, b := range t.Blocks {
 				session.blocks = append(session.blocks, b.ID.String())
+				if b.Exited.is() {
+					listing.exited = append(listing.exited, b.ID.String())
+				}
 			}
 		}
 		listing.sessions = append(listing.sessions, session)
 	}
 	for _, d := range ls.Detached {
 		listing.parked = append(listing.parked, d.ID.String())
+		if d.Exited.is() {
+			listing.exited = append(listing.exited, d.ID.String())
+		}
 	}
 	return listing, nil
 }
@@ -242,28 +267,41 @@ const liveBlocksTimeout = 30 * time.Second
 type liveBlocksCache struct {
 	mu     sync.Mutex
 	live   map[string]bool
+	exited map[string]bool
 	at     time.Time
 	flight *lsFlight
 }
 
-type lsFlight struct {
-	done  chan struct{}
-	begun time.Time
-	live  map[string]bool
-	err   error
+// blockListing is every block Tern lists, and those among them whose program exited.
+type blockListing struct {
+	live   map[string]bool
+	exited map[string]bool
 }
 
-// liveBlocks is the set of blocks `tern ls --json` lists in every open window (askLiveBlocks). It is cached for liveBlocksMaxAge, read by g.now; fresh asks tern
+type lsFlight struct {
+	done   chan struct{}
+	begun  time.Time
+	listed blockListing
+	err    error
+}
+
+// liveBlocks is the set of blocks `tern ls --json` lists in every open window (askBlocks). It is cached for liveBlocksMaxAge, read by g.now; fresh asks tern
 // again and replaces the cache. cached says the answer may be older than the call: it came from the cache, or from a `tern ls`
 // another caller started before this one asked. Callers that need an answer while one `tern ls` runs share it, each waiting
 // only until its own ctx ends; a fresh caller never joins a run that began before it asked.
 func (g *Gateway) liveBlocks(ctx context.Context, fresh bool) (live map[string]bool, cached bool, err error) {
+	listed, cached, err := g.blockListing(ctx, fresh)
+	return listed.live, cached, err
+}
+
+// blockListing is liveBlocks with the blocks that exited but stayed open.
+func (g *Gateway) blockListing(ctx context.Context, fresh bool) (listed blockListing, cached bool, err error) {
 	c := &g.liveCache
 	c.mu.Lock()
 	if !fresh && c.live != nil && g.now().Sub(c.at) < liveBlocksMaxAge {
-		live = c.live
+		listed = blockListing{live: c.live, exited: c.exited}
 		c.mu.Unlock()
-		return live, true, nil
+		return listed, true, nil
 	}
 	f := c.flight
 	joined := f != nil && !fresh
@@ -275,9 +313,9 @@ func (g *Gateway) liveBlocks(ctx context.Context, fresh bool) (live map[string]b
 	c.mu.Unlock()
 	select {
 	case <-f.done:
-		return f.live, joined, f.err
+		return f.listed, joined, f.err
 	case <-ctx.Done():
-		return nil, false, ctx.Err()
+		return blockListing{}, false, ctx.Err()
 	}
 }
 
@@ -286,11 +324,11 @@ func (g *Gateway) liveBlocks(ctx context.Context, fresh bool) (live map[string]b
 func (g *Gateway) runLiveBlocks(ctx context.Context, f *lsFlight) {
 	ctx, cancel := context.WithTimeout(ctx, liveBlocksTimeout)
 	defer cancel()
-	f.live, f.err = g.askLiveBlocks(ctx)
+	f.listed, f.err = g.askBlocks(ctx)
 	c := &g.liveCache
 	c.mu.Lock()
 	if f.err == nil && !f.begun.Before(c.at) {
-		c.live, c.at = f.live, f.begun
+		c.live, c.exited, c.at = f.listed.live, f.listed.exited, f.begun
 	}
 	if c.flight == f {
 		c.flight = nil
@@ -299,15 +337,20 @@ func (g *Gateway) runLiveBlocks(ctx context.Context, f *lsFlight) {
 	close(f.done)
 }
 
-// askLiveBlocks is every block Tern holds in any open window: in a session, or parked. A block that exited but still shows
-// (kept open) counts, as it did in `tern ls`, for its entry and badge are the agent's record until the block closes.
-func (g *Gateway) askLiveBlocks(ctx context.Context) (map[string]bool, error) {
+// askBlocks is every block Tern holds in any open window: in a session, or parked. A block that exited but still shows
+// (kept open) counts as live, as it did in `tern ls`, for its entry and badge are the agent's record until the block closes;
+// exited names those blocks.
+func (g *Gateway) askBlocks(ctx context.Context) (blockListing, error) {
 	listings, err := g.windowListings(ctx)
 	if err != nil {
-		return nil, err
+		return blockListing{}, err
 	}
 	live := map[string]bool{}
+	exited := map[string]bool{}
 	for _, l := range listings {
+		for _, b := range l.exited {
+			exited[b] = true
+		}
 		for _, b := range l.parked {
 			live[b] = true
 		}
@@ -317,5 +360,5 @@ func (g *Gateway) askLiveBlocks(ctx context.Context) (map[string]bool, error) {
 			}
 		}
 	}
-	return live, nil
+	return blockListing{live: live, exited: exited}, nil
 }

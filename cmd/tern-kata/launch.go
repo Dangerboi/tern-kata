@@ -51,6 +51,8 @@ type LaunchPlan struct {
 	Operands   []string
 	RecurFlags map[string]string
 	Stop       bool
+	// Drive is `team drive`: one headless drive of the teams (see runTeamDrive); TargetRef is empty.
+	Drive bool
 	// Takeover is `worker --takeover`: claim the served Projects' leases even from another live worker.
 	Takeover  bool
 	Now       bool
@@ -591,6 +593,7 @@ Usage:
   tern-kata update [--force] [--pause]
   tern-kata agents [--issue <ref>]
   tern-kata team <ref> [--daemon <name>]
+  tern-kata team drive [--daemon <name>]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
   tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
   tern-kata agent {agent}
@@ -729,6 +732,14 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 A team started on another daemon is refused: --daemon <name>
                                 reaches the daemon (a catalog name) it runs on.
                                 No team on the Issue: says so, exit status 1
+  team drive [--daemon <name>]  one drive of the teams with no Pane: end a team whose
+                                coordinator closed, retire the agents whose block Tern no
+                                longer lists, start the next child of each team its own actor
+                                started (in the checkout agent.toml or worker.toml names). The
+                                plugin's host half runs it every poll, so teams move with no
+                                kata Pane open; prints a line per agent started, nothing when
+                                there is nothing to do, exit status 1 on a failure.
+                                --daemon <name> drives the teams of that daemon instead
   message <address|ref> -m <text> [--re <comment>] [--daemon <name>]
                                 write a message to the agent at that Agent address, or to every
                                 agent that can receive one on that Issue, as the --as actor

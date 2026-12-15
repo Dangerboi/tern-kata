@@ -17,7 +17,7 @@ import (
 const (
 	agentsUsage  = "usage: tern-kata agents [--issue <ref>]"
 	messageUsage = "usage: tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]"
-	teamUsage    = "usage: tern-kata team <ref> [--daemon <name>]"
+	teamUsage    = "usage: tern-kata team <ref> [--daemon <name>] | tern-kata team drive [--daemon <name>]"
 )
 
 // agentsFlags is the flag table of `agents`; only its parser reads it (completion names --issue by hand).
@@ -67,6 +67,10 @@ func planTeam(args []string) (LaunchPlan, error) {
 	}
 	if plan.TargetRef == "" {
 		return LaunchPlan{}, fmt.Errorf("%s", teamUsage)
+	}
+	// `drive` has an i and a u, which no short id has, so it names no Issue.
+	if plan.TargetRef == "drive" {
+		plan.Drive, plan.TargetRef = true, ""
 	}
 	return plan, nil
 }
