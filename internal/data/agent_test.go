@@ -2394,6 +2394,9 @@ func TestRunningAgentsAreTheMappedOnesTheSavedRelayHasNotShownExited(t *testing.
 	if err != nil || len(got) != 2 || got[0].Block != "1" || got[0].State != model.AgentWaitingInput || got[1].Block != "3" || got[1].State != "" {
 		t.Fatalf("running %+v, %v, want block 1 waiting and block 3 with no state", got, err)
 	}
+	if all, err := g.ReadAllAgents(); err != nil || len(all) != 3 || all[1].Block != "2" || all[1].State != model.AgentExited {
+		t.Fatalf("all %+v, %v, want the exited block 2 kept, with its state", all, err)
+	}
 	// A later relay replaces the blocks it lists and keeps the other mapped blocks another Pane's relay saved.
 	if saved := as[model.AgentStatesSaved](t, run(t, g, model.SaveAgentStates{States: []model.AgentState{{Block: "1", State: model.AgentExited}}})); saved.Err != nil {
 		t.Fatal(saved.Err)

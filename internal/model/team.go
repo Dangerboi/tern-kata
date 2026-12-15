@@ -245,6 +245,10 @@ type DriveTeams struct {
 	Actor          string
 	BoundProjectID int64
 	Exited         []string
+	// Headless is the drive of no Pane (`tern-kata team drive`): the Gateway asks Tern which blocks exited or closed, retires the
+	// entries of those that closed, and drives each team under its recorded Actor; Actor, PaneBlock, BoundProjectID and Exited are
+	// not read.
+	Headless bool
 }
 
 func (DriveTeams) cmd() {}
@@ -343,18 +347,23 @@ func (m Model) mapStarted(e AgentEntry) Model {
 	return m
 }
 
+// Sentence is what a team start says when it succeeded, as the Agent card's Notice and `tern-kata team start` print it.
+func (msg TeamStarted) Sentence() string {
+	_, where := msg.Placement.words()
+	text := fmt.Sprintf("Started a team on %s: its coordinator is in %s.", msg.IssueRef, where)
+	if msg.Note != "" {
+		text += " But " + msg.Note
+	}
+	return text
+}
+
 func teamStarted(m Model, msg TeamStarted) (Model, []Cmd) {
 	if msg.Err != nil {
 		m = m.fail(Cannot("start", "a team on "+msg.IssueRef, msg.Err))
 		return m, nil
 	}
 	m = m.mapStarted(msg.Entry)
-	_, where := msg.Placement.words()
-	text := fmt.Sprintf("Started a team on %s: its coordinator is in %s.", msg.IssueRef, where)
-	if msg.Note != "" {
-		text += " But " + msg.Note
-	}
-	m = m.say(text)
+	m = m.say(msg.Sentence())
 	m, cmds := driveTeams(m, true)
 	return restartAgentSessions(m, cmds)
 }

@@ -438,6 +438,15 @@ func teamIndex(list []model.Team, uid string) int {
 // driveTeams moves every team of teams.json forward (see model.DriveTeams). Pane-wide failures are Err; a team whose parent the
 // daemon cannot show (another daemon's, or kata unreachable) is left as it is.
 func (g *Gateway) driveTeams(ctx context.Context, cmd model.DriveTeams) model.TeamsDriven {
+	if cmd.Headless {
+		return g.headlessDrive(ctx, cmd)
+	}
+	return g.driveListedTeams(ctx, cmd)
+}
+
+// driveListedTeams drives every team of teams.json as cmd asks. A Pane stops at the first team that fails; the headless drive
+// goes on to the next, for no Pane is there to be shown the failure and have the others wait on it.
+func (g *Gateway) driveListedTeams(ctx context.Context, cmd model.DriveTeams) model.TeamsDriven {
 	teamsFile, agentsFile, err := g.teamPaths()
 	if err != nil {
 		return model.TeamsDriven{Err: err}
@@ -458,8 +467,10 @@ func (g *Gateway) driveTeams(ctx context.Context, cmd model.DriveTeams) model.Te
 			if refused, ok := errors.AsType[refusedTeamWrite](err); ok {
 				out.Refused = refused.what
 			}
-			out.Err = err
-			return out
+			out.Err = cmp.Or(out.Err, err)
+			if !cmd.Headless || out.Refused != "" {
+				return out
+			}
 		}
 	}
 	teams, err = ReadTeams(teamsFile)
@@ -488,7 +499,8 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 	t := teams[i]
 	// Any Pane retires a team (coordinator exited, stopping, gone); only the Pane of the actor that started it starts its children
 	// (under another actor they would carry the wrong Agent address) and writes its end message.
-	own := t.Actor == "" || t.Actor == cmd.Actor
+	// A headless drive has no Pane to fall back on: a record without an actor is left to a Pane, as every team of another actor is.
+	own := t.Actor == cmd.Actor && t.Actor != "" || t.Actor == "" && !cmd.Headless
 	entries, err := ReadAgents(agentsFile)
 	if err != nil {
 		return err
@@ -589,6 +601,14 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 	}
 	held := false
 	failed := false
+	// A drive with no Pane starts children in the checkout agent.toml or worker.toml names. Without one every claim would fail and
+	// stay for model.TeamPendingMaxAge, keeping a Pane bound to the Project from starting that child meanwhile: the team is left to a Pane.
+	if cmd.Headless && len(candidates) > 0 && countRunning(t, entries, cmd.Exited, g.now()) < t.Limit {
+		if _, err := g.issueCheckout("", t.Project); err != nil {
+			out.Failures = append(out.Failures, model.Cannot("start", "an agent for the team on "+t.ParentRef, err))
+			return nil
+		}
+	}
 	for _, c := range candidates {
 		claimed, full, err := g.claimChild(teamsFile, agentsFile, cmd.Exited, t.ParentUID, c, g.now())
 		if err != nil {
@@ -913,4 +933,72 @@ func settleClaims(t *model.Team, entries []model.AgentEntry, now time.Time) {
 		}
 	}
 	t.Children = slices.DeleteFunc(t.Children, func(child model.TeamChild) bool { return child.ClaimExpired(now) })
+}
+
+// errNoBlocksListed is the headless drive's refusal of a Tern that lists no block at all: no window is attached, or Tern did not say,
+// and every agent would look closed.
+var errNoBlocksListed = errors.New("Tern lists no blocks, so no agent can be judged closed; nothing was changed")
+
+// headlessDrive is the drive of no Pane (see model.DriveTeams.Headless): the blocks Tern lists as exited and the entries of agents.json
+// whose block it no longer lists are what a Pane's relays would say, the entries of closed blocks are retired as a Pane retires them,
+// and every team is driven under its own recorded actor. With no team and no entry it asks nobody. A listing that fails, or lists no
+// block, changes nothing.
+func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model.TeamsDriven {
+	teamsFile, agentsFile, err := g.teamPaths()
+	if err != nil {
+		return model.TeamsDriven{Err: err}
+	}
+	teams, err := ReadTeams(teamsFile)
+	if err != nil {
+		return model.TeamsDriven{Err: err}
+	}
+	entries, err := ReadAgents(agentsFile)
+	if err != nil {
+		return model.TeamsDriven{Err: err}
+	}
+	if len(teams) == 0 && len(entries) == 0 {
+		return model.TeamsDriven{}
+	}
+	listed, _, err := g.blockListing(ctx, true)
+	if err != nil {
+		return model.TeamsDriven{Err: fmt.Errorf("cannot ask Tern which blocks are open: %w", err)}
+	}
+	if len(listed.live) == 0 {
+		return model.TeamsDriven{Err: errNoBlocksListed}
+	}
+	exited := slices.Sorted(maps.Keys(listed.exited))
+	for _, e := range entries {
+		if !listed.live[e.Block] && !slices.Contains(exited, e.Block) {
+			exited = append(exited, e.Block)
+		}
+	}
+	if len(entries) > 0 {
+		// Whatever the cached listing says is confirmed with a fresh one before an entry goes (reconcileAgents).
+		if _, _, askErr, err := g.reconcileAgentsWith(ctx, agentsFile, "", false, true, func(string) bool { return true }); err != nil || askErr != nil {
+			return model.TeamsDriven{Err: cmp.Or(err, askErr)}
+		}
+	}
+	// No Pane starts the children: they have no starting Pane, and start in the checkout agent.toml or worker.toml names.
+	cmd.Exited, cmd.PaneBlock, cmd.BoundProjectID = exited, "", 0
+	// One drive per actor the records name: a team is driven only by its own, and the retirement a drive does repeats harmlessly.
+	var actors []string
+	for _, t := range teams {
+		if t.Actor != "" && !slices.Contains(actors, t.Actor) {
+			actors = append(actors, t.Actor)
+		}
+	}
+	if len(actors) == 0 {
+		actors = []string{""}
+	}
+	var out model.TeamsDriven
+	for _, actor := range actors {
+		cmd.Actor = actor
+		driven := g.driveListedTeams(ctx, cmd)
+		out.Teams, out.Refused = driven.Teams, cmp.Or(out.Refused, driven.Refused)
+		out.Started = append(out.Started, driven.Started...)
+		out.Failures = append(out.Failures, driven.Failures...)
+		out.Note = cmp.Or(out.Note, driven.Note)
+		out.Err = cmp.Or(out.Err, driven.Err)
+	}
+	return out
 }

@@ -1,6 +1,6 @@
 ---
 name: tern-kata
-description: "The tern-kata command line, for what kata alone doesn't do: recurring Issues in words (`recur`), saved views (`views`), the agents tern-kata started (`agents`, `message`, `team`), the user's worker (`run`, `worker status`, held runs, setup when asked), migrating old tern-kata attachments, and `update`. Never stop, edit or reconfigure the user's worker unasked."
+description: "The tern-kata command line, for what kata alone doesn't do: recurring Issues in words (`recur`), saved views (`views`), the agents tern-kata started (`start`, `stop`, `agents`, `message`, `team`, `worktree remove`), the user's worker (`run`, `worker status`, held runs, setup when asked), migrating old tern-kata attachments, and `update`. Never stop, edit or reconfigure the user's worker unasked."
 ---
 
 `tern-kata --help` lists every subcommand and flag. Issue work itself (create, claim, comment, close, attachments, job definitions) is kata's: see the `kata` skill.
@@ -43,13 +43,23 @@ tern-kata views rm "Work bugs"                    # deletes without asking
 tern-kata agents [--issue <ref>]                     # running agents on every host: Issue, name, host, state, address, BRANCH
 tern-kata message <address|ref> -m <text>            # one agent, or every agent on that Issue
 tern-kata message <address|ref> -m <text> --re c:abc123   # ask it to answer that comment
-tern-kata team <ref>                                 # the team on a parent Issue (this host's agents only)
+tern-kata team <ref> [--json]                        # the team on a parent Issue (this host's agents only)
+tern-kata team start <ref> [--limit N] [--no-worktrees] [--background|--split|--tab] [--json]   # start a team: coordinator, then its children
+tern-kata team pause <ref> [--json]                  # stop starting children; running ones go on
+tern-kata team resume <ref> [--json]                 # start children again, at once
+tern-kata team drive [--daemon <name>]                # one drive of every team with no Pane: start next children, end, clean up
 tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json]   # start an agent on an Issue
+tern-kata stop <ref|block> [--hand-off] [--json]     # stop an agent of this host, by Issue or block
+tern-kata worktree remove <ref> [--json]             # remove the Issue's worktree on this host
 ```
 
 - `start` is the Agent card's `S`/`T`/`G` (Shift with `--worktree`) from a shell: the Gateway writes the prompt, makes or finds the Issue worktree, launches through `tern` and records the agent, so `agents`, `message` and every Pane see it. Use it instead of `tern split`, which launches an agent the mapping never hears of.
 - The default is the background; `--split` needs `TERN_PANE` (it splits right of that block) and is refused without it. The agent runs in the checkout agent.toml names, not the working directory.
+- `team start` is the card's **Start a team…**: the coordinator goes in the background by default (`--split` needs `TERN_PANE`), `--limit` is 1 to 8 (default 2), and children work in a worktree each unless `--no-worktrees`. It then drives the queue once and prints what it started, so the first child is already running when it returns. It is refused for a closed Issue, a team already on it, or no open child in its Project, with one line and exit 1. `pause` and `resume` write the state they name (a repeat is no error); a team that is stopping or ending is refused. `--json` prints the team as `team <ref> --json` does: `ParentRef`, `State`, `Limit`, `Coordinator`, `Worktree`, `Children[{Ref, State, Address, Branch}]`.
+- `team drive` is what the plugin's host half runs every poll; run it by hand to move a team now. It prints a line per agent started, nothing when idle, and exits 1 with one line on a failure. It starts children only under the team's recorded actor and in agent.toml's or worker.toml's checkout.
 - A closed Issue, an Issue with no checkout and an unknown ref print one line and exit 1. A second `start` on the same Issue starts a second agent.
+- `stop` is the card's `X`: it closes the agent's block and drops its entry. `<ref>` must have exactly one running agent here (several are refused with their blocks listed; stop one by block, `agents` lists them). It hands nothing off by default; `--hand-off` then sets `work.attention` and swaps `ready-for-agent` for `ready-for-human` on an open Issue. An agent of another host or one that exited is refused.
+- `worktree remove` never forces a tree with changes and keeps an unmerged branch (the output says so); it is refused while an agent runs in the worktree or when the Issue has none here.
 
 - The receiver clears a `--re` request by answering the comment with `kata comment <ref> --reply` (or `--confirm`, `--refute`, `--supersede`).
 - `message` never overwrites an unread message: it names that agent and exits 1.

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -17,7 +16,6 @@ import (
 const (
 	agentsUsage  = "usage: tern-kata agents [--issue <ref>]"
 	messageUsage = "usage: tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]"
-	teamUsage    = "usage: tern-kata team <ref> [--daemon <name>]"
 )
 
 // agentsFlags is the flag table of `agents`; only its parser reads it (completion names --issue by hand).
@@ -40,34 +38,6 @@ func planAgents(args []string, lookup func(string) (string, bool)) (LaunchPlan, 
 	}
 	ref, _ := lookup("KATA_REF")
 	plan.ScopeRef = strings.TrimSpace(ref)
-	return plan, nil
-}
-
-func planTeam(args []string) (LaunchPlan, error) {
-	plan := LaunchPlan{Subcommand: "team"}
-	flagsEnded := false
-	for i := 1; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case !flagsEnded && arg == "--":
-			flagsEnded = true
-		case !flagsEnded && (arg == "--daemon" || strings.HasPrefix(arg, "--daemon=")):
-			value, err := parseFlagValue(args, &i, "--daemon", "a daemon catalog name", false)
-			if err != nil {
-				return LaunchPlan{}, fmt.Errorf("team: %w; %s", err, teamUsage)
-			}
-			plan.Daemon = value
-		case !flagsEnded && strings.HasPrefix(arg, "--"):
-			return LaunchPlan{}, fmt.Errorf("team: unknown flag %s", arg)
-		case plan.TargetRef != "":
-			return LaunchPlan{}, fmt.Errorf("team: unexpected argument %s; %s", arg, teamUsage)
-		default:
-			plan.TargetRef = arg
-		}
-	}
-	if plan.TargetRef == "" {
-		return LaunchPlan{}, fmt.Errorf("%s", teamUsage)
-	}
 	return plan, nil
 }
 
@@ -223,26 +193,6 @@ func printPending(out io.Writer, plan LaunchPlan) error {
 		}
 	}
 	return nil
-}
-
-func runTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg, out io.Writer) error {
-	teams, entries, states, err := files()
-	if err != nil {
-		return subcommandError{err}
-	}
-	t, found := model.TeamOnRef(teams, plan.TargetRef)
-	if !found {
-		return subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
-	}
-	if t.OnOtherDaemon(plan.DaemonUID) {
-		return subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, daemonRefusal(plan, t.DaemonName))}
-	}
-	loaded := send(model.LoadTeamKids{Workspace: workspace, ProjectID: t.ProjectID, ParentUID: t.ParentUID}).(model.TeamKidsLoaded)
-	if loaded.Err != nil {
-		return subcommandError{fmt.Errorf("cannot read the children of %s: %w", t.ParentRef, loaded.Err)}
-	}
-	_, err = io.WriteString(out, model.TeamReport(t, model.TeamRows(t, entries, states, loaded.Kids, now)))
-	return err
 }
 
 // daemonRefusal is why `message` and `team` do not reach an agent or team started on the daemon called name: it is another one than the

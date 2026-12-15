@@ -37,9 +37,23 @@ _tern_kata() {
 		case ${COMP_WORDS[1]} in
 		migrate-attachments) [[ $cur == -* ]] && words="--as" ;;
 		agents) [[ $cur == -* ]] && words="--issue" ;;
-		team) [[ $cur == -* ]] && words="--daemon" ;;
+		team)
+			if [[ $cur == -* ]]; then
+				if [[ ${COMP_WORDS[2]} == start ]]; then words="%[12]s"; else words="--json --daemon"; fi
+			elif [[ $COMP_CWORD -eq 2 ]]; then
+				words="drive start pause resume"
+			fi
+			;;
 		run) ;;
 		start) [[ $cur == -* ]] && words="%[9]s" ;;
+		stop) [[ $cur == -* ]] && words="%[10]s" ;;
+		worktree)
+			if [[ $COMP_CWORD -eq 2 ]]; then
+				words="remove"
+			else
+				[[ $cur == -* ]] && words="%[11]s"
+			fi
+			;;
 		message) [[ $cur == -* ]] && words="--as --re --daemon" ;;
 		recur) [[ $cur == -* ]] && words="%[2]s --stop --as" ;;
 		views)
@@ -85,7 +99,7 @@ _tern_kata() {
 	fi
 }
 complete -o default -F _tern_kata tern-kata
-`, strings.Join(subcommands, " "), dashed(model.RecurFlagNames), strings.Join(completionShells, " "), strings.Join(workerForms, " "), dashed(initFlagNames), strings.Join(viewsForms, " "), dashed(viewFlagNames), dashed(flagNames(agentFlags)), dashed(flagNames(startFlags)))
+`, strings.Join(subcommands, " "), dashed(model.RecurFlagNames), strings.Join(completionShells, " "), strings.Join(workerForms, " "), dashed(initFlagNames), strings.Join(viewsForms, " "), dashed(viewFlagNames), dashed(flagNames(agentFlags)), dashed(flagNames(startFlags)), dashed(flagNames(stopFlags)), dashed(flagNames(worktreeFlags)), dashed(flagNames(teamFlags)))
 }
 
 // zshCompletion is the bash script run through zsh's bash completion layer, so the two shells offer the same words.
@@ -109,11 +123,16 @@ func fishCompletion() string {
 	line("-n '__fish_seen_subcommand_from worker; and not __fish_seen_subcommand_from add edit upgrade status stop supervised' -l as -r -d 'author for edits'")
 	line("-l version -d 'print the version and exit'")
 	line("-s h -l help -d 'print the help and exit'")
-	line("-n '__fish_seen_subcommand_from migrate-attachments recur run views completion worker update agent agents team message start' -f")
+	line("-n '__fish_seen_subcommand_from migrate-attachments recur run views completion worker update agent agents team message start stop worktree' -f")
 	line("-n '__fish_seen_subcommand_from agents' -l issue -r -d 'only this Issue'")
 	line("-n '__fish_seen_subcommand_from message' -l re -r -d 'comment the message asks the agent to answer'")
 	line("-n '__fish_seen_subcommand_from message team' -l daemon -r -d 'the daemon the agent or team runs on'")
+	line("-n '__fish_seen_subcommand_from team; and test (count (commandline -opc)) -eq 2' -a 'drive start pause resume' -d 'a team verb'")
+	fishTeamFlags(line)
 	fishTableFlags(line, startFlags, "start")
+	fishTableFlags(line, stopFlags, "stop; and not __fish_seen_subcommand_from worker") // `worker stop` is the worker's own
+	line("-n '__fish_seen_subcommand_from worktree; and not __fish_seen_subcommand_from remove' -a remove")
+	fishTableFlags(line, worktreeFlags, "worktree")
 	fishTableFlags(line, agentFlags, "agent; and not contains -- -- (commandline -opc)") // after the lone -- the words are the command's, which bash completion leaves alone too
 	line("-n '__fish_seen_subcommand_from update' -l force -d 'install even when a check refuses'")
 	line("-n '__fish_seen_subcommand_from update' -l pause -d 'wait for Enter after a success'")
@@ -133,7 +152,7 @@ func fishCompletion() string {
 	}
 	line("-n '__fish_seen_subcommand_from views; and __fish_seen_subcommand_from add' -l replace -d 'save over a view of that name'")
 	line("-n '__fish_seen_subcommand_from status show' -l json -d 'the status or the Issues as JSON'")
-	line("-n '__fish_seen_subcommand_from stop' -l now -d 'end the worker at once'")
+	line("-n '__fish_seen_subcommand_from worker; and __fish_seen_subcommand_from stop' -l now -d 'end the worker at once'")
 	return b.String()
 }
 
@@ -145,5 +164,18 @@ func fishTableFlags(line func(string, ...any), table []tableFlag, condition stri
 			value = " -r"
 		}
 		line("-n '__fish_seen_subcommand_from %s' -l %s%s -d '%s'", condition, f.name, value, strings.ReplaceAll(f.what, "'", `\'`))
+	}
+}
+
+// fishTeamFlags offers the flags of `team`: --json after any form, the rest after `start` (--daemon is offered with message's).
+func fishTeamFlags(line func(string, ...any)) {
+	for _, f := range teamFlags {
+		switch f.name {
+		case "daemon":
+		case "json":
+			fishTableFlags(line, []tableFlag{f}, "team")
+		default:
+			fishTableFlags(line, []tableFlag{f}, "team; and __fish_seen_subcommand_from start")
+		}
 	}
 }

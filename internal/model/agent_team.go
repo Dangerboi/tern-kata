@@ -90,6 +90,19 @@ type TeamPausedSet struct {
 
 func (TeamPausedSet) msg() {}
 
+// Sentence is what a pause or resume says when it was written, as the Agent card's Notice and `tern-kata team pause|resume` print it.
+func (msg TeamPausedSet) Sentence() string {
+	done := "Resumed"
+	if msg.Paused {
+		done = "Paused"
+	}
+	text := fmt.Sprintf("%s the team on %s.", done, msg.ParentRef)
+	if msg.Note != "" {
+		text += " " + msg.Note
+	}
+	return text
+}
+
 func teamPausedSet(m Model, msg TeamPausedSet) (Model, []Cmd) {
 	if msg.Err != nil {
 		text := Cannot(map[bool]string{true: "pause", false: "resume"}[msg.Paused], "the team on "+msg.ParentRef, msg.Err)
@@ -99,18 +112,10 @@ func teamPausedSet(m Model, msg TeamPausedSet) (Model, []Cmd) {
 		return m.fail(text), nil
 	}
 	m.Teams = msg.Teams
-	done := "Resumed"
+	m = m.say(msg.Sentence())
 	if msg.Paused {
-		done = "Paused"
+		return m, nil
 	}
-	text := fmt.Sprintf("%s the team on %s.", done, msg.ParentRef)
-	if msg.Note != "" {
-		text += " " + msg.Note
-	}
-	if msg.Paused {
-		return m.say(text), nil
-	}
-	m = m.say(text)
 	m, cmds := driveTeams(m, true)
 	return restartAgentSessions(m, cmds)
 }

@@ -92,7 +92,9 @@ func TestBashCompletionOffersSubcommandsWorkerFormsAndFlags(t *testing.T) {
 		words []string
 		want  string
 	}{
-		{[]string{"wo"}, "worker"},
+		{[]string{"worke"}, "worker"},
+		{[]string{"work"}, "worker worktree"},
+		{[]string{"worktree", "r"}, "remove"},
 		{[]string{"comp"}, "completion"},
 		{[]string{"worker", "st"}, "status stop"},
 		{[]string{"worker", "init", "--ex"}, "--executor"},
@@ -182,7 +184,10 @@ func TestTableFlagsAreInUsageHelpAndBothCompletions(t *testing.T) {
 		globalAs     bool     // fish leaves the global --as out
 	}{
 		{"agent", agentFlags, agentUsage, "\n  agent [", "\n  completion <shell>", []string{"agent"}, true},
-		{"start", startFlags, startUsage, "\n  start <ref>", "\n  agent [", []string{"start"}, false},
+		{"start", startFlags, startUsage, "\n  start <ref>", "\n  stop <ref|block>", []string{"start"}, false},
+		{"stop", stopFlags, stopUsage, "\n  stop <ref|block>", "\n  worktree remove <ref>", []string{"stop"}, false},
+		{"worktree", worktreeFlags, worktreeUsage, "\n  worktree remove <ref>", "\n  agent [", []string{"worktree", "remove", "x"}, false},
+		{"team start", teamFlags, teamUsage, "\n  team start <ref>", "\n  team drive", []string{"team", "start", "x"}, false},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			helpEntry := usage[strings.Index(usage, tc.helpFrom):strings.Index(usage, tc.helpTo)]
@@ -248,6 +253,8 @@ func TestFishCompletionOffersNoAgentFlagsAfterTheLoneDoubleDash(t *testing.T) {
 func TestBashAndFishCompletionOfferTheSameFlagsForEverySubcommand(t *testing.T) {
 	for name, contexts := range map[string][][]string{
 		"agent":               {{"agent"}},
+		"stop":                {{"stop", "x"}},
+		"worktree":            {{"worktree"}, {"worktree", "remove", "x"}},
 		"recur":               {{"recur", "ab12"}},
 		"worker":              {{"worker"}, {"worker", "init"}, {"worker", "status"}, {"worker", "stop"}, {"worker", "doctor"}, {"worker", "upgrade"}, {"worker", "resume", "x"}},
 		"views":               {{"views"}, {"views", "show", "x"}, {"views", "add", "x"}, {"views", "rm", "x"}},
@@ -307,7 +314,8 @@ func TestCompletionOffersExactlyWhatAgentsAndTeamAccept(t *testing.T) {
 		want  []string
 	}{
 		{[]string{"agents"}, []string{"--issue"}},
-		{[]string{"team", "x"}, []string{"--daemon"}},
+		{[]string{"team", "x"}, []string{"--daemon", "--json"}},
+		{[]string{"team", "pause", "x"}, []string{"--daemon", "--json"}},
 	} {
 		bash := complete(t, append(slices.Clone(tc.words), "--")...)
 		slices.Sort(bash)

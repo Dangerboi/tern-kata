@@ -9,6 +9,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Agents
 
 - `tern-kata start <ref>` starts an interactive agent on an Issue from the command line, as the Agent card's `S`, `T` and `G` do (and with `--worktree`, their Shift forms): in the background by default, `--split` beside the block in `TERN_PANE`, or `--tab`; `--daemon <name>` starts it on that daemon and `--json` prints the started agent.
+- `tern-kata stop <ref|block>` stops an agent as the Agent card's `X` does, by Issue or by block; unlike `X` it writes the hand-off to a person only with `--hand-off`. `tern-kata worktree remove <ref>` removes the Issue worktree as `Shift+W` does, never forcing a tree with changes and keeping an unmerged branch. Both refuse as the card does and take `--json`.
+- Teams start their next child, end and clean up after exited agents with no kata Pane open: the plugin's host half runs `tern-kata team drive` after each worker poll. It starts children only for a team started under its recorded actor, in the checkout `agent.toml` or `worker.toml` names, and retires the entries of agents whose block Tern no longer lists; a team whose Project has no such checkout is left to a Pane.
 
 #### Issues and Pages
 
@@ -19,9 +21,16 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Jobs Page shows why a Recurring Issue does or does not dispatch ("Why", in kata's words) and its delivery: state, next due, pending, last child and last sweep. A row reads `behind` or `error`, or the pause only kata knows. Needs kata v0.27 or newer.
 
+<<<<<<< HEAD
 #### Tern window
 
 - **Toggle worker widget** (palette) shows tern-kata's own worker widget in the widget bar: the same text and ring as the kata worker widget ("2 running", "1 held" in the warning tone, "idle"), shown while a worker runs on the session host. A click opens its card above it with each held run (its Issue ref, title, job and how long it has been held, and the hold's reason in full in words) and a footer naming the worker's executor and "N running · X of Y slots"; Esc or a click outside closes it. The widget is off by default and the choice is kept across restarts and plugin reloads.
+=======
+#### Command line
+
+- `tern-kata team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab]`, `team pause <ref>` and `team resume <ref>` start, pause and resume a team as the Agent card's **Start a team…** and `P` do, refused as the card refuses; a start and a resume then drive the queue once, so the first child is running when the command returns. `tern-kata team <ref> --json` and these verbs print the team as one JSON object.
+- `tern-kata team drive [--daemon <name>]` runs one drive of the teams by hand: it prints a line per agent it started, nothing when there is nothing to do, and exits 1 with one line on a failure.
+>>>>>>> 5b2af132ef3ac7668d0ecd9312d8072343f82207
 
 ### Changed
 

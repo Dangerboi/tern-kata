@@ -1,0 +1,179 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/model"
+)
+
+const stopUsage = "usage: tern-kata stop <ref|block> [--hand-off] [--json] [--as <actor>]"
+
+// stopFlags is the flag table of `stop`: its parser and both completions read it.
+var stopFlags = []tableFlag{
+	{"hand-off", false, "after the stop, hand the Issue to a person as X does", func(p *LaunchPlan, _ string) { p.HandOff = true }},
+	{"json", false, "print the stop as JSON", func(p *LaunchPlan, _ string) { p.JSON = true }},
+	{"as", true, "an actor", func(p *LaunchPlan, v string) { p.fallbackAuthor = v }},
+}
+
+// planStop parses `tern-kata stop <ref|block>`: one non-empty operand, an agent's block or an Issue ref. The actor writes the
+// hand-off only.
+func planStop(args []string, lookup func(string) (string, bool)) (LaunchPlan, error) {
+	plan := LaunchPlan{Subcommand: "stop"}
+	operands, err := scanOperands(args, flagReader("stop", args, &plan))
+	if err != nil {
+		return LaunchPlan{}, fmt.Errorf("%w; %s", err, stopUsage)
+	}
+	if len(operands) != 1 || strings.TrimSpace(operands[0]) == "" {
+		return LaunchPlan{}, errors.New(stopUsage)
+	}
+	plan.TargetRef = strings.TrimSpace(operands[0])
+	plan.Actor, plan.InboxUser = callerActor(plan.fallbackAuthor, lookup)
+	return plan, nil
+}
+
+// stoppedJSON is what `stop --json` prints: Go field names, one object. Note says why a requested hand-off was not written.
+type stoppedJSON struct {
+	Issue     string
+	Block     string
+	Stopped   bool
+	HandedOff bool
+	Note      string
+}
+
+// stopTarget finds the one agent of this host plan.TargetRef names: a block agents.json lists, else an Issue's agent. Exited
+// agents count only when no running one is on the Issue, and are refused with the Agent card's words. An Issue with no agent here
+// is refused, with the card's reason when another host runs it. ref is how the Issue is named in a refusal.
+func stopTarget(plan LaunchPlan, workspace string, agents []model.IssueAgent, send func(model.Cmd) model.Msg) (model.IssueAgent, string, error) {
+	refuse := func(ref, reason string) error {
+		return subcommandError{errors.New(model.Refused("stop", "an agent on "+ref, model.Clause(reason)))}
+	}
+	ref := plan.TargetRef
+	var found []model.IssueAgent
+	if i := slices.IndexFunc(agents, func(a model.IssueAgent) bool { return a.Block == ref }); i >= 0 {
+		found = agents[i : i+1]
+	} else {
+		found = model.AgentsOnIssue(agents, ref)
+	}
+	if len(found) == 0 {
+		loaded, ok := send(model.LoadRemoteAgents{Workspace: workspace, Issue: ref}).(model.RemoteAgentsLoaded)
+		switch {
+		case !ok:
+			return model.IssueAgent{}, "", subcommandError{errors.New("the agents on other hosts were not read")}
+		case loaded.Err != nil:
+			return model.IssueAgent{}, "", subcommandError{errors.New(model.Cannot("stop", "an agent on "+ref, fmt.Errorf("cannot read the agents on other hosts: %w", loaded.Err)))}
+		case len(loaded.Agents) > 0:
+			return model.IssueAgent{}, ref, refuse(ref, model.RemoteAgentRefusal(hostName(loaded.Agents[0])))
+		}
+		return model.IssueAgent{}, ref, refuse(ref, "no agent runs on it.")
+	}
+	ref = found[0].IssueRef
+	live := slices.DeleteFunc(slices.Clone(found), func(a model.IssueAgent) bool { return a.State == model.AgentExited })
+	switch len(live) {
+	case 0:
+		return model.IssueAgent{}, ref, refuse(ref, model.AgentCardExitedReason)
+	case 1:
+		return live[0], ref, nil
+	}
+	blocks := make([]string, len(live))
+	for i, a := range live {
+		blocks[i] = "block " + a.Block
+		if a.Teammate != "" {
+			blocks[i] += " (" + a.Teammate + ")"
+		}
+	}
+	return model.IssueAgent{}, ref, refuse(ref, fmt.Sprintf("it has %d agents here: %s; stop one with `tern-kata stop <block>`", len(live), strings.Join(blocks, ", ")))
+}
+
+// runStop is `stop`: it finds the agent, sends the StopAgent the Agent card's X sends and, with --hand-off, the HandOffAgent that
+// follows it there. agents are every entry of agents.json with its state. Nothing is sent before a refusal.
+func runStop(plan LaunchPlan, workspace string, agents []model.IssueAgent, send func(model.Cmd) model.Msg, out io.Writer) error {
+	agent, ref, err := stopTarget(plan, workspace, agents, send)
+	if err != nil {
+		return err
+	}
+	hold := agent.OnOtherDaemon(plan.DaemonUID)
+	stopped, ok := send(model.StopAgent{Block: agent.Block, HoldHandOff: hold}).(model.AgentStopped)
+	label := model.AgentLabel(agent.AgentEntry)
+	switch {
+	case !ok:
+		return subcommandError{errors.New("the stop was not answered")}
+	case stopped.Err != nil:
+		return subcommandError{errors.New(model.Cannot("stop", label, stopped.Err))}
+	case stopped.Gone:
+		return subcommandError{errors.New(model.Refused("stop", label, "it was already gone"))}
+	}
+	var handedOff bool
+	var note string
+	var handErr error
+	if plan.HandOff {
+		handedOff, note, handErr = handOffAfterStop(plan, workspace, agent, hold, send)
+	}
+	if plan.JSON {
+		line, err := json.Marshal(stoppedJSON{Issue: ref, Block: agent.Block, Stopped: true, HandedOff: handedOff, Note: note})
+		if err != nil {
+			return subcommandError{err}
+		}
+		_, err = fmt.Fprintln(out, string(line))
+		return cmpErr(err, handErr)
+	}
+	text := "Stopped " + label + "."
+	switch {
+	case handedOff:
+		text += " Handed " + ref + " to a human."
+	case note != "":
+		text += " No hand-off was written: " + note + "."
+	}
+	_, err = fmt.Fprintln(out, text)
+	return cmpErr(err, handErr)
+}
+
+// cmpErr is the first of a failed write to out and a failed hand-off, the hand-off as a subcommandError (exit 1).
+func cmpErr(write, handOff error) error {
+	if write != nil {
+		return write
+	}
+	if handOff != nil {
+		return subcommandError{handOff}
+	}
+	return nil
+}
+
+// handOffAfterStop writes what the Pane writes after X: work.attention and its message, and ready-for-agent swapped for ready-for-human
+// when the Issue holds it. It writes nothing for an Issue that is not open, an entry that does not name the Issue's Project, or an
+// agent of another daemon (the Gateway holds that hand-off for the daemon); note says why. err is a hand-off that was asked for and
+// failed, after the stop went through.
+func handOffAfterStop(plan LaunchPlan, workspace string, agent model.IssueAgent, hold bool, send func(model.Cmd) model.Msg) (handedOff bool, note string, err error) {
+	failed := func(reason error) error {
+		return fmt.Errorf("the agent was stopped but no hand-off was written: %w", reason)
+	}
+	switch {
+	case hold:
+		return false, "it ran " + agent.OnDaemonLine() + ", which holds its hand-off for that daemon", nil
+	case agent.ProjectID == 0:
+		return false, "its entry does not name the Issue's Project (it started with an older tern-kata)", nil
+	}
+	target, loadErr := loadAgentTarget(workspace, agent.IssueUID, send)
+	if loadErr != nil {
+		return false, "", failed(loadErr)
+	}
+	if target.Issue.Status != "open" {
+		return false, "the Issue is closed", nil
+	}
+	actor := verifiedActor(plan.Actor, daemonVerified(workspace, send))
+	handed, ok := send(model.HandOffAgent{Workspace: workspace, ProjectID: agent.ProjectID, UID: agent.IssueUID, Actor: actor,
+		Message: model.AgentStopHandOffMessage, SwapLabels: slices.Contains(target.Issue.Labels, "ready-for-agent")}).(model.AgentHandedOff)
+	switch {
+	case !ok:
+		return false, "", failed(errors.New("the write was not answered"))
+	case handed.Err != nil:
+		return false, "", failed(handed.Err)
+	case handed.NotSent:
+		return false, "", failed(errors.New("the daemon changed before it was sent"))
+	}
+	return true, "", nil
+}

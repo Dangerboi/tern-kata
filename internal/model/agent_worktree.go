@@ -316,13 +316,19 @@ func confirmWorktreeRemoval(m Model) (Model, []Cmd) {
 		WorktreeSite: WorktreeSite{ProjectName: issue.ProjectName, Workspace: m.issueWorkspace(*issue), WorkBranch: w.Branch}, Path: w.Path}}
 }
 
+// Sentence is what a removal that succeeded says, as the Agent card's Notice and `tern-kata worktree remove` print it.
+func (msg IssueWorktreeRemoved) Sentence() string {
+	if msg.BranchKept {
+		return fmt.Sprintf("Removed worktree %s; branch %s kept: not merged.", msg.Branch, msg.Branch)
+	}
+	return fmt.Sprintf("Removed worktree %s and its branch.", msg.Branch)
+}
+
 func issueWorktreeRemoved(m Model, msg IssueWorktreeRemoved) (Model, []Cmd) {
 	if msg.Err != nil {
 		m = m.fail(Cannot("remove", "worktree "+msg.Branch, msg.Err))
-	} else if msg.BranchKept {
-		m = m.say(fmt.Sprintf("Removed worktree %s; branch %s kept: not merged.", msg.Branch, msg.Branch))
 	} else {
-		m = m.say(fmt.Sprintf("Removed worktree %s and its branch.", msg.Branch))
+		m = m.say(msg.Sentence())
 	}
 	return askIssueWorktreeAfter(m, msg.IssueUID, msg.Branch)
 }

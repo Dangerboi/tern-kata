@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,18 +31,33 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 	if plan.Subcommand == "start" {
 		return runStartCommand(plan, workspace, send, out)
 	}
-	if plan.Subcommand == "team" || plan.Subcommand == "message" {
-		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
-		if plan.Daemon != "" {
-			switched := send(model.SwitchDaemon{Workspace: workspace, Name: plan.Daemon}).(model.DaemonSwitched)
-			if switched.Err != nil {
-				return subcommandError{fmt.Errorf("daemon %q: %w", plan.Daemon, switched.Err)}
-			}
+	if plan.Subcommand == "team" && plan.Drive {
+		return runTeamDrive(plan, workspace, send, out)
+	}
+	if plan.Subcommand == "stop" || plan.Subcommand == "worktree" {
+		agents, err := gateway.ReadAllAgents()
+		if err != nil {
+			return subcommandError{err}
+		}
+		if plan.Subcommand == "worktree" {
+			return runWorktree(plan, workspace, agents, send, out)
 		}
 		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+		return runStop(plan, workspace, agents, send, out)
 	}
 	if plan.Subcommand == "team" {
-		return runTeam(plan, workspace, gateway.ReadTeamFiles, time.Now(), send, out)
+		currentDaemon := func() string {
+			uid, _ := gateway.CurrentDaemon(ctx, workspace)
+			return uid
+		}
+		return runTeamCommand(plan, workspace, currentDaemon, gateway.ReadTeamFiles, time.Now(), send, out)
+	}
+	if plan.Subcommand == "message" {
+		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
+		if err := switchDaemon(plan, workspace, send); err != nil {
+			return err
+		}
+		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
 	}
 	if plan.Subcommand == "agents" || plan.Subcommand == "message" {
 		running, err := gateway.ReadRunningAgents()
@@ -73,6 +90,18 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		return nil
 	}
 	return subcommandError{fmt.Errorf("unknown subcommand %q", plan.Subcommand)}
+}
+
+// switchDaemon makes plan.Daemon, when named, this command's daemon: the switch is on connection 0, which the commands after it are asked on.
+func switchDaemon(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg) error {
+	if plan.Daemon == "" {
+		return nil
+	}
+	switched, ok := send(model.SwitchDaemon{Workspace: workspace, Name: plan.Daemon}).(model.DaemonSwitched)
+	if !ok || switched.Err != nil {
+		return subcommandError{fmt.Errorf("daemon %q: %w", plan.Daemon, cmp.Or(switched.Err, errors.New("the switch was not answered")))}
+	}
+	return nil
 }
 
 // runRecur is `recur`: print the schedule, make or change it from the flags, or stop it, through the commands the Recurrence
