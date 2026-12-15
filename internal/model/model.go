@@ -640,6 +640,7 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 	case Failed:
 		m.Loading = false
 		m.Err = msg.Err
+		return quickParkedFailed(m, msg.Err)
 	case AgentStatesMsg:
 		m, cmds := relayAgents(m, msg)
 		m, tracked := trackSweep(m)

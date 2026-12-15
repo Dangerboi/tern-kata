@@ -141,6 +141,29 @@ func TestACreateIssueWaitingForACatalogThatFailsToLoadIsToastedAsLost(t *testing
 	}
 }
 
+// The same when the Project itself fails to load: the Pane ends loading with no catalog, the waiting create is toasted as lost and a
+// later read does not send it.
+func TestACreateIssueWaitingForAProjectThatFailsToLoadIsToastedAsLostAndNeverSentLater(t *testing.T) {
+	s := feed(t, driver.State{}, model.Start{Workspace: "/repo"}, resize(160)).State
+	out := step(t, s, createIssueAct(quickRequest))
+	failed := step(t, out.State, model.Failed{Err: errors.New("daemon is down")})
+	toast := failed.State.Model.Toast
+	if toast == nil || !strings.Contains(toast.Text, "Water the plants") || !strings.Contains(strings.ToLower(toast.Text), "daemon is down") || !strings.Contains(toast.Text, "not kept") {
+		t.Fatalf("toast %+v; want the title, the error and that the text was not kept", toast)
+	}
+	loaded := step(t, failed.State, model.ProjectLoaded{Project: model.Project{ID: 7, UID: "p", Name: "work"}})
+	var read model.ReadSnapshot
+	for _, c := range loaded.Cmds {
+		if r, ok := c.(model.ReadSnapshot); ok {
+			read = r
+		}
+	}
+	later := step(t, loaded.State, model.SnapshotLoaded{Request: read.Request, Query: read.Query, Snapshot: model.Snapshot{Catalog: twoProjects()}})
+	if len(createCmds(later)) != 0 {
+		t.Errorf("a create that was reported lost was sent on a later load: %#v", later.Cmds)
+	}
+}
+
 func quickAnswer(cmd model.CreateIssueCmd, answer model.IssueCreated) model.IssueCreated {
 	answer.Quick = &cmd
 	return answer
