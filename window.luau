@@ -138,10 +138,14 @@ end
 -- Whether kata runs in the Pane: it has not quit and its own surface is up, a screen (kata opens `Mode: Screen, Discard: true`, so
 -- once it quits Tern keeps no surface and a shell where it quit has none). The program name is no evidence: a `tern-kata worker`
 -- typed by hand has that name and no surface, and a kata not yet showing its surface is covered by `waiting` (the title pump).
+-- A look that finds the surface live is noted on the Pane's watch: a failure after that is not a startup failure.
 local function live(cx: WindowCx, info: PaneInfo?): boolean
     if info == nil or info.exited ~= nil then return false end
     local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
-    return type(tree) == "table" and tree.surface.mode == "screen"
+    local up = type(tree) == "table" and tree.surface.mode == "screen"
+    local st = paneStates[info.pane]
+    if up and st then panewatch.sawSurface(st.watch) end
+    return up
 end
 
 local function waiting(pane: number): boolean
@@ -259,9 +263,9 @@ local function deliver(cx: WindowCx, pane: number)
     if not (st and st.relayed) then relayAll(cx, true) end
 end
 
--- Startup-failure rule, the plugin's half of the contract with cmd/tern-kata: a kata Pane failing within 2 s with
--- status 2 (a Go panic, or a command line tern-kata refused) or 3 (the binary's own error) means tern-kata ran and failed. Status 1 can be either: it is
--- PowerShell's not-found code, and on Windows Tern reports every failing launch as 1, so tern-kata's 3 never arrives.
+-- Startup-failure rule, the plugin's half of the contract with cmd/tern-kata: a kata Pane failing before it drew its screen
+-- (no look saw its own surface live) with status 2 (a Go panic, or a command line tern-kata refused) or 3 (the binary's own
+-- error) means tern-kata ran and failed. Status 1 can be either: it is PowerShell's not-found code, and on Windows Tern reports every failing launch as 1, so tern-kata's 3 never arrives.
 -- Any other failing status is the shell's own not-found code (127, 9009), so it is not installed or not on PATH.
 local function exitedRightAway(cx: WindowCx, pane: number, status: number)
     if status == 0 then return end
@@ -276,9 +280,10 @@ end
 
 -- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
--- within the first 2 s means the binary is missing or failed at startup, and says so; a later one closes silently.
+-- before the Pane drew its screen means the binary is missing or failed at startup, and says so; one after it drew closes
+-- silently, however soon. Every look that finds the Pane's surface live counts as the Pane having drawn (`live`).
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
--- live, it has been relayed to, or 10 s are up. The 2 s and the 10 s are real time (panewatch.luau): a timer fires no sooner than
+-- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
 -- asked, and Tern may fire it much later, so the looks are not counted.
 
 local function dropOwed(cx: WindowCx, st: PaneState)
@@ -293,7 +298,6 @@ local function pump(pane: number)
     st.pumping = true
     tern.timer(panewatch.delay(st.launched, st.watch, tern.now()), function(cx)
         if not cx or paneStates[pane] ~= st then return end
-        local now = tern.now()
         local info = cx.session:pane(pane)
         if not info then
             st.pumping = false
@@ -302,16 +306,16 @@ local function pump(pane: number)
         end
         if st.launched then
             if info.exited ~= nil then
-                if panewatch.exitedAtStartup(st.watch) then exitedRightAway(cx, pane, info.exited) end
+                if panewatch.failedAtStartup(st.watch) then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
-            panewatch.sawRunning(st.watch, now)
+            live(cx, info)
             deliver(cx, pane)
         else
             local ready = marked[pane] and live(cx, info)
             if ready then deliver(cx, pane) end
-            if ready or not marked[pane] or st.relayed or panewatch.waitedLongEnough(st.watch, now) then
+            if ready or not marked[pane] or st.relayed or panewatch.waitedLongEnough(st.watch, tern.now()) then
                 st.pumping = false
                 if not ready then dropOwed(cx, st) end
                 return

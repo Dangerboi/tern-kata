@@ -8,7 +8,7 @@
 
 local M = {}
 
--- A launched Pane that fails within this long of being watched means tern-kata is missing or failed at startup.
+-- A launched Pane is looked at often this long, since it is the stretch in which it is likeliest to draw or fail.
 M.STARTUP_MS = 2000
 -- A Pane found by its title is waited on for this long to go live or to be relayed to.
 M.RELAY_MS = 10000
@@ -18,12 +18,12 @@ local STARTUP_POLL_MS = 100
 local LAUNCHED_POLL_MS = 1000
 local FOUND_POLL_MS = 200
 
--- `ranAt`: when the last look that saw the Pane still running was made, nil while none has.
-export type Watch = { since: number, ranAt: number? }
+-- `drew`: a look has seen the Pane's own surface live, so the Pane has drawn its screen.
+export type Watch = { since: number, drew: boolean }
 
 -- A watch that begins at `now` (milliseconds).
 function M.start(now: number): Watch
-    return { since = now }
+    return { since = now, drew = false }
 end
 
 -- The delay before the next look. A launched Pane is looked at every 100 ms while its startup window is open, then once a second.
@@ -33,17 +33,15 @@ function M.delay(launched: boolean, watch: Watch, now: number): number
     return LAUNCHED_POLL_MS
 end
 
--- A look that found the Pane still running, made at `now`.
-function M.sawRunning(watch: Watch, now: number)
-    watch.ranAt = now
+-- A look that saw the Pane's own surface live.
+function M.sawSurface(watch: Watch)
+    watch.drew = true
 end
 
--- Whether a Pane seen exited failed at startup. The look that sees an exit may fall long after it (Tern pauses and delays timers), so
--- it is judged by the last look that saw the Pane running: the Pane failed at startup when that look fell inside the window or when
--- no look saw it running at all.
-function M.exitedAtStartup(watch: Watch): boolean
-    local ranAt = watch.ranAt
-    return ranAt == nil or ranAt - watch.since < M.STARTUP_MS
+-- Whether a Pane seen exited with a failure failed at startup: no look ever saw its own surface, so it never drew its screen. A
+-- failure after the Pane drew closes silently, however soon.
+function M.failedAtStartup(watch: Watch): boolean
+    return not watch.drew
 end
 
 -- Whether a Pane found by its title has been waited on for as long as it is.

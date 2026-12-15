@@ -201,10 +201,10 @@ ctl plugins expect smoke
 ctl state >"$tmp/palette-state.json"
 jq -e --arg cwd "$tmp/workspace" '.tabs[0].panes == 2 and .focused.cwd == $cwd' "$tmp/palette-state.json" >/dev/null
 palette_pane=$(jq -r '.focused.id' "$tmp/palette-state.json")
-# A normal quit after the 2 s window is not an install failure. The window is 20 timer ticks of 100 ms, which run on
-# frames: 5 s let it end with room for a loaded machine.
+# A normal quit of a Pane that has drawn is not an install failure. The watch looks every 100 ms, on frames: 5 s let it
+# see the surface with room for a loaded machine.
 ctl focus left
-sleep 5 # not a bound and no wait is possible: nothing observable marks the window's end, so this only lets it pass; longer is fine
+sleep 5 # not a bound and no wait is possible: nothing observable marks the watch's look, so this only lets it pass; longer is fine
 ctl focus right
 ctl key q
 expect_panes 1
@@ -218,7 +218,7 @@ ctl state >"$tmp/key-state.json"
 jq -e --arg cwd "$tmp/workspace" --argjson previous "$palette_pane" '.tabs[0].panes == 2 and .focused.cwd == $cwd and .focused.id != $previous' "$tmp/key-state.json" >/dev/null
 ctl key q
 expect_panes 1
-# A quit inside the 2 s window is a clean exit too, not a startup failure.
+# A quit soon after the start is a clean exit too, not a startup failure.
 expect_no_kata_toast
 # The palette toggle sends Open tern-kata to a new tab in the focused Pane's directory (here another kata workspace than the
 # window's default), and a second toggle restores the split.
@@ -1159,11 +1159,19 @@ wait_panes 2
 read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[1].rect | "\(.[0]+4) \(.[1]+8)"')
 ctl click "$x" "$y"
 end_hand_started_pane Enter
-# A tern-kata that fails after the 2 s window still closes its Pane, with no install toast. The Pane's watch times that window by
-# the clock the window sees (`tern.now()`), which a control run moves only on `ctl wait`, so one `ctl wait` past the window comes
-# first and the stub, which prints so frames are drawn, fails once it has passed. Tern 0.9.57's `ctl focus` returns only when the
-# stub has exited, hence it comes last.
-printf '#!/bin/sh\nwhile [ ! -e "%s/stub-fail" ]; do echo tick; sleep 0.2; done\nexit 1\n' "$tmp" >"$tmp/pane-bin/tern-kata"
+# A tern-kata that fails after its Pane drew its screen still closes the Pane, with no install toast, however soon. The stub runs the
+# real tern-kata, which draws, and kills it and fails once `stub-fail` exists. One `ctl wait` lets the watch's looks (every 100 ms of
+# the clock the window sees, which a control run moves only on `ctl wait`) find the surface live first. Tern 0.9.57's `ctl focus`
+# returns only when the stub has exited, hence it comes last.
+cat >"$tmp/pane-bin/tern-kata" <<STUB
+#!/bin/sh
+exec 3<&0
+env KATA_HOME=$KATA_HOME $tmp/app/tern-kata <&3 &
+child=\$!
+while [ ! -e "$tmp/stub-fail" ]; do sleep 0.2; done
+kill -9 \$child
+exit 1
+STUB
 ctl plugins run plugin.tern-kata.open
 seen=0
 failing_pane_closed() {
@@ -1178,7 +1186,7 @@ failing_pane_closed() {
 }
 wait_for failing_pane_closed || die "failing tern-kata Pane did not close (seen=$seen panes=$panes)"
 expect_no_kata_toast
-# A launch of tern-kata that fails inside the 2 s window closes its Pane and toasts by exit status: 2 (Go panic) and 3
+# A launch of tern-kata that fails before it draws closes its Pane and toasts by exit status: 2 (Go panic) and 3
 # (the binary's own error) are a failed start; 1 can be either (PowerShell's not-found, and Windows reports every failing
 # launch as 1); anything else, such as 127, is "not installed".
 no_kata_toast() { ! tree_has "$failed_start_toast" && ! tree_has "$not_installed_toast" && ! tree_has "$didnt_start_toast"; }
