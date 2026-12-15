@@ -119,6 +119,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Linking Issues of Projects on different kata servers, or with a Project relayed from another server, says why kata refused the link instead of kata's raw error.
 
+#### Tern window
+
+- A kata Pane on a remote host wears kata's mark on its tab again on Tern 0.9.57 and newer, which changed how it hands remote Pane ids to plugins; older Tern still works.
+
 ## [0.25.0] - 2026-12-12
 
 ### Removed

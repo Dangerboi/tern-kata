@@ -1159,14 +1159,20 @@ wait_panes 2
 read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[1].rect | "\(.[0]+4) \(.[1]+8)"')
 ctl click "$x" "$y"
 end_hand_started_pane Enter
-# A tern-kata that fails after the 2 s window still closes its Pane, with no install toast. The stub prints while it
-# runs so frames (and the 2 s window) advance, and ctl can focus the original Pane before the stub exits.
-printf '#!/bin/sh\ni=0\nwhile [ $i -lt 30 ]; do echo tick; sleep 0.2; i=$((i+1)); done\nexit 1\n' >"$tmp/pane-bin/tern-kata"
+# A tern-kata that fails after the 2 s window still closes its Pane, with no install toast. The Pane's watch counts 100 ms
+# timer ticks, and a control run fires only a tick per few `ctl wait 100` (16 in 120 on 0.9.57), so the stub runs (printing, so frames are drawn) until
+# enough waits have passed, then fails. Tern 0.9.57's `ctl focus` returns only when the stub has exited, hence it comes last.
+printf '#!/bin/sh\nwhile [ ! -e "%s/stub-fail" ]; do echo tick; sleep 0.2; done\nexit 1\n' "$tmp" >"$tmp/pane-bin/tern-kata"
 ctl plugins run plugin.tern-kata.open
 seen=0
 failing_pane_closed() {
   panes=$(ctl state | jq -r '[.tabs[].panes] | add')
-  if [[ $panes == 2 && $seen == 0 ]]; then seen=1; ctl focus left; fi
+  if [[ $panes == 2 && $seen == 0 ]]; then
+    seen=1
+    for _ in $(seq 400); do ctl wait 100 >/dev/null; done
+    touch "$tmp/stub-fail"
+    ctl focus left
+  fi
   [[ $seen == 1 && $panes == 1 ]]
 }
 wait_for failing_pane_closed || die "failing tern-kata Pane did not close (seen=$seen panes=$panes)"

@@ -77,21 +77,20 @@ local MARK = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/s
 local marked: { [number]: boolean } = {}
 local markCss = ""
 
--- A tab face's `data-pane` holds the pane's full id, but Lua gets a remote host's pane ids packed below 2^53 (a double holds no
--- more): bit 52 set, the host slot in bits 44-51, the id's bits 32-47 in bits 24-39 and its bits 0-23 in bits 0-23 (the
--- id's bits 24-31 are always zero, which is what makes the packing fit). The face id is host * 2^56 + that id, above 2^53
--- itself, so it is built as decimal text. A local id (below 2^52) is the face's own.
-local function faceId(pane: number): string
-    if pane < 2 ^ 52 then return string.format("%d", pane) end
-    local host = math.floor(pane / 2 ^ 44) % 256
-    local low = pane % 2 ^ 44
-    -- host * 2^56 + bits 32-47 * 2^32 + bits 0-23 = (host * 2^24 + bits 32-47) * 2^32 + bits 0-23, the first factor under 2^32:
-    -- doubled 32 times in base-10^7 digits (least significant first), then the low bits added.
-    local top = host * 2 ^ 24 + math.floor(low / 2 ^ 24)
+-- A tab face's `data-pane` holds the pane's full id (host * 2^56 + the host's own id, whose bits 20-31 are always zero), but Lua
+-- gets a remote host's pane ids packed below 2^53 (a double holds no more), bit 52 set. Tern 0.9.57 moved the packing, and Tern
+-- documents no layout, so both are decoded and the stylesheet names both ids:
+--   Tern 0.9.57 and newer: the host in bits 46-51, the id's bits 32-55 in bits 20-43 and its bits 0-19 in bits 0-19.
+--   Older Tern: the host in bits 44-51, the id's bits 32-47 in bits 24-39 and its bits 0-23 in bits 0-23.
+-- An id read with the wrong layout is some other number, which names no face unless a pane really has that id. A local id
+-- (below 2^52) is the face's own.
+local function decimal(high: number, low: number): string
+    -- high * 2^32 + low, high under 2^32 and low under 2^32, so above 2^53 itself and built as decimal text: high doubled 32
+    -- times in base-10^7 digits (least significant first), then low added.
     local digits: { number } = {}
-    while top > 0 do
-        table.insert(digits, top % 1e7)
-        top = math.floor(top / 1e7)
+    while high > 0 do
+        table.insert(digits, high % 1e7)
+        high = math.floor(high / 1e7)
     end
     for _ = 1, 32 do
         local carry = 0
@@ -102,21 +101,40 @@ local function faceId(pane: number): string
         end
         if carry > 0 then table.insert(digits, carry) end
     end
-    local carry = low % 2 ^ 24
+    local carry = low
     for i, digit in digits do
         local sum = digit + carry
         digits[i] = sum % 1e7
         carry = sum // 1e7
     end
-    if carry > 0 then table.insert(digits, carry) end
+    while carry > 0 do
+        table.insert(digits, carry % 1e7)
+        carry = math.floor(carry / 1e7)
+    end
+    if #digits == 0 then return "0" end
     local text = string.format("%d", digits[#digits])
     for i = #digits - 1, 1, -1 do text ..= string.format("%07d", digits[i]) end
     return text
 end
 
+local function faceIds(pane: number): { string }
+    if pane < 2 ^ 52 then return { string.format("%d", pane) } end
+    local current = decimal(
+        (math.floor(pane / 2 ^ 46) % 64) * 2 ^ 24 + math.floor(pane / 2 ^ 20) % 2 ^ 24,
+        pane % 2 ^ 20
+    )
+    local older = decimal(
+        (math.floor(pane / 2 ^ 44) % 256) * 2 ^ 24 + math.floor(pane / 2 ^ 24) % 2 ^ 20,
+        pane % 2 ^ 24
+    )
+    return { current, older }
+end
+
 local function restyleMarks()
     local faces: { string } = {}
-    for pane in marked do table.insert(faces, string.format(".tn-face[data-pane='%s']", faceId(pane))) end
+    for pane in marked do
+        for _, id in faceIds(pane) do table.insert(faces, string.format(".tn-face[data-pane='%s']", id)) end
+    end
     table.sort(faces)
     local css = ""
     if #faces > 0 then
