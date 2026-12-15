@@ -349,3 +349,34 @@ func TestAHeadlessDriveRetiresNothingWhenTheConfirmingListingIsEmptyOrFails(t *t
 		})
 	}
 }
+
+// An entry's block is judged exited on the listing the drive confirms with, not on the first one: a block the first listing omits
+// but the confirming one shows is alive, so its team keeps running.
+func TestAHeadlessDriveJudgesExitedOnTheConfirmingListing(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	coordinator := h.started(1)
+	child := h.headless(h.gateway).Started[0]
+	h.setLs("7", coordinator.Block, child.Block)
+	withBoth := h.ls
+	h.ls = lsListing("7", child.Block)
+	inner := h.gateway.runTern
+	asked := 0
+	h.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "ls" {
+			h.lsMu.Lock()
+			asked++
+			if asked == 2 {
+				h.ls = withBoth
+			}
+			h.lsMu.Unlock()
+		}
+		return inner(ctx, args)
+	}
+	got := h.headless(h.gateway)
+	if got.Err != nil || asked < 2 {
+		t.Fatalf("drive %+v after %d ls", got, asked)
+	}
+	if team := h.team(); team.State == model.TeamStopping {
+		t.Fatalf("team %+v: the coordinator the confirming listing shows is alive", team)
+	}
+}

@@ -966,16 +966,21 @@ func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model
 	if len(listed.live) == 0 {
 		return model.TeamsDriven{Err: errNoBlocksListed}
 	}
+	if len(entries) > 0 {
+		// Whatever the cached listing says is confirmed with a fresh one before an entry goes (reconcileAgents), and what is judged
+		// exited rests on that confirming listing: a block the first one omitted may be alive in it.
+		_, confirmed, askErr, err := g.reconcileAgentsListed(ctx, agentsFile, "", false, true, func(string) bool { return true })
+		if err != nil || askErr != nil {
+			return model.TeamsDriven{Err: cmp.Or(err, askErr)}
+		}
+		if confirmed.live != nil {
+			listed = confirmed
+		}
+	}
 	exited := slices.Sorted(maps.Keys(listed.exited))
 	for _, e := range entries {
 		if !listed.live[e.Block] && !slices.Contains(exited, e.Block) {
 			exited = append(exited, e.Block)
-		}
-	}
-	if len(entries) > 0 {
-		// Whatever the cached listing says is confirmed with a fresh one before an entry goes (reconcileAgents).
-		if _, _, askErr, err := g.reconcileAgentsWith(ctx, agentsFile, "", false, true, func(string) bool { return true }); err != nil || askErr != nil {
-			return model.TeamsDriven{Err: cmp.Or(err, askErr)}
 		}
 	}
 	// No Pane starts the children: they have no starting Pane, and start in the checkout agent.toml or worker.toml names.

@@ -235,19 +235,27 @@ func (g *Gateway) reconcileAgents(ctx context.Context, file, paneBlock string, f
 // reconcileAgentsWith is reconcileAgents; distrustEmpty makes a listing that shows no block at all (the first or the one that confirms
 // a drop) an askErr, errNoBlocksListed, with nothing changed: the headless drive has no window to vouch that Tern is attached.
 func (g *Gateway) reconcileAgentsWith(ctx context.Context, file, paneBlock string, fresh, distrustEmpty bool, suspect func(block string) bool) (current []model.AgentEntry, live map[string]bool, askErr, err error) {
+	current, listed, askErr, err := g.reconcileAgentsListed(ctx, file, paneBlock, fresh, distrustEmpty, suspect)
+	return current, listed.live, askErr, err
+}
+
+// reconcileAgentsListed is reconcileAgentsWith with the whole listing its decision rested on, the exited blocks too: the zero listing
+// when tern was not asked.
+func (g *Gateway) reconcileAgentsListed(ctx context.Context, file, paneBlock string, fresh, distrustEmpty bool, suspect func(block string) bool) (current []model.AgentEntry, listed blockListing, askErr, err error) {
 	g.retryBusyLeaving(ctx)
 	current, err = ReadAgents(file)
 	if err != nil || len(current) == 0 {
-		return current, nil, nil, err
+		return current, blockListing{}, nil, err
 	}
 	if !fresh && paneBlock == "" && !slices.ContainsFunc(current, func(e model.AgentEntry) bool { return suspect(e.Block) }) {
-		return current, nil, nil, nil
+		return current, blockListing{}, nil, nil
 	}
 	read := make(map[string]string, len(current))
 	for _, e := range current {
 		read[e.Block] = e.PaneBlock
 	}
 	var cached bool
+	var live map[string]bool // listed.live, read by verdict
 	// A Pane never adopts an agent of another daemon: its kata writes belong to that daemon. The daemon is asked only when an entry
 	// is up for adoption, so a refresh with nothing to adopt sends the daemon nothing.
 	var daemon string
@@ -273,23 +281,25 @@ func (g *Gateway) reconcileAgentsWith(ctx context.Context, file, paneBlock strin
 	changes := func() bool {
 		return slices.ContainsFunc(current, func(e model.AgentEntry) bool { drop, adopt := verdict(e); return drop || adopt })
 	}
-	if live, cached, err = g.liveBlocks(ctx, fresh); err != nil {
-		return current, nil, err, nil
+	if listed, cached, err = g.blockListing(ctx, fresh); err != nil {
+		return current, blockListing{}, err, nil
 	}
+	live = listed.live
 	if distrustEmpty && len(live) == 0 {
-		return current, nil, errNoBlocksListed, nil
+		return current, blockListing{}, errNoBlocksListed, nil
 	}
 	// A suspect block still in a cached answer may have closed since it: only a fresh answer can say.
 	if cached && (changes() || slices.ContainsFunc(current, func(e model.AgentEntry) bool { return suspect(e.Block) })) {
-		if live, _, err = g.liveBlocks(ctx, true); err != nil {
-			return current, nil, err, nil
+		if listed, _, err = g.blockListing(ctx, true); err != nil {
+			return current, blockListing{}, err, nil
 		}
+		live = listed.live
 		if distrustEmpty && len(live) == 0 {
-			return current, nil, errNoBlocksListed, nil
+			return current, blockListing{}, errNoBlocksListed, nil
 		}
 	}
 	if !changes() {
-		return current, live, nil, nil
+		return current, listed, nil, nil
 	}
 	// The locks of the worktrees the dropped entries leave are taken before the write that drops them (see leavingLocks).
 	var leaving []model.AgentEntry
@@ -318,9 +328,9 @@ func (g *Gateway) reconcileAgentsWith(ctx context.Context, file, paneBlock strin
 		return list, dropped
 	}, &gone)
 	if err != nil {
-		return current, nil, nil, err
+		return current, blockListing{}, nil, err
 	}
-	return kept, live, nil, g.retireAgents(ctx, gone, locks)
+	return kept, listed, nil, g.retireAgents(ctx, gone, locks)
 }
 
 // dropEntries is UpdateAgents for a change that removes entries: it returns, in gone, the entries change dropped (as the write that landed
