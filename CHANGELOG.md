@@ -35,7 +35,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The exception is an agent or team of another daemon in the folder's Project, which is found: a daemon that lacks the folder's Project says the same as one without the Issue.
   - With no daemon running, the folder's `.kata.toml` Project alone names the Issue; a folder with no `.kata.toml` takes the one Project with that short id, else asks for `project#id`.
     - `stop --hand-off` holds a tagged agent's hand-off for its daemon. An untagged agent's cannot be held: it stops and the command exits 1, saying the hand-off needs the daemon.
-    - `team pause` and `resume` write one team and refuse several daemons' teams, naming the daemons. `team <ref>` omits the children.
+    - `team <ref>`, `team pause` and `team resume` refuse several teams of one Issue on different daemons, naming the daemons, when only the folder's Binding names the Issue (no daemon answered). `team <ref>` omits the children.
+    - A hand-off of a tagged agent whose daemon stops answering reports the connection error; the note about agents started before tern-kata tagged their daemon is for untagged agents only.
 - `tern-kata worktree remove <ref>` removes the Issue worktree as `Shift+W` does.
   - It never forces a tree with changes and keeps an unmerged branch.
   - Like `stop`, it refuses as the card does and takes `--json`.

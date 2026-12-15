@@ -136,6 +136,21 @@ func TestStopHandOffOfAnUntaggedAgentSaysItNeedsTheDaemonWhenNoneAnswers(t *test
 	}
 }
 
+// A tagged agent named by its block whose daemon drops between the command's connection and the read of the Issue is not an untagged
+// one: the output carries the connection error, not the untagged-agent clause.
+func TestStopHandOffOfATaggedAgentWhoseDaemonDroppedReportsTheConnectionError(t *testing.T) {
+	f := newStopFake()
+	f.hostAgents = agentsOf([]ruleEntry{ruleHere})
+	var out bytes.Buffer
+	var reads int
+	plan := stopPlan(t, nil, ruleHere.block, "--hand-off")
+	plan.ReachedDaemon = reaches("d1")
+	err := runStop(plan, boundWorkspace(t, "demo"), f.hostAgents, ruleSend(ruleUnreachable.answer(), &reads, f.send), &out)
+	if err == nil || !strings.Contains(err.Error(), "no reachable kata daemon") || strings.Contains(err.Error(), "started before tern-kata tagged") || len(f.sentOf("HandOffAgent")) != 0 {
+		t.Errorf("err %v, sent %+v, want the connection error with no untagged-agent clause and no hand-off", err, f.sent)
+	}
+}
+
 // Under a match named by the Binding only, two teams of one Issue on different daemons cannot be told apart: neither is picked.
 func TestTeamVerbsRefuseSeveralTeamsTheBindingNamesAndNameTheirDaemons(t *testing.T) {
 	ws := boundWorkspace(t, "demo")
