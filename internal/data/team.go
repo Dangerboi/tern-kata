@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/teammate"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 	gen "go.kenn.io/kata/pkg/client/generated"
 )
@@ -262,7 +263,7 @@ func teamRefusal(settings AgentSettings, actor string) string {
 		return "A team needs an actor: agents have no address without one."
 	}
 	// A block id has up to 20 digits.
-	if settings.Name == "" || !model.ValidTeammate(settings.Name+"-"+strings.Repeat("9", 20)) {
+	if settings.Name == "" || !teammate.Valid(settings.Name+"-"+strings.Repeat("9", 20)) {
 		return fmt.Sprintf("The agent name %q cannot be a teammate: <name>-<block id> must be at most 64 bytes.", settings.Name)
 	}
 	return ""

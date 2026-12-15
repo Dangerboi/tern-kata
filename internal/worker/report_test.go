@@ -402,7 +402,6 @@ func TestASucceededRunThatLeftItsIssueOpenWithNobodyToTellStillCommentsAndLabels
 				return req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/issues/"+j.Issue.UID)
 			}, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
 				rec := &captured{header: http.Header{}, status: http.StatusOK}
-				req.Header.Del("Accept-Encoding") // kata v0.27 gzips the Issue read; the rewrite needs its JSON
 				next.ServeHTTP(rec, req)
 				var doc map[string]any
 				if err := json.Unmarshal(rec.body.Bytes(), &doc); err == nil {

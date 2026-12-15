@@ -4,12 +4,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Dangerboi/tern-kata/internal/teammate"
 )
 
 // NotificationKeyPrefix starts the metadata key of a notification slot: the prefix, then the recipient's address in unpadded
@@ -18,12 +19,6 @@ const NotificationKeyPrefix = "notify."
 
 // recipientMaxBytes is kata's limit on the UTF-8 length of a recipient address.
 const recipientMaxBytes = 128
-
-var teammateHandle = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
-// ValidTeammate reports whether name is a teammate handle kata takes: 1 to 64 characters of letters, digits, dot, underscore and
-// hyphen, starting with a letter or digit.
-func ValidTeammate(name string) bool { return teammateHandle.MatchString(name) }
 
 // NotificationSlot is one notification slot read the way kata reads it. Kind is empty for a request and the reply kind (reply,
 // confirm, refute, supersede) for the notice a Reply left.
@@ -96,7 +91,7 @@ func ReadNotificationSlot(key, raw string) (NotificationSlot, error) {
 	}
 	slot := NotificationSlot{Address: address, From: fields.From, Message: fields.Message, Raw: raw}
 	if len(fields.Teammate) > 0 {
-		if json.Unmarshal(fields.Teammate, &slot.Teammate) != nil || (slot.Teammate != "" && !ValidTeammate(slot.Teammate)) {
+		if json.Unmarshal(fields.Teammate, &slot.Teammate) != nil || (slot.Teammate != "" && !teammate.Valid(slot.Teammate)) {
 			slot.Teammate = ""
 		}
 	}

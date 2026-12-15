@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/teammate"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
@@ -183,7 +183,7 @@ func checkMessageFrom(actors []string) error {
 }
 
 func checkTeammate(name string) error {
-	if !model.ValidTeammate(name) {
+	if !teammate.Valid(name) {
 		return fmt.Errorf("%q is not a teammate name (letters, digits, . _ -; at most 64)", name)
 	}
 	return nil
@@ -249,7 +249,7 @@ func (c AgentConfig) For(project string) AgentSettings {
 	}
 	if s.Name == "" {
 		program := filepath.Base(s.Command[0])
-		if name := strings.TrimSuffix(program, filepath.Ext(program)); model.ValidTeammate(name) {
+		if name := strings.TrimSuffix(program, filepath.Ext(program)); teammate.Valid(name) {
 			s.Name = name
 		}
 	}

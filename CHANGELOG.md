@@ -23,6 +23,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - Every job of a Project whose cron is paused in kata, except one that is disabled, is an archived job or has its hub binding disabled, reads "paused: Project cron paused" on the Jobs Page, in the Issue's Cron jobs and out of the Runs Page's upcoming runs; before, only the page's banner said so. In an archived Project every job that is not archived reads "paused: Project archived", because kata then answers none of them.
+- The worker's writes to an Issue name its executor as the teammate in kata's own history, and a message an agent sends with `tern-kata message` names that agent. An executor kata won't take as a teammate name writes as before, without one. Needs kata v0.27 or newer.
 - While kata says the worker may not report cron runs in a Project (kata's `observe` grant), the worker sets every job of that Project aside, says why in `worker doctor`, and runs them again once kata reports the grant.
   - A run kata refuses before the worker knows is held as "Not allowed to report runs", and its per-run Issue is closed.
 
@@ -39,6 +40,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - A cron job change, run or report kata refuses for a missing cron grant says that the daemon owner limits who may make it, followed by kata's hint naming the grant.
+- A job the worker pauses after `pause_after_failures` failed runs in a row stays paused when two reads of the job list overlap; before, the worker could forget the pause and let a requested run through.
 
 #### Daemons and Federation
 

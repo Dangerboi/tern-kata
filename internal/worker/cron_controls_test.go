@@ -263,7 +263,6 @@ func refuseObserve(h *harness) (restore func()) {
 func (h *harness) reportObserve(observe bool) (restore func()) {
 	return h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		rec := httptest.NewRecorder()
-		r.Header.Del("Accept-Encoding")
 		next.ServeHTTP(rec, r)
 		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
@@ -433,7 +432,6 @@ func TestAJobWhoseWorkflowAnotherMemberWroteSendsNoConditionSkipsUnderOwned(t *t
 		return strings.Contains(r.URL.Path, "/cron/workflows/") && r.Method == http.MethodGet
 	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		rec := httptest.NewRecorder()
-		r.Header.Del("Accept-Encoding")
 		next.ServeHTTP(rec, r)
 		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

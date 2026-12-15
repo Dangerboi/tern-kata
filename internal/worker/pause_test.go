@@ -468,3 +468,86 @@ func TestAResumeOfAPauseWhoseAnswerWasLostStillTurnsTheJobBackOnInKata(t *testin
 		t.Fatalf("the job is still off in kata after the resume")
 	}
 }
+
+// listsJobEnabled reports whether a raw job listing shows the job with uid still enabled: only such a listing is stale
+// once the pause exists.
+func listsJobEnabled(body []byte, uid string) bool {
+	var doc struct {
+		Jobs []struct {
+			UID        string `json:"uid"`
+			Definition struct {
+				Enabled bool `json:"enabled"`
+			} `json:"definition"`
+		} `json:"jobs"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return false
+	}
+	for _, j := range doc.Jobs {
+		if j.UID == uid {
+			return j.Definition.Enabled
+		}
+	}
+	return false
+}
+
+// A job listing read before the worker's pause write must not be applied after it: the pause sync would see the job
+// enabled on a definition other than the one the pause wrote, take that for someone's resume, and lift the pause. The
+// first listing made once the pause is recorded is held after kata answered, so it is stale when released, while a run
+// request refreshes the jobs and writes the pause to kata.
+func TestAStaleJobListingDoesNotLiftAFreshPause(t *testing.T) {
+	h := newHarness(t, "--stub-exit", "3")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flaky", Prompt: "Do it.", Checkout: "repo"})
+	var rw atomic.Pointer[worker.Worker]
+	var held atomic.Bool
+	stalled, release := make(chan struct{}), make(chan struct{})
+	h.kata.Intercept(isJobList, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, req)
+		if cur := rw.Load(); cur != nil && len(cur.PausedJobs()) > 0 && listsJobEnabled(rec.Body.Bytes(), job.UID) && held.CompareAndSwap(false, true) {
+			close(stalled)
+			select {
+			case <-release:
+			case <-req.Context().Done():
+			}
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	})
+	r := h.start(worker.Hooks{})
+	rw.Store(r.w)
+	h.admitting(r)
+	for range 3 {
+		h.runOnce(r, job.UID)
+	}
+	h.eventually("a job listing after the pause was recorded", func() bool {
+		select {
+		case <-stalled:
+			return true
+		default:
+			return false
+		}
+	})
+	asked := h.askAsync(worker.Request{Op: "run", Job: job.UID})
+	// Unserialized, the request's own refresh writes the pause to kata while the first listing waits; serialized, it waits
+	// behind that listing and the pause is only written once the listing is released.
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline) && h.jobEnabled(job.UID); time.Sleep(10 * time.Millisecond) {
+	}
+	close(release)
+	if a := <-asked; a.err != nil || a.resp.OK || !strings.Contains(a.resp.Error, "paused") {
+		t.Fatalf("the run request of a paused job answered %+v, %v", a.resp, a.err)
+	}
+	// Unserialized, the released listing lifts the pause about now; give it time to.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && len(r.w.Status().Paused) > 0; time.Sleep(10 * time.Millisecond) {
+	}
+	h.eventually("kata to hold the job off", func() bool { return !h.jobEnabled(job.UID) })
+	if p := r.w.Status().Paused; len(p) != 1 || p[0].JobUID != job.UID {
+		t.Fatalf("the pause was lifted by a stale listing: %+v", p)
+	}
+	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); resp.OK || !strings.Contains(resp.Error, "paused") {
+		t.Fatalf("a run of the paused job answered %+v", resp)
+	}
+}
