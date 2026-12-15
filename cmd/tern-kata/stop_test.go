@@ -67,6 +67,7 @@ func TestStopAndWorktreeRefuseABadCommandLineAsUsage(t *testing.T) {
 type stopFake struct {
 	issue      model.Issue
 	loadErr    error
+	notFound   bool
 	remote     []model.IssueAgent
 	remoteErr  error
 	stopped    model.AgentStopped
@@ -90,7 +91,7 @@ func (f *stopFake) send(cmd model.Cmd) model.Msg {
 	f.sent = append(f.sent, cmd)
 	switch cmd := cmd.(type) {
 	case model.LoadAgentTarget:
-		return model.AgentTarget{Issue: f.issue, HostID: "00aa00aa", Err: f.loadErr}
+		return model.AgentTarget{Issue: f.issue, HostID: "00aa00aa", Err: f.loadErr, NotFound: f.notFound}
 	case model.LoadRemoteAgents:
 		return model.RemoteAgentsLoaded{Agents: f.remote, Err: f.remoteErr}
 	case model.LoadAuthCapabilities:

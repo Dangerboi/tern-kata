@@ -26,6 +26,9 @@ type AgentTarget struct {
 	Issue  Issue
 	HostID string
 	Err    error
+	// NotFound marks Err as the daemon's answer that Ref names no Issue (kata's 404 or 400, an unknown Project, a bare ref in an
+	// unbound folder), as against a read that failed: the daemon is up, and a verb refuses instead of matching by names.
+	NotFound bool
 }
 
 func (AgentTarget) msg() {}

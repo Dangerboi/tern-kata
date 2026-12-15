@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -57,5 +58,39 @@ func TestMessageByShortIdWithTheDaemonUpReachesTheBoundIssuesAgentsOnly(t *testi
 	plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")
 	if err := runMessage(plan, boundWorkspace(t, "demo"), running(localOther()), s.send, &out); err != nil || len(s.sent) != 1 || s.sent[0].Address != "sam/omp-9" {
 		t.Errorf("message aa11: %q, %v, sent %+v, want only demo#aa11's agent", out.String(), err, s.sent)
+	}
+}
+
+// A daemon that answers that the short id names no Issue in the bound Project is up: every verb refuses, as `start` does, and
+// never falls back to another Project's local entry of the same short id.
+func TestShortIdTheDaemonSaysNamesNoIssueIsRefusedByEveryVerb(t *testing.T) {
+	ws := boundWorkspace(t, "demo")
+	notFound := func(cmd model.Cmd) model.Msg {
+		if _, ok := cmd.(model.LoadAgentTarget); ok {
+			return model.AgentTarget{Err: errors.New(`issue "aa11" not found`), NotFound: true}
+		}
+		panic("unexpected command")
+	}
+	want := "not found"
+	f := newStopFake()
+	f.hostAgents = running(localOther())
+	f.loadErr = errors.New(`issue "aa11" not found`)
+	f.notFound = true
+	if _, err := runStopFakeIn(t, ws, f, nil, "aa11"); err == nil || !strings.Contains(err.Error(), want) || len(f.sentOf("StopAgent")) != 0 {
+		t.Errorf("stop: %v, sent %+v", err, f.sent)
+	}
+	var out bytes.Buffer
+	if err := runAgents(LaunchPlan{TargetRef: "aa11"}, ws, running(localOther()), notFound, &out); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(out.String(), "omp-2") {
+		t.Errorf("agents: %q, %v", out.String(), err)
+	}
+	plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")
+	if err := runMessage(plan, ws, running(localOther()), notFound, &out); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("message: %v", err)
+	}
+	team, _, _, _ := teamFixture()
+	other := team
+	other.ParentUID, other.ParentRef = "uid-other-aa11", "other#aa11"
+	if _, found, err := teamOnRef([]model.Team{other}, "aa11", "d1", ws, notFound); err == nil || found || !strings.Contains(err.Error(), want) {
+		t.Errorf("team: %v, %v", found, err)
 	}
 }

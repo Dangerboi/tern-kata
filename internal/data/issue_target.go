@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -101,6 +102,9 @@ func (c *Client) projectNames(ctx context.Context) (map[int64]string, error) {
 // agents from the command line. The Project's name comes from the Project list: kata's Issue read carries no qualified id.
 func (c *Client) ReadAgentTarget(ctx context.Context, hostID string, cmd model.LoadAgentTarget) (model.AgentTarget, error) {
 	target, err := c.readIssueTarget(ctx, cmd.Workspace, cmd.Ref)
+	if _, missing := errors.AsType[errNoSuchIssue](err); missing {
+		return model.AgentTarget{Ref: cmd.Ref, HostID: hostID, Err: err, NotFound: true}, nil
+	}
 	if err != nil {
 		return model.AgentTarget{}, err
 	}

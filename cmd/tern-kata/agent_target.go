@@ -20,11 +20,19 @@ func loadAgentTarget(workspace, ref string, send func(model.Cmd) model.Msg) (mod
 	switch {
 	case !ok:
 		return model.AgentTarget{}, errors.New("the Issue was not read")
+	case target.NotFound:
+		return model.AgentTarget{}, issueNotFoundError{target.Err}
 	case target.Err != nil:
 		return model.AgentTarget{}, target.Err
 	}
 	return target, nil
 }
+
+// issueNotFoundError is the daemon's answer that a ref names no Issue: the daemon is up, so the verbs refuse with its words, as
+// `start` does, and issueMatcher does not fall back to names.
+type issueNotFoundError struct{ error }
+
+func (e issueNotFoundError) Unwrap() error { return e.error }
 
 // verifiedActor is the actor a write is made as: the account of a daemon that verifies the actor of every write, else actor (see
 // model.Model.MessageActor). auth asks the daemon once.
@@ -67,7 +75,8 @@ func bareIssueRef(ref string) bool {
 //     fields (AgentEntry.OnIssue), with no read and no Binding.
 //   - A short id alone is read as `start` reads it, through the daemon with the workspace's Binding, and matches the entries of that
 //     Issue by uid only: another Project's entry of the same short id is never on it, and no name is compared.
-//   - With that read failing (the daemon is down, or no Issue of the Binding has the short id) it falls back to the names the
+//   - The daemon answering that no Issue has the short id is an error, as for `start`: the daemon is up.
+//   - With that read failing (the daemon is down) it falls back to the names the
 //     entries carry (otherProject): one Project among the matches is accepted, several are chosen by the Binding, and none that
 //     picks one is an error naming the Projects and asking for <project>#<short id>.
 //
@@ -76,7 +85,11 @@ func issueMatcher(workspace, ref string, entries []model.AgentEntry, send func(m
 	if !bareIssueRef(ref) || model.IsIssueUID(ref) {
 		return func(e model.AgentEntry) bool { return e.OnIssue(ref) }, nil
 	}
-	if target, err := loadAgentTarget(workspace, ref, send); err == nil {
+	target, err := loadAgentTarget(workspace, ref, send)
+	if _, missing := errors.AsType[issueNotFoundError](err); missing {
+		return nil, err
+	}
+	if err == nil {
 		uid := target.Issue.UID
 		return func(e model.AgentEntry) bool { return e.IssueUID == uid }, nil
 	}
