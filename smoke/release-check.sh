@@ -84,6 +84,8 @@ start_tern() {
   ctl ready
   # Headless Tern loads plugins only from the fixtures folder: it holds a link to the plugin folder in use.
   ctl plugins fixtures
+  # The start's own ask (before the first check decides) is logged: a reload's mark does not count it as its own.
+  wait_for pump_until_asked
 }
 # Tern is let leave on its own after `quit` (it saves the plugins' stored state on the way out) before it is killed.
 tern_gone() { ! kill -0 "$1" 2>/dev/null; }
@@ -103,14 +105,18 @@ pump() { ctl --file "$tmp/pump.ctl" >/dev/null; }
 toast_after_pump() { tree_has "$1" || { pump; tree_has "$1"; }; }
 expect_toast() { wait_for toast_after_pump "$1"; }
 # No toast, once the check has run: the plugin has asked `tern plugin dir` since the last start or reload (it asks before it
-# decides), and then 15 more frames have passed, which deliver the answer and run what it starts. A fetch the check makes
-# is counted by the caller.
+# decides), and then 15 frames (each a pump and a 0.1 s sleep, so over 1.5 s) pass, which deliver the answer and run what it
+# starts. A toast is looked for after every frame, since one can expire before the last. A fetch the check makes is
+# counted by the caller.
 pump_until_asked() { plugin_dir_asked || { pump; plugin_dir_asked; }; }
 expect_no_toast() {
   local round
   wait_for pump_until_asked
-  for round in {1..15}; do pump; sleep 0.1; done
-  if tree_has "$1"; then echo "unexpected toast: $1" >&2; return 1; fi
+  for round in {1..15}; do
+    pump
+    if tree_has "$1"; then printf 'unexpected toast: %s\n' "$1" >&2; printf 'unexpected toast: %s\n' "$1" >"$tmp/failure-reason"; return 1; fi
+    sleep 0.1
+  done
 }
 out_toast='tern-kata v9.9.9 is available (this window has v0.0.1)'
 clear_kv() { find "$TERN_CONFIG_DIR" -name kv.json -delete; }
@@ -159,7 +165,7 @@ wait_for kv_file
 jq -n --argjson at "$(date +%s)" '{"update.pending": {version: "0.0.1", at: $at}, "release_check.last": $at}' >"$kv"
 reload_plugin
 expect_no_toast 'Updated the tern-kata plugin'
-kv_has update.pending true
+wait_for kv_has update.pending true
 stop_tern
 
 # The variable keeps checks off, though the stored state is gone.

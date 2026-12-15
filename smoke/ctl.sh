@@ -15,7 +15,26 @@ epoch_us() { printf -v "$1" '%s' "${EPOCHREALTIME//[.,]/}"; }
 # which has no step name for run.sh to print. A command whose failure is handled (`||`, `if`) is not named.
 trace_failures() {
   set -E
-  trap 'trace_last="${BASH_SOURCE[0]##*/}:$LINENO: $BASH_COMMAND"; printf "%s failed\n" "$trace_last" >&2' ERR
+  trap 'trace_err "$LINENO" "$BASH_COMMAND"' ERR
+}
+# The ERR trap: inside a helper the failing command is the helper's own `return 1`, so a failure in a function is named by the
+# line of the script's top-level call first (the step), then the command that failed inside.
+trace_err() {
+  local depth=${#FUNCNAME[@]} script top_line top_cmd
+  script=${BASH_SOURCE[1]##*/}
+  trace_last="$script:$1: $2"
+  if (( depth >= 3 )); then
+    top_line=${BASH_LINENO[depth - 2]}
+    top_cmd=$(sed -n "${top_line}p" "${BASH_SOURCE[depth - 1]}" 2>/dev/null | sed 's/^[[:space:]]*//')
+    trace_last="${BASH_SOURCE[depth - 1]##*/}:$top_line: $top_cmd (failed inside ${FUNCNAME[1]} at $trace_last)"
+  fi
+  printf '%s failed\n' "$trace_last" >&2
+}
+# die <message>: ends the script with the message, which the failure line carries too.
+die() {
+  printf '%s\n' "$*" >&2
+  [[ -z ${tmp:-} ]] || printf '%s\n' "$*" >"$tmp/failure-reason"
+  exit 1
 }
 # note_failure <script name> <artifacts folder>: the script's cleanup calls it on a failure. Under the full run (SMOKE_FAIL_LOG set)
 # it writes the line that names the failure for run.sh's last line: the command trace_failures saw last, the wait that
@@ -24,7 +43,7 @@ note_failure() {
   local reason
   [[ -n ${SMOKE_FAIL_LOG:-} ]] || return 0
   reason=$(head -c 400 "$2/failure-reason" 2>/dev/null | tr '\n' ' ' | sed 's/ $//') || reason=
-  printf '%s; failed at %s%s; artifacts: %s\n' "$1" "${trace_last:-an untraced command}" "${reason:+; reason: $reason}" "$2" >>"$SMOKE_FAIL_LOG"
+  printf '%s; failed at %s%s; artifacts: %s\n' "$1" "${trace_last:-an untraced command (see its output above)}" "${reason:+; reason: $reason}" "$2" >>"$SMOKE_FAIL_LOG"
   cut -d' ' -f1-3 /proc/loadavg >"$SMOKE_FAIL_LOG.load" 2>/dev/null || true
   [[ -z ${SMOKE_RUN_ID:-} ]] || "$repo/smoke/daemons.sh" run-processes "$SMOKE_RUN_ID" >"$SMOKE_FAIL_LOG.running" 2>/dev/null || true
 }
@@ -103,7 +122,7 @@ wait_settled() {
 # socket_ready <pid> <socket>: the process has made its socket; a process that exited ends the smoke at once.
 socket_ready() {
   [[ -S $2 ]] && return 0
-  kill -0 "$1" 2>/dev/null || { printf 'process %s exited before it made %s\n' "$1" "$2" >&2; exit 1; }
+  kill -0 "$1" 2>/dev/null || die "process $1 exited before it made $2"
   return 1
 }
 # tern_at_least <version>: the tern on PATH is that version or newer.
