@@ -11,7 +11,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Teams start their next child, end and clean up after exited agents with no kata Pane open: the plugin's host half runs `tern-kata team drive` after each worker poll.
   - It starts children only for a team started under its recorded actor, in the checkout `agent.toml` or `worker.toml` names; a team whose Project has no such checkout waits for a kata Pane.
   - It runs in a slot of its own beside the host half's other questions, so a long start never delays the look at the worker.
-  - It retires the entries of agents whose block Tern no longer lists, but only once the block has stayed missing for a minute across two drives (the first marks it `missing_since`) and the host half has been loaded for a minute: a Tern restoring its panes after a restart lists only some of them. A block missing counts as exited for a team's places and its coordinator only once retired; one listed as exited counts at once.
+  - It retires the entries of agents whose block Tern no longer lists once the block has stayed missing for a minute across two drives and the host half has been loaded for a minute, since a Tern restoring its panes after a restart lists only some of them.
+  - A missing block counts as exited for a team's places and its Coordinator only once retired; a block Tern lists as exited counts at once.
 
 #### Issues and Pages
 
@@ -49,16 +50,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - It is off by default, and the choice is kept across restarts and plugin reloads.
   - A click opens its card: each held run with its Issue ref, title, job, how long it has been held and the hold's reason in words, and a footer naming the worker's executor and "N running · X of Y slots".
   - A held run the worker would resume has a **Resume** button, one it would only abandon an **Abandon** button. Both, and **Open Jobs page**, act in the kata Pane, which opens when there is none, and answer with a toast there.
-- A window that shows panes of several hosts draws the worker widget, the Kata sidebar, the waiting agents and the Issue actions picker from the focused pane's host.
-  - The host half sends its host's id with its state, and the window learns which pane belongs to which host from the push that reaches it.
-  - The copy of the state in `tern.kv` fills in only the window machine's own host; a pane of another host shows nothing until its host pushes.
-  - The host half now sends the state at every folder change and every finished command in a pane, not at most every 30 seconds, and a window skips a push identical to the last of that host, so a window that attached after a plugin reload fills in at its next folder change.
-- **Toggle Kata sidebar** also refuses while Tern's side tabs auto-hide, which hides the panel with them, and the sidebar reads what a waiting agent asks only while it is on.
-- A bare Issue id typed in the Issue actions picker says when the folder is still being read, cannot be read, or the session host's `tern-kata` is older than the plugin or missing, instead of "needs a folder bound to a Project".
-- The old host-drawn worker widget leaves the widget bar only once the session host's plugin has sent this window a state push, so a window beside an older host plugin keeps it.
   - `↑` and `↓` move between the runs, `Enter` presses the selected run's button, and `Esc` or a click outside closes the card.
+- A window that shows panes of several hosts draws the worker widget, the Kata sidebar, the waiting agents and the Issue actions picker from the focused pane's host.
+  - The copy of the state in `tern.kv` fills in only the window machine's own host; a pane of another host shows nothing until its host sends its state.
+  - The host half sends its state at every folder change and every finished command in a pane, so a window reloaded or attached later fills in at its next one.
 - **Toggle Kata sidebar** (palette) shows the ready Issues of the focused folder's Project in Tern's sidebar. It is off until you turn it on, and remembered.
-  - It shows only with side tabs, and the toggle says so with top tabs.
+  - It shows only with side tabs that stay shown, and the toggle says so with top tabs or side tabs that auto-hide.
   - The head names the Project and its ready count ("20 of 37" when the list is cut); each row is a priority dot, the Issue's id and its title.
   - A click, or `↑`/`↓` and `Enter`, opens the Issue in the kata Pane; **Open Kata Pane** is at the foot.
   - The list follows focus between panes in different Projects. A folder with no Project, a folder not read yet, a Project the daemon lacks and a failed read (the last list stays, marked stale) each say so.
@@ -75,7 +72,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Alt with the click that opens a kata link (Ctrl+Alt-click in a terminal, Alt-click in a chat) opens the **Issue actions menu**, headed by the Issue's ref, instead of the Issue: Open in Kata Pane, Comment…, Claim, Close as done…, Copy ref and Copy link. A plain click is unchanged. Claim takes the Issue with no time limit.
 - **Issue actions…** (palette) opens the same menu without a link, for an Issue picked from the ready Issues of the focused folder's Project (the Kata sidebar's list).
   - Its last row, **Type an Issue reference…**, takes a bare id (of that Project), `project#id` or a kata link.
-  - A reference the link rule refuses, or a bare id in a folder with no Project, shows a toast and opens no menu.
+  - A reference the link rule refuses, or a bare id in a folder with no Project, shows a toast and opens no menu; the toast also says when the folder is still being read or the session host's `tern-kata` is missing or older than the plugin.
 
 ### Changed
 
@@ -83,7 +80,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - **Breaking:** tern-kata needs Tern 0.9.55 or newer, which added the window mounts the worker widget is drawn with; the plugin declares them, so an older Tern does not load it as before, and the Pane opens `kata tui` and says so. Update Tern.
 - **Breaking:** the kata worker widget is now turned on and off with **Toggle worker widget** (palette); Edit widgets… no longer places it, and **Add worker widget** is gone.
-  - The first time a window loads this version, an old `tern-kata/worker` in the `widgets` setting is removed and the widget is turned on in its place; with none there it stays off until you turn it on.
+  - Once a window has received its first state from a session host on this version, an old `tern-kata/worker` in the `widgets` setting is removed and the widget is turned on in its place; with none there it stays off until you turn it on.
   - **Resume** and **Abandon** on a held run now run in the kata Pane, which opens when there is none, instead of in the background.
 
 #### Issues and Pages
