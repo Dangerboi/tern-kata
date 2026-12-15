@@ -206,25 +206,36 @@ func (m Model) putJob(projectID int64, job CronJob) Model {
 	if projectID != m.Jobs.ProjectID {
 		return m
 	}
-	if i := slices.IndexFunc(m.Jobs.Jobs, func(j CronJob) bool { return j.UID == job.UID }); i >= 0 && job.Delivery == nil {
-		// Kata's write answers carry no delivery view. What a write cannot change stays until the next read of the jobs: the
-		// authority, the last child and a parent kata does not have. Everything else may have changed (the state, next due,
-		// pending count and error), and where delivery has got moves with the sweeps, not the write: the answer's parent has the
-		// progress as it is now.
-		if held := m.Jobs.Jobs[i].Delivery; held != nil {
-			job.Delivery = &cronjob.Delivery{Authority: held.Authority, LastChild: held.LastChild}
-			if held.Reason == deliveryParentMissing {
-				job.Delivery.Reason = held.Reason
+	held := slices.IndexFunc(m.Jobs.Jobs, func(j CronJob) bool { return j.UID == job.UID })
+	if held >= 0 && m.Jobs.Jobs[held].DefinitionEventUID == job.DefinitionEventUID {
+		// The page already holds this definition: a write kata refused answers with it, or the stream's reload landed first.
+		// What the page holds of the job, its delivery view and the explanation of why it does or does not dispatch, is as new
+		// as the answer; nothing about either is cut or asked again.
+		if job.Delivery == nil {
+			job.Delivery = m.Jobs.Jobs[held].Delivery
+		}
+	} else {
+		if held >= 0 && job.Delivery == nil {
+			// Kata's write answers carry no delivery view. What a write cannot change stays: the authority, the last child and a
+			// parent kata does not have. Everything else may have changed (the state, next due, pending count and error), and
+			// where delivery has got moves with the sweeps, not the write: the answer's parent has the progress as it is now.
+			if old := m.Jobs.Jobs[held].Delivery; old != nil {
+				job.Delivery = &cronjob.Delivery{Authority: old.Authority, LastChild: old.LastChild}
+				if old.Reason == deliveryParentMissing {
+					job.Delivery.Reason = old.Reason
+				}
 			}
 		}
-	}
-	if m.Jobs.dispatchFor == job.UID {
-		// An answer on its way is for the old definition. The reload a write brings asks again.
-		m.Jobs.dispatchReads = m.Jobs.dispatchReads.Discarded()
-	}
-	if m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID {
-		// The explanation may be wrong now. Another job's, and the ask for it, are not touched.
-		m.Jobs.Dispatch = nil
+		// The definition moved, so the explanation of why it does or does not dispatch may be wrong now: an answer on its way is for
+		// the old definition and the held one is dropped, and the job is asked about again at once (the caller settles the ask).
+		// Another job's explanation, and the ask for it, are not touched.
+		if m.Jobs.dispatchFor == job.UID {
+			m.Jobs.dispatchReads = m.Jobs.dispatchReads.Discarded()
+			m.Jobs.dispatchFor = ""
+		}
+		if m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID {
+			m.Jobs.Dispatch = nil
+		}
 	}
 	jobs := slices.DeleteFunc(slices.Clone(m.Jobs.Jobs), func(j CronJob) bool { return j.UID == job.UID })
 	jobs = append(jobs, job)

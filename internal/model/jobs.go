@@ -783,10 +783,12 @@ func updateJobs(m Model, msg Msg) (Model, []Cmd, bool) {
 		next, cmds := jobValidated(m, msg)
 		return next, cmds, true
 	case JobWritten:
-		if next, cmds, ok := backfillWritten(m, msg); ok {
-			return next, cmds, true
+		next, cmds, ok := backfillWritten(m, msg)
+		if !ok {
+			next = jobWritten(m, msg)
 		}
-		return jobWritten(m, msg), nil, true
+		next, ask := next.settleDispatch()
+		return next, append(cmds, ask...), true
 	case WorkerPickersLoaded:
 		return workerPickersLoaded(m, msg), nil, true
 	case JobWorkflowsLoaded:

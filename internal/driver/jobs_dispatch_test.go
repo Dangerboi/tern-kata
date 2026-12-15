@@ -233,7 +233,7 @@ func TestJobsPageDropsTheWhyOfAJobThatTurnsArchivedAndOfAnArchivedProject(t *tes
 	wantNoText(t, "an archived Project", inspectorText(t, paused.State), "Why", "Next due", "Pending")
 }
 
-func TestJobsPageAfterAWriteKeepsOnlyWhatAWriteCannotChangeAndAsksWhyWithTheReload(t *testing.T) {
+func TestJobsPageAfterAWriteKeepsOnlyWhatAWriteCannotChangeAndAsksWhyAtOnce(t *testing.T) {
 	a := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{
 		State: cronjob.DeliveryError, Error: "bad schedule", Authority: "local", Through: now.Add(-time.Hour), NextDue: now.Add(-time.Minute), Pending: 4,
 		LastChild: &cronjob.DeliveryChild{UID: "child-1", ScheduledAt: now.Add(-2 * time.Hour)},
@@ -243,24 +243,48 @@ func TestJobsPageAfterAWriteKeepsOnlyWhatAWriteCannotChangeAndAsksWhyWithTheRelo
 
 	fixed := a
 	fixed.Delivery = nil // kata's write answer carries none
+	fixed.DefinitionEventUID = "event-2"
 	out := step(t, s, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &fixed})
 	text := inspectorText(t, out.State)
 	wantText(t, "inspector after a write", text, "Delivered through", "Last child", "child-1")
 	wantNoText(t, "inspector after a write", text, "Next due", "Pending", "bad schedule", "Why", "Delivery ")
 	wantNoText(t, "row after a write", jobCardText(t, out.State, "job-a"), "error")
-	if again := askedDispatches(out.Cmds); len(again) != 0 {
-		t.Errorf("a write asked %+v: the reload that follows asks", again)
+	again := askedDispatches(out.Cmds)
+	if len(again) != 1 || again[0].JobUID != "job-a" {
+		t.Fatalf("the write asked %+v, want the explanation once at once", again)
 	}
 	// An answer to the explanation asked before the write is for the old definition.
 	late := why(t, out.State, asked, cronjob.Dispatch{Reason: "idle"})
 	wantNoText(t, "inspector after a late answer", inspectorText(t, late), "Why")
+	wantText(t, "inspector", inspectorText(t, why(t, out.State, again[0], cronjob.Dispatch{Reason: "idle"})), "Why", "idle")
+}
 
-	reloaded := reread(t, out.State, a)
-	again := askedDispatches(reloaded.Cmds)
-	if len(again) != 1 || again[0].JobUID != "job-a" {
-		t.Fatalf("the reload asked %+v, want the explanation once", again)
+func TestJobsPageKeepsTheViewAndTheWhyWhenAWriteAnswersWithTheDefinitionItHolds(t *testing.T) {
+	held := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{
+		State: cronjob.DeliveryError, Error: "bad schedule", Authority: "local", Through: now.Add(-time.Hour), Pending: 4,
+		LastChild: &cronjob.DeliveryChild{UID: "child-1", ScheduledAt: now.Add(-2 * time.Hour)},
+	})
+	held.DefinitionEventUID = "event-2"
+	s, asked := asking(t, held)
+	s = why(t, s, asked, cronjob.Dispatch{Reason: "idle"})
+	// Another client's edit reloaded the page; this client's write on the old guard is refused with the same definition.
+	newer := held
+	newer.Delivery = nil
+	for name, msg := range map[string]model.JobWritten{
+		"a refused write":   {ProjectID: 7, UID: "job-a", Changed: &newer},
+		"a reload that won": {ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &newer},
+	} {
+		out := step(t, s, msg)
+		text := inspectorText(t, out.State)
+		wantText(t, name+": inspector", text, "Delivered through", "Pending", "bad schedule", "Why", "idle")
+		wantText(t, name+": row", jobCardText(t, out.State, "job-a"), "error")
+		if again := askedDispatches(out.Cmds); len(again) != 0 {
+			t.Errorf("%s asked %+v, want the held explanation kept", name, again)
+		}
+		// The answer to the ask still out is the current one.
+		late := why(t, out.State, asked, cronjob.Dispatch{Reason: "schedule_invalid"})
+		wantText(t, name+": late answer", inspectorText(t, late), "schedule_invalid")
 	}
-	wantText(t, "inspector", inspectorText(t, why(t, reloaded.State, again[0], cronjob.Dispatch{Reason: "idle"})), "Why", "idle")
 }
 
 func TestJobsPageAfterAWriteStillReadsAHubBindingDisabledAndAParentMissing(t *testing.T) {
@@ -270,6 +294,7 @@ func TestJobsPageAfterAWriteStillReadsAHubBindingDisabledAndAParentMissing(t *te
 	for uid, want := range map[string]string{"job-a": "paused: hub binding disabled", "job-b": "paused: parent missing"} {
 		written := map[string]model.CronJob{"job-a": hub, "job-b": purged}[uid]
 		written.Delivery = nil // kata's write answer carries none
+		written.DefinitionEventUID = "event-2"
 		out := step(t, s, model.JobWritten{ProjectID: 7, UID: uid, Op: model.JobReplaced, Job: &written})
 		wantText(t, uid+" row", jobCardText(t, out.State, uid), want)
 		if !strings.Contains(out.State.Model.Notice, want) {
@@ -295,6 +320,7 @@ func TestJobsPageAfterAWriteShowsTheProgressItsAnswerCarriesNotTheHeldOne(t *tes
 	a := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{State: cronjob.DeliveryActive, Authority: "local", Through: held})
 	s := jobsPane(t, 160, a)
 	fresh := nativeJob("job-a", "Report", jobParent("open", false)) // Progress.Through is now
+	fresh.DefinitionEventUID = "event-2"
 	out := step(t, s, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &fresh})
 	m := out.State.Model
 	text := factsText(m.JobFacts(now))
@@ -322,6 +348,7 @@ func TestJobsPageDropsTheHeldWhyOfTheJobAWriteChanged(t *testing.T) {
 	s = why(t, s, asked, cronjob.Dispatch{Reason: "idle"})
 	wantText(t, "inspector before", inspectorText(t, s), "Why")
 	written := a
+	written.DefinitionEventUID = "event-2"
 	out := step(t, s, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &written})
 	wantNoText(t, "inspector after a write", inspectorText(t, out.State), "Why")
 }
