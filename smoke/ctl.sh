@@ -17,28 +17,44 @@ trace_failures() {
   set -E
   trap 'trace_err "$LINENO" "$BASH_COMMAND"' ERR
 }
-# source_line <file> <line>: the trimmed text of that line.
-source_line() { sed -n "${2}p" "$1" 2>/dev/null | sed 's/^[[:space:]]*//'; }
+# source_line <file> <line>: the trimmed text of that line, or "(source unreadable)"; never fails, so no trap runs from it.
+source_line() {
+  local text
+  text=$(sed -n "${2}p" "$1" 2>/dev/null | sed 's/^[[:space:]]*//') || text=
+  printf '%s' "${text:-(source unreadable)}"
+}
+# trace_where <line> <kind> [command]: sets trace_last to where a failure happened. Called only by trace_err and die, whose own two frames it
+# skips. <line> is the failing line in the innermost frame, <kind> "failed" or "die", [command] the failing command. It names the running script's
+# own top-level line first (the outermost call, or <line> when the failure is at top level) and its text, then, when the failure is
+# inside functions, the innermost location: "(<kind> inside FN at file:line[: command])". When the outermost function is the EXIT trap's
+# cleanup, that function's failing line is named instead, since the line it was called from is not a line of the script.
+trace_where() {
+  local n=${#FUNCNAME[@]} s=2 o file line inner=
+  o=$((n - 2))
+  if (( s >= n - 1 )); then
+    file=${BASH_SOURCE[n - 1]} line=$1
+  elif [[ ${FUNCNAME[o]} == cleanup ]]; then
+    file=${BASH_SOURCE[o]}
+    if (( o == s )); then line=$1; else line=${BASH_LINENO[o - 1]} inner=" ($2 inside ${FUNCNAME[s]} at ${BASH_SOURCE[s]##*/}:$1${3:+: $3})"; fi
+  else
+    file=${BASH_SOURCE[n - 1]} line=${BASH_LINENO[o]}
+    inner=" ($2 inside ${FUNCNAME[s]} at ${BASH_SOURCE[s]##*/}:$1${3:+: $3})"
+  fi
+  trace_last="${file##*/}:$line: $(source_line "$file" "$line")$inner"
+}
 # The ERR trap: names the script's own top-level line and the command written there, at any depth. A failure inside a function
 # adds where it happened (the helper's file, line and command). A trap in a subshell or command substitution only prints: it
 # cannot change the parent's trace_last, and the parent's own trap names the line that ran it.
 trace_err() {
-  local depth=${#FUNCNAME[@]} file line
-  file=${BASH_SOURCE[-1]}
-  if (( depth >= 3 )); then
-    line=${BASH_LINENO[depth - 2]}
-    trace_last="${file##*/}:$line: $(source_line "$file" "$line") (failed inside ${FUNCNAME[1]} at ${BASH_SOURCE[1]##*/}:$1: $2)"
-  else
-    line=$1
-    trace_last="${file##*/}:$line: $(source_line "$file" "$line")"
-  fi
+  trace_where "$1" failed "$2"
   printf '%s failed\n' "$trace_last" >&2
 }
-# die <message>: ends the script with the message, which the failure line carries too, and names the line that called it.
+# die <message>: ends the script with the message, which the failure line carries too, and names the line that called it, then the
+# top-level line it came from when a helper called it.
 die() {
   printf '%s\n' "$*" >&2
   [[ -z ${tmp:-} ]] || printf '%s\n' "$*" >"$tmp/failure-reason"
-  trace_last="${BASH_SOURCE[1]##*/}:${BASH_LINENO[0]}: $(source_line "${BASH_SOURCE[1]}" "${BASH_LINENO[0]}")"
+  trace_where "${BASH_LINENO[0]}" die
   exit 1
 }
 # note_failure <script name> <artifacts folder>: the script's cleanup calls it on a failure. Under the full run (SMOKE_FAIL_LOG set)
