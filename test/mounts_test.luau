@@ -274,4 +274,20 @@ test("a folder set before the mount is on is what it opens with", function()
     eq(f.live.side.folder, "/b")
 end)
 
+test("the focused folder's Project and ready Issues are asked of the pushed snapshot, with no mount defined", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    eq(c:project().kind, "none")
+    c:focus("/a")
+    eq(c:project().kind, "reading")
+    c:receive({
+        bindings = { folders = { ["/a"] = { project = "alpha" } }, status = "ok" },
+        ready = { alpha = { total = 1, issues = { { id = "a1", title = "One" } }, onDaemon = true } },
+    }, "raw")
+    local focus = c:project()
+    eq(focus.kind, "project")
+    eq(focus.project, "alpha")
+    eq(focus.issues[1].id, "a1")
+end)
+
 harness.finish()

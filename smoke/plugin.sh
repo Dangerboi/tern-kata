@@ -541,6 +541,70 @@ menu_gone || die "a plain link click opened the menu"
 ctl key q
 expect_panes 1
 expect_no_kata_toast
+# Issue actions... asks for an Issue in Tern's picker: the ready Issues of the focused folder's Project, then a row that asks for a typed
+# reference (the picker takes choices only). A choice opens the same menu as an Alt-click; a typed `project#id`, kata link or bare id
+# does too, and one the link rule refuses toasts and opens nothing. Every step leaves the window as it was: no layer, menu or Pane.
+printf 'palette "Issue actions…"\nkey Enter\n' >"$tmp/issue-actions.ctl"
+menu_head() { ctl tree '.im-head' | jq -r '.nodes[0].text // ""'; }
+menu_is_for() { [[ $(menu_head) == *"$1"* ]]; }
+open_issue_actions() { ctl --file "$tmp/issue-actions.ctl"; ctl ready; }
+# The picker's text field takes the typing; Enter chooses the first row left.
+ask_issue_actions() { open_issue_actions; ctl type "$(jq -n --arg text "$1" '$text')"; ctl key Enter; }
+wait_for_toast_gone() { wait_for no_toast_up; }
+open_issue_actions
+tree_has 'Plugin menu Issue' || die "the Issue picker lacks a ready Issue"
+tree_has 'Plugin first Issue' || die "the Issue picker lacks a ready Issue"
+tree_has 'Type an Issue reference' || die "the Issue picker lacks the typed-reference row"
+if tree_has 'Plugin third Issue'; then die "the Issue picker lists a closed Issue"; fi
+ctl key Escape
+menu_gone || die "dismissing the Issue picker opened a menu"
+expect_panes 1
+ask_issue_actions 'Plugin menu Issue'
+wait_for menu_open
+wait_for menu_is_for "smoke#$menu_issue"
+[[ $(menu_rows) == 'Open in Kata Pane|Comment…|Claim|Close as done…|Copy ref|Copy link' ]] || die "menu rows: $(menu_rows)"
+ctl key Escape
+wait_for menu_gone
+for typed in "smoke#$menu_issue" "kata://smoke/$menu_issue" "https://kata.invalid/smoke/$menu_issue" "$menu_issue"; do
+  ask_issue_actions 'Type an Issue'
+  ctl ready
+  ctl type "$(jq -n --arg text "$typed" '$text')"
+  ctl key Enter
+  wait_for menu_open
+  wait_for menu_is_for "smoke#$menu_issue"
+  ctl key Escape
+  wait_for menu_gone
+done
+for refused in 'smoke#' 'two words' "other/$menu_issue" 'https://example.com/smoke/x'; do
+  wait_for_toast_gone
+  ask_issue_actions 'Type an Issue'
+  ctl ready
+  ctl type "$(jq -n --arg text "$refused" '$text')"
+  ctl key Enter
+  expect_toast "Not an Issue reference"
+  menu_gone || die "the refused reference '$refused' opened a menu"
+done
+# A folder bound to no Project has no ready Issues to list and no Project for a bare id: the bare id toasts, `project#id` still works.
+run_in_shell "cd $tmp/free"
+wait_for focused_cwd_is "$tmp/free"
+wait_for_toast_gone
+ask_issue_actions 'Type an Issue'
+ctl ready
+ctl type "$(jq -n --arg text "$menu_issue" '$text')"
+ctl key Enter
+expect_toast "A bare id needs a folder bound to a Project"
+menu_gone || die "a bare id with no Project opened a menu"
+ask_issue_actions 'Type an Issue'
+ctl ready
+ctl type "$(jq -n --arg text "smoke#$menu_issue" '$text')"
+ctl key Enter
+wait_for menu_open
+wait_for menu_is_for "smoke#$menu_issue"
+ctl key Escape
+wait_for menu_gone
+run_in_shell "cd $tmp/workspace"
+wait_for focused_cwd_is "$tmp/workspace"
+expect_panes 1
 # A remote host's Pane ids carry its host tag above bit 44, which Tern 0.9.4 dropped for plugins, so they could not split
 # or find such a Pane. A link there opens a kata split and selects its Issue; a second link reuses that Pane.
 ctl remote loopback loop

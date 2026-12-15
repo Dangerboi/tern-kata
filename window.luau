@@ -17,6 +17,7 @@ local sidebarmount = require("./sidebarmount")
 local snapshot = require("./snapshot")
 local workermount = require("./workermount")
 local menumount = require("./menumount")
+local issueref = require("./issueref")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -575,6 +576,45 @@ local function openIssueMenu(project: string, shortID: string)
     issueMenu.open(project, shortID)
 end
 
+-- Issue actions…: the picker lists the ready Issues of the focused folder's Project; a row opens the menu of its Issue. The picker takes
+-- choices only, so the last row asks for a typed reference (a bare id of that Project, `project#id` or a kata link), read by the
+-- link route's rule (issueref.luau); a reference the rule refuses toasts and opens no menu.
+local function openTyped(cx: WindowCx, bound: string?)
+    cx:prompt({
+        placeholder = "Issue id, project#id or a kata link",
+        action = "open",
+    }):next(function(text, _err, cx2)
+        if not text or not cx2 then return end
+        local project, shortID, why = issueref.typed(text, bound)
+        if not project or not shortID then
+            cx2:toast("error", why or "Not an Issue reference")
+            return
+        end
+        openIssueMenu(project, shortID)
+    end)
+end
+
+tern.command({
+    id = "issue-actions",
+    title = "Issue actions…",
+    run = function(cx)
+        local focus = controller:project()
+        local bound = if focus.kind == "project" then focus.project else nil
+        cx:pick({
+            items = issueref.items(focus),
+            placeholder = if bound ~= nil then "Issue of " .. bound .. ", or type a reference" else "Type an Issue reference (project#id or a kata link)",
+            action = "open",
+        }):next(function(choice, _err, cx2)
+            if not choice or not cx2 then return end
+            if choice.typed then
+                openTyped(cx2, bound)
+            else
+                openIssueMenu(choice.project, choice.id)
+            end
+        end)
+    end,
+})
+
 -- `refuse` is asked when a toggle is turned on and answers a message when the mount cannot show, which then stays off.
 local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?)
     tern.command({
@@ -1077,17 +1117,6 @@ tern.command({
     end,
 })
 
--- The one rule that reads a kata link: its Project and the Issue's short id, nil for any other URL.
-local function issueLinkRef(url: string): (string?, string?)
-    local project, shortID = url:match("^kata://([^/]+)/([^/?#]+)$")
-    -- Tern's chat markdown links https but not custom schemes; .invalid never resolves, so only this route opens it.
-    if not project then project, shortID = url:match("^https://kata%.invalid/([^/]+)/([^/?#]+)$") end
-    -- References are literal URL segments: encoded or ambiguous separators are declined.
-    if not project or not shortID or project:find("[?#%%\\]") or shortID:find("[%%\\]")
-        or (project .. shortID):find("[%z\r\n]") then return nil, nil end
-    return project, shortID
-end
-
 tern.route.link(function(link, cx)
     -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
     if snapshot.claims(link.url) then
@@ -1095,7 +1124,7 @@ tern.route.link(function(link, cx)
         if snap ~= nil then controller:receive(snap, link.url) end
         return {handled = true}
     end
-    local project, shortID = issueLinkRef(link.url)
+    local project, shortID = issueref.link(link.url)
     if not project or not shortID then return nil end
     -- Alt with the click that opens a link (Ctrl+Alt in a terminal, Alt in a chat) opens the Issue actions menu instead of the Issue.
     if link.mods.alt then
