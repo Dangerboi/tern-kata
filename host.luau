@@ -11,12 +11,10 @@
 -- stderr, but only the last 64 KiB reach the `process_exit` event, whose last line is logged with its end.
 -- While this load's worker runs, or the Supervision rule holds and the poll finds a worker already running, it also asks
 -- `tern-kata worker status --json` and keeps a short summary of it (workersummary.luau).
--- This half draws the kata worker widget (workerwidget.luau is its definition), on the session host, so every window attached
--- to that host shows the session host's worker, a remote one included; the summary stays in memory and the widget is drawn
--- again whenever it changes or goes.
--- It also pushes the host's state to windows (statepush.luau, snapshot.luau): whenever the summary changes it opens a state url on
--- the context of each pane that had a host event, and writes the same snapshot to tern.kv. The mounted worker widget a window
--- draws (workercard.luau) reads it.
+-- It pushes the host's state to windows (statepush.luau, snapshot.luau): whenever the summary changes it opens a state url on
+-- the context of each pane that had a host event, and writes the same snapshot to tern.kv. The worker widget a window draws
+-- (workercard.luau) reads it, so every window attached to this host shows the session host's worker, a remote one included.
+-- A Resume or Abandon on its card is not run here: the window sends it to a kata Pane (window.luau), which asks the worker.
 -- This load's worker is summarized until it exits, even after worker.manual appears, since nothing asks `worker supervised`
 -- while it runs; the summary is dropped when no worker runs or, for a worker this load did not start, when the rule does not
 -- hold (worker.manual, no worker.toml), and when a running worker's binary can no longer be found. A failed read keeps the
@@ -36,7 +34,6 @@ local reopen = require("./reopen")
 local statepush = require("./statepush")
 local teamdrive = require("./teamdrive")
 local workersummary = require("./workersummary")
-local workerwidget = require("./workerwidget")
 
 local os_name = tern.runtime.os
 local windows = os_name == "windows"
@@ -69,8 +66,6 @@ local started_text: string? = nil
 local warned_missing = false
 local warned_status = false
 local last_summary: workersummary.Summary? = nil
--- The encoded summary the worker widget last showed.
-local shown_text = ""
 -- The host's state, sent to the windows as the host events bring their contexts (the state push). A section of it is set where
 -- its source answers.
 local push = statepush.new({
@@ -241,17 +236,11 @@ local function last_line(text: string): string
     return line
 end
 
--- The widget rendered here shows `last_summary`; Tern draws it again, in every window attached to this host, only when the
--- summary changed, or the minute did while runs are held (their ages, workerwidget.clockKey): a poll that finds the same
--- worker in the same minute makes no refresh.
+-- The windows' worker widget shows `last_summary`: it goes to the push (which sends only a changed snapshot), a nil summary too,
+-- which takes the widget away.
 local function show_worker()
     state_known = true
     push:section("worker", last_summary)
-    local text = if last_summary ~= nil then tern.json.encode(last_summary) .. workerwidget.clockKey(last_summary, os.time()) else ""
-    if text == shown_text then return end
-    shown_text = text
-    local ok, err = pcall(function() tern.chrome.refresh() end)
-    if not ok then tern.log.warn("tern-kata: could not redraw the worker widget: " .. tostring(err)) end
 end
 
 local function clear_summary()
@@ -501,17 +490,6 @@ local function worker_ended(ev: any)
     start()
 end
 
--- The worker widget is offered from this half: `render` runs here, with the summary the poll keeps. A registration that raises
--- is logged and leaves the rest as it was.
-do
-    local ok, err = pcall(function()
-        tern.chrome.widget(workerwidget.ID, workerwidget.spec(tern.plugin.id, function() return last_summary end))
-    end)
-    if not ok then
-        tern.log.warn("tern-kata: could not register the worker widget: " .. tostring(err))
-    end
-end
-
 -- The first look waits a moment so loading stays well inside the 2 s budget. A daemon restart or a plugin reload loads this
 -- file again: it starts the worker, or leaves the one still running and starts one when that ends.
 arm(500)
@@ -547,37 +525,4 @@ end)
 tern.on("pane_exited", function(ev: PaneExitedEvent)
     event_cwd[ev.pane] = nil
     push:drop(ev.pane)
-end)
-
--- Last, so the worker's supervision above is registered before any handler a Tern might not know.
--- A Resume or Abandon button on the worker widget's card (workerwidget.luau) runs `tern-kata worker resume
--- <run-uid>` or `worker abandon <run-uid>`, the row's id being the run's uid, toasts the worker's answer and looks at the
--- worker again, so the run leaves the card.
-local function settle_held(verb: string, uid: string, cx: EffectCx)
-    local failed = "Cannot " .. verb .. " the run"
-    local binary = find_binary()
-    if binary == nil then
-        cx:toast("error", failed, "tern-kata is not installed on the session host.")
-        return
-    end
-    local ok, err = pcall(function()
-        tern.process.run({binary, "worker", verb, uid}, process_options(ASK_LIMIT_MS), function(result: ProcessResult)
-            if result.status == 0 and not result.timed_out then
-                cx:toast("success", if verb == "resume" then "Resumed the run." else "Abandoned the run.", last_line(result.stdout))
-            else
-                cx:toast("error", failed, if result.timed_out then "The worker did not answer." else last_line(result.stderr))
-            end
-            start()
-        end)
-    end)
-    if not ok then cx:toast("error", failed, tostring(err)) end
-end
-
-local CARD_VERBS = {[workerwidget.RESUME_ID] = "resume", [workerwidget.ABANDON_ID] = "abandon"}
-
-tern.on("widget_action", function(ev: WidgetActionEvent, cx: EffectCx): boolean?
-    local verb = CARD_VERBS[ev.act]
-    if ev.widget ~= workerwidget.ID or verb == nil then return nil end
-    settle_held(verb, ev.row, cx)
-    return true
 end)

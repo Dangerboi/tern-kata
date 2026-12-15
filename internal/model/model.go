@@ -705,9 +705,17 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		case WrapUpSweepAction:
 			return sweepAgents(m)
 		case ShowHeldRunsAction:
-			return showHeldRuns(m)
+			return showPageAct(PageAttention)(m)
+		case ShowJobsAction:
+			return showPageAct(PageJobs)(m)
 		case CommentIssueAction, CloseIssueAction, ClaimIssueAction:
 			return issueActOn(m, msg.Action, msg.Value)
+		// resume-run and abandon-run here are the worker widget's buttons, which carry the run's uid: they share their names with the
+		// keymap Actions of the selected run's u and A, and run their own handlers.
+		case ResumeRunAction:
+			return resumeHeldRunByUID(m, msg.Value)
+		case AbandonRunAction:
+			return abandonHeldRunByUID(m, msg.Value)
 		case ToggleExpansion:
 			return toggleRow(m, msg.Value)
 		case OpenRow:

@@ -2,9 +2,8 @@
 
 -- What the mounted worker widget and its card show, built from the worker section of a snapshot as plain data: no Tern call is
 -- made here, so the rule is tested by `luau test/workercard_test.luau`. window.luau gives the model to the `[ui.worker]` bundle
--- (ui-worker.luau), which only draws it. The hold words and the age text are workerhold.luau's, shared with the host-drawn
--- widget (workerwidget.luau); unlike that widget's Tern card, this one has no row limit and no wrapping, so a reason is whole and every
--- held run has its row.
+-- (ui-worker.luau), which only draws it. The hold words and the age text are workerhold.luau's. The card has no row limit and no
+-- wrapping, so a reason is whole and every held run the push carries has its row.
 
 local snapshot = require("./snapshot")
 local workerhold = require("./workerhold")

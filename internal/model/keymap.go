@@ -38,6 +38,7 @@ const (
 	AgentStatesAction          Action = "agent-states"
 	WrapUpSweepAction          Action = "wrap-up-sweep"
 	ShowHeldRunsAction         Action = "show-held-runs"
+	ShowJobsAction             Action = "show-jobs"
 	SearchIssues               Action = "search"
 	SearchPage                 Action = "search-page"
 	PageSearchKeep             Action = "page-search-keep"
