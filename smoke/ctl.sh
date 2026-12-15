@@ -6,7 +6,7 @@
 wait_limit=${SMOKE_WAIT_LIMIT:-120}
 # The kata client gives each request 5 s by default (KATA_HTTP_TIMEOUT, a Go duration: cmd/kata/client.go envHTTPTimeout). While the
 # shards load the machine a write takes 8 to 15 s, the client cancels it and the daemon rolls it back, so the step fails; every smoke
-# script sources this file, so all its kata calls get room.
+# script sources this file, and pass_env_to_shells hands the value to Tern's shells, so the Panes' kata gets room too.
 export KATA_HTTP_TIMEOUT=${KATA_HTTP_TIMEOUT:-30s}
 source "$repo/scripts/plugin-info.sh"
 # Microseconds since the epoch; EPOCHREALTIME's radix character follows the locale.
@@ -29,7 +29,7 @@ trace_failures() {
 pass_env_to_shells() {
   local name exports= real=${SHELL:-$(command -v zsh || command -v bash)}
   [[ -n $real ]] || { echo "pass_env_to_shells: no SHELL, zsh or bash" >&2; return 1; }
-  for name in PATH HOME TMPDIR BASH_ENV XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME TERN_KATA_NO_UPDATE_CHECK DOCBANK_HOME DOCBANK_TELEMETRY_ENABLED SMOKE_RUN_ID; do
+  for name in PATH HOME TMPDIR BASH_ENV XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME TERN_KATA_NO_UPDATE_CHECK DOCBANK_HOME DOCBANK_TELEMETRY_ENABLED SMOKE_RUN_ID KATA_HTTP_TIMEOUT; do
     [[ -z ${!name+set} ]] || exports+="export $name=$(printf %q "${!name}")"$'\n'
   done
   [[ -z ${ZDOTDIR+set} ]] || exports+="export KITTY_ORIG_ZDOTDIR=$(printf %q "$ZDOTDIR")"$'\n'
