@@ -430,7 +430,10 @@ test("the first push with an id for a pane takes away that pane's id-less state,
     eq(f.live.worker.name, "idless")
     c:receive(hostSnap("R", "real"), "rr", 5, false)
     eq(f.live.worker.name, "real")
+    -- an id-less push after it is a state of its own (the pane's last word) and leaves the host's with the id as it was
     c:receive(hostSnap(nil, "late"), "rl", 5, false)
+    eq(f.live.worker.name, "late")
+    c:attach("R", 5, false)
     eq(f.live.worker.name, "real")
 end)
 

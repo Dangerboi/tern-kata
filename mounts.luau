@@ -274,11 +274,6 @@ end
 function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?)
     load(self)
     local host = keyOf(snap.host, pane, own)
-    if snap.host == nil and pane ~= nil then
-        -- A push with no id from a pane a push with one has named is a stale one of that host: it changes nothing.
-        local named = self._pane_host[pane]
-        if named ~= nil and not idless(named) then return end
-    end
     local before = shownHost(self)
     if snap.host ~= nil then dropIdless(self, pane, own) end
     if pane ~= nil then self._pane_host[pane] = host end
