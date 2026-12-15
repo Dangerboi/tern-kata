@@ -135,7 +135,7 @@ func readBinding(workspaceRoot string) (string, error) {
 		return "", fmt.Errorf("parse %s: %w", path, err)
 	}
 	if cfg.Version != 1 {
-		return "", fmt.Errorf("unsupported .kata.toml version %d (expected 1)", cfg.Version)
+		return "", fmt.Errorf("unsupported .kata.toml version %d in %s (expected 1)", cfg.Version, path)
 	}
 	name := strings.TrimSpace(cfg.Project.Name)
 	if identity := strings.TrimSpace(cfg.Project.Identity); name == "" && identity != "" {
