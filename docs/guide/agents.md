@@ -16,6 +16,18 @@ A closed Issue says "Cannot start an agent on #12: the Issue is closed." and ope
 
 `Shift+S`, `Shift+T` and `Shift+G` start the agent in the Issue worktree instead (see [Agents in an Issue worktree](#agents-in-an-issue-worktree)). They sit in the card's "New agent" group, on a row of their own below **Split**, **Tab**, **Background** and **Start a team…**, as **Split in worktree**, **Tab in worktree** and **Background in worktree**, and a closed Issue refuses them as it refuses `S`, `T` and `G`. The agent's row ends with ` · <branch>` when it runs in a worktree.
 
+### Starting an agent from the command line
+
+`tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]` starts the agent `S`, `T` and `G` start (with `--worktree`, `Shift+S`, `Shift+T` and `Shift+G`), for a script, another agent or a shell. It sends the same start the card sends, so the prompt file, the Issue worktree, the launch through `tern`, the Agent mapping entry and the Agent record are the card's, and `tern-kata agents`, `tern-kata message` and every Pane see the agent. Use it instead of `tern split` and `tern new`: those launch a process that nothing maps, so no address, badge or cleanup follows it.
+
+- `<ref>` is a short id (in a folder bound to the Project), `<project>#<short id>` or the Issue's ULID, as in `tern-kata agents --issue`.
+- **Placement**: the background by default (a tab of the hidden "kata agents" session, see [Background agents](#background-agents)); `--tab` a new tab; `--split` splits right of the block in `TERN_PANE` and is refused, with nothing started, when that variable is not set (run it from a Tern terminal). Only one placement flag is allowed (exit 2).
+- **Checkout**: always the Project's `checkout` in `agent.toml`, else the first checkout `worker.toml` lists, whatever the working directory is. A Project with neither is refused with the card's Notice words naming `agent.toml`.
+- **Actor**: as `tern-kata message` resolves it (`--as`, else inside an agent the actor of its own address, else `$KATA_AUTHOR`, `$USER`, git), and the account of a daemon that verifies actors. `--daemon <name>` switches to that catalog daemon first, so the agent and its record belong to it.
+- **Refusals**: a closed Issue ("Cannot start an agent on demo#ab12: the Issue is closed."), an unknown ref and a Project with no checkout print one line on stderr and exit 1; nothing is started. An agent already running on the Issue does not refuse the start: a second agent starts.
+- **Starter**: a `--split` agent belongs to the Pane or shell whose block is `TERN_PANE`; background and tab agents have no starter block, so a kata Pane adopts them as it adopts a team's children.
+- **Output**: `Started an agent on demo#ab12 in the background.` (with `, in worktree <branch>` when it has one, and the gateway's note after it). `--json` prints one object, `{"Issue", "Block", "Placement", "Worktree", "Branch", "Address", "Note"}`, with the empty strings for what does not apply.
+
 ### Agents in an Issue worktree
 
 Agents that start with `S`, `T` or `G` share one checkout, so one agent switching branches, stashing or building can break another's work, and your own uncommitted edits sit there too. `Shift+S`, `Shift+T` and `Shift+G` start the agent in the **Issue worktree** instead: a working tree that belongs to the Issue on this host, on a branch of its own. With `ovnfs` on the Pane's `PATH` it is an [ovnfs checkout](#the-ovnfs-backend); otherwise it is a git linked worktree, which is what the rest of this section describes unless it says ovnfs.

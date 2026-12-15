@@ -144,24 +144,13 @@ func (m Model) AgentCardWorktree() (IssueWorktree, bool) {
 	return w, true
 }
 
-// worktreeReason is why the Issue worktree cannot be removed now, or "" when it can.
+// worktreeReason is why the Issue worktree cannot be removed now, or "" when it can (see WorktreeRemoveRefusal).
 func (m Model) worktreeReason() string {
-	if m.issueByUID(m.AgentCard.IssueUID) == nil {
-		return IssueNotLoadedReason
+	var read IssueWorktree
+	if m.IssueWorktrees.IssueUID == m.AgentCard.IssueUID && m.AgentCard.Open {
+		read = m.IssueWorktrees.Worktree
 	}
-	if m.IssueWorktrees.IssueUID == m.AgentCard.IssueUID && m.AgentCard.Open && m.IssueWorktrees.Worktree.Busy {
-		return WorktreeBusyReason
-	}
-	w, ok := m.AgentCardWorktree()
-	if !ok {
-		return NoWorktreeReason
-	}
-	for _, a := range m.AgentCardRows() {
-		if a.Worktree == w.Path && a.State != AgentExited {
-			return WorktreeRunningReason
-		}
-	}
-	return ""
+	return WorktreeRemoveRefusal(m.issueByUID(m.AgentCard.IssueUID) != nil, read, m.AgentCardRows())
 }
 
 // issueWorkspace is the Binding's workspace for a command on issue: the Pane's own when the Issue is in its Project, else none.

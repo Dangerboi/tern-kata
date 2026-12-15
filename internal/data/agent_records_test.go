@@ -702,3 +702,25 @@ func TestAFailedClearOfAnAgentAddressKeepsItsRecordForTheNextDrop(t *testing.T) 
 		t.Fatalf("records %+v, want the record kept for the next drop", left)
 	}
 }
+
+func TestAnAgentTargetIsTheIssueAsTheCardHoldsIt(t *testing.T) {
+	f := newRecordFixture(t, "")
+	short := issueFixture{kata: f.kata}.issue(t, f.uid).ShortID
+	for name, ref := range map[string]string{"qualified": "demo#" + short, "uid": f.uid, "short id in the bound folder": short} {
+		got := as[model.AgentTarget](t, run(t, f.gateway, model.LoadAgentTarget{Workspace: f.work, Ref: ref}))
+		if got.Err != nil || got.Issue.UID != f.uid || got.Issue.QualifiedID != "demo#"+short || got.Issue.ProjectName != "demo" ||
+			got.Issue.ProjectID != f.project.ID || got.Issue.Title != "Agent at work" || got.Issue.Status != "open" || got.HostID != f.hostID(t) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// A ref outside the Binding still reads, and an unbound folder needs the qualified form.
+	if got := as[model.AgentTarget](t, run(t, f.gateway, model.LoadAgentTarget{Workspace: t.TempDir(), Ref: "demo#" + short})); got.Err != nil || got.Issue.UID != f.uid {
+		t.Errorf("qualified ref from an unbound folder: %+v", got)
+	}
+	if got := as[model.AgentTarget](t, run(t, f.gateway, model.LoadAgentTarget{Workspace: t.TempDir(), Ref: short})); got.Err == nil {
+		t.Errorf("a short id in an unbound folder was read")
+	}
+	if got := as[model.AgentTarget](t, run(t, f.gateway, model.LoadAgentTarget{Workspace: f.work, Ref: "demo#zzzz"})); got.Err == nil {
+		t.Errorf("an unknown ref was read")
+	}
+}

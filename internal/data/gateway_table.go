@@ -349,6 +349,11 @@ func init() {
 			return model.RecurrenceResultMsg{UID: cmd.UID, Err: err}
 		})
 
+	// The Host id tells the branches of agents on other hosts from this one's, so it is read where the state folder is.
+	hostCall(
+		(*Client).ReadAgentTarget,
+		func(cmd model.LoadAgentTarget, err error) model.Msg { return model.AgentTarget{Ref: cmd.Ref, Err: err} })
+
 	daemonCall(
 		(*Client).ReadRecurTarget,
 		func(cmd model.LoadRecurTarget, err error) model.Msg { return model.RecurTarget{Ref: cmd.Ref, Err: err} })

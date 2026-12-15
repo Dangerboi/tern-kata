@@ -351,11 +351,7 @@ func (m Model) AgentCardUnavailable(action Action) string {
 		}
 	}
 	if isAgentStart(action) {
-		issue := m.issueByUID(m.AgentCard.IssueUID)
-		if issue == nil {
-			return IssueNotLoadedReason
-		}
-		return IssueRefusal(*issue, action)
+		return StartRefusal(m.issueByUID(m.AgentCard.IssueUID), action)
 	}
 	switch action {
 	case AgentCardWorktreeRemove:

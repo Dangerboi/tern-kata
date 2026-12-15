@@ -3,7 +3,6 @@ package model
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -340,12 +339,8 @@ func startAgent(m Model, action Action, placement AgentPlacement, worktree bool)
 	if reason != "" {
 		return m.fail(notice), nil
 	}
-	cmd := StartAgent{Connection: m.Connection, Placement: placement, IssueUID: issue.UID, IssueRef: issue.QualifiedID, IssueTitle: issue.Title, ProjectID: issue.ProjectID,
-		ProjectName: issue.ProjectName, PaneBlock: m.PaneBlock, Actor: m.MessageActor()}
-	cmd.Worktree = worktree
-	cmd.WorkBranch, _ = issue.Metadata[WorkBranchKey].(string)
-	cmd.RemoteBranches = RemoteBranchesOn(issue.Metadata, m.HostID)
-	cmd.Workspace = m.issueWorkspace(*issue)
+	cmd := NewStartAgent(*issue, AgentStartAsk{Connection: m.Connection, Placement: placement, Worktree: worktree, Workspace: m.issueWorkspace(*issue),
+		PaneBlock: m.PaneBlock, Actor: m.MessageActor(), HostID: m.HostID})
 	m = m.say(Progress("Starting", "an agent on "+m.RefOf(issue.QualifiedID)))
 	return m, []Cmd{cmd}
 }
@@ -355,16 +350,7 @@ func agentStarted(m Model, msg AgentStarted) Model {
 		return m.fail(Cannot("start", "an agent on "+m.RefOf(msg.IssueRef), msg.Err))
 	}
 	m = m.mapStarted(msg.Entry)
-	_, where := msg.Placement.words()
-	text := fmt.Sprintf("Started an agent on %s in %s", m.RefOf(msg.IssueRef), where)
-	if msg.Entry.Branch != "" {
-		text += ", in worktree " + msg.Entry.Branch
-	}
-	text += "."
-	if msg.Note != "" {
-		return m.say(text + " " + noteSentence(msg.Note))
-	}
-	return m.say(text)
+	return m.say(msg.Sentence(m.RefOf(msg.IssueRef)))
 }
 
 // noteSentence is a note the gateway wrote in lower case, as a sentence: its first letter capital and a period at the end.

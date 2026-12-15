@@ -125,16 +125,9 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 		return LaunchPlan{}, fmt.Errorf("%s", messageUsage)
 	}
 	plan.TargetRef = operands[0]
-	plan.Actor = resolveActor(plan.fallbackAuthor, lookup)
-	inbox, _ := lookup("KATA_INBOX_USER")
+	plan.Actor, plan.InboxUser = callerActor(plan.fallbackAuthor, lookup)
 	ref, _ := lookup("KATA_REF")
 	plan.ScopeRef = strings.TrimSpace(ref)
-	if inbox = strings.TrimSpace(inbox); strings.Contains(inbox, "/") && strings.TrimSpace(ref) != "" {
-		plan.InboxUser = inbox
-		if plan.fallbackAuthor == "" {
-			plan.Actor = model.AgentAddressActor(inbox)
-		}
-	}
 	if v, ok := lookup("KATA_TEAMMATE"); ok {
 		plan.Teammate = strings.TrimSpace(v)
 	}
@@ -375,11 +368,8 @@ func writeSlot(plan LaunchPlan, workspace string, a model.IssueAgent, text strin
 	if a.Remote() {
 		place += " (host " + hostName(a) + ")"
 	}
-	verified, account := auth()
-	sender := plan.Actor
-	if verified && account != "" {
-		sender = account
-	}
+	verified, _ := auth()
+	sender := verifiedActor(plan.Actor, auth)
 	if refusal := model.MessageSenderRefusal(sender, owner, listed, a.Remote(), verified); refusal != "" {
 		return fmt.Sprintf("Cannot message %s on %s: %s (you are %s).", a.Address, place, refusal, sender), false
 	}

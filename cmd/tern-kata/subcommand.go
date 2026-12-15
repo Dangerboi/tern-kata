@@ -26,6 +26,9 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		gateway.Run(ctx, cmd, results)
 		return <-results
 	}
+	if plan.Subcommand == "start" {
+		return runStartCommand(plan, workspace, send, out)
+	}
 	if plan.Subcommand == "team" || plan.Subcommand == "message" {
 		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
 		if plan.Daemon != "" {

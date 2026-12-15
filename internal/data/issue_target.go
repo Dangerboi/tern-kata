@@ -97,3 +97,26 @@ func (c *Client) projectNames(ctx context.Context) (map[int64]string, error) {
 	}
 	return names, nil
 }
+
+// ReadAgentTarget reads the Issue cmd.Ref names as the Agent card holds it, for the commands that start, stop or tidy an Issue's
+// agents from the command line. The Project's name comes from the Project list: kata's Issue read carries no qualified id.
+func (c *Client) ReadAgentTarget(ctx context.Context, hostID string, cmd model.LoadAgentTarget) (model.AgentTarget, error) {
+	target, err := c.readIssueTarget(ctx, cmd.Workspace, cmd.Ref)
+	if err != nil {
+		return model.AgentTarget{}, err
+	}
+	names, err := c.projectNames(ctx)
+	if err != nil {
+		return model.AgentTarget{}, err
+	}
+	i := target.issue
+	name := names[i.ProjectID]
+	issue := model.Issue{
+		AssignmentExpiresOn: i.AssignmentExpiresOn, Author: i.Author, Body: i.Body, ClosedAt: i.ClosedAt, ClosedReason: i.ClosedReason, CreatedAt: i.CreatedAt,
+		DeadlineOnDate: i.DeadlineOnDate, ID: i.ID, Labels: i.Labels, Metadata: i.Metadata, Owner: i.Owner, Priority: i.Priority, ProjectID: i.ProjectID,
+		ProjectName: name, ProjectUID: i.ProjectUID, RecurrenceID: i.RecurrenceID, Revision: i.Revision, ScheduledOnDate: i.ScheduledOnDate,
+		ShortID: i.ShortID, Status: i.Status, Title: i.Title, UID: i.UID, UpdatedAt: i.UpdatedAt,
+	}
+	issue.QualifiedID = issue.Qualified()
+	return model.AgentTarget{Ref: cmd.Ref, Issue: issue, HostID: hostID}, nil
+}

@@ -44,7 +44,12 @@ tern-kata agents [--issue <ref>]                     # running agents on every h
 tern-kata message <address|ref> -m <text>            # one agent, or every agent on that Issue
 tern-kata message <address|ref> -m <text> --re c:abc123   # ask it to answer that comment
 tern-kata team <ref>                                 # the team on a parent Issue (this host's agents only)
+tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json]   # start an agent on an Issue
 ```
+
+- `start` is the Agent card's `S`/`T`/`G` (Shift with `--worktree`) from a shell: the Gateway writes the prompt, makes or finds the Issue worktree, launches through `tern` and records the agent, so `agents`, `message` and every Pane see it. Use it instead of `tern split`, which launches an agent the mapping never hears of.
+- The default is the background; `--split` needs `TERN_PANE` (it splits right of that block) and is refused without it. The agent runs in the checkout agent.toml names, not the working directory.
+- A closed Issue, an Issue with no checkout and an unknown ref print one line and exit 1. A second `start` on the same Issue starts a second agent.
 
 - The receiver clears a `--re` request by answering the comment with `kata comment <ref> --reply` (or `--confirm`, `--refute`, `--supersede`).
 - `message` never overwrites an unread message: it names that agent and exits 1.

@@ -205,7 +205,7 @@ func undoBoundary(cmd Cmd) (string, bool) {
 		SaveAgentConfig, SwitchDocbank, RestartKataDaemon, CheckVersions, ShowWhatsNew,
 		LoadTeamKids, ResolveComment,
 		ForgetAgentRecord,
-		LoadRemoteAgents, ReadIssueWorktree, RemoveIssueWorktree,
+		LoadRemoteAgents, LoadAgentTarget, ReadIssueWorktree, RemoveIssueWorktree,
 		SetTeamPaused,
 		CloseIssueCmd, ReopenIssueCmd, SetDatesCmd, DeleteIssueCmd, UndoChange:
 		return "", false
