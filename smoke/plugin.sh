@@ -348,6 +348,10 @@ wait_for -i 4 reload_filled
 ctl --file "$tmp/toggle-worker.ctl"
 expect_toast "The worker widget is off."
 wait_for mount_gone
+# push_state moved the shell between two folders, and the later sections open Panes in the focused Pane's folder: put it back in
+# the bound workspace whichever folder the last push left it in.
+run_in_shell "cd $tmp/workspace"
+wait_for focused_cwd_is "$tmp/workspace"
 : >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
 "$tmp/app/tern-kata" worker stop >/dev/null
 wait_for worker_widget_gone

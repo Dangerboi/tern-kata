@@ -31,11 +31,8 @@
 local panecommands = require("./panecommands")
 local questions = require("./questions")
 local reopen = require("./reopen")
-<<<<<<< HEAD
 local statepush = require("./statepush")
-=======
 local teamdrive = require("./teamdrive")
->>>>>>> 5b2af132ef3ac7668d0ecd9312d8072343f82207
 local workersummary = require("./workersummary")
 local workerwidget = require("./workerwidget")
 
