@@ -295,10 +295,10 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, re
 	return driveErr
 }
 
-// teamOnRef is model.TeamOnRef, matched per daemon: a team of this daemon is found first, with a bare short id read against the
-// workspace's Binding (otherProject) so that another Project's team of the same short id is not taken for it; only when none of this
-// daemon's teams answers is a team of another daemon returned, for the verbs to refuse by daemon. A team of another daemon with the
-// same short id never shadows this daemon's.
+// teamOnRef is model.TeamOnRef (the first team whose Issue the ref names), matched per daemon: a team of this daemon is found first; only when none of this daemon's teams answers
+// is a team of another daemon returned, for the verbs to refuse by daemon. A team of another daemon with the same short id never
+// shadows this daemon's. A bare short id is read as the agents' is (otherProject), over the teams of every daemon together, so another
+// Project's team of the same short id is neither taken for it nor refused as the team "on daemon X".
 func teamOnRef(teams []model.Team, ref, daemonUID, workspace string) (model.Team, bool, error) {
 	var here, elsewhere []model.Team
 	for _, t := range teams {
@@ -308,19 +308,27 @@ func teamOnRef(teams []model.Team, ref, daemonUID, workspace string) (model.Team
 			here = append(here, t)
 		}
 	}
-	entries := make([]model.AgentEntry, len(here))
-	for i, t := range here {
-		entries[i] = model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef}
+	entries := make([]model.AgentEntry, 0, len(teams))
+	for _, t := range append(slices.Clone(here), elsewhere...) {
+		entries = append(entries, model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef})
 	}
 	drop, err := otherProject(workspace, ref, entries)
 	if err != nil {
 		return model.Team{}, false, err
 	}
-	for i, t := range here {
-		if entries[i].OnIssue(ref) && !drop(entries[i]) {
+	answers := func(t model.Team) bool {
+		e := model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef}
+		return e.OnIssue(ref) && !drop(e)
+	}
+	for _, t := range here {
+		if answers(t) {
 			return t, true, nil
 		}
 	}
-	t, found := model.TeamOnRef(elsewhere, ref)
-	return t, found, nil
+	for _, t := range elsewhere {
+		if answers(t) {
+			return t, true, nil
+		}
+	}
+	return model.Team{}, false, nil
 }

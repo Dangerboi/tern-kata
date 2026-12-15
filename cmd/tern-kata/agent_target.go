@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -59,9 +60,12 @@ func bareIssueRef(ref string) bool {
 }
 
 // otherProject returns what tells an entry a bare ref reaches by its short id alone apart from the Issue of the workspace's Project:
-// true for an entry on another Project's Issue. The match is local, read from the workspace's Binding (.kata.toml) and each entry's
-// IssueRef, so it needs no daemon. Without a Binding the short id must belong to one Project among the entries it matches; when it
-// spans several, err asks for <project>#<short id>. A ref that is not bare, or the uid of an entry's Issue, never drops an entry.
+// true for an entry on another Project's Issue. The match is local, read from each entry's IssueRef, so it needs no daemon. The
+// workspace's Binding (.kata.toml) is read only to choose among matches that span more than one Project, since its name can differ
+// from the Project an IssueRef names (a Project renamed on the daemon, an identity that gave the name): when the matches are of one
+// Project the ref is accepted whatever the Binding says, and when the Binding names none of several, or none can be read, err names the
+// Projects (or the unreadable file) and asks for <project>#<short id>. A ref that is not bare, or the uid of an entry's Issue, never
+// drops an entry.
 func otherProject(workspace, ref string, entries []model.AgentEntry) (drop func(model.AgentEntry) bool, err error) {
 	keep := func(model.AgentEntry) bool { return false }
 	if !bareIssueRef(ref) {
@@ -75,19 +79,25 @@ func otherProject(workspace, ref string, entries []model.AgentEntry) (drop func(
 			}
 		}
 	}
-	if len(projects) == 0 {
+	if len(projects) < 2 {
 		return keep, nil
 	}
-	if bound, _, bindErr := data.ResolveBinding(workspace); bindErr == nil && bound != "" {
-		return func(e model.AgentEntry) bool {
-			return e.OnIssue(ref) && e.IssueUID != ref && issueProject(e.IssueRef) != bound
-		}, nil
+	slices.Sort(projects)
+	names := strings.Join(projects, ", ")
+	bound, _, bindErr := data.ResolveBinding(workspace)
+	switch {
+	case bindErr != nil && !errors.Is(bindErr, fs.ErrNotExist):
+		return nil, fmt.Errorf("%s is the short id of Issues in more than one Project (%s) and the Binding of this folder cannot be read (%w); name it as <project>#%s", ref, names, bindErr, ref)
+	case !slices.Contains(projects, bound):
+		why := "this folder is bound to none"
+		if bound != "" {
+			why = "this folder is bound to " + bound + ", which is none of them"
+		}
+		return nil, fmt.Errorf("%s is the short id of Issues in more than one Project (%s) and %s; name it as <project>#%s", ref, names, why, ref)
 	}
-	if len(projects) > 1 {
-		slices.Sort(projects)
-		return nil, fmt.Errorf("%s is the short id of Issues in more than one Project (%s) and this folder is bound to none; name it as <project>#%s", ref, strings.Join(projects, ", "), ref)
-	}
-	return keep, nil
+	return func(e model.AgentEntry) bool {
+		return e.OnIssue(ref) && e.IssueUID != ref && issueProject(e.IssueRef) != bound
+	}, nil
 }
 
 func issueProject(issueRef string) string {

@@ -177,14 +177,12 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 	}
 }
 
-// `team <short id>` is the workspace's Issue: another Project's team on an Issue with the same short id does not answer to it.
-func TestTeamByShortIdLeavesAnotherProjectsTeamAlone(t *testing.T) {
+// `team <short id>` is the workspace's Issue when the short id is on two Projects: another Project's team on it does not answer; with
+// one Project's team on it, that team is the one.
+func TestTeamByShortIdChoosesTheBoundProjectsTeamAmongSeveral(t *testing.T) {
 	team, _, _, _ := teamFixture()
 	other := team
 	other.ParentUID, other.ParentRef, other.ProjectID, other.Project = "uid-other-aa11", "other#aa11", 4, "other"
-	if _, err := runTeamFixture(t, "aa11", []model.Team{other}, nil); err == nil || !strings.Contains(err.Error(), "no team on aa11") {
-		t.Fatalf("err %v, want no team: the only team on that short id is another Project's", err)
-	}
 	if out, err := runTeamFixture(t, "aa11", []model.Team{other, team}, nil); err != nil || !strings.Contains(out, "demo#aa11") {
 		t.Fatalf("out %q, err %v, want the workspace Project's team", out, err)
 	}
