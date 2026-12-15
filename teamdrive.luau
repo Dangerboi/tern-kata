@@ -2,7 +2,9 @@
 
 -- The host half's team drive question: `tern-kata team drive` once per look, after the worker question, so teams and agent
 -- cleanup move forward with no kata Pane open. It runs with no time limit (a child's start with a worktree can take minutes),
--- and being a question of the chain it is never out beside another. This file holds no Tern calls, so
+-- and it has the side slot of the host's questions (questions.luau), so one load of the host half never has two drives out. A plugin
+-- reload can leave the earlier load's drive running beside the new one (Tern lets a started process run on); the drive's guarded
+-- writes keep both safe. This file holds no Tern calls, so
 -- `luau test/teamdrive_test.luau` tests it outside Tern.
 
 local questions = require("./questions")
