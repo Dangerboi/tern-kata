@@ -29,10 +29,13 @@ export type Push = {
     section: (self: Push, name: string, value: any?) -> (),
     sections: (self: Push, set: { [string]: any }, clear: { string }) -> (),
     keep: (self: Push, pane: number, cx: Cx) -> (),
+    hold: (self: Push) -> (),
+    release: (self: Push) -> (),
     drop: (self: Push, pane: number) -> (),
     _env: Env,
     _parts: { [string]: any },
     _known: boolean,
+    _held: boolean,
     _text: string,
     _url: string,
     _kept: { [number]: Cx },
@@ -45,7 +48,7 @@ Push.__index = Push
 
 function M.new(env: Env): Push
     local self: Push = setmetatable({
-        _env = env, _parts = {}, _known = false, _text = "", _url = "", _kept = {}, _order = {}, _logged = nil,
+        _env = env, _parts = {}, _known = false, _held = false, _text = "", _url = "", _kept = {}, _order = {}, _logged = nil,
     }, Push) :: any
     return self
 end
@@ -64,6 +67,7 @@ end
 
 -- When the state differs from the last one, writes it to tern.kv and opens its url on every kept context.
 local function commit(self: Push)
+    if self._held then return end
     local cut = snapshot.cut(self._parts :: any, self._env.json)
     local text = self._env.json.encode(cut)
     if self._known and text == self._text then return end
@@ -72,6 +76,18 @@ local function commit(self: Push)
     self._url = snapshot.url(text)
     pcall(self._env.kv_set, snapshot.KV_KEY, cut)
     for pane, cx in self._kept do send(self, pane, cx) end
+end
+
+-- Holds the state back: sections and contexts are taken but nothing is sent or written until `release`. The host half holds its push
+-- until it knows its host id (or has found it cannot), so no window ever receives a state that does not say whose it is.
+function Push.hold(self: Push)
+    self._held = true
+end
+
+-- Ends the hold and sends the state as it stands, to every kept context and tern.kv.
+function Push.release(self: Push)
+    self._held = false
+    commit(self)
 end
 
 -- Sets one section of the state (nil takes it away) and sends the state if that changed it. The first call, even of a nil, makes

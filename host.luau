@@ -14,6 +14,8 @@
 -- It pushes the host's state to windows (statepush.luau, snapshot.luau): whenever the summary changes it opens a state url on
 -- the context of each pane that had a host event, and writes the same snapshot to tern.kv. The worker widget a window draws
 -- (workercard.luau) reads it, so every window attached to this host shows the session host's worker, a remote one included.
+-- The push is held until the snapshot question has answered once (the first look asks it even with no pane folder), so every state a
+-- window receives says which host it is of; a binary that cannot say releases it with no id.
 -- A Resume or Abandon on its card is not run here: the window sends it to a kata Pane (window.luau), which asks the worker.
 -- This load's worker is summarized until it exits, even after worker.manual appears, since nothing asks `worker supervised`
 -- while it runs; the summary is dropped when no worker runs or, for a worker this load did not start, when the rule does not
@@ -73,6 +75,9 @@ local push = statepush.new({
     kv_set = tern.kv.set,
     log = function(text: string) tern.log.warn(text) end,
 })
+-- Held until the first answer of the snapshot question (set_ready, below), which tells this host's id or that none can be read: a
+-- state pushed before it would reach windows with no host id, and two hosts without ids share one state there.
+push:hold()
 -- The Kata sidebar's data: the Binding of each pane folder, the ready Issues of the Projects they name and the kata agents of this
 -- host with their Issue refs (readyquestion.luau), set as one change of the push. 
 local function set_ready(bindings: any?, ready: any?, agents: any?, host: string?)
@@ -84,6 +89,7 @@ local function set_ready(bindings: any?, ready: any?, agents: any?, host: string
     if ready ~= nil then set.ready = ready else table.insert(clear, "ready") end
     if agents ~= nil then set.agents = agents else table.insert(clear, "agents") end
     push:sections(set, clear)
+    push:release()
 end
 -- The folder each pane's last `cwd` event named: Tern's pane list can lag a folder change, so the event wins over the list.
 local event_cwd: { [number]: string } = {}

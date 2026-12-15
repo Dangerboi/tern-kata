@@ -151,6 +151,34 @@ local function hide(self: Controller, def: Def)
     pcall(function() self._api.unmount(def.id) end)
 end
 
+-- A host's states are kept by its id. A push with no id (a host plugin before ids, or a host that could not read its own) must not
+-- be taken for another host's: the own host's is kept under "" (what the tern.kv copy of a host before ids seeds too), and that of a
+-- pane of any other host under the pane's own key, so two hosts without ids never share a state.
+local function paneKey(pane: number): string
+    return "?" .. tostring(pane)
+end
+
+local function idless(key: string): boolean
+    return key == "" or key:sub(1, 1) == "?"
+end
+
+-- The key of the state a push holds.
+local function keyOf(host: string?, pane: number?, own: boolean?): string
+    if host ~= nil then return host end
+    if own == true or pane == nil then return "" end
+    return paneKey(pane)
+end
+
+-- A push with an id arrived for `pane`: the state that pane sent without one, and the own host's when the pane is its own, were
+-- of this same host and are gone.
+local function dropIdless(self: Controller, pane: number?, own: boolean?)
+    if pane ~= nil then
+        local key = paneKey(pane)
+        self._states[key], self._raws[key] = nil, nil
+    end
+    if own == true then self._states[""], self._raws[""] = nil, nil end
+end
+
 -- The host whose state the focused pane shows: the host a push named for the pane, else the own host for a pane of the window machine,
 -- else (a window that cannot tell) the one host heard from. nil: no state is known for it.
 local function shownHost(self: Controller): string?
@@ -226,9 +254,11 @@ function Controller.focus(self: Controller, folder: string?, pane: number?, own:
     end
 end
 
--- A pane is gone: what a push said of its host goes with it.
+-- A pane is gone: what a push said of its host goes with it, and the state it alone sent without an id.
 function Controller.forget(self: Controller, pane: number)
     self._pane_host[pane] = nil
+    local key = paneKey(pane)
+    self._states[key], self._raws[key] = nil, nil
 end
 
 -- What a command that is no mount asks focusproject.of: the snapshot of the focused pane's host as last received and the folder the
@@ -243,10 +273,17 @@ end
 -- event of every pane it keeps a context for; only what it tells of the pane's host can still change what is shown.
 function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?)
     load(self)
-    local host = snap.host or ""
+    local host = keyOf(snap.host, pane, own)
+    if snap.host == nil and pane ~= nil then
+        -- A push with no id from a pane a push with one has named is a stale one of that host: it changes nothing.
+        local named = self._pane_host[pane]
+        if named ~= nil and not idless(named) then return end
+    end
     local before = shownHost(self)
+    if snap.host ~= nil then dropIdless(self, pane, own) end
     if pane ~= nil then self._pane_host[pane] = host end
-    if own == true then self._own_host = host end
+    -- The own host's id is never replaced by "no id".
+    if own == true and (snap.host ~= nil or self._own_host == nil or idless(self._own_host)) then self._own_host = host end
     local same = raw ~= nil and raw == self._raws[host]
     if same and before == shownHost(self) then return end
     if raw ~= nil then self._raws[host] = raw end
@@ -266,8 +303,9 @@ end
 -- the mounts are drawn again when that changes which host is shown.
 function Controller.attach(self: Controller, host: string, pane: number, own: boolean?)
     local before = shownHost(self)
+    if not idless(host) then dropIdless(self, pane, own) end
     self._pane_host[pane] = host
-    if own == true then self._own_host = host end
+    if own == true and (not idless(host) or self._own_host == nil or idless(self._own_host)) then self._own_host = host end
     if before ~= shownHost(self) then self:refresh() end
 end
 

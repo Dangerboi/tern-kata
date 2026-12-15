@@ -292,7 +292,7 @@ test("read before any push gives the copy kept in tern.kv", function()
 end)
 
 -- A snapshot of host `host` with a worker named `name`.
-local function hostSnap(host: string, name: string): snapshot.Snapshot
+local function hostSnap(host: string?, name: string): snapshot.Snapshot
     local s = snap(name)
     s.host = host
     return s
@@ -395,6 +395,54 @@ test("a push whose text a host was last received as is placed by attach, with no
     eq(f.live.worker.name, "two")
     c:attach("a", 3, false)
     eq(f.live.worker.name, "one")
+end)
+
+test("two hosts that send no id are not one host: each pane's state stays its own", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:receive(hostSnap(nil, "alpha"), "ra", 1, false)
+    c:receive(hostSnap(nil, "bravo"), "rb", 2, false)
+    c:focus("/a", 1, false)
+    eq(f.live.worker.name, "alpha")
+    c:focus("/b", 2, false)
+    eq(f.live.worker.name, "bravo")
+end)
+
+test("the first push with an id for a pane takes away that pane's id-less state, and the own host's when the pane is its own", function()
+    local f = fake()
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 1, worker = { executor = "old", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:focus("/a", 1, true)
+    c:start()
+    eq(f.live.worker.name, "old")
+    c:receive(hostSnap("A", "alpha"), "ra", 1, true)
+    eq(f.live.worker.name, "alpha")
+    -- the seed is gone: a pane whose host the window cannot tell is not shown the old copy, and two states no longer hide the mount
+    c:focus("/x", 9, nil)
+    eq(f.live.worker.name, "alpha")
+    -- a pane that sent an id-less state and then one with an id shows the one with the id
+    c:receive(hostSnap(nil, "idless"), "ri", 5, false)
+    c:focus("/r", 5, false)
+    eq(f.live.worker.name, "idless")
+    c:receive(hostSnap("R", "real"), "rr", 5, false)
+    eq(f.live.worker.name, "real")
+    c:receive(hostSnap(nil, "late"), "rl", 5, false)
+    eq(f.live.worker.name, "real")
+end)
+
+test("a push with no id never replaces the state of a host with one", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:receive(hostSnap("A", "alpha"), "ra", 1, true)
+    c:receive(hostSnap(nil, "stray"), "rs", 2, true)
+    c:focus("/c", 3, true)
+    eq(f.live.worker.name, "alpha")
 end)
 
 test("a pane that is gone is forgotten", function()

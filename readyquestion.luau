@@ -2,8 +2,8 @@
 
 -- The host half's snapshot question: `tern-kata snapshot --json -- <folders>`, once per look, for the folders of the panes that are
 -- open now (the Kata sidebar's data: each folder's Binding and the ready Issues of the Projects they name, and the kata agents of this host with their Issue refs, which
--- `snapshot` reads from agents.json). It is asked only when a
--- pane has a folder. This file holds no Tern calls, so `luau test/readyquestion_test.luau` tests it outside Tern; host.luau
+-- `snapshot` reads from agents.json). It is asked when a pane has a folder, and once with no folder at all
+-- (`snapshot --json`) until an answer has told this host's id, so the host half can name its state before it pushes any. This file holds no Tern calls, so `luau test/readyquestion_test.luau` tests it outside Tern; host.luau
 -- gives it `tern.pane.list`, `tern.json` and the push.
 --
 -- The folders are read from the pane list at each look: a pane open before the plugin loaded counts, a closed pane's folder is
@@ -107,12 +107,17 @@ function M.question(env: Env): questions.Question
     local ready: { [string]: snapshot.ReadyProject }? = nil
     local agents: { [string]: string }? = nil
     local host: string? = nil
+    -- An answer (not a failure) has come: this host's id is known if the binary could read it, and is not asked for again.
+    local identified = false
     local look_folders: { string } = {}
+    -- How many folders the question in flight asked about: an answer to one with none says the host's id and nothing of Bindings.
+    local asked_folders = 0
 
     local function failed(why: string)
         if questions.failed(env.log, M.NAME, why) then
             env.warn("tern-kata: could not read the ready Issues for the Kata sidebar (" .. why .. "); keeping the last lists")
         end
+        if asked_folders == 0 then return env.set(bindings, ready, agents, host) end
         local kept: { [string]: snapshot.FolderBinding } = if bindings ~= nil then bindings.folders else {}
         bindings = { folders = kept, status = "stale" }
         env.set(bindings, ready, agents, host)
@@ -124,6 +129,8 @@ function M.question(env: Env): questions.Question
             if questions.failed(env.log, M.NAME, "outdated") then
                 env.warn("tern-kata: the tern-kata binary has no `snapshot` (" .. last_line(result.stderr or "") .. "), so the Kata sidebar cannot list ready Issues: run `tern-kata update`")
             end
+            identified = true
+            if asked_folders == 0 then return env.set(bindings, ready, agents, host) end
             bindings, ready, agents = { folders = {}, status = "outdated" }, nil, nil
             return env.set(bindings, ready, agents, host)
         end
@@ -133,8 +140,10 @@ function M.question(env: Env): questions.Question
         if ok then fresh, lists, running = read(decoded) end
         if fresh == nil then return failed("unexpected output") end
         questions.succeeded(env.log, M.NAME)
-        bindings, ready, agents = fresh, lists, running
+        identified = true
         if type(decoded.HostID) == "string" and decoded.HostID ~= "" then host = decoded.HostID end
+        if asked_folders == 0 then return env.set(bindings, ready, agents, host) end
+        bindings, ready, agents = fresh, lists, running
         env.set(bindings, ready, agents, host)
     end
 
@@ -142,15 +151,19 @@ function M.question(env: Env): questions.Question
         name = M.NAME,
         args = { "snapshot", "--json" },
         args_now = function(): { string }
+            if #look_folders == 0 then return { "snapshot", "--json" } end
             local args = { "snapshot", "--json", "--" }
             for _, folder in look_folders do table.insert(args, folder) end
             return args
         end,
         timeout_ms = M.LIMIT_MS,
-        -- With no pane folder there is nothing to ask: what was held is forgotten, once.
+        -- With no pane folder there is nothing to ask but this host's id, until an answer has told it; what was held is forgotten, once.
         when = function(_ctx: any): boolean
             look_folders = M.folders(env.panes())
-            if #look_folders > 0 then return true end
+            if #look_folders > 0 or not identified then
+                asked_folders = #look_folders
+                return true
+            end
             if bindings ~= nil or ready ~= nil then
                 bindings, ready, agents = nil, nil, nil
                 questions.succeeded(env.log, M.NAME)
