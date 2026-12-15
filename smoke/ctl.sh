@@ -15,7 +15,18 @@ epoch_us() { printf -v "$1" '%s' "${EPOCHREALTIME//[.,]/}"; }
 # which has no step name for run.sh to print. A command whose failure is handled (`||`, `if`) is not named.
 trace_failures() {
   set -E
-  trap 'printf "%s:%s failed: %s\n" "${BASH_SOURCE[0]##*/}" "$LINENO" "$BASH_COMMAND" >&2' ERR
+  trap 'trace_last="${BASH_SOURCE[0]##*/}:$LINENO: $BASH_COMMAND"; printf "%s failed\n" "$trace_last" >&2' ERR
+}
+# note_failure <script name> <artifacts folder>: the script's cleanup calls it on a failure. Under the full run (SMOKE_FAIL_LOG set)
+# it writes the line that names the failure for run.sh's last line: the command trace_failures saw last, the wait that
+# timed out ($tmp/failure-reason), the machine's load and this run's servers, which a rerun that passes reports as FLAKY.
+note_failure() {
+  local reason
+  [[ -n ${SMOKE_FAIL_LOG:-} ]] || return 0
+  reason=$(head -c 400 "$2/failure-reason" 2>/dev/null | tr '\n' ' ' | sed 's/ $//') || reason=
+  printf '%s; failed at %s%s; artifacts: %s\n' "$1" "${trace_last:-an untraced command}" "${reason:+; reason: $reason}" "$2" >>"$SMOKE_FAIL_LOG"
+  cut -d' ' -f1-3 /proc/loadavg >"$SMOKE_FAIL_LOG.load" 2>/dev/null || true
+  [[ -z ${SMOKE_RUN_ID:-} ]] || "$repo/smoke/daemons.sh" run-processes "$SMOKE_RUN_ID" >"$SMOKE_FAIL_LOG.running" 2>/dev/null || true
 }
 # pass_env_to_shells: headless Tern (0.9.35) starts its shells with a private HOME, ZDOTDIR, TMPDIR and XDG folders and only
 # the system folders on PATH, and passes nothing else of this script's environment. Steps expect what an older Tern gave them:

@@ -15,6 +15,7 @@ unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
 cleanup() {
   status=$?
   trap - EXIT
+  if [[ $status -ne 0 ]] && declare -F note_failure >/dev/null; then note_failure plugin.sh "$tmp"; fi
   if [[ -n "$pid" ]]; then
     if [[ $status -ne 0 ]]; then
       ctl tree >"$tmp/tree.json" 2>/dev/null || true
