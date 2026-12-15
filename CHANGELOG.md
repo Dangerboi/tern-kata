@@ -32,7 +32,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - `tern-kata stop <ref|block>` stops an agent as the Agent card's `X` does, by Issue or by block.
   - Unlike `X`, it writes the hand-off to a person only with `--hand-off`.
   - `stop`, `agents`, `message` and `team` read a short id as `start` does and match agents and teams by that Issue only, so another Project's agent or team with the same short id is never taken for it.
-  - With the daemon down, `stop`, `agents` and `message` still reach this host's agents by the Project names `agents.json` holds; `team` too. The folder's `.kata.toml` Project picks among several Projects; if it names none, or cannot be read, they ask for `project#id`.
+  - With the daemon down, `stop`, `agents` and `message` still reach this host's agents by the Project names `agents.json` holds; `team` needs the daemon. The folder's `.kata.toml` Project picks among several Projects; if it names none, or cannot be read, they ask for `project#id`.
 - `tern-kata worktree remove <ref>` removes the Issue worktree as `Shift+W` does.
   - It never forces a tree with changes and keeps an unmerged branch.
   - Like `stop`, it refuses as the card does and takes `--json`.
