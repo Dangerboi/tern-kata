@@ -23,12 +23,13 @@ func jobsFilledFor(m Model) string { return m.Jobs.ProjectUID }
 
 func resetJobs(m Model, uid string) Model {
 	m.Jobs = JobsState{
-		ProjectUID: uid,
-		reads:      m.Jobs.reads.Discarded(),
-		stale:      true,
-		pick:       m.Jobs.pick,
-		rev:        m.Jobs.rev,
-		Writing:    m.Jobs.Writing,
+		ProjectUID:    uid,
+		reads:         m.Jobs.reads.Discarded(),
+		dispatchReads: m.Jobs.dispatchReads.Discarded(),
+		stale:         true,
+		pick:          m.Jobs.pick,
+		rev:           m.Jobs.rev,
+		Writing:       m.Jobs.Writing,
 	}
 	return m
 }
