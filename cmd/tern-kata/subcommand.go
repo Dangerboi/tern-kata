@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
@@ -46,26 +47,19 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		if plan.Subcommand == "worktree" {
 			return runWorktree(plan, workspace, agents, send, out)
 		}
-		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+		plan.ReachedDaemon = reachedDaemon(ctx, gateway, workspace)
 		return runStop(plan, workspace, agents, send, out)
 	}
 	if plan.Subcommand == "team" {
-		currentDaemon := func() string {
-			uid, _ := gateway.CurrentDaemon(ctx, workspace)
-			return uid
-		}
-		return runTeamCommand(plan, workspace, currentDaemon, gateway.ReadTeamFiles, time.Now(), send, out)
-	}
-	if plan.Subcommand == "agents" {
-		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+		return runTeamCommand(plan, workspace, reachedDaemon(ctx, gateway, workspace), gateway.ReadTeamFiles, time.Now(), send, out)
 	}
 	if plan.Subcommand == "message" {
 		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
 		if err := switchDaemon(plan, workspace, send); err != nil {
 			return err
 		}
-		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
 	}
+	plan.ReachedDaemon = reachedDaemon(ctx, gateway, workspace)
 	if plan.Subcommand == "agents" || plan.Subcommand == "message" {
 		running, err := gateway.ReadRunningAgents()
 		if err != nil {
@@ -97,6 +91,15 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		return nil
 	}
 	return subcommandError{fmt.Errorf("unknown subcommand %q", plan.Subcommand)}
+}
+
+// reachedDaemon asks the gateway, once and when first called, for the uid of the daemon workspace reaches ("" when unknown). A short
+// id's read carries the uid already, so a command that reads one connects for it no more than it must.
+func reachedDaemon(ctx context.Context, gateway *data.Gateway, workspace string) func() string {
+	return sync.OnceValue(func() string {
+		uid, _ := gateway.CurrentDaemon(ctx, workspace)
+		return uid
+	})
 }
 
 // switchDaemon makes plan.Daemon, when named, this command's daemon: the switch is on connection 0, which the commands after it are asked on.

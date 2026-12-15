@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,10 @@ import (
 //	other error  refused
 //
 // An unbound folder falls back to the short part of the entries' refs.
+//
+// D0's uid is what the read answers (AgentTarget.DaemonUID): the commands below are given none of their own for a short id, and
+// the unreachable answer, as in life, carries none. A ref that is no short id reads nothing, and D0 is asked of the command
+// (LaunchPlan.ReachedDaemon).
 type ruleEntry struct {
 	name, uid, ref, daemon, block string
 }
@@ -57,13 +62,25 @@ const daemonWords = `issue "aa11" not found`
 func (o ruleOutcome) answer() model.AgentTarget {
 	switch o {
 	case ruleFound:
-		return model.AgentTarget{Issue: model.Issue{UID: ruleHere.uid, QualifiedID: "demo#aa11", ProjectID: 3, ProjectName: "demo", Status: "open"}}
+		return model.AgentTarget{Issue: model.Issue{UID: ruleHere.uid, QualifiedID: "demo#aa11", ProjectID: 3, ProjectName: "demo", Status: "open"}, DaemonUID: "d1"}
 	case ruleNotFound:
-		return model.AgentTarget{Err: errors.New(daemonWords), NotFound: true}
+		return model.AgentTarget{Err: errors.New(daemonWords), NotFound: true, DaemonUID: "d1"}
 	case ruleUnreachable:
 		return model.AgentTarget{Err: errors.New("no reachable kata daemon"), Unreachable: true}
 	}
-	return model.AgentTarget{Err: errors.New("the daemon answered 500: boom")}
+	return model.AgentTarget{Err: errors.New("the daemon answered 500: boom"), DaemonUID: "d1"}
+}
+
+// reachedFor is the ReachedDaemon of a command given ref: D0 is asked only for a ref no read answers, and a short id's read must
+// supply it, so none is set for one (a call of it fails the test).
+func reachedFor(t *testing.T, ref string) func() string {
+	if bareIssueRef(ref) && !model.IsIssueUID(ref) {
+		return func() string {
+			t.Errorf("a short id asked the daemon that the read had answered")
+			return ""
+		}
+	}
+	return reaches("d1")
 }
 
 // ruleVerb runs one verb on the entries it is given, with the read answered as answer says, and says which entries it reached, the
@@ -111,7 +128,7 @@ var ruleVerbs = []ruleVerb{
 			f := newStopFake()
 			f.hostAgents = agentsOf([]ruleEntry{e})
 			plan := stopPlan(t, nil, ref)
-			plan.DaemonUID = "d1"
+			plan.ReachedDaemon = reachedFor(t, ref)
 			err := runStop(plan, ws, f.hostAgents, ruleSend(answer, &reads, f.send), &bytes.Buffer{})
 			if len(f.sentOf("StopAgent")) == 1 {
 				reached = append(reached, e.name)
@@ -125,7 +142,7 @@ var ruleVerbs = []ruleVerb{
 		var reads int
 		var out bytes.Buffer
 		s := &sender{}
-		err := runAgents(LaunchPlan{TargetRef: ref, DaemonUID: "d1"}, ws, agentsOf(entries), ruleSend(answer, &reads, s.send), &out)
+		err := runAgents(LaunchPlan{TargetRef: ref, ReachedDaemon: reachedFor(t, ref)}, ws, agentsOf(entries), ruleSend(answer, &reads, s.send), &out)
 		return inOutput(out.String(), entries, ruleEntry.address), reads, err
 	}},
 	{"message", func(t *testing.T, ws, ref string, answer model.AgentTarget, entries []ruleEntry) ([]string, int, error) {
@@ -133,7 +150,7 @@ var ruleVerbs = []ruleVerb{
 		var out bytes.Buffer
 		s := &sender{verified: true, account: "dana"}
 		plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, ref, "-m", "hi")
-		plan.DaemonUID = "d1"
+		plan.ReachedDaemon = reachedFor(t, ref)
 		err := runMessage(plan, ws, agentsOf(entries), ruleSend(answer, &reads, s.send), &out)
 		return inOutput(out.String(), entries, ruleEntry.address), reads, err
 	}},
@@ -145,8 +162,8 @@ var ruleVerbs = []ruleVerb{
 			teams := []model.Team{e.team()}
 			files := func() ([]model.Team, []model.AgentEntry, []model.AgentState, error) { return teams, nil, nil, nil }
 			send := ruleSend(answer, &reads, func(cmd model.Cmd) model.Msg { return model.TeamKidsLoaded{} })
-			err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: ref, DaemonUID: "d1"}, ws, files, teamNow, send, &bytes.Buffer{})
-			if err == nil || strings.Contains(err.Error(), "--daemon") {
+			err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: ref, ReachedDaemon: reachedFor(t, ref)}, ws, files, teamNow, send, &bytes.Buffer{})
+			if err == nil || refusedByDaemon(err) {
 				reached = append(reached, e.name)
 			} else {
 				failed = err
@@ -169,11 +186,11 @@ var ruleVerbs = []ruleVerb{
 				}
 				return model.TeamKidsLoaded{}
 			})
-			err := runTeamPause(LaunchPlan{Subcommand: "team", TeamVerb: "pause", TargetRef: ref, DaemonUID: "d1"}, ws, files, teamNow, send, &bytes.Buffer{})
-			if wrote && e.daemon == "d2" {
+			err := runTeamPause(LaunchPlan{Subcommand: "team", TeamVerb: "pause", TargetRef: ref, ReachedDaemon: reachedFor(t, ref)}, ws, files, teamNow, send, &bytes.Buffer{})
+			if wrote && e.daemon == "d2" && !answer.Unreachable {
 				t.Errorf("team pause wrote to the team of another daemon: %s", e.name)
 			}
-			if wrote || err != nil && strings.Contains(err.Error(), "--daemon") {
+			if wrote || err != nil && refusedByDaemon(err) {
 				reached = append(reached, e.name)
 			} else {
 				failed = err
@@ -181,6 +198,11 @@ var ruleVerbs = []ruleVerb{
 		}
 		return reached, reads, failed
 	}},
+}
+
+// refusedByDaemon says err is the refusal of a matched team of another daemon, or of one whose daemon cannot be told.
+func refusedByDaemon(err error) bool {
+	return strings.Contains(err.Error(), "--daemon") || strings.Contains(err.Error(), "cannot tell which daemon")
 }
 
 func TestAShortIdIsReadOnTheDaemonTheCommandReachesAndMatchesPerDaemon(t *testing.T) {
@@ -283,32 +305,32 @@ func TestShortIdInAnUnboundFolderOfAnotherProjectMatchesLocallyAndRefusesSeveral
 			t.Errorf("stop, %s: %v, sent %+v", outcome, err, f.sent)
 		}
 		teams := []model.Team{ruleHere.team(), ruleHereOther.team()}
-		if _, _, err := teamOnRef(teams, "aa11", "d1", "/unbound", ruleSend(outcome.answer(), &reads, nil)); err == nil || !strings.Contains(err.Error(), "<project>#aa11") {
+		if _, _, _, err := teamOnRef(teams, "aa11", reaches("d1"), "/unbound", ruleSend(outcome.answer(), &reads, nil)); err == nil || !strings.Contains(err.Error(), "<project>#aa11") {
 			t.Errorf("team, %s: %v", outcome, err)
 		}
 	}
 }
 
-// A ref that names its Project, an Issue's uid or an address never reads the Issue, and matches across every daemon.
+// A ref that names its Project or an Issue's uid never reads the Issue, and matches by the entries' own fields across every daemon:
+// the entries named are exactly the ones on that Issue, whichever daemon they run on.
 func TestAQualifiedRefOrUidIsMatchedAcrossDaemonsWithNoRead(t *testing.T) {
 	ulid := "01HZZZZZZZZZZZZZZZZZZZZZZZ"
 	byUID := ruleHere
 	byUID.uid = ulid
-	for _, ref := range []string{"demo#aa11", "demo/aa11", ulid} {
-		entries := []ruleEntry{byUID, ruleUntagged, ruleAway, ruleHereOther, ruleAwayOther, ruleHereStale}
-		want := []string{"untagged", "away", "hereStale"}
-		if ref == ulid {
-			want = []string{"here"}
-		} else {
-			want = append(want, "here")
-		}
+	entries := []ruleEntry{byUID, ruleUntagged, ruleAway, ruleHereOther, ruleAwayOther, ruleHereStale}
+	for ref, want := range map[string][]string{
+		"demo#aa11": {"here", "untagged", "away", "hereStale"},
+		"demo/aa11": {"here", "untagged", "away", "hereStale"},
+		ulid:        {"here"},
+	} {
 		for _, verb := range ruleVerbs {
 			reached, reads, _ := verb.run(t, "/unbound", ref, ruleOther.answer(), entries)
 			if reads != 0 {
 				t.Errorf("%s %s: read the Issue", verb.name, ref)
 			}
-			if len(reached) != len(want) {
-				t.Errorf("%s %s: reached %v, want %v", verb.name, ref, reached, want)
+			slices.Sort(reached)
+			if wanted := slices.Sorted(slices.Values(want)); !slices.Equal(reached, wanted) {
+				t.Errorf("%s %s: reached %v, want %v", verb.name, ref, reached, wanted)
 			}
 		}
 	}
@@ -327,5 +349,81 @@ func TestShortIdWithTheDaemonUnreachableReadsTheBindingOrRefuses(t *testing.T) {
 				t.Errorf("a Binding of another name reached %v", reached)
 			}
 		})
+	}
+}
+
+// With the daemon down the Binding names the Issue, and what it names is this daemon's: a tagged team is paused and a tagged agent
+// messaged, there being no daemon to ask which one is D0. In a folder with no Binding nothing claims it: a tagged entry stays held
+// as one whose daemon cannot be told.
+func TestShortIdWithTheDaemonDownClaimsTheBoundIssueForThisDaemonOnly(t *testing.T) {
+	down := ruleUnreachable.answer()
+	if down.DaemonUID != "" {
+		t.Fatalf("an unreachable answer carries the uid %q", down.DaemonUID)
+	}
+	var reads int
+	paused := false
+	pauseSend := ruleSend(down, &reads, func(cmd model.Cmd) model.Msg {
+		if _, ok := cmd.(model.SetTeamPaused); ok {
+			paused = true
+			return model.TeamPausedSet{ParentRef: ruleAway.ref}
+		}
+		return model.TeamKidsLoaded{}
+	})
+	files := func() ([]model.Team, []model.AgentEntry, []model.AgentState, error) {
+		return []model.Team{ruleAway.team()}, nil, nil, nil
+	}
+	pause := func(ws string) error {
+		paused = false
+		plan := LaunchPlan{Subcommand: "team", TeamVerb: "pause", TargetRef: "aa11", ReachedDaemon: reachedFor(t, "aa11")}
+		return runTeamPause(plan, ws, files, teamNow, pauseSend, &bytes.Buffer{})
+	}
+	if err := pause(boundWorkspace(t, "demo")); err != nil || !paused {
+		t.Errorf("team pause, bound: err %v, paused %v, want the tagged team paused", err, paused)
+	}
+	if err := pause("/unbound"); err == nil || !strings.Contains(err.Error(), "cannot tell which daemon") || paused {
+		t.Errorf("team pause, unbound: err %v, paused %v, want the team held as one of an unknown daemon", err, paused)
+	}
+	message := func(ws string) (string, error) {
+		var out bytes.Buffer
+		s := &sender{verified: true, account: "dana"}
+		plan := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "aa11", "-m", "hi")
+		plan.ReachedDaemon = reachedFor(t, "aa11")
+		err := runMessage(plan, ws, agentsOf([]ruleEntry{ruleAway}), ruleSend(down, &reads, s.send), &out)
+		return out.String(), cmpWritten(err, s)
+	}
+	if out, err := message(boundWorkspace(t, "demo")); err != nil {
+		t.Errorf("message, bound: %v\n%s, want the tagged agent written", err, out)
+	}
+	if out, err := message("/unbound"); err == nil || !strings.Contains(out, "cannot tell which daemon") {
+		t.Errorf("message, unbound: %v\n%s, want the agent held as one of an unknown daemon", err, out)
+	}
+}
+
+// cmpWritten is err, or a failure when the fake wrote no message.
+func cmpWritten(err error, s *sender) error {
+	if err == nil && len(s.sent) == 0 {
+		return errors.New("nothing was written")
+	}
+	return err
+}
+
+// A folder bound to a Project that only another daemon has: the reached daemon (d1) says the Project is not set up, which is no
+// Issue there, so `stop aa11` finds the agent of d2 on demo#aa11 by the Binding, and an agent of d1 on the same ref is not matched.
+func TestStopFindsTheAgentOfADaemonThatHasTheBoundProjectWhenTheReachedDaemonLacksIt(t *testing.T) {
+	ws := boundWorkspace(t, "demo")
+	words := `Project "demo" is not set up on this daemon.`
+	lacks := model.AgentTarget{Err: errors.New(words), NotFound: true, DaemonUID: "d1"}
+	for _, tc := range []struct {
+		entry   ruleEntry
+		stopped bool
+	}{{ruleAway, true}, {ruleHere, false}} {
+		f := newStopFake()
+		f.hostAgents = agentsOf([]ruleEntry{tc.entry})
+		plan := stopPlan(t, nil, "aa11")
+		var reads int
+		err := runStop(plan, ws, f.hostAgents, ruleSend(lacks, &reads, f.send), &bytes.Buffer{})
+		if got := len(f.sentOf("StopAgent")) == 1; got != tc.stopped || !tc.stopped && (err == nil || !strings.Contains(err.Error(), words)) {
+			t.Errorf("%s: stopped %v, err %v, want stopped %v", tc.entry.name, got, err, tc.stopped)
+		}
 	}
 }

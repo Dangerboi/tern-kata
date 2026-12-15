@@ -613,7 +613,7 @@ func TestMessageRefusesAnAgentOfAnotherDaemon(t *testing.T) {
 	untagged := omp("demo#cc33", "3", "dana/omp-3")
 	plan := func(address string) LaunchPlan {
 		p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, address, "-m", "hi")
-		p.DaemonUID = "uid-away"
+		p.ReachedDaemon = reaches("uid-away")
 		return p
 	}
 	s := &sender{}
@@ -657,7 +657,7 @@ func TestMessageRefusesAnUnnamedDaemonsAgentWithoutAdvisingAFlag(t *testing.T) {
 	away := omp("demo#aa11", "1", "dana/omp-1")
 	away.DaemonUID = "uid-home"
 	p := message(t, map[string]string{"KATA_AUTHOR": "dana"}, "dana/omp-1", "-m", "hi")
-	p.DaemonUID = "uid-away"
+	p.ReachedDaemon = reaches("uid-away")
 	var out bytes.Buffer
 	if err := runMessage(p, "/w", running(away), (&sender{}).send, &out); err == nil || !strings.Contains(out.String(), "it runs on another daemon than this one (unnamed)") || strings.Contains(out.String(), "--daemon") {
 		t.Fatalf("err %v, output %q", err, out.String())

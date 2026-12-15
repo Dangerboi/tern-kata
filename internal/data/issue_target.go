@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.kenn.io/kata/pkg/client"
 	g "go.kenn.io/kata/pkg/client/generated"
@@ -45,6 +46,10 @@ func (c *Client) readIssueTarget(ctx context.Context, workspace, ref string) (is
 		return issueTarget{}, errNoSuchIssue{fmt.Errorf("%q is not a valid issue ref", given)}
 	}
 	loaded, err := c.ReadProject(ctx, workspace)
+	if _, missing := errors.AsType[projectNotInitialized](err); missing {
+		// The folder is bound to a Project this daemon does not have: no Issue of it is here, as the daemon says.
+		return issueTarget{}, errNoSuchIssue{err}
+	}
 	if err != nil {
 		return issueTarget{}, err
 	}
@@ -99,18 +104,23 @@ func (c *Client) projectNames(ctx context.Context) (map[int64]string, error) {
 }
 
 // ReadAgentTarget reads the Issue cmd.Ref names as the Agent card holds it, for the commands that start, stop or tidy an Issue's
-// agents from the command line. The Project's name comes from the Project list: kata's Issue read carries no qualified id.
+// agents from the command line. The Project's name comes from the Project list: kata's Issue read carries no qualified id. The
+// answer carries the uid of the daemon read, asked on the same connection, for every answer a daemon gave; a failure to connect
+// is left to the gateway, which marks it unreachable.
 func (c *Client) ReadAgentTarget(ctx context.Context, hostID string, cmd model.LoadAgentTarget) (model.AgentTarget, error) {
+	answered := func(err error, notFound bool) (model.AgentTarget, error) {
+		return model.AgentTarget{Ref: cmd.Ref, HostID: hostID, Err: err, NotFound: notFound, DaemonUID: c.instanceUID(ctx, time.Now())}, nil
+	}
 	target, err := c.readIssueTarget(ctx, cmd.Workspace, cmd.Ref)
 	if _, missing := errors.AsType[errNoSuchIssue](err); missing {
-		return model.AgentTarget{Ref: cmd.Ref, HostID: hostID, Err: err, NotFound: true}, nil
+		return answered(err, true)
 	}
 	if err != nil {
-		return model.AgentTarget{}, err
+		return c.failedAgentTarget(err, answered)
 	}
 	names, err := c.projectNames(ctx)
 	if err != nil {
-		return model.AgentTarget{}, err
+		return c.failedAgentTarget(err, answered)
 	}
 	i := target.issue
 	name := names[i.ProjectID]
@@ -121,5 +131,14 @@ func (c *Client) ReadAgentTarget(ctx context.Context, hostID string, cmd model.L
 		ShortID: i.ShortID, Status: i.Status, Title: i.Title, UID: i.UID, UpdatedAt: i.UpdatedAt,
 	}
 	issue.QualifiedID = issue.Qualified()
-	return model.AgentTarget{Ref: cmd.Ref, Issue: issue, HostID: hostID}, nil
+	return model.AgentTarget{Ref: cmd.Ref, Issue: issue, HostID: hostID, DaemonUID: c.instanceUID(ctx, time.Now())}, nil
+}
+
+// failedAgentTarget is the answer of a read that failed on a connected daemon, carrying the uid of that daemon. A failure to dial is
+// returned as it is: the gateway retries it, and marks a daemon that cannot be reached.
+func (c *Client) failedAgentTarget(err error, answered func(error, bool) (model.AgentTarget, error)) (model.AgentTarget, error) {
+	if unreachable(err) || DaemonUnreachable(err) {
+		return model.AgentTarget{}, err
+	}
+	return answered(err, false)
 }

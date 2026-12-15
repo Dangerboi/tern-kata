@@ -111,7 +111,7 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if plan.TargetRef != "" {
 		var err error
-		if running, err = onIssueRef(workspace, running, plan.TargetRef, plan.DaemonUID, send); err != nil {
+		if running, _, err = onIssueRef(workspace, running, plan.TargetRef, plan.ReachedDaemon, send); err != nil {
 			return subcommandError{errors.New(model.Cannot("list", "the agents on "+plan.TargetRef, err))}
 		}
 	}
@@ -198,15 +198,6 @@ func printPending(out io.Writer, plan LaunchPlan) error {
 	return nil
 }
 
-// daemonRefusal is why `message` and `team` do not reach an agent or team started on the daemon called name: it is another one than the
-// daemon the command reaches, or, when that daemon did not say which it is, they cannot tell yet.
-func daemonRefusal(plan LaunchPlan, name string) string {
-	if plan.DaemonUID == "" {
-		return fmt.Sprintf("cannot tell which daemon %s is: it did not answer; try again", cmp.Or(plan.Daemon, "this one"))
-	}
-	return model.OtherDaemonRefusal(name)
-}
-
 func dash(s string) string {
 	if s == "" {
 		return "-"
@@ -226,7 +217,7 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 	if err != nil {
 		return subcommandError{err}
 	}
-	targets, unread, err := messageTargets(plan, workspace, running, send)
+	targets, verdict, unread, err := messageTargets(plan, workspace, running, send)
 	if err != nil {
 		return subcommandError{err}
 	}
@@ -238,9 +229,9 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 	auth := daemonVerified(workspace, send)
 	missed := 0
 	for _, a := range targets {
-		if !a.Remote() && a.OnOtherDaemon(plan.DaemonUID) {
+		if !a.Remote() && verdict.other(a.AgentEntry) {
 			missed++
-			if _, err := fmt.Fprintf(out, "Cannot message %s on %s: %s\n", cmp.Or(a.Address, "the agent"), a.IssueRef, daemonRefusal(plan, a.DaemonName)); err != nil {
+			if _, err := fmt.Fprintf(out, "Cannot message %s on %s: %s\n", cmp.Or(a.Address, "the agent"), a.IssueRef, verdict.refusal(plan.Daemon, a.DaemonName)); err != nil {
 				return err
 			}
 			continue
@@ -267,34 +258,34 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 // it), and when it names none, as an address among the agents on other hosts in the Project agents lists. A read that fails is the error unless the local agents already reach the
 // target: then they get the message, and unread is the failed read, which runMessage reports and turns into a failed exit, for
 // an agent on another host may have been missed.
-func messageTargets(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg) (targets []model.IssueAgent, unread, err error) {
+func messageTargets(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg) (targets []model.IssueAgent, verdict issueRef, unread, err error) {
 	if slices.ContainsFunc(running, func(a model.IssueAgent) bool { return a.Address != "" && a.Address == plan.TargetRef }) {
 		targets, err = model.MessageTargets(running, plan.TargetRef, plan.InboxUser)
-		return targets, nil, err
+		return targets, issueRef{reached: plan.ReachedDaemon}, nil, err
 	}
-	if running, err = onIssueRef(workspace, running, plan.TargetRef, plan.DaemonUID, send); err != nil {
-		return nil, nil, err
+	if running, verdict, err = onIssueRef(workspace, running, plan.TargetRef, plan.ReachedDaemon, send); err != nil {
+		return nil, issueRef{}, nil, err
 	}
 	onIssue := send(model.LoadRemoteAgents{Workspace: workspace, Issue: plan.TargetRef}).(model.RemoteAgentsLoaded)
 	if onIssue.Err != nil {
 		if local, localErr := model.MessageTargets(running, plan.TargetRef, plan.InboxUser); localErr == nil {
-			return local, onIssue.Err, nil
+			return local, verdict, onIssue.Err, nil
 		}
-		return nil, nil, fmt.Errorf("cannot read the agents on other hosts: %w", onIssue.Err)
+		return nil, issueRef{}, nil, fmt.Errorf("cannot read the agents on other hosts: %w", onIssue.Err)
 	}
 	if !onIssue.NotFound {
 		targets, err = model.MessageTargets(append(slices.Clone(running), onIssue.Agents...), plan.TargetRef, plan.InboxUser)
-		return targets, nil, err
+		return targets, verdict, nil, err
 	}
 	scanned := send(model.LoadRemoteAgents{Workspace: workspace, ScopeRef: plan.ScopeRef}).(model.RemoteAgentsLoaded)
 	targets, err = model.MessageTargets(append(slices.Clone(running), scanned.Agents...), plan.TargetRef, plan.InboxUser)
 	if scanned.Err != nil && !errors.Is(scanned.Err, model.ErrNoRemoteScope) {
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w; the agents on other hosts could not be read: %w", err, scanned.Err)
+			return nil, issueRef{}, nil, fmt.Errorf("%w; the agents on other hosts could not be read: %w", err, scanned.Err)
 		}
 		unread = scanned.Err
 	}
-	return targets, unread, err
+	return targets, verdict, unread, err
 }
 
 // daemonVerified reads, once and when the first target needs it, whether the daemon verifies the actor of every write and which

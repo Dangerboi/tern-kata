@@ -121,15 +121,15 @@ func readTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []m
 	if err != nil {
 		return model.Team{}, nil, subcommandError{err}
 	}
-	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
+	t, verdict, found, err := teamOnRef(teams, plan.TargetRef, plan.ReachedDaemon, workspace, send)
 	if err != nil {
 		return model.Team{}, nil, subcommandError{err}
 	}
 	if !found {
 		return model.Team{}, nil, subcommandError{fmt.Errorf("no team on %s; `tern-kata agents` lists the running agents", plan.TargetRef)}
 	}
-	if t.OnOtherDaemon(plan.DaemonUID) {
-		return model.Team{}, nil, subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, daemonRefusal(plan, t.DaemonName))}
+	if verdict.other(teamEntry(t)) {
+		return model.Team{}, nil, subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, verdict.refusal(plan.Daemon, t.DaemonName))}
 	}
 	loaded := send(model.LoadTeamKids{Workspace: workspace, ProjectID: t.ProjectID, ParentUID: t.ParentUID}).(model.TeamKidsLoaded)
 	if loaded.Err != nil {
@@ -169,7 +169,7 @@ func printTeam(out io.Writer, asJSON bool, t model.Team, rows []model.TeamRow) e
 }
 
 // runTeamCommand is `team` as the dispatcher runs it for every form but drive: --daemon's switch on connection 0 first (the writes
-// are asked on it), then the daemon the command reached is read for the other-daemon refusal, then the form.
+// are asked on it), then the form; the daemon it reached is asked, once, when a verb needs it for the other-daemon refusal.
 func runTeamCommand(plan LaunchPlan, workspace string, currentDaemon func() string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if plan.TeamVerb == "start" {
 		if reason := startRefusal(plan); reason != "" {
@@ -179,7 +179,7 @@ func runTeamCommand(plan LaunchPlan, workspace string, currentDaemon func() stri
 	if err := switchDaemon(plan, workspace, send); err != nil {
 		return err
 	}
-	plan.DaemonUID = currentDaemon()
+	plan.ReachedDaemon = currentDaemon
 	switch plan.TeamVerb {
 	case "start":
 		return runTeamStart(plan, workspace, files, now, send, out)
@@ -235,7 +235,7 @@ func runTeamPause(plan LaunchPlan, workspace string, files func() ([]model.Team,
 		return subcommandError{err}
 	}
 	paused := plan.TeamVerb == "pause"
-	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
+	t, verdict, found, err := teamOnRef(teams, plan.TargetRef, plan.ReachedDaemon, workspace, send)
 	if err != nil {
 		return subcommandError{errors.New(model.Cannot(plan.TeamVerb, "the team on "+plan.TargetRef, err))}
 	}
@@ -245,8 +245,8 @@ func runTeamPause(plan LaunchPlan, workspace string, files func() ([]model.Team,
 	switch {
 	case !found:
 		return refuse(model.TeamNoneReason)
-	case t.OnOtherDaemon(plan.DaemonUID):
-		return subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, daemonRefusal(plan, t.DaemonName))}
+	case verdict.other(teamEntry(t)):
+		return subcommandError{fmt.Errorf("the team on %s: %s", t.ParentRef, verdict.refusal(plan.Daemon, t.DaemonName))}
 	}
 	if reason := model.TeamPauseRefusal(teams, t.ParentUID); reason != "" {
 		return refuse(reason)
@@ -300,35 +300,26 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, re
 // the same short id never shadows this daemon's. The ref is read as the agents' is (issueMatcher), over the teams of every daemon
 // together: a short id is the Issue the daemon says it names, so another Project's team of the same short id is neither taken
 // for it nor refused as the team "on daemon X"; with the daemon unreachable the folder's Binding decides.
-func teamOnRef(teams []model.Team, ref, daemonUID, workspace string, send func(model.Cmd) model.Msg) (model.Team, bool, error) {
-	var here, elsewhere []model.Team
-	for _, t := range teams {
-		if t.OnOtherDaemon(daemonUID) {
-			elsewhere = append(elsewhere, t)
-		} else {
-			here = append(here, t)
-		}
+func teamOnRef(teams []model.Team, ref string, reached func() string, workspace string, send func(model.Cmd) model.Msg) (model.Team, issueRef, bool, error) {
+	entries := make([]model.AgentEntry, len(teams))
+	for i, t := range teams {
+		entries[i] = teamEntry(t)
 	}
-	entries := make([]model.AgentEntry, 0, len(teams))
-	for _, t := range append(slices.Clone(here), elsewhere...) {
-		entries = append(entries, model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef, DaemonUID: t.DaemonUID})
-	}
-	match, err := issueMatcher(workspace, ref, daemonUID, entries, send)
+	match, err := issueMatcher(workspace, ref, reached, entries, send)
 	if err != nil {
-		return model.Team{}, false, err
+		return model.Team{}, issueRef{}, false, err
 	}
-	answers := func(t model.Team) bool {
-		return match(model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef, DaemonUID: t.DaemonUID})
-	}
-	for _, t := range here {
-		if answers(t) {
-			return t, true, nil
+	for _, away := range []bool{false, true} {
+		for i, t := range teams {
+			if match.names(entries[i]) && match.other(entries[i]) == away {
+				return t, match, true, nil
+			}
 		}
 	}
-	for _, t := range elsewhere {
-		if answers(t) {
-			return t, true, nil
-		}
-	}
-	return model.Team{}, false, nil
+	return model.Team{}, match, false, nil
+}
+
+// teamEntry is the entry the ref matchers read a team as: its parent Issue and the daemon it runs on.
+func teamEntry(t model.Team) model.AgentEntry {
+	return model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef, DaemonUID: t.DaemonUID}
 }

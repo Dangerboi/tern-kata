@@ -32,6 +32,9 @@ type AgentTarget struct {
 	// Unreachable marks Err as the connection's failure: no daemon answered (none running, connection refused, the connect gave up),
 	// as against a daemon that answered with a refusal. A verb then names the Issue by the folder's Binding alone.
 	Unreachable bool
+	// DaemonUID is the instance uid of the daemon that answered the read, taken on the connection the read was made on: "" when
+	// none answered (Unreachable) or the daemon did not say. A verb that reads a short id learns from it which daemon it reached.
+	DaemonUID string
 }
 
 func (AgentTarget) msg() {}

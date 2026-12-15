@@ -47,40 +47,41 @@ type stoppedJSON struct {
 
 // stopTarget finds the one agent of this host plan.TargetRef names: a block agents.json lists, else an Issue's agent. Exited
 // agents count only when no running one is on the Issue, and are refused with the Agent card's words. An Issue with no agent here
-// is refused, with the card's reason when another host runs it. ref is how the Issue is named in a refusal.
-func stopTarget(plan LaunchPlan, workspace string, agents []model.IssueAgent, send func(model.Cmd) model.Msg) (model.IssueAgent, string, error) {
+// is refused, with the card's reason when another host runs it. ref is how the Issue is named in a refusal; verdict says whose the
+// agent is (which daemon it runs on, as against the one this command reaches).
+func stopTarget(plan LaunchPlan, workspace string, agents []model.IssueAgent, send func(model.Cmd) model.Msg) (agent model.IssueAgent, ref string, verdict issueRef, err error) {
 	refuse := func(ref, reason string) error {
 		return subcommandError{errors.New(model.Refused("stop", "an agent on "+ref, model.Clause(reason)))}
 	}
-	ref := plan.TargetRef
+	ref = plan.TargetRef
 	var found []model.IssueAgent
 	if i := slices.IndexFunc(agents, func(a model.IssueAgent) bool { return a.Block == ref }); i >= 0 {
 		found = agents[i : i+1]
+		verdict = issueRef{reached: plan.ReachedDaemon}
 	} else {
-		var err error
-		if found, err = onIssueRef(workspace, agents, ref, plan.DaemonUID, send); err != nil {
-			return model.IssueAgent{}, "", subcommandError{errors.New(model.Cannot("stop", "an agent on "+ref, err))}
+		if found, verdict, err = onIssueRef(workspace, agents, ref, plan.ReachedDaemon, send); err != nil {
+			return model.IssueAgent{}, "", issueRef{}, subcommandError{errors.New(model.Cannot("stop", "an agent on "+ref, err))}
 		}
 	}
 	if len(found) == 0 {
 		loaded, ok := send(model.LoadRemoteAgents{Workspace: workspace, Issue: ref}).(model.RemoteAgentsLoaded)
 		switch {
 		case !ok:
-			return model.IssueAgent{}, "", subcommandError{errors.New("the agents on other hosts were not read")}
+			return model.IssueAgent{}, "", verdict, subcommandError{errors.New("the agents on other hosts were not read")}
 		case loaded.Err != nil:
-			return model.IssueAgent{}, "", subcommandError{errors.New(model.Cannot("stop", "an agent on "+ref, fmt.Errorf("cannot read the agents on other hosts: %w", loaded.Err)))}
+			return model.IssueAgent{}, "", verdict, subcommandError{errors.New(model.Cannot("stop", "an agent on "+ref, fmt.Errorf("cannot read the agents on other hosts: %w", loaded.Err)))}
 		case len(loaded.Agents) > 0:
-			return model.IssueAgent{}, ref, refuse(ref, model.RemoteAgentRefusal(hostName(loaded.Agents[0])))
+			return model.IssueAgent{}, ref, verdict, refuse(ref, model.RemoteAgentRefusal(hostName(loaded.Agents[0])))
 		}
-		return model.IssueAgent{}, ref, refuse(ref, "no agent runs on it.")
+		return model.IssueAgent{}, ref, verdict, refuse(ref, "no agent runs on it.")
 	}
 	ref = found[0].IssueRef
 	live := slices.DeleteFunc(slices.Clone(found), func(a model.IssueAgent) bool { return a.State == model.AgentExited })
 	switch len(live) {
 	case 0:
-		return model.IssueAgent{}, ref, refuse(ref, model.AgentCardExitedReason)
+		return model.IssueAgent{}, ref, verdict, refuse(ref, model.AgentCardExitedReason)
 	case 1:
-		return live[0], ref, nil
+		return live[0], ref, verdict, nil
 	}
 	blocks := make([]string, len(live))
 	for i, a := range live {
@@ -89,19 +90,19 @@ func stopTarget(plan LaunchPlan, workspace string, agents []model.IssueAgent, se
 			blocks[i] += " (" + a.Teammate + ")"
 		}
 	}
-	return model.IssueAgent{}, ref, refuse(ref, fmt.Sprintf("it has %d agents here: %s; stop one with `tern-kata stop <block>`", len(live), strings.Join(blocks, ", ")))
+	return model.IssueAgent{}, ref, verdict, refuse(ref, fmt.Sprintf("it has %d agents here: %s; stop one with `tern-kata stop <block>`", len(live), strings.Join(blocks, ", ")))
 }
 
 // runStop is `stop`: it finds the agent, sends the StopAgent the Agent card's X sends and, with --hand-off, the HandOffAgent that
 // follows it there. agents are every entry of agents.json with its state. Nothing is sent before a refusal.
 func runStop(plan LaunchPlan, workspace string, agents []model.IssueAgent, send func(model.Cmd) model.Msg, out io.Writer) error {
-	agent, ref, err := stopTarget(plan, workspace, agents, send)
+	agent, ref, verdict, err := stopTarget(plan, workspace, agents, send)
 	if err != nil {
 		return err
 	}
 	// The Gateway holds the hand-off for another daemon's agent for a Pane of that daemon to write; a stop that asked for none must
 	// leave nothing held, or that Pane writes a hand-off the caller never wanted.
-	hold := plan.HandOff && agent.OnOtherDaemon(plan.DaemonUID)
+	hold := plan.HandOff && verdict.other(agent.AgentEntry)
 	stopped, ok := send(model.StopAgent{Block: agent.Block, HoldHandOff: hold}).(model.AgentStopped)
 	label := model.AgentLabel(agent.AgentEntry)
 	switch {

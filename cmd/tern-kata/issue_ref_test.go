@@ -90,7 +90,7 @@ func TestShortIdTheDaemonSaysNamesNoIssueIsRefusedByEveryVerb(t *testing.T) {
 	team, _, _, _ := teamFixture()
 	other := team
 	other.ParentUID, other.ParentRef = "uid-other-aa11", "other#aa11"
-	if _, found, err := teamOnRef([]model.Team{other}, "aa11", "d1", ws, notFound); err == nil || found || !strings.Contains(err.Error(), want) {
+	if _, _, found, err := teamOnRef([]model.Team{other}, "aa11", reaches("d1"), ws, notFound); err == nil || found || !strings.Contains(err.Error(), want) {
 		t.Errorf("team: %v, %v", found, err)
 	}
 }

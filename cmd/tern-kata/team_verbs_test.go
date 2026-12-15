@@ -117,7 +117,7 @@ func (f *teamVerbFake) send(cmd model.Cmd) model.Msg {
 	case model.SwitchDaemon:
 		return model.DaemonSwitched{}
 	case model.LoadAgentTarget:
-		return model.AgentTarget{Issue: f.issue, HostID: "00aa00aa"}
+		return model.AgentTarget{Issue: f.issue, HostID: "00aa00aa", DaemonUID: f.daemonUID}
 	case model.LoadAuthCapabilities:
 		return model.AuthCapabilitiesLoaded{}
 	case model.LoadTeamKids:

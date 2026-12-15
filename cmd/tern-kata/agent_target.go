@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -76,57 +77,99 @@ func bareIssueRef(ref string) bool {
 	return ref != "" && !strings.ContainsAny(ref, "#/")
 }
 
+// issueRef is what an Issue ref names among the entries a verb could act on, and whose the matched entries are: the verdict the
+// verbs' daemon guards read (stop's hold of a hand-off, message's and team's refusal of another daemon's agent or team).
+type issueRef struct {
+	names func(model.AgentEntry) bool
+	// reached is the uid of the daemon this command reaches (D0), "" when unknown; nil is unknown.
+	reached func() string
+	// mine says every matched entry is D0's: the verdict when no daemon could be asked and the folder's Binding named the Issue.
+	mine bool
+}
+
+// daemon is D0's uid, "" when unknown.
+func (r issueRef) daemon() string {
+	if r.reached == nil {
+		return ""
+	}
+	return r.reached()
+}
+
+// other says a matched entry runs on another daemon than D0 does. An entry tagged with a daemon while D0's uid is unknown counts as
+// another's (model.OtherDaemon).
+func (r issueRef) other(e model.AgentEntry) bool {
+	return !r.mine && e.OnOtherDaemon(r.daemon())
+}
+
+// refusal is why a matched entry of another daemon is not reached, as the daemon named name: another daemon, or, when D0 did not say
+// which it is, not knowing yet. daemon is `--daemon`'s value.
+func (r issueRef) refusal(daemon, name string) string {
+	if !r.mine && r.daemon() == "" {
+		return fmt.Sprintf("cannot tell which daemon %s is: it did not answer; try again", cmp.Or(daemon, "this one"))
+	}
+	return model.OtherDaemonRefusal(name)
+}
+
+// reachedUID is D0's uid, known from the read that answered the ref.
+func reachedUID(uid string) func() string { return func() string { return uid } }
+
 // issueMatcher is the one reading of an Issue ref every verb that takes one for the agents or teams on it uses (stop, agents,
-// message, team read, pause and resume): the predicate that says an entry is on the Issue ref names. start, team start and
-// worktree remove read the Issue the same way, through loadAgentTarget. daemonUID is the daemon the command reaches (D0); an entry
-// is D0's when it carries that uid or none. entries are every entry the verb could match.
+// message, team read, pause and resume): the predicate that says an entry is on the Issue ref names, and whose the match is.
+// start, team start and worktree remove read the Issue the same way, through loadAgentTarget. D0 is the daemon the command reaches;
+// its uid comes from the same connection as the read of a short id, else from reached, which connects only when a verb asks.
+// An entry is D0's when it carries that uid or none. entries are every entry the verb could match.
 //
 //   - A ref that names its Project (<project>#<short id>, <project>/<short id>), an Issue's uid, or an address or block, matches the
-//     entry's own fields (AgentEntry.OnIssue) on every daemon, with no read.
+//     entry's own fields (AgentEntry.OnIssue) on every daemon, with no read; D0 is asked of reached.
 //   - A short id alone is read on D0 as `start` reads it:
 //     found: D0's entries match by the Issue's uid, entries of other daemons (whose uids differ) by its qualified ref;
-//     no such Issue: entries of other daemons match by the Binding's Project (<project>#<short id>), D0's none, and the daemon's
-//     words are the refusal when nothing matched;
-//     unreachable: every entry matches by the Binding's Project;
+//     no such Issue (a Project the daemon lacks included): entries of other daemons match by the Binding's Project
+//     (<project>#<short id>), D0's none, and the daemon's words are the refusal when nothing matched;
+//     unreachable: no daemon can be asked, so the folder names it: every entry matches by the Binding's Project and is D0's;
 //     any other failure is the refusal, as for `start`.
 //   - With no Binding (an unbound folder) and the short id not resolvable on D0, entries match by the short part of their ref:
 //     one Project among them is accepted, several are refused naming them and asking for <project>#<short id>.
-func issueMatcher(workspace, ref, daemonUID string, entries []model.AgentEntry, send func(model.Cmd) model.Msg) (func(model.AgentEntry) bool, error) {
+func issueMatcher(workspace, ref string, reached func() string, entries []model.AgentEntry, send func(model.Cmd) model.Msg) (issueRef, error) {
 	if !bareIssueRef(ref) || model.IsIssueUID(ref) {
-		return func(e model.AgentEntry) bool { return e.OnIssue(ref) }, nil
+		return issueRef{names: func(e model.AgentEntry) bool { return e.OnIssue(ref) }, reached: reached}, nil
 	}
 	read, err := askAgentTarget(workspace, ref, send)
 	if err != nil {
-		return nil, err
+		return issueRef{}, err
 	}
 	switch {
 	case read.NotFound || read.Unreachable:
 		binding, err := folderProject(workspace)
 		if err != nil {
-			return nil, err
+			return issueRef{}, err
 		}
+		d0 := reachedUID(read.DaemonUID)
 		if binding == "" {
-			return unboundMatcher(ref, entries)
+			names, err := unboundMatcher(ref, entries)
+			return issueRef{names: names, reached: d0}, err
 		}
 		qualified := binding + "#" + ref
 		if read.Unreachable {
-			return func(e model.AgentEntry) bool { return e.IssueRef == qualified }, nil
+			return issueRef{names: func(e model.AgentEntry) bool { return e.IssueRef == qualified }, mine: true}, nil
 		}
-		match := func(e model.AgentEntry) bool { return e.OnOtherDaemon(daemonUID) && e.IssueRef == qualified }
-		if !slices.ContainsFunc(entries, match) {
-			return nil, issueNotFoundError{read.Err}
+		found := issueRef{reached: d0}
+		found.names = func(e model.AgentEntry) bool { return found.other(e) && e.IssueRef == qualified }
+		if !slices.ContainsFunc(entries, found.names) {
+			return issueRef{}, issueNotFoundError{read.Err}
 		}
-		return match, nil
+		return found, nil
 	case read.Err != nil:
-		return nil, read.Err
+		return issueRef{}, read.Err
 	}
 	uid, qualified := read.Issue.UID, read.Issue.QualifiedID
-	return func(e model.AgentEntry) bool {
-		if e.OnOtherDaemon(daemonUID) {
+	found := issueRef{reached: reachedUID(read.DaemonUID)}
+	found.names = func(e model.AgentEntry) bool {
+		if found.other(e) {
 			return qualified != "" && e.IssueRef == qualified
 		}
 		return e.IssueUID == uid
-	}, nil
+	}
+	return found, nil
 }
 
 // folderProject is the Project the workspace's .kata.toml binds it to, "" for a folder with none. A .kata.toml that cannot be read is
@@ -164,13 +207,13 @@ func issueProject(issueRef string) string {
 	return project
 }
 
-// onIssueRef is agents cut to the ones on the Issue ref names (issueMatcher).
-func onIssueRef(workspace string, agents []model.IssueAgent, ref, daemonUID string, send func(model.Cmd) model.Msg) ([]model.IssueAgent, error) {
-	match, err := issueMatcher(workspace, ref, daemonUID, agentEntries(agents), send)
+// onIssueRef is agents cut to the ones on the Issue ref names (issueMatcher), with the verdict on whose they are.
+func onIssueRef(workspace string, agents []model.IssueAgent, ref string, reached func() string, send func(model.Cmd) model.Msg) ([]model.IssueAgent, issueRef, error) {
+	match, err := issueMatcher(workspace, ref, reached, agentEntries(agents), send)
 	if err != nil {
-		return nil, err
+		return nil, issueRef{}, err
 	}
-	return slices.DeleteFunc(slices.Clone(agents), func(a model.IssueAgent) bool { return !match(a.AgentEntry) }), nil
+	return slices.DeleteFunc(slices.Clone(agents), func(a model.IssueAgent) bool { return !match.names(a.AgentEntry) }), match, nil
 }
 
 func agentEntries(agents []model.IssueAgent) []model.AgentEntry {

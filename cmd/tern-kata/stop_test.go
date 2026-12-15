@@ -116,6 +116,9 @@ func (f *stopFake) sentOf(name string) (found []model.Cmd) {
 	return found
 }
 
+// reaches is a command's ReachedDaemon for a daemon that answers uid.
+func reaches(uid string) func() string { return func() string { return uid } }
+
 func runStopFake(t *testing.T, f *stopFake, env map[string]string, args ...string) (string, error) {
 	t.Helper()
 	return runStopFakeIn(t, "/w", f, env, args...)
@@ -125,7 +128,7 @@ func runStopFakeIn(t *testing.T, workspace string, f *stopFake, env map[string]s
 	t.Helper()
 	var out bytes.Buffer
 	plan := stopPlan(t, env, args...)
-	plan.DaemonUID = "d1"
+	plan.ReachedDaemon = reaches("d1")
 	err := runStop(plan, workspace, f.hostAgents, f.send, &out)
 	return out.String(), err
 }

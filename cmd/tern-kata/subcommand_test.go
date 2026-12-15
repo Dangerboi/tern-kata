@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
@@ -29,6 +30,8 @@ type subcommandFixture struct {
 	repo, uid string
 	projectID int64
 	locate    data.Locator
+	// instanceReads counts the daemon's instance reads, which is how a command asks which daemon it reached.
+	instanceReads *atomic.Int32
 }
 
 func newSubcommandFixture(t *testing.T) subcommandFixture {
@@ -58,12 +61,18 @@ func newFixtureWithDocbank(t *testing.T, docbank kata.DocbankConfig) subcommandF
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = service.Close() })
-	server := newPingServer(t, service.Handler())
+	instanceReads := new(atomic.Int32)
+	server := newPingServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/instance" {
+			instanceReads.Add(1)
+		}
+		service.Handler().ServeHTTP(w, r)
+	}))
 	c, err := client.New(server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := subcommandFixture{repo: t.TempDir(), locate: func(context.Context, string) (data.Target, error) { return data.Target{Client: c}, nil }}
+	f := subcommandFixture{instanceReads: instanceReads, repo: t.TempDir(), locate: func(context.Context, string) (data.Target, error) { return data.Target{Client: c}, nil }}
 	for _, args := range [][]string{{"init", "-q"}, {"commit", "-q", "--allow-empty", "-m", "init"}} {
 		if out, err := exec.Command("git", append([]string{"-C", f.repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -165,5 +174,28 @@ func TestMigrateAttachmentsRefusesPlainlyWithoutDocbank(t *testing.T) {
 	out, err := f.runPlan(t, "migrate-attachments")
 	if !errors.As(err, new(subcommandError)) || out != "" || err.Error() != model.DocbankOffMessage {
 		t.Fatalf("stdout %q, err %v", out, err)
+	}
+}
+
+// `agents` asks the daemon which one it is only when a short id needs it, and then the read of that id carries the answer: a list with
+// no ref, a qualified ref or a uid makes no identity read at all, and a short id makes the one its read makes.
+func TestAgentsAsksWhichDaemonItReachedOnlyForAShortId(t *testing.T) {
+	f := newSubcommandFixture(t)
+	gateway := data.NewGateway(f.locate).WithHost(testHost)
+	target := send(t, gateway, model.LoadAgentTarget{Workspace: f.repo, Ref: f.uid}).(model.AgentTarget)
+	gateway.Close()
+	if target.Err != nil {
+		t.Fatal(target.Err)
+	}
+	_, short, _ := strings.Cut(target.Issue.QualifiedID, "#")
+	for ref, wantReads := range map[string]int32{"": 0, target.Issue.QualifiedID: 0, f.uid: 0, short: 1} {
+		before := f.instanceReads.Load()
+		plan := LaunchPlan{Subcommand: "agents", TargetRef: ref, Actor: "tester"}
+		if err := runSubcommand(context.Background(), plan, data.NewGateway(f.locate).WithHost(testHost), &bytes.Buffer{}); err != nil && !strings.Contains(err.Error(), "agents on other hosts") {
+			t.Fatalf("agents %q: %v", ref, err)
+		}
+		if got := f.instanceReads.Load() - before; got != wantReads {
+			t.Errorf("agents %q: %d instance reads, want %d", ref, got, wantReads)
+		}
 	}
 }

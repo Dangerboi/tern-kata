@@ -163,13 +163,13 @@ func TestTeamRefusesATeamOfAnotherDaemon(t *testing.T) {
 	}
 	send := func(cmd model.Cmd) model.Msg {
 		if _, read := cmd.(model.LoadAgentTarget); read {
-			return model.AgentTarget{Issue: model.Issue{UID: "uid-away-aa11", QualifiedID: "demo#aa11"}}
+			return model.AgentTarget{Issue: model.Issue{UID: "uid-away-aa11", QualifiedID: "demo#aa11"}, DaemonUID: "uid-away"}
 		}
 		t.Errorf("sent %T for a team of another daemon", cmd)
 		return nil
 	}
 	var out bytes.Buffer
-	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11", DaemonUID: "uid-away"}, "/w", files, teamNow, send, &out)
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: "aa11"}, "/w", files, teamNow, send, &out)
 	if err == nil || !strings.Contains(err.Error(), "it runs on daemon home; use --daemon home") || out.Len() != 0 {
 		t.Fatalf("err %v, output %q, want the refusal", err, out.String())
 	}
@@ -193,12 +193,16 @@ func TestTeamByShortIdChoosesTheBoundProjectsTeamAmongSeveral(t *testing.T) {
 
 // A team of another daemon with the workspace Issue's short id does not shadow this daemon's team of that short id.
 func TestTeamByShortIdIsMatchedPerDaemon(t *testing.T) {
+	// the daemon the read reached answers with the Issue's uid, which is the uid of this daemon's team only
+	up := func(cmd model.Cmd) model.Msg {
+		return model.AgentTarget{Issue: model.Issue{UID: "uid-aa11", QualifiedID: "demo#aa11"}, DaemonUID: "uid-here"}
+	}
 	team, _, _, _ := teamFixture()
 	away := team
 	away.ParentUID, away.ParentRef, away.DaemonUID = "uid-away-aa11", "demo#aa11", "uid-away"
 	team.DaemonUID = "uid-here"
 	for _, teams := range [][]model.Team{{away, team}, {team, away}} {
-		got, found, err := teamOnRef(teams, "aa11", "uid-here", boundWorkspace(t, "demo"), downSender().send)
+		got, _, found, err := teamOnRef(teams, "aa11", reaches("uid-here"), boundWorkspace(t, "demo"), up)
 		if err != nil || !found || got.ParentUID != "uid-aa11" {
 			t.Errorf("order %s first: %+v, %v, %v, want this daemon's team", teams[0].ParentUID, got.ParentUID, found, err)
 		}

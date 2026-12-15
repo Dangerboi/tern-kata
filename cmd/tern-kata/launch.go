@@ -17,9 +17,10 @@ const gitUserNameKey = "git config user.name"
 
 type LaunchPlan struct {
 	IssueRef string
-	// DaemonUID is the instance uid of the daemon `agents`, `message` and `team` reach, which the subcommand reads before it runs;
-	// "" when unknown, which counts as every agent's and team's daemon.
-	DaemonUID string
+	// ReachedDaemon asks the instance uid of the daemon `stop`, `message` and `team` reach, for the refs and targets that no read of
+	// the Issue answers (a short id's read carries it); "" is unknown, which counts as every agent's and team's daemon. It connects
+	// once, when first asked.
+	ReachedDaemon func() string
 	// Daemon is `--daemon NAME` of `message` and `team`: the catalog daemon they reach instead of the default one.
 	Daemon string
 	// Pending is what agents.json keeps for daemons, which `agents` lists per daemon.

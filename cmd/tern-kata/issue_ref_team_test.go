@@ -31,7 +31,7 @@ func TestTeamByShortIdWithTheDaemonUpActsOnTheBoundIssuesTeamOnly(t *testing.T) 
 		}
 	}
 	// both: the bound Issue's team is found whatever the Binding's name
-	if got, found, err := teamOnRef([]model.Team{other, team}, "aa11", "d1", boundWorkspace(t, "renamed"), up); err != nil || !found || got.ParentUID != "uid-aa11" {
+	if got, _, found, err := teamOnRef([]model.Team{other, team}, "aa11", reaches("d1"), boundWorkspace(t, "renamed"), up); err != nil || !found || got.ParentUID != "uid-aa11" {
 		t.Errorf("both teams, renamed Binding: %+v, %v, %v", got.ParentUID, found, err)
 	}
 }
@@ -45,8 +45,8 @@ func TestQualifiedRefsAndUidsSkipTheIssueRead(t *testing.T) {
 	}
 	entries := []model.AgentEntry{{IssueUID: "01HZZZZZZZZZZZZZZZZZZZZZZZ", IssueRef: "other#aa11"}}
 	for _, ref := range []string{"other#aa11", "other/aa11", "01HZZZZZZZZZZZZZZZZZZZZZZZ"} {
-		match, err := issueMatcher(brokenWorkspace(t), ref, "d1", entries, send)
-		if err != nil || !match(entries[0]) {
+		match, err := issueMatcher(brokenWorkspace(t), ref, reaches("d1"), entries, send)
+		if err != nil || !match.names(entries[0]) {
 			t.Errorf("%s: %v", ref, err)
 		}
 	}
