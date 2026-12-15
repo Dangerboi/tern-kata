@@ -229,10 +229,10 @@ func init() {
 	local((*Gateway).runJobNow)
 	local((*Gateway).resumeJob)
 	local(func(g *Gateway, ctx context.Context, cmd model.ResumeLocalRun) model.Msg {
-		return g.moveRun(ctx, worker.OpResume, cmd.UID)
+		return g.moveRun(ctx, worker.OpResume, cmd.UID, cmd.Toast)
 	})
 	local(func(g *Gateway, ctx context.Context, cmd model.AbandonLocalRun) model.Msg {
-		return g.moveRun(ctx, worker.OpAbandon, cmd.UID)
+		return g.moveRun(ctx, worker.OpAbandon, cmd.UID, cmd.Toast)
 	})
 	local((*Gateway).openRunSession)
 

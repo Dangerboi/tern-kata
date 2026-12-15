@@ -236,34 +236,19 @@ ctl --file "$tmp/waiting.ctl"
 expect_toast "No agent is waiting for you."
 ctl state >"$tmp/waiting-after.json"
 jq -e --slurpfile before "$tmp/waiting-before.json" '.tabs[0].panes == $before[0].tabs[0].panes and .focused.id == $before[0].focused.id' "$tmp/waiting-after.json" >/dev/null
-# The palette command that places the worker widget keeps the bar's other widgets first and in place, and a second run adds nothing.
-ctl widgets set clock
-printf 'palette "Add worker widget"\nkey Enter\n' >"$tmp/widgets.ctl"
-ctl --file "$tmp/widgets.ctl"
-expect_toast "Added the tern-kata worker widget to the widget bar."
-ctl state | jq -e '.widgets.ids == ["clock", "tern-kata/worker"]' >/dev/null
-ctl --file "$tmp/widgets.ctl"
-expect_toast "already in the widget bar"
-ctl state | jq -e '.widgets.ids == ["clock", "tern-kata/worker"]' >/dev/null
-# Placed on its own, the widget draws nothing while no worker runs, and Tern reports no failure for the plugin: its
-# registration (the icon included) and the commands raised nothing.
-ctl widgets set tern-kata/worker
-ctl state | jq -e '.widgets.ids == ["tern-kata/worker"]' >/dev/null
+# Nothing registers a host widget any more (the worker widget is a window mount): Tern reports no failure for the plugin, and the
+# plugin's registrations and commands raised nothing.
 [[ $(tern plugin list --json | jq '[.problems[] | select(tostring | contains("tern-kata"))] | length') == 0 ]]
 ! grep -qE 'could not register (the worker )?widget|hook="command add-widgets"' "$tmp/tern.log" || die "tern-kata widget registration failed"
-# The host half draws the worker widget: with a worker running (the host half starts one within a poll of worker.toml
-# appearing), the bar shows it with a tooltip naming the session host's worker, and it goes again when the worker stops and
-# nothing starts another. This fails if the host half stopped rendering it.
-# The widgets whose tooltip holds every fragment given.
-worker_widgets() { ctl tree '#widgetbar .wg' | jq '[.nodes[] | (.title // "") as $t | select($ARGS.positional | all(. as $f | $t | contains($f)))] | length' --args "$@"; }
-worker_widget_shown() { [[ $(worker_widgets 'on the session host') == 1 ]]; }
-worker_widget_gone() { [[ $(worker_widgets 'on the session host') == 0 ]]; }
-mkdir -p "$XDG_CONFIG_HOME/tern-kata"
-printf 'executor = "plugin-smoke"\nactor = "smoke"\n[[projects]]\nname = "smoke"\n[checkouts]\nrepo = "%s"\n[profiles.default]\ncommand = "omp"\n' "$tmp/workspace" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
-wait_for worker_widget_shown
-[[ $(worker_widgets 'Worker on the session host' ', plugin-smoke') == 1 ]] || die "worker widget tooltip lacks the session host or executor plugin-smoke: $(ctl tree '#widgetbar .wg' | jq -c '[.nodes[].title]')"
-# The mounted worker widget (a window mount, drawn by ui-worker.luau from the host half's state push): off until Toggle worker
-# widget turns it on, then it reads "idle" for the smoke worker, and the choice is kept in tern.kv.
+# The worker the host half starts within a poll of worker.toml appearing. Its profile `hang` stands in for an agent that hangs until
+# it is resumed: two jobs on it make the held runs the card section below settles. Its checkout is a plain folder.
+mkdir -p "$XDG_CONFIG_HOME/tern-kata" "$tmp/hold-checkout"
+printf 'executor = "plugin-smoke"\nactor = "smoke"\n[[projects]]\nname = "smoke"\n[checkouts]\nrepo = "%s"\nhold = "%s"\n[profiles.default]\ncommand = "omp"\n[profiles.hang]\ncommand = "%s"\nargs = ["--stub-hang-first", "--stub-text", "resumed ok"]\n' "$tmp/workspace" "$tmp/hold-checkout" "$tmp/app/omp" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
+worker_up() { "$tmp/app/tern-kata" worker status >/dev/null 2>&1; }
+worker_down() { ! worker_up; }
+wait_for worker_up
+# The worker widget (a window mount, drawn by ui-worker.luau from the host half's state push, and the only worker widget): off until
+# Toggle worker widget turns it on, then it reads "idle" for the smoke worker, and the choice is kept in tern.kv.
 worker_mount="#widgetbar .plugin-mount[data-plugin='tern-kata'][data-ui='worker']"
 mount_count() { ctl tree "$worker_mount" | jq '.count'; }
 mount_text() { ctl tree "$worker_mount .wk-text" | jq -r '.nodes[0].text // ""'; }
@@ -274,11 +259,16 @@ card_rows() { ctl tree "$worker_mount .wk-run" | jq '.count'; }
 card_open() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 1 ]]; }
 card_closed() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 0 ]]; }
 card_text() { ctl tree "$worker_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
+# A folder change is a host event, which is what makes the host half (and the stand-in) send: each call changes folder.
+push_dirs=("$tmp/odd" "$tmp/workspace")
+push_turn=0
+push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_turn)); }
 mount_gone || die "the worker mount showed before it was turned on"
 printf 'palette "Toggle worker widget"\nkey Enter\n' >"$tmp/toggle-worker.ctl"
 ctl --file "$tmp/toggle-worker.ctl"
 expect_toast "The worker widget shows in the widget bar"
-wait_for mount_reads idle
+mount_idle_now() { push_state; mount_reads idle; }
+wait_for -i 4 mount_idle_now
 grep -q '"mounts.worker": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the worker widget toggle is not kept in tern.kv"
 # A click opens the card above the widget: no held run, the worker's executor and its slots in the footer. A press outside closes
 # it, and so does Escape while focus is in the card (a click in headless Tern does not move focus into a button, so the card is
@@ -300,24 +290,40 @@ wait_for card_closed
 held_at=$(( $(date +%s) - 7300 ))
 jq -n --argjson at "$held_at" '{v: 1, worker: {executor: "plugin-smoke", pid: 4242, running: 1, capacity: 3, inUse: 1, heldMore: 2, held: [
   {uid: "01H5MK0000000000000000R001", job: "review", ref: "smoke#a1b2", title: "Review open pull requests", reason: "agent_quota: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent", resumable: true, abandonable: false, heldAt: $at},
-  {uid: "01H5MK0000000000000000R002", job: "triage", ref: "smoke#c3d4", title: "Triage incoming reports", reason: "interrupted", resumable: false, abandonable: true, heldAt: $at}]}}' >"$tmp/state-push.json"
-# A folder change is a host event, which is what makes the host half (and the stand-in) send: each call changes folder.
-push_dirs=("$tmp/odd" "$tmp/workspace")
-push_turn=0
-push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_turn)); }
+  {uid: "01H5MK0000000000000000R002", job: "triage", ref: "smoke#c3d4", title: "Triage incoming reports", reason: "interrupted", resumable: false, abandonable: true, heldAt: $at},
+  {uid: "01H5MK0000000000000000R003", job: "digest", ref: "smoke#e5f6", title: "Send the weekly digest", reason: "launch_unproven", resumable: false, abandonable: false, heldAt: $at}]}}' >"$tmp/state-push.json"
 push_state
-wait_for mount_reads "4 held"
+wait_for mount_reads "5 held"
 ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
-[[ $(card_rows) == 2 ]] || die "held rows: $(card_rows)"
-[[ $(card_text .wk-chip) == 'smoke#a1b2|smoke#c3d4' ]] || die "chips: $(card_text .wk-chip)"
-[[ $(card_text .wk-title) == 'Review open pull requests|Triage incoming reports' ]] || die "titles: $(card_text .wk-title)"
-[[ $(card_text .wk-by) == 'review · 2h|triage · 2h' ]] || die "bylines: $(card_text .wk-by)"
-[[ $(card_text .wk-why) == 'Quota reached: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent|Interrupted' ]] || die "reasons: $(card_text .wk-why)"
+[[ $(card_rows) == 3 ]] || die "held rows: $(card_rows)"
+[[ $(card_text .wk-chip) == 'smoke#a1b2|smoke#c3d4|smoke#e5f6' ]] || die "chips: $(card_text .wk-chip)"
+[[ $(card_text .wk-title) == 'Review open pull requests|Triage incoming reports|Send the weekly digest' ]] || die "titles: $(card_text .wk-title)"
+[[ $(card_text .wk-byt) == 'review · 2h|triage · 2h|digest · 2h' ]] || die "bylines: $(card_text .wk-byt)"
+[[ $(card_text .wk-why) == 'Quota reached: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent|Interrupted|Launch not confirmed' ]] || die "reasons: $(card_text .wk-why)"
 [[ $(card_text .wk-more) == 'and 2 more held' ]] || die "more: $(card_text .wk-more)"
 [[ $(card_text .wk-foot-activity) == '1 running · 1 of 3 slots' ]] || die "footer: $(card_text .wk-foot-activity)"
-[[ $(ctl tree "$worker_mount button:not(.wk):not(.wk-close)" | jq '.count') == 0 ]] || die "the card offers a button other than close"
+# A run the worker would resume has Resume, one it would only abandon has Abandon (outlined in the error colour), and one it would take
+# neither verb for has no button; Open Jobs page is the card's own.
+[[ $(card_text .wk-act) == 'Resume|Abandon' ]] || die "run buttons: $(card_text .wk-act)"
+[[ $(ctl tree "$worker_mount .wk-act.abandon" | jq '.count') == 1 ]] || die "Abandon is not marked as the destructive button"
+[[ $(card_text .wk-jobs) == 'Open Jobs page' ]] || die "foot button: $(card_text .wk-jobs)"
+[[ $(ctl tree "$worker_mount button:not(.wk):not(.wk-close):not(.wk-act):not(.wk-jobs)" | jq '.count') == 0 ]] || die "the card offers a button it should not"
+# ↑ and ↓ move between the runs and stop at the ends; Enter would press the selected run's button.
+# A run's Issue is titled with the run's start time after " — ": it is left off.
+selected_title() { ctl tree "$worker_mount .wk-run.sel .wk-title" | jq -r '.nodes[0].text // "" | sub(" — .*$"; "")'; }
+card_titles() { card_text .wk-title | sed 's/ — [^|]*//g'; }
+selected_is() { [[ $(selected_title) == "$1" ]]; }
+selected_is 'Review open pull requests' || die "first selected: $(selected_title)"
+ctl key Down
+wait_for selected_is 'Triage incoming reports'
+ctl key Down
+wait_for selected_is 'Send the weekly digest'
+ctl key Down
+selected_is 'Send the weekly digest' || die "Down at the last run moved to: $(selected_title)"
+ctl key Up
+wait_for selected_is 'Triage incoming reports'
 ctl key Escape
 wait_for card_closed
 # A snapshot without a worker takes the widget away.
@@ -325,11 +331,93 @@ printf '{"v":1}' >"$tmp/state-push.json"
 push_state
 wait_for mount_gone
 rm -f "$tmp/state-push.json"
+# Held runs of the real worker, settled from the card. Two jobs on the `hang` profile each have a run in flight when the worker is
+# killed; the one the host half starts again holds both as interrupted. The second run's omp session file is removed, so the worker
+# could only abandon it: its card row has Abandon, and the first has Resume.
+hold_job() { # name
+  cat >"$tmp/hold-job.json" <<JSON
+{"name":"Smoke hold job $1","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},
+ "action":{"kind":"execute","prompt":"say done"},"checkout_key":"hold","options":{"profile":"hang"},
+ "issue":{"kind":"per-run","title":"Held $1"},"overlap":"forbid","catchup":"skip","grace_seconds":60}}
+JSON
+  kata --workspace "$tmp/workspace" cron job create --file "$tmp/hold-job.json" --json | jq -r '.job.uid'
+}
+hold_job_a=$(hold_job A)
+hold_job_b=$(hold_job B)
+wait_for -i 4 mount_idle_now
+hold_run=
+hold_run_started() { hold_run=$("$tmp/app/tern-kata" run "$1" 2>/dev/null | awk '{print $2}') || true; [[ -n $hold_run ]]; }
+hold_journal_started() { jq -e '.phase == "started"' "$XDG_STATE_HOME/tern-kata/runs/$1/run.json" >/dev/null 2>&1; }
+wait_for hold_run_started "$hold_job_a"
+run_a=$hold_run
+wait_for hold_journal_started "$run_a"
+wait_for hold_run_started "$hold_job_b"
+run_b=$hold_run
+wait_for hold_journal_started "$run_b"
+kill -9 "$(cat "$XDG_STATE_HOME/tern-kata/worker.lock")"
+pkill -9 -f -- "$tmp/app/omp .*--stub-hang-first" || true
+find "$XDG_STATE_HOME/tern-kata/runs/$run_b" -name '*_*.jsonl' -delete
+held_as_expected() {
+  "$tmp/app/tern-kata" worker status --json 2>/dev/null | jq -e --arg a "$run_a" --arg b "$run_b" \
+    '[.Runs[] | select((.UID == $a and .Held and .Resumable) or (.UID == $b and .Held and (.Resumable | not) and .Abandonable))] | length == 2' >/dev/null
+}
+wait_for held_as_expected
+mount_two_held() { push_state; mount_reads "2 held"; }
+wait_for -i 4 mount_two_held
+# The panes are in the bound workspace for the Panes the buttons start, and no kata Pane is open.
+run_in_shell "cd $tmp/workspace"
+wait_for focused_cwd_is "$tmp/workspace"
+expect_panes 1
+ctl a11y focus .wk
+ctl a11y click .wk
+wait_for card_open
+[[ $(card_rows) == 2 ]] || die "held rows: $(card_rows)"
+[[ $(card_titles) == 'Held A|Held B' || $(card_titles) == 'Held B|Held A' ]] || die "titles: $(card_text .wk-title)"
+if [[ $(card_titles) == 'Held A|Held B' ]]; then [[ $(card_text .wk-act) == 'Resume|Abandon' ]]; else [[ $(card_text .wk-act) == 'Abandon|Resume' ]]; fi || die "run buttons: $(card_text .wk-act) for $(card_text .wk-title)"
+# Enter presses the selected run's button: move to the run with Resume, and press it with no kata Pane open: the plugin starts one,
+# the Pane runs the worker's resume and says so, and the run leaves the card.
+selected_is "Held A" || { ctl key Down; wait_for selected_is "Held A"; }
+ctl key Enter
+wait_for card_closed
+expect_panes 2
+# The button focused the kata Pane; the folder changes below are for the shell on its left.
+ctl focus left
+wait_for tree_has "Resuming the run"
+a_resumed() { "$tmp/app/tern-kata" worker status --json 2>/dev/null | jq -e --arg a "$run_a" '.Runs[] | select(.UID == $a and (.Held | not))' >/dev/null; }
+wait_for a_resumed
+mount_one_held() { push_state; mount_reads "1 held"; }
+wait_for -i 4 mount_one_held
+# Abandon, by a click, through the Pane that is open now: its answer shows, and the run leaves the card.
+ctl a11y focus .wk
+ctl a11y click .wk
+wait_for card_open
+[[ $(card_rows) == 1 && $(card_titles) == 'Held B' && $(card_text .wk-act) == Abandon ]] || die "the card after the resume: $(card_rows) rows, $(card_text .wk-title), $(card_text .wk-act)"
+ctl click .wk-act.abandon
+wait_for card_closed
+ctl focus left
+wait_for tree_has "Abandoned the run."
+b_abandoned() { "$tmp/app/tern-kata" worker status --json 2>/dev/null | jq -e --arg b "$run_b" '.Runs[] | select(.UID == $b and .State == "cancelled")' >/dev/null; }
+wait_for b_abandoned
+mount_no_runs_held() { push_state; [[ $(mount_text) != *held* ]]; }
+wait_for -i 4 mount_no_runs_held
+expect_panes 2
+# Open Jobs page shows the Jobs Page of the kata Pane.
+ctl a11y focus .wk
+ctl a11y click .wk
+wait_for card_open
+ctl click .wk-jobs
+wait_for card_closed
+jobs_page_shows_the_jobs() { ctl tree "[data-id^='main.columns.list.jobs.']" | jq -e '.ok and .count >= 2' >/dev/null; }
+wait_for jobs_page_shows_the_jobs
+ctl key q
+expect_panes 1
+run_in_shell "cd $tmp/workspace"
+wait_for focused_cwd_is "$tmp/workspace"
 # The real state comes back with the next host event after the real worker changes; stop and start the smoke worker: the widget is
 # gone while no worker runs, and back when one starts.
 : >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
 "$tmp/app/tern-kata" worker stop >/dev/null
-wait_for worker_widget_gone
+wait_for worker_down
 push_state
 wait_for mount_gone
 rm -f "$XDG_CONFIG_HOME/tern-kata/worker.manual"
@@ -348,14 +436,34 @@ wait_for -i 4 reload_filled
 ctl --file "$tmp/toggle-worker.ctl"
 expect_toast "The worker widget is off."
 wait_for mount_gone
+# The host-drawn worker widget this plugin once offered is gone from the bar's widgets setting, and the mount is turned on in its place,
+# once: the setting holds the old id (and the dead waiting one, which stays), the window's record of having looked is cleared, and the
+# plugin is loaded again.
+ctl widgets set clock tern-kata/worker tern-kata/waiting
+jq 'del(.["mounts.worker.migrated"])' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
+mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
+ctl plugins fixtures
+bar_migrated() { [[ $(ctl state | jq -c '.widgets.ids') == '["clock","tern-kata/waiting"]' ]]; }
+wait_for bar_migrated
+wait_for -i 4 mount_idle_now
+grep -q '"mounts.worker": true' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "the migration did not turn the worker widget on"
+# It looked once: an id put back later stays, and a mount the user turned off stays off.
+ctl widgets set clock tern-kata/worker
+ctl plugins fixtures
+wait_for -i 4 mount_idle_now
+[[ $(ctl state | jq -c '.widgets.ids') == '["clock","tern-kata/worker"]' ]] || die "the migration ran twice: $(ctl state | jq -c '.widgets.ids')"
+ctl widgets set
+wait_for no_toast_up
+ctl --file "$tmp/toggle-worker.ctl"
+expect_toast "The worker widget is off."
+wait_for mount_gone
 # push_state moved the shell between two folders, and the later sections open Panes in the focused Pane's folder: put it back in
 # the bound workspace whichever folder the last push left it in.
 run_in_shell "cd $tmp/workspace"
 wait_for focused_cwd_is "$tmp/workspace"
 : >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
 "$tmp/app/tern-kata" worker stop >/dev/null
-wait_for worker_widget_gone
-ctl widgets set
+wait_for worker_down
 # The Kata sidebar (a window mount in Tern's sidebar, drawn by ui-sidebar.luau from the host half's snapshot of each pane folder's
 # Binding and ready Issues): it shows only with side tabs, lists the ready Issues of the focused folder's Project, follows the
 # focus to another folder, says "No Project here" for an unbound one, opens an Issue in the Pane on a click, and drops an Issue that
@@ -392,7 +500,8 @@ wait_for sb_reads .sb-count 1
 # The bound workspace: the Project's name, its ready count and a row for each ready Issue.
 sb_at "$tmp/workspace"
 wait_for sb_reads .sb-name smoke
-wait_for sb_reads .sb-count 3
+# The worker card section above left its two held-run Issues ready, so the Project lists them with the three plugin Issues.
+wait_for sb_reads .sb-count 5
 sb_has_title 'Plugin first Issue' || die "sidebar rows: $(sb_text .sb-title)"
 sb_has_title 'Plugin second Issue' || die "sidebar rows: $(sb_text .sb-title)"
 sb_has_title 'Plugin third Issue' || die "sidebar rows: $(sb_text .sb-title)"
@@ -413,7 +522,7 @@ expect_panes "$sb_panes"
 wait_for focused_cwd_is "$tmp/workspace"
 # An Issue closed in kata leaves the list within a host poll.
 kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke to see the sidebar drop it.' --evidence 'external:smoke' >/dev/null
-wait_for sb_reads .sb-count 2
+wait_for sb_reads .sb-count 4
 if sb_has_title 'Plugin third Issue'; then die "a closed Issue stayed in the sidebar"; fi
 # Turned off, the sidebar is gone and the choice with it; the tabs go back to the top.
 ctl --file "$tmp/toggle-sidebar.ctl"
@@ -1081,4 +1190,4 @@ ctl --file "$tmp/attachment-toggle.ctl"
 expect_toast "tern-kata Attachments open floating over the tab."
 open_preview "$attachment_dir/note.md"
 wait_for tree_has "drag the header to keep it"
-printf 'Plugin smoke passed: Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, F9 opening a tab in the focused Pane'"'"'s directory and on a remote host by the palette toggle, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line\n'
+printf 'Plugin smoke passed: Attachments floating by default and in the side panel by choice, consecutive palette/key splits without reload, F9 opening a tab in the focused Pane'"'"'s directory and on a remote host by the palette toggle, real link open/focus/select, links reuse only the current tab'"'"'s kata Pane, shell-syntax Project link, links on a remote host'"'"'s Pane, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane'"'"'s tab and no other tab moved, startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line, the worker widget card settling held runs and opening the Jobs Page through the kata Pane (keyboard included), and the old widget id leaving the bar once\n'

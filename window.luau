@@ -7,8 +7,6 @@ local releases = require("./releases")
 local panecommands = require("./panecommands")
 local waitingtext = require("./waitingtext")
 local waitingagents = require("./waitingagents")
-local workerwidget = require("./workerwidget")
-local widgets = require("./widgets")
 local attachmentview = require("./attachmentview")
 local promptfile = require("./promptfile")
 local mounts = require("./mounts")
@@ -557,7 +555,8 @@ local controller = mounts.new({
     timer = function(ms: number, fn: () -> ()): TimerHandle return tern.timer(ms, function() fn() end) end,
     log = function(text: string) tern.log.warn(text) end,
 })
-controller:define(workermount)
+local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)
+controller:define(workerMount)
 -- The sidebar's ＋ opens the quick-create modal, defined below with the commands.
 local openCreate: (cx: WindowCx) -> ()
 local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end)
@@ -615,7 +614,8 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
         end,
     })
 end
-toggleCommand(workermount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
+toggleCommand(workerMount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
+
 toggleCommand(sidebar, "Toggle Kata sidebar", "The Kata sidebar lists the ready Issues of the focused folder's Project.", "The Kata sidebar is off.",
     function(cx: WindowCx): string?
         if sidebarmodel.sideTabs(cx.settings:get("tabs")) then return nil end
@@ -649,38 +649,26 @@ tern.command({
     run = function(cx) openCreate(cx) end,
 })
 
--- Window start, and the load of a plugin reloaded: a reload drops every mount and runs this file again, not window_start.
-tern.on("window_start", function(cx: WindowCx)
+-- The host-drawn worker widget this plugin used to offer is gone: its id leaves the bar's `widgets` setting and the mount shows in
+-- its place (workermount.migrate), before the mounts are drawn.
+local function startMounts(cx: WindowCx)
+    pcall(workermount.migrate, {
+        get = function(name: string): any return cx.settings:get(name) end,
+        set = function(name: string, value: any) cx.settings:set(name, value) end,
+        kv = tern.kv,
+    })
     syncFocus(cx)
     controller:start()
-end)
+end
+
+-- Window start, and the load of a plugin reloaded: a reload drops every mount and runs this file again, not window_start.
+tern.on("window_start", startMounts)
 tern.timer(1, function(cx)
-    if cx then
-        syncFocus(cx)
-        controller:start()
-    end
+    if cx then startMounts(cx) end
 end)
 
--- The kata worker widget (workerwidget.luau) is drawn by the host half (host.luau). This half styles its card (workerwidget.css:
--- styles live in the window) and offers the command that places the widget in the widget bar.
-tern.css("worker-card", workerwidget.css(PLUGIN))
 tern.command({
-    id = "add-widgets",
-    title = "Add worker widget",
-    run = function(cx)
-        local list = cx.settings:get("widgets")
-        local merged, added = widgets.merge(if type(list) == "table" then list else {}, {PLUGIN .. "/" .. workerwidget.ID})
-        if #added == 0 then
-            cx:toast("info", "The tern-kata worker widget is already in the widget bar.")
-            return
-        end
-        cx.settings:set("widgets", merged)
-        cx:toast("success", "Added the tern-kata worker widget to the widget bar.")
-    end,
-})
-
-tern.command({
-    id = workerwidget.SHOW_HELD_ID,
+    id = "show-held-runs",
     title = "Show held runs",
     run = function(cx)
         openKata(cx, "show-held-runs", "")
@@ -983,7 +971,7 @@ else
 end
 
 tern.command({
-    id = workerwidget.OPEN_ID,
+    id = "open",
     title = "Open tern-kata",
     keys = {"f9"},
     run = function(cx) openKata(cx, nil, "", openInTab()) end,

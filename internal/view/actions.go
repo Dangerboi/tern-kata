@@ -15,7 +15,7 @@ import (
 // act and value. Every action here decodes to the message its matching key produces, and a chord
 // click is that key: it goes through the key path.
 //
-// The Luau window hook keeps its own copy of the Issue list id and the select-issue, comment-issue, close-issue, claim-issue, create-issue, wrap-up-sweep, show-held-runs and agent-states actions;
+// The Luau window hook keeps its own copy of the Issue list id and the select-issue, comment-issue, close-issue, claim-issue, wrap-up-sweep, create-issue, show-held-runs, show-jobs, resume-run, abandon-run and agent-states actions;
 // agent-states carries the JSON agent list as its value and is not a click.
 const (
 	keyAct             = "key"
@@ -178,7 +178,7 @@ func DecodeAction(id, act, value string) model.Msg {
 		return model.ButtonPressMsg{Chord: value}
 	case string(model.AgentStatesAction):
 		return decodeAgentStates(value)
-	case string(model.SelectIssueAction), string(model.WrapUpSweepAction), string(model.ShowHeldRunsAction), string(model.CommentIssueAction), string(model.CloseIssueAction), string(model.ClaimIssueAction), string(model.CreateIssueAction), string(model.ToggleExpansion), string(model.OpenRow), MenuClick:
+	case string(model.SelectIssueAction), string(model.WrapUpSweepAction), string(model.ShowHeldRunsAction), string(model.CommentIssueAction), string(model.CloseIssueAction), string(model.ClaimIssueAction), string(model.CreateIssueAction), string(model.ShowJobsAction), string(model.ResumeRunAction), string(model.AbandonRunAction), string(model.ToggleExpansion), string(model.OpenRow), MenuClick:
 		return model.ActionMsg{Action: model.Action(act), Value: value}
 	case FocusDetailClick:
 		return model.FocusColumnMsg{Column: model.ColumnDetail}
