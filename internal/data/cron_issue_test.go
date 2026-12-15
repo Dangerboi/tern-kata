@@ -25,6 +25,7 @@ func (m *marked) mark(issue, job string) { m.issue.Store(&issue); m.job.Store(&j
 
 func (m *marked) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del("Accept-Encoding") // the body is read and rewritten, so it must not come compressed
 		rec := httptest.NewRecorder()
 		next.ServeHTTP(rec, r)
 		body := rec.Body.Bytes()

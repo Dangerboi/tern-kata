@@ -33,7 +33,7 @@ func seedPhrase(i, words int) string {
 // seedSnapshot is a Project on kata holding n Issues shaped like a working one: some labelled for review, some with other labels, an
 // owner or a priority, every tenth the parent of the nine after it. It returns the workspace and the read the Pane sends for
 // the Project's list.
-func seedSnapshot(b *testing.B, gateway *Gateway, n int) (string, model.ReadSnapshot) {
+func seedSnapshot(b testing.TB, gateway *Gateway, n int) (string, model.ReadSnapshot) {
 	b.Helper()
 	workspace, p := project(b, gateway, "work")
 	var parent string
@@ -132,8 +132,9 @@ func BenchmarkReadSnapshot(b *testing.B) {
 				}
 			})
 			b.Run(fmt.Sprintf("transport=%s/source=recorded/n=%d", transport, n), func(b *testing.B) {
+				kata.keepGzip.Store(true) // the recording is what the wire carries, gzip over tcp
 				kata.intercept.Store(&replay)
-				defer kata.intercept.Store(nil)
+				defer func() { kata.intercept.Store(nil); kata.keepGzip.Store(false) }()
 				check(b)
 				b.ReportAllocs()
 				for b.Loop() {

@@ -36,6 +36,8 @@ type kataServer struct {
 	handler http.Handler
 	// intercept, when set, sees every request first; one that answers it returns true.
 	intercept atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+	// keepGzip leaves the request's Accept-Encoding alone for a hook, which then records what a client that accepts gzip gets.
+	keepGzip atomic.Bool
 	// replacement, once replace has run, is the version ping answers with: a daemon replaced at the same address.
 	replacement atomic.Pointer[string]
 	// restarts counts replace calls; each moves the start time health reports on by a second.
@@ -76,11 +78,15 @@ func serve(t testing.TB, service http.Handler, version string) *kataServer {
 	t.Helper()
 	srv := &kataServer{handler: service}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// kata gzips a large answer for a client that accepts gzip, and Go's transport does unasked. A hook, a wrapped
-		// handler and the health rewrite all read what kata recorded, so they must get plain JSON.
-		r.Header.Del("Accept-Encoding")
-		if hook := srv.intercept.Load(); hook != nil && (*hook)(w, r) {
-			return
+		if hook := srv.intercept.Load(); hook != nil {
+			// kata gzips a large answer for a client that accepts gzip, and Go's transport does unasked. A hook that
+			// reads what kata recorded needs plain JSON; one that replays a recording sets keepGzip to keep the wire's.
+			if !srv.keepGzip.Load() {
+				r.Header.Del("Accept-Encoding")
+			}
+			if (*hook)(w, r) {
+				return
+			}
 		}
 		replacement := srv.replacement.Load()
 		if r.URL.Path == "/api/v1/ping" {
@@ -93,6 +99,7 @@ func serve(t testing.TB, service http.Handler, version string) *kataServer {
 			return
 		}
 		if r.URL.Path == "/api/v1/health" && r.Method == http.MethodGet {
+			r.Header.Del("Accept-Encoding") // the body is decoded and rewritten below
 			recorder := httptest.NewRecorder()
 			service.ServeHTTP(recorder, r)
 			var body map[string]any

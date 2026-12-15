@@ -39,10 +39,10 @@ func TestAnInterceptRecordsAPlainAnswerForAClientThatAcceptsGzip(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
+	if !json.Valid(recorded) {
+		t.Fatalf("the recorded answer is not JSON: %q", strings.ToValidUTF8(string(recorded[:min(8, len(recorded))]), "?"))
+	}
 	if len(recorded) < 1024 {
 		t.Fatalf("the answer is %d bytes, too small for kata to compress", len(recorded))
-	}
-	if !json.Valid(recorded) {
-		t.Fatalf("the recorded answer is not JSON: %q", strings.ToValidUTF8(string(recorded[:8]), "?"))
 	}
 }
