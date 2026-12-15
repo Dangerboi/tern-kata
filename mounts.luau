@@ -69,6 +69,8 @@ export type Controller = {
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
     forget: (self: Controller, pane: number) -> (),
+    hostOfRaw: (self: Controller, raw: string) -> string?,
+    attach: (self: Controller, host: string, pane: number, own: boolean?) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     _view: View,
     _api: Api,
@@ -250,6 +252,23 @@ function Controller.receive(self: Controller, snap: snapshot.Snapshot, raw: stri
     if raw ~= nil then self._raws[host] = raw end
     self._states[host] = snap
     self:refresh()
+end
+
+-- The host whose state was last received as exactly this raw text, or nil: a push of that text needs no decoding, only `attach`.
+function Controller.hostOfRaw(self: Controller, raw: string): string?
+    for host, seen in self._raws do
+        if seen == raw then return host end
+    end
+    return nil
+end
+
+-- What `receive` does with a push whose raw text `hostOfRaw` named: the pane is of that host (and its host the own one when `own`), and
+-- the mounts are drawn again when that changes which host is shown.
+function Controller.attach(self: Controller, host: string, pane: number, own: boolean?)
+    local before = shownHost(self)
+    self._pane_host[pane] = host
+    if own == true then self._own_host = host end
+    if before ~= shownHost(self) then self:refresh() end
 end
 
 -- Flips a mount's toggle, remembered in `tern.kv`; returns whether it is on now.

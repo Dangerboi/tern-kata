@@ -380,6 +380,23 @@ test("a push that names the focused pane's host shows it at once, though its tex
     eq(f.live.worker.name, "bravo")
 end)
 
+test("a push whose text a host was last received as is placed by attach, with no decode: the pane takes the host", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(widget())
+    f.kv["mounts.worker"] = true
+    c:receive({ host = "a", worker = snap("one").worker }, "text-a", 1, false)
+    c:receive({ host = "b", worker = snap("two").worker }, "text-b", 2, false)
+    eq(c:hostOfRaw("text-a"), "a")
+    eq(c:hostOfRaw("text-b"), "b")
+    eq(c:hostOfRaw("text-c"), nil)
+    c:focus("/x", 3, false)
+    c:attach("b", 3, false)
+    eq(f.live.worker.name, "two")
+    c:attach("a", 3, false)
+    eq(f.live.worker.name, "one")
+end)
+
 test("a pane that is gone is forgotten", function()
     local f = fake()
     local c = mounts.new(f.api)

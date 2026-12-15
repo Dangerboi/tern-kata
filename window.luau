@@ -1229,11 +1229,20 @@ local function migrateWorkerWidget(cx: any)
     }, true)
     controller:refresh()
 end
-local pushes = pushqueue.new(function(pane: number, url: string, cx: any)
+local pushes = pushqueue.new(function(pane: number, url: string, cx: any, mayDecode: boolean): string
+    -- The host sends its state at every event of every pane it keeps, so most pushes repeat the text already shown for their host:
+    -- those only say which host the pane is of.
+    local shown = controller:hostOfRaw(url)
+    if shown ~= nil then
+        controller:attach(shown, pane, ownPane(cx, pane))
+        return "placed"
+    end
+    if not mayDecode then return "deferred" end
     local snap = snapshot.decode(url, tern.json)
-    if snap == nil then return end
+    if snap == nil then return "decoded" end
     controller:receive(snap, url, pane, ownPane(cx, pane))
     migrateWorkerWidget(cx)
+    return "decoded"
 end, function(run: (cx: any) -> ()) tern.timer(1, run) end, function(text: string) tern.log.warn(text) end)
 
 tern.route.link(function(link, cx)

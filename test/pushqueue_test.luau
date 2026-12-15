@@ -15,9 +15,16 @@ local function setup(): (pushqueue.Queue, { string }, { (cx: any) -> () }, { str
     local handled: { string } = {}
     local timers: { (cx: any) -> () } = {}
     local logs: { string } = {}
-    local queue = pushqueue.new(function(pane: number, url: string, cx: any)
+    -- A url that starts with "k" is one a window already shows: placed without a decode.
+    local queue = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
         if url == "bad" then error("boom") end
+        if url:sub(1, 1) == "k" then
+            table.insert(handled, pane .. ":" .. url .. ":" .. tostring(cx))
+            return "placed"
+        end
+        if not may_decode then return "deferred" end
         table.insert(handled, pane .. ":" .. url .. ":" .. tostring(cx))
+        return "decoded"
     end, function(run: (cx: any) -> ()) table.insert(timers, run) end, function(text: string) table.insert(logs, text) end)
     return queue, handled, timers, logs
 end
@@ -34,13 +41,53 @@ end)
 test("many pushes arm one timer, and the newest url of a pane replaces its older one", function()
     local queue, handled, timers = setup()
     queue:add(1, "old")
-    queue:add(2, "b")
+    queue:add(2, "k2")
     queue:add(1, "new")
     eq(#timers, 1)
     timers[1]("cx")
     eq(#handled, 2)
     eq(handled[1], "1:new:cx")
+    eq(handled[2], "2:k2:cx")
+end)
+
+test("a tick decodes one push at most: the rest wait for the next timer, oldest first", function()
+    local queue, handled, timers = setup()
+    queue:add(1, "a")
+    queue:add(2, "b")
+    queue:add(3, "c")
+    timers[1]("cx")
+    eq(#handled, 1)
+    eq(handled[1], "1:a:cx")
+    eq(#timers, 2)
+    timers[2]("cx")
+    eq(#handled, 2)
     eq(handled[2], "2:b:cx")
+    eq(#timers, 3)
+    timers[3]("cx")
+    eq(handled[3], "3:c:cx")
+    eq(#timers, 3)
+end)
+
+test("pushes that need no decode are placed in the same tick, before or after the one decode", function()
+    local queue, handled, timers = setup()
+    for pane = 1, 16 do queue:add(pane, if pane == 1 then "new" else "k") end
+    timers[1]("cx")
+    eq(#handled, 16)
+    eq(#timers, 1)
+end)
+
+test("a deferred push keeps its place, and a newer push of its pane replaces it", function()
+    local queue, handled, timers = setup()
+    queue:add(1, "a")
+    queue:add(2, "b")
+    timers[1]("cx")
+    queue:add(2, "b2")
+    queue:add(3, "c")
+    timers[2]("cx")
+    eq(handled[2], "2:b2:cx")
+    timers[3]("cx")
+    eq(handled[3], "3:c:cx")
+    eq(#handled, 3)
 end)
 
 test("after a drain the next push arms a timer again", function()
@@ -58,9 +105,11 @@ test("a push that raises is logged and the others are still read", function()
     queue:add(1, "bad")
     queue:add(2, "ok")
     timers[1]("cx")
-    eq(#handled, 1)
+    eq(#handled, 0)
     eq(#logs, 1)
     assert(logs[1]:find("boom", 1, true), logs[1])
+    timers[2]("cx")
+    eq(#handled, 1)
 end)
 
 harness.finish()
