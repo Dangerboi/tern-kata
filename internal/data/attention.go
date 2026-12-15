@@ -123,9 +123,10 @@ func (c *Client) ClearAgentAttention(ctx context.Context, cmd model.ClearAgentAt
 }
 
 // SendAgentMessage writes a message to an agent's Agent address on an Issue as `kata notify` does, as cmd.Actor (the Pane's actor,
-// or an agent's) with cmd.Teammate on the slot and as the teammate kata records for the write when set, guarded on the address holding nothing or, when the person agreed to
-// replace it, the value they saw. A guard that fails reads the slot again: a value there is held and nothing is written; a slot gone
-// since is written as an empty one.
+// or an agent's) with cmd.Teammate on the slot; kata records cmd.Teammate as the write's teammate when it accepts the name (a
+// valid teammate name), and none otherwise. The write is guarded on the address holding nothing or, when the person agreed to
+// replace it, the value they saw. A guard that fails reads the slot again: a value there is held and nothing is written; a slot
+// gone since is written as an empty one.
 func (c *Client) SendAgentMessage(ctx context.Context, cmd model.SendAgentMessage) (model.AgentMessageSent, error) {
 	ctx = teammate.With(ctx, cmd.Teammate)
 	key := model.NotificationKey(cmd.Address)

@@ -793,3 +793,29 @@ func TestAnAgentsMessageIsRecordedInKatasHistoryAsTheAgentsAndAPersonsIsNot(t *t
 		t.Fatalf("teammates recorded on the three messages: %q, want %q", got, want)
 	}
 }
+
+func TestAReplacingMessageIsRecordedInKatasHistoryAsTheAgents(t *testing.T) {
+	f := newAttentionFixture(t)
+	uid := createIssue(t, f.gateway, f.work, f.workP, "Agent talk")
+	const address = "dana/omp-41"
+	send := func(message, replacing string) model.AgentMessageSent {
+		t.Helper()
+		return as[model.AgentMessageSent](t, run(t, f.gateway, model.SendAgentMessage{
+			Workspace: f.work, ProjectID: f.workP.ID, UID: uid, Actor: "dana", Teammate: "agent-b1", Address: address, Message: message, Replacing: replacing,
+		}))
+	}
+	if got := send("first", ""); got.Err != nil || got.Held != "" {
+		t.Fatalf("first message: %+v", got)
+	}
+	held := f.read(t, address).Requests
+	if len(held) != 1 {
+		t.Fatalf("requests for the agent: %+v, want one", held)
+	}
+	// Replacing takes the guarded write, not kata's notify route.
+	if got := send("second", held[0].Slot.Raw); got.Err != nil || got.Held != "" {
+		t.Fatalf("replacing message: %+v", got)
+	}
+	if got, want := f.attributedTeammates(t, uid, "issue.metadata_updated"), []string{"agent-b1", "agent-b1"}; !slices.Equal(got, want) {
+		t.Fatalf("teammates recorded on the two messages: %q, want %q", got, want)
+	}
+}

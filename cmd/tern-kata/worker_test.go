@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	generated "go.kenn.io/kata/pkg/client/generated"
+
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -767,4 +769,26 @@ func TestSecondForegroundWorkerPrintsNoBannerAndTheFirstPrintsOne(t *testing.T) 
 	if !strings.HasPrefix(first.String(), "Worker ") || !strings.Contains(first.String(), "serving 1 Project") {
 		t.Errorf("first worker printed %q; want the serving banner", first.String())
 	}
+}
+
+func TestTheForegroundWorkersKataNamesTheExecutorAsTheTeammateInKatasHistory(t *testing.T) {
+	d := workertest.StartKata(t)
+	p := d.Project(t, "demo")
+	issue, err := workerKata(d.Client, "ci-worker").CreateIssue(context.Background(), p.ID, "robot", "k-create", "Run", "body", nil)
+	if err != nil {
+		t.Fatalf("creating the Issue: %v", err)
+	}
+	resp, err := d.Client.PollEventsWithResponse(context.Background(), &generated.PollEventsRequestOptions{Query: &generated.PollEventsQuery{Limit: new(int64(500))}})
+	if err != nil || resp.JSON200 == nil {
+		t.Fatalf("reading events: %v", err)
+	}
+	for _, e := range resp.JSON200.Events {
+		if e.IssueUID != nil && *e.IssueUID == issue.UID && e.Type == "issue.created" {
+			if e.AttributedTeammate == nil || *e.AttributedTeammate != "ci-worker" {
+				t.Fatalf("teammate recorded on the created Issue: %v, want ci-worker", e.AttributedTeammate)
+			}
+			return
+		}
+	}
+	t.Fatal("no issue.created event for the Issue")
 }
