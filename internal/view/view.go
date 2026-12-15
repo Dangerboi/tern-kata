@@ -153,6 +153,7 @@ func issues(m model.Model, now time.Time) tern.Element {
 	}
 	shownGroups := make(map[string]bool, len(m.Groups))
 	menu := newContextMenuKeys(rowMode(m), model.DrillIn)
+	menu.daemon = m.Daemon.Version
 	for i, row := range rows {
 		group := groups[row.UID]
 		if row.Depth == 0 && group.Heading && !shownGroups[group.ID] {

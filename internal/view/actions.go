@@ -39,6 +39,7 @@ const (
 	agentAct           = "agent"
 	configAct          = "config"
 	contextMenuPickAct = "pick"
+	detailFactAct      = "detail-fact"
 	doneMoreAct        = "done-more"
 	cardMoveAct        = "card-move"
 	legendAct          = "legend"
@@ -86,6 +87,9 @@ func CardClick(uid string) string { return click(cardAct, uid) }
 func ContextMenuPickClick(uid string, mode model.Mode, row, chord string) string {
 	return click(contextMenuPickAct, string(mode)+":"+uid+":"+row+":"+chord)
 }
+
+// DetailFactClick is a click on a fact's value in the detail of the Issue uid: its chord, run in place.
+func DetailFactClick(uid, chord string) string { return click(detailFactAct, uid+":"+chord) }
 
 // DoneMoreClick is Done's "Show more" button.
 const DoneMoreClick = doneMoreAct
@@ -218,6 +222,10 @@ func DecodeAction(id, act, value string) model.Msg {
 		parts := strings.SplitN(value, ":", 4)
 		if len(parts) == 4 {
 			return model.ContextMenuPickMsg{UID: parts[1], Mode: model.Mode(parts[0]), Row: parts[2], Chord: parts[3]}
+		}
+	case detailFactAct:
+		if uid, chord, found := strings.Cut(value, ":"); found {
+			return model.DetailFactPressMsg{UID: uid, Chord: chord}
 		}
 	case configAct:
 		if key, action, found := strings.Cut(value, ":"); found {

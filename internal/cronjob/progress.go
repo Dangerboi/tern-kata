@@ -7,8 +7,8 @@ import "time"
 const ProgressKeyPrefix = "cron.progress."
 
 // Progress is a Native job's delivery state, kept by kata's daemon. Occurrences are delivered strictly after Anchor, the job's
-// creation; Through is how far delivery has got, the daemon's clock at its last pass, so it stops advancing while the job is
-// paused.
+// creation; Through is kata's durable checkpoint: a sweep that delivers
+// or skips moves it, an idle sweep does not rewrite it, so it can trail the clock of a job with nothing due.
 type Progress struct{ Anchor, Through time.Time }
 
 // ReadProgress reads the metadata value kept under ProgressKeyPrefix. Only the anchor and through members are read, which

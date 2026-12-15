@@ -288,7 +288,7 @@ func IssueRefusal(issue Issue, action Action) string {
 // openAgent is `w`: the Agent card for the selected Issue, with or without agents. A closed Issue gets the card only when it still has
 // an Issue worktree on this host, which the Pane asks for first, and the refusal and no card otherwise.
 func openAgent(m Model) (Model, []Cmd) {
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if issue == nil {
 		return m, nil
 	}

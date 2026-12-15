@@ -157,7 +157,7 @@ func openMoveProject(m Model) Model {
 	if m.Stale || m.MoveProject.Sending {
 		return m
 	}
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if issue == nil {
 		return m
 	}

@@ -50,8 +50,10 @@ func (j CronJob) Kind() string {
 }
 
 // PauseReason is why a job that is not archived is not running; the zero value is none. It is derived on the client: kata
-// stores no pause, a native job just stops being delivered while its parent is closed or gone, its Project archived or the
-// job disabled, and an adapter job stops being admitted by a worker that paused it after repeated failed runs.
+// stores no pause on the job, a native job just stops being delivered while its parent is closed or gone, its Project archived
+// or cron-paused, or the job disabled, and an adapter job stops being admitted by a worker that paused it after repeated failed
+// runs. Only two reasons are kata's to tell, from its delivery view (v0.27): a disabled hub binding, and a parent it cannot find
+// that the Pane read as deleted.
 type PauseReason string
 
 const (
@@ -61,28 +63,50 @@ const (
 	PauseProjectArchived PauseReason = "Project archived"
 	PauseDisabled        PauseReason = "disabled"
 	PauseArchived        PauseReason = "archived"
+	// PauseProjectCron is the Project's cron pause in kata (see Model.JobPause, which derives it from the Project's pause record).
+	PauseProjectCron PauseReason = "Project cron paused"
+	// PauseHubDisabled and PauseParentMissing are read from kata's delivery view: the Pane cannot tell them itself.
+	PauseHubDisabled   PauseReason = "hub binding disabled"
+	PauseParentMissing PauseReason = "parent missing"
 	// PauseFailedRuns is the worker's own pause: its runs on this machine failed in a row. kata stores none of it, so it is read
 	// from the worker's status, never from the job (see Model.JobPause).
 	PauseFailedRuns PauseReason = "failed runs"
 )
 
+// deliveryParentMissing is the reason code of kata's delivery view for a parent kata does not have at all.
+const deliveryParentMissing = "parent_missing"
+
 // Pause is why j is not running, with the Project archived taken from the Project's own state: kata answers no job of an
-// archived Project. An archived job is archived whatever else holds; a disabled one reads as disabled before its parent's
-// state matters.
+// archived Project. The order is kata's own gate order below that: a disabled hub binding, then a disabled job, then the parent's
+// missing, deleted or closed state (Model.kataPause puts the Project's cron pause ahead of the parent's state). An archived job
+// is archived whatever else holds.
 func (j CronJob) Pause(projectArchived bool) PauseReason {
 	switch {
 	case j.Archived():
 		return PauseArchived
 	case projectArchived:
 		return PauseProjectArchived
+	case j.hubDisabled():
+		return PauseHubDisabled
 	case !j.Definition.Enabled:
 		return PauseDisabled
 	case j.Parent != nil && j.Parent.Deleted:
+		// A parent kata does not have at all reads as deleted here; kata's delivery view tells the two apart.
+		if d := j.Delivery; d != nil && d.Reason == deliveryParentMissing {
+			return PauseParentMissing
+		}
 		return PauseParentDeleted
 	case j.Parent != nil && j.Parent.Status != "open":
 		return PauseParentClosed
 	}
 	return NotPaused
+}
+
+// hubDisabled is kata's delivery view saying the Project's hub binding is disabled: its authority is hub_disabled, which is
+// exactly when kata's pause reason is not_owning_hub. It is a snapshot of the last read of the jobs (a write carries it over:
+// a write cannot change it). None when the job has no delivery view (a daemon before kata v0.27).
+func (j CronJob) hubDisabled() bool {
+	return j.Delivery != nil && j.Delivery.Authority == "hub_disabled"
 }
 
 func (r PauseReason) StateText() string {

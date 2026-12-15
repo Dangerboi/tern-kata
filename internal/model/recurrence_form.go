@@ -73,7 +73,7 @@ func localZoneNote(stored, zone string) string {
 // RecurrenceRef names the Issue the Recurrence card is about, as the head's meta: "#short" in its own Project, "project#short"
 // elsewhere. It is "" when the Issue is no longer known.
 func (m Model) RecurrenceRef() string {
-	if issue := closeIssue(m); issue != nil && issue.UID == m.RecurrenceForm.UID {
+	if issue := m.fieldIssue(); issue != nil && issue.UID == m.RecurrenceForm.UID {
 		return m.RefName(issue.ProjectName, issue.ShortID)
 	}
 	return ""
@@ -177,7 +177,7 @@ func changeRecurrenceForm(cal PaneCalendar, issue *Issue, rec Recurrence) Recurr
 // stop it, once the detail has its recurrence: with the detail hidden or not yet loaded, the detail is asked for and the card
 // opens when it arrives.
 func openRecurrence(m Model) Model {
-	issue := closeIssue(m)
+	issue := m.fieldIssue()
 	if m.Stale || issue == nil {
 		return m
 	}
@@ -196,7 +196,7 @@ var (
 // openWantedRecurrence opens the card for the loaded recurrence of the Issue the detail shows. A stopped one, or one kata
 // withholds, gets a card that only says so: kata refuses to put an Issue into a second recurrence.
 func openWantedRecurrence(m Model) Model {
-	issue, rec := closeIssue(m), m.authority.Recurrence
+	issue, rec := m.fieldIssue(), m.authority.Recurrence
 	switch {
 	case issue == nil:
 	case rec == nil:
@@ -377,7 +377,7 @@ func updateRecurrence(m Model, msg Msg) (Model, []Cmd) {
 	m.RecurrenceForm.Saving, m.RecurrenceForm.Stopping, m.RecurrenceForm.Err = false, false, result.Err
 	if result.Changed != nil {
 		// Someone else changed the schedule: nothing was written, and the card shows what is there now.
-		if issue := closeIssue(m); issue != nil {
+		if issue := m.fieldIssue(); issue != nil {
 			m.RecurrenceForm = changeRecurrenceForm(m.Calendar, issue, *result.Changed)
 			m.RecurrenceForm.Err = errRecurrenceChanged
 		}

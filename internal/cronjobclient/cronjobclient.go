@@ -47,6 +47,7 @@ func Job(j g.CronJob) cronjob.Job {
 	return cronjob.Job{
 		UID: j.UID, Name: j.Name, Author: j.Author, UpdatedBy: Str(j.UpdatedBy), Revision: j.Revision, DefinitionEventUID: j.DefinitionEventUID,
 		ProjectID: j.ProjectID, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, DeletedAt: j.DeletedAt, Definition: def,
+		Delivery: delivery(j.Delivery),
 	}
 }
 
@@ -102,4 +103,39 @@ func options(m map[string]any) any {
 		return nil
 	}
 	return m
+}
+
+func delivery(w *g.CronJobDelivery) *cronjob.Delivery {
+	if w == nil {
+		return nil
+	}
+	d := &cronjob.Delivery{State: cronjob.DeliveryState(w.State), Reason: Str(w.Reason), Error: Str(w.ErrorData), Authority: w.Authority}
+	if w.Through != nil {
+		d.Through = *w.Through
+	}
+	if w.NextDueAt != nil {
+		d.NextDue = *w.NextDueAt
+	}
+	if p := w.Pending; p != nil {
+		d.Pending, d.PendingMore = p.Count, p.More
+	}
+	if c := w.LastChild; c != nil {
+		d.LastChild = &cronjob.DeliveryChild{UID: c.UID, ScheduledAt: c.ScheduledAt}
+	}
+	return d
+}
+
+// Dispatch is kata's dispatch explanation of a job as the cronjob package holds it.
+func Dispatch(w g.CronDispatchExplanation) cronjob.Dispatch {
+	d := cronjob.Dispatch{Reason: w.Gate.Reason, Detail: Str(w.Gate.Detail)}
+	if w.ObservingSince != nil {
+		d.ObservingSince = *w.ObservingSince
+	}
+	if l := w.Last; l != nil {
+		d.Last = &cronjob.DispatchDecision{At: l.At, Reason: l.Reason, Delivered: l.Delivered, More: l.More}
+	}
+	if l := w.LastNonIdle; l != nil {
+		d.LastNonIdle = &cronjob.DispatchDecision{At: l.At, Reason: l.Reason, Delivered: l.Delivered, More: l.More}
+	}
+	return d
 }

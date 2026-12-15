@@ -11,23 +11,24 @@ import (
 )
 
 const (
-	AddLabelAction    Action = "add-label"
-	RemoveLabelAction Action = "remove-label"
-	AssignOwnerAction Action = "assign-owner"
-	ClearOwnerAction  Action = "clear-owner"
-	PriorityAction    Action = "priority"
-	SetParentAction   Action = "set-parent"
-	TimedAssignAction Action = "timed-assign"
-	AddBlockerAction  Action = "add-blocker"
-	AddRelatedAction  Action = "add-related"
-	AttachFileAction  Action = "attach-file"
-	DetachFileAction  Action = "detach-file"
-	FieldSubmit       Action = "field-submit"
-	FieldCancel       Action = "field-cancel"
-	FieldComplete     Action = "field-complete"
-	FieldNext         Action = "field-next"
-	FieldPrevious     Action = "field-previous"
-	ModeFieldForm     Mode   = "field-form"
+	AddLabelAction        Action = "add-label"
+	RemoveLabelAction     Action = "remove-label"
+	AssignOwnerAction     Action = "assign-owner"
+	ClearOwnerAction      Action = "clear-owner"
+	NotifyOnUnblockAction Action = "notify-on-unblock"
+	PriorityAction        Action = "priority"
+	SetParentAction       Action = "set-parent"
+	TimedAssignAction     Action = "timed-assign"
+	AddBlockerAction      Action = "add-blocker"
+	AddRelatedAction      Action = "add-related"
+	AttachFileAction      Action = "attach-file"
+	DetachFileAction      Action = "detach-file"
+	FieldSubmit           Action = "field-submit"
+	FieldCancel           Action = "field-cancel"
+	FieldComplete         Action = "field-complete"
+	FieldNext             Action = "field-next"
+	FieldPrevious         Action = "field-previous"
+	ModeFieldForm         Mode   = "field-form"
 )
 
 type FieldFormState struct {
@@ -94,26 +95,21 @@ func (m Model) FieldSuggestions() []string {
 	return labels
 }
 
-func (m Model) fieldIssue() *Issue {
-	if issue := m.shownIssue(); issue != nil {
-		return issue
-	}
-	for i := range m.Issues {
-		if m.Issues[i].UID == m.SelectedUID {
-			return &m.Issues[i]
-		}
-	}
-	return nil
-}
+func (m Model) fieldIssue() *Issue { return m.issueByUID(m.SelectedUID) }
 
+// issueByUID is the Issue as the screen draws it: the detail's copy while the detail column is shown and holds uid, else the
+// snapshot's. A hidden detail (the Board and the Pages hide it) is not kept fresh, so it is only the last resort.
 func (m Model) issueByUID(uid string) *Issue {
-	if issue := m.shownIssue(); issue != nil && issue.UID == uid {
-		return issue
+	if shown := m.shownIssue(); shown != nil && shown.UID == uid && !m.hidden {
+		return shown
 	}
 	for i := range m.Issues {
 		if m.Issues[i].UID == uid {
 			return &m.Issues[i]
 		}
+	}
+	if shown := m.shownIssue(); shown != nil && shown.UID == uid {
+		return shown
 	}
 	return nil
 }
@@ -147,18 +143,19 @@ type fieldSpec struct {
 }
 
 var fieldSpecs = map[Action]fieldSpec{
-	AddLabelAction:       {title: "Add label", label: "Label", placeholder: "Name", needsValue: true, open: openProjectLabels, send: sendFieldWrite},
-	RemoveLabelAction:    {title: "Remove label", label: "Label", placeholder: "Name", needsValue: true, open: openIssueLabels, send: sendFieldWrite},
-	AssignOwnerAction:    {title: "Assign owner", label: "Owner", placeholder: "Name", needsValue: true, send: sendFieldWrite},
-	ClearOwnerAction:     {title: "Clear owner", open: openImmediate, send: sendFieldWrite},
-	PriorityAction:       {title: "Set priority", label: "Priority", placeholder: "P0 to P4, or - to clear", clean: trimPriority, check: checkPriority, send: sendFieldWrite},
-	SetParentAction:      {title: "Set parent", label: "Parent", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
-	TimedAssignAction:    {title: "Assign for a time", label: "Duration", placeholder: "1h (1m to 24h)", needsValue: true, check: checkAssignmentDuration, send: sendTimedAssignment},
-	AddBlockerAction:     {title: "Block an Issue", label: "Blocked Issue", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
-	AddRelatedAction:     {title: "Add related Issue", label: "Issue", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
-	AttachFileAction:     {title: "Attach file", label: "File", placeholder: "File path", needsValue: true, send: sendAttach},
-	DetachFileAction:     {title: "Unlink attachment", label: "Attachment", placeholder: "Name", open: openAttachments, send: sendDetach},
-	RestoreDeletedAction: {title: "Restore Issue", label: "Issue", placeholder: "Short id or project#id", needsValue: true, send: sendRestore},
+	AddLabelAction:        {title: "Add label", label: "Label", placeholder: "Name", needsValue: true, open: openProjectLabels, send: sendFieldWrite},
+	RemoveLabelAction:     {title: "Remove label", label: "Label", placeholder: "Name", needsValue: true, open: openIssueLabels, send: sendFieldWrite},
+	AssignOwnerAction:     {title: "Assign owner", label: "Owner", placeholder: "Name", needsValue: true, send: sendFieldWrite},
+	ClearOwnerAction:      {title: "Clear owner", open: openImmediate, send: sendFieldWrite},
+	NotifyOnUnblockAction: {title: "Unblock notice", open: openImmediate, send: sendNotifyOnUnblock},
+	PriorityAction:        {title: "Set priority", label: "Priority", placeholder: "P0 to P4, or - to clear", clean: trimPriority, check: checkPriority, send: sendFieldWrite},
+	SetParentAction:       {title: "Set parent", label: "Parent", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
+	TimedAssignAction:     {title: "Assign for a time", label: "Duration", placeholder: "1h (1m to 24h)", needsValue: true, check: checkAssignmentDuration, send: sendTimedAssignment},
+	AddBlockerAction:      {title: "Block an Issue", label: "Blocked Issue", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
+	AddRelatedAction:      {title: "Add related Issue", label: "Issue", placeholder: "Issue id", needsValue: true, clean: trimHash, send: sendFieldWrite},
+	AttachFileAction:      {title: "Attach file", label: "File", placeholder: "File path", needsValue: true, send: sendAttach},
+	DetachFileAction:      {title: "Unlink attachment", label: "Attachment", placeholder: "Name", open: openAttachments, send: sendDetach},
+	RestoreDeletedAction:  {title: "Restore Issue", label: "Issue", placeholder: "Short id or project#id", needsValue: true, send: sendRestore},
 }
 
 func FieldTitle(action Action) string { return fieldSpecs[action].title }

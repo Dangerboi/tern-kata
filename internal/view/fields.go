@@ -78,6 +78,8 @@ func fieldIcon(action model.Action) ui.IconName {
 		return ui.IconLink
 	case model.TimedAssignAction:
 		return ui.IconTimer
+	case model.NotifyOnUnblockAction:
+		return ui.IconBell
 	case model.AttachFileAction:
 		return ui.IconFilePlus
 	case model.DetachFileAction:
