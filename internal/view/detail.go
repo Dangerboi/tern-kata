@@ -439,7 +439,7 @@ func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
 // unblockNotice is the value of the When unblocked fact: who kata tells when the last blocker closes, or a muted Off. A click
 // presses Shift+B.
 func unblockNotice(m model.Model, issue *model.Issue) tern.Element {
-	common := ui.Common{Key: "v", Actions: &ui.Actions{Click: ContextMenuPickClick(issue.UID, model.ModeDetail, "", "shift+b")}}
+	common := ui.Common{Key: "v", Actions: &ui.Actions{Click: DetailFactClick(issue.UID, "shift+b")}}
 	if !model.IssueNotifyOnUnblock(*issue) {
 		return ui.Text{Common: common, Spans: []ui.Span{{T: "Off", S: "muted"}}}
 	}

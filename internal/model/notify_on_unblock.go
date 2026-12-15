@@ -51,6 +51,17 @@ func notifyOnUnblock(m Model) (Model, []Cmd) {
 	return openField(m, NotifyOnUnblockAction)
 }
 
+// pressDetailFact runs the chord of a click on a fact of the shown detail, in place: the selection, the focus and the detail's cursor
+// stay as they are. While another Issue loads the detail still shows the earlier one, and a click there acts on nothing.
+func pressDetailFact(m Model, msg DetailFactPressMsg) (Model, []Cmd) {
+	if m.covered() || msg.UID == "" || m.SelectedUID != msg.UID || m.DetailIssueUID() != msg.UID {
+		return m, nil
+	}
+	m = m.clearNotice()
+	next, cmds, _ := runChord(m, msg.Chord, ModeDetail)
+	return next, cmds
+}
+
 // sendNotifyOnUnblock writes the value the flag does not have now, named as "on" or "off", read from the Issue the label shows. The
 // first write fixes it in the card's Value, so a retry after a failure sends the same value and changes nothing twice.
 func sendNotifyOnUnblock(m Model) (Model, []Cmd) {

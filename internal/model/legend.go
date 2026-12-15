@@ -44,6 +44,7 @@ func (MoveCardMsg) userAction()               {}
 func (ConfigActMsg) userAction()              {}
 func (ShowMoreDoneMsg) userAction()           {}
 func (ContextMenuPickMsg) userAction()        {}
+func (DetailFactPressMsg) userAction()        {}
 func (ToastPressMsg) userAction()             {}
 func (SelectionComment) userAction()          {}
 func (CardDropped) userAction()               {}

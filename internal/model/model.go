@@ -742,11 +742,12 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 		}
 		// A pick is a click on its row and then the key: the list takes the focus even when the row is already selected, so a key
 		// that depends on the focus (enter) acts on the row, never on the detail's cursor row.
-		// The detail's own click (a fact's value) acts in place and keeps the focus there.
-		if !m.covered() && msg.Mode != ModeDetail {
+		if !m.covered() {
 			m = selectRow(m, msg.UID)
 		}
 		return runChordOn(m, msg.UID, msg.Chord, msg.Mode)
+	case DetailFactPressMsg:
+		return pressDetailFact(m, msg)
 	case ResizeMsg:
 		m.Cols, m.Rows = msg.Cols, msg.Rows
 	case PaneRowsMsg:
@@ -772,10 +773,6 @@ func runChord(m Model, chord string, mode Mode) (next Model, cmds []Cmd, ran boo
 // nothing when the selection has moved off uid and uid no longer shows as a row, or while a card, a question or help covers the Pane.
 func runChordOn(m Model, uid, chord string, mode Mode) (Model, []Cmd) {
 	if m.covered() {
-		return m, nil
-	}
-	if mode == ModeDetail && uid != "" && m.SelectedUID != uid {
-		// The detail still shows the Issue of an earlier selection while the new one loads: a click there acts on nothing.
 		return m, nil
 	}
 	if uid != "" && m.SelectedUID != uid {

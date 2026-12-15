@@ -58,7 +58,7 @@ func TestWhenUnblockedFactFollowsTheLinkAndTheFlag(t *testing.T) {
 func TestWhenUnblockedValueTogglesOnAClick(t *testing.T) {
 	node := render(t, unblockDetail(model.Issue{}, blockedBy, "v0.27.0"))[whenUnblocked]
 	actions, _ := node.P["actions"].(map[string]any)
-	if actions["click"] != view.ContextMenuPickClick("alpha", model.ModeDetail, "", "shift+b") {
+	if actions["click"] != view.DetailFactClick("alpha", "shift+b") {
 		t.Errorf("click %v", actions["click"])
 	}
 }

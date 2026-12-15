@@ -149,7 +149,7 @@ func TestClickingTheWhenUnblockedValueKeepsTheDetailFocused(t *testing.T) {
 	for _, cols := range []int{160, 90} {
 		m := withDetail(model.Model{Cols: cols, Actor: "reviewer", Focus: model.ColumnDetail, SelectedUID: "issue", Daemon: model.Daemon{Version: "v0.27.0"},
 			Issues: []model.Issue{{UID: "issue", ProjectID: 2}}}, &model.IssueDetailData{Issue: &model.Issue{UID: "issue", ProjectID: 2}})
-		next, cmds := model.Update(m, model.ContextMenuPickMsg{UID: "issue", Mode: model.ModeDetail, Chord: "shift+b"})
+		next, cmds := model.Update(m, model.DetailFactPressMsg{UID: "issue", Chord: "shift+b"})
 		if w, ok := writeOf(cmds); !ok || w.Value != "on" {
 			t.Errorf("%d cols: %#v", cols, cmds)
 		}
@@ -207,8 +207,20 @@ func TestAPickOnADetailFactWhileAnotherIssueLoadsActsOnNothing(t *testing.T) {
 	m := withDetail(model.Model{Cols: 160, Actor: "reviewer", Focus: model.ColumnDetail, SelectedUID: "issue", Daemon: model.Daemon{Version: "v0.27.0"},
 		Issues: []model.Issue{{UID: "issue", ProjectID: 2}, {UID: "next", ProjectID: 2}}}, &model.IssueDetailData{Issue: &model.Issue{UID: "issue", ProjectID: 2}})
 	m.SelectedUID = "next"
-	next, cmds := model.Update(m, model.ContextMenuPickMsg{UID: "issue", Mode: model.ModeDetail, Chord: "shift+b"})
+	next, cmds := model.Update(m, model.DetailFactPressMsg{UID: "issue", Chord: "shift+b"})
 	if _, ok := writeOf(cmds); ok || next.Focus != model.ColumnDetail || next.SelectedUID != "next" {
 		t.Errorf("cmds %#v focus %v selected %q", cmds, next.Focus, next.SelectedUID)
 	}
+}
+
+func TestAToastRaisedInTheDetailStillActsOnItsIssueAfterAnotherIsSelected(t *testing.T) {
+	m := model.Model{SelectedUID: "b", Toast: &model.Toast{Seq: 1, UID: "a", Chord: "r", Mode: model.ModeDetail},
+		Issues: []model.Issue{{UID: "a", ProjectID: 2, Status: "closed"}, {UID: "b", ProjectID: 2}}}
+	_, cmds := model.Update(m, model.ToastPressMsg{Seq: 1})
+	for _, cmd := range cmds {
+		if reopen, ok := cmd.(model.ReopenIssueCmd); ok && reopen.UID == "a" {
+			return
+		}
+	}
+	t.Errorf("pressing the toast sent %#v, want a reopen of a", cmds)
 }
