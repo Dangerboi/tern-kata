@@ -71,6 +71,21 @@ type startedJSON struct {
 	Note      string
 }
 
+// runStartCommand is `start` as the dispatcher runs it: the --split refusal first, then --daemon's switch on connection 0 (the
+// start's route and Agent record carry that daemon), then runStart. Nothing is sent before a refusal.
+func runStartCommand(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
+	if reason := startRefusal(plan); reason != "" {
+		return subcommandError{errors.New(reason)}
+	}
+	if plan.Daemon != "" {
+		switched, ok := send(model.SwitchDaemon{Workspace: workspace, Name: plan.Daemon}).(model.DaemonSwitched)
+		if !ok || switched.Err != nil {
+			return subcommandError{fmt.Errorf("daemon %q: %w", plan.Daemon, cmp.Or(switched.Err, errors.New("the switch was not answered")))}
+		}
+	}
+	return runStart(plan, workspace, send, out)
+}
+
 // runStart is `start`: it loads the Issue, asks the refusals the Agent card asks, and sends the StartAgent the card sends. The
 // Workspace is "" so the gateway takes the checkout from agent.toml or worker.toml whatever the working directory is.
 func runStart(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {

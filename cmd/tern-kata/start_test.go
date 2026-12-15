@@ -74,16 +74,19 @@ func TestStartRunsAsTheAgentOwnerOfAnAgentCaller(t *testing.T) {
 
 // startFake answers the commands of a start; sent lists them in order.
 type startFake struct {
-	issue    model.Issue
-	loadErr  error
-	verified bool
-	started  model.AgentStarted
-	sent     []model.Cmd
+	issue     model.Issue
+	loadErr   error
+	switchErr error
+	verified  bool
+	started   model.AgentStarted
+	sent      []model.Cmd
 }
 
 func (f *startFake) send(cmd model.Cmd) model.Msg {
 	f.sent = append(f.sent, cmd)
 	switch cmd.(type) {
+	case model.SwitchDaemon:
+		return model.DaemonSwitched{Err: f.switchErr}
 	case model.LoadAgentTarget:
 		return model.AgentTarget{Issue: f.issue, HostID: "00aa00aa", Err: f.loadErr}
 	case model.LoadAuthCapabilities:
@@ -120,7 +123,7 @@ func runStartFake(t *testing.T, f *startFake, env map[string]string, args ...str
 	if reason := startRefusal(plan); reason != "" {
 		return "", errors.New(reason)
 	}
-	err := runStart(plan, "/w", f.send, &out)
+	err := runStartCommand(plan, "/w", f.send, &out)
 	return out.String(), err
 }
 
@@ -257,5 +260,54 @@ func TestStartSaysTheNoteAndTheWorktreeAfterTheStart(t *testing.T) {
 	out, err := runStartFake(t, f, map[string]string{"KATA_AUTHOR": "dana"}, "demo#aa11", "--worktree")
 	if err != nil || out != "Started an agent on demo#aa11 in the background, in worktree omp/aa11-fix-login. The tab was not named: tern said no.\n" {
 		t.Errorf("out %q, err %v", out, err)
+	}
+}
+
+func TestStartDaemonSwitchesBeforeTheLoadAndTheStart(t *testing.T) {
+	f := newStartFake()
+	if _, err := runStartFake(t, f, map[string]string{"KATA_AUTHOR": "dana"}, "demo#aa11", "--daemon", "home"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) < 3 {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	if sw, ok := f.sent[0].(model.SwitchDaemon); !ok || sw.Name != "home" || sw.Workspace != "/w" {
+		t.Errorf("first command %+v, want the switch to home", f.sent[0])
+	}
+	if _, ok := f.sent[1].(model.LoadAgentTarget); !ok {
+		t.Errorf("second command %T, want the load", f.sent[1])
+	}
+	if _, ok := f.sent[len(f.sent)-1].(model.StartAgent); !ok {
+		t.Errorf("last command %T, want the start", f.sent[len(f.sent)-1])
+	}
+	if f := newStartFake(); true {
+		if _, err := runStartFake(t, f, map[string]string{"KATA_AUTHOR": "dana"}, "demo#aa11"); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range f.sent {
+			if _, switched := c.(model.SwitchDaemon); switched {
+				t.Errorf("a start without --daemon switched daemons")
+			}
+		}
+	}
+}
+
+func TestStartDaemonThatCannotBeReachedSendsNothingElse(t *testing.T) {
+	f := newStartFake()
+	f.switchErr = errors.New("no daemon called nope")
+	_, err := runStartFake(t, f, map[string]string{"KATA_AUTHOR": "dana"}, "demo#aa11", "--daemon", "nope")
+	if err == nil || err.Error() != `daemon "nope": no daemon called nope` || len(f.sent) != 1 {
+		t.Errorf("err %v, sent %+v", err, f.sent)
+	}
+}
+
+func TestStartRefusalAfterTheSwitchAndLoadSendsNothingMore(t *testing.T) {
+	f := newStartFake()
+	f.issue.Status = "closed"
+	if _, err := runStartFake(t, f, map[string]string{"KATA_AUTHOR": "dana"}, "demo#aa11", "--daemon", "home"); err == nil {
+		t.Fatal("a closed Issue was started")
+	}
+	if len(f.sent) != 2 {
+		t.Errorf("sent %+v, want only the switch and the load", f.sent)
 	}
 }
