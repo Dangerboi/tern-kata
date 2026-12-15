@@ -29,6 +29,17 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 	if plan.Subcommand == "start" {
 		return runStartCommand(plan, workspace, send, out)
 	}
+	if plan.Subcommand == "stop" || plan.Subcommand == "worktree" {
+		agents, err := gateway.ReadAllAgents()
+		if err != nil {
+			return subcommandError{err}
+		}
+		if plan.Subcommand == "worktree" {
+			return runWorktree(plan, workspace, agents, send, out)
+		}
+		plan.DaemonUID, _ = gateway.CurrentDaemon(ctx, workspace)
+		return runStop(plan, workspace, agents, send, out)
+	}
 	if plan.Subcommand == "team" || plan.Subcommand == "message" {
 		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
 		if plan.Daemon != "" {

@@ -45,6 +45,8 @@ type LaunchPlan struct {
 	StartPlacement model.AgentPlacement
 	Worktree       bool
 	PaneBlock      string
+	// HandOff is `stop --hand-off`.
+	HandOff bool
 	// TargetRef is the Issue as recur and run take it (what `kata show` takes: a short id, <project>#<short id> or a ULID),
 	// unlike IssueRef; Operands are the arguments after it.
 	TargetRef  string
@@ -121,7 +123,7 @@ type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
 
-var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "start", "completion"}
+var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "start", "stop", "worktree", "completion"}
 
 var completionShells = []string{"bash", "zsh", "fish"}
 
@@ -191,8 +193,12 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 		matched, err = parseTableFlag(agentsFlags, "agents", agentsUsage, args, i, plan)
 	case "start":
 		matched, err = parseTableFlag(startFlags, "start", startUsage, args, i, plan)
+	case "stop":
+		matched, err = parseTableFlag(stopFlags, "stop", stopUsage, args, i, plan)
+	case "worktree":
+		matched, err = parseTableFlag(worktreeFlags, "worktree", worktreeUsage, args, i, plan)
 	}
-	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" {
+	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" || sub == "worktree" {
 		return matched, err // these write as no actor, or read their own --as
 	}
 	actor, matched, err := parseAs(args, i)
@@ -418,6 +424,10 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return planMessage(args, lookup)
 	case "start":
 		return planStart(args, lookup)
+	case "stop":
+		return planStop(args, lookup)
+	case "worktree":
+		return planWorktree(args)
 	}
 	plan := LaunchPlan{Subcommand: args[0]}
 	operands, err := scanOperands(args, flagReader(plan.Subcommand, args, &plan))
@@ -593,6 +603,8 @@ Usage:
   tern-kata team <ref> [--daemon <name>]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
   tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
+  tern-kata stop <ref|block> [--hand-off] [--json] [--as <actor>]
+  tern-kata worktree remove <ref> [--json]
   tern-kata agent {agent}
   tern-kata completion bash|zsh|fish
   tern-kata --version [--json]
@@ -763,6 +775,23 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 Issue does not refuse the start. A closed Issue, an Issue with no
                                 checkout, an unknown ref or a daemon refusal prints one line and exits 1;
                                 --json prints {Issue, Block, Placement, Worktree, Branch, Address, Note}
+  stop <ref|block> [--hand-off] [--json]
+                                stop an agent of this host as the Agent card's X does: its block
+                                is closed and its entry and prompt file removed. <ref> names the
+                                Issue (it must have exactly one running agent here, else the
+                                blocks are listed), <block> the agent's block, which agents lists.
+                                Unlike X it hands nothing off unless --hand-off is given: then
+                                work.attention and its message are set on an open Issue and
+                                ready-for-agent is swapped for ready-for-human (written as --as,
+                                else as start does). An agent of another host, an exited agent
+                                and an Issue with no agent print one line and exit 1;
+                                --json prints {Issue, Block, Stopped, HandedOff, Note}
+  worktree remove <ref> [--json]
+                                remove the Issue's worktree on this host as the Agent card's
+                                Shift+W does: a tree with changes is never forced, and the
+                                branch goes only once it is merged (the output says when it was
+                                kept). Refused while an agent still runs in the worktree and when
+                                the Issue has none here; --json prints {Issue, Branch, BranchKept}
   agent {agent}
                                 run the command with KATA_AUTHOR set to the actor (replacing
                                 any value; without --as it is left as inherited) and KATA_REF

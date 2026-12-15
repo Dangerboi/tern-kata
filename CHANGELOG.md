@@ -9,6 +9,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Agents
 
 - `tern-kata start <ref>` starts an interactive agent on an Issue from the command line, as the Agent card's `S`, `T` and `G` do (and with `--worktree`, their Shift forms): in the background by default, `--split` beside the block in `TERN_PANE`, or `--tab`; `--daemon <name>` starts it on that daemon and `--json` prints the started agent.
+- `tern-kata stop <ref|block>` stops an agent as the Agent card's `X` does, by Issue or by block; unlike `X` it writes the hand-off to a person only with `--hand-off`. `tern-kata worktree remove <ref>` removes the Issue worktree as `Shift+W` does, never forcing a tree with changes and keeping an unmerged branch. Both refuse as the card does and take `--json`.
 
 #### Issues and Pages
 
