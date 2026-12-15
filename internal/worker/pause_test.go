@@ -469,6 +469,28 @@ func TestAResumeOfAPauseWhoseAnswerWasLostStillTurnsTheJobBackOnInKata(t *testin
 	}
 }
 
+// listsJobEnabled reports whether a raw job listing shows the job with uid still enabled: only such a listing is stale
+// once the pause exists.
+func listsJobEnabled(body []byte, uid string) bool {
+	var doc struct {
+		Jobs []struct {
+			UID        string `json:"uid"`
+			Definition struct {
+				Enabled bool `json:"enabled"`
+			} `json:"definition"`
+		} `json:"jobs"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return false
+	}
+	for _, j := range doc.Jobs {
+		if j.UID == uid {
+			return j.Definition.Enabled
+		}
+	}
+	return false
+}
+
 // A job listing read before the worker's pause write must not be applied after it: the pause sync would see the job
 // enabled on a definition other than the one the pause wrote, take that for someone's resume, and lift the pause. The
 // first listing made once the pause is recorded is held after kata answered, so it is stale when released, while a run
@@ -481,8 +503,9 @@ func TestAStaleJobListingDoesNotLiftAFreshPause(t *testing.T) {
 	stalled, release := make(chan struct{}), make(chan struct{})
 	h.kata.Intercept(isJobList, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
 		rec := httptest.NewRecorder()
+		req.Header.Del("Accept-Encoding") // a plain body, so the listing can be read
 		next.ServeHTTP(rec, req)
-		if cur := rw.Load(); cur != nil && len(cur.PausedJobs()) > 0 && held.CompareAndSwap(false, true) {
+		if cur := rw.Load(); cur != nil && len(cur.PausedJobs()) > 0 && listsJobEnabled(rec.Body.Bytes(), job.UID) && held.CompareAndSwap(false, true) {
 			close(stalled)
 			select {
 			case <-release:
@@ -515,7 +538,7 @@ func TestAStaleJobListingDoesNotLiftAFreshPause(t *testing.T) {
 	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline) && h.jobEnabled(job.UID); time.Sleep(10 * time.Millisecond) {
 	}
 	close(release)
-	if a := <-asked; a.err != nil || a.resp.OK {
+	if a := <-asked; a.err != nil || a.resp.OK || !strings.Contains(a.resp.Error, "paused") {
 		t.Fatalf("the run request of a paused job answered %+v, %v", a.resp, a.err)
 	}
 	// Unserialized, the released listing lifts the pause about now; give it time to.
