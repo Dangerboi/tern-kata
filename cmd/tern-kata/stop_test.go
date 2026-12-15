@@ -343,8 +343,13 @@ func TestStopHandOffSaysWhyItWroteNothing(t *testing.T) {
 	}
 	f := newStopFake()
 	f.hostAgents[0].DaemonUID, f.hostAgents[0].DaemonName = "d2", "work"
-	if _, err := runStopFake(t, f, nil, "77"); err != nil || !f.sent[0].(model.StopAgent).HoldHandOff {
-		t.Errorf("an agent of another daemon holds its hand-off: %v %+v", err, f.sent)
+	if _, err := runStopFake(t, f, nil, "77", "--hand-off"); err != nil || !f.sent[0].(model.StopAgent).HoldHandOff {
+		t.Errorf("an agent of another daemon holds the hand-off it was asked for: %v %+v", err, f.sent)
+	}
+	f = newStopFake()
+	f.hostAgents[0].DaemonUID, f.hostAgents[0].DaemonName = "d2", "work"
+	if _, err := runStopFake(t, f, nil, "77"); err != nil || f.sent[0].(model.StopAgent).HoldHandOff {
+		t.Errorf("a stop without --hand-off holds no hand-off for the other daemon's Pane to write: %v %+v", err, f.sent)
 	}
 }
 
