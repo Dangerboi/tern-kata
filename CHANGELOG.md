@@ -23,6 +23,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Command line
 
+- `tern-kata team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab]`, `team pause <ref>` and `team resume <ref>` start, pause and resume a team as the Agent card's **Start a team…** and `P` do, refused as the card refuses; a start and a resume then drive the queue once, so the first child is running when the command returns. `tern-kata team <ref> --json` and these verbs print the team as one JSON object.
 - `tern-kata team drive [--daemon <name>]` runs one drive of the teams by hand: it prints a line per agent it started, nothing when there is nothing to do, and exits 1 with one line on a failure.
 
 ### Changed

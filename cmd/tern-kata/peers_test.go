@@ -623,11 +623,11 @@ func TestMessageAndTeamTakeADaemon(t *testing.T) {
 	if plan.Daemon != "home" || plan.TargetRef != "dana/omp-1" || plan.MessageText != "hi" {
 		t.Errorf("message plan %+v", plan)
 	}
-	plan, err := planTeam([]string{"team", "--daemon=home", "demo#aa11"})
+	plan, err := planTeam([]string{"team", "--daemon=home", "demo#aa11"}, peerEnv(nil))
 	if err != nil || plan.Daemon != "home" || plan.TargetRef != "demo#aa11" {
 		t.Errorf("team plan %+v, %v", plan, err)
 	}
-	if _, err := planTeam([]string{"team", "demo#aa11", "--daemon"}); err == nil {
+	if _, err := planTeam([]string{"team", "demo#aa11", "--daemon"}, peerEnv(nil)); err == nil {
 		t.Error("--daemon without a name was accepted")
 	}
 }

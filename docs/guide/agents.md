@@ -314,6 +314,16 @@ The parent's card shows a property row **Team** with the state and the limit (`r
 
 `P` on the parent's card pauses a running team and resumes a paused one (the button reads **Pause the team** or **Resume the team**; the Notices read "Paused the team on #12." and "Resumed the team on #12."). A paused team starts no child and never ends by itself; resuming lets the queue go on at once. `P` is off, with the reason as a Notice, on an Issue without a team and on a team whose coordinator exited or that is ending. Stopping an agent stays `X`, per agent.
 
+#### Teams from the command line
+
+`tern-kata team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab] [--json] [--daemon <name>] [--as <actor>]` starts the team the **Start a team** card starts, for a script or another agent. `--limit` is how many children run at once (1 to 8, default 2); children each work in their own Issue's worktree unless you give `--no-worktrees`; the coordinator goes in the background unless `--split` (beside the block in `TERN_PANE`, refused when it is not set) or `--tab` says otherwise. The checkout is the one `agent.toml` or `worker.toml` names, whatever the working folder is, and the team is recorded under your actor. The refusals are the card's: a closed Issue, a team already on it and no open child in its Project print one line and exit 1, as do a coordinator that is not omp or whose name is too long, and a checkout that cannot host worktrees.
+
+Once the team is recorded, the command drives it once with no Pane (see [Teams with no Pane open](#teams-with-no-pane-open)), so the first child is running when it returns, and prints one line for the team and one for each agent that drive started. A failing drive prints what was started and exits 1; the team stays.
+
+`tern-kata team pause <ref>` and `tern-kata team resume <ref>` are `P` on the parent's card, naming the state they write, so repeating one is no error and no race with a toggle; `resume` also drives once. A team that is stopping or ending, or no team at all, is refused. `--daemon <name>` reaches a team of that daemon.
+
+`--json` on `team <ref>`, `start`, `pause` and `resume` prints one object with the same Go-field names (no tags): `ParentRef`, `State`, `Limit`, `Coordinator` (its Agent address), `Worktree` and `Children`, a list of `Ref`, `State`, `Address` and `Branch`. After a write it shows the team as the drive left it. A refusal prints nothing on stdout.
+
 #### Teams with no Pane open
 
 A team moves forward with no kata Pane open. The plugin's host half runs `tern-kata team drive` after each worker poll (about every 10 seconds) in Tern's session daemon; a Pane drives on its relays as before, and the two never start a child twice. A drive:

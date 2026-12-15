@@ -45,6 +45,12 @@ type LaunchPlan struct {
 	StartPlacement model.AgentPlacement
 	Worktree       bool
 	PaneBlock      string
+	// TeamVerb is `team start`, `team pause` or `team resume`, "" for the read; TeamLimit and NoWorktrees are `team start`'s --limit
+	// (1 to 8, default 2) and --no-worktrees. Its placement is StartPlacement and its starter block PaneBlock, as `start`'s.
+	TeamVerb    string
+	TeamLimit   int
+	NoWorktrees bool
+	limitRaw    string
 	// HandOff is `stop --hand-off`.
 	HandOff bool
 	// TargetRef is the Issue as recur and run take it (what `kata show` takes: a short id, <project>#<short id> or a ULID),
@@ -199,6 +205,8 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 		matched, err = parseTableFlag(stopFlags, "stop", stopUsage, args, i, plan)
 	case "worktree":
 		matched, err = parseTableFlag(worktreeFlags, "worktree", worktreeUsage, args, i, plan)
+	case "team":
+		matched, err = parseTableFlag(teamFlags, "team", teamUsage, args, i, plan)
 	}
 	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" || sub == "worktree" {
 		return matched, err // these write as no actor, or read their own --as
@@ -421,7 +429,7 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 	case "agents":
 		return planAgents(args, lookup)
 	case "team":
-		return planTeam(args)
+		return planTeam(args, lookup)
 	case "message":
 		return planMessage(args, lookup)
 	case "start":
@@ -602,7 +610,10 @@ Usage:
   tern-kata worker report --status succeeded|failed|needs-human --summary <text|->
   tern-kata update [--force] [--pause]
   tern-kata agents [--issue <ref>]
-  tern-kata team <ref> [--daemon <name>]
+  tern-kata team <ref> [--json] [--daemon <name>]
+  tern-kata team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab] [--json] [--daemon <name>] [--as <actor>]
+  tern-kata team pause <ref> [--json] [--daemon <name>]
+  tern-kata team resume <ref> [--json] [--daemon <name>]
   tern-kata team drive [--daemon <name>]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
   tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
@@ -743,7 +754,28 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 and Agent address. <ref> takes the forms agents --issue does.
                                 A team started on another daemon is refused: --daemon <name>
                                 reaches the daemon (a catalog name) it runs on.
-                                No team on the Issue: says so, exit status 1
+                                No team on the Issue: says so, exit status 1. --json prints the
+                                team as one object: ParentRef, State, Limit, Coordinator,
+                                Worktree and Children (Ref, State, Address, Branch)
+  team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab]
+                [--json] [--daemon <name>] [--as <actor>]
+                                start a team on the parent Issue: its coordinator, then the
+                                queue of its open children. --limit is how many run at once
+                                (default 2); every child works in its own Issue's worktree
+                                unless --no-worktrees. The coordinator goes in the background
+                                by default; --split splits beside this block (TERN_PANE),
+                                --tab opens a tab. The checkout is the one agent.toml or
+                                worker.toml names, whatever the working folder is. It then
+                                drives the queue once, so the first child starts at once, and
+                                prints what it started (--json: the team, as team <ref>
+                                --json). Refused like the Agent card's c: a closed Issue, a
+                                team already on it, no open child in its Project
+  team pause <ref> [--json] [--daemon <name>]
+  team resume <ref> [--json] [--daemon <name>]
+                                pause the team's queue (children running keep running) or
+                                resume it, which drives once at once. Writing the state it is
+                                already in is no error. Refused for a team that is stopping
+                                or ending, as the card's p is; --json prints the team
   team drive [--daemon <name>]  one drive of the teams with no Pane: end a team whose
                                 coordinator closed, retire the agents whose block Tern no
                                 longer lists, start the next child of each team its own actor

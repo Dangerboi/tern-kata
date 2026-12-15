@@ -38,7 +38,11 @@ _tern_kata() {
 		migrate-attachments) [[ $cur == -* ]] && words="--as" ;;
 		agents) [[ $cur == -* ]] && words="--issue" ;;
 		team)
-			if [[ $cur == -* ]]; then words="--daemon"; elif [[ $COMP_CWORD -eq 2 ]]; then words="drive"; fi
+			if [[ $cur == -* ]]; then
+				if [[ ${COMP_WORDS[2]} == start ]]; then words="%[12]s"; else words="--json --daemon"; fi
+			elif [[ $COMP_CWORD -eq 2 ]]; then
+				words="drive start pause resume"
+			fi
 			;;
 		run) ;;
 		start) [[ $cur == -* ]] && words="%[9]s" ;;
@@ -95,7 +99,7 @@ _tern_kata() {
 	fi
 }
 complete -o default -F _tern_kata tern-kata
-`, strings.Join(subcommands, " "), dashed(model.RecurFlagNames), strings.Join(completionShells, " "), strings.Join(workerForms, " "), dashed(initFlagNames), strings.Join(viewsForms, " "), dashed(viewFlagNames), dashed(flagNames(agentFlags)), dashed(flagNames(startFlags)), dashed(flagNames(stopFlags)), dashed(flagNames(worktreeFlags)))
+`, strings.Join(subcommands, " "), dashed(model.RecurFlagNames), strings.Join(completionShells, " "), strings.Join(workerForms, " "), dashed(initFlagNames), strings.Join(viewsForms, " "), dashed(viewFlagNames), dashed(flagNames(agentFlags)), dashed(flagNames(startFlags)), dashed(flagNames(stopFlags)), dashed(flagNames(worktreeFlags)), dashed(flagNames(teamFlags)))
 }
 
 // zshCompletion is the bash script run through zsh's bash completion layer, so the two shells offer the same words.
@@ -123,7 +127,8 @@ func fishCompletion() string {
 	line("-n '__fish_seen_subcommand_from agents' -l issue -r -d 'only this Issue'")
 	line("-n '__fish_seen_subcommand_from message' -l re -r -d 'comment the message asks the agent to answer'")
 	line("-n '__fish_seen_subcommand_from message team' -l daemon -r -d 'the daemon the agent or team runs on'")
-	line("-n '__fish_seen_subcommand_from team; and test (count (commandline -opc)) -eq 2' -a drive -d 'drive the teams with no Pane'")
+	line("-n '__fish_seen_subcommand_from team; and test (count (commandline -opc)) -eq 2' -a 'drive start pause resume' -d 'a team verb'")
+	fishTeamFlags(line)
 	fishTableFlags(line, startFlags, "start")
 	fishTableFlags(line, stopFlags, "stop; and not __fish_seen_subcommand_from worker") // `worker stop` is the worker's own
 	line("-n '__fish_seen_subcommand_from worktree; and not __fish_seen_subcommand_from remove' -a remove")
@@ -159,5 +164,18 @@ func fishTableFlags(line func(string, ...any), table []tableFlag, condition stri
 			value = " -r"
 		}
 		line("-n '__fish_seen_subcommand_from %s' -l %s%s -d '%s'", condition, f.name, value, strings.ReplaceAll(f.what, "'", `\'`))
+	}
+}
+
+// fishTeamFlags offers the flags of `team`: --json after any form, the rest after `start` (--daemon is offered with message's).
+func fishTeamFlags(line func(string, ...any)) {
+	for _, f := range teamFlags {
+		switch f.name {
+		case "daemon":
+		case "json":
+			fishTableFlags(line, []tableFlag{f}, "team")
+		default:
+			fishTableFlags(line, []tableFlag{f}, "team; and __fish_seen_subcommand_from start")
+		}
 	}
 }

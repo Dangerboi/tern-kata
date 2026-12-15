@@ -347,18 +347,23 @@ func (m Model) mapStarted(e AgentEntry) Model {
 	return m
 }
 
+// Sentence is what a team start says when it succeeded, as the Agent card's Notice and `tern-kata team start` print it.
+func (msg TeamStarted) Sentence() string {
+	_, where := msg.Placement.words()
+	text := fmt.Sprintf("Started a team on %s: its coordinator is in %s.", msg.IssueRef, where)
+	if msg.Note != "" {
+		text += " But " + msg.Note
+	}
+	return text
+}
+
 func teamStarted(m Model, msg TeamStarted) (Model, []Cmd) {
 	if msg.Err != nil {
 		m = m.fail(Cannot("start", "a team on "+msg.IssueRef, msg.Err))
 		return m, nil
 	}
 	m = m.mapStarted(msg.Entry)
-	_, where := msg.Placement.words()
-	text := fmt.Sprintf("Started a team on %s: its coordinator is in %s.", msg.IssueRef, where)
-	if msg.Note != "" {
-		text += " But " + msg.Note
-	}
-	m = m.say(text)
+	m = m.say(msg.Sentence())
 	m, cmds := driveTeams(m, true)
 	return restartAgentSessions(m, cmds)
 }

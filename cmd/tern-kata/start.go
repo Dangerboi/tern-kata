@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -13,21 +14,39 @@ import (
 
 const startUsage = "usage: tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]"
 
-// startFlags is the flag table of `start`: its parser and both completions read it. The placement flags only record themselves;
-// planStart refuses two of them.
-var startFlags = []tableFlag{
+// placementFlags are the placement flags of `start` and `team start`: they only record themselves, placementOf refuses two of them.
+var placementFlags = []tableFlag{
 	{"background", false, "start the agent in the hidden session (the default)", func(p *LaunchPlan, _ string) { p.Placements = append(p.Placements, model.AgentBackground) }},
 	{"split", false, "split right of this block (TERN_PANE)", func(p *LaunchPlan, _ string) { p.Placements = append(p.Placements, model.AgentSplit) }},
 	{"tab", false, "start the agent in a new tab", func(p *LaunchPlan, _ string) { p.Placements = append(p.Placements, model.AgentTab) }},
+}
+
+// startFlags is the flag table of `start`: its parser and both completions read it.
+var startFlags = slices.Concat(placementFlags, []tableFlag{
 	{"worktree", false, "start in the Issue's worktree, making it on the first start", func(p *LaunchPlan, _ string) { p.Worktree = true }},
 	{"daemon", true, "a daemon catalog name", func(p *LaunchPlan, v string) { p.Daemon = v }},
 	{"json", false, "print the started agent as JSON", func(p *LaunchPlan, _ string) { p.JSON = true }},
 	{"as", true, "an actor", func(p *LaunchPlan, v string) { p.fallbackAuthor = v }},
+})
+
+// placementOf settles plan.StartPlacement from the placement flags the command line gave: the background when none, an error when
+// two. The starter block is the caller's TERN_PANE, kept for --split only: a background or tab start has no starter, so a Pane
+// adopts it as it adopts the team drive's children.
+func placementOf(plan *LaunchPlan, command, usage string, lookup func(string) (string, bool)) error {
+	if len(plan.Placements) > 1 {
+		return fmt.Errorf("%s: give one of --background, --split and --tab; %s", command, usage)
+	}
+	plan.StartPlacement = model.AgentBackground
+	if len(plan.Placements) == 1 {
+		plan.StartPlacement = plan.Placements[0]
+	}
+	if block, _ := lookup("TERN_PANE"); plan.StartPlacement == model.AgentSplit {
+		plan.PaneBlock = strings.TrimSpace(block)
+	}
+	return nil
 }
 
 // planStart parses `tern-kata start <ref>`: one non-empty ref and at most one placement flag, the background when none is given.
-// The starter block is the caller's TERN_PANE, kept for --split only: a background or tab start has no starter, so a Pane adopts
-// it as it adopts the team drive's children.
 func planStart(args []string, lookup func(string) (string, bool)) (LaunchPlan, error) {
 	plan := LaunchPlan{Subcommand: "start"}
 	operands, err := scanOperands(args, flagReader("start", args, &plan))
@@ -37,18 +56,11 @@ func planStart(args []string, lookup func(string) (string, bool)) (LaunchPlan, e
 	if len(operands) != 1 || strings.TrimSpace(operands[0]) == "" {
 		return LaunchPlan{}, errors.New(startUsage)
 	}
-	if len(plan.Placements) > 1 {
-		return LaunchPlan{}, fmt.Errorf("start: give one of --background, --split and --tab; %s", startUsage)
-	}
-	plan.StartPlacement = model.AgentBackground
-	if len(plan.Placements) == 1 {
-		plan.StartPlacement = plan.Placements[0]
+	if err := placementOf(&plan, "start", startUsage, lookup); err != nil {
+		return LaunchPlan{}, err
 	}
 	plan.TargetRef = strings.TrimSpace(operands[0])
 	plan.Actor, plan.InboxUser = callerActor(plan.fallbackAuthor, lookup)
-	if block, _ := lookup("TERN_PANE"); plan.StartPlacement == model.AgentSplit {
-		plan.PaneBlock = strings.TrimSpace(block)
-	}
 	return plan, nil
 }
 
