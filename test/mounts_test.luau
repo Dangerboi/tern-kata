@@ -57,7 +57,7 @@ local function fake(): Fake
 end
 
 -- What the window half does with a decoded push: the host id its url named is the snapshot's own.
-local function push(c: mounts.Controller, s: snapshot.Snapshot, raw: string, pane: number, own: boolean?)
+local function push(c: mounts.Controller, s: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?)
     c:receive(s, raw, pane, own, s.host)
 end
 
