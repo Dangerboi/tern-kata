@@ -157,6 +157,7 @@ func handOffAfterStop(plan LaunchPlan, workspace string, agent model.IssueAgent,
 	failed := func(reason error) error {
 		return fmt.Errorf("the agent was stopped but no hand-off was written: %w", reason)
 	}
+	needsDaemon := failed(errors.New("the hand-off needs the daemon, which did not answer, and an agent started before tern-kata tagged its daemon cannot have it held"))
 	switch {
 	case hold && bindingOnly:
 		return false, "no daemon answered, so its hand-off is held for the daemon it ran on (" + agent.OnDaemonLine() + ")", nil
@@ -165,11 +166,19 @@ func handOffAfterStop(plan LaunchPlan, workspace string, agent model.IssueAgent,
 	case agent.ProjectID == 0:
 		return false, "its entry does not name the Issue's Project (it started with an older tern-kata)", nil
 	case bindingOnly:
-		return false, "", failed(errors.New("the hand-off needs the daemon, which did not answer, and an agent started before tern-kata tagged its daemon cannot have it held"))
+		return false, "", needsDaemon
 	}
-	target, loadErr := loadAgentTarget(workspace, agent.IssueUID, send)
-	if loadErr != nil {
+	// A block names its agent with no read of the ref, so the daemon's silence shows only here, at the read of the Issue.
+	target, loadErr := askAgentTarget(workspace, agent.IssueUID, send)
+	switch {
+	case loadErr != nil:
 		return false, "", failed(loadErr)
+	case target.Unreachable:
+		return false, "", needsDaemon
+	case target.NotFound:
+		return false, "", failed(issueNotFoundError{target.Err})
+	case target.Err != nil:
+		return false, "", failed(target.Err)
 	}
 	if target.Issue.Status != "open" {
 		return false, "the Issue is closed", nil

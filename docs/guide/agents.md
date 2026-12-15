@@ -322,7 +322,7 @@ Once the team is recorded, the command drives it once with no Pane (see [Teams w
 
 `tern-kata team pause <ref>` and `tern-kata team resume <ref>` are `P` on the parent's card, naming the state they write, so repeating one is no error and no race with a toggle; `resume` also drives once. A team that is stopping or ending, or no team at all, is refused. `--daemon <name>` reaches a team of that daemon.
 
-`--json` on `team <ref>`, `start`, `pause` and `resume` prints one object with the same Go-field names (no tags): `ParentRef`, `State`, `Limit`, `Coordinator` (its Agent address), `Worktree` and `Children`, a list of `Ref`, `State`, `Address` and `Branch`. After a write it shows the team as the drive left it; for a team the Binding alone named (no daemon answered) `Children` is empty and a `Note` field says the children need the daemon. A refusal prints nothing on stdout.
+`--json` on `team <ref>`, `start`, `pause` and `resume` prints one object with the same Go-field names (no tags): `ParentRef`, `State`, `Limit`, `Coordinator` (its Agent address), `Worktree` and `Children`, a list of `Ref`, `State`, `Address` and `Branch`. After a write it shows the team as the drive left it; for a team the Binding alone named (no daemon answered) `Children` is empty and a `Note` field says the children need the daemon, and after a `resume` also that no child was started now. A refusal prints nothing on stdout.
 
 #### Teams with no Pane open
 

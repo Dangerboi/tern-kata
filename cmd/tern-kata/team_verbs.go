@@ -338,11 +338,12 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive, binding
 	return driveErr
 }
 
-// teamOnRef is the first team whose Issue the ref names, matched per daemon: a team of this daemon is found first; only when none of
+// teamOnRef is the team whose Issue the ref names, matched per daemon: a team of this daemon is found first; only when none of
 // this daemon's teams answers is a team of another daemon returned, for the verbs to refuse by daemon. A team of another daemon with
 // the same short id never shadows this daemon's. The ref is read as the agents' is (issueMatcher), over the teams of every daemon
 // together: a short id is the Issue the daemon says it names, so another Project's team of the same short id is neither taken
-// for it nor refused as the team "on daemon X"; with the daemon unreachable the folder's Binding decides.
+// for it nor refused as the team "on daemon X"; with the daemon unreachable the folder's Binding decides: one team is taken, and
+// several (of different daemons) are refused, naming the daemons.
 func teamOnRef(teams []model.Team, ref string, reached func() string, workspace string, send func(model.Cmd) model.Msg) (model.Team, issueRef, bool, error) {
 	entries := make([]model.AgentEntry, len(teams))
 	for i, t := range teams {

@@ -121,16 +121,18 @@ func TestMessageToAnIssueTheBindingNamesDeliversThenFailsWithTheDaemonDown(t *te
 }
 
 // An untagged agent's hand-off cannot be held with no daemon answering (the Gateway holds only tagged entries), so none is written and
-// the output says the hand-off needs the daemon.
+// the output says the hand-off needs the daemon, whether the agent is named by its Issue or by its block.
 func TestStopHandOffOfAnUntaggedAgentSaysItNeedsTheDaemonWhenNoneAnswers(t *testing.T) {
-	f := newStopFake()
-	f.hostAgents = agentsOf([]ruleEntry{ruleUntagged})
-	var out bytes.Buffer
-	var reads int
-	plan := stopPlan(t, nil, "aa11", "--hand-off")
-	err := runStop(plan, boundWorkspace(t, "demo"), f.hostAgents, ruleSend(ruleUnreachable.answer(), &reads, f.send), &out)
-	if err == nil || !strings.Contains(err.Error(), "the hand-off needs the daemon") || len(f.sentOf("HandOffAgent")) != 0 || len(f.sentOf("StopAgent")) != 1 {
-		t.Errorf("err %v, sent %+v, want the stop and an error saying the hand-off needs the daemon", err, f.sent)
+	for _, ref := range []string{"aa11", ruleUntagged.block} {
+		f := newStopFake()
+		f.hostAgents = agentsOf([]ruleEntry{ruleUntagged})
+		var out bytes.Buffer
+		var reads int
+		plan := stopPlan(t, nil, ref, "--hand-off")
+		err := runStop(plan, boundWorkspace(t, "demo"), f.hostAgents, ruleSend(ruleUnreachable.answer(), &reads, f.send), &out)
+		if err == nil || !strings.Contains(err.Error(), "the hand-off needs the daemon") || len(f.sentOf("HandOffAgent")) != 0 || len(f.sentOf("StopAgent")) != 1 {
+			t.Errorf("%s: err %v, sent %+v, want the stop and an error saying the hand-off needs the daemon", ref, err, f.sent)
+		}
 	}
 }
 
