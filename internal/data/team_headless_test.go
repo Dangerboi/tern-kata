@@ -88,6 +88,12 @@ func (h *headlessHost) setLs(blocks ...string) {
 
 func (h *headlessHost) headless(g *Gateway) model.TeamsDriven {
 	h.t.Helper()
+	return as[model.TeamsDriven](h.t, run(h.t, g, model.DriveTeams{Workspace: h.workspace, Headless: true, HostLoadedAt: time.Unix(1, 0)}))
+}
+
+// headlessNoLoadTime is a drive that does not know when a host half loaded: `team start`, `team resume`, `team drive` by hand.
+func (h *headlessHost) headlessNoLoadTime(g *Gateway) model.TeamsDriven {
+	h.t.Helper()
 	return as[model.TeamsDriven](h.t, run(h.t, g, model.DriveTeams{Workspace: h.workspace, Headless: true}))
 }
 
@@ -268,6 +274,38 @@ func TestAHeadlessDriveRetiresNothingWithinAMinuteOfTheHostHalfLoading(t *testin
 	}
 	if entries, _ := ReadAgents(h.agentsFile()); slices_ContainsBlock(entries, "555") {
 		t.Fatalf("entries %+v: still kept a minute after the host half loaded", entries)
+	}
+}
+
+// A drive that knows no load time (`team start`, `team resume`, a hand-run `team drive`) marks and clears but never retires.
+func TestAHeadlessDriveWithNoHostLoadTimeMarksAndClearsButNeverRetires(t *testing.T) {
+	h := newHeadlessHost(t, 1)
+	coordinator := h.started(1)
+	seedAgent(t, h.dirs, model.AgentEntry{IssueUID: "u-gone", IssueRef: "demo#gone", Block: "555", Background: true})
+	h.setLs("7", coordinator.Block)
+	h.headlessNoLoadTime(h.gateway)
+	entries, _ := ReadAgents(h.agentsFile())
+	if i := slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == "555" }); i < 0 || entries[i].MissingSince == nil {
+		t.Fatalf("entries %+v: a drive with no load time still marks the miss", entries)
+	}
+	h.later(10 * model.HeadlessRetireAfter)
+	if got := h.headlessNoLoadTime(h.gateway); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if entries, _ = ReadAgents(h.agentsFile()); !slices_ContainsBlock(entries, "555") {
+		t.Fatalf("entries %+v: retired by a drive that does not know when the host half loaded", entries)
+	}
+	h.setLs("7", coordinator.Block, "555")
+	h.headlessNoLoadTime(h.gateway)
+	if entries, _ = ReadAgents(h.agentsFile()); entries[slices.IndexFunc(entries, func(e model.AgentEntry) bool { return e.Block == "555" })].MissingSince != nil {
+		t.Fatalf("entries %+v: a drive with no load time still clears the mark of a listed block", entries)
+	}
+	h.setLs("7", coordinator.Block)
+	h.headlessNoLoadTime(h.gateway)
+	h.later(10 * model.HeadlessRetireAfter)
+	h.headless(h.gateway)
+	if entries, _ = ReadAgents(h.agentsFile()); slices_ContainsBlock(entries, "555") {
+		t.Fatalf("entries %+v: the host half's own drive retires what the others only marked", entries)
 	}
 }
 

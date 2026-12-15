@@ -101,8 +101,9 @@ type AgentEntry struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// HeadlessRetireAfter is how long a block must stay missing from Tern's listing, and how long the host half must have been loaded,
-// before a drive with no Pane retires the entry of the block or counts it as exited for a Team.
+// HeadlessRetireAfter is how long a block must stay missing from Tern's listing, and how long the host half must have been loaded
+// (a drive that does not know when it was is no host half's poll and retires nothing), before a drive with no Pane retires the entry
+// of the block or counts it as exited for a Team.
 const HeadlessRetireAfter = time.Minute
 
 // agentEntryRecord is AgentEntry without its JSON methods.

@@ -980,7 +980,7 @@ func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model
 			return model.TeamsDriven{Err: err}
 		}
 		now := g.now()
-		retirable := cmd.HostLoadedAt.IsZero() || now.Sub(cmd.HostLoadedAt) >= model.HeadlessRetireAfter
+		retirable := !cmd.HostLoadedAt.IsZero() && now.Sub(cmd.HostLoadedAt) >= model.HeadlessRetireAfter
 		overdue := make(map[string]bool, len(marked))
 		for _, e := range marked {
 			overdue[e.Block] = retirable && e.MissingSince != nil && now.Sub(*e.MissingSince) >= model.HeadlessRetireAfter

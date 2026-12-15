@@ -12,7 +12,7 @@ import (
 
 // driveTeamsNow is one drive of no Pane: it ends the teams whose coordinator closed, retires the agents whose block Tern no longer
 // lists for good (a block missing is retired by the first drive HeadlessRetireAfter after the one that missed it, never within that
-// long of hostLoadedAt, the host half's load, which only its polls pass), and starts the next child of every team its recorded actor owns, in the checkout agent.toml or worker.toml names. The
+// long of hostLoadedAt, the host half's load, which only its polls pass; a drive without it marks and clears but retires nothing), and starts the next child of every team its recorded actor owns, in the checkout agent.toml or worker.toml names. The
 // host half asks for it through `team drive` every poll, and `team start` and `team resume` call it right after their write, so the
 // first child starts at once. With no team and no agent it reaches no daemon and asks Tern nothing.
 func driveTeamsNow(workspace string, hostLoadedAt time.Time, send func(model.Cmd) model.Msg) (model.TeamsDriven, error) {

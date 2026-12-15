@@ -249,8 +249,10 @@ type DriveTeams struct {
 	// entries of those that closed, and drives each team under its recorded Actor; Actor, PaneBlock, BoundProjectID and Exited are
 	// not read.
 	Headless bool
-	// HostLoadedAt is when the host half that asks for the drive was loaded; the zero time when the drive is not one of its polls.
-	// A headless drive retires nothing within HeadlessRetireAfter of it: Tern lists only some of its blocks while it restores them.
+	// HostLoadedAt is when the host half that asks for the drive was loaded; the zero time when the drive is not one of its polls
+	// (`team start`, `team resume`, a `team drive` run by hand). A headless drive retires nothing within HeadlessRetireAfter of it, nor
+	// with no load time at all: Tern lists only some of its blocks while it restores them, and only the host half knows when it began.
+	// Such a drive still marks and clears missing_since.
 	HostLoadedAt time.Time
 }
 
