@@ -304,8 +304,11 @@ card_rows() { ctl tree "$worker_mount .wk-run" | jq '.count'; }
 card_open() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 1 ]]; }
 card_closed() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 0 ]]; }
 card_text() { ctl tree "$worker_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
-# A folder change is a host event, which is what makes the host half (and the stand-in) send: each call changes folder.
-push_dirs=("$tmp/odd" "$tmp/workspace")
+# A folder change is a host event, which is what makes the host half (and the stand-in) send: each call changes folder. The two folders
+# are ones no other pane is in: the stand-in waits for the host half's copy in tern.kv to list the folder it was sent to, and a folder
+# another pane keeps open is listed already (the bound workspace is), so that wait would end at once there.
+mkdir -p "$tmp/odd-push"
+push_dirs=("$tmp/odd" "$tmp/odd-push")
 push_turn=0
 push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_turn)); }
 mount_gone || die "the worker mount showed before it was turned on"
