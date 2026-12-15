@@ -321,21 +321,23 @@ func showPage(target Page) func(Model) (Model, []Cmd) {
 	}
 }
 
-// showHeldRuns is the show-held-runs Pane action the Luau window hook sends: it shows the Attention Page, where held runs are
-// listed. The window shows nothing else for a refused click, so that raises a toast; on the error screen, which already says
+// showPageAct is a show-held-runs or show-jobs Pane action the Luau window hook sends: it shows the Page (Attention, where held runs
+// are listed; Jobs). The window shows nothing else for a refused click, so that raises a toast; on the error screen, which already says
 // what is wrong, the click does nothing.
-func showHeldRuns(m Model) (Model, []Cmd) {
-	if m.Page == PageAttention {
-		return m, nil
-	}
-	if !slices.Contains(pageModes, m.CurrentMode()) {
-		if m.OnErrorScreen() && !m.covered() {
+func showPageAct(target Page) func(Model) (Model, []Cmd) {
+	return func(m Model) (Model, []Cmd) {
+		if m.Page == target {
 			return m, nil
 		}
-		m, wait := m.raiseToast(Toast{Text: "Close what is open to show the " + pageDefs[PageAttention].label + " Page."})
-		return m, []Cmd{wait}
+		if !slices.Contains(pageModes, m.CurrentMode()) {
+			if m.OnErrorScreen() && !m.covered() {
+				return m, nil
+			}
+			m, wait := m.raiseToast(Toast{Text: "Close what is open to show the " + pageDefs[target].label + " Page."})
+			return m, []Cmd{wait}
+		}
+		return showPage(target)(m)
 	}
-	return showPage(PageAttention)(m)
 }
 
 // switchPage is the one way onto a Page, the Issues Page included. It leaves the current Page, and for a Page that acts on the
