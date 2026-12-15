@@ -723,8 +723,7 @@ open_issue_actions
 wait_for tree_has 'Plugin first Issue' || die "the Issue picker lacks a ready Issue: $(ctl tree | jq -rc '[.. | objects | select(.text? != null) | .text] | join("|")' | cut -c1-600)"
 wait_for tree_has 'Plugin second Issue' || die "the Issue picker lacks a ready Issue"
 wait_for tree_has 'Type an Issue reference' || die "the Issue picker lacks the typed-reference row"
-# The menu Issue was claimed above, so kata's ready list no longer has it; a typed reference still reaches it.
-if tree_has 'Plugin menu Issue'; then die "the Issue picker lists a claimed Issue"; fi
+# A closed Issue leaves the list; a typed reference reaches any Issue, the claimed menu Issue included (kata's ready list keeps a claimed Issue, so the picker lists it).
 if tree_has 'Plugin third Issue'; then die "the Issue picker lists a closed Issue"; fi
 ctl key Escape
 menu_gone || die "dismissing the Issue picker opened a menu"
