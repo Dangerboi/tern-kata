@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,5 +154,22 @@ func TestAnAgentTargetCallThatTimesOutAfterConnectingIsNotUnreachable(t *testing
 	got := as[model.AgentTarget](t, run(t, gateway, model.LoadAgentTarget{Workspace: workspace, Ref: "aa11"}))
 	if got.Err == nil || got.Unreachable || got.NotFound {
 		t.Errorf("%+v, want another error", got)
+	}
+}
+
+// Only a bare short id is read against the folder's Binding, so only it is told "no such Issue" when the daemon lacks the bound
+// Project. A qualified ref or a uid keeps the daemon's own words as a failed read.
+func TestAnAgentTargetOfAQualifiedRefOrUidInAFolderBoundToAProjectTheDaemonLacksKeepsTheDaemonsWords(t *testing.T) {
+	kata := startKata(t, "0.21.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n\n[project]\nname = \"only-on-d2\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"other#bb22", "01HZZZZZZZZZZZZZZZZZZZZZZZ"} {
+		got := as[model.AgentTarget](t, run(t, gateway, model.LoadAgentTarget{Workspace: workspace, Ref: ref}))
+		if got.Err == nil || got.NotFound || got.Unreachable || !strings.Contains(got.Err.Error(), "is not set up on this daemon") {
+			t.Errorf("%s: %+v, want the daemon's words as a failed read, not NotFound", ref, got)
+		}
 	}
 }

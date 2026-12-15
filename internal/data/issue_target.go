@@ -46,8 +46,9 @@ func (c *Client) readIssueTarget(ctx context.Context, workspace, ref string) (is
 		return issueTarget{}, errNoSuchIssue{fmt.Errorf("%q is not a valid issue ref", given)}
 	}
 	loaded, err := c.ReadProject(ctx, workspace)
-	if _, missing := errors.AsType[projectNotInitialized](err); missing {
-		// The folder is bound to a Project this daemon does not have: no Issue of it is here, as the daemon says.
+	if _, missing := errors.AsType[projectNotInitialized](err); missing && !qualified && !ulid.MatchString(ref) {
+		// A bare short id is read in the folder's Project; the daemon lacks it, so no Issue of it is here, as the daemon says. A
+		// qualified ref or a uid does not depend on the folder's Project: its failure stays the failed read it was.
 		return issueTarget{}, errNoSuchIssue{err}
 	}
 	if err != nil {
