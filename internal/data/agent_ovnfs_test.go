@@ -583,11 +583,22 @@ func realOvnfs(t *testing.T) (mount string) {
 	}
 	t.Setenv("OVNFS_STATE", filepath.Join(root, "s"))
 	t.Setenv("OVNFS_MOUNT", mount)
+	// stop runs before RemoveAll (cleanups run last-in first-out) and is registered before the probe, which starts the daemon.
+	refused := false
 	t.Cleanup(func() {
-		if out, err := exec.Command("ovnfs", "stop").CombinedOutput(); err != nil {
+		if out, err := exec.Command("ovnfs", "stop").CombinedOutput(); err != nil && !refused {
 			t.Errorf("ovnfs stop: %v\n%s", err, out)
 		}
 	})
+	// A process tree with no_new_privs set (an agent sandbox, some CI runners) cannot run the setuid fusermount3 that mounts for an
+	// unprivileged user: the daemon exits at once with "Operation not permitted". That is the host refusing, not the code failing.
+	if out, err := exec.Command("ovnfs", "ls", "--json").CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "mount failed: Operation not permitted") && noNewPrivs() {
+			refused = true
+			t.Skipf("this host refuses the FUSE mount for an unprivileged process (no_new_privs is set): %s", out)
+		}
+		t.Fatalf("ovnfs ls: %v\n%s", err, out)
+	}
 	return mount
 }
 
@@ -693,4 +704,18 @@ func TestRealOvnfsLandKeepsTheFoldersEditsRmDropsUncommittedOnesAndALandDryRunRe
 	if text, err := os.ReadFile(filepath.Join(repo, "README.md")); err != nil || string(text) != "edited\n" {
 		t.Errorf("the folder's edit after the removal: %q, %v", text, err)
 	}
+}
+
+// noNewPrivs reports whether this process has no_new_privs set.
+func noNewPrivs() bool {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		if v, ok := strings.CutPrefix(line, "NoNewPrivs:"); ok {
+			return strings.TrimSpace(v) == "1"
+		}
+	}
+	return false
 }
