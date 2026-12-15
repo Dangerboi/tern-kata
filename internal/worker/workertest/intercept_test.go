@@ -29,7 +29,7 @@ func TestAnInterceptRecordsAPlainAnswerForAClientThatAcceptsGzip(t *testing.T) {
 		recorded = rec.Body.Bytes()
 		w.WriteHeader(rec.Code)
 	})
-	req, err := http.NewRequest(http.MethodGet, d.Server.URL+path, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, d.Server.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
