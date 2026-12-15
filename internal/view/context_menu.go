@@ -24,6 +24,8 @@ type contextMenuKeys struct {
 	// moves, set for a Board card's menu, gives the columns the Issue's card may move to; the menu then has a Move to row for each of
 	// Open and In progress. Moving to Done is the Close row.
 	moves func(model.Issue) []string
+	// daemon is the connected daemon's version, which the unblock notice row is refused on when it is older than kata v0.27.
+	daemon string
 }
 
 func newMenuKeys(mode model.Mode, rows []contextMenuRow) contextMenuKeys {
@@ -48,6 +50,7 @@ func newContextMenuKeys(mode model.Mode, open model.Action) contextMenuKeys {
 		{action: model.OpenDates, label: "Dates…", group: 2},
 		{action: model.AssignOwnerAction, label: "Owner…", group: 2},
 		{action: model.AddLabelAction, label: "Labels…", group: 2},
+		{action: model.NotifyOnUnblockAction, label: "Tell when unblocked", group: 2},
 		{action: model.OpenMoveProject, label: "Move to Project…", group: 3},
 		{action: model.OpenAgentCardAction, label: "Agents…", group: 3},
 		{action: model.NewChild, label: "New child…", group: 4},
@@ -104,7 +107,16 @@ func menuEntries(lines []menuLine) []ui.MenuEntry {
 // issueLines are the rows of an Issue's own menu: Reopen only for a closed Issue.
 func (k contextMenuKeys) issueLines(issue model.Issue) []menuLine {
 	closed := model.IsClosed(issue)
+	k.rows = slices.Clone(k.rows)
+	for i := range k.rows {
+		if k.rows[i].action == model.NotifyOnUnblockAction && model.IssueNotifyOnUnblock(issue) {
+			k.rows[i].label = "Stop unblock notice"
+		}
+	}
 	lines := k.lines(issue.UID, "", func(action model.Action) string {
+		if action == model.NotifyOnUnblockAction {
+			return model.NotifyOnUnblockRefusal(issue, k.daemon)
+		}
 		if action == model.OpenAgentCardAction {
 			// The row acts as `w`, which asks for the Issue's worktree before it refuses a closed Issue.
 			return ""

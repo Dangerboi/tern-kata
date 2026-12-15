@@ -297,6 +297,7 @@ var mainRows = []actionEntry{
 	{action: DetachFileAction, modes: issueModes, keys: keys("shift+u", "⇧U"), help: "unlink by name", footer: []Mode{ModeDetail}, sheet: []sheetLine{{sheetDetail, 11, "Unlink an attachment by name"}}, handle: fieldFor(DetachFileAction)},
 	{action: AssignOwnerAction, modes: issueModes, keys: keys("a", "a"), help: "owner", footer: boardAndDetail, sheet: []sheetLine{{sheetDetail, 12, "Assign the owner"}}, handle: fieldFor(AssignOwnerAction)},
 	{action: ClearOwnerAction, modes: issueModes, keys: keys("shift+a", "⇧A"), help: "unassign", footer: boardAndDetail, sheet: []sheetLine{{sheetDetail, 13, "Clear the owner"}}, handle: fieldFor(ClearOwnerAction)},
+	{action: NotifyOnUnblockAction, modes: issueModes, keys: keys("shift+b", "⇧B"), help: "unblock notice", sheet: []sheetLine{{sheetDetail, 45, "Turn the unblock notice on or off"}}, handle: notifyOnUnblock},
 	{action: OpenClose, modes: issueModes, keys: keys("x", "x"), help: "close", footer: issueModes, sheet: []sheetLine{{sheetGraph, 14, "Close the Issue"}}, handle: pure(openClose)},
 	{action: ReopenAction, modes: issueModes, keys: keys("r", "r"), help: "reopen", footer: issueModes, sheet: []sheetLine{{sheetGraph, 15, "Reopen the Issue"}}, handle: reopenIssue},
 	{action: OpenAgentCardAction, modes: issueModes, keys: keys("w", "w"), help: "agents", sheet: []sheetLine{{sheetGraph, 17, "Start or go to an agent"}}, handle: openAgent},

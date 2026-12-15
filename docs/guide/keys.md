@@ -82,6 +82,7 @@ The four Lettered Pages (`Shift+C`, `Shift+D`, `Shift+K`, `Shift+F`) are describ
 | `D` | Set the dates |
 | `Shift+O` | Set the recurrence |
 | `B`/`L` | Add a blocking or related link |
+| `Shift+B` | Turn the unblock notice on or off (kata v0.27 or newer; see [Pages and the Board](pages-and-board.md)) |
 | `@` | Attach a file |
 | `Shift+U` | Unlink an attachment by name |
 | `M` | Ask the agent to answer |
