@@ -276,7 +276,13 @@ func init() {
 
 	writeCall(
 		(*Client).CreateIssue,
-		func(cmd model.CreateIssueCmd, err error) model.Msg { return model.IssueCreated{Err: err} })
+		func(cmd model.CreateIssueCmd, err error) model.Msg {
+			created := model.IssueCreated{Err: err}
+			if cmd.Quick {
+				created.Quick = quickRequest(cmd)
+			}
+			return created
+		})
 
 	daemonCall(
 		(*Client).OpenIssue,

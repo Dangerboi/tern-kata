@@ -714,6 +714,142 @@ wait_for menu_gone
 run_in_shell "cd $tmp/workspace"
 wait_for focused_cwd_is "$tmp/workspace"
 expect_panes 1
+# The quick-create modal (a window mount in Tern's modal slot, drawn by ui-create.luau): the palette command opens it with the title
+# focused for the focused folder's Project; typing and Enter file the Issue through the kata Pane, which toasts its ref; a blank title
+# is refused in the foot; Esc closes it and sends nothing; an unbound folder says so and offers the Pane; a second opening while one
+# is open focuses it and files nothing; the sidebar's ＋ opens it for the Project the sidebar shows. Everything it changes (tabs,
+# sidebar toggle, shell folder, Panes) is put back before the section ends.
+# The modal is a layer: Tern draws it outside its mount's node, so the checks start at its own root.
+qc_mount=".qc"
+qc_count() { ctl tree "$qc_mount" | jq '.count'; }
+qc_open() { [[ $(qc_count) == 1 ]]; }
+qc_gone() { [[ $(qc_count) == 0 ]]; }
+qc_text() { ctl tree "$qc_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
+qc_reads() { [[ $(qc_text "$1") == "$2" ]]; }
+qc_issue_count() { kata --workspace "$tmp/workspace" list --json | jq '.issues | length'; }
+# The click point of a node of the modal, from its rect.
+qc_click() {
+  local x y
+  read -r x y < <(ctl tree "$qc_mount $1" | jq -r --argjson n "${2:-0}" '.nodes[$n].rect | "\(.[0] + 6) \(.[1] + 6)"')
+  [[ -n ${x:-} ]] || die "no modal node $1"
+  ctl click "$x" "$y"
+}
+printf 'palette "New kata Issue"\nkey Enter\n' >"$tmp/qc-open.ctl"
+# Opens the modal and says whether it shows the form for the Project: the host's read of the folder arrives within a poll, and until
+# then the modal says it is still reading, which is closed and asked again.
+qc_form_shown() {
+  ctl --file "$tmp/qc-open.ctl"
+  wait_for qc_open
+  [[ $(qc_text .qc-project) == smoke ]] && return 0
+  ctl key Escape
+  wait_for qc_gone
+  return 1
+}
+qc_issues_before=$(qc_issue_count)
+qc_panes=$(ctl state | jq '.tabs[0].panes')
+qc_gone || die "the quick-create modal showed before it was asked for"
+wait_for -i 1 qc_form_shown
+qc_reads .qc-name "New kata Issue" || die "modal head: $(qc_text .qc-name)"
+# A blank title is refused in the foot, and nothing is sent: the modal stays, no Pane starts and no Issue is made.
+ctl key Enter
+wait_for qc_reads .qc-err "Enter a title to create the Issue."
+qc_open || die "a refused create closed the modal"
+(( $(ctl state | jq '.tabs[0].panes') == qc_panes )) || die "a refused create started a Pane"
+(( $(qc_issue_count) == qc_issues_before )) || die "a refused create made an Issue"
+# Esc closes the modal without sending anything.
+ctl key Escape
+wait_for qc_gone
+(( $(ctl state | jq '.tabs[0].panes') == qc_panes )) || die "Esc sent a create"
+(( $(qc_issue_count) == qc_issues_before )) || die "Esc made an Issue"
+# The title takes typing at once; Priority, Labels (chips), Body and Claim it are set, and Enter in the title files the Issue.
+ctl --file "$tmp/qc-open.ctl"
+wait_for qc_open
+ctl type '"Quick smoke Issue"'
+qc_click '.qc-opt' 3
+qc_click '.qc-field' 1
+ctl type '"alpha, beta ,,"'
+wait_for qc_reads .qc-chip "alpha|beta"
+qc_click '.qc-field' 2
+ctl type '"Quick smoke body"'
+qc_click '.qc-switch'
+qc_click '.qc-field' 0
+ctl key Enter
+wait_for qc_gone
+qc_issue_made() { [[ $(qc_issue_count) == $((qc_issues_before + 1)) ]]; }
+wait_for qc_issue_made
+qc_json=$(kata --workspace "$tmp/workspace" list --json | jq -c '.issues[] | select(.title == "Quick smoke Issue")')
+qc_id=$(jq -r '.short_id' <<<"$qc_json")
+[[ -n $qc_id ]] || die "no Issue titled Quick smoke Issue in kata"
+qc_shown=$(kata --workspace "$tmp/workspace" show "$qc_id" --json)
+[[ $(jq -r '.issue.priority' <<<"$qc_shown") == 2 ]] || die "priority: $(jq -c .issue <<<"$qc_shown")"
+[[ $(jq -r '.issue.body' <<<"$qc_shown") == 'Quick smoke body' ]] || die "body: $(jq -c .issue <<<"$qc_shown")"
+[[ $(jq -r '[.issue.labels[]?] | sort | join(",")' <<<"$qc_shown") == alpha,beta ]] || die "labels: $(jq -c . <<<"$qc_shown")"
+[[ -n $(jq -r '.issue.owner // ""' <<<"$qc_shown") ]] || die "claim it left the Issue without an owner"
+# The Pane (started for the act, and focused) toasts the new ref.
+expect_toast "Created smoke#$qc_id"
+expect_panes $((qc_panes + 1))
+(( $(qc_issue_count) == qc_issues_before + 1 )) || die "one create made more than one Issue"
+ctl key q
+expect_panes "$qc_panes"
+wait_for focused_cwd_is "$tmp/workspace"
+# A second opening while one is open focuses the open one and files nothing.
+ctl --file "$tmp/qc-open.ctl"
+wait_for qc_open
+ctl type '"Typed once"'
+ctl key ctrl+shift+F9
+[[ $(qc_count) == 1 ]] || die "a second opening made a second modal"
+ctl type '" and more"'
+ctl key Enter
+wait_for qc_gone
+qc_second_made() { [[ $(qc_issue_count) == $((qc_issues_before + 2)) ]]; }
+wait_for qc_second_made
+[[ $(kata --workspace "$tmp/workspace" list --json | jq '[.issues[] | select(.title == "Typed once and more")] | length') == 1 ]] || die "the second opening lost the text or made two Issues"
+expect_panes $((qc_panes + 1))
+ctl key q
+expect_panes "$qc_panes"
+wait_for focused_cwd_is "$tmp/workspace"
+# An unbound folder says there is no Project and offers the kata Pane, which Create never reaches.
+sb_at "$tmp/free"
+qc_unbound_shown() {
+  ctl --file "$tmp/qc-open.ctl"
+  wait_for qc_open
+  [[ $(qc_text .qc-msg) == "This folder has no kata Project." ]] && return 0
+  ctl key Escape
+  wait_for qc_gone
+  return 1
+}
+wait_for -i 1 qc_unbound_shown
+qc_reads .qc-field "" || die "an unbound folder drew the form: $(qc_text .qc-field)"
+qc_click '.qc-primary'
+wait_for qc_gone
+expect_panes $((qc_panes + 1))
+(( $(qc_issue_count) == qc_issues_before + 2 )) || die "the unbound modal made an Issue"
+ctl key q
+expect_panes "$qc_panes"
+sb_at "$tmp/workspace"
+# The sidebar's plus opens the modal for the Project the sidebar shows.
+ctl tabs vertical
+wait_for no_toast_up
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar lists the ready Issues"
+wait_for sb_reads .sb-name smoke
+qc_plus_opens() {
+  ctl tree "$sidebar_mount .sb-create" | jq -e '.count == 1' >/dev/null || return 1
+  read -r x y < <(ctl tree "$sidebar_mount .sb-create" | jq -r '.nodes[0].rect | "\(.[0] + 6) \(.[1] + 6)"')
+  ctl click "$x" "$y"
+  wait_for qc_open
+  [[ $(qc_text .qc-project) == smoke ]]
+}
+wait_for qc_plus_opens
+ctl key Escape
+wait_for qc_gone
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar is off."
+wait_for sb_gone
+ctl tabs horizontal
+(( $(ctl state | jq '.tabs[0].panes') == qc_panes )) || die "the quick-create section left a Pane open"
+focused_cwd_is "$tmp/workspace" || die "the quick-create section left the shell in $(ctl state | jq -r '.focused.cwd')"
+expect_no_kata_toast
 # A remote host's Pane ids carry its host tag above bit 44, which Tern 0.9.4 dropped for plugins, so they could not split
 # or find such a Pane. A link there opens a kata split and selects its Issue; a second link reuses that Pane.
 ctl remote loopback loop

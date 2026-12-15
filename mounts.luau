@@ -15,7 +15,6 @@
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
 
 local snapshot = require("./snapshot")
-local focusproject = require("./focusproject")
 
 local M = {}
 
@@ -63,7 +62,7 @@ export type Controller = {
     dismissed: (self: Controller, id: string) -> (),
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?) -> (),
-    project: (self: Controller) -> focusproject.Focus,
+    read: (self: Controller) -> (snapshot.Snapshot, View),
     _view: View,
     _api: Api,
     _defs: { Def },
@@ -185,10 +184,10 @@ function Controller.focus(self: Controller, folder: string?)
     end
 end
 
--- What is known of the focused folder's Project and its ready Issues (focusproject.luau): for a command that asks, with no mount.
-function Controller.project(self: Controller): focusproject.Focus
+-- What a command that is no mount asks focusproject.of: the snapshot as last received and the folder the window sees focused.
+function Controller.read(self: Controller): (snapshot.Snapshot, View)
     load(self)
-    return focusproject.of(self._state, self._view.folder)
+    return self._state, self._view
 end
 
 -- A snapshot from the push, and the raw text it came as: the same text as the last is ignored, since the host sends it once per window

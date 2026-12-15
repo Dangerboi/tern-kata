@@ -3,12 +3,13 @@
 -- The `[ui.sidebar]` bundle: the Kata sidebar, the ready Issues of the focused folder's Project in Tern's sidebar. It only draws the
 -- model sidebarmodel.luau builds (window.luau mounts it and hands it each new one); a UI bundle has no clock, I/O or window API.
 -- A click on a row, or Enter on a focused one, sends `select-issue` with the Issue's ref; ↑ and ↓ move between rows; the foot button
--- sends `open-pane`. The window half (sidebarmount.luau) turns both into kata Pane acts.
+-- sends `open-pane`; the ＋ in the head, shown for a bound folder, sends `create`. The window half (sidebarmount.luau) turns both into kata Pane acts.
 
 local HEAD = "head"
 local NAME = "name"
 local COUNT = "count"
 local STALE = "stale"
+local CREATE = "create"
 local MESSAGE = "msg"
 local LIST = "list"
 local MORE = "more"
@@ -53,6 +54,7 @@ local function draw(ui: any, model: any)
     ui.text(NAME, model.title)
     ui.text(COUNT, if model.count ~= nil then model.count else "")
     ui.classes(STALE, if model.stale then "sb-stale on" else "sb-stale")
+    ui.classes(CREATE, if model.create then "sb-create on" else "sb-create")
     ui.text(MESSAGE, if model.message ~= nil then model.message else "")
     ui.classes(MESSAGE, if model.message ~= nil then "sb-msg on" else "sb-msg")
     ui.text(MORE, if model.more > 0 then "and " .. model.more .. " more in the Pane" else "")
@@ -89,6 +91,12 @@ return {
         ui.classes(STALE, "sb-stale")
         ui.text(STALE, "stale")
         ui.attr(STALE, "title", "The session host could not be read; these are the last Issues it gave")
+        ui.el(CREATE, HEAD, "button")
+        ui.classes(CREATE, "sb-create")
+        ui.text(CREATE, "＋")
+        ui.attr(CREATE, "aria-label", "New kata Issue")
+        ui.attr(CREATE, "title", "New kata Issue")
+        ui.bind(CREATE, "click")
         ui.el(MESSAGE, "panel", "div")
         ui.classes(MESSAGE, "sb-msg")
         ui.el(LIST, "panel", "div")
@@ -111,6 +119,8 @@ return {
     event = function(ui: any, ev: any)
         if ev.ev == "click" and refs[ev.key] ~= nil then
             ui.send("row", "select-issue", refs[ev.key])
+        elseif ev.ev == "click" and ev.key == CREATE then
+            ui.send(CREATE, "create", "")
         elseif ev.ev == "click" and ev.key == FOOT then
             ui.send(FOOT, "open-pane", "")
         elseif ev.ev == "focus" and refs[ev.key] ~= nil then

@@ -134,3 +134,25 @@
 	color: var(--t1);
 	outline: none;
 }
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:not(.on) {
+	display: none;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create {
+	flex: none;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--t2);
+	font: inherit;
+	line-height: 20px;
+	cursor: pointer;
+}
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:hover,
+.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:focus-visible {
+	background: var(--l1);
+	color: var(--t1);
+	outline: none;
+}

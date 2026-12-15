@@ -258,8 +258,10 @@ type Model struct {
 	moveAnswered bool
 	Undo         UndoHistory
 	// nonce is the random per-run prefix of every idempotency key and keys counts the keys minted.
-	nonce      string
-	keys       int
+	nonce string
+	keys  int
+	// parked holds the create-issue acts that came before the Project catalog loaded; see quick_create.go.
+	parked     []QuickIssue
 	collection collectionRows
 	// startPage is Start.Page until the first Project load applies it.
 	startPage string
@@ -706,6 +708,8 @@ func update(m Model, msg Msg) (Model, []Cmd) {
 			return sweepAgents(m)
 		case ShowHeldRunsAction:
 			return showPageAct(PageAttention)(m)
+		case CreateIssueAction:
+			return quickCreate(m, msg.Value)
 		case ShowJobsAction:
 			return showPageAct(PageJobs)(m)
 		case CommentIssueAction, CloseIssueAction, ClaimIssueAction:
