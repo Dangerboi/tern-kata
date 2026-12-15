@@ -87,6 +87,9 @@ type projectState struct {
 
 	project  Project
 	resolved bool
+	// refreshMu makes a job listing and the pause sync that reads it one step: two refreshes never overlap, so the sync
+	// never judges a pause against a listing older than a pause write another refresh made.
+	refreshMu sync.Mutex
 	// blocked is why the Project admits nothing for a reason other than its lease: not found, route pinned elsewhere,
 	// no cron API. Empty when fine.
 	blocked string
