@@ -156,8 +156,9 @@ type JobsState struct {
 	stale bool
 	// dispatchReads numbers the explanations asked for; dispatchFor is the job the last one was asked about, empty when the next
 	// settle should ask again (a new read of the jobs, or a selection that is not a Native job). A write that moved the job's
-	// definition leaves it set, so nothing is asked until the next read of the jobs. dispatchStamp is the definition the page
-	// held for dispatchFor when it asked.
+	// definition leaves it set, so the write itself asks nothing and the next read of the jobs asks once; a selection of another
+	// job and back, a restore after an archive and a created job still ask at once. dispatchStamp is the definition the page
+	// held for dispatchFor when it asked; an answer is shown only while the job still has it.
 	dispatchReads Latest
 	dispatchFor   string
 	dispatchStamp string

@@ -20,7 +20,7 @@ func askedDispatches(cmds []model.Cmd) (asked []model.LoadDispatch) {
 	return asked
 }
 
-// onlyDispatchReads says cmds hold no write: a landed write only asks kata why the job dispatches again.
+// onlyDispatchReads says cmds hold no write: a landed write asks nothing about why the job dispatches; the next read of the jobs does.
 func onlyDispatchReads(cmds []model.Cmd) bool {
 	for _, cmd := range cmds {
 		if _, ok := cmd.(model.LoadDispatch); !ok {
@@ -391,9 +391,10 @@ func TestJobsPageHidesTheHeldWhyOfAnOlderDefinitionWhileTheReloadsAnswerIsOut(t 
 	a := nativeJob("job-a", "Report", jobParent("open", false))
 	a.DefinitionEventUID = "event-1"
 	s, asked := asking(t, a)
-	s = why(t, s, asked, cronjob.Dispatch{Reason: "idle"})
+	s = why(t, s, asked, cronjob.Dispatch{Reason: "idle", ObservingSince: now.Add(-time.Hour), LastNonIdle: &cronjob.DispatchDecision{Reason: "delivered", Delivered: 2, At: now.Add(-time.Minute)}})
+	wantText(t, "inspector before", inspectorText(t, s), "Last sweep")
 	moved := a
 	moved.DefinitionEventUID = "event-2"
 	read := reread(t, s, moved)
-	wantNoText(t, "inspector beside the new definition", inspectorText(t, read.State), "Why")
+	wantNoText(t, "inspector beside the new definition", inspectorText(t, read.State), "Why", "Last sweep")
 }

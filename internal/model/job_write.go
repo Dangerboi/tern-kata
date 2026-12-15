@@ -227,12 +227,12 @@ func (m Model) putJob(projectID int64, job CronJob) Model {
 			}
 		}
 		// The definition moved, so the explanation of why it does or does not dispatch describes the old one: an answer on its way
-		// is dropped and the held one is cleared. Nothing is asked now: on a spoke the answer's uid is the hub's, ahead of the
-		// replica kata's dispatch route reads, so dispatchFor stays set and the next read of the jobs asks, stamped with the uid
-		// that read holds. Another job's explanation, and the ask for it, are not touched.
+		// is dropped and the held one is cleared. The write asks nothing: dispatchFor stays set, so the next read of the jobs
+		// asks once, stamped with the uid that read holds, and the stamp hides any answer for another definition. Another job's explanation, and the ask for it, are not touched.
 		if m.Jobs.dispatchFor == job.UID {
 			m.Jobs.dispatchReads = m.Jobs.dispatchReads.Discarded()
 		}
+		// The stamp already hides the old answer; clearing it frees the stale answer at once.
 		if m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID {
 			m.Jobs.Dispatch = nil
 		}
