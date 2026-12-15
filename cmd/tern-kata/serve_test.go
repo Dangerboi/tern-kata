@@ -306,8 +306,8 @@ func TestClientGatesFromVersionOrFeatures(t *testing.T) {
 		caps tern.Caps
 		want gates
 	}{
-		"old Tern":                   {tern.Caps{Ver: "v0.9.20"}, gates{}},
-		"current Tern":               {tern.Caps{Ver: "v0.9.40"}, gates{inPlaceBody: true, hidesMenuItems: true, sendsOutside: true}},
+		"old Tern":                   {tern.Caps{Ver: "v0.9.54"}, gates{}},
+		"current Tern":               {tern.Caps{Ver: "v0.9.55"}, gates{inPlaceBody: true, hidesMenuItems: true, sendsOutside: true}},
 		"Herdr mod without features": {tern.Caps{Term: "herdr"}, gates{}},
 		"Herdr mod with two features": {
 			tern.Caps{Term: "herdr", Features: []string{featureHidesMenuItems, featureSendsOutside}},
