@@ -18,11 +18,9 @@ func deliveryJob(d cronjob.Delivery, parent model.CronJobParent) model.CronJob {
 func TestAProjectCronPauseIsEveryJobsPauseAheadOfItsOwnStateButNotAnArchivedProjects(t *testing.T) {
 	adapter := model.CronJob{Job: cronjob.Job{UID: "b", Name: "prompt", Definition: cronjob.Definition{Enabled: true, Trigger: cronjob.Trigger{Kind: cronjob.TriggerCron, Cron: "0 9 * * *"}}}}
 	native := namedJob("a", "job", cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 3600})
-	disabled := native
-	disabled.Definition.Enabled = false
-	m := jobsPage(t, adapter, native, disabled)
+	m := jobsPage(t, adapter, native)
 	m.Jobs.CronPause = &model.CronPause{Reason: "maintenance"}
-	for name, job := range map[string]model.CronJob{"adapter": adapter, "native": native, "disabled": disabled} {
+	for name, job := range map[string]model.CronJob{"adapter": adapter, "native": native} {
 		if got := m.JobPause(job); got != model.PauseProjectCron {
 			t.Errorf("%s job pause %q, want the Project's cron pause", name, got)
 		}
@@ -77,6 +75,30 @@ func TestADeliveryErrorIsAWarningWhateverTheState(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("state %s: no Delivery line", state)
+		}
+	}
+}
+
+func TestADisabledJobKeepsReadingDisabledInACronPausedProject(t *testing.T) {
+	enabled := namedJob("a", "job", cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 3600})
+	disabled := namedJob("d", "off", cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 3600})
+	disabled.Definition.Enabled = false
+	closed := namedJob("c", "closed", cronjob.Trigger{Kind: cronjob.TriggerInterval, IntervalSeconds: 3600})
+	closed.Parent = &model.CronJobParent{Status: "closed"}
+	m := jobsPage(t, enabled, disabled, closed)
+	m.Jobs.CronPause = &model.CronPause{}
+	for job, want := range map[string]model.PauseReason{"a": model.PauseProjectCron, "d": model.PauseDisabled, "c": model.PauseProjectCron} {
+		for _, j := range m.Jobs.Jobs {
+			if j.UID == job {
+				if got := m.JobPause(j); got != want {
+					t.Errorf("job %s pause %q, want %q", job, got, want)
+				}
+			}
+		}
+	}
+	for _, row := range m.JobRows(timelineEpoch) {
+		if row.Job.UID == "d" && row.State != "disabled" {
+			t.Errorf("disabled row reads %q", row.State)
 		}
 	}
 }

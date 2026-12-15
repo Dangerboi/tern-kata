@@ -51,7 +51,7 @@ func (m Model) lastSweep(job CronJob, now time.Time) string {
 func (m Model) deliveryFacts(job CronJob, now time.Time) []JobFact {
 	var facts []JobFact
 	d := m.deliveryOf(job)
-	if d != nil {
+	if d != nil && d.State != "" { // no state: the view a write carried over, which holds only what a write cannot change
 		state := string(d.State)
 		warn := d.Error != ""
 		switch d.State {
@@ -80,9 +80,9 @@ func (m Model) deliveryFacts(job CronJob, now time.Time) []JobFact {
 			}
 			facts = append(facts, JobFact{Label: "Pending", Value: pending})
 		}
-		if c := d.LastChild; c != nil {
-			facts = append(facts, JobFact{Label: "Last child", Value: m.lastChildWords(job, *c, now)})
-		}
+	}
+	if d != nil && d.LastChild != nil {
+		facts = append(facts, JobFact{Label: "Last child", Value: m.lastChildWords(job, *d.LastChild, now)})
 	}
 	if sweep := m.lastSweep(job, now); sweep != "" {
 		facts = append(facts, JobFact{Label: "Last sweep", Value: sweep})

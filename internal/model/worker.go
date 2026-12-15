@@ -448,11 +448,16 @@ func (m Model) JobPause(job CronJob) PauseReason {
 	return PauseFailedRuns
 }
 
-// kataPause is CronJob.Pause with the Project's cron pause in kata taken in, for every kind of job: it beats everything but an
-// archived job or Project, and a disabled hub binding (kata's own order).
+// kataPause is CronJob.Pause with the Project's cron pause in kata taken in, for every kind of job. The order is the Pane's:
+// archived job, archived Project, a disabled hub binding (a running job only), disabled, the cron pause, then the parent's
+// missing, deleted or closed. A disabled job keeps reading disabled, as kata's own preview reports it.
 func (m Model) kataPause(job CronJob) PauseReason {
 	pause := job.Pause(m.Jobs.ProjectArchived)
-	if m.Jobs.CronPause != nil && pause != PauseArchived && pause != PauseProjectArchived && pause != PauseHubDisabled {
+	switch pause {
+	case PauseArchived, PauseProjectArchived, PauseHubDisabled, PauseDisabled:
+		return pause
+	}
+	if m.Jobs.CronPause != nil {
 		return PauseProjectCron
 	}
 	return pause

@@ -207,15 +207,17 @@ func (m Model) putJob(projectID int64, job CronJob) Model {
 		return m
 	}
 	if i := slices.IndexFunc(m.Jobs.Jobs, func(j CronJob) bool { return j.UID == job.UID }); i >= 0 && job.Delivery == nil {
-		// Kata's write answers carry no delivery view: the one held stays until the next read of the jobs replaces it. The
-		// explanation of the job is asked again, as the write may have changed why it does or does not dispatch.
-		job.Delivery = m.Jobs.Jobs[i].Delivery
+		// Kata's write answers carry no delivery view. What a write cannot change stays until the next read of the jobs: where
+		// delivery has got and the last child. The state, next due, pending count and error may all have changed, so they go.
+		if held := m.Jobs.Jobs[i].Delivery; held != nil {
+			job.Delivery = &cronjob.Delivery{Authority: held.Authority, Through: held.Through, LastChild: held.LastChild}
+		}
 	}
-	if m.Jobs.dispatchFor == job.UID {
-		m.Jobs.dispatchFor = ""
-	}
-	if m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID {
+	if (m.Jobs.Dispatch != nil && m.Jobs.Dispatch.JobUID == job.UID) || m.Jobs.dispatchFor == job.UID {
+		// The explanation may be wrong now and an answer on its way is for the old definition. The reload a write brings asks
+		// again.
 		m.Jobs.Dispatch = nil
+		m.Jobs.dispatchReads = m.Jobs.dispatchReads.Discarded()
 	}
 	jobs := slices.DeleteFunc(slices.Clone(m.Jobs.Jobs), func(j CronJob) bool { return j.UID == job.UID })
 	jobs = append(jobs, job)

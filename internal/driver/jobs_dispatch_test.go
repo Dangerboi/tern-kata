@@ -233,22 +233,32 @@ func TestJobsPageDropsTheWhyOfAJobThatTurnsArchivedAndOfAnArchivedProject(t *tes
 	wantNoText(t, "an archived Project", inspectorText(t, paused.State), "Why", "Next due", "Pending")
 }
 
-func TestJobsPageKeepsDeliveryAcrossAWriteAndAsksWhyAgain(t *testing.T) {
-	a := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{State: cronjob.DeliveryActive, Authority: "local", NextDue: now.Add(time.Hour)})
+func TestJobsPageAfterAWriteKeepsOnlyWhatAWriteCannotChangeAndAsksWhyWithTheReload(t *testing.T) {
+	a := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{
+		State: cronjob.DeliveryError, Error: "bad schedule", Authority: "local", Through: now.Add(-time.Hour), NextDue: now.Add(-time.Minute), Pending: 4,
+		LastChild: &cronjob.DeliveryChild{UID: "child-1", ScheduledAt: now.Add(-2 * time.Hour)},
+	})
 	s, asked := asking(t, a)
-	s = why(t, s, asked, cronjob.Dispatch{Reason: "idle"})
-	wantText(t, "inspector", inspectorText(t, s), "Why", "idle", "Next due")
+	wantText(t, "row before", jobCardText(t, s, "job-a"), "error")
 
-	paused := a
-	paused.Delivery = nil // kata's write answer carries none
-	paused.Definition.Enabled = false
-	out := step(t, s, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &paused})
+	fixed := a
+	fixed.Delivery = nil // kata's write answer carries none
+	out := step(t, s, model.JobWritten{ProjectID: 7, UID: "job-a", Op: model.JobReplaced, Job: &fixed})
 	text := inspectorText(t, out.State)
-	wantText(t, "inspector after a write", text, "Delivery", "Next due")
-	wantNoText(t, "inspector after a write", text, "idle ·")
-	again := askedDispatches(out.Cmds)
-	if len(again) != 1 || again[0].JobUID != "job-a" || again[0].Request == asked.Request {
-		t.Fatalf("a write asked %+v, want the explanation again", again)
+	wantText(t, "inspector after a write", text, "Delivered through", "Last child", "child-1")
+	wantNoText(t, "inspector after a write", text, "Next due", "Pending", "bad schedule", "Why", "Delivery ")
+	wantNoText(t, "row after a write", jobCardText(t, out.State, "job-a"), "error")
+	if again := askedDispatches(out.Cmds); len(again) != 0 {
+		t.Errorf("a write asked %+v: the reload that follows asks", again)
 	}
-	wantText(t, "inspector", inspectorText(t, why(t, out.State, again[0], cronjob.Dispatch{Reason: "disabled"})), "Why", "disabled")
+	// An answer to the explanation asked before the write is for the old definition.
+	late := why(t, out.State, asked, cronjob.Dispatch{Reason: "idle"})
+	wantNoText(t, "inspector after a late answer", inspectorText(t, late), "Why")
+
+	reloaded := reread(t, out.State, a)
+	again := askedDispatches(reloaded.Cmds)
+	if len(again) != 1 || again[0].JobUID != "job-a" {
+		t.Fatalf("the reload asked %+v, want the explanation once", again)
+	}
+	wantText(t, "inspector", inspectorText(t, why(t, reloaded.State, again[0], cronjob.Dispatch{Reason: "idle"})), "Why", "idle")
 }
