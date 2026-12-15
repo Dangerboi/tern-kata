@@ -121,7 +121,7 @@ func readTeam(plan LaunchPlan, workspace string, files func() ([]model.Team, []m
 	if err != nil {
 		return model.Team{}, nil, subcommandError{err}
 	}
-	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
+	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace)
 	if err != nil {
 		return model.Team{}, nil, subcommandError{err}
 	}
@@ -235,7 +235,7 @@ func runTeamPause(plan LaunchPlan, workspace string, files func() ([]model.Team,
 		return subcommandError{err}
 	}
 	paused := plan.TeamVerb == "pause"
-	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace, send)
+	t, found, err := teamOnRef(teams, plan.TargetRef, plan.DaemonUID, workspace)
 	if err != nil {
 		return subcommandError{errors.New(model.Cannot(plan.TeamVerb, "the team on "+plan.TargetRef, err))}
 	}
@@ -295,22 +295,32 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive bool, re
 	return driveErr
 }
 
-// teamOnRef is model.TeamOnRef, with a bare ref read as the Issue it names (issueUIDOf) so that another Project's team with the same
-// short id is not taken for it. Teams of another daemon are not read for: the daemon reached cannot tell their Issues, and the verbs
-// refuse them by daemon anyway.
-func teamOnRef(teams []model.Team, ref, daemonUID, workspace string, send func(model.Cmd) model.Msg) (model.Team, bool, error) {
-	t, found := model.TeamOnRef(teams, ref)
-	if !found || !bareIssueRef(ref) || t.OnOtherDaemon(daemonUID) {
-		return t, found, nil
+// teamOnRef is model.TeamOnRef, matched per daemon: a team of this daemon is found first, with a bare short id read against the
+// workspace's Binding (otherProject) so that another Project's team of the same short id is not taken for it; only when none of this
+// daemon's teams answers is a team of another daemon returned, for the verbs to refuse by daemon. A team of another daemon with the
+// same short id never shadows this daemon's.
+func teamOnRef(teams []model.Team, ref, daemonUID, workspace string) (model.Team, bool, error) {
+	var here, elsewhere []model.Team
+	for _, t := range teams {
+		if t.OnOtherDaemon(daemonUID) {
+			elsewhere = append(elsewhere, t)
+		} else {
+			here = append(here, t)
+		}
 	}
-	known := make([]model.IssueAgent, len(teams))
-	for i, t := range teams {
-		known[i] = model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: t.ParentUID}}
+	entries := make([]model.AgentEntry, len(here))
+	for i, t := range here {
+		entries[i] = model.AgentEntry{IssueUID: t.ParentUID, IssueRef: t.ParentRef}
 	}
-	uid, _, err := issueUIDOf(workspace, ref, known, send)
+	drop, err := otherProject(workspace, ref, entries)
 	if err != nil {
 		return model.Team{}, false, err
 	}
-	t, found = model.TeamOnRef(teams, uid)
+	for i, t := range here {
+		if entries[i].OnIssue(ref) && !drop(entries[i]) {
+			return t, true, nil
+		}
+	}
+	t, found := model.TeamOnRef(elsewhere, ref)
 	return t, found, nil
 }

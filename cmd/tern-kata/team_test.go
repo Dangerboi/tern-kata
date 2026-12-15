@@ -68,12 +68,8 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 		return teams, entries, states, nil
 	}
 	send := func(cmd model.Cmd) model.Msg {
-		if l, ok := cmd.(model.LoadAgentTarget); ok {
-			short := l.Ref
-			if _, after, found := strings.Cut(l.Ref, "#"); found {
-				short = after
-			}
-			return model.AgentTarget{Issue: model.Issue{UID: "uid-" + short, QualifiedID: "demo#" + short}}
+		if _, ok := cmd.(model.LoadAgentTarget); ok {
+			return model.AgentTarget{Err: errors.New("the daemon is down")}
 		}
 		load := cmd.(model.LoadTeamKids)
 		if load.ProjectID != 3 || load.ParentUID != "uid-aa11" {
@@ -82,7 +78,7 @@ func runTeamFixture(t *testing.T, ref string, teams []model.Team, kidsErr error)
 		return model.TeamKidsLoaded{Kids: kids, Err: kidsErr}
 	}
 	var out bytes.Buffer
-	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: ref}, "/w", files, teamNow, send, &out)
+	err := runTeam(LaunchPlan{Subcommand: "team", TargetRef: ref}, boundWorkspace(t, "demo"), files, teamNow, send, &out)
 	return out.String(), err
 }
 
@@ -191,5 +187,19 @@ func TestTeamByShortIdLeavesAnotherProjectsTeamAlone(t *testing.T) {
 	}
 	if out, err := runTeamFixture(t, "aa11", []model.Team{other, team}, nil); err != nil || !strings.Contains(out, "demo#aa11") {
 		t.Fatalf("out %q, err %v, want the workspace Project's team", out, err)
+	}
+}
+
+// A team of another daemon with the workspace Issue's short id does not shadow this daemon's team of that short id.
+func TestTeamByShortIdIsMatchedPerDaemon(t *testing.T) {
+	team, _, _, _ := teamFixture()
+	away := team
+	away.ParentUID, away.ParentRef, away.DaemonUID = "uid-away-aa11", "demo#aa11", "uid-away"
+	team.DaemonUID = "uid-here"
+	for _, teams := range [][]model.Team{{away, team}, {team, away}} {
+		got, found, err := teamOnRef(teams, "aa11", "uid-here", boundWorkspace(t, "demo"))
+		if err != nil || !found || got.ParentUID != "uid-aa11" {
+			t.Errorf("order %s first: %+v, %v, %v, want this daemon's team", teams[0].ParentUID, got.ParentUID, found, err)
+		}
 	}
 }

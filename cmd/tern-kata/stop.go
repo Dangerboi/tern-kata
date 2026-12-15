@@ -57,11 +57,10 @@ func stopTarget(plan LaunchPlan, workspace string, agents []model.IssueAgent, se
 	if i := slices.IndexFunc(agents, func(a model.IssueAgent) bool { return a.Block == ref }); i >= 0 {
 		found = agents[i : i+1]
 	} else {
-		uid, bare, err := issueUIDOf(workspace, ref, agents, send)
-		if err != nil {
+		var err error
+		if found, err = onIssueRef(workspace, agents, ref); err != nil {
 			return model.IssueAgent{}, "", subcommandError{errors.New(model.Cannot("stop", "an agent on "+ref, err))}
 		}
-		found = onIssueRef(agents, ref, uid, bare)
 	}
 	if len(found) == 0 {
 		loaded, ok := send(model.LoadRemoteAgents{Workspace: workspace, Issue: ref}).(model.RemoteAgentsLoaded)

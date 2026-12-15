@@ -110,11 +110,10 @@ func planMessage(args []string, lookup func(string) (string, bool)) (LaunchPlan,
 // the read fails, the local list still prints and a line or the error says the rest is missing.
 func runAgents(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if plan.TargetRef != "" {
-		uid, bare, err := issueUIDOf(workspace, plan.TargetRef, running, send)
-		if err != nil {
+		var err error
+		if running, err = onIssueRef(workspace, running, plan.TargetRef); err != nil {
 			return subcommandError{errors.New(model.Cannot("list", "the agents on "+plan.TargetRef, err))}
 		}
-		running = onIssueRef(running, plan.TargetRef, uid, bare)
 	}
 	remote := send(model.LoadRemoteAgents{Workspace: workspace, Issue: plan.TargetRef, ScopeRef: plan.ScopeRef}).(model.RemoteAgentsLoaded)
 	rows := append(slices.Clone(running), remote.Agents...)
@@ -264,8 +263,8 @@ func runMessage(plan LaunchPlan, workspace string, running []model.IssueAgent, s
 }
 
 // messageTargets finds who plan.TargetRef reaches. An address one of this host's agents holds needs no daemon read. Otherwise the
-// target is read as an Issue first (its records join the local agents on it), and when it names none, as an address among the
-// agents on other hosts in the Project agents lists. A read that fails is the error unless the local agents already reach the
+// target is read as an Issue first (a bare short id against the workspace's Binding, locally; its records join the local agents on
+// it), and when it names none, as an address among the agents on other hosts in the Project agents lists. A read that fails is the error unless the local agents already reach the
 // target: then they get the message, and unread is the failed read, which runMessage reports and turns into a failed exit, for
 // an agent on another host may have been missed.
 func messageTargets(plan LaunchPlan, workspace string, running []model.IssueAgent, send func(model.Cmd) model.Msg) (targets []model.IssueAgent, unread, err error) {
@@ -273,12 +272,8 @@ func messageTargets(plan LaunchPlan, workspace string, running []model.IssueAgen
 		targets, err = model.MessageTargets(running, plan.TargetRef, plan.InboxUser)
 		return targets, nil, err
 	}
-	uid, bare, err := issueUIDOf(workspace, plan.TargetRef, running, send)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cannot read the Issue %s: %w", plan.TargetRef, err)
-	}
-	if bare {
-		running = notOnOtherIssues(running, plan.TargetRef, uid)
+	if running, err = notOnOtherIssues(workspace, running, plan.TargetRef); err != nil {
+		return nil, nil, err
 	}
 	onIssue := send(model.LoadRemoteAgents{Workspace: workspace, Issue: plan.TargetRef}).(model.RemoteAgentsLoaded)
 	if onIssue.Err != nil {

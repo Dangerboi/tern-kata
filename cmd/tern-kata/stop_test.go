@@ -116,10 +116,15 @@ func (f *stopFake) sentOf(name string) (found []model.Cmd) {
 
 func runStopFake(t *testing.T, f *stopFake, env map[string]string, args ...string) (string, error) {
 	t.Helper()
+	return runStopFakeIn(t, "/w", f, env, args...)
+}
+
+func runStopFakeIn(t *testing.T, workspace string, f *stopFake, env map[string]string, args ...string) (string, error) {
+	t.Helper()
 	var out bytes.Buffer
 	plan := stopPlan(t, env, args...)
 	plan.DaemonUID = "d1"
-	err := runStop(plan, "/w", f.hostAgents, f.send, &out)
+	err := runStop(plan, workspace, f.hostAgents, f.send, &out)
 	return out.String(), err
 }
 
@@ -585,12 +590,30 @@ func TestWorktreeRemoveJSONIsOneObjectWithGoFieldNames(t *testing.T) {
 func TestStopByShortIdNeverStopsAnotherProjectsAgent(t *testing.T) {
 	f := newStopFake()
 	f.hostAgents = []model.IssueAgent{{AgentEntry: model.AgentEntry{IssueUID: "uid-other-aa11", IssueRef: "other#aa11", ProjectID: 4, Block: "88", Teammate: "omp"}, State: model.AgentWorking}}
-	out, err := runStopFake(t, f, nil, "aa11")
+	ws := boundWorkspace(t, "demo")
+	out, err := runStopFakeIn(t, ws, f, nil, "aa11")
 	if err == nil || len(f.sentOf("StopAgent")) != 0 {
 		t.Fatalf("out %q, err %v, sent %+v: the agent of the other Project's Issue was stopped", out, err, f.sent)
 	}
 	f.hostAgents = append(f.hostAgents, model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: "uid-aa11", IssueRef: "demo#aa11", ProjectID: 3, Block: "77", Teammate: "omp"}, State: model.AgentWorking})
-	if _, err := runStopFake(t, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || f.sentOf("StopAgent")[0].(model.StopAgent).Block != "77" {
+	if _, err := runStopFakeIn(t, ws, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 || f.sentOf("StopAgent")[0].(model.StopAgent).Block != "77" {
 		t.Fatalf("err %v, sent %+v, want the stop of block 77 alone", err, f.sent)
+	}
+}
+
+// With the daemon down `stop <short id>` still stops the agent of this host; with no Binding and the short id on two Projects it
+// asks for <project>#<short id> and stops nothing.
+func TestStopByShortIdWorksWithTheDaemonDown(t *testing.T) {
+	f := newStopFake()
+	f.loadErr = errors.New("the daemon is down")
+	if _, err := runStopFake(t, f, nil, "aa11"); err != nil || len(f.sentOf("StopAgent")) != 1 {
+		t.Fatalf("err %v, sent %+v, want the stop of block 77", err, f.sent)
+	}
+	f = newStopFake()
+	f.loadErr = errors.New("the daemon is down")
+	f.hostAgents = append(f.hostAgents, model.IssueAgent{AgentEntry: model.AgentEntry{IssueUID: "uid-other-aa11", IssueRef: "other#aa11", ProjectID: 4, Block: "88", Teammate: "omp"}, State: model.AgentWorking})
+	_, err := runStopFake(t, f, nil, "aa11")
+	if err == nil || !strings.Contains(err.Error(), "<project>#aa11") || len(f.sentOf("StopAgent")) != 0 {
+		t.Fatalf("err %v, sent %+v, want the ask for <project>#aa11", err, f.sent)
 	}
 }
