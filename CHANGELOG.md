@@ -6,6 +6,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Added
 
+#### Agents
+
+- `tern-kata start <ref>` starts an interactive agent on an Issue from the command line, as the Agent card's `S`, `T` and `G` do (and with `--worktree`, their Shift forms): in the background by default, `--split` beside the block in `TERN_PANE`, or `--tab`; `--daemon <name>` starts it on that daemon and `--json` prints the started agent.
+
 #### Issues and Pages
 
 - An Issue closed as a duplicate or superseded names the Issue its close points at in its facts, as "Duplicate of" or "Superseded by" with that Issue's id and title; a click opens it. Needs kata v0.27 or newer.

@@ -39,6 +39,12 @@ type LaunchPlan struct {
 	// environment before anything reads it. kata tui never sees them.
 	Env        []string
 	Subcommand string
+	// Placements are the placement flags `start` was given; StartPlacement is the one it uses (the background when none), Worktree is
+	// `start --worktree`, and PaneBlock the starter block of a --split start: the caller's TERN_PANE.
+	Placements     []model.AgentPlacement
+	StartPlacement model.AgentPlacement
+	Worktree       bool
+	PaneBlock      string
 	// TargetRef is the Issue as recur and run take it (what `kata show` takes: a short id, <project>#<short id> or a ULID),
 	// unlike IssueRef; Operands are the arguments after it.
 	TargetRef  string
@@ -115,7 +121,7 @@ type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
 
-var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "completion"}
+var subcommands = []string{"migrate-attachments", "recur", "run", "views", "worker", "update", "agent", "agents", "team", "message", "start", "completion"}
 
 var completionShells = []string{"bash", "zsh", "fish"}
 
@@ -183,6 +189,8 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 		matched, err = parseTableFlag(agentFlags, "agent", agentUsage, args, i, plan)
 	case "agents":
 		matched, err = parseTableFlag(agentsFlags, "agents", agentsUsage, args, i, plan)
+	case "start":
+		matched, err = parseTableFlag(startFlags, "start", startUsage, args, i, plan)
 	}
 	if matched || err != nil || sub == "completion" || sub == "update" || sub == "team" || sub == "run" {
 		return matched, err // these write as no actor, or read their own --as
@@ -408,6 +416,8 @@ func planSubcommand(args []string, lookup func(string) (string, bool)) (LaunchPl
 		return planTeam(args)
 	case "message":
 		return planMessage(args, lookup)
+	case "start":
+		return planStart(args, lookup)
 	}
 	plan := LaunchPlan{Subcommand: args[0]}
 	operands, err := scanOperands(args, flagReader(plan.Subcommand, args, &plan))
@@ -582,6 +592,7 @@ Usage:
   tern-kata agents [--issue <ref>]
   tern-kata team <ref> [--daemon <name>]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
+  tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
   tern-kata agent {agent}
   tern-kata completion bash|zsh|fish
   tern-kata --version [--json]
@@ -737,6 +748,21 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 open Issues of KATA_REF's Project or the workspace's Project.
                                 Unknown address or ref, or no agent that can receive it, is
                                 refused
+  start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json]
+                                start an interactive agent on that Issue exactly as the Agent
+                                card's S, T and G keys do (Shift with --worktree): the prompt is
+                                written, the Issue worktree made or found, the agent launched through
+                                tern and recorded for tern-kata agents, message and the Panes. The
+                                default placement is the background; --split splits right of the
+                                block in TERN_PANE (refused without it), --tab makes a new tab.
+                                The agent runs in the checkout agent.toml names (else worker.toml's),
+                                whatever the working directory is; --daemon <name> starts it on that
+                                daemon. <ref> takes the forms agents --issue does. The agent's actor is
+                                the one message writes as (--as, else the owner of an agent caller's
+                                address, KATA_AUTHOR ...). Another agent on the
+                                Issue does not refuse the start. A closed Issue, an Issue with no
+                                checkout, an unknown ref or a daemon refusal prints one line and exits 1;
+                                --json prints {Issue, Block, Placement, Worktree, Branch, Address, Note}
   agent {agent}
                                 run the command with KATA_AUTHOR set to the actor (replacing
                                 any value; without --as it is left as inherited) and KATA_REF

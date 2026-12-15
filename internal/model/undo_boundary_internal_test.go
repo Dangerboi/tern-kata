@@ -38,6 +38,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 		{HoldAgentClears{}, false},
 		{ConfirmExits{}, false},
 		{LoadRemoteAgents{}, false},
+		{LoadAgentTarget{}, false},
 		{ClearAttention{}, true},
 		{CloseAgent{}, false},
 		{StopAgent{}, false},

@@ -182,6 +182,7 @@ func TestTableFlagsAreInUsageHelpAndBothCompletions(t *testing.T) {
 		globalAs     bool     // fish leaves the global --as out
 	}{
 		{"agent", agentFlags, agentUsage, "\n  agent [", "\n  completion <shell>", []string{"agent"}, true},
+		{"start", startFlags, startUsage, "\n  start <ref>", "\n  agent [", []string{"start"}, false},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			helpEntry := usage[strings.Index(usage, tc.helpFrom):strings.Index(usage, tc.helpTo)]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,7 +27,12 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 		gateway.Run(ctx, cmd, results)
 		return <-results
 	}
-	if plan.Subcommand == "team" || plan.Subcommand == "message" {
+	if plan.Subcommand == "start" {
+		if reason := startRefusal(plan); reason != "" {
+			return subcommandError{errors.New(reason)}
+		}
+	}
+	if plan.Subcommand == "team" || plan.Subcommand == "message" || plan.Subcommand == "start" {
 		// --daemon makes the named daemon this command's: the switch is on connection 0, which the writes below are asked on.
 		if plan.Daemon != "" {
 			switched := send(model.SwitchDaemon{Workspace: workspace, Name: plan.Daemon}).(model.DaemonSwitched)
@@ -38,6 +44,9 @@ func runSubcommand(ctx context.Context, plan LaunchPlan, gateway *data.Gateway, 
 	}
 	if plan.Subcommand == "team" {
 		return runTeam(plan, workspace, gateway.ReadTeamFiles, time.Now(), send, out)
+	}
+	if plan.Subcommand == "start" {
+		return runStart(plan, workspace, send, out)
 	}
 	if plan.Subcommand == "agents" || plan.Subcommand == "message" {
 		running, err := gateway.ReadRunningAgents()
