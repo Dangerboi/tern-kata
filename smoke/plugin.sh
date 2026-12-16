@@ -238,8 +238,11 @@ run_in_shell "cd $tmp/odd"
 wait_for focused_cwd_is "$tmp/odd"
 ctl key F9
 ctl plugins expect '"Plugin odd Issue"'
-ctl state >"$tmp/tab-state.json"
-jq -e --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd' "$tmp/tab-state.json" >/dev/null
+tab_state_ready() {
+  ctl state >"$tmp/tab-state.json" &&
+    jq -e --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd' "$tmp/tab-state.json" >/dev/null
+}
+wait_for tab_state_ready || die "open-in-tab state never settled; last state: $(cat "$tmp/tab-state.json")"
 ctl key q
 one_tab() { [[ $(ctl state | jq '.tabs | length') == 1 ]]; }
 wait_for one_tab
