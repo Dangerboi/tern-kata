@@ -63,7 +63,7 @@ focused_id() { ctl state | jq -r '.focused.id'; }
 opened() {
   local out=$1 source=$2 program=${*: -1}
   shift 2
-  settle "$out" --arg source "$source" "${@:1:$#-1}" "(.focused.id | tostring) != \$source and ($program)"
+  settle "$out" --arg source "$source" "${@:1:$#-1}" ".focused != null and (.focused.id | tostring) != \$source and ($program)"
 }
 panes_are() { [[ $(ctl state | jq -r '.tabs[0].panes') == "$1" ]]; }
 # One `ready` call (at most Tern's 20 s), so wait_for's deadline bounds the whole wait.
@@ -253,9 +253,10 @@ ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a new tab."
 run_in_shell "cd $tmp/odd"
 wait_for focused_cwd_is "$tmp/odd"
+odd_tab_source=$(focused_id)
 ctl key F9
 ctl plugins expect '"Plugin odd Issue"'
-settle "$tmp/tab-state.json" --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd'
+opened "$tmp/tab-state.json" "$odd_tab_source" --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd'
 ctl key q
 one_tab() { [[ $(ctl state | jq '.tabs | length') == 1 ]]; }
 wait_for one_tab
@@ -576,9 +577,10 @@ wait_for sb_reads .sb-name smoke
 # A click on a row opens the Issue in the Pane, which takes focus; q puts the window back as it was.
 read -r sb_x sb_y < <(ctl tree "$sidebar_mount .sb-row" | jq -r '.nodes[] | select((.title // "") | endswith("Plugin first Issue")) | .rect | "\(.[0] + 20) \(.[1] + 8)"')
 [[ -n ${sb_x:-} ]] || die "no sidebar row for the first Issue: $(ctl tree "$sidebar_mount .sb-row" | jq -c '[.nodes[].title]')"
+sidebar_source=$(focused_id)
 ctl click "$sb_x" "$sb_y"
 ctl plugins expect '"Plugin first body"'
-settle "$tmp/sidebar-click.json" --argjson want "$((sb_panes + 1))" '.tabs[0].panes == $want'
+opened "$tmp/sidebar-click.json" "$sidebar_source" --argjson want "$((sb_panes + 1))" '.tabs[0].panes == $want'
 ctl key q
 expect_panes "$sb_panes"
 wait_for focused_cwd_is "$tmp/workspace"
@@ -677,6 +679,8 @@ settle "$tmp/link-focus.json" --argjson id "$kata_pane" '.tabs[0].panes == 2 and
 # A link in a tab with no kata Pane opens one in that tab, leaving the other tab's kata Pane alone; a second link reuses it.
 ctl tab new
 ctl ready
+new_tab_shell_focused() { ctl state | jq -e --argjson id "$kata_pane" '.tabs[1].active and .focused != null and .focused.id != $id' >/dev/null; }
+wait_for new_tab_shell_focused
 link_tab_source=$(focused_id)
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
@@ -695,8 +699,10 @@ settle "$tmp/link-tab-back.json" --argjson id "$kata_pane" '(.tabs | length) == 
 ctl key q
 expect_panes 1
 # Shell syntax in a reference is passed to kata as data: the odd Project's Issue opens in a new kata Pane.
+odd_source=$(focused_id)
 click_issue_link "kata://$odd_project/$odd"
 ctl plugins expect '"Plugin odd body"'
+opened "$tmp/odd-link.json" "$odd_source" '.tabs[0].panes == 2'
 expect_panes 2
 ctl key q
 expect_panes 1
@@ -1043,15 +1049,17 @@ wait_for second_tab_has_one_pane
 # its kata Pane in the current tab.
 ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a new tab."
+remote_f9_source=$(focused_id)
 ctl key F9
 ctl plugins expect smoke
-settle "$tmp/remote-tab.json" '(.tabs | length) == 3 and .tabs[2].active and .tabs[2].panes == 1 and .focused.id >= (1 * pow(2; 44))'
+opened "$tmp/remote-tab.json" "$remote_f9_source" '(.tabs | length) == 3 and .tabs[2].active and .tabs[2].panes == 1 and .focused.id >= (1 * pow(2; 44))'
 ctl key q
 two_tabs() { [[ $(ctl state | jq '.tabs | length') == 2 ]]; }
 wait_for two_tabs
+remote_link_source=$(focused_id)
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
-settle "$tmp/remote-tab-link.json" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2'
+opened "$tmp/remote-tab-link.json" "$remote_link_source" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2'
 ctl key q
 wait_for second_tab_has_one_pane
 ctl --file "$tmp/open-tab-toggle.ctl"
@@ -1195,10 +1203,11 @@ wait_for shell_is_kata || die "shell not taken for kata: $(ctl state | jq -c '.f
 # (10 s plus the queries between ticks) and nothing observable marks its end, so the wait is three times that; once the pump
 # gives up, only a surface would make the Pane live. The sleep outlasts the wait, so it is ended with Ctrl+c below.
 sleep 30 # proves a bound: the Pane stays unmade for kata for the pump's whole wait, so it is not shortened
+quit_source=$(focused_id)
 ctl click "$x" "$y" cmd
 ctl plugins expect '"Plugin first body"'
 wait_for panes_are 3
-settle "$tmp/quit-shell.json" --argjson id "$quit_shell" '.focused.id != $id'
+opened "$tmp/quit-shell.json" "$quit_source" 'true'
 expect_no_toast "Cannot send the action to tern-kata"
 expect_no_toast "Cannot send the click"
 ctl key q
