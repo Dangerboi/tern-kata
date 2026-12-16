@@ -781,9 +781,10 @@ func opened(path string) string {
 // Any other failure to resolve (a folder it may not read, a mount that is gone) falls back to comparing spellings, as
 // the secret's read then fails on its own.
 func insidePath(dir, path string) (bool, error) {
-	home, err := os.Stat(dir)
-	if err != nil {
-		return within(opened(dir), opened(path)), nil
+	home, homeMissing := os.Stat(dir)
+	if homeMissing != nil {
+		// No home to compare identities with yet: both paths as the OS would open them.
+		return within(opened(dir), opened(path)), nil //nolint:nilerr // a missing home is no error of the path's
 	}
 	if runtime.GOOS == "windows" {
 		// Win32 removes `..` lexically before it opens a path, so cleaning first matches what it opens.
