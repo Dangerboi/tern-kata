@@ -135,7 +135,7 @@ func TestOpenedSecretIdenticalToAuthTokenIsRefused(t *testing.T) {
 func TestSecretSocketIsNotARegularFile(t *testing.T) {
 	kataHomeWith(t, "")
 	sock := filepath.Join(t.TempDir(), "s")
-	l, err := net.Listen("unix", sock)
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
 	if err != nil {
 		t.Skipf("unix sockets unavailable: %v", err)
 	}
