@@ -12,6 +12,10 @@
 --   - `on_demand`: only a command opens it, with the model the command built (`open`), until `close` or the user dismisses it.
 -- A Def that sets `follows_focus` also reads the window's `View` (the focused pane's folder) and is drawn again when it changes.
 -- A Def's `tick` asks for the model again after that many ms while it is mounted, for what the clock changes (ages).
+-- A mount Tern refuses to make is off until the user asks for it again (its command or toggle), and the others keep working; each
+-- refusal is logged and told in a toast, once for a refusal no user act asked for. An instance of a mount is one `tern.ui.mount`:
+-- its `closed` is heard only while it is the live instance, so a late one of an instance Tern already dismissed (heard after the next
+-- was mounted) leaves the next alone.
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
 -- A window can show panes of several hosts, each with its own host half pushing its own state. The controller keeps one state per key
 -- and draws every mount from the state of the focused pane's host. A push's key is the host id its url names outside the payload
@@ -47,6 +51,8 @@ export type View = { folder: string?, pane: number?, own: boolean? }
 
 export type Def = {
     id: string,
+    -- What the user calls it, in the toast when it cannot be made: "the worker widget".
+    title: string,
     -- The `[ui.<name>]` entry of plugin.toml, and the window slot it goes in.
     ui: string,
     slot: string,
@@ -91,7 +97,10 @@ export type Controller = {
     _loaded: boolean,
     _mounted: { [string]: boolean },
     _timers: { [string]: { cancel: (any) -> () } },
-    _broken: boolean,
+    -- The mounts Tern refused to make, off until the user asks for one again.
+    _broken: { [string]: boolean },
+    -- The number of each mount's live (or last) instance; a `closed` of an earlier one is ignored.
+    _instance: { [string]: number },
     _pushes: pushqueue.Queue,
 }
 
@@ -101,7 +110,7 @@ Controller.__index = Controller
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
         _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _own_host = nil, _view = { folder = nil, pane = nil, own = nil },
-        _loaded = false, _mounted = {}, _timers = {}, _broken = false, _pushes = nil :: any,
+        _loaded = false, _mounted = {}, _timers = {}, _broken = {}, _instance = {}, _pushes = nil :: any,
     }, Controller) :: any
     -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
     self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
@@ -128,39 +137,57 @@ local function stopTimer(self: Controller, id: string)
     handle:cancel()
 end
 
-local function spec(self: Controller, def: Def, model: any): any
+-- Starts a new instance of the mount: from here on, a `closed` of an earlier one is not this one's.
+local function nextInstance(self: Controller, id: string): number
+    local n = (self._instance[id] or 0) + 1
+    self._instance[id] = n
+    return n
+end
+
+local function spec(self: Controller, def: Def, model: any, instance: number): any
     return {
         ui = def.ui, slot = def.slot, model = model, event = def.event,
         closed = function(reason: string, err: string?, cx: any)
+            if self._instance[def.id] ~= instance then return end
             self:dismissed(def.id)
             if def.closed ~= nil then def.closed(reason, err, cx) end
         end,
     }
 end
 
--- Mounts a mount, or hands the live one its model. A Tern without window mounts raises on the first: it is logged once and the
--- controller stops trying, so the rest of the window half keeps working.
-local function show(self: Controller, def: Def, model: any)
-    if self._broken then return end
+-- Mounts a mount, or hands the live one its model; returns whether it shows. A mount Tern refuses is logged, told in a toast and
+-- kept off: refreshes skip it, and only a user's act (`asked`) tries it again.
+local function show(self: Controller, def: Def, model: any, asked: boolean?): boolean
+    if self._broken[def.id] then
+        if not asked then return false end
+        self._broken[def.id] = nil
+    end
     if self._mounted[def.id] then
         local ok, err = pcall(function() self._api.update(def.id, model) end)
-        if ok then return end
+        if ok then return true end
         self._mounted[def.id] = nil
         self._api.log("tern-kata: could not update the " .. def.id .. " mount (" .. tostring(err) .. "); mounting it again")
     end
-    local ok, err = pcall(function() self._api.mount(def.id, spec(self, def, model)) end)
+    local instance = nextInstance(self, def.id)
+    local ok, err = pcall(function() self._api.mount(def.id, spec(self, def, model, instance)) end)
     if ok then
         self._mounted[def.id] = true
-        return
+        return true
     end
-    self._broken = true
-    self._api.log("tern-kata: this Tern cannot mount the plugin's UI, so the " .. def.id .. " mount is off: " .. tostring(err))
+    self._broken[def.id] = true
+    local why = tostring(err)
+    self._api.log("tern-kata: Tern refused the " .. def.id .. " mount, so it is off: " .. why)
+    self._api.later(function(cx: any)
+        cx:toast("warning", "tern-kata cannot show " .. def.title, why)
+    end)
+    return false
 end
 
 local function hide(self: Controller, def: Def)
     stopTimer(self, def.id)
     if not self._mounted[def.id] then return end
     self._mounted[def.id] = nil
+    nextInstance(self, def.id)
     pcall(function() self._api.unmount(def.id) end)
 end
 
@@ -220,11 +247,11 @@ local function shownState(self: Controller): snapshot.Snapshot
     return if host ~= nil then self._states[host] or {} else {}
 end
 
-local function refreshOne(self: Controller, def: Def)
+local function refreshOne(self: Controller, def: Def, asked: boolean?)
     local model: any? = nil
     if self:enabled(def.id) and def.model ~= nil then model = def.model(shownState(self), self._api.now(), self._view) end
     if model == nil then return hide(self, def) end
-    show(self, def, model)
+    if not show(self, def, model, asked) then return stopTimer(self, def.id) end
     local ms = if def.tick ~= nil then def.tick(shownState(self)) else nil
     if ms == nil then return stopTimer(self, def.id) end
     if self._timers[def.id] ~= nil then return end
@@ -334,14 +361,14 @@ function Controller.toggle(self: Controller, id: string): boolean
     local on = not self:enabled(id)
     self._api.kv.set(def.toggle, if on then true else nil)
     load(self)
-    refreshOne(self, def)
+    refreshOne(self, def, on)
     return on
 end
 
 function Controller.open(self: Controller, id: string, model: any)
     local def = self._by_id[id]
     if def == nil then return end
-    show(self, def, model)
+    show(self, def, model, true)
 end
 
 function Controller.close(self: Controller, id: string)

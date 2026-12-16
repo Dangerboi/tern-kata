@@ -27,6 +27,7 @@ function M.new(
     local keyer: quickcreate.Keyer? = nil
     local def: mounts.Def = {
         id = "create",
+        title = "the Quick-create modal",
         ui = "create",
         slot = "overlay.modal",
         on_demand = true,

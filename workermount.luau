@@ -33,6 +33,7 @@ end
 function M.def(send: (cx: any, act: string, value: string) -> ()): mounts.Def
     return {
         id = "worker",
+        title = "the worker widget",
         ui = "worker",
         slot = "statusbar.widget",
         toggle = TOGGLE,

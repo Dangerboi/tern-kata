@@ -20,6 +20,7 @@ function M.new(controller: mounts.Controller, onChoice: (cx: any, choice: issuem
     local shortID = ""
     local def: mounts.Def = {
         id = "menu",
+        title = "the Issue actions menu",
         ui = "menu",
         slot = "context.menu",
         on_demand = true,

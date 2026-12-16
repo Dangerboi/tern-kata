@@ -29,6 +29,7 @@ end
 function M.def(open: (cx: any, act: string?, value: string) -> (), create: (cx: any) -> (), go: (cx: any, pane: number) -> (), watch: () -> waitingmodel.Watch): mounts.Def
     return {
         id = M.ID,
+        title = "the Kata sidebar",
         ui = "sidebar",
         slot = "sidebar.panel",
         toggle = M.TOGGLE,
