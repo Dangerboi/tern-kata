@@ -643,31 +643,23 @@ func (c Config) readSecret(name string) (string, error) {
 	if why := credentialAlias(src); why != "" {
 		return "", fmt.Errorf("secret %q: %s", name, why)
 	}
-	if src.Env == "" {
-		path, err := expandHome(src.File)
-		if err != nil {
-			return "", fmt.Errorf("secret %q: %w", name, err)
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return "", fmt.Errorf("secret %q: %w", name, err)
-		}
-		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("secret %q: %s is not a regular file (links are refused)", name, path)
-		}
-		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-			return "", fmt.Errorf("secret %q: %s must be private (mode 0600), it is %o", name, path, info.Mode().Perm())
-		}
-		if foreignOwned(info) {
-			return "", fmt.Errorf("secret %q: %s must be owned by the user the worker runs as", name, path)
-		}
-	}
-	return c.readSecretRaw(name)
+	return c.loadSecret(name, true)
 }
 
-// readSecretRaw reads a secret's value with none of readSecret's refusals. It is for masking, which must cover every
-// value a run could have held, including one a refusal that arose after the run started now blocks.
+// readSecretRaw reads a secret's value with none of readSecret's refusals but regular file and size. It is for masking,
+// which must cover every value a run could have held, including one a refusal that arose after the run started (a link,
+// a looser mode, another alias) now blocks.
 func (c Config) readSecretRaw(name string) (string, error) {
+	return c.loadSecret(name, false)
+}
+
+// errNotRegular is what openSecretFile reports for a link (when links are refused) or any file that is not regular.
+var errNotRegular = errors.New("not a regular file")
+
+// loadSecret reads a secret. strict is the job path: links, a mode other than 0600 and a foreign owner are refused,
+// judged on the file actually opened and read. Not strict (masking) follows links and checks only that the file is
+// regular and within the cap.
+func (c Config) loadSecret(name string, strict bool) (string, error) {
 	src, ok := c.Secrets[name]
 	if !ok {
 		return "", fmt.Errorf("secret %q is not defined in worker.toml", name)
@@ -683,21 +675,24 @@ func (c Config) readSecretRaw(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
-	// Only a regular file was ever handed to a job. A FIFO would block this read and a device would never end.
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", fmt.Errorf("secret %q: %w", name, err)
-	}
-	if !info.Mode().IsRegular() {
+	f, info, err := openSecretFile(path, !strict)
+	if errors.Is(err, errNotRegular) {
+		if strict {
+			return "", fmt.Errorf("secret %q: %s is not a regular file (links are refused)", name, path)
+		}
 		return "", fmt.Errorf("secret %q: %s is not a regular file", name, path)
 	}
-	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
 	defer f.Close()
-	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return "", fmt.Errorf("secret %q: %s changed while it was opened", name, path)
+	if strict {
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+			return "", fmt.Errorf("secret %q: %s must be private (mode 0600), it is %o", name, path, info.Mode().Perm())
+		}
+		if foreignOwned(info) {
+			return "", fmt.Errorf("secret %q: %s must be owned by the user the worker runs as", name, path)
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
 	if err != nil {
