@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"go.kenn.io/kit/pathresolve"
 	"golang.org/x/mod/semver"
 
 	"github.com/Dangerboi/tern-kata/internal/filelock"
@@ -135,7 +136,7 @@ func (e updateEnv) target() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot find this tern-kata's file: %w", err)
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := pathresolve.EvalSymlinks(path)
 	if err != nil {
 		return "", fmt.Errorf("cannot find this tern-kata's file: %w", err)
 	}

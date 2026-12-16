@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	g "go.kenn.io/kata/pkg/client/generated"
+	"go.kenn.io/kit/pathresolve"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -53,15 +54,15 @@ func inOldStore(root, uid, path string) bool {
 	if err != nil || info.Mode()&fs.ModeSymlink != 0 {
 		return false
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	realRoot, err := pathresolve.EvalSymlinks(root)
 	if err != nil {
 		return false
 	}
-	realFolder, err := filepath.EvalSymlinks(folder)
+	realFolder, err := pathresolve.EvalSymlinks(folder)
 	if err != nil || realFolder != filepath.Join(realRoot, oldStoreName, uid) {
 		return false
 	}
-	realPath, err := filepath.EvalSymlinks(path)
+	realPath, err := pathresolve.EvalSymlinks(path)
 	if err != nil {
 		return false
 	}

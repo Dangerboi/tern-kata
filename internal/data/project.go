@@ -18,6 +18,7 @@ import (
 	gitcmd "go.kenn.io/kit/git/cmd"
 	gitremote "go.kenn.io/kit/git/remote"
 	gitrepo "go.kenn.io/kit/git/repo"
+	"go.kenn.io/kit/pathresolve"
 )
 
 func (c *Client) ReadProject(ctx context.Context, workspace string) (model.ProjectLoaded, error) {
@@ -173,7 +174,7 @@ func discoverProjectRoots(start string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("stat workspace %s: %w", lexical, err)
 	}
-	physical, err := filepath.EvalSymlinks(lexical)
+	physical, err := pathresolve.EvalSymlinks(lexical)
 	if err != nil {
 		return "", "", fmt.Errorf("resolve workspace %s: %w", lexical, err)
 	}
@@ -191,7 +192,7 @@ func discoverProjectRoots(start string) (string, string, error) {
 			return "", "", err
 		}
 		if physicalGitRoot != "" {
-			resolvedGitRoot, resolveErr := filepath.EvalSymlinks(gitRoot)
+			resolvedGitRoot, resolveErr := pathresolve.EvalSymlinks(gitRoot)
 			if resolveErr != nil || resolvedGitRoot != physicalGitRoot {
 				walkRoot, gitRoot = physical, physicalGitRoot
 			}
