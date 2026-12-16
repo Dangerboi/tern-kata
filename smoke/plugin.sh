@@ -1205,8 +1205,8 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
   expect_panes 1
 }
 # The fallback: a tern-kata with TSP off hands its Pane to `kata tui`, titling it "kata tui" first. kata failing later is kata's
-# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs 10 s, time for a look of the watch (every
-# 100 ms, at most a second apart once Tern runs its timers) to see the title, then fails.
+# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs 10 s, time for the window to hear the title
+# event before kata fails (a bound: the event comes with Tern's next frame).
 printf '#!/bin/sh\ntouch %q\nsleep 10\nexit 1\n' "$tmp/fallback-started" >"$tmp/pane-bin/kata"
 chmod +x "$tmp/pane-bin/kata"
 printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"

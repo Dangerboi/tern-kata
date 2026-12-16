@@ -281,10 +281,9 @@ end
 
 -- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
--- before the Pane drew its screen (no look saw its surface) and before a look saw `kata tui`, the fallback, running (by the
--- Pane's title) means the binary is missing or failed at startup, and says so; one after either closes silently (panewatch.luau
--- `failedAtStartup`). A look that finds the Pane's surface live counts as the Pane having drawn (`live`); a look whose title is the
--- fallback's counts as the fallback running.
+-- before the Pane drew its screen (no look saw its surface) and before it titled itself "kata tui" (tern-kata handing over to the
+-- fallback, heard by the title event) means the binary is missing or failed at startup, and says so; one after either closes
+-- silently (panewatch.luau `failedAtStartup`). A look that finds the Pane's surface live counts as the Pane having drawn (`live`).
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
 -- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
 -- asked, and Tern may fire it much later, so the looks are not counted.
@@ -313,7 +312,6 @@ local function pump(pane: number)
                 cx.layout:close(pane)
                 return
             end
-            panewatch.sawRunning(st.watch, info.title)
             live(cx, info)
             deliver(cx, pane)
         else
@@ -842,6 +840,8 @@ end)
 -- new one clears the sent mark, and a Pane without a surface is retried until it has one (10 s at most).
 
 tern.on("title", function(ev, cx)
+    local watched = paneStates[ev.pane]
+    if watched then panewatch.sawTitle(watched.watch, ev.title) end
     if ev.title == "tern-kata" or marked[ev.pane] then
         markIf(cx, ev.pane)
         if not marked[ev.pane] then return end
