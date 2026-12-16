@@ -34,8 +34,8 @@ function M.read(controller: mounts.Controller, env: Env, pane: number, url: stri
     if snap == nil then return "decoded" end
     local host = snapshot.hostOf(url)
     controller:receive(snap, raw, pane, own, host)
-    env.received(cx, snap, host or ("?" .. pane))
     env.migrate(cx)
+    env.received(cx, snap, host or ("?" .. pane))
     return "decoded"
 end
 

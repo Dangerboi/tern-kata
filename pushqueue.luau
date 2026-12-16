@@ -7,8 +7,12 @@
 -- "decoded", "placed" (its text repeats the last one read for its key, the host's id or, for a push with none, the pane, so it needed
 -- no decode) or "deferred" (it needs a decode it may not do). Sixteen panes of one host sending the same state decode it once and
 -- place the other fifteen in the same tick; a deferred push waits, in its place, for the next timer. `drop` removes the push of a
--- pane that closed. This file holds no Tern calls, so `luau test/pushqueue_test.luau` tests it outside Tern; window.luau gives it
--- `tern.timer`.
+-- pane that closed. A push that names a host id also replaces the url waiting for every other pane of that host: the host's newest
+-- state is the one to read, and an older one read after it would draw (and announce) the host as it was. Those panes still learn
+-- their host from it, as a repeat. This file holds no Tern calls, so `luau test/pushqueue_test.luau` tests it outside Tern; window.luau
+-- gives it `tern.timer`.
+
+local snapshot = require("./snapshot")
 
 local M = {}
 
@@ -61,7 +65,8 @@ function drain(self: Queue, cx: any)
             table.insert(deferred, pane)
         end
     end
-    -- What was deferred keeps its place ahead of anything added during the drain, unless a newer push of the pane came.
+    -- What was deferred keeps its place ahead of anything added during the drain, unless a newer push of the pane came (a newer push of
+    -- its host comes after it, so the newest state is still read last).
     for index = #deferred, 1, -1 do
         local pane = deferred[index]
         if self._pending[pane] == nil then
@@ -83,6 +88,12 @@ end
 function Queue.add(self: Queue, pane: number, url: string)
     if self._pending[pane] == nil then table.insert(self._order, pane) end
     self._pending[pane] = url
+    local host = snapshot.hostOf(url)
+    if host ~= nil then
+        for other, waiting in self._pending do
+            if other ~= pane and snapshot.hostOf(waiting) == host then self._pending[other] = url end
+        end
+    end
     arm(self)
 end
 

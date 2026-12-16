@@ -853,8 +853,8 @@ tern.on("title", function(ev, cx)
 end)
 
 tern.on("agent_state", function(ev, cx)
-    -- A kata agent answered without its pane being looked at (a reply or message from the kata Pane) goes back to work, and Tern keeps
-    -- its waiting alert until the pane is focused: the plugin clears it, as the user has dealt with it (Tern 0.9.57 and newer).
+    -- A kata agent answered without its pane being looked at (a reply or message from the kata Pane, or from its team) goes back to
+    -- work, and Tern keeps its waiting alert until the pane is focused: the plugin clears it, as the wait is over (Tern 0.9.57 and newer).
     if ev.old == "waiting_input" and ev.new == "working" and ev.pane ~= cx.session:focused() and cx.session.clear_alert ~= nil then
         for _, agent in cx.agents:list() do
             if agent.pane == ev.pane and isPromptCommand(agent.command) then cx.session:clear_alert(ev.pane) end
@@ -1213,14 +1213,23 @@ local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.
 end, function() controller:refresh() end)
 -- A run the worker newly holds is announced (heldnotice.luau): a system notification while Tern is in the background (Tern 0.9.57 and
 -- newer), else a warning toast. Each host has its own notification, taken back once that host holds no run (also one posted before
--- a plugin reload: Tern takes back an id shown or not). A click focuses a pane of that host outside the hidden session first, so the
--- held runs it shows are that host's.
+-- a plugin reload: Tern takes back an id shown or not). It names a pane of that host outside the hidden session, which Tern brings
+-- forward on a click, so the held runs it shows are that host's.
 local heldSeen: heldnotice.Seen = {}
+-- A pane of host `key` (as the controller keys hosts) in a session the user works in; nil when this window has none.
+local function paneOfHost(cx: WindowCx, key: string): PaneInfo?
+    local hidden = hiddenTabs(cx, cx.session:tabs())
+    for _, info in cx.session:panes() do
+        if info.tab ~= nil and not hidden[info.tab] and controller:host_of(info.pane) == key then return info end
+    end
+    return nil
+end
 local function announceHeld(cx: WindowCx, snap: snapshot.Snapshot, key: string)
     local notice, none = heldnotice.notice(heldSeen, key, snap.worker)
     local id = heldnotice.ID .. "/" .. key
     if notice ~= nil then
-        if not (cx.notify ~= nil and cx:notify({title = notice.title, body = notice.body, id = id})) then
+        local near = if cx.notify ~= nil then paneOfHost(cx, key) else nil
+        if not (cx.notify ~= nil and cx:notify({title = notice.title, body = notice.body, id = id, pane = if near then near.pane else nil})) then
             cx:toast("warning", notice.title, notice.body)
         end
     elseif none and cx.remove_notification ~= nil then
@@ -1233,15 +1242,16 @@ pcall(function()
         local prefix = heldnotice.ID .. "/"
         if string.sub(ev.id, 1, #prefix) ~= prefix then return end
         local key = string.sub(ev.id, #prefix + 1)
+        -- Tern brought the pane the notification named forward; without it (closed since), find another of that host.
         local focused = cx.session:focused()
         if focused == nil or controller:host_of(focused) ~= key then
-            local hidden = hiddenTabs(cx, cx.session:tabs())
-            for _, info in cx.session:panes() do
-                if info.tab ~= nil and not hidden[info.tab] and controller:host_of(info.pane) == key then
-                    cx.layout:focus(info.pane)
-                    break
-                end
+            local near = paneOfHost(cx, key)
+            if near == nil then
+                cx:toast("warning", "No pane of that host is open in this window.")
+                return
             end
+            showSessionOf(cx, near.tab)
+            cx.layout:focus(near.pane)
         end
         openKata(cx, "show-held-runs", "")
     end)

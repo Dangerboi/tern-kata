@@ -36,12 +36,20 @@ test("runs held at a host's first push are not announced; a run held later is, o
     eq((heldnotice.notice(seen, "A", worker({ held("a1"), held("a2") }))), nil)
 end)
 
-test("a run that leaves the list and comes back is not announced again, as when an older push is read after a newer one", function()
+test("a run that leaves the list and comes back with the same hold is not announced again", function()
     local seen: heldnotice.Seen = {}
     heldnotice.notice(seen, "A", worker({}))
     assert((heldnotice.notice(seen, "A", worker({ held("a1") }))) ~= nil)
-    heldnotice.notice(seen, "A", worker({}))
+    heldnotice.notice(seen, "A", worker({}, 1))
     eq((heldnotice.notice(seen, "A", worker({ held("a1") }))), nil)
+end)
+
+test("a run resumed and held again, a later hold time, is announced again", function()
+    local seen: heldnotice.Seen = {}
+    heldnotice.notice(seen, "A", worker({}))
+    assert((heldnotice.notice(seen, "A", worker({ held("a1", { heldAt = 100 }) }))) ~= nil)
+    heldnotice.notice(seen, "A", worker({}))
+    assert((heldnotice.notice(seen, "A", worker({ held("a1", { heldAt = 900 }) }))) ~= nil)
 end)
 
 test("a push with no host id, keyed by its pane, announces nothing", function()
