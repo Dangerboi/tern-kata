@@ -591,7 +591,7 @@ wait_for wait_tabs 2
 wait_agent_pane=$(ctl state | jq -r '.focused.id')
 # The window has seen the agent wait (its agent_state came) before the sidebar comes on, so only the mount can bring the row.
 printf 'palette "Say whether the agent waits"\nkey Enter\n' >"$tmp/wait-state.ctl"
-agent_seen_waiting() { wait_for no_toast_up; ctl --file "$tmp/wait-state.ctl"; ctl ready; tree_has "Stand-in agent waiting"; }
+agent_seen_waiting() { wait_for no_toast_up; ctl --file "$tmp/wait-state.ctl"; wait_for -t 5 tree_has "Stand-in agent"; tree_has "Stand-in agent waiting"; }
 wait_for agent_seen_waiting
 wait_for no_toast_up
 ctl --file "$tmp/toggle-sidebar.ctl"
@@ -599,7 +599,9 @@ expect_toast "The Kata sidebar lists the ready Issues"
 # The host half has named the agent's Issue within a poll; what it asks reads as the stand-in has nothing to say, and it began a moment ago.
 wait_for sb_reads .sw-ref smoke#wait1
 sb_reads .sw-text "Waiting for you" || die "waiting text: $(sb_text .sw-text)"
-sb_reads .sw-age "<1m" || die "waiting age: $(sb_text .sw-age)"
+# The window saw it begin to wait, so the row has an age (not "—"); how many minutes depends on how long the steps above took.
+age_re='^(<1m|[0-9]+m)$'
+[[ $(sb_text .sw-age) =~ $age_re ]] || die "waiting age: $(sb_text .sw-age)"
 # A click on the row goes to the agent, from the first tab.
 ctl tab 1
 ctl ready
