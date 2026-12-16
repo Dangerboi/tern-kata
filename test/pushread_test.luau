@@ -40,7 +40,7 @@ local function rig(): Rig
         end,
     })
     r.controller:define({
-        id = "worker", ui = "worker", slot = "statusbar.widget", toggle = "mounts.worker", follows_focus = true,
+        id = "worker", title = "the worker widget", ui = "worker", slot = "statusbar.widget", toggle = "mounts.worker", follows_focus = true,
         model = function(state: snapshot.Snapshot): any? return if state.worker ~= nil then { name = state.worker.executor } else nil end,
     })
     r.env = {

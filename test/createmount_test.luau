@@ -12,21 +12,32 @@ local function eq(got: any, want: any)
     if got ~= want then error("got " .. tostring(got) .. ", want " .. tostring(want), 2) end
 end
 
+-- The fake Tern: whether a modal is live (false once Tern dismissed it, said or not), and whether it refuses the next opening.
+type Tern = { live: boolean, refuse: boolean }
+
 local function setup()
     local calls: { string } = {}
     local models: { quickcreate.Model } = {}
     local sent: { quickcreate.Request } = {}
     local opened = 0
     local made = 0
+    local tern: Tern = { live = false, refuse = false }
     local controller: any = {
-        open = function(_, id: string, model: quickcreate.Model) table.insert(calls, "open " .. id); table.insert(models, model) end,
-        close = function(_, id: string) table.insert(calls, "close " .. id) end,
+        open = function(_, id: string, model: quickcreate.Model, fresh: (() -> quickcreate.Model)?): string?
+            if not tern.live and fresh ~= nil then model = fresh() end
+            table.insert(calls, "open " .. id); table.insert(models, model)
+            if tern.refuse then return nil end
+            if tern.live then return "updated" end
+            tern.live = true
+            return "mounted"
+        end,
+        close = function(_, id: string) table.insert(calls, "close " .. id); tern.live = false end,
     }
     local create = createmount.new(controller,
         function(): string made += 1; return "k" .. made end,
         function(_, request: quickcreate.Request) table.insert(sent, request) end,
         function() opened += 1 end)
-    return create, calls, models, sent, function(): number return opened end
+    return create, calls, models, sent, function(): number return opened end, tern
 end
 
 local function submit(create: createmount.Create, over: { [string]: any }?)
@@ -111,6 +122,29 @@ test("Cancel closes the modal and sends nothing, and the next opening makes its 
     create.open({ kind = "project", project = "work" })
     submit(create)
     eq(#sent, 1); eq(sent[1].key, "k2")
+end)
+
+test("an opening Tern refused leaves no modal open: the next opening is for the folder focused then", function()
+    local create, _, models, sent, _, tern = setup()
+    tern.refuse = true
+    create.open({ kind = "project", project = "work" })
+    tern.refuse = false
+    create.open({ kind = "project", project = "other" })
+    eq(models[#models].project, "other"); eq(models[#models].again, 0)
+    submit(create)
+    eq(#sent, 1); eq(sent[1].project, "other"); eq(sent[1].key, "k2")
+end)
+
+test("an opening after Tern dismissed the modal, before its closed came, is a new one for the folder focused then", function()
+    local create, _, models, sent, _, tern = setup()
+    create.open({ kind = "project", project = "work" })
+    -- Tern dismissed it; the next show mounts a new instance, whose closed the old one's never reaches.
+    tern.live = false
+    create.open({ kind = "project", project = "other" })
+    -- The new instance is mounted with the new opening's form, never the dismissed one's.
+    eq(#models, 2); eq(models[2].project, "other"); eq(models[2].again, 0)
+    submit(create)
+    eq(#sent, 1); eq(sent[1].project, "other"); eq(sent[1].key, "k2")
 end)
 
 test("Tern removing the modal itself leaves nothing to send", function()

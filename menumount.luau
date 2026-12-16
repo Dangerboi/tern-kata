@@ -20,6 +20,7 @@ function M.new(controller: mounts.Controller, onChoice: (cx: any, choice: issuem
     local shortID = ""
     local def: mounts.Def = {
         id = "menu",
+        title = "the Issue actions menu",
         ui = "menu",
         slot = "context.menu",
         on_demand = true,
@@ -40,7 +41,7 @@ function M.new(controller: mounts.Controller, onChoice: (cx: any, choice: issuem
         def = def,
         open = function(p: string, id: string)
             project, shortID = p, id
-            controller:open("menu", issuemenu.of(p, id))
+            if controller:open("menu", issuemenu.of(p, id)) == nil then project = nil end
         end,
     }
 end

@@ -16,7 +16,7 @@ local function setup()
     local calls: { string } = {}
     local choices: { issuemenu.Choice } = {}
     local controller: any = {
-        open = function(_, id: string, model: any) table.insert(calls, "open " .. id .. " " .. model.ref) end,
+        open = function(_, id: string, model: any): string? table.insert(calls, "open " .. id .. " " .. model.ref); return "mounted" end,
         close = function(_, id: string) table.insert(calls, "close " .. id) end,
     }
     local menu = menumount.new(controller, function(_, choice: issuemenu.Choice) table.insert(choices, choice) end)
@@ -55,6 +55,18 @@ test("a second answer after the menu went does nothing", function()
     ;(menu.def.event :: any)({ ev = "choose", value = "copy-ref" }, {})
     ;(menu.def.event :: any)({ ev = "choose", value = "copy-ref" }, {})
     eq(#choices, 1)
+end)
+
+test("a menu Tern refused leaves nothing to act on", function()
+    local choices: { issuemenu.Choice } = {}
+    local controller: any = {
+        open = function(): string? return nil end,
+        close = function() end,
+    }
+    local menu = menumount.new(controller, function(_, choice: issuemenu.Choice) table.insert(choices, choice) end)
+    menu.open("smoke", "a1b2")
+    ;(menu.def.event :: any)({ ev = "choose", value = "claim" }, {})
+    eq(#choices, 0)
 end)
 
 test("Tern removing the menu itself leaves nothing to act on", function()

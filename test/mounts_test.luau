@@ -21,17 +21,22 @@ type Fake = {
     clock: { now: number },
     logs: { string },
     failMount: boolean,
+    -- Mount ids whose mount raises, as against every one (`failMount`).
+    failIds: { [string]: boolean? },
+    -- The spec of each mount call, newest last per id.
+    specs: { [string]: any },
     later: { (cx: any) -> () },
     pushed: { string },
 }
 
 local function fake(): Fake
-    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, later = {}, pushed = {}, api = nil :: any }
+    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, failIds = {}, specs = {}, later = {}, pushed = {}, api = nil :: any }
     f.api = {
         mount = function(id: string, spec: any)
-            if f.failMount then error("no mounts here") end
+            if f.failMount or f.failIds[id] then error("no mounts here") end
             table.insert(f.calls, "mount " .. id .. " " .. spec.slot .. " " .. spec.ui)
             f.live[id] = spec.model
+            f.specs[id] = spec
         end,
         update = function(id: string, model: any)
             table.insert(f.calls, "update " .. id)
@@ -76,7 +81,7 @@ end
 -- A toggled mount whose model is the worker's executor name, nothing without a worker.
 local function widget(ticks: number?): mounts.Def
     return {
-        id = "worker", ui = "worker", slot = "statusbar.widget", toggle = "mounts.worker",
+        id = "worker", title = "the worker widget", ui = "worker", slot = "statusbar.widget", toggle = "mounts.worker",
         model = function(state: snapshot.Snapshot, now: number): any?
             if state.worker == nil then return nil end
             return { name = state.worker.executor, now = now }
@@ -195,6 +200,199 @@ test("a Tern whose mount raises is logged once and the controller keeps working"
     eq(f.live.worker, nil)
 end)
 
+-- Runs what the controller handed `later`, with a window context that records its toasts.
+local function toasts(f: Fake): { string }
+    local said: { string } = {}
+    local cx = { toast = function(_, level: string, text: string, sub: string?) table.insert(said, level .. ": " .. text .. " (" .. tostring(sub) .. ")") end }
+    for _, run in f.later do run(cx) end
+    f.later = {}
+    return said
+end
+
+test("a mount Tern refuses is told once in a toast and leaves the other mounts working", function()
+    local f = fake()
+    f.failIds.worker = true
+    local c = mounts.new(f.api)
+    c:define(widget())
+    c:define({ id = "create", title = "the form", ui = "create", slot = "overlay.modal", on_demand = true })
+    c:toggle("worker")
+    push(c, snap("one"))
+    push(c, snap("two"))
+    local said = toasts(f)
+    eq(#said, 1)
+    assert(said[1]:find("warning: tern-kata cannot show the worker widget, so it is off until you turn it on again (", 1, true) == 1 and said[1]:find("no mounts here", 1, true))
+    c:open("create", { title = "" })
+    eq(f.calls[#f.calls], "mount create overlay.modal create")
+    eq(#toasts(f), 0)
+end)
+
+test("a refused toggled mount has its toggle turned off, and the next toggle turns it on and tries it again", function()
+    local f = fake()
+    f.failIds.worker = true
+    local c = mounts.new(f.api)
+    c:define(widget())
+    push(c, snap("one"))
+    eq(c:toggle("worker"), false)
+    eq(f.kv["mounts.worker"], nil)
+    local said = toasts(f)
+    eq(#said, 1)
+    assert(said[1]:find("the worker widget, so it is off", 1, true))
+    eq(c:toggle("worker"), false)
+    eq(#toasts(f), 1)
+    f.failIds.worker = nil
+    eq(c:toggle("worker"), true)
+    eq(f.live.worker.name, "one")
+    eq(#toasts(f), 0)
+    eq(c:toggle("worker"), false)
+    eq(f.live.worker, nil)
+end)
+
+test("a mount turned off by a refusal stays off at the next window start, with no toast", function()
+    local f = fake()
+    f.failIds.worker = true
+    f.kv["mounts.worker"] = true
+    f.kv[snapshot.KV_KEY] = { v = 1, worker = { executor = "kept", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } }
+    local first = mounts.new(f.api)
+    first:define(widget())
+    first:start()
+    eq(#toasts(f), 1)
+    local again = mounts.new(f.api)
+    again:define(widget())
+    again:start()
+    eq(#toasts(f), 0)
+    eq(again:enabled("worker"), false)
+end)
+
+test("a bundle that fails once mounted is off in its window and told; its toggle turns it off, and again on to try it", function()
+    local f = fake()
+    local heard: { string } = {}
+    local c = mounts.new(f.api)
+    local d = widget()
+    d.closed = function(reason: string) table.insert(heard, reason) end
+    c:define(d)
+    c:toggle("worker")
+    push(c, snap("one"))
+    f.specs.worker.closed("failed", "boom", {})
+    f.live.worker = nil
+    eq(heard[1], "failed")
+    local said = toasts(f)
+    eq(#said, 1)
+    assert(said[1]:find("the worker widget, so it is off in this window; its toggle turns it off in every window, and again on to try it", 1, true) and said[1]:find("boom", 1, true))
+    eq(f.kv["mounts.worker"], true)
+    eq(c:enabled("worker"), true); eq(c:wanted("worker"), false)
+    local before = #f.calls
+    push(c, snap("two"))
+    eq(#f.calls, before)
+    eq(c:toggle("worker"), false)
+    eq(c:toggle("worker"), true)
+    eq(c:wanted("worker"), true)
+    eq(f.live.worker.name, "two")
+end)
+
+test("a bundle that fails in one window leaves the mount on in another window of the machine", function()
+    -- Two windows: each its own Tern window, one tern.kv.
+    local fa, fb = fake(), fake()
+    fb.kv = fa.kv
+    local a = mounts.new(fa.api)
+    a:define(widget())
+    local b = mounts.new(fb.api)
+    b:define(widget())
+    a:toggle("worker")
+    push(a, snap("one"))
+    push(b, snap("one"))
+    fa.specs.worker.closed("failed", "boom", {})
+    push(b, snap("two"))
+    eq(fb.live.worker.name, "two")
+    push(a, snap("two"))
+    eq(fa.calls[#fa.calls], "mount worker statusbar.widget worker")
+    eq(#fa.calls, 1)
+end)
+
+test("an opening that hands the live instance its model never builds a fresh one; a new instance is mounted with the fresh one", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define({ id = "create", title = "the form", ui = "create", slot = "overlay.modal", on_demand = true })
+    local built = 0
+    local function fresh(): any
+        built += 1
+        return { n = "fresh" }
+    end
+    eq(c:open("create", { n = "first" }, fresh), "mounted")
+    eq(f.live.create.n, "fresh")
+    eq(c:open("create", { n = "again" }, fresh), "updated")
+    eq(f.live.create.n, "again"); eq(built, 1)
+    f.api.update = function() error("unknown mount") end
+    eq(c:open("create", { n = "stale" }, fresh), "mounted")
+    eq(f.live.create.n, "fresh"); eq(built, 2)
+end)
+
+test("a refused on-demand mount is tried again at each opening, and each refusal is told", function()
+    local f = fake()
+    f.failIds.menu = true
+    local c = mounts.new(f.api)
+    c:define({ id = "menu", title = "the menu", ui = "menu", slot = "context.menu", on_demand = true })
+    eq(c:open("menu", {}), nil)
+    eq(c:open("menu", {}), nil)
+    eq(#toasts(f), 2)
+    f.failIds.menu = nil
+    eq(c:open("menu", { n = 3 }), "mounted")
+    eq(f.live.menu.n, 3)
+    eq(c:open("menu", { n = 4 }), "updated")
+end)
+
+test("a late closed of a dismissed instance leaves the instance mounted after it alone", function()
+    local f = fake()
+    local heard: { string } = {}
+    local c = mounts.new(f.api)
+    c:define({ id = "menu", title = "the menu", ui = "menu", slot = "context.menu", on_demand = true,
+        closed = function(reason: string) table.insert(heard, reason) end })
+    c:open("menu", { n = 1 })
+    local first = f.specs.menu
+    -- Tern dismissed the first and has not said so yet: an update of it raises, so the next opening mounts again.
+    f.api.update = function() error("unknown mount") end
+    c:open("menu", { n = 2 })
+    local second = f.specs.menu
+    assert(second ~= first)
+    first.closed("dismissed", nil, {})
+    eq(#heard, 0)
+    -- Still live: the next opening updates it rather than mounting a third.
+    local updated = false
+    f.api.update = function() updated = true end
+    c:open("menu", { n = 3 })
+    eq(updated, true)
+    second.closed("dismissed", nil, {})
+    eq(heard[1], "dismissed")
+end)
+
+test("an event a dismissed instance sends late is not the live instance's", function()
+    local f = fake()
+    local heard: { string } = {}
+    local c = mounts.new(f.api)
+    c:define({ id = "menu", title = "the menu", ui = "menu", slot = "context.menu", on_demand = true,
+        event = function(ev: any) table.insert(heard, ev.value) end })
+    c:open("menu", {})
+    local first = f.specs.menu
+    f.api.update = function() error("unknown mount") end
+    c:open("menu", {})
+    first.event({ ev = "choose", value = "old" }, {})
+    f.specs.menu.event({ ev = "choose", value = "new" }, {})
+    eq(#heard, 1); eq(heard[1], "new")
+end)
+
+test("a closed heard after the controller unmounted the instance is not the next instance's", function()
+    local f = fake()
+    local heard = 0
+    local c = mounts.new(f.api)
+    c:define({ id = "menu", title = "the menu", ui = "menu", slot = "context.menu", on_demand = true,
+        closed = function() heard += 1 end })
+    c:open("menu", {})
+    local first = f.specs.menu
+    c:close("menu")
+    c:open("menu", {})
+    first.closed("dismissed", nil, {})
+    eq(heard, 0)
+end)
+
 test("a mount that asks for a tick is refreshed on the timer while it is mounted, and not after it goes", function()
     local f = fake()
     local c = mounts.new(f.api)
@@ -227,7 +425,7 @@ end)
 test("an on-demand mount is opened with the model it is given and goes when it closes", function()
     local f = fake()
     local c = mounts.new(f.api)
-    c:define({ id = "create", ui = "create", slot = "overlay.modal", on_demand = true })
+    c:define({ id = "create", title = "the form", ui = "create", slot = "overlay.modal", on_demand = true })
     push(c, snap("box"))
     eq(#f.calls, 0)
     c:open("create", { title = "" })
@@ -253,7 +451,7 @@ end)
 -- A mount whose model is the focused folder.
 local function folderMount(): mounts.Def
     return {
-        id = "side", ui = "sidebar", slot = "sidebar.panel", toggle = "mounts.side", follows_focus = true,
+        id = "side", title = "the side panel", ui = "sidebar", slot = "sidebar.panel", toggle = "mounts.side", follows_focus = true,
         model = function(_state: snapshot.Snapshot, _now: number, view: mounts.View): any?
             return { folder = view.folder }
         end,

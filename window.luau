@@ -745,7 +745,7 @@ tern.command({
 function watchWaiting(cx: WindowCx, closed: number?)
     -- Only the Kata sidebar draws what an agent asks, and reading it opens a transcript: nothing is read while the sidebar is off. Turning
     -- the sidebar on reads once (its toggle).
-    if not controller:enabled(sidebar.id) then
+    if not controller:wanted(sidebar.id) then
         waitInputs = {}
         return
     end

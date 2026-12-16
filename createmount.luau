@@ -27,6 +27,7 @@ function M.new(
     local keyer: quickcreate.Keyer? = nil
     local def: mounts.Def = {
         id = "create",
+        title = "the Quick-create modal",
         ui = "create",
         slot = "overlay.modal",
         on_demand = true,
@@ -65,14 +66,23 @@ function M.new(
     return {
         def = def,
         open = function(focus: quickcreate.Focus)
-            if isOpen then
-                model = { project = model.project, message = model.message, error = nil, again = model.again + 1 }
-            else
+            local function begin(): quickcreate.Model
                 isOpen = true
                 keyer = quickcreate.newKeyer(mint)
                 model = quickcreate.of(focus)
+                return model
             end
-            controller:open("create", model)
+            local shown
+            if isOpen then
+                -- Focuses the open one; when it was gone (Tern dismissed it and its `closed` had not come), this opening is a new one,
+                -- for `focus`.
+                local again = { project = model.project, message = model.message, error = nil, again = model.again + 1 }
+                shown = controller:open("create", again, begin)
+                if shown == "updated" then model = again end
+            else
+                shown = controller:open("create", begin())
+            end
+            if shown == nil then isOpen = false end
         end,
     }
 end
