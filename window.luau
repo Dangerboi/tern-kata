@@ -591,16 +591,22 @@ end, function(cx: WindowCx)
 end)
 controller:define(sidebar)
 
--- Whether `pane` is on the window machine's own host: the host of its own Tern, as against one a remote tab attaches. nil when the window
--- cannot tell (no pane, no membership list).
-local function ownPane(cx: WindowCx, pane: number?): boolean?
+-- The host of the window's membership list `pane` belongs to; nil when the window cannot tell (no pane, no membership list).
+local function hostOf(cx: WindowCx, pane: number?): ManagedHost?
     if pane == nil then return nil end
     local ok, hosts = pcall(function(): { ManagedHost } return cx.hosts:list() end)
     if not ok then return nil end
     for _, host in hosts do
-        if table.find(host.panes, pane) ~= nil then return host.kind == "local" end
+        if table.find(host.panes, pane) ~= nil then return host end
     end
     return nil
+end
+
+-- Whether `pane` is on the window machine's own host: the host of its own Tern, as against one a remote tab attaches.
+local function ownPane(cx: WindowCx, pane: number?): boolean?
+    local host = hostOf(cx, pane)
+    if host == nil then return nil end
+    return host.kind == "local"
 end
 
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
@@ -610,7 +616,8 @@ local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
         local info = if target ~= nil then cx.session:pane(target) else nil
         folder = if info ~= nil then info.cwd else nil
     end
-    controller:focus(if folder ~= "" then folder else nil, target, ownPane(cx, target))
+    local host = hostOf(cx, target)
+    controller:focus(if folder ~= "" then folder else nil, target, if host ~= nil then host.kind == "local" else nil, if host ~= nil then host.panes else nil)
 end
 
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.

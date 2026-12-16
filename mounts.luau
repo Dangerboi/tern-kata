@@ -50,7 +50,9 @@ export type Api = {
 
 -- What the window knows that the host's snapshot does not: the focused pane and its folder (nil when there is none), and whether that
 -- pane is on the window machine's own host (nil: not known).
-export type View = { folder: string?, pane: number?, own: boolean? }
+-- `mates`: the panes the window lists on the focused pane's host (the pane included), nil when it cannot tell. A pane no push named takes
+-- the host a push named for any of them.
+export type View = { folder: string?, pane: number?, own: boolean?, mates: { number }? }
 
 -- What showing a mount did: handed the live instance its model, or mounted a new one (the last was gone, or there was none). nil:
 -- Tern refused it.
@@ -92,7 +94,7 @@ export type Controller = {
     close: (self: Controller, id: string) -> (),
     dismissed: (self: Controller, id: string) -> (),
     refresh: (self: Controller) -> (),
-    focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
+    focus: (self: Controller, folder: string?, pane: number?, own: boolean?, mates: { number }?) -> (),
     forget: (self: Controller, pane: number) -> (),
     push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
@@ -274,6 +276,13 @@ local function shownHost(self: Controller): string?
     local named = if pane ~= nil then self._pane_host[pane] else nil
     if named ~= nil then return named end
     if self._view.own == true then return self._own_host end
+    if self._view.own == false then
+        for _, mate in self._view.mates or {} do
+            local host = self._pane_host[mate]
+            if host ~= nil then return host end
+        end
+        return nil
+    end
     if self._view.own == nil then
         local only: string? = nil
         for host in self._states do
@@ -331,11 +340,11 @@ end
 
 -- The focused pane, its folder and whether it is on the window machine's own host, as the window sees them: the mounts that follow
 -- focus are drawn for them, from the state of the pane's host.
-function Controller.focus(self: Controller, folder: string?, pane: number?, own: boolean?)
+function Controller.focus(self: Controller, folder: string?, pane: number?, own: boolean?, mates: { number }?)
     load(self)
     local before = shownHost(self)
     local view = self._view
-    self._view = { folder = folder, pane = pane, own = own }
+    self._view = { folder = folder, pane = pane, own = own, mates = mates }
     if view.folder == folder and before == shownHost(self) then return end
     for _, def in self._defs do
         if def.follows_focus and not def.on_demand then refreshOne(self, def) end

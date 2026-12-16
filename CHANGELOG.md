@@ -4,6 +4,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+#### Tern window
+
+- In a window on another machine's session host, the Kata sidebar and the mounts drawn from the host's state show it for every pane of that host, not only for a pane that has itself changed folder, title or finished a command.
+
 ## [0.26.1] - 2026-12-16
 
 ### Fixed
