@@ -84,7 +84,11 @@ if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go bui
 (cd "$repo" && go build -o "$tmp/app/omp" ./internal/worker/workertest/stub)
 printf '#!/bin/sh\nexec env KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 chmod +x "$tmp/pane-bin/tern-kata"
-ln -s "$repo" "$tmp/crates/plugins/fixtures/tern-kata"
+# Tern reloads a plugin whenever a file in its folder changes, so the plugin under test is a private copy of the files a release
+# carries: a file written in the checkout during the run (another edit, a build, tern.d.luau) cannot reload it.
+mkdir -p "$tmp/plugin"
+copy_plugin "$tmp/plugin"
+ln -s "$tmp/plugin" "$tmp/crates/plugins/fixtures/tern-kata"
 # The host half finds tern-kata and omp in $TERN_KATA_INSTALL_DIR, which is this folder (the window half must not find tern-kata on
 # its PATH). Its tern-kata asks the real one for everything, except `worker status --json` while $worker_status_canned exists: then
 # it prints that file. The held runs the worker card section shows come through the host half this way, so the state a window has
@@ -194,7 +198,7 @@ mkdir -p "$tmp/odd"
 kata --workspace "$tmp/odd" init --project "$odd_project" --json
 kata --workspace "$tmp/odd" create 'Plugin odd Issue' --body 'Plugin odd body' --json >"$tmp/odd.json"
 odd=$(jq -r '.issue.short_id' "$tmp/odd.json")
-(cd "$repo" && tern plugin link . --json)
+(cd "$tmp/plugin" && tern plugin link . --json)
 ! command -v tern-kata >/dev/null 2>&1 || die "tern-kata must not be on window PATH"
 SHELL="$smoke_shell" tern serve --control "$tmp/control.sock" --out "$tmp/shots" --dir "$tmp/workspace" >"$tmp/tern.log" 2>&1 &
 pid=$!
