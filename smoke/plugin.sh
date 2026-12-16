@@ -954,6 +954,10 @@ for _ in 1 2 3 4 5 6; do
 done
 ctl tab 1
 wait_for -i 4 mount_idle_now
+# push_state left this tab's shell in whichever of its two folders the count of tries ends on, and later sections open Panes in its
+# folder: put it back in the bound workspace.
+run_in_shell "cd $tmp/workspace"
+wait_for focused_cwd_is "$tmp/workspace"
 ctl tab 2
 wait_for remote_tab_focused
 mount_not_seed || die "the remote Pane drew the tern.kv copy of a host that is not its own, after this machine's host pushed"
