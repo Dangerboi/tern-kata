@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	"go.kenn.io/kit/pathresolve"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/hc"
@@ -252,7 +253,7 @@ func secureStateDir(dir string) error {
 			return err
 		}
 	}
-	resolved, err := filepath.EvalSymlinks(dir)
+	resolved, err := pathresolve.EvalSymlinks(dir)
 	if err != nil {
 		target, linkErr := os.Readlink(dir)
 		if linkErr != nil {
