@@ -21,6 +21,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	gitcmd "go.kenn.io/kit/git/cmd"
+	"go.kenn.io/kit/pathresolve"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 )
@@ -78,7 +79,7 @@ func NewGit() Git {
 // compared anywhere is this one.
 func canonical(path string) string {
 	path = filepath.Clean(filepath.FromSlash(path))
-	if real, err := filepath.EvalSymlinks(path); err == nil {
+	if real, err := pathresolve.EvalSymlinks(path); err == nil {
 		return real
 	}
 	return path

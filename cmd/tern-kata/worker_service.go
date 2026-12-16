@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/worker"
+	"go.kenn.io/kit/pathresolve"
 )
 
 const (
@@ -59,7 +60,7 @@ func newServiceEnv(dirs worker.Dirs) (serviceEnv, error) {
 	if err != nil {
 		return serviceEnv{}, err
 	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+	if exe, err = pathresolve.EvalSymlinks(exe); err != nil {
 		return serviceEnv{}, err
 	}
 	return serviceEnv{GOOS: runtime.GOOS, Home: home, XDGConfig: os.Getenv("XDG_CONFIG_HOME"), Exe: exe, Path: os.Getenv("PATH"),

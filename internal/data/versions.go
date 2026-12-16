@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathresolve"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
@@ -58,7 +59,7 @@ type versionWatch struct {
 // version check: a later file there is the binary the Pane would run once reopened. Taking the path at the start also keeps the
 // file the update installs in view on Windows, where the running binary is moved aside.
 func (g *Gateway) WithExecutable(path string) *Gateway {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	if resolved, err := pathresolve.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
 	if stamp, ok := stampOf(path); ok {

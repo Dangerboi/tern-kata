@@ -120,6 +120,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Daemons and Federation
 
+- On Windows, a folder below a volume mount point or a directory junction opens its Project instead of "Cannot open this Project: resolve workspace …: The system cannot find the path specified"; the worker, worktrees and `tern-kata update` follow such folders too.
 - Linking Issues of Projects on different kata servers, or with a Project relayed from another server, says why kata refused the link instead of kata's raw error.
 
 #### Tern window

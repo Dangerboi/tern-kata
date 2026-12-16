@@ -13,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kit/pathresolve"
 
 	ternkata "github.com/Dangerboi/tern-kata"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -475,7 +476,7 @@ func gitWorktreePresent(dir string) bool {
 	if dotGitInAncestors(dir) {
 		return true
 	}
-	resolved, err := filepath.EvalSymlinks(dir)
+	resolved, err := pathresolve.EvalSymlinks(dir)
 	if err != nil {
 		return true
 	}
