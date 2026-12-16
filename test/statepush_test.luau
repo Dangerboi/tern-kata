@@ -21,10 +21,11 @@ type Fake = {
     kv: { [string]: any },
     kvWrites: number,
     logs: { string },
+    clock: number,
 }
 
 local function fake(): Fake
-    local f: Fake = { sent = {}, kv = {}, kvWrites = 0, logs = {}, push = nil :: any }
+    local f: Fake = { sent = {}, kv = {}, kvWrites = 0, logs = {}, clock = 0, push = nil :: any }
     f.push = statepush.new({
         json = json,
         kv_set = function(key: string, value: any)
@@ -32,6 +33,7 @@ local function fake(): Fake
             f.kvWrites += 1
         end,
         log = function(text: string) table.insert(f.logs, text) end,
+        now = function(): number return f.clock end,
     })
     return f
 end
@@ -212,6 +214,116 @@ test("the url names the host id outside the payload while it is known, and not b
     assert(f.sent[2].url:find("&h=feed%200001&d=", 1, true), f.sent[2].url)
     -- the id is not read out of the payload text
     assert(snapshot.payloadOf(f.sent[2].url) ~= nil)
+end)
+
+test("a title event's context gets the state at once, then at most once per pane every GLANCE_MS, and every change at once", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "chat"))
+    eq(sentTo(f, "chat"), 1)
+    -- An agent's spinner: many titles a second send nothing more.
+    for i = 1, 20 do
+        f.clock += 100
+        f.push:glance(1, cx(f, "chat"))
+    end
+    eq(sentTo(f, "chat"), 1)
+    f.clock += statepush.GLANCE_MS
+    f.push:glance(1, cx(f, "chat"))
+    eq(sentTo(f, "chat"), 2)
+    -- A change goes to the kept context whatever the last glance was.
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "chat"), 3)
+    -- Each pane counts its own sends.
+    f.push:glance(2, cx(f, "other"))
+    eq(sentTo(f, "other"), 1)
+end)
+
+test("a title event before the state is known keeps the context and sends nothing until it is", function()
+    local f = fake()
+    f.push:glance(1, cx(f, "chat"))
+    eq(#f.sent, 0)
+    f.push:section("worker", nil)
+    eq(sentTo(f, "chat"), 1)
+end)
+
+test("busy chats never push a terminal pane's context out: a change still reaches it", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:keep(1, cx(f, "shell"))
+    for pane = 2, statepush.MAX_KEPT + 10 do f.push:glance(pane, cx(f, "chat" .. pane)) end
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "shell"), 2)
+end)
+
+test("more chats than a pool keeps still send each one at most once per GLANCE_MS", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    local chats = statepush.MAX_KEPT + 8
+    -- The chats take turns setting their titles, 50 ms apart, for less than GLANCE_MS: each is sent the state once.
+    for round = 1, 3 do
+        for pane = 1, chats do
+            f.clock += 50
+            f.push:glance(pane, cx(f, "chat"))
+        end
+    end
+    assert(f.clock < statepush.GLANCE_MS, "the rounds took " .. f.clock .. " ms")
+    eq(sentTo(f, "chat"), chats)
+end)
+
+test("a chat pushed out of its pool when the state changed is sent the new state at its next title", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "one"))
+    for pane = 2, statepush.MAX_KEPT + 1 do f.push:glance(pane, cx(f, "chat")) end
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "one"), 1)
+    f.clock += 100
+    f.push:glance(1, cx(f, "one"))
+    eq(sentTo(f, "one"), 2)
+end)
+
+test("a chat out of its pool while the state changed and changed back is sent it at its next title", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "one"))
+    for pane = 2, statepush.MAX_KEPT + 1 do f.push:glance(pane, cx(f, "chat")) end
+    f.push:section("worker", worker(2))
+    f.push:section("worker", worker(1))
+    f.clock += 100
+    f.push:glance(1, cx(f, "one"))
+    eq(sentTo(f, "one"), 2)
+end)
+
+test("a pane whose title came before its folder change is in one pool only: a change reaches it once", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "p"))
+    f.push:keep(1, cx(f, "p"))
+    local before = sentTo(f, "p")
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "p"), before + 1)
+end)
+
+test("a title of a pane kept by its folder change refreshes its context and keeps the pane's place", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    for pane = 1, statepush.MAX_KEPT do f.push:keep(pane, cx(f, "p" .. pane)) end
+    f.push:glance(1, cx(f, "p1 again"))
+    -- Pane 1 was kept first and its title did not move it back, so the next folder change pushes it out.
+    f.push:keep(statepush.MAX_KEPT + 1, cx(f, "p17"))
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "p1 again"), 0)
+    eq(sentTo(f, "p2"), 2)
+end)
+
+test("a pane that left and comes back by its title is sent the state at once", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "chat"))
+    f.push:drop(1)
+    f.clock += 100
+    f.push:glance(1, cx(f, "chat"))
+    eq(sentTo(f, "chat"), 2)
 end)
 
 harness.finish()

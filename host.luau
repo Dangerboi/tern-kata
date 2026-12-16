@@ -75,6 +75,7 @@ local push = statepush.new({
     json = tern.json,
     kv_set = tern.kv.set,
     log = function(text: string) tern.log.warn(text) end,
+    now = tern.now,
 })
 -- Held until the first answer or failure of the snapshot question (set_ready, below): an answer tells this host's id, a failure
 -- releases the push with none, so a window does not wait on a host that cannot say it.
@@ -550,9 +551,9 @@ tern.on("reopen", function(ev: any): string?
     return reopen.command(ev)
 end)
 
--- The context of each pane's newest host event is what the state push reaches windows by. Only the events that name a pane's
--- folder or the end of a command are listened to (not `title`, which an agent's spinner sets many times a second), and a
--- handler stores a context: nothing else runs.
+-- The context of each pane's newest host event is what the state push reaches windows by: a pane's folder, the end of a command,
+-- and its title, which is all an agent chat pane sets. An agent's spinner sets the title many times a second, so a `title` handler
+-- stores the context and resends an unchanged state at most once per pane every few seconds (statepush.luau `glance`).
 -- The push only calls `open` on the context, so it is given a table with that one method. The closure keeps Tern's extern context
 -- `cx` itself, until the pane's next event replaces it or the pane exits (`pane_exited` drops it).
 local function pushCx(cx: EffectCx): statepush.Cx
@@ -564,6 +565,9 @@ tern.on("cwd", function(ev: CwdEvent, cx: EffectCx)
 end)
 tern.on("command_finished", function(ev: CommandFinishedEvent, cx: EffectCx)
     push:keep(ev.pane, pushCx(cx))
+end)
+tern.on("title", function(ev: TitleEvent, cx: EffectCx)
+    push:glance(ev.pane, pushCx(cx))
 end)
 tern.on("pane_exited", function(ev: PaneExitedEvent)
     event_cwd[ev.pane] = nil
