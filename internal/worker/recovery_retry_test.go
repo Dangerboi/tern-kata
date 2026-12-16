@@ -18,6 +18,9 @@ import (
 // A Project whose recovery could not scan the journals admits nothing, because a run it cannot see may hold a slot,
 // and recovers on its next pass, without waiting for a lease renewal.
 func TestAProjectWhoseFirstRecoveryCouldNotScanAdmitsNothingUntilALaterPassRecovers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("renaming a directory link over a file link is refused on Windows")
+	}
 	h := newHarness(t, "--stub-hang")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 	uid, _ := h.killedAt("session", job)
@@ -27,9 +30,6 @@ func TestAProjectWhoseFirstRecoveryCouldNotScanAdmitsNothingUntilALaterPassRecov
 	// and never scan again. A symbolic link that points at itself cannot be listed and is replaced by a rename. That
 	// needs a rename of a directory link over a link, which Windows refuses, and a system that allows links; elsewhere
 	// the test is skipped rather than swapping with a gap.
-	if runtime.GOOS == "windows" {
-		t.Skip("renaming a directory link over a file link is refused on Windows")
-	}
 	runs := h.dirs.Runs()
 	aside := runs + ".aside"
 	if err := os.Rename(runs, aside); err != nil {

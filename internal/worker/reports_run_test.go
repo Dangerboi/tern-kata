@@ -111,6 +111,10 @@ func TestACauseThatReturnsAfterItWasFixedInWorkerTomlIsReportedAgain(t *testing.
 			return len(h.jobReports(job)) == want && reportFiles() == wantFiles && h.status(r).ReportsPending == 0
 		})
 		r.stop()
+		// A report written after the drop but before the stop would only show here.
+		if got := reportFiles(); got != wantFiles {
+			t.Fatalf("%d report files after the worker stopped, want %d", got, wantFiles)
+		}
 	}
 	cycle(unlisted, 1, 1)
 	h.clock.Advance(time.Minute)
