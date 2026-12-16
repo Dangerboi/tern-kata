@@ -85,4 +85,18 @@ test("a Pane found by its title is looked at every 200 ms and given up on after 
     eq(panewatch.waitedLongEnough(watch, 300 + 10000), true)
 end)
 
+test("a launched Pane that fails between two looks that found it running toasts", function()
+    local watch = panewatch.start(0)
+    -- Look 1: running, no surface yet (the screen is not up). Look 2: it has exited failing.
+    eq(panewatch.launchedLook(watch, { exited = nil }, function() return false end), "keep")
+    eq(panewatch.launchedLook(watch, { exited = 1 }, function() error("an exited Pane has no surface to ask") end), "wait")
+    eq(panewatch.launchedLook(watch, { exited = 1 }, function() return false end), "toast")
+end)
+
+test("a launched Pane that fails after a look saw its surface closes silently", function()
+    local watch = panewatch.start(0)
+    eq(panewatch.launchedLook(watch, { exited = nil }, function() return true end), "keep")
+    eq(panewatch.launchedLook(watch, { exited = 1 }, function() return false end), "close")
+end)
+
 harness.finish()

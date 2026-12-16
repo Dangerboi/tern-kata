@@ -140,10 +140,14 @@ end
 -- once it quits Tern keeps no surface and a shell where it quit has none). The program name is no evidence: a `tern-kata worker`
 -- typed by hand has that name and no surface, and a kata not yet showing its surface is covered by `waiting` (the title pump).
 -- A look that finds the surface live is noted on the Pane's watch: a failure after that is not a startup failure (panewatch.luau).
+local function surfaceUp(cx: WindowCx, info: PaneInfo): boolean
+    local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
+    return type(tree) == "table" and tree.surface.mode == "screen"
+end
+
 local function live(cx: WindowCx, info: PaneInfo?): boolean
     if info == nil or info.exited ~= nil then return false end
-    local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
-    local up = type(tree) == "table" and tree.surface.mode == "screen"
+    local up = surfaceUp(cx, info)
     local st = paneStates[info.pane]
     if up and st then panewatch.sawSurface(st.watch) end
     return up
@@ -308,17 +312,16 @@ local function pump(pane: number)
             return
         end
         if st.launched then
-            if info.exited ~= nil then
-                local verdict = panewatch.exitVerdict(st.watch)
-                if verdict == "wait" then
-                    pump(pane)
-                    return
-                end
-                if verdict == "toast" then exitedRightAway(cx, pane, info.exited) end
+            local act = panewatch.launchedLook(st.watch, info, function() return surfaceUp(cx, info) end)
+            if act == "wait" then
+                pump(pane)
+                return
+            end
+            if act == "toast" or act == "close" then
+                if act == "toast" then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
-            live(cx, info)
             deliver(cx, pane)
         else
             local ready = marked[pane] and live(cx, info)

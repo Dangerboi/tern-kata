@@ -69,6 +69,21 @@ function M.exitVerdict(watch: Watch): "silent" | "wait" | "toast"
     return "toast"
 end
 
+-- One look at a launched Pane, given the Pane's info (`exited` is set once it exited) and `surfaceUp`, which asks whether its own
+-- surface is live (called only for a Pane that has not exited). Returns what the caller does: "wait" (look again), "toast" (a
+-- startup failure: say so, close the Pane), "close" (close the Pane silently) or "keep" (still running: deliver, look again). A
+-- Pane that exits failing between two looks that both found it running has drawn, so it closes silently; the surface is noted only
+-- after the exit check, as a Pane seen exited has no surface to see.
+function M.launchedLook(watch: Watch, info: { exited: any? }, surfaceUp: () -> boolean): "wait" | "toast" | "close" | "keep"
+    if info.exited ~= nil then
+        local verdict = M.exitVerdict(watch)
+        if verdict == "silent" then return "close" end
+        return verdict
+    end
+    if surfaceUp() then M.sawSurface(watch) end
+    return "keep"
+end
+
 -- Whether a Pane found by its title has been waited on for as long as it is.
 function M.waitedLongEnough(watch: Watch, now: number): boolean
     return now - watch.since >= M.RELAY_MS
