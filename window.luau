@@ -136,15 +136,15 @@ local function owe(pane: number, act: string, value: string)
     table.insert(paneState(pane).owed, {act = act, value = value})
 end
 
--- Whether kata runs in the Pane: it has not quit and its own surface is up, a screen (kata opens `Mode: Screen, Discard: true`, so
--- once it quits Tern keeps no surface and a shell where it quit has none). The program name is no evidence: a `tern-kata worker`
--- typed by hand has that name and no surface, and a kata not yet showing its surface is covered by `waiting` (the title pump).
 -- Whether the Pane's own surface is a screen (not a shell, not yet drawn). A pure look: it notes nothing on the Pane's watch (`live` does).
 local function surfaceUp(cx: WindowCx, info: PaneInfo): boolean
     local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
     return type(tree) == "table" and tree.surface.mode == "screen"
 end
 
+-- Whether kata runs in the Pane: it has not quit and its own surface is up, a screen (kata opens `Mode: Screen, Discard: true`, so
+-- once it quits Tern keeps no surface and a shell where it quit has none). The program name is no evidence: a `tern-kata worker`
+-- typed by hand has that name and no surface, and a kata not yet showing its surface is covered by `waiting` (the title pump).
 local function live(cx: WindowCx, info: PaneInfo?): boolean
     if info == nil or info.exited ~= nil then return false end
     local up = surfaceUp(cx, info)
@@ -573,9 +573,6 @@ local function hostOf(cx: WindowCx, pane: number?): ManagedHost?
     return nil
 end
 
--- The context of the last event that reached the controller; the controller asks which panes share a host between events.
-local hostCx: WindowCx? = nil
-
 -- The environment of the push read (pushread.luau); the window machine's pieces it needs are defined below.
 local pushEnv: pushread.Env
 local controller = mounts.new({
@@ -590,12 +587,7 @@ local controller = mounts.new({
     end,
     log = function(text: string) tern.log.warn(text) end,
     later = function(run: (cx: any) -> ()) tern.timer(1, run) end,
-    mates = function(pane: number): { number }?
-        local host = if hostCx ~= nil then hostOf(hostCx, pane) else nil
-        return if host ~= nil then host.panes else nil
-    end,
     read_push = function(c: mounts.Controller, pane: number, url: string, cx: any, mayDecode: boolean): string
-        hostCx = cx
         return pushread.read(c, pushEnv, pane, url, cx, mayDecode)
     end,
 })
@@ -613,23 +605,23 @@ end, function(cx: WindowCx)
 end)
 controller:define(sidebar)
 
--- Whether `pane` is on the window machine's own host: the host of its own Tern, as against one a remote tab attaches.
-local function ownPane(cx: WindowCx, pane: number?): boolean?
+-- Whether `pane` is on the window machine's own host (the host of its own Tern, as against one a remote tab attaches), and the id
+-- Tern gives the machine it is on; both nil when the window cannot tell.
+local function ownPane(cx: WindowCx, pane: number?): (boolean?, number?)
     local host = hostOf(cx, pane)
-    if host == nil then return nil end
-    return host.kind == "local"
+    if host == nil then return nil, nil end
+    return host.kind == "local", host.id
 end
 
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
 local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
-    hostCx = cx
     local target = pane or cx.session:focused()
     if folder == nil then
         local info = if target ~= nil then cx.session:pane(target) else nil
         folder = if info ~= nil then info.cwd else nil
     end
-    local host = hostOf(cx, target)
-    controller:focus(if folder ~= "" then folder else nil, target, if host ~= nil then host.kind == "local" else nil)
+    local own, machine = ownPane(cx, target)
+    controller:focus(if folder ~= "" then folder else nil, target, own, machine)
 end
 
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
@@ -1272,7 +1264,7 @@ pcall(function()
 end)
 pushEnv = {
     json = tern.json,
-    own = function(cx: any, pane: number): boolean? return ownPane(cx, pane) end,
+    own = function(cx: any, pane: number): (boolean?, number?) return ownPane(cx, pane) end,
     migrate = migrateWorkerWidget,
     received = announceHeld,
 }

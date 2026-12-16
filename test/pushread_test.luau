@@ -35,7 +35,6 @@ local function rig(): Rig
         timer = function(_ms: number, _fn: () -> ()): { cancel: (any) -> () } return { cancel = function() end } end,
         log = function() end,
         later = function() end,
-        mates = function(): { number }? return nil end,
         read_push = function(c: mounts.Controller, pane: number, url: string, cx: any, mayDecode: boolean): string
             return pushread.read(c, r.env, pane, url, cx, mayDecode)
         end,
