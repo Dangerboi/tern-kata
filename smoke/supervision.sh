@@ -231,7 +231,7 @@ since_reload=$(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log")
 [[ "$(worker_pid)" == "$adopted" ]] && alive "$adopted" || { echo "the reload replaced the running worker" >&2; exit 1; }
 if grep -q 'already running on this machine' <<<"$since_reload"; then echo "the reloaded host half started a second worker" >&2; exit 1; fi
 if grep -q '`worker supervised` exited with status' <<<"$since_reload"; then echo "the reloaded host half does not know the held answer" >&2; exit 1; fi
-[[ $(grep -c "worker $adopted .*is already running" <<<"$since_reload") -eq 1 ]] || { echo "the reloaded host half did not name the running worker once" >&2; exit 1; }
+[[ $(grep -c "worker $adopted .*runs on from an earlier load of the plugin" <<<"$since_reload") -eq 1 ]] || { echo "the reloaded host half did not name the running worker once" >&2; exit 1; }
 # The reloaded host half is told when the worker its earlier load started ends: it starts a worker at once
 # and logs the old one's exit.
 log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))

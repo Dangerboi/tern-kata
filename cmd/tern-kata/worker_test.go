@@ -598,6 +598,10 @@ func TestWorkerSupervisedNamesTheRunningWorkerUntilItHasGone(t *testing.T) {
 			t.Errorf("worker supervised printed %q, which does not name %q", out, want)
 		}
 	}
+	// The plugin's own worker, left running by an earlier load of the plugin, is not described as a stranger's.
+	if !strings.Contains(out, "runs on from an earlier load of the plugin, so the plugin starts none until it exits") || strings.Contains(out, "already running") {
+		t.Errorf("worker supervised printed %q for the plugin's own worker, want it named as running on from an earlier load", out)
+	}
 	if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") {
 		t.Errorf("worker supervised printed %q, want one line: the host half logs it", out)
 	}

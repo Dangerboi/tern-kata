@@ -140,7 +140,13 @@ func heldLine(id worker.Identity, installed string) string {
 	default:
 		fmt.Fprintf(&b, " (tern-kata %s, started by %s)", id.Version, id.Supervisor)
 	}
-	b.WriteString(" is already running, so the plugin starts none until it exits")
+	// A worker Tern's host half started is the plugin's own: only a load of the plugin after it (a reload, a Tern update, a
+	// daemon restart) finds it, and it is not a stranger's.
+	if id.Version != "" && id.Supervisor == worker.SupervisorTern {
+		b.WriteString(" runs on from an earlier load of the plugin, so the plugin starts none until it exits")
+	} else {
+		b.WriteString(" is already running, so the plugin starts none until it exits")
+	}
 	if installed != "" && id.Version != installed {
 		fmt.Fprintf(&b, "; the installed binary is %s, and `tern-kata worker stop` moves the worker to it", installed)
 	}
