@@ -26,13 +26,22 @@ func TestAProjectWhoseFirstRecoveryCouldNotScanAdmitsNothingUntilALaterPassRecov
 	if err := os.Rename(runs, aside); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(runs, nil, 0o600); err != nil { // a file where the folder belongs: listing it fails, it is not absent
-		t.Fatal(err)
+	// Listing the folder must fail, not find it absent (an absent folder is a clean scan), and the folder must come back
+	// in one step: a pass that landed between a removal and a rename would scan nothing, count the Project recovered
+	// and never scan again. A symbolic link that points at itself cannot be listed and is replaced by a rename; where
+	// links are not allowed, a file stands in and the swap back has a gap.
+	linked := os.Symlink(filepath.Base(runs), runs) == nil
+	if !linked {
+		if err := os.WriteFile(runs, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := h.start(worker.Hooks{})
-	h.eventually("the Project to refuse for its unrecovered runs", func() bool {
+	// A Project that has not run its first pass is also "not all recovered yet", but without a reason. The reason after
+	// the colon is the failed scan itself, so once it shows, that pass is over.
+	h.eventually("the Project to refuse for the journals its scan could not list", func() bool {
 		s := r.w.Status()
-		return len(s.Projects) == 1 && !s.Projects[0].Admitting && strings.Contains(s.Projects[0].Why, "not all recovered yet")
+		return len(s.Projects) == 1 && !s.Projects[0].Admitting && strings.Contains(s.Projects[0].Why, "not all recovered yet: ")
 	})
 	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); resp.OK || !strings.Contains(resp.Error, "not all recovered yet") {
 		t.Fatalf("a manual run was not refused for the recovery: %+v", resp)
@@ -41,11 +50,21 @@ func TestAProjectWhoseFirstRecoveryCouldNotScanAdmitsNothingUntilALaterPassRecov
 		t.Fatalf("the run is visible while the journals cannot be listed: %+v", s)
 	}
 
-	if err := os.Remove(runs); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(aside, runs); err != nil {
-		t.Fatal(err)
+	if linked {
+		back := runs + ".back"
+		if err := os.Symlink(filepath.Base(aside), back); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(back, runs); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.Remove(runs); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(aside, runs); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h.clock.Advance(15 * time.Second) // well short of a lease renewal
 	h.eventually("the orphaned run to be recovered into a hold", func() bool {
