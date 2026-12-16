@@ -1164,9 +1164,8 @@ end_hand_started_pane Enter
 # A tern-kata that fails after its Pane drew its screen still closes the Pane, with no install toast. The stub runs the real
 # tern-kata, which draws, and kills it and fails once `stub-fail` exists. The step waits until kata's screen shows (the workspace's
 # name, asserted by `ctl plugins expect`), then makes the stub fail with no fixed wait, so a slow start cannot read as a failed
-# one. By then kata has drawn and the watch has looked more than twice, so either clause of the rule keeps the close silent: this
-# step pins the silent close, not which clause made it. Tern 0.9.57's `ctl focus` returns only when the stub has exited, hence it
-# comes last.
+# one. By then kata has drawn, which keeps the close silent. Tern 0.9.57's `ctl focus` returns only when the stub has exited, hence
+# it comes last.
 cat >"$tmp/pane-bin/tern-kata" <<STUB
 #!/bin/sh
 exec 3<&0
@@ -1205,6 +1204,20 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
   done
   expect_panes 1
 }
+# The fallback: a tern-kata with TSP off hands its Pane to `kata tui`, titling it "kata tui" first. kata failing later is kata's
+# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs 10 s, time for the window to hear the title
+# event before kata fails (a bound: the event comes with Tern's next frame).
+printf '#!/bin/sh\ntouch %q\nsleep 10\nexit 1\n' "$tmp/fallback-started" >"$tmp/pane-bin/kata"
+chmod +x "$tmp/pane-bin/kata"
+printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
+wait_for no_kata_toast
+ctl plugins run plugin.tern-kata.open
+ctl focus left
+wait_for test -e "$tmp/fallback-started"
+fallback_closed() { (( $(ctl state | jq '[.tabs[].panes] | add') == 1 )); }
+wait_for fallback_closed
+expect_no_kata_toast
+rm "$tmp/pane-bin/kata"
 for status in 2 3; do
   printf '#!/bin/sh\nexit %s\n' "$status" >"$tmp/pane-bin/tern-kata"
   expect_launch_toast "$failed_start_toast" "$update_hint"

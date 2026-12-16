@@ -45,16 +45,30 @@ test("an exit after a look saw the Pane's own surface is not a startup failure",
     eq(panewatch.failedAtStartup(watch), false)
 end)
 
-test("an exit after two looks saw the Pane running is not a startup failure though it never drew a surface", function()
+test("an exit after the Pane titled itself kata tui, the fallback, is not a startup failure though it never drew a surface", function()
     local watch = panewatch.start(1000)
-    panewatch.sawRunning(watch)
-    panewatch.sawRunning(watch)
+    panewatch.sawTitle(watch, "kata tui")
     eq(panewatch.failedAtStartup(watch), false)
 end)
 
-test("an exit after one look saw the Pane running with no surface is a startup failure", function()
+test("a failing exit seen before the hand-over is heard gets one more look, then toasts; one heard meanwhile closes silently", function()
+    local late = panewatch.start(1000)
+    eq(panewatch.exitVerdict(late), "wait")
+    panewatch.sawTitle(late, "kata tui")
+    eq(panewatch.exitVerdict(late), "silent")
+    local failed = panewatch.start(1000)
+    eq(panewatch.exitVerdict(failed), "wait")
+    eq(panewatch.exitVerdict(failed), "toast")
+    local drew = panewatch.start(1000)
+    panewatch.sawSurface(drew)
+    eq(panewatch.exitVerdict(drew), "silent")
+end)
+
+test("a Pane that titled itself anything but kata tui is still a startup failure when it fails before it draws", function()
     local watch = panewatch.start(1000)
-    panewatch.sawRunning(watch)
+    for _, title in { "tern-kata", "/home/me/bin/tern-kata", [[C:\Program Files\PowerShell\7\pwsh.exe]], "kata", "Kata TUI", "sh", "" } do
+        panewatch.sawTitle(watch, title)
+    end
     eq(panewatch.failedAtStartup(watch), true)
 end)
 

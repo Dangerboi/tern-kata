@@ -22,6 +22,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/resume"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
+	xterm "golang.org/x/term"
 )
 
 func main() {
@@ -198,7 +199,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		if err != nil {
 			return err
 		}
-		return execKata(kata, plan.FallbackArgs, os.Environ(), plan.fallbackAuthor)
+		return fallBack(kata, plan)
 	}
 	if err != nil {
 		if ctx.Err() != nil { // a stop signal during the connect ends the Pane cleanly
@@ -213,7 +214,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 			return fmt.Errorf("this Tern is %s; the kata Pane needs Tern %s or newer, and kata tui cannot open instead: %w", ver, strings.TrimPrefix(model.MinTern, "v"), err)
 		}
 		fmt.Fprintf(os.Stderr, "tern-kata: this Tern is %s; the kata Pane needs Tern %s or newer, so kata tui opens instead. Update Tern to get the Pane.\n", ver, strings.TrimPrefix(model.MinTern, "v"))
-		return execKata(kata, plan.FallbackArgs, os.Environ(), plan.fallbackAuthor)
+		return fallBack(kata, plan)
 	}
 	if len(plan.TUIArgs) > 0 {
 		session.Close()
@@ -244,6 +245,16 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		return editInTerminal(term, draft, editorCommand)
 	}
 	return runPaneClearingOnQuit(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit, reporter.Clear)
+}
+
+// fallBack hands the Pane to `kata tui`: in a Tern pane (TERM_PROGRAM=tern, which Tern sets for every pane's program) it titles the
+// terminal data.FallbackTitle first, which tells the window half that a failing exit from here on is kata's, not a failed start of
+// tern-kata. Another terminal's title is left alone.
+func fallBack(kata string, plan LaunchPlan) error {
+	if os.Getenv("TERM_PROGRAM") == "tern" && xterm.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Fprint(os.Stdout, "\x1b]0;"+data.FallbackTitle+"\x07")
+	}
+	return execKata(kata, plan.FallbackArgs, os.Environ(), plan.fallbackAuthor)
 }
 
 // runPaneClearingOnQuit runs the Pane and calls clearResume only when the user quit it: a signal, a closed input or a failure
