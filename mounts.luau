@@ -283,9 +283,7 @@ end
 local function shownHost(self: Controller): string?
     local pane = self._view.pane
     local named = if pane ~= nil then self._pane_host[pane] else nil
-    -- A pane id recorded on another machine than the one focused is a stale entry of a reused id.
-    local recorded = if pane ~= nil then self._pane_machine[pane] else nil
-    if named ~= nil and (recorded == nil or recorded == self._view.machine) then return named end
+    if named ~= nil then return named end
     if self._view.own == true then return self._own_host end
     if self._view.own == false then
         local machine = self._view.machine
@@ -390,22 +388,15 @@ function Controller.forget(self: Controller, pane: number)
     if self._own_host == key then self._own_host = nil end
 end
 
--- Forgets the panes Tern's host list (`hosts`, one live read) shows gone: a pane whose recorded machine id names no host of the list, or
--- one the list gives to a different host. A host's `panes` merely omitting a pane proves nothing (a host fills its list again after a
--- reconnect), so it forgets nothing. An empty list is no evidence, and a pane recorded without a machine id is never visited. The mounts
--- redraw when the shown host changed.
+-- Forgets the panes whose recorded machine id names no host of Tern's host list (`hosts`, one live read): the host was removed. A host's
+-- `panes` merely omitting a pane proves nothing (a host fills its list again after a reconnect), so it forgets nothing. A pane recorded
+-- without a machine id is never visited. The mounts redraw when the shown host changed.
 function Controller.reconcile(self: Controller, hosts: { HostPanes })
-    if #hosts == 0 then return end
     local by_id: { [number]: boolean } = {}
-    local owner: { [number]: number } = {}
-    for _, host in hosts do
-        by_id[host.id] = true
-        for _, pane in host.panes do owner[pane] = host.id end
-    end
+    for _, host in hosts do by_id[host.id] = true end
     local gone: { number } = {}
     for pane, id in self._pane_machine do
-        local listed = owner[pane]
-        if not by_id[id] or (listed ~= nil and listed ~= id) then table.insert(gone, pane) end
+        if not by_id[id] then table.insert(gone, pane) end
     end
     if #gone == 0 then return end
     local before = shownHost(self)
