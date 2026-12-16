@@ -137,7 +137,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Tern window
 
 - A kata Pane on a remote host wears kata's mark on its tab again on Tern 0.9.57 and newer, which changed how it hands remote Pane ids to plugins; older Tern still works.
-- A tern-kata Pane that fails before it has drawn its screen shows the "Cannot start tern-kata" toast, however long it took to fail, as on a busy machine. One that fails after it drew, or after it handed the Pane to `kata tui` (the fallback, which never draws a tern-kata screen; tern-kata titles the Pane "kata tui" first), closes silently.
+- A tern-kata Pane that fails before it has drawn its screen shows the "Cannot start tern-kata" toast, however long it took to fail, as on a busy machine. One that fails after it drew, or after the plugin saw it hand the Pane to `kata tui` (the fallback, which never draws a tern-kata screen; tern-kata titles the Pane "kata tui" first), closes silently.
 
 ## [0.25.0] - 2026-12-12
 

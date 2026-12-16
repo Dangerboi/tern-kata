@@ -247,10 +247,10 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	return runPaneClearingOnQuit(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit, reporter.Clear)
 }
 
-// fallBack hands the Pane to `kata tui`: it titles the terminal data.FallbackTitle first (on a terminal only), which tells the
-// window half that a failing exit from here on is kata's, not a failed start of tern-kata.
+// fallBack hands the Pane to `kata tui`: in a Tern pane it titles the terminal data.FallbackTitle first, which tells the window
+// half that a failing exit from here on is kata's, not a failed start of tern-kata. Another terminal's title is left alone.
 func fallBack(kata string, plan LaunchPlan) error {
-	if xterm.IsTerminal(int(os.Stdout.Fd())) {
+	if os.Getenv("TERN_PANE") != "" && xterm.IsTerminal(int(os.Stdout.Fd())) {
 		fmt.Fprint(os.Stdout, "\x1b]0;"+data.FallbackTitle+"\x07")
 	}
 	return execKata(kata, plan.FallbackArgs, os.Environ(), plan.fallbackAuthor)

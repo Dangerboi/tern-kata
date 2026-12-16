@@ -281,10 +281,10 @@ end
 
 -- A launched kata Pane is watched until it closes, every 100 ms for the first 2 s and then once a second. Tern closes the
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
--- before the Pane drew its screen (no look saw its surface) and before two looks saw `kata tui`, the fallback, running (by the
+-- before the Pane drew its screen (no look saw its surface) and before a look saw `kata tui`, the fallback, running (by the
 -- Pane's title) means the binary is missing or failed at startup, and says so; one after either closes silently (panewatch.luau
 -- `failedAtStartup`). A look that finds the Pane's surface live counts as the Pane having drawn (`live`); a look whose title is the
--- fallback's counts as one running.
+-- fallback's counts as the fallback running.
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
 -- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
 -- asked, and Tern may fire it much later, so the looks are not counted.

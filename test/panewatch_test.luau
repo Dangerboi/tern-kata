@@ -45,22 +45,15 @@ test("an exit after a look saw the Pane's own surface is not a startup failure",
     eq(panewatch.failedAtStartup(watch), false)
 end)
 
-test("an exit after two looks saw the fallback's title is not a startup failure though it never drew a surface", function()
+test("an exit after a look saw the fallback's title is not a startup failure though it never drew a surface", function()
     local watch = panewatch.start(1000)
     panewatch.sawRunning(watch, "kata tui")
-    panewatch.sawRunning(watch, "acme-shop · kata") -- kata may title the terminal itself once it runs
     eq(panewatch.failedAtStartup(watch), false)
-end)
-
-test("an exit after one look saw the fallback's title with no surface is a startup failure", function()
-    local watch = panewatch.start(1000)
-    panewatch.sawRunning(watch, "kata tui")
-    eq(panewatch.failedAtStartup(watch), true)
 end)
 
 test("a tern-kata seen running under its own title however long is still a startup failure when it fails before it draws", function()
     local watch = panewatch.start(1000)
-    for _, title in { "tern-kata", "/home/me/bin/tern-kata", [[C:\bin\TERN-KATA.EXE]], "tern-kata --issue x", "", "  " } do
+    for _, title in { "tern-kata", "/home/me/bin/tern-kata", [[C:\Program Files\PowerShell\7\pwsh.exe]], "tern-kata --issue x", "sh", "", "  " } do
         for _ = 1, 5 do panewatch.sawRunning(watch, title) end
     end
     panewatch.sawRunning(watch, nil)
