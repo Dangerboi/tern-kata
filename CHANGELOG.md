@@ -4,6 +4,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+#### Tern window
+
+- In a window on another machine's session host, every pane of that host shows the host's state in the Kata sidebar and the mounts, not only a pane that carried a push.
+  - Panes opened after the push or after the focus show it too.
+  - Closing the last pane that sent it returns the others to reading.
+
 ## [0.26.1] - 2026-12-16
 
 ### Fixed

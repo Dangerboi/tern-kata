@@ -136,14 +136,18 @@ local function owe(pane: number, act: string, value: string)
     table.insert(paneState(pane).owed, {act = act, value = value})
 end
 
+-- Whether the Pane's own surface is a screen (not a shell, not yet drawn). A pure look: it notes nothing on the Pane's watch (`live` does).
+local function surfaceUp(cx: WindowCx, info: PaneInfo): boolean
+    local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
+    return type(tree) == "table" and tree.surface.mode == "screen"
+end
+
 -- Whether kata runs in the Pane: it has not quit and its own surface is up, a screen (kata opens `Mode: Screen, Discard: true`, so
 -- once it quits Tern keeps no surface and a shell where it quit has none). The program name is no evidence: a `tern-kata worker`
 -- typed by hand has that name and no surface, and a kata not yet showing its surface is covered by `waiting` (the title pump).
--- A look that finds the surface live is noted on the Pane's watch: a failure after that is not a startup failure (panewatch.luau).
 local function live(cx: WindowCx, info: PaneInfo?): boolean
     if info == nil or info.exited ~= nil then return false end
-    local tree = cx.session:surface(info.pane, {depth = 1, nodes = 1})
-    local up = type(tree) == "table" and tree.surface.mode == "screen"
+    local up = surfaceUp(cx, info)
     local st = paneStates[info.pane]
     if up and st then panewatch.sawSurface(st.watch) end
     return up
@@ -284,7 +288,7 @@ end
 -- before the Pane drew its screen (no look saw its surface) and before it titled itself "kata tui" (tern-kata handing over to the
 -- fallback, heard by the title event) means the binary is missing or failed at startup, and says so; one after either closes
 -- silently (panewatch.luau `exitVerdict`; a failing exit seen before either gets one more look first, as the title event may come
--- after it). A look that finds the Pane's surface live counts as the Pane having drawn (`live`).
+-- after it). A look that finds the Pane's surface live counts as the Pane having drawn (`panewatch.launchedLook`).
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
 -- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
 -- asked, and Tern may fire it much later, so the looks are not counted.
@@ -308,17 +312,16 @@ local function pump(pane: number)
             return
         end
         if st.launched then
-            if info.exited ~= nil then
-                local verdict = panewatch.exitVerdict(st.watch)
-                if verdict == "wait" then
-                    pump(pane)
-                    return
-                end
-                if verdict == "toast" then exitedRightAway(cx, pane, info.exited) end
+            local act = panewatch.launchedLook(st.watch, info, function() return surfaceUp(cx, info) end)
+            if act == "wait" then
+                pump(pane)
+                return
+            end
+            if act == "toast" or act == "close" then
+                if act == "toast" and info.exited ~= nil then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
-            live(cx, info)
             deliver(cx, pane)
         else
             local ready = marked[pane] and live(cx, info)
@@ -559,6 +562,22 @@ local function goToAgent(cx: WindowCx, pane: number)
     cx.layout:focus(pane)
 end
 
+-- The window's host list; nil when it cannot be read.
+local function listHosts(cx: WindowCx): { ManagedHost }?
+    local ok, hosts = pcall(function(): { ManagedHost } return cx.hosts:list() end)
+    if not ok then return nil end
+    return hosts
+end
+
+-- The host of the list `pane` belongs to; nil when none lists it (or no pane).
+local function hostOf(hosts: { ManagedHost }, pane: number?): ManagedHost?
+    if pane == nil then return nil end
+    for _, host in hosts do
+        if table.find(host.panes, pane) ~= nil then return host end
+    end
+    return nil
+end
+
 -- The environment of the push read (pushread.luau); the window machine's pieces it needs are defined below.
 local pushEnv: pushread.Env
 local controller = mounts.new({
@@ -591,16 +610,25 @@ end, function(cx: WindowCx)
 end)
 controller:define(sidebar)
 
--- Whether `pane` is on the window machine's own host: the host of its own Tern, as against one a remote tab attaches. nil when the window
--- cannot tell (no pane, no membership list).
-local function ownPane(cx: WindowCx, pane: number?): boolean?
-    if pane == nil then return nil end
-    local ok, hosts = pcall(function(): { ManagedHost } return cx.hosts:list() end)
-    if not ok then return nil end
-    for _, host in hosts do
-        if table.find(host.panes, pane) ~= nil then return host.kind == "local" end
-    end
-    return nil
+-- Whether `pane` is on the window machine's own host (the host of its own Tern, as against one a remote tab attaches), and the id
+-- Tern gives the machine it is on; both nil when the window cannot tell.
+local function ownPane(cx: WindowCx, pane: number?): (boolean?, number?)
+    local hosts = listHosts(cx)
+    local host = if hosts ~= nil then hostOf(hosts, pane) else nil
+    if host == nil then return nil, nil end
+    return host.kind == "local", host.id
+end
+
+local function hostIds(hosts: { ManagedHost }): mounts.HostIds
+    local out: mounts.HostIds = {}
+    for _, host in hosts do out[host.id] = true end
+    return out
+end
+
+-- Drops what the controller holds of panes Tern's host list no longer has the host of (see Controller.reconcile).
+local function reconcileHosts(cx: WindowCx)
+    local hosts = listHosts(cx)
+    if hosts ~= nil then controller:reconcile(hostIds(hosts)) end
 end
 
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
@@ -610,7 +638,15 @@ local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
         local info = if target ~= nil then cx.session:pane(target) else nil
         folder = if info ~= nil then info.cwd else nil
     end
-    controller:focus(if folder ~= "" then folder else nil, target, ownPane(cx, target))
+    local hosts = listHosts(cx)
+    local own: boolean? = nil
+    local machine: number? = nil
+    if hosts ~= nil then
+        controller:reconcile(hostIds(hosts))
+        local host = hostOf(hosts, target)
+        if host ~= nil then own, machine = host.kind == "local", host.id end
+    end
+    controller:focus(if folder ~= "" then folder else nil, target, own, machine)
 end
 
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
@@ -773,6 +809,7 @@ end)
 tern.on("pane_closed", function(ev, cx)
     waitSince[ev.pane] = nil
     controller:forget(ev.pane)
+    reconcileHosts(cx)
     watchWaiting(cx, ev.pane)
     controller:refresh()
 end)
@@ -1253,7 +1290,7 @@ pcall(function()
 end)
 pushEnv = {
     json = tern.json,
-    own = function(cx: any, pane: number): boolean? return ownPane(cx, pane) end,
+    own = function(cx: any, pane: number): (boolean?, number?) return ownPane(cx, pane) end,
     migrate = migrateWorkerWidget,
     received = announceHeld,
 }
