@@ -305,6 +305,8 @@ jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Nam
   {UID: "01H5MK0000000000000000R004", Job: "nightly", Issue: "smoke#0a0b", IssueTitle: "Nightly sweep", Held: false, EndedAt: "0001-01-01T00:00:00Z"}]}' >"$worker_status_canned.new"
 mv "$worker_status_canned.new" "$worker_status_canned"
 wait_for -t 60 mount_reads "3 held"
+# Runs newly held at a push are announced; headless Tern counts as in front, so the notice is a warning toast, not a notification.
+expect_toast "3 runs are held"
 ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
@@ -372,6 +374,8 @@ held_as_expected() {
 wait_for held_as_expected
 mount_two_held() { push_state; mount_reads "2 held"; }
 wait_for -i 4 mount_two_held
+expect_toast "2 runs are held"
+wait_for no_toast_up
 # The panes are in the bound workspace for the Panes the buttons start, and no kata Pane is open.
 run_in_shell "cd $tmp/workspace"
 wait_for focused_cwd_is "$tmp/workspace"

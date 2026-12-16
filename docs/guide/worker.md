@@ -154,6 +154,10 @@ The widget shows while a worker runs on the session host and is gone while none 
 
 The host half, on the session host, keeps the worker's summary and sends it to windows (the state push), so every window attached to that host shows the session host's worker, a remote window included. A window on the session host's machine starts from the copy the host half keeps, and any window hears the host half's next change once a pane in it has had a folder change or a finished command. A remote window that has had neither since it loaded shows nothing until one comes.
 
+### Held-run notices
+
+When a host's worker holds a run that was not held at that host's last state push, every window that hears the push tells you, whether or not the widget is on: with Tern in the background, a system notification such as "kata#a1b2 is held" with the Issue's title and the hold in words below it ("2 runs are held" with their refs when several are held at once), which **Show held runs** opens when you click it; with Tern in front, the same text as a warning toast. A notification needs Tern 0.9.57 or newer; an older Tern shows the toast either way. Each host has its own notification, replaced by its next one and taken back once that host holds no run. Runs already held when a window first hears a host (at window start, or after a plugin reload) are not announced: the widget shows them.
+
 The widget replaces the one earlier versions placed with **Add worker widget** or Edit widgets…, which Tern drew itself: that command is gone, and the first time a window loads this version, `tern-kata/worker` is taken out of the bar's `widgets` setting and the mount is turned on in its place. Without that old widget in the bar the mount stays off until you turn it on.
 
 ## Commands

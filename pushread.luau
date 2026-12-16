@@ -17,6 +17,8 @@ export type Env = {
     own: (cx: any, pane: number) -> boolean?,
     -- Does nothing once the migration is over.
     migrate: (cx: any) -> (),
+    -- A decoded push, with its key: the host id its url names, or `?<pane>` when it names none (as the controller keys it).
+    received: (cx: any, snap: snapshot.Snapshot, key: string) -> (),
 }
 
 -- Reads one push and says what it cost: "decoded", "placed" (a repeat, no decode) or "deferred" (it needs a decode `mayDecode` forbids).
@@ -30,7 +32,9 @@ function M.read(controller: mounts.Controller, env: Env, pane: number, url: stri
     if not mayDecode then return "deferred" end
     local snap = snapshot.decode(url, env.json)
     if snap == nil then return "decoded" end
-    controller:receive(snap, raw, pane, own, snapshot.hostOf(url))
+    local host = snapshot.hostOf(url)
+    controller:receive(snap, raw, pane, own, host)
+    env.received(cx, snap, host or ("?" .. pane))
     env.migrate(cx)
     return "decoded"
 end
