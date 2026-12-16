@@ -14,9 +14,8 @@
 -- An agent chat pane fires neither `cwd` nor `command_finished`, but sets its title, many times a second while an agent works. A
 -- `title` event's context is kept in a pool of its own (so busy chats never push a terminal pane's context out), and an unchanged
 -- state goes to it at most once per GLANCE_MS per pane, so a window used only for chats fills within seconds while a chat's title
--- changes. Each
--- pool keeps at most MAX_KEPT panes, the one put in it least recently leaving first (a title of a pane kept by a folder change or a
--- finished command does not move it).
+-- changes. Each pool keeps at most MAX_KEPT panes, the one put in it least recently leaving first (a title of a pane kept by a folder
+-- change or a finished command does not move it).
 
 local snapshot = require("./snapshot")
 
