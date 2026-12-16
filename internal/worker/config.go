@@ -18,6 +18,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/envname"
+	"go.kenn.io/kit/pathresolve"
 )
 
 // Dirs are the two folders the worker uses: Config holds worker.toml beside filters.toml, State holds the lock, the
@@ -724,7 +725,8 @@ func expandHome(path string) (string, error) {
 	return filepath.Join(home, rest), nil
 }
 
-// resolved is path with its symlinks followed where it exists, so an alias through a link is still seen.
+// resolved is path with its symlinks followed where it exists. It is only the spelling fallback for when identity
+// cannot be read.
 func resolved(path string) string {
 	path = filepath.Clean(path)
 	if real, err := filepath.EvalSymlinks(path); err == nil {
@@ -733,9 +735,48 @@ func resolved(path string) string {
 	return path
 }
 
-func samePath(a, b string) bool { return resolved(a) == resolved(b) }
+// samePath says whether a and b are one file. Two files that exist are compared by identity, so a link, a junction or
+// a mount point spelling of one file matches. A file that does not exist is not the other one; when a stat fails for
+// another reason the spellings are compared.
+func samePath(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	switch {
+	case errA == nil && errB == nil:
+		return os.SameFile(ia, ib)
+	case errors.Is(errA, fs.ErrNotExist) || errors.Is(errB, fs.ErrNotExist):
+		return false
+	}
+	return resolved(a) == resolved(b)
+}
 
+// insidePath says whether path is dir or lies below it, by identity: it opens path the way the OS does and compares
+// each existing folder on the way with dir, so links, junctions and mount points cannot hide it. A file that is not
+// written yet is judged by its nearest existing folder.
+//
+// A path that cannot be resolved (a link loop, or `..` after a component that does not exist, which could still become
+// a link) counts as inside: this guards a credential, and no secret file worth reading is spelled that way.
 func insidePath(dir, path string) bool {
-	rel, err := filepath.Rel(resolved(dir), resolved(path))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	home, err := os.Stat(dir)
+	if err != nil {
+		rel, err := filepath.Rel(resolved(dir), resolved(path))
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if runtime.GOOS == "windows" {
+		// Win32 removes `..` lexically before it opens a path, so cleaning first matches what it opens.
+		path = filepath.Clean(path)
+	}
+	// On Unix the path goes in as spelled: cleaning would remove `..` before the link in front of it is followed.
+	real, err := pathresolve.EvalSymlinksAllowMissing(path)
+	if err != nil {
+		return true
+	}
+	for cur := real; ; cur = filepath.Dir(cur) {
+		if info, err := os.Stat(cur); err == nil && os.SameFile(info, home) {
+			return true
+		}
+		if filepath.Dir(cur) == cur {
+			return false
+		}
+	}
 }

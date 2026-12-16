@@ -210,3 +210,67 @@ func TestDoctorReportsACheckoutKeyTheCardCannotSave(t *testing.T) {
 		t.Fatalf("doctor said:\n%s", out)
 	}
 }
+
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+func TestCredentialAliasFollowsLinksByIdentity(t *testing.T) {
+	kataHome := filepath.Join(t.TempDir(), "kata")
+	if err := os.MkdirAll(filepath.Join(kataHome, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KATA_HOME", kataHome)
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	outside := t.TempDir()
+	linkHome := filepath.Join(outside, "home")
+	linkSub := filepath.Join(outside, "l")
+	symlinkOrSkip(t, kataHome, linkHome)
+	symlinkOrSkip(t, filepath.Join(kataHome, "sub"), linkSub)
+
+	refused := map[string]string{
+		"a file not written yet behind a link to kata's home": filepath.Join(linkHome, "token"),
+		"a file behind a link, reached through ..":            linkSub + string(filepath.Separator) + ".." + string(filepath.Separator) + "token",
+	}
+	for name, path := range refused {
+		if why := credentialAlias(SecretSource{File: path}); !strings.Contains(why, "inside kata's home") {
+			t.Errorf("%s: credentialAlias(%q) = %q, want a refusal", name, path, why)
+		}
+	}
+	if why := credentialAlias(SecretSource{File: filepath.Join(outside, "missing", "token")}); why != "" {
+		t.Errorf("an ordinary missing file was refused: %q", why)
+	}
+
+	token := filepath.Join(outside, "token")
+	if err := os.WriteFile(token, []byte("t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokenLink := filepath.Join(outside, "token-link")
+	symlinkOrSkip(t, token, tokenLink)
+	t.Setenv("KATA_AUTH_TOKEN_FILE", tokenLink)
+	if why := credentialAlias(SecretSource{File: token}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Errorf("the token file named through a link was accepted: %q", why)
+	}
+	other := filepath.Join(outside, "other")
+	if err := os.WriteFile(other, []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if why := credentialAlias(SecretSource{File: other}); why != "" {
+		t.Errorf("another file was refused: %q", why)
+	}
+}
+
+func TestSameCheckoutMatchesALinkSpelling(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	symlinkOrSkip(t, dir, link)
+	if !sameCheckout(dir, link) {
+		t.Errorf("sameCheckout(%q, %q) = false", dir, link)
+	}
+	if sameCheckout(dir, t.TempDir()) {
+		t.Error("two folders matched")
+	}
+}
