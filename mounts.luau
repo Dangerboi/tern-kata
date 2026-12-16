@@ -12,9 +12,10 @@
 --   - `on_demand`: only a command opens it, with the model the command built (`open`), until `close` or the user dismisses it.
 -- A Def that sets `follows_focus` also reads the window's `View` (the focused pane's folder) and is drawn again when it changes.
 -- A Def's `tick` asks for the model again after that many ms while it is mounted, for what the clock changes (ages).
--- A mount Tern refuses to make, or whose bundle fails once made, is logged and told in a toast, and the others keep working. A toggled
--- one has its toggle turned off, so it stays off across restarts until the user turns it on again; an on-demand one is tried again at
--- its next opening. An instance of a mount is one `tern.ui.mount`:
+-- A mount Tern refuses to make, or whose bundle fails once made, is logged and told in a toast, and the others keep working. Tern's
+-- refusal (`mount` raises) is the same in every window: a toggled mount has its toggle turned off, so it stays off across restarts until
+-- the user turns it on again. A bundle's failure may be this window's data only: the mount is off in this window until its toggle is
+-- used or the window starts again. An on-demand mount is tried again at its next opening. An instance of a mount is one `tern.ui.mount`:
 -- its `closed` and its events are heard only while it is the live instance, so a late one of an instance Tern already dismissed (heard
 -- after the next was mounted) leaves the next alone.
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
@@ -102,6 +103,8 @@ export type Controller = {
     _loaded: boolean,
     _mounted: { [string]: boolean },
     _timers: { [string]: { cancel: (any) -> () } },
+    -- The toggled mounts whose bundle failed in this window, off here until their toggle is used.
+    _failed: { [string]: boolean },
     -- The number of each mount's live (or last) instance; a `closed` or an event of an earlier one is ignored.
     _instance: { [string]: number },
     _pushes: pushqueue.Queue,
@@ -113,7 +116,7 @@ Controller.__index = Controller
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
         _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _own_host = nil, _view = { folder = nil, pane = nil, own = nil },
-        _loaded = false, _mounted = {}, _timers = {}, _instance = {}, _pushes = nil :: any,
+        _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _instance = {}, _pushes = nil :: any,
     }, Controller) :: any
     -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
     self._pushes = pushqueue.new(function(pane: number, url: string, cx: any, may_decode: boolean): string
@@ -147,18 +150,27 @@ local function nextInstance(self: Controller, id: string): number
     return n
 end
 
--- Tern refused the mount or its bundle failed: logged, told in a toast, and a toggled one is turned off.
-local function refuse(self: Controller, def: Def, why: string)
+-- Logs and toasts that the mount cannot show; `off` says what became of it.
+local function tell(self: Controller, def: Def, off: string, why: string)
     stopTimer(self, def.id)
-    local off = ""
-    if def.toggle ~= nil then
-        pcall(self._api.kv.set, def.toggle, nil)
-        off = ", so it is off"
-    end
     self._api.log("tern-kata: the " .. def.id .. " mount failed" .. off .. ": " .. why)
     self._api.later(function(cx: any)
         if cx ~= nil then cx:toast("warning", "tern-kata cannot show " .. def.title .. off, why) end
     end)
+end
+
+-- Tern refused the mount: a toggled one is turned off in every window.
+local function refuse(self: Controller, def: Def, why: string)
+    if def.toggle == nil then return tell(self, def, "", why) end
+    pcall(self._api.kv.set, def.toggle, nil)
+    tell(self, def, ", so it is off until you turn it on again", why)
+end
+
+-- The bundle failed once mounted: a toggled one is off in this window until its toggle is used.
+local function failed(self: Controller, def: Def, why: string)
+    if def.toggle == nil or def.on_demand then return tell(self, def, "", why) end
+    self._failed[def.id] = true
+    tell(self, def, ", so it is off in this window until you toggle it", why)
 end
 
 local function spec(self: Controller, def: Def, model: any, instance: number): any
@@ -171,7 +183,7 @@ local function spec(self: Controller, def: Def, model: any, instance: number): a
         closed = function(reason: string, err: string?, cx: any)
             if self._instance[def.id] ~= instance then return end
             self:dismissed(def.id)
-            if reason == "failed" then refuse(self, def, tostring(err)) end
+            if reason == "failed" then failed(self, def, tostring(err)) end
             if def.closed ~= nil then def.closed(reason, err, cx) end
         end,
     }
@@ -263,7 +275,7 @@ end
 
 local function refreshOne(self: Controller, def: Def)
     local model: any? = nil
-    if self:enabled(def.id) and def.model ~= nil then model = def.model(shownState(self), self._api.now(), self._view) end
+    if self:enabled(def.id) and not self._failed[def.id] and def.model ~= nil then model = def.model(shownState(self), self._api.now(), self._view) end
     if model == nil then return hide(self, def) end
     if show(self, def, model) == nil then return end
     local ms = if def.tick ~= nil then def.tick(shownState(self)) else nil
@@ -368,10 +380,12 @@ function Controller.repeated(self: Controller, host: string?, raw: string, pane:
     return true
 end
 
--- Flips a mount's toggle, remembered in `tern.kv`; returns whether it is on now: false when turning it on made Tern refuse it.
+-- Flips a mount's toggle, remembered in `tern.kv`, and clears a failure of its bundle in this window; returns whether it is on now: false
+-- when turning it on made Tern refuse it. A mount off here since its bundle failed is still on, so this turns it off.
 function Controller.toggle(self: Controller, id: string): boolean
     local def = self._by_id[id]
     if def == nil or def.toggle == nil then return false end
+    self._failed[id] = nil
     self._api.kv.set(def.toggle, if self:enabled(id) then nil else true)
     load(self)
     refreshOne(self, def)

@@ -220,7 +220,7 @@ test("a mount Tern refuses is told once in a toast and leaves the other mounts w
     push(c, snap("two"))
     local said = toasts(f)
     eq(#said, 1)
-    assert(said[1]:find("warning: tern-kata cannot show the worker widget, so it is off (", 1, true) == 1 and said[1]:find("no mounts here", 1, true))
+    assert(said[1]:find("warning: tern-kata cannot show the worker widget, so it is off until you turn it on again (", 1, true) == 1 and said[1]:find("no mounts here", 1, true))
     c:open("create", { title = "" })
     eq(f.calls[#f.calls], "mount create overlay.modal create")
     eq(#toasts(f), 0)
@@ -263,7 +263,7 @@ test("a mount turned off by a refusal stays off at the next window start, with n
     eq(again:enabled("worker"), false)
 end)
 
-test("a bundle that fails once mounted is turned off and told, until the user turns it on again", function()
+test("a bundle that fails once mounted is off in its window and told; its toggle turns it off, and again on to try it", function()
     local f = fake()
     local heard: { string } = {}
     local c = mounts.new(f.api)
@@ -277,13 +277,51 @@ test("a bundle that fails once mounted is turned off and told, until the user tu
     eq(heard[1], "failed")
     local said = toasts(f)
     eq(#said, 1)
-    assert(said[1]:find("the worker widget", 1, true) and said[1]:find("boom", 1, true))
-    eq(f.kv["mounts.worker"], nil)
+    assert(said[1]:find("the worker widget, so it is off in this window", 1, true) and said[1]:find("boom", 1, true))
+    eq(f.kv["mounts.worker"], true)
     local before = #f.calls
     push(c, snap("two"))
     eq(#f.calls, before)
+    eq(c:toggle("worker"), false)
     eq(c:toggle("worker"), true)
     eq(f.live.worker.name, "two")
+end)
+
+test("a bundle that fails in one window leaves the mount on in another window of the machine", function()
+    -- Two windows: each its own Tern window, one tern.kv.
+    local fa, fb = fake(), fake()
+    fb.kv = fa.kv
+    local a = mounts.new(fa.api)
+    a:define(widget())
+    local b = mounts.new(fb.api)
+    b:define(widget())
+    a:toggle("worker")
+    push(a, snap("one"))
+    push(b, snap("one"))
+    fa.specs.worker.closed("failed", "boom", {})
+    push(b, snap("two"))
+    eq(fb.live.worker.name, "two")
+    push(a, snap("two"))
+    eq(fa.calls[#fa.calls], "mount worker statusbar.widget worker")
+    eq(#fa.calls, 1)
+end)
+
+test("an opening that hands the live instance its model never builds a fresh one; a new instance is mounted with the fresh one", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define({ id = "create", title = "the form", ui = "create", slot = "overlay.modal", on_demand = true })
+    local built = 0
+    local function fresh(): any
+        built += 1
+        return { n = "fresh" }
+    end
+    eq(c:open("create", { n = "first" }, fresh), "mounted")
+    eq(f.live.create.n, "fresh")
+    eq(c:open("create", { n = "again" }, fresh), "updated")
+    eq(f.live.create.n, "again"); eq(built, 1)
+    f.api.update = function() error("unknown mount") end
+    eq(c:open("create", { n = "stale" }, fresh), "mounted")
+    eq(f.live.create.n, "fresh"); eq(built, 2)
 end)
 
 test("a refused on-demand mount is tried again at each opening, and each refusal is told", function()

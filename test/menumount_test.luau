@@ -57,6 +57,18 @@ test("a second answer after the menu went does nothing", function()
     eq(#choices, 1)
 end)
 
+test("a menu Tern refused leaves nothing to act on", function()
+    local choices: { issuemenu.Choice } = {}
+    local controller: any = {
+        open = function(): string? return nil end,
+        close = function() end,
+    }
+    local menu = menumount.new(controller, function(_, choice: issuemenu.Choice) table.insert(choices, choice) end)
+    menu.open("smoke", "a1b2")
+    ;(menu.def.event :: any)({ ev = "choose", value = "claim" }, {})
+    eq(#choices, 0)
+end)
+
 test("Tern removing the menu itself leaves nothing to act on", function()
     local menu, _, choices = setup()
     menu.open("smoke", "a1b2")
