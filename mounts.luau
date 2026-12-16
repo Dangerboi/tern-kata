@@ -44,15 +44,15 @@ export type Api = {
     log: (text: string) -> (),
     -- Runs a function once soon, outside the caller's budget, with the context Tern gives it (`tern.timer(1, run)`).
     later: (run: (cx: any) -> ()) -> (),
+    -- The panes the window lists on the host of `pane` (the pane included), read when asked; nil when it cannot tell.
+    mates: (pane: number) -> { number }?,
     -- Reads one state push of `pane` (pushread.luau) and says what it cost: "decoded", "placed" or "deferred" (pushqueue.luau).
     read_push: (controller: Controller, pane: number, url: string, cx: any, may_decode: boolean) -> string,
 }
 
 -- What the window knows that the host's snapshot does not: the focused pane and its folder (nil when there is none), and whether that
 -- pane is on the window machine's own host (nil: not known).
--- `mates`: the panes the window lists on the focused pane's host (the pane included), nil when it cannot tell. A pane no push named takes
--- the host a push named for any of them.
-export type View = { folder: string?, pane: number?, own: boolean?, mates: { number }? }
+export type View = { folder: string?, pane: number?, own: boolean? }
 
 -- What showing a mount did: handed the live instance its model, or mounted a new one (the last was gone, or there was none). nil:
 -- Tern refused it.
@@ -94,7 +94,7 @@ export type Controller = {
     close: (self: Controller, id: string) -> (),
     dismissed: (self: Controller, id: string) -> (),
     refresh: (self: Controller) -> (),
-    focus: (self: Controller, folder: string?, pane: number?, own: boolean?, mates: { number }?) -> (),
+    focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
     forget: (self: Controller, pane: number) -> (),
     push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
@@ -270,14 +270,16 @@ local function place(self: Controller, key: string, pane: number?, own: boolean?
 end
 
 -- The host whose state the focused pane shows: the host a push named for the pane, else the own host for a pane of the window machine,
--- else (a window that cannot tell) the one host heard from. nil: no state is known for it.
+-- else (a window that cannot tell) the one host heard from. nil: no state is known for it. A pane of another machine's host that no push
+-- named takes the host a push named for any pane the window lists on its host (`Api.mates`, asked each time, so a pane that opened
+-- after the focus counts).
 local function shownHost(self: Controller): string?
     local pane = self._view.pane
     local named = if pane ~= nil then self._pane_host[pane] else nil
     if named ~= nil then return named end
     if self._view.own == true then return self._own_host end
     if self._view.own == false then
-        local mates = self._view.mates
+        local mates = if pane ~= nil then self._api.mates(pane) else nil
         if mates == nil then return nil end
         for _, mate in mates do
             local host = self._pane_host[mate]
@@ -342,11 +344,11 @@ end
 
 -- The focused pane, its folder and whether it is on the window machine's own host, as the window sees them: the mounts that follow
 -- focus are drawn for them, from the state of the pane's host.
-function Controller.focus(self: Controller, folder: string?, pane: number?, own: boolean?, mates: { number }?)
+function Controller.focus(self: Controller, folder: string?, pane: number?, own: boolean?)
     load(self)
     local before = shownHost(self)
     local view = self._view
-    self._view = { folder = folder, pane = pane, own = own, mates = mates }
+    self._view = { folder = folder, pane = pane, own = own }
     if view.folder == folder and before == shownHost(self) then return end
     for _, def in self._defs do
         if def.follows_focus and not def.on_demand then refreshOne(self, def) end

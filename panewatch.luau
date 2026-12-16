@@ -72,8 +72,8 @@ end
 -- One look at a launched Pane, given the Pane's info (`exited` is set once it exited) and `surfaceUp`, which asks whether its own
 -- surface is live (called only for a Pane that has not exited). Returns what the caller does: "wait" (look again), "toast" (a
 -- startup failure: say so, close the Pane), "close" (close the Pane silently) or "keep" (still running: deliver, look again). A
--- Pane that exits failing between two looks that both found it running has drawn, so it closes silently; the surface is noted only
--- after the exit check, as a Pane seen exited has no surface to see.
+-- Pane that a look saw drawn, or that tern-kata handed over to `kata tui`, closes silently; any other failing exit toasts. The
+-- surface is noted only after the exit check, as a Pane seen exited has no surface to see.
 function M.launchedLook(watch: Watch, info: { exited: any? }, surfaceUp: () -> boolean): "wait" | "toast" | "close" | "keep"
     if info.exited ~= nil then
         local verdict = M.exitVerdict(watch)

@@ -27,11 +27,19 @@ type Fake = {
     specs: { [string]: any },
     later: { (cx: any) -> () },
     pushed: { string },
+    -- The panes the window lists per host; `api.mates` reads it when asked.
+    groups: { { number } },
 }
 
 local function fake(): Fake
-    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, failIds = {}, specs = {}, later = {}, pushed = {}, api = nil :: any }
+    local f: Fake = { calls = {}, live = {}, kv = {}, timers = {}, clock = { now = 1000 }, logs = {}, failMount = false, failIds = {}, specs = {}, later = {}, pushed = {}, groups = {}, api = nil :: any }
     f.api = {
+        mates = function(pane: number): { number }?
+            for _, group in f.groups do
+                if table.find(group, pane) ~= nil then return group end
+            end
+            return nil
+        end,
         mount = function(id: string, spec: any)
             if f.failMount or f.failIds[id] then error("no mounts here") end
             table.insert(f.calls, "mount " .. id .. " " .. spec.slot .. " " .. spec.ui)
@@ -549,12 +557,15 @@ test("a remote pane that carried no push shows the state a push of a pane of its
     local c = mounts.new(f.api)
     c:define(followingWidget())
     c:toggle("worker")
-    c:focus("/a", 1, false, { 1, 2 })
+    f.groups = { { 1, 2 } }
+    c:focus("/a", 1, false)
     push(c, hostSnap("A", "alpha"), "ra", 1, false)
-    c:focus("/a", 2, false, { 1, 2 })
+    f.groups = { { 1, 2 } }
+    c:focus("/a", 2, false)
     eq(f.live.worker.name, "alpha")
     -- a pane of another remote host is never shown it
-    c:focus("/o", 7, false, { 7 })
+    f.groups = { { 7 } }
+    c:focus("/o", 7, false)
     eq(f.live.worker ~= nil and f.live.worker.name, false)
 end)
 
@@ -563,16 +574,43 @@ test("closing the pane that carried the push: its host mate keeps the state whil
     local c = mounts.new(f.api)
     c:define(followingWidget())
     c:toggle("worker")
-    c:focus("/a", 1, false, { 1, 2, 3 })
+    f.groups = { { 1, 2, 3 } }
+    c:focus("/a", 1, false)
     push(c, hostSnap("A", "alpha"), "ra", 1, false)
     push(c, hostSnap("A", "alpha"), "ra", 3, false)
-    c:focus("/a", 2, false, { 1, 2, 3 })
+    f.groups = { { 1, 2, 3 } }
+    c:focus("/a", 2, false)
     c:forget(1)
     c:refresh()
     eq(f.live.worker.name, "alpha")
     c:forget(3)
     c:refresh()
     eq(f.live.worker ~= nil and f.live.worker.name, false)
+end)
+
+test("a pane of the host that opens after the focus and carries the push shows its state on the focused pane", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    f.groups = { { 2 } }
+    c:focus("/a", 2, false)
+    eq(f.live.worker ~= nil and f.live.worker.name, false)
+    f.groups = { { 2, 3 } }
+    push(c, hostSnap("A", "alpha"), "ra", 3, false)
+    eq(f.live.worker.name, "alpha")
+end)
+
+test("a pane focused before the push arrives through its host mate draws the push", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    f.groups = { { 1, 2 } }
+    c:focus("/a", 2, false)
+    eq(f.live.worker ~= nil and f.live.worker.name, false)
+    push(c, hostSnap("A", "alpha"), "ra", 1, false)
+    eq(f.live.worker.name, "alpha")
 end)
 
 test("two remote hosts' panes never show each other's state", function()
@@ -582,12 +620,15 @@ test("two remote hosts' panes never show each other's state", function()
     c:toggle("worker")
     push(c, hostSnap("A", "alpha"), "ra", 1, false)
     push(c, hostSnap("B", "bravo"), "rb", 5, false)
-    c:focus("/a", 2, false, { 1, 2 })
+    f.groups = { { 1, 2 } }
+    c:focus("/a", 2, false)
     eq(f.live.worker.name, "alpha")
-    c:focus("/b", 6, false, { 5, 6 })
+    f.groups = { { 5, 6 } }
+    c:focus("/b", 6, false)
     eq(f.live.worker.name, "bravo")
     c:forget(1)
-    c:focus("/a", 2, false, { 2 })
+    f.groups = { { 2 } }
+    c:focus("/a", 2, false)
     eq(f.live.worker ~= nil and f.live.worker.name, false)
 end)
 
