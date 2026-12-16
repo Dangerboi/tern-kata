@@ -51,6 +51,19 @@ test("an exit after the Pane titled itself kata tui, the fallback, is not a star
     eq(panewatch.failedAtStartup(watch), false)
 end)
 
+test("a failing exit seen before the hand-over is heard gets one more look, then toasts; one heard meanwhile closes silently", function()
+    local late = panewatch.start(1000)
+    eq(panewatch.exitVerdict(late), "wait")
+    panewatch.sawTitle(late, "kata tui")
+    eq(panewatch.exitVerdict(late), "silent")
+    local failed = panewatch.start(1000)
+    eq(panewatch.exitVerdict(failed), "wait")
+    eq(panewatch.exitVerdict(failed), "toast")
+    local drew = panewatch.start(1000)
+    panewatch.sawSurface(drew)
+    eq(panewatch.exitVerdict(drew), "silent")
+end)
+
 test("a Pane that titled itself anything but kata tui is still a startup failure when it fails before it draws", function()
     local watch = panewatch.start(1000)
     for _, title in { "tern-kata", "/home/me/bin/tern-kata", [[C:\Program Files\PowerShell\7\pwsh.exe]], "kata", "Kata TUI", "sh", "" } do

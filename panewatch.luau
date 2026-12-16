@@ -23,11 +23,12 @@ local FOUND_POLL_MS = 200
 -- `drew`: a look has seen the Pane's own surface live, so the Pane has drawn its screen. `handedOver`: tern-kata titled the Pane
 -- FALLBACK_TITLE, as it does just before it hands the Pane to `kata tui`, the fallback, which never draws a tern-kata surface (a
 -- failing quit of it is kata's, not a failed start).
-export type Watch = { since: number, drew: boolean, handedOver: boolean }
+-- `exitSeen`: a look has already seen the Pane exited failing before either, and gave the title event one more look to arrive.
+export type Watch = { since: number, drew: boolean, handedOver: boolean, exitSeen: boolean }
 
 -- A watch that begins at `now` (milliseconds).
 function M.start(now: number): Watch
-    return { since = now, drew = false, handedOver = false }
+    return { since = now, drew = false, handedOver = false, exitSeen = false }
 end
 
 -- The delay before the next look. A launched Pane is looked at every 100 ms while its startup window is open, then once a second.
@@ -54,6 +55,18 @@ end
 -- A tern-kata (or the shell starting it) that is slow to fail, as on a loaded machine, is still one that failed at startup.
 function M.failedAtStartup(watch: Watch): boolean
     return not watch.drew and not watch.handedOver
+end
+
+-- What a look that finds a launched Pane exited failing does: "silent" (close it) once it drew or handed over; else "wait" the first
+-- time, one more look, since Tern delivers the title event on its own path and a `kata tui` that fails at once may exit before it
+-- arrives; then "toast" (a startup failure, close it).
+function M.exitVerdict(watch: Watch): "silent" | "wait" | "toast"
+    if not M.failedAtStartup(watch) then return "silent" end
+    if not watch.exitSeen then
+        watch.exitSeen = true
+        return "wait"
+    end
+    return "toast"
 end
 
 -- Whether a Pane found by its title has been waited on for as long as it is.

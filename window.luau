@@ -283,7 +283,8 @@ end
 -- Pane on a clean exit (a quick quit is fine) but keeps it, marked exited, on a failing one, so it is closed here: a failing exit
 -- before the Pane drew its screen (no look saw its surface) and before it titled itself "kata tui" (tern-kata handing over to the
 -- fallback, heard by the title event) means the binary is missing or failed at startup, and says so; one after either closes
--- silently (panewatch.luau `failedAtStartup`). A look that finds the Pane's surface live counts as the Pane having drawn (`live`).
+-- silently (panewatch.luau `exitVerdict`; a failing exit seen before either gets one more look first, as the title event may come
+-- after it). A look that finds the Pane's surface live counts as the Pane having drawn (`live`).
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
 -- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
 -- asked, and Tern may fire it much later, so the looks are not counted.
@@ -308,7 +309,12 @@ local function pump(pane: number)
         end
         if st.launched then
             if info.exited ~= nil then
-                if panewatch.failedAtStartup(st.watch) then exitedRightAway(cx, pane, info.exited) end
+                local verdict = panewatch.exitVerdict(st.watch)
+                if verdict == "wait" then
+                    pump(pane)
+                    return
+                end
+                if verdict == "toast" then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
@@ -839,18 +845,21 @@ end)
 -- agent's spinner, cost no lookup. The title is also set before the surface opens and again on every run in the same pane, so a
 -- new one clears the sent mark, and a Pane without a surface is retried until it has one (10 s at most).
 
+local function followTitle(cx: WindowCx, ev: any)
+    markIf(cx, ev.pane)
+    if not marked[ev.pane] then return end
+    local st = paneState(ev.pane)
+    if ev.title == "tern-kata" then st.relayed = false end
+    if st.relayed then return end
+    deliver(cx, ev.pane)
+    if not st.relayed and not st.pumping then pump(ev.pane) end
+end
+
 tern.on("title", function(ev, cx)
+    if ev.title == "tern-kata" or marked[ev.pane] then followTitle(cx, ev) end
+    -- After the marking, which may start a new watch (pump): the hand-over to the fallback belongs to the watch now running.
     local watched = paneStates[ev.pane]
     if watched then panewatch.sawTitle(watched.watch, ev.title) end
-    if ev.title == "tern-kata" or marked[ev.pane] then
-        markIf(cx, ev.pane)
-        if not marked[ev.pane] then return end
-        local st = paneState(ev.pane)
-        if ev.title == "tern-kata" then st.relayed = false end
-        if st.relayed then return end
-        deliver(cx, ev.pane)
-        if not st.relayed and not st.pumping then pump(ev.pane) end
-    end
 end)
 
 tern.on("agent_state", function(ev, cx)
