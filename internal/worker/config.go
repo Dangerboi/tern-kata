@@ -694,8 +694,15 @@ func credentialAlias(s SecretSource) string {
 		return ""
 	}
 	if tokenFile := strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")); tokenFile != "" {
-		// kata expands a leading ~ in the variable too.
-		if expanded, err := expandHome(tokenFile); err == nil && samePath(path, expanded) {
+		// kata expands a leading ~ in the variable as the home folder followed by the rest as written, `..` kept, so it is
+		// opened the way kata opens it.
+		expanded := tokenFile
+		if rest, ok := homeRest(tokenFile); ok {
+			if user, err := os.UserHomeDir(); err == nil {
+				expanded = user + string(filepath.Separator) + rest
+			}
+		}
+		if samePath(path, expanded) {
 			return s.File + " is the file KATA_AUTH_TOKEN_FILE names; a secret may not alias kata's credential"
 		}
 	}

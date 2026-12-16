@@ -238,6 +238,28 @@ func TestASecretUnderAnUnreadableFolderIsNotRefusedAsAnAlias(t *testing.T) {
 	}
 }
 
+// A secret path whose target cannot be known, a link loop or `..` after a folder that does not exist, is refused with its own
+// reason; the reason pins the errors pathresolve reports for them.
+func TestASecretPathWhoseTargetCannotBeKnownIsRefused(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	dir := t.TempDir()
+	loop := filepath.Join(dir, "loop")
+	symlinkOrSkip(t, loop, loop)
+	sep := string(filepath.Separator)
+	for name, path := range map[string]string{
+		"a link loop":                         loop + sep + "token",
+		"`..` after a folder that is missing": dir + sep + "missing" + sep + ".." + sep + "token",
+	} {
+		if runtime.GOOS == "windows" && name != "a link loop" {
+			continue // Win32 removes `..` before it opens a path, so the folder's absence does not matter there
+		}
+		if why := credentialAlias(SecretSource{File: path}); !strings.Contains(why, "cannot be resolved") {
+			t.Errorf("%s: credentialAlias(%q) = %q, want it refused as not resolvable", name, path, why)
+		}
+	}
+}
+
 // KATA_AUTH_TOKEN_FILE written with ~, as kata reads it, still names the file.
 func TestASecretAliasingTheTokenFileNamedWithTildeIsRefused(t *testing.T) {
 	home := t.TempDir()
@@ -247,6 +269,20 @@ func TestASecretAliasingTheTokenFileNamedWithTildeIsRefused(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN_FILE", "~"+string(filepath.Separator)+"tok")
 	if why := credentialAlias(SecretSource{File: filepath.Join(home, "tok")}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
 		t.Fatalf("the token file named with ~ was accepted: %q", why)
+	}
+	// kata keeps `..` after ~ and follows the link before it: ~/l/../tok with l -> elsewhere/sub is elsewhere/tok.
+	elsewhere := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(elsewhere, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(elsewhere, "sub"), filepath.Join(home, "l"))
+	if runtime.GOOS == "windows" {
+		return // Win32 removes `..` first, as kata's own open does there
+	}
+	sep := string(filepath.Separator)
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "~"+sep+"l"+sep+".."+sep+"tok")
+	if why := credentialAlias(SecretSource{File: filepath.Join(elsewhere, "tok")}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Fatalf("the token file kata opens through ~/l/.. was accepted: %q", why)
 	}
 }
 

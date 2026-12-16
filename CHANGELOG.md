@@ -129,7 +129,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - A cron job change, run or report kata refuses for a missing cron grant says that the daemon owner limits who may make it, followed by kata's hint naming the grant.
 - A job the worker pauses after `pause_after_failures` failed runs in a row stays paused when two reads of the job list overlap; before, the worker could forget the pause and let a requested run through.
-- A `worker.toml` secret file inside kata's home, or the file `KATA_AUTH_TOKEN_FILE` names, is refused also when its path goes through a link (or, on Windows, a junction or mount point), the file is not written yet, `..` follows a link, or `KATA_AUTH_TOKEN_FILE` starts with `~`; the check runs again at every read, so a folder that becomes such a link later is caught. A path whose target cannot be known (a link loop, `..` after a missing folder) is refused.
+- A `worker.toml` secret file inside kata's home, or the file `KATA_AUTH_TOKEN_FILE` names, is refused also when its path goes through a link (or, on Windows, a junction or mount point), the file is not written yet, `..` follows a link, or `KATA_AUTH_TOKEN_FILE` starts with `~`; the check runs again at every read, so a folder that becomes such a link later is caught. A secret path whose target cannot be known (a link loop, `..` after a missing folder) is refused while kata's home exists.
 - On Windows, `worker setup` recognizes a checkout spelled through a junction or mount point as the one it already has.
 - On Windows, `worker service` says it is for Linux and macOS only, instead of a path error when tern-kata is run from below a junction.
 
