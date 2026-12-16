@@ -521,9 +521,6 @@ local GO_WAITING_ID = "go-to-waiting-agent"
 -- (`watchWaiting` takes them again on each event). An agent already waiting at load has no time.
 local waitSince: { [number]: number } = {}
 local waitInputs: { waitingmodel.Input } = {}
--- Whether waitInputs still holds the agents as they are: true after a read while the sidebar was wanted, false once a read (every agent
--- event and closed pane makes one) found it off and emptied the list. With no such event since, a read would find the same agents.
-local waitCurrent = false
 
 local function waitingPanes(cx: WindowCx): { number }
     local agents: { waitingagents.Agent } = {}
@@ -589,7 +586,6 @@ local watchWaiting: (cx: WindowCx, closed: number?) -> ()
 local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end, goToAgent, function(): waitingmodel.Watch
     return { agents = waitInputs, order = waitOrder, since = waitSince }
 end, function(cx: WindowCx)
-    if waitCurrent then return end
     watchWaiting(cx)
     controller:refresh()
 end)
@@ -746,11 +742,9 @@ tern.command({
 -- from its transcript (waitingMessage), which only a waiting agent has.
 function watchWaiting(cx: WindowCx, closed: number?)
     -- Only the Kata sidebar draws what an agent asks, and reading it opens a transcript: nothing is read while the sidebar is off. A
-    -- sidebar mounted in this window (its toggle here or in another window, a window start or a reload) reads once then, unless no
-    -- agent event or closed pane has come since the last read while it was on (waitCurrent).
+    -- sidebar mounted in this window (its toggle here or in another window, a window start or a reload) reads once then.
     if not controller:wanted(sidebar.id) then
         waitInputs = {}
-        waitCurrent = false
         return
     end
     local inputs: { waitingmodel.Input } = {}
@@ -764,12 +758,10 @@ function watchWaiting(cx: WindowCx, closed: number?)
         table.insert(inputs, { pane = agent.pane, command = agent.command, state = state, message = message })
     end
     waitInputs = inputs
-    waitCurrent = true
 end
 
 local function startMounts(cx: WindowCx)
     syncFocus(cx)
-    watchWaiting(cx)
     controller:start()
 end
 

@@ -593,6 +593,8 @@ wait_agent_pane=$(ctl state | jq -r '.focused.id')
 printf 'palette "Say whether the agent waits"\nkey Enter\n' >"$tmp/wait-state.ctl"
 agent_seen_waiting() { wait_for no_toast_up; ctl --file "$tmp/wait-state.ctl"; wait_for -t 5 tree_has "Stand-in agent"; tree_has "Stand-in agent waiting"; }
 wait_for agent_seen_waiting
+# A try whose toast had not come yet left its timeout as the failure reason; the wait passed, so it is not one.
+rm -f "$tmp/failure-reason"
 wait_for no_toast_up
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar lists the ready Issues"
