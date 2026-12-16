@@ -13,8 +13,8 @@ local M = {}
 
 export type Env = {
     json: snapshot.Json,
-    -- Whether `pane` is on the window machine's own host (nil: not known).
-    own: (cx: any, pane: number) -> boolean?,
+    -- Whether `pane` is on the window machine's own host (nil: not known), and the id Tern gives the machine it is on (nil: not known).
+    own: (cx: any, pane: number) -> (boolean?, number?),
     -- Does nothing once the migration is over.
     migrate: (cx: any) -> (),
     -- A decoded push, with its key: the host id its url names, or `?<pane>` when it names none (as the controller keys it).
@@ -24,8 +24,8 @@ export type Env = {
 -- Reads one push and says what it cost: "decoded", "placed" (a repeat, no decode) or "deferred" (it needs a decode `mayDecode` forbids).
 function M.read(controller: mounts.Controller, env: Env, pane: number, url: string, cx: any, mayDecode: boolean): string
     local raw = snapshot.payloadOf(url)
-    local own = env.own(cx, pane)
-    if raw ~= nil and controller:repeated(snapshot.hostOf(url), raw, pane, own) then
+    local own, machine = env.own(cx, pane)
+    if raw ~= nil and controller:repeated(snapshot.hostOf(url), raw, pane, own, machine) then
         env.migrate(cx)
         return "placed"
     end
@@ -33,7 +33,7 @@ function M.read(controller: mounts.Controller, env: Env, pane: number, url: stri
     local snap = snapshot.decode(url, env.json)
     if snap == nil then return "decoded" end
     local host = snapshot.hostOf(url)
-    controller:receive(snap, raw, pane, own, host)
+    controller:receive(snap, raw, pane, own, host, machine)
     env.migrate(cx)
     env.received(cx, snap, host or ("?" .. pane))
     return "decoded"
