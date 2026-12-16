@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -633,9 +634,35 @@ func (c Config) secretEnvNames(caseInsensitive bool) map[string]bool {
 }
 
 func (c Config) readSecret(name string) (string, error) {
+	return c.loadSecret(name, true)
+}
+
+// readSecretRaw reads a secret's value with none of readSecret's refusals but regular file and size. It is for masking,
+// which must cover every value a run could have held, including one a refusal that arose after the run started (a link,
+// a looser mode, another alias) now blocks.
+func (c Config) readSecretRaw(name string) (string, error) {
+	return c.loadSecret(name, false)
+}
+
+// errNotRegular is what openSecretFile reports for a link (when links are refused) or any file that is not regular.
+var errNotRegular = errors.New("not a regular file")
+
+// loadSecret reads a secret. strict is the job path: links, a mode other than 0600 and a foreign owner are refused,
+// judged on the file actually opened and read. Not strict (masking) follows links and checks only that the file is
+// regular and within the cap.
+func (c Config) loadSecret(name string, strict bool) (string, error) {
 	src, ok := c.Secrets[name]
 	if !ok {
 		return "", fmt.Errorf("secret %q is not defined in worker.toml", name)
+	}
+	// Checked again at each read, not only when worker.toml loaded: a folder on the way may have become a link since,
+	// and kata's config may have come to name the variable or file.
+	var credFiles []string
+	if strict {
+		var why string
+		if why, credFiles = credentialAliasFiles(src); why != "" {
+			return "", fmt.Errorf("secret %q: %s", name, why)
+		}
 	}
 	if src.Env != "" {
 		value, ok := os.LookupEnv(src.Env)
@@ -648,29 +675,41 @@ func (c Config) readSecret(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
-	// Checked again at each read, not only when worker.toml loaded: a folder on the way may have become a link since.
-	if why := credentialAlias(src); why != "" {
-		return "", fmt.Errorf("secret %q: %s", name, why)
+	f, info, err := openSecretFile(path, !strict)
+	if errors.Is(err, errNotRegular) {
+		if strict {
+			return "", fmt.Errorf("secret %q: %s is not a regular file (links are refused)", name, path)
+		}
+		return "", fmt.Errorf("secret %q: %s is not a regular file", name, path)
 	}
-	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("secret %q: %s is not a regular file (links are refused)", name, path)
+	defer f.Close()
+	if strict {
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+			return "", fmt.Errorf("secret %q: %s must be private (mode 0600), it is %o", name, path, info.Mode().Perm())
+		}
+		if foreignOwned(info) {
+			return "", fmt.Errorf("secret %q: %s must be owned by the user the worker runs as", name, path)
+		}
+		if why := openedAlias(src, info, credFiles); why != "" {
+			return "", fmt.Errorf("secret %q: %s", name, why)
+		}
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("secret %q: %s must be private (mode 0600), it is %o", name, path, info.Mode().Perm())
-	}
-	if foreignOwned(info) {
-		return "", fmt.Errorf("secret %q: %s must be owned by the user the worker runs as", name, path)
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
+	}
+	if len(raw) > maxSecretFileBytes {
+		return "", fmt.Errorf("secret %q: %s is larger than %d bytes", name, path, maxSecretFileBytes)
 	}
 	return strings.TrimRight(string(raw), "\r\n"), nil
 }
+
+// maxSecretFileBytes caps a secret file's size: the same as MaxPromptBytes, as no credential a prompt could not carry
+// is one a job is handed.
+const maxSecretFileBytes = MaxPromptBytes
 
 func (p Profile) command() string {
 	if p.Command == "" {
@@ -682,47 +721,218 @@ func (p Profile) command() string {
 // credentialAlias says why a secret source is one of kata's own credential sources, empty when it is not. A job could
 // otherwise be handed the token the worker reaches kata with (ADR-0010).
 func credentialAlias(s SecretSource) string {
-	switch s.Env {
-	case "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE":
-		return s.Env + " is kata's credential; a secret may not alias it"
+	why, _ := credentialAliasFiles(s)
+	return why
+}
+
+// credentialAliasFiles is credentialAlias that also returns the credential files a file secret was compared against, so
+// the file actually opened can be compared by identity again (a hard link renamed in after the path check).
+func credentialAliasFiles(s SecretSource) (string, []string) {
+	for _, name := range []string{"KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_MCP_TOKEN_FILE"} {
+		if s.Env != "" && envname.Equal(s.Env, name, envFolds) {
+			return s.Env + " is kata's credential; a secret may not alias it", nil
+		}
+	}
+	home := kataHome()
+	cfg := readKataSources(home)
+	if s.Env != "" {
+		if key, ok := cfg.envs[envname.Key(s.Env, envFolds)]; ok {
+			return s.Env + " is the variable kata's config names as " + key + "; a secret may not alias kata's credential", nil
+		}
+		return "", nil
 	}
 	if s.File == "" {
-		return ""
+		return "", nil
 	}
 	path, err := expandHome(s.File)
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	if tokenFile := strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")); tokenFile != "" {
-		// kata expands `~` and `~/` (only those, on every OS) as the home folder followed by the rest as written, `..` kept,
-		// so it is opened the way kata opens it.
-		expanded := tokenFile
-		if tokenFile == "~" || strings.HasPrefix(tokenFile, "~/") {
-			if user, err := os.UserHomeDir(); err == nil {
-				expanded = user + tokenFile[1:]
+	var files []string
+	for _, name := range []string{"KATA_AUTH_TOKEN_FILE", "KATA_MCP_TOKEN_FILE"} {
+		if tokenFile := strings.TrimSpace(os.Getenv(name)); tokenFile != "" {
+			if samePath(path, kataExpand(tokenFile)) {
+				return s.File + " is the file " + name + " names; a secret may not alias kata's credential", nil
 			}
-		}
-		if samePath(path, expanded) {
-			return s.File + " is the file KATA_AUTH_TOKEN_FILE names; a secret may not alias kata's credential"
+			files = append(files, kataExpand(tokenFile))
 		}
 	}
-	home := os.Getenv("KATA_HOME")
-	if home == "" {
-		if user, err := os.UserHomeDir(); err == nil {
-			home = filepath.Join(user, ".kata")
+	// Compared by identity, not by where the secret sits: a hard link outside kata's home, or the target of a link
+	// kata's home holds (GNU stow), is the same credential. Only the files kata's config names and the one it keeps
+	// by name are compared, not everything in the home.
+	for _, src := range cfg.files {
+		if samePath(path, src.path) {
+			return s.File + " is the file kata's config names as " + src.key + "; a secret may not alias kata's credential", nil
+		}
+		files = append(files, src.path)
+	}
+	// A local [[daemon]] profile keeps its own home, which kata reads like KATA_HOME.
+	for _, dir := range append([]string{home}, cfg.homes...) {
+		if dir == "" {
+			continue
+		}
+		if samePath(path, filepath.Join(dir, kataAutoTokenFile)) {
+			return s.File + " is kata's own token file; a secret may not alias kata's credential", nil
+		}
+		files = append(files, filepath.Join(dir, kataAutoTokenFile))
+		inside, err := insidePath(dir, path)
+		if err != nil {
+			return s.File + " cannot be resolved (" + err.Error() + "); a secret path that may lead into kata's home is refused", nil
+		}
+		if inside {
+			return s.File + " is inside kata's home, where its credentials live; a secret may not alias them", nil
 		}
 	}
-	if home == "" {
-		return ""
-	}
-	inside, err := insidePath(home, path)
-	if err != nil {
-		return s.File + " cannot be resolved (" + err.Error() + "); a secret path that may lead into kata's home is refused"
-	}
-	if inside {
-		return s.File + " is inside kata's home, where its credentials live; a secret may not alias them"
+	return "", files
+}
+
+// openedAlias says why an opened secret file is one of the credential files, by identity; empty when it is not. It is
+// the check on the file actually read, after credentialAliasFiles judged the path.
+func openedAlias(s SecretSource, opened os.FileInfo, files []string) string {
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil && os.SameFile(opened, info) {
+			return s.File + " is " + f + ", one of kata's credential files; a secret may not alias kata's credential"
+		}
 	}
 	return ""
+}
+
+// envFolds says whether environment variable names compare without case (Windows).
+var envFolds = envname.CaseInsensitive
+
+// kataAutoTokenFile is the name of the token file kata's daemon keeps in its home.
+const kataAutoTokenFile = "auth-token"
+
+// kataHome is the folder kata keeps its state in: KATA_HOME, else ~/.kata; empty when neither is known.
+func kataHome() string {
+	if home := os.Getenv("KATA_HOME"); home != "" {
+		return home
+	}
+	if user, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(user, ".kata")
+	}
+	return ""
+}
+
+// kataExpand expands `~` and `~/` (only those, on every OS) as kata does: the home folder followed by the rest as
+// written, `..` kept, so the path is opened the way kata opens it.
+func kataExpand(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if user, err := os.UserHomeDir(); err == nil {
+			return user + path[1:]
+		}
+	}
+	return path
+}
+
+type kataFileSource struct{ key, path string }
+
+// kataSources are the credential sources <KATA_HOME>/config.toml names: files (absolute, as kata requires),
+// environment variable names (as envname.Key spells them) with the config key that names each, and the homes of the
+// local [[daemon]] profiles, which kata reads like its own.
+type kataSources struct {
+	files []kataFileSource
+	envs  map[string]string
+	homes []string
+}
+
+// readKataSources reads the sources of kata's config.toml and, one level down, of the config.toml of each local
+// profile home it names. See readKataConfig for what is read from each.
+func readKataSources(home string) kataSources {
+	out := readKataConfig(home)
+	for _, profile := range out.homes {
+		sub := readKataConfig(profile)
+		in := " of the config.toml of daemon profile " + profile
+		for _, f := range sub.files {
+			out.files = append(out.files, kataFileSource{f.key + in, f.path})
+		}
+		for name, key := range sub.envs {
+			if _, ok := out.envs[name]; !ok {
+				out.envs[name] = key + in
+			}
+		}
+	}
+	return out
+}
+
+// readKataConfig reads the token_file and token_env keys of [auth], [agentsview], [mcp] and each [[daemon]] entry of
+// one config.toml, and the home of each local [[daemon]] entry. Other keys and whole other tables are ignored, and so
+// is a value of the wrong type. A config that is missing or cannot be parsed names no sources: kata reads credentials
+// from nowhere it cannot read, and a worker that cannot see them cannot alias them (the file kata keeps by name and
+// the home folder are still checked).
+func readKataConfig(home string) kataSources {
+	out := kataSources{envs: map[string]string{}}
+	if home == "" {
+		return out
+	}
+	var doc map[string]any
+	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &doc); err != nil {
+		return out
+	}
+	take := func(table map[string]any, label string) {
+		if v, ok := table["token_file"].(string); ok {
+			if v = strings.TrimSpace(v); v != "" {
+				if v = kataExpand(v); filepath.IsAbs(v) {
+					out.files = append(out.files, kataFileSource{label + ".token_file", v})
+				}
+			}
+		}
+		if v, ok := table["token_env"].(string); ok {
+			if v = strings.TrimSpace(v); v != "" {
+				out.envs[envname.Key(v, envFolds)] = label + ".token_env"
+			}
+		}
+	}
+	for _, name := range []string{"auth", "agentsview", "mcp"} {
+		if table, ok := doc[name].(map[string]any); ok {
+			take(table, "["+name+"]")
+		}
+	}
+	for _, table := range daemonTables(doc["daemon"]) {
+		take(table, "[[daemon]]")
+		if local, _ := table["local"].(bool); local {
+			if h, ok := table["home"].(string); ok {
+				if h = profileHome(strings.TrimSpace(h)); h != "" {
+					out.homes = append(out.homes, h)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// daemonTables are the entries of a decoded daemon array: a [[daemon]] table array decodes as []map[string]any, an
+// inline `daemon = [{ ... }]` as []any.
+func daemonTables(v any) []map[string]any {
+	switch t := v.(type) {
+	case []map[string]any:
+		return t
+	case []any:
+		var out []map[string]any
+		for _, e := range t {
+			if m, ok := e.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// profileHome is a local profile's home as kata resolves it: a leading ~/ expanded, then it must be absolute; empty
+// when it is not.
+func profileHome(h string) string {
+	if strings.HasPrefix(h, "~/") {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		h = filepath.Join(user, h[2:])
+	}
+	if !filepath.IsAbs(h) {
+		return ""
+	}
+	return filepath.Clean(h)
 }
 
 // homeRest is path without its leading ~/ (or ~\ where that is the separator); ok is false when it has neither.
@@ -757,7 +967,19 @@ func samePath(a, b string) bool {
 	if errA == nil && errB == nil {
 		return os.SameFile(ia, ib)
 	}
-	return opened(a) == opened(b)
+	return sameSpelling(opened(a), opened(b))
+}
+
+// foldsCase says whether the OS's usual file systems ignore case (macOS and Windows). Linux file systems are
+// case-sensitive unless one is mounted otherwise, which cannot be told from the path, so Linux compares exactly.
+var foldsCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// sameSpelling compares two paths of files that are not both on disk, ignoring case where the file system does.
+func sameSpelling(a, b string) bool {
+	if foldsCase {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // opened is path as the OS opens it, links followed as far as it exists (see insidePath for why Unix keeps `..` as
