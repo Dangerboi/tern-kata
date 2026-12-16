@@ -80,6 +80,9 @@ export type Def = {
     mounted: ((cx: any) -> ())?,
 }
 
+-- What the window reads of one host: its Tern machine id, connection state and the panes it lists (a ManagedHost carries these).
+export type HostPanes = { id: number, state: "connecting" | "connected" | "stalled" | "verify" | "reconnecting" | "failed", panes: { number } }
+
 export type Controller = {
     define: (self: Controller, def: Def) -> (),
     start: (self: Controller) -> (),
@@ -94,7 +97,7 @@ export type Controller = {
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?, machine: number?) -> (),
     forget: (self: Controller, pane: number) -> (),
-    prune: (self: Controller, live: { [number]: boolean }) -> (),
+    reconcile: (self: Controller, hosts: { HostPanes }) -> (),
     push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     shown_host: (self: Controller) -> string?,
@@ -385,17 +388,21 @@ function Controller.forget(self: Controller, pane: number)
     if self._own_host == key then self._own_host = nil end
 end
 
--- Forgets every pane the window no longer lists (`live`: the pane ids of its hosts, read in a live call): a host dropped without a
--- close event per pane must leave no machine id behind for a later host to be mistaken for.
-function Controller.prune(self: Controller, live: { [number]: boolean })
+-- Forgets the panes whose recorded machine id the window's host list no longer backs (`hosts`, read in one live call): a host that is
+-- gone, or one that is connected and does not list the pane. A host in any other state lists no panes while it reconnects, so its panes
+-- keep their entries, and a pane recorded without a machine id is never dropped here. The mounts redraw when the shown host changed.
+function Controller.reconcile(self: Controller, hosts: { HostPanes })
+    local by_id: { [number]: HostPanes } = {}
+    for _, host in hosts do by_id[host.id] = host end
     local gone: { number } = {}
-    for pane in self._pane_host do
-        if not live[pane] then table.insert(gone, pane) end
+    for pane, id in self._pane_machine do
+        local host = by_id[id]
+        if host == nil or (host.state == "connected" and table.find(host.panes, pane) == nil) then table.insert(gone, pane) end
     end
-    for pane in self._pane_machine do
-        if not live[pane] and self._pane_host[pane] == nil then table.insert(gone, pane) end
-    end
+    if #gone == 0 then return end
+    local before = shownHost(self)
     for _, pane in gone do self:forget(pane) end
+    if before ~= shownHost(self) then self:refresh() end
 end
 
 -- What a command that is no mount asks focusproject.of: the snapshot of the focused pane's host as last received and the folder the

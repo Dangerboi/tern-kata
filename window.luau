@@ -562,11 +562,16 @@ local function goToAgent(cx: WindowCx, pane: number)
     cx.layout:focus(pane)
 end
 
--- The host of the window's membership list `pane` belongs to; nil when the window cannot tell (no pane, no membership list).
-local function hostOf(cx: WindowCx, pane: number?): ManagedHost?
-    if pane == nil then return nil end
+-- The window's host list; nil when it cannot be read.
+local function listHosts(cx: WindowCx): { ManagedHost }?
     local ok, hosts = pcall(function(): { ManagedHost } return cx.hosts:list() end)
     if not ok then return nil end
+    return hosts
+end
+
+-- The host of the list `pane` belongs to; nil when none lists it (or no pane).
+local function hostOf(hosts: { ManagedHost }, pane: number?): ManagedHost?
+    if pane == nil then return nil end
     for _, host in hosts do
         if table.find(host.panes, pane) ~= nil then return host end
     end
@@ -608,25 +613,22 @@ controller:define(sidebar)
 -- Whether `pane` is on the window machine's own host (the host of its own Tern, as against one a remote tab attaches), and the id
 -- Tern gives the machine it is on; both nil when the window cannot tell.
 local function ownPane(cx: WindowCx, pane: number?): (boolean?, number?)
-    local host = hostOf(cx, pane)
+    local hosts = listHosts(cx)
+    local host = if hosts ~= nil then hostOf(hosts, pane) else nil
     if host == nil then return nil, nil end
     return host.kind == "local", host.id
 end
 
--- Drops what the controller holds of panes no host lists any more (a host disconnected without a close event for each of its panes).
--- A list that names no pane at all says nothing, so nothing is dropped then.
-local function pruneGone(cx: WindowCx)
-    local ok, hosts = pcall(function(): { ManagedHost } return cx.hosts:list() end)
-    if not ok then return end
-    local live: { [number]: boolean } = {}
-    local any = false
-    for _, host in hosts do
-        for _, pane in host.panes do
-            live[pane] = true
-            any = true
-        end
-    end
-    if any then controller:prune(live) end
+local function hostPanes(hosts: { ManagedHost }): { mounts.HostPanes }
+    local out: { mounts.HostPanes } = {}
+    for _, host in hosts do table.insert(out, { id = host.id, state = host.state, panes = host.panes }) end
+    return out
+end
+
+-- Drops what the controller holds of panes their recorded host no longer backs (see Controller.reconcile).
+local function reconcileHosts(cx: WindowCx)
+    local hosts = listHosts(cx)
+    if hosts ~= nil then controller:reconcile(hostPanes(hosts)) end
 end
 
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
@@ -636,8 +638,14 @@ local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
         local info = if target ~= nil then cx.session:pane(target) else nil
         folder = if info ~= nil then info.cwd else nil
     end
-    pruneGone(cx)
-    local own, machine = ownPane(cx, target)
+    local hosts = listHosts(cx)
+    local own: boolean? = nil
+    local machine: number? = nil
+    if hosts ~= nil then
+        controller:reconcile(hostPanes(hosts))
+        local host = hostOf(hosts, target)
+        if host ~= nil then own, machine = host.kind == "local", host.id end
+    end
     controller:focus(if folder ~= "" then folder else nil, target, own, machine)
 end
 
@@ -801,7 +809,7 @@ end)
 tern.on("pane_closed", function(ev, cx)
     waitSince[ev.pane] = nil
     controller:forget(ev.pane)
-    pruneGone(cx)
+    reconcileHosts(cx)
     watchWaiting(cx, ev.pane)
     controller:refresh()
 end)
