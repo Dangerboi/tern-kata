@@ -459,6 +459,17 @@ mount_seeded() { mount_reads "2 running"; }
 wait_for mount_seeded
 reload_filled() { push_state; mount_reads idle; }
 wait_for -i 4 reload_filled
+# An agent chat pane fires no folder change and no finished command, only titles: after a reload, a command that only sets its title
+# (and never finishes) makes the host half send its state, at most once every few seconds for the pane.
+jq '.["state.snapshot"] = {v: 1, worker: {executor: "seeded", pid: 1, running: 2, capacity: 3, inUse: 2, held: [], heldMore: 0}}' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
+mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
+ctl plugins fixtures
+wait_for mount_seeded
+# The loop runs about 18 s, past the host half's first look after the reload; it ends by itself, since an interrupt left the pane busy.
+run_in_shell "i=0; while [ \$i -lt 60 ]; do printf '\\033]0;title %s\\007' \$i; i=\$((i + 1)); sleep 0.3; done"
+wait_for -t 15 mount_reads idle # proves a bound: the loop has not finished (no command_finished) within 15 s
+shell_free() { [[ $(ctl state | jq '.tabs[0].busy') == false ]]; }
+wait_for shell_free
 # A window with no tern.kv copy at all (a remote-style window that has heard no push yet) is filled in by the next host event alone: the
 # copy is taken out, the plugin is loaded again, and the folder changes that follow make the host half send its state (it sends at every
 # folder change). The check is the fill; the host half on this machine may have written a copy again first.

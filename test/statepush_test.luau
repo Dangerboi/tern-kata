@@ -21,10 +21,11 @@ type Fake = {
     kv: { [string]: any },
     kvWrites: number,
     logs: { string },
+    clock: number,
 }
 
 local function fake(): Fake
-    local f: Fake = { sent = {}, kv = {}, kvWrites = 0, logs = {}, push = nil :: any }
+    local f: Fake = { sent = {}, kv = {}, kvWrites = 0, logs = {}, clock = 0, push = nil :: any }
     f.push = statepush.new({
         json = json,
         kv_set = function(key: string, value: any)
@@ -32,6 +33,7 @@ local function fake(): Fake
             f.kvWrites += 1
         end,
         log = function(text: string) table.insert(f.logs, text) end,
+        now = function(): number return f.clock end,
     })
     return f
 end
@@ -212,6 +214,46 @@ test("the url names the host id outside the payload while it is known, and not b
     assert(f.sent[2].url:find("&h=feed%200001&d=", 1, true), f.sent[2].url)
     -- the id is not read out of the payload text
     assert(snapshot.payloadOf(f.sent[2].url) ~= nil)
+end)
+
+test("a title event's context gets the state at once, then at most once per pane every GLANCE_MS, and every change at once", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "chat"))
+    eq(sentTo(f, "chat"), 1)
+    -- An agent's spinner: many titles a second send nothing more.
+    for i = 1, 20 do
+        f.clock += 100
+        f.push:glance(1, cx(f, "chat"))
+    end
+    eq(sentTo(f, "chat"), 1)
+    f.clock += statepush.GLANCE_MS
+    f.push:glance(1, cx(f, "chat"))
+    eq(sentTo(f, "chat"), 2)
+    -- A change goes to the kept context whatever the last glance was.
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "chat"), 3)
+    -- Each pane counts its own sends.
+    f.push:glance(2, cx(f, "other"))
+    eq(sentTo(f, "other"), 1)
+end)
+
+test("a title event before the state is known keeps the context and sends nothing until it is", function()
+    local f = fake()
+    f.push:glance(1, cx(f, "chat"))
+    eq(#f.sent, 0)
+    f.push:section("worker", nil)
+    eq(sentTo(f, "chat"), 1)
+end)
+
+test("a pane that left and comes back by its title is sent the state at once", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "chat"))
+    f.push:drop(1)
+    f.clock += 100
+    f.push:glance(1, cx(f, "chat"))
+    eq(sentTo(f, "chat"), 2)
 end)
 
 harness.finish()

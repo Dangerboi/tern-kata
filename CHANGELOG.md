@@ -4,6 +4,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+#### Tern window
+
+- A window used only for agent chats on the session host gets the host's state within seconds: the Kata sidebar no longer stays at "reading…", nor the worker widget empty, until a terminal pane changes folder or finishes a command.
+  - Agent chats send it as they change their title, at most once every 5 seconds per pane; an idle chat sends nothing until it changes its title.
+
 ## [0.26.0] - 2026-12-16
 
 ### Added
