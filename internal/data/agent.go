@@ -1031,6 +1031,10 @@ func (g *Gateway) stopAgent(ctx context.Context, cmd model.StopAgent) model.Agen
 // PaneTitle is the title that identifies a kata Pane to the window half (window.luau); the Pane writes it at startup.
 const PaneTitle = "tern-kata"
 
+// FallbackTitle is the title tern-kata writes before it hands its Pane to `kata tui`, so the window half (panewatch.luau) tells
+// the fallback, which never draws a tern-kata surface, from a tern-kata that has not drawn yet.
+const FallbackTitle = "kata tui"
+
 // interruptAgent types Escape into the agent's block, through the same tern the Pane closes blocks with: it ends a working omp
 // turn and keeps the block and its conversation. Ctrl-C, which Tern's own agent interrupt sends, leaves an omp turn running.
 func (g *Gateway) interruptAgent(ctx context.Context, cmd model.InterruptAgent) model.AgentInterrupted {
