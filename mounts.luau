@@ -94,6 +94,7 @@ export type Controller = {
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?, machine: number?) -> (),
     forget: (self: Controller, pane: number) -> (),
+    prune: (self: Controller, live: { [number]: boolean }) -> (),
     push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     shown_host: (self: Controller) -> string?,
@@ -274,7 +275,7 @@ end
 
 -- The host whose state the focused pane shows: the host a push named for the pane, else the own host for a pane of the window machine,
 -- else (a window that cannot tell) the one host heard from. nil: no state is known for it. A pane of another machine's host that no push
--- named takes the host a push named for a pane of the same Tern machine (the lowest such pane number, so the choice is stable); the
+-- named takes the host a push named for a pane of the same Tern machine (one with a host id first, then the lowest pane number); the
 -- machines come from the windows' live calls, so a pane that opened after the focus counts.
 local function shownHost(self: Controller): string?
     local pane = self._view.pane
@@ -284,11 +285,21 @@ local function shownHost(self: Controller): string?
     if self._view.own == false then
         local machine = self._view.machine
         if machine == nil then return nil end
+        -- A state keyed by a host id outranks one an id-less push left under `?<pane>`; then the lowest pane number, so the choice is stable.
         local best: number? = nil
+        local bestKey: string? = nil
         for mate, id in self._pane_machine do
-            if id == machine and self._pane_host[mate] ~= nil and (best == nil or mate < best) then best = mate end
+            local key = self._pane_host[mate]
+            if id == machine and key ~= nil then
+                local better = best == nil
+                if not better and bestKey ~= nil then
+                    local fresh, bestFresh = not idless(key), not idless(bestKey)
+                    better = if fresh ~= bestFresh then fresh else mate < (best :: number)
+                end
+                if better then best, bestKey = mate, key end
+            end
         end
-        return if best ~= nil then self._pane_host[best] else nil
+        return bestKey
     end
     if self._view.own == nil then
         local only: string? = nil
@@ -372,6 +383,19 @@ function Controller.forget(self: Controller, pane: number)
     local key = paneKey(pane)
     self._states[key], self._raws[key] = nil, nil
     if self._own_host == key then self._own_host = nil end
+end
+
+-- Forgets every pane the window no longer lists (`live`: the pane ids of its hosts, read in a live call): a host dropped without a
+-- close event per pane must leave no machine id behind for a later host to be mistaken for.
+function Controller.prune(self: Controller, live: { [number]: boolean })
+    local gone: { number } = {}
+    for pane in self._pane_host do
+        if not live[pane] then table.insert(gone, pane) end
+    end
+    for pane in self._pane_machine do
+        if not live[pane] and self._pane_host[pane] == nil then table.insert(gone, pane) end
+    end
+    for _, pane in gone do self:forget(pane) end
 end
 
 -- What a command that is no mount asks focusproject.of: the snapshot of the focused pane's host as last received and the folder the
