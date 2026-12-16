@@ -2,22 +2,20 @@
 
 package worker
 
-import "os"
+import (
+	"os"
+	"syscall"
+)
 
 // openSecretFile opens a secret file for reading and returns the handle with its Stat. Windows has no FIFO in the
-// filesystem namespace, so a plain open cannot block. Unless followLinks, a link is refused by an Lstat before the
-// open; a link swapped in between those two calls is a race Windows cannot close here (no O_NOFOLLOW).
+// filesystem namespace, so an open cannot block. Unless followLinks, the open uses FILE_FLAG_OPEN_REPARSE_POINT so a
+// link is opened itself, not its target, and the Stat check below refuses it: one open, no race.
 func openSecretFile(path string, followLinks bool) (*os.File, os.FileInfo, error) {
+	flags := os.O_RDONLY
 	if !followLinks {
-		li, err := os.Lstat(path)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !li.Mode().IsRegular() {
-			return nil, nil, errNotRegular
-		}
+		flags |= syscall.FILE_FLAG_OPEN_REPARSE_POINT
 	}
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, flags, 0)
 	if err != nil {
 		return nil, nil, err
 	}

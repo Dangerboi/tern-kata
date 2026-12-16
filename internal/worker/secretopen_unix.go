@@ -18,7 +18,8 @@ func openSecretFile(path string, followLinks bool) (*os.File, os.FileInfo, error
 	}
 	f, err := os.OpenFile(path, flags, 0)
 	if err != nil {
-		if !followLinks && errors.Is(err, syscall.ELOOP) {
+		// ELOOP: a leaf link under O_NOFOLLOW. ENXIO/EOPNOTSUPP: a socket or other special file.
+		if (!followLinks && errors.Is(err, syscall.ELOOP)) || errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EOPNOTSUPP) {
 			return nil, nil, errNotRegular
 		}
 		return nil, nil, err

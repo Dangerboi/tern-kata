@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,47 @@ func TestSecretOverTheCapIsRefusedOnBothPaths(t *testing.T) {
 	for name, read := range map[string]func(string) (string, error){"readSecret": cfg.readSecret, "readSecretRaw": cfg.readSecretRaw} {
 		if _, err := read("tok"); err == nil || !strings.Contains(err.Error(), "larger than") {
 			t.Errorf("%s = %v, want a size refusal", name, err)
+		}
+	}
+}
+
+func TestOpenedSecretIdenticalToAuthTokenIsRefused(t *testing.T) {
+	home := kataHomeWith(t, "")
+	token := filepath.Join(home, "auth-token")
+	writeFile(t, token, "kata-token")
+	linked := filepath.Join(t.TempDir(), "tok")
+	if err := os.Link(token, linked); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	src := SecretSource{File: linked}
+	f, info, err := openSecretFile(linked, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if why := openedAlias(src, info, []string{filepath.Join(home, "auth-token")}); why == "" {
+		t.Error("an opened file identical to auth-token was accepted")
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	writeFile(t, other, "x")
+	oi, _ := os.Stat(other)
+	if why := openedAlias(src, oi, []string{token}); why != "" {
+		t.Errorf("an unrelated file was refused: %s", why)
+	}
+}
+
+func TestSecretSocketIsNotARegularFile(t *testing.T) {
+	kataHomeWith(t, "")
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	defer l.Close()
+	cfg := Config{Secrets: map[string]SecretSource{"tok": {File: sock}}}
+	for name, read := range map[string]func(string) (string, error){"readSecret": cfg.readSecret, "readSecretRaw": cfg.readSecretRaw} {
+		if _, err := read("tok"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("%s = %v, want not-a-regular-file", name, err)
 		}
 	}
 }
