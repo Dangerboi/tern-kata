@@ -296,7 +296,9 @@ ctl key Escape
 wait_for card_closed
 # Held runs as the worker's status would list them: the host half asks for it at its next poll (every 10 s) and pushes what it made of
 # it, so the card has a row for each, with the Issue ref chip, the title, the job and age, and the whole reason in words, and the
-# widget reads held in the warning tone.
+# widget reads held in the warning tone. The push reaches the window through the contexts of the host's last events, and a host half
+# that loaded again since (seen once: a second `worker supervised` answer naming this run's worker) keeps none until the next event,
+# so the wait sends a folder change at each try, as the reload steps below do.
 held_at=$(date -u -d "@$(( $(date +%s) - 7300 ))" +%Y-%m-%dT%H:%M:%SZ)
 jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Name: "smoke", Capacity: 3, InUse: 1}], Runs: [
   {UID: "01H5MK0000000000000000R001", Job: "review", Issue: "smoke#a1b2", IssueTitle: "Review open pull requests", Held: true, HoldLine: "agent_quota: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent", Resumable: true, Abandonable: false, EndedAt: $at},
@@ -304,7 +306,8 @@ jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Nam
   {UID: "01H5MK0000000000000000R003", Job: "digest", Issue: "smoke#e5f6", IssueTitle: "Send the weekly digest", Held: true, HoldLine: "launch_unproven", Resumable: false, Abandonable: false, EndedAt: $at},
   {UID: "01H5MK0000000000000000R004", Job: "nightly", Issue: "smoke#0a0b", IssueTitle: "Nightly sweep", Held: false, EndedAt: "0001-01-01T00:00:00Z"}]}' >"$worker_status_canned.new"
 mv "$worker_status_canned.new" "$worker_status_canned"
-wait_for -t 60 mount_reads "3 held"
+mount_held_now() { push_state; mount_reads "3 held"; }
+wait_for -t 60 -i 4 mount_held_now
 # Runs newly held at a push are announced; headless Tern counts as in front, so the notice is a warning toast, not a notification.
 expect_toast "3 runs are held"
 ctl a11y focus .wk
