@@ -96,22 +96,29 @@ func TestACauseThatReturnsAfterItWasFixedInWorkerTomlIsReportedAgain(t *testing.
 		}
 	}
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "needs secret", Prompt: "Do it.", Secrets: map[string]string{"STUB_SECRET": "token"}})
-	cycle := func(config string, want int) {
+	reportFiles := func() int {
+		files, _ := filepath.Glob(filepath.Join(h.dirs.Reports(h.proj.UID), "*.json"))
+		return len(files)
+	}
+	// wantFiles is the report files left once the first delivery pass of the cycle has run: ReportsPending is 0
+	// before that pass too, so only the folder shows the worker has dropped (or written) the report.
+	cycle := func(config string, want, wantFiles int) {
 		t.Helper()
 		write(config)
 		r := h.start(worker.Hooks{})
 		h.admitting(r)
 		h.eventually("the reports of the job to number as expected", func() bool {
-			return len(h.jobReports(job)) == want && h.status(r).ReportsPending == 0
+			return len(h.jobReports(job)) == want && reportFiles() == wantFiles && h.status(r).ReportsPending == 0
 		})
 		r.stop()
+		// A report written after the drop but before the stop would only show here.
+		if got := reportFiles(); got != wantFiles {
+			t.Fatalf("%d report files after the worker stopped, want %d", got, wantFiles)
+		}
 	}
-	cycle(unlisted, 1)
+	cycle(unlisted, 1, 1)
 	h.clock.Advance(time.Minute)
-	cycle(listed, 1) // the cause is gone: the delivered report is dropped, nothing new is written
-	if files, _ := filepath.Glob(filepath.Join(h.dirs.Reports(h.proj.UID), "*.json")); len(files) != 0 {
-		t.Fatalf("the report of a cause that is gone stays: %v", files)
-	}
+	cycle(listed, 1, 0) // the cause is gone: the delivered report is dropped, nothing new is written
 	h.clock.Advance(time.Minute)
-	cycle(unlisted, 2) // the cause is back: it reports again
+	cycle(unlisted, 2, 1) // the cause is back: it reports again
 }
