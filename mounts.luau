@@ -82,6 +82,7 @@ export type Controller = {
     receive: (self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?, host: string?) -> (),
     repeated: (self: Controller, host: string?, raw: string, pane: number, own: boolean?) -> boolean,
     enabled: (self: Controller, id: string) -> boolean,
+    wanted: (self: Controller, id: string) -> boolean,
     toggle: (self: Controller, id: string) -> boolean,
     open: (self: Controller, id: string, model: any, fresh: (() -> any)?) -> Shown?,
     close: (self: Controller, id: string) -> (),
@@ -103,7 +104,7 @@ export type Controller = {
     _loaded: boolean,
     _mounted: { [string]: boolean },
     _timers: { [string]: { cancel: (any) -> () } },
-    -- The toggled mounts whose bundle failed in this window, off here until their toggle is used.
+    -- The toggled mounts whose bundle failed in this window, off here until their toggle is used (which turns them off, then on).
     _failed: { [string]: boolean },
     -- The number of each mount's live (or last) instance; a `closed` or an event of an earlier one is ignored.
     _instance: { [string]: number },
@@ -134,6 +135,12 @@ function Controller.enabled(self: Controller, id: string): boolean
     local def = self._by_id[id]
     if def == nil then return false end
     return def.toggle == nil or self._api.kv.get(def.toggle) == true
+end
+
+-- Whether this window shows the mount when it has something to show: on, and its bundle has not failed here. `enabled` is the user's
+-- choice alone, which the toggle flips.
+function Controller.wanted(self: Controller, id: string): boolean
+    return self:enabled(id) and not self._failed[id]
 end
 
 local function stopTimer(self: Controller, id: string)
@@ -170,7 +177,7 @@ end
 local function failed(self: Controller, def: Def, why: string)
     if def.toggle == nil or def.on_demand then return tell(self, def, "", why) end
     self._failed[def.id] = true
-    tell(self, def, ", so it is off in this window until you toggle it", why)
+    tell(self, def, ", so it is off in this window; its toggle turns it off, and again on to try it", why)
 end
 
 local function spec(self: Controller, def: Def, model: any, instance: number): any
@@ -275,7 +282,7 @@ end
 
 local function refreshOne(self: Controller, def: Def)
     local model: any? = nil
-    if self:enabled(def.id) and not self._failed[def.id] and def.model ~= nil then model = def.model(shownState(self), self._api.now(), self._view) end
+    if self:wanted(def.id) and def.model ~= nil then model = def.model(shownState(self), self._api.now(), self._view) end
     if model == nil then return hide(self, def) end
     if show(self, def, model) == nil then return end
     local ms = if def.tick ~= nil then def.tick(shownState(self)) else nil

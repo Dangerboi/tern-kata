@@ -277,13 +277,15 @@ test("a bundle that fails once mounted is off in its window and told; its toggle
     eq(heard[1], "failed")
     local said = toasts(f)
     eq(#said, 1)
-    assert(said[1]:find("the worker widget, so it is off in this window", 1, true) and said[1]:find("boom", 1, true))
+    assert(said[1]:find("the worker widget, so it is off in this window; its toggle turns it off, and again on to try it", 1, true) and said[1]:find("boom", 1, true))
     eq(f.kv["mounts.worker"], true)
+    eq(c:enabled("worker"), true); eq(c:wanted("worker"), false)
     local before = #f.calls
     push(c, snap("two"))
     eq(#f.calls, before)
     eq(c:toggle("worker"), false)
     eq(c:toggle("worker"), true)
+    eq(c:wanted("worker"), true)
     eq(f.live.worker.name, "two")
 end)
 

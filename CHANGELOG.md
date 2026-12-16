@@ -85,7 +85,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Its last row, **Type an Issue reference…**, takes a bare id (of that Project), `project#id` or a kata link.
   - A reference the link rule refuses, or a bare id in a folder with no Project, shows a toast and opens no menu; the toast also says when the folder is still being read or the session host's `tern-kata` is missing or older than the plugin.
 - When Tern refuses to show the worker widget, the Kata sidebar, the Quick-create modal or the Issue actions menu, or one fails once shown, a warning toast names it and the others keep working.
-  - A worker widget or Kata sidebar Tern refuses is turned off, also after a restart, until its toggle turns it on and tries again. One that fails once shown is off in that window only, until its toggle is used there or the window starts again.
+  - A worker widget or Kata sidebar Tern refuses is turned off, also after a restart, until its toggle turns it on and tries again. One that fails once shown is off in that window only; its toggle then turns it off, and again on to try it, or the window tries it when it starts again.
   - The modal and the menu are tried again at their next opening.
 
 ### Changed
