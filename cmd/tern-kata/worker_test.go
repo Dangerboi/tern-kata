@@ -794,3 +794,26 @@ func TestSecondForegroundWorkerPrintsNoBannerAndTheFirstPrintsOne(t *testing.T) 
 		t.Errorf("first worker printed %q; want the serving banner", first.String())
 	}
 }
+
+// Only a worker Tern's host half started is named as running on from an earlier load of the plugin: one started by hand, one that
+// gave no version and one another supervisor started stay "already running".
+func TestHeldLineNamesOnlyTheWorkerTernStartedAsRunningOn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   worker.Identity
+		want string
+	}{
+		{"by hand", worker.Identity{PID: 7, Version: "v0.7.1"}, "started by hand) is already running"},
+		{"no version", worker.Identity{PID: 7, Supervisor: worker.SupervisorTern}, "(it did not say its version) is already running"},
+		{"another supervisor", worker.Identity{PID: 7, Version: "v0.7.1", Supervisor: "systemd"}, "started by systemd) is already running"},
+		{"tern", worker.Identity{PID: 7, Version: "v0.7.1", Supervisor: worker.SupervisorTern}, "started by Tern) runs on from an earlier load of the plugin"},
+	} {
+		got := heldLine(tc.id, "v0.7.1")
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: heldLine = %q, want it to contain %q", tc.name, got, tc.want)
+		}
+		if tc.name != "tern" && strings.Contains(got, "runs on from an earlier load") {
+			t.Errorf("%s: heldLine = %q, must not say it runs on from an earlier load", tc.name, got)
+		}
+	}
+}

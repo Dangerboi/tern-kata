@@ -192,8 +192,8 @@ no_worker_within() {
 }
 # From the first `worker stop` on, the waits for a worker (one slow question or poll under load can stretch one to 20 s or
 # more) must not leave the daemon without a client for 12 s: a client asks it something every 2 s, independent of any wait
-# loop, until the cleanup ends it by PID at the end of the step.
-(while sleep 2; do tern plugin list >/dev/null 2>&1; done) &
+# loop, until the cleanup ends it by PID at the end of the script.
+(while sleep 2; do tern plugin list >/dev/null 2>&1 || true; done) &
 keepalive=$!
 # worker.manual beside worker.toml: stop promises nothing follows, and the host half starts none.
 : >"$config/worker.manual"
@@ -215,7 +215,7 @@ wait_started "" "$one_poll" || { echo "restoring worker.toml did not start a wor
 # host half starts no second worker for worker.lock to refuse and knows the held answer (an older host.luau would log it
 # as an unknown status); it names the running worker once, over two reloads and three looks, and starts a worker within a
 # poll of its end.
-# The reloads are the daemon's first clients, and a daemon with no panes stops about 12 s after its last client leaves,
+# A daemon with no panes stops about 12 s after its last client leaves,
 # taking the host half under test with it, worker or no worker. The stages from here on have stretches with no client of
 # their own (the release cross-builds before the update take that long on a busy machine), so a client asks the daemon
 # something every 2 s until the end (started before the first `worker stop`, see the keepalive above).

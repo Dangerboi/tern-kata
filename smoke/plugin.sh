@@ -51,6 +51,10 @@ trap cleanup EXIT
 source "$(dirname "$0")/ctl.sh"
 ctl() { ctl_call "$@"; }
 trace_failures
+# settle <file> <jq args...>: waits until `ctl state` (saved to <file>) satisfies the jq -e program, so a read made while a Pane
+# or tab is still being made does not fail the step; a state that never settles prints the last one.
+state_settles() { local out=$1; shift; ctl state >"$out" && jq -e "$@" "$out" >/dev/null; }
+settle() { local out=$1; wait_for state_settles "$@" || die "state never settled (${*:2}); last state: $(cat "$out")"; }
 panes_are() { [[ $(ctl state | jq -r '.tabs[0].panes') == "$1" ]]; }
 # One `ready` call (at most Tern's 20 s), so wait_for's deadline bounds the whole wait.
 panes_ready() { tern ctl --control "$tmp/control.sock" ready >/dev/null && panes_are "$1"; }
@@ -211,8 +215,7 @@ ctl plugins fixtures
 printf 'palette "Open tern-kata"\nkey Enter\n' >"$tmp/palette.ctl"
 ctl --file "$tmp/palette.ctl"
 ctl plugins expect smoke
-ctl state >"$tmp/palette-state.json"
-jq -e --arg cwd "$tmp/workspace" '.tabs[0].panes == 2 and .focused.cwd == $cwd' "$tmp/palette-state.json" >/dev/null
+settle "$tmp/palette-state.json" --arg cwd "$tmp/workspace" '.tabs[0].panes == 2 and .focused.cwd == $cwd'
 palette_pane=$(jq -r '.focused.id' "$tmp/palette-state.json")
 # A normal quit of a Pane (status 0) is never an install failure: Tern closes the Pane and the plugin toasts only on a failing exit.
 ctl focus left
@@ -225,8 +228,7 @@ sleep 1 # proves a bound: no toast within 1 s of the quit
 expect_no_kata_toast
 ctl key F9
 ctl plugins expect smoke
-ctl state >"$tmp/key-state.json"
-jq -e --arg cwd "$tmp/workspace" --argjson previous "$palette_pane" '.tabs[0].panes == 2 and .focused.cwd == $cwd and .focused.id != $previous' "$tmp/key-state.json" >/dev/null
+settle "$tmp/key-state.json" --arg cwd "$tmp/workspace" --argjson previous "$palette_pane" '.tabs[0].panes == 2 and .focused.cwd == $cwd and .focused.id != $previous'
 ctl key q
 expect_panes 1
 # A quit soon after the start is a clean exit too, not a startup failure.
@@ -656,34 +658,29 @@ click_issue_link() {
 }
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
-ctl state >"$tmp/link-open.json"
+settle "$tmp/link-open.json" '.tabs[0].panes == 2'
 kata_pane=$(jq -r '.focused.id' "$tmp/link-open.json")
-jq -e '.tabs[0].panes == 2' "$tmp/link-open.json" >/dev/null
 ctl focus left
 click_issue_link "https://kata.invalid/smoke/$second"
 ctl plugins expect '"Plugin second body"'
-ctl state >"$tmp/link-focus.json"
-jq -e --argjson id "$kata_pane" '.tabs[0].panes == 2 and .focused.id == $id' "$tmp/link-focus.json" >/dev/null
+settle "$tmp/link-focus.json" --argjson id "$kata_pane" '.tabs[0].panes == 2 and .focused.id == $id'
 # A link in a tab with no kata Pane opens one in that tab, leaving the other tab's kata Pane alone; a second link reuses it.
 ctl tab new
 ctl ready
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
-ctl state >"$tmp/link-tab.json"
+settle "$tmp/link-tab.json" --argjson id "$kata_pane" '.tabs[1].active and .tabs[0].panes == 2 and .tabs[1].panes == 2 and .focused.id != $id'
 tab_kata_pane=$(jq -r '.focused.id' "$tmp/link-tab.json")
-jq -e --argjson id "$kata_pane" '.tabs[1].active and .tabs[0].panes == 2 and .tabs[1].panes == 2 and .focused.id != $id' "$tmp/link-tab.json" >/dev/null
 ctl focus left
 click_issue_link "https://kata.invalid/smoke/$second"
 ctl plugins expect '"Plugin second body"'
-ctl state >"$tmp/link-tab-focus.json"
-jq -e --argjson id "$tab_kata_pane" '.tabs[1].active and .tabs[0].panes == 2 and .tabs[1].panes == 2 and .focused.id == $id' "$tmp/link-tab-focus.json" >/dev/null
+settle "$tmp/link-tab-focus.json" --argjson id "$tab_kata_pane" '.tabs[1].active and .tabs[0].panes == 2 and .tabs[1].panes == 2 and .focused.id == $id'
 ctl key q
 second_tab_has_one_pane() { [[ $(ctl state | jq '.tabs[1].panes') == 1 ]]; }
 wait_for second_tab_has_one_pane
 ctl tab close
 ctl ready
-ctl state >"$tmp/link-tab-back.json"
-jq -e --argjson id "$kata_pane" '(.tabs | length) == 1 and .focused.id == $id' "$tmp/link-tab-back.json" >/dev/null
+settle "$tmp/link-tab-back.json" --argjson id "$kata_pane" '(.tabs | length) == 1 and .focused.id == $id'
 ctl key q
 expect_panes 1
 # Shell syntax in a reference is passed to kata as data: the odd Project's Issue opens in a new kata Pane.
@@ -1017,9 +1014,8 @@ ctl tab 2
 wait_for remote_tab_focused
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
-ctl state >"$tmp/remote-open.json"
+settle "$tmp/remote-open.json" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2'
 remote_kata=$(jq -r '.focused.id' "$tmp/remote-open.json")
-jq -e '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2' "$tmp/remote-open.json" >/dev/null
 [[ $remote_kata != "$remote_pane" ]]
 # Its tab face carries the kata mark: the face's own id is the one `ctl state` shows, though Lua got it packed, and the mark
 # replaces the face's terminal icon, so the icon is no longer there.
@@ -1030,9 +1026,7 @@ wait_for face_marked
 ctl focus left
 click_issue_link "https://kata.invalid/smoke/$second"
 ctl plugins expect '"Plugin second body"'
-ctl state >"$tmp/remote-focus.json"
-jq -e '.tabs[1].panes == 2' "$tmp/remote-focus.json" >/dev/null
-[[ $(jq -r '.focused.id' "$tmp/remote-focus.json") == "$remote_kata" ]]
+settle "$tmp/remote-focus.json" --arg id "$remote_kata" '.tabs[1].panes == 2 and (.focused.id | tostring) == $id'
 ctl key q
 wait_for second_tab_has_one_pane
 # In tab mode, F9 from the remote host's Pane opens the kata tab on that host, as the split does, while a link still opens
@@ -1041,20 +1035,19 @@ ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a new tab."
 ctl key F9
 ctl plugins expect smoke
-ctl state >"$tmp/remote-tab.json"
-jq -e '(.tabs | length) == 3 and .tabs[2].active and .tabs[2].panes == 1 and .focused.id >= (1 * pow(2; 44))' "$tmp/remote-tab.json" >/dev/null
+settle "$tmp/remote-tab.json" '(.tabs | length) == 3 and .tabs[2].active and .tabs[2].panes == 1 and .focused.id >= (1 * pow(2; 44))'
 ctl key q
 two_tabs() { [[ $(ctl state | jq '.tabs | length') == 2 ]]; }
 wait_for two_tabs
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
-ctl state | jq -e '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2' >/dev/null
+settle "$tmp/remote-tab-link.json" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2'
 ctl key q
 wait_for second_tab_has_one_pane
 ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
 ctl remote disconnect loop
-ctl state | jq -e '(.tabs | length) == 1 and .tabs[0].active' >/dev/null
+settle "$tmp/remote-gone.json" '(.tabs | length) == 1 and .tabs[0].active'
 # A `W` agent's tab lands right of the tab of the Pane that started it; no other tab moves. Tabs are named by their first
 # Pane's program, so the order is read from the program names: a shell tab is `zsh`/`bash`/..., a launched one is `sleep`.
 tab_order() { ctl state | jq -r '[.tabs[] | if .panes == 1 and (.title | test("sleep")) then "agent" else "shell" end] | join(",")'; }
@@ -1195,7 +1188,7 @@ sleep 30 # proves a bound: the Pane stays unmade for kata for the pump's whole w
 ctl click "$x" "$y" cmd
 ctl plugins expect '"Plugin first body"'
 wait_for panes_are 3
-ctl state | jq -e --argjson id "$quit_shell" '.focused.id != $id' >/dev/null
+settle "$tmp/quit-shell.json" --argjson id "$quit_shell" '.focused.id != $id'
 expect_no_toast "Cannot send the action to tern-kata"
 expect_no_toast "Cannot send the click"
 ctl key q
@@ -1313,7 +1306,7 @@ printf 'palette "Update tern-kata"\nkey Enter\n' >"$tmp/update.ctl"
 ctl --file "$tmp/update.ctl"
 wait_for test -s "$tmp/update-args.txt"
 [[ $(cat "$tmp/update-args.txt") == "update --pause" ]]
-ctl state | jq -e '.tabs[0].panes == 2' >/dev/null
+settle "$tmp/update-state.json" '.tabs[0].panes == 2'
 ctl expect Press
 # The local update finishes first, so the checks below exercise the watcher with a local session host.
 ctl key Enter
@@ -1394,7 +1387,7 @@ printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit
 chmod +x "$tmp/bin/curl"
 # A window plugin already at the release's version is left alone: no plugin step, and the toast says it is up to date.
 wait_for no_toast_up
-own_version=$(plugin_version "$repo/plugin.toml")
+own_version=$(plugin_version "$tmp/plugin/plugin.toml")
 printf '%s\n' "$own_version" >"$tmp/dist/version.txt"
 rm -f "$tmp/plugin-step.log" "$tmp/update-args.txt"
 ctl --file "$tmp/update.ctl"
