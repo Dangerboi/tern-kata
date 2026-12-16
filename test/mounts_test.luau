@@ -386,7 +386,7 @@ test("a mount's mounted hook runs once after each new instance, not on updates n
     local d = widget()
     d.mounted = function() ran += 1 end
     c:define(d)
-    -- Another window turned the choice on: this window shows it at its next push, and reads then.
+    -- Another window turned the choice on: this window shows it at its next push that changes what it shows, and reads then.
     f.kv["mounts.worker"] = true
     push(c, snap("one"))
     push(c, snap("two"))
@@ -398,6 +398,14 @@ test("a mount's mounted hook runs once after each new instance, not on updates n
     push(c, snap("three"))
     push(c, snap(nil))
     for _, run in f.later do run({}) end
+    eq(ran, 1)
+    -- Tern removed the next instance itself before the hook ran.
+    f.later = {}
+    push(c, snap("four"))
+    f.specs.worker.closed("dismissed", nil, {})
+    f.live.worker = nil
+    eq(#f.later, 1)
+    f.later[1]({})
     eq(ran, 1)
 end)
 

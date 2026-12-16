@@ -5,8 +5,8 @@
 -- folder. `open` is how a row or the foot reaches the kata Pane: window.luau gives it `openKata`; `create` opens the quick-create
 -- modal for the folder the sidebar shows. The Waiting on you section (waitingmodel.luau) is the window's own: `watch` says what the
 -- window sees of its agents, `go` goes to one as Go to waiting agent does, and the model is built again every minute while an agent
--- waits, for the ages. `seen` reads what the waiting agents ask, once the panel is mounted in this window: the window reads it only
--- while the panel shows, and the panel can come from a toggle in another window or a reload.
+-- waits, for the ages. `seen` runs once the panel is mounted in this window, to read what the waiting agents ask: the window reads it
+-- only while the sidebar is on here, and the panel can come from a toggle in another window or a reload.
 
 local focusproject = require("./focusproject")
 local mounts = require("./mounts")

@@ -217,7 +217,7 @@ local function show(self: Controller, def: Def, model: any, fresh: (() -> any)?)
         local mounted = def.mounted
         if mounted ~= nil then
             self._api.later(function(cx: any)
-                if cx ~= nil and self._instance[def.id] == instance then mounted(cx) end
+                if cx ~= nil and self._mounted[def.id] and self._instance[def.id] == instance then mounted(cx) end
             end)
         end
         return "mounted"

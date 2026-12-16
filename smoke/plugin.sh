@@ -571,9 +571,18 @@ ctl tabs vertical
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar lists the ready Issues"
 sb_reads .sw-ref "" || die "the Waiting on you section showed with no agent waiting: $(sb_text .sw-ref)"
+wait_for no_toast_up
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar is off."
+wait_for sb_gone
+# The agent begins to wait while the sidebar is off, so the window reads nothing of it then; turned on, the panel reads what it asks
+# as it mounts, with no agent event to bring it.
 ctl --file "$tmp/wait-start.ctl"
 wait_for wait_tabs 2
 wait_agent_pane=$(ctl state | jq -r '.focused.id')
+wait_for no_toast_up
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar lists the ready Issues"
 # The host half has named the agent's Issue within a poll; what it asks reads as the stand-in has nothing to say, and it began a moment ago.
 wait_for sb_reads .sw-ref smoke#wait1
 sb_reads .sw-text "Waiting for you" || die "waiting text: $(sb_text .sw-text)"
