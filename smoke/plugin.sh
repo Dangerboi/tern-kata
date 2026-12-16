@@ -125,6 +125,15 @@ tern.command({id = "start-waiting", title = "Start waiting agent", run = functio
         command = "sh -c 'printf \"\\033]9;4;4;50\\007\"; sleep 600' # @" .. waitPrompt(),
     })
 end})
+tern.command({id = "waiting-state", title = "Say whether the agent waits", run = function(cx)
+    for _, agent in cx.agents:list() do
+        if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) and agent.state == "waiting_input" then
+            cx:toast("info", "Stand-in agent waiting")
+            return
+        end
+    end
+    cx:toast("info", "Stand-in agent not waiting")
+end})
 tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(cx)
     for _, agent in cx.agents:list() do
         if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) then cx.agents:stop(agent.pane) end
@@ -580,6 +589,10 @@ wait_for sb_gone
 ctl --file "$tmp/wait-start.ctl"
 wait_for wait_tabs 2
 wait_agent_pane=$(ctl state | jq -r '.focused.id')
+# The window has seen the agent wait (its agent_state came) before the sidebar comes on, so only the mount can bring the row.
+printf 'palette "Say whether the agent waits"\nkey Enter\n' >"$tmp/wait-state.ctl"
+agent_seen_waiting() { wait_for no_toast_up; ctl --file "$tmp/wait-state.ctl"; ctl ready; tree_has "Stand-in agent waiting"; }
+wait_for agent_seen_waiting
 wait_for no_toast_up
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar lists the ready Issues"

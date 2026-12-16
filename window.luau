@@ -521,7 +521,8 @@ local GO_WAITING_ID = "go-to-waiting-agent"
 -- (`watchWaiting` takes them again on each event). An agent already waiting at load has no time.
 local waitSince: { [number]: number } = {}
 local waitInputs: { waitingmodel.Input } = {}
--- Whether waitInputs is the last read while the sidebar was wanted; false once a read found it off and emptied it.
+-- Whether waitInputs still holds the agents as they are: true after a read while the sidebar was wanted, false once a read (every agent
+-- event and closed pane makes one) found it off and emptied the list. With no such event since, a read would find the same agents.
 local waitCurrent = false
 
 local function waitingPanes(cx: WindowCx): { number }
@@ -745,8 +746,8 @@ tern.command({
 -- from its transcript (waitingMessage), which only a waiting agent has.
 function watchWaiting(cx: WindowCx, closed: number?)
     -- Only the Kata sidebar draws what an agent asks, and reading it opens a transcript: nothing is read while the sidebar is off. A
-    -- sidebar mounted in this window (its toggle here or in another window, a window start or a reload) reads once then, unless a read
-    -- since it came on is current.
+    -- sidebar mounted in this window (its toggle here or in another window, a window start or a reload) reads once then, unless no
+    -- agent event or closed pane has come since the last read while it was on (waitCurrent).
     if not controller:wanted(sidebar.id) then
         waitInputs = {}
         waitCurrent = false
