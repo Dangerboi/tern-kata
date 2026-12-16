@@ -80,6 +80,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Each row is the agent's Issue ref, how long it has waited and the first line of what it asks; the row leaves when the agent stops waiting.
   - A click, or `Enter` on a focused row, goes to the agent as **Go to waiting agent** does.
   - The wait counts from when the window saw the agent begin to wait, so an agent already waiting when the window loaded reads "—".
+  - A window reads what its agents ask each time the panel is put up there, also when another window turned the sidebar on.
 - Alt with the click that opens a kata link (Ctrl+Alt-click in a terminal, Alt-click in a chat) opens the **Issue actions menu**, headed by the Issue's ref, instead of the Issue: Open in Kata Pane, Comment…, Claim, Close as done…, Copy ref and Copy link. A plain click is unchanged. Claim takes the Issue with no time limit.
 - **Issue actions…** (palette) opens the same menu without a link, for an Issue picked from the ready Issues of the focused folder's Project (the Kata sidebar's list).
   - Its last row, **Type an Issue reference…**, takes a bare id (of that Project), `project#id` or a kata link.

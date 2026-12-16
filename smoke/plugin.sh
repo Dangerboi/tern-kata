@@ -125,6 +125,15 @@ tern.command({id = "start-waiting", title = "Start waiting agent", run = functio
         command = "sh -c 'printf \"\\033]9;4;4;50\\007\"; sleep 600' # @" .. waitPrompt(),
     })
 end})
+tern.command({id = "waiting-state", title = "Say whether the agent waits", run = function(cx)
+    for _, agent in cx.agents:list() do
+        if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) and agent.state == "waiting_input" then
+            cx:toast("info", "Stand-in agent waiting")
+            return
+        end
+    end
+    cx:toast("info", "Stand-in agent not waiting")
+end})
 tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(cx)
     for _, agent in cx.agents:list() do
         if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) then cx.agents:stop(agent.pane) end
@@ -296,7 +305,9 @@ ctl key Escape
 wait_for card_closed
 # Held runs as the worker's status would list them: the host half asks for it at its next poll (every 10 s) and pushes what it made of
 # it, so the card has a row for each, with the Issue ref chip, the title, the job and age, and the whole reason in words, and the
-# widget reads held in the warning tone.
+# widget reads held in the warning tone. The push reaches the window through the contexts of the host's last events, and a host half
+# that loaded again since (seen once: a second `worker supervised` answer naming this run's worker) keeps none until the next event,
+# so the wait sends a folder change at each try, as the reload steps below do.
 held_at=$(date -u -d "@$(( $(date +%s) - 7300 ))" +%Y-%m-%dT%H:%M:%SZ)
 jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Name: "smoke", Capacity: 3, InUse: 1}], Runs: [
   {UID: "01H5MK0000000000000000R001", Job: "review", Issue: "smoke#a1b2", IssueTitle: "Review open pull requests", Held: true, HoldLine: "agent_quota: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent", Resumable: true, Abandonable: false, EndedAt: $at},
@@ -304,7 +315,8 @@ jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Nam
   {UID: "01H5MK0000000000000000R003", Job: "digest", Issue: "smoke#e5f6", IssueTitle: "Send the weekly digest", Held: true, HoldLine: "launch_unproven", Resumable: false, Abandonable: false, EndedAt: $at},
   {UID: "01H5MK0000000000000000R004", Job: "nightly", Issue: "smoke#0a0b", IssueTitle: "Nightly sweep", Held: false, EndedAt: "0001-01-01T00:00:00Z"}]}' >"$worker_status_canned.new"
 mv "$worker_status_canned.new" "$worker_status_canned"
-wait_for -t 60 mount_reads "3 held"
+mount_held_now() { push_state; mount_reads "3 held"; }
+wait_for -t 60 -i 4 mount_held_now
 # Runs newly held at a push are announced; headless Tern counts as in front, so the notice is a warning toast, not a notification.
 expect_toast "3 runs are held"
 ctl a11y focus .wk
@@ -568,13 +580,30 @@ ctl tabs vertical
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar lists the ready Issues"
 sb_reads .sw-ref "" || die "the Waiting on you section showed with no agent waiting: $(sb_text .sw-ref)"
+wait_for no_toast_up
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar is off."
+wait_for sb_gone
+# The agent begins to wait while the sidebar is off, so the window reads nothing of it then; turned on, the panel reads what it asks
+# as it mounts, with no agent event to bring it.
 ctl --file "$tmp/wait-start.ctl"
 wait_for wait_tabs 2
 wait_agent_pane=$(ctl state | jq -r '.focused.id')
+# The window has seen the agent wait (its agent_state came) before the sidebar comes on, so only the mount can bring the row.
+printf 'palette "Say whether the agent waits"\nkey Enter\n' >"$tmp/wait-state.ctl"
+agent_seen_waiting() { wait_for no_toast_up; ctl --file "$tmp/wait-state.ctl"; wait_for -t 5 tree_has "Stand-in agent"; tree_has "Stand-in agent waiting"; }
+wait_for agent_seen_waiting
+# A try whose toast had not come yet left its timeout as the failure reason; the wait passed, so it is not one.
+rm -f "$tmp/failure-reason"
+wait_for no_toast_up
+ctl --file "$tmp/toggle-sidebar.ctl"
+expect_toast "The Kata sidebar lists the ready Issues"
 # The host half has named the agent's Issue within a poll; what it asks reads as the stand-in has nothing to say, and it began a moment ago.
 wait_for sb_reads .sw-ref smoke#wait1
 sb_reads .sw-text "Waiting for you" || die "waiting text: $(sb_text .sw-text)"
-sb_reads .sw-age "<1m" || die "waiting age: $(sb_text .sw-age)"
+# The window saw it begin to wait, so the row has an age (not "—"); how many minutes depends on how long the steps above took.
+age_re='^(<1m|[0-9]+m)$'
+[[ $(sb_text .sw-age) =~ $age_re ]] || die "waiting age: $(sb_text .sw-age)"
 # A click on the row goes to the agent, from the first tab.
 ctl tab 1
 ctl ready
@@ -951,6 +980,10 @@ for _ in 1 2 3 4 5 6; do
 done
 ctl tab 1
 wait_for -i 4 mount_idle_now
+# push_state left this tab's shell in whichever of its two folders the count of tries ends on, and later sections open Panes in its
+# folder: put it back in the bound workspace.
+run_in_shell "cd $tmp/workspace"
+wait_for focused_cwd_is "$tmp/workspace"
 ctl tab 2
 wait_for remote_tab_focused
 mount_not_seed || die "the remote Pane drew the tern.kv copy of a host that is not its own, after this machine's host pushed"

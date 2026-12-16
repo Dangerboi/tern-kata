@@ -5,7 +5,8 @@
 -- folder. `open` is how a row or the foot reaches the kata Pane: window.luau gives it `openKata`; `create` opens the quick-create
 -- modal for the folder the sidebar shows. The Waiting on you section (waitingmodel.luau) is the window's own: `watch` says what the
 -- window sees of its agents, `go` goes to one as Go to waiting agent does, and the model is built again every minute while an agent
--- waits, for the ages.
+-- waits, for the ages. `seen` runs once the panel is mounted in this window, to read what the waiting agents ask: the window reads it
+-- only while the sidebar is on here, and the panel can come from a toggle in another window or a reload.
 
 local focusproject = require("./focusproject")
 local mounts = require("./mounts")
@@ -26,7 +27,8 @@ local function rowsOf(watch: () -> waitingmodel.Watch, state: snapshot.Snapshot,
     return waitingmodel.rows(seen.agents, seen.order, seen.since, state.agents or {}, now)
 end
 
-function M.def(open: (cx: any, act: string?, value: string) -> (), create: (cx: any) -> (), go: (cx: any, pane: number) -> (), watch: () -> waitingmodel.Watch): mounts.Def
+function M.def(open: (cx: any, act: string?, value: string) -> (), create: (cx: any) -> (), go: (cx: any, pane: number) -> (), watch: () -> waitingmodel.Watch,
+    seen: (cx: any) -> ()): mounts.Def
     return {
         id = M.ID,
         title = "the Kata sidebar",
@@ -40,6 +42,7 @@ function M.def(open: (cx: any, act: string?, value: string) -> (), create: (cx: 
         tick = function(state: snapshot.Snapshot): number?
             return if #rowsOf(watch, state, os.time()) > 0 then M.TICK_MS else nil
         end,
+        mounted = seen,
         event = function(ev: any, cx: any)
             if ev.ev == "select-issue" and type(ev.value) == "string" and ev.value ~= "" then
                 open(cx, "select-issue", ev.value)

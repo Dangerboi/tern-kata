@@ -75,6 +75,9 @@ export type Def = {
     -- What the bundle sends, and why Tern removed it by itself ("dismissed", "failed"), as `tern.ui.mount` hears them.
     event: ((ev: any, cx: any) -> ())?,
     closed: ((reason: string, err: string?, cx: any) -> ())?,
+    -- Runs soon after a new instance is mounted (whichever window's act or push showed it), with the window's context, while that
+    -- instance is still the live one: for what the mount reads only while it shows.
+    mounted: ((cx: any) -> ())?,
 }
 
 export type Controller = {
@@ -211,6 +214,12 @@ local function show(self: Controller, def: Def, model: any, fresh: (() -> any)?)
     local ok, err = pcall(function() self._api.mount(def.id, spec(self, def, model, instance)) end)
     if ok then
         self._mounted[def.id] = true
+        local mounted = def.mounted
+        if mounted ~= nil then
+            self._api.later(function(cx: any)
+                if cx ~= nil and self._mounted[def.id] and self._instance[def.id] == instance then mounted(cx) end
+            end)
+        end
         return "mounted"
     end
     refuse(self, def, "Tern refused it: " .. tostring(err))

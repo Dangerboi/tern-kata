@@ -379,6 +379,36 @@ test("an event a dismissed instance sends late is not the live instance's", func
     eq(#heard, 1); eq(heard[1], "new")
 end)
 
+test("a mount's mounted hook runs once after each new instance, not on updates nor for an instance gone before it ran", function()
+    local f = fake()
+    local ran = 0
+    local c = mounts.new(f.api)
+    local d = widget()
+    d.mounted = function() ran += 1 end
+    c:define(d)
+    -- Another window turned the choice on: this window shows it at its next push that changes what it shows, and reads then.
+    f.kv["mounts.worker"] = true
+    push(c, snap("one"))
+    push(c, snap("two"))
+    eq(#f.later, 1)
+    f.later[1]({})
+    f.later = {}
+    eq(ran, 1)
+    push(c, snap(nil))
+    push(c, snap("three"))
+    push(c, snap(nil))
+    for _, run in f.later do run({}) end
+    eq(ran, 1)
+    -- Tern removed the next instance itself before the hook ran.
+    f.later = {}
+    push(c, snap("four"))
+    f.specs.worker.closed("dismissed", nil, {})
+    f.live.worker = nil
+    eq(#f.later, 1)
+    f.later[1]({})
+    eq(ran, 1)
+end)
+
 test("a closed heard after the controller unmounted the instance is not the next instance's", function()
     local f = fake()
     local heard = 0

@@ -579,10 +579,15 @@ local controller = mounts.new({
 })
 local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)
 controller:define(workerMount)
--- The sidebar's ＋ opens the quick-create modal, defined below with the commands.
+-- The sidebar's ＋ opens the quick-create modal, defined below with the commands; what its waiting agents ask is read by watchWaiting,
+-- below, once the panel is mounted in this window.
 local openCreate: (cx: WindowCx) -> ()
+local watchWaiting: (cx: WindowCx, closed: number?) -> ()
 local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end, goToAgent, function(): waitingmodel.Watch
     return { agents = waitInputs, order = waitOrder, since = waitSince }
+end, function(cx: WindowCx)
+    watchWaiting(cx)
+    controller:refresh()
 end)
 controller:define(sidebar)
 
@@ -684,10 +689,8 @@ local quickCreate = createmount.new(controller, mintKey,
     function(cx: WindowCx) openKata(cx, nil, "") end)
 controller:define(quickCreate.def)
 
-local watchWaiting: (cx: WindowCx, closed: number?) -> ()
-
 -- `refuse` is asked when a toggle is turned on and answers a message when the mount cannot show, which then stays off.
-local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?, turned_on: ((cx: WindowCx) -> ())?)
+local function toggleCommand(def: mounts.Def, title: string, on: string, off: string, refuse: ((cx: WindowCx) -> string?)?)
     tern.command({
         id = "toggle-" .. def.id,
         title = title,
@@ -700,10 +703,6 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
                 end
             end
             local now_on = controller:toggle(def.id)
-            if now_on and turned_on ~= nil then
-                turned_on(cx)
-                controller:refresh()
-            end
             cx:toast("info", if now_on then on else off)
         end,
     })
@@ -718,8 +717,7 @@ end
 toggleCommand(sidebar, "Toggle Kata sidebar", "The Kata sidebar lists the ready Issues of the focused folder's Project.", "The Kata sidebar is off.",
     function(cx: WindowCx): string?
         return sidebarmodel.refusal(cx.settings:get("tabs"), tabsAutohide(cx))
-    end,
-    function(cx: WindowCx) watchWaiting(cx) end)
+    end)
 
 -- The folder of the focused pane is what the Kata sidebar follows. A `cwd` event of the focused pane carries the new folder itself.
 tern.on("focus", function(ev: FocusEvent, cx: WindowCx) syncFocus(cx, ev.pane) end)
@@ -743,8 +741,8 @@ tern.command({
 -- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
 -- from its transcript (waitingMessage), which only a waiting agent has.
 function watchWaiting(cx: WindowCx, closed: number?)
-    -- Only the Kata sidebar draws what an agent asks, and reading it opens a transcript: nothing is read while the sidebar is off. Turning
-    -- the sidebar on reads once (its toggle).
+    -- Only the Kata sidebar draws what an agent asks, and reading it opens a transcript: nothing is read while the sidebar is off. A
+    -- sidebar mounted in this window (its toggle here or in another window, a window start or a reload) reads once then.
     if not controller:wanted(sidebar.id) then
         waitInputs = {}
         return
@@ -764,7 +762,6 @@ end
 
 local function startMounts(cx: WindowCx)
     syncFocus(cx)
-    watchWaiting(cx)
     controller:start()
 end
 
