@@ -33,4 +33,7 @@ func TestCredentialAliasFollowsAJunctionToKatasHome(t *testing.T) {
 	if why := credentialAlias(SecretSource{File: filepath.Join(t.TempDir(), "token")}); why != "" {
 		t.Errorf("a file outside kata's home was refused: %q", why)
 	}
+	if !sameCheckout(link, kataHome) {
+		t.Errorf("a folder spelled through a junction is not the same checkout as itself")
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -647,6 +648,10 @@ func (c Config) readSecret(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
+	// Checked again at each read, not only when worker.toml loaded: a folder on the way may have become a link since.
+	if why := credentialAlias(src); why != "" {
+		return "", fmt.Errorf("secret %q: %s", name, why)
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
@@ -688,8 +693,11 @@ func credentialAlias(s SecretSource) string {
 	if err != nil {
 		return ""
 	}
-	if tokenFile := strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")); tokenFile != "" && samePath(path, tokenFile) {
-		return s.File + " is the file KATA_AUTH_TOKEN_FILE names; a secret may not alias kata's credential"
+	if tokenFile := strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")); tokenFile != "" {
+		// kata expands a leading ~ in the variable too.
+		if expanded, err := expandHome(tokenFile); err == nil && samePath(path, expanded) {
+			return s.File + " is the file KATA_AUTH_TOKEN_FILE names; a secret may not alias kata's credential"
+		}
 	}
 	home := os.Getenv("KATA_HOME")
 	if home == "" {
@@ -697,7 +705,14 @@ func credentialAlias(s SecretSource) string {
 			home = filepath.Join(user, ".kata")
 		}
 	}
-	if home != "" && insidePath(home, path) {
+	if home == "" {
+		return ""
+	}
+	inside, err := insidePath(home, path)
+	if err != nil {
+		return s.File + " cannot be resolved (" + err.Error() + "); a secret path that may lead into kata's home is refused"
+	}
+	if inside {
 		return s.File + " is inside kata's home, where its credentials live; a secret may not alias them"
 	}
 	return ""
@@ -723,16 +738,6 @@ func expandHome(path string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, rest), nil
-}
-
-// resolved is path with its symlinks followed where it exists. It is only the spelling fallback for when identity
-// cannot be read.
-func resolved(path string) string {
-	path = filepath.Clean(path)
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
-	}
-	return path
 }
 
 // samePath says whether a and b are one file. Two files that exist are compared by identity, so a link, a junction or
@@ -764,13 +769,14 @@ func opened(path string) string {
 // each existing folder on the way with dir, so links, junctions and mount points cannot hide it. A file that is not
 // written yet is judged by its nearest existing folder.
 //
-// A path that cannot be resolved (a link loop, or `..` after a component that does not exist, which could still become
-// a link) counts as inside: this guards a credential, and no secret file worth reading is spelled that way.
-func insidePath(dir, path string) bool {
+// The error is for a path whose target cannot be known: a link loop, or `..` after a component that does not exist
+// (which could still become a link). Such a path may lead into dir, and it names no file a secret could be read from.
+// Any other failure to resolve (a folder it may not read, a mount that is gone) falls back to comparing spellings, as
+// the secret's read then fails on its own.
+func insidePath(dir, path string) (bool, error) {
 	home, err := os.Stat(dir)
 	if err != nil {
-		rel, err := filepath.Rel(resolved(dir), resolved(path))
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+		return within(opened(dir), opened(path)), nil
 	}
 	if runtime.GOOS == "windows" {
 		// Win32 removes `..` lexically before it opens a path, so cleaning first matches what it opens.
@@ -779,14 +785,33 @@ func insidePath(dir, path string) bool {
 	// On Unix the path goes in as spelled: cleaning would remove `..` before the link in front of it is followed.
 	real, err := pathresolve.EvalSymlinksAllowMissing(path)
 	if err != nil {
-		return true
+		if unresolvable(err) {
+			return false, err
+		}
+		return within(opened(dir), filepath.Clean(path)), nil
 	}
 	for cur := real; ; cur = filepath.Dir(cur) {
 		if info, err := os.Stat(cur); err == nil && os.SameFile(info, home) {
-			return true
+			return true, nil
 		}
 		if filepath.Dir(cur) == cur {
-			return false
+			return false, nil
 		}
 	}
+}
+
+// within says whether path is dir or below it, by spelling.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// unresolvable says whether a resolve failed because the path's target cannot be known (a link loop, or `..` after a
+// missing component, as pathresolve reports them), not because a folder could not be read.
+func unresolvable(err error) bool {
+	if errors.Is(err, syscall.ELOOP) {
+		return true
+	}
+	text := err.Error()
+	return strings.Contains(text, "too many levels") || strings.Contains(text, "parent traversal after a missing component")
 }

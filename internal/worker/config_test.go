@@ -218,6 +218,63 @@ func symlinkOrSkip(t *testing.T, target, link string) {
 	}
 }
 
+// A secret under a folder the worker may not read is no alias: the config loads, and only that secret fails when it is read.
+func TestASecretUnderAnUnreadableFolderIsNotRefusedAsAnAlias(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user may not enter")
+	}
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if why := credentialAlias(SecretSource{File: filepath.Join(locked, "d", "token")}); why != "" {
+		t.Fatalf("a secret under an unreadable folder was refused: %q", why)
+	}
+}
+
+// KATA_AUTH_TOKEN_FILE written with ~, as kata reads it, still names the file.
+func TestASecretAliasingTheTokenFileNamedWithTildeIsRefused(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "~"+string(filepath.Separator)+"tok")
+	if why := credentialAlias(SecretSource{File: filepath.Join(home, "tok")}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Fatalf("the token file named with ~ was accepted: %q", why)
+	}
+}
+
+// A folder that becomes a link into kata's home after worker.toml loaded is caught when the secret is read.
+func TestASecretFolderThatBecomesALinkIntoKatasHomeIsRefusedAtRead(t *testing.T) {
+	kataHome := t.TempDir()
+	t.Setenv("KATA_HOME", kataHome)
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	if err := os.WriteFile(filepath.Join(kataHome, "token"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "s")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Secrets: map[string]SecretSource{"key": {File: filepath.Join(dir, "token")}}}
+	if why := credentialAlias(cfg.Secrets["key"]); why != "" {
+		t.Fatalf("refused before the link existed: %q", why)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, kataHome, dir)
+	if _, err := cfg.readSecret("key"); err == nil || !strings.Contains(err.Error(), "inside kata's home") {
+		t.Fatalf("read through a folder now linked into kata's home: %v", err)
+	}
+}
+
 func TestCredentialAliasFollowsLinksByIdentity(t *testing.T) {
 	kataHome := filepath.Join(t.TempDir(), "kata")
 	if err := os.MkdirAll(filepath.Join(kataHome, "sub"), 0o700); err != nil {
