@@ -23,7 +23,7 @@ local FOUND_POLL_MS = 200
 -- `drew`: a look has seen the Pane's own surface live, so the Pane has drawn its screen. `handedOver`: tern-kata titled the Pane
 -- FALLBACK_TITLE, as it does just before it hands the Pane to `kata tui`, the fallback, which never draws a tern-kata surface (a
 -- failing quit of it is kata's, not a failed start).
--- `exitSeen`: a look has already seen the Pane exited failing before either, and gave the title event one more look to arrive.
+-- `exitSeen`: a look has already seen the Pane exited before either, and gave the title event one more look to arrive.
 export type Watch = { since: number, drew: boolean, handedOver: boolean, exitSeen: boolean }
 
 -- A watch that begins at `now` (milliseconds).
