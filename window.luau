@@ -619,16 +619,16 @@ local function ownPane(cx: WindowCx, pane: number?): (boolean?, number?)
     return host.kind == "local", host.id
 end
 
-local function hostPanes(hosts: { ManagedHost }): { mounts.HostPanes }
-    local out: { mounts.HostPanes } = {}
-    for _, host in hosts do table.insert(out, { id = host.id, state = host.state, panes = host.panes }) end
+local function hostIds(hosts: { ManagedHost }): mounts.HostIds
+    local out: mounts.HostIds = {}
+    for _, host in hosts do out[host.id] = true end
     return out
 end
 
 -- Drops what the controller holds of panes Tern's host list no longer has the host of (see Controller.reconcile).
 local function reconcileHosts(cx: WindowCx)
     local hosts = listHosts(cx)
-    if hosts ~= nil then controller:reconcile(hostPanes(hosts)) end
+    if hosts ~= nil then controller:reconcile(hostIds(hosts)) end
 end
 
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
@@ -642,7 +642,7 @@ local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
     local own: boolean? = nil
     local machine: number? = nil
     if hosts ~= nil then
-        controller:reconcile(hostPanes(hosts))
+        controller:reconcile(hostIds(hosts))
         local host = hostOf(hosts, target)
         if host ~= nil then own, machine = host.kind == "local", host.id end
     end

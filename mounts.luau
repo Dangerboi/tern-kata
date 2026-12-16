@@ -80,8 +80,8 @@ export type Def = {
     mounted: ((cx: any) -> ())?,
 }
 
--- What the window reads of one host: its Tern machine id, connection state and the panes it lists (a ManagedHost carries these).
-export type HostPanes = { id: number, state: "connecting" | "connected" | "stalled" | "verify" | "reconnecting" | "failed", panes: { number } }
+-- The Tern machine ids of the hosts the window lists, read in one live call.
+export type HostIds = { [number]: true }
 
 export type Controller = {
     define: (self: Controller, def: Def) -> (),
@@ -97,7 +97,7 @@ export type Controller = {
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?, machine: number?) -> (),
     forget: (self: Controller, pane: number) -> (),
-    reconcile: (self: Controller, hosts: { HostPanes }) -> (),
+    reconcile: (self: Controller, hosts: HostIds) -> (),
     push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
     shown_host: (self: Controller) -> string?,
@@ -391,12 +391,10 @@ end
 -- Forgets the panes whose recorded machine id names no host of Tern's host list (`hosts`, one live read): the host was removed. A host's
 -- `panes` merely omitting a pane proves nothing (a host fills its list again after a reconnect), so it forgets nothing. A pane recorded
 -- without a machine id is never visited. The mounts redraw when the shown host changed.
-function Controller.reconcile(self: Controller, hosts: { HostPanes })
-    local by_id: { [number]: boolean } = {}
-    for _, host in hosts do by_id[host.id] = true end
+function Controller.reconcile(self: Controller, hosts: HostIds)
     local gone: { number } = {}
     for pane, id in self._pane_machine do
-        if not by_id[id] then table.insert(gone, pane) end
+        if not hosts[id] then table.insert(gone, pane) end
     end
     if #gone == 0 then return end
     local before = shownHost(self)

@@ -621,8 +621,10 @@ test("a state keyed by a host id outranks an id-less push of a lower pane on the
     eq(f.live.worker.name, "fresh")
 end)
 
-local function host(id: number, state: "connecting" | "connected" | "stalled" | "verify" | "reconnecting" | "failed", panes: { number }): mounts.HostPanes
-    return { id = id, state = state, panes = panes }
+local function ids(...: number): mounts.HostIds
+    local out: mounts.HostIds = {}
+    for _, id in { ... } do out[id] = true end
+    return out
 end
 
 test("a reconnecting host that lists no panes keeps its panes' state beside a connected local host", function()
@@ -633,9 +635,9 @@ test("a reconnecting host that lists no panes keeps its panes' state beside a co
     push(c, hostSnap("B", "bravo"), "rb", 5, false, 20)
     c:focus("/b", 6, false, 20)
     eq(f.live.worker.name, "bravo")
-    c:reconcile({ host(1, "connected", { 1, 2 }), host(20, "reconnecting", {}) })
+    c:reconcile(ids(1, 20))
     eq(f.live.worker.name, "bravo")
-    c:reconcile({ host(1, "connected", { 1, 2 }), host(20, "stalled", {}) })
+    c:reconcile(ids(1, 20))
     eq(f.live.worker.name, "bravo")
 end)
 
@@ -647,12 +649,12 @@ test("a pane recorded without a machine survives a reconcile that lists it nowhe
     push(c, hostSnap("H", "own"), "rh", 7, true)
     c:focus("/a", 7, true)
     eq(f.live.worker.name, "own")
-    c:reconcile({ host(1, "connected", { 1 }) })
+    c:reconcile(ids(1))
     eq(f.live.worker.name, "own")
     -- an own == nil pane with a push of its own
     push(c, hostSnap("N", "nil"), "rn", 8, nil)
     c:focus("/n", 8, nil)
-    c:reconcile({ host(1, "connected", { 1 }) })
+    c:reconcile(ids(1))
     eq(f.live.worker.name, "nil")
 end)
 
@@ -663,9 +665,9 @@ test("a connected host whose pane list omits a recorded pane keeps that pane's s
     c:toggle("worker")
     push(c, hostSnap("B", "bravo"), "rb", 5, false, 20)
     c:focus("/b", 5, false, 20)
-    c:reconcile({ host(1, "connected", { 1 }), host(20, "connected", {}) })
+    c:reconcile(ids(1, 20))
     eq(f.live.worker.name, "bravo")
-    c:reconcile({ host(1, "connected", { 1 }), host(20, "connected", { 6 }) })
+    c:reconcile(ids(1, 20))
     eq(f.live.worker.name, "bravo")
 end)
 
@@ -677,7 +679,7 @@ test("reconcile forgets the panes of a host absent from the list and leaves othe
     push(c, hostSnap("A", "alpha"), "ra", 1, false, 10)
     push(c, hostSnap("B", "bravo"), "rb", 5, false, 20)
     push(c, hostSnap("C", "charlie"), "rc", 9, false, 30)
-    c:reconcile({ host(20, "connected", { 6 }), host(30, "connected", { 9 }) })
+    c:reconcile(ids(20, 30))
     c:focus("/a", 2, false, 10)
     eq(f.live.worker ~= nil and f.live.worker.name, false)
     c:focus("/b", 5, false, 20)
@@ -705,7 +707,7 @@ test("a reconcile that removes the shown host's source redraws the focused mount
     push(c, hostSnap("A", "alpha"), "ra", 1, false, 10)
     c:focus("/a", 1, false, 10)
     eq(f.live.worker.name, "alpha")
-    c:reconcile({ host(20, "connected", { 2 }) })
+    c:reconcile(ids(20))
     eq(f.live.worker ~= nil and f.live.worker.name, false)
     eq(c:shown_host(), nil)
 end)
