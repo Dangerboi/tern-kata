@@ -625,7 +625,7 @@ local function hostPanes(hosts: { ManagedHost }): { mounts.HostPanes }
     return out
 end
 
--- Drops what the controller holds of panes their recorded host no longer backs (see Controller.reconcile).
+-- Drops what the controller holds of panes Tern's host list shows gone (see Controller.reconcile).
 local function reconcileHosts(cx: WindowCx)
     local hosts = listHosts(cx)
     if hosts ~= nil then controller:reconcile(hostPanes(hosts)) end
