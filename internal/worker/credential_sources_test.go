@@ -393,3 +393,49 @@ func TestCredentialAliasNamesTheProfileConfigThatNamesASource(t *testing.T) {
 		t.Errorf("credentialAlias = %q, want the profile's config named", why)
 	}
 }
+
+func TestSecretSwappedForALinkIsRefusedButStillMasked(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	writeFile(t, real, "super-secret-value\n")
+	if err := os.Chmod(real, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(dir, "tok")
+	symlinkOrSkip(t, real, secret)
+	kataHomeWith(t, "")
+	cfg := Config{Secrets: map[string]SecretSource{"tok": {File: secret}}}
+	if _, err := cfg.readSecret("tok"); err == nil || !strings.Contains(err.Error(), "links are refused") {
+		t.Errorf("readSecret followed a link: %v", err)
+	}
+	w := &Worker{opt: Options{Config: cfg}}
+	got := w.secretValues(&Journal{SecretRefs: map[string]string{"X": "tok"}})
+	if len(got) != 1 || got[0] != "super-secret-value" {
+		t.Errorf("secretValues = %q, want the linked value masked", got)
+	}
+}
+
+func TestOpenedSecretIdenticalToAuthTokenIsRefused(t *testing.T) {
+	home := kataHomeWith(t, "")
+	token := filepath.Join(home, "auth-token")
+	writeFile(t, token, "kata-token")
+	linked := filepath.Join(t.TempDir(), "tok")
+	if err := os.Link(token, linked); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	src := SecretSource{File: linked}
+	f, info, err := openSecretFile(linked, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if why := openedAlias(src, info, []string{filepath.Join(home, "auth-token")}); why == "" {
+		t.Error("an opened file identical to auth-token was accepted")
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	writeFile(t, other, "x")
+	oi, _ := os.Stat(other)
+	if why := openedAlias(src, oi, []string{token}); why != "" {
+		t.Errorf("an unrelated file was refused: %s", why)
+	}
+}
