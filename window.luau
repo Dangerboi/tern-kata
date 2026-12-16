@@ -20,6 +20,7 @@ local focusproject = require("./focusproject")
 local pushread = require("./pushread")
 local panewatch = require("./panewatch")
 local faceid = require("./faceid")
+local heldnotice = require("./heldnotice")
 
 -- The Panes `Update tern-kata` launched: they run the tern-kata program but are not a kata to link or mark.
 -- Kept in `tern.kv` too, because a plugin reload (a local update brings the plugin along) empties this table while the
@@ -533,7 +534,7 @@ end
 local function goToAgent(cx: WindowCx, pane: number)
     local info = cx.session:pane(pane)
     if not info then
-        cx:toast("info", "That agent is gone.")
+        cx:toast("warning", "That agent is gone.")
         return
     end
     if info.parked or not info.tab then
@@ -689,7 +690,7 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
             if refuse ~= nil and not controller:enabled(def.id) then
                 local why = refuse(cx)
                 if why ~= nil then
-                    cx:toast("info", why)
+                    cx:toast("warning", why)
                     return
                 end
             end
@@ -852,6 +853,13 @@ tern.on("title", function(ev, cx)
 end)
 
 tern.on("agent_state", function(ev, cx)
+    -- A kata agent answered without its pane being looked at (a reply or message from the kata Pane, or from its team) goes back to
+    -- work, and Tern keeps its waiting alert until the pane is focused: the plugin clears it, as the wait is over (Tern 0.9.57 and newer).
+    if ev.old == "waiting_input" and ev.new == "working" and ev.pane ~= cx.session:focused() and cx.session.clear_alert ~= nil then
+        for _, agent in cx.agents:list() do
+            if agent.pane == ev.pane and isPromptCommand(agent.command) then cx.session:clear_alert(ev.pane) end
+        end
+    end
     if ev.new == "waiting_input" then
         if ev.old ~= "waiting_input" then
             waitStamp += 1
@@ -1203,10 +1211,44 @@ local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.
         kv = tern.kv,
     }
 end, function() controller:refresh() end)
+-- A run the worker newly holds is announced (heldnotice.luau): a system notification while Tern is in the background (Tern 0.9.57 and
+-- newer), else a warning toast. Each host has its own notification, taken back once that host holds no run (also one posted before
+-- a plugin reload: Tern takes back an id shown or not). A click shows the held runs when the focused pane is on that host (the host
+-- the worker widget shows), and otherwise says so rather than show another host's.
+local heldSeen: heldnotice.Seen = {}
+local function announceHeld(cx: WindowCx, snap: snapshot.Snapshot, key: string)
+    local notice, none = heldnotice.notice(heldSeen, key, snap.worker)
+    local id = heldnotice.ID .. "/" .. key
+    if notice ~= nil then
+        if not (cx.notify ~= nil and cx:notify({title = notice.title, body = notice.body, id = id})) then
+            cx:toast("warning", notice.title, notice.body)
+        end
+    elseif none and cx.remove_notification ~= nil then
+        cx:remove_notification(id)
+    end
+end
+-- Tern before 0.9.57 has no notification_action event, and tern.on raises for an event it does not know.
+pcall(function()
+    tern.on("notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
+        local prefix = heldnotice.ID .. "/"
+        if string.sub(ev.id, 1, #prefix) ~= prefix then return end
+        syncFocus(cx)
+        local shown = controller:shown_host()
+        if shown == nil then
+            cx:toast("warning", "Cannot tell this pane's host yet", "Change folder or run a command in it, then run Show held runs.")
+            return
+        elseif shown ~= string.sub(ev.id, #prefix + 1) then
+            cx:toast("warning", "Those runs are held on another host", "Focus a pane of that host, then run Show held runs.")
+            return
+        end
+        openKata(cx, "show-held-runs", "")
+    end)
+end)
 pushEnv = {
     json = tern.json,
     own = function(cx: any, pane: number): boolean? return ownPane(cx, pane) end,
     migrate = migrateWorkerWidget,
+    received = announceHeld,
 }
 -- The host sends its state at every event of every pane it keeps, so most pushes repeat the text last read for their key: those only
 -- say which host the pane is of (pushread.luau). The controller owns the queue: a closed pane's queued push is dropped by

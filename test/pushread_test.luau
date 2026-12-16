@@ -53,6 +53,7 @@ local function rig(): Rig
         },
         own = function(_cx: any, pane: number): boolean? return r.own[pane] end,
         migrate = function(_cx: any) r.migrations += 1 end,
+        received = function(_cx: any, _snap: snapshot.Snapshot, _key: string) end,
     }
     return r
 end

@@ -58,6 +58,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A click opens its card: each held run with its Issue ref, title, job, how long it has been held and the hold's reason in words, and a footer naming the worker's executor and "N running · X of Y slots".
   - A held run the worker would resume has a **Resume** button, one it would only abandon an **Abandon** button. Both, and **Open Jobs page**, act in the kata Pane, which opens when there is none, and answer with a toast there; **Abandon** reads the worker first and acts only on a run its answer lists as held.
   - `↑` and `↓` move between the runs, `Enter` presses the selected run's button, and `Esc` or a click outside closes the card.
+- A run the worker newly holds is announced in every window: a system notification while Tern is in the background (Tern 0.9.57 or newer), else a warning toast. The notification is taken back once the host holds none; a click shows the held runs when the focused pane is on that host, and otherwise asks you to focus one of its panes.
+- A kata agent that waited for you and goes back to work without its pane being looked at, as after a reply from the Pane, loses its waiting mark on the tab and in Tern's inbox (Tern 0.9.57 or newer).
 - A window that shows panes of several hosts draws the worker widget, the Kata sidebar, the waiting agents and the Issue actions picker from the focused pane's host.
   - The copy of the state in `tern.kv` fills in only the window machine's own host; a pane of another host shows nothing until its host sends its state.
   - The host half sends its state with its host id once its first ask for the id has answered, then at every folder change and every finished command in a pane, so a window reloaded or attached later fills in at its next one. A host that cannot read its id (no binary, a failed ask, a binary from before ids) sends without one.
@@ -91,6 +93,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - **Breaking:** the kata worker widget is now turned on and off with **Toggle worker widget** (palette); Edit widgets… no longer places it, and **Add worker widget** is gone.
   - Once a window has received its first state from a session host on this version, an old `tern-kata/worker` in the `widgets` setting is removed and the widget is turned on in its place; with none there it stays off until you turn it on.
   - **Resume** and **Abandon** on a held run now run in the kata Pane, which opens when there is none, instead of in the background.
+
+#### Tern window
+
+- The worker card, quick-create card, Kata sidebar and Issue actions menu use the colours Tern 0.9.57 introduced: the cards are Tern's glass, and hover, chip and selection tones follow the theme. On Tern 0.9.55 and 0.9.56 they keep the colours they had. The priority-0 dot and the quick-create error now take the theme's red.
+- "That agent is gone." and the Kata sidebar's refusal with top tabs are warning toasts, not info toasts.
 
 #### Issues and Pages
 

@@ -79,6 +79,7 @@ export type Controller = {
     forget: (self: Controller, pane: number) -> (),
     push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
+    shown_host: (self: Controller) -> string?,
     _view: View,
     _api: Api,
     _defs: { Def },
@@ -291,6 +292,12 @@ end
 function Controller.read(self: Controller): (snapshot.Snapshot, View)
     load(self)
     return shownState(self), self._view
+end
+
+-- The key of the host whose state the mounts draw: the focused pane's (see shownHost); nil when none is known.
+function Controller.shown_host(self: Controller): string?
+    load(self)
+    return shownHost(self)
 end
 
 -- A snapshot from the push, the payload text it came as, the pane whose context carried it (so the pane's host is known), whether that

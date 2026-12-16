@@ -29,7 +29,7 @@ const KeyStyle = "code"
 
 // KeyCSS draws a KeyStyle span as Tern draws its keycap: a mono run on the raised surface with a one-pixel ring, from theme
 // variables only.
-const KeyCSS = `.sf-t-` + KeyStyle + ` { padding: 0 0.35em; color: var(--sf-c-key, var(--t2)); background: var(--l1); box-shadow: inset 0 0 0 1px var(--l2), inset 0 -1px 0 var(--l1); }`
+const KeyCSS = `.sf-t-` + KeyStyle + ` { padding: 0 0.35em; color: var(--sf-c-key, var(--t2)); background: var(--fill-2, var(--l1)); box-shadow: inset 0 0 0 1px var(--l2), inset 0 -1px 0 var(--l1); }`
 
 // keySpan is a key drawn as a keycap, named in words (see KeyWords).
 func keySpan(key string) ui.Span { return ui.Span{T: KeyWords(key), S: KeyStyle} }
