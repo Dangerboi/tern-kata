@@ -210,3 +210,165 @@ func TestDoctorReportsACheckoutKeyTheCardCannotSave(t *testing.T) {
 		t.Fatalf("doctor said:\n%s", out)
 	}
 }
+
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+// A secret under a folder the worker may not read is no alias: the config loads, and only that secret fails when it is read.
+func TestASecretUnderAnUnreadableFolderIsNotRefusedAsAnAlias(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user may not enter")
+	}
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if why := credentialAlias(SecretSource{File: filepath.Join(locked, "d", "token")}); why != "" {
+		t.Fatalf("a secret under an unreadable folder was refused: %q", why)
+	}
+}
+
+// A secret path whose target cannot be known, a link loop or `..` after a folder that does not exist, is refused with its own
+// reason; the reason pins the errors pathresolve reports for them.
+func TestASecretPathWhoseTargetCannotBeKnownIsRefused(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	dir := t.TempDir()
+	loop := filepath.Join(dir, "loop")
+	symlinkOrSkip(t, loop, loop)
+	sep := string(filepath.Separator)
+	for name, path := range map[string]string{
+		"a link loop":                         loop + sep + "token",
+		"`..` after a folder that is missing": dir + sep + "missing" + sep + ".." + sep + "token",
+	} {
+		if runtime.GOOS == "windows" && name != "a link loop" {
+			continue // Win32 removes `..` before it opens a path, so the folder's absence does not matter there
+		}
+		if why := credentialAlias(SecretSource{File: path}); !strings.Contains(why, "cannot be resolved") {
+			t.Errorf("%s: credentialAlias(%q) = %q, want it refused as not resolvable", name, path, why)
+		}
+	}
+}
+
+// KATA_AUTH_TOKEN_FILE written with ~, as kata reads it, still names the file.
+func TestASecretAliasingTheTokenFileNamedWithTildeIsRefused(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "~/tok") // kata expands ~/ only, on every OS
+	if why := credentialAlias(SecretSource{File: filepath.Join(home, "tok")}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Fatalf("the token file named with ~ was accepted: %q", why)
+	}
+	// kata keeps `..` after ~ and follows the link before it: ~/l/../tok with l -> elsewhere/sub is elsewhere/tok.
+	elsewhere := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(elsewhere, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(elsewhere, "sub"), filepath.Join(home, "l"))
+	if runtime.GOOS == "windows" {
+		return // Win32 removes `..` first, as kata's own open does there
+	}
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "~/l/../tok")
+	if why := credentialAlias(SecretSource{File: filepath.Join(elsewhere, "tok")}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Fatalf("the token file kata opens through ~/l/.. was accepted: %q", why)
+	}
+}
+
+// A folder that becomes a link into kata's home after worker.toml loaded is caught when the secret is read.
+func TestASecretFolderThatBecomesALinkIntoKatasHomeIsRefusedAtRead(t *testing.T) {
+	kataHome := t.TempDir()
+	t.Setenv("KATA_HOME", kataHome)
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	if err := os.WriteFile(filepath.Join(kataHome, "token"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "s")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Secrets: map[string]SecretSource{"key": {File: filepath.Join(dir, "token")}}}
+	if why := credentialAlias(cfg.Secrets["key"]); why != "" {
+		t.Fatalf("refused before the link existed: %q", why)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, kataHome, dir)
+	if _, err := cfg.readSecret("key"); err == nil || !strings.Contains(err.Error(), "inside kata's home") {
+		t.Fatalf("read through a folder now linked into kata's home: %v", err)
+	}
+}
+
+func TestCredentialAliasFollowsLinksByIdentity(t *testing.T) {
+	kataHome := filepath.Join(t.TempDir(), "kata")
+	if err := os.MkdirAll(filepath.Join(kataHome, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KATA_HOME", kataHome)
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	outside := t.TempDir()
+	linkHome := filepath.Join(outside, "home")
+	linkSub := filepath.Join(outside, "l")
+	symlinkOrSkip(t, kataHome, linkHome)
+	symlinkOrSkip(t, filepath.Join(kataHome, "sub"), linkSub)
+
+	refused := map[string]string{
+		"a file not written yet behind a link to kata's home": filepath.Join(linkHome, "token"),
+	}
+	if runtime.GOOS != "windows" { // Win32 removes `..` before it follows the link, so there the path is outside
+		refused["a file behind a link, reached through .."] = linkSub + string(filepath.Separator) + ".." + string(filepath.Separator) + "token"
+	}
+	for name, path := range refused {
+		if why := credentialAlias(SecretSource{File: path}); !strings.Contains(why, "inside kata's home") {
+			t.Errorf("%s: credentialAlias(%q) = %q, want a refusal", name, path, why)
+		}
+	}
+	if why := credentialAlias(SecretSource{File: filepath.Join(outside, "missing", "token")}); why != "" {
+		t.Errorf("an ordinary missing file was refused: %q", why)
+	}
+
+	token := filepath.Join(outside, "token")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", token)
+	if why := credentialAlias(SecretSource{File: token}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Errorf("the token file not written yet, named as spelled, was accepted: %q", why)
+	}
+	if err := os.WriteFile(token, []byte("t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokenLink := filepath.Join(outside, "token-link")
+	symlinkOrSkip(t, token, tokenLink)
+	t.Setenv("KATA_AUTH_TOKEN_FILE", tokenLink)
+	if why := credentialAlias(SecretSource{File: token}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Errorf("the token file named through a link was accepted: %q", why)
+	}
+	other := filepath.Join(outside, "other")
+	if err := os.WriteFile(other, []byte("o"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if why := credentialAlias(SecretSource{File: other}); why != "" {
+		t.Errorf("another file was refused: %q", why)
+	}
+}
+
+func TestSameCheckoutMatchesALinkSpelling(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	symlinkOrSkip(t, dir, link)
+	if !sameCheckout(dir, link) {
+		t.Errorf("sameCheckout(%q, %q) = false", dir, link)
+	}
+	if sameCheckout(dir, t.TempDir()) {
+		t.Error("two folders matched")
+	}
+}

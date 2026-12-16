@@ -59,8 +59,12 @@ func newServiceEnv(dirs worker.Dirs) (serviceEnv, error) {
 	if err != nil {
 		return serviceEnv{}, err
 	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return serviceEnv{}, err
+	// Only where a service is supported: on Windows the resolve can fail below a junction, and the refusal that says
+	// "Linux/macOS only" must come first.
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		if exe, err = filepath.EvalSymlinks(exe); err != nil {
+			return serviceEnv{}, err
+		}
 	}
 	return serviceEnv{GOOS: runtime.GOOS, Home: home, XDGConfig: os.Getenv("XDG_CONFIG_HOME"), Exe: exe, Path: os.Getenv("PATH"),
 		UID: os.Getuid(), User: os.Getenv("USER"), StateDir: dirs.State, Run: execServiceRunner}, nil
