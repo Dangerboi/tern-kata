@@ -270,6 +270,28 @@ test("more chats than a pool keeps still send each one at most once per GLANCE_M
     eq(sentTo(f, "chat"), chats)
 end)
 
+test("a chat pushed out of its pool when the state changed is sent the new state at its next title", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "one"))
+    for pane = 2, statepush.MAX_KEPT + 1 do f.push:glance(pane, cx(f, "chat")) end
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "one"), 1)
+    f.clock += 100
+    f.push:glance(1, cx(f, "one"))
+    eq(sentTo(f, "one"), 2)
+end)
+
+test("a pane whose title came before its folder change is in one pool only: a change reaches it once", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "p"))
+    f.push:keep(1, cx(f, "p"))
+    local before = sentTo(f, "p")
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "p"), before + 1)
+end)
+
 test("a title of a pane kept by its folder change refreshes its context and keeps the pane's place", function()
     local f = fake()
     f.push:section("worker", worker(1))
