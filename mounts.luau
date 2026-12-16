@@ -14,8 +14,9 @@
 -- A Def's `tick` asks for the model again after that many ms while it is mounted, for what the clock changes (ages).
 -- A mount Tern refuses to make, or whose bundle fails once made, is logged and told in a toast, and the others keep working. Tern's
 -- refusal (`mount` raises) is the same in every window: a toggled mount has its toggle turned off, so it stays off across restarts until
--- the user turns it on again. A bundle's failure may be this window's data only: the mount is off in this window until its toggle is
--- used or the window starts again. An on-demand mount is tried again at its next opening. An instance of a mount is one `tern.ui.mount`:
+-- the user turns it on again. A bundle's failure may be this window's data only: the mount is off in this window, until the window starts
+-- again or its toggle (the shared choice) turns it off in every window and again on to try it. An on-demand mount is tried again at its
+-- next opening. An instance of a mount is one `tern.ui.mount`:
 -- its `closed` and its events are heard only while it is the live instance, so a late one of an instance Tern already dismissed (heard
 -- after the next was mounted) leaves the next alone.
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
@@ -173,11 +174,11 @@ local function refuse(self: Controller, def: Def, why: string)
     tell(self, def, ", so it is off until you turn it on again", why)
 end
 
--- The bundle failed once mounted: a toggled one is off in this window until its toggle is used.
+-- The bundle failed once mounted: a toggled one is off in this window, until its toggle turns it off and again on.
 local function failed(self: Controller, def: Def, why: string)
     if def.toggle == nil or def.on_demand then return tell(self, def, "", why) end
     self._failed[def.id] = true
-    tell(self, def, ", so it is off in this window; its toggle turns it off, and again on to try it", why)
+    tell(self, def, ", so it is off in this window; its toggle turns it off in every window, and again on to try it", why)
 end
 
 local function spec(self: Controller, def: Def, model: any, instance: number): any
