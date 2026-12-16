@@ -18,7 +18,6 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/envname"
-	"go.kenn.io/kit/pathresolve"
 )
 
 // Dirs are the two folders the worker uses: Config holds worker.toml beside filters.toml, State holds the lock, the
@@ -725,11 +724,10 @@ func expandHome(path string) (string, error) {
 	return filepath.Join(home, rest), nil
 }
 
-// resolved is path with its symlinks (and Windows junctions and mount points) followed as far as it exists, so an alias through a
-// link is still seen, also for a file not written yet; both sides of a comparison take the same form.
+// resolved is path with its symlinks followed where it exists, so an alias through a link is still seen.
 func resolved(path string) string {
 	path = filepath.Clean(path)
-	if real, err := pathresolve.EvalSymlinksAllowMissing(path); err == nil {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
 	}
 	return path

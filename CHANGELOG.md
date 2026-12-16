@@ -120,7 +120,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- A `worker.toml` secret file inside kata's home is refused also when the file is not written yet and its path goes through a link (or, on Windows, a junction or mount point) to that home.
 - A cron job change, run or report kata refuses for a missing cron grant says that the daemon owner limits who may make it, followed by kata's hint naming the grant.
 - A job the worker pauses after `pause_after_failures` failed runs in a row stays paused when two reads of the job list overlap; before, the worker could forget the pause and let a requested run through.
 

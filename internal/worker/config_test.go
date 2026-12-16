@@ -51,20 +51,6 @@ func TestWorkerConfigIsStrict(t *testing.T) {
 	}
 }
 
-// A secret file not written yet, reached through a link to kata's home, is still inside it.
-func TestASecretFileNotWrittenYetThroughALinkToKatasHomeIsRefused(t *testing.T) {
-	kataHome := t.TempDir()
-	t.Setenv("KATA_HOME", kataHome)
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(kataHome, link); err != nil {
-		t.Skip("cannot make a symlink here:", err)
-	}
-	body := "executor = \"laptop\"\n[profiles.default]\n[secrets]\nkey = { file = '" + filepath.Join(link, "token") + "' }\n"
-	if _, err := load(t, body); err == nil || !strings.Contains(err.Error(), "kata's home") {
-		t.Fatalf("error %v, want one saying kata's home", err)
-	}
-}
-
 func TestASecretFileOfAnotherUserIsRefused(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("files carry no owner id here")

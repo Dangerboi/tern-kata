@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
-	"go.kenn.io/kit/pathresolve"
 )
 
 // TrustNote is the warning printed and written wherever a config lists a Project.
@@ -99,13 +98,11 @@ func checkoutKey(project, dir string, existing map[string]string) (key string, a
 	}
 }
 
-// sameCheckout compares two spellings of a folder with their links followed (Windows junctions and mount points included); only the
-// answer leaves here, so the `\\?\Volume{…}` form a mount point resolves to is never handed on as a path.
 func sameCheckout(a, b string) bool {
-	if ra, err := pathresolve.EvalSymlinks(a); err == nil {
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
 		a = ra
 	}
-	if rb, err := pathresolve.EvalSymlinks(b); err == nil {
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
 		b = rb
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
