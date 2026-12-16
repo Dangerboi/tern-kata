@@ -277,7 +277,9 @@ local function shownHost(self: Controller): string?
     if named ~= nil then return named end
     if self._view.own == true then return self._own_host end
     if self._view.own == false then
-        for _, mate in self._view.mates or {} do
+        local mates = self._view.mates
+        if mates == nil then return nil end
+        for _, mate in mates do
             local host = self._pane_host[mate]
             if host ~= nil then return host end
         end
