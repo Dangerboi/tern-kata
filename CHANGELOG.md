@@ -113,6 +113,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Files attached under kata v0.27, whose references carry the file's SHA-256, and files reached through another kata server, which name their origin, are listed in the Attachments tab again; the Pane skipped them.
 
+#### Issues and Pages
+
+- On Windows, a folder below a volume mount point or a directory junction opens its Project instead of "Cannot open this Project: resolve workspace …: The system cannot find the path specified".
+  - The worker starts with its state folder below one too, and `tern-kata update` finds its own file there.
+
 #### Jobs and worker
 
 - A cron job change, run or report kata refuses for a missing cron grant says that the daemon owner limits who may make it, followed by kata's hint naming the grant.
@@ -120,7 +125,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Daemons and Federation
 
-- On Windows, a folder below a volume mount point or a directory junction opens its Project instead of "Cannot open this Project: resolve workspace …: The system cannot find the path specified"; the worker, worktrees and `tern-kata update` follow such folders too.
 - Linking Issues of Projects on different kata servers, or with a Project relayed from another server, says why kata refused the link instead of kata's raw error.
 
 #### Tern window
