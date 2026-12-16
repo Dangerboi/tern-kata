@@ -347,3 +347,49 @@ func TestSecretValuesMaskASecretRefusedAfterTheRunStarted(t *testing.T) {
 		t.Errorf("after: secretValues = %q, the value would print in clear", got)
 	}
 }
+
+func TestSecretValuesSkipAFileOverTheCap(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "tok")
+	writeFile(t, secret, strings.Repeat("a", maxSecretFileBytes+1))
+	kataHomeWith(t, "")
+	w := &Worker{opt: Options{Config: Config{Secrets: map[string]SecretSource{"tok": {File: secret}}}}}
+	if got := w.secretValues(&Journal{SecretRefs: map[string]string{"X": "tok"}}); len(got) != 0 {
+		t.Errorf("secretValues read a file over the cap")
+	}
+}
+
+func TestReadSecretRefusesAnEnvSecretKataNowNames(t *testing.T) {
+	t.Setenv("KATA_LATE_ENV", "super-secret-value")
+	home := kataHomeWith(t, "")
+	cfg := Config{Secrets: map[string]SecretSource{"tok": {Env: "KATA_LATE_ENV"}}}
+	if v, err := cfg.readSecret("tok"); err != nil || v == "" {
+		t.Fatalf("before: %q, %v", v, err)
+	}
+	writeFile(t, filepath.Join(home, "config.toml"), "[auth]\ntoken_env = 'KATA_LATE_ENV'\n")
+	if _, err := cfg.readSecret("tok"); err == nil {
+		t.Error("an env secret kata's config now names was read")
+	}
+}
+
+func TestCredentialAliasRefusesTheMCPTokenFileVariable(t *testing.T) {
+	kataHomeWith(t, "")
+	if why := credentialAlias(SecretSource{Env: "KATA_MCP_TOKEN_FILE"}); why == "" {
+		t.Error("env KATA_MCP_TOKEN_FILE was accepted")
+	}
+}
+
+func TestCredentialAliasNamesTheProfileConfigThatNamesASource(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("USERPROFILE", user)
+	profile := filepath.Join(user, "p")
+	if err := os.MkdirAll(profile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(profile, "config.toml"), "[auth]\ntoken_env = 'KATA_PROFILE_ENV'\n")
+	kataHomeWith(t, "[[daemon]]\nlocal = true\nhome = "+lit(profile)+"\n")
+	why := credentialAlias(SecretSource{Env: "KATA_PROFILE_ENV"})
+	if !strings.Contains(why, "config.toml of daemon profile "+profile) {
+		t.Errorf("credentialAlias = %q, want the profile's config named", why)
+	}
+}

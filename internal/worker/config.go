@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -637,14 +638,15 @@ func (c Config) readSecret(name string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("secret %q is not defined in worker.toml", name)
 	}
+	// Checked again at each read, not only when worker.toml loaded: a folder on the way may have become a link since,
+	// and kata's config may have come to name the variable or file.
+	if why := credentialAlias(src); why != "" {
+		return "", fmt.Errorf("secret %q: %s", name, why)
+	}
 	if src.Env == "" {
 		path, err := expandHome(src.File)
 		if err != nil {
 			return "", fmt.Errorf("secret %q: %w", name, err)
-		}
-		// Checked again at each read, not only when worker.toml loaded: a folder on the way may have become a link since.
-		if why := credentialAlias(src); why != "" {
-			return "", fmt.Errorf("secret %q: %s", name, why)
 		}
 		info, err := os.Lstat(path)
 		if err != nil {
@@ -681,12 +683,35 @@ func (c Config) readSecretRaw(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
-	raw, err := os.ReadFile(path)
+	// Only a regular file was ever handed to a job. A FIFO would block this read and a device would never end.
+	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("secret %q: %s is not a regular file", name, path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("secret %q: %w", name, err)
+	}
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return "", fmt.Errorf("secret %q: %s changed while it was opened", name, path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("secret %q: %w", name, err)
+	}
+	if len(raw) > maxSecretFileBytes {
+		return "", fmt.Errorf("secret %q: %s is larger than %d bytes", name, path, maxSecretFileBytes)
+	}
 	return strings.TrimRight(string(raw), "\r\n"), nil
 }
+
+// maxSecretFileBytes caps a secret file's size: the same as MaxPromptBytes, as no credential a prompt could not carry
+// is one a job is handed.
+const maxSecretFileBytes = MaxPromptBytes
 
 func (p Profile) command() string {
 	if p.Command == "" {
@@ -698,14 +723,16 @@ func (p Profile) command() string {
 // credentialAlias says why a secret source is one of kata's own credential sources, empty when it is not. A job could
 // otherwise be handed the token the worker reaches kata with (ADR-0010).
 func credentialAlias(s SecretSource) string {
-	if s.Env != "" && (envname.Equal(s.Env, "KATA_AUTH_TOKEN", envFolds) || envname.Equal(s.Env, "KATA_AUTH_TOKEN_FILE", envFolds)) {
-		return s.Env + " is kata's credential; a secret may not alias it"
+	for _, name := range []string{"KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_MCP_TOKEN_FILE"} {
+		if s.Env != "" && envname.Equal(s.Env, name, envFolds) {
+			return s.Env + " is kata's credential; a secret may not alias it"
+		}
 	}
 	home := kataHome()
 	cfg := readKataSources(home)
 	if s.Env != "" {
 		if key, ok := cfg.envs[envname.Key(s.Env, envFolds)]; ok {
-			return s.Env + " is the variable kata's config.toml names as " + key + "; a secret may not alias kata's credential"
+			return s.Env + " is the variable kata's config names as " + key + "; a secret may not alias kata's credential"
 		}
 		return ""
 	}
@@ -726,7 +753,7 @@ func credentialAlias(s SecretSource) string {
 	// by name are compared, not everything in the home.
 	for _, src := range cfg.files {
 		if samePath(path, src.path) {
-			return s.File + " is the file kata's config.toml names as " + src.key + "; a secret may not alias kata's credential"
+			return s.File + " is the file kata's config names as " + src.key + "; a secret may not alias kata's credential"
 		}
 	}
 	// A local [[daemon]] profile keeps its own home, which kata reads like KATA_HOME.
@@ -793,10 +820,13 @@ func readKataSources(home string) kataSources {
 	out := readKataConfig(home)
 	for _, profile := range out.homes {
 		sub := readKataConfig(profile)
-		out.files = append(out.files, sub.files...)
+		in := " of the config.toml of daemon profile " + profile
+		for _, f := range sub.files {
+			out.files = append(out.files, kataFileSource{f.key + in, f.path})
+		}
 		for name, key := range sub.envs {
 			if _, ok := out.envs[name]; !ok {
-				out.envs[name] = key
+				out.envs[name] = key + in
 			}
 		}
 	}
