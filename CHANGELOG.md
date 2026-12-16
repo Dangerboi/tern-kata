@@ -96,7 +96,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Tern window
 
-- The worker card, quick-create card, Kata sidebar and Issue actions menu use the colours Tern 0.9.57 introduced: the cards are Tern's glass, and hover, chip and selection tones follow the theme. On Tern 0.9.55 and 0.9.56 the cards keep a solid face but rows show no hover tone.
+- The worker card, quick-create card, Kata sidebar and Issue actions menu use the colours Tern 0.9.57 introduced: the cards are Tern's glass, and hover, chip and selection tones follow the theme. On Tern 0.9.55 and 0.9.56 they keep the colours they had.
 - "That agent is gone." and the Kata sidebar's refusal with top tabs are warning toasts, not info toasts.
 
 #### Issues and Pages

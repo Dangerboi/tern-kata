@@ -2,9 +2,11 @@
 
 -- The notice the window posts when the worker holds a run that waits for the user: a system notification while Tern is in the
 -- background (`cx:notify`), else a warning toast. Built here from the worker section of each host's state push as plain data, so
--- `luau test/heldnotice_test.luau` tests the rule; window.luau posts it. A run is announced once, when a push first lists it held.
--- The first push of a host (at window start, or a host newly heard from) only notes the runs it holds: they were held before this
--- window could tell, and the worker widget already shows them.
+-- `luau test/heldnotice_test.luau` tests the rule; window.luau posts it.
+-- A run is announced once in a window's life, the first time a push of its host lists it held: a push read out of order, or a run
+-- that leaves the list (cut from a long one) and comes back, does not announce it again. The first push of a host in this window (at
+-- window start, after a plugin reload, or a host newly heard from) only notes the runs it holds: the worker widget already shows them.
+-- A push with no host id is keyed by its pane, so each pane of such a host would announce the same run: those announce nothing.
 
 local snapshot = require("./snapshot")
 local workerhold = require("./workerhold")
@@ -17,7 +19,7 @@ M.ID = "held-runs"
 
 export type Notice = { title: string, body: string }
 
--- The held runs each host's last push listed, by host key; a host not in the table has not been heard from.
+-- The runs announced or noted for each host, by host key; a host not in the table has not been heard from.
 export type Seen = { [string]: { [string]: boolean } }
 
 local function name(run: snapshot.Held): string
@@ -28,18 +30,23 @@ end
 
 -- What to post for the push of host `key` whose worker section is `worker`, and whether that host holds no run now, so the notification
 -- posted before is taken back. Notes the runs in `seen`. A push with no worker section (no worker runs, or the host half could not
--- read it) changes nothing: the runs it held come back held with the worker, and are not announced again.
+-- read it) changes nothing.
 function M.notice(seen: Seen, key: string, worker: snapshot.Worker?): (Notice?, boolean)
-    if worker == nil then return nil, false end
+    if worker == nil or key == "" or key:sub(1, 1) == "?" then return nil, false end
     local runs = worker.held
-    local before = seen[key]
-    local now: { [string]: boolean } = {}
+    local known = seen[key]
+    local first = known == nil
+    if known == nil then
+        known = {}
+        seen[key] = known
+    end
     local fresh: { snapshot.Held } = {}
     for _, run in runs do
-        now[run.uid] = true
-        if before ~= nil and not before[run.uid] then table.insert(fresh, run) end
+        if not known[run.uid] then
+            known[run.uid] = true
+            if not first then table.insert(fresh, run) end
+        end
     end
-    seen[key] = now
     local none = #runs == 0 and (worker.heldMore or 0) == 0
     if #fresh == 0 then return nil, none end
     if #fresh == 1 then

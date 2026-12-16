@@ -1212,28 +1212,38 @@ local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.
     }
 end, function() controller:refresh() end)
 -- A run the worker newly holds is announced (heldnotice.luau): a system notification while Tern is in the background (Tern 0.9.57 and
--- newer), else a warning toast. Each host has its own notification, taken back once that host holds no run; a click on one shows
--- the held runs.
+-- newer), else a warning toast. Each host has its own notification, taken back once that host holds no run (also one posted before
+-- a plugin reload: Tern takes back an id shown or not). A click focuses a pane of that host outside the hidden session first, so the
+-- held runs it shows are that host's.
 local heldSeen: heldnotice.Seen = {}
-local heldPosted: { [string]: boolean } = {}
 local function announceHeld(cx: WindowCx, snap: snapshot.Snapshot, key: string)
     local notice, none = heldnotice.notice(heldSeen, key, snap.worker)
     local id = heldnotice.ID .. "/" .. key
     if notice ~= nil then
-        if cx.notify ~= nil and cx:notify({title = notice.title, body = notice.body, id = id}) then
-            heldPosted[key] = true
-        else
+        if not (cx.notify ~= nil and cx:notify({title = notice.title, body = notice.body, id = id})) then
             cx:toast("warning", notice.title, notice.body)
         end
-    elseif none and heldPosted[key] then
-        heldPosted[key] = nil
+    elseif none and cx.remove_notification ~= nil then
         cx:remove_notification(id)
     end
 end
 -- Tern before 0.9.57 has no notification_action event, and tern.on raises for an event it does not know.
 pcall(function()
-    tern.on("notification_action", function(ev, cx)
-        if ev.id:sub(1, #heldnotice.ID + 1) == heldnotice.ID .. "/" then openKata(cx, "show-held-runs", "") end
+    tern.on("notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
+        local prefix = heldnotice.ID .. "/"
+        if string.sub(ev.id, 1, #prefix) ~= prefix then return end
+        local key = string.sub(ev.id, #prefix + 1)
+        local focused = cx.session:focused()
+        if focused == nil or controller:host_of(focused) ~= key then
+            local hidden = hiddenTabs(cx, cx.session:tabs())
+            for _, info in cx.session:panes() do
+                if info.tab ~= nil and not hidden[info.tab] and controller:host_of(info.pane) == key then
+                    cx.layout:focus(info.pane)
+                    break
+                end
+            end
+        end
+        openKata(cx, "show-held-runs", "")
     end)
 end)
 pushEnv = {

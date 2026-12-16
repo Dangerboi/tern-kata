@@ -79,6 +79,7 @@ export type Controller = {
     forget: (self: Controller, pane: number) -> (),
     push: (self: Controller, pane: number, url: string) -> (),
     read: (self: Controller) -> (snapshot.Snapshot, View),
+    host_of: (self: Controller, pane: number) -> string?,
     _view: View,
     _api: Api,
     _defs: { Def },
@@ -291,6 +292,11 @@ end
 function Controller.read(self: Controller): (snapshot.Snapshot, View)
     load(self)
     return shownState(self), self._view
+end
+
+-- The key of the host a push named for `pane` (an id, or `?<pane>`); nil when no push has come in that pane.
+function Controller.host_of(self: Controller, pane: number): string?
+    return self._pane_host[pane]
 end
 
 -- A snapshot from the push, the payload text it came as, the pane whose context carried it (so the pane's host is known), whether that

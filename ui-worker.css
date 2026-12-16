@@ -21,7 +21,7 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk[aria-expanded='true'] {
-	background: var(--fill-3);
+	background: var(--fill-3, var(--l1));
 	color: var(--t1);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk[data-tone='warning'] {
@@ -134,7 +134,7 @@
 	border-radius: 8px;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run.sel {
-	background: var(--row-cur);
+	background: var(--row-cur, var(--l1));
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run + .wk-run,
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run + .wk-more {
@@ -154,7 +154,7 @@
 	font-family: var(--mono);
 	font-size: 11.5px;
 	color: var(--t1);
-	background: var(--fill-2);
+	background: var(--fill-2, var(--l1));
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-title {
 	flex: 1 1 auto;
@@ -193,15 +193,15 @@
 	cursor: pointer;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act:hover {
-	background: var(--accent-fill-hover);
+	background: var(--accent-fill-hover, color-mix(in srgb, var(--accent-fill) 85%, #000));
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act.abandon {
 	background: transparent;
-	color: var(--bad-ink);
-	border-color: var(--bad-ring);
+	color: var(--bad-ink, var(--bad));
+	border-color: var(--bad-ring, color-mix(in srgb, var(--bad) 55%, transparent));
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act.abandon:hover {
-	background: var(--bad-tint);
+	background: var(--bad-tint, color-mix(in srgb, var(--bad) 14%, transparent));
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-why {
 	margin: 4px 0 0 2px;
@@ -272,6 +272,6 @@
 	cursor: pointer;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-close:hover {
-	background: var(--fill-3);
+	background: var(--fill-3, var(--l1));
 	color: var(--t1);
 }

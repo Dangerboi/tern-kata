@@ -36,12 +36,18 @@ test("runs held at a host's first push are not announced; a run held later is, o
     eq((heldnotice.notice(seen, "A", worker({ held("a1"), held("a2") }))), nil)
 end)
 
-test("a run settled and held again is announced again", function()
+test("a run that leaves the list and comes back is not announced again, as when an older push is read after a newer one", function()
     local seen: heldnotice.Seen = {}
     heldnotice.notice(seen, "A", worker({}))
     assert((heldnotice.notice(seen, "A", worker({ held("a1") }))) ~= nil)
     heldnotice.notice(seen, "A", worker({}))
-    assert((heldnotice.notice(seen, "A", worker({ held("a1") }))) ~= nil, "held again after it left the list")
+    eq((heldnotice.notice(seen, "A", worker({ held("a1") }))), nil)
+end)
+
+test("a push with no host id, keyed by its pane, announces nothing", function()
+    local seen: heldnotice.Seen = {}
+    heldnotice.notice(seen, "?3", worker({}))
+    eq((heldnotice.notice(seen, "?3", worker({ held("a1") }))), nil)
 end)
 
 test("several runs newly held in one push make one notice naming them", function()
@@ -69,13 +75,13 @@ test("none is said only when the host holds no run, the ones the push left out i
     eq(none, true)
 end)
 
-test("a push with no worker section changes nothing, so runs are not announced again when the worker is back", function()
+test("a push with no worker section changes nothing, and does not count as the host's first", function()
     local seen: heldnotice.Seen = {}
-    heldnotice.notice(seen, "A", worker({ held("a1") }))
     local notice, none = heldnotice.notice(seen, "A", nil)
     eq(notice, nil)
     eq(none, false)
     eq((heldnotice.notice(seen, "A", worker({ held("a1") }))), nil)
+    assert((heldnotice.notice(seen, "A", worker({ held("a1"), held("a2") }))) ~= nil)
 end)
 
 harness.finish()
