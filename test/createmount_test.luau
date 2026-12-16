@@ -23,7 +23,8 @@ local function setup()
     local made = 0
     local tern: Tern = { live = false, refuse = false }
     local controller: any = {
-        open = function(_, id: string, model: quickcreate.Model): string?
+        open = function(_, id: string, model: quickcreate.Model, fresh: (() -> quickcreate.Model)?): string?
+            if not tern.live and fresh ~= nil then model = fresh() end
             table.insert(calls, "open " .. id); table.insert(models, model)
             if tern.refuse then return nil end
             if tern.live then return "updated" end
@@ -140,7 +141,8 @@ test("an opening after Tern dismissed the modal, before its closed came, is a ne
     -- Tern dismissed it; the next show mounts a new instance, whose closed the old one's never reaches.
     tern.live = false
     create.open({ kind = "project", project = "other" })
-    eq(models[#models].project, "other"); eq(models[#models].again, 0)
+    -- The new instance is mounted with the new opening's form, never the dismissed one's.
+    eq(#models, 2); eq(models[2].project, "other"); eq(models[2].again, 0)
     submit(create)
     eq(#sent, 1); eq(sent[1].project, "other"); eq(sent[1].key, "k2")
 end)

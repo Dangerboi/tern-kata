@@ -704,8 +704,6 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
                 turned_on(cx)
                 controller:refresh()
             end
-            -- A mount Tern refused has its own warning toast, which this one would contradict.
-            if now_on and controller:refused(def.id) then return end
             cx:toast("info", if now_on then on else off)
         end,
     })

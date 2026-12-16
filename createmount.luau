@@ -66,22 +66,23 @@ function M.new(
     return {
         def = def,
         open = function(focus: quickcreate.Focus)
-            if isOpen then
-                local again = { project = model.project, message = model.message, error = nil, again = model.again + 1 }
-                local shown = controller:open("create", again)
-                if shown == "updated" then
-                    model = again
-                    return
-                end
-                -- The open one was gone (Tern dismissed it and its `closed` had not come), or Tern refused the mount: this opening is a
-                -- new one, for `focus`.
-                isOpen = false
-                if shown == nil then return end
+            local function begin(): quickcreate.Model
+                isOpen = true
+                keyer = quickcreate.newKeyer(mint)
+                model = quickcreate.of(focus)
+                return model
             end
-            isOpen = true
-            keyer = quickcreate.newKeyer(mint)
-            model = quickcreate.of(focus)
-            if controller:open("create", model) == nil then isOpen = false end
+            local shown
+            if isOpen then
+                -- Focuses the open one; when it was gone (Tern dismissed it and its `closed` had not come), this opening is a new one,
+                -- for `focus`.
+                local again = { project = model.project, message = model.message, error = nil, again = model.again + 1 }
+                shown = controller:open("create", again, begin)
+                if shown == "updated" then model = again end
+            else
+                shown = controller:open("create", begin())
+            end
+            if shown == nil then isOpen = false end
         end,
     }
 end
