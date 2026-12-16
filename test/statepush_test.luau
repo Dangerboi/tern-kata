@@ -282,6 +282,18 @@ test("a chat pushed out of its pool when the state changed is sent the new state
     eq(sentTo(f, "one"), 2)
 end)
 
+test("a chat out of its pool while the state changed and changed back is sent it at its next title", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:glance(1, cx(f, "one"))
+    for pane = 2, statepush.MAX_KEPT + 1 do f.push:glance(pane, cx(f, "chat")) end
+    f.push:section("worker", worker(2))
+    f.push:section("worker", worker(1))
+    f.clock += 100
+    f.push:glance(1, cx(f, "one"))
+    eq(sentTo(f, "one"), 2)
+end)
+
 test("a pane whose title came before its folder change is in one pool only: a change reaches it once", function()
     local f = fake()
     f.push:section("worker", worker(1))

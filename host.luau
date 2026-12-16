@@ -553,7 +553,7 @@ end)
 
 -- The context of each pane's newest host event is what the state push reaches windows by: a pane's folder, the end of a command,
 -- and its title, which is all an agent chat pane sets. An agent's spinner sets the title many times a second, so a `title` handler
--- stores the context and sends at most once per pane every few seconds (statepush.luau `glance`).
+-- stores the context and resends an unchanged state at most once per pane every few seconds (statepush.luau `glance`).
 -- The push only calls `open` on the context, so it is given a table with that one method. The closure keeps Tern's extern context
 -- `cx` itself, until the pane's next event replaces it or the pane exits (`pane_exited` drops it).
 local function pushCx(cx: EffectCx): statepush.Cx

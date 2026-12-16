@@ -53,10 +53,9 @@ export type Push = {
     -- Contexts of folder changes and finished commands, and of titles of panes not in the first.
     _events: Pool,
     _titles: Pool,
-    -- When each pane was last sent the state (ms), and the url it was sent; kept past a pane's eviction, so a pane that comes back
-    -- within GLANCE_MS is not sent the same state again (a state it missed while out is sent), and dropped when the pane exits.
+    -- When each pane was last sent the current state (ms): cleared whenever the state changes, kept past a pane's eviction (so a pane
+    -- that comes back within GLANCE_MS is not sent the same state again), and dropped when the pane exits.
     _sentAt: { [number]: number },
-    _sentUrl: { [number]: string },
     _logged: string?,
 }
 
@@ -65,14 +64,13 @@ Push.__index = Push
 
 function M.new(env: Env): Push
     local self: Push = setmetatable({
-        _env = env, _parts = {}, _known = false, _held = false, _text = "", _url = "", _events = { kept = {}, order = {} }, _titles = { kept = {}, order = {} }, _sentAt = {}, _sentUrl = {}, _logged = nil,
+        _env = env, _parts = {}, _known = false, _held = false, _text = "", _url = "", _events = { kept = {}, order = {} }, _titles = { kept = {}, order = {} }, _sentAt = {}, _logged = nil,
     }, Push) :: any
     return self
 end
 
 local function send(self: Push, pane: number, cx: Cx)
     self._sentAt[pane] = self._env.now()
-    self._sentUrl[pane] = self._url
     local url = self._url
     local ok, err = pcall(function() cx:open(url) end)
     if ok then return end
@@ -94,6 +92,8 @@ local function commit(self: Push)
     self._text = text
     self._url = snapshot.url(text, (cut :: any).host)
     pcall(self._env.kv_set, snapshot.KV_KEY, cut)
+    -- No pane has been sent this state: a pane out of its pool now is sent it at its next title.
+    table.clear(self._sentAt)
     for pane, cx in self._events.kept do send(self, pane, cx) end
     for pane, cx in self._titles.kept do send(self, pane, cx) end
 end
@@ -165,13 +165,12 @@ function Push.glance(self: Push, pane: number, cx: Cx)
     end
     if not self._known then return end
     local at = self._sentAt[pane]
-    if at ~= nil and self._sentUrl[pane] == self._url and self._env.now() - at < M.GLANCE_MS then return end
+    if at ~= nil and self._env.now() - at < M.GLANCE_MS then return end
     send(self, pane, cx)
 end
 
 function Push.drop(self: Push, pane: number)
     self._sentAt[pane] = nil
-    self._sentUrl[pane] = nil
     forget(self._events, pane)
     forget(self._titles, pane)
 end
