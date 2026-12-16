@@ -7,6 +7,9 @@ import (
 	"testing"
 )
 
+// lit is path as a TOML literal string: a Windows path has backslashes a basic string would read as escapes.
+func lit(path string) string { return "'" + path + "'" }
+
 func kataHomeWith(t *testing.T, config string) string {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "kata")
@@ -29,14 +32,14 @@ func TestCredentialAliasRefusesConfigNamedSources(t *testing.T) {
 	config := `
 unknown = [1, 2]
 [auth]
-token_file = "` + file("auth-tok") + `"
+token_file = ` + lit(file("auth-tok")) + `
 token_env = "KATA_CFG_AUTH_ENV"
 [agentsview]
-token_file = "` + file("av-tok") + `"
+token_file = ` + lit(file("av-tok")) + `
 token_env = "KATA_CFG_AV_ENV"
 [[daemon]]
 name = "a"
-token_file = "` + file("daemon-a") + `"
+token_file = ` + lit(file("daemon-a")) + `
 [[daemon]]
 name = "b"
 token = "inline"
@@ -65,23 +68,27 @@ token_file = 3
 		{"unrelated env", SecretSource{Env: "SOMETHING_ELSE"}, ""},
 	}
 	for _, c := range cases {
-		why := credentialAlias(c.src)
-		if c.refuse == "" && why != "" || c.refuse != "" && !strings.Contains(why, c.refuse) {
-			t.Errorf("%s: credentialAlias = %q, want %q", c.name, why, c.refuse)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			why := credentialAlias(c.src)
+			if c.refuse == "" && why != "" || c.refuse != "" && !strings.Contains(why, c.refuse) {
+				t.Errorf("credentialAlias = %q, want %q", why, c.refuse)
+			}
+		})
 	}
 }
 
 func TestCredentialAliasToleratesAMissingOrBrokenConfig(t *testing.T) {
 	for name, config := range map[string]string{"missing": "", "unparsable": "[auth\ntoken_file = "} {
-		kataHomeWith(t, config)
-		secret := filepath.Join(t.TempDir(), "tok")
-		if why := credentialAlias(SecretSource{File: secret}); why != "" {
-			t.Errorf("%s config: file refused: %q", name, why)
-		}
-		if why := credentialAlias(SecretSource{Env: "KATA_CFG_AUTH_ENV"}); why != "" {
-			t.Errorf("%s config: env refused: %q", name, why)
-		}
+		t.Run(name, func(t *testing.T) {
+			kataHomeWith(t, config)
+			secret := filepath.Join(t.TempDir(), "tok")
+			if why := credentialAlias(SecretSource{File: secret}); why != "" {
+				t.Errorf("file refused: %q", why)
+			}
+			if why := credentialAlias(SecretSource{Env: "KATA_CFG_AUTH_ENV"}); why != "" {
+				t.Errorf("env refused: %q", why)
+			}
+		})
 	}
 }
 
@@ -106,7 +113,7 @@ func TestCredentialAliasRefusesHardLinksAndStowTargets(t *testing.T) {
 			if err := os.WriteFile(named, []byte("t"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[auth]\ntoken_file = \""+named+"\"\n"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[auth]\ntoken_file = "+lit(named)+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			link := filepath.Join(outside, "hard-named")
@@ -125,11 +132,13 @@ func TestCredentialAliasRefusesHardLinksAndStowTargets(t *testing.T) {
 		}},
 	}
 	for _, c := range cases {
-		home := kataHomeWith(t, "")
-		secret := c.setup(t, home)
-		if why := credentialAlias(SecretSource{File: secret}); why == "" {
-			t.Errorf("%s: %q was accepted", c.name, secret)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			home := kataHomeWith(t, "")
+			secret := c.setup(t, home)
+			if why := credentialAlias(SecretSource{File: secret}); why == "" {
+				t.Errorf("%q was accepted", secret)
+			}
+		})
 	}
 	home := kataHomeWith(t, "")
 	if err := os.WriteFile(filepath.Join(home, "auth-token"), []byte("t"), 0o600); err != nil {
@@ -160,5 +169,181 @@ func TestCredentialAliasFoldsCaseOnCaseInsensitiveSystems(t *testing.T) {
 		if (why != "") != c.refuse {
 			t.Errorf("foldsCase=%v: credentialAlias = %q", c.folds, why)
 		}
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func withFold(t *testing.T, folds bool) {
+	t.Helper()
+	old := envFolds
+	envFolds = folds
+	t.Cleanup(func() { envFolds = old })
+}
+
+func TestCredentialAliasComparesEnvNamesByTheSystemsRule(t *testing.T) {
+	kataHomeWith(t, "[auth]\ntoken_env = 'Kata_Cfg_Env'\n")
+	for _, c := range []struct {
+		folds  bool
+		env    string
+		refuse bool
+	}{
+		{true, "KATA_CFG_ENV", true},
+		{true, "kata_auth_token", true},
+		{true, "Kata_Auth_Token_File", true},
+		{false, "KATA_CFG_ENV", false},
+		{false, "kata_auth_token", false},
+		{false, "Kata_Cfg_Env", true},
+		{false, "KATA_AUTH_TOKEN", true},
+	} {
+		withFold(t, c.folds)
+		if why := credentialAlias(SecretSource{Env: c.env}); (why != "") != c.refuse {
+			t.Errorf("folds=%v %s: credentialAlias = %q", c.folds, c.env, why)
+		}
+	}
+}
+
+func TestCredentialAliasReadsMCPAndInlineDaemonSources(t *testing.T) {
+	outside := t.TempDir()
+	mcpFile := filepath.Join(outside, "mcp-tok")
+	inlineFile := filepath.Join(outside, "inline-tok")
+	envFile := filepath.Join(outside, "env-tok")
+	for _, f := range []string{mcpFile, inlineFile, envFile} {
+		writeFile(t, f, "t")
+	}
+	kataHomeWith(t, "daemon = [{ name = 'a', token_file = "+lit(inlineFile)+", token_env = 'KATA_CFG_INLINE_ENV' }]\n"+
+		"[mcp]\ntoken_file = "+lit(mcpFile)+"\ntoken_env = 'KATA_CFG_MCP_ENV'\n")
+	t.Setenv("KATA_MCP_TOKEN_FILE", envFile)
+	for _, c := range []struct {
+		name   string
+		src    SecretSource
+		refuse string
+	}{
+		{"mcp token_file", SecretSource{File: mcpFile}, "[mcp].token_file"},
+		{"mcp token_env", SecretSource{Env: "KATA_CFG_MCP_ENV"}, "[mcp].token_env"},
+		{"inline daemon token_file", SecretSource{File: inlineFile}, "[[daemon]].token_file"},
+		{"inline daemon token_env", SecretSource{Env: "KATA_CFG_INLINE_ENV"}, "[[daemon]].token_env"},
+		{"KATA_MCP_TOKEN_FILE", SecretSource{File: envFile}, "KATA_MCP_TOKEN_FILE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if why := credentialAlias(c.src); !strings.Contains(why, c.refuse) {
+				t.Errorf("credentialAlias = %q, want %q", why, c.refuse)
+			}
+		})
+	}
+}
+
+func TestCredentialAliasGuardsALocalDaemonProfileHome(t *testing.T) {
+	outside := t.TempDir()
+	named := filepath.Join(outside, "profile-named")
+	nested := filepath.Join(t.TempDir(), "nested-home")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(nested, "auth-token"), "t")
+	writeFile(t, named, "t")
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("USERPROFILE", user)
+	profile := filepath.Join(user, "profile-home")
+	if err := os.MkdirAll(profile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(profile, "auth-token"), "t")
+	writeFile(t, filepath.Join(profile, "config.toml"), "[auth]\ntoken_file = "+lit(named)+"\ntoken_env = 'KATA_PROFILE_ENV'\n"+
+		"[[daemon]]\nlocal = true\nhome = "+lit(nested)+"\n")
+	// The profile home is written with ~/, as kata expands it.
+	kataHomeWith(t, "[[daemon]]\nname = 'p'\nlocal = true\nhome = '~/profile-home'\n")
+	hard := filepath.Join(outside, "hard-profile-auth")
+	hardOK := os.Link(filepath.Join(profile, "auth-token"), hard) == nil
+	for _, c := range []struct {
+		name   string
+		src    SecretSource
+		refuse bool
+		skip   bool
+	}{
+		{"file inside the profile home", SecretSource{File: filepath.Join(profile, "other")}, true, false},
+		{"hard link to the profile's auth-token", SecretSource{File: hard}, true, !hardOK},
+		{"file the profile's config names", SecretSource{File: named}, true, false},
+		{"variable the profile's config names", SecretSource{Env: "KATA_PROFILE_ENV"}, true, false},
+		{"a home only the profile's config names", SecretSource{File: filepath.Join(nested, "auth-token")}, false, false},
+		{"unrelated", SecretSource{File: filepath.Join(outside, "unrelated")}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.skip {
+				t.Skip("hard links unavailable")
+			}
+			if why := credentialAlias(c.src); (why != "") != c.refuse {
+				t.Errorf("credentialAlias = %q, want refused=%v", why, c.refuse)
+			}
+		})
+	}
+}
+
+func TestCredentialAliasIgnoresARemoteDaemonsHome(t *testing.T) {
+	other := t.TempDir()
+	kataHomeWith(t, "[[daemon]]\nname = 'r'\nhome = "+lit(other)+"\n")
+	if why := credentialAlias(SecretSource{File: filepath.Join(other, "x")}); why != "" {
+		t.Errorf("a non-local entry's home was guarded: %q", why)
+	}
+}
+
+func TestCredentialAliasExpandsATildeInAConfigValue(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("USERPROFILE", user)
+	writeFile(t, filepath.Join(user, "tilde-tok"), "t")
+	kataHomeWith(t, "[auth]\ntoken_file = '~/tilde-tok'\n")
+	if why := credentialAlias(SecretSource{File: filepath.Join(user, "tilde-tok")}); !strings.Contains(why, "[auth].token_file") {
+		t.Errorf("credentialAlias = %q, want the ~/ value refused", why)
+	}
+}
+
+func TestCredentialAliasFoldsCaseOfFilesNotWrittenYet(t *testing.T) {
+	dir := t.TempDir()
+	home := kataHomeWith(t, "[auth]\ntoken_file = "+lit(filepath.Join(dir, "Named-Token"))+"\n")
+	old := foldsCase
+	t.Cleanup(func() { foldsCase = old })
+	for _, c := range []struct {
+		name   string
+		path   string
+		folds  bool
+		refuse bool
+	}{
+		{"config-named file", filepath.Join(dir, "named-token"), true, true},
+		{"config-named file, exact system", filepath.Join(dir, "named-token"), false, false},
+		{"auth-token", filepath.Join(home, "AUTH-TOKEN"), true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			foldsCase = c.folds
+			if why := credentialAlias(SecretSource{File: c.path}); (why != "") != c.refuse {
+				t.Errorf("credentialAlias = %q, want refused=%v", why, c.refuse)
+			}
+		})
+	}
+}
+
+// A secret a run held is masked even when the source has since become one a job may not read.
+func TestSecretValuesMaskASecretRefusedAfterTheRunStarted(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "tok")
+	writeFile(t, secret, "super-secret-value\n")
+	home := kataHomeWith(t, "")
+	w := &Worker{opt: Options{Config: Config{Secrets: map[string]SecretSource{"tok": {File: secret}}}}}
+	j := &Journal{SecretRefs: map[string]string{"MY_TOKEN": "tok"}}
+	if got := w.secretValues(j); len(got) != 1 || got[0] != "super-secret-value" {
+		t.Fatalf("before: secretValues = %q", got)
+	}
+	writeFile(t, filepath.Join(home, "config.toml"), "[auth]\ntoken_file = "+lit(secret)+"\n")
+	if _, err := w.opt.Config.readSecret("tok"); err == nil {
+		t.Fatal("the secret should now be refused as an alias")
+	}
+	got := w.secretValues(j)
+	if len(got) != 1 || maskSecrets("x super-secret-value y", got) != "x *** y" {
+		t.Errorf("after: secretValues = %q, the value would print in clear", got)
 	}
 }

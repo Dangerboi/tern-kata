@@ -9,8 +9,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - A worker secret may no longer alias a credential source named in kata's `config.toml`.
-  - A `file` that is the `token_file` of `[auth]`, `[agentsview]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names, is refused.
+  - A `file` that is the `token_file` of `[auth]`, `[agentsview]`, `[mcp]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names (compared without case on Windows), is refused. So is `KATA_MCP_TOKEN_FILE`.
+  - A local `[[daemon]]` profile's `home` is guarded like `KATA_HOME`: its files and the sources its own `config.toml` names.
   - A hard link to kata's `auth-token` or to such a file, and the target of an `auth-token` that is a link out of kata's home, are refused too.
+  - A secret the worker refuses mid-run is still masked in step summaries.
   - On macOS and Windows a `KATA_AUTH_TOKEN_FILE` that is not written yet matches a secret path spelled in another case.
 
 ## [0.26.1] - 2026-12-16

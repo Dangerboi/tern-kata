@@ -15,12 +15,13 @@ const minMaskedSecret = 8
 const secretMask = "***"
 
 // secretValues are the values of the secrets the run's steps may have printed: every secret_refs source, read again
-// because the journal keeps no value (ADR-0009). A source that cannot be read now has nothing to mask, and a value
+// because the journal keeps no value (ADR-0009), without the refusals a job's read has: a value the run held must be
+// masked even when a source it came from has since become one a job may not read. A source that cannot be read now has nothing to mask, and a value
 // under minMaskedSecret bytes is not masked. Longest first, so a value that contains another is masked whole.
 func (w *Worker) secretValues(j *Journal) []string {
 	var values []string
 	for _, name := range j.SecretRefs {
-		value, err := w.opt.Config.readSecret(name)
+		value, err := w.opt.Config.readSecretRaw(name)
 		if err == nil && len(value) >= minMaskedSecret && !slices.Contains(values, value) {
 			values = append(values, value)
 		}
