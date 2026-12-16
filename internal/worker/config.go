@@ -694,12 +694,12 @@ func credentialAlias(s SecretSource) string {
 		return ""
 	}
 	if tokenFile := strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")); tokenFile != "" {
-		// kata expands a leading ~ in the variable as the home folder followed by the rest as written, `..` kept, so it is
-		// opened the way kata opens it.
+		// kata expands `~` and `~/` (only those, on every OS) as the home folder followed by the rest as written, `..` kept,
+		// so it is opened the way kata opens it.
 		expanded := tokenFile
-		if rest, ok := homeRest(tokenFile); ok {
+		if tokenFile == "~" || strings.HasPrefix(tokenFile, "~/") {
 			if user, err := os.UserHomeDir(); err == nil {
-				expanded = user + string(filepath.Separator) + rest
+				expanded = user + tokenFile[1:]
 			}
 		}
 		if samePath(path, expanded) {
@@ -781,10 +781,10 @@ func opened(path string) string {
 // Any other failure to resolve (a folder it may not read, a mount that is gone) falls back to comparing spellings, as
 // the secret's read then fails on its own.
 func insidePath(dir, path string) (bool, error) {
-	home, homeMissing := os.Stat(dir)
-	if homeMissing != nil {
-		// No home to compare identities with yet: both paths as the OS would open them.
-		return within(opened(dir), opened(path)), nil //nolint:nilerr // a missing home is no error of the path's
+	home, homeUnread := os.Stat(dir)
+	if homeUnread != nil {
+		// No home to compare identities with (missing, or not readable): both paths as the OS would open them.
+		return within(opened(dir), opened(path)), nil //nolint:nilerr // a home that cannot be read is no error of the path's
 	}
 	if runtime.GOOS == "windows" {
 		// Win32 removes `..` lexically before it opens a path, so cleaning first matches what it opens.

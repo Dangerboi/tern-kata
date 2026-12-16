@@ -266,7 +266,7 @@ func TestASecretAliasingTheTokenFileNamedWithTildeIsRefused(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("KATA_HOME", t.TempDir())
-	t.Setenv("KATA_AUTH_TOKEN_FILE", "~"+string(filepath.Separator)+"tok")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "~/tok") // kata expands ~/ only, on every OS
 	if why := credentialAlias(SecretSource{File: filepath.Join(home, "tok")}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
 		t.Fatalf("the token file named with ~ was accepted: %q", why)
 	}
@@ -279,8 +279,7 @@ func TestASecretAliasingTheTokenFileNamedWithTildeIsRefused(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return // Win32 removes `..` first, as kata's own open does there
 	}
-	sep := string(filepath.Separator)
-	t.Setenv("KATA_AUTH_TOKEN_FILE", "~"+sep+"l"+sep+".."+sep+"tok")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "~/l/../tok")
 	if why := credentialAlias(SecretSource{File: filepath.Join(elsewhere, "tok")}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
 		t.Fatalf("the token file kata opens through ~/l/.. was accepted: %q", why)
 	}
