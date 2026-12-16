@@ -233,7 +233,9 @@ func TestCredentialAliasFollowsLinksByIdentity(t *testing.T) {
 
 	refused := map[string]string{
 		"a file not written yet behind a link to kata's home": filepath.Join(linkHome, "token"),
-		"a file behind a link, reached through ..":            linkSub + string(filepath.Separator) + ".." + string(filepath.Separator) + "token",
+	}
+	if runtime.GOOS != "windows" { // Win32 removes `..` before it follows the link, so there the path is outside
+		refused["a file behind a link, reached through .."] = linkSub + string(filepath.Separator) + ".." + string(filepath.Separator) + "token"
 	}
 	for name, path := range refused {
 		if why := credentialAlias(SecretSource{File: path}); !strings.Contains(why, "inside kata's home") {
@@ -245,6 +247,10 @@ func TestCredentialAliasFollowsLinksByIdentity(t *testing.T) {
 	}
 
 	token := filepath.Join(outside, "token")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", token)
+	if why := credentialAlias(SecretSource{File: token}); !strings.Contains(why, "KATA_AUTH_TOKEN_FILE") {
+		t.Errorf("the token file not written yet, named as spelled, was accepted: %q", why)
+	}
 	if err := os.WriteFile(token, []byte("t"), 0o600); err != nil {
 		t.Fatal(err)
 	}

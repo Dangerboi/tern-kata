@@ -736,18 +736,28 @@ func resolved(path string) string {
 }
 
 // samePath says whether a and b are one file. Two files that exist are compared by identity, so a link, a junction or
-// a mount point spelling of one file matches. A file that does not exist is not the other one; when a stat fails for
-// another reason the spellings are compared.
+// a mount point spelling of one file matches. When either does not exist (or cannot be read), they are compared as the
+// OS would open them, with links followed as far as the paths exist: a token file kata has not written yet is still
+// the one its variable names.
 func samePath(a, b string) bool {
 	ia, errA := os.Stat(a)
 	ib, errB := os.Stat(b)
-	switch {
-	case errA == nil && errB == nil:
+	if errA == nil && errB == nil {
 		return os.SameFile(ia, ib)
-	case errors.Is(errA, fs.ErrNotExist) || errors.Is(errB, fs.ErrNotExist):
-		return false
 	}
-	return resolved(a) == resolved(b)
+	return opened(a) == opened(b)
+}
+
+// opened is path as the OS opens it, links followed as far as it exists (see insidePath for why Unix keeps `..` as
+// spelled); the cleaned path when that cannot be read.
+func opened(path string) string {
+	if runtime.GOOS == "windows" {
+		path = filepath.Clean(path)
+	}
+	if real, err := pathresolve.EvalSymlinksAllowMissing(path); err == nil {
+		return real
+	}
+	return filepath.Clean(path)
 }
 
 // insidePath says whether path is dir or lies below it, by identity: it opens path the way the OS does and compares
