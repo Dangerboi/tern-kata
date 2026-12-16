@@ -1233,7 +1233,11 @@ pcall(function()
         local prefix = heldnotice.ID .. "/"
         if string.sub(ev.id, 1, #prefix) ~= prefix then return end
         syncFocus(cx)
-        if controller:shown_host() ~= string.sub(ev.id, #prefix + 1) then
+        local shown = controller:shown_host()
+        if shown == nil then
+            cx:toast("warning", "Cannot tell this pane's host yet", "Change folder or run a command in it, then run Show held runs.")
+            return
+        elseif shown ~= string.sub(ev.id, #prefix + 1) then
             cx:toast("warning", "Those runs are held on another host", "Focus a pane of that host, then run Show held runs.")
             return
         end
