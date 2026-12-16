@@ -244,11 +244,7 @@ run_in_shell "cd $tmp/odd"
 wait_for focused_cwd_is "$tmp/odd"
 ctl key F9
 ctl plugins expect '"Plugin odd Issue"'
-tab_state_ready() {
-  ctl state >"$tmp/tab-state.json" &&
-    jq -e --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd' "$tmp/tab-state.json" >/dev/null
-}
-wait_for tab_state_ready || die "open-in-tab state never settled; last state: $(cat "$tmp/tab-state.json")"
+settle "$tmp/tab-state.json" --arg cwd "$tmp/odd" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 1 and .tabs[0].panes == 1 and .focused.cwd == $cwd'
 ctl key q
 one_tab() { [[ $(ctl state | jq '.tabs | length') == 1 ]]; }
 wait_for one_tab
@@ -571,7 +567,7 @@ read -r sb_x sb_y < <(ctl tree "$sidebar_mount .sb-row" | jq -r '.nodes[] | sele
 [[ -n ${sb_x:-} ]] || die "no sidebar row for the first Issue: $(ctl tree "$sidebar_mount .sb-row" | jq -c '[.nodes[].title]')"
 ctl click "$sb_x" "$sb_y"
 ctl plugins expect '"Plugin first body"'
-(( $(ctl state | jq '.tabs[0].panes') == sb_panes + 1 )) || die "the sidebar click opened no kata Pane"
+settle "$tmp/sidebar-click.json" --argjson want "$((sb_panes + 1))" '.tabs[0].panes == $want'
 ctl key q
 expect_panes "$sb_panes"
 wait_for focused_cwd_is "$tmp/workspace"
@@ -606,9 +602,11 @@ expect_toast "The Kata sidebar is off."
 wait_for sb_gone
 # The agent begins to wait while the sidebar is off, so the window reads nothing of it then; turned on, the panel reads what it asks
 # as it mounts, with no agent event to bring it.
+wait_before_pane=$(ctl state | jq -r '.focused.id')
 ctl --file "$tmp/wait-start.ctl"
 wait_for wait_tabs 2
-wait_agent_pane=$(ctl state | jq -r '.focused.id')
+settle "$tmp/wait-agent.json" --argjson before "$wait_before_pane" '.focused.id != $before'
+wait_agent_pane=$(jq -r '.focused.id' "$tmp/wait-agent.json")
 # The window has seen the agent wait (its agent_state came) before the sidebar comes on, so only the mount can bring the row.
 printf 'palette "Say whether the agent waits"\nkey Enter\n' >"$tmp/wait-state.ctl"
 agent_seen_waiting() { wait_for no_toast_up; ctl --file "$tmp/wait-state.ctl"; wait_for -t 5 tree_has "Stand-in agent"; tree_has "Stand-in agent waiting"; }
@@ -656,9 +654,10 @@ click_issue_link() {
   show_issue_link "$1"
   ctl click "$x" "$y" cmd
 }
+link_source=$(ctl state | jq -r '.focused.id')
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
-settle "$tmp/link-open.json" '.tabs[0].panes == 2'
+settle "$tmp/link-open.json" --argjson source "$link_source" '.tabs[0].panes == 2 and .focused.id != $source'
 kata_pane=$(jq -r '.focused.id' "$tmp/link-open.json")
 ctl focus left
 click_issue_link "https://kata.invalid/smoke/$second"
@@ -1014,7 +1013,7 @@ ctl tab 2
 wait_for remote_tab_focused
 click_issue_link "kata://smoke/$first"
 ctl plugins expect '"Plugin first body"'
-settle "$tmp/remote-open.json" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2'
+settle "$tmp/remote-open.json" --argjson source "$remote_pane" '(.tabs | length) == 2 and .tabs[1].active and .tabs[1].panes == 2 and .focused.id != $source'
 remote_kata=$(jq -r '.focused.id' "$tmp/remote-open.json")
 [[ $remote_kata != "$remote_pane" ]]
 # Its tab face carries the kata mark: the face's own id is the one `ctl state` shows, though Lua got it packed, and the mark
