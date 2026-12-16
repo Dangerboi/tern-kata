@@ -246,6 +246,42 @@ test("a title event before the state is known keeps the context and sends nothin
     eq(sentTo(f, "chat"), 1)
 end)
 
+test("busy chats never push a terminal pane's context out: a change still reaches it", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    f.push:keep(1, cx(f, "shell"))
+    for pane = 2, statepush.MAX_KEPT + 10 do f.push:glance(pane, cx(f, "chat" .. pane)) end
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "shell"), 2)
+end)
+
+test("more chats than a pool keeps still send each one at most once per GLANCE_MS", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    local chats = statepush.MAX_KEPT + 8
+    -- The chats take turns setting their titles, 50 ms apart, for less than GLANCE_MS: each is sent the state once.
+    for round = 1, 3 do
+        for pane = 1, chats do
+            f.clock += 50
+            f.push:glance(pane, cx(f, "chat"))
+        end
+    end
+    assert(f.clock < statepush.GLANCE_MS, "the rounds took " .. f.clock .. " ms")
+    eq(sentTo(f, "chat"), chats)
+end)
+
+test("a title of a pane kept by its folder change refreshes its context and keeps the pane's place", function()
+    local f = fake()
+    f.push:section("worker", worker(1))
+    for pane = 1, statepush.MAX_KEPT do f.push:keep(pane, cx(f, "p" .. pane)) end
+    f.push:glance(1, cx(f, "p1 again"))
+    -- Pane 1 was kept first and its title did not move it back, so the next folder change pushes it out.
+    f.push:keep(statepush.MAX_KEPT + 1, cx(f, "p17"))
+    f.push:section("worker", worker(2))
+    eq(sentTo(f, "p1 again"), 0)
+    eq(sentTo(f, "p2"), 2)
+end)
+
 test("a pane that left and comes back by its title is sent the state at once", function()
     local f = fake()
     f.push:section("worker", worker(1))
