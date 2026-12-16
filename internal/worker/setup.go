@@ -98,7 +98,14 @@ func checkoutKey(project, dir string, existing map[string]string) (key string, a
 	}
 }
 
+// sameCheckout says whether a and b are one folder: by identity when both exist, so a link or junction spelling matches,
+// else by comparing their resolved spellings.
 func sameCheckout(a, b string) bool {
+	if ia, err := os.Stat(a); err == nil {
+		if ib, err := os.Stat(b); err == nil {
+			return os.SameFile(ia, ib)
+		}
+	}
 	if ra, err := filepath.EvalSymlinks(a); err == nil {
 		a = ra
 	}

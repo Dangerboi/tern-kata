@@ -12,12 +12,14 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/envname"
+	"go.kenn.io/kit/pathresolve"
 )
 
 // Dirs are the two folders the worker uses: Config holds worker.toml beside filters.toml, State holds the lock, the
@@ -646,6 +648,10 @@ func (c Config) readSecret(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
 	}
+	// Checked again at each read, not only when worker.toml loaded: a folder on the way may have become a link since.
+	if why := credentialAlias(src); why != "" {
+		return "", fmt.Errorf("secret %q: %s", name, why)
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("secret %q: %w", name, err)
@@ -687,8 +693,18 @@ func credentialAlias(s SecretSource) string {
 	if err != nil {
 		return ""
 	}
-	if tokenFile := strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")); tokenFile != "" && samePath(path, tokenFile) {
-		return s.File + " is the file KATA_AUTH_TOKEN_FILE names; a secret may not alias kata's credential"
+	if tokenFile := strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN_FILE")); tokenFile != "" {
+		// kata expands `~` and `~/` (only those, on every OS) as the home folder followed by the rest as written, `..` kept,
+		// so it is opened the way kata opens it.
+		expanded := tokenFile
+		if tokenFile == "~" || strings.HasPrefix(tokenFile, "~/") {
+			if user, err := os.UserHomeDir(); err == nil {
+				expanded = user + tokenFile[1:]
+			}
+		}
+		if samePath(path, expanded) {
+			return s.File + " is the file KATA_AUTH_TOKEN_FILE names; a secret may not alias kata's credential"
+		}
 	}
 	home := os.Getenv("KATA_HOME")
 	if home == "" {
@@ -696,7 +712,14 @@ func credentialAlias(s SecretSource) string {
 			home = filepath.Join(user, ".kata")
 		}
 	}
-	if home != "" && insidePath(home, path) {
+	if home == "" {
+		return ""
+	}
+	inside, err := insidePath(home, path)
+	if err != nil {
+		return s.File + " cannot be resolved (" + err.Error() + "); a secret path that may lead into kata's home is refused"
+	}
+	if inside {
 		return s.File + " is inside kata's home, where its credentials live; a secret may not alias them"
 	}
 	return ""
@@ -724,18 +747,79 @@ func expandHome(path string) (string, error) {
 	return filepath.Join(home, rest), nil
 }
 
-// resolved is path with its symlinks followed where it exists, so an alias through a link is still seen.
-func resolved(path string) string {
-	path = filepath.Clean(path)
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
+// samePath says whether a and b are one file. Two files that exist are compared by identity, so a link, a junction or
+// a mount point spelling of one file matches. When either does not exist (or cannot be read), they are compared as the
+// OS would open them, with links followed as far as the paths exist: a token file kata has not written yet is still
+// the one its variable names.
+func samePath(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ia, ib)
 	}
-	return path
+	return opened(a) == opened(b)
 }
 
-func samePath(a, b string) bool { return resolved(a) == resolved(b) }
+// opened is path as the OS opens it, links followed as far as it exists (see insidePath for why Unix keeps `..` as
+// spelled); the cleaned path when that cannot be read.
+func opened(path string) string {
+	if runtime.GOOS == "windows" {
+		path = filepath.Clean(path)
+	}
+	if real, err := pathresolve.EvalSymlinksAllowMissing(path); err == nil {
+		return real
+	}
+	return filepath.Clean(path)
+}
 
-func insidePath(dir, path string) bool {
-	rel, err := filepath.Rel(resolved(dir), resolved(path))
+// insidePath says whether path is dir or lies below it, by identity: it opens path the way the OS does and compares
+// each existing folder on the way with dir, so links, junctions and mount points cannot hide it. A file that is not
+// written yet is judged by its nearest existing folder.
+//
+// The error is for a path whose target cannot be known: a link loop, or `..` after a component that does not exist
+// (which could still become a link). Such a path may lead into dir, and it names no file a secret could be read from.
+// Any other failure to resolve (a folder it may not read, a mount that is gone) falls back to comparing spellings, as
+// the secret's read then fails on its own.
+func insidePath(dir, path string) (bool, error) {
+	home, homeUnread := os.Stat(dir)
+	if homeUnread != nil {
+		// No home to compare identities with (missing, or not readable): both paths as the OS would open them.
+		return within(opened(dir), opened(path)), nil //nolint:nilerr // a home that cannot be read is no error of the path's
+	}
+	if runtime.GOOS == "windows" {
+		// Win32 removes `..` lexically before it opens a path, so cleaning first matches what it opens.
+		path = filepath.Clean(path)
+	}
+	// On Unix the path goes in as spelled: cleaning would remove `..` before the link in front of it is followed.
+	real, err := pathresolve.EvalSymlinksAllowMissing(path)
+	if err != nil {
+		if unresolvable(err) {
+			return false, err
+		}
+		return within(opened(dir), filepath.Clean(path)), nil
+	}
+	for cur := real; ; cur = filepath.Dir(cur) {
+		if info, err := os.Stat(cur); err == nil && os.SameFile(info, home) {
+			return true, nil
+		}
+		if filepath.Dir(cur) == cur {
+			return false, nil
+		}
+	}
+}
+
+// within says whether path is dir or below it, by spelling.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// unresolvable says whether a resolve failed because the path's target cannot be known (a link loop, or `..` after a
+// missing component, as pathresolve reports them), not because a folder could not be read.
+func unresolvable(err error) bool {
+	if errors.Is(err, syscall.ELOOP) {
+		return true
+	}
+	text := err.Error()
+	return strings.Contains(text, "too many levels") || strings.Contains(text, "parent traversal after a missing component")
 }
