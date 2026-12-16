@@ -88,6 +88,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Requirements
 
 - **Breaking:** tern-kata needs Tern 0.9.55 or newer, which added the window mounts the worker widget is drawn with; the plugin declares them, so an older Tern does not load it as before, and the Pane opens `kata tui` and says so. Update Tern.
+  - The worker card, quick-create card, Kata sidebar and Issue actions menu use the colours Tern 0.9.57 introduced: the cards are Tern's glass, and hover, chip and selection tones follow the theme. On Tern 0.9.55 and 0.9.56 the cards keep a solid face but rows show no hover tone.
 - **Breaking:** the kata worker widget is now turned on and off with **Toggle worker widget** (palette); Edit widgets… no longer places it, and **Add worker widget** is gone.
   - Once a window has received its first state from a session host on this version, an old `tern-kata/worker` in the `widgets` setting is removed and the widget is turned on in its place; with none there it stays off until you turn it on.
   - **Resume** and **Abandon** on a held run now run in the kata Pane, which opens when there is none, instead of in the background.

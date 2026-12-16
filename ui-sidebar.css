@@ -43,8 +43,8 @@
 	border-radius: 4px;
 	line-height: 16px;
 	font-size: 11px;
-	color: var(--warn);
-	background: color-mix(in srgb, var(--warn) 14%, transparent);
+	color: var(--warn-ink);
+	background: var(--warn-tint);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-msg {
 	padding: 4px 6px;
@@ -72,7 +72,7 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-row:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-row:focus-visible {
-	background: var(--l1);
+	background: var(--row-cur);
 	outline: none;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot {
@@ -84,7 +84,7 @@
 	background: var(--t3);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot[data-tone='p0'] {
-	background: var(--err, #d4493e);
+	background: var(--bad);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot[data-tone='p1'] {
 	background: var(--warn);
@@ -130,7 +130,7 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-foot:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-foot:focus-visible {
-	background: var(--l1);
+	background: var(--row-cur);
 	color: var(--t1);
 	outline: none;
 }
@@ -152,7 +152,7 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:focus-visible {
-	background: var(--l1);
+	background: var(--fill-3);
 	color: var(--t1);
 	outline: none;
 }
@@ -188,7 +188,7 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row:focus-visible {
-	background: var(--l1);
+	background: var(--row-cur);
 	outline: none;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-top {

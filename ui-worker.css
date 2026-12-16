@@ -21,7 +21,7 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk[aria-expanded='true'] {
-	background: var(--l1);
+	background: var(--fill-3);
 	color: var(--t1);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk[data-tone='warning'] {
@@ -112,7 +112,8 @@
 	padding: 12px 14px;
 	border: 1px solid var(--l2);
 	border-radius: 10px;
-	background: var(--pop-face, var(--card));
+	background: var(--pop-fill, var(--card));
+	backdrop-filter: var(--pop-filter);
 	box-shadow: 0 8px 28px rgb(0 0 0 / 22%);
 	color: var(--t1);
 	font-size: 13px;
@@ -133,7 +134,7 @@
 	border-radius: 8px;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run.sel {
-	background: var(--l1);
+	background: var(--row-cur);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run + .wk-run,
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-run + .wk-more {
@@ -153,7 +154,7 @@
 	font-family: var(--mono);
 	font-size: 11.5px;
 	color: var(--t1);
-	background: var(--l1);
+	background: var(--fill-2);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-title {
 	flex: 1 1 auto;
@@ -192,15 +193,15 @@
 	cursor: pointer;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act:hover {
-	background: color-mix(in srgb, var(--accent-fill) 85%, #000);
+	background: var(--accent-fill-hover);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act.abandon {
 	background: transparent;
-	color: var(--bad);
-	border-color: color-mix(in srgb, var(--bad) 55%, transparent);
+	color: var(--bad-ink);
+	border-color: var(--bad-ring);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-act.abandon:hover {
-	background: color-mix(in srgb, var(--bad) 14%, transparent);
+	background: var(--bad-tint);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-why {
 	margin: 4px 0 0 2px;
@@ -271,6 +272,6 @@
 	cursor: pointer;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='worker'] .wk-close:hover {
-	background: var(--l1);
+	background: var(--fill-3);
 	color: var(--t1);
 }

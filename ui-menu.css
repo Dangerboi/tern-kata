@@ -9,7 +9,8 @@
 	transform: translateX(-50%);
 	padding: 4px 10px;
 	border-radius: 6px;
-	background: var(--l1);
+	background: var(--pop-fill);
+	backdrop-filter: var(--pop-filter);
 	color: var(--t1);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;

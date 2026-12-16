@@ -17,7 +17,8 @@
 	padding: 14px 16px;
 	border: 1px solid var(--l2);
 	border-radius: 10px;
-	background: var(--pop-face, var(--card));
+	background: var(--modal-fill, var(--card));
+	backdrop-filter: var(--modal-filter);
 	box-shadow: 0 8px 28px rgb(0 0 0 / 22%);
 	color: var(--t1);
 	font-size: 13px;
@@ -39,7 +40,7 @@
 	white-space: nowrap;
 	padding: 0 6px;
 	border-radius: 4px;
-	background: var(--l1);
+	background: var(--fill-2);
 	color: var(--t2);
 	font-family: var(--mono);
 	font-size: 12px;
@@ -93,14 +94,14 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opt:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opt:focus-visible {
-	background: var(--l1);
+	background: var(--row-cur);
 	color: var(--t1);
 	outline: none;
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opt.on {
 	border-color: var(--accent);
 	color: var(--t1);
-	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	background: var(--accent-tint-strong);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-chips {
 	display: flex;
@@ -114,7 +115,7 @@
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-chip {
 	padding: 1px 8px;
 	border-radius: 10px;
-	background: var(--l1);
+	background: var(--fill-2);
 	color: var(--t2);
 	font-size: 12px;
 }
@@ -165,7 +166,7 @@
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-err {
 	flex: 1 1 auto;
 	min-width: 0;
-	color: var(--err, #d4493e);
+	color: var(--bad-ink);
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-btn {
 	padding: 5px 12px;
@@ -178,7 +179,7 @@
 }
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-btn:hover,
 .plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-btn:focus-visible {
-	background: var(--l1);
+	background: var(--fill-3);
 	color: var(--t1);
 	outline: none;
 }
