@@ -78,7 +78,8 @@ function M.launchedLook(watch: Watch, info: { exited: any? }, surfaceUp: () -> b
     if info.exited ~= nil then
         local verdict = M.exitVerdict(watch)
         if verdict == "silent" then return "close" end
-        return verdict
+        if verdict == "wait" then return "wait" end
+        return "toast"
     end
     if surfaceUp() then M.sawSurface(watch) end
     return "keep"

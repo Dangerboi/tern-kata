@@ -318,7 +318,7 @@ local function pump(pane: number)
                 return
             end
             if act == "toast" or act == "close" then
-                if act == "toast" then exitedRightAway(cx, pane, info.exited) end
+                if act == "toast" and info.exited ~= nil then exitedRightAway(cx, pane, info.exited) end
                 cx.layout:close(pane)
                 return
             end
