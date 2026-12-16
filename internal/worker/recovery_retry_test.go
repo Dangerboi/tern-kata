@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,20 +22,24 @@ func TestAProjectWhoseFirstRecoveryCouldNotScanAdmitsNothingUntilALaterPassRecov
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 	uid, _ := h.killedAt("session", job)
 
+	// Listing the folder must fail, not find it absent (an absent folder is a clean scan), and the folder must come back
+	// in one step: a pass that landed between a removal and a rename would scan nothing, count the Project recovered
+	// and never scan again. A symbolic link that points at itself cannot be listed and is replaced by a rename. That
+	// needs a rename of a directory link over a link, which Windows refuses, and a system that allows links; elsewhere
+	// the test is skipped rather than swapping with a gap.
+	if runtime.GOOS == "windows" {
+		t.Skip("renaming a directory link over a file link is refused on Windows")
+	}
 	runs := h.dirs.Runs()
 	aside := runs + ".aside"
 	if err := os.Rename(runs, aside); err != nil {
 		t.Fatal(err)
 	}
-	// Listing the folder must fail, not find it absent (an absent folder is a clean scan), and the folder must come back
-	// in one step: a pass that landed between a removal and a rename would scan nothing, count the Project recovered
-	// and never scan again. A symbolic link that points at itself cannot be listed and is replaced by a rename; where
-	// links are not allowed, a file stands in and the swap back has a gap.
-	linked := os.Symlink(filepath.Base(runs), runs) == nil
-	if !linked {
-		if err := os.WriteFile(runs, nil, 0o600); err != nil {
-			t.Fatal(err)
+	if err := os.Symlink(filepath.Base(runs), runs); err != nil {
+		if rerr := os.Rename(aside, runs); rerr != nil {
+			t.Fatal(rerr)
 		}
+		t.Skipf("symbolic links are not allowed here: %v", err)
 	}
 	r := h.start(worker.Hooks{})
 	// A Project that has not run its first pass is also "not all recovered yet", but without a reason. The reason after
@@ -50,21 +55,12 @@ func TestAProjectWhoseFirstRecoveryCouldNotScanAdmitsNothingUntilALaterPassRecov
 		t.Fatalf("the run is visible while the journals cannot be listed: %+v", s)
 	}
 
-	if linked {
-		back := runs + ".back"
-		if err := os.Symlink(filepath.Base(aside), back); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(back, runs); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		if err := os.Remove(runs); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(aside, runs); err != nil {
-			t.Fatal(err)
-		}
+	back := runs + ".back"
+	if err := os.Symlink(filepath.Base(aside), back); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(back, runs); err != nil {
+		t.Fatal(err)
 	}
 	h.clock.Advance(15 * time.Second) // well short of a lease renewal
 	h.eventually("the orphaned run to be recovered into a hold", func() bool {
