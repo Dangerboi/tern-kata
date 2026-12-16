@@ -226,22 +226,60 @@ test("a mount Tern refuses is told once in a toast and leaves the other mounts w
     eq(#toasts(f), 0)
 end)
 
-test("a refused mount is tried again when the user asks for it, and shows once Tern takes it", function()
+test("the toggle of a refused mount tries it again rather than turning it off, and it shows once Tern takes it", function()
+    local f = fake()
+    f.failIds.worker = true
+    local c = mounts.new(f.api)
+    c:define(widget())
+    push(c, snap("one"))
+    eq(c:toggle("worker"), true)
+    eq(c:refused("worker"), true)
+    eq(#toasts(f), 1)
+    eq(c:toggle("worker"), true)
+    eq(#toasts(f), 1)
+    f.failIds.worker = nil
+    eq(c:toggle("worker"), true)
+    eq(c:refused("worker"), false)
+    eq(f.live.worker.name, "one")
+    eq(#toasts(f), 0)
+    eq(c:toggle("worker"), false)
+    eq(f.live.worker, nil)
+end)
+
+test("a refused mount toggled on while it has nothing to show is tried when it next has", function()
     local f = fake()
     f.failIds.worker = true
     local c = mounts.new(f.api)
     c:define(widget())
     push(c, snap("one"))
     c:toggle("worker")
-    eq(#toasts(f), 1)
-    c:toggle("worker")
-    c:toggle("worker")
-    eq(#toasts(f), 1)
     f.failIds.worker = nil
+    push(c, snap(nil))
+    eq(c:toggle("worker"), true)
+    push(c, snap("two"))
+    eq(f.live.worker.name, "two")
+end)
+
+test("a bundle that fails once mounted is off and told, until the user asks for it again", function()
+    local f = fake()
+    local heard: { string } = {}
+    local c = mounts.new(f.api)
+    local d = widget()
+    d.closed = function(reason: string) table.insert(heard, reason) end
+    c:define(d)
     c:toggle("worker")
-    c:toggle("worker")
-    eq(f.live.worker.name, "one")
-    eq(#toasts(f), 0)
+    push(c, snap("one"))
+    f.specs.worker.closed("failed", "boom", {})
+    f.live.worker = nil
+    eq(heard[1], "failed")
+    local said = toasts(f)
+    eq(#said, 1)
+    assert(said[1]:find("the worker widget", 1, true) and said[1]:find("boom", 1, true))
+    local before = #f.calls
+    push(c, snap("two"))
+    eq(#f.calls, before)
+    eq(c:toggle("worker"), true)
+    eq(f.live.worker.name, "two")
 end)
 
 test("a refused on-demand mount is tried again at each opening, and each refusal is told", function()
@@ -249,12 +287,13 @@ test("a refused on-demand mount is tried again at each opening, and each refusal
     f.failIds.menu = true
     local c = mounts.new(f.api)
     c:define({ id = "menu", title = "the menu", ui = "menu", slot = "context.menu", on_demand = true })
-    c:open("menu", {})
-    c:open("menu", {})
+    eq(c:open("menu", {}), nil)
+    eq(c:open("menu", {}), nil)
     eq(#toasts(f), 2)
     f.failIds.menu = nil
-    c:open("menu", { n = 3 })
+    eq(c:open("menu", { n = 3 }), "mounted")
     eq(f.live.menu.n, 3)
+    eq(c:open("menu", { n = 4 }), "updated")
 end)
 
 test("a late closed of a dismissed instance leaves the instance mounted after it alone", function()
@@ -279,6 +318,21 @@ test("a late closed of a dismissed instance leaves the instance mounted after it
     eq(updated, true)
     second.closed("dismissed", nil, {})
     eq(heard[1], "dismissed")
+end)
+
+test("an event a dismissed instance sends late is not the live instance's", function()
+    local f = fake()
+    local heard: { string } = {}
+    local c = mounts.new(f.api)
+    c:define({ id = "menu", title = "the menu", ui = "menu", slot = "context.menu", on_demand = true,
+        event = function(ev: any) table.insert(heard, ev.value) end })
+    c:open("menu", {})
+    local first = f.specs.menu
+    f.api.update = function() error("unknown mount") end
+    c:open("menu", {})
+    first.event({ ev = "choose", value = "old" }, {})
+    f.specs.menu.event({ ev = "choose", value = "new" }, {})
+    eq(#heard, 1); eq(heard[1], "new")
 end)
 
 test("a closed heard after the controller unmounted the instance is not the next instance's", function()

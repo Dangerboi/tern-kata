@@ -41,7 +41,7 @@ function M.new(controller: mounts.Controller, onChoice: (cx: any, choice: issuem
         def = def,
         open = function(p: string, id: string)
             project, shortID = p, id
-            controller:open("menu", issuemenu.of(p, id))
+            if controller:open("menu", issuemenu.of(p, id)) == nil then project = nil end
         end,
     }
 end

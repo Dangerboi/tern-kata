@@ -16,7 +16,7 @@ local function setup()
     local calls: { string } = {}
     local choices: { issuemenu.Choice } = {}
     local controller: any = {
-        open = function(_, id: string, model: any) table.insert(calls, "open " .. id .. " " .. model.ref) end,
+        open = function(_, id: string, model: any): string? table.insert(calls, "open " .. id .. " " .. model.ref); return "mounted" end,
         close = function(_, id: string) table.insert(calls, "close " .. id) end,
     }
     local menu = menumount.new(controller, function(_, choice: issuemenu.Choice) table.insert(choices, choice) end)

@@ -12,10 +12,10 @@
 --   - `on_demand`: only a command opens it, with the model the command built (`open`), until `close` or the user dismisses it.
 -- A Def that sets `follows_focus` also reads the window's `View` (the focused pane's folder) and is drawn again when it changes.
 -- A Def's `tick` asks for the model again after that many ms while it is mounted, for what the clock changes (ages).
--- A mount Tern refuses to make is off until the user asks for it again (its command or toggle), and the others keep working; each
--- refusal is logged and told in a toast, once for a refusal no user act asked for. An instance of a mount is one `tern.ui.mount`:
--- its `closed` is heard only while it is the live instance, so a late one of an instance Tern already dismissed (heard after the next
--- was mounted) leaves the next alone.
+-- A mount Tern refuses to make, or whose bundle fails once made, is off until the user asks for it again (its command, link or toggle),
+-- and the others keep working; each refusal is logged and told in a toast. An instance of a mount is one `tern.ui.mount`:
+-- its `closed` and its events are heard only while it is the live instance, so a late one of an instance Tern already dismissed (heard
+-- after the next was mounted) leaves the next alone.
 -- A snapshot grows by sections (snapshot.luau), and each mount reads the sections it needs from `state`; nothing here knows them.
 -- A window can show panes of several hosts, each with its own host half pushing its own state. The controller keeps one state per key
 -- and draws every mount from the state of the focused pane's host. A push's key is the host id its url names outside the payload
@@ -49,6 +49,10 @@ export type Api = {
 -- pane is on the window machine's own host (nil: not known).
 export type View = { folder: string?, pane: number?, own: boolean? }
 
+-- What showing a mount did: handed the live instance its model, or mounted a new one (the last was gone, or there was none). nil:
+-- Tern refused it, or it is off since a refusal.
+export type Shown = "updated" | "mounted"
+
 export type Def = {
     id: string,
     -- What the user calls it, in the toast when it cannot be made: "the worker widget".
@@ -77,9 +81,10 @@ export type Controller = {
     repeated: (self: Controller, host: string?, raw: string, pane: number, own: boolean?) -> boolean,
     enabled: (self: Controller, id: string) -> boolean,
     toggle: (self: Controller, id: string) -> boolean,
-    open: (self: Controller, id: string, model: any) -> (),
+    open: (self: Controller, id: string, model: any) -> Shown?,
     close: (self: Controller, id: string) -> (),
     dismissed: (self: Controller, id: string) -> (),
+    refused: (self: Controller, id: string) -> boolean,
     refresh: (self: Controller) -> (),
     focus: (self: Controller, folder: string?, pane: number?, own: boolean?) -> (),
     forget: (self: Controller, pane: number) -> (),
@@ -144,27 +149,39 @@ local function nextInstance(self: Controller, id: string): number
     return n
 end
 
+-- The mount is off until the user asks for it again: logged, and told in a toast.
+local function refuse(self: Controller, def: Def, why: string)
+    self._broken[def.id] = true
+    stopTimer(self, def.id)
+    self._api.log("tern-kata: the " .. def.id .. " mount is off: " .. why)
+    self._api.later(function(cx: any)
+        if cx ~= nil then cx:toast("warning", "tern-kata cannot show " .. def.title, why) end
+    end)
+end
+
 local function spec(self: Controller, def: Def, model: any, instance: number): any
+    local event = def.event
     return {
-        ui = def.ui, slot = def.slot, model = model, event = def.event,
+        ui = def.ui, slot = def.slot, model = model,
+        event = if event == nil then nil else function(ev: any, cx: any)
+            if self._instance[def.id] == instance then event(ev, cx) end
+        end,
         closed = function(reason: string, err: string?, cx: any)
             if self._instance[def.id] ~= instance then return end
             self:dismissed(def.id)
+            if reason == "failed" then refuse(self, def, tostring(err)) end
             if def.closed ~= nil then def.closed(reason, err, cx) end
         end,
     }
 end
 
--- Mounts a mount, or hands the live one its model; returns whether it shows. A mount Tern refuses is logged, told in a toast and
--- kept off: refreshes skip it, and only a user's act (`asked`) tries it again.
-local function show(self: Controller, def: Def, model: any, asked: boolean?): boolean
-    if self._broken[def.id] then
-        if not asked then return false end
-        self._broken[def.id] = nil
-    end
+-- Mounts a mount, or hands the live one its model. A mount that is off since a refusal stays off: only the user's act clears that
+-- (`open`, `toggle`).
+local function show(self: Controller, def: Def, model: any): Shown?
+    if self._broken[def.id] then return nil end
     if self._mounted[def.id] then
         local ok, err = pcall(function() self._api.update(def.id, model) end)
-        if ok then return true end
+        if ok then return "updated" end
         self._mounted[def.id] = nil
         self._api.log("tern-kata: could not update the " .. def.id .. " mount (" .. tostring(err) .. "); mounting it again")
     end
@@ -172,15 +189,10 @@ local function show(self: Controller, def: Def, model: any, asked: boolean?): bo
     local ok, err = pcall(function() self._api.mount(def.id, spec(self, def, model, instance)) end)
     if ok then
         self._mounted[def.id] = true
-        return true
+        return "mounted"
     end
-    self._broken[def.id] = true
-    local why = tostring(err)
-    self._api.log("tern-kata: Tern refused the " .. def.id .. " mount, so it is off: " .. why)
-    self._api.later(function(cx: any)
-        cx:toast("warning", "tern-kata cannot show " .. def.title, why)
-    end)
-    return false
+    refuse(self, def, "Tern refused it: " .. tostring(err))
+    return nil
 end
 
 local function hide(self: Controller, def: Def)
@@ -247,11 +259,11 @@ local function shownState(self: Controller): snapshot.Snapshot
     return if host ~= nil then self._states[host] or {} else {}
 end
 
-local function refreshOne(self: Controller, def: Def, asked: boolean?)
+local function refreshOne(self: Controller, def: Def)
     local model: any? = nil
     if self:enabled(def.id) and def.model ~= nil then model = def.model(shownState(self), self._api.now(), self._view) end
     if model == nil then return hide(self, def) end
-    if not show(self, def, model, asked) then return stopTimer(self, def.id) end
+    if show(self, def, model) == nil then return end
     local ms = if def.tick ~= nil then def.tick(shownState(self)) else nil
     if ms == nil then return stopTimer(self, def.id) end
     if self._timers[def.id] ~= nil then return end
@@ -354,21 +366,30 @@ function Controller.repeated(self: Controller, host: string?, raw: string, pane:
     return true
 end
 
--- Flips a mount's toggle, remembered in `tern.kv`; returns whether it is on now.
+-- Flips a mount's toggle, remembered in `tern.kv`; returns whether it is on now. A mount that is on but off since a refusal is turned
+-- on again rather than off: the user sees nothing to turn off, and asks for it to be tried again.
 function Controller.toggle(self: Controller, id: string): boolean
     local def = self._by_id[id]
     if def == nil or def.toggle == nil then return false end
-    local on = not self:enabled(id)
+    local on = not self:enabled(id) or self._broken[id] == true
+    self._broken[id] = nil
     self._api.kv.set(def.toggle, if on then true else nil)
     load(self)
-    refreshOne(self, def, on)
+    refreshOne(self, def)
     return on
 end
 
-function Controller.open(self: Controller, id: string, model: any)
+-- Whether the mount is off since Tern refused it (or its bundle failed).
+function Controller.refused(self: Controller, id: string): boolean
+    return self._broken[id] == true
+end
+
+-- Shows an on-demand mount with `model`, trying again one that is off since a refusal.
+function Controller.open(self: Controller, id: string, model: any): Shown?
     local def = self._by_id[id]
-    if def == nil then return end
-    show(self, def, model, true)
+    if def == nil then return nil end
+    self._broken[id] = nil
+    return show(self, def, model)
 end
 
 function Controller.close(self: Controller, id: string)

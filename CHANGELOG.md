@@ -84,8 +84,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - **Issue actions…** (palette) opens the same menu without a link, for an Issue picked from the ready Issues of the focused folder's Project (the Kata sidebar's list).
   - Its last row, **Type an Issue reference…**, takes a bare id (of that Project), `project#id` or a kata link.
   - A reference the link rule refuses, or a bare id in a folder with no Project, shows a toast and opens no menu; the toast also says when the folder is still being read or the session host's `tern-kata` is missing or older than the plugin.
-- When Tern refuses to show the worker widget, the Kata sidebar, the Quick-create modal or the Issue actions menu, a warning toast names it and the others keep working.
-  - The refused one stays off until you ask for it again with its palette command, toggle or link, which tries it again.
+- When Tern refuses to show the worker widget, the Kata sidebar, the Quick-create modal or the Issue actions menu, or one fails once shown, a warning toast names it and the others keep working.
+  - It stays off until you ask for it again: its palette command or kata link tries it again, and so does its toggle, which turns it on rather than off.
 
 ### Changed
 
