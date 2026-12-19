@@ -2,7 +2,7 @@
 type: Guide
 title: Runs
 description: Inspect job and workflow runs and their results.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T05:17:03Z }
 ---
 
 # Runs

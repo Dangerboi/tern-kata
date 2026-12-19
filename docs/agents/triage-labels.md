@@ -2,7 +2,7 @@
 type: Reference
 title: Triage Labels
 description: Map the canonical triage roles to the labels used by the issue tracker.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: human:Dangerboi, at: 2026-11-20T13:13:11Z }
 ---
 
 # Triage Labels

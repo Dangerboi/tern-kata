@@ -2,7 +2,7 @@
 type: Guide
 title: Dates
 description: Set scheduled dates and deadlines on issues.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-07T19:44:13Z }
 ---
 
 # Dates

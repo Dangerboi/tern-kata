@@ -1,9 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "A team is a coordinator agent on a parent Issue and a queue of agents on its children"
-description: "A Team puts a Coordinator agent on a parent Issue in charge of agents on its children and starts the next ready child as running ones finish."
+title: A team is a coordinator agent on a parent Issue and a queue of agents on its children
+description: A Team puts a Coordinator agent on a parent Issue in charge of agents on its children and starts the next ready child as running ones finish.
 status: stable
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-15T18:00:04Z }
 ---
 
 # A team is a coordinator agent on a parent Issue and a queue of agents on its children

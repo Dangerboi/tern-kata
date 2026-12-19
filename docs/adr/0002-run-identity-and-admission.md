@@ -1,9 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "A run's identity is derived; an observation is its admission fence"
-description: "A Run's uid is derived from its job and occurrence, and nothing launches until kata accepts a running observation for that uid."
+title: A run's identity is derived; an observation is its admission fence
+description: A Run's uid is derived from its job and occurrence, and nothing launches until kata accepts a running observation for that uid.
 status: stable
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-14T21:21:28Z }
 ---
 
 # A run's identity is derived; an observation is its admission fence

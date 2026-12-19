@@ -2,7 +2,7 @@
 type: Reference
 title: FAQ
 description: Answers to common questions about installing and using tern-kata.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-15T12:27:31Z }
 ---
 
 # FAQ

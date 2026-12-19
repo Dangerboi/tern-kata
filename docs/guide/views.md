@@ -2,7 +2,7 @@
 type: Guide
 title: Views from a shell
 description: List, create and manage saved views from a shell.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: human:Dangerboi, at: 2026-11-18T21:31:58Z }
 ---
 
 # Views from a shell

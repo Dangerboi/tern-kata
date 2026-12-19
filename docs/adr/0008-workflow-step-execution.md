@@ -1,9 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "A workflow is one run whose steps execute serially, each in its own process"
-description: "A workflow job is one Run whose steps execute one at a time in dependency order, each step its own process and attempt."
+title: A workflow is one run whose steps execute serially, each in its own process
+description: A workflow job is one Run whose steps execute one at a time in dependency order, each step its own process and attempt.
 status: stable
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-04T08:44:21Z }
 ---
 
 # A workflow is one run whose steps execute serially, each in its own process

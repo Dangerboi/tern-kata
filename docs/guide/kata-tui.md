@@ -2,7 +2,7 @@
 type: Reference
 title: Compared with kata tui
 description: Compare tern-kata keyboard navigation with kata tui.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T04:56:06Z }
 ---
 
 # Compared with `kata tui`

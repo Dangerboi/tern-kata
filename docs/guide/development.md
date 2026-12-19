@@ -2,7 +2,7 @@
 type: Guide
 title: Development
 description: Build, test and run a development checkout of tern-kata.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-16T20:58:04Z }
 ---
 
 # Development

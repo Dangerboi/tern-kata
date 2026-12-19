@@ -2,7 +2,7 @@
 type: Guide
 title: Workflows
 description: View and manage kata workflows in the Workflows Page.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T02:29:04Z }
 ---
 
 # Workflows

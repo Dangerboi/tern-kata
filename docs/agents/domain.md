@@ -2,7 +2,7 @@
 type: Guide
 title: Domain Docs
 description: Use the glossary and architecture decisions when exploring and changing the codebase.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: codex/gpt-6.1-terra, at: 2026-12-19T18:54:31Z }
 ---
 
 # Domain Docs
@@ -24,14 +24,14 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 ```yaml
 ---
 type: Architecture Decision Record
-title: "<the ADR's heading, without the #>"
-description: "<one sentence: what was decided>"
+title: The worker reads its configuration at startup
+description: The worker reads one configuration file when it starts.
 status: stable
-generated: { by: <producer>/<model>, at: "<UTC edit time>" }
+generated: { by: <producer>/<model>, at: 2026-12-06T10:16:21Z }
 ---
 ```
 
-- `title` and `description` are one double-quoted line each, without `"` or `\`.
+- Write `title` and `description` as plain YAML values on one line each. Avoid quotation marks, a colon followed by a space and inline comments.
 - `generated` records the actor and UTC time of the last meaningful edit.
 - An ADR that a later one replaces gets `status: deprecated` and `superseded_by: <file name of the replacing ADR>`. An ADR that only amends another stays `stable` and says so in its text.
 - A key of your own starts with `x-tern-kata-`; any other unknown key fails the check.

@@ -1,9 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "One worker per Project, held by a lease in the Project's metadata"
-description: "A worker admits runs for a Project only while it holds the lease in the Project's metadata, and one worker per machine takes a lock file."
+title: One worker per Project, held by a lease in the Project's metadata
+description: A worker admits runs for a Project only while it holds the lease in the Project's metadata, and one worker per machine takes a lock file.
 status: stable
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: human:Dangerboi, at: 2026-10-22T21:36:21Z }
 ---
 
 # One worker per Project, held by a lease in the Project's metadata

@@ -37,11 +37,12 @@ for f in "$dir"/*.md; do
         key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
         case $key in
           title | description)
-            if [[ ! $value =~ ^\"([^\"\\]+)\"$ ]]; then
-              fail "$key is not one double-quoted line free of \" and \\"
+            # Keep the metadata simple enough to read without a YAML parser.
+            if [[ $value == *'"'* || $value == "'"* || $value == *': '* || $value == *' #'* || $value == [\`#]* ]]; then
+              fail "$key must be one plain YAML line"
               continue
             fi
-            printf -v "$key" %s "${BASH_REMATCH[1]}"
+            printf -v "$key" %s "$value"
             ;;
           type | status | superseded_by) printf -v "$key" %s "$value" ;;
           generated | x-tern-kata-*) ;;
@@ -90,8 +91,8 @@ want=$(
   cat <<'EOF'
 ---
 okf_version: "0.3"
-title: "tern-kata architecture decisions"
-description: "Why tern-kata's worker, Pane and agents work the way they do. Read the decisions that touch the area you change."
+title: tern-kata architecture decisions
+description: Read the decisions behind tern-kata's worker, Pane and agents before changing them.
 license: MIT
 ---
 

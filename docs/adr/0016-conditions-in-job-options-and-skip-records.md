@@ -1,9 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "Conditions live in a job's options, and a skip is a worker skip record that settles its occurrence"
-description: "Start conditions such as new commits and limits live in a job's options, and a run that fails one is skipped with a worker skip record instead of a kata Run."
+title: Conditions live in a job's options, and a skip is a worker skip record that settles its occurrence
+description: Start conditions such as new commits and limits live in a job's options, and a run that fails one is skipped with a worker skip record instead of a kata Run.
 status: stable
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-07T21:40:40Z }
 ---
 
 # Conditions live in a job's options, and a skip is a worker skip record that settles its occurrence
