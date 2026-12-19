@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "Agents on other hosts are found through Agent records, and messages are trusted by verified sender"
 description: "Each Pane writes an Agent record with its host id on the agent's Issue so agents on other hosts can be found, and a message from another host or actor is trusted only from a verified sender."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # Agents on other hosts are found through Agent records, and messages are trusted by verified sender

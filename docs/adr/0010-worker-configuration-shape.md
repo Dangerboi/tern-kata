@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "The worker's config is one strict TOML file that names what it may serve and holds no secret values"
 description: "`worker.toml` is one strict TOML file, read at start only, listing the Projects served and the checkouts, profiles, secret sources and limits jobs may name, with no credential in it."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # The worker's config is one strict TOML file that names what it may serve and holds no secret values

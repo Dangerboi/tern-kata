@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Issue tracker: kata"
+description: Use kata to track issues, specs and implementation work for tern-kata.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Issue tracker: kata
 
 Issues and specs for this repo live in kata, project `tern-kata` (bound by `.kata.toml`). Use the CLI with `--agent` for reads; run `kata quickstart` once per session for the full agent contract.

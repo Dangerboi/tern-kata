@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "A job can wake an agent that is already running, instead of starting one"
 description: "A job with `options.persistent_agent` sends its prompt to an agent already running on the Issue, an hc terminal or an omp agent, instead of starting a new one."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # A job can wake an agent that is already running, instead of starting one

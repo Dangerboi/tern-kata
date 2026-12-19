@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "Work a job's author expected and did not get is reported to kata as a Run"
 description: "A job the worker sets aside gets a failed Run and dropped scheduled occurrences a cancelled Run, delivered from a durable outbox, so work that did not happen shows in kata."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # Work a job's author expected and did not get is reported to kata as a Run

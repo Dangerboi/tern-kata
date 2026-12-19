@@ -1,3 +1,10 @@
+---
+type: Guide
+title: The worker
+description: Configure and operate the worker that runs kata jobs.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # The worker
 
 kata stores jobs that run an agent prompt on a schedule, and the evidence of each run, but runs none of them. `tern-kata worker` is the adapter that does, on your machine, with no Tern tab or window open.

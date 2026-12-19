@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Views from a shell
+description: List, create and manage saved views from a shell.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Views from a shell
 
 A view is a Collection with filters: a fixed Collection (Inbox, Today, Upcoming, Deadlines, All Open, Logbook) or a Project, plus any of the Filter card's fields and a search. Saved views live in `views.toml` in tern-kata's config folder, on this machine only, and the Pane's Menu lists them under **Views**. `tern-kata views` lists, shows, adds and removes them without Tern, with the View card's rules and messages:

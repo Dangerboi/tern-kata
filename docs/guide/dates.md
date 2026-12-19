@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Dates
+description: Set scheduled dates and deadlines on issues.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Dates
 
 `D` on the selected Issue (in the list, on the Board, in the Column view and in the Issue detail) opens the **Dates card**: a Scheduled field and a Deadline field holding the Issue's current dates.

@@ -44,7 +44,7 @@ for f in "$dir"/*.md; do
             printf -v "$key" %s "${BASH_REMATCH[1]}"
             ;;
           type | status | superseded_by) printf -v "$key" %s "$value" ;;
-          x-tern-kata-*) ;;
+          generated | x-tern-kata-*) ;;
           *) fail "unknown frontmatter key $key (keys of our own start with x-tern-kata-)" ;;
         esac
         ;;

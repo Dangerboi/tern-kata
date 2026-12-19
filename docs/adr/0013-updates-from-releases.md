@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "tern-kata updates from its own releases: the binary swaps itself, the plugin comes from the release, and only the window half checks"
 description: "`tern-kata update` swaps the binary for the newest release after the new binary's pre-flight, reinstalls installed plugin copies from that release, and only the window half checks for new versions."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # tern-kata updates from its own releases: the binary swaps itself, the plugin comes from the release, and only the window half checks

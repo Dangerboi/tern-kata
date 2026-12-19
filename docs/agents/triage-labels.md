@@ -1,3 +1,10 @@
+---
+type: Reference
+title: Triage Labels
+description: Map the canonical triage roles to the labels used by the issue tracker.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Triage Labels
 
 The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.

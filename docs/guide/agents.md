@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Agents
+description: Start and manage agents on issues and use the agent integrations.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Agents
 
 Three things help coding agents work with tern-kata: the Agent card, which starts an agent on an Issue and keeps track of it (with the `agent.toml` that configures it, Background agents and Attention requests), a rule that makes ticket references clickable, and two agent skills.

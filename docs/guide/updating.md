@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Updating
+description: Update the tern-kata binary and window plugin.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Updating
 
 An update has two parts: the `tern-kata` binary on the session host and the window plugin on the machine showing the Tern window. `tern-kata update` updates the binary and the plugin on its own machine; the **Update tern-kata** palette command also updates the plugin on the window's machine when that is another one.

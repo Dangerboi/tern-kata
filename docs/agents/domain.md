@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Domain Docs
+description: Use the glossary and architecture decisions when exploring and changing the codebase.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Domain Docs
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
@@ -20,10 +27,12 @@ type: Architecture Decision Record
 title: "<the ADR's heading, without the #>"
 description: "<one sentence: what was decided>"
 status: stable
+generated: { by: <producer>/<model>, at: "<UTC edit time>" }
 ---
 ```
 
 - `title` and `description` are one double-quoted line each, without `"` or `\`.
+- `generated` records the actor and UTC time of the last meaningful edit.
 - An ADR that a later one replaces gets `status: deprecated` and `superseded_by: <file name of the replacing ADR>`. An ADR that only amends another stays `stable` and says so in its text.
 - A key of your own starts with `x-tern-kata-`; any other unknown key fails the check.
 - After adding or changing an ADR, run `scripts/adr-index.sh` to rewrite `docs/adr/index.md`. `scripts/check.sh static` runs it with `--check`.

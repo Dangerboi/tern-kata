@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Runs
+description: Inspect job and workflow runs and their results.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Runs
 
 `3` in a Project opens the Runs Page. It lists the Project's **Runs**, newest first as kata lists them (by when each was first observed).

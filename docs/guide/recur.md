@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Recurring issues
+description: Create and manage recurring issues.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Recurring Issues
 
 `Shift+O` opens the Recurrence card in a Pane. `tern-kata recur` does the same from a shell or an agent, without Tern, with the card's rules and messages:

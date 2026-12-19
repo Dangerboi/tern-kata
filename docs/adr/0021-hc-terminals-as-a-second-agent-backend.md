@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker"
 description: "A profile of kind `hc` runs a prompt attempt as a terminal in an hc session that a person can attach to, which the worker observes and identity-checks before every look and action."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker

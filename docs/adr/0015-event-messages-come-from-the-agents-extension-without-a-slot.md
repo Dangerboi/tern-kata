@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "Event messages reach an agent from its own extension, with no slot"
 description: "Messages that follow from kata events, such as a blocking Issue closing, come from the agent's own extension with no notification slot."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # Event messages reach an agent from its own extension, with no slot

@@ -1,3 +1,10 @@
+---
+type: Reference
+title: Worker reference
+description: Worker configuration, execution, state and recovery details.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
+---
+
 # Worker reference
 
 Details behind [the worker](worker.md): every `worker.toml` key, how the worker checks its route to kata, where it keeps state, what a run does, and how to recover. Read the trust note in the worker guide before listing a Project.

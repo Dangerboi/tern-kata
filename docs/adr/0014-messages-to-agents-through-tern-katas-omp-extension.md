@@ -3,6 +3,7 @@ type: Architecture Decision Record
 title: "Messages reach a running agent through tern-kata's own omp extension"
 description: "A person's message to an omp agent is a kata Attention request on the agent's Issue, delivered by an omp extension tern-kata embeds and loads into every agent it starts."
 status: stable
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T18:50:45Z" }
 ---
 
 # Messages reach a running agent through tern-kata's own omp extension
