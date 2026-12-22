@@ -1,0 +1,14 @@
+[
+{"name": "test-data-1", "argv": ["sh", ".github/ci/test-group.sh", "data-1"]},
+{"name": "test-data-2", "argv": ["sh", ".github/ci/test-group.sh", "data-2"]},
+{"name": "test-data-3", "argv": ["sh", ".github/ci/test-group.sh", "data-3"]},
+{"name": "test-driver-1", "argv": ["sh", ".github/ci/test-group.sh", "driver-1"]},
+{"name": "test-driver-2", "argv": ["sh", ".github/ci/test-group.sh", "driver-2"]},
+{"name": "test-worker-1", "argv": ["sh", ".github/ci/test-group.sh", "worker-1"]},
+{"name": "test-worker-2", "argv": ["sh", ".github/ci/test-group.sh", "worker-2"]},
+{"name": "test-cmd", "argv": ["sh", ".github/ci/test-group.sh", "cmd"]},
+{"name": "test-rest", "argv": ["sh", ".github/ci/test-group.sh", "rest"]},
+{"name": "static-linux", "argv": ["scripts/check.sh", "static", "linux"]},
+{"name": "static-windows", "argv": ["scripts/check.sh", "static", "windows"]},
+{"name": "static-rest", "argv": ["scripts/check.sh", "static", "rest"]}
+]

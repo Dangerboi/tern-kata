@@ -1,0 +1,28 @@
+name: Prune CI passes
+
+# Deletes the pass refs (.github/ci/leg.sh) of commits older than 30 days, so they do not pile up and slow every ls-remote.
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prune-passes
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sh .github/ci/leg.sh prune

@@ -2,6 +2,9 @@
 # Runs the project's checks: static (gofmt, go vet and golangci-lint for Linux and Windows, every Luau test (test/*_test.luau) with the
 # luau command line, no merge conflict markers in tracked files, the ADR frontmatter and index (scripts/adr-index.sh --check), the build and the release cross-builds), test (go
 # test, and bun test for the omp extension) or smoke (smoke/run.sh); no argument runs all three.
+# `static` takes an optional part, so CI can run the parts in separate jobs: linux (gofmt, go vet and golangci-lint for Linux), windows
+# (go vet and golangci-lint for Windows), rest (the Luau tests, the conflict markers, the ADR index, the build and the cross-builds);
+# no part runs all of them.
 # The static checks run side by side; each prints "CHECK <name> ok" or "CHECK <name> FAIL" (after its output) when it ends.
 # Every mode ends with one line: "CHECKS ok", or "CHECKS FAIL: <names>" (static: the failed checks; test, smoke, all: the failed group).
 # CHECK_OUT (default: a temporary folder, deleted on exit) receives the go test -json stream as gotest.jsonl and each static
@@ -52,23 +55,29 @@ no_conflict_markers() {
 }
 
 static() {
-  local status=0 pid pids=()
+  local part=${1:-all} status=0 pid pids=()
   rm -f "$out"/log/*.fail # a kept CHECK_OUT still holds the markers of earlier runs
-  check fmt gofmt_clean
-  check vet-linux go vet ./...
-  check vet-windows env GOOS=windows go vet ./...
-  # The two lints share golangci-lint's cache, which takes concurrent writers; the flag lifts the one-run-at-a-time lock.
-  check lint-linux golangci-lint run --allow-parallel-runners ./...
-  check lint-windows env GOOS=windows golangci-lint run --allow-parallel-runners ./...
-  check luau-tests luau_tests
-  check conflict-markers no_conflict_markers
-  check adr-index scripts/adr-index.sh --check
-  check build go build -o /dev/null ./cmd/tern-kata
-  for os in linux darwin windows; do
-    for arch in amd64 arm64; do
-      check "cross-$os-$arch" env GOOS="$os" GOARCH="$arch" go build -trimpath -o /dev/null ./cmd/tern-kata
+  if [[ $part == all || $part == linux ]]; then
+    check fmt gofmt_clean
+    check vet-linux go vet ./...
+    # The two lints share golangci-lint's cache, which takes concurrent writers; the flag lifts the one-run-at-a-time lock.
+    check lint-linux golangci-lint run --allow-parallel-runners ./...
+  fi
+  if [[ $part == all || $part == windows ]]; then
+    check vet-windows env GOOS=windows go vet ./...
+    check lint-windows env GOOS=windows golangci-lint run --allow-parallel-runners ./...
+  fi
+  if [[ $part == all || $part == rest ]]; then
+    check luau-tests luau_tests
+    check conflict-markers no_conflict_markers
+    check adr-index scripts/adr-index.sh --check
+    check build go build -o /dev/null ./cmd/tern-kata
+    for os in linux darwin windows; do
+      for arch in amd64 arm64; do
+        check "cross-$os-$arch" env GOOS="$os" GOARCH="$arch" go build -trimpath -o /dev/null ./cmd/tern-kata
+      done
     done
-  done
+  fi
   for pid in "${pids[@]}"; do wait "$pid" || status=1; done
   return "$status"
 }
@@ -90,15 +99,19 @@ tests() {
 smoke() { ./smoke/run.sh; }
 
 failed=()
-group() { # group <name> <function>: runs it, recording the group's name when it fails
-  "$2" || { failed+=("$1"); return 1; }
+group() { # group <name> <function> [argument...]: runs it, recording the group's name when it fails
+  local name=$1
+  shift
+  "$@" || { failed+=("$name"); return 1; }
 }
 case ${1:-all} in
-  static) group static static || true ;;
+  static)
+    case ${2:-all} in all|linux|windows|rest) ;; *) printf 'usage: scripts/check.sh static [linux|windows|rest]\n' >&2; exit 2 ;; esac
+    group static static "${2:-all}" || true ;;
   test) group test tests || true ;;
   smoke) group smoke smoke || true ;;
   all) group static static && group test tests && group smoke smoke || true ;;
-  *) printf 'usage: scripts/check.sh [static|test|smoke|all]\n' >&2; exit 2 ;;
+  *) printf 'usage: scripts/check.sh [static [linux|windows|rest]|test|smoke|all]\n' >&2; exit 2 ;;
 esac
 if (( ${#failed[@]} )); then
   if [[ ${1:-all} == static ]]; then
