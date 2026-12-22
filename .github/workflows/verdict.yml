@@ -1,6 +1,6 @@
 name: Verdict
 # Posts the one status a pull request needs, `verified`. The local push gate may post it seconds after a push; this workflow posts it
-# when the hosted runs of the commit are done: failure as soon as one fails, success when all have passed. GitHub counts the newest
+# when the hosted runs of the commit are done: failure once a run has failed, success when all have passed. GitHub counts the newest
 # post, so a hosted failure takes a green one back. A failure nobody waits for (on main, or on a pull request already merged) opens
 # an issue labelled ci-audit.
 on:
@@ -30,9 +30,10 @@ jobs:
       RUN_ID: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-      WORKFLOWS: '["ci"]'
+      # By file: a pull request can rename a workflow, and a file GitHub cannot read has no name.
+      WORKFLOWS: '[".github/workflows/ci.yml"]'
       # Runs for every pull request, so its run must be there: the others may have been left out by their path filters.
-      MAIN_WORKFLOW: ci
+      MAIN_WORKFLOW: .github/workflows/ci.yml
     steps:
       # Nothing of the commit is checked out: its code never runs with this token.
       - name: Post the verdict
@@ -53,48 +54,50 @@ jobs:
           merged=$(prs merged 200 | jq --arg base "$DEFAULT_BRANCH" 'map(select(.baseRefName == $base)) | length')
           all=$(retry gh api --paginate --slurp "repos/$GH_REPO/actions/runs?head_sha=$SHA&per_page=100" |
             jq -c --argjson names "$WORKFLOWS" --argjson id "$RUN_ID" --argjson attempt "$ATTEMPT" --arg conclusion "$CONCLUSION" '
-              [.[].workflow_runs[] | select(.name as $n | $names | index($n))
+              [.[].workflow_runs[] | select(.path as $p | $names | index($p))
                 # The list can lag behind the event that started this job.
                 | if .id == $id and .run_attempt == $attempt then .status = "completed" | .conclusion = $conclusion else . end]')
           # A run started by hand or by a schedule says nothing about a pull request. The newest run of a workflow counts, unless
           # several open pull requests share the commit: then each has runs of its own, and all of them count.
           runs=$(jq -c --argjson open "$open" 'map(select(.event == "pull_request" or .event == "push"))
-            | if $open > 1 then . else group_by([.name, .event]) | map(max_by(.run_number)) end' <<<"$all")
+            | if $open > 1 then . else group_by([.path, .event]) | map(max_by(.run_number)) end' <<<"$all")
           # How many open pull requests changed their base after the oldest run that counts here was created.
           rebased() {
-            local since n
+            local since n events moved=0
             since=$(jq -r 'map(.created_at) | min' <<<"$runs")
             for n in $(jq '.[].number' <<<"$open_prs"); do
-              retry gh api --paginate --slurp "repos/$GH_REPO/issues/$n/events?per_page=100" |
-                jq --arg since "$since" '[.[][] | select(.event == "base_ref_changed" and .created_at > $since)] | length'
-            done | jq -s 'add // 0'
+              events=$(retry gh api --paginate --slurp "repos/$GH_REPO/issues/$n/events?per_page=100") || return 1
+              moved=$((moved + $(jq --arg since "$since" '[.[][] | select((.event | IN("base_ref_changed", "automatic_base_change_succeeded")) and .created_at > $since)] | length' <<<"$events")))
+            done
+            echo "$moved"
           }
           bad='.status == "completed" and (.conclusion | IN("success", "skipped", "neutral", "cancelled", "action_required") | not)'
           failed=$(jq -r "map(select($bad)) | first // empty | \"\(.name)\t\(.html_url)\"" <<<"$runs")
           waiting=$(jq 'map(select(.status != "completed" or (.conclusion | IN("cancelled", "action_required")))) | length' <<<"$runs")
-          main=$(jq --arg main "$MAIN_WORKFLOW" 'map(select(.name == $main)) | length' <<<"$runs")
+          moved=$(rebased)
+          main=$(jq --arg main "$MAIN_WORKFLOW" 'map(select(.path == $main)) | length' <<<"$runs")
           if [ -n "$failed" ]; then
             post failure "hosted CI: ${failed%%$'\t'*} failed" "${failed#*$'\t'}"
           elif [ "$main" = 0 ]; then
             echo "No run of $MAIN_WORKFLOW for a push or pull request of $SHA; nothing to post."
           elif [ "$waiting" != 0 ]; then
             echo "$waiting runs are not done, were cancelled or wait for approval; nothing to post yet."
-          elif [ "$EVENT" = pull_request ] && [ "$open" = 0 ]; then
+          elif [ "$EVENT" != push ] && [ "$open" = 0 ]; then
             echo "No open pull request has $SHA as its head; nothing to post."
           elif ! jq -e --arg base "$DEFAULT_BRANCH" 'all(.baseRefName == $base)' <<<"$open_prs" >/dev/null; then
             echo "An open pull request of $SHA has another base than $DEFAULT_BRANCH; nothing to post."
-          elif [ "$(rebased)" != 0 ]; then
+          elif [ "$moved" != 0 ]; then
             # Its runs, re-runs of them included, chose their tests against the base of then.
             echo "The base of a pull request of $SHA changed after its runs were created; push a commit to test it against $DEFAULT_BRANCH."
           else
             post success "hosted CI passed" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
-          audit=$(jq -r --arg branch "$DEFAULT_BRANCH" --arg repo "$GH_REPO" --argjson merged "$merged" "group_by([.name, .event]) | map(max_by(.run_number))
+          audit=$(jq -r --arg branch "$DEFAULT_BRANCH" --arg repo "$GH_REPO" --argjson merged "$merged" "group_by([.path, .event]) | map(max_by(.run_number))
             | map(select($bad) | select(if .event == \"pull_request\" then \$merged > 0 else .head_branch == \$branch and .head_repository.full_name == \$repo end))
             | .[] | \"- \(.name): \(.html_url)\"" <<<"$all")
           [ -n "$audit" ] || exit 0
           title="CI audit failed for ${SHA:0:10}"
-          titles=$(retry gh issue list --state all --label ci-audit --limit 200 --json title --jq '.[].title')
+          titles=$(retry gh issue list --state open --label ci-audit --limit 200 --json title --jq '.[].title')
           if ! grep -qxF "$title" <<<"$titles"; then
             gh label create ci-audit --color B60205 --description "Hosted CI failed on merged code" 2>/dev/null || true
             retry gh issue create --title "$title" --label ci-audit --body "$SHA is on $DEFAULT_BRANCH or was merged into it, and failed:"$'\n\n'"$audit"
