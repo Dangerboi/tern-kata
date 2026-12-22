@@ -17,6 +17,8 @@ permissions:
   actions: read
   issues: write
   pull-requests: read
+  # The annotations of a job: they alone tell one that ran past its time limit from a cancelled one.
+  checks: read
 jobs:
   verdict:
     runs-on: ubuntu-26.04
@@ -42,16 +44,19 @@ jobs:
         shell: bash
         run: |
           # Prints the answer that succeeded and no other: gh writes the body of an HTTP error to stdout too.
+          # Every call is tried once however late, so that a known failure is still posted, but nothing sleeps or repeats after 7
+          # minutes: that leaves 3 of the job's 10 for those single tries, and GitHub ends an API request after 10 seconds.
           retry() {
             local out wait
             for wait in 2 5 15 30 0; do
               if out=$("$@"); then [ -z "$out" ] || printf '%s\n' "$out"; return 0; fi
-              [ "$wait" = 0 ] || sleep "${RETRY_WAIT:-$wait}"
+              [ "$wait" != 0 ] && [ $((SECONDS + wait)) -lt "${RETRY_DEADLINE:-420}" ] || return 1
+              sleep "${RETRY_WAIT:-$wait}"
             done
-            return 1
           }
           post() {
-            retry gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f context=verified -f state="$1" -f description="$2" -f target_url="$3" --silent
+            # GitHub takes 140 characters of description, and a pull request chooses the workflow's name.
+            retry gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f context=verified -f state="$1" -f description="${2:0:140}" -f target_url="$3" --silent
             echo "verified: $1 ($2)"
           }
           # The run that just ended is red: said before anything else is asked, so that no unreadable answer below can keep it back.
@@ -62,66 +67,138 @@ jobs:
             esac
           fi
           # By head commit, which finds a fork's pull request too.
-          prs() { retry gh pr list --state "$1" --limit "$2" --json number,headRefOid,baseRefName | jq -c --arg sha "$SHA" 'map(select(.headRefOid == $sha))'; }
-          open_prs=$(prs open 1000)
+          prs() {
+            local list older='[]'
+            list=$(retry gh pr list --state "$1" --limit "$2" --json number,headRefOid,baseRefName) || return 1
+            # A full list may have left older ones out. Search finds those without reading all: it matches what holds the commit.
+            # Every state is searched and filtered here: the search index lags behind a merge.
+            if [ "$(jq length <<<"$list")" = "$2" ]; then
+              older=$(retry gh pr list --state all --search "$SHA" --limit 1000 --json number,headRefOid,baseRefName,state) || return 1
+            fi
+            jq -c --arg sha "$SHA" --arg state "$1" --argjson older "$older" '
+              . + ($older | map(select(if $state == "closed" then .state != "OPEN" else .state == ($state | ascii_upcase) end)))
+              | map(select(.headRefOid == $sha)) | unique_by(.number)' <<<"$list"
+          }
+          # How often the base of pull request $1 changed after $2.
+          moves() {
+            local events
+            events=$(retry gh api --paginate --slurp "repos/$GH_REPO/issues/$1/events?per_page=100") || return 1
+            jq -e 'type == "array" and length > 0 and all(.[]; type == "array")' <<<"$events" >/dev/null || return 1
+            jq --arg since "$2" '[.[][] | select((.event | IN("base_ref_changed", "automatic_base_change_succeeded")) and .created_at > $since)] | length' <<<"$events"
+          }
+          # What cannot be read is never taken as green, and the step fails at its end. `blind`: no success either.
+          unread= blind=
+          open_prs=$(prs open 1000) || { open_prs='[]' blind=1 unread="$unread the open pull requests;"; }
           open=$(jq length <<<"$open_prs")
-          # Runs do not say which pull request they are of. While at most one is open and all, closed ones included, have one base, the
-          # newest run of a workflow counts. Otherwise all count: each pull request has runs of its own.
-          closed_prs=$(prs closed 200)
+          closed_prs=$(prs closed 200) || { closed_prs='[]' blind=1 unread="$unread the closed pull requests;"; }
+          # Runs do not say which pull request they are of, only which branch they ran from. While at most one is open and all, closed
+          # ones included, have one base, the newest run of a workflow counts for each branch. Otherwise all count: each pull request
+          # has runs of its own.
           shared=$(jq -s --argjson open "$open" '$open > 1 or (add | map(.baseRefName) | unique | length > 1)' <<<"$open_prs $closed_prs")
-          all=$(retry gh api --paginate --slurp "repos/$GH_REPO/actions/runs?head_sha=$SHA&per_page=100" |
-            jq -c --argjson names "$WORKFLOWS" --argjson id "$RUN_ID" --argjson attempt "$ATTEMPT" --arg conclusion "$CONCLUSION" '
-              [.[].workflow_runs[] | select(.path as $p | $names | index($p))
-                # The list can lag behind the event that started this job.
-                | if .id == $id and .run_attempt <= $attempt then .status = "completed" | .conclusion = $conclusion else . end]')
+          [ -z "$blind" ] || shared=true
+          run_list() { gh api --paginate --slurp "repos/$GH_REPO/actions/runs?head_sha=$SHA&per_page=100"; }
+          # The list can lag behind the event that started this job, so far as to leave its run out, and then what else it lacks
+          # cannot be told: such a list is a read that failed.
+          current_list() {
+            local pages
+            pages=$(run_list) && jq -e --argjson id "$RUN_ID" 'any(.[].workflow_runs[]; .id == $id)' <<<"$pages" >/dev/null &&
+              printf '%s\n' "$pages"
+          }
+          if ! list=$(retry current_list); then
+            # What it does show still counts toward a failure and the audit.
+            blind=1 unread="$unread run $RUN_ID in the list of runs;"
+            list=$(retry run_list)
+          fi
+          all=$(jq -c --argjson names "$WORKFLOWS" --argjson id "$RUN_ID" --argjson attempt "$ATTEMPT" --arg conclusion "$CONCLUSION" '
+            [.[].workflow_runs[] | select(.path as $p | $names | index($p))
+              | if .id == $id and .run_attempt <= $attempt then .status = "completed" | .conclusion = $conclusion else . end]' <<<"$list")
           bad='.status == "completed" and (.conclusion | IN("success", "skipped", "neutral", "cancelled", "action_required") | not)'
           # A run started by hand or by a schedule says nothing about a pull request.
           judge() {
             runs=$(jq -c --argjson shared "$shared" 'map(select(.event == "pull_request" or .event == "push"))
-              | if $shared then . else group_by([.path, .event]) | map(max_by(.run_number)) end' <<<"$all")
-            failed=$(jq -r "map(select($bad)) | first // empty | \"\(.name)\t\(.html_url)\"" <<<"$runs")
+              | if $shared then . else group_by([.path, .event, .head_repository.full_name, .head_branch]) | map(max_by(.run_number)) end' <<<"$all")
+            # The name last: a pull request can put a tab in it.
+            failed=$(jq -r "map(select($bad)) | first // empty | \"\(.html_url)\t\(.name)\"" <<<"$runs")
           }
-          failed_jobs() {
-            local jobs
-            jobs=$(retry gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100") || return 1
-            jq '[.[].jobs[] | select(.conclusion | IN("failure", "timed_out"))] | length' <<<"$jobs"
+          # Whether cancelled run $1 is red (0), is not (1) or cannot be told (2): a job failed, or ran past its time limit. GitHub
+          # reports that job as cancelled too, and only its annotation tells it from a cancel by a person or a newer run.
+          red() {
+            local jobs check notes
+            jobs=$(retry gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100") || return 2
+            jq -e 'all(.[]; .jobs | type == "array")' <<<"$jobs" >/dev/null || return 2
+            if jq -e 'any(.[].jobs[]; .conclusion | IN("failure", "timed_out"))' <<<"$jobs" >/dev/null; then return 0; fi
+            # A job that never started a step ran out of no time.
+            for check in $(jq '.[].jobs[] | select(.conclusion == "cancelled" and .steps != []) | .id' <<<"$jobs"); do
+              notes=$(retry gh api --paginate --slurp "repos/$GH_REPO/check-runs/$check/annotations?per_page=100") || return 2
+              jq -e 'all(.[]; type == "array")' <<<"$notes" >/dev/null || return 2
+              if jq -e 'any(.[][]; .message // "" | test("exceeded the maximum execution time"))' <<<"$notes" >/dev/null; then return 0; fi
+            done
+            return 1
           }
-          # How many open pull requests changed their base after the oldest run that counts here was created.
+          # How many times open pull requests changed their base after the oldest run that counts here was created.
           rebased() {
-            local since numbers n events moved=0
+            local since numbers n changes moved=0
             since=$(jq -r 'map(.created_at) | min' <<<"$runs")
             numbers=$(jq '.[].number' <<<"$open_prs") || return 1
             for n in $numbers; do
-              events=$(retry gh api --paginate --slurp "repos/$GH_REPO/issues/$n/events?per_page=100") || return 1
-              moved=$((moved + $(jq --arg since "$since" '[.[][] | select((.event | IN("base_ref_changed", "automatic_base_change_succeeded")) and .created_at > $since)] | length' <<<"$events")))
+              changes=$(moves "$n" "$since") || return 1
+              moved=$((moved + changes))
             done
             echo "$moved"
           }
-          fail() { post failure "hosted CI: ${failed%%$'\t'*} failed" "${failed#*$'\t'}"; }
-          judge
-          # Posted before the jobs of cancelled runs are read: an answer that cannot be read must not keep a failure from being posted.
-          posted=$failed
-          [ -z "$failed" ] || fail
-          # A cancelled run with a failed job is red: somebody cancelled the rest of it. One whose jobs cannot be read stays cancelled,
-          # so no success is posted if it counts, and the step fails at its end. Runs of other events matter to the audit below.
-          unread=
-          for id in $(jq -s '.[0] + (.[1] | map(select(.event != "pull_request" and .event != "push")))
-            | .[] | select(.status == "completed" and .conclusion == "cancelled") | .id' <<<"$runs $all"); do
-            if ! n=$(failed_jobs "$id"); then
-              unread="$unread $id"
-            elif [ "$n" != 0 ]; then
-              all=$(jq -c --argjson id "$id" 'map(if .id == $id then .conclusion = "failure" else . end)' <<<"$all")
+          fail() { post failure "hosted CI: ${failed#*$'\t'} failed" "${failed%%$'\t'*}"; }
+          # Posts a failure as soon as one is known: no read that follows may keep it back.
+          report() {
+            judge
+            if [ -n "$failed" ] && [ -z "$posted" ]; then fail; posted=1; fi
+          }
+          posted=
+          report
+          # A closed pull request whose base changed since the oldest run here had runs against another base than it shows now.
+          # Unreadable counts as changed.
+          if [ "$shared" = false ]; then
+            since=$(jq -r 'map(.created_at) | min // ""' <<<"$all")
+            for n in $(jq '.[].number' <<<"$closed_prs"); do
+              changes=$(moves "$n" "$since") && [ "$changes" = 0 ] || { shared=true; report; break; }
+            done
+          fi
+          # What the ci-audit check below can select. Its pull request runs count only once one is merged, which is read after the
+          # verdict; they are all among the verdict's runs.
+          audited=$(jq -c --argjson shared "$shared" --arg branch "$DEFAULT_BRANCH" --arg repo "$GH_REPO" 'map(select(.event == "pull_request" or (.head_branch == $branch and .head_repository.full_name == $repo)))
+            | group_by([.path, .event == "pull_request", .head_repository.full_name, .head_branch, if $shared and .event == "pull_request" then .id else 0 end])
+            | map(max_by(.run_number).id)' <<<"$all")
+          # The list of runs lags, so one it shows as not done is read by itself: GitHub drops a waiting job of this workflow, and
+          # no later event may say that the run ended. A cancelled run with a failed or timed-out job is red.
+          # Lists of runs stay off the command line: they outgrow what one argument may hold.
+          counted=$(jq -c 'map(.id)' <<<"$runs")
+          for item in $(jq -r --argjson counted "$counted" --argjson audited "$audited" '
+            .[] | select((.id | IN($counted[], $audited[])) and (.status != "completed" or .conclusion == "cancelled")) | "\(.id):\(.status)"' <<<"$all"); do
+            id=${item%:*}
+            if [ "${item#*:}" != completed ]; then
+              if now=$(retry gh api "repos/$GH_REPO/actions/runs/$id"); then
+                all=$(jq -c --argjson now "$now" 'map(if .id == $now.id then .status = $now.status | .conclusion = $now.conclusion else . end)' <<<"$all")
+              else
+                unread="$unread run $id;"
+              fi
             fi
+            if jq -e --argjson id "$id" 'any(.[]; .id == $id and .status == "completed" and .conclusion == "cancelled")' <<<"$all" >/dev/null; then
+              state=0
+              red "$id" || state=$?
+              case $state in
+              0) all=$(jq -c --argjson id "$id" 'map(if .id == $id then .conclusion = "failure" else . end)' <<<"$all") ;;
+              2) unread="$unread the jobs of run $id;" ;;
+              esac
+            fi
+            report
           done
-          judge
           waiting=$(jq 'map(select(.status != "completed" or (.conclusion | IN("cancelled", "action_required")))) | length' <<<"$runs")
           main=$(jq --arg main "$MAIN_WORKFLOW" 'map(select(.path == $main)) | length' <<<"$runs")
-          if [ -n "$failed" ]; then
-            [ -n "$posted" ] || fail
-          else
+          if [ -z "$failed" ]; then
             # Read only now, for the same reason.
-            moved=$(rebased)
-            if [ "$main" = 0 ]; then
+            moved=$(rebased) || { blind=1 unread="$unread the base changes;"; }
+            if [ -n "$blind" ]; then
+              echo "What a success depends on could not be read; nothing to post."
+            elif [ "$main" = 0 ]; then
               echo "No run of $MAIN_WORKFLOW for a push or pull request of $SHA; nothing to post."
             elif [ "$waiting" != 0 ]; then
               echo "$waiting runs are not done, were cancelled or wait for approval; nothing to post yet."
@@ -137,16 +214,21 @@ jobs:
             fi
           fi
           # Read after the verdict is posted, so that a pull request merged before the failure showed is in this list.
-          merged=$(prs merged 200 | jq --arg base "$DEFAULT_BRANCH" 'map(select(.baseRefName == $base)) | length')
-          audit=$(jq -r --arg branch "$DEFAULT_BRANCH" --arg repo "$GH_REPO" --argjson merged "$merged" --argjson shared "$shared" "map(select(if .event == \"pull_request\" then \$merged > 0 else .head_branch == \$branch and .head_repository.full_name == \$repo end))
-            | group_by([.path, .event == \"pull_request\", if \$shared and .event == \"pull_request\" then .id else 0 end]) | map(max_by(.run_number)) | map(select($bad))
+          merged=$(prs merged 200 | jq --arg base "$DEFAULT_BRANCH" 'map(select(.baseRefName == $base)) | length') ||
+            { merged=0 unread="$unread the merged pull requests;"; }
+          audit=$(jq -r --argjson audited "$audited" --argjson merged "$merged" "map(select((.id | IN(\$audited[])) and (.event != \"pull_request\" or \$merged > 0) and ($bad)))
             | .[] | \"- \(.name): \(.html_url)\"" <<<"$all")
+          # Looks before each attempt: a create can succeed and still answer with an error. The list is read over REST, because
+          # `gh issue list --label` asks the search index, which lags.
+          file_issue() {
+            local issues
+            issues=$(gh api --paginate --slurp "repos/$GH_REPO/issues?state=open&labels=ci-audit&per_page=100") || return 1
+            if jq -e --arg title "$title" 'any(.[][]; .title == $title)' <<<"$issues" >/dev/null; then return 0; fi
+            gh label create ci-audit --color B60205 --description "Hosted CI failed on merged code" 2>/dev/null || true
+            gh issue create --title "$title" --label ci-audit --body "$SHA is on $DEFAULT_BRANCH or was merged into it, and failed:"$'\n\n'"$audit"
+          }
           if [ -n "$audit" ]; then
             title="CI audit failed for ${SHA:0:10}"
-            titles=$(retry gh issue list --state open --label ci-audit --limit 200 --json title --jq '.[].title')
-            if ! grep -qxF "$title" <<<"$titles"; then
-              gh label create ci-audit --color B60205 --description "Hosted CI failed on merged code" 2>/dev/null || true
-              retry gh issue create --title "$title" --label ci-audit --body "$SHA is on $DEFAULT_BRANCH or was merged into it, and failed:"$'\n\n'"$audit"
-            fi
+            retry file_issue
           fi
-          [ -z "$unread" ] || { echo "The jobs of cancelled runs could not be read:$unread. Re-run this job."; exit 1; }
+          [ -z "$unread" ] || { echo "Could not be read:$unread re-run this job."; exit 1; }
