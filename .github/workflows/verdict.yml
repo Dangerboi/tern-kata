@@ -65,7 +65,7 @@ jobs:
             jq -c --argjson names "$WORKFLOWS" --argjson id "$RUN_ID" --argjson attempt "$ATTEMPT" --arg conclusion "$CONCLUSION" '
               [.[].workflow_runs[] | select(.path as $p | $names | index($p))
                 # The list can lag behind the event that started this job.
-                | if .id == $id and .run_attempt == $attempt then .status = "completed" | .conclusion = $conclusion else . end]')
+                | if .id == $id and .run_attempt <= $attempt then .status = "completed" | .conclusion = $conclusion else . end]')
           # A run started by hand or by a schedule says nothing about a pull request. The newest run of a workflow counts, unless
           # several open pull requests share the commit: then each has runs of its own, and all of them count.
           runs=$(jq -c --argjson open "$open" 'map(select(.event == "pull_request" or .event == "push"))
@@ -105,8 +105,8 @@ jobs:
               post success "hosted CI passed" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             fi
           fi
-          audit=$(jq -r --arg branch "$DEFAULT_BRANCH" --arg repo "$GH_REPO" --argjson merged "$merged" "group_by([.path, .event == \"pull_request\"]) | map(max_by(.run_number))
-            | map(select($bad) | select(if .event == \"pull_request\" then \$merged > 0 else .head_branch == \$branch and .head_repository.full_name == \$repo end))
+          audit=$(jq -r --arg branch "$DEFAULT_BRANCH" --arg repo "$GH_REPO" --argjson merged "$merged" "map(select(if .event == \"pull_request\" then \$merged > 0 else .head_branch == \$branch and .head_repository.full_name == \$repo end))
+            | group_by([.path, .event == \"pull_request\"]) | map(max_by(.run_number)) | map(select($bad))
             | .[] | \"- \(.name): \(.html_url)\"" <<<"$all")
           [ -n "$audit" ] || exit 0
           title="CI audit failed for ${SHA:0:10}"
