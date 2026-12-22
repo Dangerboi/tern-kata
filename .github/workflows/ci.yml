@@ -45,7 +45,7 @@ jobs:
   # and the jobs below run, each still checking its own leg.
   probe:
     if: github.event_name == 'push' && github.run_attempt == 1
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       all: ${{ steps.all.outputs.all }}
     steps:
@@ -62,7 +62,7 @@ jobs:
     name: static ${{ matrix.part }}
     needs: probe
     if: ${{ !cancelled() && needs.probe.outputs.all != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     strategy:
@@ -169,7 +169,7 @@ jobs:
     name: test ${{ matrix.group }}
     needs: probe
     if: ${{ !cancelled() && needs.probe.outputs.all != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     # One job per group of .github/ci/test-groups.json. The groups of a split package share its cache (family), which the group
