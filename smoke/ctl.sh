@@ -152,6 +152,16 @@ tern_at_least() {
   [[ -n $tern_version ]] || { echo "cannot read tern's version" >&2; exit 1; }
   [[ $(printf '%s\n%s\n' "$tern_version" "$1" | sort -V | sed -n 1p) == "$1" ]]
 }
+# fixture_plugins <dir>: makes the crate folder headless Tern takes its fixtures from, under <dir>, and sets fixtures_dir to
+# the folder `ctl plugins fixtures` loads plugins from: the crate folder's sibling `tern-plugins/fixtures`, `plugins/fixtures`
+# before Tern 0.9.61. A plugin in the wrong one is not an error: the command loads nothing and still answers ok.
+fixture_plugins() {
+  local plugins=tern-plugins
+  tern_at_least 0.9.61 || plugins=plugins
+  export STENCIL_FIXTURE_ROOT="$1/crates/tern"
+  fixtures_dir="$STENCIL_FIXTURE_ROOT/../$plugins/fixtures"
+  mkdir -p "$STENCIL_FIXTURE_ROOT/goldens" "$fixtures_dir"
+}
 # tree_has <text>: the rendered tree (toasts included, which are not terminal text) holds the text.
 tree_has() { ctl tree | jq -e --arg text "$1" 'tostring | contains($text)' >/dev/null; }
 # serve_dir <dir> <log>: serves the folder on a free local port, which python reports in the log; sets serve_pid and serve_url.
