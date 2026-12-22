@@ -14,8 +14,6 @@
 #
 # definition = sha256 of `git ls-files -s .github`; tree = the tree actually checked out (a pull request's merge commit).
 set -eu
-# A stalled connection (under 1000 bytes/s for 30 s) fails the git call instead of holding the job.
-export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-30}"
 
 here=$(cd "$(dirname "$0")" && pwd)
 cmd=${1:-}
@@ -32,11 +30,13 @@ auth() {
 		printf 'AUTHORIZATION: basic %s' "$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
 	fi
 }
+# Every call that reaches the remote runs under a wall-clock bound: git's own limits do not cover a connection or a TLS
+# handshake that never completes, and the job would hang.
 gitr() {
 	if [ -n "${GITHUB_TOKEN:-}" ]; then
-		git -c "http.extraheader=$(auth)" "$@"
+		timeout 60 git -c "http.extraheader=$(auth)" "$@"
 	else
-		git "$@"
+		timeout 60 git "$@"
 	fi
 }
 # Sets found to the pass refs of this tree. Fails when the lookup does, which is not the same as finding none.
@@ -122,12 +122,12 @@ prune)
 		export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 	fi
 	# git fetch fails when a wildcard matches nothing.
-	listed=$(git ls-remote origin 'refs/ci/ok/*')
+	listed=$(timeout 60 git ls-remote origin 'refs/ci/ok/*')
 	if [ -z "$listed" ]; then
 		echo "No pass refs."
 		exit 0
 	fi
-	git fetch --quiet --prune --no-tags --depth=1 --filter=tree:0 origin '+refs/ci/ok/*:refs/ci/ok/*'
+	timeout 300 git fetch --quiet --prune --no-tags --depth=1 --filter=tree:0 origin '+refs/ci/ok/*:refs/ci/ok/*'
 	refs=$(git for-each-ref --format='%(committerdate:unix) %(objectname) %(refname)' refs/ci/ok/)
 	# "<oid><tab><ref>", as ls-remote prints them, per pass recorded over 30 days ago.
 	old=$(printf '%s\n' "$refs" | awk -v cutoff=$(($(date +%s) - 30 * 86400)) 'NF == 3 && $1 < cutoff { print $2 "\t" $3 }')
@@ -140,9 +140,9 @@ prune)
 				shift
 				set -- "$@" "--force-with-lease=$pass" ":${pass%:*}"
 			done
-			git push --quiet origin "$@"' prune || true
+			timeout 300 git push --quiet origin "$@"' prune || true
 		# A push fails for a ref that moved too: what fails the job is an old pass still there unchanged.
-		left=$(git ls-remote origin 'refs/ci/ok/*')
+		left=$(timeout 60 git ls-remote origin 'refs/ci/ok/*')
 		counts=$({ printf '%s\n' "$old"; echo; printf '%s\n' "$left"; } | awk '
 			!NF { second = 1; next }
 			!second { was[$2] = $1; gone++; next }

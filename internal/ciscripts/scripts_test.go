@@ -35,6 +35,10 @@ type result struct {
 // newScratch is a checkout holding the real CI scripts, with a bare repository standing in for GitHub.
 func newScratch(t *testing.T) *scratch {
 	t.Helper()
+	// leg.sh bounds its calls with GNU timeout, which runners have and a stock macOS lacks.
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("no timeout command")
+	}
 	dir := t.TempDir()
 	s := &scratch{t: t, dir: dir, client: filepath.Join(dir, "client"), origin: filepath.Join(dir, "origin.git"), bin: filepath.Join(dir, "bin")}
 	s.env = []string{
@@ -405,7 +409,69 @@ func TestStalledConnectionDoesNotHangTheJob(t *testing.T) {
 	defer listener.Close()
 	url := "http://" + listener.Addr().String()
 	s.git(s.client, "remote", "set-url", "origin", url+"/origin.git")
-	stalled := []string{"GIT_HTTP_LOW_SPEED_TIME=1", "GITHUB_SERVER_URL=" + url}
+	stalled := []string{"GITHUB_SERVER_URL=" + url}
+	s.shortTimeouts()
 	s.run(stalled, "sh", ".github/ci/leg.sh", "hit", "test-cmd").want(t, 0, "hit=false", "")
 	s.run(stalled, "sh", ".github/ci/leg.sh", "mark", "test-cmd").want(t, 0, "::warning::Could not record", "")
+}
+
+// shortTimeouts cuts every bound to a second, and returns what the script asked for.
+func (s *scratch) shortTimeouts() func() []string {
+	s.t.Helper()
+	real, err := exec.LookPath("timeout")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	log := filepath.Join(s.dir, "bounds")
+	s.program(filepath.Join(s.bin, "timeout"), `echo "$1" >>"`+log+`"
+shift
+exec "`+real+`" 1 "$@"`)
+	return func() []string {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		return strings.Fields(string(data))
+	}
+}
+
+func TestCallThatNeverReturnsIsCutOff(t *testing.T) {
+	s := newScratch(t)
+	s.git(s.origin, "update-ref", "refs/ci/ok/x/y/old", s.pass(old, "old pass"))
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds := s.shortTimeouts()
+	hang := func(calls string) {
+		s.program(filepath.Join(s.bin, "git"), `case " $* " in `+calls+`) exec /bin/sleep 100 ;; esac
+exec "`+git+`" "$@"`)
+	}
+	// The scratch helpers call git by the test process's PATH, so only leg.sh runs the hanging one.
+	hang(`*" ls-remote "*|*" push "*|*" fetch "*`)
+	s.leg("hit", "test-cmd").want(t, 0, "hit=false", "")
+	s.leg("all").want(t, 0, "all=false", "")
+	s.leg("require").want(t, 1, "", "re-run this job")
+	s.leg("mark", "test-cmd").want(t, 0, "::warning::Could not record", "")
+	if got := bounds(); !slices.Equal(got, []string{"60", "60", "60", "60", "60", "60"}) {
+		t.Errorf("bounds: %v", got)
+	}
+	// What prune calls up to each hang, and how it ends: each call is cut off, not left to the test's own limit.
+	for _, hung := range []struct {
+		call  string
+		code  int
+		asked []string
+	}{
+		{`*" fetch "*`, 124, []string{"60", "300"}},
+		{`*" push "*`, 1, []string{"60", "300", "300", "60"}},
+	} {
+		hang(hung.call)
+		if err := os.Remove(filepath.Join(s.dir, "bounds")); err != nil {
+			t.Fatal(err)
+		}
+		s.leg("prune").want(t, hung.code, "", "")
+		if got := bounds(); !slices.Equal(got, hung.asked) {
+			t.Errorf("bounds with %s hanging: %v, want %v", hung.call, got, hung.asked)
+		}
+	}
 }
