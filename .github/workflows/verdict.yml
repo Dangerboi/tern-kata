@@ -41,9 +41,14 @@ jobs:
       - name: Post the verdict
         shell: bash
         run: |
+          # Prints the answer that succeeded and no other: gh writes the body of an HTTP error to stdout too.
           retry() {
-            for wait in 2 5 15 30; do "$@" && return; sleep "${RETRY_WAIT:-$wait}"; done
-            "$@"
+            local out wait
+            for wait in 2 5 15 30 0; do
+              if out=$("$@"); then [ -z "$out" ] || printf '%s\n' "$out"; return 0; fi
+              [ "$wait" = 0 ] || sleep "${RETRY_WAIT:-$wait}"
+            done
+            return 1
           }
           post() {
             retry gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f context=verified -f state="$1" -f description="$2" -f target_url="$3" --silent
@@ -60,16 +65,33 @@ jobs:
           prs() { retry gh pr list --state "$1" --limit "$2" --json number,headRefOid,baseRefName | jq -c --arg sha "$SHA" 'map(select(.headRefOid == $sha))'; }
           open_prs=$(prs open 1000)
           open=$(jq length <<<"$open_prs")
-          merged=$(prs merged 200 | jq --arg base "$DEFAULT_BRANCH" 'map(select(.baseRefName == $base)) | length')
+          # Runs do not say which pull request they are of. With one pull request, or several into one base, the newest run of a workflow
+          # counts. With several open ones, or several bases (closed ones included), all count: each pull request has runs of its own.
+          closed_prs=$(prs closed 200)
+          shared=$(jq -s --argjson open "$open" '$open > 1 or (add | map(.baseRefName) | unique | length > 1)' <<<"$open_prs $closed_prs")
           all=$(retry gh api --paginate --slurp "repos/$GH_REPO/actions/runs?head_sha=$SHA&per_page=100" |
             jq -c --argjson names "$WORKFLOWS" --argjson id "$RUN_ID" --argjson attempt "$ATTEMPT" --arg conclusion "$CONCLUSION" '
               [.[].workflow_runs[] | select(.path as $p | $names | index($p))
                 # The list can lag behind the event that started this job.
                 | if .id == $id and .run_attempt <= $attempt then .status = "completed" | .conclusion = $conclusion else . end]')
-          # A run started by hand or by a schedule says nothing about a pull request. The newest run of a workflow counts, unless
-          # several open pull requests share the commit: then each has runs of its own, and all of them count.
-          runs=$(jq -c --argjson open "$open" 'map(select(.event == "pull_request" or .event == "push"))
-            | if $open > 1 then . else group_by([.path, .event]) | map(max_by(.run_number)) end' <<<"$all")
+          bad='.status == "completed" and (.conclusion | IN("success", "skipped", "neutral", "cancelled", "action_required") | not)'
+          # A run started by hand or by a schedule says nothing about a pull request.
+          judge() {
+            runs=$(jq -c --argjson shared "$shared" 'map(select(.event == "pull_request" or .event == "push"))
+              | if $shared then . else group_by([.path, .event]) | map(max_by(.run_number)) end' <<<"$all")
+            failed=$(jq -r "map(select($bad)) | first // empty | \"\(.name)\t\(.html_url)\"" <<<"$runs")
+          }
+          # Prints the runs, with each cancelled one that had a failed job as failed: somebody cancelled the rest of it.
+          cancelled_red() {
+            local ids id jobs n red=
+            ids=$(jq '.[] | select(.status == "completed" and .conclusion == "cancelled") | .id' <<<"$all") || return 1
+            for id in $ids; do
+              jobs=$(retry gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100") || return 1
+              n=$(jq '[.[].jobs[] | select(.conclusion | IN("failure", "timed_out"))] | length' <<<"$jobs") || return 1
+              [ "$n" = 0 ] || red="$red $id"
+            done
+            jq -c --argjson red "[$(tr -s ' ' , <<<"${red# }")]" 'map(if .id | IN($red[]) then .conclusion = "failure" else . end)' <<<"$all"
+          }
           # How many open pull requests changed their base after the oldest run that counts here was created.
           rebased() {
             local since numbers n events moved=0
@@ -81,14 +103,19 @@ jobs:
             done
             echo "$moved"
           }
-          bad='.status == "completed" and (.conclusion | IN("success", "skipped", "neutral", "cancelled", "action_required") | not)'
-          failed=$(jq -r "map(select($bad)) | first // empty | \"\(.name)\t\(.html_url)\"" <<<"$runs")
+          fail() { post failure "hosted CI: ${failed%%$'\t'*} failed" "${failed#*$'\t'}"; }
+          judge
+          # Posted before the jobs of cancelled runs are read: an answer that cannot be read must not keep a failure from being posted.
+          posted=$failed
+          [ -z "$failed" ] || fail
+          all=$(cancelled_red)
+          judge
           waiting=$(jq 'map(select(.status != "completed" or (.conclusion | IN("cancelled", "action_required")))) | length' <<<"$runs")
           main=$(jq --arg main "$MAIN_WORKFLOW" 'map(select(.path == $main)) | length' <<<"$runs")
           if [ -n "$failed" ]; then
-            post failure "hosted CI: ${failed%%$'\t'*} failed" "${failed#*$'\t'}"
+            [ -n "$posted" ] || fail
           else
-            # Read only now: an answer that cannot be read must not keep a failure from being posted.
+            # Read only now, for the same reason.
             moved=$(rebased)
             if [ "$main" = 0 ]; then
               echo "No run of $MAIN_WORKFLOW for a push or pull request of $SHA; nothing to post."
@@ -105,6 +132,8 @@ jobs:
               post success "hosted CI passed" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             fi
           fi
+          # Read after the verdict is posted: a failure blocks the merge from then on, so a pull request merged before it is in this list.
+          merged=$(prs merged 200 | jq --arg base "$DEFAULT_BRANCH" 'map(select(.baseRefName == $base)) | length')
           audit=$(jq -r --arg branch "$DEFAULT_BRANCH" --arg repo "$GH_REPO" --argjson merged "$merged" "map(select(if .event == \"pull_request\" then \$merged > 0 else .head_branch == \$branch and .head_repository.full_name == \$repo end))
             | group_by([.path, .event == \"pull_request\"]) | map(max_by(.run_number)) | map(select($bad))
             | .[] | \"- \(.name): \(.html_url)\"" <<<"$all")
