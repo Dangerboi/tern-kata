@@ -39,7 +39,7 @@ The wrapper has the real shell's name (`$tmp/shell/zsh`) because Tern picks its 
 
 ## Releases
 
-Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which publishes with the tag's `CHANGELOG.md` section as the release notes. It runs no tests: the tag's tree must already have a CI pass for all twelve jobs. If the passes have been pruned, the run fails; record them again with `gh workflow run ci.yml --ref vX.Y.Z`, then re-run the release once that is green, before the next daily prune. Check it locally before tagging:
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which publishes with the tag's `CHANGELOG.md` section as the release notes. It runs no tests: the tag's tree must already have a CI pass for all twelve jobs. A pass is deleted 30 days after it was recorded, and a merged docs-only or fork pull request records none (the push to `main` runs all jobs for it), so a tag pushed before those jobs end is refused. When a pass is missing the run fails; record the passes with `gh workflow run ci.yml --ref vX.Y.Z`, then re-run the release once that is green. Check it locally before tagging:
 
 ```sh
 scripts/release-notes.sh vX.Y.Z   # prints the notes; fails unless CHANGELOG.md has a [X.Y.Z] section

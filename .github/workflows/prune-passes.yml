@@ -1,6 +1,6 @@
 name: Prune CI passes
 
-# Deletes the pass refs (.github/ci/leg.sh) of commits older than 30 days, so they do not pile up and slow every ls-remote.
+# Deletes the pass refs (.github/ci/leg.sh) recorded over 30 days ago, so they do not pile up and slow every ls-remote.
 on:
   schedule:
     - cron: '41 3 * * *'

@@ -4,9 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The daily full run of main: every job runs whatever passes are recorded, and saves the caches. A merged tree has already
-  # passed as its pull request, so pushes to main run no job and would never refresh them. A dispatch does the same; on a tag
-  # it records that tree's passes again for a release.
+  # The daily full run of main: every job runs whatever passes are recorded, and saves the caches. A merged tree has mostly
+  # passed as its pull request, so pushes to main then run no job and would never refresh them. A merged docs-only or fork
+  # pull request recorded no pass: main runs all jobs for it, and a release tag pushed before they end is refused. A dispatch
+  # runs every job too; on a tag it records that tree's passes again for a release.
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
@@ -25,10 +26,11 @@ env:
 # green before it installs anything; a run that did run its steps records the pass (.github/ci/leg.sh), on any run but a fork's pull request.
 # Go's build and module caches (and static golangci-lint's cache and binary) are restored from the newest entry for the current
 # go.sum, or once go.sum changed from the newest entry of any go.sum (Go's caches are keyed by content, so an older one only
-# reuses less); no key holds a commit. The jobs of one package family (the groups that split a package, the parts of static) read and
-# write one cache, saved by the first of them. Only a run of main (not a pull request) saves, one entry per key and day, after the
-# build and lint caches drop what the run did not use (also after a failing test, so a flaky test does not leave the next run
-# cold), so one day's entries hold about 2 GB however many commits land. Restores pick the newest entry, and old generations are
+# reuses less); no key holds a commit. The test groups that split a package read and write one cache, saved by the first of them;
+# each static part has its own. Only a run of main (not a pull request) saves, one entry per key and day. The build and lint
+# caches drop what the run did not use and are saved once the check step ran, passed or failed (so a flaky test does not leave
+# the next run cold), never after a failed setup step. The module cache is saved only by a job whose check step passed, so a
+# partial one never sticks. One day's entries hold about 2 GB however many commits land. Restores pick the newest entry, and old generations are
 # left to GitHub's eviction (unused for 7 days, or least recently used past 10 GB per repository).
 # go test reuses a result only when its package, its dependencies and the files it opens are unchanged; a test that opens a
 # checked-out file reruns, as the checkout gives every file a new modification time.
@@ -123,20 +125,21 @@ jobs:
           unzip -q luau.zip luau -d "$RUNNER_TEMP/luau"
           chmod +x "$RUNNER_TEMP/luau/luau"
           echo "$RUNNER_TEMP/luau" >> "$GITHUB_PATH"
-      - if: steps.plan.outputs.day
+      - id: check
+        if: steps.plan.outputs.day
         run: scripts/check.sh static ${{ matrix.part }}
       # The rest part has no lint cache, and a first run has no cache folder at all.
-      - if: ${{ !cancelled() && steps.plan.outputs.day && env.SAVE_CACHES == 'true' }}
+      - if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') && env.SAVE_CACHES == 'true' }}
         run: |
           for dir in ~/.cache/go-build ~/.cache/golangci-lint; do
             if [ -d "$dir" ]; then find "$dir" -type f ! -newer "$RUNNER_TEMP/cache-stamp" -delete; fi
           done
-      - if: ${{ !cancelled() && steps.plan.outputs.day && env.SAVE_CACHES == 'true' && matrix.part == 'linux' && steps.mod.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' && matrix.part == 'linux' && steps.mod.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ~/go/pkg/mod
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - if: ${{ !cancelled() && steps.plan.outputs.day && env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') && env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -216,16 +219,17 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - if: steps.plan.outputs.day
+      - id: check
+        if: steps.plan.outputs.day
         run: sh .github/ci/test-group.sh ${{ matrix.group }}
-      - if: ${{ !cancelled() && steps.plan.outputs.day && env.SAVE_CACHES == 'true' && matrix.save == true }}
+      - if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') && env.SAVE_CACHES == 'true' && matrix.save == true }}
         run: if [ -d ~/.cache/go-build ]; then find ~/.cache/go-build -type f ! -newer "$RUNNER_TEMP/cache-stamp" -delete; fi
-      - if: ${{ !cancelled() && steps.plan.outputs.day && env.SAVE_CACHES == 'true' && matrix.group == 'rest' && steps.mod.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' && matrix.group == 'rest' && steps.mod.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ~/go/pkg/mod
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - if: ${{ !cancelled() && steps.plan.outputs.day && env.SAVE_CACHES == 'true' && matrix.save == true && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') && env.SAVE_CACHES == 'true' && matrix.save == true && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
