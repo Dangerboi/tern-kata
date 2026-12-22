@@ -251,7 +251,9 @@ func TestPruneFailsWhenADeletionIsRefused(t *testing.T) {
 
 // restGroup runs test-group.sh's rest group with go and bun replaced. They log their arguments to the calls file, go lists
 // example/other beside the named package, and each exits 1 for a command line that contains FAIL_ON (go list ./... included).
-func restGroup(s *scratch, failOn string) result {
+func restGroup(s *scratch, failOn string) result { return restGroupAttempt(s, failOn, "1") }
+
+func restGroupAttempt(s *scratch, failOn, attempt string) result {
 	s.t.Helper()
 	fake := `echo "$(basename "$0") $*" >>"` + filepath.Join(s.dir, "calls") + `"
 if [ -n "$FAIL_ON" ]; then case "$*" in *"$FAIL_ON"*) echo "failing: $*" >&2; exit 1 ;; esac; fi`
@@ -261,7 +263,7 @@ case "$*" in
 list*) echo example/named ;;
 esac`)
 	s.program(filepath.Join(s.bin, "bun"), fake)
-	return s.run([]string{"FAIL_ON=" + failOn}, "sh", ".github/ci/test-group.sh", "rest")
+	return s.run([]string{"FAIL_ON=" + failOn, "GITHUB_RUN_ATTEMPT=" + attempt}, "sh", ".github/ci/test-group.sh", "rest")
 }
 
 // splitSkips is the go test call rest owes each package that the groups split by prefix.
@@ -316,6 +318,20 @@ func TestRestGroupRunsWhatNoGroupNames(t *testing.T) {
 	want = append(want, "bun test internal/data/ompext")
 	if len(want) != 5 || !slices.Equal(ran, want) {
 		t.Errorf("ran\n%s\nwant\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestRerunReusesNoTestResult(t *testing.T) {
+	s := newScratch(t)
+	restGroupAttempt(s, "", "2").want(t, 0, "", "")
+	data, err := os.ReadFile(filepath.Join(s.dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.HasPrefix(call, "go test") && !strings.HasPrefix(call, "go test -count=1 ") {
+			t.Errorf("a second attempt ran %q, which may print a cached result", call)
+		}
 	}
 }
 
@@ -410,13 +426,14 @@ func TestStalledConnectionDoesNotHangTheJob(t *testing.T) {
 	url := "http://" + listener.Addr().String()
 	s.git(s.client, "remote", "set-url", "origin", url+"/origin.git")
 	stalled := []string{"GITHUB_SERVER_URL=" + url}
-	s.shortTimeouts()
+	s.shortTimeouts("*")
 	s.run(stalled, "sh", ".github/ci/leg.sh", "hit", "test-cmd").want(t, 0, "hit=false", "")
 	s.run(stalled, "sh", ".github/ci/leg.sh", "mark", "test-cmd").want(t, 0, "::warning::Could not record", "")
 }
 
-// shortTimeouts cuts every bound to a second, and returns what the script asked for.
-func (s *scratch) shortTimeouts() func() []string {
+// shortTimeouts cuts the bound of the calls that hang (a shell case pattern) to a second and leaves the others 20, so a slow
+// machine cuts off no call that would answer. It returns what the script asked for.
+func (s *scratch) shortTimeouts(hanging string) func() []string {
 	s.t.Helper()
 	real, err := exec.LookPath("timeout")
 	if err != nil {
@@ -425,7 +442,8 @@ func (s *scratch) shortTimeouts() func() []string {
 	log := filepath.Join(s.dir, "bounds")
 	s.program(filepath.Join(s.bin, "timeout"), `echo "$1" >>"`+log+`"
 shift
-exec "`+real+`" 1 "$@"`)
+case " $* " in `+hanging+`) bound=1 ;; *) bound=20 ;; esac
+exec "`+real+`" "$bound" "$@"`)
 	return func() []string {
 		data, err := os.ReadFile(log)
 		if err != nil {
@@ -442,8 +460,9 @@ func TestCallThatNeverReturnsIsCutOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bounds := s.shortTimeouts()
+	var bounds func() []string
 	hang := func(calls string) {
+		bounds = s.shortTimeouts(calls)
 		s.program(filepath.Join(s.bin, "git"), `case " $* " in `+calls+`) exec /bin/sleep 100 ;; esac
 exec "`+git+`" "$@"`)
 	}

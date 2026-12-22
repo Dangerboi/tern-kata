@@ -1,7 +1,8 @@
 #!/bin/sh
 # One CI leg per hosted job. A leg that passed for a tree under a CI definition is recorded as the remote ref
 #   refs/ci/ok/<definition>/<tree>/<leg>
-# and the same leg on the same tree and definition then ends green without running. The ref points at an empty commit dated
+# and the same leg on the same tree and definition then ends green without running, unless the job was re-run by hand
+# (the workflows then skip the lookup). The ref points at an empty commit dated
 # when the pass was recorded, not at the tested commit: prune ages a pass from then, and GitHub can refuse a GITHUB_TOKEN
 # push of a commit whose workflow files match no branch tip (an old release tag).
 #

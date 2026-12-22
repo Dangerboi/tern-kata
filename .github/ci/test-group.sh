@@ -13,8 +13,12 @@ group=${1:?usage: test-group.sh <group> [list]}
 mode=${2:-run}
 export CGO_ENABLED=0
 
+# A re-run asks whether the tests pass now, so it takes no result from the restored build cache.
+fresh=
+if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then fresh=-count=1; fi
+
 gt() {
-	if [ "$mode" = list ]; then go test -list . "$@"; else go test "$@"; fi
+	if [ "$mode" = list ]; then go test -list . "$@"; else go test $fresh "$@"; fi
 }
 
 spec=$(jq -c --arg g "$group" '.groups[] | select(.name == $g)' "$file")
