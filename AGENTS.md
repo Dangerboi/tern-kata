@@ -29,7 +29,7 @@ Commands, smoke options and the Windows dev install: `docs/guide/development.md`
 
 ## Branches
 
-`main` is protected: work lands through a pull request whose checks (`static <part>` and `test <group>`, from `.github/workflows/ci.yml`) pass on a branch up to date with `main`; no approval is needed, and only an admin can merge past a red check. Branch from `main`, push the branch, open the PR with `gh pr create`, and merge it once the checks pass.
+`main` is protected: work lands through a pull request whose head is `verified` (docs/guide/development.md) on a branch up to date with `main`; no approval is needed, and only an admin can merge past a red check. Branch from `main`, push the branch, open the PR with `gh pr create`, and merge it once it is `verified`.
 
 ## Changelog
 

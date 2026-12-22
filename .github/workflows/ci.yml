@@ -19,8 +19,8 @@ env:
   SAVE_CACHES: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
 # The static checks (three parts of scripts/check.sh static) and the tests (the groups of .github/ci/test-groups.json) run as
-# separate jobs, side by side, each sized to about the same seconds. Every job is a required check on main, so a pull request that
-# only edits or adds docs (scripts/ci-changes.sh) still runs each job, which then skips its steps and passes.
+# separate jobs, side by side, each sized to about the same seconds. A pull request that
+# only edits or adds docs (scripts/ci-changes.sh) still runs each job, which then skips its steps and passes: the status verified (verdict.yml) waits for this workflow.
 # On a push a first job (probe) skips all of them when every leg already passed for the tree.
 # A job of a push or pull request whose leg (.github/ci/legs.json) already passed for this tree under this CI definition ends
 # green before it installs anything; a run that did run its steps records the pass (.github/ci/leg.sh), on any run but a fork's pull request.
@@ -45,7 +45,7 @@ jobs:
   # and the jobs below run, each still checking its own leg.
   probe:
     if: github.event_name == 'push' && github.run_attempt == 1
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       all: ${{ steps.all.outputs.all }}
     steps:
@@ -62,7 +62,7 @@ jobs:
     name: static ${{ matrix.part }}
     needs: probe
     if: ${{ !cancelled() && needs.probe.outputs.all != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     strategy:
@@ -169,7 +169,7 @@ jobs:
     name: test ${{ matrix.group }}
     needs: probe
     if: ${{ !cancelled() && needs.probe.outputs.all != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     # One job per group of .github/ci/test-groups.json. The groups of a split package share its cache (family), which the group
