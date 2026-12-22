@@ -12,11 +12,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # vet and the tests are not repeated: the tag's tree must already have passed every leg of .github/ci/legs.json in CI.
+      - name: Require the CI passes of this tree
+        env:
+          CI_WORKFLOW: ci.yml
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sh .github/ci/leg.sh require
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test ./...
+          cache: false
+      # The build cache and module cache main's runs saved (a tag reads the default branch's caches); the release only restores.
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: gomod-${{ runner.os }}-
+      - uses: actions/cache/restore@v6
+        with:
+          # The same paths as the saving job: a cache entry is found by its keys and its path list together.
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/bin/golangci-lint
+          # The cache of the static "rest" job, which builds every release target (the cache keys of ci.yml name the part).
+          key: static-rest-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-
+          restore-keys: |
+            static-rest-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.golangci.yml') }}-
+            static-rest-${{ runner.os }}-
       - name: Build archives (fails if plugin.toml or CHANGELOG.md does not match the tag)
         run: scripts/release.sh "$GITHUB_REF_NAME" dist
       - name: Release notes (the tag's CHANGELOG.md section)

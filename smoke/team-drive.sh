@@ -14,7 +14,7 @@ daemon_pid=
 tern_bin=$(command -v tern)
 export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock"
 export STENCIL_LOG_DIR="$tmp/logs" XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
-export STENCIL_LOG=warn,tern::plugin=warn,stencil_tern=info
+export STENCIL_LOG=warn,tern::plugin=warn,stencil_tern=info,tern=info
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP TERN_PANE TERN_PANE_SOCKET TERN_WINDOW_SOCKET
 cleanup() {
   status=$?

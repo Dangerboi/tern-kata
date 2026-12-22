@@ -1,0 +1,14 @@
+{
+ "comment": "go test groups, one hosted job each (test-group.sh). A group with a pkg and prefixes runs the top-level tests of that package whose name starts with Test<prefix>; a group with a pkg alone runs the whole package; rest runs every package no group names and, in each package that is split by prefixes, every test no group lists, so a new package or test is never dropped.",
+ "groups": [
+  {"name": "data-1", "pkg": "./internal/data", "prefixes": ["A4", "AL", "AN", "Af", "Ag", "At", "Bo", "Br", "Ga", "Lo", "Ol", "Pr", "Ro", "Sa", "Up", "Wo"]},
+  {"name": "data-2", "pkg": "./internal/data", "prefixes": ["AB", "AC", "AH", "AM", "AP", "AR", "AT", "An", "Cl", "Do", "Em", "Fo", "Ha", "He", "Li", "Mi", "No", "On", "Ov", "Se", "Te", "Tw"]},
+  {"name": "data-3", "pkg": "./internal/data", "prefixes": ["AD", "AF", "AS", "AW", "Ad", "Ar", "Ca", "Ch", "Co", "Cr", "Cu", "De", "Di", "Ed", "En", "Ev", "Ex", "Fa", "Fe", "Go", "In", "Ka", "Ke", "La", "Le", "Ma", "Mo", "Op", "Ou", "Pa", "Pe", "Pu", "Qu", "Ra", "Re", "Ru", "St", "Su", "Sw", "Th", "To", "Tr", "Un", "Vi", "Wi"]},
+  {"name": "driver-1", "pkg": "./internal/driver", "prefixes": ["AC", "AD", "AF", "AH", "AJ", "AL", "AP", "AQ", "AR", "AT", "AV", "Ab", "Ac", "An", "At", "BA", "BO", "Ba", "Be", "Bu", "CS", "Ca", "Ch", "Co", "Ct", "DA", "DO", "Di", "Ea", "Em", "Er", "Ev", "Fa", "Fr", "Gr", "Ho", "IO", "Ke", "Le", "Li", "MA", "Ma", "Me", "Mo", "NA", "Na", "No", "OU", "Ol", "On", "Op", "PA", "Pl", "Pr", "QI", "RK", "RQ", "RR", "RS", "Re", "Sw", "Th", "UA", "UW", "Un", "WI", "XO", "YS"]},
+  {"name": "driver-2", "pkg": "./internal/driver", "prefixes": ["AB", "AK", "AM", "AN", "AS", "AW", "Ar", "As", "Bo", "Br", "CO", "Cl", "Cr", "Da", "De", "Do", "EP", "Ed", "En", "Es", "Fe", "Fi", "Fo", "In", "Is", "JO", "Jo", "Ka", "La", "MO", "MR", "NC", "NO", "Ne", "OO", "Ot", "PO", "Pa", "Po", "QA", "QQ", "Qu", "RO", "Ro", "Ru", "SD", "SO", "Sa", "Sc", "Se", "Sh", "Si", "Sl", "St", "TC", "TO", "Ta", "Te", "To", "Tu", "Tw", "UI", "UO", "UR", "WO", "Wh", "Wo", "XA"]},
+  {"name": "worker-1", "pkg": "./internal/worker", "prefixes": ["AB", "AC", "AF", "AG", "AK", "AM", "AN", "AO", "AR", "AW", "Ac", "Ad", "An", "At", "Ch", "Cl", "Cr", "Di", "Do", "Dr", "Ea", "Ev", "Fa", "Fo", "Gu", "In", "Li", "Ma", "Ne", "Oc", "Om", "On", "Op", "Ow", "Pi", "Pr", "Re", "Sa", "Se", "So", "Su", "Tr", "Tw", "Un", "Up", "Wa", "Wh", "Wo"]},
+  {"name": "worker-2", "pkg": "./internal/worker", "prefixes": ["AD", "AH", "AJ", "AL", "AP", "AQ", "AS", "AT", "Ab", "Al", "Ca", "Co", "Ed", "HC", "He", "Ka", "No", "Ou", "Pa", "Ru", "Sc", "Sk", "Sp", "St", "Ta", "Th", "To", "Ty"]},
+  {"name": "cmd", "pkg": "./cmd/tern-kata"},
+  {"name": "rest"}
+ ]
+}

@@ -12,7 +12,8 @@ pid=
 serve_pid=
 export TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock" STENCIL_LOG_DIR="$tmp/logs"
 export XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state" KATA_HOME="$tmp/kata"
-export STENCIL_LOG=warn,stencil_plugins=debug,stencil_tern=debug
+# Tern 0.9.61 renamed the crates the log filter names, so it lists both names.
+export STENCIL_LOG=warn,stencil_plugins=debug,stencil_tern=debug,tern_plugins=debug,tern=debug
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP TERN_KATA_NO_UPDATE_CHECK
 cleanup() {
   status=$?
@@ -31,11 +32,11 @@ ctl() { ctl_call "$@"; }
 trace_failures
 
 # A staged plugin/ folder as a release carries it, with a version older than any release.
-mkdir -p "$tmp/plugin" "$tmp/dist" "$tmp/workspace" "$tmp/crates/tern/goldens" "$tmp/crates/plugins/fixtures"
+mkdir -p "$tmp/plugin" "$tmp/dist" "$tmp/workspace"
+fixture_plugins "$tmp"
 copy_plugin "$tmp/plugin"
 set_plugin_version "$tmp/plugin/plugin.toml" 0.0.1
 printf '9.9.9\n' >"$tmp/dist/version.txt"
-export STENCIL_FIXTURE_ROOT="$tmp/crates/tern"
 
 serve_dir "$tmp/dist" "$tmp/http.log"
 export TERN_KATA_BASE_URL="$serve_url"
@@ -64,8 +65,8 @@ done
 exec /bin/sh
 SHELL
 chmod +x "$tmp/stub-bin/shell"
-ln -sfn "$tmp/plugin" "$tmp/crates/plugins/fixtures/tern-kata"
-installed_dir="$STENCIL_FIXTURE_ROOT/../plugins/fixtures"
+ln -sfn "$tmp/plugin" "$fixtures_dir/tern-kata"
+installed_dir=$fixtures_dir
 
 # Every load of the plugin asks `tern plugin dir` once, before it decides whether to check: the stand-in logs each ask, which
 # is how a step that expects no toast knows the check has run, instead of waiting a fixed time for it.

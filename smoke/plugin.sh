@@ -9,8 +9,8 @@ export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config"
 export TERN_DAEMON_SOCKET="$tmp/daemon.sock" STENCIL_LOG_DIR="$tmp/logs"
 # The linked plugin's host half reads worker.toml from the config folder: point it at one the worker widget check fills in.
 export XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
-export STENCIL_FIXTURE_ROOT="$tmp/crates/tern"
-export STENCIL_LOG=warn,stencil_plugins=debug,stencil_tern=debug
+# Tern 0.9.61 renamed the crates the log filter names, so it lists both names.
+export STENCIL_LOG=warn,stencil_plugins=debug,stencil_tern=debug,tern_plugins=debug,tern=debug
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
 cleanup() {
   status=$?
@@ -93,7 +93,8 @@ expect_toast() { wait_for tree_has "$1"; }
 # an info or success toast first waits until no toast shows: the toast before it (6 s at most, then its fade) has left,
 # whatever its kind or text. Tern's toast layer draws each toast as one `.toast` element.
 no_toast_up() { ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
-mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app" "$tmp/crates/tern/goldens" "$tmp/crates/plugins/fixtures"
+mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app"
+fixture_plugins "$tmp"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
 (cd "$repo" && go build -o "$tmp/app/omp" ./internal/worker/workertest/stub)
 printf '#!/bin/sh\nexec env KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
@@ -102,7 +103,7 @@ chmod +x "$tmp/pane-bin/tern-kata"
 # carries: a file written in the checkout during the run (another edit, a build, tern.d.luau) cannot reload it.
 mkdir -p "$tmp/plugin"
 copy_plugin "$tmp/plugin"
-ln -s "$tmp/plugin" "$tmp/crates/plugins/fixtures/tern-kata"
+ln -s "$tmp/plugin" "$fixtures_dir/tern-kata"
 # The host half finds tern-kata and omp in $TERN_KATA_INSTALL_DIR, which is this folder (the window half must not find tern-kata on
 # its PATH). Its tern-kata asks the real one for everything, except `worker status --json` while $worker_status_canned exists: then
 # it prints that file. The held runs the worker card section shows come through the host half this way, so the state a window has
@@ -114,9 +115,9 @@ chmod +x "$tmp/host-bin/tern-kata"
 ln -s "$tmp/app/omp" "$tmp/host-bin/omp"
 # A second plugin stands in for the Pane's `W`: its commands open a tab through the window's own new-tab path with a command
 # shaped like an agent's (prompt file named for the starting Pane, here the focused one), as `tern new tab` does.
-mkdir -p "$tmp/crates/plugins/fixtures/tab-launcher"
-printf 'schema = 1\nid = "tab-launcher"\nname = "Tab launcher"\nversion = "0.0.1"\ndescription = "Smoke stand-in for W."\nwindow = "window.luau"\n' >"$tmp/crates/plugins/fixtures/tab-launcher/plugin.toml"
-cat >"$tmp/crates/plugins/fixtures/tab-launcher/window.luau" <<'LUAU'
+mkdir -p "$fixtures_dir/tab-launcher"
+printf 'schema = 1\nid = "tab-launcher"\nname = "Tab launcher"\nversion = "0.0.1"\ndescription = "Smoke stand-in for W."\nwindow = "window.luau"\n' >"$fixtures_dir/tab-launcher/plugin.toml"
+cat >"$fixtures_dir/tab-launcher/window.luau" <<'LUAU'
 local function tab(cx: WindowCx, name: string)
     cx.layout:new_tab({command = "sleep 600 @/state/agent-prompts/" .. name .. ".md"})
 end
@@ -1344,7 +1345,7 @@ ctl expect Press
 # The plugin is linked, and a linked window plugin is left as it is: for the remote plugin step below it must look installed,
 # so `tern plugin dir` names the fixtures folder it loads from. The reload below makes the plugin ask again.
 real_tern=$(readlink "$tmp/bin/tern")
-printf '#!/bin/sh\n[ "$1 $2" = "plugin dir" ] && { echo %q; exit 0; }\nexec %q "$@"\n' "$STENCIL_FIXTURE_ROOT/../plugins/fixtures" "$real_tern" >"$tmp/stub-tern"
+printf '#!/bin/sh\n[ "$1 $2" = "plugin dir" ] && { echo %q; exit 0; }\nexec %q "$@"\n' "$fixtures_dir" "$real_tern" >"$tmp/stub-tern"
 chmod +x "$tmp/stub-tern"
 mv -f "$tmp/stub-tern" "$tmp/bin/tern"
 ctl plugins fixtures
