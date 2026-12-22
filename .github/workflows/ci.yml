@@ -28,9 +28,12 @@ env:
 # go.sum, or once go.sum changed from the newest entry of any go.sum (Go's caches are keyed by content, so an older one only
 # reuses less); no key holds a commit. The test groups that split a package read and write one cache, saved by the first of them;
 # each static part has its own. Only a run of main (not a pull request) saves, one entry per key and day. The build and lint
-# caches drop what the run did not use and are saved once the check step ran, passed or failed (so a flaky test does not leave
-# the next run cold), never after a failed setup step. The module cache is saved only by a job whose check step passed, so a
-# partial one never sticks. One day's entries hold about 2 GB however many commits land. Restores pick the newest entry, and old generations are
+# caches are saved once the check step ran, never after a failed setup step. After a passing check they first drop what the run
+# did not use; after a failing one they are saved whole, since a check that stopped early used little and trimming would leave
+# the day's entry nearly empty (Go and golangci-lint remove entries unused for 5 days themselves, so failures in a row cannot
+# grow them without bound). The module cache is saved by one job, `static rest`, which first downloads every module go.mod
+# lists, for every OS: the key is never written again, so a partial entry would stay until go.sum changes. One day's entries
+# hold about 2 GB after passing runs, however many commits land. Restores pick the newest entry, and old generations are
 # left to GitHub's eviction (unused for 7 days, or least recently used past 10 GB per repository).
 # go test reuses a result only when its package, its dependencies and the files it opens are unchanged; a test that opens a
 # checked-out file reruns, as the checkout gives every file a new modification time.
@@ -129,12 +132,14 @@ jobs:
         if: steps.plan.outputs.day
         run: scripts/check.sh static ${{ matrix.part }}
       # The rest part has no lint cache, and a first run has no cache folder at all.
-      - if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') && env.SAVE_CACHES == 'true' }}
+      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' }}
         run: |
           for dir in ~/.cache/go-build ~/.cache/golangci-lint; do
             if [ -d "$dir" ]; then find "$dir" -type f ! -newer "$RUNNER_TEMP/cache-stamp" -delete; fi
           done
-      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' && matrix.part == 'linux' && steps.mod.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' && matrix.part == 'rest' && steps.mod.outputs.cache-hit != 'true' }}
+        run: go mod download
+      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' && matrix.part == 'rest' && steps.mod.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ~/go/pkg/mod
@@ -216,19 +221,14 @@ jobs:
         run: touch -d '1 hour ago' "$RUNNER_TEMP/cache-stamp"
       # tern-kata's omp extension (internal/data/ompext) is TypeScript; its tests run under Bun, in the rest group.
       - if: steps.plan.outputs.day && matrix.group == 'rest'
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
       - id: check
         if: steps.plan.outputs.day
         run: sh .github/ci/test-group.sh ${{ matrix.group }}
-      - if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') && env.SAVE_CACHES == 'true' && matrix.save == true }}
+      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' && matrix.save == true }}
         run: if [ -d ~/.cache/go-build ]; then find ~/.cache/go-build -type f ! -newer "$RUNNER_TEMP/cache-stamp" -delete; fi
-      - if: ${{ steps.check.outcome == 'success' && env.SAVE_CACHES == 'true' && matrix.group == 'rest' && steps.mod.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
-        with:
-          path: ~/go/pkg/mod
-          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
       - if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') && env.SAVE_CACHES == 'true' && matrix.save == true && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:

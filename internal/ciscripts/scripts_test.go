@@ -3,6 +3,9 @@
 package ciscripts
 
 import (
+	"context"
+	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,12 +42,12 @@ func newScratch(t *testing.T) *scratch {
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
 		"GITHUB_SERVER_URL=" + dir, "GITHUB_REPOSITORY=origin",
 	}
-	for _, name := range []string{"ci/leg.sh", "ci/test-group.sh", "ci/test-groups.json", "ci/legs.json", "workflows/ci.yml"} {
-		data, err := os.ReadFile(filepath.Join("../../.github", name))
+	for _, name := range []string{".github/ci/leg.sh", ".github/ci/check-legs.sh", ".github/ci/test-group.sh", ".github/ci/test-groups.json", ".github/ci/legs.json", ".github/workflows/ci.yml", "scripts/check.sh"} {
+		data, err := os.ReadFile(filepath.Join("../..", name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.write(filepath.Join(s.client, ".github", name), string(data))
+		s.write(filepath.Join(s.client, name), string(data))
 	}
 	if err := os.MkdirAll(s.bin, 0o755); err != nil {
 		t.Fatal(err)
@@ -81,7 +84,10 @@ func (s *scratch) program(path, body string) {
 
 func (s *scratch) run(env []string, name string, args ...string) result {
 	s.t.Helper()
-	cmd := exec.Command(name, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
 	if _, err := os.Stat(s.client); err == nil {
 		cmd.Dir = s.client
 	}
@@ -181,6 +187,7 @@ func TestEveryNameOfAOneLineLegsFileCounts(t *testing.T) {
 	s.legs(`["a","b"]`)
 	s.leg("mark", "b").want(t, 0, "", "")
 	s.leg("require").want(t, 1, "", "has no CI pass for: a\n")
+	s.leg("require").want(t, 1, "", "its recording failed")
 	s.leg("all").want(t, 0, "all=false", "")
 	s.leg("mark", "a").want(t, 0, "", "")
 	s.leg("require").want(t, 0, "has a CI pass for every leg", "")
@@ -238,38 +245,115 @@ func TestPruneFailsWhenADeletionIsRefused(t *testing.T) {
 	s.leg("prune").want(t, 1, "", "could not delete 1 old pass refs")
 }
 
-// restGroup runs test-group.sh's rest group with go and bun replaced: go list fails for ./... when listFails.
-func restGroup(s *scratch, listFails bool) result {
+// restGroup runs test-group.sh's rest group with go and bun replaced. They log their arguments to the calls file, go lists
+// example/other beside the named package, and each exits 1 for a command line that contains FAIL_ON (go list ./... included).
+func restGroup(s *scratch, failOn string) result {
 	s.t.Helper()
-	all := `echo example/other`
-	if listFails {
-		all = `echo "go: broken module" >&2; exit 1`
-	}
-	s.program(filepath.Join(s.bin, "go"), `case "$*" in
-"list ./...") `+all+` ;;
+	fake := `echo "$(basename "$0") $*" >>"` + filepath.Join(s.dir, "calls") + `"
+if [ -n "$FAIL_ON" ]; then case "$*" in *"$FAIL_ON"*) echo "failing: $*" >&2; exit 1 ;; esac; fi`
+	s.program(filepath.Join(s.bin, "go"), fake+`
+case "$*" in
+"list ./...") echo example/other; echo example/named ;;
 list*) echo example/named ;;
 esac`)
-	s.program(filepath.Join(s.bin, "bun"), "exit 0")
-	return s.run(nil, "sh", ".github/ci/test-group.sh", "rest")
+	s.program(filepath.Join(s.bin, "bun"), fake)
+	return s.run([]string{"FAIL_ON=" + failOn}, "sh", ".github/ci/test-group.sh", "rest")
 }
 
-func TestRestGroupFailsWhenGoListFails(t *testing.T) {
+// splitSkips is the go test call rest owes each package that the groups split by prefix.
+func splitSkips(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile("../../.github/ci/test-groups.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Groups []struct {
+			Pkg      string
+			Prefixes []string
+		}
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	var packages []string
+	prefixes := map[string][]string{}
+	for _, g := range file.Groups {
+		if len(g.Prefixes) == 0 {
+			continue
+		}
+		if _, seen := prefixes[g.Pkg]; !seen {
+			packages = append(packages, g.Pkg)
+		}
+		prefixes[g.Pkg] = append(prefixes[g.Pkg], g.Prefixes...)
+	}
+	slices.Sort(packages)
+	calls := make([]string, len(packages))
+	for i, p := range packages {
+		calls[i] = "go test " + p + " -skip ^Test(?:" + strings.Join(prefixes[p], "|") + ")"
+	}
+	return calls
+}
+
+func TestRestGroupRunsWhatNoGroupNames(t *testing.T) {
 	s := newScratch(t)
-	restGroup(s, false).want(t, 0, "", "")
-	restGroup(s, true).want(t, 1, "", "go: broken module")
+	restGroup(s, "").want(t, 0, "", "")
+	data, err := os.ReadFile(filepath.Join(s.dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	for _, call := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if !strings.HasPrefix(call, "go list") {
+			ran = append(ran, call)
+		}
+	}
+	want := append([]string{"go test example/other"}, splitSkips(t)...)
+	want = append(want, "bun test internal/data/ompext")
+	if len(want) != 5 || !slices.Equal(ran, want) {
+		t.Errorf("ran\n%s\nwant\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
+	}
 }
 
-func TestRestGroupFailsWhenAListLacksARow(t *testing.T) {
+func TestRestGroupFailsWhenAnyOfItsCommandsFails(t *testing.T) {
+	for _, command := range []string{
+		"list ./...", "test example/other", "test ./internal/data -skip", "test ./internal/driver -skip",
+		"test ./internal/worker -skip", "test internal/data/ompext",
+	} {
+		t.Run(command, func(t *testing.T) {
+			restGroup(newScratch(t), command).want(t, 1, "", "failing: "+command)
+		})
+	}
+}
+
+// staticRest runs check.sh's rest part with every tool it calls replaced; only the CI job lists are real.
+func staticRest(s *scratch) result {
+	s.t.Helper()
+	for _, name := range []string{"go", "luau"} {
+		s.program(filepath.Join(s.bin, name), "exit 0")
+	}
+	return s.run(nil, "bash", "scripts/check.sh", "static", "rest")
+}
+
+func TestListsThatDifferFailBothRestJobs(t *testing.T) {
+	intact := newScratch(t)
+	restGroup(intact, "").want(t, 0, "", "")
+	if got := staticRest(intact); !strings.Contains(got.out, "CHECK ci-legs ok") {
+		t.Errorf("static rest: %s%s", got.out, got.err)
+	}
 	for name, drop := range map[string]struct{ file, row string }{
-		"group":             {"ci/test-groups.json", `{"name": "cmd", "pkg": "./cmd/tern-kata"},`},
-		"test leg":          {"ci/legs.json", `"test-cmd",`},
-		"test matrix row":   {"workflows/ci.yml", `- {group: cmd, family: cmd, save: true}`},
-		"static leg":        {"ci/legs.json", `"static-windows",`},
-		"static matrix row": {"workflows/ci.yml", `windows, `},
+		"group":                {".github/ci/test-groups.json", `{"name": "cmd", "pkg": "./cmd/tern-kata"},`},
+		"test leg":             {".github/ci/legs.json", `"test-cmd",`},
+		"test matrix row":      {".github/workflows/ci.yml", `- {group: cmd, family: cmd, save: true}`},
+		"rest matrix row":      {".github/workflows/ci.yml", `- {group: rest, family: rest, save: true}`},
+		"static leg":           {".github/ci/legs.json", `"static-windows",`},
+		"static matrix row":    {".github/workflows/ci.yml", `windows, `},
+		"check.sh part":        {"scripts/check.sh", `windows|`},
+		"check.sh part's body": {"scripts/check.sh", `|| $part == windows`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScratch(t)
-			path := filepath.Join(s.client, ".github", drop.file)
+			path := filepath.Join(s.client, drop.file)
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -278,7 +362,50 @@ func TestRestGroupFailsWhenAListLacksARow(t *testing.T) {
 				t.Fatalf("%s has no %q", drop.file, drop.row)
 			}
 			s.write(path, strings.Replace(string(data), drop.row, "", 1))
-			restGroup(s, false).want(t, 1, "", "differ")
+			restGroup(s, "").want(t, 1, "", "differ")
+			if got := staticRest(s); !strings.Contains(got.out, "CHECK ci-legs FAIL") {
+				t.Errorf("static rest: %s%s", got.out, got.err)
+			}
 		})
 	}
+}
+
+func TestPassDoesNotOutliveAChange(t *testing.T) {
+	s := newScratch(t)
+	s.leg("mark", "test-cmd").want(t, 0, "", "")
+	s.leg("hit", "test-cmd").want(t, 0, "hit=true", "")
+	for _, file := range []string{"source.go", ".github/workflow.yml"} {
+		s.write(filepath.Join(s.client, file), "changed")
+		s.git(s.client, "add", ".")
+		s.git(s.client, "commit", "--quiet", "-m", file)
+		s.leg("hit", "test-cmd").want(t, 0, "hit=false", "")
+		s.git(s.client, "reset", "--quiet", "--hard", "HEAD~1")
+	}
+}
+
+func TestPruneLimitIsThirtyDays(t *testing.T) {
+	s := newScratch(t)
+	for _, days := range []int{29, 31} {
+		date := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339)
+		s.git(s.origin, "update-ref", "refs/ci/ok/x/y/"+strconv.Itoa(days), s.pass(date, "pass"))
+	}
+	s.leg("prune").want(t, 0, "", "")
+	if got := s.passes(); !slices.Equal(got, []string{"refs/ci/ok/x/y/29"}) {
+		t.Errorf("after prune: %v", got)
+	}
+}
+
+func TestStalledConnectionDoesNotHangTheJob(t *testing.T) {
+	s := newScratch(t)
+	// Listens and never accepts: the kernel completes the connection and nothing answers.
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	url := "http://" + listener.Addr().String()
+	s.git(s.client, "remote", "set-url", "origin", url+"/origin.git")
+	stalled := []string{"GIT_HTTP_LOW_SPEED_TIME=1", "GITHUB_SERVER_URL=" + url}
+	s.run(stalled, "sh", ".github/ci/leg.sh", "hit", "test-cmd").want(t, 0, "hit=false", "")
+	s.run(stalled, "sh", ".github/ci/leg.sh", "mark", "test-cmd").want(t, 0, "::warning::Could not record", "")
 }

@@ -14,10 +14,12 @@
 #
 # definition = sha256 of `git ls-files -s .github`; tree = the tree actually checked out (a pull request's merge commit).
 set -eu
+# A stalled connection (under 1000 bytes/s for 30 s) fails the git call instead of holding the job.
+export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-30}"
 
 here=$(cd "$(dirname "$0")" && pwd)
 cmd=${1:-}
-leg=$(printf %s "${2:-}" | sed 's,/,of,g')
+leg=${2:-}
 
 tree=$(git rev-parse 'HEAD^{tree}')
 short=$(printf %s "$tree" | cut -c1-10)
@@ -104,7 +106,8 @@ require)
 		cat >&2 <<-EOF
 			tree $short has no CI pass for: $missing
 			Passes are deleted 30 days after they were recorded. A docs-only or fork pull request records none: main then runs the jobs for its merge, and a tag
-			pushed before that run ends is refused. To record them, run CI on this ref:
+			pushed before that run ends is refused. A pass is also missing when its recording failed (see the warnings of that
+			CI run). To record them, run CI on this ref:
 			  gh workflow run ${CI_WORKFLOW:-<CI workflow>} --ref ${GITHUB_REF_NAME:-<tag>}
 			and when it is green re-run this job.
 		EOF

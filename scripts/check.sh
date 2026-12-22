@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs the project's checks: static (gofmt, go vet and golangci-lint for Linux and Windows, every Luau test (test/*_test.luau) with the
-# luau command line, no merge conflict markers in tracked files, the ADR frontmatter and index (scripts/adr-index.sh --check), the build and the release cross-builds), test (go
+# luau command line, no merge conflict markers in tracked files, the ADR frontmatter and index (scripts/adr-index.sh --check), the CI job lists (.github/ci/check-legs.sh, needs jq), the build and the release cross-builds), test (go
 # test, and bun test for the omp extension) or smoke (smoke/run.sh); no argument runs all three.
 # `static` takes an optional part, so CI can run the parts in separate jobs: linux (gofmt, go vet and golangci-lint for Linux), windows
-# (go vet and golangci-lint for Windows), rest (the Luau tests, the conflict markers, the ADR index, the build and the cross-builds);
+# (go vet and golangci-lint for Windows), rest (the Luau tests, the conflict markers, the ADR index, the CI job lists, the build and the cross-builds);
 # no part runs all of them.
 # The static checks run side by side; each prints "CHECK <name> ok" or "CHECK <name> FAIL" (after its output) when it ends.
 # Every mode ends with one line: "CHECKS ok", or "CHECKS FAIL: <names>" (static: the failed checks; test, smoke, all: the failed group).
@@ -71,6 +71,7 @@ static() {
     check luau-tests luau_tests
     check conflict-markers no_conflict_markers
     check adr-index scripts/adr-index.sh --check
+    check ci-legs sh .github/ci/check-legs.sh
     check build go build -o /dev/null ./cmd/tern-kata
     for os in linux darwin windows; do
       for arch in amd64 arm64; do
