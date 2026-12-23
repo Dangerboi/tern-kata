@@ -56,9 +56,15 @@ jobs:
           }
           post() {
             # GitHub takes 140 characters of description, and a pull request chooses the workflow's name.
-            retry gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f context=verified -f state="$1" -f description="${2:0:140}" -f target_url="$3" --silent
-            echo "verified: $1 ($2)"
+            # A post GitHub refuses fails the step at its end: the issue for a red main is still to be filed.
+            if retry gh api -X POST "repos/$GH_REPO/statuses/$SHA" -f context=verified -f state="$1" -f description="${2:0:140}" -f target_url="$3" --silent; then
+              unsent=
+              echo "verified: $1 ($2)"
+            else
+              unsent="$1 ($2)"
+            fi
           }
+          unsent=
           # The run that just ended is red: said before anything else is asked, so that no unreadable answer below can keep it back.
           if [ "$EVENT" = push ] || [ "$EVENT" = pull_request ]; then
             case $CONCLUSION in
@@ -87,15 +93,16 @@ jobs:
             jq --arg since "$2" '[.[][] | select((.event | IN("base_ref_changed", "automatic_base_change_succeeded")) and .created_at > $since)] | length' <<<"$events"
           }
           # What cannot be read is never taken as green, and the step fails at its end. `blind`: no success either.
-          unread= blind=
-          open_prs=$(prs open 1000) || { open_prs='[]' blind=1 unread="$unread the open pull requests;"; }
+          # `guessed`: which runs a newer one replaces is a guess.
+          unread= blind= guessed=
+          open_prs=$(prs open 1000) || { open_prs='[]' blind=1 guessed=1 unread="$unread the open pull requests;"; }
           open=$(jq length <<<"$open_prs")
-          closed_prs=$(prs closed 200) || { closed_prs='[]' blind=1 unread="$unread the closed pull requests;"; }
+          closed_prs=$(prs closed 200) || { closed_prs='[]' blind=1 guessed=1 unread="$unread the closed pull requests;"; }
           # Runs do not say which pull request they are of, only which branch they ran from. While at most one is open and all, closed
           # ones included, have one base, the newest run of a workflow counts for each branch. Otherwise all count: each pull request
-          # has runs of its own.
+          # has runs of its own. What could not be read adds nothing here: counting an older red run on a guess would take
+          # back a newer green one. It is named at the end instead, for whoever re-runs the job.
           shared=$(jq -s --argjson open "$open" '$open > 1 or (add | map(.baseRefName) | unique | length > 1)' <<<"$open_prs $closed_prs")
-          [ -z "$blind" ] || shared=true
           run_list() { gh api --paginate --slurp "repos/$GH_REPO/actions/runs?head_sha=$SHA&per_page=100"; }
           # The list can lag behind the event that started this job, so far as to leave its run out, and then what else it lacks
           # cannot be told: such a list is a read that failed.
@@ -155,11 +162,17 @@ jobs:
           posted=
           report
           # A closed pull request whose base changed since the oldest run here had runs against another base than it shows now.
-          # Unreadable counts as changed.
+          # Unreadable: no success, and no failure of an older run either.
           if [ "$shared" = false ]; then
             since=$(jq -r 'map(.created_at) | min // ""' <<<"$all")
             for n in $(jq '.[].number' <<<"$closed_prs"); do
-              changes=$(moves "$n" "$since") && [ "$changes" = 0 ] || { shared=true; report; break; }
+              if ! changes=$(moves "$n" "$since"); then
+                blind=1 guessed=1 unread="$unread the base changes of pull request $n;"
+              elif [ "$changes" != 0 ]; then
+                shared=true
+                report
+                break
+              fi
             done
           fi
           # What the ci-audit check below can select. Its pull request runs count only once one is merged, which is read after the
@@ -229,6 +242,13 @@ jobs:
           }
           if [ -n "$audit" ]; then
             title="CI audit failed for ${SHA:0:10}"
-            retry file_issue
+            retry file_issue || unsent="${unsent:+$unsent, }the ci-audit issue"
           fi
-          [ -z "$unread" ] || { echo "Could not be read:$unread re-run this job."; exit 1; }
+          if [ -n "$guessed" ] && [ "$shared" = false ]; then
+            left=$(jq -r --argjson counted "$(jq -c 'map(.id)' <<<"$runs")" "map(select((.event | IN(\"push\", \"pull_request\")) and (.id | IN(\$counted[]) | not) and (($bad) or .conclusion == \"cancelled\")))
+              | map(\"\(.name) \(.html_url)\") | join(\", \")" <<<"$all")
+            [ -z "$left" ] || echo "Not counted, since pull requests could not be read: $left"
+          fi
+          [ -z "$unread" ] || echo "Could not be read:$unread re-run this job."
+          [ -z "$unsent" ] || echo "Could not be posted: $unsent. Re-run this job."
+          [ -z "$unread$unsent" ]
