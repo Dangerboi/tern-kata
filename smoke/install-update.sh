@@ -73,7 +73,10 @@ printf '#!/bin/sh\necho start\nexec %q --issue\n' "$tmp/app/tern-kata" >"$tmp/pa
 expect_launch_toast "$failed_start_toast" "$update_hint"
 rm "$tmp/pane-bin/tern-kata"
 expect_launch_toast "$not_installed_toast" "$install_hint"
-# The install command asks first: dismissing the picker opens no Pane, choosing a row opens one running the install one-liner.
+# The install command asks first: dismissing the picker opens no Pane, choosing a row opens one running the install one-liner. A curl
+# stand-in refuses the download: the real script would put the latest release over the user's own tern-kata, in their real HOME.
+printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/install-step.log" >"$tmp/bin/curl"
+chmod +x "$tmp/bin/curl"
 printf 'palette "Install tern-kata"\nkey Enter\n' >"$tmp/install.ctl"
 ctl --file "$tmp/install.ctl"
 ctl ready
@@ -89,6 +92,7 @@ ctl key Enter
 expect_panes 2
 # The Pane waits for Enter after the script, then closes.
 ctl expect Press
+grep -q 'install\.sh' "$tmp/install-step.log" || die "the install Pane did not go through the curl stand-in"
 ctl key Enter
 expect_panes 1
 # The stand-in ends only on an empty line (Enter): the plugin sends a link's Issue to a kata Pane it opened as a non-empty line.

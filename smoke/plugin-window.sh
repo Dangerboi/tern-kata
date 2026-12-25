@@ -99,6 +99,8 @@ mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app"
 fixture_plugins "$tmp"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
 (cd "$repo" && go build -o "$tmp/app/omp" ./internal/worker/workertest/stub)
+# As in run.sh, nothing goes to the user's cache or Docbank. Set after the builds, which use Go's cache there.
+export XDG_CACHE_HOME="$tmp/xdg-cache" DOCBANK_HOME="$tmp/docbank" DOCBANK_TELEMETRY_ENABLED=0
 printf '#!/bin/sh\nexec env KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 chmod +x "$tmp/pane-bin/tern-kata"
 # Tern reloads a plugin whenever a file in its folder changes, so the plugin under test is a private copy of the files a release

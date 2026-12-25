@@ -177,12 +177,13 @@ wait_for menu_gone
 # The picker lists what the host half last read (a poll every 10 s) and sent at a pane's event, here a finished command: an Issue
 # shows once it is ready and leaves the list once it is closed.
 picker_reads() { # picker_reads <has|lacks> <title>
-  local found=lacks
+  local found=lacks tree
   run_in_shell true
   open_issue_actions
-  tree_has 'Plugin first Issue' || { ctl key Escape; return 1; } # still reading the folder
-  if tree_has "$2"; then found=has; fi
+  tree=$(ctl tree)
   ctl key Escape
+  [[ $tree == *'Plugin first Issue'* ]] || return 1 # still reading the folder
+  if [[ $tree == *"$2"* ]]; then found=has; fi
   [[ $found == "$1" ]]
 }
 kata --workspace "$tmp/workspace" create 'Plugin third Issue' --body 'Plugin third body' --json >"$tmp/third.json"
