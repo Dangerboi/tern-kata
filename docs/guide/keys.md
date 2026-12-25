@@ -10,7 +10,7 @@ Emacs keys also work: `Ctrl+N`, `Ctrl+P`, `Ctrl+V`, `Alt+V`, `Ctrl+Alt+<` and `C
 |---|---|
 | `F9` | Open tern-kata (also **Open tern-kata** in the palette) |
 | `Shift+F9` | Go to the agent that most recently began waiting for you |
-| `Ctrl+Shift+F9` | New kata Issue: opens the [quick-create modal](pages-and-board.md#new-kata-issue) (also **New kata Issue…** in the palette) |
+| `Ctrl+Shift+F8` | New kata Issue: opens the [quick-create modal](pages-and-board.md#new-kata-issue) (also **New kata Issue…** in the palette) |
 
 ## Everywhere
 

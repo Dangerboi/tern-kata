@@ -923,11 +923,12 @@ expect_panes $((qc_panes + 1))
 ctl key q
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"
-# A second opening while one is open focuses the open one and files nothing.
-ctl --file "$tmp/qc-open.ctl"
+# The shortcut opens it too (Ctrl+Shift+F8: headless Tern takes the PC's Ctrl of a window shortcut as Meta). A second opening while
+# one is open focuses the open one and files nothing.
+ctl key Meta+Shift+F8
 wait_for qc_open
 ctl type '"Typed once"'
-ctl key ctrl+shift+F9
+ctl key Meta+Shift+F8
 [[ $(qc_count) == 1 ]] || die "a second opening made a second modal"
 ctl type '" and more"'
 ctl key Enter

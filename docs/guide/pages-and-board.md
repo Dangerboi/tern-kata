@@ -11,7 +11,7 @@ The plugin has three parts:
   - **Go to waiting agent**: a palette command, bound to `Shift+F9`. It goes to the agent kata started that most recently began waiting for you, from any tab, and focuses its block. A Background agent opens beside its kata Pane, as a click on its Agent badge does. With none waiting it shows a toast and changes nothing. Agents kata didn't start are not targeted. After a plugin reload, agents already waiting rank after those seen starting to wait. Tern's own Agents widget lists the waiting agents in the widget bar.
   - **Toggle worker widget**: a palette command that shows the **kata worker widget** in the widget bar (a window mount, Tern 0.9.55 or newer), off until you turn it on and remembered: what the focused pane's host's [worker](worker.md) runs, so a remote window shows it too, as "N running", "idle", or "N held" in the warning tone while a run waits for you. A click opens a card of the held runs, each with a **Resume** button when the worker would resume it or an **Abandon** button when only abandoning can settle it, and **Open Jobs page**; the buttons run in the kata Pane, which they open when there is none. See [the worker widget](worker.md#worker-widget). The window gets the worker's state from the host half's state push, and claims the `tern-kata:state` url the push opens, which never shows as a link.
   - **Toggle Kata sidebar**: a palette command that shows the Kata sidebar in Tern's sidebar (a window mount, Tern 0.9.55 or newer), off until you turn it on and remembered. With top tabs it refuses and says the sidebar shows only with side tabs. See [the Kata sidebar](#the-kata-sidebar).
-  - **New kata Issue…**: a palette command, bound to `Ctrl+Shift+F9` (free in Tern's default keymap and in tern-kata's). It opens the [quick-create modal](#new-kata-issue).
+  - **New kata Issue…**: a palette command, bound to `Ctrl+Shift+F8` (free in Tern's default keymap and in tern-kata's). It opens the [quick-create modal](#new-kata-issue).
   - **Show held runs**: a palette command. It opens or focuses a kata Pane on its Attention Page. While a card, a question, the help sheet or a search is open in the Pane, it shows a toast asking you to close it instead; on the Pane's daemon error screen, or with the Attention Page already shown, it changes nothing.
 - **Host half** (`host.luau`): runs in Tern's session daemon, with or without a window, and keeps [the worker](worker.md) running once you create `worker.toml`, and drives [teams](agents.md#teams-with-no-pane-open) and retires closed agents' entries with `tern-kata team drive` after each poll, with no Pane open. It also sends windows the state they show (the worker's, today): when it changes, it opens a `tern-kata:state` url on the panes that have had a folder change, a finished command or a new title, and keeps a copy in the plugin's `tern.kv`.
 
@@ -32,7 +32,7 @@ The data is the focused pane's host's, so a window on another machine shows the 
 
 ## New kata Issue
 
-**New kata Issue…** (palette, `Ctrl+Shift+F9`, or the ＋ in the Kata sidebar's head) files an Issue without leaving your work. It opens a modal that names the Project bound to the focused pane's folder and asks for:
+**New kata Issue…** (palette, `Ctrl+Shift+F8`, or the ＋ in the Kata sidebar's head) files an Issue without leaving your work. It opens a modal that names the Project bound to the focused pane's folder and asks for:
 
 - **Title**, focused when the modal opens;
 - **Priority**: none, P0 to P4;
