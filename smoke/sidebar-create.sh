@@ -31,7 +31,7 @@ ctl tabs horizontal
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar shows only with side tabs"
 sb_gone || die "the Kata sidebar mounted with top tabs"
-wait_for test -e "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" # the host half's first state, kept by the window
+wait_for test -e "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" # the host half's first state, which it writes itself
 ! grep -q '"mounts.sidebar"' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "a refused toggle was kept in tern.kv"
 ctl tabs vertical
 wait_for no_toast_up

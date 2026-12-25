@@ -180,7 +180,7 @@ picker_reads() { # picker_reads <has|lacks> <title>
   local found=lacks
   run_in_shell true
   open_issue_actions
-  tree_has 'Type an Issue reference' || { ctl key Escape; return 1; }
+  tree_has 'Plugin first Issue' || { ctl key Escape; return 1; } # still reading the folder
   if tree_has "$2"; then found=has; fi
   ctl key Escape
   [[ $found == "$1" ]]
@@ -190,8 +190,8 @@ third=$(jq -r '.issue.short_id' "$tmp/third.json")
 wait_for -i 1 picker_reads has 'Plugin third Issue' || die "the Issue picker lacks a new ready Issue"
 kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke so the Issue picker has one to leave out.' --evidence 'external:smoke' >/dev/null
 wait_for -i 1 picker_reads lacks 'Plugin third Issue' || die "the Issue picker lists a closed Issue"
+# Dismissing the picker opens nothing.
 open_issue_actions
-# A typed reference reaches any Issue, the claimed menu Issue included (kata's ready list keeps a claimed Issue, so the picker lists it).
 ctl key Escape
 menu_gone || die "dismissing the Issue picker opened a menu"
 expect_panes 1
@@ -201,6 +201,7 @@ wait_for menu_is_for "smoke#$first"
 [[ $(menu_rows) == 'Open in Kata Pane|Comment…|Claim|Close as done…|Copy ref|Copy link' ]] || die "menu rows: $(menu_rows)"
 ctl key Escape
 wait_for menu_gone
+# A typed reference reaches any Issue, the claimed menu Issue included (kata's ready list keeps a claimed Issue, so the picker lists it).
 for typed in "smoke#$menu_issue" "kata://smoke/$menu_issue" "https://kata.invalid/smoke/$menu_issue" "$menu_issue"; do
   ask_issue_actions 'Type an Issue'
   ctl ready

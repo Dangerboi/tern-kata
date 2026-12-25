@@ -26,7 +26,8 @@ card_text() { ctl tree "$worker_mount $1" | jq -r '[.nodes[].text] | join("|")';
 push_dirs=("$tmp/odd" "$tmp/workspace")
 push_turn=0
 push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_turn)); }
-# A bound: 4 s after the event that sends the window the worker's state, a widget that is on would show.
+# A bound: the host half writes the worker into tern.kv before it sends it, so 4 s after the next event a widget that is on would show.
+wait_for grep -q '"executor": "plugin-smoke"' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
 push_state
 sleep 4
 mount_gone || die "the worker mount showed before it was turned on"
