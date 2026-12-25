@@ -113,8 +113,7 @@ for sig in TERM INT HUP KILL; do
   left=$(run_dirs)
   [[ -n $left ]] || fail "SIG$sig removed the folders of the steps it cut short"
   [[ $sig == KILL ]] && break
-  grep -q "^Smoke failed at hang.sh; artifacts: $left/tmp" "$work/out" || fail "SIG$sig does not name the step it cut short"
-  grep -qxF "smoke: ended with status $status; this run's folders are in $left" "$work/out" || fail "SIG$sig does not say where the folders are"
+  grep -q "^Smoke stopped at hang.sh; artifacts: $left/tmp" "$work/out" || fail "SIG$sig does not name the step it cut short"
   rm -rf "$left"
 done
 

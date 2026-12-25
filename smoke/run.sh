@@ -25,31 +25,27 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
   if [[ -d /proc ]] && "${own_list[@]}" true 2>/dev/null; then
     run_dir=
     boxed=
-    end_run() { # end_run <status>: a second signal changes nothing
-      trap '' INT TERM HUP PIPE
+    left() { find "$run_dir" -mindepth 1 -maxdepth 1 -name 'tmp.*'; }
+    end_run() { # end_run <status>
       # Every script removes its own folder when it passes, so one left here is a failure's: this run's, that of a job that passed
       # on its rerun (its FLAKY line names it), or that of a step a signal cut short.
-      if [[ -n $run_dir && -z $(find "$run_dir" -mindepth 1 -maxdepth 1 -name 'tmp.*' -print -quit) ]]; then
-        rm -rf "$run_dir" || true
-      elif [[ -n $run_dir ]] && (( $1 > 128 )); then
-        echo "smoke: ended with status $1; this run's folders are in $run_dir" >&2 || true
-      fi
+      [[ -n $run_dir && -z $(left) ]] && rm -rf "$run_dir"
       exit "$1"
     }
-    # stop_run <status>: TERM goes to all of the run's process group but bwrap's own two, as a terminal's Ctrl-C would, so its
-    # cleanups name the steps cut short. After 8 s (the push gate kills after 15) the namespace is ended.
-    stop_run() {
+    stop_run() { # stop_run <status>: ends the namespace, and so every process in it, at once; a second signal changes nothing
       trap '' INT TERM HUP PIPE
       boxed=${boxed:-${!:-}}
-      if [[ -n $boxed ]]; then
-        local group init
-        init=$(pgrep -P "$boxed" || true)
-        mapfile -t group < <(pgrep -g "$boxed" | grep -vx -e "$boxed" -e "${init:-$boxed}")
-        (( ${#group[@]} == 0 )) || kill -TERM "${group[@]}" 2>/dev/null || true
-        for _ in {1..80}; do kill -0 "$boxed" 2>/dev/null || break; sleep 0.1; done
-        kill -KILL "$boxed" 2>/dev/null || true
-        wait "$boxed" 2>/dev/null || true
-      fi
+      [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
+      [[ -n $run_dir ]] || exit "$1"
+      # No cleanup ran, so this names what each folder was at. One with no smoke-running is a build's.
+      local folder
+      while IFS= read -r folder; do
+        if [[ -s $folder/smoke-running ]]; then
+          echo "Smoke stopped at $(<"$folder/smoke-running"); artifacts: $folder" >&2 || true
+        else
+          rm -rf "$folder" || true
+        fi
+      done < <(left)
       end_run "$1"
     }
     trap 'stop_run 129' HUP
@@ -58,11 +54,11 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     "$repo/smoke/daemons.sh" sweep-folders spare
     run_dir=$(mktemp -d)
     "$repo/smoke/daemons.sh" own "$run_dir"
-    # A session of its own: a TERM to this process group (the gate, timeout) would end bwrap, and the run with it, at once.
-    TMPDIR=$run_dir setsid "${own_list[@]}" "$repo/smoke/run.sh" --in-own-list "$@" <&0 &
+    TMPDIR=$run_dir "${own_list[@]}" "$repo/smoke/run.sh" --in-own-list "$@" <&0 &
     boxed=$!
     status=0
     wait "$boxed" || status=$?
+    (( status != 137 )) || stop_run 137 # killed from outside, by the OOM killer say: no cleanup ran either
     end_run "$status"
   fi
   [[ ! -d /proc ]] || echo "warning: smoke: bwrap cannot start here, so this run shares your process list" >&2
@@ -124,7 +120,6 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # line there (killed, or a script) is named by this function, so the last line always names every failure.
   load_now() { cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime; }
   timed() { # timed <name> <command...>
-    trap : TERM # a TERM to every process of the run: the job's shell outlasts its shard, whose cleanup the run waits for
     local start=$SECONDS status=0 log
     log=$(mktemp "$bin_dir/failure.XXXXXX")
     # The command this job runs, exactly as run below, so a failed job reruns as a whole by running the same words again.
@@ -165,7 +160,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
       printf '\nRerunning the whole job that failed at %s\n' "$name"
       status=0
       # In the background, so a TERM to this script is handled at once and stop_jobs reaches the rerun's children.
-      ( trap : TERM; SMOKE_FAIL_LOG=$rerun "${args[@]}"; exit $? ) &
+      ( SMOKE_FAIL_LOG=$rerun "${args[@]}"; exit $? ) &
       wait $! || status=$?
       if (( status == 0 )); then
         printf '\nFLAKY %s (failed in the full run, passed on a rerun of its whole job; first failure: %s)\n' "$name" "$line"
@@ -220,6 +215,7 @@ fi
 
 tmp=$(mktemp -d)
 "$repo/smoke/daemons.sh" own "$tmp"
+echo setup >"$tmp/smoke-running" # what a stopped run names: the outer run.sh reads it
 current=
 in_extra=
 server_pid=
@@ -429,6 +425,7 @@ stop_live_daemon() {
 
 for step in "${steps[@]}"; do
   current=$(basename "$step")
+  echo "$current" >"$tmp/smoke-running"
   rm -f "$tmp/failure-reason" # a reason a tolerated wait wrote in an earlier step is not this step's
   printf '\nRunning %s\n' "$(basename "$step")"
   case "$step" in

@@ -6,6 +6,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 "$repo/smoke/daemons.sh" own "$tmp"
+echo supervision.sh >"$tmp/smoke-running"
 daemon_pid=
 serve_pid=
 keepalive=
