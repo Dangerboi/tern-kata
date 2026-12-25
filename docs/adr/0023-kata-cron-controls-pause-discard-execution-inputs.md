@@ -1,11 +1,12 @@
 ---
 type: Architecture Decision Record
-title: "The worker follows kata's cron controls: Project pause, discard cutoffs, execution policy and typed inputs"
-description: "A Project paused in kata admits nothing and resumes under catch-up, a discard cutoff drops occurrences without a report, the execution policy sets jobs aside, and typed inputs are resolved at launch and never stored."
+title: The worker follows kata's cron controls for Project pause, discard cutoffs, execution policy and typed inputs
+description: A Project paused in kata admits nothing and resumes under catch-up, a discard cutoff drops occurrences without a report, the execution policy sets jobs aside, and typed inputs are resolved at launch and never stored.
 status: stable
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-14T21:25:40Z }
 ---
 
-# The worker follows kata's cron controls: Project pause, discard cutoffs, execution policy and typed inputs
+# The worker follows kata's cron controls for Project pause, discard cutoffs, execution policy and typed inputs
 
 kata v0.25 gives a person four controls over what an adapter runs, and the worker is the adapter: pause a Project's cron, discard the occurrences that came due, let a daemon decide which jobs it executes for a replicated Project, and give a job typed inputs. The worker reads each from the daemon's job listing and cron capabilities and honours it; it never writes the first three (a person does, in kata or the Pane). It also answers kata's run and cancel requests, pauses a job in kata when the job keeps failing, and tells kata which agent sessions a run used. A daemon that offers none of them behaves as before.
 

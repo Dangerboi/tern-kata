@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Attachments
+description: Attach, list and retrieve files on issues with Docbank.
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T05:42:50Z }
+---
+
 # Attachments
 
 Attach a screenshot, log or any other file to an Issue so whoever picks it up sees what you saw. kata stores the file: its bytes go to [Docbank](https://github.com/kenn-io/docbank) and the Issue keeps a reference to them, so every agent and person who can read the Issue can download the file, from any machine.

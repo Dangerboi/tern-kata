@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "The worker stops through its control socket, and a config change takes effect by restarting it"
-description: "A running worker never rereads `worker.toml`; `tern-kata worker stop` ends it and the plugin's host half starts a fresh one on the new file."
+title: The worker stops through its control socket, and a config change takes effect by restarting it
+description: A running worker never rereads `worker.toml`; `tern-kata worker stop` ends it and the plugin's host half starts a fresh one on the new file.
 status: stable
+generated: { by: human:Dangerboi, at: 2026-11-04T23:02:31Z }
 ---
 
 # The worker stops through its control socket, and a config change takes effect by restarting it

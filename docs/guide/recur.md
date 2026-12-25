@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Recurring issues
+description: Create and manage recurring issues.
+generated: { by: human:Dangerboi, at: 2026-11-20T13:13:11Z }
+---
+
 # Recurring Issues
 
 `Shift+O` opens the Recurrence card in a Pane. `tern-kata recur` does the same from a shell or an agent, without Tern, with the card's rules and messages:

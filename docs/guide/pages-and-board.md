@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Pages and the Board
+description: Navigate the Pages, issues and Board in tern-kata.
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-16T18:36:14Z }
+---
+
 # Pages and the Board
 
 tern-kata shows a Project through six Pages. This guide covers how the plugin is put together, the Page bar, the Issues Page, the Board Page and the Attention Page. The [Jobs](jobs.md), [Runs](runs.md) and [Workflows](workflows.md) Pages have their own guides.

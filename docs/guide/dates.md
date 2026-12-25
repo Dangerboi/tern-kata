@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Dates
+description: Set scheduled dates and deadlines on issues.
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-07T19:44:13Z }
+---
+
 # Dates
 
 `D` on the selected Issue (in the list, on the Board, in the Column view and in the Issue detail) opens the **Dates card**: a Scheduled field and a Deadline field holding the Issue's current dates.

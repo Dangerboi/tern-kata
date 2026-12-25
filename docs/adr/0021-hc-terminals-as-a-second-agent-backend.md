@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker"
-description: "A profile of kind `hc` runs a prompt attempt as a terminal in an hc session that a person can attach to, which the worker observes and identity-checks before every look and action."
+title: A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker
+description: A profile of kind `hc` runs a prompt attempt as a terminal in an hc session that a person can attach to, which the worker observes and identity-checks before every look and action.
 status: stable
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-06T09:48:15Z }
 ---
 
 # A profile of kind `hc` runs a prompt attempt as a terminal in an hc session, inside the same worker

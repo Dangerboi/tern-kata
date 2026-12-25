@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Jobs
+description: View and manage cron jobs in the Jobs Page.
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-15T02:57:35Z }
+---
+
 # Jobs
 
 `2` in a Project opens the Jobs Page. It lists the Project's **Cron jobs**, the ones kata runs itself and the ones [a worker](worker.md) runs. The **Job card** makes and edits them.

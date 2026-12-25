@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "The Board uses kata's four columns, and Lanes are gone"
-description: "The Board shows Open, In progress, Needs attention and Closed by kata's own rules, moves cards with kata's If-Match plan, pages Closed through the daemon, and the Attention Page lists kata's reasons."
+title: The Board uses kata's four columns, and Lanes are gone
+description: The Board shows Open, In progress, Needs attention and Closed by kata's own rules, moves cards with kata's If-Match plan, pages Closed through the daemon, and the Attention Page lists kata's reasons.
 status: stable
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T05:17:03Z }
 ---
 
 # The Board uses kata's four columns, and Lanes are gone

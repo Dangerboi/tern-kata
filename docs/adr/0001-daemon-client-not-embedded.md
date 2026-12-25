@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "Talk to the kata daemon; never embed kata"
-description: "tern-kata reads and writes kata only through the running daemon's HTTP API with its typed client, never by embedding the kata module."
+title: Talk to the kata daemon; never embed kata
+description: tern-kata reads and writes kata only through the running daemon's HTTP API with its typed client, never by embedding the kata module.
 status: stable
+generated: { by: omp/gpt-6.2-astra, at: 2026-11-29T16:30:06Z }
 ---
 
 # Talk to the kata daemon; never embed kata

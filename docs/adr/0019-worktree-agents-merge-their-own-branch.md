@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "Worktree agents merge their own branch"
-description: "An agent started from the Pane can run in its Issue's own git worktree or ovnfs checkout on its own branch, merges that branch itself, and the Pane removes only a clean, merged worktree."
+title: Worktree agents merge their own branch
+description: An agent started from the Pane can run in its Issue's own git worktree or ovnfs checkout on its own branch, merges that branch itself, and the Pane removes only a clean, merged worktree.
 status: stable
+generated: { by: omp/gpt-6.2-astra, at: 2026-11-30T02:33:52Z }
 ---
 
 # Worktree agents merge their own branch

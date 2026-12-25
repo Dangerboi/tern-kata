@@ -1,3 +1,10 @@
+---
+type: Reference
+title: Keys
+description: Look up keyboard shortcuts for the Pane and Tern window.
+generated: { by: omp/gpt-6.3-astra, at: 2026-12-15T14:09:28Z }
+---
+
 # Keys
 
 Every key of the Pane, grouped as the help sheet groups them. `?` in the Pane opens the same list for the Page you are on, and `?` or `Esc` closes it.

@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Workflows
+description: View and manage kata workflows in the Workflows Page.
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T02:29:04Z }
+---
+
 # Workflows
 
 `4` in a Project opens the Workflows Page. It shows the Project's kata **Workflows**, one card each with its name and step count. The heading counts them (`Workflows 2`) and, while archived ones are hidden, says how many (`2 archived hidden`); `A` shows them. With none, the Page reads "No workflows" / "A workflow is a list of steps a job runs." with a **New workflow** button; when every workflow is archived it reads "No workflows" / "All of them are archived." with a **Show archived** button.

@@ -1,3 +1,10 @@
+---
+type: Reference
+title: Compared with kata tui
+description: Compare tern-kata keyboard navigation with kata tui.
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T04:56:06Z }
+---
+
 # Compared with `kata tui`
 
 ![kata tui showing the same Project and Issue](../images/kata-tui.png)

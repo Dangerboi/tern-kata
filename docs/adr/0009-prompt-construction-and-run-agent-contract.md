@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "The run agent is told its Issue and how to leave a record; the worker checks it did"
-description: "A prompt step tells the omp agent its Issue and how to leave a record, and the worker comments and labels `needs-review` when the agent did not close the Issue."
+title: The run agent is told its Issue and how to leave a record; the worker checks it did
+description: A prompt step tells the omp agent its Issue and how to leave a record, and the worker comments and labels `needs-review` when the agent did not close the Issue.
 status: stable
+generated: { by: omp/gpt-6.2-astra, at: 2026-12-04T08:36:39Z }
 ---
 
 # The run agent is told its Issue and how to leave a record; the worker checks it did
