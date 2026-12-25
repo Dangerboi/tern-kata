@@ -930,8 +930,8 @@ ctl type '"Typed once"'
 # A second opening while one is open brings the focus back to its title and files nothing. It comes from the palette: Tern keeps
 # the keys pressed in an open modal there, the shortcut's too.
 qc_field_focused() { ctl tree "$qc_mount .qc-field" | jq -e --argjson n "$1" '.nodes[$n].focused' >/dev/null; }
-qc_click .qc-field 1
-wait_for qc_field_focused 1
+qc_to_labels() { qc_click .qc-field 1; qc_field_focused 1; } # clicked again if the modal's own focus on opening comes after it
+wait_for qc_to_labels
 ctl --file "$tmp/qc-open.ctl"
 wait_for qc_field_focused 0
 [[ $(qc_count) == 1 ]] || die "a second opening made a second modal"
