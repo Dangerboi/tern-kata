@@ -27,13 +27,14 @@ source_line() {
 # skips. <line> is the failing line in the innermost frame, <kind> "failed" or "die", [command] the failing command. It names the running script's
 # own top-level line first (the outermost call, or <line> when the failure is at top level) and its text, then, when the failure is
 # inside functions, the innermost location: "(<kind> inside FN at file:line[: command])". When the outermost function is the EXIT trap's
-# cleanup, that function's failing line is named instead, since the line it was called from is not a line of the script.
+# cleanup, that function's failing line is named instead, since the line it was called from is not a line of the script; so is the
+# failing line of a file the script sources, which says more than the `source` line.
 trace_where() {
   local n=${#FUNCNAME[@]} s=2 o file line inner=
   o=$((n - 2))
   if (( s >= n - 1 )); then
     file=${BASH_SOURCE[n - 1]} line=$1
-  elif [[ ${FUNCNAME[o]} == cleanup ]]; then
+  elif [[ ${FUNCNAME[o]} == cleanup || ${FUNCNAME[o]} == source ]]; then
     file=${BASH_SOURCE[o]}
     if (( o == s )); then line=$1; else line=${BASH_LINENO[o - 1]} inner=" ($2 inside ${FUNCNAME[s]} at ${BASH_SOURCE[s]##*/}:$1${3:+: $3})"; fi
   else

@@ -160,10 +160,6 @@ expect_no_kata_toast
 # Issue actions... asks for an Issue in Tern's picker: the ready Issues of the focused folder's Project, then a row that asks for a typed
 # reference (the picker takes choices only). A choice opens the same menu as an Alt-click; a typed `project#id`, kata link or bare id
 # does too, and one the link rule refuses toasts and opens nothing. Every step leaves the window as it was: no layer, menu or Pane.
-# A closed Issue for the picker to leave out.
-kata --workspace "$tmp/workspace" create 'Plugin third Issue' --body 'Plugin third body' --json >"$tmp/third.json"
-third=$(jq -r '.issue.short_id' "$tmp/third.json")
-kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke so the Issue picker has one to leave out.' --evidence 'external:smoke' >/dev/null
 mkdir -p "$tmp/free"
 printf 'palette "Issue actions…"\nkey Enter\n' >"$tmp/issue-actions.ctl"
 menu_head() { ctl tree '.im-head' | jq -r '.nodes[0].text // ""'; }
@@ -176,8 +172,26 @@ open_issue_actions
 wait_for tree_has 'Plugin first Issue' || die "the Issue picker lacks a ready Issue: $(ctl tree | jq -rc '[.. | objects | select(.text? != null) | .text] | join("|")' | cut -c1-600)"
 wait_for tree_has 'Plugin second Issue' || die "the Issue picker lacks a ready Issue"
 wait_for tree_has 'Type an Issue reference' || die "the Issue picker lacks the typed-reference row"
-# A closed Issue leaves the list; a typed reference reaches any Issue, the claimed menu Issue included (kata's ready list keeps a claimed Issue, so the picker lists it).
-if tree_has 'Plugin third Issue'; then die "the Issue picker lists a closed Issue"; fi
+ctl key Escape
+wait_for menu_gone
+# The picker lists what the host half last read (a poll every 10 s) and sent at a pane's event, here a finished command: an Issue
+# shows once it is ready and leaves the list once it is closed.
+picker_reads() { # picker_reads <has|lacks> <title>
+  local found=lacks
+  run_in_shell true
+  open_issue_actions
+  tree_has 'Type an Issue reference' || { ctl key Escape; return 1; }
+  if tree_has "$2"; then found=has; fi
+  ctl key Escape
+  [[ $found == "$1" ]]
+}
+kata --workspace "$tmp/workspace" create 'Plugin third Issue' --body 'Plugin third body' --json >"$tmp/third.json"
+third=$(jq -r '.issue.short_id' "$tmp/third.json")
+wait_for -i 1 picker_reads has 'Plugin third Issue' || die "the Issue picker lacks a new ready Issue"
+kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke so the Issue picker has one to leave out.' --evidence 'external:smoke' >/dev/null
+wait_for -i 1 picker_reads lacks 'Plugin third Issue' || die "the Issue picker lists a closed Issue"
+open_issue_actions
+# A typed reference reaches any Issue, the claimed menu Issue included (kata's ready list keeps a claimed Issue, so the picker lists it).
 ctl key Escape
 menu_gone || die "dismissing the Issue picker opened a menu"
 expect_panes 1
@@ -219,6 +233,7 @@ bare_id_without_project() {
   wait_for -t 12 tree_has "A bare id needs a folder bound to a Project"
 }
 wait_for -i 1 bare_id_without_project
+rm -f "$tmp/failure-reason" # of a try that was retried
 menu_gone || die "a bare id with no Project opened a menu"
 ask_issue_actions 'Type an Issue'
 ctl ready

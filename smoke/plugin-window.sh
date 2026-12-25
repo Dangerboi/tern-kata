@@ -2,7 +2,6 @@
 # $repo: a headless window of its own with a private copy of the plugin linked, a kata daemon with seeded Issues, and the helpers
 # the parts share. A part given an argument takes it as the built binary. Each part ends with check_run_log.
 part=$(basename "$0")
-repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 "$repo/smoke/daemons.sh" own "$tmp"
 echo "$part" >"$tmp/smoke-running"

@@ -3,10 +3,6 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 source "$repo/smoke/plugin-window.sh"
-# Nothing registers a host widget any more (the worker widget is a window mount): Tern reports no failure for the plugin, and the
-# plugin's registrations and commands raised nothing.
-[[ $(tern plugin list --json | jq '[.problems[] | select(tostring | contains("tern-kata"))] | length') == 0 ]]
-! grep -qE 'could not register (the worker )?widget|hook="command add-widgets"' "$tmp/tern.log" || die "tern-kata widget registration failed"
 # The worker the host half starts within a poll of worker.toml appearing. Its profile `hang` stands in for an agent that hangs until
 # it is resumed: two jobs on it make the held runs the card section below settles. Its checkout is a plain folder.
 mkdir -p "$XDG_CONFIG_HOME/tern-kata" "$tmp/hold-checkout"
@@ -30,6 +26,9 @@ card_text() { ctl tree "$worker_mount $1" | jq -r '[.nodes[].text] | join("|")';
 push_dirs=("$tmp/odd" "$tmp/workspace")
 push_turn=0
 push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_turn)); }
+# A bound: 4 s after the event that sends the window the worker's state, a widget that is on would show.
+push_state
+sleep 4
 mount_gone || die "the worker mount showed before it was turned on"
 printf 'palette "Toggle worker widget"\nkey Enter\n' >"$tmp/toggle-worker.ctl"
 ctl --file "$tmp/toggle-worker.ctl"
@@ -234,6 +233,7 @@ wait_for mount_gone
 # once: the setting holds the old id (and the dead waiting one, which stays), the window's record of having looked is cleared, and the
 # plugin is loaded again.
 ctl widgets set clock tern-kata/worker tern-kata/waiting
+wait_for kv_lacks '"mounts.worker": true' # the toggle's own write, which would undo this edit of the file
 jq 'del(.["mounts.worker.migrated"])' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
 mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
 ctl plugins fixtures
@@ -252,7 +252,7 @@ wait_for no_toast_up
 ctl --file "$tmp/toggle-worker.ctl"
 expect_toast "The worker widget is off."
 wait_for mount_gone
-# push_state moved the shell between two folders, and the later sections open Panes in the focused Pane's folder: put it back in
+# push_state moved the shell between two folders, and the remote section below opens Panes in the focused Pane's folder: put it back in
 # the bound workspace whichever folder the last push left it in.
 run_in_shell "cd $tmp/workspace"
 wait_for focused_cwd_is "$tmp/workspace"
@@ -291,8 +291,7 @@ for _ in 1 2 3 4 5 6; do
 done
 ctl tab 1
 wait_for -i 4 mount_idle_now
-# push_state left this tab's shell in whichever of its two folders the count of tries ends on, and later sections open Panes in its
-# folder: put it back in the bound workspace.
+# push_state left this tab's shell in whichever of its two folders the count of tries ends on: put it back in the bound workspace.
 run_in_shell "cd $tmp/workspace"
 wait_for focused_cwd_is "$tmp/workspace"
 ctl tab 2
@@ -345,5 +344,9 @@ ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
 ctl remote disconnect loop
 settle "$tmp/remote-gone.json" '(.tabs | length) == 1 and .tabs[0].active'
+# Nothing registers a host widget any more (the worker widget is a window mount): Tern reports no failure for the plugin, and the
+# plugin's registrations and commands raised nothing.
+[[ $(tern plugin list --json | jq '[.problems[] | select(tostring | contains("tern-kata"))] | length') == 0 ]]
+! grep -qE 'could not register (the worker )?widget|hook="command add-widgets"' "$tmp/tern.log" || die "tern-kata widget registration failed"
 check_run_log
 printf '%s passed: %s\n' "$part" "the worker widget card settling held runs and opening the Jobs Page through the kata Pane (keyboard included), the old widget id leaving the bar once, a remote host's Pane not drawing another host's state, links on a remote host's Pane, and F9 opening a tab on a remote host by the palette toggle"

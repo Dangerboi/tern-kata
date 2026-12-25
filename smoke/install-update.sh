@@ -94,7 +94,7 @@ expect_panes 1
 # The stand-in ends only on an empty line (Enter): the plugin sends a link's Issue to a kata Pane it opened as a non-empty line.
 # Update tern-kata on a local session host runs `tern-kata update --pause` in a Pane and no plugin-only step: the binary
 # brings the plugin along itself.
-# A blocking read that also ends on EOF: the host half may start this as the supervised worker over pipes.
+# A blocking read that also ends on EOF.
 printf '#!/bin/bash\necho "$@" >%q\nprintf "Press Enter to close "\nwhile IFS= read -r line && [[ -n $line ]]; do :; done\n' "$tmp/update-args.txt" >"$tmp/pane-bin/tern-kata"
 chmod +x "$tmp/pane-bin/tern-kata"
 # A curl stand-in on the PATH records any plugin-only step (`sh -c "curl … | sh"`), which a local session host never runs.
@@ -149,7 +149,7 @@ ctl key Enter
 expect_toast 'Cannot update the tern-kata plugin'
 expect_toast 'curl: smoke stand-in refuses'
 [[ -s "$tmp/plugin-step.log" ]]
-! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending left behind"
+wait_for kv_lacks 'update.pending' || die "update.pending left behind"
 wait_for second_tab_has_one_pane
 # A plugin reload while the plugin step still runs delivers the step's end to the reloaded window VM as a
 # process_exit event: the toast then comes from the marker match, not from the old VM's callback. The curl stand-in records
@@ -164,11 +164,10 @@ reload_during_step() {
   ctl expect Press
   ctl key Enter
   wait_for test -e "$tmp/step-started"
-  grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending not set while the step runs"
+  wait_for grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending not set while the step runs"
   ctl plugins fixtures
   # The stand-in is still asleep, so only the reloaded VM can see the step end.
-  pending_cleared() { ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
-  wait_for pending_cleared
+  wait_for kv_lacks 'update.pending'
 }
 wait_for no_toast_up
 reload_during_step 'echo "exit 0"'

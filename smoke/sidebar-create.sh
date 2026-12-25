@@ -4,8 +4,9 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 source "$repo/smoke/plugin-window.sh"
 # Headless `tern serve` starts its plugins only once the fixtures are in, after the first Pane has spawned, and fills the host's
-# `tern.pane.list` at the next spawn. Until then the host half reads no Pane folder and the sidebar stays on "reading…". A window's
-# plugins run in its daemon, which lists every Pane it spawns, so one split, closed again, gives the headless window that state.
+# `tern.pane.list` at the next spawn. Until then the host half reads no Pane folder and the sidebar stays on "reading…". The
+# plugins of a window attached to a daemon run in that daemon, which lists every Pane it spawns (read in Tern's source): one split,
+# closed again, gives the headless window that state.
 ctl split right
 ctl ready
 ctl close
@@ -30,6 +31,7 @@ ctl tabs horizontal
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar shows only with side tabs"
 sb_gone || die "the Kata sidebar mounted with top tabs"
+wait_for test -e "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" # the host half's first state, kept by the window
 ! grep -q '"mounts.sidebar"' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "a refused toggle was kept in tern.kv"
 ctl tabs vertical
 wait_for no_toast_up
