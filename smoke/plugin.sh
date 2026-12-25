@@ -923,12 +923,17 @@ expect_panes $((qc_panes + 1))
 ctl key q
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"
-# The shortcut opens it too (Ctrl+Shift+F8: headless Tern takes the PC's Ctrl of a window shortcut as Meta). A second opening while
-# one is open focuses the open one and files nothing.
+# The shortcut opens it too (Ctrl+Shift+F8: headless Tern takes the PC's Ctrl of a window shortcut as Meta).
 ctl key Meta+Shift+F8
 wait_for qc_open
 ctl type '"Typed once"'
-ctl key Meta+Shift+F8
+# A second opening while one is open brings the focus back to its title and files nothing. It comes from the palette: Tern keeps
+# the keys pressed in an open modal there, the shortcut's too.
+qc_field_focused() { ctl tree "$qc_mount .qc-field" | jq -e --argjson n "$1" '.nodes[$n].focused' >/dev/null; }
+qc_click .qc-field 1
+wait_for qc_field_focused 1
+ctl --file "$tmp/qc-open.ctl"
+wait_for qc_field_focused 0
 [[ $(qc_count) == 1 ]] || die "a second opening made a second modal"
 ctl type '" and more"'
 ctl key Enter
