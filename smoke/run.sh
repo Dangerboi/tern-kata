@@ -14,30 +14,42 @@ fi
 # The plugin and the Pane need Tern 0.9.55 or newer (internal/model.MinTern), so the steps assume it.
 source "$repo/smoke/ctl.sh"
 tern_at_least 0.9.55 || { echo "smoke needs Tern 0.9.55 or newer" >&2; exit 1; }
-# A run that is not a shard starts itself again in a process list of its own (a bwrap PID namespace, whose process 1 is bwrap;
-# files and network stay the host's): a cleanup or a step that stops the wrong process reaches only what this run started, and
-# nothing it starts outlives it. The run's folders lie in one mktemp folder owned by this process, since the pids recorded inside
-# mean nothing outside: without that, the sweep of a run beside it would take its daemons for a dead run's.
+# A run that is not a shard starts itself again, with --in-own-list, in a process list of its own (a bwrap PID namespace; files
+# and network stay the host's): a cleanup or a step that stops the wrong process reaches only what this run started, and nothing it
+# starts outlives it. The run's folders lie in one mktemp folder owned by this process, since the pids recorded inside mean nothing
+# outside: without that, the sweep of a run beside it would take its daemons for a dead run's.
 own_list=(bwrap --unshare-user --unshare-pid --die-with-parent --dev-bind / / --proc /proc)
-if [[ -z ${SMOKE_SHARD:-} && $(cat /proc/1/comm 2>/dev/null) != bwrap ]]; then
+if [[ ${1:-} == --in-own-list ]]; then
+  shift
+elif [[ -z ${SMOKE_SHARD:-} ]]; then
   if [[ -d /proc ]] && "${own_list[@]}" true 2>/dev/null; then
     run_dir=
     boxed=
     end_run() { # end_run <status>: a second signal changes nothing
-      trap '' INT TERM HUP
+      trap '' INT TERM HUP PIPE
       # Every script removes its own folder when it passes, so one left here is a failure's: this run's, that of a job that passed
-      # on its rerun (its FLAKY line names it), or what a signal cut short.
+      # on its rerun (its FLAKY line names it), or that of a step a signal cut short.
       if [[ -n $run_dir && -z $(find "$run_dir" -mindepth 1 -maxdepth 1 -name 'tmp.*' -print -quit) ]]; then
         rm -rf "$run_dir" || true
       elif [[ -n $run_dir ]] && (( $1 > 128 )); then
-        echo "smoke: ended with status $1; this run's folders are in $run_dir" >&2
+        echo "smoke: ended with status $1; this run's folders are in $run_dir" >&2 || true
       fi
       exit "$1"
     }
-    stop_run() { # stop_run <status>: ends the namespace, and so every process in it
-      trap '' INT TERM HUP
+    # stop_run <status>: TERM goes to all of the run's process group but bwrap's own two, as a terminal's Ctrl-C would, so its
+    # cleanups name the step and keep what they show. After 8 s (the push gate kills after 15) the namespace is ended.
+    stop_run() {
+      trap '' INT TERM HUP PIPE
       boxed=${boxed:-${!:-}}
-      [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
+      if [[ -n $boxed ]]; then
+        local group init
+        init=$(pgrep -P "$boxed" || true)
+        mapfile -t group < <(pgrep -g "$boxed" | grep -vx -e "$boxed" -e "${init:-$boxed}")
+        (( ${#group[@]} == 0 )) || kill -TERM "${group[@]}" 2>/dev/null || true
+        for _ in {1..80}; do kill -0 "$boxed" 2>/dev/null || break; sleep 0.1; done
+        kill -KILL "$boxed" 2>/dev/null || true
+        wait "$boxed" 2>/dev/null || true
+      fi
       end_run "$1"
     }
     trap 'stop_run 129' HUP
@@ -46,7 +58,8 @@ if [[ -z ${SMOKE_SHARD:-} && $(cat /proc/1/comm 2>/dev/null) != bwrap ]]; then
     "$repo/smoke/daemons.sh" sweep-folders spare
     run_dir=$(mktemp -d)
     "$repo/smoke/daemons.sh" own "$run_dir"
-    TMPDIR=$run_dir "${own_list[@]}" "$repo/smoke/run.sh" "$@" <&0 &
+    # A session of its own: a TERM to this process group (the gate, timeout) would end bwrap, and the run with it, at once.
+    TMPDIR=$run_dir setsid "${own_list[@]}" "$repo/smoke/run.sh" --in-own-list "$@" <&0 &
     boxed=$!
     status=0
     wait "$boxed" || status=$?

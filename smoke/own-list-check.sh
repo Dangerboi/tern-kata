@@ -58,17 +58,16 @@ bystander=$daemon
 
 echo 'readlink /proc/self/ns/pid >"$MARK"' >"$work/steps/pass.sh"
 "$repo/smoke/run.sh" "$work/steps/pass.sh" >"$work/out" 2>&1 || { tail -5 "$work/out"; fail "a passing step failed the run"; }
-[[ $(<"$MARK") != "$(readlink /proc/self/ns/pid)" ]] || fail "the run shares this process list"
 kill -0 "$bystander" 2>/dev/null || fail "the run stopped a process it did not start"
+[[ $(<"$MARK") != "$(readlink /proc/self/ns/pid)" ]] || fail "the run shares this process list"
 none_left "a passed run"
 "$repo/smoke/run.sh" "$work/steps/pass.sh" <&- >"$work/out" 2>&1 || fail "a closed stdin failed the run"
 
-# Without bwrap the run says so and works. It sweeps the process list it is in, so that is one made for it here; its process 1 is
-# the run, not bwrap, as on a host.
+# Without bwrap the run says so and works. It sweeps the process list it is in, so that is one made for it here.
 mkdir "$work/stub"
 printf '#!/bin/sh\nexit 1\n' >"$work/stub/bwrap"
 chmod +x "$work/stub/bwrap"
-bwrap --unshare-user --unshare-pid --as-pid-1 --die-with-parent --dev-bind / / --proc /proc \
+bwrap --unshare-user --unshare-pid --die-with-parent --dev-bind / / --proc /proc \
   env PATH="$work/stub:$PATH" "$repo/smoke/run.sh" "$work/steps/pass.sh" >"$work/out" 2>&1 || { tail -5 "$work/out"; fail "a run without bwrap failed"; }
 grep -q '^warning: smoke: bwrap cannot start here' "$work/out" || fail "a run without bwrap does not say so"
 none_left "a run without bwrap"
@@ -84,7 +83,7 @@ artifacts=$(sed -n 's/^Smoke failed at fail.sh; artifacts: \([^;]*\).*/\1/p' "$w
 [[ -n $artifacts && $(<"$artifacts/kept") == typed ]] || fail "the failed run's artifacts (or its input) are not at the path it names: $artifacts"
 rm -rf "$TMPDIR"/tmp.*
 
-# A lock on a file outside shows, from outside, when the last process of the run is gone. 
+# A lock on a file outside shows, from outside, when the last process of the run is gone.
 echo 'exec 7>"$MARK.lock"; flock 7; setsid sleep 300 & echo up >"$MARK"; sleep 300' >"$work/steps/hang.sh"
 for sig in TERM INT HUP KILL; do
   rm -f "$MARK"
@@ -114,6 +113,7 @@ for sig in TERM INT HUP KILL; do
   left=$(run_dirs)
   [[ -n $left ]] || fail "SIG$sig removed the folders of the steps it cut short"
   [[ $sig == KILL ]] && break
+  grep -q "^Smoke failed at hang.sh; artifacts: $left/tmp" "$work/out" || fail "SIG$sig does not name the step it cut short"
   grep -qxF "smoke: ended with status $status; this run's folders are in $left" "$work/out" || fail "SIG$sig does not say where the folders are"
   rm -rf "$left"
 done
