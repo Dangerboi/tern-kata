@@ -16,32 +16,46 @@ source "$repo/smoke/ctl.sh"
 tern_at_least 0.9.55 || { echo "smoke needs Tern 0.9.55 or newer" >&2; exit 1; }
 # A run that is not a shard starts itself again in a process list of its own (a bwrap PID namespace; files and network stay the
 # host's): a sweep, a cleanup or a step that stops the wrong process reaches only what this run started, and nothing it starts
-# outlives it, however it ends. Its folders lie in one mktemp folder owned by this process, since the pids recorded inside mean
-# nothing outside: without that, the sweep of a run beside it would take its daemons for a dead run's.
+# outlives it. SMOKE_OWN_LIST names the PID namespace it came from, so a value left in a shell is not taken for being inside.
+# The run's folders lie in one mktemp folder owned by this process, since the pids recorded inside mean nothing outside:
+# without that, the sweep of a run beside it would take its daemons for a dead run's.
 own_list=(bwrap --unshare-user --unshare-pid --die-with-parent --dev-bind / / --proc /proc)
-if [[ -z ${SMOKE_SHARD:-} && -z ${SMOKE_OWN_LIST:-} ]]; then
-  if [[ -d /proc ]] && "${own_list[@]}" true 2>/dev/null; then
-    # Day-old folders of killed and failed runs: from inside, so what this sweep takes for their processes is never the host's.
-    "${own_list[@]}" "$repo/smoke/daemons.sh" sweep-folders
-    run_dir=$(mktemp -d)
-    "$repo/smoke/daemons.sh" own "$run_dir"
+pid_ns=$(readlink /proc/self/ns/pid 2>/dev/null || true)
+if [[ -z ${SMOKE_SHARD:-} && ${SMOKE_OWN_LIST:-$pid_ns} == "$pid_ns" ]]; then
+  if [[ -n $pid_ns ]] && "${own_list[@]}" true 2>/dev/null; then
+    run_dir=
     boxed=
-    end_run() { # end_run <status>: the namespace ends with its bwrap, and every process in it
-      trap - INT TERM
+    remove_run_dir() { # the last processes of an ended namespace may still write for a moment
+      for _ in {1..50}; do rm -rf "$run_dir" 2>/dev/null && return 0; sleep 0.1; done
+      echo "smoke: could not remove $run_dir" >&2
+    }
+    end_run() { # end_run <status>: ends the namespace, and so every process in it. A second signal changes nothing.
+      trap '' INT TERM HUP
+      boxed=${boxed:-${!:-}}
       [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
-      rm -rf "$run_dir"
+      [[ -z $run_dir ]] || remove_run_dir
       exit "$1"
     }
+    trap 'end_run 129' HUP
     trap 'end_run 130' INT
     trap 'end_run 143' TERM
-    SMOKE_OWN_LIST=1 TMPDIR=$run_dir "${own_list[@]}" "$repo/smoke/run.sh" "$@" &
+    "$repo/smoke/daemons.sh" sweep-folders spare
+    run_dir=$(mktemp -d)
+    "$repo/smoke/daemons.sh" own "$run_dir"
+    SMOKE_OWN_LIST=$pid_ns TMPDIR=$run_dir "${own_list[@]}" "$repo/smoke/run.sh" "$@" <&0 &
     boxed=$!
     status=0
     wait "$boxed" || status=$?
-    (( status )) || rm -rf "$run_dir"
+    # Every script removes its own folder when it passes, so one left here holds the artifacts of a failure: this run's, or
+    # that of a job that passed on its rerun, whose FLAKY line names it.
+    if [[ -z $(find "$run_dir" -mindepth 1 -maxdepth 1 -name 'tmp.*' -print -quit) ]]; then
+      remove_run_dir
+    elif (( status > 128 )); then
+      echo "smoke: the run was killed (status $status); its folders are in $run_dir" >&2
+    fi
     exit "$status"
   fi
-  [[ ! -d /proc ]] || echo "smoke: bwrap cannot start here, so this run shares your process list" >&2
+  [[ -z $pid_ns ]] || echo "warning: smoke: bwrap cannot start here, so this run shares your process list" >&2
   # Such a run first stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh), then removes their day-old
   # folders (owner exited; a recent failure's folder stays).
   "$repo/smoke/daemons.sh" sweep
