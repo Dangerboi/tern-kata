@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that run.sh runs in a process list of its own and what it leaves behind (not run in the suite; about two minutes;
 # Linux with bwrap). It signals only processes it started: the sweep it tries runs with `kill` replaced by a list of its targets.
+# A run.sh that no longer isolates itself does sweep your processes, as a run without bwrap does.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 fail() { echo "own-list-check: $*" >&2; exit 1; }
@@ -19,7 +20,7 @@ trap cleanup EXIT
 mkdir "$work/steps" "$work/tmp"
 mkfifo "$work/never"
 export TMPDIR="$work/tmp" MARK="$work/mark"
-unset SMOKE_SHARD SMOKE_OWN_LIST
+unset SMOKE_SHARD
 run_dirs() { find "$TMPDIR" -mindepth 1 -maxdepth 1 -name 'tmp.*'; }
 none_left() { [[ -z $(run_dirs) ]] || fail "$1 left $(run_dirs)"; }
 old() { touch -d '2 days ago' "$1"; }
@@ -60,7 +61,17 @@ echo 'readlink /proc/self/ns/pid >"$MARK"' >"$work/steps/pass.sh"
 [[ $(<"$MARK") != "$(readlink /proc/self/ns/pid)" ]] || fail "the run shares this process list"
 kill -0 "$bystander" 2>/dev/null || fail "the run stopped a process it did not start"
 none_left "a passed run"
-SMOKE_OWN_LIST=1 "$repo/smoke/run.sh" "$work/steps/pass.sh" </dev/null >"$work/out" 2>&1 && [[ $(<"$MARK") == pid:* ]] || fail "a stray SMOKE_OWN_LIST failed the run"
+"$repo/smoke/run.sh" "$work/steps/pass.sh" <&- >"$work/out" 2>&1 || fail "a closed stdin failed the run"
+
+# Without bwrap the run says so and works. It sweeps the process list it is in, so that is one made for it here; its process 1 is
+# the run, not bwrap, as on a host.
+mkdir "$work/stub"
+printf '#!/bin/sh\nexit 1\n' >"$work/stub/bwrap"
+chmod +x "$work/stub/bwrap"
+bwrap --unshare-user --unshare-pid --as-pid-1 --die-with-parent --dev-bind / / --proc /proc \
+  env PATH="$work/stub:$PATH" "$repo/smoke/run.sh" "$work/steps/pass.sh" >"$work/out" 2>&1 || { tail -5 "$work/out"; fail "a run without bwrap failed"; }
+grep -q '^warning: smoke: bwrap cannot start here' "$work/out" || fail "a run without bwrap does not say so"
+none_left "a run without bwrap"
 
 # A folder a script leaves is a failure's: it stays, also when the run passes in the end (a FLAKY job).
 echo 'echo kept >"$(mktemp -d)/kept"' >"$work/steps/flaky.sh"
@@ -73,8 +84,8 @@ artifacts=$(sed -n 's/^Smoke failed at fail.sh; artifacts: \([^;]*\).*/\1/p' "$w
 [[ -n $artifacts && $(<"$artifacts/kept") == typed ]] || fail "the failed run's artifacts (or its input) are not at the path it names: $artifacts"
 rm -rf "$TMPDIR"/tmp.*
 
-# A lock on a file outside shows, from outside, when the last process of the run is gone. Its loop writes until then.
-echo 'exec 7>"$MARK.lock"; flock 7; setsid bash -c '"'"'while :; do mktemp -d >/dev/null; done'"'"' & echo up >"$MARK"; sleep 300' >"$work/steps/hang.sh"
+# A lock on a file outside shows, from outside, when the last process of the run is gone. 
+echo 'exec 7>"$MARK.lock"; flock 7; setsid sleep 300 & echo up >"$MARK"; sleep 300' >"$work/steps/hang.sh"
 for sig in TERM INT HUP KILL; do
   rm -f "$MARK"
   set -m # else a background job ignores INT
@@ -100,12 +111,15 @@ for sig in TERM INT HUP KILL; do
   run=
   flock -w 10 "$MARK.lock" true || fail "SIG$sig left processes of the run"
   (( status == 128 + $(kill -l "$sig") )) || fail "SIG$sig ended the run with $status"
-  [[ $sig == KILL ]] || none_left "SIG$sig"
+  left=$(run_dirs)
+  [[ -n $left ]] || fail "SIG$sig removed the folders of the steps it cut short"
+  [[ $sig == KILL ]] && break
+  grep -qxF "smoke: ended with status $status; this run's folders are in $left" "$work/out" || fail "SIG$sig does not say where the folders are"
+  rm -rf "$left"
 done
 
 # The killed run's folder goes a day later, unless a process still uses it.
 killed=$(run_dirs)
-[[ -n $killed ]] || fail "SIGKILL left no folder, so this shows nothing"
 fake_daemon "$killed/kata" "$killed/home"
 old "$killed"
 "$repo/smoke/daemons.sh" sweep-folders spare 2>"$work/out"

@@ -194,7 +194,7 @@ sweep_folders() {
       pids=()
       for i in "${!proc_pids[@]}"; do ! belongs "$i" "$folder" "$real" || pids+=("${proc_pids[i]}"); done
       if (( ${#pids[@]} )); then
-        printf 'smoke: %s is a dead run'"'"'s and still used by %s; `smoke/daemons.sh sweep-folders` stops them and removes it\n' "$folder" "${pids[*]}" >&2
+        printf 'warning: smoke: %s is a dead run'"'"'s and still used by %s; `smoke/daemons.sh sweep-folders` stops them and removes it\n' "$folder" "${pids[*]}" >&2
         continue
       fi
     else
