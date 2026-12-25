@@ -40,7 +40,7 @@ The data is the focused pane's host's, so a window on another machine shows the 
 - **Body**, optional;
 - **Claim it**: you own the Issue as soon as it exists (a plain claim, with no timer; if kata refuses the claim, the Issue is still made and the toast says why).
 
-`Enter` in the title or the Labels, or **Create**, sends it. A blank title is refused in the modal's foot. `Esc` or **Cancel** closes it and sends nothing. While it is open Tern keeps the keys you press in it, the shortcut's too; a second **New kata Issue…** only brings the focus back to the title.
+`Enter` in the title or the Labels, or **Create**, sends it. A blank title is refused in the modal's foot. `Esc` or **Cancel** closes it and sends nothing. While it is open the shortcut does nothing.
 
 Create closes the modal and hands the request to the kata Pane on the session host, as a kata link does: the Pane starts if none runs in the tab, and takes focus. The Pane's toast names the new Issue (`smoke#a1b2`) with an **Open** button, and nothing in the Pane moves otherwise: the selection, the filters and any open card stay as they were. If kata refuses (the Project is gone, the daemon is down), the toast says why and your text waits in the Pane's Create card, which sends it again with the same idempotency key, so a request kata did receive never makes a second Issue. A request that was sent while the Pane has another card open, or that was waiting for the Pane's first read of kata when that read failed, is toasted only: the toast names the title and the error and says the text was not kept.
 
