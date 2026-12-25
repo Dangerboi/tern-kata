@@ -9,7 +9,7 @@
 # on the daemon for the Pane to stand beside and hands its id to the Pane as TERN_PANE, which is how Tern tells a real Pane.
 # Not driven here, and why: going back when a working agent follows a waiting one. The relay's agent states come from the window
 # plugin (window.luau sends `agent-states` to the Pane's surface with cx.session:event from cx.agents:list()), which run.sh does
-# not link, and smoke/plugin.sh's window has no daemon blocks: cx.agents lists the window's own panes, whose ids are never the
+# not link, and the plugin smoke's window (smoke/plugin-window.sh) has no daemon blocks: cx.agents lists the window's own panes, whose ids are never the
 # daemon block ids that `tern split` and `tern move` use. Tern takes a block for an agent from its own detection (omp, and programs
 # speaking OSC 7501, which its notes say show working / waiting / finished); no ctl command or CLI call injects a surface event.
 # The driver and gateway tests cover going back with faked tern output; a manual run in a real window is the check for it.

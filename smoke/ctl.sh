@@ -1,5 +1,5 @@
-# Sourced by run.sh, plugin.sh, supervision.sh, team-drive.sh and release-check.sh, which set $repo and $tmp; run.sh, plugin.sh and
-# release-check.sh serve Tern on "$tmp/control.sock".
+# Sourced by run.sh, plugin-window.sh, supervision.sh, team-drive.sh and release-check.sh, which set $repo and $tmp; run.sh,
+# plugin-window.sh and release-check.sh serve Tern on "$tmp/control.sock".
 # Tern's own waits (`ready`, `expect`, ...) give up after a fixed 20 s that `tern ctl` cannot lengthen, and a shell
 # starting while a dozen shards run at once can need longer. They are asked again until wait_limit seconds have passed;
 # a condition that never comes still fails, and every other command runs once.
@@ -11,7 +11,7 @@ export KATA_HTTP_TIMEOUT=${KATA_HTTP_TIMEOUT:-30s}
 source "$repo/scripts/plugin-info.sh"
 # Microseconds since the epoch; EPOCHREALTIME's radix character follows the locale.
 epoch_us() { printf -v "$1" '%s' "${EPOCHREALTIME//[.,]/}"; }
-# trace_failures: names the file, line and command of any command that ends a script run by itself (plugin.sh, release-check.sh),
+# trace_failures: names the file, line and command of any command that ends a script run by itself (the plugin smoke's parts, release-check.sh),
 # which has no step name for run.sh to print. A command whose failure is handled (`||`, `if`) is not named.
 trace_failures() {
   set -E
