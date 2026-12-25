@@ -14,9 +14,36 @@ fi
 # The plugin and the Pane need Tern 0.9.55 or newer (internal/model.MinTern), so the steps assume it.
 source "$repo/smoke/ctl.sh"
 tern_at_least 0.9.55 || { echo "smoke needs Tern 0.9.55 or newer" >&2; exit 1; }
-# Before anything else, a run that is not a shard stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh).
-# The daemons of killed runs first, then their day-old folders (owner exited; a recent failure's folder stays).
-if [[ -z ${SMOKE_SHARD:-} ]]; then
+# A run that is not a shard starts itself again in a process list of its own (a bwrap PID namespace; files and network stay the
+# host's): a sweep, a cleanup or a step that stops the wrong process reaches only what this run started, and nothing it starts
+# outlives it, however it ends. Its folders lie in one mktemp folder owned by this process, since the pids recorded inside mean
+# nothing outside: without that, the sweep of a run beside it would take its daemons for a dead run's.
+own_list=(bwrap --unshare-user --unshare-pid --die-with-parent --dev-bind / / --proc /proc)
+if [[ -z ${SMOKE_SHARD:-} && -z ${SMOKE_OWN_LIST:-} ]]; then
+  if [[ -d /proc ]] && "${own_list[@]}" true 2>/dev/null; then
+    # Day-old folders of killed and failed runs: from inside, so what this sweep takes for their processes is never the host's.
+    "${own_list[@]}" "$repo/smoke/daemons.sh" sweep-folders
+    run_dir=$(mktemp -d)
+    "$repo/smoke/daemons.sh" own "$run_dir"
+    boxed=
+    end_run() { # end_run <status>: the namespace ends with its bwrap, and every process in it
+      trap - INT TERM
+      [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
+      rm -rf "$run_dir"
+      exit "$1"
+    }
+    trap 'end_run 130' INT
+    trap 'end_run 143' TERM
+    SMOKE_OWN_LIST=1 TMPDIR=$run_dir "${own_list[@]}" "$repo/smoke/run.sh" "$@" &
+    boxed=$!
+    status=0
+    wait "$boxed" || status=$?
+    (( status )) || rm -rf "$run_dir"
+    exit "$status"
+  fi
+  [[ ! -d /proc ]] || echo "smoke: bwrap cannot start here, so this run shares your process list" >&2
+  # Such a run first stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh), then removes their day-old
+  # folders (owner exited; a recent failure's folder stays).
   "$repo/smoke/daemons.sh" sweep
   "$repo/smoke/daemons.sh" sweep-folders
 fi
