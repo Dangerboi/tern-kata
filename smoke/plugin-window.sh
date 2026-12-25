@@ -1,0 +1,253 @@
+# Sourced by the parts of the plugin smoke (pane-links.sh, sidebar-create.sh, worker-card.sh and install-update.sh), which set
+# $repo: a headless window of its own with a private copy of the plugin linked, a kata daemon with seeded Issues, and the helpers
+# the parts share. A part given an argument takes it as the built binary. Each part ends with check_run_log.
+part=$(basename "$0")
+tmp=$(mktemp -d)
+"$repo/smoke/daemons.sh" own "$tmp"
+echo "$part" >"$tmp/smoke-running"
+pid=
+serve_pid=
+export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config"
+export TERN_DAEMON_SOCKET="$tmp/daemon.sock" STENCIL_LOG_DIR="$tmp/logs"
+# The linked plugin's host half reads worker.toml from the config folder: point it at one of the run's own, which worker-card.sh fills in.
+export XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
+# Tern 0.9.61 renamed the crates the log filter names, so it lists both names.
+export STENCIL_LOG=warn,stencil_plugins=debug,stencil_tern=debug,tern_plugins=debug,tern=debug
+unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
+cleanup() {
+  status=$?
+  trap - EXIT
+  unlink_failed=
+  if [[ -n "$pid" ]]; then
+    if [[ $status -ne 0 ]]; then
+      ctl tree >"$tmp/tree.json" 2>/dev/null || true
+      ctl state >"$tmp/state.json" 2>/dev/null || true
+    fi
+    ctl quit >/dev/null 2>&1 || true
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  # A run that failed before the widget check's own stop must not leave its worker running: with worker.manual in place
+  # nothing starts another.
+  if [[ $status -ne 0 && -f "$XDG_CONFIG_HOME/tern-kata/worker.toml" ]]; then
+    : >"$XDG_CONFIG_HOME/tern-kata/worker.manual"
+    "$tmp/app/tern-kata" worker stop >/dev/null 2>&1 || true
+  fi
+  if [[ -f "$TERN_CONFIG_DIR/plugins/tern-kata.path" ]]; then
+    was_ok=$((status == 0))
+    tern plugin unlink tern-kata --json || unlink_failed=1
+    [[ ! -f "$TERN_CONFIG_DIR/plugins/tern-kata.path" ]] || unlink_failed=1
+    if [[ -n $unlink_failed ]]; then
+      status=1
+      if (( was_ok )); then trace_last="cleanup: plugin unlink did not remove the link"; fi
+    fi
+  fi
+  if [[ $status -ne 0 ]] && declare -F note_failure >/dev/null; then note_failure "$part" "$tmp"; fi
+  [[ -z "$serve_pid" ]] || { kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; }
+  kata daemon stop >/dev/null 2>&1 || true
+  "$repo/smoke/daemons.sh" stop "$tmp"
+  if [[ $status -eq 0 ]]; then rm -rf "$tmp"; else printf '%s artifacts: %s\n' "$part" "$tmp" >&2; fi
+  exit "$status"
+}
+trap cleanup EXIT
+source "$(dirname "$0")/ctl.sh"
+ctl() { ctl_call "$@"; }
+trace_failures
+# settle <file> <jq args...>: waits until `ctl state` (saved to <file>) satisfies the jq -e program, so a read made while a Pane
+# or tab is still being made does not fail the step; a state that never settles prints the last one.
+state_settles() { local out=$1; shift; ctl state >"$out" && jq -e "$@" "$out" >/dev/null; }
+settle() { local out=$1; wait_for state_settles "$@" || die "state never settled (${*:2}); last state: $(cat "$out")"; }
+# focused_id: the focused Pane's id now. Record it right before the key press, click or palette action that opens a Pane.
+focused_id() { ctl state | jq -r '.focused.id'; }
+# opened <file> <source_pane> <jq args...>: settle for a step that opens a Pane or moves focus to one. The program (last argument)
+# also has to see focus off <source_pane>, the Pane the step started from, so a shell that shares the opened Pane's directory or
+# tab never passes for it. Read the opened Pane's id from <file>; $source is bound for the program too.
+opened() {
+  local out=$1 source=$2 program=${*: -1}
+  shift 2
+  settle "$out" --arg source "$source" "${@:1:$#-1}" ".focused != null and (.focused.id | tostring) != \$source and ($program)"
+}
+panes_are() { [[ $(ctl state | jq -r '.tabs[0].panes') == "$1" ]]; }
+# One `ready` call (at most Tern's 20 s), so wait_for's deadline bounds the whole wait.
+panes_ready() { tern ctl --control "$tmp/control.sock" ready >/dev/null && panes_are "$1"; }
+# Waits (real time) until the active tab has $1 Panes: a quit closes the launch-command Pane.
+expect_panes() {
+  wait_for panes_ready "$1" || { echo "state: $(ctl state | jq -c '.tabs[0]')" >&2; return 1; }
+}
+# `! f` under set -e never fails the script, so the negated checks go through this.
+expect_no_toast() {
+  if tree_has "$1"; then echo "unexpected toast: $1" >&2; return 1; fi
+}
+# The startup-failure toasts, told apart by these fragments: which one shows is the contract with the binary.
+failed_start_toast='It may be older than this plugin. Run Update tern-kata'
+not_installed_toast='It is not installed or not on PATH'
+didnt_start_toast='It may be older than this plugin or not installed'
+# Both install hints point to the palette command.
+install_hint='Run Install tern-kata'
+update_hint='Update tern-kata'
+expect_no_kata_toast() {
+  expect_no_toast "$failed_start_toast"
+  expect_no_toast "$not_installed_toast"
+  expect_no_toast "$didnt_start_toast"
+}
+expect_toast() { wait_for tree_has "$1"; }
+# Tern (0.9.54 on) drops an info or success toast while an error, warning or button toast is up, so a step whose check reads
+# an info or success toast first waits until no toast shows: the toast before it (6 s at most, then its fade) has left,
+# whatever its kind or text. Tern's toast layer draws each toast as one `.toast` element.
+no_toast_up() { ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
+mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app"
+fixture_plugins "$tmp"
+if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
+(cd "$repo" && go build -o "$tmp/app/omp" ./internal/worker/workertest/stub)
+# As in run.sh, nothing goes to the user's cache or Docbank. Set after the builds, which use Go's cache there.
+export XDG_CACHE_HOME="$tmp/xdg-cache" DOCBANK_HOME="$tmp/docbank" DOCBANK_TELEMETRY_ENABLED=0
+printf '#!/bin/sh\nexec env KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
+chmod +x "$tmp/pane-bin/tern-kata"
+# Tern reloads a plugin whenever a file in its folder changes, so the plugin under test is a private copy of the files a release
+# carries: a file written in the checkout during the run (another edit, a build, tern.d.luau) cannot reload it.
+mkdir -p "$tmp/plugin"
+copy_plugin "$tmp/plugin"
+ln -s "$tmp/plugin" "$fixtures_dir/tern-kata"
+# The host half finds tern-kata and omp in $TERN_KATA_INSTALL_DIR, which is this folder (the window half must not find tern-kata on
+# its PATH). Its tern-kata asks the real one for everything, except `worker status --json` while $worker_status_canned exists: then
+# it prints that file. The held runs the worker card section shows come through the host half this way, so the state a window has
+# is always the host half's own and nothing else sends a different one.
+worker_status_canned="$tmp/worker-status.json"
+mkdir -p "$tmp/host-bin"
+printf '#!/bin/sh\nif [ "$1 $2 $3" = "worker status --json" ] && [ -f %q ]; then exec cat %q; fi\nexec %q "$@"\n' "$worker_status_canned" "$worker_status_canned" "$tmp/app/tern-kata" >"$tmp/host-bin/tern-kata"
+chmod +x "$tmp/host-bin/tern-kata"
+ln -s "$tmp/app/omp" "$tmp/host-bin/omp"
+# A second plugin stands in for the Pane's `W`: its commands open a tab through the window's own new-tab path with a command
+# shaped like an agent's (prompt file named for the starting Pane, here the focused one), as `tern new tab` does.
+mkdir -p "$fixtures_dir/tab-launcher"
+printf 'schema = 1\nid = "tab-launcher"\nname = "Tab launcher"\nversion = "0.0.1"\ndescription = "Smoke stand-in for W."\nwindow = "window.luau"\n' >"$fixtures_dir/tab-launcher/plugin.toml"
+cat >"$fixtures_dir/tab-launcher/window.luau" <<'LUAU'
+local function tab(cx: WindowCx, name: string)
+    cx.layout:new_tab({command = "sleep 600 @/state/agent-prompts/" .. name .. ".md"})
+end
+tern.command({id = "agent-tab", title = "Launch agent tab", run = function(cx)
+    local focused = cx.session:focused()
+    tab(cx, string.format("prompt-%.0f-12345", focused or 0))
+end})
+-- The starter is the first tab's block while another tab is current: the agent tab opens away from its starter.
+tern.command({id = "first-tab-agent", title = "Launch agent tab for the first tab", run = function(cx)
+    local starter = 0
+    for _, info in cx.session:tabs() do
+        if info.position == 1 then starter = info.pane end
+    end
+    tab(cx, string.format("prompt-%.0f-12345", starter))
+end})
+tern.command({id = "plain-tab", title = "Launch plain tab", run = function(cx) tab(cx, "prompt-12345") end})
+tern.command({id = "gone-tab", title = "Launch gone-starter tab", run = function(cx) tab(cx, "prompt-999999-12345") end})
+local function waitPrompt(): string
+    return tern.getenv("WAIT_AGENT_PROMPT") or ""
+end
+tern.command({id = "start-waiting", title = "Start waiting agent", run = function(cx)
+    cx.agents:start({
+        prompt = "hello", cwd = tern.getenv("WAIT_AGENT_CWD") or "/tmp", how = "tab",
+        command = "sh -c 'printf \"\\033]9;4;4;50\\007\"; sleep 600' # @" .. waitPrompt(),
+    })
+end})
+tern.command({id = "waiting-state", title = "Say whether the agent waits", run = function(cx)
+    for _, agent in cx.agents:list() do
+        if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) and agent.state == "waiting_input" then
+            cx:toast("info", "Stand-in agent waiting")
+            return
+        end
+    end
+    cx:toast("info", "Stand-in agent not waiting")
+end})
+tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(cx)
+    for _, agent in cx.agents:list() do
+        if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) then cx.agents:stop(agent.pane) end
+    end
+end})
+LUAU
+# A stand-in for a kata agent that waits for the user (the tab-launcher's "Start waiting agent"): the window starts a block whose command
+# names a prompt file and whose program reports a paused progress (OSC 9;4), which Tern reads as waiting_input. The host half names
+# its Issue from agents.json.
+export WAIT_AGENT_CWD="$tmp/workspace" WAIT_AGENT_PROMPT="$XDG_STATE_HOME/tern-kata/agent-prompts/prompt-mf20wait.md"
+ln -s "$(command -v kata)" "$tmp/bin/kata"
+ln -s "$(command -v tern)" "$tmp/bin/tern"
+
+# zsh is required: headless Tern runs the window plugin's timers only when it draws a frame (stencil-hq/tern-sdk#298),
+# and since Tern 0.9.14 too few frames come for the plugin to hand a new kata Pane its Issue. Each interactive zsh redraws
+# its prompt every 0.1 s while it waits at it, so frames keep coming; nothing is written while a program runs in the Pane.
+# The redraw runs in zle's own read loop, woken by a ticking pipe (`zle -F`): redrawn from a SIGALRM trap instead, zsh
+# 5.9 crashed now and then when the trap landed while it redrew for a resize, such as a split.
+command -v zsh >/dev/null 2>&1 || die "$part needs zsh"
+export SHELL="$(command -v zsh)"
+# Window process PATH lacks tern-kata; Pane shells resolve it via their shell rc.
+export ZDOTDIR="$tmp" BASH_ENV="$tmp/.bashrc"
+printf 'export PATH=%q:%q:"$PATH"\n' "$tmp/pane-bin" "$tmp/bin" >"$tmp/.zshenv"
+cat >"$tmp/.zshrc" <<'ZSHRC'
+exec {tick}< <(while sleep 0.1 && echo; do :; done)
+redraw_prompt() {
+  local line
+  while read -t 0 -r -u $tick line; do :; done
+  zle reset-prompt
+}
+zle -N redraw_prompt
+zle -F -w $tick redraw_prompt
+ZSHRC
+printf 'export PATH=%q:%q:"$PATH"\n' "$tmp/pane-bin" "$tmp/bin" >"$tmp/.bashrc"
+export PATH="$tmp/bin:/usr/bin:/bin"
+# Update tern-kata reads version.txt from here.
+mkdir -p "$tmp/dist"
+printf '9.9.9\n' >"$tmp/dist/version.txt"
+serve_dir "$tmp/dist" "$tmp/http.log"
+export TERN_KATA_BASE_URL="$serve_url" TERN_KATA_NO_UPDATE_CHECK=1
+# The host half finds the worker's binary and the omp stub in this folder, not on PATH (the window half must not find tern-kata there).
+export TERN_KATA_INSTALL_DIR="$tmp/host-bin"
+# The shells get the PATH above, with .zshenv's folders in front (pane-bin holds the only tern-kata they can find), ZDOTDIR,
+# TERN_KATA_NO_UPDATE_CHECK and the rest.
+pass_env_to_shells
+# q asks "Quit tern-kata?" unless kata's [tui] confirm_quit is false: the steps quit with one key.
+mkdir -p "$KATA_HOME"
+printf '[tui]\nconfirm_quit = false\n' >"$KATA_HOME/config.toml"
+kata_daemon_start
+kata --workspace "$tmp/workspace" init --project smoke --json
+kata --workspace "$tmp/workspace" create 'Plugin first Issue' --body 'Plugin first body' --json >"$tmp/first.json"
+kata --workspace "$tmp/workspace" create 'Plugin second Issue' --body 'Plugin second body' --json >"$tmp/second.json"
+first=$(jq -r '.issue.short_id' "$tmp/first.json")
+second=$(jq -r '.issue.short_id' "$tmp/second.json")
+# A Project name full of shell syntax: its links must still open, since the reference never reaches a shell.
+odd_project='odd;$x&y'
+mkdir -p "$tmp/odd"
+kata --workspace "$tmp/odd" init --project "$odd_project" --json
+kata --workspace "$tmp/odd" create 'Plugin odd Issue' --body 'Plugin odd body' --json >"$tmp/odd.json"
+odd=$(jq -r '.issue.short_id' "$tmp/odd.json")
+(cd "$tmp/plugin" && tern plugin link . --json)
+! command -v tern-kata >/dev/null 2>&1 || die "tern-kata must not be on window PATH"
+SHELL="$smoke_shell" tern serve --control "$tmp/control.sock" --out "$tmp/shots" --dir "$tmp/workspace" >"$tmp/tern.log" 2>&1 &
+pid=$!
+wait_for socket_ready "$pid" "$tmp/control.sock"
+ctl ready
+# Each split Pane gets half the window, and the checks below expect kata's wide layout (80 columns and up).
+read -r window_height < <(ctl stats | jq -r '.viewport[1]')
+ctl resize 1600 "$window_height"
+ctl plugins fixtures
+run_in_shell() { printf 'run %s\n' "$(jq -rRn --arg command "$1" '$command | @json')" >"$tmp/shell.ctl"; ctl --file "$tmp/shell.ctl"; }
+focused_cwd_is() { [[ $(ctl state | jq -r '.focused.cwd') == "$1" ]]; }
+printf 'palette "Toggle tern-kata in a tab"\nkey Enter\n' >"$tmp/open-tab-toggle.ctl"
+# A real OSC-8 terminal link exercises route.link, not a plugin-origin cx:open.
+show_issue_link() {
+  command="printf '\\033[2J\\033[H\\033]8;;$1\\007Plugin link\\033]8;;\\007\\n'"
+  printf 'run %s\n' "$(jq -rRn --arg command "$command" '$command | @json')" >"$tmp/link.ctl"
+  ctl --file "$tmp/link.ctl"
+  ctl expect Plugin
+  ctl tree '.tv-grid' >"$tmp/link-tree.json"
+  read -r x y < <(jq -r '.nodes[0].rect | "\(.[0]+4) \(.[1]+8)"' "$tmp/link-tree.json")
+}
+click_issue_link() {
+  show_issue_link "$1"
+  ctl click "$x" "$y" cmd
+}
+second_tab_has_one_pane() { [[ $(ctl state | jq '.tabs[1].panes') == 1 ]]; }
+# Tern writes a window plugin's tern.kv to kv.json off its UI thread, so a toggle's toast can show before the file has the choice:
+# wait for the file.
+kv_lacks() { ! grep -q "$1" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
+# What the whole run's log must show; every part ends with it.
+check_run_log() {
+  jq -Rse 'contains("plugin window halves loaded count=2") and (contains("plugin bind left out") | not) and (contains("plugin hook exceeded its budget") | not)' "$tmp/tern.log" >/dev/null
+}
