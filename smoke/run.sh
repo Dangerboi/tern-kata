@@ -32,7 +32,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
       [[ -z $run_dir || -n $(left) ]] || rm -rf "$run_dir" || true
       exit "$1"
     }
-    # After an end that no cleanup lived to report: names what each folder was at, a job's that had failed before too. One with no
+    # After an end a cleanup may not have lived to report: names what each folder was at, a job's that had failed before too. One with no
     # smoke-running is a build's, or that of steps that had passed.
     name_folders() {
       local folder
@@ -61,7 +61,8 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     boxed=$!
     status=0
     wait "$boxed" || status=$?
-    (( status != 137 )) || name_folders # killed, by the OOM killer say
+    trap '' INT TERM HUP PIPE # the run is over: nothing to stop, and its pid may be another's by now
+    (( status <= 128 )) || name_folders # killed, by the OOM killer say
     end_run "$status"
   fi
   [[ ! -d /proc ]] || echo "warning: smoke: bwrap cannot start here, so this run shares your process list" >&2

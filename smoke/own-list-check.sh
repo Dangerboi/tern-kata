@@ -97,6 +97,7 @@ rm -f "$MARK"
 "$repo/smoke/run.sh" "$work/steps/quick.sh" "$work/steps/supervision.sh" >"$work/out" 2>&1 &
 run=$!
 for _ in {1..1200}; do [[ -s $MARK ]] && break; sleep 0.1; done
+[[ -s $MARK ]] || { tail -5 "$work/out"; fail "the script did not start"; }
 kill -TERM "$run"
 wait "$run" 2>/dev/null || true
 run=
@@ -105,7 +106,7 @@ rm -rf "$TMPDIR"/tmp.*
 
 # A lock on a file outside shows, from outside, when the last process of the run is gone.
 echo 'exec 7>"$MARK.lock"; flock 7; setsid sleep 300 & echo up >"$MARK"; sleep 300' >"$work/steps/hang.sh"
-for sig in TERM INT HUP KILL; do
+for sig in TERM INT HUP inside KILL; do # inside: the run's bwrap is killed, not run.sh
   rm -f "$MARK"
   set -m # else a background job ignores INT
   "$repo/smoke/run.sh" "$work/steps/hang.sh" >"$work/out" 2>&1 &
@@ -123,13 +124,13 @@ for sig in TERM INT HUP KILL; do
     "$repo/smoke/daemons.sh" sweep-folders spare
     [[ -n $(run_dirs) ]] || fail "a sweep removed the folder of a live run"
   fi
-  kill -"$sig" "$run"
+  if [[ $sig == inside ]]; then pkill -KILL -P "$run"; else kill -"$sig" "$run"; fi
   if [[ $sig == TERM ]]; then sleep 0.01; kill -TERM "$run" 2>/dev/null || true; fi # the gate and timeout send two
   status=0
   wait "$run" 2>/dev/null || status=$?
   run=
   flock -w 10 "$MARK.lock" true || fail "SIG$sig left processes of the run"
-  (( status == 128 + $(kill -l "$sig") )) || fail "SIG$sig ended the run with $status"
+  (( status == 128 + $(kill -l "${sig/inside/KILL}") )) || fail "SIG$sig ended the run with $status"
   left=$(run_dirs)
   [[ -n $left ]] || fail "SIG$sig removed the folders of the steps it cut short"
   [[ $sig == KILL ]] && break
