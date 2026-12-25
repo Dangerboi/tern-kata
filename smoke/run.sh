@@ -29,23 +29,26 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     end_run() { # end_run <status>
       # Every script removes its own folder when it passes, so one left here is a failure's: this run's, that of a job that passed
       # on its rerun (its FLAKY line names it), or that of a step a signal cut short.
-      [[ -n $run_dir && -z $(left) ]] && rm -rf "$run_dir"
+      [[ -z $run_dir || -n $(left) ]] || rm -rf "$run_dir" || true
       exit "$1"
+    }
+    # After an end that no cleanup lived to report: names what each folder was at, a job's that had failed before too. One with no
+    # smoke-running is a build's, or that of steps that had passed.
+    name_folders() {
+      local folder
+      while IFS= read -r folder; do
+        if [[ -s $folder/smoke-running ]]; then
+          echo "Smoke ended early; $(<"$folder/smoke-running") has its artifacts in $folder" >&2 || true
+        else
+          rm -rf "$folder" || true
+        fi
+      done < <(left)
     }
     stop_run() { # stop_run <status>: ends the namespace, and so every process in it, at once; a second signal changes nothing
       trap '' INT TERM HUP PIPE
       boxed=${boxed:-${!:-}}
       [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
-      [[ -n $run_dir ]] || exit "$1"
-      # No cleanup ran, so this names what each folder was at. One with no smoke-running is a build's.
-      local folder
-      while IFS= read -r folder; do
-        if [[ -s $folder/smoke-running ]]; then
-          echo "Smoke stopped at $(<"$folder/smoke-running"); artifacts: $folder" >&2 || true
-        else
-          rm -rf "$folder" || true
-        fi
-      done < <(left)
+      [[ -z $run_dir ]] || name_folders
       end_run "$1"
     }
     trap 'stop_run 129' HUP
@@ -58,7 +61,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     boxed=$!
     status=0
     wait "$boxed" || status=$?
-    (( status != 137 )) || stop_run 137 # killed from outside, by the OOM killer say: no cleanup ran either
+    (( status != 137 )) || name_folders # killed, by the OOM killer say
     end_run "$status"
   fi
   [[ ! -d /proc ]] || echo "warning: smoke: bwrap cannot start here, so this run shares your process list" >&2
@@ -436,8 +439,10 @@ for step in "${steps[@]}"; do
   printf 'Step passed %s\n' "$(basename "$step")"
 done
 current=quit_app
+echo "$current" >"$tmp/smoke-running"
 quit_app
 current=
+rm -f "$tmp/smoke-running"
 [[ -z ${SMOKE_SHARD:-} ]] || exit 0
 in_extra=1
 for extra in ${extras[@]+"${extras[@]}"}; do

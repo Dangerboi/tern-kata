@@ -83,6 +83,26 @@ artifacts=$(sed -n 's/^Smoke failed at fail.sh; artifacts: \([^;]*\).*/\1/p' "$w
 [[ -n $artifacts && $(<"$artifacts/kept") == typed ]] || fail "the failed run's artifacts (or its input) are not at the path it names: $artifacts"
 rm -rf "$TMPDIR"/tmp.*
 
+# A stop during a script names that script alone: the steps before it had passed.
+cat >"$work/steps/supervision.sh" <<'EOS'
+#!/usr/bin/env bash
+folder=$(mktemp -d)
+echo supervision.sh >"$folder/smoke-running"
+echo up >"$MARK"
+sleep 300
+EOS
+chmod +x "$work/steps/supervision.sh"
+echo true >"$work/steps/quick.sh"
+rm -f "$MARK"
+"$repo/smoke/run.sh" "$work/steps/quick.sh" "$work/steps/supervision.sh" >"$work/out" 2>&1 &
+run=$!
+for _ in {1..1200}; do [[ -s $MARK ]] && break; sleep 0.1; done
+kill -TERM "$run"
+wait "$run" 2>/dev/null || true
+run=
+[[ $(grep -o '^Smoke ended early; [^ ]*' "$work/out") == "Smoke ended early; supervision.sh" ]] || fail "a stop during a script names: $(grep '^Smoke ended early' "$work/out")"
+rm -rf "$TMPDIR"/tmp.*
+
 # A lock on a file outside shows, from outside, when the last process of the run is gone.
 echo 'exec 7>"$MARK.lock"; flock 7; setsid sleep 300 & echo up >"$MARK"; sleep 300' >"$work/steps/hang.sh"
 for sig in TERM INT HUP KILL; do
@@ -113,7 +133,7 @@ for sig in TERM INT HUP KILL; do
   left=$(run_dirs)
   [[ -n $left ]] || fail "SIG$sig removed the folders of the steps it cut short"
   [[ $sig == KILL ]] && break
-  grep -q "^Smoke stopped at hang.sh; artifacts: $left/tmp" "$work/out" || fail "SIG$sig does not name the step it cut short"
+  grep -q "^Smoke ended early; hang.sh has its artifacts in $left/tmp" "$work/out" || fail "SIG$sig does not name the step it cut short"
   rm -rf "$left"
 done
 
