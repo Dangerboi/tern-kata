@@ -3,6 +3,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 "$repo/smoke/daemons.sh" own "$tmp"
+echo plugin.sh >"$tmp/smoke-running"
 pid=
 serve_pid=
 export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config"

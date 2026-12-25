@@ -18,7 +18,8 @@
 #                  smoke-owner last. A folder it cannot empty prints a warning, stays recognisable and keeps its old
 #                  modification time, so the next sweep tries again. Only one sweep runs at a time (a lock file,
 #                  .smoke-sweep-<uid>.lock, in the temp folder); a run that finds it held skips the sweep. Needs /proc (Linux); elsewhere it does nothing.
-# Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders
+#                  With `spare` it stops nothing: a folder whose processes still run is left and named, with their pids.
+# Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders [spare]
 set -euo pipefail
 
 # start_of <pid>: the process's start time (field 22 of /proc/<pid>/stat), which a reused pid does not share.
@@ -174,7 +175,7 @@ empty_folder() {
 }
 
 sweep_folders() {
-  local root folder real proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
+  local root folder real i pids proc_pids proc_starts proc_comms proc_args proc_homes env_entries scanned=
   local -A proc_exe
   # Absolute but not resolved: a run's arguments and daemon homes spell the folder the way TMPDIR does, symlinks
   # included; each folder's real path is resolved below for the executable check.
@@ -189,7 +190,16 @@ sweep_folders() {
     real=$(cd -P -- "$folder" 2>/dev/null && pwd -P) || continue
     [[ -n $real ]] || continue
     [[ -n $scanned ]] || { scan_processes; scanned=1; }
-    stop_processes "$folder" "$real"
+    if [[ ${1:-} == spare ]]; then
+      pids=()
+      for i in "${!proc_pids[@]}"; do ! belongs "$i" "$folder" "$real" || pids+=("${proc_pids[i]}"); done
+      if (( ${#pids[@]} )); then
+        printf 'warning: smoke: %s is a dead run'"'"'s and still used by %s; `smoke/daemons.sh sweep-folders` stops them and removes it\n' "$folder" "${pids[*]}" >&2
+        continue
+      fi
+    else
+      stop_processes "$folder" "$real"
+    fi
     empty_folder "$folder" || printf 'smoke: could not remove %s\n' "$folder" >&2
   done < <(find "$root/" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*' -user "$(id -u)" -mmin +1440 -print0 2>/dev/null)
 }
@@ -208,7 +218,7 @@ run_processes() {
   done
 }
 
-usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders | run-processes <id>\n' >&2; exit 2; }
+usage() { printf 'Usage: smoke/daemons.sh own <folder> | stop <folder> | sweep | sweep-folders [spare] | run-processes <id>\n' >&2; exit 2; }
 [[ -d /proc ]] || exit 0
 case ${1:-} in
   own | stop)
@@ -224,7 +234,7 @@ case ${1:-} in
     fi
     ;;
   sweep) each_daemon stop_stale ;;
-  sweep-folders) sweep_folders ;;
+  sweep-folders) [[ -z ${2:-} || $2 == spare ]] || usage; sweep_folders "${2:-}" ;;
   run-processes) [[ -n ${2:-} ]] || usage; run_processes "$2" ;;
   *) usage ;;
 esac

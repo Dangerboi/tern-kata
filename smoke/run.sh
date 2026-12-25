@@ -14,9 +14,60 @@ fi
 # The plugin and the Pane need Tern 0.9.55 or newer (internal/model.MinTern), so the steps assume it.
 source "$repo/smoke/ctl.sh"
 tern_at_least 0.9.55 || { echo "smoke needs Tern 0.9.55 or newer" >&2; exit 1; }
-# Before anything else, a run that is not a shard stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh).
-# The daemons of killed runs first, then their day-old folders (owner exited; a recent failure's folder stays).
-if [[ -z ${SMOKE_SHARD:-} ]]; then
+# A run that is not a shard starts itself again, with --in-own-list, in a process list of its own (a bwrap PID namespace; files
+# and network stay the host's): a cleanup or a step that stops the wrong process reaches only what this run started, and nothing it
+# starts outlives it. The run's folders lie in one mktemp folder owned by this process, since the pids recorded inside mean nothing
+# outside: without that, the sweep of a run beside it would take its daemons for a dead run's.
+own_list=(bwrap --unshare-user --unshare-pid --die-with-parent --dev-bind / / --proc /proc)
+if [[ ${1:-} == --in-own-list ]]; then
+  shift
+elif [[ -z ${SMOKE_SHARD:-} ]]; then
+  if [[ -d /proc ]] && "${own_list[@]}" true 2>/dev/null; then
+    run_dir=
+    boxed=
+    left() { find "$run_dir" -mindepth 1 -maxdepth 1 -name 'tmp.*'; }
+    end_run() { # end_run <status>
+      # Every script removes its own folder when it passes, so one left here is a failure's: this run's, that of a job that passed
+      # on its rerun (its FLAKY line names it), or that of a step a signal cut short.
+      [[ -z $run_dir || -n $(left) ]] || rm -rf "$run_dir" || true
+      exit "$1"
+    }
+    # After an end a cleanup may not have lived to report: names what each folder was at, a job's that had failed before too. One with no
+    # smoke-running is a build's, or that of steps that had passed.
+    name_folders() {
+      local folder
+      while IFS= read -r folder; do
+        if [[ -s $folder/smoke-running ]]; then
+          echo "Smoke ended early; $(<"$folder/smoke-running") has its artifacts in $folder" >&2 || true
+        else
+          rm -rf "$folder" || true
+        fi
+      done < <(left)
+    }
+    stop_run() { # stop_run <status>: ends the namespace, and so every process in it, at once; a second signal changes nothing
+      trap '' INT TERM HUP PIPE
+      boxed=${boxed:-${!:-}}
+      [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
+      [[ -z $run_dir ]] || name_folders
+      end_run "$1"
+    }
+    trap 'stop_run 129' HUP
+    trap 'stop_run 130' INT
+    trap 'stop_run 143' TERM
+    "$repo/smoke/daemons.sh" sweep-folders spare
+    run_dir=$(mktemp -d)
+    "$repo/smoke/daemons.sh" own "$run_dir"
+    TMPDIR=$run_dir "${own_list[@]}" "$repo/smoke/run.sh" --in-own-list "$@" <&0 &
+    boxed=$!
+    status=0
+    wait "$boxed" || status=$?
+    trap '' INT TERM HUP PIPE # the run is over: nothing to stop, and its pid may be another's by now
+    (( status <= 128 )) || name_folders # killed, by the OOM killer say
+    end_run "$status"
+  fi
+  [[ ! -d /proc ]] || echo "warning: smoke: bwrap cannot start here, so this run shares your process list" >&2
+  # Such a run first stops the kata and Docbank daemons killed smoke runs left (smoke/daemons.sh), then removes their day-old
+  # folders (owner exited; a recent failure's folder stays).
   "$repo/smoke/daemons.sh" sweep
   "$repo/smoke/daemons.sh" sweep-folders
 fi
@@ -168,6 +219,7 @@ fi
 
 tmp=$(mktemp -d)
 "$repo/smoke/daemons.sh" own "$tmp"
+echo setup >"$tmp/smoke-running" # what a stopped run names: the outer run.sh reads it
 current=
 in_extra=
 server_pid=
@@ -377,6 +429,7 @@ stop_live_daemon() {
 
 for step in "${steps[@]}"; do
   current=$(basename "$step")
+  echo "$current" >"$tmp/smoke-running"
   rm -f "$tmp/failure-reason" # a reason a tolerated wait wrote in an earlier step is not this step's
   printf '\nRunning %s\n' "$(basename "$step")"
   case "$step" in
@@ -387,8 +440,10 @@ for step in "${steps[@]}"; do
   printf 'Step passed %s\n' "$(basename "$step")"
 done
 current=quit_app
+echo "$current" >"$tmp/smoke-running"
 quit_app
 current=
+rm -f "$tmp/smoke-running"
 [[ -z ${SMOKE_SHARD:-} ]] || exit 0
 in_extra=1
 for extra in ${extras[@]+"${extras[@]}"}; do
