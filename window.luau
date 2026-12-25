@@ -770,7 +770,7 @@ end
 tern.command({
     id = "new-kata-issue",
     title = "New kata Issue…",
-    keys = {"ctrl+shift+f9"},
+    keys = {"ctrl+shift+f8"},
     run = function(cx) openCreate(cx) end,
 })
 
