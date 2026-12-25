@@ -37,7 +37,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
       exit "$1"
     }
     # stop_run <status>: TERM goes to all of the run's process group but bwrap's own two, as a terminal's Ctrl-C would, so its
-    # cleanups name the step and keep what they show. After 8 s (the push gate kills after 15) the namespace is ended.
+    # cleanups name the steps cut short. After 8 s (the push gate kills after 15) the namespace is ended.
     stop_run() {
       trap '' INT TERM HUP PIPE
       boxed=${boxed:-${!:-}}
@@ -124,6 +124,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # line there (killed, or a script) is named by this function, so the last line always names every failure.
   load_now() { cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime; }
   timed() { # timed <name> <command...>
+    trap : TERM # a TERM to every process of the run: the job's shell outlasts its shard, whose cleanup the run waits for
     local start=$SECONDS status=0 log
     log=$(mktemp "$bin_dir/failure.XXXXXX")
     # The command this job runs, exactly as run below, so a failed job reruns as a whole by running the same words again.
@@ -164,7 +165,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
       printf '\nRerunning the whole job that failed at %s\n' "$name"
       status=0
       # In the background, so a TERM to this script is handled at once and stop_jobs reaches the rerun's children.
-      ( SMOKE_FAIL_LOG=$rerun "${args[@]}"; exit $? ) &
+      ( trap : TERM; SMOKE_FAIL_LOG=$rerun "${args[@]}"; exit $? ) &
       wait $! || status=$?
       if (( status == 0 )); then
         printf '\nFLAKY %s (failed in the full run, passed on a rerun of its whole job; first failure: %s)\n' "$name" "$line"
