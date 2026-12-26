@@ -8,6 +8,7 @@
 -- `kind` says what is known of the folder:
 --   "none"       no folder to ask about (no focused pane, or one with no folder);
 --   "reading"    the host has not read this folder yet (it is not in the snapshot): never to be shown as "no Project";
+--   "unopened"   a repository no terminal is in (`ofRepo` alone): the host reads the folders of terminals only, so waiting does not help;
 --   "unbound"    the snapshot lists the folder with no Binding;
 --   "error"      the folder's Binding could not be read (`err` says why);
 --   "project"    a bound folder: `project`, `total` ready Issues of which `issues` are listed (the first rows, in kata's priority
@@ -50,6 +51,37 @@ function M.of(state: snapshot.Snapshot, folder: string?): Focus
     local ready = if state.ready ~= nil then state.ready[name] else nil
     if ready == nil then return focus("reading") end
     return focus("project", { project = name, total = ready.total, issues = ready.issues, onDaemon = ready.onDaemon, stale = stale })
+end
+
+-- `path` with `/` separators and none at its end, so paths compare by whole segments.
+local function normal(path: string): string
+    return (path:gsub("\\", "/"):gsub("/+$", ""))
+end
+
+-- What is known for an Issue about a diff of the repository at `root`: the folder of the pane showing it when that folder is `root`
+-- or under it and has been read, else `root`.
+function M.ofRepo(state: snapshot.Snapshot, folder: string?, root: string): Focus
+    local base = normal(root)
+    if folder ~= nil and folder ~= "" then
+        local inside = normal(folder)
+        if inside == base or inside:sub(1, #base + 1) == base .. "/" then
+            local found = M.of(state, folder)
+            if found.kind ~= "reading" and found.kind ~= "unreadable" then return found end
+        end
+    end
+    -- The snapshot names folders as their panes do, which on Windows may write the separators another way than git.
+    local key = root
+    local bindings = state.bindings
+    if bindings ~= nil and bindings.folders[root] == nil then
+        for name in bindings.folders do
+            if normal(name) == base then
+                key = name
+                break
+            end
+        end
+    end
+    if bindings ~= nil and bindings.status == "ok" and bindings.folders[key] == nil then return focus("unopened") end
+    return M.of(state, key)
 end
 
 -- The ref the kata Pane opens an Issue by: the Project's name and the short id.

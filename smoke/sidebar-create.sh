@@ -260,7 +260,105 @@ expect_panes $((qc_panes + 1))
 ctl key q
 expect_panes "$qc_panes"
 sb_at "$tmp/workspace"
-# The sidebar's plus opens the modal for the Project the sidebar shows.
+# The Body starts from the selected text: a terminal's cells as a fenced block, a surface's text as a quote, sent as it is by
+# Create. Only the focused pane's selection counts, a form already open keeps its text and says so, and the palette's Enter keeps
+# the selection (a mouse press on its row clears a surface's).
+qc_body() { ctl tree "$qc_mount .qc-field" | jq -r '.nodes[2].value'; }
+qc_body_is() { [[ $(qc_body) == "$1" ]]; }
+selected_word() {
+  local x y
+  run_in_shell "clear; printf 'qcsel%s\\n' word"
+  ctl ready
+  read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[0].rect | "\(.[0] + 20) \(.[1] + 8)"')
+  ctl dblclick "$x" "$y"
+  wait_for word_is_selected
+}
+word_is_selected() { [[ $(ctl state | jq -r '.focused.selection') == qcselword ]]; }
+qc_fence=$'```\nqcselword\n```'
+wait_for no_toast_up
+selected_word
+ctl --file "$tmp/qc-open.ctl"
+wait_for qc_open
+wait_for qc_body_is "$qc_fence"
+qc_field_focused 0 || die "a prefilled Body took the focus from the title"
+ctl --file "$tmp/qc-open.ctl"
+expect_toast "The open form kept its text."
+qc_body_is "$qc_fence" || die "the open form's Body changed: $(qc_body)"
+[[ $(qc_count) == 1 ]] || die "a second opening with a selection made a second modal"
+ctl type '"Selected smoke Issue"'
+ctl key Enter
+wait_for qc_gone
+qc_selected_made() { [[ $(qc_issue_count) == $((qc_issues_before + 3)) ]]; }
+wait_for qc_selected_made
+qc_id=$(kata --workspace "$tmp/workspace" list --json | jq -r '.issues[] | select(.title == "Selected smoke Issue") | .short_id')
+[[ $(kata --workspace "$tmp/workspace" show "$qc_id" --json | jq -r '.issue.body') == "$qc_fence" ]] || die "the sent Body is not the selection's"
+expect_panes $((qc_panes + 1))
+# The kata Pane is focused now: its heading is a surface's text.
+read -r qc_x qc_y < <(ctl tree '.sf-text' | jq -r 'first(.nodes[] | select(.text | test("open · "))) | .rect | "\(.[0] + 32) \(.[1] + 9)"')
+ctl dblclick "$qc_x" "$qc_y"
+ctl --file "$tmp/qc-open.ctl"
+wait_for qc_open
+[[ $(qc_body) == '> '* ]] || die "a surface's selection is not quoted: $(qc_body)"
+ctl key Escape
+wait_for qc_gone
+ctl key q
+expect_panes "$qc_panes"
+wait_for focused_cwd_is "$tmp/workspace"
+# A selection left in another pane is not used: the new split is focused and has none.
+selected_word
+ctl split right
+ctl ready
+ctl --file "$tmp/qc-open.ctl"
+wait_for qc_open
+qc_body_is "" || die "another pane's selection filled the Body: $(qc_body)"
+ctl key Escape
+wait_for qc_gone
+ctl close
+expect_panes "$qc_panes"
+# "New kata Issue…" on picked diff lines puts path:lines in the Body, for the Project of the repository the git block shows.
+qc_repo="$tmp/diffrepo"
+mkdir -p "$qc_repo"
+git -C "$qc_repo" init -q
+printf 'one\ntwo\nthree\nfour\n' >"$qc_repo/f.txt"
+git -C "$qc_repo" add f.txt
+git -C "$qc_repo" -c user.name=smoke -c user.email=smoke@example.invalid commit -qm seed
+kata --workspace "$qc_repo" init --project smoke --json >/dev/null
+printf 'one\nTWO\nTHREE\nfour\n' >"$qc_repo/f.txt"
+sb_at "$qc_repo"
+ctl git open "\"$qc_repo\""
+ctl git wait
+# Picks the first $1 changed rows and chooses the entry of their menu; the Project of the folder arrives within a host poll.
+diff_form_shown() {
+  local x y
+  ctl git diff '"f.txt"'
+  ctl git pick "$1"
+  ctl git menu rows
+  read -r x y < <(ctl tree '[role=menuitem]' | jq -r 'first(.nodes[] | select(.text == "New kata Issue…")) | .rect | "\(.[0] + 6) \(.[1] + 6)"')
+  [[ -n ${x:-} ]] || die "no New kata Issue… entry in the menu of picked lines"
+  ctl click "$x" "$y"
+  wait_for qc_open
+  [[ $(qc_text .qc-project) == smoke ]] && return 0
+  ctl key Escape
+  wait_for qc_gone
+  return 1
+}
+wait_for -i 1 diff_form_shown 4
+# shellcheck disable=SC2016 # Markdown backticks, not a command
+qc_body_is '`f.txt:2-3`' || die "Body of picked lines: $(qc_body)"
+ctl key Escape
+wait_for qc_gone
+printf 'one\nfour\n' >"$qc_repo/f.txt"
+ctl git wait
+wait_for -i 1 diff_form_shown 2
+# shellcheck disable=SC2016
+qc_body_is '`f.txt:2-3` (removed lines)' || die "Body of picked removed lines: $(qc_body)"
+ctl key Escape
+wait_for qc_gone
+ctl close
+expect_panes "$qc_panes"
+sb_at "$tmp/workspace"
+(( $(qc_issue_count) == qc_issues_before + 3 )) || die "the selection checks made another Issue"
+# The sidebar's plus opens the modal for the Project the sidebar shows, with an empty Body whatever is selected.
 ctl tabs vertical
 wait_for no_toast_up
 ctl --file "$tmp/toggle-sidebar.ctl"
@@ -273,7 +371,9 @@ qc_plus_opens() {
   wait_for qc_open
   [[ $(qc_text .qc-project) == smoke ]]
 }
+selected_word
 wait_for qc_plus_opens
+qc_body_is "" || die "the sidebar's plus took the selection: $(qc_body)"
 ctl key Escape
 wait_for qc_gone
 ctl --file "$tmp/toggle-sidebar.ctl"
@@ -284,4 +384,4 @@ ctl tabs horizontal
 focused_cwd_is "$tmp/workspace" || die "the quick-create section left the shell in $(ctl state | jq -r '.focused.cwd')"
 expect_no_kata_toast
 check_run_log
-printf '%s passed: %s\n' "$part" "the Kata sidebar listing the ready Issues of the focused folder's Project, its Waiting on you section showing a waiting agent with its Issue ref, going to it on a click and dropping it when it stops waiting, and Quick-create from the palette, the shortcut and the sidebar"
+printf '%s passed: %s\n' "$part" "the Kata sidebar listing the ready Issues of the focused folder's Project, its Waiting on you section showing a waiting agent with its Issue ref, going to it on a click and dropping it when it stops waiting, and Quick-create from the palette, the shortcut, the sidebar, a selection and picked diff lines"

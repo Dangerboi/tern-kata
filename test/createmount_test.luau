@@ -147,6 +147,43 @@ test("an opening after Tern dismissed the modal, before its closed came, is a ne
     eq(#sent, 1); eq(sent[1].project, "other"); eq(sent[1].key, "k2")
 end)
 
+test("an opening with a text starts the Body with it, and nothing is said", function()
+    local create, _, models = setup()
+    eq(create.open({ kind = "project", project = "work" }, "quoted"), false)
+    eq(models[1].body, "quoted")
+end)
+
+test("a form already open keeps its text and says so only when there was new text", function()
+    local create, _, models = setup()
+    create.open({ kind = "project", project = "work" }, "first")
+    eq(create.open({ kind = "project", project = "work" }), false)
+    eq(create.open({ kind = "project", project = "work" }, "second"), true)
+    eq(models[3].body, "first"); eq(#models, 3)
+end)
+
+test("an open message modal kept no text, so a new one says nothing of it", function()
+    local create = setup()
+    create.open({ kind = "unbound" }, "first")
+    eq(create.open({ kind = "unbound" }, "second"), false)
+end)
+
+test("an opening after Tern dismissed the modal takes the new text", function()
+    local create, _, models, _, _, tern = setup()
+    create.open({ kind = "project", project = "work" }, "first")
+    tern.live = false
+    eq(create.open({ kind = "project", project = "work" }, "second"), false)
+    eq(models[#models].body, "second")
+end)
+
+test("a refused Create updates the open modal without a new Body, and the person's Body is sent", function()
+    local create, calls, models, sent = setup()
+    create.open({ kind = "project", project = "work" }, "quoted")
+    submit(create, { title = "", body = "quoted, edited" })
+    eq(calls[2], "open create"); eq(models[2].body, "quoted"); eq(models[2].again, 0)
+    submit(create, { body = "quoted, edited" })
+    eq(sent[1].body, "quoted, edited")
+end)
+
 test("Tern removing the modal itself leaves nothing to send", function()
     local create, _, _, sent = setup()
     create.open({ kind = "project", project = "work" })

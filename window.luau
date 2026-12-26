@@ -16,6 +16,7 @@ local workermount = require("./workermount")
 local menumount = require("./menumount")
 local issueref = require("./issueref")
 local createmount = require("./createmount")
+local quickcreate = require("./quickcreate")
 local focusproject = require("./focusproject")
 local pushread = require("./pushread")
 local statepull = require("./statepull")
@@ -616,7 +617,7 @@ local workerMount = workermount.def(function(cx: WindowCx, act: string, value: s
 controller:define(workerMount)
 -- The sidebar's ＋ opens the quick-create modal, defined below with the commands; what its waiting agents ask is read by watchWaiting,
 -- below, once the panel is mounted in this window.
-local openCreate: (cx: WindowCx) -> ()
+local openCreate: (cx: WindowCx, body: string?) -> ()
 local watchWaiting: (cx: WindowCx, closed: number?) -> ()
 local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end, goToAgent, function(): waitingmodel.Watch
     return { agents = waitInputs, order = waitOrder, since = waitSince, own = ownAgents() }
@@ -791,11 +792,16 @@ tern.on("cwd", function(ev: CwdEvent, cx: WindowCx)
     if ev.pane == cx.session:focused() then syncFocus(cx, ev.pane, ev.path) end
 end)
 
+-- A form already open keeps its text, which is said when there was new text for it.
+local function showCreate(cx: WindowCx, focus: focusproject.Focus, body: string?)
+    if quickCreate.open(focus, body) then cx:toast("info", "The open form kept its text.") end
+end
+
 -- The modal files the Issue in the Project bound to the focused pane's folder, as the sidebar shows it.
-openCreate = function(cx: WindowCx)
+openCreate = function(cx: WindowCx, body: string?)
     syncFocus(cx)
     local state, view = controller:read()
-    quickCreate.open(focusproject.of(state, view.folder))
+    showCreate(cx, focusproject.of(state, view.folder), body)
 end
 tern.command({
     id = "new-kata-issue",
@@ -803,8 +809,33 @@ tern.command({
     description = "Create an Issue in the focused folder's Project.",
     icon = "kata",
     keys = {"ctrl+shift+f8"},
-    run = function(cx) openCreate(cx) end,
+    run = function(cx)
+        openCreate(cx, quickcreate.focusedBody(cx.session:focused(), function(pane: number): quickcreate.Selection?
+            return cx.session:selection(pane) :: any
+        end))
+    end,
 })
+
+-- "New kata Issue…" on picked diff lines, for the Project of the folder of the git block's pane or of its repository. The state read
+-- is that of that pane's host; the mounts go back to the focused pane's after. Guarded: a Tern older than the minimum has no
+-- `tern.git.line_item`, and unguarded this file would end here.
+if tern.git ~= nil and tern.git.line_item ~= nil then
+    tern.git.line_item({
+        id = "new-kata-issue",
+        title = "New kata Issue…",
+        icon = "kata",
+        run = function(info, cx)
+            local focused = cx.session:focused()
+            local pane: number? = info.pane or focused
+            local shown = if pane ~= nil then cx.session:pane(pane) else nil
+            local folder = if shown ~= nil then shown.cwd else nil
+            syncFocus(cx, pane, folder)
+            local state = controller:read()
+            if pane ~= focused then syncFocus(cx) end
+            showCreate(cx, focusproject.ofRepo(state, folder, info.root), quickcreate.linesBody(info))
+        end,
+    })
+end
 
 -- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
 -- from its transcript (waitingMessage), which only a waiting agent has.
