@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -262,21 +263,38 @@ func TestTheCardMenuRefusesTurningOnTheUnblockNoticeUnderAnOldDaemon(t *testing.
 	t.Fatalf("no Tell when unblocked row in the card menu %v", menu.P["items"])
 }
 
-// The Pane may have drawn the menu open in a frame Tern never got, so closing it draws no change: the driver sets and clears
-// the open prop.
-func TestClosingTheCardMenuFromThePaneSendsTheCloseAsOps(t *testing.T) {
-	open, id := openCardMenu(t, dragPane(t))
-	want := []tern.Op{tern.OpSet(id, map[string]any{"open": true}), tern.OpSet(id, map[string]any{"open": nil})}
-	for _, chord := range []string{"escape", "x"} {
-		if got := step(t, open, key(chord)).Ops; len(got) < 2 || !reflect.DeepEqual(got[:2], want) {
-			t.Errorf("%s: ops = %v, want %v", chord, got, want)
+// Tern keeps the pointer's open state with the menu's node, so each close the Pane makes itself draws a new, closed node, and
+// what the old one still reports says nothing.
+func TestClosingTheCardMenuFromThePaneDrawsANewClosedNode(t *testing.T) {
+	s, id := openCardMenu(t, dragPane(t))
+	card := rowOf(t, s.Model, view.BoardID, "a")
+	for i, chord := range []string{"escape", "escape"} { // twice in a row: the second close needs another new node
+		out := step(t, s, key(chord))
+		for _, op := range out.Ops {
+			if op[0] == "set" {
+				t.Errorf("%s: sends %v", chord, op)
+			}
 		}
+		next := card + ".id.more-" + strconv.Itoa(i+1)
+		nodes := wireNodes(t, view.Render(out.State.Model, now))
+		if hasNode(nodes, id) || node(t, nodes, next).P["open"] != nil {
+			t.Errorf("%s: want only the closed node %s", chord, next)
+		}
+		for _, open := range []bool{true, false} {
+			late := step(t, out.State, &tern.Toggle{ID: id, Open: open}).State
+			if _, shown := late.Model.CardMenu(); shown {
+				t.Errorf("%s: the replaced node's toggle %v opened the menu", chord, open)
+			}
+		}
+		s = step(t, out.State, &tern.Toggle{ID: next, Open: true}).State
+		if kept := step(t, s, &tern.Toggle{ID: id}).State; !cardMenuDrawnOpen(t, kept, next) {
+			t.Errorf("%s: the replaced node's toggle closed the new menu", chord)
+		}
+		id = next
 	}
-	// Tern closed it itself.
-	for _, op := range step(t, open, &tern.Toggle{ID: id}).Ops {
-		if op[0] == "set" {
-			t.Errorf("the menu's own close sends %v", op)
-		}
+	// Tern closed it itself, so the node stays.
+	if closed := step(t, s, &tern.Toggle{ID: id}).State; !hasNode(wireNodes(t, view.Render(closed.Model, now)), id) {
+		t.Error("the menu's own close replaced its node")
 	}
 }
 

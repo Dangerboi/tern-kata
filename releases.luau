@@ -43,11 +43,16 @@ function M.register(on: (string, (...any) -> ...any) -> (), event: string, handl
     return (pcall(on, event, handler))
 end
 
--- The toast for a Tern too old for the plugin; `output` is what `tern --version` printed ("tern 1.0.4 (9f6b5a5)"), nil when
--- it could not be asked.
-function M.oldTern(output: string?): string
+-- The title and text of the toast for a window without the `notification_action` event, so a Tern before 0.9.57; 0.9.57 to 1.0.1
+-- are below MIN_TERN too but have the event and get no toast. `output` is what `tern --version` printed ("tern 1.0.4 (9f6b5a5)"),
+-- nil when it could not be asked. A version of at least MIN_TERN there means Tern was updated on disk under the running window.
+function M.oldTern(output: string?): (string, string)
     local installed = if output then output:match("%d+%.%d+%.%d+") else nil
-    return (if installed then "Tern " .. installed .. " is installed. " else "")
+    local order = if installed then M.compare(installed, M.MIN_TERN) else nil
+    if installed and order and order >= 0 then
+        return "Restart Tern", "Tern " .. installed .. " is installed, but this window still runs an older one: restart Tern."
+    end
+    return "Update Tern", (if installed then "Tern " .. installed .. " is installed. " else "")
         .. "tern-kata needs Tern " .. M.MIN_TERN .. " or newer: update Tern."
 end
 

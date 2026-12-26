@@ -10,7 +10,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - **Breaking:** tern-kata needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer. Update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
   - An older Tern gets `kata tui`; the Pane, the worker and `tern-kata update` refuse an older daemon.
-  - On a window machine whose Tern is too old to load the plugin whole, a toast names the installed version and the one it needs.
+  - On a window machine whose Tern is too old to load the plugin whole, a toast names the installed version and the one it needs, or asks you to restart Tern when it was already updated on disk.
   - Coming from before kata v0.21, a PostgreSQL store also needs `kata storage postgres migrate` with the daemon stopped, and older kata binaries cannot open the database afterwards.
 
 #### Agents

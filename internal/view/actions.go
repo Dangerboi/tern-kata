@@ -313,8 +313,8 @@ func DecodeChange(id string, value any) model.Msg {
 }
 
 func DecodeToggle(id string, open bool) model.Msg {
-	if uid, ok := cardMenuUID(id); ok {
-		return model.CardMenuMsg{UID: uid, Open: open}
+	if uid, gen, ok := cardMenuUID(id); ok {
+		return model.CardMenuMsg{UID: uid, Open: open, Gen: gen}
 	}
 	if field, ok := controlField(id); ok {
 		return model.DropdownToggleMsg{Field: field, Open: open}

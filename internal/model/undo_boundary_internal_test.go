@@ -163,7 +163,7 @@ func TestUndoBoundaryListsEveryCmd(t *testing.T) {
 			t.Errorf("%s clears the Undo history = %v, want %v", name, clears, row.clears)
 		}
 	}
-	for _, cmd := range []UICmd{Scroll{}, RevealActivityTab{}, OpenDraftEditor{}, CloseSelectMenu{}, CloseCardMenu{}} {
+	for _, cmd := range []UICmd{Scroll{}, RevealActivityTab{}, OpenDraftEditor{}, CloseSelectMenu{}} {
 		if _, clears := undoBoundary(cmd); clears {
 			t.Errorf("%T clears the Undo history", cmd)
 		}

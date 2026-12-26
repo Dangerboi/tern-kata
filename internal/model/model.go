@@ -302,7 +302,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	}
 	var taken bool
 	if m, taken = closeCardMenu(m, msg); taken {
-		return foldLegend(msg, m), shutCardMenu(prev, m, msg)
+		return foldLegend(msg, retireCardMenu(prev, m, msg)), nil
 	}
 	if _, ok := msg.(KeyMsg); ok {
 		m = m.clearNotice()
@@ -324,7 +324,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	next = next.recordWrite(msg).noteWrites(cmds).federationAsked(cmds)
 	next = next.cancelPending(m, msg).settleDropdown()
 	next, cmds = next.showSelect(prev, pointer, cmds)
-	cmds = append(cmds, shutCardMenu(prev, next, msg)...)
+	next = retireCardMenu(prev, next, msg)
 	return foldLegend(msg, next.settleCalendar().withCollectionRows().noteTyped()), cmds
 }
 
