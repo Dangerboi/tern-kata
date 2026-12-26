@@ -30,6 +30,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - After a restart, the worker no longer holds a run whose agent it has just started (as `group_unproven`, `interrupted` or `launch_unproven`).
+- After a restart, the worker starts nothing an earlier worker left behind until it has the Project's lease or sees that another worker has it; before, a lease it could not read did not stop an admitted run.
+- An abandon the worker has accepted is no longer lost when it puts the run on hold at that moment: the run ends cancelled when its process is known to be gone, and is held when that cannot be told.
+- When the disk is full while the worker sorts out an interrupted run after a restart, it tries again after a second and then ever less often, up to once a minute; before, the run kept its slot until the next restart.
+- A run the worker cannot get on with (a full disk, kata not answering) is tried again after a second and then ever less often, up to once a minute; before, it could be tried hundreds of times a second.
 
 ## [0.27.1] - 2026-12-26
 

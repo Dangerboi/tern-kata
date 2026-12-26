@@ -97,11 +97,17 @@ func (j *Journal) driveStep() driveStep {
 	return driveRecover
 }
 
-// retryable is whether the Project loop's pass may hand the Run to a goroutine: a transient kata failure left it
-// half-admitted or half-reported. A launching or started Run is left to recovery.
-func (j *Journal) retryable() bool {
-	s := j.driveStep()
-	return s != driveNone && s != driveRecover
+// startsNothing is whether driving the Run cannot start an agent or a command: its report is due, or its attempt runs outside the
+// worker, in a terminal whose address is known or by a prompt sent to an agent, and is the Run's last. A workflow goes on to its
+// next step.
+func (j *Journal) startsNothing() bool {
+	switch j.driveStep() {
+	case driveReport:
+		return true
+	case driveWatch:
+		return j.Workflow == nil && (j.Wake != nil || j.HC.Address != "")
+	}
+	return false
 }
 
 // stateName is the Run's state as `worker status` and the answers to requests show it: held with its reason, the
@@ -346,7 +352,7 @@ type retryLaterError struct{ err error }
 func (e *retryLaterError) Error() string { return e.err.Error() }
 func (e *retryLaterError) Unwrap() error { return e.err }
 
-// recoveryStep is what recovery does with a Journal found at start.
+// recoveryStep is what recovery does with a Journal nothing drives.
 type recoveryStep int
 
 const (
@@ -367,8 +373,8 @@ type recovery struct {
 	Detail string
 }
 
-// recover classifies a Journal found at start (ADR-0005, ADR-0006). A launch with no start record may have delivered
-// the prompt, and a start record with no exit status means the Worker stopped while the process ran; neither is ever
+// recover classifies a Journal nothing drives (ADR-0005, ADR-0006): found at start, or left by a save that failed. A launch
+// with no start record may have delivered the prompt, and a start record with no exit status means the Worker stopped while the process ran; neither is ever
 // repeated. Everything else just continues.
 func (l lifecycle) recover(j *Journal) recovery {
 	what := "agent"
@@ -381,7 +387,7 @@ func (l lifecycle) recover(j *Journal) recovery {
 	case j.wakeWatched():
 		return recovery{Step: recoverContinue} // the wake watch confirms or doubts the delivery (driveWatch)
 	case j.Phase == PhaseLaunching:
-		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", so it may have started"}
+		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", or could not save its start, so it may have started"}
 	case j.Phase != PhaseStarted:
 		return recovery{Step: recoverContinue}
 	case j.Exit != nil:
@@ -396,5 +402,5 @@ func (l lifecycle) recover(j *Journal) recovery {
 	case what == "agent" && l.FinishedTurn(j):
 		return recovery{recoverHold, HoldNoReceipt, "the agent finished its turn and its process is gone, but the worker saved no exit status"}
 	}
-	return recovery{recoverHold, HoldInterrupted, "the worker stopped while the " + what + " ran"}
+	return recovery{recoverHold, HoldInterrupted, "the worker stopped while the " + what + " ran, or could not save its end"}
 }

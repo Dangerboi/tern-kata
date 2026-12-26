@@ -219,8 +219,8 @@ A run whose agent may have started, and whose outcome the worker cannot prove, b
 
 | Reason | What happened |
 |---|---|
-| `launch_unproven` | the worker stopped while starting the agent, so it may have started (no process to check) |
-| `interrupted` | the worker stopped or died while the agent ran, and the agent is gone |
+| `launch_unproven` | the worker stopped while starting the agent, or could not save its start (a full disk, say), so it may have started (no process to check) |
+| `interrupted` | the worker stopped or died while the agent ran, or could not save its end, and the agent is gone |
 | `no_receipt` | the agent finished its turn and is gone, but the worker never saved its exit status |
 | `group_unproven` | the agent's, or an exited command's, process group is still present (or cannot be checked); the worker waits it out and never stops it |
 | `agent_login`, `agent_quota` | omp ended the turn with a provider answer of 401/403 (log in again) or 429 (wait for the usage limit to reset) |

@@ -339,6 +339,8 @@ const maxJournalBytes = 1 << 20
 // runs. No build tag: production leaves both nil.
 type Hooks struct {
 	AfterSave func(point string, j *Journal) error
+	// FailSave, when it returns an error for a save point, makes that save fail with it before anything is written.
+	FailSave func(point string) error
 	// FailDirSync, when it returns an error for a save point, makes that save's folder sync fail with it.
 	FailDirSync func(point string) error
 	// FailAsideRename, when it returns an error for an attempt's output file path, makes setting that file aside fail with it.
@@ -576,6 +578,11 @@ func (s *Store) Update(uid, point string, change func(*Journal) error) (*Journal
 func (s *Store) write(j *Journal, point string) error {
 	if s.killed.Load() {
 		return fmt.Errorf("%w: no save at %s after it", ErrKilled, point) // a crashed worker saves nothing more
+	}
+	if s.hooks.FailSave != nil {
+		if err := s.hooks.FailSave(point); err != nil {
+			return err
+		}
 	}
 	// <, > and & are written as they are: escaped, a summary full of them takes six times the room in the file.
 	var buf bytes.Buffer

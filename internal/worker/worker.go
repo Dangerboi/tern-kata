@@ -70,6 +70,8 @@ type Worker struct {
 	starting chan struct{}
 	// flight is the in-flight record keyed by run uid (see flight); guarded by mu.
 	flight map[string]flight
+	// retries is when each run whose last drive failed is due again (pace); guarded by mu.
+	retries map[string]retryWait
 	// gates serializes the overlap check with the journal that closes it, per Project and job; runOps gives resume and
 	// abandon one owner per run at a time.
 	gates, runOps keyedMutex
@@ -179,7 +181,7 @@ func New(opts Options) (*Worker, error) {
 		return nil, errors.New("worker: no executor label")
 	}
 	w := &Worker{opt: opts, clock: opts.Clock, store: NewStore(opts.Dirs, opts.Hooks), ready: make(chan struct{}), pid: os.Getpid(), starting: make(chan struct{}, startingProjects),
-		flight: map[string]flight{}, cancels: map[string]*cancelSignal{}}
+		flight: map[string]flight{}, retries: map[string]retryWait{}, cancels: map[string]*cancelSignal{}}
 	if w.hcli = opts.HC; w.hcli == nil {
 		w.hcli = hc.New(opts.Config.HC.bin(), opts.Config.HC.session())
 	}

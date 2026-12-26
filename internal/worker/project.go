@@ -45,6 +45,8 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 		// read up to maxDirtyWait, and back to the debounce once a read answers.
 		dirtyWait = jobRefreshDebounce
 		recovered bool
+		// leaseSettled is set once the lease was this worker's or seen to be another's, and stays set.
+		leaseSettled bool
 		// recoveredRuns outlives a pass that could not read every journal, so the next one only picks up what is left.
 		recoveredRuns = map[string]bool{}
 		started       bool
@@ -126,6 +128,7 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 				nextLease = now.Add(jitter(3*time.Minute, 5*time.Minute))
 				w.opt.Log("Project %s: %s", ps.cfg.Name, state.Why())
 			}
+			leaseSettled = leaseSettled || !state.Unknown
 			if !recovered && !state.Unknown {
 				recovered, tried = w.recoverProject(ps, recoveredRuns), true
 			}
@@ -169,10 +172,12 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 				nextDefs = w.clock.Now().Add(w.refreshEvery(ps))
 			}
 		}
-		if ps.resolved && !w.halted.Load() {
-			w.retryPending(ps)
-		}
 		wake := minTime(now.Add(time.Minute), nextLease)
+		if ps.resolved && !w.halted.Load() {
+			if next := w.retryPending(ps, leaseSettled); !next.IsZero() {
+				wake = minTime(wake, next)
+			}
+		}
 		if !recovered && w.leaseHeld(ps) {
 			wake = minTime(wake, now.Add(10*time.Second))
 		}

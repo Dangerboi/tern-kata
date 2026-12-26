@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // The Project loop's retryPending or a cancel may drive a run before recovery comes to it. The attempt under way is this
@@ -25,4 +26,28 @@ func TestRecoveryLeavesARunThisWorkerAlreadyDrives(t *testing.T) {
 			t.Errorf("%s: flight %+v, want it still in flight", phase, f)
 		}
 	}
+}
+
+func TestAFailedDriveWaitsTwiceAsLongEachTimeUpToAMinute(t *testing.T) {
+	w := &Worker{clock: SystemClock{}, retries: map[string]retryWait{}}
+	admitted, finished := &Journal{Phase: PhaseAdmitted}, &Journal{Phase: PhaseFinished}
+	waits := func(what string, seconds int) {
+		t.Helper()
+		if got, want := w.retries["run"].wait, time.Duration(seconds)*time.Second; got != want {
+			t.Errorf("%s: waits %s, want %s", what, got, want)
+		}
+	}
+	for _, seconds := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
+		w.pace("run", true, admitted, admitted)
+		waits("where it was", seconds)
+	}
+	w.pace("run", true, admitted, finished)
+	waits("after progress", 1)
+	w.pace("run", true, finished, nil)
+	waits("the journal cannot be read", 2)
+	w.pace("run", true, admitted, &Journal{Phase: PhaseAdmitted, Cancel: &CancelRecord{By: "ann"}})
+	waits("a cancel came in meanwhile", 0)
+	w.pace("run", true, admitted, admitted)
+	w.pace("run", false, admitted, finished)
+	waits("a drive that did not fail", 0)
 }

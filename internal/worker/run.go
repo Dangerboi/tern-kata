@@ -41,18 +41,69 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 	w.flight[uid] = f
 	w.mu.Unlock()
 	w.runs.Go(func() {
+		before, _ := w.store.Load(uid)
 		err := w.advance(w.ctx, ps, uid)
 		j, lerr := w.store.Load(uid)
+		w.pace(uid, err != nil, before, j)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
 		w.updateFlight(uid, func(f *flight) { f.driven, f.owes = false, owes })
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
 			w.opt.Log("run %s: %v", uid, err)
+			w.kick(ps) // the loop takes up when the run is due again
 		}
 	})
 }
 
-// retryPending resumes runs a transient kata failure left half-reported or half-admitted; the Project loop calls it at least every minute.
-func (w *Worker) retryPending(ps *projectState) {
+// retryFirst and retryMax bound how long a run whose drive failed waits for the Project loop to drive it again: the wait doubles
+// from the first with each failure in a row that leaves the run in its phase.
+const (
+	retryFirst = time.Second
+	retryMax   = time.Minute
+)
+
+// retryWait is how long a run waits after its drives failed, and until when.
+type retryWait struct {
+	wait time.Duration
+	due  time.Time
+}
+
+// pace notes how a drive of uid ended, before the claim on the run is given up: whatever wakes the Project loop then, a run whose
+// drive failed is not driven again before it is due. A failure can last (a full disk), and each drive costs reads, writes and a log line.
+// before and after are the journal around the drive, nil when it could not be read. A cancel saved meanwhile was refused a drive of
+// its own, so the run is due at once; one saved after the last read waits like the run.
+func (w *Worker) pace(uid string, failed bool, before, after *Journal) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	read := before != nil && after != nil
+	if !failed || read && before.Cancel == nil && after.Cancel != nil {
+		delete(w.retries, uid)
+		return
+	}
+	wait := min(max(retryFirst, 2*w.retries[uid].wait), retryMax)
+	if read && before.Phase != after.Phase {
+		wait = retryFirst
+	}
+	w.retries[uid] = retryWait{wait: wait, due: w.clock.Now().Add(wait)}
+}
+
+func (w *Worker) dropRetry(uid string) {
+	w.mu.Lock()
+	delete(w.retries, uid)
+	w.mu.Unlock()
+}
+
+// retryDue is when a run whose drive failed may be driven again, zero for any other.
+func (w *Worker) retryDue(uid string) time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.retries[uid].due
+}
+
+// retryPending drives on the runs nothing drives: a transient kata failure left them half-reported or half-admitted, or their
+// recovery could not be saved. The Project loop calls it at least every minute, and at next, when the first of the runs that wait
+// after a failure is due (zero for none). Until the lease has been settled once (leaseSettled) it drives only what starts nothing
+// (ADR-0006 "Recovery order").
+func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Time) {
 	journals, _, err := w.store.Scan()
 	if err != nil { // the readable journals are still driven; the unreadable runs are retried by the next scan
 		if msg := err.Error(); w.scanErr.Load() == nil || *w.scanErr.Load() != msg {
@@ -66,21 +117,35 @@ func (w *Worker) retryPending(ps *projectState) {
 		if j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor {
 			continue
 		}
-		w.settleFlight(j.RunUID, j.owes()) // settled or held by another path since: nothing left to wait for
-		switch {
-		case j.driveStep() == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
-			// prepare saved this journal but has not bound its slot yet; RequestRun or the Project schedule spawns it next
-		case j.retryable():
-			w.spawn(ps, j.RunUID)
-		case j.settled():
+		waits := !leaseSettled && !j.startsNothing()
+		// Settled or held by another path since: nothing left to wait for. Nor does a stop wait for a run while that waits for the
+		// lease: the next start finds it as it is.
+		w.settleFlight(j.RunUID, j.owes() && !(waits && w.isStopping()))
+		switch step := j.driveStep(); {
+		case step == driveNone:
+			w.dropRetry(j.RunUID)
 			w.syncSlot(ps, j) // a held run whose process has since gone no longer takes a slot
+		case waits:
+			// recoverProject drives it once the lease is settled
+		case step == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
+			// prepare saved this journal but has not bound its slot yet; RequestRun or the Project schedule spawns it next
+		default:
+			if due := w.retryDue(j.RunUID); w.clock.Now().Before(due) {
+				if next.IsZero() || due.Before(next) {
+					next = due
+				}
+				continue
+			}
+			w.spawn(ps, j.RunUID)
 		}
 	}
+	return next
 }
 
 // advance drives a run from the phase its journal is in to settled. Each step saves before it acts; a step that
 // cannot finish returns its error and the run stays where it is for retryPending or the next start. An attempt found under
 // way at the first step is one nothing in this worker drives any more, so it is recovered; found later, it is advance's own.
+// A cancel that overtook a step changes neither: the run is looked at again as it was.
 func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err error) {
 	defer func() {
 		w.noteHook(err)
@@ -93,7 +158,7 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 		}
 		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
-	for first := true; ctx.Err() == nil && !w.halted.Load(); first = false {
+	for first := true; ctx.Err() == nil && !w.halted.Load(); {
 		j, err := w.store.Load(uid)
 		if err != nil {
 			return err
@@ -123,6 +188,7 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 		if err != nil {
 			return err
 		}
+		first = false
 	}
 	return ctx.Err()
 }
@@ -162,11 +228,16 @@ func (w *Worker) endAttempt(j *Journal, o *Outcome) error {
 	return w.record(j.RunUID, "step-concluded", func(j *Journal, at time.Time) error { return j.concludeStep(o, at) })
 }
 
-// hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005).
+// hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005). It was decided from j, so a
+// cancel saved since j was read refuses it with errRunCancelled: the run is looked at again with the cancel known.
 func (w *Worker) hold(j *Journal, reason, detail string) error {
 	detail = maskSecrets(detail, w.secretValues(j))
 	defer w.dropHCEnv(j) // a held attempt's hc-exec will not consume it, and it holds the run's secrets
+	cancelKnown := j.Cancel != nil
 	return w.record(j.RunUID, "held", func(j *Journal, at time.Time) error {
+		if j.Cancel != nil && !cancelKnown {
+			return errRunCancelled
+		}
 		if err := j.hold(reason, detail, at); err != nil {
 			return err
 		}
