@@ -477,12 +477,12 @@ func ownDaemonEnv(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if dir, err = os.MkdirTemp(dir, "omp-daemon-"); err != nil {
+	if dir, err = os.MkdirTemp(dir, ompDaemonPrefix); err != nil {
 		return nil, err
 	}
 	// omp puts a socket whose path would not fit under /tmp/omp-<uid>, so the folder's length needs no care.
-	// omp reads a blank value as unset and fills an empty one from its .env files, hence the space. The user's own grace,
-	// "never exit" (-1) included, would keep a daemon per attempt.
+	// omp fills an empty variable from its .env files, hence the space: its address and grace parsers trim, so blank counts
+	// as unset there. The user's own grace, "never exit" (-1) included, would keep a daemon per attempt.
 	return []string{"OMP_DAEMON_DIR=" + dir, "OMP_DAEMON_TCP= ", "OMP_DAEMON_IDLE_GRACE_MS= ", "OMP_DAEMON_RESUME_LEASE_GRACE_MS= "}, nil
 }
 
