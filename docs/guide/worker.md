@@ -111,7 +111,7 @@ Each `[[projects]]` block lists its own checkout only, so a job in `acme-shop` c
 
 `tern-kata worker stop` asks the running worker to stop. It is how a change to `worker.toml` takes effect: the plugin then starts a fresh worker that reads the file. The Pane sends the same request from the restart choice.
 
-- **By default** (when idle) the worker admits nothing new, lets its runs in flight finish and report to kata, and exits with status 0. `tern-kata worker status` says it is stopping and how many runs it waits for.
+- **By default** (when idle) the worker admits nothing new, lets its runs in flight finish and report to kata, and exits with status 0 (the [reference](worker-reference.md#stopping-the-worker) names the runs it does not wait for). `tern-kata worker status` says it is stopping and how many runs it waits for.
 - **`--now`** ends it at once. The runs it interrupts are held `interrupted` and resumable, as after a terminate signal. A run of an [hc profile](worker-reference.md#hc-profiles) is not interrupted: its terminal keeps running and the next worker watches it again. A `--now` during a drain upgrades the drain.
 
 The command prints the mode, the runs in flight and whether a fresh worker follows: it does when the plugin supervises this worker; a worker you started by hand, or one under `worker.manual`, stays stopped. The [reference](worker-reference.md#stopping-the-worker) has the refusals and what is kept.

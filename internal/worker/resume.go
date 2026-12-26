@@ -58,7 +58,7 @@ func (w *Worker) Resume(ctx context.Context, uid, by string) (RunTransition, err
 	if !issue.Open() {
 		return RunTransition{}, fmt.Errorf("run %s cannot be resumed: its Issue %s is closed; reopen it first, or abandon the run", uid, j.Issue.Ref)
 	}
-	w.syncSlot(ps, uid) // its process is proven gone, so a slot kept from before the hold is stale
+	_ = w.syncSlot(ps, uid) // its process is proven gone, so a slot kept from before the hold is stale
 	if !w.reserve(ps) {
 		if w.isStopping() {
 			return RunTransition{}, errStopping

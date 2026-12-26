@@ -107,7 +107,7 @@ github-review = { file = "~/.config/tern-kata/github-review" }   # a private (06
 
 `tern-kata worker stop [--now]` and the Worker card's restart choice send one `stop` request over the worker's control socket.
 
-- **When idle (default).** The worker stops admitting: scheduled occurrences, `run` requests and resumes are refused with "the worker is stopping". It lets the runs in flight finish and report to kata, then exits with status 0. It does not wait for a run an earlier worker left in a Project that kata cannot find or does not answer for; the next start goes on with it. Held runs do not count as in flight, and `worker abandon` is still accepted, since it ends a run instead of starting one. `worker status` shows the stopping state and how many runs it waits for.
+- **When idle (default).** The worker stops admitting: scheduled occurrences, `run` requests and resumes are refused with "the worker is stopping". It lets the runs in flight finish and report to kata, then exits with status 0. It does not wait for a run an earlier worker left in a Project this worker has not been able to look up in kata since it started; the next start goes on with it. Held runs do not count as in flight, and `worker abandon` is still accepted, since it ends a run instead of starting one. `worker status` shows the stopping state and how many runs it waits for.
 - **`--now`.** It ends at once. A run whose agent was running is held `interrupted` and is resumable, exactly as after a terminate signal. A run of an [hc profile](#hc-profiles) is the exception: its terminal keeps running and the next worker watches it again. Sent during a drain, it upgrades the drain.
 - **Leases.** A stopped worker does not release its Projects' leases; its next start renews them.
 - **A fresh worker.** The command prints the mode, the runs in flight and whether one follows: only the plugin's supervision starts it, so a worker started by hand, or one with `worker.manual` beside `worker.toml`, stays stopped. With no worker running the command says so and exits 1.
@@ -231,7 +231,7 @@ A run whose agent may have started, and whose outcome the worker cannot prove, b
 
 Runs of [hc profiles](#hc-profiles) have holds of their own, listed there.
 
-A run that is not uncertain is never held: a nonzero exit, a timeout and a spawn error are recorded `failed` with the cause. On a timeout the process group is stopped and proven gone: SIGTERM, then SIGKILL after 10 seconds, until nothing of it is left. A command step that the worker stops, by a timeout or an abandon, is stopped the same way, however its children treat SIGTERM; only a command that exited by itself and left a process behind is held.
+A run that is not uncertain is never held: a nonzero exit, a timeout and a spawn error are recorded `failed` with the cause (`cancelled` when someone abandoned the run meanwhile and nothing had started). On a timeout the process group is stopped and proven gone: SIGTERM, then SIGKILL after 10 seconds, until nothing of it is left. A command step that the worker stops, by a timeout or an abandon, is stopped the same way, however its children treat SIGTERM; only a command that exited by itself and left a process behind is held.
 
 ### Resume
 

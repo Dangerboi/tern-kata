@@ -133,6 +133,12 @@ func TestTransitionsFromEveryPhase(t *testing.T) {
 					t.Errorf("step = %+v", j.Steps[0])
 				}
 			}},
+		{name: "timeOutWorkflow of a cancelled run", legal: []Phase{PhaseAdmitted}, edit: []func(*Journal){step, cancelled}, do: func(j *Journal) error { return j.timeOutWorkflow(at) }, want: PhaseFinished,
+			check: func(t *testing.T, j *Journal) {
+				if j.Outcome.Status != cronjob.RunCancelled {
+					t.Errorf("outcome = %+v", j.Outcome)
+				}
+			}},
 		{name: "finishWorkflow", legal: []Phase{PhaseAdmitted}, edit: []func(*Journal){func(j *Journal) {
 			step(j)
 			j.Steps[0].State = StepSucceeded

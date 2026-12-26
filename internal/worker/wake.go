@@ -256,7 +256,7 @@ func (w *Worker) tryWake(ctx context.Context, j *Journal, rec *WakeRecord) (proc
 		w.wakeMu.Unlock()
 		return false, fmt.Sprintf("run %s holds the agent; the runs naming it take turns", holder), nil
 	}
-	_, err = w.store.Update(j.RunUID, "wake-sending", func(j *Journal) error { return j.markLaunchingWake(&plan) })
+	bound, err := w.store.Update(j.RunUID, "wake-sending", func(j *Journal) error { return j.markLaunchingWake(&plan) })
 	w.wakeMu.Unlock()
 	if err != nil {
 		return false, "", err
@@ -265,9 +265,9 @@ func (w *Worker) tryWake(ctx context.Context, j *Journal, rec *WakeRecord) (proc
 		return true, "", cmp.Or(w.unbindWake(j.RunUID), ctx.Err())
 	}
 	if plan.Backend == wakeBackendHC {
-		return w.sendHCWake(ctx, j, &plan)
+		return w.sendHCWake(ctx, bound, &plan)
 	}
-	return w.sendOMPWake(ctx, j, &plan)
+	return w.sendOMPWake(ctx, bound, &plan)
 }
 
 // unbindWake gives the binding back after a send that provably typed nothing: the run is admitted again and looks for a

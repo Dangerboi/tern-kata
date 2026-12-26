@@ -45,14 +45,27 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 	w.flight[uid] = f
 	w.mu.Unlock()
 	w.runs.Go(func() {
+		woken := false
 		before, _ := w.store.Load(uid)
 		err := w.advance(w.ctx, ps, uid)
 		j, lerr := w.store.Load(uid)
 		w.pace(uid, err != nil, before, j)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
-		again := false
-		w.updateFlight(uid, func(f *flight) { again, *f = f.again, flight{owes: owes} })
-		if again {
+		for again := true; again; {
+			w.updateFlight(uid, func(f *flight) {
+				if again = f.again; again {
+					f.again = false
+				} else {
+					*f = flight{owes: owes}
+				}
+			})
+			if again { // whoever asked saved the journal first
+				j, lerr = w.store.Load(uid)
+				owes = lerr == nil && j.owes()
+				woken = true
+			}
+		}
+		if woken {
 			w.kick(ps)
 		}
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
@@ -112,7 +125,7 @@ func (w *Worker) retryDue(uid string) time.Time {
 // after a failure is due (zero for none). Until the lease has been settled once (leaseSettled) it drives only what starts nothing
 // (ADR-0006 "Recovery order").
 func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Time) {
-	journals, _, err := w.store.Scan()
+	journals, _, err := w.scan()
 	if err != nil { // the readable journals are still driven; the unreadable runs are retried by the next scan
 		if msg := err.Error(); w.scanErr.Load() == nil || *w.scanErr.Load() != msg {
 			w.scanErr.Store(&msg)
@@ -126,14 +139,17 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Ti
 			continue
 		}
 		waits := !leaseSettled && !j.startsNothing()
-		// Settled or held by another path since: nothing left to wait for. Nor does a stop wait for a run while that waits for the
-		// lease: the next start finds it as it is.
-		w.settleFlight(j.RunUID, j.owes() && !(waits && w.isStopping()))
+		switch {
+		case waits && w.isStopping():
+			w.settleFlight(j.RunUID, false) // the next start finds it as it is
+		case !j.owes() && w.inFlight(j.RunUID):
+			w.handedOn(j.RunUID) // settled or held by another path since; a resume may have come after the scan
+		}
 		switch step := j.driveStep(); {
 		case step == driveNone:
 			w.dropRetry(j.RunUID)
 			if w.holdsSlotOf(ps, j.RunUID) {
-				w.syncSlot(ps, j.RunUID) // a held run whose process has since gone no longer takes a slot
+				_ = w.syncSlot(ps, j.RunUID) // a held run whose process has since gone no longer takes a slot
 			}
 		case waits:
 			// recoverProject drives it once the lease is settled
@@ -165,7 +181,7 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 				w.dropInputs(uid)
 			}
 		}
-		w.syncSlot(ps, uid)
+		_ = w.syncSlot(ps, uid)
 		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
 	for first := true; ctx.Err() == nil && !w.halted.Load(); {

@@ -26,7 +26,7 @@ func (w *Worker) retireUnserved(ctx context.Context) {
 }
 
 func (w *Worker) retireOnce(ctx context.Context, served map[string]bool) (done bool) {
-	journals, _, err := w.store.Scan()
+	journals, _, err := w.scan()
 	if err != nil {
 		return false // unreadable journals may hold reports still owed; try again
 	}

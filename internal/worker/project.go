@@ -35,7 +35,7 @@ func (w *Worker) waitUnresolved(ctx context.Context, ps *projectState, wait time
 	again := w.clock.After(wait)
 	for {
 		if w.isStopping() {
-			journals, _, _ := w.store.Scan() // seedFlight counted only runs whose journal could be read
+			journals, _, _ := w.scan() // an unreadable journal delays the stop until the Project is looked up again
 			for _, j := range journals {
 				if j.ProjectName == ps.cfg.Name && j.Executor == w.opt.Config.Executor {
 					w.settleFlight(j.RunUID, false)
@@ -471,14 +471,15 @@ func (w *Worker) unreserve(ps *projectState) {
 }
 
 // syncSlot takes or frees uid's slot as its journal says. The binding is noted before the journal is read: a resume that binds the
-// run while its process is looked for, which can take seconds, makes this answer an old one, and the resume's slot stays.
-func (w *Worker) syncSlot(ps *projectState, uid string) {
+// run while its process is looked for, which can take seconds, makes this answer an old one, and the resume's slot stays. A
+// journal that cannot be read leaves the slot as it is.
+func (w *Worker) syncSlot(ps *projectState, uid string) error {
 	w.mu.Lock()
 	seen := ps.held[uid]
 	w.mu.Unlock()
 	j, err := w.store.Load(uid)
 	if err != nil {
-		return // the slot stays until the journal can be read
+		return err
 	}
 	occupies := w.life(j).occupiesSlot(j)
 	w.mu.Lock()
@@ -491,6 +492,23 @@ func (w *Worker) syncSlot(ps *projectState, uid string) {
 		ps.bindings++
 		ps.held[uid] = ps.bindings
 	}
+	return nil
+}
+
+// scan is Store.Scan for a worker at work: a run whose journal it moved to quarantine takes no slot and is waited for no more
+// (ADR-0006).
+func (w *Worker) scan() (journals []*Journal, quarantined []string, err error) {
+	journals, quarantined, err = w.store.Scan()
+	for _, uid := range quarantined {
+		w.opt.Log("run %s: its journal could not be read and was moved to quarantine", uid)
+		w.mu.Lock()
+		for _, ps := range w.projects {
+			delete(ps.held, uid)
+		}
+		w.mu.Unlock()
+		w.settleFlight(uid, false)
+	}
+	return journals, quarantined, err
 }
 
 func (w *Worker) holdsSlotOf(ps *projectState, uid string) bool {
@@ -514,7 +532,7 @@ func (w *Worker) gateClosed(jobUID, projectUID string) (runUID string, err error
 // slots first, then settle or continue each run. done holds the runs already continued, so a later pass after an
 // incomplete one never recovers a run twice. False means some journal could not be read and the caller tries again.
 func (w *Worker) recoverProject(ps *projectState, done map[string]bool) bool {
-	journals, quarantined, err := w.store.Scan()
+	journals, _, err := w.scan()
 	if err != nil {
 		if msg := err.Error(); msg != ps.loggedScanErr { // a scan that keeps failing is said once
 			ps.loggedScanErr = msg
@@ -523,18 +541,18 @@ func (w *Worker) recoverProject(ps *projectState, done map[string]bool) bool {
 	} else {
 		ps.loggedScanErr = ""
 	}
-	for _, uid := range quarantined {
-		w.opt.Log("run %s: its journal could not be read and was moved to quarantine", uid)
-	}
 	w.store.SeedGates(journals)
 	var mine []*Journal
 	for _, j := range journals {
 		if j.ProjectUID == ps.project.UID && j.Executor == w.opt.Config.Executor && !done[j.RunUID] {
+			if !j.settled() || j.held() {
+				if serr := w.syncSlot(ps, j.RunUID); serr != nil {
+					err = errors.Join(err, fmt.Errorf("run %s: %w", j.RunUID, serr)) // its slot is not known: the next pass takes the run up
+					continue
+				}
+			}
 			mine = append(mine, j)
 			done[j.RunUID] = true
-			if !j.settled() || j.held() {
-				w.syncSlot(ps, j.RunUID)
-			}
 		}
 	}
 	w.mu.Lock()

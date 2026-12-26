@@ -35,10 +35,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - When the disk is full while the worker sorts out an interrupted run after a restart, it tries again after a second and then ever less often, up to once a minute; before, the run kept its slot until the next restart.
 - A run the worker cannot get on with, for example because the disk is full, is tried again after a second and then ever less often, up to once a minute; before, it could be tried hundreds of times a second.
   - After a kata outage a run can take up to a minute to go on once the worker has reached kata again.
-- Resuming a held run while the worker is looking for its old process no longer lets the Project run one job more than its capacity, and the agent starts at once instead of up to a minute later.
-- A run you abandon just as its agent turns out not to start (a missing checkout, say) ends cancelled, not failed, and sends no failure notice.
+- Resuming a held run while the worker is looking for its old process no longer lets the Project run one job more than its capacity, and the agent starts once that look is over instead of up to a minute later.
+- A run you abandon just as its agent turns out not to start (a missing checkout, say), or while the worker stops it for that or for its time limit, ends cancelled, not failed, and sends no failure notice.
 - When sending a prompt to a waiting agent fails and you abandon the run at that moment, the hold names the send error; before, it said the worker had stopped.
-- `tern-kata worker stop` no longer waits without end for a run in a Project kata cannot find or does not answer for. The next start goes on with it.
+- `tern-kata worker stop` no longer waits without end for a run in a Project the worker has not been able to look up in kata since it started. The next start goes on with it.
+- A run whose journal is damaged while the worker runs gives its slot back, and a stop no longer waits for it.
+- When a prompt put in an agent's inbox cannot be confirmed, the hold takes the request back out of the inbox.
 
 ## [0.27.1] - 2026-12-26
 

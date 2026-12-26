@@ -855,6 +855,9 @@ func (w *Worker) hcFinish(j *Journal) error {
 		point = "step-concluded"
 	}
 	return w.record(j.RunUID, point, func(j *Journal, at time.Time) error {
+		if j.Cancel != nil && j.HC.StopReason != "" { // asked to stop since j was read, and the worker stopped the agent: not its own result
+			return j.concludeCancel(at)
+		}
 		j.Exit = &ExitRecord{Code: code, TimedOut: s.TimedOut, At: at}
 		if j.Workflow == nil {
 			return j.finish(o, at)

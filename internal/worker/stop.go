@@ -105,7 +105,8 @@ func (w *Worker) isStopping() bool {
 
 // flight is one Run's entry in the in-flight record: whether a goroutine drives it and whether its lifecycle says it
 // still owes a report or its settlement. An entry exists only while one of them holds. again is set when a drive was asked for
-// while one was under way: that one may be past its last look at the journal, so the Project loop is woken once it has ended.
+// while one was under way: that one may be past its last look at the journal, so it looks once more whether the Run owes,
+// and the Project loop is woken once it has ended.
 type flight struct{ driven, owes, again bool }
 
 // inFlightLocked counts the Runs in the in-flight record plus the slots reserved for Runs not yet bound to a uid. A
@@ -154,6 +155,13 @@ func (w *Worker) updateFlight(uid string, change func(*flight)) {
 // makes a Run owe, since only the start seed and a goroutine's end do that.
 func (w *Worker) settleFlight(uid string, owes bool) {
 	w.updateFlight(uid, func(f *flight) { f.owes = f.owes && owes })
+}
+
+func (w *Worker) inFlight(uid string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.flight[uid]
+	return ok
 }
 
 // handedOn is where recovery has handed uid on: a goroutine drives the Run, or it was settled already, so the Journal decides

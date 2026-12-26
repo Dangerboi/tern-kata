@@ -133,7 +133,7 @@ func (w *Worker) Status() Status {
 	}
 	w.mu.Unlock()
 	s.Paused = w.PausedJobs()
-	journals, quarantined, scanErr := w.store.Scan()
+	journals, quarantined, scanErr := w.scan()
 	if scanErr != nil {
 		s.JournalError = scanErr.Error()
 	}

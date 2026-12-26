@@ -372,6 +372,9 @@ func (j *Journal) timeOutWorkflow(at time.Time) error {
 	if err := j.needs("time out a workflow", PhaseAdmitted); err != nil {
 		return err
 	}
+	if j.Cancel != nil { // asked to stop before the step it would have started
+		return j.concludeCancel(at)
+	}
 	j.skipUnfinished(0)
 	reason := fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	o := &Outcome{Status: cronjob.RunFailed, At: at}
