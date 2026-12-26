@@ -68,7 +68,17 @@ func execTern(ctx context.Context, args []string) ([]byte, error) {
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	consolewindow.Hide(cmd)
+	cmd.Env = ternEnv(args, os.Environ())
 	return cmd.Output()
+}
+
+// ternEnv is the environment `tern args` runs with. `tern open` goes to the window that shows the block it runs in, whatever
+// --window says, so one that names another window must not know the Pane's block.
+func ternEnv(args, env []string) []string {
+	if len(args) == 0 || args[0] != "open" || !slices.Contains(args, "--window") {
+		return env
+	}
+	return slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, "TERN_PANE=") })
 }
 
 // ternSession is a session's blocks in its tabs, and those it has parked.

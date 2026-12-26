@@ -1167,17 +1167,17 @@ local function attachmentsInSidePanel(): boolean
 end
 tern.route.open(function(req, cx)
     -- The Pane has this window bring back an agent parked here (promptfile.unparkAsk): the only way it has to a window on another
-    -- machine. The agent comes into the tab shown, and the focus stays: the Pane then focuses or moves it, and so learns whether
-    -- it is back. The request is claimed whatever comes of it, or Tern would show its file.
-    local ask = promptfile.unparkAsk(req.path)
+    -- machine. The focus stays: the Pane then focuses or moves the agent, and so learns whether it is back. A request for an agent
+    -- this window does not know (Tern lists no command line for one on a Windows host's cmd.exe) is left to Tern, which shows the
+    -- file: its text says what to do.
+    local ask = if req.how == "preview" then promptfile.unparkAsk(req.path) else nil
     if ask ~= nil then
         for _, agent in cx.agents:list() do
-            if promptfile.key(commandOf(agent)) == ask then
-                local ok, err = cx.layout:unpark(agent.pane, {focus = false})
-                if not ok then tern.log.warn("cannot bring back a parked agent: " .. tostring(err)) end
-            end
+            local info = if promptfile.key(commandOf(agent)) == ask then cx.session:pane(agent.pane) else nil
+            -- One already in a tab is back: the person was faster.
+            if info ~= nil and (info.tab ~= nil or cx.layout:unpark(agent.pane, {focus = false})) then return {handled = true} end
         end
-        return {handled = true}
+        return nil
     end
     if not attachmentview.claims(req.path, req.how) or attachmentsInSidePanel() then return nil end
     return {path = req.path, how = "glimpse"}

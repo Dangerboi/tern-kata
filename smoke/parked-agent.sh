@@ -12,7 +12,6 @@ chmod +x "$standin"
 mkdir -p "$XDG_CONFIG_HOME/tern-kata"
 printf 'command = ["%s"]\n' "$standin" >"$XDG_CONFIG_HOME/tern-kata/agent.toml"
 agents="$XDG_STATE_HOME/tern-kata/agents.json"
-asked="$XDG_STATE_HOME/tern-kata/unpark-agent"
 
 agent_is() { [[ -s $agents ]] && jq -e ".agents | length == 1 and (.[0] | $1)" "$agents" >/dev/null; }
 parked_are() { [[ $(ctl state | jq '.park.cards | length') == "$1" ]]; }
@@ -26,8 +25,10 @@ wait_for focused_cwd_is "$tmp/workspace"
 pane=$(focused_id)
 (( pane >= 1 << 44 )) || die "remote Pane id $pane carries no host tag"
 # The host is a session daemon inside the window's process, on a socket in a folder of its own.
-host_sock=("${TMPDIR:-/tmp}/tern-loopback-$pid"-*/daemon.sock)
-[[ -S ${host_sock[0]} ]] || die "no socket of the loopback host: ${host_sock[*]}"
+# A try remote_loopback gave up on may have left an earlier one, so the last is taken.
+host_socks=("${TMPDIR:-/tmp}/tern-loopback-$pid"-*/daemon.sock)
+host_sock=${host_socks[-1]}
+[[ -S $host_sock ]] || die "no socket of the loopback host: ${host_socks[*]}"
 host_tern() { TERN_DAEMON_SOCKET="$host_sock" tern "$@"; }
 run_in_shell "TERN_DAEMON_SOCKET=$host_sock tern-kata"
 ctl plugins expect '"Plugin second body"'
@@ -61,7 +62,7 @@ park_agent() {
 
 # Enter in the Agent card goes to the parked agent.
 park_agent
-if host_tern unpark "$block" 2>"$tmp/unpark.err"; then die "Tern did not refuse the unpark, so nothing here tests the window's way"; fi
+if LC_ALL=C LANGUAGE=en host_tern unpark "$block" 2>"$tmp/unpark.err"; then die "Tern did not refuse the unpark, so nothing here tests the window's way"; fi
 grep -q 'no Tern window on this machine' "$tmp/unpark.err" || die "unpark: $(cat "$tmp/unpark.err")"
 ctl key w
 ctl key Enter

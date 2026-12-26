@@ -106,24 +106,30 @@ func UnparkArgs(block string, focus bool) []string {
 
 // unparkError is a refused unpark that the window's plugin did not do either (askWindowToUnpark).
 func unparkError(err error) error {
-	return fmt.Errorf("the agent is parked and could not be brought back (take it from the parked panes of its Tern window; if that window is on another machine, update tern-kata there): %w", err)
+	return fmt.Errorf("the agent is parked and could not be brought back (take it from the parked panes of its Tern window; if that window is on another machine, tern-kata may need an update there): %w", err)
 }
 
 const (
 	// unparkAskFolder is the folder in tern-kata's state folder of the files askWindowToUnpark opens. promptfile.luau has its name too.
 	unparkAskFolder = "unpark-agent"
-	unparkAskText   = "The kata Pane asked this Tern window to bring back a parked agent, but the tern-kata plugin here did not take the request.\n" +
-		"Update tern-kata on this window's machine, or take the agent from the parked panes yourself. You can close this file.\n"
+	unparkAskText   = "The kata Pane asked this Tern window to bring back a parked agent, but tern-kata could not do that here.\n" +
+		"Take the agent from this window's parked panes yourself. If tern-kata on this machine is older than the Pane's, update it.\n" +
+		"You can close this file.\n"
 	// windowActLimit bounds the wait for a remote window's layout to reach the session host after it has answered the open.
 	windowActLimit    = 2 * time.Second
 	windowActInterval = 100 * time.Millisecond
 )
 
+// unparkAskFile is the file that asks for the agent of promptFile, in a folder beside the prompt files' own.
+func unparkAskFile(promptFile string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(promptFile)), unparkAskFolder, filepath.Base(promptFile))
+}
+
 // askWindowToUnpark has the plugin of the window that shows the block bring it back. Tern hands `tern unpark` to windows on this
 // machine alone, but `tern open` to one attached from another machine as well, where window.luau's `tern.route.open` claims the file.
 // The file is named like the agent's prompt file, which tells the agent apart in a window that numbers panes in its own way. A
-// window that does not claim it shows the file, whose text says what to do. False when the agent has no prompt file to name. An
-// answered open does not say that the window did it: the caller's own act does.
+// window that does not claim it shows the file, whose text says what to do: the file goes with the prompt file (removePrompt). False
+// when the agent has no prompt file to name. An answered open does not say that the window did it: the caller's own act does.
 func (g *Gateway) askWindowToUnpark(ctx context.Context, block string, window []string) (asked bool, err error) {
 	file, err := g.agentsFile()
 	if err != nil {
@@ -137,15 +143,13 @@ func (g *Gateway) askWindowToUnpark(ctx context.Context, block string, window []
 	if i < 0 {
 		return false, nil
 	}
-	ask := filepath.Join(filepath.Dir(file), unparkAskFolder, filepath.Base(list[i].PromptFile))
+	ask := unparkAskFile(list[i].PromptFile)
 	if err := os.MkdirAll(filepath.Dir(ask), 0o700); err != nil {
 		return false, err
 	}
 	if err := os.WriteFile(ask, []byte(unparkAskText), 0o600); err != nil {
 		return false, err
 	}
-	// The open names the path only, and a window that shows the file has read it by the time the act has been given up.
-	defer time.AfterFunc(time.Minute, func() { _ = os.Remove(ask) })
 	return true, g.ternOpen(ctx, append([]string{"--preview", ask}, window...)...)
 }
 
@@ -513,6 +517,7 @@ func removePrompt(path string) {
 		_ = os.Remove(path + s.Suffix)
 	}
 	_ = os.Remove(path + AgentSessionSuffix)
+	_ = os.Remove(unparkAskFile(path))
 }
 
 // checkoutRefusal is the error of a start the Issue's checkout refused (a worktree.CheckoutError): the checkout cannot host a worktree,
@@ -932,7 +937,7 @@ var errStaysParked = errors.New("the agent stays parked")
 // for a block in the Pane's window only. The person may park the block or bring it back at any moment, so nothing listed earlier
 // decides what follows a refusal: the windows are asked where the block is then. A parked block is unparked only with takeOut; a
 // focus reaches another window, a move does not. parkedBy names the session that had parked a block `tern unpark` took out, which is
-// where the block sits since; a block the window's plugin took out sits in the tab shown there.
+// where the block sits since; a block the window's plugin took out sits in a tab in view.
 func (g *Gateway) showOrPlace(ctx context.Context, block string, act []string, takeOut bool) (parkedBy string, err error) {
 	run := func(args []string) error {
 		_, err := g.ternOutput(ctx, ternTimeout, args)
@@ -971,14 +976,19 @@ func (g *Gateway) showOrPlace(ctx context.Context, block string, act []string, t
 			return "", unparkError(errors.Join(unparkErr, askErr))
 		}
 		for deadline := time.Now().Add(windowActLimit); ; {
-			if run(act) == nil {
+			if err = run(act); err == nil {
 				return "", nil
 			}
 			if ctx.Err() != nil || !time.Now().Before(deadline) {
-				return "", unparkError(unparkErr)
+				break
 			}
 			time.Sleep(windowActInterval)
 		}
+		// Back in a tab, the agent is where the window put it, and what failed is the act.
+		if held, ok := g.windowOf(ctx, block); ok && !slices.Contains(held.parked, block) {
+			return "", err
+		}
+		return "", unparkError(unparkErr)
 	}
 	for _, s := range held.sessions {
 		if slices.Contains(s.parked, block) {
