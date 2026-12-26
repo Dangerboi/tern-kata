@@ -263,7 +263,7 @@ Abandoning such a run stops its omp agent when the worker runs it. The worker no
 
 ### Limits and cleanup
 
-A workflow run's time limit starts when its run is prepared, and a resume gets one fresh limit from the moment it is accepted, not from when a step starts. A step is never started once the limit has passed: the run is recorded failed "timed out" and its unstarted steps are skipped. Tokens are summed over every attempt of a run: retried steps and resumed attempts all count. A daily pass removes the folders of runs that were settled and fully reported more than 14 days ago; held runs, runs with a write still owed and runs in flight stay.
+A workflow run's time limit starts when its run is prepared, and a resume gets one fresh limit from the moment it is accepted, not from when a step starts. A step is never started once the limit has passed: the run is recorded failed "timed out" and its unstarted steps are skipped. Tokens are summed over every attempt of a run: retried steps and resumed attempts all count. A daily pass removes the folders of runs that were settled and fully reported more than 14 days ago; held runs, runs with a write still owed, runs in flight and runs whose own omp daemon still runs stay.
 
 ## Paused jobs
 

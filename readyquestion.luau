@@ -7,7 +7,8 @@
 -- gives it `tern.pane.list`, `tern.json` and the push.
 --
 -- The folders are read from the pane list at each look: a pane open before the plugin loaded counts, a closed pane's folder is
--- not asked about again, and nothing accumulates. The answer replaces the snapshot's `bindings`, `ready` and `agents` sections together.
+-- not asked about again, and nothing accumulates. The answer replaces the snapshot's `bindings` and `ready` sections and what it says of `agents`
+-- together (host.luau keeps the agents it has seen start beside them).
 -- When a read fails the last good lists stay, with status "stale"; an older binary (it exits 2 on a `snapshot` it does not know)
 -- says "outdated".
 
@@ -29,7 +30,7 @@ export type Env = {
     -- The panes of this host (`tern.pane.list`).
     panes: () -> { Pane },
     json: snapshot.Json,
-    -- Sets the snapshot's three sections together; nil takes them away. `host` is this host's id as the binary last told it (nil until
+    -- Sets the snapshot's three sections together; nil takes them away (of `agents`, what the binary said). `host` is this host's id as the binary last told it (nil until
     -- it has): it is never taken away, for the host stays the same host while no pane has a folder.
     set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?, host: string?) -> (),
     log: questions.Log,

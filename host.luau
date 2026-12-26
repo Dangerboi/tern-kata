@@ -84,6 +84,7 @@ push:hold()
 -- What the last look said of the host's agents, and the ones seen to start since this file loaded (startedagents.luau).
 local known_agents: { [string]: string }? = nil
 local started: startedagents.Started = {}
+local missing_agents: startedagents.Started = {}
 local function push_agents()
     push:section("agents", startedagents.with(started, known_agents))
 end
@@ -97,6 +98,12 @@ local function set_ready(bindings: any?, ready: any?, agents: any?, host: string
     if bindings ~= nil then set.bindings = bindings else table.insert(clear, "bindings") end
     if ready ~= nil then set.ready = ready else table.insert(clear, "ready") end
     known_agents = agents
+    local listed, panes = pcall(tern.pane.list)
+    if listed then
+        local ids: { number } = {}
+        for _, pane in panes do table.insert(ids, pane.pane) end
+        missing_agents = startedagents.prune(started, ids, missing_agents)
+    end
     local all = startedagents.with(started, agents)
     if all ~= nil then set.agents = all else table.insert(clear, "agents") end
     push:sections(set, clear)

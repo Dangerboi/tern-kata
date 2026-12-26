@@ -409,8 +409,9 @@ local markerOf = promptfile.starter
 
 local function starterOf(cx: WindowCx, tab: number): number?
     for _, info in cx.session:panes() do
-        if info.tab == tab and info.running then
-            local block = markerOf(info.running.line)
+        if info.tab == tab then
+            -- The host's push may name the pane's agent before Tern lists it as one.
+            local block = markerOf(info.running and info.running.line) or markerOf(promptfile.command(nil, info.pane, ownAgents()))
             if block then return block end
         end
     end
