@@ -4,6 +4,26 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Jobs and worker
+
+- The worker widget's card shows what each job with a daily or weekly spend limit has spent, with a meter for each limit.
+  - At the limit the meter is full and the line says "limit reached"; a sum that misses runs with no reported cost says it is partial.
+
+#### Tern window
+
+- **New kata Issue…** starts its Body with the text selected in the focused pane: a quote from an agent chat, a fenced block from a terminal.
+- The menu of picked diff lines in a git block or review has **New kata Issue…**, which starts the Body with the file and lines.
+- The plugin and its palette commands show kata's mark, and Settings › Keyboard says what each command does.
+
+### Fixed
+
+#### Agents
+
+- Focusing an agent you parked in Tern brings it back, in whichever window parked it, instead of failing with Tern's error.
+  - Opening a parked agent beside the Pane and sending it back work too, for one parked in the Pane's window.
+
 ## [0.27.1] - 2026-12-26
 
 ### Changed
