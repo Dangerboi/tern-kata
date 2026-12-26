@@ -4,6 +4,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-26
+
 ### Changed
 
 #### Requirements
@@ -48,7 +50,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The shared daemon no longer keeps a run's job secrets and `KATA_AUTHOR` after the run, and on Windows the end of a run no longer ends it.
   - Command steps that run omp are unchanged.
 - A report whose cause is fixed while the worker is sending reports is dropped on the next pass, not up to an hour later, so a cause that returns is reported again.
-- A worker secret may no longer alias a credential source named in kata's `config.toml`.
+- **Breaking:** a worker secret may no longer alias a credential source named in kata's `config.toml`. If the worker refuses a secret of yours for this, give the job a credential of its own: another `file` or `env` in `worker.toml`.
   - A `file` that is the `token_file` of `[auth]`, `[agentsview]`, `[mcp]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names (compared without case on Windows), is refused. So is `KATA_MCP_TOKEN_FILE`, as a file or as an `env`.
   - A local `[[daemon]]` profile's `home` is guarded like `KATA_HOME`: its files and the sources its own `config.toml` names.
   - A hard link to kata's `auth-token` or to such a file, and the target of an `auth-token` that is a link out of kata's home, are refused too.
@@ -2673,7 +2675,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Text written in `$EDITOR` is kept in a file, and its path is printed, when Tern cannot be reached after the editor closes.
 - `--as` and `--issue` refuse a value that is another flag, so `--as --issue x` no longer starts tern-kata as the actor `--issue`.
 
-[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.26.2...HEAD
+[0.26.2]: https://github.com/Dangerboi/tern-kata/compare/v0.26.1...v0.26.2
 [0.26.1]: https://github.com/Dangerboi/tern-kata/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/Dangerboi/tern-kata/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Dangerboi/tern-kata/compare/v0.24.0...v0.25.0
