@@ -1,0 +1,64 @@
+//go:build !windows
+
+package worker_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/worker"
+	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
+)
+
+// Windows moves a run's folder only once its files are closed, so there a run is quarantined after its agent has ended.
+
+func TestAQuarantinedRunKeepsItsSlotWhileItsAgentRunsAndAStopWaitsForIt(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "release")
+	h := newHarness(t, "--stub-wait-for", gate)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "slow", Prompt: "Do it.", Checkout: "repo", Timeout: 8 * 3600})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.startedRun(r, job)
+	h.within("the agent to be at work", func() bool {
+		j, err := worker.NewStore(h.dirs, worker.Hooks{}).Load(uid)
+		return err == nil && j.Launch != nil && j.Launch.SessionID != ""
+	})
+	h.damage(r, uid)
+	if n := h.slots(r); n != 1 {
+		t.Fatalf("%d slots in use while the agent runs, want 1", n)
+	}
+	if s := r.w.Status(); s.InFlight != 1 || !strings.Contains(s.String(), "Quarantined run "+uid+" keeps its slot until its process group ") {
+		t.Fatalf("in flight %d; status:\n%s", s.InFlight, s)
+	}
+	if resp := h.ask(worker.Request{Op: "stop"}); !resp.OK {
+		t.Fatalf("stop: %q", resp.Error)
+	}
+	select {
+	case <-r.ended:
+		t.Fatal("the idle stop ended the worker while the agent ran")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release(t, gate)
+	h.exits(r)
+}
+
+func TestWhatAQuarantinedRunsAgentLeavesBehindIsStoppedAndTheSlotFreed(t *testing.T) {
+	h, pidFile := leaverHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	r := h.start(worker.Hooks{AfterSave: func(point string, j *worker.Journal) error {
+		if point == "started" {
+			return os.WriteFile(filepath.Join(h.dirs.Runs(), j.RunUID, "run.json"), []byte("{damaged"), 0o600)
+		}
+		return nil
+	}})
+	h.admitting(r)
+	_ = h.ask(worker.Request{Op: "run", Job: job.UID})
+	pid := leftover(t, h, pidFile)
+	h.eventually("the slot to be free", func() bool { s := r.w.Status(); return len(s.Quarantined) == 1 && s.Projects[0].InUse == 0 })
+	if !processGone(pid) {
+		t.Fatal("the agent's descendant outlived the slot")
+	}
+}

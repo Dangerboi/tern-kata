@@ -380,6 +380,13 @@ type Store struct {
 	seen    map[string]struct{}
 	// wakers holds, per wake target, the runs that have bound it and still hold it (Journal.wakeTarget).
 	wakers map[string]map[string]struct{}
+	// last is what is known of the process of each run that is unfinished or held, as last saved: a quarantined run's journal no
+	// longer says it.
+	last map[string]*Journal
+	// moved is every run this store moved to quarantine: it stays quarantined should its folder be taken away.
+	moved sync.Map
+	// onQuarantine, when set, is called with each run a scan moved to quarantine, with no lock held.
+	onQuarantine func(uid string)
 	// killed is set once a test's AfterSave hook killed the worker: like a crash, nothing is saved after that point.
 	killed atomic.Bool
 }
@@ -397,8 +404,14 @@ func (s *Store) noteGateLocked(j *Journal) {
 		s.seen = map[string]struct{}{}
 		s.closing = map[string]map[string]struct{}{}
 		s.wakers = map[string]map[string]struct{}{}
+		s.last = map[string]*Journal{}
 	}
 	s.seen[j.RunUID] = struct{}{}
+	if j.settled() && !j.held() {
+		delete(s.last, j.RunUID)
+	} else {
+		s.last[j.RunUID] = j.processPart()
+	}
 	s.noteWakerLocked(j)
 	key := gateKey(j.ProjectUID, j.JobUID)
 	if j.closesGate() {
@@ -435,6 +448,35 @@ func (s *Store) noteWakerLocked(j *Journal) {
 		s.wakers[target] = map[string]struct{}{}
 	}
 	s.wakers[target][j.RunUID] = struct{}{}
+}
+
+// processPart is what says whether the run's process may be alive. The hc record, which its watch goes on changing, is copied.
+func (j *Journal) processPart() *Journal {
+	p := &Journal{RunUID: j.RunUID, Phase: j.Phase, Launch: j.Launch, Wake: j.Wake, Outcome: j.Outcome}
+	if j.HC != nil {
+		r := *j.HC
+		p.HC = &r
+	}
+	return p
+}
+
+// noteProcess changes what is known of the run's process ahead of a save that says the same: should the journal turn out damaged
+// then, this is all that is left of it.
+func (s *Store) noteProcess(uid string, change func(*Journal)) {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	if j := s.last[uid]; j != nil {
+		j = j.processPart() // whoever asked lastKnown still reads the old one
+		change(j)
+		s.last[uid] = j
+	}
+}
+
+// lastKnown is the process part of the run's journal as last saved, noted or first read, nil when the run was over or never read.
+func (s *Store) lastKnown(uid string) *Journal {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	return s.last[uid]
 }
 
 // TargetHolder names a run other than except that holds the wake target, empty when none does. It reads no file.
@@ -715,6 +757,9 @@ func (s *Store) Scan() (journals []*Journal, quarantined []string, err error) {
 		}
 		if moved {
 			quarantined = append(quarantined, e.Name())
+			if s.onQuarantine != nil {
+				s.onQuarantine(e.Name())
+			}
 		}
 	}
 	return journals, quarantined, errors.Join(failed...)
@@ -736,6 +781,7 @@ func (s *Store) quarantine(uid string) (moved bool, err error) {
 		return false, err
 	}
 	s.dropFromGates(uid)
+	s.moved.Store(uid, true)
 	return true, nil
 }
 
@@ -770,6 +816,9 @@ func (s *Store) Quarantine() []string {
 }
 
 func (s *Store) IsQuarantined(uid string) bool {
+	if _, ok := s.moved.Load(uid); ok {
+		return true
+	}
 	_, err := os.Stat(s.Quarantined(uid))
 	return err == nil
 }

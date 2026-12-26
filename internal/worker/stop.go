@@ -157,6 +157,30 @@ func (w *Worker) settleFlight(uid string, owes bool) {
 	w.updateFlight(uid, func(f *flight) { f.owes = f.owes && owes })
 }
 
+// endFlight ends uid's drive in the in-flight record, with owes as the journal said after it. wake is whether the Project loop
+// is due another look: a drive was asked for meanwhile (whoever asked had saved the journal first, so it is read again), or the
+// journal was quarantined.
+func (w *Worker) endFlight(uid string, owes bool) (wake bool) {
+	for again := true; again; {
+		w.updateFlight(uid, func(f *flight) {
+			if again = f.again; again {
+				f.again = false
+			} else {
+				*f = flight{owes: owes}
+			}
+		})
+		if again {
+			j, err := w.store.Load(uid)
+			owes, wake = err == nil && j.owes(), true
+		}
+	}
+	if w.store.IsQuarantined(uid) {
+		w.settleFlight(uid, false) // owes was read before the journal was moved, and the scan that moved it found the run driven
+		return true                // and so did the pass that scan woke: the slot is due another look
+	}
+	return wake
+}
+
 func (w *Worker) inFlight(uid string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()

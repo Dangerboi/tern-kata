@@ -45,27 +45,12 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 	w.flight[uid] = f
 	w.mu.Unlock()
 	w.runs.Go(func() {
-		woken := false
 		before, _ := w.store.Load(uid)
 		err := w.advance(w.ctx, ps, uid)
 		j, lerr := w.store.Load(uid)
 		w.pace(uid, err != nil, before, j)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
-		for again := true; again; {
-			w.updateFlight(uid, func(f *flight) {
-				if again = f.again; again {
-					f.again = false
-				} else {
-					*f = flight{owes: owes}
-				}
-			})
-			if again { // whoever asked saved the journal first
-				j, lerr = w.store.Load(uid)
-				owes = lerr == nil && j.owes()
-				woken = true
-			}
-		}
-		if woken {
+		if w.endFlight(uid, owes) {
 			w.kick(ps)
 		}
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
@@ -165,6 +150,7 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Ti
 			w.spawn(ps, j.RunUID)
 		}
 	}
+	w.syncLostSlots(ps, journals)
 	return next
 }
 
@@ -607,6 +593,7 @@ func (w *Worker) failAttempt(j *Journal, reason string) error {
 	if j.Workflow != nil {
 		point = "step-concluded"
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { j.Phase, j.Launch, j.HC = PhaseAdmitted, nil, nil })
 	return w.record(j.RunUID, point, func(j *Journal, at time.Time) error { return j.failToStart(o, at) })
 }
 
@@ -728,18 +715,21 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	result.CostUSD = w.attemptCost(j, sp.dir, result.CostUSD)
 	tail := maskSecrets(stderr.tailText(), values)
 	exit.Unrecorded = lossOf(stdout.file, stderr.file)
-	if _, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
+	exited, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
 		result.StderrTail = tail
 		return j.markExited(exit, &result)
-	}); err != nil {
-		return err
-	}
-	w.logUnrecorded(j, exit)
-	j, err = w.store.Load(j.RunUID)
+	})
 	if err != nil {
+		if errors.Is(err, ErrNoJournal) || errors.Is(err, errDamagedJournal) {
+			// conclude, which stops what the agent left behind, is never reached for this run
+			if last := w.store.lastKnown(j.RunUID); last != nil && last.Launch != nil && !w.proveGroup(last.Launch).Gone() {
+				_, _ = w.terminateGroup(ctx, last.Launch)
+			}
+		}
 		return err
 	}
-	return w.conclude(ctx, j)
+	w.logUnrecorded(exited, exit)
+	return w.conclude(ctx, exited)
 }
 
 // startError is a process that could not be started: nothing ran, so the failure is certain.
@@ -818,6 +808,7 @@ func (w *Worker) supervise(ctx context.Context, j *Journal, cmd *exec.Cmd, sessi
 	if session != nil {
 		launch.SessionDir, launch.SessionID = session.dir, session.resumeID
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markStarted(launch) })
 	if _, err := w.store.Update(j.RunUID, "started", func(j *Journal) error {
 		return j.markStarted(launch)
 	}); err != nil {

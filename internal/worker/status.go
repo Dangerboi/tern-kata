@@ -23,6 +23,8 @@ type Status struct {
 	Projects    []ProjectStatus
 	Runs        []RunStatus
 	Quarantined []string
+	// QuarantinedSlots are the quarantined runs that keep a slot, acknowledged ones included.
+	QuarantinedSlots []QuarantinedSlot
 	// Paused lists the adapter jobs this worker stopped admitting after repeated failed runs, until they are resumed.
 	Paused []PausedJob
 	// JournalError names the runs whose journals could not be read this time; the others are listed in Runs.
@@ -141,6 +143,7 @@ func (w *Worker) Status() Status {
 	slices.Sort(s.Quarantined)
 	s.Quarantined = slices.Compact(s.Quarantined)
 	s.Quarantined = slices.DeleteFunc(s.Quarantined, func(uid string) bool { _, seen := w.store.Acknowledged(uid); return seen })
+	s.QuarantinedSlots = w.quarantinedSlots()
 	slices.SortFunc(journals, func(a, b *Journal) int { return b.StartedAt.Compare(a.StartedAt) })
 	settled := 0
 	for _, j := range journals {
@@ -350,6 +353,9 @@ func (s Status) String() string {
 	}
 	for _, q := range s.Quarantined {
 		fmt.Fprintf(&b, "Quarantined run %s: its journal could not be read; run `tern-kata worker doctor`.\n", q)
+	}
+	for _, q := range s.QuarantinedSlots {
+		fmt.Fprintf(&b, "Quarantined run %s keeps its slot until %s.\n", q.UID, q.Until)
 	}
 	return b.String()
 }

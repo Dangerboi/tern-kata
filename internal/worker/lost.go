@@ -79,7 +79,7 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 		}
 	}
 	if lost.quarantined {
-		if err := w.store.Acknowledge(lost.uid, by, w.clock.Now()); err != nil {
+		if _, err := w.acknowledge(lost.uid, "", by); err != nil {
 			return RunTransition{}, err
 		}
 	}
@@ -90,6 +90,9 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 func (w *Worker) acknowledge(uid, project, by string) (RunTransition, error) {
 	if err := w.store.Acknowledge(uid, by, w.clock.Now()); err != nil {
 		return RunTransition{}, err
+	}
+	for _, ps := range w.projects {
+		w.kick(ps) // the acknowledgement may free the run's slot
 	}
 	return RunTransition{RunUID: uid, Project: project, State: "acknowledged"}, nil
 }
