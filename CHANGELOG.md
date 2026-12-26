@@ -25,7 +25,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - On Windows, a worker run that starts omp's shared daemon no longer ends it, and the other omp sessions using it, when the run ends.
-- A fresh worker whose first job listing failed drops the report of a cause that is already fixed as soon as a listing answers, not up to an hour later, so a cause that returns is reported again.
+- A report whose cause is fixed while the worker is sending reports is dropped on the next pass, not up to an hour later, so a cause that returns is reported again.
 - A worker secret may no longer alias a credential source named in kata's `config.toml`.
   - A `file` that is the `token_file` of `[auth]`, `[agentsview]`, `[mcp]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names (compared without case on Windows), is refused. So is `KATA_MCP_TOKEN_FILE`, as a file or as an `env`.
   - A local `[[daemon]]` profile's `home` is guarded like `KATA_HOME`: its files and the sources its own `config.toml` names.
