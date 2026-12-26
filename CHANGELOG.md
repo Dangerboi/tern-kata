@@ -51,6 +51,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A cancel asked in kata abandons such a run too; before, it was dropped without a word.
   - A journal damaged while no worker ran holds no job back, as before.
 - A job you fix before its `unsupported` report has reached kata is reported again when the same problem comes back within the hour; before, the worker took it for already reported.
+- On a federation spoke, Run now (`Shift+R`) and cancelling a running run (`Shift+A`) work when this machine's worker runs the job; before, kata refused both.
+- The inbox request of a held run whose agent cannot be checked names the process group or `hc` terminal that cannot be checked.
 
 ## [0.27.1] - 2026-12-26
 

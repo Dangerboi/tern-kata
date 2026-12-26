@@ -633,15 +633,8 @@ func init() {
 			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Op: model.JobArchived, Err: err}
 		})
 
-	writeCall(
-		(*Client).RequestJobRun,
-		func(cmd model.RequestJobRun, err error) model.Msg {
-			return model.JobRunAsked{JobName: cmd.JobName, Err: err}
-		})
-
-	writeCall(
-		(*Client).RequestRunCancel,
-		func(cmd model.RequestRunCancel, err error) model.Msg { return model.RunCancelAsked{Err: err} })
+	write((*Gateway).requestJobRun)
+	write((*Gateway).requestRunCancel)
 
 	writeCall(
 		(*Client).ReapRun,
