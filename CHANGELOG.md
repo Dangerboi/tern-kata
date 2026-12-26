@@ -44,7 +44,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Each omp agent the worker starts has an omp daemon of its own, so a run no longer starts or joins the one your other omp sessions share.
   - The shared daemon no longer keeps a run's job secrets and `KATA_AUTHOR` after the run, and on Windows the end of a run no longer ends it.
-  - The private daemon's folder is removed once it has exited.
   - Command steps that run omp are unchanged.
 - A report whose cause is fixed while the worker is sending reports is dropped on the next pass, not up to an hour later, so a cause that returns is reported again.
 - A worker secret may no longer alias a credential source named in kata's `config.toml`.

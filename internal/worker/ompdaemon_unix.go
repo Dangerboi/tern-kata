@@ -1,33 +1,30 @@
-//go:build !linux && !windows
+//go:build !windows
 
 package worker
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 
-	"github.com/Dangerboi/tern-kata/internal/filelock"
+	"golang.org/x/sys/unix"
 )
 
-// daemonGone is whether no omp daemon holds dir. omp's daemon holds a flock on daemon.lock for its whole life, which
-// this takes for a moment to find out. A folder without the file never had one.
-func daemonGone(dir string) (bool, error) {
-	f, err := os.Open(filepath.Join(dir, "daemon.lock"))
+// daemonLockHeld asks, without taking it, whether a process holds the lock omp's daemon keeps on path for its whole
+// life. A missing file was never locked.
+func daemonLockHeld(path string) (bool, error) {
+	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return true, err
 	}
 	defer f.Close()
-	switch err := filelock.TryLock(f); {
-	case errors.Is(err, filelock.ErrLocked):
-		return false, nil
-	case err != nil:
-		return false, err
+	lock := unix.Flock_t{Type: unix.F_RDLCK, Whence: io.SeekStart}
+	if err := unix.FcntlFlock(f.Fd(), daemonLockQuery, &lock); err != nil {
+		return true, &fs.PathError{Op: "query lock", Path: path, Err: err}
 	}
-	filelock.Unlock(f)
-	return true, nil
+	return lock.Type != unix.F_UNLCK, nil
 }

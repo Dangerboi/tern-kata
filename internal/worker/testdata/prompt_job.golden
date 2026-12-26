@@ -18,8 +18,7 @@ Review the open pull requests and report.
 
 You are acting as robot. This run's Issue is demo#ab12.
 
-- Comment only with findings a later reader needs. Pass the text through a quoted heredoc so the shell leaves backticks and `$` alone: `kata comment demo#ab12 --body-stdin <<'EOF'`, the finding, then `EOF` on its own line.
-- Keep live status, such as what remains, in `work.attention_msg`: `kata meta set demo#ab12 work.attention_msg "<what remains>"`.
+- Comment what you did and how you checked it: `kata comment demo#ab12 -m "<what you did and how you verified it>"`.
 - When the work is done and verified, close the Issue with evidence: `kata close demo#ab12 --done -m "<what was done and how it was verified>"` plus `--commit <sha>`, `--pr <url>`, `--test "<command>"` or `--reviewed <path>`. When nothing needed changing, use `kata close demo#ab12 --audit-no-change -m "<what you checked>" --evidence "no-change-audit:<what was checked>"`.
 - Do not close the Issue when the work is not done or not verified.
 - If the task failed or needs a person, say so plainly in your final message. Never pad or invent evidence.

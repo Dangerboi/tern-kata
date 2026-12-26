@@ -800,8 +800,8 @@ func (s *Store) Acknowledged(uid string) (by string, ok bool) {
 
 // Retain removes the folders of runs that are settled, fully reported and ended before cutoff (ADR-0006 "Retention").
 // A held run, one with an unsent write and one still in flight stay, and so does a journal it cannot read (startup
-// recovery owns quarantine). The removed runs' mutexes are retired with them. Every settled run, expired or not, loses
-// the folders of omp daemons that are gone, and a run with a daemon that still runs stays.
+// recovery owns quarantine). So does a run whose omp daemon still holds its lock, or may: removing its folder would take
+// the daemon's socket and token from under it. The removed runs' mutexes are retired with them.
 func (s *Store) Retain(cutoff time.Time) (removed []string, err error) {
 	entries, err := s.readRuns()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -814,20 +814,17 @@ func (s *Store) Retain(cutoff time.Time) (removed []string, err error) {
 		if !e.IsDir() {
 			continue
 		}
-		if j, lerr := s.Load(e.Name()); lerr != nil || !j.settled() {
+		if j, lerr := s.Load(e.Name()); lerr != nil || !expired(j, cutoff) {
 			continue
 		}
 		l := s.lock(e.Name())
 		l.Lock()
 		// Read again under the run's lock: what was settled a moment ago is what is removed.
-		if current, lerr := s.Load(e.Name()); lerr == nil && current.settled() {
-			live, derr := dropRunDaemonDirs(s.RunDir(e.Name()))
-			err = errors.Join(err, derr)
-			if live || !expired(current, cutoff) {
-				l.Unlock()
-				continue
-			}
-			if rerr := os.RemoveAll(s.RunDir(e.Name())); rerr != nil {
+		if current, lerr := s.Load(e.Name()); lerr == nil && expired(current, cutoff) {
+			// Asked right before removing, so a daemon is not missed for being asked about early.
+			if held, herr := ompDaemonHeld(s.RunDir(e.Name())); held {
+				err = errors.Join(err, herr)
+			} else if rerr := os.RemoveAll(s.RunDir(e.Name())); rerr != nil {
 				err = errors.Join(err, rerr)
 			} else {
 				s.locks.retire(e.Name())

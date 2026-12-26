@@ -985,10 +985,10 @@ func TestAnHCAgentGetsAnOmpDaemonOfItsOwn(t *testing.T) {
 	}
 	env := hch.envOf(term)
 	ownDaemon(t, h, uid, env["OMP_DAEMON_DIR"])
-	if tcp, ok := env["OMP_DAEMON_TCP"]; !ok || tcp != "" {
-		t.Errorf("OMP_DAEMON_TCP = %q (set %t), want it emptied", tcp, ok)
+	if tcp, ok := env["OMP_DAEMON_TCP"]; tcp != " " {
+		t.Errorf("OMP_DAEMON_TCP = %q (set %t), want it blank, which omp's .env files do not fill", tcp, ok)
 	}
-	if grace, ok := env["OMP_DAEMON_IDLE_GRACE_MS"]; !ok || grace != "" {
-		t.Errorf("OMP_DAEMON_IDLE_GRACE_MS = %q (set %t), want it emptied", grace, ok)
+	if grace, ok := env["OMP_DAEMON_IDLE_GRACE_MS"]; grace != " " {
+		t.Errorf("OMP_DAEMON_IDLE_GRACE_MS = %q (set %t), want it blank, which omp's .env files do not fill", grace, ok)
 	}
 }

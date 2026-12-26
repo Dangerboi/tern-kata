@@ -75,6 +75,22 @@ func TestThePromptOfAJobRunIsStable(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "testdata/prompt_existing_issue.golden", got)
+	got, err = BuildPrompt(PromptInput{
+		Actor: "robot", IssueRef: "demo#ab12", IssueTitle: "PR review — 2026-11-03T09:00:00Z", IssueBody: "Look at every open pull request.",
+		JobName: "review", RunUID: "01M5J9AAAAAAAAAAAAAAAAAAAA", Occurrence: "2026-11-03T09:00:00Z", Task: "Review the open pull requests and report.\n", Guide: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "testdata/prompt_job_guide.golden", got)
+	got, err = BuildPrompt(PromptInput{
+		Actor: "robot", IssueRef: "demo#cd34", IssueTitle: "Weekly report", ExistingIssue: true, Guide: true,
+		JobName: "report", RunUID: "01M5J9BBBBBBBBBBBBBBBBBBBB", Occurrence: "manual:01M5J9BBBBBBBBBBBBBBBBBBBB", Task: "Write the report.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "testdata/prompt_existing_issue_guide.golden", got)
 }
 
 func TestAnIssueTitleStaysOnOneLineOfThePrompt(t *testing.T) {

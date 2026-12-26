@@ -190,8 +190,7 @@ func refused(err error) bool {
 }
 
 // MinKataVersion is the oldest kata daemon the Pane and the Worker accept: they use kata v0.25's skipped Runs, agent sessions
-// on Runs, job pauses, run and cancel requests and typed job inputs, and follow the agent guide of kata v0.24, without
-// asking the daemon's age.
+// on Runs, job pauses, run and cancel requests and typed job inputs without asking the daemon's age.
 const MinKataVersion = "v0.25.0"
 
 type KataTooOldError struct{ Version string }
