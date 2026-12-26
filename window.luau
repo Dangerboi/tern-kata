@@ -717,6 +717,8 @@ end
 tern.command({
     id = "issue-actions",
     title = "Issue actions…",
+    description = "Pick a ready Issue of the focused folder's Project, or type a reference, and open its actions menu.",
+    icon = "kata",
     run = function(cx)
         syncFocus(cx)
         local state, view = controller:read()
@@ -761,6 +763,8 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
     tern.command({
         id = "toggle-" .. def.id,
         title = title,
+        description = on,
+        icon = "kata",
         run = function(cx)
             if refuse ~= nil and not controller:enabled(def.id) then
                 local why = refuse(cx)
@@ -796,6 +800,8 @@ end
 tern.command({
     id = "new-kata-issue",
     title = "New kata Issue…",
+    description = "Create an Issue in the focused folder's Project.",
+    icon = "kata",
     keys = {"ctrl+shift+f8"},
     run = function(cx) openCreate(cx) end,
 })
@@ -847,6 +853,8 @@ end)
 tern.command({
     id = "show-held-runs",
     title = "Show held runs",
+    description = "List the worker's runs that wait for you to resume or abandon them.",
+    icon = "kata",
     run = function(cx)
         openKata(cx, "show-held-runs", "")
     end,
@@ -855,6 +863,8 @@ tern.command({
 tern.command({
     id = GO_WAITING_ID,
     title = "Go to waiting agent",
+    description = "Focus the agent that waits for you; a parked one is brought back first.",
+    icon = "kata",
     keys = {"shift+f9"},
     run = function(cx)
         local pane = waitingPanes(cx)[1]
@@ -1108,6 +1118,8 @@ end)
 tern.command({
     id = "update-checks",
     title = "Toggle update checks",
+    description = "Turn the look for a newer tern-kata release on or off.",
+    icon = "kata",
     run = function(cx)
         withPluginDir(function()
             local off, text = releases.toggle(currentCheck())
@@ -1130,6 +1142,8 @@ end)
 tern.command({
     id = "attachments-side-panel",
     title = "Toggle Attachments panel",
+    description = "Open Attachments in the side panel, or as a floating preview.",
+    icon = "kata",
     run = function(cx)
         local nowSide, text = attachmentview.toggle(attachmentsInSidePanel())
         tern.kv.set(KV_ATTACHMENTS_SIDE, if nowSide then true else nil)
@@ -1140,6 +1154,8 @@ tern.command({
 tern.command({
     id = "open",
     title = "Open tern-kata",
+    description = "Open a kata Pane on the focused folder's Project.",
+    icon = "kata",
     keys = {"f9"},
     run = function(cx) openKata(cx, nil, "", openInTab()) end,
 })
@@ -1147,6 +1163,8 @@ tern.command({
 tern.command({
     id = "open-in-tab",
     title = "Toggle tern-kata in a tab",
+    description = "Open tern-kata in a new tab, or in a split beside the focused Pane.",
+    icon = "kata",
     run = function(cx)
         local inTab = not openInTab()
         tern.kv.set(KV_OPEN_IN_TAB, if inTab then true else nil)
@@ -1159,6 +1177,8 @@ tern.command({
 tern.command({
     id = "wrap-up-agents",
     title = "Wrap up all agents",
+    description = "Ask every running agent to commit what it has and comment its status.",
+    icon = "kata",
     run = function(cx)
         openKata(cx, "wrap-up-sweep", "")
     end,
@@ -1177,6 +1197,8 @@ for _, choice in installChoices do choice.detail = choice.command end
 tern.command({
     id = "install",
     title = "Install tern-kata",
+    description = "Run the install script in a new Pane on the session host.",
+    icon = "kata",
     run = function(cx)
         cx:pick({
             items = installChoices,
@@ -1250,6 +1272,8 @@ end
 tern.command({
     id = "update",
     title = "Update tern-kata",
+    description = "Update tern-kata on the session host, then this machine's plugin.",
+    icon = "kata",
     run = function(cx)
         local remote = cx.hosts:current().kind == "remote"
         tern.fetch(versionTextUrl(), {timeout_ms = 15000}, function(result, cx2)
