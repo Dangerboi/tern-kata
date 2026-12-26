@@ -42,6 +42,8 @@ type fakeHC struct {
 	notSent           bool  // Send refuses everything with hc.ErrNotSent
 	sendErr           error // Send fails with this after typing the text (a reply that was lost)
 	sends             []sentText
+	onSend            func() // called while Send types the text
+	onRemove          func() // called while Remove removes a terminal
 }
 
 // sentText is one text Send typed into a terminal.
@@ -154,6 +156,9 @@ func (f *fakeHC) Remove(_ context.Context, address string) error {
 	}
 	delete(f.terms, address)
 	f.removed = append(f.removed, address)
+	if f.onRemove != nil {
+		f.onRemove()
+	}
 	return nil
 }
 
@@ -169,6 +174,9 @@ func (f *fakeHC) Send(_ context.Context, address, text, ifStatus string) (uint64
 		return 0, hc.ErrNotSent
 	}
 	f.sends = append(f.sends, sentText{address, text, ifStatus})
+	if f.onSend != nil {
+		f.onSend()
+	}
 	if f.sendErr != nil {
 		return 0, f.sendErr
 	}
@@ -515,6 +523,50 @@ func TestHCAHeldRunIsResumedAsAFreshTerminalOnceTheOldOneEnded(t *testing.T) {
 	h.settledAs(uid, "succeeded", "chose schema B")
 	if _, runs := h.hc.count(); runs != 2 {
 		t.Errorf("hc run was called %d times, want 2", runs)
+	}
+}
+
+// The agent writes its result while it is being stopped at its time limit, which holds a run nobody abandoned.
+func TestHCACancelWhileTheAgentIsStoppedAtItsTimeLimitEndsTheRunCancelled(t *testing.T) {
+	h := newHCHarness(t)
+	r, uid, addr := h.launched(60)
+	h.eventually("the terminal to be adopted", func() bool { return h.runState(uid).Terminal == addr })
+	h.reported(addr)
+	h.clock.Advance(61 * time.Second)
+	h.eventually("the agent to be interrupted", func() bool { return h.hc.interruptCount() > 0 })
+	if _, err := r.w.Abandon(context.Background(), uid, "ann"); err != nil {
+		t.Fatalf("the cancel was not accepted: %v", err)
+	}
+	h.report(uid, 1, "succeeded", "just made it")
+	h.hc.edit(addr, func(t *hc.Terminal) { t.State, t.Reason = "finished", "exited" })
+	if run := h.settled(uid); run.Status != "cancelled" || !strings.HasPrefix(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
+	}
+}
+
+func TestHCACancelWhileANeverStartedAgentIsRemovedEndsTheRunCancelled(t *testing.T) {
+	h := newHCHarness(t)
+	r, uid, _ := h.launched(0)
+	var asked bool
+	abandoned := make(chan error, 1)
+	h.hc.set(func(f *fakeHC) {
+		f.finishOnInterrupt = true
+		f.onRemove = func() {
+			asked = true
+			_, err := r.w.Abandon(context.Background(), uid, "ann")
+			abandoned <- err
+		}
+	})
+	h.clock.Advance(2*time.Minute + time.Second)
+	run := h.settled(uid)
+	if !asked {
+		t.Fatal("the terminal was never removed")
+	}
+	if err := <-abandoned; err != nil {
+		t.Fatalf("the cancel was not accepted: %v", err)
+	}
+	if run.Status != "cancelled" || !strings.HasPrefix(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
 	}
 }
 

@@ -2,6 +2,9 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -17,7 +20,7 @@ func TestRecoveryLeavesARunThisWorkerAlreadyDrives(t *testing.T) {
 		if _, err := w.store.Update(j.RunUID, string(phase), func(j *Journal) error { j.Phase = phase; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		w.recoverProject(&projectState{held: map[string]string{}}, map[string]bool{})
+		w.recoverProject(&projectState{held: map[string]uint64{}}, map[string]bool{})
 		w.runs.Wait()
 		if got, err := w.store.Load(j.RunUID); err != nil || got.Phase != phase {
 			t.Errorf("%s: %+v (%v), want the journal left as it was", phase, got, err)
@@ -50,4 +53,81 @@ func TestAFailedDriveWaitsTwiceAsLongEachTimeUpToAMinute(t *testing.T) {
 	w.pace("run", true, admitted, admitted)
 	w.pace("run", false, admitted, finished)
 	waits("a drive that did not fail", 0)
+}
+
+// A resume accepted while the drive that held the run is ending asks for a drive that finds the run still driven. The ending
+// drive has read the journal for the last time, so the Project loop must be woken once more after it.
+func TestADriveAskedForWhileOneEndsWakesTheProjectLoopAfterIt(t *testing.T) {
+	for _, asked := range []bool{false, true} {
+		ps := &projectState{held: map[string]uint64{}, kick: make(chan struct{}, 2)}
+		var w *Worker
+		var resumed atomic.Bool
+		w, j := newSessionTestWorker(t, Hooks{GroupProof: func(l *LaunchRecord) (GroupProof, bool) {
+			if asked && resumed.CompareAndSwap(false, true) { // as Resume does: the journal first, then the drive
+				if _, err := w.store.Update("run", "resume-accepted", func(j *Journal) error { j.Phase, j.Outcome = PhaseResuming, nil; return nil }); err != nil {
+					t.Error(err)
+				}
+				w.spawn(ps, "run")
+			}
+			return GroupProof{State: GroupPresent}, true
+		}})
+		w.ctx, w.opt.Log, w.opt.Hooks = context.Background(), t.Logf, w.store.hooks
+		w.flight, w.retries = map[string]flight{}, map[string]retryWait{}
+		if _, err := w.store.Update(j.RunUID, "held", func(j *Journal) error {
+			j.Phase, j.Launch, j.Outcome = PhaseSettled, &LaunchRecord{PGID: 1}, &Outcome{Hold: HoldInterrupted}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		w.spawn(ps, j.RunUID)
+		w.runs.Wait()
+		want := 1
+		if asked {
+			want = 2
+		}
+		if f := w.flight[j.RunUID]; len(ps.kick) != want || f != (flight{owes: asked}) {
+			t.Errorf("asked %v: the loop was woken %d times, want %d; flight %+v, want it owing only when resumed", asked, len(ps.kick), want, f)
+		}
+	}
+}
+
+// A journal recovery has just scanned cannot be read when its slot is worked out. The Project must not admit before that slot is
+// known, and the next pass takes the run up.
+func TestRecoveryIsIncompleteUntilEveryHeldRunsSlotIsKnown(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	w.ctx, w.opt.Log, w.flight = context.Background(), t.Logf, map[string]flight{}
+	path, aside := w.store.path("run"), w.store.path("run")+".aside"
+	hide := true
+	w.opt.Hooks.GroupProof = func(*LaunchRecord) (GroupProof, bool) {
+		if hide { // the first run's process is looked for after the scan and before the second run's journal is read again
+			hide = false
+			if err := errors.Join(os.Rename(path, aside), os.Mkdir(path, 0o700)); err != nil {
+				t.Error(err)
+			}
+		}
+		return GroupProof{State: GroupPresent}, true
+	}
+	first := *j
+	first.RunUID = "a-run"
+	if err := w.store.Create(&first, "admitted"); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []string{"a-run", "run"} {
+		if _, err := w.store.Update(uid, "held", func(j *Journal) error {
+			j.Phase, j.Launch, j.Outcome = PhaseSettled, &LaunchRecord{PGID: 1}, &Outcome{Hold: HoldInterrupted}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ps, done := &projectState{held: map[string]uint64{}}, map[string]bool{}
+	if w.recoverProject(ps, done) || ps.recovered || len(ps.held) != 1 {
+		t.Fatalf("recovered %v with slots %v, want it incomplete with the first run's slot", ps.recovered, ps.held)
+	}
+	if err := errors.Join(os.Remove(path), os.Rename(aside, path)); err != nil {
+		t.Fatal(err)
+	}
+	if !w.recoverProject(ps, done) || !ps.recovered || len(ps.held) != 2 {
+		t.Fatalf("recovered %v with slots %v, want both runs' slots", ps.recovered, ps.held)
+	}
 }

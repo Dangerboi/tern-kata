@@ -29,6 +29,29 @@ func (w *Worker) sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// waitUnresolved waits before the Project is looked up in kata again; false means the worker ends. An idle stop does not wait
+// for the runs an earlier worker left in a Project kata cannot answer for: the next start finds them as they are.
+func (w *Worker) waitUnresolved(ctx context.Context, ps *projectState, wait time.Duration) bool {
+	again := w.clock.After(wait)
+	for {
+		if w.isStopping() {
+			journals, _, _ := w.store.Scan() // an unreadable journal delays the stop until the Project is looked up again
+			for _, j := range journals {
+				if j.ProjectName == ps.cfg.Name && j.Executor == w.opt.Config.Executor {
+					w.settleFlight(j.RunUID, false)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ps.kick: // a stop was asked
+		case <-again:
+			return true
+		}
+	}
+}
+
 // serveProject is one Project's loop: resolve it, take or renew its lease, follow its events, refresh its jobs and
 // recover its journals (ADR-0003, ADR-0004). It wakes at least every minute and recomputes what is due, so a sleeping
 // laptop or a changed clock is noticed.
@@ -97,7 +120,7 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 					wait = jitter(2*time.Minute+30*time.Second, 5*time.Minute)
 				}
 				retry = min(retry*2, 5*time.Minute)
-				if !w.sleep(ctx, wait) {
+				if !w.waitUnresolved(ctx, ps, wait) {
 					return
 				}
 				continue
@@ -432,7 +455,12 @@ func (w *Worker) bind(ps *projectState, j *Journal) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ps.pending = max(ps.pending-1, 0)
-	ps.setSlot(j, occupies)
+	if occupies {
+		ps.bindings++
+		ps.held[j.RunUID] = ps.bindings
+	} else {
+		delete(ps.held, j.RunUID)
+	}
 }
 
 func (w *Worker) unreserve(ps *projectState) {
@@ -442,20 +470,29 @@ func (w *Worker) unreserve(ps *projectState) {
 	w.finishDrain()
 }
 
-func (w *Worker) syncSlot(ps *projectState, j *Journal) {
+// syncSlot takes or frees uid's slot as its journal says. The binding is noted before the journal is read: a resume that binds the
+// run while its process is looked for, which can take seconds, makes this answer an old one, and the resume's slot stays. A
+// journal that cannot be read leaves the slot as it is.
+func (w *Worker) syncSlot(ps *projectState, uid string) error {
+	w.mu.Lock()
+	seen := ps.held[uid]
+	w.mu.Unlock()
+	j, err := w.store.Load(uid)
+	if err != nil {
+		return err
+	}
 	occupies := w.life(j).occupiesSlot(j)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ps.setSlot(j, occupies)
-}
-
-// setSlot is the slot map's only writer; the caller holds Worker.mu and passes lifecycle.occupiesSlot's answer.
-func (ps *projectState) setSlot(j *Journal, occupies bool) {
-	if occupies {
-		ps.held[j.RunUID] = j.JobUID
-	} else {
-		delete(ps.held, j.RunUID)
+	switch {
+	case ps.held[uid] != seen:
+	case !occupies:
+		delete(ps.held, uid)
+	case seen == 0:
+		ps.bindings++
+		ps.held[uid] = ps.bindings
 	}
+	return nil
 }
 
 func (w *Worker) holdsSlotOf(ps *projectState, uid string) bool {
@@ -495,9 +532,14 @@ func (w *Worker) recoverProject(ps *projectState, done map[string]bool) bool {
 	var mine []*Journal
 	for _, j := range journals {
 		if j.ProjectUID == ps.project.UID && j.Executor == w.opt.Config.Executor && !done[j.RunUID] {
+			if !j.settled() || j.held() {
+				if serr := w.syncSlot(ps, j.RunUID); serr != nil {
+					err = errors.Join(err, fmt.Errorf("run %s: %w", j.RunUID, serr)) // its slot is not known: the next pass takes the run up
+					continue
+				}
+			}
 			mine = append(mine, j)
 			done[j.RunUID] = true
-			w.syncSlot(ps, j)
 		}
 	}
 	w.mu.Lock()

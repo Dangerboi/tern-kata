@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,6 +244,27 @@ func TestWakeHCAnUncertainSendHoldsTheRunAndIsNeverRepeated(t *testing.T) {
 	}
 	h.cancelledBy(uid, "ann")
 	h.untouched(addr)
+}
+
+func TestWakeHCACancelDuringAnUncertainSendLeavesTheSendErrorInTheHold(t *testing.T) {
+	h := newHCHarness(t)
+	h.agentTerminal("bob", "idle")
+	job := h.wakeJob("nightly", "bob", "agent", h.kata.Issue(t, h.proj, "Standing review"), 0)
+	var r *running
+	var abandoned error
+	h.hc.set(func(f *fakeHC) {
+		f.sendErr = fmt.Errorf("hc send: timed out")
+		f.onSend = func() { _, abandoned = r.w.Abandon(context.Background(), r.w.Status().Runs[0].UID, "ann") }
+	})
+	r = h.startHC(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.wakeRun(job))
+	if abandoned != nil {
+		t.Fatalf("the cancel was not accepted: %v", abandoned)
+	}
+	if run.Status != "unknown" || !strings.HasPrefix(run.Summary, "reason: wake_uncertain\n") || !strings.Contains(run.Summary, "hc send: timed out") {
+		t.Fatalf("the run is %q: %q; want it held with the send error", run.Status, run.Summary)
+	}
 }
 
 // cancelledBy waits for kata to hold the run as cancelled by an abandon.
@@ -644,6 +666,39 @@ func TestWakeOMPAnUnconfirmedWriteHoldsTheRunAndIsNeverRepeated(t *testing.T) {
 		t.Fatal(resp.Error)
 	}
 	a.cancelledBy(uid, "ann")
+}
+
+// The write landed, but neither its reply nor the read-back says so: the request must not stay and keep the agent's inbox busy.
+func TestWakeOMPAnUnconfirmedRequestIsTakenOutOfTheInboxWhenTheRunIsHeld(t *testing.T) {
+	a := newOMPAgent(t)
+	var sending, landed, readBack atomic.Bool
+	a.kata.Intercept(func(req *http.Request) bool {
+		return req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/metadata") && sending.Load() && !landed.Load()
+	}, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+		next.ServeHTTP(httptestDiscard{}, req)
+		landed.Store(true)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+	a.kata.Intercept(func(req *http.Request) bool {
+		return isIssueRead(req) && landed.Load() && !readBack.Swap(true)
+	}, func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+		http.Error(w, "no", http.StatusBadRequest)
+	})
+	r := a.start(worker.Hooks{AfterSave: func(point string, _ *worker.Journal) error {
+		if point == "wake-sending" {
+			sending.Store(true)
+		}
+		return nil
+	}})
+	a.admitting(r)
+	uid := a.wakeRun(a.job("nightly", 0))
+	a.settledAs(uid, "unknown", "reason: wake_uncertain")
+	if !readBack.Load() {
+		t.Fatal("the write was not read back")
+	}
+	if _, _, ok := a.inbox(); ok {
+		t.Fatal("the request is still in the agent's inbox")
+	}
 }
 
 func TestWakeOMPAWriteThatFailedAfterLandingCountsAsDelivered(t *testing.T) {

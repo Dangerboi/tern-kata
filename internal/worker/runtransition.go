@@ -29,6 +29,7 @@ import (
 //	markLaunchingHC              from admitted
 //	markHCStarted                from launching
 //	abortHCLaunch                from launching
+//	failToStart                  from admitted, launching or started
 //	settle                       from finished
 //	acceptResume                 from a settled hold that may resume (mayResume)
 //	abandon                      from a settled hold that may be abandoned (mayAbandon)
@@ -210,6 +211,22 @@ func (j *Journal) requestCancel(by string, at time.Time) error {
 	return nil
 }
 
+// failToStart ends an attempt that certainly never ran with o: the run, or its active workflow step. A Run asked to stop
+// meanwhile ends cancelled, as when the request is seen before the attempt begins.
+func (j *Journal) failToStart(o *Outcome, at time.Time) error {
+	if err := j.needs("fail to start", inFlight...); err != nil {
+		return err
+	}
+	switch {
+	case j.Cancel != nil:
+		j.Phase = PhaseAdmitted
+		return j.concludeCancel(at)
+	case j.Workflow != nil:
+		return j.concludeStep(o, at)
+	}
+	return j.finish(o, at)
+}
+
 func (j *Journal) concludeCancel(at time.Time) error {
 	if err := j.needs("conclude a cancel", PhaseAdmitted, PhaseStarted); err != nil {
 		return err
@@ -350,10 +367,13 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 }
 
 // timeOutWorkflow ends a Run whose expiry passed before its next step started: every step that never ran is skipped
-// and the Run fails as timed out, with no process started.
+// and the Run fails as timed out, with no process started. A Run asked to stop meanwhile ends cancelled instead.
 func (j *Journal) timeOutWorkflow(at time.Time) error {
 	if err := j.needs("time out a workflow", PhaseAdmitted); err != nil {
 		return err
+	}
+	if j.Cancel != nil { // asked to stop before the step it would have started
+		return j.concludeCancel(at)
 	}
 	j.skipUnfinished(0)
 	reason := fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
