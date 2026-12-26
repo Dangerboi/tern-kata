@@ -450,7 +450,7 @@ A held wake run gives up its slot once its hold is reported to kata, since the w
 
 A run's processes are a Job Object instead of a process group.
 
-- The agent or command starts suspended, joins its own job, and only then runs, so everything it starts belongs to the run. The worker proves the run's processes gone by the job's process count.
+- The agent or command starts suspended, joins its own job, and only then runs, so everything it starts belongs to the run, except a process that explicitly breaks away from the job (`CREATE_BREAKAWAY_FROM_JOB`), as omp does to start the daemon all your sessions share. The worker proves the run's processes gone by the job's process count, which does not include one that broke away.
 - The job ends its processes when the worker's handle to it closes, so a worker that dies takes its running agent with it (on Linux the parent-death signal does the same), and the next start finds that run `interrupted`.
 - Windows has no SIGTERM for these processes: a timeout, a `Shift+A` or a worker stop ends the job at once rather than after a 10-second grace.
 - Command steps still run through `sh -c`, so `sh` must be on the worker's `PATH`. Install [Git for Windows](https://gitforwindows.org/); it has one in `C:\Program Files\Git\bin`.

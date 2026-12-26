@@ -14,9 +14,14 @@ import (
 )
 
 // On Windows a run's processes are one Job Object (ADR-0006). The command starts suspended, joins a job named after its
-// pid and creation time, and only then runs, so everything it starts is in the job. The job kills its processes when the
-// worker's handle closes, as the parent-death signal does on Linux: a worker that dies leaves no agent running, and the
-// job's name goes with the last handle. While the worker holds the handle, the job's process count is the proof.
+// pid and creation time, and only then runs, so everything it starts is in the job, except a process started with
+// CREATE_BREAKAWAY_FROM_JOB. The job kills its processes when the worker's handle closes, as the parent-death signal does
+// on Linux: a worker that dies leaves no agent running, and the job's name goes with the last handle. While the worker
+// holds the handle, the job's process count is the proof.
+//
+// Breakaway is allowed because omp runs one daemon per user, shared by all its sessions: a run that starts it must not
+// take it down when the run ends. The proof therefore says nothing about a process that explicitly broke away, or about
+// what that process starts.
 
 const (
 	jobObjectQuery     = 0x0004 // JOB_OBJECT_QUERY
@@ -72,7 +77,7 @@ func join(pid int) (*LaunchRecord, error) {
 		return nil, err
 	}
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		windows.CloseHandle(job)
 		return nil, err
