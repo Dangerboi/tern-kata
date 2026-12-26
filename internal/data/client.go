@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -191,9 +192,13 @@ func plainOverSocket(_ context.Context, req *http.Request) error {
 	return nil
 }
 
+// moreChildrenCommand matches the CLI command kata ends a long list of open children with; the Pane keeps the count.
+var moreChildrenCommand = regexp.MustCompile(`(?m)^(  \.\.\. \(\d+ more), see .*\)$`)
+
 // daemonError is the text the Pane shows for any daemon failure: kata's message, then its recovery hint on its
 // own line, without the status-and-code prefix kata's error type carries. A kata failure with no message shows the
-// status text, or kata's code when there is no status.
+// status text, or kata's code when there is no status. A parent's close refused over open children shows the message
+// alone: it lists the children, the hint only repeats their refs, and both name a CLI command.
 func daemonError(err error) error {
 	envelope, ok := errors.AsType[g.ErrorEnvelope](err)
 	if !ok {
@@ -216,7 +221,9 @@ func daemonError(err error) error {
 	if message == "" {
 		return err
 	}
-	if hint := envelope.ErrorData.Hint; hint != nil && *hint != "" {
+	if envelope.ErrorData.Code == "parent_has_open_children" {
+		message = moreChildrenCommand.ReplaceAllString(message, "$1)")
+	} else if hint := envelope.ErrorData.Hint; hint != nil && *hint != "" {
 		message += "\n" + *hint
 	}
 	return errors.New(message)
