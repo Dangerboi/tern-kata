@@ -43,7 +43,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Agents
 
 - Tern itself clears the waiting mark of an agent that went back to work. With omp's Program Status setting off, or omp older than 18.8.7, the mark stays until you focus the pane.
-
 - The first message of an agent on an Issue has it read the Issue with `kata show <ref> --agent`, and says how to print one comment whole with kata v0.28 or later.
 - The bundled `kata` skill describes kata v0.28, `kata brief`, `kata ready --sort priority` and the stricter duplicate check included.
 
@@ -62,6 +61,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Dragging a card on the Board no longer scrolls its column back to the top.
 - The kata Pane gets keys it missed or misread: `F13` to `F20`, `F3` with a modifier, and keys with modifiers under tmux.
+
+#### Jobs and worker
+
+- A held run that cannot be resumed no longer tells you to resume it.
 
 ## [0.26.2] - 2026-12-26
 
