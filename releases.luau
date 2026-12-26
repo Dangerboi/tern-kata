@@ -35,6 +35,22 @@ function M.compare(a: string, b: string): number?
     return 0
 end
 
+-- MinTern of internal/model/version.go, which the window half cannot read.
+M.MIN_TERN = "1.0.2"
+
+-- `tern.on` raises at an event this Tern does not know, which would end the file that registers it: false then.
+function M.register(on: (string, (...any) -> ...any) -> (), event: string, handler: (...any) -> ...any): boolean
+    return (pcall(on, event, handler))
+end
+
+-- The toast for a Tern too old for the plugin; `output` is what `tern --version` printed ("tern 1.0.4 (9f6b5a5)"), nil when
+-- it could not be asked.
+function M.oldTern(output: string?): string
+    local installed = if output then output:match("%d+%.%d+%.%d+") else nil
+    return (if installed then "Tern " .. installed .. " is installed. " else "")
+        .. "tern-kata needs Tern " .. M.MIN_TERN .. " or newer: update Tern."
+end
+
 function M.pluginVersion(toml: string): string?
     return toml:match('^version%s*=%s*"([^"\n]+)"') or toml:match('\nversion%s*=%s*"([^"\n]+)"')
 end

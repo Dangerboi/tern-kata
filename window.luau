@@ -1050,9 +1050,23 @@ local KV_PENDING = "update.pending"
 -- window_start (the plugin the install left behind reports its update and carries the hourly check on).
 local loaded = false
 
+-- Set below when this Tern raised at an event the plugin needs: the window half says why the plugin is not whole.
+local oldTern = false
+
+local function warnOldTern(cx: WindowCx)
+    local function warn(to: any, output: string?) to:toast("error", "Update Tern", releases.oldTern(output)) end
+    local ok = pcall(function()
+        tern.process.run({"tern", "--version"}, {timeout_ms = 10000}, function(result, cx2)
+            if cx2 then warn(cx2, if result.status == 0 then result.stdout else nil) end
+        end)
+    end)
+    if not ok then warn(cx, nil) end
+end
+
 local function onLoad(cx: WindowCx)
     if loaded then return end
     loaded = true
+    if oldTern then warnOldTern(cx) end
     local pending = tern.kv.get(KV_PENDING)
     if pending ~= nil then
         local own = ownVersion()
@@ -1285,7 +1299,9 @@ local function announceHeld(cx: WindowCx, snap: snapshot.Snapshot, key: string)
         cx:remove_notification(id)
     end
 end
-tern.on("notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
+-- A Tern without this event is older than the minimum and has no cx:notify either. Unguarded, the registration would end this
+-- file here, and F9, kata links and Update tern-kata with it.
+oldTern = not releases.register(tern.on :: any, "notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
     local prefix = heldnotice.ID .. "/"
     if string.sub(ev.id, 1, #prefix) ~= prefix then return end
     syncFocus(cx)
@@ -1303,7 +1319,7 @@ pushEnv = {
     json = tern.json,
     own = function(cx: any, pane: number): (boolean?, number?) return ownPane(cx, pane) end,
     migrate = migrateWorkerWidget,
-    received = announceHeld,
+    received = if oldTern then function() end else announceHeld,
 }
 -- The host sends its state at every event of every pane it keeps, so most pushes repeat the text last read for their key: those only
 -- say which host the pane is of (pushread.luau). The controller owns the queue: a closed pane's queued push is dropped by

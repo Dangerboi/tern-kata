@@ -205,7 +205,7 @@ type LoadEmbeddingsStatus struct {
 
 func (LoadEmbeddingsStatus) cmd() {}
 
-// EmbeddingsStatusLoaded answers LoadEmbeddingsStatus. Err is kata's error line; an older daemon answers 404.
+// EmbeddingsStatusLoaded answers LoadEmbeddingsStatus. Err is kata's error line.
 type EmbeddingsStatusLoaded struct {
 	Request int64
 	Status  EmbeddingsStatus

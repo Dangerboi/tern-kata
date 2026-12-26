@@ -217,7 +217,19 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 		// card's top right corner, with the rows of its right-click menu. It is the last child of the badge row so the badges
 		// keep their ids, and CardMoreRole takes it out of the row's flow and leaves room for it.
 		open, _ := m.CardMenu()
-		ids = append(ids, ui.Menu{Common: ui.Common{Key: cardMoreKey, Role: CardMoreRole, Title: "Actions"}, Items: menuEntries(menu.issueLines(issue)), Trigger: ui.ButtonQuiet, Size: ui.SizeSM, Align: ui.AlignEnd, Open: open == issue.UID})
+		common := ui.Common{Key: cardMoreKey, Role: CardMoreRole, Title: "Actions"}
+		if m.NativeMenu {
+			ids = append(ids, ui.Menu{Common: common, Items: menuEntries(menu.issueLines(issue)), Trigger: ui.ButtonQuiet, Size: ui.SizeSM, Align: ui.AlignEnd, Open: open == issue.UID})
+		} else {
+			// While the overlay is open the button closes it: its press is outside the overlay, which closes it too, so it must
+			// not open it again on the release.
+			click := CardMenuClick(issue.UID)
+			if open == issue.UID {
+				click = CardMenuCloseClick
+			}
+			common.Actions = &ui.Actions{Click: click}
+			ids = append(ids, ui.Button{Common: common, Icon: ui.IconMore, Variant: ui.ButtonQuiet, Size: ui.SizeSM})
+		}
 	}
 	first := ui.Row{Common: ui.Common{Key: "id"}, Gap: ui.GapSM, Wrap: true, Children: ids}
 	body = slices.Insert(body, 0, tern.Element(first))
@@ -229,6 +241,21 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 }
 
 const cardMoreKey = "more"
+
+// CardMenuKey is the card menu's overlay under the layer: its id is "layer." + CardMenuKey.
+const CardMenuKey = "card-menu"
+
+// CardMenuTarget is the … button of the card of uid, "" when the Board draws none: only the selected card has one.
+func CardMenuTarget(m model.Model, uid string) string {
+	if !m.BoardShown() || m.SelectedUID != uid {
+		return ""
+	}
+	card := CardID(m, uid)
+	if card == "" {
+		return ""
+	}
+	return itemID(itemID(card, "id"), cardMoreKey)
+}
 
 // cardMenuUID is the Issue of the card whose … menu is the node id.
 func cardMenuUID(id string) (string, bool) {
@@ -252,6 +279,44 @@ func doneMore(column model.BoardColumn) tern.Element {
 	}
 	more := min(doneMoreCount, column.Total-len(column.Cards))
 	return ui.Button{Common: ui.Common{Key: "done-more", Actions: &ui.Actions{Click: DoneMoreClick}}, Text: "Show " + strconv.Itoa(more) + " more", Variant: ui.ButtonQuiet, Size: ui.SizeSM}
+}
+
+// cardMenuLayer is the open menu of the selected card's … button on a client that draws no menu: the rows of the card's
+// right-click menu, in a panel that floats beside the button over the columns. The panel is not modal, so a press anywhere
+// outside it closes it; a key closes it too, and Esc does nothing else.
+func cardMenuLayer(m model.Model) tern.Element {
+	uid, ok := m.CardMenu()
+	if !ok || m.NativeMenu {
+		return nil
+	}
+	issue, ok := m.LoadedIssue(uid)
+	button := CardMenuTarget(m, uid)
+	if !ok || button == "" {
+		return nil
+	}
+	lines := boardMenuKeys(m).issueLines(issue)
+	rows := make([]tern.Element, len(lines))
+	for i, line := range lines {
+		key := "row" + strconv.Itoa(i)
+		if line.sep {
+			rows[i] = ui.Rule{Common: ui.Common{Key: key}}
+			continue
+		}
+		row := ui.Item{Common: ui.Common{Key: key}, Label: ui.T(line.label), Hint: line.keys}
+		if line.reason != "" {
+			row.Disabled, row.Title = true, line.reason
+		} else {
+			row.Actions = &ui.Actions{Click: line.act}
+		}
+		rows[i] = row
+	}
+	// In a Nodes, as every popup card's layer, so the overlay's key names it: layer.card-menu.
+	return ui.Nodes(ui.Overlay{
+		Common:   ui.Common{Key: CardMenuKey, Actions: &ui.Actions{Outside: CardMenuCloseClick}},
+		Anchor:   ui.AtNode(button, "below"),
+		Size:     ui.SizeSM,
+		Children: rows,
+	})
 }
 
 // boardMenuKeys are the rows of a Board card's menu: its right-click and hold menu, and the … button's.

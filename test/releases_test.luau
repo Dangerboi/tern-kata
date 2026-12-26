@@ -169,4 +169,19 @@ test("the release folder: the user's base when set and not empty, else the versi
     assert(releases.releaseBase("http://x", nil) == "http://x")
 end)
 
+test("an event this Tern does not know is reported, not raised", function()
+    local seen: { string } = {}
+    local function on(event: string, _handler: any)
+        if event == "notification_action" then error("unknown event " .. event) end
+        table.insert(seen, event)
+    end
+    assert(not releases.register(on, "notification_action", function() end))
+    assert(releases.register(on, "title", function() end) and seen[1] == "title")
+end)
+
+test("the toast for an old Tern names the installed version and the minimum", function()
+    assert(releases.oldTern("tern 0.9.56 (9f6b5a5)\n") == "Tern 0.9.56 is installed. tern-kata needs Tern 1.0.2 or newer: update Tern.")
+    assert(releases.oldTern(nil) == "tern-kata needs Tern 1.0.2 or newer: update Tern.")
+end)
+
 harness.finish()
