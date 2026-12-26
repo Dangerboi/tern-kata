@@ -805,7 +805,7 @@ function watchWaiting(cx: WindowCx, closed: number?)
         local message = ""
         -- An agent with no command line may be named by a push still to come, after its last event, so what it asks is read now.
         local command: string? = if type(agent.command) == "string" then agent.command else nil
-        if state == "waiting_input" and (command == nil or isPromptCommand(command)) then
+        if state == "waiting_input" and promptfile.mayWait(agent.pane, command) then
             message = waitingMessage(cx, agent, if type(agent.last_message) == "string" then agent.last_message else "")
         end
         table.insert(inputs, { pane = agent.pane, command = command, state = state, message = message })
