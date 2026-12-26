@@ -54,23 +54,17 @@ function M.of(state: snapshot.Snapshot, folder: string?): Focus
     return focus("project", { project = name, total = ready.total, issues = ready.issues, onDaemon = ready.onDaemon, stale = stale })
 end
 
--- `path` with `/` separators and none at its end, so paths compare by whole segments.
+-- `path` with `/` separators and none at its end.
 local function normal(path: string): string
     return (path:gsub("\\", "/"):gsub("/+$", ""))
 end
 
--- What is known for an Issue about a diff of the repository at `root`: the folder of the pane showing it when that folder is `root`
--- or under it and the host has read its Binding, else `root`.
-function M.ofRepo(state: snapshot.Snapshot, folder: string?, root: string): Focus
-    local base = normal(root)
-    local bindings = state.bindings
-    if folder ~= nil and folder ~= "" then
-        local inside = normal(folder)
-        local known = bindings ~= nil and bindings.folders[folder] ~= nil
-        if known and (inside == base or inside:sub(1, #base + 1) == base .. "/") then return M.of(state, folder) end
-    end
+-- What is known for an Issue about a diff of the repository at `root`. A git block's own folder is always its repository's root.
+function M.ofRepo(state: snapshot.Snapshot, root: string): Focus
     -- The snapshot names folders as their panes do, which on Windows may write the separators another way than git.
+    local base = normal(root)
     local key = root
+    local bindings = state.bindings
     if bindings ~= nil and bindings.folders[root] == nil then
         for name in bindings.folders do
             if normal(name) == base then

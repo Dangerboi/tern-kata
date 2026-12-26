@@ -346,6 +346,47 @@ func TestAParkedAgentThatGoesBackByItselfStaysParked(t *testing.T) {
 	calls = parkedTern(g, replies)
 	stays(auto())
 	ran(t, calls, "ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json", "ls --window 2 --json")
+
+	// With no block left in the hidden session, the other window is asked before a shell is made.
+	calls = parkedTern(g, elsewhere(true))
+	stays(auto())
+	ran(t, calls, "ls --json", "inspect --json", "ls --window 2 --json")
+
+	calls = parkedTern(g, ownParked(parkedIn("work", false)))
+	stays(auto())
+	ran(t, calls, "ls --json")
+
+	// The person parks the agent after the first listing.
+	newShell := "new tab " + model.AgentSession + " --json"
+	for name, c := range map[string]struct {
+		hiddenBlock bool
+		want        []string
+	}{
+		"a block left in the hidden session": {true, []string{"ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json"}},
+		"no block left": {false, []string{"ls --json", newShell, "move 31 right-of 40 --json", "ls --json", "inspect --json",
+			"close 40 --json"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replies := ownParked(parkedIn("work", c.hiddenBlock))
+			replies["ls --json"] = []ternReply{says(inView(c.hiddenBlock)), says(parkedIn("work", c.hiddenBlock))}
+			replies[newShell] = []ternReply{says(`{"block":40}`)}
+			replies["move 31 right-of 12 --json"] = []ternReply{refuses(refusedMove)}
+			replies["move 31 right-of 40 --json"] = []ternReply{refuses(refusedMove)}
+			calls = parkedTern(g, replies)
+			stays(auto())
+			ran(t, calls, c.want...)
+		})
+	}
+}
+
+// inView is parkedIn before the person parked block 31: it is in a tab of session "work".
+func inView(hiddenBlock bool) string {
+	tab := ""
+	if hiddenBlock {
+		tab = `{"id":6,"blocks":[{"id":12}]}`
+	}
+	return `{"sessions":[{"name":"work","tabs":[{"id":5,"blocks":[{"id":7},{"id":31}]}]},` +
+		`{"name":"` + model.AgentSession + `","tabs":[` + tab + `]}]}`
 }
 
 func TestAnAgentBroughtBackSinceTheRefusalIsShownAndPlaced(t *testing.T) {
@@ -369,6 +410,7 @@ func TestAFailedUnparkInAnotherWindowSaysWhereToTakeTheAgentFrom(t *testing.T) {
 	g, _ := parkedAgent(t)
 	replies := elsewhere(true)
 	replies["focus 31"] = []ternReply{refuses(refusedFocus)}
+	replies["focus 31 --window 2"] = []ternReply{refuses("tern focus: block 31 is in no tab")}
 	replies["unpark 31 --window 2"] = []ternReply{refuses("no Tern window on this machine shows the sessions of window key 2")}
 	parkedTern(g, replies)
 	err := focus31(g)
@@ -421,23 +463,29 @@ func TestOpeningAParkedAgentUnparksItAndMovesIt(t *testing.T) {
 	}
 }
 
-func TestSendingBackAParkedAgentUnparksItFirst(t *testing.T) {
+func TestSendingBackAParkedAgentUnparksIt(t *testing.T) {
 	newShell := "new tab " + model.AgentSession + " --json"
+	blockLeft := []string{"ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
+		"move 31 right-of 12 --json", "move 31 new-tab --json", "rename 31 demo#ab12"}
+	noBlockLeft := []string{"ls --json", newShell, "move 31 right-of 40 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
+		"move 31 right-of 40 --json", "close 40 --json", "rename 31 demo#ab12"}
 	for name, c := range map[string]struct {
-		listing string
-		want    []string
+		listings []ternReply
+		want     []string
 	}{
-		"parked by a session in view": {parkedIn("work", true), []string{"ls --json", "unpark 31 --no-focus",
-			"move 31 right-of 12 --json", "move 31 new-tab --json", "rename 31 demo#ab12"}},
-		"parked by the hidden session": {parkedIn(model.AgentSession, true), []string{"ls --json", "unpark 31 --no-focus",
-			"move 31 right-of 12 --json", "move 31 new-tab --json", "rename 31 demo#ab12"}},
-		"the only block of the hidden session": {parkedIn(model.AgentSession, false), []string{"ls --json", "unpark 31 --no-focus",
-			newShell, "move 31 right-of 40 --json", "close 40 --json", "rename 31 demo#ab12"}},
+		"parked by a session in view":             {[]ternReply{says(parkedIn("work", true))}, blockLeft},
+		"parked by the hidden session":            {[]ternReply{says(parkedIn(model.AgentSession, true))}, blockLeft},
+		"the only block of the hidden session":    {[]ternReply{says(parkedIn(model.AgentSession, false))}, noBlockLeft},
+		"parked since the listing":                {[]ternReply{says(inView(true)), says(parkedIn("work", true))}, blockLeft},
+		"parked since the listing, no block left": {[]ternReply{says(inView(false)), says(parkedIn("work", false))}, noBlockLeft},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, file := parkedAgent(t)
-			replies := ownParked(c.listing)
+			replies := ownParked("")
+			replies["ls --json"] = c.listings
 			replies[newShell] = []ternReply{says(`{"block":40}`)}
+			replies["move 31 right-of 12 --json"] = []ternReply{refuses(refusedMove), says("{}")}
+			replies["move 31 right-of 40 --json"] = []ternReply{refuses(refusedMove), says("{}")}
 			calls := parkedTern(g, replies)
 			if got := back31(g); got.Err != nil || !got.Moved {
 				t.Fatalf("%+v", got)
@@ -448,6 +496,49 @@ func TestSendingBackAParkedAgentUnparksItFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSendingBackAnAgentBroughtBackSinceTheListingMovesIt(t *testing.T) {
+	newShell := "new tab " + model.AgentSession + " --json"
+	for name, c := range map[string]struct {
+		hiddenBlock bool
+		want        []string
+	}{
+		"a block left in the hidden session": {true, []string{"ls --json", "move 31 right-of 12 --json", "move 31 new-tab --json",
+			"rename 31 demo#ab12"}},
+		"no block left": {false, []string{"ls --json", newShell, "move 31 right-of 40 --json", "close 40 --json", "rename 31 demo#ab12"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, _ := parkedAgent(t)
+			replies := ownParked(parkedIn("work", c.hiddenBlock))
+			replies[newShell] = []ternReply{says(`{"block":40}`)}
+			replies["unpark 31 --no-focus"] = []ternReply{refuses(refusedPark)}
+			calls := parkedTern(g, replies)
+			if got := back31(g); got.Err != nil || !got.Moved {
+				t.Fatalf("%+v", got)
+			}
+			ran(t, calls, c.want...)
+		})
+	}
+}
+
+func TestAnAgentBroughtBackSinceTheListingIsShownAndPlaced(t *testing.T) {
+	g, _ := parkedAgent(t)
+	replies := ownParked(parkedIn("work", true))
+	replies["focus 31"] = []ternReply{refuses(refusedFocus), says("")}
+	replies["unpark 31"] = []ternReply{refuses(refusedPark)}
+	replies["unpark 31 --no-focus"] = []ternReply{refuses(refusedPark)}
+	replies["move 31 right-of 7 --json"] = []ternReply{refuses(refusedMove), says("{}")}
+	calls := parkedTern(g, replies)
+	if err := focus31(g); err != nil {
+		t.Fatal(err)
+	}
+	ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31", "focus 31")
+	*calls = nil
+	if got := open31(g); got.Err != nil || !got.Moved {
+		t.Fatalf("%+v", got)
+	}
+	ran(t, calls, "move 31 right-of 7 --json", "ls --json", "inspect --json", "unpark 31 --no-focus", "move 31 right-of 7 --json")
 }
 
 func TestPlacingAnAgentOfAnotherWindowUnparksNothing(t *testing.T) {
@@ -466,8 +557,8 @@ func TestPlacingAnAgentOfAnotherWindowUnparksNothing(t *testing.T) {
 			*calls = nil
 			got = back31(g)
 			wantErr(t, got.Err, "another Tern window")
-			ran(t, calls, "ls --json", "new session "+model.AgentSession+" --json", "move 31 right-of 40 --json", "close 40 --json",
-				"ls --json", "inspect --json", "ls --window 2 --json")
+			ran(t, calls, "ls --json", "new session "+model.AgentSession+" --json", "move 31 right-of 40 --json",
+				"ls --json", "inspect --json", "ls --window 2 --json", "close 40 --json")
 		})
 	}
 }
@@ -511,6 +602,7 @@ func TestAFailedUnparkShowsItsErrorAndMovesNothing(t *testing.T) {
 	replies := ownParked(parkedIn(model.AgentSession, true))
 	replies["focus 31"] = []ternReply{refuses(refusedFocus)}
 	replies["move 31 right-of 7 --json"] = []ternReply{refuses(refusedMove)}
+	replies["move 31 right-of 12 --json"] = []ternReply{refuses(refusedMove)}
 	replies["unpark 31"] = []ternReply{refuses(refusedPark)}
 	replies["unpark 31 --no-focus"] = []ternReply{refuses(refusedPark)}
 	calls := parkedTern(g, replies)
@@ -521,19 +613,20 @@ func TestAFailedUnparkShowsItsErrorAndMovesNothing(t *testing.T) {
 	wantErr(t, focus31(g), elsewhere)
 	*calls = nil
 	_ = focus31(g)
-	ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31")
+	ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31", "focus 31")
 
 	*calls = nil
 	placed := open31(g).Err
 	wantErr(t, placed, refusedPark)
 	wantErr(t, placed, elsewhere)
-	ran(t, calls, "move 31 right-of 7 --json", "ls --json", "inspect --json", "unpark 31 --no-focus")
+	ran(t, calls, "move 31 right-of 7 --json", "ls --json", "inspect --json", "unpark 31 --no-focus", "move 31 right-of 7 --json")
 
 	*calls = nil
 	got := back31(g)
 	wantErr(t, got.Err, refusedPark)
 	wantErr(t, got.Err, elsewhere)
-	ran(t, calls, "ls --json", "unpark 31 --no-focus")
+	ran(t, calls, "ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
+		"move 31 right-of 12 --json")
 	if after := seeded(t, file); got.Moved || after.Open != before.Open || after.Background != before.Background {
 		t.Errorf("%+v, entry %+v, want nothing moved", got, after)
 	}
@@ -551,19 +644,32 @@ func TestAMoveThatFailsAfterTheUnparkShowsItsError(t *testing.T) {
 		t.Errorf("%+v, want nothing moved", got)
 	}
 
+	newShell := "new tab " + model.AgentSession + " --json"
+	blockLeft := []string{"ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
+		"move 31 right-of 12 --json"}
+	noBlockLeft := []string{"ls --json", newShell, "move 31 right-of 40 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
+		"move 31 right-of 40 --json", "close 40 --json"}
 	for name, c := range map[string]struct {
-		session string
-		hidden  bool
-	}{"back in view": {"work", false}, "back in the hidden session": {model.AgentSession, true}} {
+		session     string
+		hiddenBlock bool
+		hidden      bool
+		want        []string
+	}{
+		"back in view":                              {"work", true, false, blockLeft},
+		"back in the hidden session":                {model.AgentSession, true, true, blockLeft},
+		"back in view, no block left":               {"work", false, false, noBlockLeft},
+		"back in the hidden session, no block left": {model.AgentSession, false, true, noBlockLeft},
+	} {
 		t.Run(name, func(t *testing.T) {
 			g, file := parkedAgent(t)
-			replies := ownParked(parkedIn(c.session, true))
-			replies["move 31 right-of 12 --json"] = []ternReply{refuses("tern move: no room")}
+			replies := ownParked(parkedIn(c.session, c.hiddenBlock))
+			replies[newShell] = []ternReply{says(`{"block":40}`)}
+			replies["move 31 right-of 12 --json"] = []ternReply{refuses(refusedMove), refuses("tern move: no room")}
+			replies["move 31 right-of 40 --json"] = []ternReply{refuses(refusedMove), refuses("tern move: no room")}
 			calls := parkedTern(g, replies)
 			got := back31(g)
 			wantErr(t, got.Err, "no room")
-			// The listing read to explain the refusal is the one from before the unpark, so nothing names another window.
-			ran(t, calls, "ls --json", "unpark 31 --no-focus", "move 31 right-of 12 --json", "ls --json", "inspect --json")
+			ran(t, calls, c.want...)
 			if got.Moved != c.hidden || seeded(t, file).Background != c.hidden {
 				t.Errorf("%+v, entry %+v, want in the hidden session: %t", got, seeded(t, file), c.hidden)
 			}

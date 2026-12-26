@@ -155,41 +155,30 @@ local function read(folders: { [string]: string }): any
     return { bindings = { status = "ok", folders = bound }, ready = ready }
 end
 
-test("diff lines go to the Project of the git block's folder when it lies in the repository, else of the repository", function()
+test("diff lines go to the Project of their repository's top folder", function()
     local state = read({ ["/r"] = "root", ["/r/sub"] = "sub", ["/r2"] = "other" })
-    eq(focusproject.ofRepo(state, "/r/sub", "/r").project, "sub")
-    eq(focusproject.ofRepo(state, "/r", "/r/").project, "root")
-    eq(focusproject.ofRepo(state, "/r2", "/r").project, "root")
-    eq(focusproject.ofRepo(state, nil, "/r").project, "root")
-    eq(focusproject.ofRepo(state, "/r/unread", "/r").project, "root")
+    eq(focusproject.ofRepo(state, "/r").project, "root")
+    eq(focusproject.ofRepo(state, "/r/").project, "root")
 end)
 
 test("Windows separators compare as the same folders", function()
-    local state = read({ ["C:\\r\\sub"] = "sub", ["C:\\r"] = "root" })
-    eq(focusproject.ofRepo(state, "C:\\r\\sub", "C:/r").project, "sub")
-    eq(focusproject.ofRepo(state, "C:\\elsewhere", "C:/r").project, "root")
+    eq(focusproject.ofRepo(read({ ["C:\\r\\sub"] = "sub", ["C:\\r"] = "root" }), "C:/r").project, "root")
 end)
 
 test("text of a block that is no terminal is quoted, with or without a source", function()
     eq(quickcreate.selectionBody({ kind = "git", text = "one\ntwo" }), "> one\n> two")
 end)
 
-test("with neither the folder nor the repository read, the modal says to open a terminal in its top folder", function()
-    local focus = focusproject.ofRepo(read({}), "/r/sub", "/r")
+test("with the repository not read, the modal says to open a terminal in its top folder", function()
+    local focus = focusproject.ofRepo(read({}), "/r")
     eq(focus.kind, "unopened")
     eq(quickcreate.of(focus).message, "This repository's Project has not been read. Open a terminal in its top folder and try again after about ten seconds.")
     -- A terminal in a subfolder tells the host nothing of the repository's own Binding.
-    eq(focusproject.ofRepo(read({ ["/r/sub"] = "sub" }), "/r", "/r").kind, "unopened")
-end)
-
-test("a folder whose Binding is read keeps its own Project while that Project's list is still to come", function()
-    local state = read({ ["/r"] = "root", ["/r/sub"] = "sub" })
-    state.ready["sub"] = nil
-    eq(focusproject.ofRepo(state, "/r/sub", "/r").kind, "reading")
+    eq(focusproject.ofRepo(read({ ["/r/sub"] = "sub" }), "/r").kind, "unopened")
 end)
 
 test("before the host's first answer, diff lines are still reading as any folder is", function()
-    eq(focusproject.ofRepo({} :: any, "/r", "/r").kind, "reading")
+    eq(focusproject.ofRepo({} :: any, "/r").kind, "reading")
 end)
 
 harness.finish()

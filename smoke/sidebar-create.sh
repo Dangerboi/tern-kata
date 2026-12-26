@@ -375,6 +375,11 @@ qc_plus_opens() {
 selected_word
 wait_for qc_plus_opens
 qc_body_is "" || die "the sidebar's plus took the selection: $(qc_body)"
+# The command then has a selection the open form did not start from: the form stays as it is, and a toast says so.
+wait_for no_toast_up
+ctl --file "$tmp/qc-open.ctl"
+expect_toast "The open form kept its text."
+qc_body_is "" || die "the open form took the selection: $(qc_body)"
 ctl key Escape
 wait_for qc_gone
 ctl --file "$tmp/toggle-sidebar.ctl"

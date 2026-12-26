@@ -200,11 +200,20 @@ func (g *Gateway) windowListings(ctx context.Context) ([]windowListing, error) {
 	if err != nil {
 		return nil, err
 	}
-	all := []windowListing{{own: true, ternListing: own}}
+	others, err := g.otherWindowListings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append([]windowListing{{own: true, ternListing: own}}, others...), nil
+}
+
+// otherWindowListings is windowListings without the Pane's own window.
+func (g *Gateway) otherWindowListings(ctx context.Context) ([]windowListing, error) {
 	keys, err := g.ternWindowKeys(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("could not tell which Tern windows exist: %w", err)
 	}
+	all := make([]windowListing, 0, len(keys))
 	for _, key := range keys {
 		listing, err := g.ternWindowLs(ctx, key)
 		if err != nil {

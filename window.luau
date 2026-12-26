@@ -816,9 +816,9 @@ tern.command({
     end,
 })
 
--- "New kata Issue…" on picked diff lines, for the Project of the folder of the git block's pane or of its repository. The state read
--- is that of that pane's host; the mounts go back to the focused pane's after. Guarded: a Tern older than the minimum has no
--- `tern.git.line_item`, and unguarded this file would end here.
+-- "New kata Issue…" on picked diff lines, for the Project of their repository. The state read is that of the git block's host; the
+-- mounts go back to the focused pane's after. Guarded: a Tern older than the minimum has no `tern.git.line_item`, and unguarded this
+-- file would end here.
 if tern.git ~= nil and tern.git.line_item ~= nil then
     tern.git.line_item({
         id = "new-kata-issue",
@@ -828,12 +828,10 @@ if tern.git ~= nil and tern.git.line_item ~= nil then
         run = function(info, cx)
             local focused = cx.session:focused()
             local pane: number? = info.pane or focused
-            local shown = if pane ~= nil then cx.session:pane(pane) else nil
-            local folder = if shown ~= nil then shown.cwd else nil
-            syncFocus(cx, pane, folder)
+            syncFocus(cx, pane)
             local state = controller:read()
             if pane ~= focused then syncFocus(cx) end
-            showCreate(cx, focusproject.ofRepo(state, folder, info.root), quickcreate.linesBody(info))
+            showCreate(cx, focusproject.ofRepo(state, info.root), quickcreate.linesBody(info))
         end,
     })
 end
