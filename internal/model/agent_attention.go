@@ -567,6 +567,7 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 			m = m.writing(msg.UID, r.ProjectID, true, words)
 		}
 	}
+	m = m.learnReadOnly(msg.Err)
 	repeated := false
 	if msg.Err != nil && !msg.Clear {
 		if i := m.raisedIndex(msg.UID); i >= 0 && m.AgentAttention[i].Exited && m.AgentAttention[i].Message == msg.Raise.Message {

@@ -3,7 +3,8 @@
 -- The window half's state request. A host half sends its state at host events (statepush.luau), so a window attached to an idle
 -- remote host would show nothing, and one whose pushes stopped reaching it would show an old state: when a Pane of another host
 -- takes focus, the window asks the host half for its state url (host.luau's `message` hook), at most once every SPACING_MS per
--- host. A failed ask shows nothing: the next focus asks again. This file holds no Tern calls, so
+-- host. A failed ask shows nothing: it is tried once more RETRY_MS later if the focus is still on that host (a plugin reload reaches
+-- the window before the host half runs, and no focus follows), and the next focus asks again. This file holds no Tern calls, so
 -- `luau test/statepull_test.luau` tests it outside Tern; window.luau gives it the clock, the host list, the send and the accept.
 
 local M = {}
@@ -12,6 +13,8 @@ local M = {}
 M.SPACING_MS = 5000
 -- Ms Tern waits for the answer: it does not fail a call whose connection dropped.
 M.TIMEOUT_MS = 5000
+-- Ms after a failed ask at which it is tried once more.
+M.RETRY_MS = 5000
 
 export type Host = { id: number, kind: string, name: string?, address: string?, panes: { number } }
 
@@ -24,10 +27,14 @@ export type Env = {
     send: (cx: any, id: number, done: (cx: any, answer: any) -> ()) -> (),
     -- A state url the host of `pane` answered with.
     accept: (pane: number, url: string) -> (),
+    -- The focused Pane.
+    focused: (cx: any) -> number?,
+    -- Calls `run` once, `ms` from now, with the window's context (nil: none).
+    later: (ms: number, run: (cx: any) -> ()) -> (),
 }
 
 -- An ask that is out: the Pane it was made for, the host's Panes then, and the Panes that pushed or closed since.
-type Request = { pane: number, panes: { number }, heard: { [number]: true }, closed: { [number]: true } }
+type Request = { pane: number, panes: { number }, heard: { [number]: true }, closed: { [number]: true }, retry: boolean }
 
 export type Pull = {
     focus: (self: Pull, cx: any, pane: number?, hosts: { Host }?) -> (),
@@ -37,13 +44,15 @@ export type Pull = {
     -- By host (keyOf): when it was last asked (ms), and the ask that is out.
     _asked: { [string]: number },
     _out: { [string]: Request },
+    -- The hosts a retry is waiting for.
+    _retrying: { [string]: true },
 }
 
 local Pull = {}
 Pull.__index = Pull
 
 function M.new(env: Env): Pull
-    local self: Pull = setmetatable({ _env = env, _asked = {}, _out = {} }, Pull) :: any
+    local self: Pull = setmetatable({ _env = env, _asked = {}, _out = {}, _retrying = {} }, Pull) :: any
     return self
 end
 
@@ -59,12 +68,45 @@ local function anyOf(panes: { number }, set: { [number]: true }): boolean
     return false
 end
 
-local function answered(self: Pull, key: string, request: Request, cx: any, answer: any)
+-- The host of the list `pane` belongs to.
+local function hostOf(hosts: { Host }, pane: number): Host?
+    for _, host in hosts do
+        if table.find(host.panes, pane) ~= nil then return host end
+    end
+    return nil
+end
+
+local answered
+
+local function ask(self: Pull, cx: any, pane: number, host: Host, retry: boolean)
+    local key = keyOf(host)
+    self._asked[key] = self._env.now()
+    local request: Request = { pane = pane, panes = table.clone(host.panes), heard = {}, closed = {}, retry = retry }
+    self._out[key] = request
+    self._env.send(cx, host.id, function(cx2: any, answer: any) answered(self, key, request, cx2, answer) end)
+end
+
+-- The one retry of a failed ask: not sent when another ask went out since, or the focus left the host.
+local function retry(self: Pull, key: string, cx: any)
+    self._retrying[key] = nil
+    if cx == nil or self._asked[key] ~= nil then return end
+    local pane = self._env.focused(cx)
+    local hosts = self._env.hosts(cx)
+    if pane == nil or hosts == nil then return end
+    local host = hostOf(hosts, pane)
+    if host ~= nil and keyOf(host) == key then ask(self, cx, pane, host, true) end
+end
+
+function answered(self: Pull, key: string, request: Request, cx: any, answer: any)
     if self._out[key] ~= request then return end
     self._out[key] = nil
     -- A call that failed does not hold the next focus off.
     if answer == nil then
         self._asked[key] = nil
+        if not request.retry and not self._retrying[key] then
+            self._retrying[key] = true
+            self._env.later(M.RETRY_MS, function(cx2: any) retry(self, key, cx2) end)
+        end
         return
     end
     local url = if type(answer) == "table" then answer.url else nil
@@ -88,19 +130,11 @@ end
 -- `pane` took focus; `hosts` is the host list as just read.
 function Pull.focus(self: Pull, cx: any, pane: number?, hosts: { Host }?)
     if pane == nil or hosts == nil then return end
-    for _, host in hosts do
-        if table.find(host.panes, pane) == nil then continue end
-        if host.kind == "local" then return end
-        local key = keyOf(host)
-        local now = self._env.now()
-        local at = self._asked[key]
-        if at ~= nil and now - at < M.SPACING_MS then return end
-        self._asked[key] = now
-        local request: Request = { pane = pane, panes = table.clone(host.panes), heard = {}, closed = {} }
-        self._out[key] = request
-        self._env.send(cx, host.id, function(cx2: any, answer: any) answered(self, key, request, cx2, answer) end)
-        return
-    end
+    local host = hostOf(hosts, pane)
+    if host == nil or host.kind == "local" then return end
+    local at = self._asked[keyOf(host)]
+    if at ~= nil and self._env.now() - at < M.SPACING_MS then return end
+    ask(self, cx, pane, host, false)
 end
 
 -- A state push arrived from `pane`.

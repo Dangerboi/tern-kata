@@ -70,7 +70,8 @@ func TestLiveFailureAndRecovery(t *testing.T) {
 			messages: []model.Msg{model.StreamDropped{Generation: 1, Err: failure}},
 			check: func(t *testing.T, m model.Model, cmds []model.Cmd) {
 				want := model.Subscribe{Workspace: "/repo", AfterID: 10, Generation: 2, Delay: time.Second}
-				if !m.Stale || m.Err != nil || !errors.Is(m.StreamErr, failure) || m.SelectedUID != "b" || len(m.Issues) != 2 || !reflect.DeepEqual(cmds, []model.Cmd{want}) {
+				// No read of the account has answered, so it is asked again beside the stream.
+				if !m.Stale || m.Err != nil || !errors.Is(m.StreamErr, failure) || m.SelectedUID != "b" || len(m.Issues) != 2 || len(cmds) != 2 || cmds[0] != model.Cmd(want) {
 					t.Fatalf("stale mode: %+v, %#v", m, cmds)
 				}
 			},

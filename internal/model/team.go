@@ -363,6 +363,7 @@ func (msg TeamStarted) Sentence() string {
 }
 
 func teamStarted(m Model, msg TeamStarted) (Model, []Cmd) {
+	m = m.learnReadOnly(msg.Err)
 	if msg.Err != nil {
 		m = m.fail(Cannot("start", "a team on "+msg.IssueRef, msg.Err))
 		return m, nil

@@ -657,6 +657,8 @@ local statePull = statepull.new({
     accept = function(pane: number, url: string)
         if snapshot.claims(url) then controller:push(pane, url) end
     end,
+    focused = function(cx: any): number? return cx.session:focused() end,
+    later = function(ms: number, run: (cx: any) -> ()) tern.timer(ms, function(cx) run(cx) end) end,
 })
 
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.

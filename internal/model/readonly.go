@@ -41,5 +41,14 @@ var writingActions = map[Action]bool{
 // Writes says a writes to kata, so a read-only connection refuses it.
 func Writes(a Action) bool { return writingActions[a] }
 
+// learnReadOnly takes an answer's error: kata refused a write because the connection is read-only, though the last read of the
+// account did not say so, so the top bar and the refusals follow at once.
+func (m Model) learnReadOnly(err error) Model {
+	if errors.Is(err, ErrReadOnly) {
+		m.ReadOnly = true
+	}
+	return m
+}
+
 // Refuses says a is a write and the connection is read-only.
 func (m Model) Refuses(a Action) bool { return m.ReadOnly && Writes(a) }

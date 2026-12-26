@@ -19,7 +19,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - `max_cost` on a `worker.toml` profile or in a job's `options` caps what one run may spend; the lowest cap wins. A run stopped by its cap fails and is not retried.
-  - A `--max-cost` already in a profile's `args` counts as its cap.
+  - A `--max-cost` already in a profile's `args` still applies to each attempt, and a job's `max_cost` can only lower it.
 
 #### Daemons and Federation
 

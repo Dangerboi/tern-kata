@@ -974,8 +974,7 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 		// The same answer `worker status` will give once this report is sent and the run settled.
 		reported := *j
 		reported.Phase = PhaseSettled
-		life := w.life(&reported)
-		advice := holdAdvice(j.RunUID, life.mayResume(&reported), life.mayAbandon(&reported) == "")
+		advice := w.life(&reported).savedAdvice(&reported)
 		intents = append(intents,
 			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + advice},
 			Intent{Kind: IntentNotify, Text: heldNotice(j, advice)})

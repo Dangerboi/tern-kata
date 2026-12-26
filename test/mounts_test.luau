@@ -636,8 +636,23 @@ test("a state with no host id never hides what a later push of its machine broug
     eq(f.live.worker.name, "pushed")
     push(c, hostSnap("H", "identified"), "rh", 4, false, 10)
     eq(f.live.worker.name, "identified")
-    push(c, hostSnap(nil, "late"), "rl", 1, false, 10)
-    eq(f.live.worker.name, "identified")
+end)
+
+test("an id-less state newer than every push with an id from its machine is the one shown", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    push(c, hostSnap("H", "old"), "rh", 1, false, 10)
+    push(c, hostSnap("H", "old"), "rh", 4, false, 10)
+    c:focus("/a", 1, false, 10)
+    push(c, hostSnap(nil, "new"), "rn", 1, false, 10)
+    eq(f.live.worker.name, "new")
+    -- a pane no push named takes it too
+    c:focus("/a", 2, false, 10)
+    eq(f.live.worker.name, "new")
+    eq(c:repeated("H", "rh", 4, false, 10), true)
+    eq(f.live.worker.name, "old")
 end)
 
 local function ids(...: number): mounts.HostIds

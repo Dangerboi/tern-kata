@@ -251,3 +251,50 @@ func TestAReadOnlyPaneRetriesNothingAndReconcilesOnNoLoad(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAnswerRefusedAsReadOnlyMakesThePaneReadOnly(t *testing.T) {
+	raised, _ := agentAttentionWritten(Model{}, AgentAttentionWritten{UID: "u", Err: ErrReadOnly})
+	started, _ := teamStarted(Model{}, TeamStarted{IssueRef: "work#a", Err: ErrReadOnly})
+	for name, m := range map[string]Model{
+		"a request":  raised,
+		"an address": agentAddressCleared(Model{}, AgentAddressCleared{UID: "u", Block: "1", Err: ErrReadOnly}),
+		"an agent":   agentStarted(Model{}, AgentStarted{IssueRef: "work#a", Err: ErrReadOnly}),
+		"a team":     started,
+	} {
+		if !m.ReadOnly {
+			t.Errorf("%s: the Pane stays writable", name)
+		}
+	}
+	if m := agentStarted(Model{}, AgentStarted{IssueRef: "work#a", Err: ErrDisconnected}); m.ReadOnly {
+		t.Error("another failure made the Pane read-only")
+	}
+}
+
+// A daemon run with --insecure-readonly refuses the event stream, so the Pane never sees it open.
+func TestADroppedStreamAsksTheAccountNoReadHasAnswered(t *testing.T) {
+	asks := func(m Model) int {
+		_, cmds := streamLost(m, ErrDisconnected)
+		n := 0
+		for _, cmd := range cmds {
+			if _, ok := cmd.(LoadAuthCapabilities); ok {
+				n++
+			}
+		}
+		return n
+	}
+	unanswered := Model{}
+	if got := asks(unanswered); got != 1 {
+		t.Errorf("unanswered: %d asks, want 1", got)
+	}
+	out := Model{}
+	askAccount(&out)
+	if got := asks(out); got != 0 {
+		t.Errorf("one out: %d asks, want none", got)
+	}
+	answered := Model{}
+	ask := askAccount(&answered).(LoadAuthCapabilities)
+	answered = accountCapabilities(answered, AuthCapabilitiesLoaded{Request: ask.Request, Account: true, ReadOnly: true})
+	if got := asks(answered); got != 0 {
+		t.Errorf("answered: %d asks, want none", got)
+	}
+}

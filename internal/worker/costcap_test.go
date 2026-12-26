@@ -41,7 +41,9 @@ func TestARunsCapIsTheLowestOfItsJobsAndProfilesAndNeedsProfilesThatCanEnforceIt
 		{"the flag in args under the job's", 100.0, "", []string{"flag"}, 1, ""},
 		{"the last flag=value under the job's", 100.0, "", []string{"flag="}, 4, ""},
 		{"the job's under the flag in args", 0.5, "", []string{"flag"}, 0.5, ""},
-		{"the flag in args alone", nil, "", []string{"flag"}, 1, ""},
+		{"the flag in args alone", nil, "", []string{"flag"}, 0, ""},
+		{"args alone beside a profile that cannot cap", nil, "", []string{"flag", "hc"}, 0, ""},
+		{"args alone are no cap on the other steps", nil, "", []string{"three", "flag"}, 3, ""},
 		{"an unreadable flag beside a job cap", 5.0, "", []string{"unreadable"}, 0, `profile "unreadable"`},
 		{"an unreadable flag alone is omp's to refuse", nil, "", []string{"unreadable"}, 0, ""},
 		{"another program's flag is no cap", nil, "", []string{"other flag"}, 0, ""},
@@ -99,6 +101,11 @@ func TestTheWorkersCapFollowsTheProfilesArguments(t *testing.T) {
 	args := agentArgs(Profile{Args: []string{"--max-cost", "9"}}, "/run", "/p", "", "", 0.25)
 	if i := slices.Index(args, "0.25"); i < 1 || args[i-1] != "--max-cost" || i < slices.Index(args, "9") {
 		t.Fatalf("args %v", args)
+	}
+	// Another step's max_cost must not loosen the limit this profile's args set for its own attempts.
+	args = agentArgs(Profile{Args: []string{"--max-cost=1"}}, "/run", "/p", "", "", 3)
+	if i := slices.Index(args, "--max-cost"); i < 0 || args[i+1] != "1" {
+		t.Fatalf("args %v, want the args value of 1 kept", args)
 	}
 	if args := agentArgs(Profile{}, "/run", "/p", "", "", 0); slices.Contains(args, "--max-cost") {
 		t.Fatalf("an uncapped run got a cap: %v", args)

@@ -228,7 +228,7 @@ func sessionFolder(runDir string) string { return filepath.Join(runDir, "session
 // and thinking level, its extensions flags, an unattended approval mode unless the profile sets its own, the profile's extra arguments,
 // tern-kata's omp extension when extension names it, and the prompt as an @file (one positional is one turn; the file keeps the
 // prompt out of argv's size limit). maxCost, when above 0, is what omp may spend: it goes after the profile's arguments,
-// so it wins over a --max-cost there.
+// so it wins over a --max-cost there, and takes that one's value when it is lower.
 // Checked against omp 18.12: -p --mode json need no TTY, stdin must be /dev/null, and without an approval mode a
 // headless run that needs approval has no one to ask, so the default is `--approval-mode yolo`.
 func agentArgs(p Profile, runDir, promptFile, resume, extension string, maxCost float64) []string {
@@ -250,6 +250,9 @@ func agentArgs(p Profile, runDir, promptFile, resume, extension string, maxCost 
 	args = append(args, p.Extensions.args()...)
 	args = append(args, p.Args...)
 	if maxCost > 0 {
+		if c, _ := p.argsCap(); c > 0 {
+			maxCost = min(maxCost, c)
+		}
 		args = append(args, "--max-cost", strconv.FormatFloat(maxCost, 'f', -1, 64))
 	}
 	if extension != "" {

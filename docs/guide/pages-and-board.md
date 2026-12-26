@@ -103,11 +103,11 @@ A connection is read-only with a read-only API token, or to a daemon run with `-
 
 - The keys that write stay listed. A key, menu pick or drag that would write says "Cannot change kata: this connection is read-only." and opens nothing; Quick-create and the Issue actions menu say it in a toast. The rows of a right-click menu that write are disabled with the same reason, and the Issue body cannot be edited in place.
 - No agent or team starts, from the Agent card, `tern-kata start` or `tern-kata team start`. Going to a running agent, interrupting and stopping it still work; stopping one writes no hand-off comment. Forgetting an agent on another host is refused, as it removes a record from kata.
-- The Pane makes none of its own writes: it raises and clears no Attention request, clears no Agent address, drives no team and publishes no agent record; `tern-kata team drive` claims and starts no child. A request the Pane sends before it learns that the connection is read-only is refused by kata, and the Pane says nothing of it.
+- The Pane makes none of its own writes: it raises and clears no Attention request, clears no Agent address, drives no team and publishes no agent record; `tern-kata team drive` claims and starts no child. A request the Pane sends before it learns that the connection is read-only is refused by kata; the Pane says nothing of it and shows **Read-only** from then on.
 - The Pane does not restart the kata daemon from a version notice or from Search by meaning, and does not turn Search by meaning on.
 - Changes to files on this machine (saved views, filters, daemon profiles, `worker.toml`, `agent.toml`) still work.
 
-The Pane learns this from the daemon when it connects, and asks a read-only daemon again each time it reconnects. A card opened before the answer arrives shows kata's refusal when you save it. A daemon older than kata v0.28 has no read-only tokens.
+The Pane learns this from the daemon when it connects, and asks a read-only daemon again each time it reconnects. While no answer has come it also asks each time the event stream drops. A card opened before the answer arrives shows kata's refusal when you save it. A daemon older than kata v0.28 has no read-only tokens.
 
 ## Lettered Pages
 

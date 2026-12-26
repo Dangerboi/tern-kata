@@ -282,36 +282,32 @@ local function place(self: Controller, key: string, pane: number?, own: boolean?
     end
 end
 
--- The best key a push named for a pane of Tern machine `machine`: one with a host id first (of the lowest pane number, so the
--- choice is stable), else the id-less one placed last, the host's newest word.
+-- The best key a push named for a pane of Tern machine `machine`: one with a host id (of the lowest pane number, so the choice is
+-- stable), unless an id-less one was placed after every push with an id (the host's newest word, as from a half that can no longer
+-- read its id). With no id at all, the id-less one placed last.
 local function machineHost(self: Controller, machine: number): string?
-    local best: number? = nil
-    local bestKey: string? = nil
+    local withId: number?, idSeq = nil, 0
+    local without: number?, withoutSeq = nil, 0
     for mate, id in self._pane_machine do
         local key = self._pane_host[mate]
-        if id == machine and key ~= nil then
-            local better = best == nil
-            if not better and bestKey ~= nil then
-                local fresh, bestFresh = not idless(key), not idless(bestKey)
-                if fresh ~= bestFresh then
-                    better = fresh
-                elseif fresh then
-                    better = mate < (best :: number)
-                else
-                    better = self._pane_seq[mate] > self._pane_seq[best :: number]
-                end
-            end
-            if better then best, bestKey = mate, key end
+        if id ~= machine or key == nil then continue end
+        local seq = self._pane_seq[mate]
+        if not idless(key) then
+            if withId == nil or mate < withId then withId = mate end
+            idSeq = math.max(idSeq, seq)
+        elseif seq > withoutSeq then
+            without, withoutSeq = mate, seq
         end
     end
-    return bestKey
+    local best = if withoutSeq > idSeq then without else withId
+    return if best ~= nil then self._pane_host[best] else nil
 end
 
 -- The host whose state the focused pane shows: the host a push named for the pane, else the own host for a pane of the window machine,
 -- else (a window that cannot tell) the one host heard from. nil: no state is known for it. A pane of another machine's host that no push
 -- named takes the host a push named for a pane of the same Tern machine (`machineHost`; the machines come from the windows' live
--- calls, so a pane that opened after the focus counts), and so does a pane named without a host id: that never hides what another
--- pane of its machine brought.
+-- calls, so a pane that opened after the focus counts), and so does a pane named without a host id: that never hides what a later
+-- push of its machine brought.
 local function shownHost(self: Controller): string?
     local pane = self._view.pane
     local named = if pane ~= nil then self._pane_host[pane] else nil

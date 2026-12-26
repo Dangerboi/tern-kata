@@ -176,8 +176,27 @@ func resumeOrAbandon(uid string) string {
 	return "Resume it with `tern-kata worker resume " + uid + "` or abandon it with `tern-kata worker abandon " + uid + "`."
 }
 
+// savedAdvice is holdAdvice for text that is written once, about held run j as it will be once its report is sent. A
+// refusal that passes when the agent's process ends must not leave the text without the commands that then work.
+func (l lifecycle) savedAdvice(j *Journal) string {
+	refusal := l.mayResume(j)
+	abandonable := l.mayAbandon(j) == ""
+	advice := holdAdvice(j.RunUID, refusal, abandonable)
+	if refusal == "" || abandonable || !l.abandonWaits(j) {
+		return advice
+	}
+	// The zero GroupProof says the group is gone: what would be accepted then.
+	l.Group = func(*LaunchRecord) GroupProof { return GroupProof{} }
+	l.HCGroup = func(*HCRecord) GroupProof { return GroupProof{} }
+	if l.mayResume(j) == "" {
+		return fmt.Sprintf("%s Once it has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", advice, j.RunUID, j.RunUID)
+	}
+	return fmt.Sprintf("%s Once it has ended, abandon it with `tern-kata worker abandon %s`.", advice, j.RunUID)
+}
+
 // holdAdvice is what to do about a held run: resumeRefusal is why it cannot be resumed, empty when it can.
 func holdAdvice(uid, resumeRefusal string, abandonable bool) string {
+	resumeRefusal = strings.TrimSuffix(resumeRefusal, "; abandon it") // the advice says so itself
 	switch {
 	case resumeRefusal == "":
 		return resumeOrAbandon(uid)

@@ -144,6 +144,37 @@ func TestARunThatSpentItsCapIsNotResumed(t *testing.T) {
 		if !strings.Contains(text, "cannot be resumed: it spent $1.50 of its $1.00 cap") || !strings.Contains(text, "worker abandon "+uid) || strings.Contains(text, "worker resume ") {
 			t.Errorf("a run that spent its cap tells the user %q", text)
 		}
+		if strings.Contains(text, "abandon it. Abandon it") {
+			t.Errorf("the advice says it twice: %q", text)
+		}
+	}
+}
+
+// A comment is written once, so it must still name the commands after the process that blocks them ends.
+func TestARunHeldWhileItsProcessLivesSavesTheCommandsForAfterwards(t *testing.T) {
+	for name, c := range map[string]struct {
+		cap  any
+		want string
+	}{
+		"resumable once it ends": {nil, "Once it has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`."},
+		"spent its cap":          {1, "Once it has ended, abandon it with `tern-kata worker abandon %s`."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "--stub-hang-first", "--stub-side-cost", "1.5")
+			h.asOmp()
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", MaxCost: c.cap})
+			uid, _ := h.killedAt("session", job)
+			restarted := h.start(worker.Hooks{GroupProof: func(*worker.LaunchRecord) (worker.GroupProof, bool) {
+				return worker.GroupProof{State: worker.GroupPresent}, true
+			}})
+			h.admitting(restarted)
+			run := h.settled(uid)
+			h.eventually("the held comment", func() bool { return len(h.issueOf(run).Comments) == 1 })
+			want := strings.ReplaceAll(c.want, "%s", uid)
+			if got := h.issueOf(run).Comments[0]; !strings.Contains(got, "process group") || !strings.HasSuffix(got, want) {
+				t.Fatalf("comment %q, want it to end %q", got, want)
+			}
+		})
 	}
 }
 

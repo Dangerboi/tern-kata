@@ -11,9 +11,9 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 )
 
-// A run's cost cap is `max_cost`, on the job (`options.max_cost`) or on a profile its agents run under (its max_cost, or
-// the --max-cost its args give omp); the lowest wins and is frozen into the journal. Each attempt gets what is left as
-// omp's --max-cost.
+// A run's cost cap is `max_cost`, on the job (`options.max_cost`) or on a profile its agents run under; the lowest wins
+// and is frozen into the journal. Each attempt gets what is left as omp's --max-cost. A --max-cost in a profile's args
+// is no cap of the run: it only bounds a job's own cap.
 
 const (
 	// costCapExit is the status omp exits with when its cost gate stopped the run.
@@ -40,9 +40,13 @@ func runCap(cfg Config, job cronjob.Job, wake string, profiles []string) (maxCos
 	}
 	maxCost = jobCap
 	for _, name := range profiles {
-		c, readable := cfg.Profiles[name].ownCap()
-		if !readable && jobCap > 0 {
-			return 0, fmt.Sprintf("it has a cost cap (max_cost), and the --max-cost in the args of profile %q is not an amount in dollars above 0", name)
+		p := cfg.Profiles[name]
+		c := p.MaxCost
+		if c == 0 && jobCap > 0 {
+			var readable bool
+			if c, readable = p.argsCap(); !readable {
+				return 0, fmt.Sprintf("it has a cost cap (max_cost), and the --max-cost in the args of profile %q is not an amount in dollars above 0", name)
+			}
 		}
 		if c > 0 && (maxCost == 0 || c < maxCost) {
 			maxCost = c
@@ -59,11 +63,11 @@ func runCap(cfg Config, job cronjob.Job, wake string, profiles []string) (maxCos
 	return maxCost, ""
 }
 
-// ownCap is the most the profile lets a run spend, 0 when it sets no limit: its max_cost, else the last --max-cost in
-// its args, which is the one omp takes. readable is false when that value is not an amount above 0.
-func (p Profile) ownCap() (maxCost float64, readable bool) {
-	if p.MaxCost > 0 || !p.canCap() {
-		return p.MaxCost, true
+// argsCap is the last --max-cost in the profile's args, which is the one omp takes, 0 when they hold none. readable is
+// false when that value is not an amount above 0.
+func (p Profile) argsCap() (maxCost float64, readable bool) {
+	if !p.canCap() {
+		return 0, true
 	}
 	value, found := "", false
 	for i, a := range p.Args {

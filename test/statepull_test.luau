@@ -23,6 +23,8 @@ local function setup()
         } :: { statepull.Host }?,
         sent = {} :: { Sent },
         accepted = {} :: { string },
+        focused = nil :: number?,
+        timers = {} :: { { ms: number, run: (cx: any) -> () } },
         pull = nil :: any,
     }
     f.pull = statepull.new({
@@ -30,6 +32,8 @@ local function setup()
         hosts = function(_cx: any): { statepull.Host }? return f.hosts end,
         send = function(_cx: any, id: number, done: (cx: any, answer: any) -> ()) table.insert(f.sent, { id = id, done = done }) end,
         accept = function(pane: number, url: string) table.insert(f.accepted, pane .. ":" .. url) end,
+        focused = function(_cx: any): number? return f.focused end,
+        later = function(ms: number, run: (cx: any) -> ()) table.insert(f.timers, { ms = ms, run = run }) end,
     })
     local function focus(pane: number?) f.pull:focus("cx", pane, f.hosts) end
     return f, focus
@@ -80,6 +84,37 @@ test("a failed call does not hold the next focus off", function()
     f.sent[1].done(nil, nil)
     focus(20)
     eq(#f.sent, 2)
+end)
+
+test("a failed call is tried once more from a timer, and never a third time", function()
+    local f, focus = setup()
+    focus(20)
+    f.focused = 21
+    f.sent[1].done(nil, nil)
+    eq(#f.timers, 1)
+    eq(f.timers[1].ms, statepull.RETRY_MS)
+    f.timers[1].run("cx")
+    eq(#f.sent, 2)
+    f.sent[2].done(nil, nil)
+    eq(#f.timers, 1)
+end)
+
+test("the retry is one per host, and is not sent once the focus left the host or another ask went out", function()
+    local f, focus = setup()
+    focus(20)
+    f.sent[1].done(nil, nil)
+    focus(20)
+    f.sent[2].done(nil, nil)
+    eq(#f.timers, 1)
+    f.focused = 30
+    f.timers[1].run("cx")
+    eq(#f.sent, 2)
+    focus(20)
+    f.sent[3].done(nil, nil)
+    focus(20)
+    f.focused = 20
+    f.timers[2].run("cx")
+    eq(#f.sent, 4)
 end)
 
 test("another host in the slot of a removed one is asked at once, and never given the old answer", function()

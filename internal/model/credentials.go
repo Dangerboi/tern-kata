@@ -112,7 +112,7 @@ func reaskAccount(m *Model) []Cmd {
 }
 
 // accountCapabilities applies the answer to the Pane's own ask: an older one is dropped, and a failure leaves the Pane offering
-// everything, as before the answer.
+// what an unanswered account is offered, except that ReadOnly keeps what it last said.
 func accountCapabilities(m Model, msg AuthCapabilitiesLoaded) Model {
 	if m.accountReads.IsCurrent(msg.Request) {
 		m.IssueScoped = msg.Err == nil && msg.IssueScoped
