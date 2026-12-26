@@ -328,8 +328,8 @@ printf 'one\nTWO\nTHREE\nfour\n' >"$qc_repo/f.txt"
 sb_at "$qc_repo"
 ctl git open "\"$qc_repo\""
 ctl git wait
-# Picks the first $1 changed rows and chooses the entry of their menu; the Project of the folder arrives within a host poll.
-diff_form_shown() {
+# Picks the first $1 changed rows and chooses the entry of their menu.
+diff_form_asked() {
   local x y
   ctl git diff '"f.txt"'
   ctl git pick "$1"
@@ -338,6 +338,10 @@ diff_form_shown() {
   [[ -n ${x:-} ]] || die "no New kata Issue… entry in the menu of picked lines"
   ctl click "$x" "$y"
   wait_for qc_open
+}
+# The Project of the folder arrives within a host poll.
+diff_form_shown() {
+  diff_form_asked "$1"
   [[ $(qc_text .qc-project) == smoke ]] && return 0
   ctl key Escape
   wait_for qc_gone
@@ -358,6 +362,17 @@ wait_for qc_gone
 ctl close
 expect_panes "$qc_panes"
 sb_at "$tmp/workspace"
+# The host never reads a repository no terminal is in, so the form asks for one there, whatever Project the other panes have.
+cp -r "$qc_repo" "$tmp/unread-repo"
+ctl git open "\"$tmp/unread-repo\""
+ctl git wait
+diff_form_asked 2
+[[ $(qc_text .qc-msg) == "This repository's Project has not been read. Open a terminal in its top folder"* ]] || die "message for an unread repository: $(qc_text .qc-msg)"
+ctl key Escape
+wait_for qc_gone
+ctl close
+expect_panes "$qc_panes"
+wait_for focused_cwd_is "$tmp/workspace"
 (( $(qc_issue_count) == qc_issues_before + 3 )) || die "the selection checks made another Issue"
 # The sidebar's plus opens the modal for the Project the sidebar shows, with an empty Body whatever is selected.
 ctl tabs vertical

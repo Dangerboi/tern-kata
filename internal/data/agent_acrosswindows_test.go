@@ -412,10 +412,34 @@ func TestAFailedUnparkInAnotherWindowSaysWhereToTakeTheAgentFrom(t *testing.T) {
 	replies["focus 31"] = []ternReply{refuses(refusedFocus)}
 	replies["focus 31 --window 2"] = []ternReply{refuses("tern focus: block 31 is in no tab")}
 	replies["unpark 31 --window 2"] = []ternReply{refuses("no Tern window on this machine shows the sessions of window key 2")}
-	parkedTern(g, replies)
+	calls := parkedTern(g, replies)
 	err := focus31(g)
 	wantErr(t, err, "take it from its parked panes there")
 	wantErr(t, err, "no Tern window on this machine")
+	want := []string{"focus 31", "ls --json", "inspect --json", "ls --window 2 --json", "unpark 31 --window 2", "focus 31 --window 2"}
+	ran(t, calls, want...)
+
+	// Brought back in that window since the listing: the second focus names the window too, and nothing is wrong.
+	replies["focus 31 --window 2"] = []ternReply{says("")}
+	*calls = nil
+	if err := focus31(g); err != nil {
+		t.Fatal(err)
+	}
+	ran(t, calls, want...)
+}
+
+func TestAnAgentThatGoesBackByItselfStillMovesWhenTheOtherWindowsCannotBeListed(t *testing.T) {
+	g, _ := parkedAgent(t)
+	newShell := "new session " + model.AgentSession + " --json"
+	calls := parkedTern(g, map[string][]ternReply{
+		"ls --json":                  {says(string(lsOf("7")))},
+		"inspect --json":             {refuses("tern inspect: busy")},
+		newShell:                     {says(`{"block":40}`)},
+		"move 31 right-of 40 --json": {refuses(refusedMove)},
+	})
+	got := g.sendAgentBack(context.Background(), model.SendAgentBack{Block: "31", IssueRef: "demo#ab12"})
+	wantErr(t, got.Err, refusedMove)
+	ran(t, calls, "ls --json", "inspect --json", newShell, "move 31 right-of 40 --json", "ls --json", "inspect --json", "close 40 --json")
 }
 
 func TestGoingToAnAgentInATabFocusesItAndAsksNothingElse(t *testing.T) {
