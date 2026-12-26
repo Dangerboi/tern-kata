@@ -743,16 +743,20 @@ func TestASaveThatFailsIsTriedAgainAsTimePasses(t *testing.T) {
 				}
 				return nil
 			}})
-			h.eventually("a first try", func() bool { return tries.Load() > 0 })
-			// The clock stands still from here.
-			time.Sleep(500 * time.Millisecond)
-			first, since := tries.Load(), h.clock.Now()
-			if first > 5 {
-				t.Fatalf("%d tries with no time passing", first)
+			h.eventually("a third try", func() bool { return tries.Load() >= 3 })
+			// The clock stands still from here, while events of the Project's Issues go on waking its loop.
+			time.Sleep(200 * time.Millisecond)
+			before, since := tries.Load(), h.clock.Now()
+			for i := range 10 {
+				h.kata.Issue(t, h.proj, "wake "+strconv.Itoa(i))
+				time.Sleep(50 * time.Millisecond)
 			}
-			h.eventually("another try", func() bool { return tries.Load() > first })
-			if waited := h.clock.Now().Sub(since); waited > 2*time.Minute {
-				t.Errorf("tried again after %s, want about a minute", waited)
+			if n := tries.Load(); n != before || n > 5 {
+				t.Fatalf("%d tries, then %d with no time passing", before, n)
+			}
+			h.eventually("another try", func() bool { return tries.Load() > before })
+			if waited := h.clock.Now().Sub(since); waited > time.Minute {
+				t.Errorf("tried again after %s, want at most a minute", waited)
 			}
 			full.Store(false)
 			if run := h.settled(uid); string(run.Status) != c.status || !strings.HasPrefix(run.Summary, c.summary) {

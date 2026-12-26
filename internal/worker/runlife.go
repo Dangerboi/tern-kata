@@ -98,7 +98,8 @@ func (j *Journal) driveStep() driveStep {
 }
 
 // startsNothing is whether driving the Run cannot start an agent or a command: its report is due, or its attempt runs outside the
-// worker, is known by its address or its delivered prompt, and is the Run's last. A workflow goes on to its next step.
+// worker, in a terminal whose address is known or by a prompt sent to an agent, and is the Run's last. A workflow goes on to its
+// next step.
 func (j *Journal) startsNothing() bool {
 	switch j.driveStep() {
 	case driveReport:

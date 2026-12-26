@@ -172,10 +172,12 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 				nextDefs = w.clock.Now().Add(w.refreshEvery(ps))
 			}
 		}
-		if ps.resolved && !w.halted.Load() {
-			w.retryPending(ps, leaseSettled)
-		}
 		wake := minTime(now.Add(time.Minute), nextLease)
+		if ps.resolved && !w.halted.Load() {
+			if next := w.retryPending(ps, leaseSettled); !next.IsZero() {
+				wake = minTime(wake, next)
+			}
+		}
 		if !recovered && w.leaseHeld(ps) {
 			wake = minTime(wake, now.Add(10*time.Second))
 		}

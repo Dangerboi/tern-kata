@@ -42,19 +42,55 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 	w.mu.Unlock()
 	w.runs.Go(func() {
 		err := w.advance(w.ctx, ps, uid)
+		w.pace(uid, err != nil)
 		j, lerr := w.store.Load(uid)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
 		w.updateFlight(uid, func(f *flight) { f.driven, f.owes = false, owes })
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
 			w.opt.Log("run %s: %v", uid, err)
+			w.kick(ps) // the loop takes up when the run is due again
 		}
 	})
 }
 
+// retryFirst and retryMax bound how long a run whose drive failed waits for the Project loop to drive it again: the wait doubles
+// from the first with each failure in a row.
+const (
+	retryFirst = time.Second
+	retryMax   = time.Minute
+)
+
+// retryWait is how long a run waits after its drives failed, and until when.
+type retryWait struct {
+	wait time.Duration
+	due  time.Time
+}
+
+// pace notes how a drive of uid ended, before the claim on the run is given up: whatever wakes the Project loop then, a run whose
+// drive failed is not driven again before it is due. A failure can last (a full disk), and each drive costs reads, writes and a log line.
+func (w *Worker) pace(uid string, failed bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !failed {
+		delete(w.retries, uid)
+		return
+	}
+	wait := min(max(retryFirst, 2*w.retries[uid].wait), retryMax)
+	w.retries[uid] = retryWait{wait: wait, due: w.clock.Now().Add(wait)}
+}
+
+// retryDue is when a run whose drive failed may be driven again, zero for any other.
+func (w *Worker) retryDue(uid string) time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.retries[uid].due
+}
+
 // retryPending drives on the runs nothing drives: a transient kata failure left them half-reported or half-admitted, or their
-// recovery could not be saved. The Project loop calls it at least every minute. Until the lease has been settled once
-// (leaseSettled) it drives only what starts nothing (ADR-0006 "Recovery order").
-func (w *Worker) retryPending(ps *projectState, leaseSettled bool) {
+// recovery could not be saved. The Project loop calls it at least every minute, and at next, when the first of the runs that wait
+// after a failure is due (zero for none). Until the lease has been settled once (leaseSettled) it drives only what starts nothing
+// (ADR-0006 "Recovery order").
+func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Time) {
 	journals, _, err := w.store.Scan()
 	if err != nil { // the readable journals are still driven; the unreadable runs are retried by the next scan
 		if msg := err.Error(); w.scanErr.Load() == nil || *w.scanErr.Load() != msg {
@@ -69,8 +105,8 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) {
 			continue
 		}
 		waits := !leaseSettled && !j.startsNothing()
-		// Settled or held by another path since: nothing left to wait for. Nor does a stop wait for a run that waits for the lease:
-		// the next start finds it as it is.
+		// Settled or held by another path since: nothing left to wait for. Nor does a stop wait for a run while that waits for the
+		// lease: the next start finds it as it is.
 		w.settleFlight(j.RunUID, j.owes() && !(waits && w.isStopping()))
 		switch step := j.driveStep(); {
 		case step == driveNone:
@@ -80,9 +116,16 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) {
 		case step == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
 			// prepare saved this journal but has not bound its slot yet; RequestRun or the Project schedule spawns it next
 		default:
+			if due := w.retryDue(j.RunUID); w.clock.Now().Before(due) {
+				if next.IsZero() || due.Before(next) {
+					next = due
+				}
+				continue
+			}
 			w.spawn(ps, j.RunUID)
 		}
 	}
+	return next
 }
 
 // advance drives a run from the phase its journal is in to settled. Each step saves before it acts; a step that
@@ -90,7 +133,6 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) {
 // way at the first step is one nothing in this worker drives any more, so it is recovered; found later, it is advance's own.
 // A cancel that overtook a step changes neither: the run is looked at again as it was.
 func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err error) {
-	var from Phase
 	defer func() {
 		w.noteHook(err)
 		w.dropCancelSignal(uid)
@@ -99,19 +141,14 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 				w.dropInputs(uid)
 			}
 			w.syncSlot(ps, j)
-			// A slot or an overlap gate opens only with a change of phase: queued occurrences are due another look then. A step
-			// that failed where it began wakes nothing, or a disk that stays full would have it tried again without a pause.
-			if j.Phase != from {
-				w.kick(ps)
-			}
 		}
+		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
 	for first := true; ctx.Err() == nil && !w.halted.Load(); {
 		j, err := w.store.Load(uid)
 		if err != nil {
 			return err
 		}
-		from = cmp.Or(from, j.Phase)
 		switch j.driveStep() {
 		case driveAdmit:
 			err = w.admit(ctx, ps, j)

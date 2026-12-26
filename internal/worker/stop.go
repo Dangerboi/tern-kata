@@ -38,6 +38,9 @@ func (w *Worker) Stop(mode string) (StopAnswer, error) {
 		w.stopping = mode
 	}
 	answer := StopAnswer{Mode: w.stopping, InFlight: w.inFlightLocked(), Restarts: w.opt.Dirs.RestartsAfterStop(w.opt.Supervisor)}
+	for _, ps := range w.projects {
+		w.kick(ps) // its pass drops the runs the stop does not wait for
+	}
 	w.mu.Unlock()
 	return answer, nil
 }
