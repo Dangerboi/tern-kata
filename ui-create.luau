@@ -120,6 +120,7 @@ local function form(ui: any, model: any)
     ui.el(CHIPS, "form", "div")
     ui.classes(CHIPS, "qc-chips")
     field(ui, BODY, "form", "textarea", "Body", "Optional")
+    if body ~= "" then ui.field(BODY, body) end
 
     ui.el("claim-row", "form", "div")
     ui.classes("claim-row", "qc-row")
@@ -169,6 +170,8 @@ return {
         ui.attr(MODAL, "aria-label", "New kata Issue")
         ui.bind(MODAL, "dismiss")
         ui.shortcut(MODAL, "escape", "cancel")
+        -- Sent as it is unless the person edits it; `update` never sets it again.
+        body = model.body or ""
         if model.project ~= nil then form(ui, model) else message(ui, model) end
         first = if model.project ~= nil then TITLE else "cancel"
         ui.layer(MODAL, "modal", { focus = first })

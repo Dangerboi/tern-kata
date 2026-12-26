@@ -1,4 +1,5 @@
-/* The worker widget and its card (ui-worker.luau): the run rows with their Resume and Abandon buttons, and Open Jobs page. */
+/* The worker widget and its card (ui-worker.luau): the run rows with their Resume and Abandon buttons, the spend meters, and Open
+   Jobs page. */
 
 .wk {
 	display: inline-flex;
@@ -212,6 +213,109 @@
 .wk-more {
 	font-size: 12px;
 	color: var(--t3);
+}
+/* The jobs with a spend limit: they scroll by themselves, so many of them leave the held runs and the foot in view. */
+.wk-spend:not(.on) {
+	display: none;
+}
+.wk-spend {
+	flex: 0 1 auto;
+	min-height: 0;
+	max-height: min(28vh, 200px);
+	overflow-y: auto;
+	margin-top: 10px;
+	padding-top: 8px;
+	border-top: 1px solid var(--l2);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.wk-spend-head {
+	color: var(--t3);
+}
+.wk-job {
+	margin-top: 6px;
+}
+.wk-job-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+}
+.wk-window {
+	margin-top: 7px;
+	color: var(--t2);
+	--bar: var(--accent);
+	--bar-track: color-mix(in srgb, var(--t1) 16%, transparent);
+}
+.wk-window[data-tone='warning'] {
+	color: var(--warn);
+	--bar: var(--warn);
+}
+.wk-meter {
+	height: 4px;
+	margin-bottom: 2px;
+	border-radius: 2px;
+	background: var(--bar-track);
+}
+.wk-meter[data-fill='1'] {
+	background: linear-gradient(to right, var(--bar) 5%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='2'] {
+	background: linear-gradient(to right, var(--bar) 10%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='3'] {
+	background: linear-gradient(to right, var(--bar) 15%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='4'] {
+	background: linear-gradient(to right, var(--bar) 20%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='5'] {
+	background: linear-gradient(to right, var(--bar) 25%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='6'] {
+	background: linear-gradient(to right, var(--bar) 30%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='7'] {
+	background: linear-gradient(to right, var(--bar) 35%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='8'] {
+	background: linear-gradient(to right, var(--bar) 40%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='9'] {
+	background: linear-gradient(to right, var(--bar) 45%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='10'] {
+	background: linear-gradient(to right, var(--bar) 50%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='11'] {
+	background: linear-gradient(to right, var(--bar) 55%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='12'] {
+	background: linear-gradient(to right, var(--bar) 60%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='13'] {
+	background: linear-gradient(to right, var(--bar) 65%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='14'] {
+	background: linear-gradient(to right, var(--bar) 70%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='15'] {
+	background: linear-gradient(to right, var(--bar) 75%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='16'] {
+	background: linear-gradient(to right, var(--bar) 80%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='17'] {
+	background: linear-gradient(to right, var(--bar) 85%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='18'] {
+	background: linear-gradient(to right, var(--bar) 90%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='19'] {
+	background: linear-gradient(to right, var(--bar) 95%, var(--bar-track) 0);
+}
+.wk-meter[data-fill='20'] {
+	background: linear-gradient(to right, var(--bar) 100%, var(--bar-track) 0);
 }
 .wk-foot {
 	flex: none;

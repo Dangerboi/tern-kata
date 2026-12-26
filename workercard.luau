@@ -7,6 +7,7 @@
 
 local snapshot = require("./snapshot")
 local workerhold = require("./workerhold")
+local workersummary = require("./workersummary")
 
 local M = {}
 
@@ -26,6 +27,13 @@ export type Row = {
     action: ("resume" | "abandon")?,
 }
 
+-- One window of a job's limit. `fill` is the meter's step out of FILL_STEPS, the last only when the limit is `reached`; `now`
+-- and `max` are dollars, `now` never over `max`; `label` names the meter and `text` is the line under it.
+export type Meter = {
+    per: "day" | "week", label: string, text: string, fill: number, now: number, max: number, reached: boolean,
+}
+export type SpendRow = { uid: string, name: string, meters: { Meter } }
+
 export type Model = {
     -- The widget's text: "2 running", "1 held" or "idle".
     text: string,
@@ -35,6 +43,9 @@ export type Model = {
     rows: { Row },
     -- Held runs the push left out after the last row.
     more: number,
+    -- The jobs that have a spend limit, and how many the push left out after the last.
+    spend: { SpendRow },
+    spendMore: number,
     -- The card's last line: which worker this is, and what it is doing ("1 running · 2 of 4 slots").
     footer: { name: string, activity: string },
 }
@@ -54,11 +65,49 @@ local function row(run: snapshot.Held, now: number): Row
     }
 end
 
+-- The steps a meter is drawn in (ui-worker.css has a rule for each), as for the ring.
+M.FILL_STEPS = 20
+
+-- As the worker prints dollars (formatDollars in internal/worker/conditions.go).
+local function dollars(x: number): string
+    return string.format(if x ~= 0 and x < 0.01 then "$%.4f" else "$%.2f", x)
+end
+
+local function meter(name: string, window: workersummary.Window): Meter
+    local when = if window.per == "week" then "this week" else "today"
+    local reached = window.spent >= window.limit
+    local line = dollars(window.spent) .. " of " .. dollars(window.limit) .. " " .. when
+    if reached then line ..= " · limit reached" end
+    -- The words of partialNote in internal/worker/conditions.go.
+    if window.unreported > 0 then
+        line ..= " · partial: " .. window.unreported .. (if window.unreported == 1 then " run" else " runs") .. " reported no cost and count as $0"
+    end
+    return {
+        per = window.per,
+        label = name .. " spend " .. when,
+        text = line,
+        -- A spend short of the limit never rounds up to a full meter.
+        fill = if reached then M.FILL_STEPS else math.min(M.FILL_STEPS - 1, math.floor(window.spent / window.limit * M.FILL_STEPS + 0.5)),
+        now = math.min(window.spent, window.limit),
+        max = window.limit,
+        reached = reached,
+    }
+end
+
+local function spendRow(spend: snapshot.Spend): SpendRow
+    local name = if spend.shared then spend.job .. " · " .. spend.project else spend.job
+    local meters: { Meter } = {}
+    for _, window in spend.windows do table.insert(meters, meter(name, window)) end
+    return { uid = spend.uid, name = name, meters = meters }
+end
+
 -- The model for the worker section of a snapshot at `now` (Unix seconds); nil when there is no worker, which takes the widget away.
 function M.of(worker: snapshot.Worker?, now: number): Model?
     if worker == nil then return nil end
     local rows: { Row } = {}
     for _, run in worker.held do table.insert(rows, row(run, now)) end
+    local spend: { SpendRow } = {}
+    for _, job in (worker.spend or {}) :: { snapshot.Spend } do table.insert(spend, spendRow(job)) end
     local more = worker.heldMore or 0
     local held = #worker.held + more
     local activity = if worker.running > 0 then worker.running .. " running" else "idle"
@@ -69,6 +118,8 @@ function M.of(worker: snapshot.Worker?, now: number): Model?
         value = if worker.capacity > 0 then worker.inUse / worker.capacity else 0,
         rows = rows,
         more = more,
+        spend = spend,
+        spendMore = worker.spendMore or 0,
         footer = { name = if worker.executor ~= "" then worker.executor else "Worker", activity = activity },
     }
 end

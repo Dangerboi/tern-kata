@@ -303,7 +303,7 @@ func sendToBackground(m Model, e AgentEntry) (Model, []Cmd) {
 		m = m.fail(notice)
 		return m, nil
 	}
-	return placeAgent(m, e.Block), []Cmd{SendAgentBack{Block: e.Block, IssueRef: e.IssueRef}}
+	return placeAgent(m, e.Block), []Cmd{SendAgentBack{Block: e.Block, IssueRef: e.IssueRef, Asked: true}}
 }
 
 // interruptAgent is `i`: Escape ends the agent's current turn. The card stays open, since a correction (`m`) or a Stop (`x`) is

@@ -3,8 +3,13 @@ id = "tern-kata"
 name = "Kata"
 version = "0.27.1"
 description = "Browse and edit kata Issues in a Tern Pane; kata links open the Issue."
+icon = "kata"
 window = "window.luau"
 host = "host.luau"
+
+# kata's mark for the plugin itself and its palette commands (window.luau), drawn in the theme's ink.
+[icons]
+kata = "icon-kata.svg"
 
 # The plugin's own UI in Tern's window slots (window.luau mounts each with tern.ui.mount); a UI bundle has no I/O and none declares a capability.
 # Tern confines each entry's `styles` to its own mounts.

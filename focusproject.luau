@@ -8,6 +8,8 @@
 -- `kind` says what is known of the folder:
 --   "none"       no folder to ask about (no focused pane, or one with no folder);
 --   "reading"    the host has not read this folder yet (it is not in the snapshot): never to be shown as "no Project";
+--   "unopened"   a repository whose top folder the host has not read (`ofRepo` alone): it reads the folders terminals are in, each
+--                exactly, so one in a subfolder does not tell it and waiting alone does not help;
 --   "unbound"    the snapshot lists the folder with no Binding;
 --   "error"      the folder's Binding could not be read (`err` says why);
 --   "project"    a bound folder: `project`, `total` ready Issues of which `issues` are listed (the first rows, in kata's priority
@@ -50,6 +52,29 @@ function M.of(state: snapshot.Snapshot, folder: string?): Focus
     local ready = if state.ready ~= nil then state.ready[name] else nil
     if ready == nil then return focus("reading") end
     return focus("project", { project = name, total = ready.total, issues = ready.issues, onDaemon = ready.onDaemon, stale = stale })
+end
+
+-- `path` with `/` separators and none at its end.
+local function normal(path: string): string
+    return (path:gsub("\\", "/"):gsub("/+$", ""))
+end
+
+-- What is known for an Issue about a diff of the repository at `root`. A git block's own folder is always its repository's root.
+function M.ofRepo(state: snapshot.Snapshot, root: string): Focus
+    -- The snapshot names folders as their panes do, which on Windows may write the separators another way than git.
+    local base = normal(root)
+    local key = root
+    local bindings = state.bindings
+    if bindings ~= nil and bindings.folders[root] == nil then
+        for name in bindings.folders do
+            if normal(name) == base then
+                key = name
+                break
+            end
+        end
+    end
+    if bindings ~= nil and bindings.status == "ok" and bindings.folders[key] == nil then return focus("unopened") end
+    return M.of(state, key)
 end
 
 -- The ref the kata Pane opens an Issue by: the Project's name and the short id.

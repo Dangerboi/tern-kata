@@ -37,10 +37,14 @@ The data is the focused pane's host's, so a window on another machine shows the 
 - **Title**, focused when the modal opens;
 - **Priority**: none, P0 to P4;
 - **Labels**: each comma-separated word becomes a chip under the field;
-- **Body**, optional;
+- **Body**, optional; it starts with the text selected in the focused pane, if any;
 - **Claim it**: you own the Issue as soon as it exists (a plain claim, with no timer; if kata refuses the claim, the Issue is still made and the toast says why).
 
-`Enter` in the title or the Labels, or **Create**, sends it. A blank title is refused in the modal's foot. `Esc` or **Cancel** closes it and sends nothing. While it is open the shortcut does nothing.
+`Enter` in the title or the Labels, or **Create**, sends it. A blank title is refused in the modal's foot. `Esc` or **Cancel** closes it and sends nothing. While it is open the shortcut does nothing; the palette command puts the focus back on its title.
+
+The selection arrives as a Markdown quote from an agent chat, the kata Pane or any other surface, and as a fenced block from a terminal; one over Tern's limit of 8000 characters ends with "(The selection was cut here.)". Only the focused pane's selection counts, and a file editor's does not. The ＋ in the sidebar opens an empty form. From the palette, choose the command with `Enter`: a mouse click there clears a selection in a chat. A form that is already open keeps its text, and a toast says so when there was another one to add.
+
+The menu of picked lines in a git block's or review's diff has **New kata Issue…** too. The Body then starts with the file and lines, such as `` `internal/data/agent.go:12-20` ``, marked "(removed lines)" when only the old side has them. The Issue goes to the Project of the repository's top folder. The host half reads the folders terminals are open in, about every ten seconds: when none is open in the top folder, the modal asks you to open one there and try again.
 
 Create closes the modal and hands the request to the kata Pane on the session host, as a kata link does: the Pane starts if none runs in the tab, and takes focus. The Pane's toast names the new Issue (`smoke#a1b2`) with an **Open** button, and nothing in the Pane moves otherwise: the selection, the filters and any open card stay as they were. If kata refuses (the Project is gone, the daemon is down), the toast says why and your text waits in the Pane's Create card, which sends it again with the same idempotency key, so a request kata did receive never makes a second Issue. A request that was sent while the Pane has another card open, or that was waiting for the Pane's first read of kata when that read failed, is toasted only: the toast names the title and the error and says the text was not kept.
 

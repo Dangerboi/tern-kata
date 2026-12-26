@@ -71,9 +71,11 @@ func execTern(ctx context.Context, args []string) ([]byte, error) {
 	return cmd.Output()
 }
 
+// ternSession is a session's blocks in its tabs, and those it has parked.
 type ternSession struct {
 	name   string
 	blocks []string
+	parked []string
 }
 
 // ternExit is a block's "exited" in `tern ls --json`: null while its program runs, its status once it ended but the block stayed
@@ -146,6 +148,9 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing,
 				}
 			}
 		}
+		for _, b := range s.Parked {
+			session.parked = append(session.parked, b.ID.String())
+		}
 		listing.sessions = append(listing.sessions, session)
 		park(s.Parked)
 	}
@@ -195,11 +200,20 @@ func (g *Gateway) windowListings(ctx context.Context) ([]windowListing, error) {
 	if err != nil {
 		return nil, err
 	}
-	all := []windowListing{{own: true, ternListing: own}}
+	others, err := g.otherWindowListings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append([]windowListing{{own: true, ternListing: own}}, others...), nil
+}
+
+// otherWindowListings is windowListings without the Pane's own window.
+func (g *Gateway) otherWindowListings(ctx context.Context) ([]windowListing, error) {
 	keys, err := g.ternWindowKeys(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("could not tell which Tern windows exist: %w", err)
 	}
+	all := make([]windowListing, 0, len(keys))
 	for _, key := range keys {
 		listing, err := g.ternWindowLs(ctx, key)
 		if err != nil {
@@ -210,19 +224,27 @@ func (g *Gateway) windowListings(ctx context.Context) ([]windowListing, error) {
 	return all, nil
 }
 
-// otherWindowOf is the key of the window other than the Pane's that holds block, and false when the Pane's own window holds it,
-// no window does, or the windows cannot be listed. The Pane's own window comes first in the listings, so a block it holds is never
-// placed in another window.
-func (g *Gateway) otherWindowOf(ctx context.Context, block string) (string, bool) {
+// windowOf is the listing of the window that holds block, and false when no window does or the windows cannot be listed. The
+// Pane's own window comes first in the listings, so a block it holds is never placed in another window.
+func (g *Gateway) windowOf(ctx context.Context, block string) (windowListing, bool) {
 	listings, err := g.windowListings(ctx)
 	if err != nil {
-		return "", false
+		return windowListing{}, false
 	}
 	i := slices.IndexFunc(listings, func(l windowListing) bool { return l.holds(block) })
-	if i < 0 || listings[i].own {
+	if i < 0 {
+		return windowListing{}, false
+	}
+	return listings[i], true
+}
+
+// otherWindowOf is windowOf as the key of a window other than the Pane's, and false when the Pane's own window holds the block.
+func (g *Gateway) otherWindowOf(ctx context.Context, block string) (string, bool) {
+	held, ok := g.windowOf(ctx, block)
+	if !ok || held.own {
 		return "", false
 	}
-	return listings[i].window, true
+	return held.window, true
 }
 
 // ternOnBlock runs a command that names block. Tern looks for the block in the Pane's window only, so when that fails and
@@ -236,12 +258,6 @@ func (g *Gateway) ternOnBlock(ctx context.Context, block string, args []string) 
 		return g.ternOutput(ctx, ternTimeout, append(slices.Clone(args), "--window", window))
 	}
 	return out, err
-}
-
-// inOtherWindow tells whether block is held by a window other than the Pane's, which no placing command can reach.
-func (g *Gateway) inOtherWindow(ctx context.Context, block string) bool {
-	_, ok := g.otherWindowOf(ctx, block)
-	return ok
 }
 
 // ParseTernBlock is the block id in what `tern split|new tab --json` printed: {"session": 1, "tab": 2, "block": 3}. Ids carry a

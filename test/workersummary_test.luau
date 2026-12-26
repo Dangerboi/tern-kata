@@ -103,4 +103,28 @@ test("epoch reads the RFC 3339 stamps Go writes, in any zone, and nothing else",
     end
 end)
 
+test("the jobs with a spend limit are listed in the worker's order with each window; a job of two Projects is marked", function()
+    local day = { Condition = "spend_per_day", Per = "day", Limit = 2.5, Spent = 1.2, Since = "2026-11-18T00:00:00Z", Unreported = 0 }
+    local week = { Condition = "spend_per_week", Per = "week", Limit = 10, Spent = 10.5, Since = "2026-11-16T00:00:00Z", Unreported = 2 }
+    local projects: { any } = {
+        { Name = "a", Spent = { { UID = "01J1", Name = "sweep", Windows = { day, week } }, { UID = "01J2", Name = "build", Windows = { day } } } },
+        { Name = "b", Spent = { { UID = "01J3", Name = "sweep", Windows = { week } } } },
+    }
+    local got = workersummary.of({ PID = 1, Projects = projects })
+    assert(got ~= nil and #got.spend == 3, "three jobs")
+    local a, b, c = got.spend[1], got.spend[2], got.spend[3]
+    assert(a.uid == "01J1" and a.job == "sweep" and a.project == "a" and a.shared and #a.windows == 2)
+    assert(a.windows[1].per == "day" and a.windows[1].limit == 2.5 and a.windows[1].spent == 1.2 and a.windows[1].unreported == 0)
+    assert(a.windows[2].per == "week" and a.windows[2].unreported == 2)
+    assert(b.job == "build" and not b.shared)
+    assert(c.project == "b" and c.shared)
+end)
+
+test("no job with a spend limit, a null list and a binary without spend all give no spend", function()
+    for _, projects in { { { Name = "a" } }, { { Name = "a", Spent = {} } }, { { Name = "a", Spent = "null" } }, { { Name = "a", Spent = { { Name = "j" } } } } } :: { any } do
+        local got = workersummary.of({ PID = 1, Projects = projects })
+        assert(got ~= nil and #got.spend == 0)
+    end
+end)
+
 harness.finish()
