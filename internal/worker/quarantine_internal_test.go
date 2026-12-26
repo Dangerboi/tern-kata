@@ -19,7 +19,7 @@ func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlot(t *testing.T) {
 		{"admitted, no process yet", func(*Journal) {}, GroupPresent, false, false, "next look"},
 		{"caught while the agent was being started", func(j *Journal) { j.Phase = PhaseLaunching }, GroupGone, true, false, "someone abandons it"},
 		{"started, process there", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupPresent, true, true, "its process group 1 is gone"},
-		{"started, process cannot be checked", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupUnchecked, true, true, "can check again: the agent's process group 1 cannot be checked"},
+		{"started, process cannot be checked", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupUnchecked, true, true, "cannot be checked now: the agent's process group 1 cannot be checked"},
 		{"started, process gone", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupGone, false, false, "next look"},
 		{"a woken agent", func(j *Journal) { j.Phase, j.Wake = PhaseLaunching, &WakeRecord{} }, GroupPresent, false, false, "next look"},
 		{"over", func(j *Journal) { j.Phase, j.Launch, j.Outcome = PhaseSettled, launch, &Outcome{} }, GroupPresent, false, false, "next look"},
@@ -92,9 +92,8 @@ func TestAQuarantineWhileADriveEndsLeavesNothingToWaitFor(t *testing.T) {
 	if _, quarantined, err := w.store.Scan(); err != nil || len(quarantined) != 1 {
 		t.Fatalf("quarantined %v (%v)", quarantined, err)
 	}
-	w.endFlight(j.RunUID, true)
-	if len(w.flight) != 0 {
-		t.Fatalf("in flight %v, want nothing", w.flight)
+	if wake := w.endFlight(j.RunUID, true); !wake || len(w.flight) != 0 {
+		t.Fatalf("in flight %v, the Project woken: %v; want nothing in flight and a wake for the slot", w.flight, wake)
 	}
 }
 
@@ -109,5 +108,24 @@ func TestARunWhoseFolderIsMissingKeepsItsSlot(t *testing.T) {
 	w.retryPending(ps, true)
 	if len(ps.held) != 1 {
 		t.Fatal("the slot was freed")
+	}
+}
+
+func TestAQuarantinedRunsSlotIsFreedAlsoWhenItsFolderIsTakenAway(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	w.opt.Log, w.flight, w.store.onQuarantine = t.Logf, map[string]flight{}, w.quarantined
+	ps := &projectState{held: map[string]uint64{j.RunUID: 1}, kick: make(chan struct{}, 1)}
+	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.store.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(w.store.Quarantined(j.RunUID)); err != nil {
+		t.Fatal(err)
+	}
+	w.retryPending(ps, true)
+	if len(ps.held) != 0 {
+		t.Fatal("the slot stays taken")
 	}
 }

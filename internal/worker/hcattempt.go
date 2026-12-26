@@ -424,6 +424,7 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 		if !now.Before(r.Deadline) {
 			return w.holdAttempt(j, HoldTimeout, "the run's timeout passed while the launch could not be confirmed, so the agent is not started again")
 		}
+		w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.abortHCLaunch() })
 		if _, err := w.store.Update(j.RunUID, "hc-launch-aborted", func(j *Journal) error { return j.abortHCLaunch() }); err != nil {
 			return hcDone, err
 		}
@@ -879,12 +880,18 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// hcCommand is the command that does verb (attach, kill) to an hc terminal: the configured hc program, naming the session when
+// hcAttachCommand is the command that attaches to an hc terminal: the configured hc program, naming the session when
 // it is not hc's default.
-func hcCommand(bin, session, verb, address string) string {
+func hcAttachCommand(bin, session, address string) string {
 	bin = shellQuote(cmp.Or(bin, "hc"))
 	if session != "" && session != "default" {
-		return "HC_SESSION=" + shellQuote(session) + " " + bin + " " + verb + " " + shellQuote(address)
+		return "HC_SESSION=" + shellQuote(session) + " " + bin + " attach " + shellQuote(address)
 	}
-	return bin + " " + verb + " " + shellQuote(address)
+	return bin + " attach " + shellQuote(address)
+}
+
+// hcKillCommand is the command that ends an hc terminal. It always names the worker's own session, whatever the shell it is pasted
+// into has set: an address may belong to another terminal in another session.
+func hcKillCommand(bin, session, address string) string {
+	return "env -u HC_SOCKET HC_SESSION=" + shellQuote(session) + " " + shellQuote(cmp.Or(bin, "hc")) + " kill " + shellQuote(address)
 }

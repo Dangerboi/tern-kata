@@ -715,21 +715,21 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	result.CostUSD = w.attemptCost(j, sp.dir, result.CostUSD)
 	tail := maskSecrets(stderr.tailText(), values)
 	exit.Unrecorded = lossOf(stdout.file, stderr.file)
-	if _, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
+	exited, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
 		result.StderrTail = tail
 		return j.markExited(exit, &result)
-	}); err != nil {
-		if last := w.store.lastKnown(j.RunUID); last != nil && last.Launch != nil && (errors.Is(err, ErrNoJournal) || errors.Is(err, errDamagedJournal)) {
-			_, _ = w.terminateGroup(ctx, last.Launch) // conclude, which stops what the agent left behind, is never reached
+	})
+	if err != nil {
+		if errors.Is(err, ErrNoJournal) || errors.Is(err, errDamagedJournal) {
+			// conclude, which stops what the agent left behind, is never reached for this run
+			if last := w.store.lastKnown(j.RunUID); last != nil && last.Launch != nil && !w.proveGroup(last.Launch).Gone() {
+				_, _ = w.terminateGroup(ctx, last.Launch)
+			}
 		}
 		return err
 	}
-	w.logUnrecorded(j, exit)
-	j, err = w.store.Load(j.RunUID)
-	if err != nil {
-		return err
-	}
-	return w.conclude(ctx, j)
+	w.logUnrecorded(exited, exit)
+	return w.conclude(ctx, exited)
 }
 
 // startError is a process that could not be started: nothing ran, so the failure is certain.

@@ -20,8 +20,8 @@ func (w *Worker) quarantined(uid string) {
 	w.settleFlight(uid, false)
 }
 
-// syncLostSlots looks again at the slots of runs that are not among journals, the ones just scanned: a quarantined run's slot is
-// freed here and nowhere else.
+// syncLostSlots looks again at the slots of runs that are not among journals, the ones just scanned: the slot of a
+// quarantined run nothing drives is freed here.
 func (w *Worker) syncLostSlots(ps *projectState, journals []*Journal) {
 	read := make(map[string]bool, len(journals))
 	for _, j := range journals {
@@ -65,9 +65,9 @@ func (w *Worker) quarantinedSlots() (slots []QuarantinedSlot) {
 				until = "someone abandons it: it was caught while its agent was being started, so the worker cannot tell whether the agent runs"
 			case !j.hasProcess():
 			case proof.State == GroupUnchecked:
-				until = "the worker is restarted or can check again: " + j.processLine("the agent", proof)
+				until = "its agent is known to be gone, which cannot be checked now: " + j.processLine("the agent", proof)
 			case j.HC != nil:
-				until = fmt.Sprintf("its agent's terminal %s has ended (%s)", j.HC.Address, hcCommand(w.opt.Config.HC.bin(), w.opt.Config.HC.session(), "kill", j.HC.Address))
+				until = fmt.Sprintf("its agent's terminal %s has ended (to end it: %s)", j.HC.Address, hcKillCommand(w.opt.Config.HC.bin(), w.opt.Config.HC.session(), j.HC.Address))
 			default:
 				until = fmt.Sprintf("its process group %d is gone", j.Launch.PGID)
 			}

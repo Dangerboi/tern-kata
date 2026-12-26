@@ -21,7 +21,7 @@ func TestHCAQuarantinedRunKeepsItsSlotUntilItsTerminalHasEnded(t *testing.T) {
 	if n := h.slots(r); n != 1 {
 		t.Fatalf("%d slots in use while the terminal is live, want 1", n)
 	}
-	if s := r.w.Status().String(); !strings.Contains(s, "Quarantined run "+uid+" keeps its slot until its agent's terminal "+addr) {
+	if s := r.w.Status().String(); !strings.Contains(s, "Quarantined run "+uid+" keeps its slot until its agent's terminal "+addr+" has ended (to end it: env -u HC_SOCKET HC_SESSION=") {
 		t.Fatalf("status:\n%s", s)
 	}
 	h.hc.set(func(f *fakeHC) { f.down = true })
@@ -29,7 +29,7 @@ func TestHCAQuarantinedRunKeepsItsSlotUntilItsTerminalHasEnded(t *testing.T) {
 	if n := h.slots(r); n != 1 {
 		t.Fatalf("%d slots in use while hc does not answer, want 1", n)
 	}
-	if s := r.w.Status().String(); !strings.Contains(s, "keeps its slot until the worker is restarted or can check again: the agent's terminal "+addr+" cannot be checked: ") {
+	if s := r.w.Status().String(); !strings.Contains(s, "keeps its slot until its agent is known to be gone, which cannot be checked now: the agent's terminal "+addr+" cannot be checked: ") {
 		t.Fatalf("status:\n%s", s)
 	}
 	h.hc.set(func(f *fakeHC) { f.down = false })

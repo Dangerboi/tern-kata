@@ -383,6 +383,8 @@ type Store struct {
 	// last is what is known of the process of each run that is unfinished or held, as last saved: a quarantined run's journal no
 	// longer says it.
 	last map[string]*Journal
+	// moved is every run this store moved to quarantine: it stays quarantined should its folder be taken away.
+	moved sync.Map
 	// onQuarantine, when set, is called with each run a scan moved to quarantine, with no lock held.
 	onQuarantine func(uid string)
 	// killed is set once a test's AfterSave hook killed the worker: like a crash, nothing is saved after that point.
@@ -779,6 +781,7 @@ func (s *Store) quarantine(uid string) (moved bool, err error) {
 		return false, err
 	}
 	s.dropFromGates(uid)
+	s.moved.Store(uid, true)
 	return true, nil
 }
 
@@ -813,6 +816,9 @@ func (s *Store) Quarantine() []string {
 }
 
 func (s *Store) IsQuarantined(uid string) bool {
+	if _, ok := s.moved.Load(uid); ok {
+		return true
+	}
 	_, err := os.Stat(s.Quarantined(uid))
 	return err == nil
 }
