@@ -272,6 +272,12 @@ func runPaneClearingOnQuit(ctx context.Context, plan LaunchPlan, term *terminal,
 // gateway's call budget bounds); a test waits on it so that none still writes into its folders after the test is over.
 var paneCommands sync.WaitGroup
 
+// withClientKinds records which of the kinds not every client draws caps lists.
+func withClientKinds(m model.Model, caps tern.Caps) model.Model {
+	m.InPlaceBody, m.NativeMenu = caps.HasKind("doc"), caps.HasKind("menu")
+	return m
+}
+
 // runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
 // editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern. quit is true only when the Pane ended because the
 // user quit it.
@@ -279,8 +285,9 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	host := data.HostName()
 	caps := term.Caps()
 	size := model.ResizeMsg{Cols: caps.Cols, Rows: term.Rows()}
-	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: caps.HasKind("doc"),
+	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce,
 		Versions: model.Versions{Running: buildVersion()}}}
+	state.Model = withClientKinds(state.Model, caps)
 	results := make(chan model.Msg)
 	var chains writeChains // orders the agent-request writes of each Issue
 	loopEnded := make(chan struct{})

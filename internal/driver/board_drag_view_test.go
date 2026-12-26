@@ -18,6 +18,7 @@ import (
 func dragPane(t *testing.T) driver.State {
 	t.Helper()
 	s := boardPane(t, boardCard("a"), ownedBy(boardCard("b"), "dana"), stuck(boardCard("c"), "CI is red"))
+	s.Model.NativeMenu = true
 	return step(t, s, model.SelectMsg{UID: "a"}).State
 }
 
@@ -259,4 +260,52 @@ func TestTheCardMenuRefusesTurningOnTheUnblockNoticeUnderAnOldDaemon(t *testing.
 		return
 	}
 	t.Fatalf("no Tell when unblocked row in the card menu %v", menu.P["items"])
+}
+
+// The Pane may have drawn the menu open in a frame Tern never got, so closing it draws no change: the driver sets and clears
+// the open prop.
+func TestClosingTheCardMenuFromThePaneSendsTheCloseAsOps(t *testing.T) {
+	open, id := openCardMenu(t, dragPane(t))
+	want := []tern.Op{tern.OpSet(id, map[string]any{"open": true}), tern.OpSet(id, map[string]any{"open": nil})}
+	for _, chord := range []string{"escape", "x"} {
+		if got := step(t, open, key(chord)).Ops; len(got) < 2 || !reflect.DeepEqual(got[:2], want) {
+			t.Errorf("%s: ops = %v, want %v", chord, got, want)
+		}
+	}
+	// Tern closed it itself.
+	for _, op := range step(t, open, &tern.Toggle{ID: id}).Ops {
+		if op[0] == "set" {
+			t.Errorf("the menu's own close sends %v", op)
+		}
+	}
+}
+
+// herdrKinds are the node kinds the Herdr mod draws (KINDS in kata-herdr's main.js); it draws any other as its name in text.
+var herdrKinds = strings.Fields("col row card section text md code badge button icon spacer rule kbd input editor field list item table overlay empty select switch tabs toast progress calendar")
+
+func TestAClientWithoutMenusGetsOnlyKindsItDrawsAndTheOverlayMenu(t *testing.T) {
+	drawsOnly := func(name string, s driver.State) {
+		t.Helper()
+		for _, n := range wireNodes(t, view.Render(s.Model, now)) {
+			if !slices.Contains(herdrKinds, n.K) {
+				t.Errorf("%s: node %s has kind %q, which the client does not draw", name, n.ID, n.K)
+			}
+		}
+	}
+	s := dragPane(t)
+	s.Model.NativeMenu = false
+	button := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"
+	actions, _ := node(t, wireNodes(t, view.Render(s.Model, now)), button).P["actions"].(map[string]any)
+	act, value, _ := strings.Cut(fmt.Sprint(actions["click"]), "=")
+	s = step(t, s, &tern.Action{ID: button, Act: act, Value: value}).State
+	drawsOnly("Board with its card menu", s)
+	rows := node(t, wireNodes(t, view.Render(s.Model, now)), "layer."+view.CardMenuKey).C
+	right, _ := node(t, wireNodes(t, view.Render(s.Model, now)), rowOf(t, s.Model, view.BoardID, "a")).P["actions"].(map[string]any)
+	if labels, _ := menuRows(t, right["menu"]); len(rows) != len(labels) {
+		t.Errorf("the overlay has %d rows, the right-click menu %d", len(rows), len(labels))
+	}
+	if got := step(t, s, key("escape")); len(got.Ops) != 0 && got.Ops[0][0] == "set" {
+		t.Errorf("closing the overlay sends %v", got.Ops)
+	}
+	drawsOnly("Issue detail", browsing(t, 160))
 }

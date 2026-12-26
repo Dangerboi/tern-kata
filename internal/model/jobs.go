@@ -33,7 +33,7 @@ type JobsLoaded struct {
 	Jobs            []CronJob
 	ProjectArchived bool
 	Activity        map[string]JobActivity
-	// CronPause is the Project's cron pause in kata, nil when it is not paused or the daemon (before v0.25) has none.
+	// CronPause is the Project's cron pause in kata, nil when it is not paused.
 	CronPause *CronPause
 	Err       error
 }

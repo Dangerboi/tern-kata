@@ -123,6 +123,7 @@ func TestMoveIsRefusedWhileDisconnected(t *testing.T) {
 
 func TestACardMenuOffersMoveToRowsForTheOtherColumns(t *testing.T) {
 	s := boardPane(t, ownedBy(boardCard("a"), "dana"))
+	s.Model.NativeMenu = true
 	id := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"
 	open := step(t, feed(t, s, model.SelectMsg{UID: "a"}).State, &tern.Toggle{ID: id, Open: true}).State
 	labels, _ := cardMenuRows(t, open)

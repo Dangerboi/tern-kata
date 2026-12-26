@@ -248,7 +248,8 @@ func (w *Worker) resumeInKata(ctx context.Context, ps *projectState, jobUID, by 
 // syncPauses keeps kata's job pauses and the failure files in step, after a job listing, for the Project whose lease
 // this worker holds: a pause the worker still has to write is written (guarded on the job's current definition
 // version; a conflict is tried again after the next listing), and a pause the worker wrote that someone turned off
-// again, or back on, is dropped so the job's failure count starts again.
+// again, or back on, is dropped so the job's failure count starts again. A pause that only the failure file holds (made
+// while the daemon had no job pause) is one still to write.
 func (w *Worker) syncPauses(ctx context.Context, ps *projectState) {
 	if !w.leaseHeld(ps) {
 		return
@@ -276,8 +277,16 @@ func (w *Worker) syncPause(ctx context.Context, ps *projectState, job cronjob.Jo
 	lock.Lock()
 	defer lock.Unlock()
 	s, err := w.loadStreak(ps.project.UID, job.UID)
-	if err != nil || !s.Paused || !s.InKata {
+	if err != nil || !s.Paused {
 		return
+	}
+	if !s.InKata {
+		s.InKata, s.PausePending = true, true
+		// saved before the write, so a resume after a lost answer still turns the job back on in kata
+		if err := w.saveStreak(ps.project.UID, job.UID, s); err != nil {
+			w.opt.Log("saving the failure count of job %s: %v", job.UID, err)
+			return
+		}
 	}
 	switch {
 	case s.PausePending && !job.Definition.Enabled: // someone turned it off already: the pause is in kata

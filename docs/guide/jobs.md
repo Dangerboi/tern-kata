@@ -189,7 +189,7 @@ See [Conditions and skips](worker-reference.md#conditions-and-skips) for the rul
 
 ### Saving
 
-`Ctrl+O` saves (or the button). The card first asks kata to check the definition without writing it: a definition kata refuses stays in the card with kata's first error, as `<stage>: <message>`, and nothing is saved; one it accepts is saved, and the saved Notice adds kata's notes (` kata notes: …`) and, when other jobs fire at the same times, ` It collides with <n> other job runs in the next 7 days.` (`at least <n>` when kata cut its list short)
+`Ctrl+O` saves (or the button). The card first asks kata to check the definition without writing it: a definition kata refuses stays in the card with kata's first error, as `<stage>: <message>`, and nothing is saved; one it accepts is saved, and the saved Notice adds kata's notes (` kata notes: …`) and, when other jobs fire at the same times, ` It collides with <n> other job runs in the next 7 days.` (`at least <n>` when kata cut its list short).
 
 <details>
 <summary>What the card refuses, and what a save does</summary>

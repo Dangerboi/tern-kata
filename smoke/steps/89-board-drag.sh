@@ -78,6 +78,8 @@ ctl click "$bdr_menu .sf-menu-trigger"
 expect_tree "$bdr_menu_open" '.ok and .count == 1'
 ctl key Escape
 expect_tree "$bdr_menu_open" '.ok and .count == 0'
+# Esc only closed it: the Pane's own Menu did not open behind it.
+expect_tree "[data-id^='layer.']" '.ok and .count == 0'
 # Its Close row opens the Close card on the card.
 ctl click "$bdr_menu .sf-menu-trigger"
 expect_tree "$bdr_menu_open" '.ok and .count == 1'

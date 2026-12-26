@@ -55,7 +55,8 @@ func (m Model) BoardShown() bool { return m.Page == PageBoard && m.Board.Mode ==
 func (m Model) LaneViewShown() bool { return m.Page == PageBoard && m.Board.Mode == BoardLane }
 
 // CardMenuMsg says the menu of the selected Board card's … button opened (Open) or closed. Tern's menu opens and closes at the
-// pointer; the Pane tracks it, so that a key or a popup card can close it.
+// pointer and the Pane tracks it, so that a key or a popup card can close it; a client that draws no menu gets the Pane's own
+// overlay, which this opens and closes.
 type CardMenuMsg struct {
 	UID  string
 	Open bool
@@ -94,6 +95,25 @@ func closeCardMenu(m Model, msg Msg) (Model, bool) {
 		m.Board.menu = ""
 	}
 	return m, false
+}
+
+// CloseCardMenu closes the menu of the card of UID in Tern, where the Pane closed it by itself. Tern may never have received the
+// frame that drew it open, so drawing it closed can be no change Tern would apply; the driver sends the change as ops instead.
+type CloseCardMenu struct{ UID string }
+
+func (CloseCardMenu) cmd() {}
+
+// shutCardMenu asks for CloseCardMenu when msg closed Tern's card menu and was not Tern reporting that the menu closed or a row
+// picked, either of which leaves it closed already.
+func shutCardMenu(prev, next Model, msg Msg) []Cmd {
+	if prev.Board.menu == "" || next.Board.menu != "" || !next.NativeMenu {
+		return nil
+	}
+	switch msg.(type) {
+	case CardMenuMsg, ContextMenuPickMsg, MoveCardMsg:
+		return nil
+	}
+	return []Cmd{CloseCardMenu{UID: prev.Board.menu}}
 }
 
 // ShowLaneMsg is a tap on a column's chip in the Column view: that column shows, its first card selected.
@@ -389,7 +409,8 @@ type ShowMoreDoneMsg struct{}
 func (ShowMoreDoneMsg) msg() {}
 
 // showMoreDone shows DefaultDoneLimit more closed cards. A daemon that pages Done reads the snapshot again with the larger limit,
-// up to MaxDoneLimit; an older one sent every closed Issue, and the Board only shows more of them.
+// up to MaxDoneLimit; a read that is not paged (a search the daemon never sees) holds every closed Issue, and the Board only shows
+// more of them.
 func showMoreDone(m Model) (Model, []Cmd) {
 	if !m.OnBoard() {
 		return m, nil

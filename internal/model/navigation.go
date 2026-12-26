@@ -35,6 +35,7 @@ func (RevealActivityTab) cmd()    {}
 func (RevealActivityTab) uiOnly() {}
 func (OpenDraftEditor) uiOnly()   {}
 func (CloseSelectMenu) uiOnly()   {}
+func (CloseCardMenu) uiOnly()     {}
 
 func (m Model) DetailDrawn() bool {
 	if m.OnJobs() {
