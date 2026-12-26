@@ -478,13 +478,6 @@ func (w *Worker) syncSlot(ps *projectState, uid string) error {
 	seen := ps.held[uid]
 	w.mu.Unlock()
 	j, err := w.store.Load(uid)
-	if errors.Is(err, ErrNoJournal) { // quarantined while it was driven: whoever asks has seen its process end, or never had one
-		w.mu.Lock()
-		if ps.held[uid] == seen {
-			delete(ps.held, uid)
-		}
-		w.mu.Unlock()
-	}
 	if err != nil {
 		return err
 	}
@@ -502,15 +495,15 @@ func (w *Worker) syncSlot(ps *projectState, uid string) error {
 	return nil
 }
 
-// scan is Store.Scan for the worker: a run whose journal it moved to quarantine takes no slot and is waited for no more (ADR-0006),
-// or, while this worker still drives it, once that drive has ended.
+// scan is Store.Scan for the worker: a run whose journal it moved to quarantine reserves no capacity (ADR-0006), also while its
+// agent still runs, and a stop waits for it only while this worker drives it.
 func (w *Worker) scan() (journals []*Journal, quarantined []string, err error) {
 	journals, quarantined, err = w.store.Scan()
 	for _, uid := range quarantined {
 		w.opt.Log("run %s: its journal could not be read and was moved to quarantine", uid)
 		w.mu.Lock()
 		for _, ps := range w.projects {
-			if ps.held[uid] != 0 && !w.flight[uid].driven {
+			if ps.held[uid] != 0 {
 				delete(ps.held, uid)
 				w.kick(ps)
 			}

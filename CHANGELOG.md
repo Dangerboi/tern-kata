@@ -39,7 +39,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - A run you abandon just as its agent turns out not to start (a missing checkout, say), or while the worker stops it for that or for its time limit, ends cancelled, not failed, and sends no failure notice.
 - When sending a prompt to a waiting agent fails and you abandon the run at that moment, the hold names the send error; before, it said the worker had stopped.
 - `tern-kata worker stop` no longer waits without end for a run in a Project the worker has not been able to look up in kata since it started. The next start goes on with it.
-- A run whose journal is damaged while the worker runs gives its slot back once its agent has ended, and a stop no longer waits for it after that.
+- A run whose journal is damaged while the worker runs gives its slot back, and a stop waits for it only while its agent runs.
 - When a prompt put in an agent's inbox cannot be confirmed, the worker also tries to take the request back out of the inbox when it holds the run.
 
 ## [0.27.1] - 2026-12-26
