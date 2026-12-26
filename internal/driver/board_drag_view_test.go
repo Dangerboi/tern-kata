@@ -327,3 +327,27 @@ func TestAClientWithoutMenusGetsOnlyKindsItDrawsAndTheOverlayMenu(t *testing.T) 
 	}
 	drawsOnly("Issue detail", browsing(t, 160))
 }
+
+// Tern opens the menu before the Pane hears of it: an open the Pane cannot show still needs a new, closed node.
+func TestARefusedOpenReplacesTheCardMenu(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		keys []string
+	}{
+		{name: "under a card the Pane opened", keys: []string{"x"}},
+		{name: "after the selection left the card", keys: []string{"right"}},
+	} {
+		s := dragPane(t)
+		id := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"
+		for _, chord := range c.keys {
+			s = step(t, s, key(chord)).State
+		}
+		s = step(t, s, &tern.Toggle{ID: id, Open: true}).State
+		if s.Model.SelectedUID != "a" {
+			s = step(t, s, key("left")).State
+		}
+		if hasNode(wireNodes(t, view.Render(s.Model, now)), id) {
+			t.Errorf("%s: the menu Tern holds open keeps its node", c.name)
+		}
+	}
+}

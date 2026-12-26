@@ -183,7 +183,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m.Filters, m.DefaultFilters, m.Search, m.IDSearch, m.FilterForm = Filters{}, Filters{}, SearchState{}, IDSearch{}, FilterFormState{}
 	m = m.withoutRanked()
 	m.IssueDetail = m.IssueDetail.cleared()
-	m.Board = BoardState{}
+	m.Board = BoardState{menuGen: m.Board.menuGen} // menu node keys are never used twice in a Pane
 	for _, def := range pageDefs {
 		if def.reset != nil {
 			m = def.reset(m, "")

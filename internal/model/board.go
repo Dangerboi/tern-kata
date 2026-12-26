@@ -81,15 +81,22 @@ func (m Model) CardMenu() (uid string, ok bool) {
 // drawing that closes it can be no change to what Tern last got, so the Pane closes the menu by drawing a new, closed node.
 func (m Model) CardMenuGen() int { return m.Board.menuGen }
 
-// retireCardMenu raises CardMenuGen when msg closed the card menu and Tern had not closed it itself.
+// retireCardMenu raises CardMenuGen when Tern may hold open a card menu the Pane does not show: msg closed it and Tern had not
+// closed it itself, or Tern opened one the Pane refused.
 func retireCardMenu(prev, next Model, msg Msg) Model {
-	if !next.NativeMenu || prev.Board.menu == "" || next.Board.menu != "" {
+	if !next.NativeMenu || next.Board.menu != "" {
 		return next
 	}
-	switch msg.(type) {
-	case CardMenuMsg, ContextMenuPickMsg, MoveCardMsg: // Tern's own toggle, or a row picked, which closed it in Tern
+	switch msg := msg.(type) {
+	case CardMenuMsg: // Tern's own toggle
+		if msg.Open && msg.Gen == next.Board.menuGen {
+			next.Board.menuGen++
+		}
+	case ContextMenuPickMsg, MoveCardMsg: // a row picked, which closed it in Tern
 	default:
-		next.Board.menuGen++
+		if prev.Board.menu != "" {
+			next.Board.menuGen++
+		}
 	}
 	return next
 }
