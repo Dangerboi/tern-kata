@@ -152,8 +152,8 @@ func (w *Worker) settleFlight(uid string, owes bool) {
 	w.updateFlight(uid, func(f *flight) { f.owes = f.owes && owes })
 }
 
-// handedOn is where recovery has handed uid on: it spawned a goroutine, settled the Run or held it, so the Journal
-// decides whether the Run still owes.
+// handedOn is where recovery has handed uid on: a goroutine drives the Run, or it was settled already, so the Journal decides
+// whether the Run still owes.
 func (w *Worker) handedOn(uid string) {
 	j, err := w.store.Load(uid)
 	w.settleFlight(uid, err == nil && j.owes())

@@ -350,7 +350,7 @@ func (e *retryLaterError) Unwrap() error { return e.err }
 type recoveryStep int
 
 const (
-	// recoverContinue: nothing to classify; hand the Run to a goroutine.
+	// recoverContinue: nothing to classify; the goroutine that drives the Run goes on from its Phase.
 	recoverContinue recoveryStep = iota
 	// recoverHold: hold the Run with the recovery's Hold and Detail.
 	recoverHold

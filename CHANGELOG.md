@@ -27,6 +27,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - It works from a Tern window on another machine too, once tern-kata is updated there. With an older plugin there, that window shows a file that says what to do.
 - With several Tern windows open, a kata Pane outside the first one no longer drops the agents of the first window as closed, and reaches them for focus, interrupt and stop.
 
+#### Jobs and worker
+
+- After a restart, the worker no longer holds a run whose agent it has just started (as `group_unproven`, `interrupted` or `launch_unproven`).
+
 ## [0.27.1] - 2026-12-26
 
 ### Changed
