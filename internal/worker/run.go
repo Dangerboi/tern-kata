@@ -79,7 +79,8 @@ func (w *Worker) retryPending(ps *projectState) {
 }
 
 // advance drives a run from the phase its journal is in to settled. Each step saves before it acts; a step that
-// cannot finish returns its error and the run stays where it is for retryPending or the next start.
+// cannot finish returns its error and the run stays where it is for retryPending or the next start. An attempt found under
+// way at the first step is one no goroutine of this worker drives, so it is recovered; found later, it is advance's own.
 func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err error) {
 	defer func() {
 		w.noteHook(err)
@@ -92,7 +93,7 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 		}
 		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
-	for ctx.Err() == nil && !w.halted.Load() {
+	for first := true; ctx.Err() == nil && !w.halted.Load(); first = false {
 		j, err := w.store.Load(uid)
 		if err != nil {
 			return err
@@ -110,8 +111,11 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			err = w.report(ctx, ps, j)
 		case driveNone:
 			return nil
-		default:
-			return fmt.Errorf("run is %s; recovery classifies that first", j.Phase)
+		case driveRecover:
+			if !first {
+				return fmt.Errorf("run is %s, left there by its own attempt", j.Phase)
+			}
+			err = w.recoverRun(ctx, j)
 		}
 		if errors.Is(err, errRunCancelled) {
 			continue // the cancel request came first: the next pass concludes it
@@ -123,28 +127,19 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 	return ctx.Err()
 }
 
-// recoverRun continues a run found in the journals at start. A launch with no start record may have delivered the
+// recoverRun classifies an attempt an earlier worker left under way. A launch with no start record may have delivered the
 // prompt, and a start record with no exit status means the worker stopped while the agent ran; neither is ever
-// repeated (ADR-0005, ADR-0006). Everything else just continues.
-func (w *Worker) recoverRun(ctx context.Context, ps *projectState, uid string) {
-	j, err := w.store.Load(uid)
-	if err != nil {
-		return
-	}
+// repeated (ADR-0005, ADR-0006).
+func (w *Worker) recoverRun(ctx context.Context, j *Journal) error {
 	switch r := w.life(j).recover(j); r.Step {
 	case recoverHold:
-		err = w.hold(j, r.Hold, r.Detail)
+		return w.hold(j, r.Hold, r.Detail)
 	case recoverConcludeCancel:
-		err = w.concludeCancel(j) // asked to stop and its process is provably gone
+		return w.concludeCancel(j) // asked to stop and its process is provably gone
 	case recoverConclude:
-		err = w.conclude(ctx, j)
+		return w.conclude(ctx, j)
 	}
-	w.noteHook(err)
-	if err != nil {
-		w.opt.Log("run %s: %v", uid, err)
-		return
-	}
-	w.spawn(ps, uid)
+	return fmt.Errorf("run is %s, which recovery cannot classify", j.Phase)
 }
 
 func (w *Worker) record(uid, point string, transition func(j *Journal, at time.Time) error) error {

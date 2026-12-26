@@ -127,13 +127,13 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 				w.opt.Log("Project %s: %s", ps.cfg.Name, state.Why())
 			}
 			if !recovered && !state.Unknown {
-				recovered, tried = w.recoverProject(ctx, ps, recoveredRuns), true
+				recovered, tried = w.recoverProject(ps, recoveredRuns), true
 			}
 			starting()
 			held = false
 		}
 		if !recovered && !tried && w.leaseHeld(ps) { // a failed recovery is retried on every pass, not only at lease renewal
-			recovered = w.recoverProject(ctx, ps, recoveredRuns)
+			recovered = w.recoverProject(ps, recoveredRuns)
 		}
 		if ps.resolved {
 			nextRoute = failingOr(cmp.Or(nextRoute, now.Add(routeIdle)))
@@ -473,7 +473,7 @@ func (w *Worker) gateClosed(jobUID, projectUID string) (runUID string, err error
 // recoverProject continues the Project's journals after the lease decision (ADR-0006 "Recovery order"): rebuild the
 // slots first, then settle or continue each run. done holds the runs already continued, so a later pass after an
 // incomplete one never recovers a run twice. False means some journal could not be read and the caller tries again.
-func (w *Worker) recoverProject(ctx context.Context, ps *projectState, done map[string]bool) bool {
+func (w *Worker) recoverProject(ps *projectState, done map[string]bool) bool {
 	journals, quarantined, err := w.store.Scan()
 	if err != nil {
 		if msg := err.Error(); msg != ps.loggedScanErr { // a scan that keeps failing is said once
@@ -502,14 +502,10 @@ func (w *Worker) recoverProject(ctx context.Context, ps *projectState, done map[
 	}
 	w.mu.Unlock()
 	for _, j := range mine {
-		if j.settled() {
-			w.handedOn(j.RunUID)
-			continue
+		if !j.settled() {
+			w.spawn(ps, j.RunUID) // no second goroutine when a request or retryPending has the run already
 		}
-		w.runs.Go(func() {
-			defer w.handedOn(j.RunUID) // after recoverRun spawned it, so the run is always counted in one place
-			w.recoverRun(ctx, ps, j.RunUID)
-		})
+		w.handedOn(j.RunUID) // after the spawn, so the run is always counted in one place
 	}
 	return err == nil
 }
