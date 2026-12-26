@@ -12,21 +12,37 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
-#### Tern window
+#### Agents
 
-- **New kata Issue…** is bound to `Ctrl+Shift+F8` instead of `Ctrl+Shift+F9`, which Tern 1.0.3 and newer use for a new session on Linux and Windows: there the old shortcut no longer opened the Quick-create modal. The key changes on macOS too.
-- In a window on another machine's session host, every pane of that host shows the host's state in the Kata sidebar and the mounts, not only a pane that carried a push.
-  - Panes opened after the push or after the focus show it too.
-  - Closing the last pane that sent it returns the others to reading.
+- On Tern 1.0.2 and newer, a parked agent is no longer treated as closed: it keeps its entry, prompt file and worktree.
+- On Windows with `cmd.exe` as Tern's shell, the window recognises this machine's kata agents again: Go to waiting agent, the sidebar's waiting rows, alert clearing, tab placement and opening hidden agents.
+
+#### Issues and Pages
+
+- Creating an Issue whose title matches an open one, which kata v0.28 refuses, lists the matches and offers **Create anyway** (`Ctrl+F`), in the Create card and after a quick create.
+- Closing a parent with open children on kata v0.28 names each child once and shows no `kata` command.
 
 #### Jobs and worker
 
+- On Windows, a worker run that starts omp's shared daemon no longer ends it, and the other omp sessions using it, when the run ends.
+- A fresh worker whose first job listing failed drops the report of a cause that is already fixed as soon as a listing answers, not up to an hour later, so a cause that returns is reported again.
 - A worker secret may no longer alias a credential source named in kata's `config.toml`.
   - A `file` that is the `token_file` of `[auth]`, `[agentsview]`, `[mcp]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names (compared without case on Windows), is refused. So is `KATA_MCP_TOKEN_FILE`, as a file or as an `env`.
   - A local `[[daemon]]` profile's `home` is guarded like `KATA_HOME`: its files and the sources its own `config.toml` names.
   - A hard link to kata's `auth-token` or to such a file, and the target of an `auth-token` that is a link out of kata's home, are refused too.
   - A secret the worker refuses mid-run is still masked in step summaries (only regular files are read for masking).
   - On macOS and Windows a credential path that is not written yet matches a secret path spelled in another case.
+
+#### Daemons and Federation
+
+- Search by meaning on kata v0.28 reads "turning off · needs a kata daemon restart" after a Turn off, not "set up", and "on · your hub's search" on a federation spoke that uses its hub's search, not "off".
+
+#### Tern window
+
+- **New kata Issue…** is bound to `Ctrl+Shift+F8` instead of `Ctrl+Shift+F9`, which Tern 1.0.3 and newer use for a new session on Linux and Windows: there the old shortcut no longer opened the Quick-create modal. The key changes on macOS too.
+- In a window on another machine's session host, every pane of that host shows the host's state in the Kata sidebar and the mounts, not only a pane that carried a push.
+  - Panes opened after the push or after the focus show it too.
+  - Closing the last pane that sent it returns the others to reading.
 
 ## [0.26.1] - 2026-12-16
 
