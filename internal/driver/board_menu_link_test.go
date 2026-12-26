@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/driver"
+	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 )
@@ -110,14 +111,12 @@ func TestAKeyWhileTheOpenDrawingIsHeldStillClosesTheCardMenu(t *testing.T) {
 	draw(driver.Output{State: s, View: &v})
 	next()
 	card := rowOf(t, s.Model, view.BoardID, "a")
-	// A second unacked frame takes the last credit.
-	moved := step(t, s, key("right")).State
-	other := view.Render(moved.Model, now)
-	if err := surface.Render(other); err != nil {
+	// A second unacked frame takes the last credit. It keeps the card selected, so Tern holds its menu node.
+	s = step(t, s, model.ToggleLegendMsg{}).State
+	if err := surface.Render(view.Render(s.Model, now)); err != nil {
 		t.Fatal(err)
 	}
 	next()
-	s = step(t, moved, key("left")).State
 	s = draw(step(t, s, &tern.Toggle{ID: card + ".id.more", Open: true}))
 	draw(step(t, s, key("escape")))
 	select {
@@ -126,7 +125,7 @@ func TestAKeyWhileTheOpenDrawingIsHeldStillClosesTheCardMenu(t *testing.T) {
 	case <-time.After(80 * time.Millisecond):
 	}
 	ack(2)
-	var added bool
+	var added, deleted bool
 	for _, raw := range next() {
 		var op []any
 		if err := json.Unmarshal(raw, &op); err != nil {
@@ -134,6 +133,8 @@ func TestAKeyWhileTheOpenDrawingIsHeldStillClosesTheCardMenu(t *testing.T) {
 		}
 		id, _ := op[1].(string)
 		switch {
+		case op[0] == "del" && id == card+".id.more":
+			deleted = true
 		case op[0] == "add" && id == card+".id.more-1":
 			added = true
 			node, _ := op[4].(map[string]any)
@@ -144,7 +145,7 @@ func TestAKeyWhileTheOpenDrawingIsHeldStillClosesTheCardMenu(t *testing.T) {
 			t.Errorf("an extra op on the menu: %s", raw)
 		}
 	}
-	if !added {
-		t.Error("after the ack the Pane did not replace the menu with a new node")
+	if !added || !deleted {
+		t.Errorf("after the ack: new node added %v, the node Tern holds open deleted %v; want both", added, deleted)
 	}
 }

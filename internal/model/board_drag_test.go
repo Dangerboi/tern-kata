@@ -222,3 +222,16 @@ func TestDropOffTheBoardOnlyCountsInTheDragGeneration(t *testing.T) {
 		t.Errorf("generation = %d, want 1", m.BoardDragGen())
 	}
 }
+
+// A counter that started over would give a later menu node the key of one Tern may still hold open.
+func TestSwitchingDaemonKeepsTheCardMenusGeneration(t *testing.T) {
+	m := dragBoard(t, dragCard("a"))
+	m.NativeMenu = true
+	m, _ = model.Update(m, model.CardMenuMsg{UID: m.SelectedUID, Open: true})
+	m, _ = model.Update(m, model.KeyMsg{Chord: "escape"})
+	m, ask := switchDaemon(t, m)
+	m, _ = model.Update(m, model.DaemonSwitched{Request: ask.Request, Name: "other"})
+	if got := m.CardMenuGen(); got != 1 {
+		t.Errorf("generation %d after the switch, want the 1 it had", got)
+	}
+}
