@@ -1,7 +1,6 @@
-/* The Kata sidebar (ui-sidebar.luau). Every rule is confined to the mount by its prefix: Tern 0.9.56 does not apply a [ui.sidebar]
-   entry's own styles to a window mount. */
+/* The Kata sidebar (ui-sidebar.luau). */
 
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb {
+.sb {
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
@@ -11,7 +10,7 @@
 	color: var(--t1);
 	font-size: 12.5px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-head {
+.sb-head {
 	flex: none;
 	display: flex;
 	align-items: baseline;
@@ -19,7 +18,7 @@
 	min-width: 0;
 	padding: 0 6px 6px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-name {
+.sb-name {
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
@@ -27,17 +26,17 @@
 	white-space: nowrap;
 	font-weight: 600;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-count {
+.sb-count {
 	flex: none;
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-stale:not(.on),
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-msg:not(.on),
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-more:not(.on) {
+.sb-stale:not(.on),
+.sb-msg:not(.on),
+.sb-more:not(.on) {
 	display: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-stale {
+.sb-stale {
 	flex: none;
 	padding: 0 5px;
 	border-radius: 4px;
@@ -46,16 +45,16 @@
 	color: var(--warn-ink, var(--warn));
 	background: var(--warn-tint, color-mix(in srgb, var(--warn) 14%, transparent));
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-msg {
+.sb-msg {
 	padding: 4px 6px;
 	color: var(--t3);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-list {
+.sb-list {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-row {
+.sb-row {
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -70,12 +69,12 @@
 	text-align: left;
 	cursor: pointer;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-row:hover,
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-row:focus-visible {
+.sb-row:hover,
+.sb-row:focus-visible {
 	background: var(--row-cur, var(--l1));
 	outline: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot {
+.sb-dot {
 	flex: none;
 	box-sizing: border-box;
 	width: 8px;
@@ -83,41 +82,41 @@
 	border-radius: 50%;
 	background: var(--t3);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot[data-tone='p0'] {
+.sb-dot[data-tone='p0'] {
 	background: var(--bad);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot[data-tone='p1'] {
+.sb-dot[data-tone='p1'] {
 	background: var(--warn);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot[data-tone='p2'] {
+.sb-dot[data-tone='p2'] {
 	background: var(--accent);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot[data-tone='p3'] {
+.sb-dot[data-tone='p3'] {
 	background: var(--t2);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-dot[data-tone='none'] {
+.sb-dot[data-tone='none'] {
 	background: transparent;
 	border: 1px solid var(--t3);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-id {
+.sb-id {
 	flex: none;
 	font-family: var(--mono);
 	font-size: 11.5px;
 	color: var(--t3);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-title {
+.sb-title {
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-more {
+.sb-more {
 	flex: none;
 	padding: 4px 6px 0;
 	color: var(--t3);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-foot {
+.sb-foot {
 	flex: none;
 	margin-top: 8px;
 	padding: 5px 8px;
@@ -128,16 +127,16 @@
 	font: inherit;
 	cursor: pointer;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-foot:hover,
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-foot:focus-visible {
+.sb-foot:hover,
+.sb-foot:focus-visible {
 	background: var(--row-cur, var(--l1));
 	color: var(--t1);
 	outline: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:not(.on) {
+.sb-create:not(.on) {
 	display: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create {
+.sb-create {
 	flex: none;
 	width: 20px;
 	height: 20px;
@@ -150,28 +149,28 @@
 	line-height: 20px;
 	cursor: pointer;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:hover,
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-create:focus-visible {
+.sb-create:hover,
+.sb-create:focus-visible {
 	background: var(--fill-3, var(--l1));
 	color: var(--t1);
 	outline: none;
 }
 
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw:not(.on) {
+.sw:not(.on) {
 	display: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw {
+.sw {
 	flex: none;
 	margin-bottom: 8px;
 	padding-bottom: 6px;
 	border-bottom: 1px solid var(--l2);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-head {
+.sw-head {
 	padding: 0 6px 4px;
 	font-weight: 600;
 	color: var(--warn);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row {
+.sw-row {
 	display: flex;
 	flex-direction: column;
 	gap: 1px;
@@ -186,18 +185,18 @@
 	text-align: left;
 	cursor: pointer;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row:hover,
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-row:focus-visible {
+.sw-row:hover,
+.sw-row:focus-visible {
 	background: var(--row-cur, var(--l1));
 	outline: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-top {
+.sw-top {
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
 	min-width: 0;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-ref {
+.sw-ref {
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
@@ -206,12 +205,12 @@
 	font-family: var(--mono);
 	font-size: 11.5px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-age {
+.sw-age {
 	flex: none;
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sw-text {
+.sw-text {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
