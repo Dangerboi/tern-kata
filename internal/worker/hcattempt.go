@@ -302,6 +302,7 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 	if !hcMatches(term, rec) {
 		return w.hold(j, HoldLaunchAmbiguous, fmt.Sprintf("the terminal %s that hc started is not the one the launch asked for", launched.Address))
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markHCStarted(term) })
 	if _, err := w.store.Update(j.RunUID, "started", func(j *Journal) error { return j.markHCStarted(term) }); err != nil {
 		return err
 	}
@@ -443,6 +444,7 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 	if !hcMatches(term, r) {
 		return w.holdAttempt(j, HoldLaunchAmbiguous, fmt.Sprintf("the terminal %s carries the launch's nonce but is not the terminal the launch asked for", found[0]))
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markHCStarted(term) })
 	_, err = w.store.Update(j.RunUID, "started", func(j *Journal) error { return j.markHCStarted(term) })
 	return hcAgain, err
 }

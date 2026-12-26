@@ -40,6 +40,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - When sending a prompt to a waiting agent fails and you abandon the run at that moment, the hold names the send error; before, it said the worker had stopped.
 - `tern-kata worker stop` no longer waits without end for a run in a Project the worker has not been able to look up in kata since it started. The next start goes on with it.
 - When a prompt put in an agent's inbox cannot be confirmed, the worker also tries to take the request back out of the inbox when it holds the run.
+- A run whose journal is damaged while the worker runs keeps its slot only until its agent is known to be gone; before, it kept the slot until the worker restarted.
+  - `tern-kata worker status` names such a run and says what frees the slot.
+  - A stop no longer waits without end for a report such a run can never send.
 
 ## [0.27.1] - 2026-12-26
 

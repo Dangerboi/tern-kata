@@ -257,6 +257,8 @@ Like `run` and `resume`, every form of abandon is refused while another worker o
 
 A journal the worker cannot read is moved whole to `quarantine/runs/<run uid>`, which keeps that run from ever starting again; `worker doctor` lists them. Never delete one to unblock a job. `tern-kata worker abandon <run-uid>` acknowledges one: if kata still shows the run running for this executor it is recorded `unknown` with the summary "local state lost" (and its Issue gets a comment), the folder stays where it is and keeps its veto, and the doctor lists it as a note instead of a problem.
 
+A run quarantined while the worker runs keeps its slot until its agent is known to be gone, also after you abandon it: until its process group is gone, or its hc terminal has ended. `tern-kata worker status` names such a run and what frees the slot. A run caught while its agent was being started keeps the slot until you abandon it. After a restart the worker knows nothing of the process, so the run takes no slot. `tern-kata worker stop` waits for a quarantined run only while its agent runs as the worker's own process, not for an hc terminal.
+
 ### Limits and cleanup
 
 A workflow run's time limit starts when its run is prepared, and a resume gets one fresh limit from the moment it is accepted, not from when a step starts. A step is never started once the limit has passed: the run is recorded failed "timed out" and its unstarted steps are skipped. Tokens are summed over every attempt of a run: retried steps and resumed attempts all count. A daily pass removes the folders of runs that were settled and fully reported more than 14 days ago; held runs, runs with a write still owed and runs in flight stay.

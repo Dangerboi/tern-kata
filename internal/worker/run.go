@@ -165,6 +165,7 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Ti
 			w.spawn(ps, j.RunUID)
 		}
 	}
+	w.syncLostSlots(ps, journals)
 	return next
 }
 
@@ -607,6 +608,7 @@ func (w *Worker) failAttempt(j *Journal, reason string) error {
 	if j.Workflow != nil {
 		point = "step-concluded"
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { j.Phase, j.Launch, j.HC = PhaseAdmitted, nil, nil })
 	return w.record(j.RunUID, point, func(j *Journal, at time.Time) error { return j.failToStart(o, at) })
 }
 
@@ -818,6 +820,7 @@ func (w *Worker) supervise(ctx context.Context, j *Journal, cmd *exec.Cmd, sessi
 	if session != nil {
 		launch.SessionDir, launch.SessionID = session.dir, session.resumeID
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markStarted(launch) })
 	if _, err := w.store.Update(j.RunUID, "started", func(j *Journal) error {
 		return j.markStarted(launch)
 	}); err != nil {
