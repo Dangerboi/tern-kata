@@ -447,14 +447,14 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 		default:
 			r.Error, stopped = err.Error(), true
 		}
-		if r.Kind == reportUnsupported && w.reportOver(ps, *r, now) { // the folder may go unread for an hour after this pass
-			if store.remove(*r) == nil {
-				continue
-			}
-			store.rescan()
+		over := r.Kind == reportUnsupported && w.reportOver(ps, *r, now)
+		if over && store.remove(*r) == nil { // now, since the folder may go unread for an hour after this pass
+			continue
 		}
 		if serr := store.save(*r); serr != nil {
 			w.opt.Log("Project %s: saving the %s report of job %q: %v", ps.cfg.Name, r.Kind, r.JobName, serr)
+		} else if over {
+			store.rescan() // the next pass tries the remove again
 		}
 	}
 	pending, refusals := 0, []JobNote(nil)

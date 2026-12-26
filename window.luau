@@ -383,7 +383,7 @@ end
 
 -- `W` starts an agent in a new tab. Tern opens a new tab right of the current tab. The agent's
 -- prompt file is named `prompt-<starter>-<random>.md` (internal/data), `<starter>` being the block of the starting kata Pane, and
--- that name is in the command line Tern reports for the new tab's Pane: the agent block's `command`, else the running line. The
+-- that name is in the command line Tern reports for the new tab's Pane: the running line, else the agent block's `command`, else (cmd.exe) the host's push. The
 -- tab is moved right of the starting Pane's tab (placement.positionBeside: left of that tab it takes the tab's own position,
 -- since it leaves a gap as it goes); no other tab is reordered.
 -- Two ways find a new agent tab. `tab_created` fires for tabs opened on this window's own machine. A window on another machine
@@ -410,8 +410,10 @@ local markerOf = promptfile.starter
 local function starterOf(cx: WindowCx, tab: number): number?
     for _, info in cx.session:panes() do
         if info.tab == tab then
-            -- The host's push may name the pane's agent before Tern lists it as one.
-            local block = markerOf(info.running and info.running.line) or markerOf(promptfile.command(nil, info.pane, ownAgents()))
+            local block = markerOf(info.running and info.running.line)
+            -- With cmd.exe there is no running line, and the host's push names the pane's agent before Tern lists it as one. Only
+            -- there: elsewhere an old entry whose pane id is used again could move a tab that holds no agent.
+            if block == nil and tern.runtime.os == "windows" then block = markerOf(promptfile.command(nil, info.pane, ownAgents())) end
             if block then return block end
         end
     end
