@@ -151,6 +151,7 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Ti
 		}
 	}
 	w.syncLostSlots(ps, journals)
+	w.openLostGates(ps)
 	return next
 }
 

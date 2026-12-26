@@ -79,14 +79,18 @@ type Worker struct {
 	streaks keyedMutex
 	// commits serializes a job's saved commit (see newcommits.go).
 	commits   keyedMutex
-	unchecked uncheckedLog             // the last reason each run group could not be checked, so the log says it once
-	cancels   map[string]*cancelSignal // guarded by mu: wakes the goroutine supervising a run that was asked to stop
-	hcli      hc.Client
+	unchecked uncheckedLog // the last reason each run group could not be checked, so the log says it once
+	// lostUnchecked is since when the agent of an abandoned quarantined run could not be checked; guarded by mu (openLostGate).
+	lostUnchecked map[string]time.Time
+	cancels       map[string]*cancelSignal // guarded by mu: wakes the goroutine supervising a run that was asked to stop
+	hcli          hc.Client
 }
 
 type projectState struct {
-	cfg   ProjectConfig
-	actor string
+	// cancelWaits is, per cancel request left for another poll, why it was, logged once; only the request poll uses it.
+	cancelWaits map[string]string
+	cfg         ProjectConfig
+	actor       string
 
 	project  Project
 	resolved bool
@@ -216,6 +220,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	w.ctx, w.cancel, w.started = ctx, stop, w.clock.Now()
+	w.store.SeedLostGates()
 	w.seedFlight()                     // before the socket answers, so an idle stop asked at once still waits for them
 	_ = os.Remove(w.opt.Dirs.Socket()) // the lock is ours, so a socket file is stale
 	ln, err := new(net.ListenConfig).Listen(ctx, "unix", w.opt.Dirs.Socket())

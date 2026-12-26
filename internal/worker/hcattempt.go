@@ -421,10 +421,10 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 		if now.Sub(r.LaunchedAt) < 2*hc.CallTimeout {
 			return hcWait, nil // hc may still be creating the terminal: look again after the client's own bound
 		}
+		w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.abortHCLaunch() })
 		if !now.Before(r.Deadline) {
 			return w.holdAttempt(j, HoldTimeout, "the run's timeout passed while the launch could not be confirmed, so the agent is not started again")
 		}
-		w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.abortHCLaunch() })
 		if _, err := w.store.Update(j.RunUID, "hc-launch-aborted", func(j *Journal) error { return j.abortHCLaunch() }); err != nil {
 			return hcDone, err
 		}
@@ -496,7 +496,7 @@ func (w *Worker) proveHCGroup(runUID string, r *HCRecord) GroupProof {
 		proof.State = GroupPresent
 	}
 	if w.unchecked.changed(runUID, proof) {
-		w.opt.Log("run %s: terminal %s cannot be checked: %s; the run keeps its slot and overlap gate until the check succeeds", runUID, r.Address, proof.Reason)
+		w.opt.Log("run %s: terminal %s cannot be checked: %s; until the check succeeds the run keeps its slot, and its overlap gate unless it was abandoned", runUID, r.Address, proof.Reason)
 	}
 	return proof
 }

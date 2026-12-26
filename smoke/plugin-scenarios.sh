@@ -59,7 +59,7 @@ status=0
 cat "$tmp/test.log"
 (( status == 0 )) || die "tern plugin test failed"
 # `tern plugin test` passes a scenario whose plugin failed to load or whose handler raised: Tern only logs those.
-if grep -E 'plugin (window entry |)failed to load|plugin handler failed|plugin hook exceeded its budget|plugin bind left out' "$tmp/test.log" >&2; then
+if grep -E 'plugin (window entry )?failed to load|plugin handler failed|plugin hook exceeded its budget|plugin bind left out|plugin style sheet has errors|plugin window mount (update )?failed|plugin UI failed' "$tmp/test.log" >&2; then
   die "Tern reported a plugin failure"
 fi
 [[ -s $tmp/host-calls ]] || die "the host half did not ask the stand-in tern-kata"

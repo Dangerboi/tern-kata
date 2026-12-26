@@ -3,9 +3,11 @@
 package worker_test
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,5 +62,61 @@ func TestWhatAQuarantinedRunsAgentLeavesBehindIsStoppedAndTheSlotFreed(t *testin
 	h.eventually("the slot to be free", func() bool { s := r.w.Status(); return len(s.Quarantined) == 1 && s.Projects[0].InUse == 0 })
 	if !processGone(pid) {
 		t.Fatal("the agent's descendant outlived the slot")
+	}
+}
+
+func TestAbandoningAQuarantinedRunStopsItsAgentBeforeItsJobRunsAgain(t *testing.T) {
+	for name, abandon := range map[string]func(h *harness, uid string){
+		"by command": func(h *harness, uid string) {
+			if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
+				h.t.Fatalf("abandon: %q", resp.Error)
+			}
+		},
+		"though kata refuses the comment": func(h *harness, uid string) {
+			h.kata.Fail(func(r *http.Request) bool {
+				return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments")
+			})
+			if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); resp.OK || !strings.Contains(resp.Error, "comment failed") {
+				h.t.Fatalf("abandon: ok %v, %q; want the failed comment named", resp.OK, resp.Error)
+			}
+		},
+		"by a cancel request in kata, though kata fails at first": func(h *harness, uid string) {
+			var failed atomic.Int64
+			h.kata.Fail(func(r *http.Request) bool {
+				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/"+uid) {
+					return false
+				}
+				failed.Add(1)
+				return true
+			})
+			h.kata.RequestCancel(h.t, h.proj, uid)
+			h.eventually("the worker to ask kata for the run", func() bool { return failed.Load() > 0 })
+			h.kata.Heal()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "--stub-wait-for", filepath.Join(t.TempDir(), "never"))
+			h.capacity("2")
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "slow", Prompt: "Do it.", Checkout: "repo", Overlap: "forbid", Timeout: 8 * 3600})
+			r := h.start(worker.Hooks{})
+			h.admitting(r)
+			h.eventually("the stream to open", func() bool { return h.status(r).Following })
+			uid := h.startedRun(r, job)
+			var pid int
+			h.within("the agent to be at work", func() bool {
+				j, err := worker.NewStore(h.dirs, worker.Hooks{}).Load(uid)
+				if err != nil || j.Launch == nil || j.Launch.SessionID == "" {
+					return false
+				}
+				pid = j.Launch.PGID
+				return true
+			})
+			h.damage(r, uid)
+			abandon(h, uid)
+			h.eventually("the job to run again", func() bool { return h.ask(worker.Request{Op: "run", Job: job.UID}).OK })
+			if !processGone(pid) {
+				t.Fatal("the job runs again while the abandoned run's agent is there")
+			}
+		})
 	}
 }
