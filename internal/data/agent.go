@@ -104,6 +104,12 @@ func UnparkArgs(block string, focus bool) []string {
 	return []string{"unpark", block, "--no-focus"}
 }
 
+// unparkError is a refused unpark. Tern hands an unpark to a window on this machine alone, so with only a window attached from
+// another machine it always refuses, and the person has to take the agent from that window's parked panes.
+func unparkError(err error) error {
+	return fmt.Errorf("the agent is parked and could not be brought back (from a Tern window on another machine, take it from its parked panes there): %w", err)
+}
+
 func CloseBlockArgs(block string) []string { return []string{"close", block, "--json"} }
 
 func hiddenSession(l ternListing) (exists bool, blocks []string) {
@@ -904,7 +910,7 @@ func (g *Gateway) moveParked(ctx context.Context, block string, move []string) e
 		return err
 	}
 	if _, err := g.ternOutput(ctx, ternTimeout, UnparkArgs(block, false)); err != nil {
-		return err
+		return unparkError(err)
 	}
 	_, err = g.ternOutput(ctx, ternTimeout, move)
 	return err
@@ -950,7 +956,7 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 	stopped := failed
 	if slices.Contains(listing.parked, cmd.Block) {
 		if err := step(UnparkArgs(cmd.Block, false)); err != nil {
-			return failed(err)
+			return failed(unparkError(err))
 		}
 		if slices.ContainsFunc(listing.sessions, func(s ternSession) bool {
 			return s.name == model.AgentSession && slices.Contains(s.parked, cmd.Block)
@@ -1144,7 +1150,7 @@ func (g *Gateway) refreshAgents(ctx context.Context, cmd model.RefreshAgents) mo
 // focusAgent shows the agent's block. Tern focuses no parked block, and looks for a block in the Pane's window only, so when it
 // refuses, the window that holds the block says what runs next: an unpark, which shows and focuses it, or the focus again.
 func (g *Gateway) focusAgent(ctx context.Context, cmd model.FocusAgent) model.AgentFocused {
-	args := []string{"focus", cmd.Block}
+	args, explain := []string{"focus", cmd.Block}, func(err error) error { return err }
 	_, err := g.ternOutput(ctx, ternTimeout, args)
 	if err == nil {
 		return model.AgentFocused{}
@@ -1154,15 +1160,17 @@ func (g *Gateway) focusAgent(ctx context.Context, cmd model.FocusAgent) model.Ag
 	case !ok:
 		return model.AgentFocused{Err: err}
 	case slices.Contains(held.parked, cmd.Block):
-		args = UnparkArgs(cmd.Block, true)
+		args, explain = UnparkArgs(cmd.Block, true), unparkError
 	case held.own:
 		return model.AgentFocused{Err: err}
 	}
 	if !held.own {
 		args = append(args, "--window", held.window)
 	}
-	_, err = g.ternOutput(ctx, ternTimeout, args)
-	return model.AgentFocused{Err: err}
+	if _, err = g.ternOutput(ctx, ternTimeout, args); err != nil {
+		return model.AgentFocused{Err: explain(err)}
+	}
+	return model.AgentFocused{}
 }
 
 // ovnfsNote tells where the merge of an agent in a worktree lands when the Issue's checkout is an ovnfs checkout; the folder is left out when ovnfs could not name it.

@@ -464,16 +464,23 @@ func TestAFailedUnparkShowsItsErrorAndMovesNothing(t *testing.T) {
 	calls := parkedTern(g, replies)
 	before := seeded(t, file)
 
+	const elsewhere = "take it from its parked panes there"
 	wantErr(t, focus31(g), refusedPark)
+	wantErr(t, focus31(g), elsewhere)
+	*calls = nil
+	_ = focus31(g)
 	ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31")
 
 	*calls = nil
-	wantErr(t, open31(g).Err, refusedPark)
+	placed := open31(g).Err
+	wantErr(t, placed, refusedPark)
+	wantErr(t, placed, elsewhere)
 	ran(t, calls, "move 31 right-of 7 --json", "ls --json", "inspect --json", "unpark 31 --no-focus")
 
 	*calls = nil
 	got := back31(g)
 	wantErr(t, got.Err, refusedPark)
+	wantErr(t, got.Err, elsewhere)
 	ran(t, calls, "ls --json", "unpark 31 --no-focus")
 	if after := seeded(t, file); got.Moved || after.Open != before.Open || after.Background != before.Background {
 		t.Errorf("%+v, entry %+v, want nothing moved", got, after)

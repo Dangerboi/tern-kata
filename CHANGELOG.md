@@ -23,6 +23,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Focusing an agent you parked in Tern brings it back, in whichever window parked it, instead of failing with Tern's error.
   - Opening a parked agent beside the Pane and sending it back work too, for one parked in the Pane's window.
+  - This needs a Tern window on the session host's machine. From a window on another machine the Notice says to take the agent from its parked panes.
 
 ## [0.27.1] - 2026-12-26
 
