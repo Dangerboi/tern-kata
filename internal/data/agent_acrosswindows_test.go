@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -508,7 +509,13 @@ func TestAWindowThatDoesNotBringTheAgentBackLeavesTheUnparksError(t *testing.T) 
 		err = focus31(g)
 		wantErr(t, err, refusedRemote)
 		wantErr(t, err, "no window answers")
-		ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31", "focus 31", open)
+		ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31", "focus 31", open, "focus 31", "ls --json", "inspect --json")
+
+		// The window brought the agent back, and only its answer was lost.
+		replies["focus 31"] = []ternReply{refuses(refusedFocus), refuses(refusedFocus), says("")}
+		if err := focus31(g); err != nil {
+			t.Error(err)
+		}
 	})
 }
 
@@ -530,13 +537,24 @@ func TestAMoveThatFailsAfterTheWindowBroughtTheAgentBackShowsItsError(t *testing
 }
 
 func TestAnOpenThatNamesAWindowDoesNotSayWhichBlockItRunsIn(t *testing.T) {
-	env := []string{"A=1", "TERN_PANE=7", "TERN_PANE_SOCKET=/s"}
-	if got := ternEnv([]string{"open", "--preview", "/f", "--window", "2"}, env); !slices.Equal(got, []string{"A=1", "TERN_PANE_SOCKET=/s"}) {
-		t.Errorf("env %q", got)
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a shell script")
 	}
-	for _, args := range [][]string{{"open", "--preview", "/f"}, {"focus", "31", "--window", "2"}} {
-		if got := ternEnv(args, env); !slices.Equal(got, env) {
-			t.Errorf("%q: env %q, want it whole", args, got)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tern"), []byte("#!/bin/sh\necho \"${TERN_PANE-none} $TERN_PANE_SOCKET\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("TERN_PANE", "7")
+	t.Setenv("TERN_PANE_SOCKET", "/s")
+	for line, want := range map[string]string{
+		"open --preview /f --window 2": "none /s",
+		"open --preview /f":            "7 /s",
+		"focus 31 --window 2":          "7 /s",
+	} {
+		out, err := execTern(t.Context(), strings.Fields(line))
+		if got := strings.TrimSpace(string(out)); err != nil || got != want {
+			t.Errorf("tern %s ran with block and socket %q (%v), want %q", line, got, err, want)
 		}
 	}
 }

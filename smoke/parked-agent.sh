@@ -26,9 +26,8 @@ pane=$(focused_id)
 (( pane >= 1 << 44 )) || die "remote Pane id $pane carries no host tag"
 # The host is a session daemon inside the window's process, on a socket in a folder of its own.
 # A try remote_loopback gave up on may have left an earlier one, so the last is taken.
-host_socks=("${TMPDIR:-/tmp}/tern-loopback-$pid"-*/daemon.sock)
-host_sock=${host_socks[-1]}
-[[ -S $host_sock ]] || die "no socket of the loopback host: ${host_socks[*]}"
+host_sock=$(printf '%s\n' "${TMPDIR:-/tmp}/tern-loopback-$pid"-*/daemon.sock | sort -V | tail -n 1)
+[[ -S $host_sock ]] || die "no socket of the loopback host: $host_sock"
 host_tern() { TERN_DAEMON_SOCKET="$host_sock" tern "$@"; }
 run_in_shell "TERN_DAEMON_SOCKET=$host_sock tern-kata"
 ctl plugins expect '"Plugin second body"'

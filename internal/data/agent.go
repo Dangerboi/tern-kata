@@ -972,10 +972,16 @@ func (g *Gateway) showOrPlace(ctx context.Context, block string, act []string, t
 			return "", nil
 		}
 		asked, askErr := g.askWindowToUnpark(ctx, block, window)
-		if !asked || askErr != nil {
-			return "", unparkError(errors.Join(unparkErr, askErr))
+		unparkErr = errors.Join(unparkErr, askErr)
+		if !asked {
+			return "", unparkError(unparkErr)
 		}
-		for deadline := time.Now().Add(windowActLimit); ; {
+		deadline := time.Now()
+		if askErr == nil {
+			deadline = deadline.Add(windowActLimit)
+		}
+		// Also after a failed open, once: the window may have done it and its answer got lost.
+		for {
 			if err = run(act); err == nil {
 				return "", nil
 			}
