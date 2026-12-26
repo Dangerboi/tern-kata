@@ -524,11 +524,6 @@ func (w *Worker) promptInput(ctx context.Context, j *Journal, sp attemptSpec) (i
 		resumeID = j.Resume.SessionID
 		in.Resumed = &ResumeNote{Hold: j.Resume.Hold, Detail: j.Resume.Detail}
 	}
-	// The daemon may have been upgraded since the worker started, so its version is asked per run; a daemon that does not answer
-	// gets the earlier wording.
-	if version, err := w.opt.Kata.Ping(ctx); err == nil {
-		in.Guide = guideDaemon(version)
-	}
 	return in, resumeID
 }
 
