@@ -1,7 +1,7 @@
-/* The quick-create modal (ui-create.luau). Every rule is confined to the mount by its prefix: Tern 0.9.56 does not apply a [ui.create]
-   entry's own styles to a window mount. The panel sits where the command palette opens (top centre), since Tern gives a mount no place. */
+/* The quick-create modal (ui-create.luau). The panel sits where the command palette opens (top centre), since Tern gives a mount no
+   place. */
 
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc {
+.qc {
 	box-sizing: border-box;
 	position: fixed;
 	top: 14vh;
@@ -24,16 +24,16 @@
 	font-size: 13px;
 	white-space: normal;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-head {
+.qc-head {
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
 	min-width: 0;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-name {
+.qc-name {
 	font-weight: 600;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-project {
+.qc-project {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -45,22 +45,22 @@
 	font-family: var(--mono);
 	font-size: 12px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-form {
+.qc-form {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-row {
+.qc-row {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-label {
+.qc-label {
 	flex: none;
 	width: 56px;
 	color: var(--t3);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-field {
+.qc-field {
 	box-sizing: border-box;
 	flex: 1 1 auto;
 	min-width: 0;
@@ -71,19 +71,19 @@
 	color: var(--t1);
 	font: inherit;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-field:focus {
+.qc-field:focus {
 	border-color: var(--accent);
 	outline: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] textarea.qc-field {
+textarea.qc-field {
 	min-height: 72px;
 	resize: vertical;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opts {
+.qc-opts {
 	display: flex;
 	gap: 4px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opt {
+.qc-opt {
 	padding: 3px 9px;
 	border: 1px solid var(--l2);
 	border-radius: 6px;
@@ -92,34 +92,34 @@
 	font: inherit;
 	cursor: pointer;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opt:hover,
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opt:focus-visible {
+.qc-opt:hover,
+.qc-opt:focus-visible {
 	background: var(--row-cur, var(--l1));
 	color: var(--t1);
 	outline: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-opt.on {
+.qc-opt.on {
 	border-color: var(--accent);
 	color: var(--t1);
 	background: var(--accent-tint-strong, color-mix(in srgb, var(--accent) 16%, transparent));
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-chips {
+.qc-chips {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 4px;
 	padding-left: 66px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-chips:empty {
+.qc-chips:empty {
 	display: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-chip {
+.qc-chip {
 	padding: 1px 8px;
 	border-radius: 10px;
 	background: var(--fill-2, var(--l1));
 	color: var(--t2);
 	font-size: 12px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-switch {
+.qc-switch {
 	position: relative;
 	width: 34px;
 	height: 18px;
@@ -129,7 +129,7 @@
 	background: transparent;
 	cursor: pointer;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-switch::after {
+.qc-switch::after {
 	content: '';
 	position: absolute;
 	top: 2px;
@@ -139,36 +139,36 @@
 	border-radius: 50%;
 	background: var(--t3);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-switch.on {
+.qc-switch.on {
 	border-color: var(--accent);
 	background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-switch.on::after {
+.qc-switch.on::after {
 	left: 18px;
 	background: var(--accent);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-switch:focus-visible {
+.qc-switch:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 2px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-msg {
+.qc-msg {
 	color: var(--t2);
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-foot {
+.qc-foot {
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
 	gap: 8px;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-err:not(.on) {
+.qc-err:not(.on) {
 	display: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-err {
+.qc-err {
 	flex: 1 1 auto;
 	min-width: 0;
 	color: var(--bad-ink, var(--bad));
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-btn {
+.qc-btn {
 	padding: 5px 12px;
 	border: 1px solid var(--l2);
 	border-radius: 6px;
@@ -177,13 +177,13 @@
 	font: inherit;
 	cursor: pointer;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-btn:hover,
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-btn:focus-visible {
+.qc-btn:hover,
+.qc-btn:focus-visible {
 	background: var(--fill-3, var(--l1));
 	color: var(--t1);
 	outline: none;
 }
-.plugin-mount[data-plugin='tern-kata'][data-ui='create'] .qc-primary {
+.qc-primary {
 	border-color: var(--accent);
 	color: var(--t1);
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
@@ -462,14 +461,6 @@ type checkoutRefusal struct{ error }
 
 func (e checkoutRefusal) Unwrap() error { return e.error }
 
-// promptContract is the wording of the contract the daemon of workspace calls for.
-func (g *Gateway) promptContract(ctx context.Context, workspace string) PromptContract {
-	if g.daemonAtLeast(ctx, workspace, worker.AgentGuideFloor) {
-		return GuideContract
-	}
-	return EarlierContract
-}
-
 func teamRole(cmd model.StartAgent) model.TeamRole {
 	role := cmd.Role
 	role.Coordinating, role.Coordinator = cmd.Coordinating, cmd.Coordinator
@@ -603,7 +594,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
-	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt, g.promptContract(ctx, cmd.Workspace)))
+	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt))
 	if err != nil {
 		return abortWorktree(err)
 	}

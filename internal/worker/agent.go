@@ -244,7 +244,7 @@ func agentArgs(p Profile, runDir, promptFile, resume, extension string) []string
 	return append(args, "@"+promptFile)
 }
 
-// AgentGuideFloor is the first kata daemon whose agent guide the run contract and the Pane's agent prompt follow.
+// AgentGuideFloor is the first kata daemon whose agent guide the run contract follows.
 const AgentGuideFloor = "v0.24.0"
 
 // guideDaemon reports whether a daemon of this version (as Kata.Ping returns it) follows the agent guide: a build after
@@ -272,7 +272,7 @@ type PromptInput struct {
 	NewCommits string
 	Resumed    *ResumeNote
 	// Guide is set when the Issue's daemon is kata v0.24 or newer: the contract then follows kata's agent guide of that release
-	// (comment only findings a later reader needs, keep live status in work.attention_msg). An older daemon keeps the earlier wording.
+	// (comment only findings a later reader needs, keep live status in work.attention_msg). Otherwise it keeps the earlier wording.
 	Guide bool
 	// Step is set for a workflow's prompt step; a prompt job's single step needs none.
 	Step *StepInput

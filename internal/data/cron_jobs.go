@@ -33,8 +33,8 @@ func (c *Client) ListJobs(ctx context.Context, cmd model.LoadJobs) (model.JobsLo
 		Query:      query,
 	})
 	if err != nil {
-		if gone, checkErr := c.projectArchived(ctx, cmd.ProjectID, err); checkErr != nil || gone {
-			return model.JobsLoaded{Request: cmd.Request, ProjectArchived: gone}, checkErr
+		if projectArchived(err) {
+			return model.JobsLoaded{Request: cmd.Request, ProjectArchived: true}, nil
 		}
 		return model.JobsLoaded{}, daemonError(err)
 	}
@@ -118,37 +118,20 @@ func satisfied(jobs []model.CronJob, activity map[string]model.JobActivity) bool
 	})
 }
 
-// archivedHintFloor is the first kata that answers an archived Project the caller may read with a hint on its "project not found".
-const archivedHintFloor = "v0.24.0"
-
 // restoreCommand is the command kata's hint for an archived Project names. Kata words the rest of the hint freely, so this is all
 // that is matched.
 const restoreCommand = "kata projects restore"
 
 // projectArchived tells apart the two reasons a Project's cron routes answer "project not found": the Project is archived, or
-// it is gone. It reports true only when kata says the Project is archived; any other failure is err as it came. A daemon from
-// kata v0.24.0 says so in the error's hint, so nothing is read; a caller kata would not let read the Project gets no hint and
-// sees it as gone. An older daemon is asked for its Projects, archived ones included, and the Project's own state decides.
-func (c *Client) projectArchived(ctx context.Context, projectID int64, err error) (bool, error) {
+// it is gone. It reports true only when kata says the Project is archived, in the error's hint; a caller kata would not let read
+// the Project gets no hint and sees it as gone.
+func projectArchived(err error) bool {
 	envelope, ok := errors.AsType[g.ErrorEnvelope](err)
 	if !ok || envelope.ErrorData.Code != "project_not_found" {
-		return false, nil
+		return false
 	}
-	if c.atLeast(archivedHintFloor) {
-		hint := envelope.ErrorData.Hint
-		return hint != nil && strings.Contains(*hint, restoreCommand), nil
-	}
-	include := "archived"
-	response, listErr := c.ListProjectsWithResponse(ctx, &g.ListProjectsRequestOptions{Query: &g.ListProjectsQuery{Include: &include}})
-	if listErr != nil {
-		return false, daemonError(listErr)
-	}
-	for _, p := range response.JSON200.Projects {
-		if p.ID == projectID && p.DeletedAt != nil {
-			return true, nil
-		}
-	}
-	return false, nil
+	hint := envelope.ErrorData.Hint
+	return hint != nil && strings.Contains(*hint, restoreCommand)
 }
 
 type parentReader struct {

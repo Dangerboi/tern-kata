@@ -20,7 +20,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/resume"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
 	xterm "golang.org/x/term"
 )
@@ -267,31 +267,16 @@ func runPaneClearingOnQuit(ctx context.Context, plan LaunchPlan, term *terminal,
 	return err
 }
 
-// gates are what the Pane draws only for a client that handles it.
-type gates struct{ inPlaceBody, hidesMenuItems, sendsOutside bool }
-
-// The features a client that is not Tern lists in its hello for each gate; Tern is judged by its version instead.
-const (
-	featureInPlaceBody    = "tern-kata.doc"
-	featureHidesMenuItems = "tern-kata.hidden-menu-items"
-	featureSendsOutside   = "tern-kata.outside"
-)
-
-// clientGates reads the gates from the client's hello: Tern's version, or for another renderer (tern-kata serve's Herdr mod)
-// the features it lists.
-func clientGates(c tern.Caps) gates {
-	isTern := model.TernAtLeast(c.Ver, model.MinTern)
-	return gates{
-		inPlaceBody:    isTern || c.HasFeature(featureInPlaceBody),
-		hidesMenuItems: isTern || c.HasFeature(featureHidesMenuItems),
-		sendsOutside:   isTern || c.HasFeature(featureSendsOutside),
-	}
-}
-
 // paneCommands counts the commands runPane has started and not yet seen return. Production never waits on it: a Pane's process
 // exits with them, and serve's end with the connection's context (an agent-request write runs on a context of its own, which the
 // gateway's call budget bounds); a test waits on it so that none still writes into its folders after the test is over.
 var paneCommands sync.WaitGroup
+
+// withClientKinds records which of the kinds not every client draws caps lists.
+func withClientKinds(m model.Model, caps tern.Caps) model.Model {
+	m.InPlaceBody, m.NativeMenu = caps.HasKind("doc"), caps.HasKind("menu")
+	return m
+}
 
 // runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
 // editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern. quit is true only when the Pane ended because the
@@ -300,9 +285,9 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	host := data.HostName()
 	caps := term.Caps()
 	size := model.ResizeMsg{Cols: caps.Cols, Rows: term.Rows()}
-	gates := clientGates(caps)
-	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: gates.inPlaceBody, HidesMenuItems: gates.hidesMenuItems, SendsOutside: gates.sendsOutside,
+	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce,
 		Versions: model.Versions{Running: buildVersion()}}}
+	state.Model = withClientKinds(state.Model, caps)
 	results := make(chan model.Msg)
 	var chains writeChains // orders the agent-request writes of each Issue
 	loopEnded := make(chan struct{})

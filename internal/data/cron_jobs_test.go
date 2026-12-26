@@ -23,7 +23,7 @@ type jobsFixture struct {
 
 func newJobsFixture(t *testing.T) *jobsFixture {
 	t.Helper()
-	return newJobsFixtureAt(t, "0.21.0")
+	return newJobsFixtureAt(t, "0.25.0")
 }
 
 // newJobsFixtureAt is newJobsFixture for a daemon that answers its ping with version.
@@ -195,8 +195,8 @@ func archivedProjectReads(t *testing.T, version string) (*jobsFixture, *atomic.I
 	return f, &lists
 }
 
-func TestGatewayAKata024DaemonSaysAProjectIsArchivedFromItsHintWithoutListingProjects(t *testing.T) {
-	f, lists := archivedProjectReads(t, "0.24.0")
+func TestGatewaySaysAProjectIsArchivedFromItsHintWithoutListingProjects(t *testing.T) {
+	f, lists := archivedProjectReads(t, "0.25.0")
 	jobs := as[model.JobsLoaded](t, run(t, f.gateway, model.LoadJobs{Workspace: f.workspace, ProjectID: f.demo.ID, Request: 3}))
 	if jobs.Err != nil || !jobs.ProjectArchived {
 		t.Fatalf("jobs of an archived Project %+v", jobs)
@@ -210,8 +210,8 @@ func TestGatewayAKata024DaemonSaysAProjectIsArchivedFromItsHintWithoutListingPro
 	}
 }
 
-func TestGatewayAKata024DaemonStillSaysAMissingProjectIsMissing(t *testing.T) {
-	f, lists := archivedProjectReads(t, "0.24.0")
+func TestGatewayStillSaysAMissingProjectIsMissing(t *testing.T) {
+	f, lists := archivedProjectReads(t, "0.25.0")
 	jobs := as[model.JobsLoaded](t, run(t, f.gateway, model.LoadJobs{Workspace: f.workspace, ProjectID: f.demo.ID + 100, Request: 5}))
 	if jobs.Err == nil || jobs.ProjectArchived {
 		t.Fatalf("jobs of a missing Project %+v, want kata's error and no archive claim", jobs)
@@ -222,27 +222,5 @@ func TestGatewayAKata024DaemonStillSaysAMissingProjectIsMissing(t *testing.T) {
 	}
 	if n := lists.Load(); n != 0 {
 		t.Fatalf("%d Project list reads, want none", n)
-	}
-}
-
-func TestGatewayADaemonBeforeKata024ListsProjectsToFindAnArchivedOne(t *testing.T) {
-	f, lists := archivedProjectReads(t, "0.23.2")
-	jobs := as[model.JobsLoaded](t, run(t, f.gateway, model.LoadJobs{Workspace: f.workspace, ProjectID: f.demo.ID, Request: 7}))
-	if jobs.Err != nil || !jobs.ProjectArchived {
-		t.Fatalf("jobs of an archived Project %+v", jobs)
-	}
-	if n := lists.Load(); n != 1 {
-		t.Fatalf("%d Project list reads, want 1", n)
-	}
-}
-
-func TestGatewayADaemonBeforeKata024ListsProjectsToFindAnArchivedOneForTheRunsListToo(t *testing.T) {
-	f, lists := archivedProjectReads(t, "0.23.2")
-	runs := as[model.RunsLoaded](t, run(t, f.gateway, model.LoadRuns{Workspace: f.workspace, ProjectID: f.demo.ID, Request: 8}))
-	if runs.Err != nil || !runs.ProjectArchived || runs.Request != 8 || len(runs.Runs) != 0 {
-		t.Fatalf("runs of an archived Project %+v", runs)
-	}
-	if n := lists.Load(); n != 1 {
-		t.Fatalf("%d Project list reads, want 1", n)
 	}
 }

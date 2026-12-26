@@ -11,7 +11,7 @@ import (
 // A hook that decodes what kata answers must get plain JSON, even from a client that accepts gzip and an answer large enough
 // for kata to compress.
 func TestAHookRecordsAPlainAnswerForAClientThatAcceptsGzip(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	_, read := seedSnapshot(t, gateway, 30)
 	var recorded []byte

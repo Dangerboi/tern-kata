@@ -7,8 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // cardHelp are the lines of the Cards and Filter and search groups that the card modes add, by group title. from are the Pages the

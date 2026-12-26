@@ -68,87 +68,6 @@ func (f *undoFixture) commentBodies(uid string) []string {
 	return bodies
 }
 
-func TestDeleteKeepsTheReasonAsAComment(t *testing.T) {
-	f := newUndoFixture(t)
-	for reason, want := range map[string]string{"dup": "dup", "": ""} {
-		uid := f.issue("Gone " + reason)
-		if got := f.deleteIssue(uid, reason); got.Err != nil {
-			t.Fatal(got.Err)
-		}
-		bodies := f.commentBodies(uid)
-		if want == "" && len(bodies) != 0 {
-			t.Errorf("no reason: comments %q, want none", bodies)
-		}
-		if want != "" && (len(bodies) != 1 || bodies[0] != "Deleted: dup") {
-			t.Errorf("comments %q, want the reason as a comment", bodies)
-		}
-	}
-}
-
-func TestARetriedDeleteAfterARefusalPostsTheReasonOnce(t *testing.T) {
-	f := newUndoFixture(t)
-	uid := f.issue("Retry me")
-	refuse := true
-	hook := func(w http.ResponseWriter, r *http.Request) bool {
-		if !refuse || r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/actions/delete") {
-			return false
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"status":500,"error":{"code":"internal","message":"try again"}}`))
-		return true
-	}
-	f.kata.intercept.Store(&hook)
-	if got := f.deleteIssue(uid, "dup"); got.Err == nil {
-		t.Fatal("the first delete was not refused")
-	}
-	refuse = false
-	if got := f.deleteIssue(uid, "dup"); got.Err != nil {
-		t.Fatal(got.Err)
-	}
-	if bodies := f.commentBodies(uid); len(bodies) != 1 || bodies[0] != "Deleted: dup" {
-		t.Errorf("comments %q, want the reason once", bodies)
-	}
-}
-
-func TestADeleteAfterARestoreWithTheSameReasonPostsItAgain(t *testing.T) {
-	f := newUndoFixture(t)
-	uid := f.issue("Again")
-	for range 2 {
-		if got := f.deleteIssue(uid, "dup"); got.Err != nil {
-			t.Fatal(got.Err)
-		}
-		if got := f.restore(uid); got.Err != nil {
-			t.Fatal(got.Err)
-		}
-	}
-	if bodies := f.commentBodies(uid); len(bodies) != 2 {
-		t.Errorf("comments %q, want one per delete", bodies)
-	}
-}
-
-func TestAFailingReasonCommentSendsNoDelete(t *testing.T) {
-	f := newUndoFixture(t)
-	uid := f.issue("Keep me")
-	hook := func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/comments") {
-			return false
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"status":500,"error":{"code":"internal","message":"disk full"}}`))
-		return true
-	}
-	f.kata.intercept.Store(&hook)
-	got := f.deleteIssue(uid, "dup")
-	if got.Err == nil || got.Record.Entry != nil {
-		t.Fatalf("delete %+v, want the comment's error and no undo entry", got)
-	}
-	if !f.listed(uid) {
-		t.Error("the Issue was deleted although its reason could not be written")
-	}
-}
-
 func TestDeleteSendsKatasConfirmationHeaderAndTheActor(t *testing.T) {
 	f := newUndoFixture(t)
 	uid := f.issue("Delete me")
@@ -177,8 +96,8 @@ func TestDeleteSendsKatasConfirmationHeaderAndTheActor(t *testing.T) {
 	if confirm != "DELETE "+qualified {
 		t.Errorf("X-Kata-Confirm %q, want %q", confirm, "DELETE "+qualified)
 	}
-	if strings.Contains(body, "reason") || !strings.Contains(body, `"actor":"tester"`) {
-		t.Errorf("delete body %s, want the actor and no reason", body)
+	if !strings.Contains(body, `"reason":"duplicate of another"`) || !strings.Contains(body, `"actor":"tester"`) {
+		t.Errorf("delete body %s, want the actor and the reason", body)
 	}
 	if deleted.Record.Entry == nil || deleted.Record.Entry.Kind != model.UndoDelete {
 		t.Errorf("record %+v, want an undoable delete", deleted.Record)
@@ -340,7 +259,7 @@ func TestUndoOfADeleteRefusesAnotherAccount(t *testing.T) {
 	}
 }
 
-func TestDeleteOnANewDaemonSendsTheReasonToKataAndPostsNoComment(t *testing.T) {
+func TestDeleteSendsTheReasonToKataAndPostsNoComment(t *testing.T) {
 	f := newUndoFixtureAt(t, "0.25.0")
 	uid := f.issue("Gone for good")
 	if got := f.deleteIssue(uid, " dup "); got.Err != nil {
@@ -364,28 +283,6 @@ func TestTheRestoreCardOfADeleteWithoutAReasonNamesWhoAndWhenOnly(t *testing.T) 
 	got := f.lookup(uid, 0, true).Issue
 	if got.DeletedBy != "tester" || got.DeleteReason != "" {
 		t.Errorf("Restore card record %+v, want who and no reason", got)
-	}
-}
-
-func TestTheRestoreCardOnAV024DaemonNamesWhoAndWhenWithTheReasonFromTheComment(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
-	uid := f.issue("Old daemon")
-	if got := f.deleteIssue(uid, "dup"); got.Err != nil {
-		t.Fatal(got.Err)
-	}
-	if got := f.lookup(uid, 0, true).Issue; !got.Deleted || got.DeletedBy != "tester" || got.DeletedAt.IsZero() || got.DeleteReason != "dup" {
-		t.Errorf("Restore card record %+v, want who, when and the comment's reason", got)
-	}
-}
-
-func TestTheRestoreCardBeforeKataReadsDeletedHistoryAsksNothing(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.23.0")
-	uid := f.issue("Older daemon")
-	if got := f.deleteIssue(uid, "dup"); got.Err != nil {
-		t.Fatal(got.Err)
-	}
-	if got := f.lookup(uid, 0, true).Issue; !got.Deleted || got.DeletedBy != "" || got.DeleteReason != "" {
-		t.Errorf("Restore card record %+v, want none", got)
 	}
 }
 

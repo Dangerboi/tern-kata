@@ -16,7 +16,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-// EmbeddingsStatus reads kata's search by meaning setup for the connected daemon. An older daemon without the endpoint answers 404,
+// EmbeddingsStatus reads kata's search by meaning setup for the connected daemon. A daemon where setup is unavailable answers 404,
 // which comes back as kata's error line like any other failure.
 func (c *Client) EmbeddingsStatus(ctx context.Context, _ model.LoadEmbeddingsStatus) (model.EmbeddingsStatusLoaded, error) {
 	response, err := c.GetLocalEmbeddingsWithResponse(ctx)

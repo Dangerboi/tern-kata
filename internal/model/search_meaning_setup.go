@@ -58,7 +58,7 @@ type EmbeddingsStatus struct {
 	DownloadBytes   int64
 	OllamaAvailable bool
 	CanChange       bool
-	// CanRestart says this account may restart the daemon through kata (the restart route); kata older than v0.24 never says it.
+	// CanRestart says this account may restart the daemon through kata (the restart route).
 	CanRestart bool
 	// CanTurnOff says search by meaning is in use and no job is pending, so kata would take a Turn off from an administrator; it
 	// reports it to other accounts too. kata older than v0.28 never says it.
@@ -205,7 +205,7 @@ type LoadEmbeddingsStatus struct {
 
 func (LoadEmbeddingsStatus) cmd() {}
 
-// EmbeddingsStatusLoaded answers LoadEmbeddingsStatus. Err is kata's error line; an older daemon answers 404.
+// EmbeddingsStatusLoaded answers LoadEmbeddingsStatus. Err is kata's error line.
 type EmbeddingsStatusLoaded struct {
 	Request int64
 	Status  EmbeddingsStatus

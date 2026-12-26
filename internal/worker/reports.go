@@ -331,15 +331,11 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 	now := w.clock.Now().UTC()
 	after.Version = 1
 	items := make([]namedReport, 0, len(groups))
-	skipped := w.hasFeature(ps, featureRunSkipped)
 	for _, g := range groups {
 		obs := Observation{
 			RunUID: RunUID(job.UID, "dropped:"+g.reason+":"+OccurrenceKey(g.first), g.first), JobUID: job.UID,
 			DefinitionEventUID: job.DefinitionEventUID, OccurrenceKey: OccurrenceKey(g.first), Executor: w.opt.Config.Executor,
-			Actor: ps.actor, Status: cronjob.RunCancelled, Message: g.message(), StartedAt: now, EndedAt: &now,
-		}
-		if skipped { // kata's skipped Run never started
-			obs.Status, obs.StartedAt = cronjob.RunSkipped, time.Time{}
+			Actor: ps.actor, Status: cronjob.RunSkipped, Message: g.message(), EndedAt: &now, // a skipped Run never started
 		}
 		cp := after
 		items = append(items, namedReport{
@@ -353,10 +349,10 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 
 // reportSkip records a condition's skip of one occurrence in the job's skipped report of the skip's UTC day, one per job
 // and condition (ADR-0016): the first skip creates it, each later one updates it in place with the count and the last
-// instant. A daemon without skipped Runs gets nothing. An occurrence at or before the report's last one was counted
-// already (a crash replayed it), so it changes nothing.
+// instant. An occurrence at or before the report's last one was counted already (a crash replayed it), so it changes
+// nothing.
 func (w *Worker) reportSkip(ps *projectState, jobUID string, st *jobSchedule, skip Skip) error {
-	if !w.hasFeature(ps, featureRunSkipped) || w.sendsNoReport(ps, jobUID) {
+	if w.sendsNoReport(ps, jobUID) {
 		return nil
 	}
 	at := skip.Occurrence.UTC()

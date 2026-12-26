@@ -287,13 +287,9 @@ func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message strin
 	if j.Workflow != nil {
 		o.WorkflowUID, o.WorkflowDefinitionEventUID = j.Workflow.UID, j.Workflow.EventUID
 	}
-	if ps := w.projectNamed(j.ProjectName); ps != nil {
-		if w.hasFeature(ps, featureRunSessions) {
-			o.Sessions, o.SessionsIncomplete = sessionsOf(j)
-		}
-		if w.hasFeature(ps, featureRunSummaryV2) {
-			o.V2 = summaryV2(j, status, message)
-		}
+	o.Sessions, o.SessionsIncomplete = sessionsOf(j)
+	if ps := w.projectNamed(j.ProjectName); ps != nil && w.hasFeature(ps, featureRunSummaryV2) {
+		o.V2 = summaryV2(j, status, message)
 	}
 	return o
 }

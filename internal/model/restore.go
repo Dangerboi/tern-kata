@@ -28,8 +28,8 @@ type DeletedIssue struct {
 	QualifiedID string
 	Deleted     bool
 
-	// DeletedBy, DeletedAt and DeleteReason are who deleted the Issue, when and why, from the deleted Issue's history (kata v0.24
-	// on; the reason from v0.25, else the delete's comment); empty when the daemon is older or does not say.
+	// DeletedBy, DeletedAt and DeleteReason are who deleted the Issue, when and why, from the deleted Issue's history (the
+	// delete's comment stands in for a missing reason); empty when the daemon does not say.
 	DeletedBy    string
 	DeletedAt    time.Time
 	DeleteReason string

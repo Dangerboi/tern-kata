@@ -173,7 +173,7 @@ func TestLoadAttentionFailureCarriesTheRequestNumberAndTheDaemonsMessage(t *test
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"status":500,"error":{"code":"internal","message":"the daemon hiccuped"}}`))
-	}), "0.21.0")
+	}), "0.25.0")
 	gateway := newGateway(t, newLocator(failing.target()))
 	got := as[model.AttentionLoaded](t, run(t, gateway, model.LoadAttention{Workspace: t.TempDir(), Address: "dana", Request: 9}))
 	if got.Request != 9 || got.Err == nil || got.Err.Error() != "the daemon hiccuped" || len(got.Requests) != 0 {
@@ -566,8 +566,8 @@ func TestHandOffAgentWritesTheAttentionMetadataAndSwapsTheReadyLabel(t *testing.
 	}
 }
 
-func TestHandOffAgentOnANewDaemonSwapsTheReadyLabelInOneRequest(t *testing.T) {
-	kata := startKata(t, "0.24.0")
+func TestHandOffAgentSwapsTheReadyLabelInOneRequest(t *testing.T) {
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	work, workP := project(t, gateway, "work")
 	f := attentionFixture{kata: kata, gateway: gateway, work: work, workP: workP}
@@ -645,7 +645,7 @@ func TestRaiseAgentAttentionGoesThroughKatasNotifyRouteAndTheSlotReadsBack(t *te
 // A daemon that writes the credential's account as the slot's `from` leaves a request the Pane's actor never wrote: the Pane
 // clears it by the `from` kata answered with, and leaves it alone when it matches only the actor it sent.
 func TestAgentAttentionRaisedUnderAnotherAccountIsClearedByTheSenderKataWrote(t *testing.T) {
-	kata := startKataAsHost(t, "0.21.0")
+	kata := startKataAsHost(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	work, workP := project(t, gateway, "work")
 	f := attentionFixture{kata: kata, gateway: gateway, work: work, workP: workP}
@@ -695,7 +695,7 @@ func TestRaiseAgentAttentionOnAClosedIssueIsNothingToRaise(t *testing.T) {
 	}
 }
 
-func TestAMessageToAnAgentOnANewDaemonIsStillSentOnAClosedIssue(t *testing.T) {
+func TestAMessageToAnAgentIsStillSentOnAClosedIssue(t *testing.T) {
 	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	work, workP := project(t, gateway, "work")

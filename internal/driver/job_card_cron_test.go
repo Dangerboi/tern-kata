@@ -6,7 +6,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 func validatedJob(cmds []model.Cmd) (model.ValidateJob, bool) {
@@ -94,18 +94,6 @@ func TestADefinitionKataRefusesStaysInTheCardAndIsNotSaved(t *testing.T) {
 	form := refused.State.Model.JobForm
 	if !form.Open || form.Saving || form.Err == nil || form.Err.Error() != "trigger: cron expression has 6 fields" {
 		t.Fatalf("form after kata's refusal %+v, want the card open with kata's first error", form)
-	}
-}
-
-func TestADaemonBeforeV025SavesWithoutAskingKataToCheck(t *testing.T) {
-	s := newJobCard(t)
-	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.24.0"}
-	out := step(t, s, key("ctrl+o"))
-	if _, ok := validatedJob(out.Cmds); ok {
-		t.Fatal("a v0.24 daemon was asked to validate")
-	}
-	if _, ok := savedJob(out.Cmds); !ok {
-		t.Fatalf("saving sent %#v", out.Cmds)
 	}
 }
 

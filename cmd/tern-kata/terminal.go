@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 type paneSession interface {

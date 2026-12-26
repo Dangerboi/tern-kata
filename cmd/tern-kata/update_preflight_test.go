@@ -60,25 +60,17 @@ func preflightOf(t *testing.T, locate data.Locator, config string) (preflightAns
 func TestPreflightOfAHealthyMachineRefusesNothing(t *testing.T) {
 	var out bytes.Buffer
 	dirs := worker.Dirs{Config: t.TempDir(), State: t.TempDir()}
-	err := runPreflight(context.Background(), preflightEnv{Locate: daemonAt(t, "0.23.0"), Dirs: dirs, Version: "v0.9.0"}, false, &out)
+	err := runPreflight(context.Background(), preflightEnv{Locate: daemonAt(t, "0.25.0"), Dirs: dirs, Version: "v0.9.0"}, false, &out)
 	if err != nil || strings.TrimSpace(out.String()) != `{"refusals":[],"warnings":[]}` {
 		t.Errorf("got %q, %v", out.String(), err)
 	}
 }
 
 func TestPreflightRefusesADaemonOlderThanTheNewBinaryNeeds(t *testing.T) {
-	answer, status := preflightOf(t, daemonAt(t, "0.19.0"), "")
-	want := "tern-kata v0.9.0 needs kata " + worker.MinKataVersion + " or newer; this machine's daemon is v0.19.0: upgrade kata"
+	answer, status := preflightOf(t, daemonAt(t, "0.24.0"), "")
+	want := "tern-kata v0.9.0 needs kata v0.25.0 or newer; this machine's daemon is v0.24.0: upgrade kata"
 	if status != 1 || len(answer.Refusals) != 1 || answer.Refusals[0] != (preflightRefusal{Kind: "kata", Message: want}) || len(answer.Warnings) != 0 {
 		t.Errorf("status %d, answer %+v, want a kata refusal %q", status, answer, want)
-	}
-}
-
-func TestPreflightWarnsOfADaemonWithoutEveryFeatureAndStillExitsZero(t *testing.T) {
-	answer, status := preflightOf(t, daemonAt(t, "0.22.1"), "")
-	want := "this machine's kata daemon is v0.22.1: attachments and search by meaning need kata v0.23.0 or newer"
-	if status != 0 || len(answer.Refusals) != 0 || len(answer.Warnings) != 1 || answer.Warnings[0] != want {
-		t.Errorf("status %d, answer %+v, want the warning %q", status, answer, want)
 	}
 }
 
@@ -127,7 +119,7 @@ func TestPreflightWarnsOfAnUnreachableDaemonAndStillExitsZero(t *testing.T) {
 }
 
 func TestPreflightRefusesAWorkerConfigTheNewBinaryCannotLoad(t *testing.T) {
-	answer, status := preflightOf(t, daemonAt(t, "0.21.0"), "no_such_key = 1\n")
+	answer, status := preflightOf(t, daemonAt(t, "0.25.0"), "no_such_key = 1\n")
 	if status != 1 || len(answer.Refusals) != 1 || answer.Refusals[0].Kind != "config" {
 		t.Fatalf("status %d, answer %+v", status, answer)
 	}
@@ -138,19 +130,19 @@ func TestPreflightRefusesAWorkerConfigTheNewBinaryCannotLoad(t *testing.T) {
 }
 
 func TestPreflightAcceptsAWorkerConfigTheNewBinaryCanLoad(t *testing.T) {
-	if answer, status := preflightOf(t, daemonAt(t, "0.21.0"), "executor = \"laptop\"\n[profiles.default]\n"); status != 0 || len(answer.Refusals) != 0 {
+	if answer, status := preflightOf(t, daemonAt(t, "0.25.0"), "executor = \"laptop\"\n[profiles.default]\n"); status != 0 || len(answer.Refusals) != 0 {
 		t.Errorf("status %d, answer %+v", status, answer)
 	}
 }
 
-const refusingKata = `{"refusals":[{"kind":"kata","message":"tern-kata v0.2.0 needs kata v0.21.0 or newer; this machine's daemon is v0.19.0: upgrade kata"}],"warnings":["a warning"]}`
+const refusingKata = `{"refusals":[{"kind":"kata","message":"tern-kata v0.2.0 needs kata v0.25.0 or newer; this machine's daemon is v0.24.0: upgrade kata"}],"warnings":["a warning"]}`
 const refusingConfig = `{"refusals":[{"kind":"config","message":"worker.toml: unknown key x; tern-kata v0.2.0's ` + "`worker upgrade`" + ` or ` + "`worker edit`" + ` fixes it"}],"warnings":[]}`
 
 func TestUpdateStopsOnAPreflightRefusalWithTheBinaryUntouched(t *testing.T) {
 	f := newUpdateFixture(t, "v0.1.0", "0.2.0", nil)
 	f.preflight(t, refusingKata, 1, "")
 	err := f.run(LaunchPlan{Subcommand: "update"})
-	if err == nil || exitStatus(err) != 1 || !strings.Contains(err.Error(), "this machine's daemon is v0.19.0: upgrade kata") || !strings.Contains(err.Error(), "nothing was installed") {
+	if err == nil || exitStatus(err) != 1 || !strings.Contains(err.Error(), "this machine's daemon is v0.24.0: upgrade kata") || !strings.Contains(err.Error(), "nothing was installed") {
 		t.Errorf("error %v (exit %d)", err, exitStatus(err))
 	}
 	if !strings.Contains(f.out.String(), "warning: a warning\n") || strings.Contains(f.out.String(), "Updated") {
@@ -165,7 +157,7 @@ func TestUpdateForceSwapsPastARefusalAndPrintsItAsAWarning(t *testing.T) {
 	if err := f.run(LaunchPlan{Subcommand: "update", Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"warning: a warning\n", "warning: tern-kata v0.2.0 needs kata v0.21.0 or newer", "Updated tern-kata from v0.1.0 to v0.2.0"} {
+	for _, want := range []string{"warning: a warning\n", "warning: tern-kata v0.2.0 needs kata v0.25.0 or newer", "Updated tern-kata from v0.1.0 to v0.2.0"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, f.out.String())
 		}
@@ -320,10 +312,10 @@ func TestUpdateDoesNotStopTheWorkerAfterForcingPastAPreflightThatCouldNotRun(t *
 }
 
 func TestPreflightCountsABuildAfterATagAsThatTag(t *testing.T) {
-	for version, warns := range map[string]bool{"0.23.0-3-gabc": false, "0.22.1-3-gabc": true} {
+	for version, refused := range map[string]bool{"0.25.0-3-gabc": false, "0.24.0-3-gabc": true} {
 		answer, status := preflightOf(t, daemonAt(t, version), "")
-		if status != 0 || len(answer.Refusals) != 0 || (len(answer.Warnings) == 1) != warns {
-			t.Errorf("daemon %s: status %d, answer %+v, want a warning: %t", version, status, answer, warns)
+		if (status != 0) != refused || (len(answer.Refusals) == 1) != refused || len(answer.Warnings) != 0 {
+			t.Errorf("daemon %s: status %d, answer %+v, want a refusal: %t", version, status, answer, refused)
 		}
 	}
 }

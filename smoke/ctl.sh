@@ -100,8 +100,7 @@ kata_daemon_start() {
   HOME="$tmp/daemon-home" kata daemon start "$@"
 }
 # wait_for [-t seconds] [-i interval] <command...>: polls (every 0.1 s unless -i gives the seconds) until the command succeeds,
-# for up to wait_limit seconds, and names the command when time runs out. Headless Tern runs plugin timers only on frames, so a
-# caller waiting on one keeps frames coming.
+# for up to wait_limit seconds, and names the command when time runs out.
 wait_for() {
   local limit=$wait_limit interval=0.1 now deadline
   while :; do
@@ -120,8 +119,23 @@ wait_for() {
       [[ -z ${tmp:-} ]] || printf 'timed out after %s s waiting for: %s\n' "$limit" "$*" >"$tmp/failure-reason"
       return 1
     }
-    sleep "$interval"
+    poll_sleep "$interval"
   done
+}
+# poll_sleep <seconds>: the pause of a wait. Headless Tern runs plugin timers and ages toasts on its own virtual time, which
+# passes as frames draw and in `ctl wait`, not while nothing draws: a script whose Tern runs window plugins sets plugin_time,
+# and each pause then passes as much virtual time as real.
+poll_sleep() {
+  sleep "$1"
+  [[ -n ${plugin_time:-} ]] || return 0
+  local ms
+  printf -v ms %.0f "${1}e3"
+  tern ctl --control "$tmp/control.sock" wait "$ms" >/dev/null 2>&1 || true # no window yet, or one already gone
+}
+# pass_time <seconds>: lets at least that much real and virtual time pass, for a check that nothing happens within it.
+pass_time() {
+  local left=$(($1 * 10))
+  while (( left-- > 0 )); do poll_sleep 0.1; done
 }
 # wait_settled <command...>: polls the command (every 0.05 s, through wait_for) until what it prints is the same on three reads in
 # a row, which is when whatever it reads has stopped moving. Callers that expect a change wait for it first, as a late effect
@@ -154,13 +168,11 @@ tern_at_least() {
   [[ $(printf '%s\n%s\n' "$tern_version" "$1" | sort -V | sed -n 1p) == "$1" ]]
 }
 # fixture_plugins <dir>: makes the crate folder headless Tern takes its fixtures from, under <dir>, and sets fixtures_dir to
-# the folder `ctl plugins fixtures` loads plugins from: the crate folder's sibling `tern-plugins/fixtures`, `plugins/fixtures`
-# before Tern 0.9.61. A plugin in the wrong one is not an error: the command loads nothing and still answers ok.
+# the folder `ctl plugins fixtures` loads plugins from: the crate folder's sibling `tern-plugins/fixtures`. A plugin in the
+# wrong one is not an error: the command loads nothing and still answers ok.
 fixture_plugins() {
-  local plugins=tern-plugins
-  tern_at_least 0.9.61 || plugins=plugins
   export STENCIL_FIXTURE_ROOT="$1/crates/tern"
-  fixtures_dir="$STENCIL_FIXTURE_ROOT/../$plugins/fixtures"
+  fixtures_dir="$STENCIL_FIXTURE_ROOT/../tern-plugins/fixtures"
   mkdir -p "$STENCIL_FIXTURE_ROOT/goldens" "$fixtures_dir"
 }
 # tree_has <text>: the rendered tree (toasts included, which are not terminal text) holds the text.

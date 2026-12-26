@@ -18,7 +18,7 @@ import (
 func cannedEmbeddings(t *testing.T, method string, remote bool, code int, body map[string]any) (*Gateway, *atomic.Int32) {
 	t.Helper()
 	hits := new(atomic.Int32)
-	server := startKata(t, "0.23.0")
+	server := startKata(t, "0.25.0")
 	hook := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != "/api/v1/embeddings/local" || r.Method != method {
 			return false

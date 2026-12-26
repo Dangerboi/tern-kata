@@ -25,7 +25,7 @@ type undoFixture struct {
 }
 
 func newUndoFixture(t *testing.T) *undoFixture {
-	return newUndoFixtureAt(t, "0.21.0")
+	return newUndoFixtureAt(t, "0.25.0")
 }
 
 func newUndoFixtureAt(t *testing.T, version string) *undoFixture {
@@ -516,7 +516,7 @@ func TestLandedUnansweredCoversOnlyKeyedClose(t *testing.T) {
 }
 
 func TestUndoOfABodyEditAnswersAConflictWhenTheBodyChangesBetweenReadAndWrite(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
+	f := newUndoFixtureAt(t, "0.25.0")
 	uid := f.issue("Raced")
 	base := f.detail(uid).Issue.Body
 	e := f.bodyEdit(uid, base, "mine")
@@ -575,7 +575,7 @@ func (f *undoFixture) titleEditsOnTheNextWrites(t *testing.T, uid string, n int)
 }
 
 func TestUndoOfABodyEditThatCannotReReadAfterARefusalFailsWithNothingWritten(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
+	f := newUndoFixtureAt(t, "0.25.0")
 	uid := f.issue("Written once")
 	e := f.bodyEdit(uid, f.detail(uid).Issue.Body, "mine")
 
@@ -591,7 +591,7 @@ func TestUndoOfABodyEditThatCannotReReadAfterARefusalFailsWithNothingWritten(t *
 }
 
 func TestUndoOfABodyEditSurvivesMoreThanOneTitleEditBetweenReadAndWrite(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
+	f := newUndoFixtureAt(t, "0.25.0")
 	uid := f.issue("Written once")
 	base := f.detail(uid).Issue.Body
 	e := f.bodyEdit(uid, base, "mine")
@@ -604,7 +604,7 @@ func TestUndoOfABodyEditSurvivesMoreThanOneTitleEditBetweenReadAndWrite(t *testi
 }
 
 func TestSavingADraftSurvivesMoreThanOneTitleEditBetweenReadAndWrite(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
+	f := newUndoFixtureAt(t, "0.25.0")
 	uid := f.issue("Raced")
 	base := f.detail(uid).Issue.Body
 
@@ -648,21 +648,13 @@ func bodyRecordedAcrossARivalWrite(t *testing.T, version string) string {
 }
 
 func TestSavingADraftRecordsTheBodyItWasMadeAgainst(t *testing.T) {
-	if got := bodyRecordedAcrossARivalWrite(t, "0.24.0"); got != "original" {
+	if got := bodyRecordedAcrossARivalWrite(t, "0.25.0"); got != "original" {
 		t.Fatalf("entry before body %q, want the text the draft started against", got)
 	}
 }
 
-// Before v0.24 the save is check-then-write: a rival's text landing between the two is not one the undo may put back, so the
-// entry keeps the text the write read.
-func TestSavingADraftOnAnOlderDaemonRecordsTheBodyItRead(t *testing.T) {
-	if got := bodyRecordedAcrossARivalWrite(t, "0.23.0"); got != "in between" {
-		t.Fatalf("entry before body %q, want the text the write read", got)
-	}
-}
-
 func TestSavingADraftWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
+	f := newUndoFixtureAt(t, "0.25.0")
 	uid := f.issue("Raced")
 	base := f.detail(uid).Issue.Body
 
@@ -678,7 +670,7 @@ func TestSavingADraftWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(t *
 }
 
 func TestUndoOfABodyEditWhileOnlyTheTitleKeepsChangingSaysSoAndNotABodyConflict(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
+	f := newUndoFixtureAt(t, "0.25.0")
 	uid := f.issue("Raced")
 	e := f.bodyEdit(uid, f.detail(uid).Issue.Body, "mine")
 
@@ -773,16 +765,4 @@ func TestAnotherActorsWriteBetweenTheLinkAndItsRecordLeavesTheOlderEntryRefused(
 	p.After++
 	follow(link.InstanceUID, []model.PeerRevision{p}, &priority)
 	f.refuses(far, priority, "issue priority changed since the action")
-}
-
-func TestALinkOnAnOlderDaemonRecordsNoPeers(t *testing.T) {
-	f := newUndoFixtureAt(t, "0.24.0")
-	near, far := f.issue("Near"), f.issue("Far")
-	link := f.entry(f.field(near, model.AddBlockerAction, f.detail(far).Issue.ShortID))
-	if link.Peers != nil {
-		t.Fatalf("peers %+v, want none", link.Peers)
-	}
-	if got := f.restores(link); got.Peers != nil {
-		t.Fatalf("undo peers %+v, want none", got.Peers)
-	}
 }

@@ -331,8 +331,8 @@ func TestAnotherClientsFailureAfterThisRestartsReadsEndedIsNotReportedAsThisPane
 // until kata answers 202 to its own restart, which is still this Pane's to report.
 func TestACardRestartAnsweringAfterTheNoticesStatusReadStillReportsItsFailure(t *testing.T) {
 	s := embeddingsRowOn(t, restartOwed)
-	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.23.0"}
-	s = step(t, s, model.VersionsChecked{Request: 0, Connection: s.Model.Connection, KataCLI: "v0.24.0", Daemon: "v0.23.0"}).State
+	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.25.0"}
+	s = step(t, s, model.VersionsChecked{Request: 0, Connection: s.Model.Connection, KataCLI: "v0.26.0", Daemon: "v0.25.0"}).State
 	confirmed := step(t, pickNotice(t, s, model.NoticeOldDaemon).State, key("y"))
 	noticeRestart, ok := restartCmd(confirmed.Cmds)
 	if !ok {

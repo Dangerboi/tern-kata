@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kit/consolewindow"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
-	"github.com/Dangerboi/tern-kata/internal/kataversion"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
@@ -42,10 +41,6 @@ const (
 	preflightTimeout = 30 * time.Second
 	kataTimeout      = 10 * time.Second
 )
-
-// featuresKataVersion is the oldest kata daemon with everything tern-kata offers: attachments set up by `kata docbank setup`
-// and search by meaning. A daemon between worker.MinKataVersion and this one gets a warning, never a refusal.
-const featuresKataVersion = "v0.23.0"
 
 type preflightRefusal struct {
 	Kind    string `json:"kind"`
@@ -74,9 +69,8 @@ func preflightAnswerFor(ctx context.Context, env preflightEnv) preflightAnswer {
 	kctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	target, err := env.Locate(kctx, "")
-	version := ""
 	if err == nil {
-		version, err = worker.NewKata(target.Client).Ping(kctx)
+		_, err = worker.NewKata(target.Client).Ping(kctx)
 	}
 	uncheckedPrefix := fmt.Sprintf("cannot check this machine's kata daemon (tern-kata %s needs kata %s or newer): ", withV(env.Version), worker.MinKataVersion)
 	switch tooOld, ok := errors.AsType[*worker.KataTooOldError](err); {
@@ -88,9 +82,6 @@ func preflightAnswerFor(ctx context.Context, env preflightEnv) preflightAnswer {
 		answer.Warnings = append(answer.Warnings, fmt.Sprintf("%sit did not answer within %s", uncheckedPrefix, timeout))
 	case err != nil:
 		answer.Warnings = append(answer.Warnings, uncheckedPrefix+firstLine(err.Error()))
-	case !kataversion.AtLeast(version, featuresKataVersion):
-		answer.Warnings = append(answer.Warnings, fmt.Sprintf(
-			"this machine's kata daemon is %s: attachments and search by meaning need kata %s or newer", version, featuresKataVersion))
 	}
 	path := env.Dirs.ConfigPath()
 	if _, statErr := os.Stat(path); statErr == nil {

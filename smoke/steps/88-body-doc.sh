@@ -50,7 +50,7 @@ expect_tree "[data-id='layer.editor']" '.ok and .count == 0'
 
 # A modal drawn over a doc is above it. A body long enough to run behind the Edit Issue body card is a doc under the card's
 # Cancel button: a click there asks to discard the Draft. (On a doc Tern lifts above the layer the click lands on the doc and
-# nothing happens, unless the plugin's stylesheet isolates the doc.) Its own Issue, which the Project's removal below takes.
+# nothing happens, unless `.sf-main` is isolated, as Tern's own stylesheet does.) Its own Issue, which the Project's removal below takes.
 kata --workspace "$bd_dir" create "Doc long body Issue" --body "$(printf 'Long body line %s\n\n' $(seq 1 24))" --json >"$tmp/bd-long.json"
 bd_long_uid=$(jq -r '.issue.uid' "$tmp/bd-long.json")
 expect_tree "[data-id\$='.$bd_long_uid']" '.ok and .count == 1'

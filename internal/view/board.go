@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 const BoardID = "main.columns.list.board"
@@ -211,15 +211,22 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 	actions := rowActions(issue, false, menu, CardClick(issue.UID))
 	if selected {
 		// A list that takes drags takes the touch long-press too, so the selected card shows its menu as a button in the
-		// card's top right corner, with the entries of its right-click menu (cardMenuLayer draws them). It is the last child of
-		// the badge row so the badges keep their ids, and CardMoreRole takes it out of the row's flow and leaves room for it.
-		// While the menu is open the button closes it: its press is outside the menu, which closes it too, so it must not open
-		// it again on the release.
-		click := CardMenuClick(issue.UID)
-		if open, ok := m.CardMenu(); ok && open == issue.UID {
-			click = CardMenuCloseClick
+		// card's top right corner, with the rows of its right-click menu. It is the last child of the badge row so the badges
+		// keep their ids, and CardMoreRole takes it out of the row's flow and leaves room for it.
+		open, _ := m.CardMenu()
+		common := ui.Common{Key: cardMenuNodeKey(m), Role: CardMoreRole, Title: "Actions"}
+		if m.NativeMenu {
+			ids = append(ids, ui.Menu{Common: common, Items: menuEntries(menu.issueLines(issue)), Trigger: ui.ButtonQuiet, Size: ui.SizeSM, Align: ui.AlignEnd, Open: open == issue.UID})
+		} else {
+			// While the overlay is open the button closes it: its press is outside the overlay, which closes it too, so it must
+			// not open it again on the release.
+			click := CardMenuClick(issue.UID)
+			if open == issue.UID {
+				click = CardMenuCloseClick
+			}
+			common.Actions = &ui.Actions{Click: click}
+			ids = append(ids, ui.Button{Common: common, Icon: ui.IconMore, Variant: ui.ButtonQuiet, Size: ui.SizeSM})
 		}
-		ids = append(ids, ui.Button{Common: ui.Common{Key: cardMoreKey, Role: CardMoreRole, Title: "Actions", Actions: &ui.Actions{Click: click}}, Icon: ui.IconMore, Variant: ui.ButtonQuiet, Size: ui.SizeSM})
 	}
 	first := ui.Row{Common: ui.Common{Key: "id"}, Gap: ui.GapSM, Wrap: true, Children: ids}
 	body = slices.Insert(body, 0, tern.Element(first))
@@ -231,6 +238,33 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 }
 
 const cardMoreKey = "more"
+
+// CardMenuKey is the card menu's overlay under the layer: its id is "layer." + CardMenuKey.
+const CardMenuKey = "card-menu"
+
+// cardMenuNodeKey is cardMoreKey, told apart by CardMenuGen once the Pane has closed a menu itself.
+func cardMenuNodeKey(m model.Model) string {
+	if gen := m.CardMenuGen(); gen > 0 {
+		return cardMoreKey + "-" + strconv.Itoa(gen)
+	}
+	return cardMoreKey
+}
+
+// cardMenuUID is the Issue of the card whose … menu is the node id, and the CardMenuGen the node was drawn with.
+func cardMenuUID(id string) (uid string, gen int, ok bool) {
+	rest, board := strings.CutPrefix(id, BoardID+".")
+	_, rest, card := strings.Cut(rest, ".cards.")
+	uid, key, row := strings.Cut(rest, ".id.")
+	suffix, more := strings.CutPrefix(key, cardMoreKey)
+	if number, numbered := strings.CutPrefix(suffix, "-"); numbered {
+		var err error
+		gen, err = strconv.Atoi(number)
+		more = more && err == nil
+	} else {
+		more = more && suffix == ""
+	}
+	return uid, gen, board && card && row && more
+}
 
 // doneMoreCount is how many more closed cards a press of Done's button shows.
 const doneMoreCount = model.DefaultDoneLimit
@@ -248,12 +282,12 @@ func doneMore(column model.BoardColumn) tern.Element {
 	return ui.Button{Common: ui.Common{Key: "done-more", Actions: &ui.Actions{Click: DoneMoreClick}}, Text: "Show " + strconv.Itoa(more) + " more", Variant: ui.ButtonQuiet, Size: ui.SizeSM}
 }
 
-// cardMenuLayer is the open menu of the selected card's … button: the rows of the card's right-click menu, in a panel that floats
-// beside the button over the columns. Tern's own menu would open inside the column's scrolling list and be cut off at its edges. The
-// panel is not modal, so a press anywhere outside it closes it; a key closes it too, and Esc does nothing else.
+// cardMenuLayer is the open menu of the selected card's … button on a client that draws no menu: the rows of the card's
+// right-click menu, in a panel that floats beside the button over the columns. The panel is not modal, so a press anywhere
+// outside it closes it; a key closes it too, and Esc does nothing else.
 func cardMenuLayer(m model.Model) tern.Element {
 	uid, ok := m.CardMenu()
-	if !ok {
+	if !ok || m.NativeMenu {
 		return nil
 	}
 	issue, ok := m.LoadedIssue(uid)
@@ -293,9 +327,6 @@ func boardMenuKeys(m model.Model) contextMenuKeys {
 	menu.daemon = m.Daemon.Version
 	return menu
 }
-
-// CardMenuKey is the card menu's overlay under the layer: its id is "layer." + CardMenuKey.
-const CardMenuKey = "card-menu"
 
 const maxRelationshipIDs = 3
 

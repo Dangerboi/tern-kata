@@ -241,8 +241,6 @@ func moved(e model.UndoEntry, shown *g.ShowIssueResponseBody) string {
 		}
 	case model.UndoBody:
 		// The body text is what the undo overwrites; a write to another field moves the revision without touching it.
-		// shortcut: on kata v0.21 to v0.23 this is check-then-write, so a body edit landing between this check and the write is
-		// overwritten (their edit-issue takes no content revision); v0.24 and later refuse the write instead (see editBody).
 		if i.Body != e.After.Body {
 			return "issue body changed since the action"
 		}
@@ -414,7 +412,7 @@ func (c *Client) invert(ctx context.Context, cmd model.UndoChange, account daemo
 func (c *Client) editBody(ctx context.Context, e model.UndoEntry, body string, seen int64) (issueWrite, error) {
 	actor := e.Actor
 	edit := func(revision int64) (*g.EditIssueResp, error) {
-		return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
+		return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(e.ProjectID), Ref: e.UID}, Body: &g.EditIssueBody{Body: &body, Actor: &actor, ExpectedContentRevision: &revision}})
 	}
 	r, err := c.editWhileBodyIs(ctx, e.ProjectID, e.UID, e.After.Body, seen, edit)
 	if err != nil {

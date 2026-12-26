@@ -4,7 +4,7 @@ Attach a screenshot, log or any other file to an Issue so whoever picks it up se
 
 ![The Attachments tab of "Add Apple Pay to checkout" listing a screenshot and a log, each with its kind and size](../images/attachments.png)
 
-This needs a kata daemon with Docbank configured (see [Setting Docbank up](#setting-docbank-up); that needs kata v0.23.0 and Docbank 0.16.0 or newer). Without it the Pane says so plainly and nothing can be attached.
+This needs a kata daemon with Docbank configured (see [Setting Docbank up](#setting-docbank-up); that needs Docbank 0.16.0 or newer). Without it the Pane says so plainly and nothing can be attached.
 
 ## In a Pane
 
@@ -27,7 +27,7 @@ This needs a kata daemon with Docbank configured (see [Setting Docbank up](#sett
 
 The row is not offered for the reasons Won't do, Duplicate, Superseded or No change needed, which kata does not accept an Attachment for, or for an Issue with no Attachments. Changing the reason away from Done hides the row and a close with another reason does not send the picks. **Close without evidence** sends no evidence, so it cites none. The Close card that completes an undone reopen offers the row too.
 
-kata freezes the Attachment's name, media type, size and Docbank version into the close, so the Events tab still names the file after the Attachment is unlinked. A close line reads `closed as done`, then the message, then `Evidence: attachment report.pdf`; the name is followed by `(removed)` once the Issue no longer has the Attachment and by `(changed)` when the Issue now has another version of that file under the same id. A close recorded without that frozen copy reads the name from the Issue's current Attachment, and "Attachment removed" when it has none. This needs a kata daemon that speaks HTTP API 0.39.0 or newer (kata v0.21). `kata close <ref> --done --evidence attachment:<full-id>` records the same thing from a shell, and `--docbank <node-id|/path>` also links a Docbank file to the Issue first.
+kata freezes the Attachment's name, media type, size and Docbank version into the close, so the Events tab still names the file after the Attachment is unlinked. A close line reads `closed as done`, then the message, then `Evidence: attachment report.pdf`; the name is followed by `(removed)` once the Issue no longer has the Attachment and by `(changed)` when the Issue now has another version of that file under the same id. A close recorded without that frozen copy reads the name from the Issue's current Attachment, and "Attachment removed" when it has none. `kata close <ref> --done --evidence attachment:<full-id>` records the same thing from a shell, and `--docbank <node-id|/path>` also links a Docbank file to the Issue first.
 
 The cache folder is `tern-kata/attachments/<Issue UID>/<attachment id>/<version>/<name>` under your user cache directory (`$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LocalAppData%` on Windows). `<version>` is a short hash of the Attachment's Docbank version, so each version of an Attachment gets its own folder and a changed file is downloaded again instead of read from the old copy. It is yours to delete.
 
@@ -50,7 +50,7 @@ An Attachment is one meta key on the Issue, `attachment.<id>`, holding exactly `
 
 ## Setting Docbank up
 
-You do this once, for the kata daemon, with kata's own command: `kata docbank setup`. It needs kata v0.23.0 and Docbank 0.16.0 or newer. tern-kata has no setup command of its own.
+You do this once, for the kata daemon, with kata's own command: `kata docbank setup`. It needs Docbank 0.16.0 or newer. tern-kata has no setup command of its own.
 
 Choose a vault that every reader of your Issues may open. kata puts files in a folder of that vault; the folder only organises them and is no access control, so whoever can read an Issue can download its attachments.
 
@@ -84,7 +84,7 @@ The Config Page (`Shift+K`) has a Docbank row after `agent.toml`. It reads the `
 - `Pinned to <url> by tern-kata's old setup: …` (kata does not start it): see the next section;
 - the error of the reader, when the file cannot be read.
 
-On a default daemon of kata v0.24.0 or newer the row adds a line under that, from kata's Docbank probe (one read-only request the daemon makes to Docbank). It is one of:
+On a default daemon the row adds a line under that, from kata's Docbank probe (one read-only request the daemon makes to Docbank). It is one of:
 
 - `Docbank answers and accepts the key`;
 - `Docbank refuses the key (HTTP 401)` (or 403);
@@ -93,7 +93,7 @@ On a default daemon of kata v0.24.0 or newer the row adds a line under that, fro
 - `Something answers at the Docbank url, but not as Docbank` (the words of `kata doctor`: something answered, but not as Docbank, so check that the `[docbank]` url points at Docbank);
 - `key does not resolve: kata cannot read its Docbank API key`.
 
-The probe runs after the Page has listed its rows, so the line appears a moment later and a slow Docbank never holds the Page; the daemon gives Docbank 5 seconds and tern-kata waits 7 for the daemon. The line is left out for a daemon older than v0.24.0, a daemon with no `[docbank]` key source or with `local = true`, an account that is not the daemon's owner, a daemon that cannot be reached, and any other answer. It is also left out when kata would reach another daemon than the default local one from where tern-kata runs: `KATA_SERVER` is set, a `.kata.local.toml` pin applies (one that cannot be read counts too), or `active_daemon` names a remote or a local profile; the row still describes the default daemon's `config.toml`. Leaving and reopening the Page ask again; a successful Docbank switch clears the line and does not ask again, as kata's local Docbank has no probe answer.
+The probe runs after the Page has listed its rows, so the line appears a moment later and a slow Docbank never holds the Page; the daemon gives Docbank 5 seconds and tern-kata waits 7 for the daemon. The line is left out for a daemon with no `[docbank]` key source or with `local = true`, an account that is not the daemon's owner, a daemon that cannot be reached, and any other answer. It is also left out when kata would reach another daemon than the default local one from where tern-kata runs: `KATA_SERVER` is set, a `.kata.local.toml` pin applies (one that cannot be read counts too), or `active_daemon` names a remote or a local profile; the row still describes the default daemon's `config.toml`. Leaving and reopening the Page ask again; a successful Docbank switch clears the line and does not ask again, as kata's local Docbank has no probe answer.
 
 **Telemetry.** Docbank reports usage unless its daemon's environment sets `DOCBANK_TELEMETRY_ENABLED=0`.
 

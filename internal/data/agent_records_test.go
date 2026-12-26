@@ -32,7 +32,7 @@ type recordFixture struct {
 
 func newRecordFixture(t *testing.T, agentToml string) *recordFixture {
 	t.Helper()
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	t.Setenv("KATA_HOME", "") // a Pane on the default daemon: the agent's command line is the plain one
 	gateway := newGateway(t, newLocator(kata.target()))
 	work, project := project(t, gateway, "demo")

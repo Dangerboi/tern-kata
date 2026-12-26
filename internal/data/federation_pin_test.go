@@ -107,7 +107,7 @@ func TestAnUnnamedConnectionIsTheCatalogEntryAtItsUrl(t *testing.T) {
 }
 
 func TestAPinnedUrlReachesTheFederationHeader(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	t.Setenv("KATA_SERVER", "")
 	workspace := t.TempDir()
 	for name, body := range map[string]string{".kata.toml": "version = 1\n", ".kata.local.toml": "version = 1\n[server]\nurl = \"https://pinned.example:7474\"\n"} {

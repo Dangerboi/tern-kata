@@ -13,8 +13,7 @@ pid=
 serve_pid=
 export TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock" STENCIL_LOG_DIR="$tmp/logs"
 export XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state" KATA_HOME="$tmp/kata"
-# Tern 0.9.61 renamed the crates the log filter names, so it lists both names.
-export STENCIL_LOG=warn,stencil_plugins=debug,stencil_tern=debug,tern_plugins=debug,tern=debug
+export STENCIL_LOG=warn,tern_plugins=debug,tern=debug
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP TERN_KATA_NO_UPDATE_CHECK
 cleanup() {
   status=$?
@@ -30,6 +29,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 source "$(dirname "$0")/ctl.sh"
 ctl() { ctl_call "$@"; }
+plugin_time=1
 trace_failures
 
 # A staged plugin/ folder as a release carries it, with a version older than any release.
@@ -87,7 +87,7 @@ start_tern() {
   # Headless Tern loads plugins only from the fixtures folder: it holds a link to the plugin folder in use.
   ctl plugins fixtures
   # The start's own ask (before the first check decides) is logged: a reload's mark does not count it as its own.
-  wait_for pump_until_asked
+  wait_for plugin_dir_asked
 }
 # Tern is let leave on its own after `quit` (it saves the plugins' stored state on the way out) before it is killed.
 tern_gone() { ! kill -0 "$1" 2>/dev/null; }
@@ -101,23 +101,16 @@ stop_tern() {
   pid=
   rm -f "$tmp/failure-reason" # a wait that gave up on a clean exit is tolerated
 }
-# Toasts are not terminal text, and timers and fetch callbacks run on frames: each poll pumps the Pane (a `run` line draws one).
-printf 'run "true"\n' >"$tmp/pump.ctl"
-pump() { ctl --file "$tmp/pump.ctl" >/dev/null; }
-toast_after_pump() { tree_has "$1" || { pump; tree_has "$1"; }; }
-expect_toast() { wait_for toast_after_pump "$1"; }
+expect_toast() { wait_for tree_has "$1"; }
 # No toast, once the check has run: the plugin has asked `tern plugin dir` since the last start or reload (it asks before it
-# decides), and then 15 frames (each a pump and a 0.1 s sleep, so over 1.5 s) pass, which deliver the answer and run what it
-# starts. A toast is looked for after every frame, since one can expire before the last. A fetch the check makes is
-# counted by the caller.
-pump_until_asked() { plugin_dir_asked || { pump; plugin_dir_asked; }; }
+# decides), and then 1.5 s pass, which deliver the answer and run what it starts. A toast is looked for every 0.1 s, since
+# one can expire before the last look. A fetch the check makes is counted by the caller.
 expect_no_toast() {
   local round
-  wait_for pump_until_asked
+  wait_for plugin_dir_asked
   for round in {1..15}; do
-    pump
     if tree_has "$1"; then printf 'unexpected toast: %s\n' "$1" >&2; printf 'unexpected toast: %s\n' "$1" >"$tmp/failure-reason"; return 1; fi
-    sleep 0.1
+    poll_sleep 0.1 # proves a bound: no toast within 1.5 s of the check
   done
 }
 out_toast='tern-kata v9.9.9 is available (this window has v0.0.1)'
@@ -146,7 +139,7 @@ stop_tern
 start_tern
 clear_kv
 reload_plugin
-fetched_twice() { [[ $(fetches) -eq $((fetches_before + 2)) ]] || { pump; [[ $(fetches) -eq $((fetches_before + 2)) ]]; }; }
+fetched_twice() { [[ $(fetches) -eq $((fetches_before + 2)) ]]; }
 wait_for fetched_twice
 stop_tern
 
@@ -211,7 +204,7 @@ expect_toast "$out_toast"
 stop_tern
 an_hour_ago
 start_tern
-fetched_third() { [[ $(fetches) -eq $((fetches_now + 3)) ]] || { pump; [[ $(fetches) -eq $((fetches_now + 3)) ]]; }; }
+fetched_third() { [[ $(fetches) -eq $((fetches_now + 3)) ]]; }
 wait_for fetched_third
 expect_no_toast "$out_toast"
 stop_tern

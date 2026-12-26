@@ -156,25 +156,11 @@ func (c *Client) daemonVersion() string {
 }
 
 // atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with. The
-// version counts by its base release (kataversion.Base): a build after a tag (v0.24.0-3-gabc) counts as that tag. A version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
-// reads an unknown version as new, since it refuses a daemon for its age only when that age is known.
+// version counts by its base release (kataversion.Base): a build after a tag (v0.27.0-3-gabc) counts as that tag. A version that
+// cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan reads an
+// unknown version as new, since it refuses a daemon for its age only when that age is known.
 func (c *Client) atLeast(floor string) bool {
 	return kataversion.AtLeast(c.daemonVersion(), floor)
-}
-
-// daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with, counted by
-// its base release as atLeast does. A daemon
-// that cannot be reached or whose version is unknown counts as older, so the prompt keeps the wording every supported daemon
-// accepts (model.DaemonOlderThan reads an unknown version as new, to refuse a daemon only for a known age).
-func (g *Gateway) daemonAtLeast(ctx context.Context, workspace, floor string) bool {
-	g.mu.Lock()
-	connected := g.locate != nil || g.clients[workspace] != nil
-	g.mu.Unlock()
-	if !connected {
-		return false
-	}
-	c, err := g.client(ctx, workspace)
-	return err == nil && c.atLeast(floor)
 }
 
 // unixSocketHost is the host kata's client names in every request it sends over a daemon's Unix socket: a reserved .invalid

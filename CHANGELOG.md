@@ -4,6 +4,34 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+#### Requirements
+
+- **Breaking:** tern-kata needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer. Update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
+  - An older Tern gets `kata tui`; the Pane, the worker and `tern-kata update` refuse an older daemon.
+  - On a window machine whose Tern is too old to load the plugin whole, a toast names the installed version and the one it needs, or asks you to restart Tern when it was already updated on disk.
+  - Coming from before kata v0.21, a PostgreSQL store also needs `kata storage postgres migrate` with the daemon stopped, and older kata binaries cannot open the database afterwards.
+
+#### Agents
+
+- Tern itself clears the waiting mark of an agent that went back to work. With omp's Program Status setting off, or omp older than 18.8.7, the mark stays until you focus the pane.
+
+#### Issues and Pages
+
+- In Tern, the `…` button on a Board card opens Tern's own drop-down menu.
+
+#### Jobs and worker
+
+- A job the worker had paused while its kata daemon had no job pause is paused in kata too, after the upgrade.
+
+### Fixed
+
+#### Issues and Pages
+
+- Dragging a card on the Board no longer scrolls its column back to the top.
+- The kata Pane gets keys it missed or misread: `F13` to `F20`, `F3` with a modifier, and keys with modifiers under tmux.
+
 ## [0.26.2] - 2026-12-26
 
 ### Changed

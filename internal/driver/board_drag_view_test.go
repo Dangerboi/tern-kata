@@ -12,13 +12,14 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // dragPane is a Board with a in Open, b in In progress and c in Needs attention, with a selected.
 func dragPane(t *testing.T) driver.State {
 	t.Helper()
 	s := boardPane(t, boardCard("a"), ownedBy(boardCard("b"), "dana"), stuck(boardCard("c"), "CI is red"))
+	s.Model.NativeMenu = true
 	return step(t, s, model.SelectMsg{UID: "a"}).State
 }
 
@@ -103,104 +104,96 @@ func TestOnlyTheSelectedCardHasAMoreButtonThatOpensItsMenu(t *testing.T) {
 	if want := []string{selected + ".id.more"}; !reflect.DeepEqual(more, want) {
 		t.Fatalf("more buttons = %v, want only the selected card's %v", more, want)
 	}
-	button := node(t, nodes, selected+".id.more")
-	if button.P["variant"] != "quiet" || button.P["icon"] != "more" {
-		t.Errorf("more button = %v, want a quiet … icon button", button.P)
-	}
-	actions, _ := button.P["actions"].(map[string]any)
-	act, value, _ := strings.Cut(fmt.Sprint(actions["click"]), "=")
-	if got, want := view.DecodeAction(button.ID, act, value), (model.CardMenuMsg{UID: "a", Open: true}); got != want {
-		t.Errorf("more button click decodes to %#v, want %#v", got, want)
+	menu := node(t, nodes, selected+".id.more")
+	// Without text or an icon Tern draws the trigger as a … button.
+	if menu.K != "menu" || menu.P["trigger"] != "quiet" || menu.P["text"] != nil || menu.P["icon"] != nil || menu.P["open"] != nil {
+		t.Errorf("more menu = %v %v, want a closed menu with a quiet … trigger", menu.K, menu.P)
 	}
 }
 
-// cardMenuRows reads the open card menu: its rows' labels in order, "-" for a separator, and each row's click ("" for none).
-func cardMenuRows(t *testing.T, nodes []tern.WireNode) (labels, clicks []string) {
+// cardMenuRows reads the … menu of card a: its rows' labels in order, "-" for a separator, and each row's id ("" for a
+// separator).
+func cardMenuRows(t *testing.T, s driver.State) (labels, ids []string) {
 	t.Helper()
-	for _, row := range node(t, nodes, "layer."+view.CardMenuKey).C {
-		if row.K == "rule" {
-			labels, clicks = append(labels, "-"), append(clicks, "")
-			continue
-		}
-		actions, _ := row.P["actions"].(map[string]any)
-		click, _ := actions["click"].(string)
-		labels, clicks = append(labels, fmt.Sprint(row.P["label"])), append(clicks, click)
-	}
-	return labels, clicks
+	menu := node(t, wireNodes(t, view.Render(s.Model, now)), rowOf(t, s.Model, view.BoardID, "a")+".id.more")
+	return menuRows(t, menu.P["items"])
 }
 
-func TestTheCardMenuFloatsBesideTheButtonWithTheRightClickRows(t *testing.T) {
-	s := dragPane(t)
-	if hasNode(wireNodes(t, view.Render(s.Model, now)), "layer."+view.CardMenuKey) {
-		t.Fatal("the card menu shows before the … button is pressed")
-	}
-	s = step(t, s, &tern.Action{ID: rowOf(t, s.Model, view.BoardID, "a") + ".id.more", Act: "card-menu", Value: "a"}).State
-	nodes := wireNodes(t, view.Render(s.Model, now))
-	overlay := node(t, nodes, "layer."+view.CardMenuKey)
-	if modal, _ := overlay.P["modal"].(bool); modal {
-		t.Error("the card menu is modal: Tern then sends no outside press, so a click beside it would not close it")
-	}
-	anchor, _ := json.Marshal(overlay.P["anchor"])
-	if want := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"; !strings.Contains(string(anchor), want) {
-		t.Errorf("anchor = %s, want the … button %s", anchor, want)
-	}
-	actions, _ := overlay.P["actions"].(map[string]any)
-	if got := view.DecodeAction(overlay.ID, fmt.Sprint(actions["outside"]), ""); got != (model.CardMenuMsg{}) {
-		t.Errorf("outside press decodes to %#v, want the menu closed", got)
-	}
-	// The rows are the card's right-click menu, in order, with its separators.
-	var want []string
-	right, _ := node(t, nodes, rowOf(t, s.Model, view.BoardID, "a")).P["actions"].(map[string]any)
-	raw, _ := json.Marshal(right["menu"])
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
+func menuRows(t *testing.T, items any) (labels, ids []string) {
+	t.Helper()
+	raw, err := json.Marshal(items)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range items {
-		var row struct{ Label string }
+	var rows []json.RawMessage
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range rows {
+		var row struct{ ID, Label string }
 		if json.Unmarshal(item, &row) != nil {
-			want = append(want, "-")
+			labels, ids = append(labels, "-"), append(ids, "")
 			continue
 		}
-		want = append(want, row.Label)
+		labels, ids = append(labels, row.Label), append(ids, row.ID)
 	}
-	if labels, _ := cardMenuRows(t, nodes); !reflect.DeepEqual(labels, want) {
-		t.Errorf("card menu rows = %q, want the right-click menu's %q", labels, want)
+	return labels, ids
+}
+
+// openCardMenu presses card a's … button, as Tern reports it, and returns the Pane and the menu's node id.
+func openCardMenu(t *testing.T, s driver.State) (driver.State, string) {
+	t.Helper()
+	id := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"
+	return step(t, s, &tern.Toggle{ID: id, Open: true}).State, id
+}
+
+func cardMenuDrawnOpen(t *testing.T, s driver.State, id string) bool {
+	t.Helper()
+	open, _ := node(t, wireNodes(t, view.Render(s.Model, now)), id).P["open"].(bool)
+	return open
+}
+
+func TestTheCardMenuHoldsTheRightClickRows(t *testing.T) {
+	s, id := openCardMenu(t, dragPane(t))
+	if !cardMenuDrawnOpen(t, s, id) {
+		t.Fatal("the card menu the pointer opened is not drawn open")
+	}
+	right, _ := node(t, wireNodes(t, view.Render(s.Model, now)), rowOf(t, s.Model, view.BoardID, "a")).P["actions"].(map[string]any)
+	wantLabels, wantIDs := menuRows(t, right["menu"])
+	labels, ids := cardMenuRows(t, s)
+	if !reflect.DeepEqual(labels, wantLabels) || !reflect.DeepEqual(ids, wantIDs) {
+		t.Errorf("card menu rows = %q %q, want the right-click menu's %q %q", labels, ids, wantLabels, wantIDs)
 	}
 }
 
-// A row of the card menu is a node click: Tern splits its act at the "=", and the Close row opens the Close card on the
-// card and closes the menu.
+// A menu row sends its whole id as the act: the Close row opens the Close card on the card and closes the menu.
 func TestACardMenuRowRunsItsKeyAndClosesTheMenu(t *testing.T) {
-	s := dragPane(t)
-	s = step(t, s, model.CardMenuMsg{UID: "a", Open: true}).State
-	labels, clicks := cardMenuRows(t, wireNodes(t, view.Render(s.Model, now)))
+	s, id := openCardMenu(t, dragPane(t))
+	labels, ids := cardMenuRows(t, s)
 	i := slices.Index(labels, "Close…")
 	if i < 0 {
 		t.Fatalf("card menu rows = %q, want a Close… row", labels)
 	}
-	act, value, _ := strings.Cut(clicks[i], "=")
-	out := step(t, s, &tern.Action{ID: "layer." + view.CardMenuKey + ".row" + strconv.Itoa(i), Act: act, Value: value})
+	out := step(t, s, &tern.Action{ID: id, Act: ids[i]})
 	if form := out.State.Model.CloseForm; !form.Open || form.UID != "a" {
 		t.Errorf("Close card = %+v, want open on a", form)
 	}
-	if _, open := out.State.Model.CardMenu(); open {
-		t.Error("the card menu stays open after a pick")
+	// An open menu would draw over the card.
+	if cardMenuDrawnOpen(t, out.State, id) {
+		t.Error("the card menu stays open after a pick that opens a card")
 	}
 }
 
-func TestAPressOutsideOrAKeyClosesTheCardMenu(t *testing.T) {
-	open := step(t, dragPane(t), model.CardMenuMsg{UID: "a", Open: true}).State
-	if _, ok := open.Model.CardMenu(); !ok {
-		t.Fatal("the card menu did not open")
-	}
+// Tern leaves keys to the Pane, so it is the Pane that closes the menu on one.
+func TestAKeyOrTheMenusOwnToggleClosesTheCardMenu(t *testing.T) {
+	open, id := openCardMenu(t, dragPane(t))
 	for _, c := range []struct {
 		name string
 		in   any
 		// moves says the message still does its own work after closing the menu.
 		moves bool
 	}{
-		{name: "outside press", in: &tern.Action{ID: "layer." + view.CardMenuKey, Act: view.CardMenuCloseClick}},
+		{name: "toggle", in: &tern.Toggle{ID: id}},
 		{name: "esc", in: key("escape")},
 		{name: "a move key", in: key("right"), moves: true},
 	} {
@@ -212,13 +205,6 @@ func TestAPressOutsideOrAKeyClosesTheCardMenu(t *testing.T) {
 		if still == c.moves {
 			t.Errorf("%s: Board shown %v, selected %q, top card %v, focus %v; want the key's own work %v", c.name, m.BoardShown(), m.SelectedUID, m.TopCard(), m.Focus, c.moves)
 		}
-	}
-	// While the menu is open the … button closes it: its press is outside the menu, so a button that opened it would open it
-	// again on the release.
-	nodes := wireNodes(t, view.Render(open.Model, now))
-	actions, _ := node(t, nodes, rowOf(t, open.Model, view.BoardID, "a")+".id.more").P["actions"].(map[string]any)
-	if got := view.DecodeAction("", fmt.Sprint(actions["click"]), ""); got != (model.CardMenuMsg{}) {
-		t.Errorf("the … button of an open menu decodes to %#v, want the menu closed", got)
 	}
 	// The menu belongs to the selected card: one asked for another card does not open.
 	if _, ok := step(t, dragPane(t), model.CardMenuMsg{UID: "b", Open: true}).State.Model.CardMenu(); ok {
@@ -262,15 +248,106 @@ func TestAMenuRowSentAsAWholeActOpensTheCloseCard(t *testing.T) {
 func TestTheCardMenuRefusesTurningOnTheUnblockNoticeUnderAnOldDaemon(t *testing.T) {
 	s := dragPane(t)
 	s.Model.Daemon.Version = "v0.26.0"
-	s = step(t, s, model.CardMenuMsg{UID: "a", Open: true}).State
-	for _, row := range node(t, wireNodes(t, view.Render(s.Model, now)), "layer."+view.CardMenuKey).C {
-		if row.P["label"] != "Tell when unblocked" {
+	menu := node(t, wireNodes(t, view.Render(s.Model, now)), rowOf(t, s.Model, view.BoardID, "a")+".id.more")
+	items, _ := menu.P["items"].([]any)
+	for _, item := range items {
+		row, _ := item.(map[string]any)
+		if row["label"] != "Tell when unblocked" {
 			continue
 		}
-		if disabled, _ := row.P["disabled"].(bool); !disabled {
-			t.Errorf("row %v is enabled under v0.26.0", row.P)
+		if reason, _ := row["disabled"].(string); reason == "" {
+			t.Errorf("row %v is enabled under v0.26.0", row)
 		}
 		return
 	}
-	t.Fatal("no Tell when unblocked row in the card menu")
+	t.Fatalf("no Tell when unblocked row in the card menu %v", menu.P["items"])
+}
+
+// Tern keeps the pointer's open state with the menu's node, so each close the Pane makes itself draws a new, closed node, and
+// what the old one still reports says nothing.
+func TestClosingTheCardMenuFromThePaneDrawsANewClosedNode(t *testing.T) {
+	s, id := openCardMenu(t, dragPane(t))
+	card := rowOf(t, s.Model, view.BoardID, "a")
+	for i, chord := range []string{"escape", "escape"} { // twice in a row: the second close needs another new node
+		out := step(t, s, key(chord))
+		for _, op := range out.Ops {
+			if op[0] == "set" {
+				t.Errorf("%s: sends %v", chord, op)
+			}
+		}
+		next := card + ".id.more-" + strconv.Itoa(i+1)
+		nodes := wireNodes(t, view.Render(out.State.Model, now))
+		if hasNode(nodes, id) || node(t, nodes, next).P["open"] != nil {
+			t.Errorf("%s: want only the closed node %s", chord, next)
+		}
+		for _, open := range []bool{true, false} {
+			late := step(t, out.State, &tern.Toggle{ID: id, Open: open}).State
+			if _, shown := late.Model.CardMenu(); shown {
+				t.Errorf("%s: the replaced node's toggle %v opened the menu", chord, open)
+			}
+		}
+		s = step(t, out.State, &tern.Toggle{ID: next, Open: true}).State
+		if kept := step(t, s, &tern.Toggle{ID: id}).State; !cardMenuDrawnOpen(t, kept, next) {
+			t.Errorf("%s: the replaced node's toggle closed the new menu", chord)
+		}
+		id = next
+	}
+	// Tern closed it itself, so the node stays.
+	if closed := step(t, s, &tern.Toggle{ID: id}).State; !hasNode(wireNodes(t, view.Render(closed.Model, now)), id) {
+		t.Error("the menu's own close replaced its node")
+	}
+}
+
+// herdrKinds are the node kinds the Herdr mod draws (KINDS in kata-herdr's main.js); it draws any other as its name in text.
+var herdrKinds = strings.Fields("col row card section text md code badge button icon spacer rule kbd input editor field list item table overlay empty select switch tabs toast progress calendar")
+
+func TestAClientWithoutMenusGetsOnlyKindsItDrawsAndTheOverlayMenu(t *testing.T) {
+	drawsOnly := func(name string, s driver.State) {
+		t.Helper()
+		for _, n := range wireNodes(t, view.Render(s.Model, now)) {
+			if !slices.Contains(herdrKinds, n.K) {
+				t.Errorf("%s: node %s has kind %q, which the client does not draw", name, n.ID, n.K)
+			}
+		}
+	}
+	s := dragPane(t)
+	s.Model.NativeMenu = false
+	button := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"
+	actions, _ := node(t, wireNodes(t, view.Render(s.Model, now)), button).P["actions"].(map[string]any)
+	act, value, _ := strings.Cut(fmt.Sprint(actions["click"]), "=")
+	s = step(t, s, &tern.Action{ID: button, Act: act, Value: value}).State
+	drawsOnly("Board with its card menu", s)
+	rows := node(t, wireNodes(t, view.Render(s.Model, now)), "layer."+view.CardMenuKey).C
+	right, _ := node(t, wireNodes(t, view.Render(s.Model, now)), rowOf(t, s.Model, view.BoardID, "a")).P["actions"].(map[string]any)
+	if labels, _ := menuRows(t, right["menu"]); len(rows) != len(labels) {
+		t.Errorf("the overlay has %d rows, the right-click menu %d", len(rows), len(labels))
+	}
+	if got := step(t, s, key("escape")); len(got.Ops) != 0 && got.Ops[0][0] == "set" {
+		t.Errorf("closing the overlay sends %v", got.Ops)
+	}
+	drawsOnly("Issue detail", browsing(t, 160))
+}
+
+// Tern opens the menu before the Pane hears of it: an open the Pane cannot show still needs a new, closed node.
+func TestARefusedOpenReplacesTheCardMenu(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		keys []string
+	}{
+		{name: "under a card the Pane opened", keys: []string{"x"}},
+		{name: "after the selection left the card", keys: []string{"right"}},
+	} {
+		s := dragPane(t)
+		id := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"
+		for _, chord := range c.keys {
+			s = step(t, s, key(chord)).State
+		}
+		s = step(t, s, &tern.Toggle{ID: id, Open: true}).State
+		if s.Model.SelectedUID != "a" {
+			s = step(t, s, key("left")).State
+		}
+		if hasNode(wireNodes(t, view.Render(s.Model, now)), id) {
+			t.Errorf("%s: the menu Tern holds open keeps its node", c.name)
+		}
+	}
 }

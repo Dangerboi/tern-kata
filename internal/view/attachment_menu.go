@@ -6,8 +6,8 @@ import (
 	"sync"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // attachmentKeys is the menu of an Attachment row: each item is the detail's key for the table's action, so a pick presses what the

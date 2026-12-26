@@ -45,20 +45,20 @@ func heldRun(uid string) model.LocalRun {
 }
 
 // jobsPaneWithWorker is a Jobs Page whose job and worker status reads are answered.
-// olderKata is a daemon that takes no run or cancel requests, so the Pane asks the worker's own socket.
-const olderKata, requestKata = "v0.24.0", "v0.25.0"
-
 func jobsPaneWithWorker(t *testing.T, status *model.WorkerStatus, jobs ...model.CronJob) driver.State {
-	t.Helper()
-	return jobsPaneOnKata(t, olderKata, status, jobs...)
-}
-
-func jobsPaneOnKata(t *testing.T, version string, status *model.WorkerStatus, jobs ...model.CronJob) driver.State {
 	t.Helper()
 	out := step(t, projectPane(t, 160, boardCard("parent-a")), key("2"))
 	s := answerJobs(t, out, jobs...)
-	s.Model.Daemon.Version = version
 	return answerWorker(t, driver.Output{State: s, Cmds: out.Cmds}, status).State
+}
+
+// notifyJob is a job that sends a notification, whose Run now goes through the worker's socket: kata takes run requests for
+// execute jobs only.
+func notifyJob(uid, name string) model.CronJob {
+	job := promptJob(uid, name)
+	job.Definition.Action = cronjob.Action{Kind: cronjob.ActionNotify, Recipient: "current-owner-or-author"}
+	job.Definition.Issue = &cronjob.IssuePolicy{Kind: cronjob.IssueExisting, UID: "I1"}
+	return job
 }
 
 func TestJobsPageSaysWhetherThisMachinesWorkerRunsAndServesTheProject(t *testing.T) {
@@ -97,8 +97,8 @@ func TestJobsPageShowsWhyThisMachinesWorkerSetsAJobAside(t *testing.T) {
 	}
 }
 
-func TestRRunsTheSelectedAdapterJobOnTheWorker(t *testing.T) {
-	s := jobsPaneWithWorker(t, servingWorker(), promptJob("A1", "Triage"))
+func TestRRunsTheSelectedNotifyJobOnTheWorker(t *testing.T) {
+	s := jobsPaneWithWorker(t, servingWorker(), notifyJob("A1", "Triage"))
 	out := step(t, s, key("shift+r"))
 	if len(out.Cmds) != 1 || out.Cmds[0] != (model.RunJobNow{JobUID: "A1", JobName: "Triage"}) {
 		t.Fatalf("cmds %#v, want a run-now ask for the selected job", out.Cmds)
@@ -117,14 +117,14 @@ func TestRRefusesANativeJobAndAMissingOrNonServingWorker(t *testing.T) {
 	}
 	wantText(t, "native refusal", out.State.Model.Notice, "Cannot run", "kata runs a native job itself")
 
-	none := jobsPaneWithWorker(t, nil, promptJob("A1", "Triage"))
+	none := jobsPaneWithWorker(t, nil, notifyJob("A1", "Triage"))
 	out = step(t, none, key("shift+r"))
 	if len(out.Cmds) != 0 {
 		t.Errorf("no worker, yet the Pane asked: %#v", out.Cmds)
 	}
 	wantText(t, "no worker refusal", out.State.Model.Notice, "no worker (none is running on this machine)")
 
-	elsewhere := jobsPaneWithWorker(t, &model.WorkerStatus{Executor: "laptop", Projects: []model.WorkerProject{{Name: "other", Admitting: true}}}, promptJob("A1", "Triage"))
+	elsewhere := jobsPaneWithWorker(t, &model.WorkerStatus{Executor: "laptop", Projects: []model.WorkerProject{{Name: "other", Admitting: true}}}, notifyJob("A1", "Triage"))
 	out = step(t, elsewhere, key("shift+r"))
 	if len(out.Cmds) != 0 {
 		t.Errorf("a Project the worker does not serve was asked for: %#v", out.Cmds)
@@ -135,14 +135,8 @@ func TestRRefusesANativeJobAndAMissingOrNonServingWorker(t *testing.T) {
 // localRunsPane is a Runs Page whose runs and worker status reads are answered. Runs of executor "laptop" are this machine's.
 func localRunsPane(t *testing.T, status *model.WorkerStatus, runs ...model.Run) driver.Output {
 	t.Helper()
-	return localRunsPaneOnKata(t, olderKata, status, runs...)
-}
-
-func localRunsPaneOnKata(t *testing.T, version string, status *model.WorkerStatus, runs ...model.Run) driver.Output {
-	t.Helper()
 	out := step(t, projectPane(t, 160, boardCard("parent-a")), key("3"))
 	out.State = answerRuns(t, out, "", runs...)
-	out.State.Model.Daemon.Version = version
 	return answerWorker(t, out, status)
 }
 
@@ -326,10 +320,13 @@ func TestACancelsARunningRunOfThisMachineAndUStillNeedsAHeldOne(t *testing.T) {
 	out := localRunsPane(t, servingWorker(running), kataRun)
 
 	cancelled := step(t, out.State, key("shift+a"))
-	if len(cancelled.Cmds) != 1 || cancelled.Cmds[0] != (model.AbandonLocalRun{UID: "R1"}) {
-		t.Fatalf("A on a running run: cmds %#v, want the worker asked to cancel it", cancelled.Cmds)
+	if len(cancelled.Cmds) != 1 {
+		t.Fatalf("A on a running run: cmds %#v", cancelled.Cmds)
 	}
-	moved := step(t, cancelled.State, model.LocalRunMoved{UID: "R1", State: "cancelling"})
+	if ask, ok := cancelled.Cmds[0].(model.RequestRunCancel); !ok || ask.RunUID != "R1" {
+		t.Fatalf("A on a running run: cmds %#v, want a kata cancel request", cancelled.Cmds)
+	}
+	moved := step(t, out.State, model.LocalRunMoved{UID: "R1", State: "cancelling"})
 	wantText(t, "notice", moved.State.Model.Notice, "Cancelling the run")
 
 	resumed := step(t, out.State, key("u"))
@@ -338,7 +335,7 @@ func TestACancelsARunningRunOfThisMachineAndUStillNeedsAHeldOne(t *testing.T) {
 	}
 	wantText(t, "refusal", resumed.State.Model.Notice, "not held")
 
-	// A running run the worker would not cancel (a settled one) is refused.
+	// A run that has ended is refused.
 	settled := model.LocalRun{UID: "R1", State: "succeeded", Attempt: 1}
 	out = localRunsPane(t, servingWorker(settled), finishedRun("R1"))
 	if got := step(t, out.State, key("shift+a")); len(got.Cmds) != 0 {
@@ -393,8 +390,8 @@ func TestJobsPageNamesTheWorkersPauseAfterFailedRunsAndUResumesIt(t *testing.T) 
 	}
 }
 
-func TestRRequestsTheRunFromKataOnAV025Daemon(t *testing.T) {
-	s := jobsPaneOnKata(t, requestKata, nil, promptJob("A1", "Triage")) // no worker needed: kata queues the request
+func TestRRequestsTheRunOfAnExecuteJobFromKata(t *testing.T) {
+	s := jobsPaneWithWorker(t, nil, promptJob("A1", "Triage")) // no worker needed: kata queues the request
 	out := step(t, s, key("shift+r"))
 	if len(out.Cmds) != 1 {
 		t.Fatalf("cmds %#v", out.Cmds)
@@ -408,17 +405,17 @@ func TestRRequestsTheRunFromKataOnAV025Daemon(t *testing.T) {
 	refused := step(t, out.State, model.JobRunAsked{JobName: "Triage", Err: errors.New("the job is paused")})
 	wantText(t, "refusal", refused.State.Model.Notice, "the job is paused")
 
-	native := jobsPaneOnKata(t, requestKata, servingWorker(), nativeJob("N1", "Hourly", jobParent("open", false)))
+	native := jobsPaneWithWorker(t, servingWorker(), nativeJob("N1", "Hourly", jobParent("open", false)))
 	if got := step(t, native, key("shift+r")); len(got.Cmds) != 0 {
 		t.Errorf("a native job was requested: %#v", got.Cmds)
 	}
 }
 
-func TestACancelsARunningRunThroughKataOnAV025DaemonButAbandonsAHeldOneThroughTheWorker(t *testing.T) {
+func TestACancelsARunningRunThroughKataButAbandonsAHeldOneThroughTheWorker(t *testing.T) {
 	running := workflowRun("R1")
 	running.Status = cronjob.RunRunning
 	running.ExecutorLabel = "desktop" // another machine's run: only kata's request reaches it
-	out := localRunsPaneOnKata(t, requestKata, servingWorker(), running)
+	out := localRunsPane(t, servingWorker(), running)
 	got := step(t, out.State, key("shift+a"))
 	if len(got.Cmds) != 1 {
 		t.Fatalf("cmds %#v", got.Cmds)
@@ -429,23 +426,9 @@ func TestACancelsARunningRunThroughKataOnAV025DaemonButAbandonsAHeldOneThroughTh
 	done := step(t, got.State, model.RunCancelAsked{})
 	wantText(t, "notice", done.State.Model.Notice, "Asked the worker to cancel the run")
 
-	held := localRunsPaneOnKata(t, requestKata, servingWorker(heldRun("R1")), heldKataRun("R1"))
+	held := localRunsPane(t, servingWorker(heldRun("R1")), heldKataRun("R1"))
 	abandoned := step(t, held.State, key("shift+a"))
 	if len(abandoned.Cmds) != 1 || abandoned.Cmds[0] != (model.AbandonLocalRun{UID: "R1"}) {
 		t.Fatalf("a held run: cmds %#v, want the worker asked to abandon it", abandoned.Cmds)
-	}
-}
-
-func TestRSendsANotifyJobAndAnUnknownDaemonThroughTheWorkersSocket(t *testing.T) {
-	notify := promptJob("N2", "Ping")
-	notify.Definition.Action = cronjob.Action{Kind: cronjob.ActionNotify, Recipient: "current-owner-or-author"}
-	notify.Definition.Issue = &cronjob.IssuePolicy{Kind: cronjob.IssueExisting, UID: "I1"}
-	out := step(t, jobsPaneOnKata(t, requestKata, servingWorker(), notify), key("shift+r"))
-	if len(out.Cmds) != 1 || out.Cmds[0] != (model.RunJobNow{JobUID: "N2", JobName: "Ping"}) {
-		t.Fatalf("a notify job on v0.25: cmds %#v, want the worker's socket (kata takes run requests for execute jobs only)", out.Cmds)
-	}
-	unknown := step(t, jobsPaneOnKata(t, "", servingWorker(), promptJob("A1", "Triage")), key("shift+r"))
-	if len(unknown.Cmds) != 1 || unknown.Cmds[0] != (model.RunJobNow{JobUID: "A1", JobName: "Triage"}) {
-		t.Fatalf("an unknown daemon version: cmds %#v, want the worker's socket", unknown.Cmds)
 	}
 }

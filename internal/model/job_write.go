@@ -48,9 +48,6 @@ type SaveJobCmd struct {
 
 func (SaveJobCmd) cmd() {}
 
-// jobValidateFloor is the first kata daemon that checks a job definition without writing it.
-const jobValidateFloor = "v0.25.0"
-
 // ValidateJob asks kata to check the definition the Job card is about to save. The refs name the Issues the definition points at,
 // which the gateway resolves as a save does.
 type ValidateJob struct {

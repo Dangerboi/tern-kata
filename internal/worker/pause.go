@@ -19,9 +19,8 @@ import (
 
 // A job that keeps failing is paused after pause_after_failures failed runs in a row. The count is this worker's own state
 // (ADR-0006: the worker's state is its journals and the files beside them), so other machines' workers keep their own
-// counts. On a daemon with kata's job pause control the pause is a kata job pause (ADR-0023): the job is turned off in
-// kata, where every Page and every worker sees it, and the failure file marks that the worker made it. On an older daemon
-// the pause stays in the failure file and the Jobs Page reads it from this worker's status.
+// counts. The pause is a kata job pause (ADR-0023): the job is turned off in kata, where every Page and every worker sees
+// it, and the failure file marks that the worker made it.
 
 type streakFile struct {
 	Version int `json:"version"`
@@ -126,7 +125,7 @@ func (w *Worker) noteOutcome(j *Journal) {
 		s.Failed++
 		if limit := w.opt.Config.PauseAfterFailures(); limit > 0 && s.Failed >= limit && !s.Paused {
 			s.Paused, s.Since, s.Name = true, w.clock.Now().UTC(), j.JobName
-			if ps := w.projectNamed(j.ProjectName); ps != nil && w.hasControl(ps, controlJobPause) {
+			if ps := w.projectNamed(j.ProjectName); ps != nil {
 				s.InKata, s.PausePending = true, true
 				defer poke(ps.wake) // the job list is read again and the pause written to kata
 			}
@@ -249,9 +248,10 @@ func (w *Worker) resumeInKata(ctx context.Context, ps *projectState, jobUID, by 
 // syncPauses keeps kata's job pauses and the failure files in step, after a job listing, for the Project whose lease
 // this worker holds: a pause the worker still has to write is written (guarded on the job's current definition
 // version; a conflict is tried again after the next listing), and a pause the worker wrote that someone turned off
-// again, or back on, is dropped so the job's failure count starts again.
+// again, or back on, is dropped so the job's failure count starts again. A pause that only the failure file holds (made
+// while the daemon had no job pause) is one still to write.
 func (w *Worker) syncPauses(ctx context.Context, ps *projectState) {
-	if !w.hasControl(ps, controlJobPause) || !w.leaseHeld(ps) {
+	if !w.leaseHeld(ps) {
 		return
 	}
 	entries, err := os.ReadDir(filepath.Join(w.opt.Dirs.ProjectDir(ps.project.UID), streakDir))
@@ -277,8 +277,16 @@ func (w *Worker) syncPause(ctx context.Context, ps *projectState, job cronjob.Jo
 	lock.Lock()
 	defer lock.Unlock()
 	s, err := w.loadStreak(ps.project.UID, job.UID)
-	if err != nil || !s.Paused || !s.InKata {
+	if err != nil || !s.Paused {
 		return
+	}
+	if !s.InKata {
+		s.InKata, s.PausePending = true, true
+		// saved before the write, so a resume after a lost answer still turns the job back on in kata
+		if err := w.saveStreak(ps.project.UID, job.UID, s); err != nil {
+			w.opt.Log("saving the failure count of job %s: %v", job.UID, err)
+			return
+		}
 	}
 	switch {
 	case s.PausePending && !job.Definition.Enabled: // someone turned it off already: the pause is in kata

@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // workerMono is what the card's sentences name that is a command or a file, longest first so that "tern-kata worker doctor" is

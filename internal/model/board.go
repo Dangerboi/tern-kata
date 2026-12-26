@@ -14,9 +14,6 @@ const (
 	// keeps for one read.
 	DefaultDoneLimit = 30
 	MaxDoneLimit     = 1000
-
-	// closedLimitFloor is the first kata that pages the closed Issues of a snapshot (closed_limit, closed_total).
-	closedLimitFloor = "v0.25.0"
 )
 
 type BoardMode uint8
@@ -41,6 +38,8 @@ type BoardState struct {
 	kept, replaced string
 	// menu is the Issue whose card menu (the … button of the selected card) is open; see CardMenu.
 	menu string
+	// menuGen counts the times the Pane closed Tern's card menu itself; see CardMenuGen.
+	menuGen int
 }
 
 // doneLimit is the number of closed Issues the Done column asks for.
@@ -57,11 +56,14 @@ func (m Model) BoardShown() bool { return m.Page == PageBoard && m.Board.Mode ==
 
 func (m Model) LaneViewShown() bool { return m.Page == PageBoard && m.Board.Mode == BoardLane }
 
-// CardMenuMsg opens (Open) or closes the menu of the selected Board card's … button. The Pane draws that menu itself, as a
-// floating panel beside the button, because Tern's own menu stays inside the column's scrolling list and is cut off there.
+// CardMenuMsg says the menu of the selected Board card's … button opened (Open) or closed. Tern's menu opens and closes at the
+// pointer and the Pane tracks it, so that a key or a popup card can close it; a client that draws no menu gets the Pane's own
+// overlay, which this opens and closes.
 type CardMenuMsg struct {
 	UID  string
 	Open bool
+	// Gen is the CardMenuGen of the menu node that reported: a report from a node the Pane has since replaced says nothing.
+	Gen int
 }
 
 func (CardMenuMsg) msg() {}
@@ -75,7 +77,34 @@ func (m Model) CardMenu() (uid string, ok bool) {
 	return m.Board.menu, true
 }
 
+// CardMenuGen is part of the identity of Tern's card menu node. Tern keeps the open state the pointer chose with the node, and a
+// drawing that closes it can be no change to what Tern last got, so the Pane closes the menu by drawing a new, closed node.
+func (m Model) CardMenuGen() int { return m.Board.menuGen }
+
+// retireCardMenu raises CardMenuGen when Tern may hold open a card menu the Pane does not show: msg closed it and Tern had not
+// closed it itself, or Tern opened one the Pane refused.
+func retireCardMenu(prev, next Model, msg Msg) Model {
+	if !next.NativeMenu || next.Board.menu != "" {
+		return next
+	}
+	switch msg := msg.(type) {
+	case CardMenuMsg: // Tern's own toggle
+		if msg.Open && msg.Gen == next.Board.menuGen {
+			next.Board.menuGen++
+		}
+	case ContextMenuPickMsg, MoveCardMsg: // a row picked, which closed it in Tern
+	default:
+		if prev.Board.menu != "" {
+			next.Board.menuGen++
+		}
+	}
+	return next
+}
+
 func cardMenu(m Model, msg CardMenuMsg) Model {
+	if msg.Gen != m.Board.menuGen {
+		return m
+	}
 	m.Board.menu = ""
 	if msg.Open && msg.UID == m.SelectedUID && m.BoardShown() {
 		m.Board.menu = msg.UID
@@ -83,8 +112,8 @@ func cardMenu(m Model, msg CardMenuMsg) Model {
 	return m
 }
 
-// closeCardMenu closes an open card menu before msg runs: a key closes it, and Esc does nothing else; a pick from it runs
-// after it closes. taken says msg was Esc, which needs nothing more.
+// closeCardMenu closes an open card menu before msg runs: a key closes it, and Esc does nothing else (Tern's menu leaves
+// keys to the Pane); a pick from it runs after it closes. taken says msg was Esc, which needs nothing more.
 func closeCardMenu(m Model, msg Msg) (Model, bool) {
 	if m.Board.menu == "" {
 		return m, false
@@ -93,7 +122,7 @@ func closeCardMenu(m Model, msg Msg) (Model, bool) {
 	case KeyMsg:
 		m.Board.menu = ""
 		return m, msg.Chord == "escape"
-	case ContextMenuPickMsg:
+	case ContextMenuPickMsg, MoveCardMsg:
 		m.Board.menu = ""
 	}
 	return m, false
@@ -392,7 +421,8 @@ type ShowMoreDoneMsg struct{}
 func (ShowMoreDoneMsg) msg() {}
 
 // showMoreDone shows DefaultDoneLimit more closed cards. A daemon that pages Done reads the snapshot again with the larger limit,
-// up to MaxDoneLimit; an older one sent every closed Issue, and the Board only shows more of them.
+// up to MaxDoneLimit; a read that is not paged (a search the daemon never sees) holds every closed Issue, and the Board only shows
+// more of them.
 func showMoreDone(m Model) (Model, []Cmd) {
 	if !m.OnBoard() {
 		return m, nil

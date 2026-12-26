@@ -13,7 +13,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // The Pane calendar of these tests is 2026-10-08.
@@ -55,7 +55,19 @@ func projectPane(t *testing.T, cols int, issues ...model.Issue) driver.State {
 // boardPane is projectPane at 160 columns with the Board on.
 func boardPane(t *testing.T, issues ...model.Issue) driver.State {
 	t.Helper()
-	return feed(t, projectPane(t, 160, issues...), key("b")).State
+	return enterBoard(t, projectPane(t, 160, issues...))
+}
+
+// enterBoard presses B and answers the Board's read with the snapshot the Pane already holds.
+func enterBoard(t *testing.T, s driver.State) driver.State {
+	t.Helper()
+	out := step(t, s, key("b"))
+	read, ok := snapshotFor(out.Cmds)
+	if !ok {
+		t.Fatalf("entering the Board asked for no snapshot: %#v", out.Cmds)
+	}
+	read.Snapshot = s.Model.Snapshot
+	return step(t, out.State, read).State
 }
 
 // snapshotFor is the daemon answering the read cmds hold with issues.
@@ -233,7 +245,6 @@ func TestDoneHoldsTheNewestClosedFirstAndPagesLocallyWithoutAClosedTotal(t *test
 func serverPagedBoard(t *testing.T, closed, total int) driver.State {
 	t.Helper()
 	s := projectPane(t, 160, boardCard("open"))
-	s.Model.Daemon.Version = "v0.25.0"
 	out := step(t, s, key("b"))
 	read, ok := snapshotFor(out.Cmds)
 	if !ok || read.Query.ClosedLimit != 30 {
@@ -288,17 +299,6 @@ func TestDoneStopsAtTheNewestThousandWithANote(t *testing.T) {
 	}
 	if out := step(t, full, model.ShowMoreDoneMsg{}); len(out.Cmds) != 0 {
 		t.Errorf("Show more at the limit sent %#v", out.Cmds)
-	}
-}
-
-func TestAnOlderDaemonIsNeverAskedForAClosedLimit(t *testing.T) {
-	for _, version := range []string{"", "v0.24.0"} {
-		s := projectPane(t, 160, boardCard("open"))
-		s.Model.Daemon.Version = version
-		out := step(t, s, key("b"))
-		if read, ok := snapshotFor(out.Cmds); ok && read.Query.ClosedLimit != 0 {
-			t.Errorf("version %q: the Board's read carries closed_limit %d", version, read.Query.ClosedLimit)
-		}
 	}
 }
 
@@ -467,7 +467,9 @@ func TestLeavingTheBoardLoadsTheSelectedDetailAgain(t *testing.T) {
 	s := boardPane(t, updatedAt(boardCard("a"), 9), boardCard("b"))
 	s = feed(t, s, key("j")).State
 	out := step(t, s, key("b"))
-	if !reflect.DeepEqual(out.Cmds, []model.Cmd{model.LoadDetail{Workspace: "/repo", UID: "b"}}) {
+	// The list reads again too: the Board's read paged the closed Issues.
+	want := model.LoadDetail{Workspace: "/repo", UID: "b"}
+	if read, ok := snapshotFor(out.Cmds); !ok || read.Query.ClosedLimit != 0 || len(out.Cmds) != 2 || out.Cmds[1] != model.Cmd(want) {
 		t.Errorf("commands = %#v", out.Cmds)
 	}
 }

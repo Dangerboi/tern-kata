@@ -41,7 +41,7 @@ var childTitles = []string{"Alpha rollout", "Bravo migration", "Charlie telemetr
 
 func newTeamHost(t *testing.T, children int) *teamHost {
 	t.Helper()
-	h := &teamHost{t: t, kata: startKata(t, "0.21.0"), block: 100}
+	h := &teamHost{t: t, kata: startKata(t, "0.25.0"), block: 100}
 	for _, name := range []string{"KATA_HOME", "KATA_SERVER", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE"} {
 		t.Setenv(name, "")
 	}

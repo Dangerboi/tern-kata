@@ -27,5 +27,5 @@ herdr-kata (kata-adapter.md "Transport and events", architecture.md) arrived at 
 
 ## Consequences
 
-- The worker needs kata v0.21.0 or later; `worker doctor` says so and names the missing capability.
+- The worker needs kata v0.25.0 or later; `worker doctor` says so and names the missing capability.
 - An hour of lost events is repaired by the next reconciliation, never by replaying the stream.

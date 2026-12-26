@@ -48,13 +48,12 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
 }
 # The fallback: a tern-kata with TSP off hands its Pane to `kata tui`, titling it "kata tui" first. kata failing later is kata's
 # quit, not a failed start: the Pane closes with no toast. The stand-in kata runs 10 s, time for the window to hear the title
-# event before kata fails (a bound: the event comes with Tern's next frame).
+# event before kata fails (a bound: the event comes with Tern's next frame, which the waits below draw).
 printf '#!/bin/sh\ntouch %q\nsleep 10\nexit 1\n' "$tmp/fallback-started" >"$tmp/pane-bin/kata"
 chmod +x "$tmp/pane-bin/kata"
 printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 wait_for no_kata_toast
 ctl plugins run plugin.tern-kata.open
-ctl focus left
 wait_for test -e "$tmp/fallback-started"
 fallback_closed() { (( $(ctl state | jq '[.tabs[].panes] | add') == 1 )); }
 wait_for fallback_closed
@@ -88,7 +87,7 @@ ctl --file "$tmp/install.ctl"
 ctl ready
 tree_has 'Linux or macOS'
 ctl key Enter
-# Under Tern 0.9.55 the Pane may open only after this key returns: wait for it.
+# The Pane may open only after this key returns: wait for it.
 expect_panes 2
 # The Pane waits for Enter after the script, then closes.
 ctl expect Press
@@ -114,7 +113,7 @@ ctl expect Press
 ctl key Enter
 expect_panes 1
 # The watcher polls once a second: 5 s let it act on the closed Pane.
-sleep 5 # proves a bound: the watcher (once a second) must not run a plugin step within 5 s of the closed Pane
+pass_time 5 # proves a bound: the watcher (once a second) must not run a plugin step within 5 s of the closed Pane
 [[ ! -e "$tmp/plugin-step.log" ]]
 # Only a plugin step leaves the pending key that an "Updated" toast reports, so no key means no such toast.
 ! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending set by a local update"
@@ -127,7 +126,7 @@ ctl expect Press
 # The plugin is linked, and a linked window plugin is left as it is: for the remote plugin step below it must look installed,
 # so `tern plugin dir` names the fixtures folder it loads from. The reload below makes the plugin ask again.
 real_tern=$(readlink "$tmp/bin/tern")
-printf '#!/bin/sh\n[ "$1 $2" = "plugin dir" ] && { echo %q; exit 0; }\nexec %q "$@"\n' "$fixtures_dir" "$real_tern" >"$tmp/stub-tern"
+printf '#!/bin/sh\n[ "$1 $2" = "plugin dir" ] && { echo asked >>%q; echo %q; exit 0; }\nexec %q "$@"\n' "$tmp/plugin-dir-asks" "$fixtures_dir" "$real_tern" >"$tmp/stub-tern"
 chmod +x "$tmp/stub-tern"
 mv -f "$tmp/stub-tern" "$tmp/bin/tern"
 ctl plugins fixtures
@@ -143,7 +142,7 @@ expect_panes 1
 # On a remote session host the update also runs the plugin step on this machine; the curl stand-in makes it fail, which toasts
 # the script's last stderr line and leaves no pending key behind.
 rm -f "$tmp/plugin-step.log" "$tmp/update-args.txt"
-ctl remote loopback loop
+remote_loopback loop
 ctl ready
 ctl --file "$tmp/update.ctl"
 wait_for test -s "$tmp/update-args.txt"
@@ -157,10 +156,14 @@ wait_for kv_lacks 'update.pending' || die "update.pending left behind"
 wait_for second_tab_has_one_pane
 # A plugin reload while the plugin step still runs delivers the step's end to the reloaded window VM as a
 # process_exit event: the toast then comes from the marker match, not from the old VM's callback. The curl stand-in records
-# that it started, sleeps, then answers; the plugin reloads in between.
+# that it started and answers once `step-release` exists, which is written when the plugin has reloaded: each load of the
+# window half asks `tern plugin dir` once, which the stand-in tern logs.
+plugin_dir_asks() { wc -l <"$tmp/plugin-dir-asks"; }
+asked_since() { (( $(plugin_dir_asks) > $1 )); }
 reload_during_step() {
-  rm -f "$tmp/step-started" "$tmp/update-args.txt"
-  printf '#!/bin/sh\n: >%q\nsleep 4\n%s\n' "$tmp/step-started" "$1" >"$tmp/bin/curl"
+  local asks
+  rm -f "$tmp/step-started" "$tmp/step-release" "$tmp/update-args.txt"
+  printf '#!/bin/sh\n: >%q\nwhile [ ! -e %q ]; do sleep 0.05; done\n%s\n' "$tmp/step-started" "$tmp/step-release" "$1" >"$tmp/bin/curl"
   chmod +x "$tmp/bin/curl"
   ctl --file "$tmp/update.ctl"
   wait_for test -s "$tmp/update-args.txt"
@@ -169,8 +172,11 @@ reload_during_step() {
   ctl key Enter
   wait_for test -e "$tmp/step-started"
   wait_for grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending not set while the step runs"
+  asks=$(plugin_dir_asks)
   ctl plugins fixtures
-  # The stand-in is still asleep, so only the reloaded VM can see the step end.
+  wait_for asked_since "$asks"
+  # The stand-in has not answered yet, so only the reloaded VM can see the step end.
+  : >"$tmp/step-release"
   wait_for kv_lacks 'update.pending'
 }
 wait_for no_toast_up
@@ -214,4 +220,4 @@ ctl remote disconnect loop
 # Tern toasts the disconnect a moment later.
 expect_toast 'Disconnected from loop'
 check_run_log
-printf '%s passed: %s\n' "$part" "startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and (Tern 0.9.16 and later) a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line"
+printf '%s passed: %s\n' "$part" "startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line"

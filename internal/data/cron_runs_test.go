@@ -196,7 +196,7 @@ func TestGatewayRunListAnswerCarriesTheRefreshFlagOfTheAsk(t *testing.T) {
 	}
 }
 
-func TestGatewayNamesArchivedJobsAndWorkflowsAndShowsADeletedIssueByItsReference(t *testing.T) {
+func TestGatewayNamesArchivedJobsAndWorkflowsAndADeletedIssue(t *testing.T) {
 	f := newJobsFixture(t)
 	issue := createIssue(t, f.gateway, f.workspace, f.demo, "Triage the inbox")
 	gone := createIssue(t, f.gateway, f.workspace, f.demo, "Soon gone")
@@ -214,8 +214,8 @@ func TestGatewayNamesArchivedJobsAndWorkflowsAndShowsADeletedIssueByItsReference
 	if r := byIssue[issue]; r.Name() != "Triage" || r.IssueTitle != "Triage the inbox" || r.IssueShortID == "" {
 		t.Errorf("run of an archived job %+v, want its name and its Issue's title", r)
 	}
-	if r := byIssue[gone]; r.Name() != "Nightly build" || r.IssueRef() != gone || r.IssueTitle != "" {
-		t.Errorf("run of a deleted Issue %+v, want the workflow's name and the Issue shown by its reference %q", r, gone)
+	if r := byIssue[gone]; r.Name() != "Nightly build" || r.IssueShortID == "" || r.IssueTitle != "Soon gone" {
+		t.Errorf("run of a deleted Issue %+v, want the workflow's name and the Issue's reference and title", r)
 	}
 }
 
@@ -246,8 +246,8 @@ func (k *requestCounts) reset() {
 	clear(k.counts)
 }
 
-func TestGatewayRunsPageOnAV024DaemonReadsOnlyThePagesIssues(t *testing.T) {
-	kata := startKata(t, "0.24.0")
+func TestGatewayRunsPageReadsOnlyThePagesIssues(t *testing.T) {
+	kata := startKata(t, "0.25.0")
 	counter := &requestCounts{}
 	counter.watch(kata, "/cron/jobs", "/cron/workflows", "/issues")
 	gateway := newGateway(t, newLocator(kata.target()))

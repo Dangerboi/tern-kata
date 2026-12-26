@@ -10,14 +10,14 @@ import (
 )
 
 func TestJobsPageSaysTheProjectsCronIsPausedInKataAndRefusesRunNow(t *testing.T) {
-	s := jobsPane(t, 160, promptJob("A1", "Triage"))
+	s := jobsPane(t, 160, notifyJob("A1", "Triage"))
 	reload := step(t, s, key("ctrl+r"))
 	load, ok := askedJobs(reload.Cmds)
 	if !ok {
 		t.Fatalf("ctrl+r asked %#v, want a jobs read", reload.Cmds)
 	}
 	pause := &model.CronPause{Reason: "maintenance window", By: "dana", At: now.Add(-time.Hour)}
-	paused := step(t, reload.State, model.JobsLoaded{Request: load.Request, Jobs: []model.CronJob{promptJob("A1", "Triage")}, CronPause: pause}).State
+	paused := step(t, reload.State, model.JobsLoaded{Request: load.Request, Jobs: []model.CronJob{notifyJob("A1", "Triage")}, CronPause: pause}).State
 	text := wireTextOf(t, paused)
 	wantText(t, "Jobs Page", text, "cron paused in kata", "Cron is paused in kata by dana", "maintenance window")
 

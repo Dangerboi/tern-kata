@@ -2,8 +2,8 @@ package view
 
 import (
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // draftMaxLines is how many lines the Draft editor shows before it scrolls: the card is the one place a body is written at length.

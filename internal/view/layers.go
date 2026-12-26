@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // layerDraws is what draws each popup card's layer. The model's card table decides which cards exist, their order and their
@@ -42,15 +42,11 @@ var layerDraws = map[model.Card]func(model.Model, time.Time) tern.Element{
 
 // topLayer draws the popup card on top, if any. A press outside its topmost floating node runs Esc there unless Esc would drop
 // typed text (see model.OutsideMsg): on the card it closes the card where Esc does, and on a calendar drawn beside the card it
-// closes only the calendar. A client that does not send a card's backdrop press (see Model.SendsOutside) gets no outside action at
-// all, so a press outside does nothing there, the calendar's included.
+// closes only the calendar.
 func topLayer(m model.Model, now time.Time) tern.Element {
 	draw := layerDraws[m.TopCard()]
-	switch {
-	case draw == nil:
+	if draw == nil {
 		return nil
-	case !m.SendsOutside:
-		return draw(m, now)
 	}
 	return withOutside(draw(m, now))
 }
