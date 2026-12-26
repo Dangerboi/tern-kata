@@ -176,7 +176,7 @@ func (w *Worker) endFlight(uid string, owes bool) (wake bool) {
 		}
 	}
 	if w.store.IsQuarantined(uid) {
-		w.dropCancelSignal(uid)
+		w.dropCancelSignal(uid)    // an abandon may have fired it after the drive's last look
 		w.settleFlight(uid, false) // owes was read before the journal was moved, and the scan that moved it found the run driven
 		return true                // and so did the pass that scan woke: the slot is due another look
 	}

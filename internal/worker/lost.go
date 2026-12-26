@@ -24,7 +24,10 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 	var unreadable []string
 	home := w.store.lostProject(lost.uid)
 	for _, cand := range w.projects {
-		if home != "" && cand.project.UID != "" && cand.project.UID != home {
+		w.mu.Lock()
+		project := cand.project.UID // written once kata has resolved the Project
+		w.mu.Unlock()
+		if home != "" && project != "" && project != home {
 			continue // another Project's trouble does not keep this run from being abandoned
 		}
 		if why := w.blockedReason(cand); why != "" {
@@ -33,10 +36,14 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 		}
 		r, err := w.opt.Kata.ShowRun(ctx, cand.project.ID, lost.uid)
 		if errors.Is(err, ErrNotFound) {
+			if home != "" { // its own Project does not know it, so no other one matters
+				unreadable = nil
+				break
+			}
 			continue
 		}
 		if err != nil {
-			return RunTransition{}, fmt.Errorf("run %s cannot be abandoned: kata could not be asked in Project %s: %w", lost.uid, cand.cfg.Name, err)
+			return RunTransition{}, kataFailure("run %s cannot be abandoned: kata could not be asked in Project %s: %w", lost.uid, cand.cfg.Name, err)
 		}
 		run, ps = r, cand
 		break
@@ -67,7 +74,7 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 		end := w.clock.Now().UTC()
 		obs.EndedAt = &end
 		if _, err := w.opt.Kata.Observe(ctx, ps.project.ID, obs); err != nil {
-			return RunTransition{}, fmt.Errorf("run %s cannot be abandoned: kata did not accept the record: %w", lost.uid, err)
+			return RunTransition{}, kataFailure("run %s cannot be abandoned: kata did not accept the record: %w", lost.uid, err)
 		}
 	case run.Status == cronjob.RunUnknown && run.Summary == lostStateSummary:
 		// A previous abandon recorded it and stopped before the comment: finish that, which is safe to repeat.
@@ -85,10 +92,20 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 	if run.IssueUID != "" {
 		text := fmt.Sprintf("The worker's saved state of run %s was lost, so it was not rerun. kata now records the run as unknown (\"%s\"); abandoned by %s.", run.UID, lostStateSummary, by)
 		if err := w.opt.Kata.Comment(ctx, ps.project.ID, ps.actor, run.IssueUID, "tern-kata:"+run.UID+":comment:state-lost", text); err != nil {
-			return RunTransition{}, fmt.Errorf("run %s is recorded unknown in kata, but its Issue comment failed (abandon it again to retry): %w", lost.uid, err)
+			return RunTransition{}, kataFailure("run %s is recorded unknown in kata, but its Issue comment failed (abandon it again to retry): %w", lost.uid, err)
 		}
 	}
 	return RunTransition{RunUID: run.UID, Project: ps.cfg.Name, State: string(cronjob.RunUnknown)}, nil
+}
+
+// kataFailure is an abandon that failed on the kata call whose error comes last: transient, so that a cancel asked in kata is tried
+// again, unless kata refused the call.
+func kataFailure(format string, args ...any) error {
+	err := fmt.Errorf(format, args...)
+	if refused(err) {
+		return err
+	}
+	return &transientError{err}
 }
 
 // acknowledge records that a quarantined run was seen; with no Project it holds nothing in kata.
@@ -97,11 +114,13 @@ func (w *Worker) acknowledge(uid, project, by string) (RunTransition, error) {
 		return RunTransition{}, err
 	}
 	w.mu.Lock()
-	driven := w.flight[uid].driven
-	w.mu.Unlock()
-	if driven {
-		w.cancelSignalOf(uid).fire() // supervise needs no journal to stop the agent
+	if w.flight[uid].driven { // read and fired as one: a drive that has ended drops its signal, and none is made for it after that
+		if w.cancels[uid] == nil {
+			w.cancels[uid] = &cancelSignal{ch: make(chan struct{})}
+		}
+		w.cancels[uid].fire() // supervise needs no journal to stop the agent
 	}
+	w.mu.Unlock()
 	w.openLostGate(uid)
 	for _, ps := range w.projects {
 		w.kick(ps) // the acknowledgement may free the run's slot

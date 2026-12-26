@@ -42,25 +42,30 @@ func (w *Worker) syncLostSlots(ps *projectState, journals []*Journal) {
 	}
 }
 
-// lostOccupies is whether the process of a quarantined run may be alive as far as slot and gate go. A drive may start or end one yet.
-// While hc has not said whether a launch started a terminal, one may be there, whoever abandoned the run; when hc answers and still
-// cannot tell, the abandon decides.
-func (w *Worker) lostOccupies(uid string) bool {
+// lostProcess is the last known process of a quarantined run, nil when there is none. early means the answer may still change by
+// itself: this worker drives the run, or hc may still be creating the terminal its launch asked for.
+func (w *Worker) lostProcess(uid string) (j *Journal, early bool) {
 	w.mu.Lock()
 	driven := w.flight[uid].driven
 	w.mu.Unlock()
-	if driven {
-		return true
+	j = w.store.lastKnown(uid)
+	if driven || j == nil || !j.hcLaunchOpen() {
+		return j, driven
 	}
-	j := w.store.lastKnown(uid)
-	if j == nil {
-		return false
+	bound := j.HC.LaunchedAt.Add(2 * hc.CallTimeout) // as resolveHCLaunch
+	early = w.clock.Now().Before(bound)
+	if w.findLostTerminal(j, early) {
+		return w.store.lastKnown(uid), false
 	}
-	if j.hcLaunchOpen() {
-		if !w.findLostTerminal(j) {
-			return true
-		}
-		j = w.store.lastKnown(uid)
+	return j, early
+}
+
+// lostOccupies is whether a quarantined run keeps its slot: until its agent is known to be gone, or, when it was caught at its start
+// and nothing is known of the agent, until someone abandons it.
+func (w *Worker) lostOccupies(uid string) bool {
+	j, early := w.lostProcess(uid)
+	if early || j == nil {
+		return early
 	}
 	_, abandoned := w.store.Acknowledged(uid)
 	return w.life(j).lostOccupies(j, abandoned)
@@ -72,41 +77,43 @@ func (j *Journal) hcLaunchOpen() bool {
 }
 
 // findLostTerminal looks for the terminal of a quarantined run's open hc launch by the launch's nonce, and notes what it learns as
-// the run's process. False means hc has not answered, or may still be creating the terminal: ask again.
-func (w *Worker) findLostTerminal(j *Journal) (answered bool) {
+// the run's process: the terminal, or, unless it is early for that, that nothing started. False means it learned nothing.
+func (w *Worker) findLostTerminal(j *Journal, early bool) bool {
 	info, err := w.hcli.Info(w.ctx)
-	if err != nil {
+	if err != nil || info.CoreID != j.HC.CoreID {
 		return false
-	}
-	if info.CoreID != j.HC.CoreID {
-		return true
 	}
 	found, err := w.hcli.List(w.ctx, true, map[string]string{hcLabelNonce: j.HC.Nonce})
-	if err != nil {
+	switch {
+	case err != nil:
 		return false
-	}
-	switch len(found) {
-	case 0:
-		if w.clock.Now().Sub(j.HC.LaunchedAt) < 2*hc.CallTimeout { // as resolveHCLaunch
-			return false
-		}
+	case len(found) == 0 && !early:
 		w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.abortHCLaunch() })
-	case 1:
-		term, err := w.hcli.Get(w.ctx, found[0])
-		if err != nil {
-			return false
-		}
-		if hcMatches(term, j.HC) {
+		return true
+	case len(found) == 1:
+		if term, err := w.hcli.Get(w.ctx, found[0]); err == nil && hcMatches(term, j.HC) {
 			w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markHCStarted(term) })
+			return true
 		}
 	}
-	return true
+	return false
 }
 
-// openLostGate opens the overlap gate a quarantined run closes, once someone has abandoned the run and its agent is known to be gone.
+// openLostGate opens the overlap gate a quarantined run closes, once someone has abandoned the run and its agent is not running as
+// far as anyone can tell: unlike the slot, the job does not wait for an agent that cannot be checked, since the abandon must be a
+// sure way to let the job run again.
 func (w *Worker) openLostGate(uid string) (opened bool) {
-	if _, abandoned := w.store.Acknowledged(uid); !abandoned || w.lostOccupies(uid) {
+	if _, abandoned := w.store.Acknowledged(uid); !abandoned {
 		return false
+	}
+	j, early := w.lostProcess(uid)
+	if early {
+		return false
+	}
+	if j != nil && j.Wake == nil && j.hasProcess() {
+		if _, proof := w.life(j).groupAnswer(j); proof.State == GroupPresent {
+			return false
+		}
 	}
 	w.store.openLostGate(uid)
 	return true
@@ -157,7 +164,10 @@ func (w *Worker) quarantinedSlots(gates []string) (slots []QuarantinedSlot) {
 			switch alive, proof := w.life(j).groupAnswer(j); {
 			case !alive:
 			case j.hcLaunchOpen():
-				until = "hc says whether its launch started the agent's terminal, or, when hc cannot tell, someone abandons it"
+				until = "hc says whether its launch started the agent's terminal"
+				if !abandoned {
+					until += ", or, when hc cannot tell, someone abandons it"
+				}
 			case !j.hasProcess() && !abandoned:
 				until = "someone abandons it: it was caught while its agent was being started, so the worker cannot tell whether the agent runs"
 			case !j.hasProcess():

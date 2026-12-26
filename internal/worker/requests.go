@@ -302,8 +302,7 @@ func (w *Worker) answerCancelRequest(ctx context.Context, ps *projectState, req 
 		return true // another worker's run, or one this worker never had
 	}
 	if errors.Is(err, errDamagedJournal) {
-		w.opt.Log("Project %s: cancel request %s names run %s, whose journal is damaged; it is not answered", ps.cfg.Name, req.UID, req.RunUID)
-		return true // the damage does not pass by itself, and the request is logged once as it is marked handled
+		return false // the next scan moves it to quarantine, and then the request abandons it
 	}
 	if err != nil && !quarantined {
 		return false // unreadable for now: left for the next poll

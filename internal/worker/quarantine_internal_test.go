@@ -60,8 +60,8 @@ func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlotAndGate(t *testing.T) {
 		if got := len(ps.held) == 1; got != c.keptIfAbandoned {
 			t.Errorf("%s, abandoned: slot kept %v, want %v", c.name, got, c.keptIfAbandoned)
 		}
-		if got := w.store.ClosingRun("", "") != ""; got != c.keptIfAbandoned {
-			t.Errorf("%s, abandoned: gate closed %v, want %v", c.name, got, c.keptIfAbandoned)
+		if got, want := w.store.ClosingRun("", "") != "", c.keptIfAbandoned && c.group == GroupPresent; got != want {
+			t.Errorf("%s, abandoned: gate closed %v, want %v", c.name, got, want)
 		}
 	}
 }

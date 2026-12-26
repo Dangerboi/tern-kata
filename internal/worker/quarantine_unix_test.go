@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,7 +80,19 @@ func TestAbandoningAQuarantinedRunStopsItsAgentBeforeItsJobRunsAgain(t *testing.
 				h.t.Fatalf("abandon: ok %v, %q; want the failed comment named", resp.OK, resp.Error)
 			}
 		},
-		"by a cancel request in kata": func(h *harness, uid string) { h.kata.RequestCancel(h.t, h.proj, uid) },
+		"by a cancel request in kata, though kata fails at first": func(h *harness, uid string) {
+			var failed atomic.Int64
+			h.kata.Fail(func(r *http.Request) bool {
+				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/"+uid) {
+					return false
+				}
+				failed.Add(1)
+				return true
+			})
+			h.kata.RequestCancel(h.t, h.proj, uid)
+			h.eventually("the worker to ask kata for the run", func() bool { return failed.Load() > 0 })
+			h.kata.Heal()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, "--stub-wait-for", filepath.Join(t.TempDir(), "never"))

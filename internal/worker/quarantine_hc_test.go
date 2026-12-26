@@ -84,7 +84,7 @@ func (h *hcHarness) abandon(uid string) {
 // heldBack fails the test when a run of the job is not refused for the abandoned run uid.
 func (h *hcHarness) heldBack(when, job, uid string) {
 	h.t.Helper()
-	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK || !strings.Contains(resp.Error, "abandoned run "+uid+" is not known to be gone") {
+	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK || !strings.Contains(resp.Error, "abandoned run "+uid+" still runs") {
 		h.t.Fatalf("%s, a run of the job: ok %v, %q; want it held back for the run", when, resp.OK, resp.Error)
 	}
 }
@@ -95,12 +95,11 @@ func TestHCAnAbandonedQuarantinedRunHoldsItsJobBackUntilTheTerminalFoundByItsNon
 	h.hc.set(func(f *fakeHC) { f.runLost, f.runDown = true, true })
 	r, uid, job := h.damagedAtLaunch()
 	addr := h.hc.addresses()[0]
-	h.abandon(uid)
 	if n := h.slots(r); n != 1 {
 		t.Fatalf("%d slots in use while hc has not said whether the terminal is there, want 1", n)
 	}
-	h.heldBack("while hc does not answer", job, uid)
 	h.hc.set(func(f *fakeHC) { f.down = false })
+	h.abandon(uid)
 	if n := h.slots(r); n != 1 {
 		t.Fatalf("%d slots in use while the terminal is live, want 1", n)
 	}
@@ -152,5 +151,19 @@ func TestHCAQuarantinedRunWhoseLaunchStartedNothingFreesItsSlotWithoutAnAbandon(
 	h.eventually("the slot to be free", func() bool { return h.slots(r) == 0 })
 	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK || !strings.Contains(resp.Error, "tern-kata worker abandon "+uid) {
 		t.Fatalf("a run of the job before the abandon: ok %v, %q", resp.OK, resp.Error)
+	}
+}
+
+func TestHCAnAbandonLetsTheJobRunAgainThoughHCNeverAnswersAgain(t *testing.T) {
+	h := newHCHarness(t)
+	h.hc.set(func(f *fakeHC) { f.runLost, f.runDown = true, true })
+	r, uid, job := h.damagedAtLaunch()
+	h.abandon(uid)
+	h.heldBack("while hc may still be creating the terminal", job, uid)
+	if n := h.slots(r); n != 0 {
+		t.Fatalf("%d slots in use after the abandon, want 0", n)
+	}
+	if resp := h.ask(worker.Request{Op: "run", Job: job}); strings.Contains(resp.Error, "forbids overlap") {
+		t.Fatalf("the job is still held back: %q", resp.Error)
 	}
 }

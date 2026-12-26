@@ -478,7 +478,7 @@ func (s *Store) noteProcess(uid string, change func(*Journal)) {
 		change(j)
 		s.last[uid] = j
 		if _, moved := s.moved.Load(uid); moved {
-			s.saveLostLocked(uid)
+			s.saveLostLocked(uid, s.Quarantined(uid))
 		}
 	}
 }
@@ -788,6 +788,9 @@ func (s *Store) quarantine(uid string) (moved bool, err error) {
 	if err := os.MkdirAll(filepath.Dir(s.Quarantined(uid)), 0o700); err != nil {
 		return false, err
 	}
+	s.gateMu.Lock()
+	s.saveLostLocked(uid, s.RunDir(uid)) // before the move, which takes it along: a crash in between loses nothing
+	s.gateMu.Unlock()
 	if err := os.Rename(s.RunDir(uid), s.Quarantined(uid)); err != nil {
 		return false, err
 	}
@@ -808,7 +811,7 @@ type lostRun struct {
 func (s *Store) keepLostGate(uid string) {
 	s.gateMu.Lock()
 	defer s.gateMu.Unlock()
-	s.saveLostLocked(uid)
+	s.saveLostLocked(uid, s.Quarantined(uid))
 	for key, set := range s.wakers {
 		delete(set, uid)
 		if len(set) == 0 {
@@ -819,7 +822,7 @@ func (s *Store) keepLostGate(uid string) {
 
 // saveLostLocked writes the lostRunFile of a quarantined run that closes a gate, for the next start. A write that fails is noted and
 // done again by the next lostGates.
-func (s *Store) saveLostLocked(uid string) {
+func (s *Store) saveLostLocked(uid, dir string) {
 	for key, set := range s.closing {
 		if _, ok := set[uid]; !ok {
 			continue
@@ -828,7 +831,7 @@ func (s *Store) saveLostLocked(uid string) {
 			s.unsaved = map[string]struct{}{}
 		}
 		s.unsaved[uid] = struct{}{}
-		if saveJSON(filepath.Join(s.Quarantined(uid), lostRunFile), lostRun{Gate: key, Last: s.last[uid]}) == nil {
+		if saveJSON(filepath.Join(dir, lostRunFile), lostRun{Gate: key, Last: s.last[uid]}) == nil {
 			delete(s.unsaved, uid)
 		}
 		return
@@ -862,7 +865,7 @@ func (s *Store) SeedLostGates() {
 func (s *Store) lostGates(projectUID string) (uids []string) {
 	s.gateMu.Lock()
 	for uid := range s.unsaved {
-		s.saveLostLocked(uid)
+		s.saveLostLocked(uid, s.Quarantined(uid))
 	}
 	for key, set := range s.closing {
 		if projectUID == "" || strings.HasPrefix(key, gateKey(projectUID, "")) {
@@ -886,6 +889,14 @@ func (s *Store) lostProject(uid string) string {
 		}
 	}
 	return ""
+}
+
+// lostNote says for the doctor that an abandoned run still holds its job back, "" when it does not.
+func (s *Store) lostNote(uid string) string {
+	if _, err := os.Stat(filepath.Join(s.Quarantined(uid), lostRunFile)); err != nil {
+		return ""
+	}
+	return "; its job, if that forbids overlap, waits while its agent runs (`tern-kata worker status`)"
 }
 
 // openLostGate takes a quarantined run out of its job's closing set, for good.

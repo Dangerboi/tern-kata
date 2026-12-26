@@ -1,8 +1,10 @@
 package worker_test
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,5 +74,39 @@ func TestARunQuarantinedWhileItsAgentIsStartedGivesItsSlotBackOnceTheAgentIsStop
 	h.eventually("the slot to be free", func() bool { s := r.w.Status(); return len(s.Quarantined) == 1 && s.Projects[0].InUse == 0 })
 	if _, err := os.Stat(filepath.Join(h.dirs.State, "quarantine", "runs", uid)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// kata no longer has the run, and another served Project was never found in kata: neither keeps the run from being abandoned.
+func TestAQuarantinedRunIsAbandonedThoughAnotherProjectIsNotFound(t *testing.T) {
+	h := newHarness(t, "--stub-hang")
+	h.config = strings.Replace(h.config, "[checkouts]", "[[projects]]\nname = \"missing\"\n[checkouts]", 1)
+	h.capacity("2")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", Overlap: "forbid"})
+	var broken atomic.Bool
+	r := h.start(worker.Hooks{AfterSave: func(point string, j *worker.Journal) error {
+		if point == "launching" && broken.CompareAndSwap(false, true) {
+			return os.WriteFile(filepath.Join(h.dirs.Runs(), j.RunUID, "run.json"), []byte("{damaged"), 0o600)
+		}
+		return nil
+	}})
+	h.eventually("Project demo to admit", func() bool { return h.status(r).Admitting })
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("the run to be quarantined and its agent stopped", func() bool {
+		s := r.w.Status()
+		return len(s.Quarantined) == 1 && s.InFlight == 0
+	})
+	h.kata.Intercept(func(r *http.Request) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/"+uid)
+	}, func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"status":404,"error":{"code":"not_found","message":"no such run"}}`))
+	})
+	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
+		t.Fatalf("abandon: %q", resp.Error)
+	}
+	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); !resp.OK {
+		t.Fatalf("a run of the job after the abandon: %q", resp.Error)
 	}
 }

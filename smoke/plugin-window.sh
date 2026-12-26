@@ -253,4 +253,3 @@ loopback_answers() {
   return 1
 }
 remote_loopback() { wait_for loopback_answers "$1"; }
-# What the whole run's log must show; every part ends with it.
