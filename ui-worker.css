@@ -242,7 +242,7 @@
 	font-weight: 600;
 }
 .wk-window {
-	margin-top: 4px;
+	margin-top: 7px;
 	color: var(--t2);
 	--bar: var(--accent);
 	--bar-track: color-mix(in srgb, var(--t1) 16%, transparent);
