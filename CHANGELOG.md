@@ -4,6 +4,14 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+#### Requirements
+
+- **Breaking:** version 0.27.0 was never published, so this release carries all its changes, listed in [the 0.27.0 section](https://github.com/Dangerboi/tern-kata/blob/main/CHANGELOG.md#0270---2026-12-26) of the changelog. It needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer: update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
+  - New: nested saved views, `max_cost` for worker runs, pending tool approvals, read-only kata connections, pull requests on Issues.
+  - Do not install the tag `v0.27.0`: it names the commit before that release.
+
 ## [0.27.0] - 2026-12-26
 
 ### Added
