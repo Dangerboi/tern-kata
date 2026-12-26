@@ -4,8 +4,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-## [0.26.2] - 2026-12-26
-
 ### Changed
 
 #### Requirements
@@ -26,6 +24,20 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - A job the worker had paused while its kata daemon had no job pause is paused in kata too, after the upgrade.
+
+### Fixed
+
+#### Issues and Pages
+
+- Dragging a card on the Board no longer scrolls its column back to the top.
+- The kata Pane gets keys it missed or misread: `F13` to `F20`, `F3` with a modifier, and keys with modifiers under tmux.
+
+## [0.26.2] - 2026-12-26
+
+### Changed
+
+#### Jobs and worker
+
 - The daemon log names a worker the plugin itself started as running on from an earlier load of the plugin (after a plugin reload, a Tern update or a daemon restart), not as "already running".
 
 ### Fixed
@@ -38,7 +50,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- Dragging a card on the Board no longer scrolls its column back to the top.
 - An Issue that kata v0.28 refuses as a duplicate can be created anyway: the Create card lists the matches and offers **Create anyway** (`Ctrl+F`), also after a quick create.
   - kata refuses a title that matches an open Issue's, or a title and body very similar to any Issue's, closed ones included.
   - With another card open, or no Page shown, the quick create's toast names the matches and the text is not kept.
