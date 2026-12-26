@@ -3,6 +3,7 @@ package driver_test
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,23 +123,16 @@ func TestMoveIsRefusedWhileDisconnected(t *testing.T) {
 
 func TestACardMenuOffersMoveToRowsForTheOtherColumns(t *testing.T) {
 	s := boardPane(t, ownedBy(boardCard("a"), "dana"))
-	nodes := wireNodes(t, view.Render(feed(t, s, model.CardMenuMsg{UID: "a", Open: true}).State.Model, now))
-	var text string
-	for _, n := range nodes {
-		text += wireText(n)
+	id := rowOf(t, s.Model, view.BoardID, "a") + ".id.more"
+	open := step(t, feed(t, s, model.SelectMsg{UID: "a"}).State, &tern.Toggle{ID: id, Open: true}).State
+	labels, _ := cardMenuRows(t, open)
+	if !slices.Contains(labels, "Move to Open") || slices.Contains(labels, "Move to In progress") {
+		t.Errorf("an In progress card's menu does not offer exactly Move to Open: %q", labels)
 	}
-	if !strings.Contains(text, "Move to Open") || strings.Contains(text, "Move to In progress") {
-		t.Errorf("an In progress card's menu does not offer exactly Move to Open: %s", text)
-	}
-	act := view.CardMoveClick("a", model.ColumnOpen)
-	open := feed(t, s, model.CardMenuMsg{UID: "a", Open: true}).State
-	picked := step(t, open, &tern.Action{ID: "layer." + view.CardMenuKey + ".row3", Act: strings.SplitN(act, "=", 2)[0], Value: strings.SplitN(act, "=", 2)[1]})
+	picked := step(t, open, &tern.Action{ID: id, Act: view.CardMoveClick("a", model.ColumnOpen)})
 	wantMove(t, picked, "a", model.BoardMovePlan{Release: true})
 	if _, still := picked.State.Model.CardMenu(); still {
 		t.Error("the card menu stays open after a Move to row")
-	}
-	if drawnIDs(t, view.Render(picked.State.Model, now))["layer."+view.CardMenuKey] {
-		t.Error("the card menu overlay is still drawn after the pick")
 	}
 }
 

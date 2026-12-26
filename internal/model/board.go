@@ -14,9 +14,6 @@ const (
 	// keeps for one read.
 	DefaultDoneLimit = 30
 	MaxDoneLimit     = 1000
-
-	// closedLimitFloor is the first kata that pages the closed Issues of a snapshot (closed_limit, closed_total).
-	closedLimitFloor = "v0.25.0"
 )
 
 type BoardMode uint8
@@ -57,8 +54,8 @@ func (m Model) BoardShown() bool { return m.Page == PageBoard && m.Board.Mode ==
 
 func (m Model) LaneViewShown() bool { return m.Page == PageBoard && m.Board.Mode == BoardLane }
 
-// CardMenuMsg opens (Open) or closes the menu of the selected Board card's … button. The Pane draws that menu itself, as a
-// floating panel beside the button, because Tern's own menu stays inside the column's scrolling list and is cut off there.
+// CardMenuMsg says the menu of the selected Board card's … button opened (Open) or closed. Tern's menu opens and closes at the
+// pointer; the Pane tracks it, so that a key or a popup card can close it.
 type CardMenuMsg struct {
 	UID  string
 	Open bool
@@ -83,8 +80,8 @@ func cardMenu(m Model, msg CardMenuMsg) Model {
 	return m
 }
 
-// closeCardMenu closes an open card menu before msg runs: a key closes it, and Esc does nothing else; a pick from it runs
-// after it closes. taken says msg was Esc, which needs nothing more.
+// closeCardMenu closes an open card menu before msg runs: a key closes it, and Esc does nothing else (Tern's menu leaves
+// keys to the Pane); a pick from it runs after it closes. taken says msg was Esc, which needs nothing more.
 func closeCardMenu(m Model, msg Msg) (Model, bool) {
 	if m.Board.menu == "" {
 		return m, false
@@ -93,7 +90,7 @@ func closeCardMenu(m Model, msg Msg) (Model, bool) {
 	case KeyMsg:
 		m.Board.menu = ""
 		return m, msg.Chord == "escape"
-	case ContextMenuPickMsg:
+	case ContextMenuPickMsg, MoveCardMsg:
 		m.Board.menu = ""
 	}
 	return m, false

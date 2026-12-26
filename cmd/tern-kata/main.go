@@ -267,27 +267,6 @@ func runPaneClearingOnQuit(ctx context.Context, plan LaunchPlan, term *terminal,
 	return err
 }
 
-// gates are what the Pane draws only for a client that handles it.
-type gates struct{ inPlaceBody, hidesMenuItems, sendsOutside bool }
-
-// The features a client that is not Tern lists in its hello for each gate; Tern is judged by its version instead.
-const (
-	featureInPlaceBody    = "tern-kata.doc"
-	featureHidesMenuItems = "tern-kata.hidden-menu-items"
-	featureSendsOutside   = "tern-kata.outside"
-)
-
-// clientGates reads the gates from the client's hello: Tern's version, or for another renderer (tern-kata serve's Herdr mod)
-// the features it lists.
-func clientGates(c tern.Caps) gates {
-	isTern := model.TernAtLeast(c.Ver, model.MinTern)
-	return gates{
-		inPlaceBody:    isTern || c.HasFeature(featureInPlaceBody),
-		hidesMenuItems: isTern || c.HasFeature(featureHidesMenuItems),
-		sendsOutside:   isTern || c.HasFeature(featureSendsOutside),
-	}
-}
-
 // paneCommands counts the commands runPane has started and not yet seen return. Production never waits on it: a Pane's process
 // exits with them, and serve's end with the connection's context (an agent-request write runs on a context of its own, which the
 // gateway's call budget bounds); a test waits on it so that none still writes into its folders after the test is over.
@@ -300,8 +279,7 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	host := data.HostName()
 	caps := term.Caps()
 	size := model.ResizeMsg{Cols: caps.Cols, Rows: term.Rows()}
-	gates := clientGates(caps)
-	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: gates.inPlaceBody, HidesMenuItems: gates.hidesMenuItems, SendsOutside: gates.sendsOutside,
+	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: caps.HasKind("doc"),
 		Versions: model.Versions{Running: buildVersion()}}}
 	results := make(chan model.Msg)
 	var chains writeChains // orders the agent-request writes of each Issue

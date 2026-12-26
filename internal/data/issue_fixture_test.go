@@ -30,7 +30,7 @@ type issueFixture struct {
 
 func newIssueFixture(t *testing.T) issueFixture {
 	t.Helper()
-	return fixtureOn(t, startKata(t, "0.21.0"))
+	return fixtureOn(t, startKata(t, "0.25.0"))
 }
 
 func fixtureOn(t *testing.T, kata *kataServer) issueFixture {

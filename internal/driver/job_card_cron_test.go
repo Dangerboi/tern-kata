@@ -97,18 +97,6 @@ func TestADefinitionKataRefusesStaysInTheCardAndIsNotSaved(t *testing.T) {
 	}
 }
 
-func TestADaemonBeforeV025SavesWithoutAskingKataToCheck(t *testing.T) {
-	s := newJobCard(t)
-	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.24.0"}
-	out := step(t, s, key("ctrl+o"))
-	if _, ok := validatedJob(out.Cmds); ok {
-		t.Fatal("a v0.24 daemon was asked to validate")
-	}
-	if _, ok := savedJob(out.Cmds); !ok {
-		t.Fatalf("saving sent %#v", out.Cmds)
-	}
-}
-
 func TestAJobChangedUnderTheCardOnAV025DaemonGoesOnToTheSaveAndShowsTheConflict(t *testing.T) {
 	s := step(t, jobsPane(t, 160, guarded("J1", "Weekly", "EV1")), key("e")).State
 	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.25.0"}

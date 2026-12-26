@@ -324,7 +324,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 			return nil, false, err
 		}
 	}
-	inputs := d.Action.Kind != cronjob.ActionNotify && w.offersCronControls(ps) && (declaresInputs(d.Options) || workflow != nil && workflow.inputs)
+	inputs := d.Action.Kind != cronjob.ActionNotify && (declaresInputs(d.Options) || workflow != nil && workflow.inputs)
 	uid := ""
 	if manual {
 		uid = newManualUID(occurrence)

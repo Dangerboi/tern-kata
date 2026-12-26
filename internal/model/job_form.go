@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
-	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // The Job card is the Popup card that makes a Cron job and edits one. What a card offers depends on the job's kind and trigger,
@@ -1013,15 +1012,12 @@ func submitJob(m Model) (Model, []Cmd) {
 	if f.Change {
 		cmd.ExpectedEventUID = f.Opened.DefinitionEventUID
 	}
-	if kataversion.Base(m.Daemon.Version) != "" && !DaemonOlderThan(m.Daemon.Version, jobValidateFloor) {
-		// Kata checks the definition first; its answer sends the save (see jobValidated).
-		f.Saving, f.Err, f.notes = true, nil, ""
-		save := cmd
-		f.validating = &save
-		return m, []Cmd{ValidateJob{Workspace: m.Workspace, ProjectID: f.ProjectID, Name: cmd.Name, UID: cmd.UID, ExpectedEventUID: cmd.ExpectedEventUID,
-			Definition: cmd.Definition, ParentRef: cmd.ParentRef, IssueRef: cmd.IssueRef, ReportRef: cmd.ReportRef}}
-	}
-	return sendJobCard(m, cmd)
+	// Kata checks the definition first; its answer sends the save (see jobValidated).
+	f.Saving, f.Err, f.notes = true, nil, ""
+	save := cmd
+	f.validating = &save
+	return m, []Cmd{ValidateJob{Workspace: m.Workspace, ProjectID: f.ProjectID, Name: cmd.Name, UID: cmd.UID, ExpectedEventUID: cmd.ExpectedEventUID,
+		Definition: cmd.Definition, ParentRef: cmd.ParentRef, IssueRef: cmd.IssueRef, ReportRef: cmd.ReportRef}}
 }
 
 // sendJobCard sends the card's save: a resume of a paused job asks about a Backfill first, like p does.

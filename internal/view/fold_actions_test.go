@@ -46,7 +46,7 @@ func TestEveryClickMessageEitherFoldsTheLegendOrIsListed(t *testing.T) {
 		"key": "j", "press": "enter", "clear": "", "jump": "u", "activity-tab": "0", "detail-item": "0:k", "choose": "f:0", "card": "u",
 		"ref": "u", "job": "u", "run": "u", "attention": "u", "open-job": "u", "job-open": "u", "run-open": "u", "attention-open": "u",
 		"workflow-open": "u", "workflow": "u", "agent": "1", "config": "k:a", "pick": "list:u:r:j", "done-more": "", "card-move": "u:c",
-		"legend": "", "toast": "1", "card-menu": "u", "card-menu-close": "", "show-lane": "x", "outside": "",
+		"legend": "", "toast": "1", "show-lane": "x", "outside": "",
 		"select-issue": "u", "wrap-up-sweep": "", "show-held-runs": "", "show-jobs": "", "resume-run": "u", "abandon-run": "u", "toggle-expansion": "u", "open-row": "u", "open-picker": "",
 		"focus-detail": "", "agent-states": "[]",
 	}

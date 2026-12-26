@@ -44,8 +44,6 @@ const (
 	cardMoveAct        = "card-move"
 	legendAct          = "legend"
 	toastAct           = "toast"
-	cardMenuAct        = "card-menu"
-	cardMenuCloseAct   = "card-menu-close"
 	showLaneAct        = "show-lane"
 	outsideAct         = "outside"
 )
@@ -96,12 +94,6 @@ const DoneMoreClick = doneMoreAct
 
 // CardMoveClick is a card menu's Move to row: the Issue uid goes to the column.
 func CardMoveClick(uid, column string) string { return click(cardMoveAct, uid+":"+column) }
-
-// CardMenuClick is the selected Board card's … button: it opens the card's menu. CardMenuCloseClick closes it, on a press
-// outside the menu and on a second press on the … button.
-func CardMenuClick(uid string) string { return click(cardMenuAct, uid) }
-
-const CardMenuCloseClick = cardMenuCloseAct
 
 // ShowLaneClick is a column's chip in the Column view. The value is the column id, path-escaped.
 func ShowLaneClick(lane string) string { return click(showLaneAct, url.PathEscape(lane)) }
@@ -214,10 +206,6 @@ func DecodeAction(id, act, value string) model.Msg {
 		if lane, err := url.PathUnescape(value); err == nil {
 			return model.ShowLaneMsg{Lane: lane}
 		}
-	case cardMenuAct:
-		return model.CardMenuMsg{UID: value, Open: true}
-	case cardMenuCloseAct:
-		return model.CardMenuMsg{}
 	case contextMenuPickAct:
 		parts := strings.SplitN(value, ":", 4)
 		if len(parts) == 4 {
@@ -313,6 +301,9 @@ func DecodeChange(id string, value any) model.Msg {
 }
 
 func DecodeToggle(id string, open bool) model.Msg {
+	if uid, ok := cardMenuUID(id); ok {
+		return model.CardMenuMsg{UID: uid, Open: open}
+	}
 	if field, ok := controlField(id); ok {
 		return model.DropdownToggleMsg{Field: field, Open: open}
 	}

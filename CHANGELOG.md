@@ -6,6 +6,20 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Changed
 
+#### Requirements
+
+- **Breaking:** tern-kata needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer. Update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
+  - An older Tern gets `kata tui`; the Pane, the worker and `tern-kata update` refuse an older daemon.
+  - Coming from before kata v0.21, a PostgreSQL store also needs `kata storage postgres migrate` with the daemon stopped, and older kata binaries cannot open the database afterwards.
+
+#### Agents
+
+- Tern itself clears the waiting mark of an agent that went back to work. With omp's Program Status setting off, the mark stays until you focus the pane.
+
+#### Issues and Pages
+
+- The `…` button on a Board card opens Tern's own drop-down menu.
+
 #### Jobs and worker
 
 - The daemon log names a worker the plugin itself started as running on from an earlier load of the plugin (after a plugin reload, a Tern update or a daemon restart), not as "already running".
@@ -19,6 +33,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
+- Dragging a card on the Board no longer scrolls its column back to the top.
 - Creating an Issue whose title matches an open one, which kata v0.28 refuses, lists the matches and offers **Create anyway** (`Ctrl+F`), in the Create card and after a quick create.
 - Closing a parent with open children on kata v0.28 names each child once and shows no `kata` command.
 

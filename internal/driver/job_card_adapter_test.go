@@ -57,7 +57,7 @@ func promptCard(t *testing.T) driver.State {
 
 func saved(t *testing.T, s driver.State) model.SaveJobCmd {
 	t.Helper()
-	save, ok := savedJob(step(t, s, key("ctrl+o")).Cmds)
+	save, ok := savedJob(submit(t, s).Cmds)
 	if !ok {
 		t.Fatalf("the card sent nothing; error %v", s.Model.JobForm.Err)
 	}
@@ -247,7 +247,7 @@ func TestAWorkflowPickerThatHasNothingToOfferSaysWhy(t *testing.T) {
 	wantText(t, "none", cardText(t, s), "This Project has no workflow", "Workflows Page")
 	s = feed(t, s, model.JobWorkflowsLoaded{ProjectID: 7, Err: errTest}).State
 	s = set(t, s, model.JobFieldName, "Run")
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	if _, sent := savedJob(out.Cmds); sent || out.State.Model.JobForm.Field != model.JobFieldWorkflow {
 		t.Fatalf("no workflows: sent %v, focus %q", out.Cmds, out.State.Model.JobForm.Field)
 	}
@@ -430,7 +430,7 @@ func TestJobCardRefusesInvalidAdapterInputNamingTheFieldAndSendsNothing(t *testi
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := tt.break_(t, tt.card(t))
-			out := step(t, s, key("ctrl+o"))
+			out := submit(t, s)
 			if _, sent := savedJob(out.Cmds); sent || len(out.Cmds) != 0 {
 				t.Fatalf("sent %#v for invalid input", out.Cmds)
 			}
@@ -533,7 +533,7 @@ func TestAWorkflowJobWhoseWorkflowWasArchivedShowsItAndRefusesToSave(t *testing.
 	job.Definition.Action = cronjob.Action{Kind: cronjob.ActionExecute, WorkflowUID: "W3"}
 	s := editedJob(t, job)
 	wantText(t, "held workflow", cardText(t, s), "W3 (no such workflow)")
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	if _, sent := savedJob(out.Cmds); sent || out.State.Model.JobForm.Field != model.JobFieldWorkflow || !strings.HasPrefix(out.State.Model.JobForm.Err.Error(), "Workflow:") {
 		t.Fatalf("sent %v, focus %q, error %v", out.Cmds, out.State.Model.JobForm.Field, out.State.Model.JobForm.Err)
 	}
@@ -541,7 +541,7 @@ func TestAWorkflowJobWhoseWorkflowWasArchivedShowsItAndRefusesToSave(t *testing.
 
 func TestASavedAdapterJobJoinsTheListAndTheNewerJobKeepsThePickers(t *testing.T) {
 	s := feed(t, promptCard(t), workerOfThisMachine).State
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	save, _ := savedJob(out.Cmds)
 	written := promptJob(save.UID, "Adapter job")
 	written.DefinitionEventUID = "EV1"
@@ -552,7 +552,7 @@ func TestASavedAdapterJobJoinsTheListAndTheNewerJobKeepsThePickers(t *testing.T)
 	// An edit that finds a newer job: taking it keeps this machine's pickers.
 	s = step(t, s, key("e")).State
 	s = feed(t, s, workerOfThisMachine).State
-	out = step(t, s, key("ctrl+o"))
+	out = submit(t, s)
 	newer := written
 	newer.DefinitionEventUID = "EV2"
 	newer.Name = "Someone else's"
@@ -580,7 +580,7 @@ func TestAnIntervalTooLongForKataIsRefusedNamingTheFieldInsteadOfWrappingToZero(
 	s := choose(t, newJobCard(t), model.JobFieldTrigger, 1)
 	s = set(t, s, model.JobFieldInterval, "36028797018963968")
 	wantText(t, "preview", cardText(t, s), "Interval", "longer than kata accepts")
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	if _, sent := savedJob(out.Cmds); sent || out.State.Model.JobForm.Field != model.JobFieldInterval || out.State.Model.JobForm.Err == nil {
 		t.Fatalf("saving sent %#v, focus %q, error %v", out.Cmds, out.State.Model.JobForm.Field, out.State.Model.JobForm.Err)
 	}

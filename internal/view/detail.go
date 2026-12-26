@@ -511,7 +511,7 @@ func cronProperties(m model.Model) []propertyRow {
 	return rows
 }
 
-// bodyNodes draws the Issue body. On a Tern that draws a doc the body is one the user edits in place and comments on a selection of.
+// bodyNodes draws the Issue body. In a client that draws a doc the body is one the user edits in place and comments on a selection of.
 // An empty body stays Markdown with its placeholder: `e` writes the first one. A body with a picture stays Markdown too, which
 // keeps the picture at its size and opens it large on a click; `e` edits it.
 //

@@ -60,15 +60,12 @@ func (g *Gateway) RestartDaemon(ctx context.Context, workspace string) error {
 	return nil
 }
 
-// restartRouteFloor is the first kata daemon with the restart route for search by meaning.
-const restartRouteFloor = "v0.24.0"
-
 // restartKataDaemon answers the Pane's RestartKataDaemon with the restart's outcome: through kata's restart route when the Pane
-// asked for it and the daemon is new enough, otherwise by `kata daemon restart`.
+// asked for it, otherwise by `kata daemon restart`.
 func (g *Gateway) restartKataDaemon(ctx context.Context, cmd model.RestartKataDaemon) model.Msg {
 	ctx = withConnection(ctx, cmd.Connection)
 	var err error
-	if cmd.Route && g.daemonAtLeast(ctx, cmd.Workspace, restartRouteFloor) {
+	if cmd.Route {
 		err = g.restartThroughRoute(ctx, cmd.Workspace)
 	} else {
 		err = g.RestartDaemon(ctx, cmd.Workspace)

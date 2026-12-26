@@ -189,8 +189,10 @@ func refused(err error) bool {
 	return ok && e.Refused()
 }
 
-// MinKataVersion is the oldest kata daemon the Pane and the Worker accept: kata v0.21 upgrades its database to schema 43, which older kata binaries cannot open.
-const MinKataVersion = "v0.21.0"
+// MinKataVersion is the oldest kata daemon the Pane and the Worker accept: they use kata v0.25's skipped Runs, agent sessions
+// on Runs, job pauses, run and cancel requests and typed job inputs, and follow the agent guide of kata v0.24, without
+// asking the daemon's age.
+const MinKataVersion = "v0.25.0"
 
 type KataTooOldError struct{ Version string }
 
@@ -417,12 +419,8 @@ func (k *Kata) ShowRun(ctx context.Context, projectID int64, uid string) (cronjo
 	return cronjobclient.Run(r.JSON200.Run), nil
 }
 
-// maxRunPages bounds a filtered read against a daemon that ignores the filter and would page through every run.
-const maxRunPages = 20
-
 // Runs lists the Project's runs, newest first. Without statuses it is the newest 100. With statuses it is every run
-// with any of them, read page by page, so a Project with more than 100 running runs is read whole (a daemon older
-// than kata v0.25 ignores the filter, so callers still check each run's status).
+// with any of them, read page by page, so a Project with more than 100 running runs is read whole.
 func (k *Kata) Runs(ctx context.Context, projectID int64, statuses ...cronjob.RunStatus) ([]cronjob.Run, error) {
 	limit := int64(100)
 	query := g.ListCronRunsQuery{Limit: &limit}
@@ -430,7 +428,7 @@ func (k *Kata) Runs(ctx context.Context, projectID int64, statuses ...cronjob.Ru
 		query.Status = append(query.Status, g.ListCronRunsQueryStatus(s))
 	}
 	var runs []cronjob.Run
-	for page := 1; ; page++ {
+	for {
 		q := query
 		r, err := call(ctx, k, true, func(ctx context.Context) (*g.ListCronRunsResp, error) {
 			return k.c.ListCronRunsWithResponse(ctx, &g.ListCronRunsRequestOptions{PathParams: &g.ListCronRunsPath{ProjectID: projectID}, Query: &q})
@@ -442,7 +440,7 @@ func (k *Kata) Runs(ctx context.Context, projectID int64, statuses ...cronjob.Ru
 			runs = append(runs, cronjobclient.Run(run))
 		}
 		next := r.JSON200.NextBeforeUID
-		if len(statuses) == 0 || page >= maxRunPages || next == nil || *next == "" || len(r.JSON200.Runs) == 0 {
+		if len(statuses) == 0 || next == nil || *next == "" || len(r.JSON200.Runs) == 0 {
 			return runs, nil
 		}
 		query.BeforeUID = next
@@ -470,7 +468,7 @@ type Observation struct {
 	EndedAt                    *time.Time
 	ExpectedRevision           int64
 	// Sessions are the agent sessions the run used and SessionsIncomplete says some attempt ran under an agent whose
-	// session the worker cannot name; both go to a daemon that records them (cron_run_sessions_v1).
+	// session the worker cannot name.
 	Sessions           []cronjob.RunSession
 	SessionsIncomplete bool
 	// V2 is kata's structured summary members (cron_run_summary_v2); nil sends a v1 summary.
@@ -998,9 +996,6 @@ func (k *Kata) JobInputs(ctx context.Context, projectID int64, jobUID string) (J
 		return k.c.GetCronJobInputsWithResponse(ctx, &g.GetCronJobInputsRequestOptions{PathParams: &g.GetCronJobInputsPath{ProjectID: projectID, CronUID: jobUID}})
 	})
 	if err != nil {
-		if _, ok := errors.AsType[g.ErrorEnvelope](err); !ok && client.StatusCode(err) == http.StatusNotFound {
-			return JobInputs{}, ErrNotFound // a daemon without the route answers a plain 404
-		}
 		return JobInputs{}, apiError(err)
 	}
 	out := JobInputs{DefinitionEventUID: r.JSON200.DefinitionEventUID, WorkflowDefinitionEventUID: cronjobclient.Str(r.JSON200.WorkflowDefinitionEventUID)}

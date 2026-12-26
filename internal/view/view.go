@@ -96,9 +96,6 @@ func Render(m model.Model, now time.Time) tern.View {
 	main = append(main, footerNodes(m)...)
 	main = append(main, toasts(m)...)
 	layer := topLayer(m, now)
-	if layer == nil {
-		layer = cardMenuLayer(m)
-	}
 	if m.CloseForm.Err != nil && !m.CloseForm.Open {
 		main = append(main, plainText("close-error", ui.ToneError, m.CloseForm.Err.Error()))
 	}

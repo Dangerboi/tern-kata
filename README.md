@@ -43,20 +43,16 @@ The full list is in [Keys](docs/guide/keys.md). Outside a folder with a `.kata.t
 
 ## Requirements
 
-- kata v0.21.0 or newer. kata v0.21 upgrades its database to schema 43 on first start, and older kata binaries cannot open it afterwards; kata keeps a backup from before the upgrade, and PostgreSQL stores need `kata storage postgres migrate` with the daemon stopped.
-- Tern 0.9.55 or newer. On an older Tern, `tern-kata` opens `kata tui` instead and says so.
+- kata v0.25.0 or newer.
+- Tern 1.0.2 or newer. On an older Tern, `tern-kata` opens `kata tui` instead and says so.
 - For the worker: [omp](https://github.com/can1357/oh-my-pi) on `PATH`. On Windows also [Git for Windows](https://gitforwindows.org/), whose `sh` runs workflow command steps. The Pane itself needs no Git Bash.
 
-Some features need a newer kata. On an older one the rest of tern-kata works, and the feature says what it needs or falls back as below.
+[Attachments](docs/guide/attachments.md) also need Docbank 0.16.0 or newer.
+
+Some features need a newer kata. On an older one the rest of tern-kata works.
 
 | Feature | Needs |
 |---|---|
-| [Attachments](docs/guide/attachments.md) | kata v0.23.0 and Docbank 0.16.0 |
-| Turning [search by meaning](docs/guide/pages-and-board.md#turning-search-by-meaning-on) on from the Pane | a kata v0.23.0 daemon |
-| [Dates](docs/guide/dates.md) with a time zone | kata v0.24 on every daemon sharing the data |
-| Who deleted an Issue, when and why, in **Restore a deleted Issue** | kata v0.24 |
-| A delete's reason kept on the delete itself | kata v0.25; older kata gets a `Deleted: <reason>` comment |
-| [Run now](docs/guide/jobs.md#run-now) from any machine, [pausing a Project's cron](docs/guide/jobs.md#project-cron-pause), the Board's paged Closed column | kata v0.25 |
 | Marking a stale run unknown (`Shift+X` on the Runs Page), a run's trigger, steps and cost | kata v0.26 |
 
 ## Install with an agent

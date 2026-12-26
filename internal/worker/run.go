@@ -287,13 +287,9 @@ func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message strin
 	if j.Workflow != nil {
 		o.WorkflowUID, o.WorkflowDefinitionEventUID = j.Workflow.UID, j.Workflow.EventUID
 	}
-	if ps := w.projectNamed(j.ProjectName); ps != nil {
-		if w.hasFeature(ps, featureRunSessions) {
-			o.Sessions, o.SessionsIncomplete = sessionsOf(j)
-		}
-		if w.hasFeature(ps, featureRunSummaryV2) {
-			o.V2 = summaryV2(j, status, message)
-		}
+	o.Sessions, o.SessionsIncomplete = sessionsOf(j)
+	if ps := w.projectNamed(j.ProjectName); ps != nil && w.hasFeature(ps, featureRunSummaryV2) {
+		o.V2 = summaryV2(j, status, message)
 	}
 	return o
 }
@@ -507,11 +503,6 @@ func (w *Worker) promptInput(ctx context.Context, j *Journal, sp attemptSpec) (i
 	if attempt > 1 && j.Resume != nil {
 		resumeID = j.Resume.SessionID
 		in.Resumed = &ResumeNote{Hold: j.Resume.Hold, Detail: j.Resume.Detail}
-	}
-	// The daemon may have been upgraded since the worker started, so its version is asked per run; a daemon that does not answer
-	// gets the earlier wording.
-	if version, err := w.opt.Kata.Ping(ctx); err == nil {
-		in.Guide = guideDaemon(version)
 	}
 	return in, resumeID
 }

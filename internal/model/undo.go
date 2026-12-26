@@ -75,7 +75,7 @@ type WriteRecord struct {
 	Entry    *UndoEntry
 	Boundary string
 	Unknown  bool
-	// ParentReady is the open parent a close left with no open children; nil for every other write, and for a daemon older than kata v0.24, which does not say.
+	// ParentReady is the open parent a close left with no open children; nil for every other write.
 	ParentReady *ParentReady
 }
 

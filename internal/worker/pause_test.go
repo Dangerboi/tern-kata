@@ -427,25 +427,6 @@ func TestAPauseKataRefusedBecauseTheJobChangedIsWrittenAfterTheNextListing(t *te
 	}
 }
 
-func TestADaemonWithoutKatasJobPauseKeepsThePauseLocal(t *testing.T) {
-	h := newHarness(t, "--stub-exit", "3")
-	h.limitsOf("pause_after_failures = 1")
-	h.capabilitiesWithout("controls")
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flaky", Prompt: "Do it.", Checkout: "repo"})
-	r := h.start(worker.Hooks{})
-	h.admitting(r)
-	h.runOnce(r, job.UID)
-	if p := r.w.Status().Paused; len(p) != 1 || p[0].InKata {
-		t.Fatalf("paused %+v, want one local pause", p)
-	}
-	if !h.jobEnabled(job.UID) {
-		t.Fatalf("a daemon without the control had its job turned off")
-	}
-	if got := r.w.Status().String(); !strings.Contains(got, "paused after 1 failed run in a row; resume it with `tern-kata worker resume "+job.UID+"`") {
-		t.Fatalf("status:\n%s", got)
-	}
-}
-
 func TestAResumeOfAPauseWhoseAnswerWasLostStillTurnsTheJobBackOnInKata(t *testing.T) {
 	h := newHarness(t, "--stub-exit", "3")
 	h.limitsOf("pause_after_failures = 1")

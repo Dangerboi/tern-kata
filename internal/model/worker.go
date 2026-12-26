@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
-	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // This machine's worker is a separate process the Pane reaches over its control socket. The Pane asks it for its status, for the
@@ -166,16 +165,6 @@ type JobRunRequested struct {
 }
 
 func (JobRunRequested) msg() {}
-
-// kataRequestFloor is the first kata daemon that takes run and cancel requests, which the worker answers.
-const kataRequestFloor = "v0.25.0"
-
-// asksKata says Run now and Cancel go through kata's requests, which a v0.25 daemon takes; an older one is asked through the
-// worker's local socket.
-// A daemon whose version is not known yet is asked the old way, which needs nothing from it.
-func (m Model) asksKata() bool {
-	return kataversion.Base(m.Daemon.Version) != "" && !DaemonOlderThan(m.Daemon.Version, kataRequestFloor)
-}
 
 // RequestJobRun asks kata for a run of the job: the worker that holds the Project's lease starts it.
 type RequestJobRun struct {
@@ -577,9 +566,6 @@ func (m Model) stoppedWorkerBanner(project string) WorkerBanner {
 
 // runNowRefusal is why a job cannot be run now, from what the Pane already knows; empty when nothing is known against it.
 func (m Model) runNowRefusal(job CronJob) string {
-	if job.Native() {
-		return fmt.Sprintf("Cannot run %q now: kata runs a native job itself.", job.Name)
-	}
 	if m.Jobs.CronPause != nil {
 		return fmt.Sprintf("Cannot run %q now: the Project's cron is paused in kata.", job.Name)
 	}
@@ -590,7 +576,7 @@ func (m Model) runNowRefusal(job CronJob) string {
 }
 
 // runJobNow is R on the Jobs Page: the worker is asked to run the selected adapter job now, under its usual admission and
-// capacity rules.
+// capacity rules. An execute job is asked for through kata, a notify job through the worker's socket.
 func runJobNow(m Model) (Model, []Cmd) {
 	job := m.SelectedJob()
 	if job == nil {
@@ -599,11 +585,11 @@ func runJobNow(m Model) (Model, []Cmd) {
 	if job.Archived() {
 		return m.fail(Refused("run", fmt.Sprintf("%q", job.Name), "it is archived; restore it first")), nil
 	}
-	if job.Native() && m.asksKata() {
+	if job.Native() {
 		return m.fail(fmt.Sprintf("Cannot run %q now: kata runs a native job itself.", job.Name)), nil
 	}
 	// kata takes run requests for execute jobs only; a notify job goes through the worker's socket.
-	if m.asksKata() && job.Definition.Action.Kind == cronjob.ActionExecute {
+	if job.Definition.Action.Kind == cronjob.ActionExecute {
 		return m.say(Progress("Asking kata to have the worker run", fmt.Sprintf("%q", job.Name))),
 			[]Cmd{RequestJobRun{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, JobUID: job.UID, JobName: job.Name, Actor: m.Actor}}
 	}
@@ -754,8 +740,8 @@ func (m Model) notLocal(run Run, verb, thing string) string {
 	return Cannot(verb, thing, fmt.Errorf("it belongs to executor %q, not this machine's worker %q, and only its own machine can %s it", run.Executor(), m.Worker.Executor, verb))
 }
 
-// moveHeldRun is u and A on the Runs Page: the worker resumes the selected held run, or abandons it (cancels it when it is still
-// running). A run the worker would not take the verb for is refused here; whatever else stands against it (a lease held elsewhere, no free slot) is the worker's answer to give.
+// moveHeldRun is u and A on the Runs Page: the worker resumes the selected held run, or abandons it; A on a run that is still
+// running and not held here asks kata to cancel it. A run the worker would not take the verb for is refused here; whatever else stands against it (a lease held elsewhere, no free slot) is the worker's answer to give.
 func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 	verb := "abandon"
 	if resume {
@@ -767,7 +753,7 @@ func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 			return m, nil
 		}
 		local, ok := m.LocalRunOf(run.UID)
-		if !resume && m.asksKata() && run.Status == cronjob.RunRunning && !(ok && local.Held) {
+		if !resume && run.Status == cronjob.RunRunning && !(ok && local.Held) {
 			return m, []Cmd{RequestRunCancel{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, Actor: m.Actor}}
 		}
 		if notice := m.notLocal(*run, verb, "the run"); notice != "" {

@@ -140,7 +140,7 @@ func Cron(expression, timezone string, createdAt time.Time) (Schedule, error) {
 }
 
 // ErrNeverFires is a cron expression with no occurrence: a date the calendar lacks, or one of the dormant descriptors @manual,
-// @triggered and @none. kata v0.24 refuses such a job.
+// @triggered and @none. kata refuses such a job.
 var ErrNeverFires = errors.New("cron expression never fires")
 
 // calendarReference is a fixed leap year's start, so the search for an occurrence sees every calendar date whatever the clock says.

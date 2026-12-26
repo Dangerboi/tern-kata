@@ -289,7 +289,7 @@ func (o DoctorOptions) checkProject(ctx context.Context, cfg Config, pc ProjectC
 		add("warn", subject, "cannot read the running runs: "+err.Error(), "")
 	}
 	for _, run := range runs {
-		if run.Status != cronjob.RunRunning || run.ExecutorLabel != cfg.Executor {
+		if run.ExecutorLabel != cfg.Executor {
 			continue
 		}
 		if _, err := store.Load(run.UID); errors.Is(err, ErrNoJournal) && !store.IsQuarantined(run.UID) {

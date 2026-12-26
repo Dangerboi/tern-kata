@@ -310,19 +310,3 @@ func TestDatesCardReadsTheReadableLocalTimeItShowsAndNamesAWeekdayThatDoesNotFit
 		t.Errorf("cmds %v err %v, want %q", refused.Cmds, f.Err, reason)
 	}
 }
-
-func TestDatesCardOnADaemonOlderThanV024RefusesAZonedDateNamingTheField(t *testing.T) {
-	s := step(t, projectPane(t, 160, withDates("a", "2026-10-12", "2026-10-30")), key("d")).State
-	s.Model.Daemon = model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "v0.23.0"}
-	s = step(t, s, key("tab")).State
-	out := step(t, typed(t, emptied(t, s), "2026-12-10T09:00[America/New_York]"), key("enter"))
-	const reason = "Deadline must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is v0.23.0."
-	if f := out.State.Model.DatesForm; len(out.Cmds) != 0 || f.Err == nil || f.Err.Error() != reason {
-		t.Fatalf("cmds %v err %v, want %q", out.Cmds, f.Err, reason)
-	}
-	// A date with no zone still saves.
-	plain := step(t, typed(t, emptied(t, s), "2026-12-10T09:00"), key("enter"))
-	if len(plain.Cmds) != 1 {
-		t.Errorf("a local time sent %v, want one save", plain.Cmds)
-	}
-}

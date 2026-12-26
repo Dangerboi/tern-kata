@@ -53,7 +53,7 @@ func createToken(t *testing.T, kata *kataServer, actor, name string) {
 }
 
 func TestGatewayListsTheTokensOfAnAccountWithTokenAuditRead(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	createToken(t, kata, "alice", "laptop")
 	createToken(t, kata, "build-bot", "")
 	gateway := newGateway(t, newLocator(kata.target()))
@@ -81,7 +81,7 @@ func TestGatewayListsTheTokensOfAnAccountWithTokenAuditRead(t *testing.T) {
 }
 
 func TestGatewayAnswersNoTokenAuditReadToAnAccountWithoutIt(t *testing.T) {
-	kata := startKataAsHost(t, "0.21.0")
+	kata := startKataAsHost(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace := t.TempDir()
 
@@ -112,7 +112,7 @@ func TestGatewayReportsAFailedCapabilityCheckAndTokenReadInTheAskingMessage(t *t
 }
 
 func TestGatewayHoldsARefreshUntilItsPauseHasPassedOnTheWallClock(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	createToken(t, kata, "alice", "")
 	gateway := newGateway(t, newLocator(kata.target()))
 	gateway.wakePoll = 5 * time.Millisecond
@@ -169,7 +169,7 @@ func scopeTheInstanceAnswer(server *kataServer) {
 }
 
 func TestGatewayReportsAnIssueScopedAccountAndEchoesWhoAsked(t *testing.T) {
-	kata := startKata(t, "0.22.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace := t.TempDir()
 
@@ -198,8 +198,8 @@ func instanceOf(t *testing.T, kind string) *kataServer {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"instance_uid": "u", "version": "0.22.0", "auth": map[string]any{"kind": kind}})
-	}), "0.22.0")
+		_ = json.NewEncoder(w).Encode(map[string]any{"instance_uid": "u", "version": "0.25.0", "auth": map[string]any{"kind": kind}})
+	}), "0.25.0")
 }
 
 func TestADaemonIsVerifiedWhenItDerivesTheActorFromTheCredential(t *testing.T) {

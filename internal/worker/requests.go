@@ -60,7 +60,8 @@ func (w *Worker) saveHandled(ps *projectState) {
 }
 
 // pollRequests answers the Project's pending run and cancel requests while the worker may admit; it returns how soon to
-// poll again for the requests left for a later try, 0 for none. Only a daemon offering the controls has any.
+// poll again for the requests left for a later try, 0 for none. Only a daemon offering the controls has any, which a
+// replica's does not.
 func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn time.Duration) {
 	if !w.hasControl(ps, controlRunRequest) && !w.hasControl(ps, controlCancelReq) {
 		return 0

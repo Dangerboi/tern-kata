@@ -200,9 +200,9 @@ func TestNoReleaseCheckWithTheVariableSet(t *testing.T) {
 func TestTheDaemonsVersionIsReadFromTheDaemon(t *testing.T) {
 	t.Setenv("TERN_KATA_NO_UPDATE_CHECK", "1")
 	t.Setenv("PATH", t.TempDir())
-	g := newGateway(t, newLocator(startKata(t, "0.22.1").target()))
+	g := newGateway(t, newLocator(startKata(t, "0.25.0").target()))
 	got := as[model.VersionsChecked](t, run(t, g, model.CheckVersions{Workspace: t.TempDir(), Request: 3, Connection: 2}))
-	if got.Daemon != "v0.22.1" || got.Request != 3 || got.Connection != 2 {
-		t.Errorf("answer %+v, want daemon v0.22.1 for request 3 on connection 2", got)
+	if got.Daemon != "v0.25.0" || got.Request != 3 || got.Connection != 2 {
+		t.Errorf("answer %+v, want daemon v0.25.0 for request 3 on connection 2", got)
 	}
 }

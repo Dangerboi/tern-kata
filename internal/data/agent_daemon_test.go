@@ -63,7 +63,7 @@ type daemonPair struct {
 func newDaemonPair(t *testing.T) *daemonPair {
 	t.Helper()
 	f := newRecordFixture(t, "host = \"laptop\"\n")
-	b := startKata(t, "0.21.0")
+	b := startKata(t, "0.25.0")
 	t.Setenv("KATA_HOME", "")
 	gatewayB := newGateway(t, newLocator(b.target()))
 	p := &daemonPair{recordFixture: f, b: b, uidA: instanceUIDOf(t, f.kata), uidB: instanceUIDOf(t, b)}
@@ -333,7 +333,7 @@ func TestAStartAskedOnAnOlderConnectionLaunchesNothing(t *testing.T) {
 
 func TestATeamStartAskedOnAnOlderConnectionIsNotSentAndNothingIsRecorded(t *testing.T) {
 	h := newTeamHost(t, 2)
-	other := startKata(t, "0.21.0")
+	other := startKata(t, "0.25.0")
 	h.gateway.install("beta", newLocator(other.target()).locate, "", nil, 1)
 	got := as[model.TeamStarted](t, run(t, h.gateway, model.StartTeam{Connection: 0, Placement: model.AgentSplit, IssueUID: h.parent, IssueRef: "demo#parent", IssueTitle: "The parent",
 		ProjectID: h.project.ID, ProjectName: "demo", Workspace: h.workspace, PaneBlock: "7", Actor: "dana", Limit: 2}))
@@ -395,7 +395,7 @@ func TestATeamOfAnotherDaemonWaitsAndGoesOnWhenThePaneIsBack(t *testing.T) {
 func TestADriveAskedOnAnOlderConnectionIsNotSent(t *testing.T) {
 	h := newTeamHost(t, 1)
 	h.startTeam(1)
-	b := startKata(t, "0.21.0")
+	b := startKata(t, "0.25.0")
 	h.gateway.install("beta", newLocator(b.target()).locate, "", nil, 1)
 	started := h.runCount()
 	got := h.driveOn(h.gateway, 0)
@@ -655,7 +655,7 @@ func TestAClearOfAnAddressAskedOnAnOlderConnectionIsNotSent(t *testing.T) {
 // refuses before anything was written.
 func TestAStartRefusedForASwitchLeavesNoBranchOnTheIssue(t *testing.T) {
 	f := branchFixture(t)
-	b := startKata(t, "0.21.0")
+	b := startKata(t, "0.25.0")
 	hook := func(_ http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodGet {
 			body, _ := io.ReadAll(r.Body)
@@ -683,7 +683,7 @@ func TestADriveRefusedAtTheEndMessageNamesIt(t *testing.T) {
 	h := newTeamHost(t, 1)
 	h.startTeam(1)
 	h.setState(model.TeamEnding)
-	b := startKata(t, "0.21.0")
+	b := startKata(t, "0.25.0")
 	// A client that has not read the uid yet: the switch lands as the drive reads it, before the end message is written.
 	h.gateway.install("", newLocator(h.kata.target()).locate, "", nil, 0)
 	hook := func(_ http.ResponseWriter, r *http.Request) bool {

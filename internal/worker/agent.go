@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
-	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // AgentResult is what omp's `--mode json` output says about a run (ADR-0009). omp prints one JSON object per line;
@@ -244,15 +243,6 @@ func agentArgs(p Profile, runDir, promptFile, resume, extension string) []string
 	return append(args, "@"+promptFile)
 }
 
-// AgentGuideFloor is the first kata daemon whose agent guide the run contract and the Pane's agent prompt follow.
-const AgentGuideFloor = "v0.24.0"
-
-// guideDaemon reports whether a daemon of this version (as Kata.Ping returns it) follows the agent guide: a build after
-// AgentGuideFloor's tag, such as v0.24.0-3-gabc, does.
-func guideDaemon(version string) bool {
-	return kataversion.AtLeast(version, AgentGuideFloor)
-}
-
 // MaxPromptBytes bounds the expanded prompt (ADR-0009).
 const MaxPromptBytes = 256 << 10
 
@@ -271,9 +261,6 @@ type PromptInput struct {
 	Attempt    int
 	NewCommits string
 	Resumed    *ResumeNote
-	// Guide is set when the Issue's daemon is kata v0.24 or newer: the contract then follows kata's agent guide of that release
-	// (comment only findings a later reader needs, keep live status in work.attention_msg). An older daemon keeps the earlier wording.
-	Guide bool
 	// Step is set for a workflow's prompt step; a prompt job's single step needs none.
 	Step *StepInput
 	// ReportBin is set for an attempt run in an hc terminal: the absolute path of the tern-kata binary the agent reports
@@ -366,13 +353,9 @@ func BuildPrompt(in PromptInput) (string, error) {
 	b.WriteString(strings.TrimSpace(in.Task))
 	b.WriteString("\n\n# Run contract\n\n")
 	fmt.Fprintf(&b, "You are acting as %s. This run's Issue is %s.\n\n", in.Actor, in.IssueRef)
-	if in.Guide {
-		fmt.Fprintf(&b, "- Comment only with findings a later reader needs. Pass the text through a quoted heredoc so the shell leaves backticks and `$` alone: `kata comment %s --body-stdin <<'EOF'`, the finding, then `EOF` on its own line.\n", in.IssueRef)
-		if !in.ExistingIssue {
-			fmt.Fprintf(&b, "- Keep live status, such as what remains, in `work.attention_msg`: `kata meta set %s work.attention_msg \"<what remains>\"`.\n", in.IssueRef)
-		}
-	} else {
-		fmt.Fprintf(&b, "- Comment what you did and how you checked it: `kata comment %s -m \"<what you did and how you verified it>\"`.\n", in.IssueRef)
+	fmt.Fprintf(&b, "- Comment only with findings a later reader needs. Pass the text through a quoted heredoc so the shell leaves backticks and `$` alone: `kata comment %s --body-stdin <<'EOF'`, the finding, then `EOF` on its own line.\n", in.IssueRef)
+	if !in.ExistingIssue {
+		fmt.Fprintf(&b, "- Keep live status, such as what remains, in `work.attention_msg`: `kata meta set %s work.attention_msg \"<what remains>\"`.\n", in.IssueRef)
 	}
 	if in.ExistingIssue {
 		b.WriteString("- This Issue is not yours to close: comment only. Never close, label or edit it.\n")

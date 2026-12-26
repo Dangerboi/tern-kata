@@ -82,7 +82,7 @@ local markCss = ""
 local function restyleMarks()
     local faces: { string } = {}
     for pane in marked do
-        for _, id in faceid.of(pane) do table.insert(faces, string.format(".tn-face[data-pane='%s']", id)) end
+        table.insert(faces, string.format(".tn-face[data-pane='%s']", faceid.of(pane)))
     end
     table.sort(faces)
     local css = ""
@@ -756,14 +756,9 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
 end
 toggleCommand(workerMount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
 
--- Whether Tern hides the side tabs (and the panel with them) until the pointer reaches the edge; a Tern without the setting says no.
-local function tabsAutohide(cx: WindowCx): any
-    local ok, value = pcall(function(): any return cx.settings:get("tabs_autohide") end)
-    return if ok then value else nil
-end
 toggleCommand(sidebar, "Toggle Kata sidebar", "The Kata sidebar lists the ready Issues of the focused folder's Project.", "The Kata sidebar is off.",
     function(cx: WindowCx): string?
-        return sidebarmodel.refusal(cx.settings:get("tabs"), tabsAutohide(cx))
+        return sidebarmodel.refusal(cx.settings:get("tabs"), cx.settings:get("tabs_autohide"))
     end)
 
 -- The folder of the focused pane is what the Kata sidebar follows. A `cwd` event of the focused pane carries the new folder itself.
@@ -909,13 +904,6 @@ tern.on("title", function(ev, cx)
 end)
 
 tern.on("agent_state", function(ev, cx)
-    -- A kata agent answered without its pane being looked at (a reply or message from the kata Pane, or from its team) goes back to
-    -- work, and Tern keeps its waiting alert until the pane is focused: the plugin clears it, as the wait is over (Tern 0.9.57 and newer).
-    if ev.old == "waiting_input" and ev.new == "working" and ev.pane ~= cx.session:focused() and cx.session.clear_alert ~= nil then
-        for _, agent in cx.agents:list() do
-            if agent.pane == ev.pane and isPromptCommand(commandOf(agent)) then cx.session:clear_alert(ev.pane) end
-        end
-    end
     if ev.new == "waiting_input" then
         if ev.old ~= "waiting_input" then
             waitStamp += 1
@@ -1036,9 +1024,6 @@ local KV_PENDING = "update.pending"
 -- window_start (the plugin the install left behind reports its update and carries the hourly check on).
 local loaded = false
 
--- Whether this Tern delivers a step that outlived its VM as an event (set where the handler is registered, below).
-local hasProcessExit = false
-
 local function onLoad(cx: WindowCx)
     if loaded then return end
     loaded = true
@@ -1046,7 +1031,7 @@ local function onLoad(cx: WindowCx)
     if pending ~= nil then
         local own = ownVersion()
         local outcome = if own then releases.pendingOutcome(pending, own, os.time()) else "wait"
-        if outcome == "updated" and hasProcessExit and not (pending :: any).done
+        if outcome == "updated" and not (pending :: any).done
             and os.time() - (pending :: any).at <= releases.PENDING_TTL then
             -- The step may still fail after it copied the plugin: its end tells, unless the old VM saw it end well. A step that
             -- never reported (Tern closed while it ran) leaves the key to the load after the 10 minutes, which reports the update.
@@ -1063,21 +1048,19 @@ local function onLoad(cx: WindowCx)
 end
 
 -- A plugin step still running when this plugin reloaded (its install replaced the files) ends as an event here, since its
--- callback went with the old VM. Tern without the event leaves the outcome to onLoad. While the key is set an event is
--- the step's end only when its stdout holds the step's marker line: other children (`tern plugin dir`) end the same way.
--- Clearing the key here also keeps onLoad, which runs on the same load, from reporting a success a second time.
-hasProcessExit = pcall(function()
-    tern.on("process_exit", function(ev: ProcessExitEvent, cx: WindowCx)
-        local pending: any = tern.kv.get(KV_PENDING)
-        if pending == nil or not ev.stdout:find(releases.STEP_MARKER, 1, true) then return end
-        tern.kv.set(KV_PENDING, nil)
-        if ev.status == 0 then
-            cx:toast("success", "Updated the tern-kata plugin to v" .. tostring(pending.version) .. ".")
-        else
-            local line = lastStderrLine(ev.stderr)
-            cx:toast("error", "Cannot update the tern-kata plugin", line ~= "" and line or ("The install script exited with status " .. tostring(ev.status) .. "."))
-        end
-    end)
+-- callback went with the old VM. While the key is set an event is the step's end only when its stdout holds the step's marker line:
+-- other children (`tern plugin dir`) end the same way. Clearing the key here also keeps onLoad, which runs on the same load, from
+-- reporting a success a second time.
+tern.on("process_exit", function(ev: ProcessExitEvent, cx: WindowCx)
+    local pending: any = tern.kv.get(KV_PENDING)
+    if pending == nil or not ev.stdout:find(releases.STEP_MARKER, 1, true) then return end
+    tern.kv.set(KV_PENDING, nil)
+    if ev.status == 0 then
+        cx:toast("success", "Updated the tern-kata plugin to v" .. tostring(pending.version) .. ".")
+    else
+        local line = lastStderrLine(ev.stderr)
+        cx:toast("error", "Cannot update the tern-kata plugin", line ~= "" and line or ("The install script exited with status " .. tostring(ev.status) .. "."))
+    end
 end)
 
 tern.on("window_start", onLoad)
@@ -1097,32 +1080,25 @@ tern.command({
     end,
 })
 
--- A Tern whose routes cannot claim file opens raises here: Attachments then open in the side panel, as the Pane asks, and the
--- rest of the window half still loads.
+-- An Attachment the Pane opens floats as a preview, unless the side panel is chosen.
 local KV_ATTACHMENTS_SIDE = "attachments.side_panel"
 local function attachmentsInSidePanel(): boolean
     local ok, side = pcall(tern.kv.get, KV_ATTACHMENTS_SIDE)
     return ok and side == true
 end
-local routed, routeErr = pcall(function()
-    tern.route.open(function(req)
-        if not attachmentview.claims(req.path, req.how) or attachmentsInSidePanel() then return nil end
-        return {path = req.path, how = "glimpse"}
-    end)
+tern.route.open(function(req)
+    if not attachmentview.claims(req.path, req.how) or attachmentsInSidePanel() then return nil end
+    return {path = req.path, how = "glimpse"}
 end)
-if routed then
-    tern.command({
-        id = "attachments-side-panel",
-        title = "Toggle Attachments panel",
-        run = function(cx)
-            local nowSide, text = attachmentview.toggle(attachmentsInSidePanel())
-            tern.kv.set(KV_ATTACHMENTS_SIDE, if nowSide then true else nil)
-            cx:toast("info", text)
-        end,
-    })
-else
-    tern.log.info("tern-kata: this Tern cannot route file opens, so kata Attachments open in the side panel: " .. tostring(routeErr))
-end
+tern.command({
+    id = "attachments-side-panel",
+    title = "Toggle Attachments panel",
+    run = function(cx)
+        local nowSide, text = attachmentview.toggle(attachmentsInSidePanel())
+        tern.kv.set(KV_ATTACHMENTS_SIDE, if nowSide then true else nil)
+        cx:toast("info", text)
+    end,
+})
 
 tern.command({
     id = "open",
@@ -1267,38 +1243,35 @@ local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.
         kv = tern.kv,
     }
 end, function() controller:refresh() end)
--- A run the worker newly holds is announced (heldnotice.luau): a system notification while Tern is in the background (Tern 0.9.57 and
--- newer), else a warning toast. Each host has its own notification, taken back once that host holds no run (also one posted before
--- a plugin reload: Tern takes back an id shown or not). A click shows the held runs when the focused pane is on that host (the host
--- the worker widget shows), and otherwise says so rather than show another host's.
+-- A run the worker newly holds is announced (heldnotice.luau): a system notification while Tern is in the background, else a warning
+-- toast. Each host has its own notification, taken back once that host holds no run (also one posted before a plugin reload: Tern
+-- takes back an id shown or not). A click shows the held runs when the focused pane is on that host (the host the worker widget
+-- shows), and otherwise says so rather than show another host's.
 local heldSeen: heldnotice.Seen = {}
 local function announceHeld(cx: WindowCx, snap: snapshot.Snapshot, key: string)
     local notice, none = heldnotice.notice(heldSeen, key, snap.worker)
     local id = heldnotice.ID .. "/" .. key
     if notice ~= nil then
-        if not (cx.notify ~= nil and cx:notify({title = notice.title, body = notice.body, id = id})) then
+        if not cx:notify({title = notice.title, body = notice.body, id = id}) then
             cx:toast("warning", notice.title, notice.body)
         end
-    elseif none and cx.remove_notification ~= nil then
+    elseif none then
         cx:remove_notification(id)
     end
 end
--- Tern before 0.9.57 has no notification_action event, and tern.on raises for an event it does not know.
-pcall(function()
-    tern.on("notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
-        local prefix = heldnotice.ID .. "/"
-        if string.sub(ev.id, 1, #prefix) ~= prefix then return end
-        syncFocus(cx)
-        local shown = controller:shown_host()
-        if shown == nil then
-            cx:toast("warning", "Cannot tell this pane's host yet", "Change folder or run a command in it, then run Show held runs.")
-            return
-        elseif shown ~= string.sub(ev.id, #prefix + 1) then
-            cx:toast("warning", "Those runs are held on another host", "Focus a pane of that host, then run Show held runs.")
-            return
-        end
-        openKata(cx, "show-held-runs", "")
-    end)
+tern.on("notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
+    local prefix = heldnotice.ID .. "/"
+    if string.sub(ev.id, 1, #prefix) ~= prefix then return end
+    syncFocus(cx)
+    local shown = controller:shown_host()
+    if shown == nil then
+        cx:toast("warning", "Cannot tell this pane's host yet", "Change folder or run a command in it, then run Show held runs.")
+        return
+    elseif shown ~= string.sub(ev.id, #prefix + 1) then
+        cx:toast("warning", "Those runs are held on another host", "Focus a pane of that host, then run Show held runs.")
+        return
+    end
+    openKata(cx, "show-held-runs", "")
 end)
 pushEnv = {
     json = tern.json,

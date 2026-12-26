@@ -72,10 +72,20 @@ func savedJob(cmds []model.Cmd) (model.SaveJobCmd, bool) {
 	return model.SaveJobCmd{}, false
 }
 
+// submit saves the card with ctrl+o and answers kata's check of the definition, when the card asked for one, as valid.
+func submit(t *testing.T, s driver.State) driver.Output {
+	t.Helper()
+	out := step(t, s, key("ctrl+o"))
+	if check, ok := validatedJob(out.Cmds); ok {
+		return step(t, out.State, model.JobValidated{UID: check.UID, Valid: true})
+	}
+	return out
+}
+
 // conflictedJobCard is a new job's card after its save found a job at the same uid that differs from the draft.
 func conflictedJobCard(t *testing.T) driver.State {
 	t.Helper()
-	out := step(t, newJobCard(t), key("ctrl+o"))
+	out := submit(t, newJobCard(t))
 	save, _ := savedJob(out.Cmds)
 	newer := guarded(save.UID, "Someone else's", "EV2")
 	return step(t, out.State, model.JobWritten{ProjectID: 7, UID: save.UID, Changed: &newer}).State
@@ -102,7 +112,7 @@ var ulid = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
 
 func TestNewJobFromTheJobsPageSendsAGuardlessCreateAtAMintedUID(t *testing.T) {
 	s := newJobCard(t)
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	save, ok := savedJob(out.Cmds)
 	if !ok {
 		t.Fatalf("saving sent %#v", out.Cmds)
@@ -136,7 +146,7 @@ type testError string
 func (e testError) Error() string { return string(e) }
 
 func TestAFailedSaveKeepsTheCardAndTheDraftAndShowsKatasWords(t *testing.T) {
-	out := step(t, newJobCard(t), key("ctrl+o"))
+	out := submit(t, newJobCard(t))
 	save, _ := savedJob(out.Cmds)
 	failed := step(t, out.State, model.JobWritten{ProjectID: 7, UID: save.UID, Err: errTest}).State
 	form := failed.Model.JobForm
@@ -147,7 +157,7 @@ func TestAFailedSaveKeepsTheCardAndTheDraftAndShowsKatasWords(t *testing.T) {
 }
 
 func TestASavedJobClosesTheCardAndJoinsTheListSelected(t *testing.T) {
-	out := step(t, newJobCard(t), key("ctrl+o"))
+	out := submit(t, newJobCard(t))
 	save, _ := savedJob(out.Cmds)
 	created := guarded(save.UID, "Report", "EV9")
 	done := step(t, out.State, model.JobWritten{ProjectID: 7, UID: save.UID, Op: model.JobCreated, Job: &created}).State
@@ -194,7 +204,7 @@ func TestEditOpensTheCardPrefilledAndSavesAGuardedReplaceKeepingTheParent(t *tes
 	}
 	wantText(t, "card", cardText(t, s), "Parent", "#pa11", "Weekly report", "A job keeps its parent.")
 	s = set(t, s, model.JobFieldName, "Weekly digest")
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	save, ok := savedJob(out.Cmds)
 	if !ok || save.UID != "J1" || save.ExpectedEventUID != "EV1" || save.Name != "Weekly digest" || save.ParentRef != "" || save.Definition.Issue.ParentUID != "parent-a" {
 		t.Fatalf("replace %+v", save)
@@ -298,7 +308,7 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := tt.break_(t, newJobCard(t))
-			out := step(t, s, key("ctrl+o"))
+			out := submit(t, s)
 			if _, sent := savedJob(out.Cmds); sent || len(out.Cmds) != 0 {
 				t.Fatalf("sent %#v for invalid input", out.Cmds)
 			}
@@ -311,7 +321,7 @@ func TestJobCardRefusesInvalidInputNamingTheFieldAndSendsNothing(t *testing.T) {
 	}
 }
 
-// kata v0.24 has no zone-conflict check for an adapter job: a prefix's zone wins and an expression that never fires is refused,
+// kata has no zone-conflict check for an adapter job: a prefix's zone wins and an expression that never fires is refused,
 // in any valid Time zone field. The card opens on a Recurring Issue (a native job), whose prefix kata refuses when it differs
 // from the Time zone field, as 0.18.0 worded it. A bad Time zone field is refused first, whatever the expression is, in the Pane's words; a
 // prefix zone that does not exist is refused next, naming the zone, and so is Local, which the card never saves. A prefixed
@@ -357,7 +367,7 @@ func TestJobCardRefusesABadZoneOrAPrefixedExpressionKataRefusesInKatasOrder(t *t
 		{`TZ="Bad Zone" 0 7 * * *`, "UTC", badPrefix(`TZ="Bad Zone" 0 7 * * *`, `"Bad`), model.JobFieldCron},
 	} {
 		s := set(t, set(t, newJobCard(t), model.JobFieldZone, tt.zone), model.JobFieldCron, tt.expression)
-		out := step(t, s, key("ctrl+o"))
+		out := submit(t, s)
 		if _, sent := savedJob(out.Cmds); sent || len(out.Cmds) != 0 {
 			t.Fatalf("%q sent %#v", tt.expression, out.Cmds)
 		}
@@ -375,7 +385,7 @@ func TestAnEveryMinuteIntervalAndAnAddressedRecipientSaveAsTyped(t *testing.T) {
 	s = choose(t, s, model.JobFieldCatchup, 2)
 	s = set(t, s, model.JobFieldGrace, "300")
 	s = choose(t, s, model.JobFieldEnabled, 0)
-	save, ok := savedJob(step(t, s, key("ctrl+o")).Cmds)
+	save, ok := savedJob(submit(t, s).Cmds)
 	if !ok {
 		t.Fatal("a valid card sent nothing")
 	}
@@ -389,7 +399,7 @@ func TestAnEveryMinuteIntervalAndAnAddressedRecipientSaveAsTyped(t *testing.T) {
 func TestASaveAgainstAJobChangedMeanwhileWritesNothingShowsTheNewerJobAndKeepsTheDraft(t *testing.T) {
 	s := step(t, jobsPane(t, 160, guarded("J1", "Weekly", "EV1")), key("e")).State
 	s = set(t, s, model.JobFieldName, "My draft")
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	newer := guarded("J1", "Their name", "EV2")
 	newer.Definition.Issue.Title = "Their tick"
 	s = step(t, out.State, model.JobWritten{ProjectID: 7, UID: "J1", Changed: &newer}).State
@@ -403,11 +413,14 @@ func TestASaveAgainstAJobChangedMeanwhileWritesNothingShowsTheNewerJobAndKeepsTh
 		t.Errorf("the list holds %q, want the newer job", got)
 	}
 	// A key that is no choice does not save: saving again needs an explicit choice.
-	if again := step(t, s, key("ctrl+o")); len(again.Cmds) != 0 || again.State.Model.CurrentMode() != model.ModeJobConflict {
+	if again := submit(t, s); len(again.Cmds) != 0 || again.State.Model.CurrentMode() != model.ModeJobConflict {
 		t.Fatalf("ctrl+o in the conflict sent %#v", again.Cmds)
 	}
 
 	overwrite := step(t, s, key("o"))
+	if check, asked := validatedJob(overwrite.Cmds); asked {
+		overwrite = step(t, overwrite.State, model.JobValidated{UID: check.UID, Valid: true})
+	}
 	save, ok := savedJob(overwrite.Cmds)
 	if !ok || save.ExpectedEventUID != "EV2" || save.Name != "My draft" {
 		t.Fatalf("overwrite sent %#v, want my draft guarded on the newer version", overwrite.Cmds)

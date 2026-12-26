@@ -1,9 +1,6 @@
 package worker_test
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,28 +9,6 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
 )
-
-// capabilitiesWithoutFeature makes the daemon's capabilities leave one event feature out, as an older kata's do.
-func (h *harness) capabilitiesWithoutFeature(name string) {
-	h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-		rec := httptest.NewRecorder()
-		next.ServeHTTP(rec, r)
-		var body map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			h.t.Errorf("capabilities: %v", err)
-		}
-		var kept []any
-		features, _ := body["event_features"].([]any)
-		for _, f := range features {
-			if f != name {
-				kept = append(kept, f)
-			}
-		}
-		body["event_features"] = kept
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(body)
-	})
-}
 
 func TestAConditionSkipIsOneSkippedRunPerUTCDayUpdatedInPlace(t *testing.T) {
 	h := newHarness(t)
@@ -89,19 +64,4 @@ func conditionSkips(runs []cronjob.Run) []cronjob.Run {
 		}
 	}
 	return out
-}
-
-func TestADroppedReportIsCancelledOnADaemonWithoutSkippedRuns(t *testing.T) {
-	h := newHarness(t)
-	h.capabilitiesWithoutFeature("cron_run_skipped_v1")
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "often", Prompt: "Do it.", Trigger: interval(60), Catchup: "skip", GraceSeconds: workertest.Seconds(0)})
-	r := h.start(worker.Hooks{})
-	h.scheduled(r, 1)
-	r.stop()
-	h.advanceTo(h.clock.Now().Add(10 * time.Minute)) // the occurrences that came due while no worker ran are dropped
-	h.start(worker.Hooks{})
-	report := h.waitReport(job)
-	if report.Status != cronjob.RunCancelled || !strings.HasPrefix(report.Summary, "reason: catchup_missed\n") {
-		t.Fatalf("report %+v, want a cancelled catchup_missed run", report)
-	}
 }

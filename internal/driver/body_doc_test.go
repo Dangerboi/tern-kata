@@ -13,7 +13,7 @@ import (
 
 const docBody = "# Plan\n\nFirst paragraph.\n\nSecond paragraph."
 
-// onDoc is the Pane on alpha, whose body is docBody, on a Tern that draws a doc (drawn false: one that does not).
+// onDoc is the Pane on alpha, whose body is docBody, in a client that draws a doc (drawn false: one that does not).
 func onDoc(t *testing.T, drawn bool) driver.State {
 	t.Helper()
 	issue := alpha
@@ -21,7 +21,7 @@ func onDoc(t *testing.T, drawn bool) driver.State {
 	return onDocWith(t, drawn, &model.IssueDetailData{Issue: &issue})
 }
 
-// onDocWith is the Pane on alpha, whose detail is detail, on a Tern that draws a doc (drawn false: one that does not).
+// onDocWith is the Pane on alpha, whose detail is detail, in a client that draws a doc (drawn false: one that does not).
 func onDocWith(t *testing.T, drawn bool, detail *model.IssueDetailData) driver.State {
 	t.Helper()
 	s := feed(t, browsing(t, 160), model.DetailLoaded{UID: "alpha", Selected: detail}).State

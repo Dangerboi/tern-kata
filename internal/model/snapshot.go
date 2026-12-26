@@ -3,8 +3,6 @@ package model
 import (
 	"reflect"
 	"slices"
-
-	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // SnapshotQuery is what picks a snapshot: the Collection and filters, plus the selected Issue's detail riding along. View is the
@@ -125,8 +123,8 @@ func CollectionQuery(c Collection, f Filters) SnapshotQuery {
 func (m Model) SnapshotQuery() SnapshotQuery {
 	q := CollectionQuery(m.Collection, m.Filters)
 	if m.OnBoard() {
-		q.Status = nil                                                                            // the Board shows every open Issue and pages the closed ones; the status filter belongs to the Issues Page
-		if kataversion.AtLeast(m.Daemon.Version, closedLimitFloor) && !m.searchNarrowsLocally() { // an unknown version is not sent a parameter an older daemon may refuse
+		q.Status = nil // the Board shows every open Issue and pages the closed ones; the status filter belongs to the Issues Page
+		if !m.searchNarrowsLocally() {
 			q.ClosedLimit = int64(m.doneLimit())
 		}
 	}

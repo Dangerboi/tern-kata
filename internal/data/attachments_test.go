@@ -29,7 +29,7 @@ type docbankFixture struct {
 func newDocbankFixture(t *testing.T) docbankFixture {
 	t.Helper()
 	docbank := docbanktest.New(t)
-	f := fixtureOn(t, startKataWithDocbank(t, "0.21.0", kata.DocbankConfig{URL: docbank.URL, APIKey: docbanktest.Key}))
+	f := fixtureOn(t, startKataWithDocbank(t, "0.25.0", kata.DocbankConfig{URL: docbank.URL, APIKey: docbanktest.Key}))
 	cache := t.TempDir()
 	opened := new([]string)
 	f.gateway.cacheDir = func() (string, error) { return cache, nil }
@@ -201,7 +201,7 @@ func TestADetailSaysWhetherTheDaemonHasDocbank(t *testing.T) {
 
 func TestAttachSaysPlainlyWhenDocbankRefusesTheKeyOrIsGone(t *testing.T) {
 	docbank := docbanktest.New(t)
-	f := fixtureOn(t, startKataWithDocbank(t, "0.21.0", kata.DocbankConfig{URL: docbank.URL, APIKey: "wrong"}))
+	f := fixtureOn(t, startKataWithDocbank(t, "0.25.0", kata.DocbankConfig{URL: docbank.URL, APIKey: "wrong"}))
 	source := writeFile(t, t.TempDir(), "a.txt", "a")
 	attach := func() model.FileAttached {
 		return as[model.FileAttached](t, run(t, f.gateway, model.AttachFile{Workspace: f.repo, UID: f.uid, ProjectID: f.project.ID, Actor: "tester", Path: source}))
@@ -364,7 +364,7 @@ func TestMigrateIsRefusedByADaemonWithoutDocbank(t *testing.T) {
 
 func TestMigrateKeepsTheCopyWhenTheUploadFails(t *testing.T) {
 	docbank := docbanktest.New(t)
-	f := fixtureOn(t, startKataWithDocbank(t, "0.21.0", kata.DocbankConfig{URL: docbank.URL, APIKey: "wrong"}))
+	f := fixtureOn(t, startKataWithDocbank(t, "0.25.0", kata.DocbankConfig{URL: docbank.URL, APIKey: "wrong"}))
 	path := f.oldFile(t, f.uid, "shot.png", f.host, "pixels")
 	got := as[model.AttachmentsMigrated](t, run(t, f.gateway, model.MigrateAttachments{Workspace: f.repo, Actor: "tester"}))
 	if got.Err == nil || len(got.Moved) != 0 || len(got.Left) != 1 || !got.Left[0].Failed {
@@ -466,7 +466,7 @@ func TestMigrateKeepsTheNewAttachmentWhenTheClearCommittedButTheAnswerWasLost(t 
 
 func TestMigrateListsTheNewAttachmentWhenItCannotBeUnlinkedEither(t *testing.T) {
 	docbank := docbanktest.New(t)
-	f := fixtureOn(t, startKataWithDocbank(t, "0.21.0", kata.DocbankConfig{URL: docbank.URL, APIKey: docbanktest.Key}))
+	f := fixtureOn(t, startKataWithDocbank(t, "0.25.0", kata.DocbankConfig{URL: docbank.URL, APIKey: docbanktest.Key}))
 	f.oldFile(t, f.uid, "shot.png", f.host, "pixels")
 	failOnMetadataWrites(f.kata, func(string) bool { return true })
 

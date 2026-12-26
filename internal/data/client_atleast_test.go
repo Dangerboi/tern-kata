@@ -7,20 +7,20 @@ func TestAtLeastCountsABuildAfterATagAsThatTag(t *testing.T) {
 		version string
 		want    bool
 	}{
-		{"v0.24.0", true},
-		{"v0.24.0-3-gabc", true},
-		{"v0.24.0-3-gabc-dirty", true},
-		{"v0.24.0-dirty", true},
-		{"v0.24.0-rc.1", true},
-		{"v0.24.1", true},
-		{"v0.23.2-5-gabc", false},
-		{"v0.23.0", false},
+		{"v0.27.0", true},
+		{"v0.27.0-3-gabc", true},
+		{"v0.27.0-3-gabc-dirty", true},
+		{"v0.27.0-dirty", true},
+		{"v0.27.0-rc.1", true},
+		{"v0.27.1", true},
+		{"v0.26.2-5-gabc", false},
+		{"v0.26.0", false},
 		{"", false},
 		{"dev", false},
 	} {
 		client := &Client{version: c.version}
-		if got := client.atLeast("v0.24.0"); got != c.want {
-			t.Errorf("atLeast(v0.24.0) of %q = %t, want %t", c.version, got, c.want)
+		if got := client.atLeast("v0.27.0"); got != c.want {
+			t.Errorf("atLeast(v0.27.0) of %q = %t, want %t", c.version, got, c.want)
 		}
 	}
 }
