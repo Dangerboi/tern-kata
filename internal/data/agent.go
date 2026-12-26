@@ -882,7 +882,7 @@ func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, loc
 // startBackground starts the agent in the hidden session: a new tab when `tern ls --json` lists the session, a new session when
 // not, and a new tab after all when a failed new session leaves `tern ls --json` listing it (another Pane made it in between).
 func (g *Gateway) startBackground(ctx context.Context, dir string, line []string) ([]byte, error) {
-	listing, err := g.ternWindowLs(ctx, "")
+	listing, err := g.ternWindowLs(ctx)
 	if err != nil {
 		return nil, notLaunchedError{err}
 	}
@@ -896,7 +896,7 @@ func (g *Gateway) startBackground(ctx context.Context, dir string, line []string
 	if err == nil {
 		return out, nil
 	}
-	if again, lsErr := g.ternWindowLs(ctx, ""); lsErr == nil {
+	if again, lsErr := g.ternWindowLs(ctx); lsErr == nil {
 		if exists, _ := hiddenSession(again); exists {
 			return launch(true)
 		}
@@ -1026,7 +1026,7 @@ func (g *Gateway) openAgent(ctx context.Context, cmd model.OpenAgent) model.Agen
 func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) model.AgentPlaced {
 	failed := func(err error) model.AgentPlaced { return model.AgentPlaced{Block: cmd.Block, Back: true, Err: err} }
 	stays := model.AgentPlaced{Block: cmd.Block, Back: true}
-	listing, err := g.ternWindowLs(ctx, "")
+	listing, err := g.ternWindowLs(ctx)
 	if err != nil {
 		return failed(err)
 	}
