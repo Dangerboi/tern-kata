@@ -84,41 +84,93 @@ func TestAnUnsupportedReportKataCannotTakeWaitsAndIsSentOnceAfterARestart(t *tes
 	}
 }
 
-func TestACauseThatReturnsAfterItWasFixedInWorkerTomlIsReportedAgain(t *testing.T) {
+// secretCause is a job set aside for a secret its Project does not list, and the worker.toml that lists it, which ends
+// that cause.
+type secretCause struct {
+	h                *harness
+	job              cronjob.Job
+	listed, unlisted string
+}
+
+func newSecretCause(t *testing.T) secretCause {
+	t.Helper()
 	h := buildHarness(t)
 	t.Setenv("TK_REPORT_SECRET", "v")
 	unlisted := h.config + "[secrets]\ntoken = { env = \"TK_REPORT_SECRET\" }\n"
 	listed := strings.Replace(unlisted, "name = \"demo\"\n", "name = \"demo\"\nsecrets = [\"token\"]\n", 1)
-	write := func(config string) {
-		t.Helper()
-		if err := os.WriteFile(h.dirs.ConfigPath(), []byte(config), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "needs secret", Prompt: "Do it.", Secrets: map[string]string{"STUB_SECRET": "token"}})
-	reportFiles := func() int {
-		files, _ := filepath.Glob(filepath.Join(h.dirs.Reports(h.proj.UID), "*.json"))
-		return len(files)
+	return secretCause{h: h, job: job, listed: listed, unlisted: unlisted}
+}
+
+func (c secretCause) write(config string) {
+	c.h.t.Helper()
+	if err := os.WriteFile(c.h.dirs.ConfigPath(), []byte(config), 0o600); err != nil {
+		c.h.t.Fatal(err)
 	}
-	// wantFiles is the report files left once the first delivery pass of the cycle has run: ReportsPending is 0
-	// before that pass too, so only the folder shows the worker has dropped (or written) the report.
-	cycle := func(config string, want, wantFiles int) {
-		t.Helper()
-		write(config)
-		r := h.start(worker.Hooks{})
-		h.admitting(r)
-		h.eventually("the reports of the job to number as expected", func() bool {
-			return len(h.jobReports(job)) == want && reportFiles() == wantFiles && h.status(r).ReportsPending == 0
-		})
-		r.stop()
-		// A report written after the drop but before the stop would only show here.
-		if got := reportFiles(); got != wantFiles {
-			t.Fatalf("%d report files after the worker stopped, want %d", got, wantFiles)
+}
+
+func (c secretCause) reportFiles() int {
+	files, _ := filepath.Glob(filepath.Join(c.h.dirs.Reports(c.h.proj.UID), "*.json"))
+	return len(files)
+}
+
+// cycle runs a worker on config until the job has want reports in kata and the folder holds wantFiles report files:
+// ReportsPending is 0 before the first delivery pass too, so only the folder shows the worker has dropped (or written)
+// the report.
+func (c secretCause) cycle(config string, want, wantFiles int) {
+	h := c.h
+	h.t.Helper()
+	c.write(config)
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	h.eventually("the reports of the job to number as expected", func() bool {
+		return len(h.jobReports(c.job)) == want && c.reportFiles() == wantFiles && h.status(r).ReportsPending == 0
+	})
+	r.stop()
+	// A report written after the drop but before the stop would only show here.
+	if got := c.reportFiles(); got != wantFiles {
+		h.t.Fatalf("%d report files after the worker stopped, want %d", got, wantFiles)
+	}
+}
+
+func TestACauseThatReturnsAfterItWasFixedInWorkerTomlIsReportedAgain(t *testing.T) {
+	c := newSecretCause(t)
+	c.cycle(c.unlisted, 1, 1)
+	c.h.clock.Advance(time.Minute)
+	c.cycle(c.listed, 1, 0) // the cause is gone: the delivered report is dropped, nothing new is written
+	c.h.clock.Advance(time.Minute)
+	c.cycle(c.unlisted, 2, 1) // the cause is back: it reports again
+}
+
+// A fresh worker whose first job listing fails still runs a delivery pass, which keeps the done report: the jobs are not
+// read, so no cause is known to be over. The listing that then answers has the folder read again at once.
+func TestACauseGoneBeforeAFailedFirstListingIsDroppedByTheNextOne(t *testing.T) {
+	c := newSecretCause(t)
+	h := c.h
+	c.cycle(c.unlisted, 1, 1)
+	h.clock.Advance(time.Minute)
+
+	c.write(c.listed)
+	h.kata.Fail(isJobList)
+	var passes atomic.Int32
+	r := h.start(worker.Hooks{RequestsPolled: func() { passes.Add(1) }})
+	h.admitting(r)
+	// The requests are polled after the tick in the same loop pass, so its delivery pass has run by then.
+	h.eventually("a delivery pass while the jobs cannot be listed", func() bool { return passes.Load() > 0 })
+	if got := c.reportFiles(); got != 1 {
+		t.Fatalf("%d report files while the jobs cannot be listed, want the one done report", got)
+	}
+	h.kata.Heal()
+	// The clock stays far inside the hour after which an idle folder is read anyway.
+	healedAt := h.clock.Now()
+	h.eventually("the report of the gone cause to be removed", func() bool {
+		if h.clock.Now().Sub(healedAt) < 10*time.Minute {
+			h.clock.Advance(3 * time.Second)
 		}
-	}
-	cycle(unlisted, 1, 1)
+		return c.reportFiles() == 0
+	})
+	r.stop()
+
 	h.clock.Advance(time.Minute)
-	cycle(listed, 1, 0) // the cause is gone: the delivered report is dropped, nothing new is written
-	h.clock.Advance(time.Minute)
-	cycle(unlisted, 2, 1) // the cause is back: it reports again
+	c.cycle(c.unlisted, 2, 1)
 }

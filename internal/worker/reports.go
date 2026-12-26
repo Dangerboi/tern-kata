@@ -164,11 +164,12 @@ func (s *reportStore) due(now time.Time) bool {
 	return true
 }
 
-// rescan makes the next delivery pass read the folder.
+// rescan makes the next delivery pass read the folder. A pass reading it now may have judged a report before what
+// asked for this, so that pass does not mark the folder idle either.
 func (s *reportStore) rescan() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.idle = false
+	s.idle, s.scannedAt = false, time.Time{}
 }
 
 // settled marks the folder idle when the pass that read it left nothing pending.
