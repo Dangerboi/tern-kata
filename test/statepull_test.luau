@@ -48,6 +48,16 @@ test("a focused Pane of a remote host asks it, and the answer is taken for that 
     eq(f.accepted[1], "20:u")
 end)
 
+test("Tern's host list is asked from as it comes, its lists under a protected metatable", function()
+    local f, focus = setup()
+    local panes = setmetatable({ 20, 21 }, { __metatable = false })
+    f.hosts = { { id = 2, kind = "remote", panes = panes } }
+    focus(20)
+    f.pull:drop(20)
+    f.sent[1].done("cx", { url = "u" })
+    eq(f.accepted[1], "21:u")
+end)
+
 test("the window machine's own Pane, a Pane no host lists, no Pane and an unread host list ask nothing", function()
     local f, focus = setup()
     focus(1)
