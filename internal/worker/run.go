@@ -52,9 +52,9 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 }
 
 // retryPending drives on the runs nothing drives: a transient kata failure left them half-reported or half-admitted, or their
-// recovery could not be saved. The Project loop calls it at least every minute. Until the Project's lease has been read once
-// (leaseRead) it sends only reports that are due, which start nothing (ADR-0006 "Recovery order").
-func (w *Worker) retryPending(ps *projectState, leaseRead bool) {
+// recovery could not be saved. The Project loop calls it at least every minute. Until the lease has been settled once
+// (leaseSettled) it drives only what starts nothing (ADR-0006 "Recovery order").
+func (w *Worker) retryPending(ps *projectState, leaseSettled bool) {
 	journals, _, err := w.store.Scan()
 	if err != nil { // the readable journals are still driven; the unreadable runs are retried by the next scan
 		if msg := err.Error(); w.scanErr.Load() == nil || *w.scanErr.Load() != msg {
@@ -68,12 +68,15 @@ func (w *Worker) retryPending(ps *projectState, leaseRead bool) {
 		if j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor {
 			continue
 		}
-		w.settleFlight(j.RunUID, j.owes()) // settled or held by another path since: nothing left to wait for
+		waits := !leaseSettled && !j.startsNothing()
+		// Settled or held by another path since: nothing left to wait for. Nor does a stop wait for a run that waits for the lease:
+		// the next start finds it as it is.
+		w.settleFlight(j.RunUID, j.owes() && !(waits && w.isStopping()))
 		switch step := j.driveStep(); {
 		case step == driveNone:
 			w.syncSlot(ps, j) // a held run whose process has since gone no longer takes a slot
-		case !leaseRead && step != driveReport:
-			// recoverProject drives it once a lease read has answered
+		case waits:
+			// recoverProject drives it once the lease is settled
 		case step == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
 			// prepare saved this journal but has not bound its slot yet; RequestRun or the Project schedule spawns it next
 		default:
@@ -87,6 +90,7 @@ func (w *Worker) retryPending(ps *projectState, leaseRead bool) {
 // way at the first step is one nothing in this worker drives any more, so it is recovered; found later, it is advance's own.
 // A cancel that overtook a step changes neither: the run is looked at again as it was.
 func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err error) {
+	var from Phase
 	defer func() {
 		w.noteHook(err)
 		w.dropCancelSignal(uid)
@@ -95,14 +99,19 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 				w.dropInputs(uid)
 			}
 			w.syncSlot(ps, j)
+			// A slot or an overlap gate opens only with a change of phase: queued occurrences are due another look then. A step
+			// that failed where it began wakes nothing, or a disk that stays full would have it tried again without a pause.
+			if j.Phase != from {
+				w.kick(ps)
+			}
 		}
-		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
 	for first := true; ctx.Err() == nil && !w.halted.Load(); {
 		j, err := w.store.Load(uid)
 		if err != nil {
 			return err
 		}
+		from = cmp.Or(from, j.Phase)
 		switch j.driveStep() {
 		case driveAdmit:
 			err = w.admit(ctx, ps, j)
