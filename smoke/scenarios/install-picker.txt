@@ -1,0 +1,5 @@
+# Install tern-kata asks which script before it opens anything. A window of its own: no other picker has been up in it.
+size 1280 800
+ready
+plugins run plugin.tern-kata.install
+expect-node "#pick .tn-pk-item"
