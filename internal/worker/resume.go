@@ -135,6 +135,9 @@ func (w *Worker) cancelForKata(ctx context.Context, uid, by string) (RunTransiti
 	return w.abandon(ctx, uid, by, true)
 }
 
+// errHeldNow refuses to cancel a run that has become held.
+var errHeldNow = errors.New("it is held now, not running")
+
 func (w *Worker) abandon(ctx context.Context, uid, by string, forKata bool) (RunTransition, error) {
 	verb := "abandoned"
 	if forKata {
@@ -153,8 +156,11 @@ func (w *Worker) abandon(ctx context.Context, uid, by string, forKata bool) (Run
 	if err != nil {
 		return RunTransition{}, err
 	}
-	if forKata && j.held() {
-		return RunTransition{}, errors.New("it is held now, not running")
+	switch {
+	case forKata && j.held():
+		return RunTransition{}, errHeldNow
+	case forKata && j.Outcome != nil:
+		return RunTransition{}, fmt.Errorf("it has already ended (%s)", j.stateName())
 	}
 	if why := w.blockedReason(ps); why != "" {
 		return RunTransition{}, fmt.Errorf("run %s cannot be %s: Project %s admits nothing: %s", uid, verb, ps.cfg.Name, why)

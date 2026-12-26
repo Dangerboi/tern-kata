@@ -204,6 +204,9 @@ func (j *Journal) settle() error {
 }
 
 func (j *Journal) requestCancel(by string, at time.Time) error {
+	if j.held() {
+		return errHeldNow
+	}
 	if reason := j.mayCancel(); reason != "" {
 		return fmt.Errorf("run %s cannot be abandoned: %s", j.RunUID, reason)
 	}

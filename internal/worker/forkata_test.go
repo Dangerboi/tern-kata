@@ -82,4 +82,23 @@ func TestACancelAskedInPlaceOfKataStopsTheAgentAndNamesWhoAsked(t *testing.T) {
 	if run := h.settled(uid); string(run.Status) != "cancelled" || !strings.Contains(run.Summary, "ann") {
 		t.Fatalf("run %q %q, want it cancelled by ann", run.Status, run.Summary)
 	}
+	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann", ForKata: true}); resp.OK || resp.Error != "it has already ended (cancelled)" {
+		t.Fatalf("a second cancel: %+v, want it refused as over", resp)
+	}
+}
+
+func TestACancelAskedInPlaceOfKataEndsARunWhoseJournalIsDamaged(t *testing.T) {
+	h := newHarness(t, "--stub-hang-first")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("session", job)
+	if err := os.WriteFile(filepath.Join(h.dirs.Runs(), uid, "run.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.admitting(h.start(worker.Hooks{}))
+	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann", ForKata: true}); !resp.OK {
+		t.Fatalf("answer %+v, want the damaged run abandoned, as a cancel read from kata does", resp)
+	}
+	if run := h.kataRun(uid); string(run.Status) != "unknown" {
+		t.Fatalf("run %q, want it recorded lost", run.Status)
+	}
 }
