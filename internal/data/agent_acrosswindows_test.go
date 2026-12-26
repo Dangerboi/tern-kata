@@ -3,6 +3,8 @@ package data
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -38,6 +40,40 @@ func TestAnAgentInAnotherWindowKeepsItsEntryAndAnAgentGoneFromEveryWindowIsPrune
 	}
 	if got.Err != nil || !slices.Equal(kept, []string{"9007199254740993", "44", "7"}) {
 		t.Fatalf("kept %v (err %v), want the blocks of both windows and the parked one, not 31", kept, got.Err)
+	}
+}
+
+func TestAParkedAgentKeepsItsEntryPromptAndWorktree(t *testing.T) {
+	for name, listing := range map[string]string{
+		"parked in its session": `{"sessions":[{"id":1,"tabs":[{"id":5,"blocks":[{"id":7}]}],"parked":[{"id":%s,"exited":%s}]}],"detached":[]}`,
+		"detached":              `{"sessions":[{"id":1,"tabs":[{"id":5,"blocks":[{"id":7}]}]}],"detached":[{"id":%s,"exited":%s}]}`,
+	} {
+		for exit, exited := range map[string]bool{"null": false, "1": true} {
+			g, repo, path := madeWorktree(t)
+			file, err := g.agentsFile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := ReadAgents(file)
+			if err != nil || len(list) != 1 {
+				t.Fatalf("agents %+v, %v", list, err)
+			}
+			agent := list[0]
+			ternScript(g, map[string]func() ([]byte, error){"ls": ternOut(fmt.Sprintf(listing, agent.Block, exit))})
+			got := as[model.AgentsPruned](t, run(t, g, model.PruneAgents{Workspace: repo, PaneBlock: "7"}))
+			if got.Err != nil || len(got.Agents) != 1 || got.Agents[0].Block != agent.Block {
+				t.Fatalf("%s, exited %s: prune %+v, want the parked agent kept", name, exit, got)
+			}
+			for _, kept := range []string{agent.PromptFile, path} {
+				if _, err := os.Stat(kept); err != nil {
+					t.Errorf("%s, exited %s: %v", name, exit, err)
+				}
+			}
+			listed, _, err := g.blockListing(t.Context(), true)
+			if err != nil || !listed.live[agent.Block] || listed.exited[agent.Block] != exited {
+				t.Errorf("%s, exited %s: listed %+v, %v", name, exit, listed, err)
+			}
+		}
 	}
 }
 

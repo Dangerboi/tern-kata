@@ -84,8 +84,9 @@ func (e ternExit) is() bool { return len(e.raw) > 0 && string(e.raw) != "null" }
 
 func (e *ternExit) UnmarshalJSON(b []byte) error { e.raw = slices.Clone(b); return nil }
 
-// ternListing is what one window's `tern ls --json` shows: its sessions' blocks, and the ids of its parked panes, which no
-// session holds but whose programs run on.
+// ternListing is what one window's `tern ls --json` shows: its sessions' blocks, and the ids of its parked blocks, which no
+// tab holds but whose programs run on. Tern 1.0.2 and later list them under their session, older versions under the top-level
+// detached; on either, a parked block is as alive as one in a tab.
 type ternListing struct {
 	sessions []ternSession
 	parked   []string
@@ -109,25 +110,32 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing,
 	if err != nil {
 		return ternListing{}, err
 	}
+	type block struct {
+		ID     json.Number `json:"id"`
+		Exited ternExit    `json:"exited"`
+	}
 	var ls struct {
 		Sessions []struct {
 			Name string `json:"name"`
 			Tabs []struct {
-				Blocks []struct {
-					ID     json.Number `json:"id"`
-					Exited ternExit    `json:"exited"`
-				} `json:"blocks"`
+				Blocks []block `json:"blocks"`
 			} `json:"tabs"`
+			Parked []block `json:"parked"`
 		} `json:"sessions"`
-		Detached []struct {
-			ID     json.Number `json:"id"`
-			Exited ternExit    `json:"exited"`
-		} `json:"detached"`
+		Detached []block `json:"detached"`
 	}
 	if err := json.Unmarshal(out, &ls); err != nil {
 		return ternListing{}, fmt.Errorf("tern ls --json: %w", err)
 	}
 	listing := ternListing{sessions: make([]ternSession, 0, len(ls.Sessions))}
+	park := func(blocks []block) {
+		for _, b := range blocks {
+			listing.parked = append(listing.parked, b.ID.String())
+			if b.Exited.is() {
+				listing.exited = append(listing.exited, b.ID.String())
+			}
+		}
+	}
 	for _, s := range ls.Sessions {
 		session := ternSession{name: s.Name}
 		for _, t := range s.Tabs {
@@ -139,13 +147,9 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing,
 			}
 		}
 		listing.sessions = append(listing.sessions, session)
+		park(s.Parked)
 	}
-	for _, d := range ls.Detached {
-		listing.parked = append(listing.parked, d.ID.String())
-		if d.Exited.is() {
-			listing.exited = append(listing.exited, d.ID.String())
-		}
-	}
+	park(ls.Detached)
 	return listing, nil
 }
 
