@@ -81,8 +81,7 @@ local answered
 local function ask(self: Pull, cx: any, pane: number, host: Host, retry: boolean)
     local key = keyOf(host)
     self._asked[key] = self._env.now()
-    -- Copied by hand: Tern's lists have a protected metatable, which `table.clone` refuses.
-    local request: Request = { pane = pane, panes = table.move(host.panes, 1, #host.panes, 1, {}), heard = {}, closed = {}, retry = retry }
+    local request: Request = { pane = pane, panes = host.panes, heard = {}, closed = {}, retry = retry }
     self._out[key] = request
     self._env.send(cx, host.id, function(cx2: any, answer: any) answered(self, key, request, cx2, answer) end)
 end

@@ -50,7 +50,7 @@ end)
 
 test("Tern's host list is asked from as it comes, its lists under a protected metatable", function()
     local f, focus = setup()
-    local panes = setmetatable({ 20, 21 }, { __metatable = false })
+    local panes = setmetatable({ 20, 21 }, { __metatable = false }) :: any
     f.hosts = { { id = 2, kind = "remote", panes = panes } }
     focus(20)
     f.pull:drop(20)
