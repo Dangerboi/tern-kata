@@ -7,7 +7,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // broadcastAgent is an omp agent dana's Pane started on the Issue uid, with the block id and address the number gives.

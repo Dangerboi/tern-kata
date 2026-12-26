@@ -20,7 +20,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/resume"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
 	xterm "golang.org/x/term"
 )

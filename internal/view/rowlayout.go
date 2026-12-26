@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // The roles that tell the style sheet which optional columns of an Issue list row are not drawn, so their boxes take no room, and

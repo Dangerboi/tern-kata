@@ -3,8 +3,8 @@ package view
 import (
 	"strings"
 
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // propRow is one row of a property grid, keyed by the lower-cased key word ("Scheduled" is "scheduled"): the key word in muted sans, with no colon (the column is the separator), then the

@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 func jumpLink(uid, ref string, card ui.Hovercard) ui.Text {

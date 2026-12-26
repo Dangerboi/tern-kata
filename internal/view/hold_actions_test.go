@@ -7,7 +7,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 func TestIssueRowsAndBoardCardsHoldTheSameEntriesAsTheirMenu(t *testing.T) {

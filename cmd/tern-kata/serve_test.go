@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 	"golang.org/x/net/websocket"
 )
 

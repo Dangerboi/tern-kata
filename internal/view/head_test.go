@@ -3,7 +3,7 @@ package view
 import (
 	"testing"
 
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 func TestPageHeadIsAStrongTitleThenMutedFactsOnOneLine(t *testing.T) {

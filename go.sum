@@ -199,8 +199,8 @@ github.com/spf13/pathologize v1.1.0 h1:ByNoCEj7iPpZeZ2dUv52ky5TnfJv5IpNLilpaiAAW
 github.com/spf13/pathologize v1.1.0/go.mod h1:CwE+2y5kdp5EBv1kxhXujQo2SrY0s+rYAM02KluGFEs=
 github.com/spf13/pflag v1.1.0 h1:6W6MbVUrnMb8PEhjkqwsVLY7ryuzRfFHF4mQd7L94ag=
 github.com/spf13/pflag v1.1.0/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
-github.com/stencil-hq/tern-sdk/go/tern v0.2.1-0.20261128214341-f327341f4da2 h1:joPOw3J1A4SM+/0yQ1wpgfZ3xHdOsQKvarq0PcWNP8E=
-github.com/stencil-hq/tern-sdk/go/tern v0.2.1-0.20261128214341-f327341f4da2/go.mod h1:A/gAtHLX+wy4UO7jMTOvmo6HrviXmCoYav0P9q+tFro=
+github.com/stencil-hq/tern/sdk/go/tern v1.0.4 h1:KYP0G2g9qUWoUlH5HWFhXCJMlYoR91EmCGGEFZLjzHA=
+github.com/stencil-hq/tern/sdk/go/tern v1.0.4/go.mod h1:g8ljfjWmU+cdkEkrk1VVlu9GNdMLarus8n2SwkY5PtQ=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UVUgZn+9EI=
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=

@@ -2,7 +2,7 @@ package view
 
 import (
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // columnTone is the colour of a Board column: Open is muted, In progress pending, Needs attention a warning and Done success.
