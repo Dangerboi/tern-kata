@@ -971,9 +971,14 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + reasonText(cronjob.RunFailed, j.Outcome.Summary) + pausedSentence(paused)},
 			Intent{Kind: IntentNotify, Text: failedNotice(j, paused)})
 	case cronjob.RunUnknown:
+		// The same answer `worker status` will give once this report is sent and the run settled.
+		reported := *j
+		reported.Phase = PhaseSettled
+		life := w.life(&reported)
+		advice := holdAdvice(j.RunUID, life.mayResume(&reported), life.mayAbandon(&reported) == "")
 		intents = append(intents,
-			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + resumeOrAbandon(j.RunUID)},
-			Intent{Kind: IntentNotify, Text: heldNotice(j)})
+			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + advice},
+			Intent{Kind: IntentNotify, Text: heldNotice(j, advice)})
 	case cronjob.RunCancelled:
 		text := "The run was abandoned: " + j.Outcome.Summary
 		if code, _ := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
@@ -1050,8 +1055,8 @@ func quietSuccess(j *Journal) bool {
 }
 
 // heldNotice is the inbox request for a held run, saved in its intent so a retry sends the same words.
-func heldNotice(j *Journal) string {
-	return truncate(fmt.Sprintf("Run %s of %q on %s is held: %s %s", j.RunUID, j.JobName, j.Issue.Ref, j.Outcome.holdLine(), resumeOrAbandon(j.RunUID)), maxNotifyBytes)
+func heldNotice(j *Journal, advice string) string {
+	return truncate(fmt.Sprintf("Run %s of %q on %s is held: %s %s", j.RunUID, j.JobName, j.Issue.Ref, j.Outcome.holdLine(), advice), maxNotifyBytes)
 }
 
 // reviewNotice is the Attention request for a succeeded run that left its Issue open, saved in its intent so a retry sends

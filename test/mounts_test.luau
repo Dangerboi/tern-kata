@@ -621,6 +621,25 @@ test("a state keyed by a host id outranks an id-less push of a lower pane on the
     eq(f.live.worker.name, "fresh")
 end)
 
+test("a state with no host id never hides what a later push of its machine brought", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:focus("/a", 1, false, 10)
+    push(c, hostSnap(nil, "pulled"), "r1", 1, false, 10)
+    eq(f.live.worker.name, "pulled")
+    push(c, hostSnap(nil, "pushed"), "r3", 3, false, 10)
+    eq(f.live.worker.name, "pushed")
+    -- another machine's push changes nothing here
+    push(c, hostSnap(nil, "other"), "r7", 7, false, 30)
+    eq(f.live.worker.name, "pushed")
+    push(c, hostSnap("H", "identified"), "rh", 4, false, 10)
+    eq(f.live.worker.name, "identified")
+    push(c, hostSnap(nil, "late"), "rl", 1, false, 10)
+    eq(f.live.worker.name, "identified")
+end)
+
 local function ids(...: number): mounts.HostIds
     local out: mounts.HostIds = {}
     for _, id in { ... } do out[id] = true end

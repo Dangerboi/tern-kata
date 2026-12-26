@@ -44,7 +44,7 @@ export type Push = {
     hold: (self: Push) -> (),
     release: (self: Push) -> (),
     drop: (self: Push, pane: number) -> (),
-    current: (self: Push) -> string?,
+    ask: (self: Push, answer: (url: string?) -> ()) -> (),
     _env: Env,
     _parts: { [string]: any },
     _known: boolean,
@@ -58,6 +58,8 @@ export type Push = {
     -- that comes back within GLANCE_MS is not sent the same state again), and dropped when the pane exits.
     _sentAt: { [number]: number },
     _logged: string?,
+    -- The asks that came while the state was held.
+    _waiting: { (url: string?) -> () },
 }
 
 local Push = {}
@@ -65,7 +67,7 @@ Push.__index = Push
 
 function M.new(env: Env): Push
     local self: Push = setmetatable({
-        _env = env, _parts = {}, _known = false, _held = false, _text = "", _url = "", _events = { kept = {}, order = {} }, _titles = { kept = {}, order = {} }, _sentAt = {}, _logged = nil,
+        _env = env, _parts = {}, _known = false, _held = false, _text = "", _url = "", _events = { kept = {}, order = {} }, _titles = { kept = {}, order = {} }, _sentAt = {}, _logged = nil, _waiting = {},
     }, Push) :: any
     return self
 end
@@ -110,11 +112,18 @@ end
 function Push.release(self: Push)
     self._held = false
     commit(self)
+    local waiting = self._waiting
+    self._waiting = {}
+    for _, answer in waiting do answer(self._url) end
 end
 
--- The url of the state as it stands, for a window that asks for it; nil while no state is known or it is held.
-function Push.current(self: Push): string?
-    return if self._known and not self._held then self._url else nil
+-- A window asks for the state: `answer` gets its url as it stands, at `release` while it is held; nil while no state is known.
+function Push.ask(self: Push, answer: (url: string?) -> ())
+    if self._held then
+        table.insert(self._waiting, answer)
+    else
+        answer(if self._known then self._url else nil)
+    end
 end
 
 -- Sets one section of the state (nil takes it away) and sends the state if that changed it. The first call, even of a nil, makes

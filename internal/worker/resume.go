@@ -176,6 +176,17 @@ func resumeOrAbandon(uid string) string {
 	return "Resume it with `tern-kata worker resume " + uid + "` or abandon it with `tern-kata worker abandon " + uid + "`."
 }
 
+// holdAdvice is what to do about a held run: resumeRefusal is why it cannot be resumed, empty when it can.
+func holdAdvice(uid, resumeRefusal string, abandonable bool) string {
+	switch {
+	case resumeRefusal == "":
+		return resumeOrAbandon(uid)
+	case abandonable:
+		return fmt.Sprintf("It cannot be resumed: %s. Abandon it with `tern-kata worker abandon %s`.", resumeRefusal, uid)
+	}
+	return fmt.Sprintf("It cannot be resumed or abandoned yet: %s.", resumeRefusal)
+}
+
 func transition(j *Journal) RunTransition {
 	t := RunTransition{RunUID: j.RunUID, Project: j.ProjectName, Job: j.JobName, State: j.stateName()}
 	if j.Issue != nil {

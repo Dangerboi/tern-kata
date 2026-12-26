@@ -641,14 +641,8 @@ local function hostIds(hosts: { ManagedHost }): mounts.HostIds
     return out
 end
 
--- Drops what the controller holds of panes Tern's host list no longer has the host of (see Controller.reconcile).
-local function reconcileHosts(cx: WindowCx)
-    local hosts = listHosts(cx)
-    if hosts ~= nil then controller:reconcile(hostIds(hosts)) end
-end
-
--- A pane of another host that has pushed nothing here asks its host for the state once (statepull.luau); the answer is queued as
--- a push of that pane, so it is read by the same rules.
+-- A focused pane of another host asks its host for the state (statepull.luau); the answer is queued as a push of a pane of that
+-- host, so it is read by the same rules.
 local statePull = statepull.new({
     now = tern.now,
     hosts = listHosts :: any,
@@ -842,7 +836,8 @@ tern.on("pane_closed", function(ev, cx)
     waitSince[ev.pane] = nil
     controller:forget(ev.pane)
     statePull:drop(ev.pane)
-    reconcileHosts(cx)
+    -- The closed pane may have been the one that named the focused pane's host, and no focus event need follow.
+    syncFocus(cx)
     watchWaiting(cx, ev.pane)
     controller:refresh()
 end)

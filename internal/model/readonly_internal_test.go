@@ -22,7 +22,7 @@ var cardSubmits = []Action{
 	AgentCardForgetConfirm, AgentMessageSend, AgentMessageReplace, AgentQuickReplyOne, AgentQuickReplyTwo, AgentQuickReplyThree, CloseSave,
 	CloseQuick, DatesSubmit, DeleteSubmit, FieldSubmit, JobSave, JobOverwrite, BackfillCreate, BackfillLatest, MoveProjectSend,
 	MoveProjectSingle, ProjectSubmit, RecurrenceSave, RecurrenceStopConfirm, TokenSubmit, RevokeConfirm, SaveDraftAction, SendReplyAnyway,
-	CreateAnyway, OverwriteDraft,
+	CreateAnyway, OverwriteDraft, FederationNameSave, FederationAdoptConfirm, RunFederationEnroll, RunFederationLeave,
 }
 
 // readingActions write nothing to kata: they read, move about, or change files and processes of this machine.
@@ -49,9 +49,9 @@ var readingActions = []Action{
 	OpenRunSessionAction, ResumeRunAction, RunInspectorBack, ShowWorkflowsPage, OpenWorkflow, ToggleArchivedWorkflows, ShowAttentionPage,
 	OpenAttentionRequest, ReloadAttention, ShowCredentialsPage, RefreshCredentials, LetteredBack, ShowFederationPage, ShowDaemonsPage,
 	ShowConfigPage, OpenConfigFile, EditAgentConfig, ConfirmSwitchDocbankAction, KeepDocbankAction, SwitchDaemonAction, RefreshFederation,
-	OpenFederationDetail, ToggleFederationArchive, ToggleFederationLocal, RunFederationLeave, CancelFederationLeave, FederationLeaveDismiss,
-	StartFederationBrowse, FederationChoose, FederationChoiceBack, FederationBrowseBack, RunFederationEnroll, FederationPreviewBack,
-	FederationAdoptConfirm, FederationAdoptCancel, NameFederationEnroll, FederationNameSave, FederationNameCancel, RevealFederationJoin,
+	OpenFederationDetail, ToggleFederationArchive, ToggleFederationLocal, CancelFederationLeave, FederationLeaveDismiss,
+	StartFederationBrowse, FederationChoose, FederationChoiceBack, FederationBrowseBack, FederationPreviewBack,
+	FederationAdoptCancel, NameFederationEnroll, FederationNameCancel, RevealFederationJoin,
 	FederationRecoveryBack, MoveProjectChoose, MoveProjectBack, MoveProjectClose, ProjectCancel, OpenPicker, ShowMenu, OpenProjects, OpenInbox,
 	ClosePicker, PickCollection, RecurrenceCancel, RecurrenceStop, RecurrenceStopKeep, TurnOnEmbeddingsDecline, EmbeddingsCardClose,
 	RestartDaemonDecline, TokenCancel, RevokeCancel, DeclineNoticeRestartAction, SaveViewForm, CancelViewForm, EditViewAction, AskDeleteView,
@@ -144,7 +144,7 @@ func TestTheMenuRowsAndTheDaemonNoticeAreRefusedOnAReadOnlyConnection(t *testing
 	}
 }
 
-func TestTheCapabilityAnswerSetsReadOnlyAndAFailedReadLeavesThePaneWritable(t *testing.T) {
+func TestTheCapabilityAnswerSetsReadOnlyAndAFailedReadKeepsIt(t *testing.T) {
 	m := Model{}
 	ask := askAccount(&m).(LoadAuthCapabilities)
 	m = accountCapabilities(m, AuthCapabilitiesLoaded{Request: ask.Request, Account: true, ReadOnly: true})
@@ -152,8 +152,8 @@ func TestTheCapabilityAnswerSetsReadOnlyAndAFailedReadLeavesThePaneWritable(t *t
 		t.Fatal("a read-only answer was not taken")
 	}
 	ask = askAccount(&m).(LoadAuthCapabilities)
-	if m = accountCapabilities(m, AuthCapabilitiesLoaded{Request: ask.Request, Account: true, ReadOnly: true, Err: ErrDisconnected}); m.ReadOnly {
-		t.Error("a failed read left the Pane read-only")
+	if m = accountCapabilities(m, AuthCapabilitiesLoaded{Request: ask.Request, Account: true, Err: ErrDisconnected}); !m.ReadOnly {
+		t.Error("a failed read turned the writes back on")
 	}
 }
 
@@ -161,5 +161,93 @@ func TestAReadOnlyPaneAsksForNoReconcile(t *testing.T) {
 	m := Model{ReadOnly: true, PaneBlock: "9"}
 	if _, cmds := daemonUIDRead(m, DaemonUIDRead{UID: "d"}); len(cmds) != 0 {
 		t.Errorf("cmds %#v", cmds)
+	}
+}
+
+func TestAReadOnlyPaneAsksAgainAtEachReconnect(t *testing.T) {
+	m := Model{}
+	ask := askAccount(&m).(LoadAuthCapabilities)
+	m = accountCapabilities(m, AuthCapabilitiesLoaded{Request: ask.Request, Account: true, ReadOnly: true})
+	if cmds := reaskAccount(&m); len(cmds) != 1 {
+		t.Fatalf("read-only: cmds %#v, want the account asked again", cmds)
+	} else {
+		ask = cmds[0].(LoadAuthCapabilities)
+	}
+	m = accountCapabilities(m, AuthCapabilitiesLoaded{Request: ask.Request, Account: true})
+	if m.ReadOnly || len(reaskAccount(&m)) != 0 {
+		t.Errorf("writable again: ReadOnly %v, or the account is still asked", m.ReadOnly)
+	}
+}
+
+func TestAReadOnlyDisconnectedPaneSaysItIsReadOnly(t *testing.T) {
+	m := Model{ReadOnly: true, Issues: []Issue{{UID: "a"}}}
+	m.Stale = true
+	if got, _, _, ok := movable(m, "a"); ok || got.Notice != ReadOnlyRefusal {
+		t.Errorf("move: %q", got.Notice)
+	}
+	if got, _ := sweepAgents(m); got.Notice != ReadOnlyRefusal {
+		t.Errorf("sweep: %q", got.Notice)
+	}
+	if got, _ := m.sendQuickCreate(QuickIssue{Title: "New"}); got.Toast == nil || got.Toast.Text != ReadOnlyRefusal {
+		t.Errorf("Quick-create: %+v", got.Toast)
+	}
+}
+
+func TestAnAutomaticWriteRefusedAsReadOnlySaysNothing(t *testing.T) {
+	if got, _ := agentAttentionWritten(Model{}, AgentAttentionWritten{UID: "u", Err: ErrReadOnly}); got.Notice != "" {
+		t.Errorf("request: %q", got.Notice)
+	}
+	if got := agentAddressCleared(Model{}, AgentAddressCleared{UID: "u", Block: "1", Err: ErrReadOnly}); got.Notice != "" {
+		t.Errorf("address: %q", got.Notice)
+	}
+}
+
+func TestTheSearchByMeaningCardAndConfigRefuseTheirWrites(t *testing.T) {
+	m := Model{ReadOnly: true}
+	if got, cmds := turnOnEmbeddings(m); got.Notice != ReadOnlyRefusal || got.EmbeddingsCard.Open || len(cmds) != 0 {
+		t.Errorf("Turn on: notice %q, cmds %#v", got.Notice, cmds)
+	}
+	asking := m
+	asking.EmbeddingsCard = EmbeddingsCardState{Open: true, Asking: true}
+	if got, cmds := embeddingsCardKey(asking, KeyMsg{Chord: "y"}); got.EmbeddingsCard.Err == nil || got.EmbeddingsCard.Err.Error() != ReadOnlyRefusal || len(cmds) != 0 {
+		t.Errorf("y: card %+v, cmds %#v", got.EmbeddingsCard, cmds)
+	}
+	config := m
+	config.Page = PageConfig
+	config.ConfigPage.Files = []ConfigFile{{Key: ConfigEmbeddings, Actions: []ConfigAction{ConfigRestart}}}
+	if got, cmds := configClicked(config, ConfigActMsg{Key: ConfigEmbeddings, Action: ConfigRestart}); got.Notice != ReadOnlyRefusal || got.EmbeddingsCard.Open || len(cmds) != 0 {
+		t.Errorf("Restart: notice %q, cmds %#v", got.Notice, cmds)
+	}
+}
+
+func TestACommentOnASelectionAndAPendingActAreRefused(t *testing.T) {
+	m := Model{ReadOnly: true, InPlaceBody: true}
+	if got, _ := selectionComment(m, SelectionComment{UID: "a", Quote: "q", Note: "n"}); got.Toast == nil || got.Toast.Text != ReadOnlyRefusal || len(got.Drafts) != 0 {
+		t.Errorf("selection: toast %+v", got.Toast)
+	}
+	pending := m
+	pending.then = &pendingAct{ref: "work/a", action: CloseIssueAction}
+	got, _ := pending.runPendingAct(IssueOpened{Ref: "work/a", Selected: &IssueDetailData{Issue: &Issue{UID: "a"}}}, nil)
+	if got.CloseForm.Open || got.Toast == nil || got.Toast.Text != ReadOnlyRefusal {
+		t.Errorf("pending close: toast %+v, card open %v", got.Toast, got.CloseForm.Open)
+	}
+}
+
+// What is held for the daemon is not asked for again while the connection refuses writes.
+func TestAReadOnlyPaneRetriesNothingAndReconcilesOnNoLoad(t *testing.T) {
+	m := Model{ReadOnly: true, PaneBlock: "9", Daemon: Daemon{Kind: DaemonLocal, UID: "d"}}
+	ask := askVersions(&m, 0).(CheckVersions)
+	_, cmds := versionsChecked(m, VersionsChecked{Request: ask.Request})
+	for _, cmd := range cmds {
+		if _, ok := cmd.(ReconcileAgents); ok {
+			t.Errorf("a version check asked for %#v", cmd)
+		}
+	}
+	loaded := Model{ReadOnly: true, PaneBlock: "9", agentsPruned: true}
+	_, cmds = loaded.withDaemon(Daemon{UID: "d"})
+	for _, cmd := range cmds {
+		if _, ok := cmd.(ReconcileAgents); ok {
+			t.Errorf("a load asked for %#v", cmd)
+		}
 	}
 }

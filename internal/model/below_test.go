@@ -179,3 +179,126 @@ func TestOnlyTheIssuesPageWithoutMeaningSearchAsksForDescendants(t *testing.T) {
 		t.Error("the Board, a search by meaning and `views show` must not ask for descendants")
 	}
 }
+
+func TestMembersAndIssuesBelowShareOneOrderUnderTheirParent(t *testing.T) {
+	// The list holds member before the Issue below, which is the newer of the two.
+	snapshot := Snapshot{
+		Issues: []Issue{belowIssue("epic", 1, 0, "open"), belowIssue("member", 1, 2, "open")}, Below: []Issue{belowIssue("newer", 1, 1, "open")},
+		Links: []Link{parentLink("member", "epic"), parentLink("newer", "epic")},
+	}
+	m := nestingModel(t, "all-open", Filters{}, snapshot)
+	if got := drawn(m); !slices.Equal(got, []string{"epic", "-newer", "-member"}) {
+		t.Errorf("temporal rows %v", got)
+	}
+	// The older of the two blocks the newer: topological order puts it first.
+	snapshot.Links = append(snapshot.Links, Link{Type: "blocks", FromIssueUID: "member", ToIssueUID: "newer"})
+	m = nestingModel(t, "all-open", Filters{}, snapshot)
+	m.GraphOrder = GraphTopological
+	if got := drawn(m); !slices.Equal(got, []string{"epic", "-member", "-newer"}) {
+		t.Errorf("topological rows %v", got)
+	}
+}
+
+func TestAProjectIsNamedOnlyWhereItDiffersFromTheParents(t *testing.T) {
+	m := nestingModel(t, "all-open", Filters{}, Snapshot{
+		Issues: []Issue{belowIssue("epic", 1, 0, "open")},
+		Below:  []Issue{belowIssue("kid", 2, 1, "open"), belowIssue("grand", 2, 2, "open"), belowIssue("back", 1, 3, "open")},
+		Links:  []Link{parentLink("kid", "epic"), parentLink("grand", "kid"), parentLink("back", "grand")},
+	})
+	if got := drawn(m); !slices.Equal(got, []string{"epic", "-lib#kid", "--grand", "---app#back"}) {
+		t.Errorf("rows %v", got)
+	}
+}
+
+func TestAHiddenClosedChildIsCountedAndLeavesNothingToUnfold(t *testing.T) {
+	link := parentLink("shut", "epic")
+	link.FromStatus = "closed"
+	m := nestingModel(t, "all-open", Filters{}, Snapshot{
+		Issues: []Issue{belowIssue("epic", 1, 0, "open")}, Below: []Issue{belowIssue("shut", 1, 1, "closed")}, Links: []Link{link},
+	})
+	rows := m.VisibleRows()
+	if len(rows) != 1 || rows[0].HasChildren || rows[0].OpenKids != 0 || rows[0].TotalKids != 1 {
+		t.Errorf("rows %+v", rows)
+	}
+}
+
+// kata's words filter picks the Collection's Issues only: what hangs under a match nests whatever its title says.
+func TestAWordsSearchNestsChildrenThatDoNotMatch(t *testing.T) {
+	m := nestingModel(t, "all-open", Filters{Search: "epic"}, Snapshot{})
+	if q := m.SnapshotQuery(); q.Text == nil || *q.Text != "epic" || !q.IncludeDescendants {
+		t.Fatalf("query %+v", q)
+	}
+	kid := belowIssue("kid", 1, 1, "open")
+	kid.Title = "Unrelated"
+	got := drawn(m.applyCollection(Snapshot{Issues: []Issue{belowIssue("epic", 1, 0, "open")}, Below: []Issue{kid}, Links: []Link{parentLink("kid", "epic")}}))
+	if !slices.Equal(got, []string{"epic", "-kid"}) {
+		t.Errorf("rows %v", got)
+	}
+}
+
+func TestAnActionOnARowBelowUsesItsOwnProject(t *testing.T) {
+	m := updateHierarchy(nestingModel(t, "all-open", Filters{}, openTree()), ToggleAllExpansion)
+	m, _ = Update(m, SelectMsg{UID: "other"})
+	m, _ = Update(m, KeyMsg{Chord: "x"})
+	_, cmds := Update(m, KeyMsg{Chord: "ctrl+d"})
+	i := slices.IndexFunc(cmds, func(c Cmd) bool { _, ok := c.(CloseIssueCmd); return ok })
+	if i < 0 {
+		t.Fatalf("no close in %#v", cmds)
+	}
+	if close := cmds[i].(CloseIssueCmd); close.UID != "other" || close.ProjectID != 2 {
+		t.Errorf("closes %q of Project %d", close.UID, close.ProjectID)
+	}
+}
+
+func TestAVersionLearnedAfterTheFirstReadAsksForDescendants(t *testing.T) {
+	read := func(cmds []Cmd) ReadSnapshot {
+		t.Helper()
+		for _, c := range cmds {
+			if r, ok := c.(ReadSnapshot); ok {
+				return r
+			}
+		}
+		t.Fatalf("no read in %#v", cmds)
+		return ReadSnapshot{}
+	}
+	start := nestingModel(t, "all-open", Filters{}, Snapshot{})
+	start.Daemon.Version = ""
+	start, cmds := snapshotChanged(start)
+	first := read(cmds)
+	answer := SnapshotLoaded{Request: first.Request, Query: first.Query, ETag: "old"}
+
+	// Learned while no read is out: the next one asks, without the ETag of the other query.
+	m, _ := Update(start, answer)
+	m.Daemon.Version = "0.28.0"
+	_, cmds = snapshotChanged(m)
+	if next := read(cmds); !next.Query.IncludeDescendants || next.ETag != "" {
+		t.Errorf("next read %+v", next)
+	}
+	// Learned while the first read is in flight: its answer no longer fits, so the Pane reads again.
+	start.Daemon.Version = "0.28.0"
+	_, cmds = Update(start, answer)
+	if again := read(cmds); !again.Query.IncludeDescendants {
+		t.Errorf("reread %+v", again)
+	}
+}
+
+func TestTheWrapUpSweepLeavesAgentsOnRowsTheViewDoesNotList(t *testing.T) {
+	record := func(issue Issue, block string) Issue {
+		issue.Metadata = map[string]any{AgentRecordKey("other", block): AgentRecord{HostID: "other", Host: "laptop", Block: block, Name: "ana"}}
+		return issue
+	}
+	m := nestingModel(t, "all-open", Filters{}, Snapshot{
+		Issues: []Issue{record(belowIssue("epic", 1, 0, "open"), "1")},
+		Below:  []Issue{record(belowIssue("kid", 2, 1, "open"), "2")},
+		Links:  []Link{parentLink("kid", "epic")},
+	})
+	m.HostID, m.agentsPruned, m.Agents.Received = "here", true, true
+	m, _ = sweepAgents(m)
+	var swept []string
+	for _, target := range m.AgentMessage.Targets {
+		swept = append(swept, target.IssueUID)
+	}
+	if !slices.Equal(swept, []string{"epic"}) {
+		t.Errorf("swept agents on %v", swept)
+	}
+}

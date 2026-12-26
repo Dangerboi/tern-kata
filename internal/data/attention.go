@@ -72,6 +72,7 @@ func (c *Client) ClearAttention(ctx context.Context, cmd model.ClearAttention) (
 // readable slot), which is who the request reads as written by. An Issue that is closed, which kata refuses (it gives code
 // "validation" and the message "cannot notify on a closed issue", no code of its own), has nothing to raise: no error, no `from`.
 func (c *Client) RaiseAgentAttention(ctx context.Context, cmd model.RaiseAgentAttention) (from string, err error) {
+	defer func() { err = c.namingReadOnly(ctx, err) }()
 	body := &g.NotifyIssueBody{Actor: &cmd.Actor, To: &cmd.Address, Message: cmd.Message}
 	if cmd.Teammate != "" {
 		body.Teammate = &cmd.Teammate
@@ -112,7 +113,8 @@ func (c *Client) HandOffAgent(ctx context.Context, cmd model.HandOffAgent) error
 // ClearAgentAttention removes the request for cmd.Address on an Issue as `kata notify --clear` does, but only while it still
 // reads as cmd.From wrote it (whatever its teammate) with one of cmd.Messages, and guarded on the value read, so a request someone
 // else wrote since survives. A slot that is gone, someone else's, or rewritten between the read and the write counts as cleared.
-func (c *Client) ClearAgentAttention(ctx context.Context, cmd model.ClearAgentAttention) error {
+func (c *Client) ClearAgentAttention(ctx context.Context, cmd model.ClearAgentAttention) (err error) {
+	defer func() { err = c.namingReadOnly(ctx, err) }()
 	key := model.NotificationKey(cmd.Address)
 	// A slot that does not read as a request, or reads as someone else's, is not this Pane's to clear.
 	return c.clearSlotIf(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, key, func(raw string) bool {
@@ -215,7 +217,8 @@ func (c *Client) sendKeepingHeld(ctx context.Context, cmd model.SendAgentMessage
 
 // ClearAgentAddress removes whatever is left at an exited agent's Agent address on an Issue, whoever wrote it: nobody reads that
 // address again. The clear is guarded on the value read, so a write that lands in between stays.
-func (c *Client) ClearAgentAddress(ctx context.Context, cmd model.ClearAgentAddress) error {
+func (c *Client) ClearAgentAddress(ctx context.Context, cmd model.ClearAgentAddress) (err error) {
+	defer func() { err = c.namingReadOnly(ctx, err) }()
 	return c.clearSlotIf(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, model.NotificationKey(cmd.Address), func(string) bool { return true })
 }
 

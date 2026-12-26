@@ -75,11 +75,11 @@ func movable(m Model, uid string) (_ Model, at int, cmds []Cmd, ok bool) {
 	if at < 0 {
 		return m, 0, nil, false
 	}
+	if m.ReadOnly { // before Stale: a daemon run with --insecure-readonly refuses the event stream, so its Pane is always stale
+		return m.fail(ReadOnlyRefusal), 0, nil, false
+	}
 	if m.Stale {
 		return m.fail(Cannot("move", "", ErrDisconnected)), 0, nil, false
-	}
-	if m.ReadOnly {
-		return m.fail(ReadOnlyRefusal), 0, nil, false
 	}
 	return m, at, nil, true
 }

@@ -35,7 +35,7 @@ local function setup()
     return f, focus
 end
 
-test("a focused Pane of a remote host that pushed nothing asks it, and the answer is taken for that Pane", function()
+test("a focused Pane of a remote host asks it, and the answer is taken for that Pane", function()
     local f, focus = setup()
     focus(20)
     eq(#f.sent, 1)
@@ -53,16 +53,14 @@ test("the window machine's own Pane, a Pane no host lists, no Pane and an unread
     eq(#f.sent, 0)
 end)
 
-test("a host that pushed from any of its Panes is not asked; another host still is", function()
+test("a host that pushed before is still asked: its pushes may no longer reach the window", function()
     local f, focus = setup()
     f.pull:pushed(21)
     focus(20)
-    eq(#f.sent, 0)
-    focus(30)
     eq(#f.sent, 1)
 end)
 
-test("a pulled state does not count as a push: each later focus asks again, at most once every 5 s per host", function()
+test("each later focus asks again, at most once every 5 s per host", function()
     local f, focus = setup()
     focus(20)
     f.sent[1].done("cx", { url = "u" })
@@ -76,6 +74,25 @@ test("a pulled state does not count as a push: each later focus asks again, at m
     eq(#f.sent, 3)
 end)
 
+test("a failed call does not hold the next focus off", function()
+    local f, focus = setup()
+    focus(20)
+    f.sent[1].done(nil, nil)
+    focus(20)
+    eq(#f.sent, 2)
+end)
+
+test("another host in the slot of a removed one is asked at once, and never given the old answer", function()
+    local f, focus = setup()
+    f.hosts = { { id = 2, kind = "remote", address = "a", panes = { 20 } } }
+    focus(20)
+    f.hosts = { { id = 2, kind = "remote", address = "b", panes = { 20 } } }
+    f.sent[1].done("cx", { url = "old" })
+    eq(#f.accepted, 0)
+    focus(20)
+    eq(#f.sent, 2)
+end)
+
 test("an answer is dropped when a push of the host arrived while it was out, even from a Pane closed since", function()
     local f, focus = setup()
     focus(20)
@@ -83,7 +100,6 @@ test("an answer is dropped when a push of the host arrived while it was out, eve
     f.sent[1].done("cx", { url = "old" })
     eq(#f.accepted, 0)
     f.clock = statepull.SPACING_MS
-    f.pull:drop(21)
     focus(20)
     f.pull:pushed(21)
     f.pull:drop(21)
@@ -100,28 +116,29 @@ test("a push of another host while the ask is out leaves the answer to be taken"
     eq(f.accepted[1], "20:u")
 end)
 
-test("an answer for a Pane that closed is dropped, whether Tern's list has dropped it or not yet", function()
+test("when the asking Pane closed, the answer goes to another of the host's, whether Tern's list has dropped it or not yet", function()
     local f, focus = setup()
     focus(20)
     f.pull:drop(20)
     f.sent[1].done("cx", { url = "u" })
+    eq(f.accepted[1], "21:u")
     focus(30)
     f.hosts = { { id = 3, kind = "remote", panes = {} } }
     f.sent[2].done("cx", { url = "u" })
-    eq(#f.accepted, 0)
+    eq(#f.accepted, 1)
 end)
 
-test("a failed ask, an answer with no url and a host that is gone take nothing", function()
+test("an answer with no url and a host that is gone take nothing", function()
     local f, focus = setup()
-    for _, answer in { false, {}, { url = 3 } } :: { any } do
+    for _, answer in { {}, { url = 3 } } :: { any } do
         focus(20)
-        f.sent[#f.sent].done("cx", answer or nil)
+        f.sent[#f.sent].done("cx", answer)
         f.clock += statepull.SPACING_MS
     end
     focus(20)
     f.hosts = {}
     f.sent[#f.sent].done("cx", { url = "u" })
-    eq(#f.sent, 4)
+    eq(#f.sent, 3)
     eq(#f.accepted, 0)
 end)
 

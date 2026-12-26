@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
@@ -124,11 +125,58 @@ func TestARunThatSpentItsCapIsNotResumed(t *testing.T) {
 	uid, _ := h.killedAt("session", job)
 	restarted := h.start(worker.Hooks{})
 	h.admitting(restarted)
-	h.settled(uid)
+	run := h.settled(uid)
 	h.eventually("the refusal", func() bool {
 		resp := h.ask(worker.Request{Op: "resume", Run: uid})
 		return !resp.OK && strings.Contains(resp.Error, "spent $1.50 of its $1.00 cap; abandon it")
 	})
+	recipient := h.issueOf(run).Owner
+	if recipient == "" {
+		recipient = h.issueOf(run).Author
+	}
+	var request string
+	h.eventually("the held run's comment and request", func() bool {
+		var ok bool
+		_, request, ok = h.kata.InboxRequest(t, h.proj, run.IssueUID, recipient)
+		return ok && len(h.issueOf(run).Comments) == 1
+	})
+	for _, text := range []string{h.issueOf(run).Comments[0], request} {
+		if !strings.Contains(text, "cannot be resumed: it spent $1.50 of its $1.00 cap") || !strings.Contains(text, "worker abandon "+uid) || strings.Contains(text, "worker resume ") {
+			t.Errorf("a run that spent its cap tells the user %q", text)
+		}
+	}
+}
+
+func TestAStepThatFailedAndUsedUpTheCapIsNotRetried(t *testing.T) {
+	h := newHarness(t, "--stub-cost", "1.5", "--stub-exit", "1")
+	h.asOmp()
+	wf := h.kata.CreateWorkflow(t, h.proj, "spent", workertest.Step{Key: "review", Prompt: "Review.", Retries: 2})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "spent", Workflow: wf.UID, Checkout: "repo", MaxCost: 1})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runWorkflow(r, job))
+	if run.Status != "failed" || !strings.Contains(run.Summary, "the agent exited with status 1") || strings.Contains(run.Summary, "cost cap") || strings.Contains(run.Summary, "attempts") {
+		t.Fatalf("run is %q: %q, want the step's own failure after one attempt", run.Status, run.Summary)
+	}
+}
+
+func TestATimedOutAttemptKeepsTheCostInItsSessionFiles(t *testing.T) {
+	h := newHarness(t, "--stub-side-cost", "1.5", "--stub-hang")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "slow", Prompt: "Do it.", Checkout: "repo", Timeout: 600})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
+	h.eventually("the advisor's transcript", func() bool {
+		files, _ := filepath.Glob(filepath.Join(h.dirs.Runs(), uid, "session", "*", "__advisor.jsonl"))
+		return len(files) == 1 && h.isRunning(r, uid)
+	})
+	h.clock.Advance(601 * time.Second)
+	if run := h.settled(uid); run.Status != "failed" || !strings.Contains(run.Summary, "timed out") {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
+	}
+	if got := h.spentBy(uid); got != 1.5 {
+		t.Fatalf("spent %v, want the advisor's 1.5", got)
+	}
 }
 
 func TestACappedWorkflowStepIsNotRetriedAndCommandsThatDoNotDependOnItRun(t *testing.T) {

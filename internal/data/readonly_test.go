@@ -1,11 +1,13 @@
 package data
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,5 +153,74 @@ func TestAReadTokenADaemonMadeWithWriteAccessIsRevoked(t *testing.T) {
 	created := as[model.TokenCreated](t, run(t, gateway, model.CreateTokenCmd{Workspace: t.TempDir(), Actor: "viewer", ReadOnly: true, File: filepath.Join(t.TempDir(), "read.token")}))
 	if created.Err == nil || !revoked {
 		t.Fatalf("created %+v, revoked %v; want a failure and the token revoked", created, revoked)
+	}
+}
+
+func TestATeamDriveOnAReadOnlyConnectionClaimsNoChild(t *testing.T) {
+	h := newTeamHost(t, 2)
+	if started := h.startTeam(2); started.Err != nil {
+		t.Fatal(started.Err)
+	}
+	readOnlyTheInstanceAnswer(h.kata)
+
+	driven := h.drive(h.gateway)
+	if driven.Err != nil || len(driven.Failures) != 0 || len(driven.Started) != 0 {
+		t.Errorf("driven %+v, want nothing started and nothing failed", driven)
+	}
+	if team := h.team(); len(team.Children) != 0 {
+		t.Errorf("claimed %+v", team.Children)
+	}
+	if h.runCount() != 1 {
+		t.Errorf("ran %q, want the coordinator alone", h.runLines())
+	}
+}
+
+func TestARefusedRequestOfAReadOnlyConnectionIsNamedSo(t *testing.T) {
+	kata := startKata(t, "0.28.0")
+	gateway := newGateway(t, newLocator(kata.target()))
+	workspace, bound := project(t, gateway, "demo")
+	raise := model.RaiseAgentAttention{Workspace: workspace, ProjectID: bound.ID, UID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Actor: "dana", Address: "dana", Message: "which table?"}
+	writable := as[model.AgentAttentionWritten](t, run(t, gateway, raise))
+	if writable.Err == nil || errors.Is(writable.Err, model.ErrReadOnly) {
+		t.Fatalf("writable: %v, want kata's own refusal", writable.Err)
+	}
+	readOnlyTheInstanceAnswer(kata)
+	if got := as[model.AgentAttentionWritten](t, run(t, gateway, raise)); !errors.Is(got.Err, model.ErrReadOnly) {
+		t.Errorf("read-only: %v", got.Err)
+	}
+}
+
+// writesSeen makes the daemon read-only and counts what is sent to it that is not a read.
+func writesSeen(server *kataServer) *[]string {
+	readOnlyTheInstanceAnswer(server)
+	instance := *server.intercept.Load()
+	var sent []string
+	var mu sync.Mutex
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet {
+			mu.Lock()
+			sent = append(sent, r.Method+" "+r.URL.Path)
+			mu.Unlock()
+		}
+		return instance(w, r)
+	}
+	server.intercept.Store(&hook)
+	return &sent
+}
+
+func TestAReadOnlyConnectionPublishesNoAgentRecordAtPaneStartOrSwitch(t *testing.T) {
+	h := newTeamHost(t, 1)
+	seedAgent(t, h.dirs, model.AgentEntry{Block: "3", IssueUID: h.parent, IssueRef: "demo#parent", ProjectID: h.project.ID, PaneBlock: "7", Teammate: "omp", Actor: "dana", Address: "dana/omp-3"})
+	h.gateway.runTern = func(context.Context, []string) ([]byte, error) { return lsOf("3", "7"), nil }
+	sent := writesSeen(h.kata)
+
+	pruned := as[model.AgentsPruned](t, run(t, h.gateway, model.PruneAgents{Workspace: h.workspace, PaneBlock: "7"}))
+	if pruned.Err != nil || len(*sent) != 0 {
+		t.Errorf("Pane start: %v, sent %q", pruned.Err, *sent)
+	}
+	*sent = nil
+	reconciled := as[model.AgentsReconciled](t, run(t, h.gateway, model.ReconcileAgents{Workspace: h.workspace, PaneBlock: "7"}))
+	if reconciled.Err != nil || len(*sent) != 0 {
+		t.Errorf("switch: %v, sent %q", reconciled.Err, *sent)
 	}
 }

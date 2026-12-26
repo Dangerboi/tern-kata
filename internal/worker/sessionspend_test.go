@@ -1,9 +1,11 @@
 package worker
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,6 +83,27 @@ func TestNoRecordedCostIsUnreported(t *testing.T) {
 		if total, err := sessionSpend(d); total != nil || err != nil {
 			t.Fatalf("%s: spend %v, %v, want none", d, total, err)
 		}
+	}
+}
+
+func TestAnUnreadableSessionFileIsLoggedAndTheOthersStillCount(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("file modes do not keep this user from reading")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(sessionFolder(dir), "t_root")
+	writeTranscript(t, root+".jsonl", sessionHeader, turnLine(2))
+	writeTranscript(t, filepath.Join(root, "Scout.jsonl"), sessionHeader, turnLine(4))
+	if err := os.Chmod(filepath.Join(root, "Scout.jsonl"), 0); err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	w := &Worker{opt: Options{Log: func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }}}
+	if got := w.attemptCost(&Journal{RunUID: "run"}, dir, nil); got == nil || *got != 2 {
+		t.Errorf("cost %v, want the readable file's 2", got)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "may be too low") || !strings.Contains(logged[0], "Scout.jsonl") {
+		t.Errorf("logged %q", logged)
 	}
 }
 

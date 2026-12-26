@@ -19,15 +19,17 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - `max_cost` on a `worker.toml` profile or in a job's `options` caps what one run may spend; the lowest cap wins. A run stopped by its cap fails and is not retried.
+  - A `--max-cost` already in a profile's `args` counts as its cap.
 
 #### Daemons and Federation
 
 - On a read-only kata connection the Pane shows **Read-only**, refuses writes up front, makes no automatic writes and starts no agents.
   - The Token card can make read-only tokens, and the Credentials Page shows each token's access. Both need kata v0.28 or newer.
+  - A daemon run with `--insecure-readonly` gives no live updates.
 
 #### Tern window
 
-- A window attached to an idle remote host shows that host's worker and ready Issues when you focus one of its panes, without waiting for a folder change or a command there.
+- A window attached to a remote host asks that host for its state when you focus one of its panes, so its worker and ready Issues show, and are current, without waiting for a folder change or a command there.
 
 ### Changed
 

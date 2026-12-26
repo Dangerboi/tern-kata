@@ -32,12 +32,14 @@ func TestSnapshotReadHoldsDescendantsOnce(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
 		asks           bool
+		words          string
 		members, below []string
 	}{
-		{"not asked", false, []string{epic, done}, nil},
-		{"asked", true, []string{epic, done}, []string{away, deep}},
+		{"not asked", false, "", []string{epic, done}, nil},
+		{"asked", true, "", []string{epic, done}, []string{away, deep}},
+		{"asked with words", true, "epic", []string{epic}, []string{away, done, deep}},
 	} {
-		query := model.CollectionQuery(collection, model.Filters{})
+		query := model.CollectionQuery(collection, model.Filters{Search: tt.words})
 		query.IncludeDescendants = tt.asks
 		loaded := as[model.SnapshotLoaded](t, run(t, gateway, model.ReadSnapshot{Workspace: workspace, Query: query, Request: 1}))
 		uids := func(issues []model.Issue) map[string]bool {

@@ -63,6 +63,19 @@ func ReadVerifiedSenders(ctx context.Context, locate Locator, workspace string) 
 	return err == nil && VerifiedAuthKind(auth.Kind), err
 }
 
+// namingReadOnly is err as model.ErrReadOnly when the write failed on a read-only connection, so the Pane can say nothing of one of
+// its own writes that went out before it knew. kata answers a read token and --insecure-readonly differently, so the connection is
+// asked rather than the error read.
+func (c *Client) namingReadOnly(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if auth, asked := c.readInstanceAuth(ctx); asked == nil && readOnlyAuth(auth) {
+		return model.ErrReadOnly
+	}
+	return err
+}
+
 // readOnlyConnection asks the daemon of workspace whether the connection is read-only. A gateway with no daemon to locate has
 // none that is.
 func (g *Gateway) readOnlyConnection(ctx context.Context, workspace string) (readOnly bool, err error) {

@@ -14,6 +14,8 @@ func TestARunsCapIsTheLowestOfItsJobsAndProfilesAndNeedsProfilesThatCanEnforceIt
 	cfg := Config{Profiles: map[string]Profile{
 		"default": {}, "three": {MaxCost: 3}, "two": {MaxCost: 2},
 		"hc": {Kind: ProfileKindHC}, "other": {Command: "agent"},
+		"flag": {Args: []string{"--max-cost", "1"}}, "flag=": {Args: []string{"--max-cost=9", "--max-cost=4"}},
+		"unreadable": {Args: []string{"--max-cost", "lots"}}, "other flag": {Command: "agent", Args: []string{"--max-cost", "1"}},
 	}}
 	cases := []struct {
 		name     string
@@ -36,6 +38,15 @@ func TestARunsCapIsTheLowestOfItsJobsAndProfilesAndNeedsProfilesThatCanEnforceIt
 		{"a program that is not omp", 5.0, "", []string{"other"}, 0, `profile "other"`},
 		{"one step of several that cannot", nil, "", []string{"two", "other"}, 0, `profile "other"`},
 		{"no cap on a run that could not enforce one", nil, "reviewer", []string{"hc"}, 0, ""},
+		{"the flag in args under the job's", 100.0, "", []string{"flag"}, 1, ""},
+		{"the last flag=value under the job's", 100.0, "", []string{"flag="}, 4, ""},
+		{"the job's under the flag in args", 0.5, "", []string{"flag"}, 0.5, ""},
+		{"the flag in args alone", nil, "", []string{"flag"}, 1, ""},
+		{"an unreadable flag beside a job cap", 5.0, "", []string{"unreadable"}, 0, `profile "unreadable"`},
+		{"an unreadable flag alone is omp's to refuse", nil, "", []string{"unreadable"}, 0, ""},
+		{"another program's flag is no cap", nil, "", []string{"other flag"}, 0, ""},
+		{"a wake under a capped profile", nil, "reviewer", []string{"three"}, 0, ""},
+		{"a wake under a profile with the flag", nil, "reviewer", []string{"flag"}, 0, ""},
 	}
 	for _, c := range cases {
 		job := cronjob.Job{Definition: cronjob.Definition{Options: map[string]any{"max_cost": c.job}}}
@@ -60,6 +71,26 @@ func TestAProfilesMaxCostIsRefusedWhereItCannotBeEnforced(t *testing.T) {
 		_, err := load(t, base+c.body)
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: error %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestAnUnusableCapSetsAPromptJobAndAWorkflowJobAside(t *testing.T) {
+	cfg := Config{Profiles: map[string]Profile{"default": {}}}
+	wf := &Workflow{Name: "flow"}
+	wf.Version = 1
+	wf.Steps = []cronjob.WorkflowStep{{Key: "review", Kind: cronjob.StepPrompt, Prompt: "Review."}}
+	for name, action := range map[string]cronjob.Action{
+		"a prompt job":   {Kind: cronjob.ActionExecute, Prompt: "Do it."},
+		"a workflow job": {Kind: cronjob.ActionExecute, WorkflowUID: "flow"},
+	} {
+		job := cronjob.Job{Definition: cronjob.Definition{
+			Enabled: true, Trigger: cronjob.Trigger{Kind: cronjob.TriggerManual}, Action: action,
+			Issue: &cronjob.IssuePolicy{Kind: cronjob.IssuePerRun, Title: "t"}, Overlap: "allow", Catchup: "skip",
+			Options: map[string]any{"max_cost": "lots"},
+		}}
+		if why, _, _ := jobProblem(cfg, ProjectConfig{Name: "demo"}, job, wf, nil, nil); !strings.Contains(why, "options.max_cost") {
+			t.Errorf("%s: set aside for %q, want options.max_cost", name, why)
 		}
 	}
 }

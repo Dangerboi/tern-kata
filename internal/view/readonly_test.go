@@ -38,3 +38,25 @@ func markedReadOnly(nodes shown) bool {
 	}
 	return false
 }
+
+func TestTheBoardsMoveRowsAndTheAttachmentMenuAreDisabledOnAReadOnlyConnection(t *testing.T) {
+	m := apply(model.Model{},
+		model.Start{Workspace: "/repo"},
+		model.ResizeMsg{Cols: 160},
+		model.ProjectLoaded{Project: model.Project{UID: "p", Name: "work"}}, snap{model.SnapshotLoaded{Snapshot: model.Snapshot{Issues: []model.Issue{alpha}}}},
+		model.KeyMsg{Chord: "b"},
+	)
+	m.ReadOnly = true
+	moves := 0
+	for _, row := range menuOf(t, render(t, m), "main.columns.list.board.lane0.cards."+alpha.UID) {
+		if strings.HasPrefix(row.Label, "Move to ") {
+			moves++
+			if row.Disabled != model.ReadOnlyRefusal {
+				t.Errorf("row %q: disabled %q", row.Label, row.Disabled)
+			}
+		}
+	}
+	if moves == 0 {
+		t.Fatal("the card's menu has no Move to row")
+	}
+}

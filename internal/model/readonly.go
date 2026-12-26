@@ -3,8 +3,10 @@ package model
 import "errors"
 
 // A connection is read-only with a read-only API token, or to a daemon run with --insecure-readonly: kata refuses every write on
-// it, so the Pane refuses first. Actions in writingActions are refused by Binding.run and by the handlers of the Popup cards that
-// take them; what writes without an Action (a drag, Quick-create, a Menu row, the automatic writers) asks m.ReadOnly itself.
+// it, so the Pane refuses first. Actions in writingActions are refused where they are asked for: by Binding.run, and by the Agent
+// card and the Search by meaning card for their own keys. What writes without an Action (a drag, Quick-create, a Menu row, the
+// automatic writers) asks m.ReadOnly itself. The submit of any other Popup card is not refused here: only a refused Action opens
+// the card, and one opened before the daemon's answer arrived shows kata's refusal.
 
 // ErrReadOnly is why nothing that writes to kata can be done on a read-only connection.
 var ErrReadOnly = errors.New("this connection is read-only")

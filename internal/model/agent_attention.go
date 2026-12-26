@@ -2,6 +2,7 @@ package model
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -580,7 +581,9 @@ func agentAttentionWritten(m Model, msg AgentAttentionWritten) (Model, []Cmd) {
 	}
 	m, read := writeAnswered(m, msg.UID, true)
 	cmds = append(cmds, read...)
-	if msg.Err != nil && !repeated { // a retry that fails again says nothing more than the first failure did
+	// A retry that fails again says nothing more than the first failure did, and a write that went out before the Pane learned
+	// the connection is read-only says nothing.
+	if msg.Err != nil && !repeated && !errors.Is(msg.Err, ErrReadOnly) {
 		verb := "raise"
 		if msg.Clear {
 			verb = "clear"

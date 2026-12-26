@@ -332,14 +332,7 @@ func (s Status) String() string {
 		}
 		if r.Held {
 			fmt.Fprintf(&b, "    %s\n", r.Detail)
-			switch {
-			case r.Resumable:
-				b.WriteString("    " + resumeOrAbandon(r.UID) + "\n")
-			case r.Abandonable:
-				fmt.Fprintf(&b, "    It cannot be resumed: %s. Abandon it with `tern-kata worker abandon %s`.\n", r.ResumeRefusal, r.UID)
-			default:
-				fmt.Fprintf(&b, "    It cannot be resumed or abandoned yet: %s.\n", r.ResumeRefusal)
-			}
+			b.WriteString("    " + holdAdvice(r.UID, r.ResumeRefusal, r.Abandonable) + "\n")
 		}
 	}
 	if s.JournalError != "" {

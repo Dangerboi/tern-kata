@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -383,6 +384,36 @@ type writeChains struct {
 	// senders is, per Issue, the sender kata reported on the last raise it answered and the daemon connection that answer came from.
 	// It is set by the write's own goroutine, so it holds whether or not the loop ever stepped the answer.
 	senders map[string]writeSender
+	// words are, per Issue, what the Gateway said raises sent in place of their Message (a waiting tool approval). A clear is
+	// built without them when its raise has not answered yet, and it only takes a request whose words it names.
+	words map[string][]string
+}
+
+// withWords is messages with the words raises of uid sent in their place.
+func (c *writeChains) withWords(uid string, messages []string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	messages = slices.Clip(messages)
+	for _, w := range c.words[uid] {
+		if !slices.Contains(messages, w) {
+			messages = append(messages, w)
+		}
+	}
+	return messages
+}
+
+// await returns once uid's writes enqueued so far have returned, or ctx ends.
+func (c *writeChains) await(ctx context.Context, uid string) {
+	c.mu.Lock()
+	tail := c.tails[uid]
+	c.mu.Unlock()
+	if tail == nil {
+		return
+	}
+	select {
+	case <-tail:
+	case <-ctx.Done():
+	}
 }
 
 type writeSender struct {
@@ -406,7 +437,7 @@ func (c *writeChains) enqueue(ctx context.Context, uid string, write func() <-ch
 	done := make(chan struct{})
 	c.mu.Lock()
 	if c.tails == nil {
-		c.tails, c.senders = map[string]chan struct{}{}, map[string]writeSender{}
+		c.tails, c.senders, c.words = map[string]chan struct{}{}, map[string]writeSender{}, map[string][]string{}
 	}
 	prev := c.tails[uid]
 	c.tails[uid] = done
@@ -435,6 +466,10 @@ func (c *writeChains) enqueue(ctx context.Context, uid string, write func() <-ch
 		if w, ok := got.(model.AgentAttentionWritten); ok && w.Err == nil && !w.Clear && w.From != "" {
 			c.senders[uid] = writeSender{from: w.From, connection: w.Connection}
 		}
+		// A failed write may still have landed, so its words count too.
+		if w, ok := got.(model.AgentAttentionWritten); ok && !w.NotSent && w.Written != "" && !slices.Contains(c.words[uid], w.Written) {
+			c.words[uid] = append(c.words[uid], w.Written)
+		}
 		c.mu.Unlock()
 		close(done)
 		c.mu.Lock()
@@ -456,6 +491,10 @@ func (c *writeChains) start(ctx context.Context, uid string, cmd model.Cmd, run 
 	wctx := context.WithoutCancel(ctx)
 	c.enqueue(wctx, uid, func() <-chan model.Msg {
 		defer paneCommands.Done()
+		if clear, ok := cmd.(model.ClearAgentAttention); ok {
+			clear.Messages = c.withWords(uid, clear.Messages)
+			cmd = clear
+		}
 		answer := make(chan model.Msg, 1)
 		run(wctx, cmd, answer)
 		return answer
@@ -484,8 +523,9 @@ func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan
 			if clear, ok := cmd.(model.ClearAgentAttention); ok {
 				if from := chains.senderOf(uid, clear.Connection); from != "" {
 					clear.From = from
-					cmd = clear
 				}
+				clear.Messages = chains.withWords(uid, clear.Messages)
+				cmd = clear
 			}
 			answer := make(chan model.Msg, 1) // read by no one: the Pane is leaving
 			run(ctx, cmd, answer)
@@ -494,7 +534,12 @@ func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan
 	}
 	// The requests raised on another daemon cannot be cleared from here: they are kept for that daemon (agents.json).
 	if held := m.QuitHeldClears(); len(held.Clears) > 0 {
-		run(ctx, held, make(chan model.Msg, 1))
+		for i, clear := range held.Clears {
+			chains.await(ctx, clear.IssueUID)
+			held.Clears[i].Messages = chains.withWords(clear.IssueUID, clear.Messages)
+		}
+		// Kept even when the wait used up the deadline.
+		run(context.WithoutCancel(ctx), held, make(chan model.Msg, 1))
 	}
 	for _, done := range dones {
 		<-done

@@ -59,11 +59,11 @@ func quickRefused(m Model, text string) (Model, []Cmd) {
 }
 
 func (m Model) sendQuickCreate(req QuickIssue) (Model, []Cmd) {
-	if m.Stale {
-		return quickRefused(m, sentenceError(errDraftReadOnly).Error())
-	}
 	if m.ReadOnly {
 		return quickRefused(m, ReadOnlyRefusal)
+	}
+	if m.Stale {
+		return quickRefused(m, sentenceError(errDraftReadOnly).Error())
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {

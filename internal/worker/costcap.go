@@ -2,14 +2,18 @@ package worker
 
 import (
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 )
 
-// A run's cost cap is `max_cost`, on the job (`options.max_cost`) or on a profile its agents run under; the lowest wins
-// and is frozen into the journal. Each attempt gets what is left as omp's --max-cost.
+// A run's cost cap is `max_cost`, on the job (`options.max_cost`) or on a profile its agents run under (its max_cost, or
+// the --max-cost its args give omp); the lowest wins and is frozen into the journal. Each attempt gets what is left as
+// omp's --max-cost.
 
 const (
 	// costCapExit is the status omp exits with when its cost gate stopped the run.
@@ -22,22 +26,30 @@ const (
 
 // runCap is the cap of a run of job whose agents run under the named profiles, 0 when it has none. why is what keeps the
 // run from being prepared: an unusable options.max_cost, or a cap that wake (the agent the job wakes) or a profile cannot
-// enforce.
+// enforce. A woken agent does not run under the profile's settings, so only the job's own cap concerns it.
 func runCap(cfg Config, job cronjob.Job, wake string, profiles []string) (maxCost float64, why string) {
-	maxCost, err := job.MaxCost()
+	jobCap, err := job.MaxCost()
 	if err != nil {
 		return 0, err.Error()
 	}
+	if wake != "" {
+		if jobCap > 0 {
+			return 0, "it has a cost cap (max_cost), which a woken agent cannot be held to"
+		}
+		return 0, ""
+	}
+	maxCost = jobCap
 	for _, name := range profiles {
-		if c := cfg.Profiles[name].MaxCost; c > 0 && (maxCost == 0 || c < maxCost) {
+		c, readable := cfg.Profiles[name].ownCap()
+		if !readable && jobCap > 0 {
+			return 0, fmt.Sprintf("it has a cost cap (max_cost), and the --max-cost in the args of profile %q is not an amount in dollars above 0", name)
+		}
+		if c > 0 && (maxCost == 0 || c < maxCost) {
 			maxCost = c
 		}
 	}
-	switch {
-	case maxCost == 0:
+	if maxCost == 0 {
 		return 0, ""
-	case wake != "":
-		return 0, "it has a cost cap (max_cost), which a woken agent cannot be held to"
 	}
 	for _, name := range profiles {
 		if p := cfg.Profiles[name]; !p.canCap() {
@@ -45,6 +57,33 @@ func runCap(cfg Config, job cronjob.Job, wake string, profiles []string) (maxCos
 		}
 	}
 	return maxCost, ""
+}
+
+// ownCap is the most the profile lets a run spend, 0 when it sets no limit: its max_cost, else the last --max-cost in
+// its args, which is the one omp takes. readable is false when that value is not an amount above 0.
+func (p Profile) ownCap() (maxCost float64, readable bool) {
+	if p.MaxCost > 0 || !p.canCap() {
+		return p.MaxCost, true
+	}
+	value, found := "", false
+	for i, a := range p.Args {
+		if v, ok := strings.CutPrefix(a, "--max-cost="); ok {
+			value, found = v, true
+		} else if a == "--max-cost" {
+			value, found = "", true
+			if i+1 < len(p.Args) {
+				value = p.Args[i+1]
+			}
+		}
+	}
+	if !found {
+		return 0, true
+	}
+	c, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil || !(c > 0) || math.IsInf(c, 0) {
+		return 0, false
+	}
+	return c, true
 }
 
 // canCap is whether a run of the profile takes --max-cost: a headless omp child.

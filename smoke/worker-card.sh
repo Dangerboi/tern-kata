@@ -293,8 +293,8 @@ for _ in 1 2 3 4 5 6; do
   poll_sleep 0.5
 done
 # An idle remote host fills on focus: no shell changes folder, finishes a command or sets a title here, and the window asks the host
-# for its state when its Pane takes focus, at most once every 5 s. A try made before the reloaded host half knew its state is
-# followed by the focus of a later one.
+# for its state when its Pane takes focus, at most once every 5 s. A try the host half did not answer in time is followed by the
+# focus of a later one.
 idle_remote_filled() { mount_reads idle && return; ctl tab 1; ctl tab 2; return 1; }
 wait_for -t 30 -i 6 idle_remote_filled
 ctl tab 1
