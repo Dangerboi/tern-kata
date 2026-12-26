@@ -65,6 +65,15 @@ func TestGatewayEmbeddingsStatusMapsEachProviderJobAndIndexingShape(t *testing.T
 				"job": map[string]any{"state": "restart", "downloaded": 0, "total": 0}},
 			model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanChange: true, CanRestart: true, RestartInProgress: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart}},
 		},
+		"restart for a Turn off": {
+			map[string]any{"provider": "built_in", "download_bytes": 0, "ollama_available": false, "can_change": false, "can_restart": true,
+				"job": map[string]any{"state": "restart", "downloaded": 0, "total": 0, "turning_off": true}},
+			model.EmbeddingsStatus{Provider: model.EmbeddingsBuiltIn, CanRestart: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart, TurningOff: true}},
+		},
+		"a spoke using its hub's search": {
+			map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": false, "can_turn_off": true},
+			model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanTurnOff: true},
+		},
 		"Ollama with indexing failed": {
 			map[string]any{"provider": "ollama", "download_bytes": 0, "ollama_available": true, "can_change": false,
 				"indexing": map[string]any{"done": 1, "total": 2, "failed": true}},

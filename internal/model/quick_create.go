@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -105,7 +106,7 @@ func quickCreated(m Model, msg IssueCreated) (Model, []Cmd) {
 }
 
 // quickLost is the toast of a create whose text has nowhere to wait (another card is open, or the Pane shows no Page, or the
-// catalog never loaded): it names the title and says the text was not kept.
+// catalog never loaded): it names the title and the failure and says the text was not kept.
 func quickLost(m Model, title string, failure error) (Model, []Cmd) {
 	m, wait := m.raiseToast(Toast{Text: "Could not create " + strconv.Quote(title) + ": " + failure.Error() + " Its text was not kept."})
 	return m, []Cmd{wait}
@@ -127,13 +128,21 @@ func quickParkedFailed(m Model, err error) (Model, []Cmd) {
 func quickFailed(m Model, cmd CreateIssueCmd, err error) (Model, []Cmd) {
 	failure := sentenceError(err)
 	if m.Create.Open || !slices.Contains(pageModes, m.CurrentMode()) {
+		// With no card to list them, the toast itself names what kata matched.
+		if refusal, ok := errors.AsType[DuplicateIssue](err); ok {
+			failure = m.namingMatches(failure, cmd.ProjectID, refusal.Issues)
+		}
 		return quickLost(m, cmd.Title, failure)
 	}
 	card := CreateState{Open: true, Field: CreateFields[0].Name, Title: cmd.Title, Labels: strings.Join(cmd.Labels, ", "), Draft: Draft{DraftBase: DraftBase{ProjectID: cmd.ProjectID}, Editor: NewTextEditor(cmd.Body)}}
 	if cmd.Priority != nil {
 		card.Priority = strconv.FormatInt(*cmd.Priority, 10)
 	}
-	card.Err = failure
+	if refusal, ok := errors.AsType[DuplicateIssue](err); ok {
+		m.refuseCreate(&card, refusal)
+	} else {
+		card.Err = failure
+	}
 	// The card sends the same request again, so kata sees the same key for the same text.
 	if again, rejected := createRequest(m, card); rejected == nil {
 		card.Keyed = Keyed{Key: cmd.Key, sent: again}
@@ -145,4 +154,23 @@ func quickFailed(m Model, cmd CreateIssueCmd, err error) (Model, []Cmd) {
 	}
 	m, wait := m.raiseToast(Toast{Text: text})
 	return m, []Cmd{wait, LoadFieldLabels{Workspace: m.Workspace, UID: CreateDraftUID, ProjectID: cmd.ProjectID}}
+}
+
+// toastMatches is how many matched Issues a duplicate refusal's toast names before it counts the rest.
+const toastMatches = 3
+
+// namingMatches is failure followed by the Issues of projectID that kata matched.
+func (m Model) namingMatches(failure error, projectID int64, issues []MatchedIssue) error {
+	if len(issues) == 0 {
+		return failure
+	}
+	project := m.projectName(projectID)
+	names := make([]string, 0, toastMatches+1)
+	for _, issue := range issues[:min(len(issues), toastMatches)] {
+		names = append(names, m.RefName(project, issue.ShortID)+" ("+issue.Status+") "+strconv.Quote(issue.Title))
+	}
+	if more := len(issues) - toastMatches; more > 0 {
+		names = append(names, "and "+strconv.Itoa(more)+" more")
+	}
+	return errors.New(failure.Error() + " Matches: " + strings.Join(names, "; ") + ".")
 }

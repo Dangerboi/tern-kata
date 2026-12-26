@@ -4,6 +4,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/stencil-hq/tern-sdk/go/tern"
 	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"strconv"
 	"strings"
 )
 
@@ -64,6 +65,14 @@ func createLayer(m model.Model) tern.Element {
 			children = append(children, toneText("completion", ui.ToneMuted, strings.Join(suggestions, ", ")))
 		}
 	}
+	duplicate, offered := m.CreateDuplicate()
+	if offered {
+		children = append(children, toneText("duplicate", ui.ToneError, duplicate.Message))
+		for i, issue := range duplicate.Issues {
+			line := m.CreateMatchRef(issue.ShortID) + " (" + issue.Status + ") " + issue.Title
+			children = append(children, toneText("match-"+strconv.Itoa(i), ui.ToneMuted, line))
+		}
+	}
 	if f.Err != nil {
 		children = append(children, toneText("error", ui.ToneError, f.Err.Error()))
 	}
@@ -77,7 +86,11 @@ func createLayer(m model.Model) tern.Element {
 	case f.DiscardConfirm:
 		children = append(children, toneText("question", ui.ToneWarning, "Discard what you wrote?"), discardButtons())
 	default:
-		children = append(children, formFoot(cardButton("save", model.ModeCreate, model.SaveDraftAction, title, true), exitButton("cancel", model.ModeCreate, model.CancelDraft, "Cancel")))
+		var others []ui.Button
+		if offered {
+			others = append(others, cardButton("force", model.ModeCreate, model.CreateAnyway, "Create anyway", false))
+		}
+		children = append(children, formFoot(cardButton("save", model.ModeCreate, model.SaveDraftAction, title, true), exitButton("cancel", model.ModeCreate, model.CancelDraft, "Cancel"), others...))
 	}
 	overlay := ui.Overlay{Common: ui.Common{Key: layerKey(model.CardCreate)}, Modal: true, Size: ui.SizeLG, Head: ui.T(title), Icon: ui.IconPlus}
 	if ref := m.CreateParentRef(); ref != "" {

@@ -95,6 +95,19 @@ test("the answer becomes the bindings and the ready lists", function()
     eq(pushed.ready.alpha.onDaemon, true)
 end)
 
+test("the agents section also maps each agent's block to its prompt file", function()
+    local f = fake()
+    f.panes = { { cwd = "/a" } }
+    ask(f)
+    f.q.on_answer(result(0, json.encode(({
+        Folders = {}, Projects = {},
+        Agents = { { PromptFile = "C:\\state\\agent-prompts\\prompt-4-abc.md", IssueRef = "alpha#a1", Block = "7" } },
+    }) :: any)))
+    local agents = f.pushed[1].agents :: { [string]: string }
+    eq(agents["block:7"], "agent-prompts/prompt-4-abc.md")
+    eq(agents["agent-prompts/prompt-4-abc.md"], "alpha#a1")
+end)
+
 test("the agents map each prompt file to its Issue ref; an entry with no prompt file is left out", function()
     local f = fake()
     f.panes = { { cwd = "/a" } }

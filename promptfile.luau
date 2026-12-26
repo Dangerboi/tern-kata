@@ -33,12 +33,41 @@ function M.has(text: string?): boolean
     return (M.span(text)) ~= nil
 end
 
+-- The key in the `agents` section (snapshot.luau) of the agent in `block`.
+function M.blockKey(block: string): string
+    return "block:" .. block
+end
+
+-- The text that names the prompt file of the agent in `pane`: `command`, the agent block's command line as Tern lists it. Tern
+-- lists none (tern.json.null) for a program it started without a shell, as cmd.exe's arguments are; then it is the key that
+-- `agents`, the `agents` section of this machine's own host, holds for the block, or nil. A pane id of this machine is its
+-- block id, and another host's pane ids are tagged above any block id, so they match none.
+function M.command(command: any, pane: number, agents: { [string]: string }?): string?
+    if type(command) == "string" then return command end
+    if agents == nil then return nil end
+    return agents[M.blockKey(string.format("%.0f", pane))]
+end
+
 -- The block of the kata Pane that started the agent, which the file's name carries; nil for a split agent's name.
 function M.starter(text: string?): number?
     local s, e = M.span(text)
     if s == nil or e == nil or type(text) ~= "string" then return nil end
     local block = text:sub(s, e):match("prompt%-(%d+)%-[%w_%-]+%.md$")
     return block and tonumber(block) or nil
+end
+
+-- Whether the agent in `pane` can be a waiting row, so what it asks is worth reading (it opens a transcript): `command`, Tern's
+-- own command line, names a prompt file, or there is none and the pane is this machine's, whose host's push may still name it.
+-- Tern packs another machine's pane id with bit 52 set.
+function M.mayWait(pane: number, command: any): boolean
+    if type(command) == "string" then return M.has(command) end
+    return pane < 2 ^ 52
+end
+
+-- The agent in `pane` as the relay pass's tab placement reads it (placement.plan): the starter from `command`, Tern's own
+-- command line, alone. One listed with none has no marker there, though its block may be known by then (`command` above).
+function M.relayAgent(pane: number, command: any): { pane: number, marker: number? }
+    return { pane = pane, marker = M.starter(command) }
 end
 
 -- Whether `path` is a prompt file and nothing else.

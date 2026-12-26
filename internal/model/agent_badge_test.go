@@ -78,6 +78,15 @@ func TestKataPanesInTheRelayNeverMatch(t *testing.T) {
 	}
 }
 
+// Tern lists no command line for an agent it started without a shell: the relayed pane id is then its block on the session host.
+func TestARelayedAgentWithNoCommandIsKnownOnlyByItsOwnBlock(t *testing.T) {
+	m := model.Model{AgentMapping: []model.AgentEntry{entry("a", "7", 1)}}
+	m, _ = relayed(m, model.AgentState{Block: "7", State: "waiting_input"}, model.AgentState{Block: "9", State: "working"})
+	if agents := m.IssueAgents("a"); len(agents) != 1 || agents[0].Block != "7" || agents[0].State != "waiting_input" {
+		t.Errorf("agents %+v", agents)
+	}
+}
+
 func TestAnAgentOfAnUnknownPromptFileInTheRelayReReadsAgentsJSONOnce(t *testing.T) {
 	m := model.Model{AgentMapping: []model.AgentEntry{entry("a", "7", 1)}}
 	other := model.AgentState{Block: "9", State: "idle", Command: "omp @/state/agent-prompts/prompt-4-5.md"}

@@ -3,6 +3,7 @@
 -- Tests of the rule that names an agent's prompt file in a command line, outside Tern: `luau test/promptfile_test.luau`.
 
 local promptfile = require("../promptfile")
+local placement = require("../placement")
 local harness = require("./harness")
 
 local test = harness.test
@@ -46,6 +47,44 @@ test("key names a prompt file the same whatever its folder or slash", function()
     assert(promptfile.key("/s/agent-prompts/prompt-1.md.token") == nil)
     assert(promptfile.key("omp") == nil)
     assert(promptfile.key(nil) == nil)
+end)
+
+test("an agent's command line is what Tern lists, else the prompt file its block has on this host", function()
+    local agents = {[promptfile.blockKey("7")] = "agent-prompts/prompt-12-345.md"}
+    assert(promptfile.command("omp", 7, agents) == "omp")
+    local null = {} -- tern.json.null
+    local found = promptfile.command(null, 7, agents)
+    assert(found == "agent-prompts/prompt-12-345.md")
+    assert(promptfile.has(found) and promptfile.starter(found) == 12)
+    assert(promptfile.command(null, 8, agents) == nil)
+    assert(promptfile.command(null, 7, nil) == nil)
+    -- A pane of another host is tagged above every block id, so it is not this host's block 7.
+    assert(promptfile.command(null, 2 ^ 52 + 2 ^ 46 + 7, agents) == nil)
+end)
+
+test("what an agent asks is read only if it can be a row: its command names a prompt file, or none and the pane is this machine's", function()
+    local null = {} -- tern.json.null
+    assert(promptfile.mayWait(7, "omp @/state/agent-prompts/prompt-12-345.md"))
+    assert(not promptfile.mayWait(7, "omp"))
+    assert(promptfile.mayWait(7, null))
+    assert(not promptfile.mayWait(2 ^ 52 + 2 ^ 46 + 7, null))
+    assert(promptfile.mayWait(2 ^ 52 + 2 ^ 46 + 7, "omp @/state/agent-prompts/prompt-345.md"))
+end)
+
+test("a relay pass never moves the tab of an agent Tern lists with no command line", function()
+    local null = {} -- tern.json.null
+    local function plan(command: any)
+        return placement.plan({
+            tabs = {{id = 1, session = 1, position = 0}, {id = 2, session = 1, position = 1}, {id = 3, session = 1, position = 2}},
+            panes = {{pane = 12, tab = 1, kata = true}, {pane = 8, tab = 2, kata = false}, {pane = 7, tab = 3, kata = false}},
+            agents = {promptfile.relayAgent(7, command)},
+            hidden = {}, placed = {}, focused = nil,
+        })
+    end
+    local moved = plan("omp @/state/agent-prompts/prompt-12-345.md").moves
+    assert(#moved == 1 and moved[1].tab == 3 and moved[1].position == 1)
+    local kept = plan(null)
+    assert(#kept.moves == 0 and #kept.tried == 0)
 end)
 
 harness.finish()

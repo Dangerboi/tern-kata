@@ -970,3 +970,25 @@ func TestAnHCRunGetsItsInputsByEnvironmentNeverInItsArgvOrJournal(t *testing.T) 
 		t.Errorf("the journal holds the input value")
 	}
 }
+
+func TestAnHCAgentGetsAnOmpDaemonOfItsOwn(t *testing.T) {
+	t.Setenv("OMP_DAEMON_IDLE_GRACE_MS", "-1")
+	t.Setenv("OMP_DAEMON_TCP", "127.0.0.1:4567")
+	h := buildHarness(t) // not newHCHarness: t.Setenv rules out a parallel test
+	h.config += "[profiles.agent]\nkind = \"hc\"\nargv = [" + quote(h.stub) + "]\n"
+	h.dirs = workertest.WriteConfig(t, h.config)
+	hch := &hcHarness{harness: h, hc: newFakeHC()}
+	_, uid, addr := hch.launched(0)
+	term, err := hch.hc.Get(context.Background(), addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := hch.envOf(term)
+	ownDaemon(t, h, uid, env["OMP_DAEMON_DIR"])
+	if tcp, ok := env["OMP_DAEMON_TCP"]; tcp != " " {
+		t.Errorf("OMP_DAEMON_TCP = %q (set %t), want it blank, which omp's .env files do not fill", tcp, ok)
+	}
+	if grace, ok := env["OMP_DAEMON_IDLE_GRACE_MS"]; grace != " " {
+		t.Errorf("OMP_DAEMON_IDLE_GRACE_MS = %q (set %t), want it blank, which omp's .env files do not fill", grace, ok)
+	}
+}

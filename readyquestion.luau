@@ -85,13 +85,16 @@ local function read(decoded: any): (snapshot.Bindings?, { [string]: snapshot.Rea
             }
         end
     end
-    -- Each agent's prompt file, named by its key, to its Issue ref; an agent with no prompt file has no key and is left out.
+    -- Each agent's prompt file, named by its key, to its Issue ref, and its block to that key (promptfile.command); an agent with no
+    -- prompt file has no key and is left out.
     local agents: { [string]: string } = {}
     if type(decoded.Agents) == "table" then
         for _, row in decoded.Agents do
             if type(row) ~= "table" or type(row.IssueRef) ~= "string" or row.IssueRef == "" then continue end
             local key = promptfile.key(if type(row.PromptFile) == "string" then row.PromptFile else nil)
-            if key ~= nil then agents[key] = row.IssueRef end
+            if key == nil then continue end
+            agents[key] = row.IssueRef
+            if type(row.Block) == "string" and row.Block ~= "" then agents[promptfile.blockKey(row.Block)] = key end
         end
     end
     return { folders = folders, status = "ok" }, ready, if next(agents) ~= nil then agents else nil

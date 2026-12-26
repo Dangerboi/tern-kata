@@ -916,6 +916,21 @@ test("a push with no id never replaces the state of a host with one", function()
     eq(f.live.worker.name, "alpha")
 end)
 
+test("the own host's state is this machine's while a pane of another host is focused", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    local own = hostSnap("A", "alpha")
+    own.agents = { ["block:7"] = "agent-prompts/prompt-a.md" }
+    local other = hostSnap("B", "bravo")
+    other.agents = { ["block:7"] = "agent-prompts/prompt-b.md" }
+    push(c, own, "ra", 1, true)
+    push(c, other, "rb", 2, false)
+    c:focus("/b", 2, false)
+    local focused = c:read()
+    eq(focused.host, "B")
+    eq(c:own().agents, own.agents)
+end)
+
 test("a pane that is gone is forgotten", function()
     local f = fake()
     local c = mounts.new(f.api)

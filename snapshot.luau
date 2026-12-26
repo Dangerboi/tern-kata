@@ -59,7 +59,8 @@ export type Bindings = { folders: { [string]: FolderBinding }, status: string }
 export type ReadyIssue = { id: string, title: string, priority: number? }
 export type ReadyProject = { total: number, issues: { ReadyIssue }, onDaemon: boolean }
 -- `agents`: the kata agents of the session host, each prompt file's key (promptfile.key) to the ref of the Issue the agent works on
---   (`<Project>#<short id>`); the window joins it to its own agents by their command line (the Waiting on you section).
+--   (`<Project>#<short id>`); the window joins it to its own agents by their command line (the Waiting on you section). Each agent's
+--   block (promptfile.blockKey) also maps to its prompt file's key, for an agent Tern lists with no command line.
 --- `host`: the id of the host the snapshot is of (tern-kata's host id, ADR-0018), so a window that shows panes of several hosts keeps their
 --   states apart; absent from a host plugin before ids, whose state is then the window's only one.
 export type Snapshot = { host: string?, worker: Worker?, bindings: Bindings?, ready: { [string]: ReadyProject }?, agents: { [string]: string }? }
