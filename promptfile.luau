@@ -56,6 +56,12 @@ function M.starter(text: string?): number?
     return block and tonumber(block) or nil
 end
 
+-- The agent in `pane` as the relay pass's tab placement reads it (placement.plan): the starter from `command`, Tern's own
+-- command line, alone. One listed with none has no marker there, though its block may be known by then (`command` above).
+function M.relayAgent(pane: number, command: any): { pane: number, marker: number? }
+    return { pane = pane, marker = M.starter(command) }
+end
+
 -- Whether `path` is a prompt file and nothing else.
 function M.isPath(path: string): boolean
     local s, e = M.span(path)

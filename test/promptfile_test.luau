@@ -3,6 +3,7 @@
 -- Tests of the rule that names an agent's prompt file in a command line, outside Tern: `luau test/promptfile_test.luau`.
 
 local promptfile = require("../promptfile")
+local placement = require("../placement")
 local harness = require("./harness")
 
 local test = harness.test
@@ -58,7 +59,23 @@ test("an agent's command line is what Tern lists, else the prompt file its block
     assert(promptfile.command(null, 8, agents) == nil)
     assert(promptfile.command(null, 7, nil) == nil)
     -- A pane of another host is tagged above every block id, so it is not this host's block 7.
-    assert(promptfile.command(null, 4294967296 + 7, agents) == nil)
+    assert(promptfile.command(null, 2 ^ 52 + 2 ^ 46 + 7, agents) == nil)
+end)
+
+test("a relay pass never moves the tab of an agent Tern lists with no command line", function()
+    local null = {} -- tern.json.null
+    local function plan(command: any)
+        return placement.plan({
+            tabs = {{id = 1, session = 1, position = 0}, {id = 2, session = 1, position = 1}, {id = 3, session = 1, position = 2}},
+            panes = {{pane = 12, tab = 1, kata = true}, {pane = 8, tab = 2, kata = false}, {pane = 7, tab = 3, kata = false}},
+            agents = {promptfile.relayAgent(7, command)},
+            hidden = {}, placed = {}, focused = nil,
+        })
+    end
+    local moved = plan("omp @/state/agent-prompts/prompt-12-345.md").moves
+    assert(#moved == 1 and moved[1].tab == 3 and moved[1].position == 1)
+    local kept = plan(null)
+    assert(#kept.moves == 0 and #kept.tried == 0)
 end)
 
 harness.finish()

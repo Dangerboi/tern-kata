@@ -462,6 +462,24 @@ func scrubbedEnv(environ []string, hidden, keep map[string]bool, caseInsensitive
 	return env
 }
 
+// ownDaemonEnv gives one prompt attempt's omp a daemon of its own, in a new folder (0700) inside dir. omp's per-user
+// daemon keeps the environment of the omp that started it for its whole life and hands it to what it starts for other
+// sessions, so a run must neither start nor join the user's: its environment holds the job's secrets and the worker's
+// actor. The user's own OMP_DAEMON_DIR and OMP_DAEMON_TCP name a shared daemon too, so these replace them. omp's nested
+// omp processes inherit them; an omp without the variable ignores it, as any other program does. The folder is never
+// removed here: the daemon leaves on its own once nothing holds it, and goes on writing there until then.
+func ownDaemonEnv(dir string) ([]string, error) {
+	dir, err := filepath.Abs(dir) // omp resolves a relative one against its own working directory
+	if err != nil {
+		return nil, err
+	}
+	if dir, err = os.MkdirTemp(dir, "omp-daemon-"); err != nil {
+		return nil, err
+	}
+	// omp puts a socket whose path would not fit under /tmp/omp-<uid>, so the folder's length needs no care.
+	return []string{"OMP_DAEMON_DIR=" + dir, "OMP_DAEMON_TCP="}, nil
+}
+
 func (w *Worker) launch(ctx context.Context, j *Journal) error {
 	if j.Cancel != nil {
 		return w.concludeCancel(j)
@@ -556,9 +574,14 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 			return w.hold(j, HoldExecutionError, "the omp extension could not be written: "+err.Error())
 		}
 	}
+	daemonEnv, err := ownDaemonEnv(sp.dir)
+	if err != nil {
+		return w.hold(j, HoldExecutionError, "the folder for omp's daemon could not be made: "+err.Error())
+	}
 	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension)...)
 	cmd.Dir = cwd
 	cmd.Env = append(childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive)), inputEnv(inputsOf(ctx))...)
+	cmd.Env = append(cmd.Env, daemonEnv...) // last, so it wins over an inherited value
 	if err := ctx.Err(); err != nil {
 		return err // the worker stopped while the kata version was looked up: start nothing, the journal is still unmarked
 	}

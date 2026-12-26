@@ -29,18 +29,23 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Agents
 
 - On Tern 1.0.2 and newer, a parked agent is no longer treated as closed: it keeps its entry, prompt file and worktree.
-- On Windows with `cmd.exe` as Tern's shell, the window recognises this machine's kata agents again: Go to waiting agent, the sidebar's waiting rows, alert clearing, tab placement and opening hidden agents.
+- On Windows with `cmd.exe` as Tern's shell, the window recognises this machine's kata agents again: Go to waiting agent, the sidebar's waiting rows, alert clearing and opening hidden agents.
+  - It knows such an agent from the plugin's next look, about 10 seconds, and not while the kata daemon cannot be reached.
 
 #### Issues and Pages
 
 - Dragging a card on the Board no longer scrolls its column back to the top.
-- Creating an Issue whose title matches an open one, which kata v0.28 refuses, lists the matches and offers **Create anyway** (`Ctrl+F`), in the Create card and after a quick create.
+- An Issue that kata v0.28 refuses as a duplicate can be created anyway: the Create card lists the matches and offers **Create anyway** (`Ctrl+F`), also after a quick create.
+  - kata refuses a title that matches an open Issue's, or a title and body very similar to any Issue's, closed ones included.
+  - With another card open, or no Page shown, the quick create's toast names the matches and the text is not kept.
 - Closing a parent with open children on kata v0.28 names each child once and shows no `kata` command.
 
 #### Jobs and worker
 
-- On Windows, a worker run that starts omp's shared daemon no longer ends it, and the other omp sessions using it, when the run ends.
-- A fresh worker whose first job listing failed drops the report of a cause that is already fixed as soon as a listing answers, not up to an hour later, so a cause that returns is reported again.
+- Each agent attempt of the worker has an omp daemon of its own, so a run no longer starts or joins the one your other omp sessions share.
+  - The shared daemon no longer keeps a run's job secrets and `KATA_AUTHOR` after the run, and on Windows the end of a run no longer ends it.
+  - Command steps that run omp are unchanged.
+- A report whose cause is fixed while the worker is sending reports is dropped on the next pass, not up to an hour later, so a cause that returns is reported again.
 - A worker secret may no longer alias a credential source named in kata's `config.toml`.
   - A `file` that is the `token_file` of `[auth]`, `[agentsview]`, `[mcp]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names (compared without case on Windows), is refused. So is `KATA_MCP_TOKEN_FILE`, as a file or as an `env`.
   - A local `[[daemon]]` profile's `home` is guarded like `KATA_HOME`: its files and the sources its own `config.toml` names.
@@ -51,6 +56,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Daemons and Federation
 
 - Search by meaning on kata v0.28 reads "turning off · needs a kata daemon restart" after a Turn off, not "set up", and "on · your hub's search" on a federation spoke that uses its hub's search, not "off".
+  - On such a spoke, a search by words in a Project the hub's search does not cover says so.
 
 #### Tern window
 

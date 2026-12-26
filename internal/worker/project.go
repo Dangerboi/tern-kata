@@ -308,9 +308,7 @@ func (w *Worker) readJobs(ctx context.Context, ps *projectState) error {
 	}
 	ps.projectPause, ps.passovers = list.Pause, list.Passovers
 	aside = w.withRefusedLocked(ps, jobs, aside)
-	// The first listing counts as freeing: before it no cause is known to be over, so a delivery pass has kept every done
-	// unsupported report, and no earlier set-aside list says which of them are of a job that is no longer set aside.
-	freed := ps.jobsReads == 0 || slices.ContainsFunc(ps.aside, func(o JobNote) bool {
+	freed := slices.ContainsFunc(ps.aside, func(o JobNote) bool {
 		return !slices.ContainsFunc(aside, func(n JobNote) bool { return n.UID == o.UID })
 	})
 	defer func() {

@@ -4,6 +4,7 @@ package worker
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,27 +26,25 @@ func init() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-	case "echo":
-		for in := bufio.NewScanner(os.Stdin); in.Scan(); {
-			fmt.Println(in.Text())
-		}
-		os.Exit(0)
 	}
 	_, _ = windows.WaitForSingleObject(windows.CurrentProcess(), windows.INFINITE) // until killed
 }
 
-// lead starts an ordinary child and one that breaks away, which takes over stdin and stdout, and reports their pids.
+// lead starts an ordinary child and one that asks to break away, and reports their pids, 0 for one that was refused.
 func lead() error {
 	ordinary := roleCommand("wait", windows.CREATE_NO_WINDOW)
 	if err := ordinary.Start(); err != nil {
 		return err
 	}
-	away := roleCommand("echo", windows.CREATE_NO_WINDOW|windows.CREATE_BREAKAWAY_FROM_JOB)
-	away.Stdin, away.Stdout = os.Stdin, os.Stdout
-	if err := away.Start(); err != nil {
+	awayPID := 0
+	away := roleCommand("wait", windows.CREATE_NO_WINDOW|windows.CREATE_BREAKAWAY_FROM_JOB)
+	switch err := away.Start(); {
+	case err == nil:
+		awayPID = away.Process.Pid
+	case !errors.Is(err, windows.ERROR_ACCESS_DENIED):
 		return err
 	}
-	_, err := fmt.Println(ordinary.Process.Pid, away.Process.Pid)
+	_, err := fmt.Println(ordinary.Process.Pid, awayPID)
 	return err
 }
 
@@ -56,14 +55,12 @@ func roleCommand(role string, flags uint32) *exec.Cmd {
 	return cmd
 }
 
-func TestAProcessThatBreaksAwayOutlivesItsRunsJob(t *testing.T) {
+// omp starts its daemon asking to break away and falls back to starting it inside the job: a run's job must refuse, or
+// the daemon outlives the run with the run's environment.
+func TestAChildThatAsksToBreakAwayIsRefusedOrEndsWithItsRunsJob(t *testing.T) {
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(os.Environ(), jobRoleEnv+"=leader")
 	cmd.Stderr = os.Stderr
-	stdin, err := cmd.StdinPipe() // closing it also ends the child that broke away
-	if err != nil {
-		t.Fatal(err)
-	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -72,51 +69,38 @@ func TestAProcessThatBreaksAwayOutlivesItsRunsJob(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		_ = cmd.Wait()
-	})
+	t.Cleanup(func() { _ = cmd.Wait() })
 	l, err := adopt(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { signalGroup(l, true) })
 
-	out := bufio.NewReader(stdout)
 	var ordinaryPID, awayPID uint32
-	if _, err := fmt.Fscanln(out, &ordinaryPID, &awayPID); err != nil {
+	if _, err := fmt.Fscanln(bufio.NewReader(stdout), &ordinaryPID, &awayPID); err != nil {
 		t.Fatalf("the run did not start its children: %v", err)
 	}
-	// Both children are alive here, so neither pid can have been reused.
+	// The children that started are alive here, so their pids cannot have been reused.
 	open := func(pid uint32) windows.Handle {
 		h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE, false, pid)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = windows.CloseHandle(h) })
+		t.Cleanup(func() {
+			_ = windows.TerminateProcess(h, terminatedExitCode) // one the job did not end
+			_ = windows.CloseHandle(h)
+		})
 		return h
 	}
-	ordinary, away := open(ordinaryPID), open(awayPID)
-	t.Cleanup(func() { _ = windows.TerminateProcess(away, terminatedExitCode) })
-	ended := func(h windows.Handle) {
-		t.Helper()
-		if event, err := windows.WaitForSingleObject(h, 30_000); event != windows.WAIT_OBJECT_0 {
-			t.Fatalf("the process did not end: wait = %d, %v", event, err)
-		}
+	children := []windows.Handle{open(ordinaryPID)}
+	if awayPID != 0 {
+		children = append(children, open(awayPID))
 	}
 
 	signalGroup(l, true)
-	ended(ordinary)
-
-	// An answer after the job was terminated shows the child that broke away is running.
-	if _, err := fmt.Fprintln(stdin, "alive"); err != nil {
-		t.Fatalf("the child that broke away is gone: %v", err)
+	for _, child := range children {
+		if event, err := windows.WaitForSingleObject(child, 30_000); event != windows.WAIT_OBJECT_0 {
+			t.Fatalf("a child of the run did not end with its job: wait = %d, %v", event, err)
+		}
 	}
-	if line, err := out.ReadString('\n'); err != nil || line != "alive\n" {
-		t.Fatalf("the child that broke away answered %q, %v", line, err)
-	}
-	if err := windows.TerminateProcess(away, terminatedExitCode); err != nil {
-		t.Fatal(err)
-	}
-	ended(away)
 }
