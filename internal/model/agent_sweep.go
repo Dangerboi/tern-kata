@@ -34,6 +34,10 @@ func sweepAgents(m Model) (Model, []Cmd) {
 	if m.Stale {
 		return m.fail(Cannot("sweep", "", ErrDisconnected)), nil
 	}
+	if m.ReadOnly {
+		m.sweepPending = false
+		return m.fail(ReadOnlyRefusal), nil
+	}
 	if !m.agentsKnown() {
 		m.sweepPending = true
 		return m, nil

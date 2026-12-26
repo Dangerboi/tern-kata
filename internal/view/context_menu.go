@@ -26,6 +26,8 @@ type contextMenuKeys struct {
 	moves func(model.Issue) []string
 	// daemon is the connected daemon's version, which the unblock notice row is refused on when it is older than kata v0.27.
 	daemon string
+	// readOnly says the connection is read-only: the rows that write are disabled with that reason.
+	readOnly bool
 }
 
 func newMenuKeys(mode model.Mode, rows []contextMenuRow) contextMenuKeys {
@@ -66,7 +68,7 @@ type menuLine struct {
 }
 
 // lines lists the rows of the menu of the Issue uid, a row of its detail when row is set. refusal says why a row's action is
-// disabled, "" when it is on offer; skip leaves a row out.
+// disabled, "" when it is on offer; skip leaves a row out. A read-only connection disables every row that writes.
 func (k contextMenuKeys) lines(uid, row string, refusal func(model.Action) string, skip func(model.Action) bool) []menuLine {
 	lines := make([]menuLine, 0, len(k.rows)+4)
 	group := -1
@@ -78,7 +80,13 @@ func (k contextMenuKeys) lines(uid, row string, refusal func(model.Action) strin
 			lines = append(lines, menuLine{sep: true})
 		}
 		group = r.group
-		lines = append(lines, menuLine{act: ContextMenuPickClick(uid, k.mode, row, r.chord), label: r.label, keys: r.keys, reason: refusal(r.action)})
+		var reason string
+		if k.readOnly && model.Writes(r.action) {
+			reason = model.ReadOnlyRefusal
+		} else {
+			reason = refusal(r.action)
+		}
+		lines = append(lines, menuLine{act: ContextMenuPickClick(uid, k.mode, row, r.chord), label: r.label, keys: r.keys, reason: reason})
 	}
 	return lines
 }
@@ -131,9 +139,13 @@ func (k contextMenuKeys) issueLines(issue model.Issue) []menuLine {
 		return lines
 	}
 	var moves []menuLine
+	reason := ""
+	if k.readOnly {
+		reason = model.ReadOnlyRefusal
+	}
 	for _, column := range k.moves(issue) {
 		if column == model.ColumnOpen || column == model.ColumnInProgress {
-			moves = append(moves, menuLine{act: CardMoveClick(issue.UID, column), label: "Move to " + model.ColumnTitle(column)})
+			moves = append(moves, menuLine{act: CardMoveClick(issue.UID, column), label: "Move to " + model.ColumnTitle(column), reason: reason})
 		}
 	}
 	// The Move to rows end the group that holds Close and Reopen: before its separator.

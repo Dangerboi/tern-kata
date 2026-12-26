@@ -62,6 +62,9 @@ func (m Model) sendQuickCreate(req QuickIssue) (Model, []Cmd) {
 	if m.Stale {
 		return quickRefused(m, sentenceError(errDraftReadOnly).Error())
 	}
+	if m.ReadOnly {
+		return quickRefused(m, ReadOnlyRefusal)
+	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
 		return quickRefused(m, Refused("create", "Issue", "enter a title"))

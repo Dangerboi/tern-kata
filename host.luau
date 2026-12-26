@@ -573,3 +573,11 @@ tern.on("pane_exited", function(ev: PaneExitedEvent)
     event_cwd[ev.pane] = nil
     push:drop(ev.pane)
 end)
+-- A window that has heard no push of this host asks for the state once (statepull.luau). The answer is returned, not pushed: a
+-- `cx:open` from this hook reaches the window with no Pane of this host. Every ask is answered, or the caller waits out its time
+-- limit. A Tern before 0.9.61 has no `message` hook and `tern.on` raises for it.
+pcall(tern.on :: any, "message", function(ev: any): any
+    local data = ev.data
+    if type(data) == "table" and data.op == "state" then return { url = push:current() } end
+    return {}
+end)

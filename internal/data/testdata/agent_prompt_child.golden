@@ -1,7 +1,7 @@
 # Your Issue
 
 Issue: demo#cd34 - Add the queue
-Run `kata show demo#cd34` for its body, comments and attachments before you start.
+Run `kata show demo#cd34 --agent` for its body, comments and attachments before you start. With kata v0.28 or later, `kata show demo#cd34 --comment <handle|last> --agent` prints one comment whole.
 
 # Contract
 

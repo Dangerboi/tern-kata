@@ -139,6 +139,8 @@ type Journal struct {
 	Profile        Profile             `json:"profile"`
 	Checkout       string              `json:"checkout,omitempty"`
 	TimeoutSeconds int64               `json:"timeout_seconds"`
+	// MaxCostUSD is the run's cost cap in US dollars, 0 when it has none: the lowest max_cost of the job and its profiles.
+	MaxCostUSD float64 `json:"max_cost_usd,omitempty"`
 	// Notify is set for a notify job's run instead of a prompt: the inbox request it sends and nothing else.
 	Notify *NotifySpec `json:"notify,omitempty"`
 	// Workflow is set for a workflow job's run instead of a prompt: the definition as it was when the run was prepared,

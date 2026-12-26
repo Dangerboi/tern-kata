@@ -279,6 +279,8 @@ func (l lifecycle) mayResume(j *Journal) string {
 		return fmt.Sprintf("it was held (%s) before kata saw it and nothing ran, so there is nothing to continue; abandon it", j.Outcome.Hold)
 	case !j.settled():
 		return "its hold is still being reported to kata; try again in a moment"
+	case !j.activeIsCommand() && j.capSpent(j.Outcome.CostUSD):
+		return "it " + j.capSpentText(*j.Outcome.CostUSD) + "; abandon it"
 	}
 	if j.Wake != nil && j.Outcome.Hold == HoldWakeUncertain {
 		return "the worker cannot tell whether the prompt reached the agent and never sends it twice; abandon the run, or send the prompt yourself"

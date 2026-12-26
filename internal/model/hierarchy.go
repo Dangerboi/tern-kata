@@ -41,6 +41,8 @@ type IssueRow struct {
 	Expanded    bool
 	OpenKids    int
 	TotalKids   int
+	// Project names the row's Project where it is not its parent row's: the id is drawn as Project#ShortID.
+	Project string
 }
 
 // issueHierarchy is each loaded Issue's loaded parent, and each parent's loaded children as indexes into m.Issues, in list
@@ -79,6 +81,12 @@ func (m Model) issueHierarchy() (map[string]string, map[string][]int) {
 	for i, issue := range m.Issues {
 		if parent := parents[issue.UID]; parent != "" {
 			children[parent] = append(children[parent], i)
+		}
+	}
+	// The Issues below the Collection's follow it in m.Issues: siblings with one among them are ordered together.
+	for _, kin := range children {
+		if slices.ContainsFunc(kin, func(i int) bool { return m.Issues[i].Below }) {
+			slices.SortStableFunc(kin, func(a, b int) int { return byUpdated(m.Issues[a], m.Issues[b]) })
 		}
 	}
 	switch m.GraphOrder {
@@ -196,30 +204,37 @@ func (m Model) listRows() []IssueRow {
 	}
 	if m.Flat || m.rankedShown() { // kata's order is flat
 		for _, issue := range m.Issues {
-			rows = append(rows, kids(IssueRow{Issue: issue}))
+			if !issue.Below {
+				rows = append(rows, kids(IssueRow{Issue: issue}))
+			}
 		}
 		return rows
 	}
 	parents, children := m.issueHierarchy()
+	nests := m.nestsDescendants()
 	// guide is this row's connector; indent is what its children's guides start with.
-	var appendIssue func(issue *Issue, depth int, guide, indent string)
-	appendIssue = func(issue *Issue, depth int, guide, indent string) {
+	var appendIssue func(issue, parent *Issue, depth int, guide, indent string)
+	appendIssue = func(issue, parent *Issue, depth int, guide, indent string) {
 		expanded := m.ExpandedUIDs[issue.UID]
-		rows = append(rows, kids(IssueRow{Issue: *issue, Depth: depth, Guide: guide, HasChildren: len(children[issue.UID]) > 0, Expanded: expanded}))
+		row := IssueRow{Issue: *issue, Depth: depth, Guide: guide, HasChildren: len(children[issue.UID]) > 0, Expanded: expanded}
+		if nests && parent != nil && parent.ProjectID != issue.ProjectID {
+			row.Project = issue.ProjectName
+		}
+		rows = append(rows, kids(row))
 		if expanded {
 			kin := children[issue.UID]
 			for i, child := range kin {
 				if i == len(kin)-1 {
-					appendIssue(&m.Issues[child], depth+1, indent+"└─\u00a0", indent+"\u00a0\u00a0\u00a0")
+					appendIssue(&m.Issues[child], issue, depth+1, indent+"└─\u00a0", indent+"\u00a0\u00a0\u00a0")
 				} else {
-					appendIssue(&m.Issues[child], depth+1, indent+"├─\u00a0", indent+"│\u00a0\u00a0")
+					appendIssue(&m.Issues[child], issue, depth+1, indent+"├─\u00a0", indent+"│\u00a0\u00a0")
 				}
 			}
 		}
 	}
 	for i := range m.Issues {
-		if parents[m.Issues[i].UID] == "" {
-			appendIssue(&m.Issues[i], 0, "", "")
+		if parents[m.Issues[i].UID] == "" && !m.Issues[i].Below {
+			appendIssue(&m.Issues[i], nil, 0, "", "")
 		}
 	}
 	return rows

@@ -192,6 +192,9 @@ func (m Model) boardColumns() []BoardColumn {
 	}
 	viewer := m.BoardViewer()
 	for _, issue := range m.Issues {
+		if issue.Below { // left over from the list until the Board's own read lands
+			continue
+		}
 		card := BoardCard{Issue: issue, Labels: issue.Labels, Relationships: m.Relationships.Of(issue.UID)}
 		i := slices.Index(BoardColumnOrder, ColumnFor(issue, m.boardNow(), viewer))
 		columns[i].Cards = append(columns[i].Cards, card)

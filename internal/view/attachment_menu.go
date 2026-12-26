@@ -21,13 +21,15 @@ var attachmentKeys = sync.OnceValue(func() contextMenuKeys {
 })
 
 // attachmentMenu is the right-click menu and the long-press list of the Attachment row with rowKey, on the detail of Issue uid.
-func attachmentMenu(uid, rowKey string, a model.Attachment) []ui.MenuEntry {
+func attachmentMenu(uid, rowKey string, a model.Attachment, readOnly bool) []ui.MenuEntry {
 	table := model.AttachmentActions()
 	refusal := func(action model.Action) string {
 		i := slices.IndexFunc(table, func(row model.AttachmentAction) bool { return row.Action == action })
 		return table[i].Refusal(a)
 	}
-	return attachmentKeys().entries(uid, rowKey, refusal, nil)
+	menu := attachmentKeys()
+	menu.readOnly = readOnly
+	return menu.entries(uid, rowKey, refusal, nil)
 }
 
 // attachmentCopyLayer is the Copy card: the downloaded file's path and the kata command that fetches it, each read-only with a

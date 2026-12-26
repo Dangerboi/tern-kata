@@ -138,6 +138,9 @@ func topBarFit(m model.Model) barFit {
 	if m.Loading {
 		cols += displayWidth(loadingMarker.T)
 	}
+	if m.ReadOnly {
+		cols += entryGap + displayWidth(readOnlyChip)
+	}
 	if chip := m.VersionChip(); chip != "" {
 		cols += entryGap + displayWidth(chip)
 	}

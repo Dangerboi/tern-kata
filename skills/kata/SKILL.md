@@ -3,7 +3,7 @@ name: kata
 description: "Kata issue tracker CLI. Use when a repo has `.kata.toml` or names Kata as its tracker: any work on issues (tickets), working a ready queue, parking, scheduling or recurring issues, jobs for the tern-kata worker, being a run the worker started, or coordinating subagents through issues."
 ---
 
-Kata is a daemon-backed issue ledger shared by humans and agents; this skill is written against kata v0.24. It holds the everyday commands and the traps `--help` doesn't warn about. Every flag is in `kata <cmd> --help`; `kata cli search "<task>"` finds the command for a task, and a host with kata's MCP server (`kata mcp serve`) has the same actions as tools. Repo specifics (project name, extra labels, human gates) live in that repo's `AGENTS.md`.
+Kata is a daemon-backed issue ledger shared by humans and agents; this skill is written against kata v0.28. It holds the everyday commands and the traps `--help` doesn't warn about. Every flag is in `kata <cmd> --help`; `kata cli search "<task>"` finds the command for a task, and a host with kata's MCP server (`kata mcp serve`) has the same actions as tools. Repo specifics (project name, extra labels, human gates) live in that repo's `AGENTS.md`.
 
 Read a sibling file when the work reaches it:
 - [`scheduling.md`](scheduling.md): parking an issue until a date or indefinitely, deadlines, recurring issues, kata's own cron jobs.
@@ -25,12 +25,17 @@ Read a sibling file when the work reaches it:
 ```bash
 kata search "orphan" --agent        # every word must match: start with one or two distinctive words
 kata show <ref> --agent             # the issue and its comments
-kata ready --unowned --agent        # claimable work, highest priority first
+kata show <ref> --comment <handle|last> --agent   # one comment whole, without the body (v0.28)
+kata show <ref> --comments index --agent          # one row per comment; none leaves them out (v0.28)
+kata brief <ref> --agent            # issue plus parent body, blockers, related titles, reading list and close guidance (v0.28)
+kata ready --unowned --agent        # claimable work, most recently updated first
+kata ready --unowned --sort priority --agent      # highest priority first, unset last (v0.28)
 kata list --label bug --agent       # open issues; --status all, --meta work.attention=stuck, --all (every project)
 kata status <ref> --agent           # owner, revision, claim expiry: the cheapest check
 ```
 
 - `ready` and `next` hide issues with an open `blocked-by` prerequisite, a future scheduled date or `someday=true`; `list` shows them.
+- A long issue's `--agent` output adds a `Comment-Index:` and, under omp, wraps long lines (v0.28). If your harness cut it, read the comments one at a time with `--comment`.
 - `list` stops at 200 rows; `--include-total` reports how many match, `--limit 0` lifts the cap.
 - `--label` repeats as AND; `--no-label` excludes.
 
@@ -43,7 +48,7 @@ kata create "<title>" --priority 2 --idempotency-key <key> --body-stdin --agent 
 EOF
 ```
 
-- A title like an existing issue's soft-blocks the create and names the match: reuse it, or pass `--force-new` when the work really differs.
+- A look-alike soft-blocks the create (exit 5) and names each match with its status: an open issue with the same multi-word title, whatever the bodies say, or an open or closed one with similar title and body (v0.28). Reuse or reopen it, or pass `--force-new` when the work really differs. `--lookalikes report` creates anyway and lists the matches (v0.28).
 - `--idempotency-key` makes a retry return the first issue instead of a duplicate; `comment` and `close` take one too.
 - Links, at creation or with `kata edit`: `--parent <ref>` is roll-up only (a parent can't close while it has open children); `--blocked-by <ref>` and `--blocks <ref>` hide the dependent from `ready` until the prerequisite closes, so use them only for real prerequisites; `--related <ref>` is context. `--remove-*` drops one.
 - `kata move <ref> <project> --dry --agent` previews a move; without `--single` the open descendants go too, and each moved issue gets a new short id.
@@ -62,6 +67,7 @@ kata comment edit <ref> <comment-uid-or-handle> --body-stdin
 - `edit --body*` replaces the whole body: `show` first and send the full new text.
 - `claim`, `assign`, `unassign`, `label add/rm`, `edit`, `close`, `reopen` and `move` take `--comment "<text>"`, saving a second call.
 - `--if-match <revision>` (`revision=` from `kata status`) on `close` and `meta set` fails if someone claimed or closed the issue since you read it. Title, body and label edits don't move the revision, and `edit` has no `--if-match`.
+- `edit --expected-content-revision <n>` (v0.28; `.issue.content_revision` from `kata show --json`, 0 is valid) refuses the edit (exit 6) if the title or body changed since you read it.
 
 ## Reply to a comment
 
@@ -84,12 +90,15 @@ kata claim <ref> --ttl 2h --agent                 # renew your own timed claim (
 kata meta set <ref> work.attention needs-human
 kata meta set <ref> work.attention_msg "<one question a person can answer>"
 kata meta set <ref> work.branch <branch>          # once, if the work has its own branch
+kata meta set <ref> work.pr_url <url>             # the issue's PR
+kata meta set <ref> work.pr_state open            # its last reported state: open, merged or closed (v0.28)
 ```
 
 - Prefer `--ttl` (1m–24h): if your session dies, the issue returns to `ready` when the claim expires. `kata assign <ref> <actor>` makes a claim permanent.
 - `work.attention` is `ok` while working, `stuck` when you can't go on, `needs-human` when you want input; kata refuses other values. Pair a non-ok value with `work.attention_msg`, and set `ok` again once unblocked.
 - End every session with a close or a truthful `work.attention`. kata sets `needs-human` with "claim expired without hand-off" or "session ended without hand-off" when a session didn't.
 - To hand off: commit the partial work, then set `needs-human` or `stuck` with a `work.attention_msg` that is one concrete question, the options named ("Keep the v1 endpoint for old clients, or remove it in this release?").
+- kata never fetches a PR's state (v0.28): whoever has forge access records it, and clears `work.pr_state` before changing `work.pr_url`.
 - `meta set` stores a string; `--json-value` stores JSON. `meta get` on a missing key succeeds with an empty value.
 - `kata whoami --agent` prints your actor (`$KATA_AUTHOR`, else `$USER`, else git); a daemon with authenticated actors may record another, which `kata status <ref>` shows. `--as ""` is refused, so never pass `--as "$VAR"` when the variable may be unset.
 
@@ -112,7 +121,7 @@ kata close <ref> --audit-no-change --evidence "no-change-audit:<what you checked
 
 ```bash
 kata whoami --agent                          # actor=<you>
-kata ready --unowned --agent                 # unclaimed work, expired claims included
+kata ready --unowned --sort priority --agent # unclaimed work, expired claims included (--sort: v0.28)
 kata ready --owner <you> --agent             # what your actor already holds
 kata meta get <ref> --agent                  # work.attention, work.attention_msg, work.branch
 ```

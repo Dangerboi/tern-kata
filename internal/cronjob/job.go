@@ -98,6 +98,20 @@ func (j Job) RunsWorkflow() bool {
 	return a.Kind == ActionExecute && a.WorkflowUID != ""
 }
 
+// MaxCost is the job's options.max_cost, the most one run of it may spend in US dollars, 0 when it has none. A value
+// that is not an amount above 0 is an error: a cap that cannot be read is never dropped.
+func (j Job) MaxCost() (float64, error) {
+	v := j.Definition.Options["max_cost"]
+	if v == nil {
+		return 0, nil
+	}
+	d, err := readDollars(v)
+	if err != nil {
+		return 0, fmt.Errorf("options.max_cost must be an amount in dollars above 0, not %v", v)
+	}
+	return d, nil
+}
+
 // OtherAdapter is the adapter a job's options.adapter names when it is not tern-kata, "" when the key is absent, blank or
 // names tern-kata. Such a job belongs to that adapter: tern-kata neither schedules nor runs it.
 func (j Job) OtherAdapter() string {

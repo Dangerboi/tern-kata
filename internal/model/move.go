@@ -78,6 +78,9 @@ func movable(m Model, uid string) (_ Model, at int, cmds []Cmd, ok bool) {
 	if m.Stale {
 		return m.fail(Cannot("move", "", ErrDisconnected)), 0, nil, false
 	}
+	if m.ReadOnly {
+		return m.fail(ReadOnlyRefusal), 0, nil, false
+	}
 	return m, at, nil, true
 }
 

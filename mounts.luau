@@ -25,7 +25,7 @@
 -- (snapshot.luau), or `?<pane>` for a push that names none, so hosts that send no id never share a state. It learns a pane's host
 -- from the push: the url is opened on the context of a pane of that host, and the link route says which pane it came in. A pane no
 -- push has named yet is the window machine's own host's when the window says so (`View.own`), whose last state `tern.kv` seeds at
--- load; a pane of another host shows nothing until its host pushes. A window that cannot tell (`own` nil) falls back to the one
+-- load; a pane of another host shows nothing until its host pushes or answers (statepull.luau). A window that cannot tell (`own` nil) falls back to the one
 -- host it has heard from.
 
 local snapshot = require("./snapshot")

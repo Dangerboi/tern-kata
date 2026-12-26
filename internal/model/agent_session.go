@@ -52,6 +52,10 @@ type AgentSessionFacts struct {
 	HasCost bool
 	// Partial says the file was longer than the tail read, so ToolCalls and Cost count only what the tail held.
 	Partial bool
+	// Approval names the tool call waiting on the user's approval, with the first line of its command or its path, for the Agent
+	// card; ApprovalAsk names it by its tool alone, which is all kata gets. Both are "" when none waits.
+	Approval    string
+	ApprovalAsk string
 }
 
 type AgentSessionsRead struct {

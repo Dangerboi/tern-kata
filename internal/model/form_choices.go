@@ -86,7 +86,13 @@ func closeChoiceSet(m Model, name Field) (ChoiceSet, bool) {
 // tokenScopes are the scopes a token takes, in the order the Scope control shows them.
 var tokenScopes = []string{TokenScopeAccount, TokenScopeIssue}
 
+// tokenAccesses are the accesses a token takes, in the order the Access control shows them.
+var tokenAccesses = []string{TokenAccessWrite, TokenAccessRead}
+
 func tokenChoiceSet(m Model, name Field) (ChoiceSet, bool) {
+	if name == TokenAccess {
+		return newChoices(ControlTabs, []string{"Read and write", "Read-only"}, slices.Index(tokenAccesses, m.TokenForm.Values.Access)), true
+	}
 	if name != TokenScope {
 		return ChoiceSet{}, false
 	}

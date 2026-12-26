@@ -18,6 +18,7 @@ local issueref = require("./issueref")
 local createmount = require("./createmount")
 local focusproject = require("./focusproject")
 local pushread = require("./pushread")
+local statepull = require("./statepull")
 local panewatch = require("./panewatch")
 local faceid = require("./faceid")
 local heldnotice = require("./heldnotice")
@@ -646,6 +647,24 @@ local function reconcileHosts(cx: WindowCx)
     if hosts ~= nil then controller:reconcile(hostIds(hosts)) end
 end
 
+-- A pane of another host that has pushed nothing here asks its host for the state once (statepull.luau); the answer is queued as
+-- a push of that pane, so it is read by the same rules.
+local statePull = statepull.new({
+    now = tern.now,
+    hosts = listHosts :: any,
+    send = function(cx: any, id: number, done: (cx: any, answer: any) -> ())
+        local sent = pcall(function()
+            cx.hosts:send(id, { op = "state" }, { timeout_ms = statepull.TIMEOUT_MS }):next(function(answer: any, _err: any, cx2: any)
+                done(cx2, answer)
+            end)
+        end)
+        if not sent then done(nil, nil) end
+    end,
+    accept = function(pane: number, url: string)
+        if snapshot.claims(url) then controller:push(pane, url) end
+    end,
+})
+
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
 local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
     local target = pane or cx.session:focused()
@@ -662,6 +681,7 @@ local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
         if host ~= nil then own, machine = host.kind == "local", host.id end
     end
     controller:focus(if folder ~= "" then folder else nil, target, own, machine)
+    statePull:focus(cx, target, hosts :: any)
 end
 
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
@@ -821,6 +841,7 @@ end)
 tern.on("pane_closed", function(ev, cx)
     waitSince[ev.pane] = nil
     controller:forget(ev.pane)
+    statePull:drop(ev.pane)
     reconcileHosts(cx)
     watchWaiting(cx, ev.pane)
     controller:refresh()
@@ -1292,6 +1313,7 @@ tern.route.link(function(link, cx)
     -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
     if snapshot.claims(link.url) then
         -- Queued: the route has 50 ms and a push is decoded and drawn from a timer (pushqueue.luau).
+        statePull:pushed(link.pane)
         controller:push(link.pane, link.url)
         return {handled = true}
     end

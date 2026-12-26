@@ -87,6 +87,9 @@ func (m Model) projectName(id int64) string {
 }
 
 func openRestore(m Model) Model {
+	if m.ReadOnly {
+		return m.fail(ReadOnlyRefusal)
+	}
 	if m.Stale || m.FieldForm.Saving {
 		return m
 	}

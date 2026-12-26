@@ -575,11 +575,24 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 			return w.hold(j, HoldExecutionError, "the omp extension could not be written: "+err.Error())
 		}
 	}
+	var maxCost float64
+	if j.MaxCostUSD > 0 {
+		if spent := j.spent(); j.capSpent(spent) {
+			return w.failAttempt(j, "stopped at its cost cap: "+j.capSpentText(*spent))
+		} else if spent != nil {
+			maxCost = j.MaxCostUSD - *spent
+		} else {
+			maxCost = j.MaxCostUSD
+		}
+		if resumeID != "" { // omp's gate starts a resumed session at that file's spend, which is already counted above
+			maxCost += seededCost(sessionFolder(sp.dir), resumeID)
+		}
+	}
 	daemonEnv, err := ownDaemonEnv(sp.dir)
 	if err != nil {
 		return w.hold(j, HoldExecutionError, "the folder for omp's daemon could not be made: "+err.Error())
 	}
-	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension)...)
+	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension, maxCost)...)
 	cmd.Dir = cwd
 	cmd.Env = append(childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive)), inputEnv(inputsOf(ctx))...)
 	cmd.Env = append(cmd.Env, daemonEnv...) // last, so it wins over an inherited value
@@ -608,6 +621,8 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	result := parser.Result()
 	values := w.secretValues(j)
 	result.FinalText, result.ErrorText = maskSecrets(result.FinalText, values), maskSecrets(result.ErrorText, values)
+	result.CostCapNotice = maskSecrets(result.CostCapNotice, values)
+	result.CostUSD = w.attemptCost(j, sp.dir, result.CostUSD)
 	tail := maskSecrets(stderr.tailText(), values)
 	exit.Unrecorded = lossOf(stdout.file, stderr.file)
 	if _, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
@@ -835,6 +850,8 @@ func classify(j *Journal) *Outcome {
 		reason = fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	case e.Signal != "":
 		reason = "the agent was ended by " + e.Signal
+	case j.capped():
+		reason = "stopped at its cost cap: " + r.CostCapNotice
 	case e.Code != 0:
 		reason = fmt.Sprintf("the agent exited with status %d", e.Code)
 	case !r.Terminal:
@@ -842,10 +859,11 @@ func classify(j *Journal) *Outcome {
 	case r.StopReason != "stop":
 		reason = "the agent stopped with " + cmp.Or(r.StopReason, "no stop reason")
 	}
-	if reason != "" && r.ErrorText != "" {
+	switch {
+	case reason == "" || j.capped(): // the gate's notice already says why
+	case r.ErrorText != "":
 		reason += ": " + r.ErrorText
-	}
-	if reason != "" && r.StderrTail != "" && r.ErrorText == "" {
+	case r.StderrTail != "":
 		reason += ": " + r.StderrTail
 	}
 	o := &Outcome{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CostUSD: r.CostUSD}

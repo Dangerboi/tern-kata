@@ -387,6 +387,13 @@ func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, paneBl
 	if err != nil {
 		return nil, ""
 	}
+	// What is held stays held: kata would refuse each write of a read-only connection.
+	// A daemon whose uid could not be read is not asked again: a second dial would wait out another deadline.
+	if uid != "" {
+		if readOnly, err := g.readOnlyConnection(ctx, workspace); err == nil && readOnly {
+			return nil, ""
+		}
+	}
 	// What is held for this daemon runs first, so the sync finds the records the removals leave.
 	exited, pendingErr := g.runPending(ctx, workspace, uid, paneBlock)
 	syncErr := g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
@@ -489,6 +496,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	if err := g.checkConnection(ctx); err != nil {
 		return failed(err)
+	}
+	// An agent could neither claim nor comment, so none starts on a read-only connection. A read that fails refuses nothing: kata
+	// answers the writes itself.
+	if readOnly, err := g.readOnlyConnection(ctx, cmd.Workspace); err == nil && readOnly {
+		return failed(model.ErrReadOnly)
 	}
 	if route, err = route.Preflight(ctx, dir); err != nil {
 		return failed(err)

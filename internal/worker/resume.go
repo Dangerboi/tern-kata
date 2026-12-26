@@ -106,12 +106,16 @@ func (w *Worker) heldTokens(j *Journal) (in, out *int64) {
 	return r.InputTokens, r.OutputTokens
 }
 
-// heldCost is the cost the held attempt's agent reported, found the way heldTokens finds its tokens.
+// heldCost is the cost of the held attempt: from its saved result, else from the output and session files it left
+// behind. A workflow with no step running has no attempt: its steps' costs are all recorded.
 func (w *Worker) heldCost(j *Journal) *float64 {
 	if r := j.Result; r != nil && r.CostUSD != nil {
 		return r.CostUSD
 	}
-	return readOutput(w.heldFile(j, "output.jsonl")).CostUSD
+	if j.Workflow != nil && j.activeStep() < 0 {
+		return nil
+	}
+	return w.attemptCost(j, w.attemptDir(j), readOutput(w.heldFile(j, "output.jsonl")).CostUSD)
 }
 
 // Abandon ends a run the user no longer wants (ADR-0005 "Abandon"). A held run is recorded as cancelled, "abandoned
@@ -270,7 +274,7 @@ func (w *Worker) reopen(ctx context.Context, j *Journal) error {
 // login holds"): 401 and 403 hold agent_login, 429 holds agent_quota. Any other status is an ordinary failure.
 func providerHold(j *Journal) (reason, detail string) {
 	r := j.Result
-	if r == nil || j.Exit == nil || j.Exit.TimedOut || r.StopReason != "error" {
+	if r == nil || j.Exit == nil || j.Exit.TimedOut || r.StopReason != "error" || j.capped() {
 		return "", ""
 	}
 	switch r.ErrorStatus {

@@ -1,0 +1,173 @@
+package worker_test
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Dangerboi/tern-kata/internal/worker"
+	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
+)
+
+// spentBy is the cost the run's journal records.
+func (h *harness) spentBy(uid string) float64 {
+	h.t.Helper()
+	j, err := worker.NewStore(h.dirs, worker.Hooks{}).Load(uid)
+	if err != nil || j.Outcome == nil || j.Outcome.CostUSD == nil {
+		h.t.Fatalf("run %s has no recorded cost: %v", uid, err)
+	}
+	return math.Round(*j.Outcome.CostUSD*100) / 100
+}
+
+// capFlag is the --max-cost a launch was given, "" for none.
+func capFlag(launch map[string]any) string {
+	args := anyStrings(launch["args"])
+	if i := slices.Index(args, "--max-cost"); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
+// profileCap adds max_cost to the default profile, the last table of the harness's worker.toml.
+func (h *harness) profileCap(value string) {
+	h.t.Helper()
+	h.config += "max_cost = " + value + "\n"
+	h.dirs = workertest.WriteConfig(h.t, h.config)
+}
+
+func TestARunCountsItsAdvisorAndACappedOneIsGivenTheLowestCap(t *testing.T) {
+	h := newHarness(t, "--stub-cost", "0.5", "--stub-side-cost", "1.5")
+	h.asOmp()
+	h.profileCap("3")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", MaxCost: 5})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runOnce(r, job.UID)
+	if got := h.spentBy(uid); got != 2 {
+		t.Fatalf("spent %v, want the turn and the advisor, each once: 2", got)
+	}
+	if got := capFlag(h.launches()[0]); got != "3" {
+		t.Fatalf("--max-cost %q, want the profile's 3", got)
+	}
+}
+
+func TestARunStoppedByTheCostGateFails(t *testing.T) {
+	h := newHarness(t, "--stub-capped")
+	h.asOmp()
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", MaxCost: 1})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID)
+	if run.Status != "failed" || !strings.HasPrefix(run.Summary, "stopped at its cost cap: Cost cap reached") {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
+	}
+}
+
+func TestAJobWithAnUnusableCapIsNotRun(t *testing.T) {
+	h := newHarness(t)
+	h.asOmp()
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", MaxCost: "lots"})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); resp.OK || !strings.Contains(resp.Error, "options.max_cost") {
+		t.Fatalf("answer %+v", resp)
+	}
+}
+
+func TestAResumeGivesOmpWhatIsLeftPlusWhatItsGateRestores(t *testing.T) {
+	h := newHarness(t, "--stub-hang-first", "--stub-cost", "0.5", "--stub-side-cost", "1")
+	h.asOmp()
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", MaxCost: 5})
+	uid, _ := h.killedAt("session", job)
+	restarted := h.start(worker.Hooks{})
+	h.admitting(restarted)
+	h.settled(uid)
+	if got := h.spentBy(uid); got != 1 {
+		t.Fatalf("held run spent %v, want the advisor's 1", got)
+	}
+	// omp had recorded a turn of its own before it was stopped.
+	roots, _ := filepath.Glob(filepath.Join(h.dirs.Runs(), uid, "session", "*.jsonl"))
+	if len(roots) != 1 {
+		t.Fatalf("session files %v", roots)
+	}
+	f, err := os.OpenFile(roots[0], os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"type":"message","message":{"role":"assistant","usage":{"cost":{"total":0.25}}}}` + "\n")
+	if cerr := f.Close(); err != nil || cerr != nil {
+		t.Fatal(err, cerr)
+	}
+	h.eventually("the hold to be resumable", func() bool { s, ok := h.runStatus(restarted, uid); return ok && s.Resumable })
+	if resp := h.ask(worker.Request{Op: "resume", Run: uid}); !resp.OK {
+		t.Fatalf("resume: %+v", resp)
+	}
+	h.eventually("the resumed run to succeed", func() bool { return h.kataRun(uid).Status == "succeeded" })
+	// Spent 1.25 of 5 leaves 3.75; omp starts at the root file's 0.25, so it is told 4.
+	if got := capFlag(h.launches()[1]); got != "4" {
+		t.Fatalf("--max-cost %q, want 4", got)
+	}
+	if got := h.spentBy(uid); got != 2.75 {
+		t.Fatalf("spent %v, want both attempts, each once: 2.75", got)
+	}
+}
+
+func TestARunThatSpentItsCapIsNotResumed(t *testing.T) {
+	h := newHarness(t, "--stub-hang-first", "--stub-side-cost", "1.5")
+	h.asOmp()
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", MaxCost: 1})
+	uid, _ := h.killedAt("session", job)
+	restarted := h.start(worker.Hooks{})
+	h.admitting(restarted)
+	h.settled(uid)
+	h.eventually("the refusal", func() bool {
+		resp := h.ask(worker.Request{Op: "resume", Run: uid})
+		return !resp.OK && strings.Contains(resp.Error, "spent $1.50 of its $1.00 cap; abandon it")
+	})
+}
+
+func TestACappedWorkflowStepIsNotRetriedAndCommandsThatDoNotDependOnItRun(t *testing.T) {
+	h := newHarness(t, "--stub-capped")
+	h.asOmp()
+	wf := h.kata.CreateWorkflow(t, h.proj, "capped",
+		workertest.Step{Key: "review", Prompt: "Review.", Retries: 2},
+		workertest.Step{Key: "ship", Command: "echo ship >> order.txt", After: []string{"review"}},
+		workertest.Step{Key: "tidy", Command: "echo tidy >> order.txt"},
+	)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "capped", Workflow: wf.UID, Checkout: "repo", MaxCost: 1})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runWorkflow(r, job))
+	if run.Status != "failed" || !strings.Contains(run.Summary, "stopped at its cost cap") {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
+	}
+	if n := len(h.launches()); n != 1 {
+		t.Fatalf("agent launched %d times, want no retry", n)
+	}
+	if got := strings.Join(h.lines("order.txt"), ","); got != "tidy" {
+		t.Fatalf("commands ran %q, want only tidy", got)
+	}
+}
+
+func TestAPromptStepWithNothingLeftOfTheCapDoesNotStart(t *testing.T) {
+	h := newHarness(t, "--stub-cost", "1.5")
+	h.asOmp()
+	wf := h.kata.CreateWorkflow(t, h.proj, "two",
+		workertest.Step{Key: "first", Prompt: "One."},
+		workertest.Step{Key: "second", Prompt: "Two.", After: []string{"first"}, Retries: 2},
+	)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "two", Workflow: wf.UID, Checkout: "repo", MaxCost: 1})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.runWorkflow(r, job)
+	run := h.settled(uid)
+	if run.Status != "failed" || !strings.Contains(run.Summary, "stopped at its cost cap: spent $1.50 of its $1.00 cap") {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
+	}
+	if n := len(h.launches()); n != 1 {
+		t.Fatalf("agent launched %d times, want only the first step", n)
+	}
+}

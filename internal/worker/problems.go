@@ -337,7 +337,8 @@ func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfE
 		return fmt.Sprintf("it asks for a timeout of %s, over max_timeout %s", timeout, cfg.maxTimeout()), false, false
 	}
 	if d.Action.WorkflowUID == "" {
-		return "", false, false
+		_, why := runCap(cfg, job, wake, []string{profile})
+		return why, false, false
 	}
 	switch {
 	case errors.Is(wfErr, ErrNotFound):
@@ -352,7 +353,14 @@ func jobProblem(cfg Config, pc ProjectConfig, job cronjob.Job, wf *Workflow, wfE
 	if why, upgrade := workflowFit(cfg, pc, *wf, profile); why != "" {
 		return fmt.Sprintf("it runs workflow %q, which the worker does not run: %s", wf.Name, why), upgrade, false
 	}
-	return "", false, false
+	var steps []string
+	for _, s := range wf.Steps {
+		if s.Kind == cronjob.StepPrompt {
+			steps = append(steps, stepProfile(s, profile))
+		}
+	}
+	_, why = runCap(cfg, job, "", steps)
+	return why, false, false
 }
 
 func otherAdapterProblem(job cronjob.Job) string {

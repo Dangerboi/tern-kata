@@ -342,6 +342,9 @@ func agentCardSelected(m Model, msg AgentCardSelected) Model {
 // reason as a Notice, and the card's buttons are drawn disabled with it; the one difference is that with no agent listed the card
 // stays open and says nothing.
 func (m Model) AgentCardUnavailable(action Action) string {
+	if m.Refuses(action) {
+		return ReadOnlyRefusal
+	}
 	local, isLocal := m.AgentCardSelectedLocal()
 	remote, isRemote := m.AgentCardSelectedRemote()
 	switch action {
@@ -405,6 +408,9 @@ const noAgentReason = "No agent on this Issue yet."
 // agentCardNotice is the Notice for action refused with reason on the Agent card: "Cannot <verb> <thing>: <reason>.". The reason
 // is the clause the button's tooltip shows as a sentence.
 func (m Model) agentCardNotice(action Action, reason string) string {
+	if reason == ReadOnlyRefusal {
+		return reason
+	}
 	var verb, thing string
 	switch action {
 	case AgentCardGo:
@@ -462,7 +468,8 @@ type AgentCardFact struct {
 }
 
 // AgentCardFacts are the facts the card shows for the agent in block, each only when there is something to say: the session's
-// model, tool calls, current tool and cost under Session, the folder and backend of its Issue worktree under Worktree, and the first
+// model, tool calls, current tool and cost under Session, the tool call waiting on the user's approval under Approval while the relay
+// shows the agent waiting, the folder and backend of its Issue worktree under Worktree, and the first
 // line of the agent's last message under Last message. An agent whose session is not read yet, or is not omp, has no Session row; the
 // card's disabled buttons say why.
 func (m Model) AgentCardFacts(block string) []AgentCardFact {
@@ -472,6 +479,10 @@ func (m Model) AgentCardFacts(block string) []AgentCardFact {
 			facts = append(facts, AgentCardFact{Label: "Session", Text: s.Reason, Muted: true})
 		} else {
 			facts = append(facts, AgentCardFact{Label: "Session", Text: sessionSummary(s)})
+		}
+		// The session file keeps a request a killed omp left open; only a waiting agent has a dialog up.
+		if s.Approval != "" && agentWaiting(m.Agents.States, block) {
+			facts = append(facts, AgentCardFact{Label: "Approval", Text: truncateRunes(s.Approval, agentLastLineMax)})
 		}
 	}
 	if e, ok := m.AgentCardSelectedLocal(); ok && e.Block == block && e.Worktree != "" {

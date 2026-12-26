@@ -8,8 +8,8 @@
 -- The host half cannot see its windows. A host event hands it the context of the pane it came from, and `cx:open` on that context
 -- reaches every window showing that pane's window key; so it keeps the newest context of each pane and opens the state url
 -- (snapshot.luau) on each of them when the state changes, and again at later events of a kept pane. A window that is not attached
--- to any pane that has had an event learns nothing until one has: it starts from the copy of the state in `tern.kv` (written on
--- every change, on the session host's own machine) or shows nothing.
+-- to any pane that has had an event is pushed nothing until one has: it starts from the copy of the state in `tern.kv` (written on
+-- every change, on the session host's own machine), asks for the state (statepull.luau) or shows nothing.
 -- Several kept panes can reach one window; the window ignores a payload it has just seen.
 -- An agent chat pane fires neither `cwd` nor `command_finished`, but sets its title, many times a second while an agent works. A
 -- `title` event's context is kept in a pool of its own (so busy chats never push a terminal pane's context out), and an unchanged
@@ -44,6 +44,7 @@ export type Push = {
     hold: (self: Push) -> (),
     release: (self: Push) -> (),
     drop: (self: Push, pane: number) -> (),
+    current: (self: Push) -> string?,
     _env: Env,
     _parts: { [string]: any },
     _known: boolean,
@@ -109,6 +110,11 @@ end
 function Push.release(self: Push)
     self._held = false
     commit(self)
+end
+
+-- The url of the state as it stands, for a window that asks for it; nil while no state is known or it is held.
+function Push.current(self: Push): string?
+    return if self._known and not self._held then self._url else nil
 end
 
 -- Sets one section of the state (nil takes it away) and sends the state if that changed it. The first call, even of a nil, makes

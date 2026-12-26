@@ -34,6 +34,8 @@ type Issue struct {
 	Title               string
 	UID                 string
 	UpdatedAt           time.Time
+	// Below says the Collection does not list the Issue: it is drawn only under its parent.
+	Below bool
 }
 
 func (i Issue) Qualified() string {
@@ -66,6 +68,9 @@ type Model struct {
 	// capability read reports. A message from another actor or to another host is refused until it does; false until the answer arrives.
 	VerifiedSenders bool
 	accountReads    Latest
+	// ReadOnly says kata refuses every write on this connection, as the daemon's auth capabilities report. It stays false until
+	// the answer arrives, when the read fails, and with a daemon older than read-only tokens.
+	ReadOnly bool
 	// accountAnswered says a read of them succeeded on this connection, so the stream opening again asks no more.
 	accountAnswered bool
 	LiveState

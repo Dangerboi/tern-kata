@@ -203,6 +203,17 @@ test("a held push sends and writes nothing until it is released, then sends the 
     eq(#f.sent, 2)
 end)
 
+test("the current state url is nil while unknown or held, then the one a window is sent", function()
+    local f = fake()
+    eq(f.push:current(), nil)
+    f.push:hold()
+    f.push:section("worker", worker(1))
+    eq(f.push:current(), nil)
+    f.push:release()
+    f.push:keep(1, cx(f, "a"))
+    eq(f.push:current(), f.sent[1].url)
+end)
+
 test("the url names the host id outside the payload while it is known, and not before", function()
     local f = fake()
     f.push:keep(1, cx(f, "a"))

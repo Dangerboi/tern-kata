@@ -203,6 +203,9 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 	if w, ok := model.IssueWorkAttention(issue); ok {
 		body = append(body, ui.Badge{Common: ui.Common{Key: "attention", Tone: attentionTone(w)}, Text: w.Word()})
 	}
+	if model.ClosedWithOpenPR(issue) {
+		body = append(body, ui.Badge{Common: ui.Common{Key: "pr", Tone: ui.ToneWarning}, Text: model.OpenPRWords})
+	}
 	if selected {
 		if row := cardFacts(m, card, badge.Other, now); row != nil {
 			body = append(body, row)
@@ -255,7 +258,7 @@ func doneMore(column model.BoardColumn) tern.Element {
 func boardMenuKeys(m model.Model) contextMenuKeys {
 	menu := newContextMenuKeys(model.ModeBoard, model.OpenLane)
 	menu.moves = m.CardMoveTargets
-	menu.daemon = m.Daemon.Version
+	menu.daemon, menu.readOnly = m.Daemon.Version, m.ReadOnly
 	return menu
 }
 

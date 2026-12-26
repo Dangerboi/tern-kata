@@ -1,0 +1,43 @@
+package model
+
+import "errors"
+
+// A connection is read-only with a read-only API token, or to a daemon run with --insecure-readonly: kata refuses every write on
+// it, so the Pane refuses first. Actions in writingActions are refused by Binding.run and by the handlers of the Popup cards that
+// take them; what writes without an Action (a drag, Quick-create, a Menu row, the automatic writers) asks m.ReadOnly itself.
+
+// ErrReadOnly is why nothing that writes to kata can be done on a read-only connection.
+var ErrReadOnly = errors.New("this connection is read-only")
+
+// ReadOnlyRefusal is the Notice of a write refused on a read-only connection.
+const ReadOnlyRefusal = "Cannot change kata: this connection is read-only."
+
+// writingActions are the Actions that write to kata (or restart its daemon).
+var writingActions = map[Action]bool{
+	NewIssue: true, NewChild: true, CreateIssueAction: true, EditBody: true, AddComment: true, ReplyAction: true, UndoAction: true,
+	CommentIssueAction: true, ClaimIssueAction: true, OpenClose: true, ReopenAction: true, OpenDelete: true, RestoreDeletedAction: true,
+	OpenMoveProject: true, OpenDates: true, OpenRecurrenceAction: true, NotifyOnUnblockAction: true, MoveCardLeft: true, MoveCardRight: true,
+	WrapUpSweepAction: true,
+
+	PriorityAction: true, AssignOwnerAction: true, ClearOwnerAction: true, ClaimAction: true, TimedAssignAction: true,
+	AddLabelAction: true, RemoveLabelAction: true, SetParentAction: true, AddBlockerAction: true, AddRelatedAction: true,
+	AttachFileAction: true, DetachFileAction: true, UnlinkAttachmentAction: true, ConfirmUnlinkAttachmentAction: true,
+
+	AskAgentAboutComment: true, BroadcastAgents: true, MessageAgent: true, QuickReplyAgent: true, ClearAttentionRequest: true,
+	AgentCardSplit: true, AgentCardTab: true, AgentCardNewBackground: true,
+	AgentCardWorktreeSplit: true, AgentCardWorktreeTab: true, AgentCardWorktreeBackground: true,
+	AgentCardMessage: true, AgentCardQuickReply: true, AgentCardForget: true, AgentCardTeam: true, AgentCardTeamStart: true,
+
+	NewJobAction: true, EditJobAction: true, PauseJobAction: true, ArchiveJobAction: true, NewIssueJobAction: true, ReapRunAction: true,
+	NewWorkflow: true, EditWorkflow: true, ArchiveWorkflowAction: true, RestoreWorkflowAction: true,
+
+	NewToken: true, RevokeToken: true, StartFederationLeave: true, StartFederationEnroll: true, NameFederationSpoke: true,
+	TurnOnSearchMeaning: true, TurnOnEmbeddingsAsk: true, TurnOnEmbeddingsConfirm: true, ConfigRestartDaemon: true,
+	RestartDaemonConfirm: true, ConfirmNoticeRestartAction: true,
+}
+
+// Writes says a writes to kata, so a read-only connection refuses it.
+func Writes(a Action) bool { return writingActions[a] }
+
+// Refuses says a is a write and the connection is read-only.
+func (m Model) Refuses(a Action) bool { return m.ReadOnly && Writes(a) }

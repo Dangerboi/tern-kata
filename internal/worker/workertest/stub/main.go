@@ -18,6 +18,9 @@
 //	--stub-leave-child FILE  before exiting, start a sleeping descendant in the agent's group and write its pid to FILE
 //	--stub-stderr-bytes N  before exiting, write N filler bytes then a closing line REAL-END-OF-STDERR to stderr
 //	--stub-error-status N  end the turn with a provider failure: stopReason error, errorStatus N, exit 1; --stub-text, when given, ends the message
+//	--stub-cost N          the turn costs N dollars: on stdout and in the session file
+//	--stub-side-cost N     an advisor of the session costs N dollars, recorded only in its own transcript
+//	--stub-capped          print omp's cost-gate refusal notice and exit 3
 package main
 
 import (
@@ -43,6 +46,9 @@ func main() {
 		lingerFirst bool
 		waitFor     string
 		textBytes   int
+		cost        float64
+		sideCost    float64
+		capped      bool
 		errStatus   int
 		stderrBytes int
 		failWhen    string
@@ -103,6 +109,14 @@ func main() {
 		case "--stub-error-status":
 			i++
 			errStatus, _ = strconv.Atoi(args[i])
+		case "--stub-cost":
+			i++
+			cost, _ = strconv.ParseFloat(args[i], 64)
+		case "--stub-side-cost":
+			i++
+			sideCost, _ = strconv.ParseFloat(args[i], 64)
+		case "--stub-capped":
+			capped = true
 		case "--session-dir":
 			i++
 			sessionIn = args[i]
@@ -152,13 +166,35 @@ func main() {
 		text = strings.Repeat(text, textBytes/len(text)+1)
 	}
 	id := "00000000-0000-7000-8000-000000000001"
+	sessionFile := ""
+	header, _ := json.Marshal(map[string]any{"type": "session", "id": id})
 	if sessionIn != "" {
 		_ = os.MkdirAll(sessionIn, 0o755)
-		if existing, _ := filepath.Glob(filepath.Join(sessionIn, "*_"+id+".jsonl")); len(existing) == 0 { // omp appends to the resumed session's file
-			name := fmt.Sprintf("%s_%s.jsonl", time.Now().UTC().Format("2006-01-02T15-04-05-000Z"), id)
-			header, _ := json.Marshal(map[string]any{"type": "session", "id": id})
-			_ = os.WriteFile(filepath.Join(sessionIn, name), append(header, '\n'), 0o644)
+		if existing, _ := filepath.Glob(filepath.Join(sessionIn, "*_"+id+".jsonl")); len(existing) > 0 { // omp appends to the resumed session's file
+			sessionFile = existing[0]
+		} else {
+			sessionFile = filepath.Join(sessionIn, fmt.Sprintf("%s_%s.jsonl", time.Now().UTC().Format("2006-01-02T15-04-05-000Z"), id))
+			_ = os.WriteFile(sessionFile, append(header, '\n'), 0o644)
 		}
+	}
+	appendTo := func(path string, line []byte) {
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, _ = f.Write(append(line, '\n'))
+			_ = f.Close()
+		}
+	}
+	assistant := func(usd float64) []byte {
+		line, _ := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "usage": map[string]any{"cost": map[string]any{"total": usd}}}})
+		return line
+	}
+	if sessionFile != "" && sideCost != 0 { // before a hang: a held attempt has its advisor's spend on disk
+		dir := strings.TrimSuffix(sessionFile, ".jsonl")
+		_ = os.MkdirAll(dir, 0o755)
+		advisor := filepath.Join(dir, "__advisor.jsonl")
+		if _, err := os.Stat(advisor); err != nil {
+			appendTo(advisor, header)
+		}
+		appendTo(advisor, assistant(sideCost))
 	}
 	fmt.Printf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-10-22T00:00:00.000Z","cwd":"/tmp"}`+"\n", id)
 	fmt.Println(`{"type":"agent_start"}`)
@@ -166,6 +202,10 @@ func main() {
 	fmt.Println("not json at all")
 	if hang {
 		time.Sleep(time.Hour)
+	}
+	if capped {
+		fmt.Println(`{"type":"notice","level":"error","source":"cost-gate","message":"Cost cap reached: the next model request was not sent."}`)
+		exit = 3
 	}
 	msg := map[string]any{
 		"role": "assistant", "content": []any{map[string]any{"type": "thinking", "text": "hm"}, map[string]any{"type": "text", "text": text}},
@@ -179,6 +219,12 @@ func main() {
 		}
 		msg["content"], msg["stopReason"], msg["errorStatus"], msg["errorMessage"] = []any{}, "error", errStatus, errMsg
 		exit = 1
+	}
+	if cost != 0 {
+		msg["usage"].(map[string]any)["cost"] = map[string]any{"total": cost}
+		if sessionFile != "" {
+			appendTo(sessionFile, assistant(cost))
+		}
 	}
 	message, _ := json.Marshal(msg)
 	fmt.Printf(`{"type":"message_end","message":%s}`+"\n", message)
