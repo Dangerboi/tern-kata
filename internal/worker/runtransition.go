@@ -286,7 +286,7 @@ func (j *Journal) concludeStep(outcome *Outcome, at time.Time) error {
 		// The expiry is the run's, shared by all steps and retries: nothing else would get time to run.
 		r.State = StepFailed
 		j.skipUnfinished(i + 1)
-	case r.Tries <= plan.Retries && !(plan.Kind == cronjob.StepPrompt && (j.capped() || j.capSpent(sumStepCost(j.Steps)))):
+	case r.Tries <= plan.Retries && !(plan.Kind == cronjob.StepPrompt && j.MaxCostUSD > 0 && (j.capped() || j.capSpent(sumStepCost(j.Steps)))):
 		r.State, r.LastFailure = StepPending, outcome.Summary
 	default:
 		r.State = StepFailed

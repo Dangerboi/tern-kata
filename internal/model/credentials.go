@@ -156,7 +156,11 @@ func updateCredentials(m Model, msg Msg) (Model, []Cmd, bool) {
 	switch msg := msg.(type) {
 	case AuthCapabilitiesLoaded:
 		if msg.Account {
-			return accountCapabilities(m, msg), nil, true
+			next := accountCapabilities(m, msg)
+			if m.ReadOnly && !next.ReadOnly { // no agent record was published while read-only
+				return next, []Cmd{next.reconcile()}, true
+			}
+			return next, nil, true
 		}
 		c := &m.Credentials
 		if !c.reads.IsCurrent(msg.Request) {

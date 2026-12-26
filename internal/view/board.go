@@ -245,7 +245,7 @@ const cardMoreKey = "more"
 // CardMenuKey is the card menu's overlay under the layer: its id is "layer." + CardMenuKey.
 const CardMenuKey = "card-menu"
 
-// cardMenuNodeKey is cardMoreKey, told apart by CardMenuGen once the Pane has closed a menu itself.
+// cardMenuNodeKey is cardMoreKey, told apart by CardMenuGen once the Pane has closed a menu itself or refused an open.
 func cardMenuNodeKey(m model.Model) string {
 	if gen := m.CardMenuGen(); gen > 0 {
 		return cardMoreKey + "-" + strconv.Itoa(gen)

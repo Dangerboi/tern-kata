@@ -19,11 +19,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 #### Jobs and worker
 
 - `max_cost` on a `worker.toml` profile or in a job's `options` caps what one run may spend; the lowest cap wins. A run stopped by its cap fails and is not retried.
-  - A `--max-cost` already in a profile's `args` still applies to each attempt, and a job's `max_cost` can only lower it.
+  - A `--max-cost` already in a profile's `args` still limits each attempt, as before. It is not the run's cap: a step it stops is retried unless the run has a `max_cost`.
 
 #### Daemons and Federation
 
-- On a read-only kata connection the Pane shows **Read-only**, refuses writes up front, makes no automatic writes and starts no agents.
+- On a read-only kata connection the Pane shows **Read-only**, refuses writes up front, makes no automatic writes and starts no agents. A change kata refuses as read-only makes the Pane ask again.
   - The Token card can make read-only tokens, and the Credentials Page shows each token's access. Both need kata v0.28 or newer.
   - A daemon run with `--insecure-readonly` gives no live updates.
 

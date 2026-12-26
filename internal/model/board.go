@@ -38,7 +38,8 @@ type BoardState struct {
 	kept, replaced string
 	// menu is the Issue whose card menu (the … button of the selected card) is open; see CardMenu.
 	menu string
-	// menuGen counts the times the Pane closed Tern's card menu itself; see CardMenuGen.
+	// menuGen counts the times the Pane closed Tern's card menu itself or refused to show one Tern opened, so a node key Tern may
+	// still hold open is not drawn again; see CardMenuGen.
 	menuGen int
 }
 

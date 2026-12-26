@@ -13,7 +13,7 @@ import (
 
 // A run's cost cap is `max_cost`, on the job (`options.max_cost`) or on a profile its agents run under; the lowest wins
 // and is frozen into the journal. Each attempt gets what is left as omp's --max-cost. A --max-cost in a profile's args
-// is no cap of the run: it only bounds a job's own cap.
+// is no cap of the run: it limits each attempt alone (agentArgs), and no run-level rule reads it.
 
 const (
 	// costCapExit is the status omp exits with when its cost gate stopped the run.
@@ -41,14 +41,11 @@ func runCap(cfg Config, job cronjob.Job, wake string, profiles []string) (maxCos
 	maxCost = jobCap
 	for _, name := range profiles {
 		p := cfg.Profiles[name]
-		c := p.MaxCost
-		if c == 0 && jobCap > 0 {
-			var readable bool
-			if c, readable = p.argsCap(); !readable {
-				return 0, fmt.Sprintf("it has a cost cap (max_cost), and the --max-cost in the args of profile %q is not an amount in dollars above 0", name)
-			}
+		// agentArgs compares each attempt's cap with the flag in args, so beside a job's cap that value must be an amount.
+		if _, readable := p.argsCap(); !readable && jobCap > 0 {
+			return 0, fmt.Sprintf("it has a cost cap (max_cost), and the --max-cost in the args of profile %q is not an amount in dollars above 0", name)
 		}
-		if c > 0 && (maxCost == 0 || c < maxCost) {
+		if c := p.MaxCost; c > 0 && (maxCost == 0 || c < maxCost) {
 			maxCost = c
 		}
 	}

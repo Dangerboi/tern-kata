@@ -107,7 +107,7 @@ A connection is read-only with a read-only API token, or to a daemon run with `-
 - The Pane does not restart the kata daemon from a version notice or from Search by meaning, and does not turn Search by meaning on.
 - Changes to files on this machine (saved views, filters, daemon profiles, `worker.toml`, `agent.toml`) still work.
 
-The Pane learns this from the daemon when it connects, and asks a read-only daemon again each time it reconnects. While no answer has come it also asks each time the event stream drops. A card opened before the answer arrives shows kata's refusal when you save it. A daemon older than kata v0.28 has no read-only tokens.
+The Pane learns this from the daemon when it connects, and asks a read-only daemon again each time it reconnects. While no answer has come it also asks each time the event stream drops. When kata refuses a change of yours as read-only, the Pane shows kata's error and asks again, so **Read-only** follows. Once an answer says the connection takes changes again, the Pane publishes the agent records it held back. A card opened before the answer arrives shows kata's refusal when you save it. A daemon older than kata v0.28 has no read-only tokens.
 
 ## Lettered Pages
 

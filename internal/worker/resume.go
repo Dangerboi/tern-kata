@@ -176,34 +176,36 @@ func resumeOrAbandon(uid string) string {
 	return "Resume it with `tern-kata worker resume " + uid + "` or abandon it with `tern-kata worker abandon " + uid + "`."
 }
 
-// savedAdvice is holdAdvice for text that is written once, about held run j as it will be once its report is sent. A
-// refusal that passes when the agent's process ends must not leave the text without the commands that then work.
-func (l lifecycle) savedAdvice(j *Journal) string {
-	refusal := l.mayResume(j)
-	abandonable := l.mayAbandon(j) == ""
-	advice := holdAdvice(j.RunUID, refusal, abandonable)
-	if refusal == "" || abandonable || !l.abandonWaits(j) {
-		return advice
+// savedAdvice is holdAdvice for text that is written once, about held run j as it will be once its report is sent: for
+// the Issue comment and for the inbox request. A refusal that passes when the agent's process ends must not leave the
+// text without the commands that then work. The request is short, so it leaves that refusal to the hold's detail.
+func (l lifecycle) savedAdvice(j *Journal) (comment, request string) {
+	refusal, blocked := l.mayResume(j), l.mayAbandon(j)
+	advice := holdAdvice(j.RunUID, refusal, blocked)
+	if refusal == "" || blocked == "" || !l.abandonWaits(j) {
+		return advice, advice
 	}
 	// The zero GroupProof says the group is gone: what would be accepted then.
 	l.Group = func(*LaunchRecord) GroupProof { return GroupProof{} }
 	l.HCGroup = func(*HCRecord) GroupProof { return GroupProof{} }
+	then := fmt.Sprintf("Once the agent's process has ended, abandon it with `tern-kata worker abandon %s`.", j.RunUID)
 	if l.mayResume(j) == "" {
-		return fmt.Sprintf("%s Once it has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", advice, j.RunUID, j.RunUID)
+		then = fmt.Sprintf("Once the agent's process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", j.RunUID, j.RunUID)
 	}
-	return fmt.Sprintf("%s Once it has ended, abandon it with `tern-kata worker abandon %s`.", advice, j.RunUID)
+	return advice + " " + then, "It cannot be resumed or abandoned yet. " + then
 }
 
-// holdAdvice is what to do about a held run: resumeRefusal is why it cannot be resumed, empty when it can.
-func holdAdvice(uid, resumeRefusal string, abandonable bool) string {
+// holdAdvice is what to do about a held run: resumeRefusal is why it cannot be resumed and abandonRefusal why it cannot
+// be abandoned, each empty when it can.
+func holdAdvice(uid, resumeRefusal, abandonRefusal string) string {
 	resumeRefusal = strings.TrimSuffix(resumeRefusal, "; abandon it") // the advice says so itself
 	switch {
 	case resumeRefusal == "":
 		return resumeOrAbandon(uid)
-	case abandonable:
+	case abandonRefusal == "":
 		return fmt.Sprintf("It cannot be resumed: %s. Abandon it with `tern-kata worker abandon %s`.", resumeRefusal, uid)
 	}
-	return fmt.Sprintf("It cannot be resumed or abandoned yet: %s.", resumeRefusal)
+	return fmt.Sprintf("It cannot be resumed or abandoned yet: %s.", abandonRefusal)
 }
 
 func transition(j *Journal) RunTransition {

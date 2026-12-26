@@ -212,8 +212,23 @@ func daemonError(err error) error {
 	} else if hint := envelope.ErrorData.Hint; hint != nil && *hint != "" {
 		message += "\n" + *hint
 	}
+	if refusesWrite(envelope) {
+		return writeRefused{errors.New(message)}
+	}
 	return errors.New(message)
 }
+
+// refusesWrite says kata refused because the connection takes no writes: a read-only token (403 token_read_only), or a daemon run
+// with --insecure-readonly, whose 401 has the code of a missing token and says so only in its message.
+func refusesWrite(envelope g.ErrorEnvelope) bool {
+	return envelope.ErrorData.Code == "token_read_only" ||
+		envelope.ErrorData.Code == "auth_required" && strings.Contains(envelope.ErrorData.Message, "--insecure-readonly")
+}
+
+// writeRefused is daemonError's text of such a refusal, which errors.Is reads as model.ErrWriteRefused.
+type writeRefused struct{ error }
+
+func (writeRefused) Is(target error) bool { return target == model.ErrWriteRefused }
 
 func daemonCode(err error) string {
 	envelope, _ := errors.AsType[g.ErrorEnvelope](err)

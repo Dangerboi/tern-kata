@@ -974,10 +974,10 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 		// The same answer `worker status` will give once this report is sent and the run settled.
 		reported := *j
 		reported.Phase = PhaseSettled
-		advice := w.life(&reported).savedAdvice(&reported)
+		advice, request := w.life(&reported).savedAdvice(&reported)
 		intents = append(intents,
 			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + advice},
-			Intent{Kind: IntentNotify, Text: heldNotice(j, advice)})
+			Intent{Kind: IntentNotify, Text: heldNotice(j, request)})
 	case cronjob.RunCancelled:
 		text := "The run was abandoned: " + j.Outcome.Summary
 		if code, _ := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
@@ -1053,9 +1053,16 @@ func quietSuccess(j *Journal) bool {
 	return true
 }
 
-// heldNotice is the inbox request for a held run, saved in its intent so a retry sends the same words.
+// heldNotice is the inbox request for a held run, saved in its intent so a retry sends the same words. The advice ends in
+// the commands, so what does not fit is cut from the hold's detail.
 func heldNotice(j *Journal, advice string) string {
-	return truncate(fmt.Sprintf("Run %s of %q on %s is held: %s %s", j.RunUID, j.JobName, j.Issue.Ref, j.Outcome.holdLine(), advice), maxNotifyBytes)
+	head := fmt.Sprintf("Run %s of %q on %s is held: ", j.RunUID, j.JobName, j.Issue.Ref)
+	line, room := j.Outcome.holdLine(), maxNotifyBytes-len(head)-len(" ")-len(advice)
+	if len(line) > room {
+		const cut = "…"
+		line = truncate(line, max(room-len(cut), 0)) + cut
+	}
+	return truncate(head+line+" "+advice, maxNotifyBytes)
 }
 
 // reviewNotice is the Attention request for a succeeded run that left its Issue open, saved in its intent so a retry sends

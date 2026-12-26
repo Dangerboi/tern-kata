@@ -92,8 +92,10 @@ type RunStatus struct {
 	Resumable     bool
 	ResumeRefusal string
 	Abandonable   bool
-	StartedAt     time.Time
-	EndedAt       time.Time
+	// AbandonRefusal is why a held run would not be abandoned now.
+	AbandonRefusal string
+	StartedAt      time.Time
+	EndedAt        time.Time
 
 	// Terminal is the hc address of the terminal a running or held hc run's agent is in, empty for any other run:
 	// `hc attach <address>` watches it. TerminalSession is the hc session it lives in.
@@ -175,7 +177,11 @@ func (w *Worker) runStatus(j *Journal) RunStatus {
 		r.ResumeRefusal = life.mayResume(j)
 		r.Resumable = r.ResumeRefusal == ""
 	}
-	r.Abandonable = life.mayAbandon(j) == "" // a running run can be asked to stop
+	blocked := life.mayAbandon(j) // a running run can be asked to stop
+	r.Abandonable = blocked == ""
+	if j.held() {
+		r.AbandonRefusal = blocked
+	}
 	return r
 }
 
@@ -332,7 +338,11 @@ func (s Status) String() string {
 		}
 		if r.Held {
 			fmt.Fprintf(&b, "    %s\n", r.Detail)
-			b.WriteString("    " + holdAdvice(r.UID, r.ResumeRefusal, r.Abandonable) + "\n")
+			var blocked string
+			if !r.Abandonable {
+				blocked = cmp.Or(r.AbandonRefusal, r.ResumeRefusal) // a worker not yet restarted sends no AbandonRefusal
+			}
+			b.WriteString("    " + holdAdvice(r.UID, r.ResumeRefusal, blocked) + "\n")
 		}
 	}
 	if s.JournalError != "" {

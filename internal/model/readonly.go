@@ -11,6 +11,9 @@ import "errors"
 // ErrReadOnly is why nothing that writes to kata can be done on a read-only connection.
 var ErrReadOnly = errors.New("this connection is read-only")
 
+// ErrWriteRefused marks a write's error that is kata's refusal of the write as read-only. The error keeps kata's own words.
+var ErrWriteRefused = errors.New("kata refused the write as read-only")
+
 // ReadOnlyRefusal is the Notice of a write refused on a read-only connection.
 const ReadOnlyRefusal = "Cannot change kata: this connection is read-only."
 
@@ -48,6 +51,30 @@ func (m Model) learnReadOnly(err error) Model {
 		m.ReadOnly = true
 	}
 	return m
+}
+
+// askAfterRefusedWrite asks what the account may do when msg answers a write kata refused as read-only and the Pane does not know
+// the connection is: the daemon may have come back taking none. An ask already out answers for it.
+func askAfterRefusedWrite(m *Model, msg Msg) []Cmd {
+	if m.ReadOnly || m.accountReads.out || !errors.Is(writeError(msg), ErrWriteRefused) {
+		return nil
+	}
+	return []Cmd{askAccount(m)}
+}
+
+// writeError is the failure the answer to a write carries, nil for a message that answers none. A federation answer carries no
+// connection, so outcomeOf does not read it.
+func writeError(msg Msg) error {
+	switch msg := msg.(type) {
+	case FederationLeft:
+		return msg.Err
+	case FederationEnrolled:
+		return msg.Err
+	case FederationSpokeNamed:
+		return msg.Err
+	}
+	_, _, err, _ := outcomeOf(msg)
+	return err
 }
 
 // Refuses says a is a write and the connection is read-only.

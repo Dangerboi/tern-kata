@@ -68,8 +68,9 @@ type Model struct {
 	// capability read reports. A message from another actor or to another host is refused until it does; false until the answer arrives.
 	VerifiedSenders bool
 	accountReads    Latest
-	// ReadOnly says kata refuses every write on this connection, as the daemon's auth capabilities report or a refused write
-	// showed. It is false until one of them says so and with a daemon older than read-only tokens; a failed read keeps it.
+	// ReadOnly says kata refuses every write on this connection, as the daemon's auth capabilities report, or as a refused
+	// agent write or start showed (any other write refused as read-only makes the Pane ask again). It is false until one of them
+	// says so and with a daemon older than read-only tokens; a failed read keeps it.
 	ReadOnly bool
 	// accountAnswered says the last read of them succeeded, so the stream opening again asks no more unless ReadOnly is set.
 	accountAnswered bool
@@ -313,6 +314,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 		m = m.clearNotice()
 	}
 	next, cmds := updateWithDetail(m, msg)
+	cmds = append(cmds, askAfterRefusedWrite(&next, msg)...)
 	if _, ok := next.CardMenu(); !ok {
 		next.Board.menu = ""
 	}

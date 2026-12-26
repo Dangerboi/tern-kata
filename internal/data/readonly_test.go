@@ -224,3 +224,27 @@ func TestAReadOnlyConnectionPublishesNoAgentRecordAtPaneStartOrSwitch(t *testing
 		t.Errorf("switch: %v, sent %q", reconciled.Err, *sent)
 	}
 }
+
+func TestAWriteKataRefusesAsReadOnlyIsMarked(t *testing.T) {
+	for name, c := range map[string]struct {
+		status        int
+		code, message string
+		want          bool
+	}{
+		"a read token":        {http.StatusForbidden, "token_read_only", "this token is read-only; use a token with write access", true},
+		"--insecure-readonly": {http.StatusUnauthorized, "auth_required", "mutations and event stream require authentication; daemon is in --insecure-readonly mode", true},
+		"a missing token":     {http.StatusUnauthorized, "auth_required", "Authorization bearer required", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			daemon := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(c.status)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": c.status, "error": map[string]any{"code": c.code, "message": c.message}})
+			}), "0.28.0")
+			got := as[model.ProjectSaved](t, run(t, newGateway(t, newLocator(daemon.target())), model.CreateProject{Workspace: t.TempDir(), Name: "demo"}))
+			if got.Err == nil || got.Err.Error() != c.message || errors.Is(got.Err, model.ErrWriteRefused) != c.want {
+				t.Errorf("error %v, want kata's words and marked %v", got.Err, c.want)
+			}
+		})
+	}
+}

@@ -3,6 +3,8 @@
 package worker_test
 
 import (
+	"cmp"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -156,8 +158,8 @@ func TestARunHeldWhileItsProcessLivesSavesTheCommandsForAfterwards(t *testing.T)
 		cap  any
 		want string
 	}{
-		"resumable once it ends": {nil, "Once it has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`."},
-		"spent its cap":          {1, "Once it has ended, abandon it with `tern-kata worker abandon %s`."},
+		"resumable once it ends": {nil, "Once the agent's process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`."},
+		"spent its cap":          {1, "Once the agent's process has ended, abandon it with `tern-kata worker abandon %s`."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, "--stub-hang-first", "--stub-side-cost", "1.5")
@@ -174,7 +176,56 @@ func TestARunHeldWhileItsProcessLivesSavesTheCommandsForAfterwards(t *testing.T)
 			if got := h.issueOf(run).Comments[0]; !strings.Contains(got, "process group") || !strings.HasSuffix(got, want) {
 				t.Fatalf("comment %q, want it to end %q", got, want)
 			}
+			var status string
+			h.eventually("the hold to be reported", func() bool {
+				status = h.ask(worker.Request{Op: "status"}).Status.String()
+				return !strings.Contains(status, "being reported")
+			})
+			for _, got := range []string{h.issueOf(run).Comments[0], status} {
+				if !strings.Contains(got, "cannot be resumed or abandoned yet: the agent's process group") || !strings.Contains(got, "stop it first") {
+					t.Errorf("the reason abandoning waits is missing: %q", got)
+				}
+			}
 		})
+	}
+}
+
+func TestAnUncheckableGroupsLongErrorDoesNotCutTheCommandsOffTheRequest(t *testing.T) {
+	h := newHarness(t, "--stub-hang-first")
+	h.asOmp()
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("session", job)
+	restarted := h.start(worker.Hooks{GroupProof: func(*worker.LaunchRecord) (worker.GroupProof, bool) {
+		return worker.GroupProof{State: worker.GroupUnchecked, Reason: strings.Repeat("x", 600)}, true
+	}})
+	h.admitting(restarted)
+	run := h.settled(uid)
+	recipient := cmp.Or(h.issueOf(run).Owner, h.issueOf(run).Author)
+	var request string
+	h.eventually("the held run's request", func() bool {
+		var ok bool
+		_, request, ok = h.kata.InboxRequest(t, h.proj, run.IssueUID, recipient)
+		return ok
+	})
+	want := fmt.Sprintf("Once the agent's process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", uid, uid)
+	if len(request) > 1024 || !strings.Contains(request, "cannot be checked") || !strings.HasSuffix(request, want) {
+		t.Fatalf("request of %d bytes %q, want it to end %q", len(request), request, want)
+	}
+}
+
+func TestAStepStoppedByTheFlagInArgsAloneIsRetried(t *testing.T) {
+	h := newHarness(t, "--stub-capped", "--max-cost", "1")
+	h.asOmp()
+	wf := h.kata.CreateWorkflow(t, h.proj, "flag", workertest.Step{Key: "review", Prompt: "Review.", Retries: 1})
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flag", Workflow: wf.UID, Checkout: "repo"})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.runWorkflow(r, job))
+	if run.Status != "failed" || !strings.Contains(run.Summary, "stopped at its cost cap") {
+		t.Fatalf("run is %q: %q", run.Status, run.Summary)
+	}
+	if n := len(h.launches()); n != 2 {
+		t.Fatalf("agent launched %d times, want the retry", n)
 	}
 }
 
