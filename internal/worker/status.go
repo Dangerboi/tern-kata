@@ -23,7 +23,7 @@ type Status struct {
 	Projects    []ProjectStatus
 	Runs        []RunStatus
 	Quarantined []string
-	// QuarantinedSlots are the quarantined runs that keep a slot, acknowledged ones included.
+	// QuarantinedSlots are the quarantined runs that keep a slot, and the abandoned ones that still hold back their job.
 	QuarantinedSlots []QuarantinedSlot
 	// QuarantinedGates are the quarantined runs that close their job's overlap gate.
 	QuarantinedGates []string
@@ -145,7 +145,8 @@ func (w *Worker) Status() Status {
 	slices.Sort(s.Quarantined)
 	s.Quarantined = slices.Compact(s.Quarantined)
 	s.Quarantined = slices.DeleteFunc(s.Quarantined, func(uid string) bool { _, seen := w.store.Acknowledged(uid); return seen })
-	s.QuarantinedSlots, s.QuarantinedGates = w.quarantinedSlots(), w.store.lostGates()
+	s.QuarantinedGates = w.store.lostGates("")
+	s.QuarantinedSlots = w.quarantinedSlots(s.QuarantinedGates)
 	slices.SortFunc(journals, func(a, b *Journal) int { return b.StartedAt.Compare(a.StartedAt) })
 	settled := 0
 	for _, j := range journals {
@@ -360,11 +361,7 @@ func (s Status) String() string {
 		}
 	}
 	for _, q := range s.QuarantinedSlots {
-		keeps := "its slot"
-		if slices.Contains(s.QuarantinedGates, q.UID) && !slices.Contains(s.Quarantined, q.UID) { // abandoned
-			keeps = "its slot and its job's overlap gate"
-		}
-		fmt.Fprintf(&b, "Quarantined run %s keeps %s until %s.\n", q.UID, keeps, q.Until)
+		fmt.Fprintf(&b, "Quarantined run %s %s until %s.\n", q.UID, q.Keeps, q.Until)
 	}
 	return b.String()
 }

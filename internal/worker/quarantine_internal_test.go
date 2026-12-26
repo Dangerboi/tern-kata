@@ -173,3 +173,35 @@ func TestAnHCLaunchProvenToHaveStartedNothingIsRememberedWithoutItsJournal(t *te
 		}
 	}
 }
+
+// A full disk can be what broke the journal: what the next start needs is written once it can be.
+func TestWhatAQuarantinedRunLeavesTheNextStartIsWrittenOnceItCanBe(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocker := w.store.RunDir(j.RunUID) + "/" + lostRunFile
+	if err := os.MkdirAll(blocker+"/full", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, moved, err := w.store.Scan(); err != nil || len(moved) != 1 {
+		t.Fatalf("quarantined %v (%v)", moved, err)
+	}
+	if err := os.RemoveAll(w.store.Quarantined(j.RunUID) + "/" + lostRunFile); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.store.lostGates("")
+	next := NewStore(w.store.dirs, Hooks{})
+	next.SeedLostGates()
+	if next.ClosingRun("", "") != j.RunUID || next.lastKnown(j.RunUID) == nil {
+		t.Fatal("the next start does not know the run")
+	}
+
+	// A drive under way learns more of the process after the journal is gone.
+	w.store.noteProcess(j.RunUID, func(j *Journal) { j.Phase, j.Launch = PhaseStarted, &LaunchRecord{PGID: 7} })
+	next = NewStore(w.store.dirs, Hooks{})
+	next.SeedLostGates()
+	if last := next.lastKnown(j.RunUID); last == nil || last.Launch == nil || last.Launch.PGID != 7 {
+		t.Fatalf("the next start knows %+v, want the process noted last", last)
+	}
+}

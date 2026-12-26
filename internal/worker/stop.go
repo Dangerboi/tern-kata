@@ -125,6 +125,7 @@ func (w *Worker) inFlightLocked() int {
 // them until recovery hands each on.
 func (w *Worker) seedFlight() {
 	journals, _, _ := w.store.Scan() // the readable journals still seed; an unreadable one cannot be known to owe
+	w.store.SeedGates(journals)      // should a journal break before recovery, its gate and its process are known
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, j := range journals {
@@ -175,6 +176,7 @@ func (w *Worker) endFlight(uid string, owes bool) (wake bool) {
 		}
 	}
 	if w.store.IsQuarantined(uid) {
+		w.dropCancelSignal(uid)
 		w.settleFlight(uid, false) // owes was read before the journal was moved, and the scan that moved it found the run driven
 		return true                // and so did the pass that scan woke: the slot is due another look
 	}

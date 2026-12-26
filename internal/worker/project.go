@@ -485,10 +485,7 @@ func (w *Worker) syncSlot(ps *projectState, uid string) error {
 	case lost && driven: // its process may start or end yet: the Project loop looks again after the drive
 		return err
 	case lost:
-		if j := w.store.lastKnown(uid); j != nil {
-			_, abandoned := w.store.Acknowledged(uid)
-			occupies = w.life(j).lostOccupies(j, abandoned)
-		}
+		occupies = w.lostOccupies(uid)
 	case err != nil:
 		return err
 	default:

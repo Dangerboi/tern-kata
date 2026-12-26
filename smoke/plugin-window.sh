@@ -13,6 +13,13 @@ export TERN_DAEMON_SOCKET="$tmp/daemon.sock" STENCIL_LOG_DIR="$tmp/logs"
 export XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
 export STENCIL_LOG=warn,tern_plugins=debug,tern=debug
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
+check_run_log() {
+  if grep -E 'plugin (window entry )?failed to load|plugin handler failed|plugin hook exceeded its budget|plugin bind left out|plugin style sheet has errors|plugin window mount (update )?failed|plugin UI failed' "$tmp/tern.log" >&2; then
+    echo "$part: Tern logged the plugin errors above" >&2
+    return 1
+  fi
+  grep -qF 'plugin window halves loaded count=2' "$tmp/tern.log"
+}
 cleanup() {
   status=$?
   trap - EXIT
@@ -247,10 +254,3 @@ loopback_answers() {
 }
 remote_loopback() { wait_for loopback_answers "$1"; }
 # What the whole run's log must show; every part ends with it.
-check_run_log() {
-  if grep -E 'plugin (window entry |)failed to load|plugin handler failed|plugin hook exceeded its budget|plugin bind left out' "$tmp/tern.log" >&2; then
-    echo "$part: Tern logged the plugin errors above" >&2
-    return 1
-  fi
-  grep -qF 'plugin window halves loaded count=2' "$tmp/tern.log"
-}

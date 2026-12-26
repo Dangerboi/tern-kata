@@ -67,44 +67,90 @@ func (h *hcHarness) damagedAtLaunch() (r *running, uid, job string) {
 	}})
 	h.admitting(r)
 	uid = h.ask(worker.Request{Op: "run", Job: j.UID}).Run.RunUID
-	h.eventually("the journal to be quarantined and the drive to end", func() bool {
+	h.within("the journal to be quarantined and the drive to end", func() bool { // the clock stands still: hc may still be at it
 		s := r.w.Status()
 		return len(s.Quarantined) == 1 && s.InFlight == 0
 	})
 	return r, uid, j.UID
 }
 
+func (h *hcHarness) abandon(uid string) {
+	h.t.Helper()
+	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
+		h.t.Fatalf("abandon: %q", resp.Error)
+	}
+}
+
+// heldBack fails the test when a run of the job is not refused for the abandoned run uid.
+func (h *hcHarness) heldBack(when, job, uid string) {
+	h.t.Helper()
+	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK || !strings.Contains(resp.Error, "abandoned run "+uid+" is not known to be gone") {
+		h.t.Fatalf("%s, a run of the job: ok %v, %q; want it held back for the run", when, resp.OK, resp.Error)
+	}
+}
+
 // hc created the terminal but its answer was lost, so the terminal's address is known from the launch's nonce only.
-func TestHCAnAbandonedQuarantinedRunKeepsSlotAndGateUntilTheTerminalFoundByItsNonceHasEnded(t *testing.T) {
+func TestHCAnAbandonedQuarantinedRunHoldsItsJobBackUntilTheTerminalFoundByItsNonceHasEnded(t *testing.T) {
 	h := newHCHarness(t)
-	h.hc.set(func(f *fakeHC) { f.runLost = true })
+	h.hc.set(func(f *fakeHC) { f.runLost, f.runDown = true, true })
 	r, uid, job := h.damagedAtLaunch()
 	addr := h.hc.addresses()[0]
-	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
-		t.Fatalf("abandon: %q", resp.Error)
+	h.abandon(uid)
+	if n := h.slots(r); n != 1 {
+		t.Fatalf("%d slots in use while hc has not said whether the terminal is there, want 1", n)
 	}
+	h.heldBack("while hc does not answer", job, uid)
+	h.hc.set(func(f *fakeHC) { f.down = false })
 	if n := h.slots(r); n != 1 {
 		t.Fatalf("%d slots in use while the terminal is live, want 1", n)
 	}
-	if s := r.w.Status().String(); !strings.Contains(s, "Quarantined run "+uid+" keeps its slot and its job's overlap gate until its agent's terminal "+addr+" has ended") {
-		t.Fatalf("status:\n%s", s)
+	status := func(keeps string) {
+		t.Helper()
+		if s := r.w.Status().String(); !strings.Contains(s, "Quarantined run "+uid+" "+keeps+" until its agent's terminal "+addr+" has ended (to end it: env ") {
+			t.Fatalf("status:\n%s", s)
+		}
 	}
-	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK {
-		t.Fatal("the job runs again beside the live terminal")
-	}
+	status("keeps its slot and holds back its job, if that forbids overlap,")
+	h.heldBack("beside the live terminal", job, uid)
+
+	r.stop()
+	r = h.startHC(worker.Hooks{})
+	h.admitting(r)
+	h.slots(r)
+	h.heldBack("after a restart", job, uid)
+	status("holds back its job, if that forbids overlap,")
 	h.hc.edit(addr, func(t *hc.Terminal) { t.State, t.Reason = "finished", "exited" })
 	h.eventually("the job to run again", func() bool { return h.ask(worker.Request{Op: "run", Job: job}).OK })
+}
+
+func TestHCAnAbandonAfterARestartDoesNotLetTheJobRunBesideTheLiveTerminal(t *testing.T) {
+	h := newHCHarness(t)
+	h.capacity("2")
+	j := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "agent", Prompt: "Do the thing.", Profile: "agent", Checkout: "repo", Overlap: "forbid", Timeout: 8 * 3600})
+	r := h.startHC(worker.Hooks{})
+	h.admitting(r)
+	uid := h.ask(worker.Request{Op: "run", Job: j.UID}).Run.RunUID
+	addr := h.terminal()
+	h.reported(addr)
+	h.damage(r, uid)
+	r.stop()
+	r = h.startHC(worker.Hooks{})
+	h.admitting(r)
+	h.abandon(uid)
+	h.heldBack("after the restart and the abandon", j.UID, uid)
+	h.hc.edit(addr, func(t *hc.Terminal) { t.State, t.Reason = "finished", "exited" })
+	h.eventually("the job to run again", func() bool { return h.ask(worker.Request{Op: "run", Job: j.UID}).OK })
 }
 
 func TestHCAQuarantinedRunWhoseLaunchStartedNothingFreesItsSlotWithoutAnAbandon(t *testing.T) {
 	h := newHCHarness(t)
 	h.hc.set(func(f *fakeHC) { f.runFails = true })
-	r, _, job := h.damagedAtLaunch()
+	r, uid, job := h.damagedAtLaunch()
 	if n := h.status(r).InUse; n != 1 {
 		t.Fatalf("%d slots in use while hc may still be creating the terminal, want 1", n)
 	}
 	h.eventually("the slot to be free", func() bool { return h.slots(r) == 0 })
-	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK {
-		t.Fatal("the job runs again before the run is abandoned")
+	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK || !strings.Contains(resp.Error, "tern-kata worker abandon "+uid) {
+		t.Fatalf("a run of the job before the abandon: ok %v, %q", resp.OK, resp.Error)
 	}
 }

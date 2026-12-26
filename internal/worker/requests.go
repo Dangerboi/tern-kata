@@ -293,21 +293,22 @@ func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bo
 	return true
 }
 
-// answerCancelRequest abandons the run a request named when this worker holds its journal; a run of another worker is
+// answerCancelRequest abandons the run a request named when this worker holds its journal, in quarantine too; a run of another worker is
 // that worker's to answer.
 func (w *Worker) answerCancelRequest(ctx context.Context, ps *projectState, req CronRequest) bool {
 	j, err := w.store.Load(req.RunUID)
-	if errors.Is(err, ErrNoJournal) {
+	quarantined := errors.Is(err, ErrNoJournal) && w.store.IsQuarantined(req.RunUID)
+	if errors.Is(err, ErrNoJournal) && !quarantined {
 		return true // another worker's run, or one this worker never had
 	}
 	if errors.Is(err, errDamagedJournal) {
 		w.opt.Log("Project %s: cancel request %s names run %s, whose journal is damaged; it is not answered", ps.cfg.Name, req.UID, req.RunUID)
 		return true // the damage does not pass by itself, and the request is logged once as it is marked handled
 	}
-	if err != nil {
+	if err != nil && !quarantined {
 		return false // unreadable for now: left for the next poll
 	}
-	if j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor {
+	if !quarantined && (j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor) {
 		return true
 	}
 	if _, err := w.Abandon(ctx, req.RunUID, req.RequestedBy); err != nil {

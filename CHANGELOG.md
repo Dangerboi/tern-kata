@@ -44,6 +44,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A run caught while its agent was being started keeps the slot until you abandon it, unless the worker stopped that agent itself.
   - `tern-kata worker status` names such a run and says what frees the slot.
   - A stop no longer waits without end for a report such a run can never send.
+- A job that forbids overlap no longer runs again beside an agent whose run's journal was damaged. It waits until you abandon that run and its agent is known to be gone, also after a restart.
+  - `tern-kata worker status` and a refused run say what the job waits for.
+  - Abandoning such a run stops its omp agent when the worker runs it; before, the agent ran on to its time limit.
+  - A cancel asked in kata abandons such a run too; before, it was dropped without a word.
 
 ## [0.27.1] - 2026-12-26
 
@@ -51,9 +55,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Requirements
 
-- A job that forbids overlap no longer runs again beside an agent whose run's journal was damaged. It waits until you abandon that run and its agent is known to be gone, also after a restart.
-  - `tern-kata worker status` and a refused run name the command.
-  - Abandoning such a run now stops its omp agent; before, the agent ran on to its time limit.
 - **Breaking:** version 0.27.0 was never published, so this release carries all its changes, listed in [the 0.27.0 section](https://github.com/Dangerboi/tern-kata/blob/main/CHANGELOG.md#0270---2026-12-26) of the changelog. It needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer: update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
   - New: nested saved views, `max_cost` for worker runs, pending tool approvals, read-only kata connections, pull requests on Issues.
   - Do not install the tag `v0.27.0`: it names the commit before that release.

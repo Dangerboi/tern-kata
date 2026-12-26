@@ -185,7 +185,6 @@ func New(opts Options) (*Worker, error) {
 	w := &Worker{opt: opts, clock: opts.Clock, store: NewStore(opts.Dirs, opts.Hooks), ready: make(chan struct{}), pid: os.Getpid(), starting: make(chan struct{}, startingProjects),
 		flight: map[string]flight{}, retries: map[string]retryWait{}, cancels: map[string]*cancelSignal{}}
 	w.store.onQuarantine = w.quarantined
-	w.store.SeedLostGates()
 	if w.hcli = opts.HC; w.hcli == nil {
 		w.hcli = hc.New(opts.Config.HC.bin(), opts.Config.HC.session())
 	}
@@ -217,6 +216,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	w.ctx, w.cancel, w.started = ctx, stop, w.clock.Now()
+	w.store.SeedLostGates()
 	w.seedFlight()                     // before the socket answers, so an idle stop asked at once still waits for them
 	_ = os.Remove(w.opt.Dirs.Socket()) // the lock is ours, so a socket file is stale
 	ln, err := new(net.ListenConfig).Listen(ctx, "unix", w.opt.Dirs.Socket())

@@ -30,6 +30,7 @@ type fakeHC struct {
 	core              string
 	down              bool
 	runLost           bool // Run starts the terminal and answers with an error
+	runDown           bool // with runLost: hc answers nothing from then on
 	runFails          bool // Run creates nothing and answers with an error
 	noList            bool // List does not answer, so a lost launch cannot be looked up
 	finishOnInterrupt bool
@@ -68,6 +69,7 @@ func (f *fakeHC) Run(_ context.Context, s hc.RunSpec) (hc.Launched, error) {
 	f.terms[addr] = &hc.Terminal{Address: addr, Name: s.Name, State: "live", Argv: slices.Clone(s.Argv), Labels: maps.Clone(s.Labels),
 		CreatedMs: int64(1000 + f.next), PID: uint32(100 + f.next)}
 	if f.runLost {
+		f.down = f.down || f.runDown
 		return hc.Launched{}, errors.New("connection lost")
 	}
 	return hc.Launched{Address: addr}, nil

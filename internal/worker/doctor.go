@@ -327,7 +327,7 @@ func (o DoctorOptions) checkRuns(add func(level, subject, detail, fix string)) {
 			add("note", "quarantine", detail+" (acknowledged by "+by+")", "")
 			continue
 		}
-		add("FAIL", "quarantine", detail, "Acknowledge it with `tern-kata worker abandon "+uid+"` (it records the run unknown in kata when kata still shows it running); the folder stays and keeps the veto.")
+		add("FAIL", "quarantine", detail, "Abandon it with `tern-kata worker abandon "+uid+"`: that records the run unknown in kata when kata still shows it running, stops an omp agent the worker runs for it, and lets its job run again when the job forbids overlap. The folder stays and keeps the veto.")
 	}
 	runDirs, _ := os.ReadDir(o.Dirs.Runs())
 	for _, e := range runDirs {

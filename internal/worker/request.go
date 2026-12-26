@@ -191,7 +191,10 @@ func (w *Worker) overlapRefusal(ps *projectState, job cronjob.Job) error {
 		return &transientError{fmt.Errorf("job %q forbids overlap and its runs cannot be read: %w", job.Name, err)}
 	}
 	if earlier != "" && w.store.IsQuarantined(earlier) {
-		return &busyError{fmt.Sprintf("job %q forbids overlap and the journal of its run %s is damaged: it runs again once that run is abandoned (`tern-kata worker abandon %s`) and its agent is known to be gone", job.Name, earlier, earlier), false}
+		if _, abandoned := w.store.Acknowledged(earlier); abandoned {
+			return &busyError{fmt.Sprintf("job %q forbids overlap and the agent of its abandoned run %s is not known to be gone; `tern-kata worker status` says what it waits for", job.Name, earlier), false}
+		}
+		return &busyError{fmt.Sprintf("job %q forbids overlap and the journal of its run %s is damaged: abandon that run first (`tern-kata worker abandon %s`)", job.Name, earlier, earlier), false}
 	}
 	if earlier != "" {
 		return &busyError{fmt.Sprintf("job %q forbids overlap and run %s is not settled", job.Name, earlier), false}

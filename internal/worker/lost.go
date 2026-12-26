@@ -22,7 +22,11 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 	var run cronjob.Run
 	var ps *projectState
 	var unreadable []string
+	home := w.store.lostProject(lost.uid)
 	for _, cand := range w.projects {
+		if home != "" && cand.project.UID != "" && cand.project.UID != home {
+			continue // another Project's trouble does not keep this run from being abandoned
+		}
 		if why := w.blockedReason(cand); why != "" {
 			unreadable = append(unreadable, fmt.Sprintf("Project %s admits nothing: %s", cand.cfg.Name, why))
 			continue
@@ -73,15 +77,15 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 	default:
 		return RunTransition{}, fmt.Errorf("run %s cannot be abandoned: kata records it as %s and this worker has no journal to settle", lost.uid, run.Status)
 	}
+	if lost.quarantined { // before the comment: nothing else stops the agent and lets the job run again, and kata may refuse a comment for good
+		if _, err := w.acknowledge(lost.uid, "", by); err != nil {
+			return RunTransition{}, err
+		}
+	}
 	if run.IssueUID != "" {
 		text := fmt.Sprintf("The worker's saved state of run %s was lost, so it was not rerun. kata now records the run as unknown (\"%s\"); abandoned by %s.", run.UID, lostStateSummary, by)
 		if err := w.opt.Kata.Comment(ctx, ps.project.ID, ps.actor, run.IssueUID, "tern-kata:"+run.UID+":comment:state-lost", text); err != nil {
 			return RunTransition{}, fmt.Errorf("run %s is recorded unknown in kata, but its Issue comment failed (abandon it again to retry): %w", lost.uid, err)
-		}
-	}
-	if lost.quarantined {
-		if _, err := w.acknowledge(lost.uid, "", by); err != nil {
-			return RunTransition{}, err
 		}
 	}
 	return RunTransition{RunUID: run.UID, Project: ps.cfg.Name, State: string(cronjob.RunUnknown)}, nil
@@ -98,7 +102,6 @@ func (w *Worker) acknowledge(uid, project, by string) (RunTransition, error) {
 	if driven {
 		w.cancelSignalOf(uid).fire() // supervise needs no journal to stop the agent
 	}
-	w.findLostTerminal(uid)
 	w.openLostGate(uid)
 	for _, ps := range w.projects {
 		w.kick(ps) // the acknowledgement may free the run's slot

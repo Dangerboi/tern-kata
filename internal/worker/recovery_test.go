@@ -550,9 +550,9 @@ func TestAResumeRefusedOverTheHeldOutputCountsTheHeldTokensOnce(t *testing.T) {
 	}
 }
 
-// A held run of a forbid job whose journal is damaged while the worker runs is quarantined; abandoning it opens the
-// job's gate at once, as a restarted worker would.
-func TestAQuarantinedAndAbandonedRunOpensTheJobsGateWithoutARestart(t *testing.T) {
+// A held run of a forbid job whose journal is damaged while the worker runs is quarantined: the job's gate stays
+// closed, also after a restart, until the run is abandoned, and opens then at once since its agent is gone.
+func TestAQuarantinedRunClosesItsJobsGateUntilItIsAbandoned(t *testing.T) {
 	h := newHarness(t, "--stub-hang-first")
 	h.capacity("2")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", Overlap: "forbid"})
