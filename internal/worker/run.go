@@ -467,7 +467,7 @@ func scrubbedEnv(environ []string, hidden, keep map[string]bool, caseInsensitive
 // sessions, so a run must neither start nor join the user's: its environment holds the job's secrets and the worker's
 // actor. The user's own OMP_DAEMON_DIR and OMP_DAEMON_TCP name a shared daemon too, so these replace them. omp's nested
 // omp processes inherit them; an omp without the variable ignores it, as any other program does. The folder is never
-// removed while the daemon lives, which leaves on its own once nothing holds it (dropDaemonDirs removes it after).
+// removed here: the daemon leaves on its own once nothing holds it, and goes on writing there until then.
 func ownDaemonEnv(dir string) ([]string, error) {
 	dir, err := filepath.Abs(dir) // omp resolves a relative one against its own working directory
 	if err != nil {
@@ -477,8 +477,9 @@ func ownDaemonEnv(dir string) ([]string, error) {
 		return nil, err
 	}
 	// omp puts a socket whose path would not fit under /tmp/omp-<uid>, so the folder's length needs no care.
-	// An empty grace is omp's default of seconds: the user's own, "never exit" (-1) included, would keep a daemon per attempt.
-	return []string{"OMP_DAEMON_DIR=" + dir, "OMP_DAEMON_TCP=", "OMP_DAEMON_IDLE_GRACE_MS=", "OMP_DAEMON_RESUME_LEASE_GRACE_MS="}, nil
+	// omp fills an empty variable from its .env files, hence the space: its address and grace parsers trim, so blank counts
+	// as unset there. The user's own grace, "never exit" (-1) included, would keep a daemon per attempt.
+	return []string{"OMP_DAEMON_DIR=" + dir, "OMP_DAEMON_TCP= ", "OMP_DAEMON_IDLE_GRACE_MS= ", "OMP_DAEMON_RESUME_LEASE_GRACE_MS= "}, nil
 }
 
 func (w *Worker) launch(ctx context.Context, j *Journal) error {
@@ -786,13 +787,6 @@ func (w *Worker) conclude(ctx context.Context, j *Journal) error {
 		w.noteGroup(j.RunUID, j.Launch, proof)
 		if !proof.Gone() {
 			return w.hold(j, HoldGroupUnproven, exitedHold("agent", j.Launch.PGID, proof))
-		}
-	}
-	// On Windows the job held the attempt's omp daemon, so it is gone now; elsewhere it idles on and retention's sweep
-	// finds it gone later.
-	if runtime.GOOS == "windows" && j.Launch != nil {
-		if _, err := dropDaemonDirs(w.attemptDir(j)); err != nil {
-			w.opt.Log("run %s: the folder of omp's daemon could not be removed yet: %v", j.RunUID, err)
 		}
 	}
 	if j.Cancel != nil {
