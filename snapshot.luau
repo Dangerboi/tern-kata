@@ -31,6 +31,8 @@ M.KV_KEY = "state.snapshot"
 M.MAX_BYTES = 32768
 -- Held runs a snapshot carries; the rest are counted in `heldMore`.
 M.MAX_HELD = 40
+-- Jobs with a spend limit a snapshot carries; the rest are counted in `spendMore`.
+M.MAX_SPEND = 12
 M.TITLE_CHARS = 80
 -- Ready Issues a Project lists (the same cut the `snapshot` subcommand makes).
 M.MAX_READY = 20
@@ -40,10 +42,13 @@ M.NAME_CHARS = 80
 M.PATH_CHARS = 120
 
 export type Held = workersummary.Held
+export type Spend = workersummary.Spend
 -- The worker's summary as the push carries it: `heldMore` held runs came after the last of `held` and were left out (a summary
--- to be sent has none left out yet, so it may leave `heldMore` unset; one read back always has it).
+-- to be sent has none left out yet, so it may leave `heldMore` unset; one read back always has it). `spend` and `spendMore` are
+-- the same for the jobs that have a spend limit.
 export type Worker = {
     executor: string, pid: number, running: number, capacity: number, inUse: number, held: { Held }, heldMore: number?,
+    spend: { Spend }?, spendMore: number?,
 }
 
 -- What the Kata sidebar and the commands that name the focused folder's Project read (focusproject.luau is the one reader):
@@ -97,15 +102,43 @@ local function cutHeld(run: Held): Held
     }
 end
 
+local function cutSpend(spend: Spend): Spend
+    return {
+        uid = spend.uid, job = widgets.cut(spend.job, M.NAME_CHARS), project = widgets.cut(spend.project, M.NAME_CHARS),
+        shared = spend.shared, windows = spend.windows,
+    }
+end
+
 local function cutWorker(value: any): any?
     local summary = value :: Worker
     local held: { Held } = {}
     for index = 1, math.min(#summary.held, M.MAX_HELD) do table.insert(held, cutHeld(summary.held[index])) end
+    local spends = summary.spend or {}
+    local spend: { Spend } = {}
+    for index = 1, math.min(#spends, M.MAX_SPEND) do table.insert(spend, cutSpend(spends[index])) end
     return {
         executor = widgets.cut(summary.executor, M.NAME_CHARS), pid = summary.pid, running = summary.running,
         capacity = summary.capacity, inUse = summary.inUse, held = held,
         heldMore = (summary.heldMore or 0) + #summary.held - #held,
+        spend = spend, spendMore = (summary.spendMore or 0) + #spends - #spend,
     }
+end
+
+local function cleanSpend(value: any): { Spend }
+    local out: { Spend } = {}
+    for _, spend in list(value) do
+        if type(spend) ~= "table" then continue end
+        local windows: { workersummary.Window } = {}
+        for _, window in list(spend.windows) do
+            if type(window) ~= "table" or (window.per ~= "day" and window.per ~= "week") or whole(window.limit) == 0 then continue end
+            table.insert(windows, { per = window.per, limit = window.limit, spent = whole(window.spent), unreported = whole(window.unreported) })
+        end
+        if #windows == 0 then continue end
+        table.insert(out, {
+            uid = text(spend.uid), job = text(spend.job), project = text(spend.project), shared = spend.shared == true, windows = windows,
+        })
+    end
+    return out
 end
 
 local function cleanWorker(value: any): any?
@@ -122,12 +155,20 @@ local function cleanWorker(value: any): any?
     local worker: Worker = {
         executor = value.executor, pid = value.pid, running = whole(value.running), capacity = whole(value.capacity),
         inUse = whole(value.inUse), held = held, heldMore = whole(value.heldMore),
+        spend = cleanSpend(value.spend), spendMore = whole(value.spendMore),
     }
     return worker
 end
 
 local function shedWorker(value: any): boolean
     local worker = value :: Worker
+    -- Spend goes first: a held run waits for the user, a meter only informs.
+    local spend = worker.spend
+    if spend ~= nil and #spend > 0 then
+        table.remove(spend)
+        worker.spendMore = (worker.spendMore or 0) + 1
+        return true
+    end
     if #worker.held == 0 then return false end
     table.remove(worker.held)
     worker.heldMore = (worker.heldMore or 0) + 1

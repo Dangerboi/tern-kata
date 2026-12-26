@@ -106,6 +106,52 @@ test("the encoding stays under the ceiling however long the held runs' text is, 
     eq(#back.worker.held + (back.worker.heldMore or 0), snapshot.MAX_HELD + 20)
 end)
 
+local function spend(n: number, job: string?): snapshot.Spend
+    return {
+        uid = "j" .. n, job = job or "job " .. n, project = "p", shared = false,
+        windows = { { per = "day", limit = 2.5, spent = 1.2, unreported = 1 } },
+    }
+end
+
+test("jobs with a spend limit survive the round trip; past the cap the first ones go, in order, and the rest are counted", function()
+    local worker = summary({})
+    local jobs: { snapshot.Spend } = {}
+    for n = 1, snapshot.MAX_SPEND + 3 do table.insert(jobs, spend(n)) end
+    worker.spend = jobs
+    local back = decoded({ worker = worker }).worker
+    assert(back ~= nil and back.spend ~= nil)
+    eq(#back.spend, snapshot.MAX_SPEND); eq(back.spendMore, 3)
+    eq(back.spend[1].uid, "j1"); eq(back.spend[snapshot.MAX_SPEND].uid, "j" .. snapshot.MAX_SPEND)
+    local window = back.spend[1].windows[1]
+    eq(window.per, "day"); eq(window.limit, 2.5); eq(window.spent, 1.2); eq(window.unreported, 1)
+end)
+
+test("over the ceiling the spend rows go before any held run", function()
+    local wide = string.rep("é", 400)
+    local runs: { workersummary.Held } = {}
+    for n = 1, snapshot.MAX_HELD do table.insert(runs, held(n, { title = wide, reason = wide, job = wide, ref = wide })) end
+    local worker = summary(runs)
+    local jobs: { snapshot.Spend } = {}
+    for n = 1, snapshot.MAX_SPEND do table.insert(jobs, spend(n, wide)) end
+    worker.spend = jobs
+    local cut = snapshot.cut({ worker = worker }, json)
+    assert(#json.encode(cut) <= snapshot.MAX_BYTES)
+    local got = cut.worker :: any
+    assert(got.spendMore > 0, "no spend row was shed")
+    eq(#got.spend + got.spendMore, snapshot.MAX_SPEND)
+    -- The held runs alone are over the ceiling here, so every spend row is gone and as many held runs stay as without any.
+    local without = (snapshot.cut({ worker = summary(runs) }, json).worker :: any)
+    assert(without.heldMore > 0, "the held runs alone fit: the case tests nothing")
+    eq(#got.spend, 0)
+    assert(#got.held >= #without.held - 1, #got.held)
+end)
+
+test("a copy of the state from before the spend fields reads as no spend", function()
+    local back = snapshot.read({ v = 1, worker = { executor = "m", pid = 1, running = 0, capacity = 0, inUse = 0, held = {}, heldMore = 0 } })
+    assert(back ~= nil and back.worker ~= nil and back.worker.spend ~= nil)
+    eq(#back.worker.spend, 0); eq(back.worker.spendMore, 0)
+end)
+
 test("a version it does not know, and anything that is not its url, decode to nothing", function()
     assert(snapshot.decode("tern-kata:state?v=2&d=%7B%7D", json) == nil)
     assert(snapshot.decode("tern-kata:state?d=%7B%7D", json) == nil)

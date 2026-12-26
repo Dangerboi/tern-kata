@@ -58,7 +58,9 @@ wait_for card_closed
 # that loaded again since (seen once: a second `worker supervised` answer naming this run's worker) keeps none until the next event,
 # so the wait sends a folder change at each try, as the reload steps below do.
 held_at=$(date -u -d "@$(( $(date +%s) - 7300 ))" +%Y-%m-%dT%H:%M:%SZ)
-jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Name: "smoke", Capacity: 3, InUse: 1}], Runs: [
+jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Name: "smoke", Capacity: 3, InUse: 1, Spent: [{UID: "01H5MK0000000000000000J001", Name: "review", Windows: [
+  {Condition: "spend_per_day", Per: "day", Limit: 2.5, Spent: 1.2, Unreported: 0},
+  {Condition: "spend_per_week", Per: "week", Limit: 10, Spent: 10.5, Unreported: 2}]}]}], Runs: [
   {UID: "01H5MK0000000000000000R001", Job: "review", Issue: "smoke#a1b2", IssueTitle: "Review open pull requests", Held: true, HoldLine: "agent_quota: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent", Resumable: true, Abandonable: false, EndedAt: $at},
   {UID: "01H5MK0000000000000000R002", Job: "triage", Issue: "smoke#c3d4", IssueTitle: "Triage incoming reports", Held: true, HoldLine: "interrupted", Resumable: false, Abandonable: true, EndedAt: $at},
   {UID: "01H5MK0000000000000000R003", Job: "digest", Issue: "smoke#e5f6", IssueTitle: "Send the weekly digest", Held: true, HoldLine: "launch_unproven", Resumable: false, Abandonable: false, EndedAt: $at},
@@ -80,6 +82,10 @@ wait_for card_open
 [[ $(card_text .wk-why) == 'Quota reached: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent|Interrupted|Launch not confirmed' ]] || die "reasons: $(card_text .wk-why)"
 [[ $(card_text .wk-more) == '' ]] || die "more: $(card_text .wk-more)"
 [[ $(card_text .wk-foot-activity) == '1 running · 1 of 3 slots' ]] || die "footer: $(card_text .wk-foot-activity)"
+# The job with a spend limit has a meter for each window under its name, the reached one full, in words and in the warning tone.
+[[ $(card_text .wk-job-name) == review ]] || die "spend jobs: $(card_text .wk-job-name)"
+[[ $(card_text .wk-spent) == '$1.20 of $2.50 today|$10.50 of $10.00 this week · limit reached · partial: 2 runs reported no cost and count as $0' ]] || die "spend lines: $(card_text .wk-spent)"
+[[ $(ctl tree "$worker_mount .wk-meter" | jq '.count') == 2 && $(ctl tree "$worker_mount .wk-window[data-tone='warning'] .wk-meter[data-fill='20']" | jq '.count') == 1 ]] || die "the spend meters are not as the limits say"
 # A run the worker would resume has Resume, one it would only abandon has Abandon (outlined in the error colour), and one it would take
 # neither verb for has no button; Open Jobs page is the card's own.
 [[ $(card_text .wk-act) == 'Resume|Abandon' ]] || die "run buttons: $(card_text .wk-act)"

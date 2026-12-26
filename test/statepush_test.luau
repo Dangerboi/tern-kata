@@ -48,7 +48,7 @@ local function cx(f: Fake, name: string, raises: boolean?): statepush.Cx
 end
 
 local function worker(running: number): workersummary.Summary
-    return { executor = "box", pid = 1, running = running, capacity = 2, inUse = running, held = {} }
+    return { executor = "box", pid = 1, running = running, capacity = 2, inUse = running, held = {}, spend = {} }
 end
 
 local function sentTo(f: Fake, name: string): number
