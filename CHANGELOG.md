@@ -4,6 +4,31 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Agents
+
+- While an omp agent waits for you to approve a tool call, the Agent card names the call, with the first line of its command or its path, and the Attention request names the tool.
+
+#### Issues and Pages
+
+- Saved views and Collections nest the children of their Issues, across Projects and whether or not they match the filters. Needs kata v0.28 or newer.
+  - Closed children follow the list's status, and a child from another Project than its parent shows as `project#id`.
+- An Issue's detail shows its pull request and the state kata last heard (`work.pr_url`, `work.pr_state`). A closed Issue whose PR was last reported open is flagged **PR open** on rows and Board cards.
+
+#### Jobs and worker
+
+- `max_cost` on a `worker.toml` profile or in a job's `options` caps what one run may spend; the lowest cap wins. A run stopped by its cap fails and is not retried.
+
+#### Daemons and Federation
+
+- On a read-only kata connection the Pane shows **Read-only**, refuses writes up front, makes no automatic writes and starts no agents.
+  - The Token card can make read-only tokens, and the Credentials Page shows each token's access. Both need kata v0.28 or newer.
+
+#### Tern window
+
+- A window attached to an idle remote host shows that host's worker and ready Issues when you focus one of its panes, without waiting for a folder change or a command there.
+
 ### Changed
 
 #### Requirements
@@ -17,12 +42,16 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Tern itself clears the waiting mark of an agent that went back to work. With omp's Program Status setting off, or omp older than 18.8.7, the mark stays until you focus the pane.
 
+- The first message of an agent on an Issue has it read the Issue with `kata show <ref> --agent`, and says how to print one comment whole with kata v0.28 or later.
+- The bundled `kata` skill describes kata v0.28, `kata brief`, `kata ready --sort priority` and the stricter duplicate check included.
+
 #### Issues and Pages
 
 - In Tern, the `…` button on a Board card opens Tern's own drop-down menu.
 
 #### Jobs and worker
 
+- A run's cost includes its subagents, its advisors and omp's side requests, so `spend_per_day` and `spend_per_week` count all of it and can trip earlier.
 - A job the worker had paused while its kata daemon had no job pause is paused in kata too, after the upgrade.
 - The daemon log names a worker the plugin itself started as running on from an earlier load of the plugin (after a plugin reload, a Tern update or a daemon restart), not as "already running".
 
