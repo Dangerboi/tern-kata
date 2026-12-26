@@ -362,12 +362,19 @@ wait_for qc_gone
 ctl close
 expect_panes "$qc_panes"
 sb_at "$tmp/workspace"
-# The host never reads a repository no terminal is in, so the form asks for one there, whatever Project the other panes have.
+# The host has not read a repository no terminal is in: the form asks for one there and does not take another pane's Project. A host
+# poll that failed under load answers with another message, so the form is asked again until the host has read its folders.
 cp -r "$qc_repo" "$tmp/unread-repo"
 ctl git open "\"$tmp/unread-repo\""
 ctl git wait
-diff_form_asked 2
-[[ $(qc_text .qc-msg) == "This repository's Project has not been read. Open a terminal in its top folder"* ]] || die "message for an unread repository: $(qc_text .qc-msg)"
+unread_form_shown() {
+  diff_form_asked 2
+  [[ $(qc_text .qc-msg) == "This repository's Project has not been read. Open a terminal in its top folder"* ]] && return 0
+  ctl key Escape
+  wait_for qc_gone
+  return 1
+}
+wait_for -i 1 unread_form_shown || die "message for an unread repository: $(qc_text .qc-msg)"
 ctl key Escape
 wait_for qc_gone
 ctl close

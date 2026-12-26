@@ -428,18 +428,17 @@ func TestAFailedUnparkInAnotherWindowSaysWhereToTakeTheAgentFrom(t *testing.T) {
 	ran(t, calls, want...)
 }
 
-func TestAnAgentThatGoesBackByItselfStillMovesWhenTheOtherWindowsCannotBeListed(t *testing.T) {
+func TestAnAgentThatGoesBackByItselfStaysWhenTheOtherWindowsCannotBeListed(t *testing.T) {
 	g, _ := parkedAgent(t)
-	newShell := "new session " + model.AgentSession + " --json"
 	calls := parkedTern(g, map[string][]ternReply{
-		"ls --json":                  {says(string(lsOf("7")))},
-		"inspect --json":             {refuses("tern inspect: busy")},
-		newShell:                     {says(`{"block":40}`)},
-		"move 31 right-of 40 --json": {refuses(refusedMove)},
+		"ls --json":      {says(string(lsOf("7")))},
+		"inspect --json": {refuses("tern inspect: busy")},
 	})
 	got := g.sendAgentBack(context.Background(), model.SendAgentBack{Block: "31", IssueRef: "demo#ab12"})
-	wantErr(t, got.Err, refusedMove)
-	ran(t, calls, "ls --json", "inspect --json", newShell, "move 31 right-of 40 --json", "ls --json", "inspect --json", "close 40 --json")
+	if got != (model.AgentPlaced{Block: "31", Back: true}) {
+		t.Errorf("%+v, want it left where it is and no error", got)
+	}
+	ran(t, calls, "ls --json", "inspect --json")
 }
 
 func TestGoingToAnAgentInATabFocusesItAndAsksNothingElse(t *testing.T) {

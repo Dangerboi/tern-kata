@@ -1001,10 +1001,10 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 		}
 	} else {
 		// An agent the Pane's window does not list may be parked in another one, so the others are asked before anything is made
-		// for it. When they cannot be listed, the refusal of the move below says what is wrong.
+		// for it. When they cannot be listed it stays as well: no move reaches a block outside the Pane's window.
 		if !cmd.Asked && !listing.holds(cmd.Block) {
 			others, err := g.otherWindowListings(ctx)
-			if err == nil && slices.ContainsFunc(others, func(l windowListing) bool { return slices.Contains(l.parked, cmd.Block) }) {
+			if err != nil || slices.ContainsFunc(others, func(l windowListing) bool { return slices.Contains(l.parked, cmd.Block) }) {
 				return stays
 			}
 		}
