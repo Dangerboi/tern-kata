@@ -44,7 +44,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A run caught while its agent was being started keeps the slot until you abandon it, unless the worker stopped that agent itself, or hc shows that it never started.
   - `tern-kata worker status` names such a run and says what frees the slot.
   - A stop no longer waits without end for a report such a run can never send.
-- A job that forbids overlap no longer runs again beside an agent whose run's journal was damaged. It waits until you abandon that run, also after a restart, and then only while the agent still runs.
+- A job that forbids overlap no longer runs again beside an agent whose run's journal was damaged. It waits until you abandon that run, also after a restart, and then only while the agent still runs, or for 5 minutes when the agent cannot be checked.
   - `tern-kata worker status` and a refused run say what the job waits for.
   - Abandoning such a run stops its omp agent when the worker runs it; before, the agent ran on to its time limit.
   - A cancel asked in kata abandons such a run too; before, it was dropped without a word.

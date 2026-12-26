@@ -60,7 +60,7 @@ func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlotAndGate(t *testing.T) {
 		if got := len(ps.held) == 1; got != c.keptIfAbandoned {
 			t.Errorf("%s, abandoned: slot kept %v, want %v", c.name, got, c.keptIfAbandoned)
 		}
-		if got, want := w.store.ClosingRun("", "") != "", c.keptIfAbandoned && c.group == GroupPresent; got != want {
+		if got, want := w.store.ClosingRun("", "") != "", c.keptIfAbandoned; got != want {
 			t.Errorf("%s, abandoned: gate closed %v, want %v", c.name, got, want)
 		}
 	}
@@ -203,5 +203,40 @@ func TestWhatAQuarantinedRunLeavesTheNextStartIsWrittenOnceItCanBe(t *testing.T)
 	next.SeedLostGates()
 	if last := next.lastKnown(j.RunUID); last == nil || last.Launch == nil || last.Launch.PGID != 7 {
 		t.Fatalf("the next start knows %+v, want the process noted last", last)
+	}
+}
+
+// The worker ends, or the move fails, after lostRunFile was written into the run's folder and before the folder moved.
+func TestAGateSurvivesAWorkerThatEndsBeforeItsQuarantinedRunHasMoved(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inTheWay := w.store.Quarantined(j.RunUID)
+	if err := os.MkdirAll(inTheWay+"/full", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, moved, err := w.store.Scan(); err == nil || len(moved) != 0 {
+		t.Fatalf("quarantined %v (%v), want a failed move", moved, err)
+	}
+	if err := os.RemoveAll(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	next := NewStore(w.store.dirs, Hooks{})
+	next.SeedLostGates()
+	if _, moved, err := next.Scan(); err != nil || len(moved) != 1 {
+		t.Fatalf("quarantined %v (%v)", moved, err)
+	}
+	if next.ClosingRun("", "") != j.RunUID || next.lastKnown(j.RunUID) == nil {
+		t.Fatal("the gate is open")
+	}
+}
+
+func TestAFailedWriteForAnUnmovedRunDoesNotStandInTheWayOfItsMove(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	w.store.unsaved = map[string]struct{}{j.RunUID: {}}
+	w.store.lostGates("")
+	if _, err := os.Stat(w.store.Quarantined(j.RunUID)); err == nil {
+		t.Fatal("the quarantine folder was made before the move")
 	}
 }

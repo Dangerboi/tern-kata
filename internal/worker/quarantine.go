@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/hc"
 )
@@ -99,21 +100,43 @@ func (w *Worker) findLostTerminal(j *Journal, early bool) bool {
 	return false
 }
 
-// openLostGate opens the overlap gate a quarantined run closes, once someone has abandoned the run and its agent is not running as
-// far as anyone can tell: unlike the slot, the job does not wait for an agent that cannot be checked, since the abandon must be a
-// sure way to let the job run again.
+// lostUncheckedFor is how long the agent of an abandoned run must have been impossible to check before its job runs again.
+const lostUncheckedFor = 5 * time.Minute
+
+// openLostGate opens the overlap gate a quarantined run closes, once someone has abandoned the run and its agent no longer runs.
+// Unlike the slot, the job does not wait without end for an agent that cannot be checked.
 func (w *Worker) openLostGate(uid string) (opened bool) {
 	if _, abandoned := w.store.Acknowledged(uid); !abandoned {
 		return false
 	}
 	j, early := w.lostProcess(uid)
-	if early {
-		return false
-	}
-	if j != nil && j.Wake == nil && j.hasProcess() {
-		if _, proof := w.life(j).groupAnswer(j); proof.State == GroupPresent {
-			return false
+	unchecked := false
+	if !early && j != nil && j.Wake == nil {
+		_, proof := w.life(j).groupAnswer(j)
+		if j.hasProcess() && proof.State == GroupPresent {
+			early = true
 		}
+		unchecked = j.hcLaunchOpen() || j.hasProcess() && proof.State == GroupUnchecked
+	}
+	w.mu.Lock()
+	since, waiting := w.lostUnchecked[uid]
+	switch {
+	case early || !unchecked:
+		delete(w.lostUnchecked, uid)
+	case !waiting:
+		since = w.clock.Now()
+		if w.lostUnchecked == nil {
+			w.lostUnchecked = map[string]time.Time{}
+		}
+		w.lostUnchecked[uid] = since
+	}
+	if unchecked && w.clock.Now().Sub(since) >= lostUncheckedFor {
+		unchecked = false
+		delete(w.lostUnchecked, uid)
+	}
+	w.mu.Unlock()
+	if early || unchecked {
+		return false
 	}
 	w.store.openLostGate(uid)
 	return true
@@ -164,9 +187,9 @@ func (w *Worker) quarantinedSlots(gates []string) (slots []QuarantinedSlot) {
 			switch alive, proof := w.life(j).groupAnswer(j); {
 			case !alive:
 			case j.hcLaunchOpen():
-				until = "hc says whether its launch started the agent's terminal"
-				if !abandoned {
-					until += ", or, when hc cannot tell, someone abandons it"
+				until = "hc says whether its launch started the agent's terminal, or, when hc cannot tell, someone abandons it"
+				if abandoned {
+					until = "hc says whether its launch started the agent's terminal, or has not been able to for some minutes"
 				}
 			case !j.hasProcess() && !abandoned:
 				until = "someone abandons it: it was caught while its agent was being started, so the worker cannot tell whether the agent runs"

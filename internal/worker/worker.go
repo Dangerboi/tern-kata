@@ -79,14 +79,17 @@ type Worker struct {
 	streaks keyedMutex
 	// commits serializes a job's saved commit (see newcommits.go).
 	commits   keyedMutex
-	unchecked uncheckedLog             // the last reason each run group could not be checked, so the log says it once
-	cancels   map[string]*cancelSignal // guarded by mu: wakes the goroutine supervising a run that was asked to stop
-	hcli      hc.Client
+	unchecked uncheckedLog // the last reason each run group could not be checked, so the log says it once
+	// lostUnchecked is since when the agent of an abandoned quarantined run could not be checked; guarded by mu (openLostGate).
+	lostUnchecked map[string]time.Time
+	cancels       map[string]*cancelSignal // guarded by mu: wakes the goroutine supervising a run that was asked to stop
+	hcli          hc.Client
 }
 
 type projectState struct {
-	cfg   ProjectConfig
-	actor string
+	cancelWait string // the last cancel request left for another poll and why, logged once; only the request poll uses it
+	cfg        ProjectConfig
+	actor      string
 
 	project  Project
 	resolved bool

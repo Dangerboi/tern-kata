@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"time"
@@ -293,6 +294,15 @@ func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bo
 	return true
 }
 
+// logCancelWait says once why a cancel request is left for the next poll.
+func (w *Worker) logCancelWait(ps *projectState, req CronRequest, err error) {
+	why := fmt.Sprintf("cancel request %s for run %s waits: %v", req.UID, req.RunUID, err)
+	if why != ps.cancelWait {
+		ps.cancelWait = why
+		w.opt.Log("Project %s: %s", ps.cfg.Name, why)
+	}
+}
+
 // answerCancelRequest abandons the run a request named when this worker holds its journal, in quarantine too; a run of another worker is
 // that worker's to answer.
 func (w *Worker) answerCancelRequest(ctx context.Context, ps *projectState, req CronRequest) bool {
@@ -302,6 +312,7 @@ func (w *Worker) answerCancelRequest(ctx context.Context, ps *projectState, req 
 		return true // another worker's run, or one this worker never had
 	}
 	if errors.Is(err, errDamagedJournal) {
+		w.logCancelWait(ps, req, err)
 		return false // the next scan moves it to quarantine, and then the request abandons it
 	}
 	if err != nil && !quarantined {
@@ -314,6 +325,7 @@ func (w *Worker) answerCancelRequest(ctx context.Context, ps *projectState, req 
 		var busy *busyError
 		var transient *transientError
 		if errors.As(err, &busy) || errors.As(err, &transient) || ctx.Err() != nil || errors.As(err, new(*retryLaterError)) {
+			w.logCancelWait(ps, req, err)
 			return false
 		}
 		w.opt.Log("Project %s: cancel request %s for run %s not answered: %v", ps.cfg.Name, req.UID, req.RunUID, err)

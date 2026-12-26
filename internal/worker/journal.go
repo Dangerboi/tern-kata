@@ -811,7 +811,11 @@ type lostRun struct {
 func (s *Store) keepLostGate(uid string) {
 	s.gateMu.Lock()
 	defer s.gateMu.Unlock()
-	s.saveLostLocked(uid, s.Quarantined(uid))
+	if _, known := s.seen[uid]; known {
+		s.saveLostLocked(uid, s.Quarantined(uid))
+	} else {
+		s.takeUpLostLocked(uid) // an earlier worker wrote the file and ended before the move
+	}
 	for key, set := range s.wakers {
 		delete(set, uid)
 		if len(set) == 0 {
@@ -841,31 +845,37 @@ func (s *Store) saveLostLocked(uid, dir string) {
 // SeedLostGates takes up the quarantined runs whose gate an earlier worker left closed, with what it knew of their process.
 func (s *Store) SeedLostGates() {
 	for _, uid := range s.Quarantine() {
-		raw, err := readFile(filepath.Join(s.Quarantined(uid), lostRunFile))
-		var l lostRun
-		if err != nil || json.Unmarshal(raw, &l) != nil || l.Gate == "" {
-			continue
-		}
-		s.moved.Store(uid, true)
 		s.gateMu.Lock()
-		s.initGatesLocked()
-		s.seen[uid] = struct{}{}
-		if l.Last != nil {
-			s.last[uid] = l.Last
-		}
-		if s.closing[l.Gate] == nil {
-			s.closing[l.Gate] = map[string]struct{}{}
-		}
-		s.closing[l.Gate][uid] = struct{}{}
+		s.takeUpLostLocked(uid)
 		s.gateMu.Unlock()
 	}
+}
+
+func (s *Store) takeUpLostLocked(uid string) {
+	raw, err := readFile(filepath.Join(s.Quarantined(uid), lostRunFile))
+	var l lostRun
+	if err != nil || json.Unmarshal(raw, &l) != nil || l.Gate == "" {
+		return
+	}
+	s.moved.Store(uid, true)
+	s.initGatesLocked()
+	s.seen[uid] = struct{}{}
+	if l.Last != nil {
+		s.last[uid] = l.Last
+	}
+	if s.closing[l.Gate] == nil {
+		s.closing[l.Gate] = map[string]struct{}{}
+	}
+	s.closing[l.Gate][uid] = struct{}{}
 }
 
 // lostGates are the quarantined runs that still close an overlap gate in the Project, or in any with "".
 func (s *Store) lostGates(projectUID string) (uids []string) {
 	s.gateMu.Lock()
 	for uid := range s.unsaved {
-		s.saveLostLocked(uid, s.Quarantined(uid))
+		if _, moved := s.moved.Load(uid); moved { // a folder made ahead of the move would stand in its way
+			s.saveLostLocked(uid, s.Quarantined(uid))
+		}
 	}
 	for key, set := range s.closing {
 		if projectUID == "" || strings.HasPrefix(key, gateKey(projectUID, "")) {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/hc"
 	"github.com/Dangerboi/tern-kata/internal/worker"
@@ -84,7 +85,7 @@ func (h *hcHarness) abandon(uid string) {
 // heldBack fails the test when a run of the job is not refused for the abandoned run uid.
 func (h *hcHarness) heldBack(when, job, uid string) {
 	h.t.Helper()
-	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK || !strings.Contains(resp.Error, "abandoned run "+uid+" still runs") {
+	if resp := h.ask(worker.Request{Op: "run", Job: job}); resp.OK || !strings.Contains(resp.Error, "abandoned run "+uid+" may still run") {
 		h.t.Fatalf("%s, a run of the job: ok %v, %q; want it held back for the run", when, resp.OK, resp.Error)
 	}
 }
@@ -160,10 +161,29 @@ func TestHCAnAbandonLetsTheJobRunAgainThoughHCNeverAnswersAgain(t *testing.T) {
 	r, uid, job := h.damagedAtLaunch()
 	h.abandon(uid)
 	h.heldBack("while hc may still be creating the terminal", job, uid)
-	if n := h.slots(r); n != 0 {
-		t.Fatalf("%d slots in use after the abandon, want 0", n)
+	h.eventually("the job to be let go", func() bool {
+		h.slots(r)
+		return !strings.Contains(h.ask(worker.Request{Op: "run", Job: job}).Error, "forbids overlap")
+	})
+}
+
+func TestHCAFailedLookAtALiveTerminalDoesNotLetTheJobRunBesideIt(t *testing.T) {
+	h := newHCHarness(t)
+	h.hc.set(func(f *fakeHC) { f.runLost = true })
+	r, uid, job := h.damagedAtLaunch()
+	h.abandon(uid)
+	h.slots(r)
+	h.hc.set(func(f *fakeHC) { f.down = true })
+	for range 3 {
+		h.pump(time.Minute)
 	}
-	if resp := h.ask(worker.Request{Op: "run", Job: job}); strings.Contains(resp.Error, "forbids overlap") {
-		t.Fatalf("the job is still held back: %q", resp.Error)
-	}
+	h.heldBack("while hc does not answer for a moment", job, uid)
+	h.hc.set(func(f *fakeHC) { f.down = false })
+	h.slots(r)
+	h.heldBack("once hc answers again", job, uid)
+	h.hc.set(func(f *fakeHC) { f.down = true })
+	h.eventually("the job to be let go", func() bool {
+		h.slots(r)
+		return !strings.Contains(h.ask(worker.Request{Op: "run", Job: job}).Error, "forbids overlap")
+	})
 }

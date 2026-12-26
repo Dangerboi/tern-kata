@@ -50,7 +50,7 @@ func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (
 	}
 	if ps == nil {
 		if len(unreadable) > 0 {
-			return RunTransition{}, fmt.Errorf("run %s cannot be abandoned: it is not known which Project holds it (%s)", lost.uid, strings.Join(unreadable, "; "))
+			return RunTransition{}, &transientError{fmt.Errorf("run %s cannot be abandoned: it is not known which Project holds it (%s)", lost.uid, strings.Join(unreadable, "; "))}
 		}
 		if !lost.quarantined {
 			return RunTransition{}, lost
@@ -111,7 +111,7 @@ func kataFailure(format string, args ...any) error {
 // acknowledge records that a quarantined run was seen; with no Project it holds nothing in kata.
 func (w *Worker) acknowledge(uid, project, by string) (RunTransition, error) {
 	if err := w.store.Acknowledge(uid, by, w.clock.Now()); err != nil {
-		return RunTransition{}, err
+		return RunTransition{}, &transientError{err} // a full disk, say
 	}
 	w.mu.Lock()
 	if w.flight[uid].driven { // read and fired as one: a drive that has ended drops its signal, and none is made for it after that
