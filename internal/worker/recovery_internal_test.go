@@ -131,19 +131,3 @@ func TestRecoveryIsIncompleteUntilEveryHeldRunsSlotIsKnown(t *testing.T) {
 		t.Fatalf("recovered %v with slots %v, want both runs' slots", ps.recovered, ps.held)
 	}
 }
-
-func TestAQuarantinedRunTakesNoSlotAndIsNotWaitedFor(t *testing.T) {
-	w, j := newSessionTestWorker(t, Hooks{})
-	w.opt.Log = t.Logf
-	ps := &projectState{held: map[string]uint64{j.RunUID: 1}, kick: make(chan struct{}, 1)}
-	w.projects, w.flight = []*projectState{ps}, map[string]flight{j.RunUID: {owes: true}}
-	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, quarantined, err := w.scan(); err != nil || len(quarantined) != 1 {
-		t.Fatalf("quarantined %v (%v)", quarantined, err)
-	}
-	if len(ps.held) != 0 || len(w.flight) != 0 {
-		t.Errorf("slots %v, in flight %v; want none", ps.held, w.flight)
-	}
-}

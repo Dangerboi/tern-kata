@@ -125,7 +125,7 @@ func (w *Worker) retryDue(uid string) time.Time {
 // after a failure is due (zero for none). Until the lease has been settled once (leaseSettled) it drives only what starts nothing
 // (ADR-0006 "Recovery order").
 func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Time) {
-	journals, _, err := w.scan()
+	journals, _, err := w.store.Scan()
 	if err != nil { // the readable journals are still driven; the unreadable runs are retried by the next scan
 		if msg := err.Error(); w.scanErr.Load() == nil || *w.scanErr.Load() != msg {
 			w.scanErr.Store(&msg)

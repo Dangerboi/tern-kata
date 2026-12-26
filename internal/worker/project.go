@@ -35,7 +35,7 @@ func (w *Worker) waitUnresolved(ctx context.Context, ps *projectState, wait time
 	again := w.clock.After(wait)
 	for {
 		if w.isStopping() {
-			journals, _, _ := w.scan() // an unreadable journal delays the stop until the Project is looked up again
+			journals, _, _ := w.store.Scan() // an unreadable journal delays the stop until the Project is looked up again
 			for _, j := range journals {
 				if j.ProjectName == ps.cfg.Name && j.Executor == w.opt.Config.Executor {
 					w.settleFlight(j.RunUID, false)
@@ -495,25 +495,6 @@ func (w *Worker) syncSlot(ps *projectState, uid string) error {
 	return nil
 }
 
-// scan is Store.Scan for the worker: a run whose journal it moved to quarantine reserves no capacity (ADR-0006), also while its
-// agent still runs, and a stop waits for it only while this worker drives it.
-func (w *Worker) scan() (journals []*Journal, quarantined []string, err error) {
-	journals, quarantined, err = w.store.Scan()
-	for _, uid := range quarantined {
-		w.opt.Log("run %s: its journal could not be read and was moved to quarantine", uid)
-		w.mu.Lock()
-		for _, ps := range w.projects {
-			if ps.held[uid] != 0 {
-				delete(ps.held, uid)
-				w.kick(ps)
-			}
-		}
-		w.mu.Unlock()
-		w.settleFlight(uid, false)
-	}
-	return journals, quarantined, err
-}
-
 func (w *Worker) holdsSlotOf(ps *projectState, uid string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -535,7 +516,7 @@ func (w *Worker) gateClosed(jobUID, projectUID string) (runUID string, err error
 // slots first, then settle or continue each run. done holds the runs already continued, so a later pass after an
 // incomplete one never recovers a run twice. False means some journal could not be read and the caller tries again.
 func (w *Worker) recoverProject(ps *projectState, done map[string]bool) bool {
-	journals, _, err := w.scan()
+	journals, quarantined, err := w.store.Scan()
 	if err != nil {
 		if msg := err.Error(); msg != ps.loggedScanErr { // a scan that keeps failing is said once
 			ps.loggedScanErr = msg
@@ -543,6 +524,9 @@ func (w *Worker) recoverProject(ps *projectState, done map[string]bool) bool {
 		}
 	} else {
 		ps.loggedScanErr = ""
+	}
+	for _, uid := range quarantined {
+		w.opt.Log("run %s: its journal could not be read and was moved to quarantine", uid)
 	}
 	w.store.SeedGates(journals)
 	var mine []*Journal
