@@ -56,6 +56,9 @@ func (w *Worker) lostProcess(uid string) (j *Journal, early bool) {
 	bound := j.HC.LaunchedAt.Add(2 * hc.CallTimeout) // as resolveHCLaunch
 	early = w.clock.Now().Before(bound)
 	if w.findLostTerminal(j, early) {
+		w.mu.Lock()
+		delete(w.lostUnchecked, uid) // hc has just answered
+		w.mu.Unlock()
 		return w.store.lastKnown(uid), false
 	}
 	return j, early
@@ -196,6 +199,9 @@ func (w *Worker) quarantinedSlots(gates []string) (slots []QuarantinedSlot) {
 			case !j.hasProcess():
 			case proof.State == GroupUnchecked:
 				until = "its agent is known to be gone, which cannot be checked now: " + j.processLine("the agent", proof)
+				if gate {
+					until += "; its job waits 5 minutes for that at most"
+				}
 			case j.HC != nil:
 				until = fmt.Sprintf("its agent's terminal %s has ended (to end it: %s)", j.HC.Address, hcKillCommand(w.opt.Config.HC.bin(), w.opt.Config.HC.session(), j.HC.Address))
 			default:

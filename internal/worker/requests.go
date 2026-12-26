@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"slices"
 	"time"
@@ -115,7 +114,9 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn ti
 			if !w.hasControl(ps, controlCancelReq) {
 				continue
 			}
-			finished = w.answerCancelRequest(ctx, ps, req)
+			if finished = w.answerCancelRequest(ctx, ps, req); finished {
+				delete(ps.cancelWaits, req.UID)
+			}
 		default:
 			continue
 		}
@@ -296,10 +297,12 @@ func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bo
 
 // logCancelWait says once why a cancel request is left for the next poll.
 func (w *Worker) logCancelWait(ps *projectState, req CronRequest, err error) {
-	why := fmt.Sprintf("cancel request %s for run %s waits: %v", req.UID, req.RunUID, err)
-	if why != ps.cancelWait {
-		ps.cancelWait = why
-		w.opt.Log("Project %s: %s", ps.cfg.Name, why)
+	if why := err.Error(); ps.cancelWaits[req.UID] != why {
+		if ps.cancelWaits == nil {
+			ps.cancelWaits = map[string]string{}
+		}
+		ps.cancelWaits[req.UID] = why
+		w.opt.Log("Project %s: cancel request %s for run %s waits: %s", ps.cfg.Name, req.UID, req.RunUID, why)
 	}
 }
 
@@ -316,6 +319,7 @@ func (w *Worker) answerCancelRequest(ctx context.Context, ps *projectState, req 
 		return false // the next scan moves it to quarantine, and then the request abandons it
 	}
 	if err != nil && !quarantined {
+		w.logCancelWait(ps, req, err)
 		return false // unreadable for now: left for the next poll
 	}
 	if !quarantined && (j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor) {

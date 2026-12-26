@@ -87,9 +87,10 @@ type Worker struct {
 }
 
 type projectState struct {
-	cancelWait string // the last cancel request left for another poll and why, logged once; only the request poll uses it
-	cfg        ProjectConfig
-	actor      string
+	// cancelWaits is, per cancel request left for another poll, why it was, logged once; only the request poll uses it.
+	cancelWaits map[string]string
+	cfg         ProjectConfig
+	actor       string
 
 	project  Project
 	resolved bool

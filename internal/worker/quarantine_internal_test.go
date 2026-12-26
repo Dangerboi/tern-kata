@@ -240,3 +240,23 @@ func TestAFailedWriteForAnUnmovedRunDoesNotStandInTheWayOfItsMove(t *testing.T) 
 		t.Fatal("the quarantine folder was made before the move")
 	}
 }
+
+func TestCancelRequestsLeftForTheNextPollSayWhyOnceEach(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines := 0
+	w.opt.Log = func(string, ...any) { lines++ }
+	ps := &projectState{}
+	for range 3 {
+		for _, uid := range []string{"request-a", "request-b"} {
+			if w.answerCancelRequest(t.Context(), ps, CronRequest{UID: uid, RunUID: j.RunUID}) {
+				t.Fatalf("%s was taken as answered while its run waits for quarantine", uid)
+			}
+		}
+	}
+	if lines != 2 {
+		t.Fatalf("%d lines logged, want one per request", lines)
+	}
+}
