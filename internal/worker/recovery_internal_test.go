@@ -30,15 +30,24 @@ func TestRecoveryLeavesARunThisWorkerAlreadyDrives(t *testing.T) {
 
 func TestAFailedDriveWaitsTwiceAsLongEachTimeUpToAMinute(t *testing.T) {
 	w := &Worker{clock: SystemClock{}, retries: map[string]retryWait{}}
-	for _, seconds := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
-		want := time.Duration(seconds) * time.Second
-		w.pace("run", true)
-		if got := w.retries["run"].wait; got != want {
-			t.Fatalf("waits %s, want %s", got, want)
+	admitted, finished := &Journal{Phase: PhaseAdmitted}, &Journal{Phase: PhaseFinished}
+	waits := func(what string, seconds int) {
+		t.Helper()
+		if got, want := w.retries["run"].wait, time.Duration(seconds)*time.Second; got != want {
+			t.Errorf("%s: waits %s, want %s", what, got, want)
 		}
 	}
-	w.pace("run", false)
-	if due := w.retryDue("run"); !due.IsZero() {
-		t.Fatalf("due %s after a drive that did not fail", due)
+	for _, seconds := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
+		w.pace("run", true, admitted, admitted)
+		waits("where it was", seconds)
 	}
+	w.pace("run", true, admitted, finished)
+	waits("after progress", 1)
+	w.pace("run", true, finished, nil)
+	waits("the journal cannot be read", 2)
+	w.pace("run", true, admitted, &Journal{Phase: PhaseAdmitted, Cancel: &CancelRecord{By: "ann"}})
+	waits("a cancel came in meanwhile", 0)
+	w.pace("run", true, admitted, admitted)
+	w.pace("run", false, admitted, finished)
+	waits("a drive that did not fail", 0)
 }

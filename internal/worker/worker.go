@@ -70,7 +70,7 @@ type Worker struct {
 	starting chan struct{}
 	// flight is the in-flight record keyed by run uid (see flight); guarded by mu.
 	flight map[string]flight
-	// retries is when each run whose last drive failed is due again (pace).
+	// retries is when each run whose last drive failed is due again (pace); guarded by mu.
 	retries map[string]retryWait
 	// gates serializes the overlap check with the journal that closes it, per Project and job; runOps gives resume and
 	// abandon one owner per run at a time.

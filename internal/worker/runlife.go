@@ -373,8 +373,8 @@ type recovery struct {
 	Detail string
 }
 
-// recover classifies a Journal nothing drives (ADR-0005, ADR-0006): found at start, or left by a save that failed. A launch with no start record may have delivered
-// the prompt, and a start record with no exit status means the Worker stopped while the process ran; neither is ever
+// recover classifies a Journal nothing drives (ADR-0005, ADR-0006): found at start, or left by a save that failed. A launch
+// with no start record may have delivered the prompt, and a start record with no exit status means the Worker stopped while the process ran; neither is ever
 // repeated. Everything else just continues.
 func (l lifecycle) recover(j *Journal) recovery {
 	what := "agent"

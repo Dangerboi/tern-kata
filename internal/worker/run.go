@@ -41,9 +41,10 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 	w.flight[uid] = f
 	w.mu.Unlock()
 	w.runs.Go(func() {
+		before, _ := w.store.Load(uid)
 		err := w.advance(w.ctx, ps, uid)
-		w.pace(uid, err != nil)
 		j, lerr := w.store.Load(uid)
+		w.pace(uid, err != nil, before, j)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
 		w.updateFlight(uid, func(f *flight) { f.driven, f.owes = false, owes })
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
@@ -54,7 +55,7 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 }
 
 // retryFirst and retryMax bound how long a run whose drive failed waits for the Project loop to drive it again: the wait doubles
-// from the first with each failure in a row.
+// from the first with each failure in a row that leaves the run where it was.
 const (
 	retryFirst = time.Second
 	retryMax   = time.Minute
@@ -68,15 +69,27 @@ type retryWait struct {
 
 // pace notes how a drive of uid ended, before the claim on the run is given up: whatever wakes the Project loop then, a run whose
 // drive failed is not driven again before it is due. A failure can last (a full disk), and each drive costs reads, writes and a log line.
-func (w *Worker) pace(uid string, failed bool) {
+// before and after are the journal around the drive, nil when it could not be read. A cancel saved meanwhile was refused a drive of
+// its own, so the run is due at once.
+func (w *Worker) pace(uid string, failed bool, before, after *Journal) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !failed {
+	read := before != nil && after != nil
+	if !failed || read && before.Cancel == nil && after.Cancel != nil {
 		delete(w.retries, uid)
 		return
 	}
 	wait := min(max(retryFirst, 2*w.retries[uid].wait), retryMax)
+	if read && before.Phase != after.Phase {
+		wait = retryFirst
+	}
 	w.retries[uid] = retryWait{wait: wait, due: w.clock.Now().Add(wait)}
+}
+
+func (w *Worker) dropRetry(uid string) {
+	w.mu.Lock()
+	delete(w.retries, uid)
+	w.mu.Unlock()
 }
 
 // retryDue is when a run whose drive failed may be driven again, zero for any other.
@@ -110,6 +123,7 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Ti
 		w.settleFlight(j.RunUID, j.owes() && !(waits && w.isStopping()))
 		switch step := j.driveStep(); {
 		case step == driveNone:
+			w.dropRetry(j.RunUID)
 			w.syncSlot(ps, j) // a held run whose process has since gone no longer takes a slot
 		case waits:
 			// recoverProject drives it once the lease is settled
