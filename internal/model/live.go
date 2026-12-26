@@ -92,7 +92,7 @@ func streamLost(m Model, err error) (Model, []Cmd) {
 	m.StreamErr = err
 	m.ReconnectAttempt++
 	m, cmds := startStream(m, time.Second<<min(m.ReconnectAttempt-1, 5))
-	// A daemon that refuses the stream (--insecure-readonly) never opens it, so an account no read has answered is asked from here.
+	// A daemon that refuses the stream (--insecure-readonly) never opens it, so an account whose last read did not answer is asked from here.
 	if !m.accountAnswered {
 		cmds = append(cmds, reaskAccount(&m)...)
 	}

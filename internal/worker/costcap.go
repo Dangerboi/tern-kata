@@ -13,7 +13,8 @@ import (
 
 // A run's cost cap is `max_cost`, on the job (`options.max_cost`) or on a profile its agents run under; the lowest wins
 // and is frozen into the journal. Each attempt gets what is left as omp's --max-cost. A --max-cost in a profile's args
-// is no cap of the run: it limits each attempt alone (agentArgs), and no run-level rule reads it.
+// is no cap of the run: it limits each attempt alone (agentArgs), where a resumed attempt also counts what its session
+// already spent. In a run with a cap, an attempt omp stopped is not retried, whichever of the two limits it reached.
 
 const (
 	// costCapExit is the status omp exits with when its cost gate stopped the run.

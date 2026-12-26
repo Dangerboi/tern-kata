@@ -158,8 +158,8 @@ func TestARunHeldWhileItsProcessLivesSavesTheCommandsForAfterwards(t *testing.T)
 		cap  any
 		want string
 	}{
-		"resumable once it ends": {nil, "Once the agent's process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`."},
-		"spent its cap":          {1, "Once the agent's process has ended, abandon it with `tern-kata worker abandon %s`."},
+		"resumable once it ends": {nil, "Once the process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`."},
+		"spent its cap":          {1, "Once the process has ended, abandon it with `tern-kata worker abandon %s`."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, "--stub-hang-first", "--stub-side-cost", "1.5")
@@ -207,7 +207,7 @@ func TestAnUncheckableGroupsLongErrorDoesNotCutTheCommandsOffTheRequest(t *testi
 		_, request, ok = h.kata.InboxRequest(t, h.proj, run.IssueUID, recipient)
 		return ok
 	})
-	want := fmt.Sprintf("Once the agent's process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", uid, uid)
+	want := fmt.Sprintf("Once the process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", uid, uid)
 	if len(request) > 1024 || !strings.Contains(request, "cannot be checked") || !strings.HasSuffix(request, want) {
 		t.Fatalf("request of %d bytes %q, want it to end %q", len(request), request, want)
 	}

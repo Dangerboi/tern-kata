@@ -178,21 +178,27 @@ func resumeOrAbandon(uid string) string {
 
 // savedAdvice is holdAdvice for text that is written once, about held run j as it will be once its report is sent: for
 // the Issue comment and for the inbox request. A refusal that passes when the agent's process ends must not leave the
-// text without the commands that then work. The request is short, so it leaves that refusal to the hold's detail.
+// text without the commands that then work. The request is short, so it leaves out the long refusal of a group that
+// cannot be checked, which the hold's detail already gives.
 func (l lifecycle) savedAdvice(j *Journal) (comment, request string) {
 	refusal, blocked := l.mayResume(j), l.mayAbandon(j)
 	advice := holdAdvice(j.RunUID, refusal, blocked)
 	if refusal == "" || blocked == "" || !l.abandonWaits(j) {
 		return advice, advice
 	}
+	_, proof := l.groupAnswer(j)
 	// The zero GroupProof says the group is gone: what would be accepted then.
 	l.Group = func(*LaunchRecord) GroupProof { return GroupProof{} }
 	l.HCGroup = func(*HCRecord) GroupProof { return GroupProof{} }
-	then := fmt.Sprintf("Once the agent's process has ended, abandon it with `tern-kata worker abandon %s`.", j.RunUID)
+	then := fmt.Sprintf("Once the process has ended, abandon it with `tern-kata worker abandon %s`.", j.RunUID)
 	if l.mayResume(j) == "" {
-		then = fmt.Sprintf("Once the agent's process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", j.RunUID, j.RunUID)
+		then = fmt.Sprintf("Once the process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", j.RunUID, j.RunUID)
 	}
-	return advice + " " + then, "It cannot be resumed or abandoned yet. " + then
+	comment = advice + " " + then
+	if proof.State == GroupUnchecked {
+		return comment, "It cannot be resumed or abandoned yet. " + then
+	}
+	return comment, comment
 }
 
 // holdAdvice is what to do about a held run: resumeRefusal is why it cannot be resumed and abandonRefusal why it cannot

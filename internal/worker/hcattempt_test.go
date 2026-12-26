@@ -3,6 +3,7 @@
 package worker_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -470,6 +471,16 @@ func TestHCANeedsHumanResultHoldsTheRunAndKeepsTheTerminal(t *testing.T) {
 	rs := h.runState(uid)
 	if rs.Resumable || !strings.Contains(rs.ResumeRefusal, "terminal "+addr+" is still live") {
 		t.Errorf("a live terminal must refuse a resume: resumable %v, %q", rs.Resumable, rs.ResumeRefusal)
+	}
+	issue := h.issueOf(h.kataRun(uid))
+	var request string
+	h.eventually("the held run's request", func() bool {
+		var ok bool
+		_, request, ok = h.kata.InboxRequest(t, h.proj, issue.UID, cmp.Or(issue.Owner, issue.Author))
+		return ok
+	})
+	if !strings.Contains(request, "terminal "+addr+" is still live; stop it first") {
+		t.Errorf("the request does not say why abandoning waits: %q", request)
 	}
 }
 

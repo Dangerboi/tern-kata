@@ -62,10 +62,10 @@ type Model struct {
 	// Connection is the number of the daemon connection the Pane holds, stepped by each successful switch. Answers to ProjectLoaded, ClearAttention and token creation echo the number they were asked on, and an older one is dropped.
 	Connection int
 	// IssueScoped says the connection's credential is limited to one Issue, as the daemon's auth capabilities report. kata refuses
-	// delete and restore to such an account, so the Pane does not offer them. It stays false until the answer arrives, and when the read fails.
+	// delete and restore to such an account, so the Pane does not offer them. It is false until an answer says so; a failed read keeps it.
 	IssueScoped bool
 	// VerifiedSenders says the daemon derives the actor of every write from the credential (kata's identity mode), as the Pane's own
-	// capability read reports. A message from another actor or to another host is refused until it does; false until the answer arrives.
+	// capability read reports. A message from another actor or to another host is refused until it does; false until an answer says so, and a failed read keeps it.
 	VerifiedSenders bool
 	accountReads    Latest
 	// ReadOnly says kata refuses every write on this connection, as the daemon's auth capabilities report, or as a refused

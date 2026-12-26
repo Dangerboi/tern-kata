@@ -111,14 +111,12 @@ func reaskAccount(m *Model) []Cmd {
 	return []Cmd{askAccount(m)}
 }
 
-// accountCapabilities applies the answer to the Pane's own ask: an older one is dropped, and a failure leaves the Pane offering
-// what an unanswered account is offered, except that ReadOnly keeps what it last said.
+// accountCapabilities applies the answer to the Pane's own ask: an older one is dropped, and a failure keeps what the account last
+// answered (nothing limited, verified or read-only before the first answer).
 func accountCapabilities(m Model, msg AuthCapabilitiesLoaded) Model {
 	if m.accountReads.IsCurrent(msg.Request) {
-		m.IssueScoped = msg.Err == nil && msg.IssueScoped
-		m.VerifiedSenders = msg.Err == nil && msg.VerifiedSenders
-		if msg.Err == nil { // a failed read keeps the last answer: it must not turn the writes back on
-			m.ReadOnly = msg.ReadOnly
+		if msg.Err == nil { // a failed read must not offer again what the last answer refused
+			m.IssueScoped, m.VerifiedSenders, m.ReadOnly = msg.IssueScoped, msg.VerifiedSenders, msg.ReadOnly
 		}
 		m.accountAnswered = msg.Err == nil
 	}

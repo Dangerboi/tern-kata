@@ -71,3 +71,18 @@ func TestAPaneThatTakesWritesAgainReconcilesItsAgentRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestAFailedAccountReadKeepsWhatTheAccountLastAnswered(t *testing.T) {
+	m := Model{}
+	ask := askAccount(&m).(LoadAuthCapabilities)
+	m, _ = Update(m, AuthCapabilitiesLoaded{Request: ask.Request, Account: true, IssueScoped: true, VerifiedSenders: true})
+	m, cmds := Update(m, FieldWritten{UID: "a", Err: ErrWriteRefused})
+	asks := accountAsks(cmds)
+	if len(asks) != 1 {
+		t.Fatalf("cmds %#v, want the account asked", cmds)
+	}
+	m, _ = Update(m, AuthCapabilitiesLoaded{Request: asks[0].Request, Account: true, Err: ErrDisconnected})
+	if !m.IssueScoped || !m.VerifiedSenders {
+		t.Errorf("IssueScoped %v, VerifiedSenders %v after a failed read, want both kept", m.IssueScoped, m.VerifiedSenders)
+	}
+}
