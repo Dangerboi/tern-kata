@@ -42,8 +42,8 @@ func TestOnAFederationSpokeRunNowAndCancelGoToThisMachinesWorker(t *testing.T) {
 	if cancelled.Err != nil || cancelled.State != "cancelling" {
 		t.Errorf("cancel on the spoke: %+v, want the worker's cancelling", cancelled)
 	}
-	if len(*seen) != 2 || (*seen)[0].Job != job || (*seen)[1].Run != runUID {
-		t.Errorf("the worker saw %+v, want the job and the run", *seen)
+	if len(*seen) != 2 || (*seen)[0].Job != job || !(*seen)[0].ForKata || (*seen)[1].Run != runUID || !(*seen)[1].ForKata || (*seen)[1].Actor != "tester" {
+		t.Errorf("the worker saw %+v, want the job and the run, asked in place of kata, the cancel as tester", *seen)
 	}
 
 	asked, cancelled = ask(at(rig.hubGateway(t), dirs), acme.ID)

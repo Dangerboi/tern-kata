@@ -126,6 +126,20 @@ func (w *Worker) heldCost(j *Journal) *float64 {
 // that is settled, still being reported, or whose recorded process group is still present, and every Project that
 // admits nothing apart from stopping, as run and resume do; an idle stop still accepts it.
 func (w *Worker) Abandon(ctx context.Context, uid, by string) (RunTransition, error) {
+	return w.abandon(ctx, uid, by, false)
+}
+
+// cancelForKata is Abandon for a cancel request a federation spoke's kata does not take. Like a request read from kata it leaves a run
+// this worker never had alone, and like kata it refuses a held run, which may have become held since the person looked.
+func (w *Worker) cancelForKata(ctx context.Context, uid, by string) (RunTransition, error) {
+	return w.abandon(ctx, uid, by, true)
+}
+
+func (w *Worker) abandon(ctx context.Context, uid, by string, forKata bool) (RunTransition, error) {
+	verb := "abandoned"
+	if forKata {
+		verb = "cancelled"
+	}
 	if err := w.stopRefusal(OpAbandon); err != nil {
 		return RunTransition{}, err
 	}
@@ -133,18 +147,21 @@ func (w *Worker) Abandon(ctx context.Context, uid, by string) (RunTransition, er
 	op.Lock()
 	defer op.Unlock()
 	j, ps, err := w.heldRun(uid)
-	if lost, ok := errors.AsType[*noRunError](err); ok {
+	if lost, ok := errors.AsType[*noRunError](err); ok && (lost.quarantined || !forKata) {
 		return w.abandonLost(ctx, lost, by)
 	}
 	if err != nil {
 		return RunTransition{}, err
 	}
+	if forKata && j.held() {
+		return RunTransition{}, errors.New("it is held now, not running")
+	}
 	if why := w.blockedReason(ps); why != "" {
-		return RunTransition{}, fmt.Errorf("run %s cannot be abandoned: Project %s admits nothing: %s", uid, ps.cfg.Name, why)
+		return RunTransition{}, fmt.Errorf("run %s cannot be %s: Project %s admits nothing: %s", uid, verb, ps.cfg.Name, why)
 	}
 	by = cmp.Or(by, ps.actor)
 	if reason := w.life(j).mayAbandon(j); reason != "" {
-		err := fmt.Errorf("run %s cannot be abandoned: %s", uid, reason)
+		err := fmt.Errorf("run %s cannot be %s: %s", uid, verb, reason)
 		if w.life(j).abandonWaits(j) {
 			err = &retryLaterError{err}
 		}

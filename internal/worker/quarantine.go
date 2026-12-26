@@ -198,7 +198,7 @@ func (w *Worker) quarantinedSlots(gates []string) (slots []QuarantinedSlot) {
 				until = "someone abandons it: it was caught while its agent was being started, so the worker cannot tell whether the agent runs"
 			case !j.hasProcess():
 			case proof.State == GroupUnchecked:
-				until = "its agent is known to be gone, which cannot be checked now: " + j.processName() + " cannot be checked: " + proof.Reason
+				until = "its " + j.runner() + " is known to be gone, which cannot be checked now: " + j.processName() + " cannot be checked: " + proof.Reason
 				if gate {
 					until += "; its job waits about 5 minutes for that at most"
 					if held[uid] {

@@ -63,14 +63,18 @@ func (g *Gateway) loadLocalRun(ctx context.Context, cmd model.LoadLocalRun) mode
 }
 
 func (g *Gateway) runJobNow(ctx context.Context, cmd model.RunJobNow) model.JobRunRequested {
-	resp, err := g.ask(ctx, worker.Request{Op: worker.OpRun, Job: cmd.JobUID})
+	return g.runJob(ctx, worker.Request{Op: worker.OpRun, Job: cmd.JobUID}, cmd.JobName)
+}
+
+func (g *Gateway) runJob(ctx context.Context, req worker.Request, name string) model.JobRunRequested {
+	resp, err := g.ask(ctx, req)
 	if err == nil && resp.Run == nil {
 		err = errors.New("the worker accepted the request but named no run")
 	}
 	if err != nil {
-		return model.JobRunRequested{JobUID: cmd.JobUID, JobName: cmd.JobName, Err: err}
+		return model.JobRunRequested{JobUID: req.Job, JobName: name, Err: err}
 	}
-	return model.JobRunRequested{JobUID: cmd.JobUID, JobName: cmd.JobName, RunUID: resp.Run.RunUID}
+	return model.JobRunRequested{JobUID: req.Job, JobName: name, RunUID: resp.Run.RunUID}
 }
 
 // requestJobRun asks kata for the run. A federation spoke takes no such request, so there this machine's worker is asked over its
@@ -80,7 +84,7 @@ func (g *Gateway) requestJobRun(ctx context.Context, cmd model.RequestJobRun) mo
 		return c.RequestJobRun(ctx, cmd)
 	})
 	if errors.Is(err, errHubOwned) {
-		local := g.runJobNow(ctx, model.RunJobNow{JobUID: cmd.JobUID, JobName: cmd.JobName})
+		local := g.runJob(ctx, worker.Request{Op: worker.OpRun, Job: cmd.JobUID, ForKata: true}, cmd.JobName)
 		asked, err = model.JobRunAsked{JobName: cmd.JobName, RunUID: local.RunUID}, orHubOwned(local.Err)
 	}
 	if err != nil {
@@ -95,7 +99,7 @@ func (g *Gateway) requestRunCancel(ctx context.Context, cmd model.RequestRunCanc
 		return c.RequestRunCancel(ctx, cmd)
 	})
 	if errors.Is(err, errHubOwned) {
-		local := g.moveRun(ctx, worker.OpAbandon, cmd.RunUID, false)
+		local := g.moveRunAs(ctx, worker.Request{Op: worker.OpAbandon, Run: cmd.RunUID, Actor: cmd.Actor, ForKata: true}, false)
 		asked, err = model.RunCancelAsked{State: local.State}, orHubOwned(local.Err)
 	}
 	if err != nil {
@@ -118,8 +122,12 @@ func (g *Gateway) resumeJob(ctx context.Context, cmd model.ResumeJob) model.JobR
 }
 
 func (g *Gateway) moveRun(ctx context.Context, op string, uid string, toast bool) model.LocalRunMoved {
-	resp, err := g.ask(ctx, worker.Request{Op: op, Run: uid, Actor: "tern-kata pane"})
-	moved := model.LocalRunMoved{UID: uid, Resumed: op == worker.OpResume, Err: err, Toast: toast}
+	return g.moveRunAs(ctx, worker.Request{Op: op, Run: uid, Actor: "tern-kata pane"}, toast)
+}
+
+func (g *Gateway) moveRunAs(ctx context.Context, req worker.Request, toast bool) model.LocalRunMoved {
+	resp, err := g.ask(ctx, req)
+	moved := model.LocalRunMoved{UID: req.Run, Resumed: req.Op == worker.OpResume, Err: err, Toast: toast}
 	if err == nil && resp.Transition != nil {
 		moved.State = resp.Transition.State
 	}
