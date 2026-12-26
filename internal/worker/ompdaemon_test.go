@@ -1,6 +1,8 @@
 package worker_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,10 +19,16 @@ func ownDaemon(t *testing.T, h *harness, uid, dir string) {
 		t.Fatalf("OMP_DAEMON_DIR = %q, want a folder inside the folder of run %s", dir, uid)
 	}
 	info, err := os.Stat(dir)
+	if runtime.GOOS == "windows" { // the job proved the daemon gone with the attempt, so its folder went too
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the daemon folder of a finished attempt is still there: %v", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+	if info.Mode().Perm() != 0o700 {
 		t.Errorf("the daemon folder has mode %o, want 700", info.Mode().Perm())
 	}
 }
@@ -31,6 +39,8 @@ func TestEachAgentAttemptGetsAnOmpDaemonOfItsOwn(t *testing.T) {
 	shared := t.TempDir()
 	t.Setenv("OMP_DAEMON_DIR", shared)
 	t.Setenv("OMP_DAEMON_TCP", "127.0.0.1:4567")
+	t.Setenv("OMP_DAEMON_IDLE_GRACE_MS", "-1") // omp's "never exit"
+	t.Setenv("OMP_DAEMON_RESUME_LEASE_GRACE_MS", "3600000")
 	wf := h.kata.CreateWorkflow(t, h.proj, "two agents",
 		workertest.Step{Key: "first", Prompt: "Do the first."},
 		workertest.Step{Key: "second", Prompt: "Do the second.", After: []string{"first"}})
@@ -50,6 +60,9 @@ func TestEachAgentAttemptGetsAnOmpDaemonOfItsOwn(t *testing.T) {
 		ownDaemon(t, h, uid, dir)
 		if tcp := l["daemon_tcp"]; tcp != "" {
 			t.Errorf("OMP_DAEMON_TCP = %q, want it emptied", tcp)
+		}
+		if grace := l["daemon_grace"]; grace != "" {
+			t.Errorf("the daemon's grace variables are %q, want them emptied", grace)
 		}
 		dirs = append(dirs, dir)
 	}

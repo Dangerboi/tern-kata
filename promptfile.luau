@@ -56,6 +56,14 @@ function M.starter(text: string?): number?
     return block and tonumber(block) or nil
 end
 
+-- Whether the agent in `pane` can be a waiting row, so what it asks is worth reading (it opens a transcript): `command`, Tern's
+-- own command line, names a prompt file, or there is none and the pane is this machine's, whose host's push may still name it.
+-- Tern packs another machine's pane id with bit 52 set.
+function M.mayWait(pane: number, command: any): boolean
+    if type(command) == "string" then return M.has(command) end
+    return pane < 2 ^ 52
+end
+
 -- The agent in `pane` as the relay pass's tab placement reads it (placement.plan): the starter from `command`, Tern's own
 -- command line, alone. One listed with none has no marker there, though its block may be known by then (`command` above).
 function M.relayAgent(pane: number, command: any): { pane: number, marker: number? }

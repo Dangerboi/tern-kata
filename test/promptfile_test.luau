@@ -62,6 +62,15 @@ test("an agent's command line is what Tern lists, else the prompt file its block
     assert(promptfile.command(null, 2 ^ 52 + 2 ^ 46 + 7, agents) == nil)
 end)
 
+test("what an agent asks is read only if it can be a row: its command names a prompt file, or none and the pane is this machine's", function()
+    local null = {} -- tern.json.null
+    assert(promptfile.mayWait(7, "omp @/state/agent-prompts/prompt-12-345.md"))
+    assert(not promptfile.mayWait(7, "omp"))
+    assert(promptfile.mayWait(7, null))
+    assert(not promptfile.mayWait(2 ^ 52 + 2 ^ 46 + 7, null))
+    assert(promptfile.mayWait(2 ^ 52 + 2 ^ 46 + 7, "omp @/state/agent-prompts/prompt-345.md"))
+end)
+
 test("a relay pass never moves the tab of an agent Tern lists with no command line", function()
     local null = {} -- tern.json.null
     local function plan(command: any)

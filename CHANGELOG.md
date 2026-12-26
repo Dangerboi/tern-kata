@@ -30,7 +30,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - On Tern 1.0.2 and newer, a parked agent is no longer treated as closed: it keeps its entry, prompt file and worktree.
 - On Windows with `cmd.exe` as Tern's shell, the window recognises this machine's kata agents again: Go to waiting agent, the sidebar's waiting rows, alert clearing and opening hidden agents.
-  - It knows such an agent from the plugin's next look, about 10 seconds, and not while the kata daemon cannot be reached.
+  - It knows a new one from the plugin's next look, about 10 seconds, or once the kata daemon can be reached. Its tab usually stays where Tern opened it.
 
 #### Issues and Pages
 
@@ -42,8 +42,9 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- Each agent attempt of the worker has an omp daemon of its own, so a run no longer starts or joins the one your other omp sessions share.
+- Each omp agent the worker starts has an omp daemon of its own, so a run no longer starts or joins the one your other omp sessions share.
   - The shared daemon no longer keeps a run's job secrets and `KATA_AUTHOR` after the run, and on Windows the end of a run no longer ends it.
+  - The private daemon's folder is removed once it has exited.
   - Command steps that run omp are unchanged.
 - A report whose cause is fixed while the worker is sending reports is dropped on the next pass, not up to an hour later, so a cause that returns is reported again.
 - A worker secret may no longer alias a credential source named in kata's `config.toml`.
