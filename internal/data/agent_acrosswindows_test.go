@@ -853,6 +853,12 @@ func TestAnAgentInTheFirstWindowIsFoundFromAPaneInAnother(t *testing.T) {
 	}
 	ran(t, calls, "focus 31", "ls --json", "inspect --json", "ls --window 2 --json", "ls --window  --json", "focus 31 --window ")
 
+	// The Pane's own window has no client (its machine is away): only the asking command names its key.
+	replies["inspect --json"] = []ternReply{says(`{"clients":[{"window":"","kind":"window"},{"window":"2","kind":"cli"}]}`)}
+	if got := as[model.AgentsPruned](t, run(t, g, model.PruneAgents{})); got.Err != nil || len(got.Agents) != 1 {
+		t.Errorf("%+v, want the agent of the only attached window kept", got)
+	}
+
 	replies["ls --window  --json"] = []ternReply{says(parkedIn("work", true))}
 	*calls = nil
 	if err := focus31(g); err != nil {
