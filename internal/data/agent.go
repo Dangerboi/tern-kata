@@ -95,6 +95,15 @@ func MoveRightOfArgs(block, target string) []string {
 
 func MoveNewTabArgs(block string) []string { return []string{"move", block, "new-tab", "--json"} }
 
+// UnparkArgs brings a parked block back into a new last tab of the session that parked it; with focus the window shows it there,
+// without it the window goes on showing what it showed.
+func UnparkArgs(block string, focus bool) []string {
+	if focus {
+		return []string{"unpark", block}
+	}
+	return []string{"unpark", block, "--no-focus"}
+}
+
 func CloseBlockArgs(block string) []string { return []string{"close", block, "--json"} }
 
 func hiddenSession(l ternListing) (exists bool, blocks []string) {
@@ -848,10 +857,14 @@ func (g *Gateway) startBackground(ctx context.Context, dir string, line []string
 // explainPlacement adds to a failed placement that the agent is in another Tern window, when it is: `tern move` places a block
 // beside another of its own window only, so the Pane cannot do it from here, and Tern's words alone say no block is called so.
 func (g *Gateway) explainPlacement(ctx context.Context, block string, err error) error {
-	if g.inOtherWindow(ctx, block) {
-		return fmt.Errorf("the agent is in another Tern window, so it cannot be placed from this one (focus it there, or use Move pane to window): %w", err)
+	if _, ok := g.otherWindowOf(ctx, block); ok {
+		return inOtherWindowError(err)
 	}
 	return err
+}
+
+func inOtherWindowError(err error) error {
+	return fmt.Errorf("the agent is in another Tern window, so it cannot be placed from this one (focus it there, or use Move pane to window): %w", err)
 }
 
 // The open flag is read from agents.json as it stands now.
@@ -874,9 +887,32 @@ func (g *Gateway) setAgentOpenFlag(cmd model.SetAgentOpen) model.AgentOpenSet {
 	return out
 }
 
+// moveParked runs move, which places block. Tern moves no parked block, so when it refuses and the Pane's window has the block
+// parked, the block is unparked, leaving the window's focus as it is, and the move runs again.
+func (g *Gateway) moveParked(ctx context.Context, block string, move []string) error {
+	_, err := g.ternOutput(ctx, ternTimeout, move)
+	if err == nil {
+		return nil
+	}
+	held, ok := g.windowOf(ctx, block)
+	switch {
+	case !ok:
+		return err
+	case !held.own:
+		return inOtherWindowError(err)
+	case !slices.Contains(held.parked, block):
+		return err
+	}
+	if _, err := g.ternOutput(ctx, ternTimeout, UnparkArgs(block, false)); err != nil {
+		return err
+	}
+	_, err = g.ternOutput(ctx, ternTimeout, move)
+	return err
+}
+
 func (g *Gateway) openAgent(ctx context.Context, cmd model.OpenAgent) model.AgentPlaced {
-	if _, err := g.ternOutput(ctx, ternTimeout, MoveRightOfArgs(cmd.Block, cmd.PaneBlock)); err != nil {
-		return model.AgentPlaced{Block: cmd.Block, Err: g.explainPlacement(ctx, cmd.Block, err)}
+	if err := g.moveParked(ctx, cmd.Block, MoveRightOfArgs(cmd.Block, cmd.PaneBlock)); err != nil {
+		return model.AgentPlaced{Block: cmd.Block, Err: err}
 	}
 	if err := g.setAgentOpenFlag(model.SetAgentOpen{Block: cmd.Block, Open: true}).Err; err != nil {
 		return model.AgentPlaced{Block: cmd.Block, Err: fmt.Errorf("the agent moved but agents.json could not be written: %w", err)}
@@ -886,7 +922,8 @@ func (g *Gateway) openAgent(ctx context.Context, cmd model.OpenAgent) model.Agen
 
 // sendAgentBack moves an agent in view (or an open background agent) into a tab of the hidden session and clears its open flag and marks it a background agent. It goes right of a block
 // the session still holds and then into a tab of its own; with none left it goes beside a shell opened for the purpose, which is
-// closed again. The tab is named last, for Tern drops a tab's name when its block moves.
+// closed again. The tab is named last, for Tern drops a tab's name when its block moves. An agent parked in the Pane's window is
+// unparked first, as the listing read for the hidden session already tells.
 func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) model.AgentPlaced {
 	failed := func(err error) model.AgentPlaced { return model.AgentPlaced{Block: cmd.Block, Back: true, Err: err} }
 	listing, err := g.ternWindowLs(ctx, "")
@@ -908,9 +945,22 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 		}
 		return placed
 	}
+	// stopped answers for a step that failed before the block was moved. A block unparked into the hidden session, which parked
+	// it, sits there already.
+	stopped := failed
+	if slices.Contains(listing.parked, cmd.Block) {
+		if err := step(UnparkArgs(cmd.Block, false)); err != nil {
+			return failed(err)
+		}
+		if slices.ContainsFunc(listing.sessions, func(s ternSession) bool {
+			return s.name == model.AgentSession && slices.Contains(s.parked, cmd.Block)
+		}) {
+			stopped = hidden
+		}
+	}
 	if len(blocks) > 0 {
 		if err := step(MoveRightOfArgs(cmd.Block, blocks[0])); err != nil {
-			return failed(g.explainPlacement(ctx, cmd.Block, err))
+			return stopped(g.explainPlacement(ctx, cmd.Block, err))
 		}
 		if err := step(MoveNewTabArgs(cmd.Block)); err != nil {
 			return hidden(err)
@@ -919,15 +969,15 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 		// A shell (no command) holds the place of an agent that goes back to a session with no block left.
 		out, err := g.ternOutput(ctx, ternTimeout, agentNewArgs(exists, "--json"))
 		if err != nil {
-			return failed(err)
+			return stopped(err)
 		}
 		shell, err := ParseTernBlock(out)
 		if err != nil {
-			return failed(err)
+			return stopped(err)
 		}
 		if err := step(MoveRightOfArgs(cmd.Block, shell)); err != nil {
 			_ = step(CloseBlockArgs(shell))
-			return failed(g.explainPlacement(ctx, cmd.Block, err))
+			return stopped(g.explainPlacement(ctx, cmd.Block, err))
 		}
 		if err := step(CloseBlockArgs(shell)); err != nil {
 			return hidden(err)
@@ -1091,8 +1141,27 @@ func (g *Gateway) refreshAgents(ctx context.Context, cmd model.RefreshAgents) mo
 	return model.AgentsRefreshed{Seq: cmd.Seq, Agents: agents, Err: err}
 }
 
+// focusAgent shows the agent's block. Tern focuses no parked block, and looks for a block in the Pane's window only, so when it
+// refuses, the window that holds the block says what runs next: an unpark, which shows and focuses it, or the focus again.
 func (g *Gateway) focusAgent(ctx context.Context, cmd model.FocusAgent) model.AgentFocused {
-	_, err := g.ternOnBlock(ctx, cmd.Block, []string{"focus", cmd.Block})
+	args := []string{"focus", cmd.Block}
+	_, err := g.ternOutput(ctx, ternTimeout, args)
+	if err == nil {
+		return model.AgentFocused{}
+	}
+	held, ok := g.windowOf(ctx, cmd.Block)
+	switch {
+	case !ok:
+		return model.AgentFocused{Err: err}
+	case slices.Contains(held.parked, cmd.Block):
+		args = UnparkArgs(cmd.Block, true)
+	case held.own:
+		return model.AgentFocused{Err: err}
+	}
+	if !held.own {
+		args = append(args, "--window", held.window)
+	}
+	_, err = g.ternOutput(ctx, ternTimeout, args)
 	return model.AgentFocused{Err: err}
 }
 
