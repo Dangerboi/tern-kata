@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 echo supervision.sh >"$tmp/smoke-running"
 daemon_pid=
 serve_pid=
-keepalive=
+client=
 tern_bin=$(command -v tern)
 export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock"
 export STENCIL_LOG_DIR="$tmp/logs" XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
@@ -21,7 +21,6 @@ state="$XDG_STATE_HOME/tern-kata"
 cleanup() {
   status=$?
   trap - EXIT
-  [[ -z "$keepalive" ]] || { kill "$keepalive" 2>/dev/null || true; wait "$keepalive" 2>/dev/null || true; }
   stop_daemon
   [[ -z "$serve_pid" ]] || { kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; }
   # A worker the daemon's death left behind is the smoke's own: end it, asking the binary this run built.
@@ -52,13 +51,25 @@ cat >"$tmp/job.json" <<JSON
 JSON
 job=$(kata --workspace "$tmp/workspace" cron job create --file "$tmp/job.json" --json | jq -r '.job.uid')
 
+attached() { grep -c 'daemon client attached' "$STENCIL_LOG_DIR/tern-daemon.log" 2>/dev/null || true; }
+attached_since() { (( $(attached) > $1 )); } # $1 the count before
 start_daemon() {
+  local before
   # A short PATH, as a daemon started by a desktop launcher has: it lists neither tern-kata nor omp.
   env PATH=/usr/bin:/bin "$tern_bin" daemon --socket "$TERN_DAEMON_SOCKET" >"$tmp/daemon.out" 2>&1 &
   daemon_pid=$!
   wait_for socket_ready "$daemon_pid" "$TERN_DAEMON_SOCKET"
+  # A session daemon with no panes stops 60 s after its start when no client has come, and 10 s after its last client leaves, and the
+  # host half under test with it. So one client stays attached as long as the daemon runs. Asking it something every few seconds is
+  # not enough: a daemon that stalls for 10 s on a busy machine finds itself idle before it sees who is waiting.
+  before=$(attached)
+  tern events >/dev/null 2>"$tmp/client.err" &
+  client=$!
+  wait_for attached_since "$before"
 }
 stop_daemon() {
+  [[ -z "$client" ]] || { kill "$client" 2>/dev/null || true; wait "$client" 2>/dev/null || true; }
+  client=
   [[ -z "$daemon_pid" ]] || { kill "$daemon_pid" 2>/dev/null || true; wait "$daemon_pid" 2>/dev/null || true; }
   daemon_pid=
   rm -f "$TERN_DAEMON_SOCKET"
@@ -88,11 +99,6 @@ copy_plugin "$tmp/plugin"
 (cd "$tmp/plugin" && tern plugin link . --json >/dev/null)
 # No worker.toml: the host half does nothing, quietly.
 start_daemon
-# A session daemon with no panes stops 60 s after its start when no client has come, and 10 s after its last client leaves, and the
-# host half under test with it. Waits that ask only the worker, or no one, can last longer on a busy machine, so a client asks the daemon something every 2 s until the cleanup ends it.
-# `plugin list` starts no daemon of its own, so it may run on while the daemon is restarted below.
-(while sleep 2; do tern plugin list >/dev/null 2>&1 || true; done) &
-keepalive=$!
 sleep 3 # proves a bound: no worker or log line may come from the host half within 3 s of its start without worker.toml
 [[ -z "$(worker_pid)" ]] || { echo "a worker started without worker.toml" >&2; exit 1; }
 if grep -qs 'tern-kata:' "$STENCIL_LOG_DIR/tern-daemon.log"; then echo "host half logged without worker.toml" >&2; exit 1; fi
