@@ -1,4 +1,4 @@
-# Sourced by the parts of the plugin smoke (pane-links.sh, sidebar-create.sh, worker-card.sh and install-update.sh), which set
+# Sourced by the parts of the plugin smoke (pane-links.sh, sidebar-create.sh, worker-card.sh, install-update.sh and parked-agent.sh), which set
 # $repo: a headless window of its own with a private copy of the plugin linked, a kata daemon with seeded Issues, and the helpers
 # the parts share. A part given an argument takes it as the built binary. Each part ends with check_run_log.
 part=$(basename "$0")

@@ -70,6 +70,13 @@ function M.relayAgent(pane: number, command: any): { pane: number, marker: numbe
     return { pane = pane, marker = M.starter(command) }
 end
 
+-- The key of the agent the kata Pane asks this window to bring back from its parked panes, for the file the Pane opens to ask
+-- (internal/data askWindowToUnpark): `unpark-agent/<the prompt file's name>`. nil for any other path.
+function M.unparkAsk(path: string): string?
+    local name = path:match("[/\\]unpark%-agent[/\\](prompt%-[%w_%-]+%.md)$")
+    return if name ~= nil then "agent-prompts/" .. name else nil
+end
+
 -- Whether `path` is a prompt file and nothing else.
 function M.isPath(path: string): boolean
     local s, e = M.span(path)

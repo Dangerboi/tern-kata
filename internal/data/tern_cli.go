@@ -68,7 +68,17 @@ func execTern(ctx context.Context, args []string) ([]byte, error) {
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	consolewindow.Hide(cmd)
+	cmd.Env = ternEnv(args, os.Environ())
 	return cmd.Output()
+}
+
+// ternEnv is the environment `tern args` runs with. `tern open` goes to the window that shows the block it runs in, whatever
+// --window says, so one that names another window must not know the Pane's block.
+func ternEnv(args, env []string) []string {
+	if len(args) == 0 || args[0] != "open" || !slices.Contains(args, "--window") {
+		return env
+	}
+	return slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, "TERN_PANE=") })
 }
 
 // ternSession is a session's blocks in its tabs, and those it has parked.
@@ -100,13 +110,13 @@ func (l ternListing) holds(block string) bool {
 	return slices.Contains(l.parked, block) || slices.ContainsFunc(l.sessions, func(s ternSession) bool { return slices.Contains(s.blocks, block) })
 }
 
-// ternWindowLs reads `tern ls --json` for the window with key window; "" is the window the command runs in. Tern shows one window's
-// sessions to each ask, and a block moved to another window is not in this window's. Block ids are kept as written, for they carry
-// a host tag and can pass 2^53.
-func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing, error) {
+// ternWindowLs reads `tern ls --json` for the window with key window (at most one; the first window's is ""), or with none given for
+// the window the Pane is in. Tern shows one window's sessions to each ask, and a block moved to another window is not in this
+// window's. Block ids are kept as written, for they carry a host tag and can pass 2^53.
+func (g *Gateway) ternWindowLs(ctx context.Context, window ...string) (ternListing, error) {
 	args := []string{"ls", "--json"}
-	if window != "" {
-		args = []string{"ls", "--window", window, "--json"}
+	if len(window) > 0 {
+		args = []string{"ls", "--window", window[0], "--json"}
 	}
 	out, err := g.ternOutput(ctx, ternTimeout, args)
 	if err != nil {
@@ -159,10 +169,11 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window string) (ternListing,
 }
 
 // ternWindowKeys is the key of every window Tern shows, from `tern inspect --json`: a client of kind "window", or "remote" (a
-// window on another machine attached to this host, with a key of its own). Command-line clients are no window, and the Pane's own
-// window, which has no key to name, is no entry. A key that `tern ls --window` refuses fails the whole answer (windowListings), so
-// nothing is pruned on a guess; so does a failed or unreadable `tern inspect`, for then it is unknown whether other windows exist.
-// An inspect that parses but lists no clients gives nil, and nothing is known of other windows.
+// window on another machine attached to this host, with a key of its own). Command-line clients are no window, but the one that
+// asks is listed with the key of the Pane's own window. So when every client has the first window's key, that window is the Pane's
+// and the only one: the answer is nil. Else the Pane's own window is among the keys. A key that `tern ls --window` refuses fails
+// the whole answer (windowListings), so nothing is pruned on a guess; so does a failed or unreadable `tern inspect`, for then it is
+// unknown whether other windows exist. An inspect that parses but lists no clients gives nil, and nothing is known of other windows.
 func (g *Gateway) ternWindowKeys(ctx context.Context) ([]string, error) {
 	out, err := g.ternOutput(ctx, ternTimeout, []string{"inspect", "--json"})
 	if err != nil {
@@ -178,10 +189,15 @@ func (g *Gateway) ternWindowKeys(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("tern inspect: %w", err)
 	}
 	var keys []string
+	onlyFirst := true
 	for _, c := range inspected.Clients {
-		if (c.Kind == "window" || c.Kind == "remote") && c.Window != "" && !slices.Contains(keys, c.Window) {
+		onlyFirst = onlyFirst && c.Window == ""
+		if (c.Kind == "window" || c.Kind == "remote") && !slices.Contains(keys, c.Window) {
 			keys = append(keys, c.Window)
 		}
+	}
+	if onlyFirst {
+		return nil, nil
 	}
 	return keys, nil
 }
@@ -193,10 +209,10 @@ type windowListing struct {
 	ternListing
 }
 
-// windowListings lists the Pane's own window first, then every other open window by key. A window that cannot be listed fails the
+// windowListings lists the Pane's own window first, then every open window by key, the Pane's own among them. A window that cannot be listed fails the
 // whole answer: a block missing from it would look closed.
 func (g *Gateway) windowListings(ctx context.Context) ([]windowListing, error) {
-	own, err := g.ternWindowLs(ctx, "")
+	own, err := g.ternWindowLs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +223,7 @@ func (g *Gateway) windowListings(ctx context.Context) ([]windowListing, error) {
 	return append([]windowListing{{own: true, ternListing: own}}, others...), nil
 }
 
-// otherWindowListings is windowListings without the Pane's own window.
+// otherWindowListings is windowListings without the first entry, for a caller that has read the Pane's own window.
 func (g *Gateway) otherWindowListings(ctx context.Context) ([]windowListing, error) {
 	keys, err := g.ternWindowKeys(ctx)
 	if err != nil {
@@ -225,7 +241,7 @@ func (g *Gateway) otherWindowListings(ctx context.Context) ([]windowListing, err
 }
 
 // windowOf is the listing of the window that holds block, and false when no window does or the windows cannot be listed. The
-// Pane's own window comes first in the listings, so a block it holds is never placed in another window.
+// Pane's own window comes first in the listings, so a block it holds is taken for its own.
 func (g *Gateway) windowOf(ctx context.Context, block string) (windowListing, bool) {
 	listings, err := g.windowListings(ctx)
 	if err != nil {
