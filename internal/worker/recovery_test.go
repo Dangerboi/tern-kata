@@ -3,8 +3,10 @@ package worker_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -607,5 +609,101 @@ func TestAResumeRefusedOverLaterHeldFileKeepsTheHeldRunsOutputTail(t *testing.T)
 	after, err := restarted.w.RunDetail(uid)
 	if err != nil || after.OutputTail != before.OutputTail {
 		t.Fatalf("held run's output tail after the refused resume: %q (was %q), %v", after.OutputTail, before.OutputTail, err)
+	}
+}
+
+// Until the lease has been read once nothing an earlier worker left goes on, whoever holds the Project by now; a report that is due
+// starts nothing and still goes out.
+func TestARunLeftBehindWaitsForTheFirstLeaseReadButItsReportDoesNot(t *testing.T) {
+	for _, c := range []struct {
+		point   string
+		reports bool
+	}{{"admitted", false}, {"finished", true}} {
+		t.Run(c.point, func(t *testing.T) {
+			h := newHarness(t)
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+			uid, _ := h.killedAt(c.point, job)
+			before := len(h.launches())
+
+			leaseOf := "/api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10)
+			heal := h.kata.Intercept(func(r *http.Request) bool { return r.Method == http.MethodGet && r.URL.Path == leaseOf }, func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+				http.Error(w, `{"error":{"message":"busy"}}`, http.StatusServiceUnavailable)
+			})
+			restarted := h.start(worker.Hooks{})
+			// Several passes of the Project loop: each failed read of the lease is followed by one.
+			reads := 0
+			h.eventually("the lease read to fail", func() bool {
+				if s := restarted.w.Status().Projects; len(s) == 1 && strings.Contains(s[0].Why, "lease could not be read") {
+					reads++
+				}
+				return reads > 40
+			})
+			if c.reports {
+				if run := h.settled(uid); run.Status != "succeeded" {
+					t.Fatalf("the finished run is %q: %q", run.Status, run.Summary)
+				}
+			}
+			if n := len(h.launches()); n != before {
+				t.Fatalf("%d agents started before the lease was read", n-before)
+			}
+			heal()
+			if run := h.settled(uid); run.Status != "succeeded" || len(h.launches()) != 1 {
+				t.Fatalf("after the lease was read: %q: %q, %d launches", run.Status, run.Summary, len(h.launches()))
+			}
+		})
+	}
+}
+
+// Recovery decides to hold from a journal without the cancel, which is accepted while it asks for the process group.
+func TestACancelAcceptedWhileRecoveryDecidesIsNotOverwrittenByTheHold(t *testing.T) {
+	h := newHarness(t, "--stub-hang")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("session", job)
+
+	started := make(chan *worker.Worker, 1)
+	var once sync.Once
+	var abandoned error
+	restarted := h.start(worker.Hooks{GroupProof: func(*worker.LaunchRecord) (worker.GroupProof, bool) {
+		once.Do(func() {
+			w := <-started
+			for range 200 { // refused until the Project has read its jobs' route and lease
+				if _, abandoned = w.Abandon(context.Background(), uid, "ann"); abandoned == nil {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+		return worker.GroupProof{State: worker.GroupGone}, true
+	}})
+	started <- restarted.w
+	run := h.settled(uid)
+	if abandoned != nil {
+		t.Fatalf("the cancel was not accepted: %v", abandoned)
+	}
+	if run.Status != "cancelled" || !strings.Contains(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
+	}
+}
+
+func TestARecoveryThatCannotBeSavedIsTriedAgainAtTheNextPass(t *testing.T) {
+	h := newHarness(t, "--stub-hang")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("session", job)
+
+	var tries atomic.Int64
+	var full atomic.Bool
+	full.Store(true)
+	restarted := h.start(worker.Hooks{FailSave: func(point string) error {
+		if point == "held" && full.Load() {
+			tries.Add(1)
+			return errors.New("no space left on device")
+		}
+		return nil
+	}})
+	h.admitting(restarted)
+	h.eventually("a second try", func() bool { return tries.Load() >= 2 })
+	full.Store(false)
+	if run := h.settled(uid); run.Status != "unknown" || !strings.HasPrefix(run.Summary, "reason: interrupted\n") {
+		t.Fatalf("the run is %q: %q; want it held once the save works", run.Status, run.Summary)
 	}
 }

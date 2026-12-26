@@ -97,13 +97,6 @@ func (j *Journal) driveStep() driveStep {
 	return driveRecover
 }
 
-// retryable is whether the Project loop's pass may hand the Run to a goroutine: a transient kata failure left it
-// half-admitted or half-reported. A launching or started Run is left to recovery.
-func (j *Journal) retryable() bool {
-	s := j.driveStep()
-	return s != driveNone && s != driveRecover
-}
-
 // stateName is the Run's state as `worker status` and the answers to requests show it: held with its reason, the
 // Outcome's status, cancelling, running, or the Phase's name.
 func (j *Journal) stateName() string {

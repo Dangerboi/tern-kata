@@ -6,8 +6,9 @@ import (
 	"time"
 )
 
-// errRunCancelled stops an attempt that was about to start: a cancel request was saved first, so nothing is started.
-var errRunCancelled = errors.New("the run was cancelled before its process started")
+// errRunCancelled stops a step a cancel request overtook: an attempt that was about to start, so nothing is started, or a
+// hold that was decided without the cancel. advance then looks at the run again.
+var errRunCancelled = errors.New("the run was cancelled first")
 
 type cancelSignal struct {
 	ch   chan struct{}

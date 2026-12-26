@@ -51,8 +51,10 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 	})
 }
 
-// retryPending resumes runs a transient kata failure left half-reported or half-admitted; the Project loop calls it at least every minute.
-func (w *Worker) retryPending(ps *projectState) {
+// retryPending drives on the runs nothing drives: a transient kata failure left them half-reported or half-admitted, or their
+// recovery could not be saved. The Project loop calls it at least every minute. Until the Project's lease has been read once
+// (leaseRead) it sends only reports that are due, which start nothing (ADR-0006 "Recovery order").
+func (w *Worker) retryPending(ps *projectState, leaseRead bool) {
 	journals, _, err := w.store.Scan()
 	if err != nil { // the readable journals are still driven; the unreadable runs are retried by the next scan
 		if msg := err.Error(); w.scanErr.Load() == nil || *w.scanErr.Load() != msg {
@@ -67,13 +69,15 @@ func (w *Worker) retryPending(ps *projectState) {
 			continue
 		}
 		w.settleFlight(j.RunUID, j.owes()) // settled or held by another path since: nothing left to wait for
-		switch {
-		case j.driveStep() == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
-			// prepare saved this journal but has not bound its slot yet; RequestRun or the Project schedule spawns it next
-		case j.retryable():
-			w.spawn(ps, j.RunUID)
-		case j.settled():
+		switch step := j.driveStep(); {
+		case step == driveNone:
 			w.syncSlot(ps, j) // a held run whose process has since gone no longer takes a slot
+		case !leaseRead && step != driveReport:
+			// recoverProject drives it once a lease read has answered
+		case step == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
+			// prepare saved this journal but has not bound its slot yet; RequestRun or the Project schedule spawns it next
+		default:
+			w.spawn(ps, j.RunUID)
 		}
 	}
 }
@@ -81,6 +85,7 @@ func (w *Worker) retryPending(ps *projectState) {
 // advance drives a run from the phase its journal is in to settled. Each step saves before it acts; a step that
 // cannot finish returns its error and the run stays where it is for retryPending or the next start. An attempt found under
 // way at the first step is one nothing in this worker drives any more, so it is recovered; found later, it is advance's own.
+// A cancel that overtook a step changes neither: the run is looked at again as it was.
 func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err error) {
 	defer func() {
 		w.noteHook(err)
@@ -93,7 +98,7 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 		}
 		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
-	for first := true; ctx.Err() == nil && !w.halted.Load(); first = false {
+	for first := true; ctx.Err() == nil && !w.halted.Load(); {
 		j, err := w.store.Load(uid)
 		if err != nil {
 			return err
@@ -123,6 +128,7 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 		if err != nil {
 			return err
 		}
+		first = false
 	}
 	return ctx.Err()
 }
@@ -162,11 +168,16 @@ func (w *Worker) endAttempt(j *Journal, o *Outcome) error {
 	return w.record(j.RunUID, "step-concluded", func(j *Journal, at time.Time) error { return j.concludeStep(o, at) })
 }
 
-// hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005).
+// hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005). It was decided from j, so a
+// cancel saved since j was read refuses it with errRunCancelled: the run is looked at again with the cancel known.
 func (w *Worker) hold(j *Journal, reason, detail string) error {
 	detail = maskSecrets(detail, w.secretValues(j))
 	defer w.dropHCEnv(j) // a held attempt's hc-exec will not consume it, and it holds the run's secrets
+	cancelKnown := j.Cancel != nil
 	return w.record(j.RunUID, "held", func(j *Journal, at time.Time) error {
+		if j.Cancel != nil && !cancelKnown {
+			return errRunCancelled
+		}
 		if err := j.hold(reason, detail, at); err != nil {
 			return err
 		}
