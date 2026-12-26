@@ -1165,7 +1165,20 @@ local function attachmentsInSidePanel(): boolean
     local ok, side = pcall(tern.kv.get, KV_ATTACHMENTS_SIDE)
     return ok and side == true
 end
-tern.route.open(function(req)
+tern.route.open(function(req, cx)
+    -- The Pane has this window bring back an agent parked here (promptfile.unparkAsk): the only way it has to a window on another
+    -- machine. The agent comes into the tab shown, and the focus stays: the Pane then focuses or moves it, and so learns whether
+    -- it is back. The request is claimed whatever comes of it, or Tern would show its file.
+    local ask = promptfile.unparkAsk(req.path)
+    if ask ~= nil then
+        for _, agent in cx.agents:list() do
+            if promptfile.key(commandOf(agent)) == ask then
+                local ok, err = cx.layout:unpark(agent.pane, {focus = false})
+                if not ok then tern.log.warn("cannot bring back a parked agent: " .. tostring(err)) end
+            end
+        end
+        return {handled = true}
+    end
     if not attachmentview.claims(req.path, req.how) or attachmentsInSidePanel() then return nil end
     return {path = req.path, how = "glimpse"}
 end)

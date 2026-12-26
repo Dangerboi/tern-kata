@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
@@ -414,7 +417,7 @@ func TestAFailedUnparkInAnotherWindowSaysWhereToTakeTheAgentFrom(t *testing.T) {
 	replies["unpark 31 --window 2"] = []ternReply{refuses("no Tern window on this machine shows the sessions of window key 2")}
 	calls := parkedTern(g, replies)
 	err := focus31(g)
-	wantErr(t, err, "take it from its parked panes there")
+	wantErr(t, err, "take it from the parked panes of its Tern window")
 	wantErr(t, err, "no Tern window on this machine")
 	want := []string{"focus 31", "ls --json", "inspect --json", "ls --window 2 --json", "unpark 31 --window 2", "focus 31 --window 2"}
 	ran(t, calls, want...)
@@ -426,6 +429,88 @@ func TestAFailedUnparkInAnotherWindowSaysWhereToTakeTheAgentFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran(t, calls, want...)
+}
+
+const refusedRemote = "no Tern window on this machine shows the sessions of window key"
+
+// remoteAgent is parkedAgent with a prompt file, whose window is on another machine: Tern refuses every unpark.
+func remoteAgent(t *testing.T, replies map[string][]ternReply) (g *Gateway, file, open string) {
+	t.Helper()
+	g, dirs := agentGateway(t)
+	file = seedAgent(t, dirs, model.AgentEntry{Block: "31", PromptFile: filepath.Join(dirs.State, AgentPromptsFolder, "prompt-7-345.md")})
+	replies["focus 31"] = []ternReply{refuses(refusedFocus)}
+	replies["unpark 31"] = []ternReply{refuses(refusedRemote)}
+	replies["unpark 31 --no-focus"] = []ternReply{refuses(refusedRemote)}
+	return g, file, "open --preview " + filepath.Join(dirs.State, unparkAskFolder, "prompt-7-345.md")
+}
+
+func TestAnAgentParkedInAWindowOnAnotherMachineIsBroughtBackByThatWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		replies := ownParked(parkedIn("work", true))
+		g, file, open := remoteAgent(t, replies)
+		// The window's layout reaches the host only after it has answered the open.
+		replies["focus 31"] = []ternReply{refuses(refusedFocus), refuses(refusedFocus), refuses(refusedFocus), says("")}
+		replies["move 31 right-of 7 --json"] = []ternReply{refuses(refusedMove), refuses(refusedMove), says("{}")}
+		replies["move 31 right-of 12 --json"] = []ternReply{refuses(refusedMove), refuses(refusedMove), says("{}")}
+		calls := parkedTern(g, replies)
+		if err := focus31(g); err != nil {
+			t.Fatal(err)
+		}
+		ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31", "focus 31", open, "focus 31", "focus 31")
+
+		*calls = nil
+		if got := open31(g); got.Err != nil || !got.Moved || !seeded(t, file).Open {
+			t.Errorf("%+v, want it open beside the Pane", got)
+		}
+		ran(t, calls, "move 31 right-of 7 --json", "ls --json", "inspect --json", "unpark 31 --no-focus", "move 31 right-of 7 --json", open,
+			"move 31 right-of 7 --json")
+
+		if got := back31(g); got.Err != nil || !got.Moved || !seeded(t, file).Background {
+			t.Errorf("%+v, want it in the hidden session", got)
+		}
+	})
+}
+
+func TestAnAgentParkedInAnotherWindowKeyIsAskedOfThatWindow(t *testing.T) {
+	replies := elsewhere(true)
+	g, _, open := remoteAgent(t, replies)
+	replies["unpark 31 --window 2"] = []ternReply{refuses(refusedRemote + " 2")}
+	replies["focus 31 --window 2"] = []ternReply{refuses(refusedFocus), says("")}
+	calls := parkedTern(g, replies)
+	if err := focus31(g); err != nil {
+		t.Fatal(err)
+	}
+	ran(t, calls, "focus 31", "ls --json", "inspect --json", "ls --window 2 --json", "unpark 31 --window 2", "focus 31 --window 2",
+		open+" --window 2", "focus 31 --window 2")
+}
+
+func TestAWindowThatDoesNotBringTheAgentBackLeavesTheUnparksError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		replies := ownParked(parkedIn("work", true))
+		g, _, open := remoteAgent(t, replies)
+		calls := parkedTern(g, replies)
+		err := focus31(g)
+		wantErr(t, err, refusedRemote)
+		wantErr(t, err, "update tern-kata there")
+		// The file has to be there for a window whose plugin does not claim it, which shows it.
+		if text, err := os.ReadFile(strings.TrimPrefix(open, "open --preview ")); err != nil || !strings.Contains(string(text), "Update tern-kata") {
+			t.Errorf("the asked file holds %q, %v", text, err)
+		}
+		if n := len(*calls); n < 10 || n > 40 {
+			t.Errorf("%d commands, want the focus tried again for about two seconds", n)
+		}
+		time.Sleep(2 * time.Minute)
+		if _, err := os.Stat(strings.TrimPrefix(open, "open --preview ")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the asked file is still there: %v", err)
+		}
+
+		replies[open] = []ternReply{refuses("no window answers")}
+		*calls = nil
+		err = focus31(g)
+		wantErr(t, err, refusedRemote)
+		wantErr(t, err, "no window answers")
+		ran(t, calls, "focus 31", "ls --json", "inspect --json", "unpark 31", "focus 31", open)
+	})
 }
 
 func TestAnAgentThatGoesBackByItselfStaysWhenTheOtherWindowsCannotBeListed(t *testing.T) {
@@ -631,7 +716,7 @@ func TestAFailedUnparkShowsItsErrorAndMovesNothing(t *testing.T) {
 	calls := parkedTern(g, replies)
 	before := seeded(t, file)
 
-	const elsewhere = "take it from its parked panes there"
+	const elsewhere = "take it from the parked panes of its Tern window"
 	wantErr(t, focus31(g), refusedPark)
 	wantErr(t, focus31(g), elsewhere)
 	*calls = nil

@@ -72,9 +72,9 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
   "$repo/smoke/daemons.sh" sweep-folders
 fi
 
-# The scripts that run beside the steps, each given the binary. The first four are the parts of the plugin smoke, one headless
+# The scripts that run beside the steps, each given the binary. The first five are the parts of the plugin smoke, one headless
 # window each (smoke/plugin-window.sh).
-extra_scripts=(pane-links.sh sidebar-create.sh worker-card.sh install-update.sh plugin-scenarios.sh supervision.sh team-drive.sh release-check.sh)
+extra_scripts=(pane-links.sh sidebar-create.sh worker-card.sh install-update.sh parked-agent.sh plugin-scenarios.sh supervision.sh team-drive.sh release-check.sh)
 
 # With no argument the suite fans out. The steps wait on kata's daemon clocks (a timed claim's sweep, a job's delivery
 # window), so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;

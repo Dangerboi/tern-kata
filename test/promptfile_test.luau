@@ -87,4 +87,12 @@ test("a relay pass never moves the tab of an agent Tern lists with no command li
     assert(#kept.moves == 0 and #kept.tried == 0)
 end)
 
+test("the file the Pane opens to have an agent unparked names that agent, and no other file does", function()
+    assert(promptfile.unparkAsk("/state/tern-kata/unpark-agent/prompt-12-345.md") == promptfile.key("omp @/state/agent-prompts/prompt-12-345.md"))
+    assert(promptfile.unparkAsk("C:\\state\\unpark-agent\\prompt-345.md") == "agent-prompts/prompt-345.md")
+    for _, path in {"/state/agent-prompts/prompt-12-345.md", "/w/unpark-agent/notes.md", "/w/unpark-agent/prompt-1.md.token", "/w/my-unpark-agent/prompt-1.md"} do
+        assert(promptfile.unparkAsk(path) == nil, path)
+    end
+end)
+
 harness.finish()
