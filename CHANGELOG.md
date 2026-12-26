@@ -29,7 +29,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Jobs and worker
 
-- After a restart under load, the worker no longer holds a run whose agent it has just started as "interrupted" or "launch_unproven".
+- After a restart, the worker no longer holds a run whose agent it has just started (as `group_unproven`, `interrupted` or `launch_unproven`).
 
 ## [0.27.1] - 2026-12-26
 

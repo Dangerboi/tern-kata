@@ -80,7 +80,7 @@ func (w *Worker) retryPending(ps *projectState) {
 
 // advance drives a run from the phase its journal is in to settled. Each step saves before it acts; a step that
 // cannot finish returns its error and the run stays where it is for retryPending or the next start. An attempt found under
-// way at the first step is one no goroutine of this worker drives, so it is recovered; found later, it is advance's own.
+// way at the first step is one nothing in this worker drives any more, so it is recovered; found later, it is advance's own.
 func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err error) {
 	defer func() {
 		w.noteHook(err)
@@ -127,7 +127,8 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 	return ctx.Err()
 }
 
-// recoverRun classifies an attempt an earlier worker left under way. A launch with no start record may have delivered the
+// recoverRun classifies an attempt found under way that nothing drives: an earlier worker's, or one of this worker whose save
+// failed. A launch with no start record may have delivered the
 // prompt, and a start record with no exit status means the worker stopped while the agent ran; neither is ever
 // repeated (ADR-0005, ADR-0006).
 func (w *Worker) recoverRun(ctx context.Context, j *Journal) error {

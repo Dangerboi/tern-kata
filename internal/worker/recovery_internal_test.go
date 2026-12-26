@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The Project loop's retryPending, a request or a cancel may drive a run before recovery comes to it. The attempt under way is this
+// The Project loop's retryPending or a cancel may drive a run before recovery comes to it. The attempt under way is this
 // worker's own then, not one the last worker left. TestAWorkerKilledAtAnyJournalPointNeverSendsThePromptAgain covers those.
 func TestRecoveryLeavesARunThisWorkerAlreadyDrives(t *testing.T) {
 	for _, phase := range []Phase{PhaseLaunching, PhaseStarted} {
