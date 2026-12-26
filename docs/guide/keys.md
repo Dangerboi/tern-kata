@@ -104,6 +104,7 @@ In the Children table, `J`/`K` move between children, `↑`/`↓` scroll the det
 | `Tab`/`Shift+Tab` | Change field |
 | `Ctrl+E` | Open the text in your editor |
 | `Ctrl+R` | Cycle the reply kind (reply, confirm, refute, supersede) |
+| `Ctrl+F` | Create anyway, after kata refuses a new Issue for its title |
 | `Ctrl+F` | Send the reply anyway |
 
 ## Board (`5` or `B`)

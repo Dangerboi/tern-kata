@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -133,7 +134,11 @@ func quickFailed(m Model, cmd CreateIssueCmd, err error) (Model, []Cmd) {
 	if cmd.Priority != nil {
 		card.Priority = strconv.FormatInt(*cmd.Priority, 10)
 	}
-	card.Err = failure
+	if refusal, ok := errors.AsType[DuplicateIssue](err); ok {
+		m.refuseCreate(&card, refusal)
+	} else {
+		card.Err = failure
+	}
 	// The card sends the same request again, so kata sees the same key for the same text.
 	if again, rejected := createRequest(m, card); rejected == nil {
 		card.Keyed = Keyed{Key: cmd.Key, sent: again}

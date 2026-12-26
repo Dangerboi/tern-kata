@@ -178,3 +178,70 @@ func TestCreateRefusedWhileReconnectingSaysTheDraftIsKept(t *testing.T) {
 		t.Fatalf("create error %v, cmds %v; want the disconnected refusal that says the Draft is kept", m.Create.Err, cmds)
 	}
 }
+
+var errDuplicateTitle = model.DuplicateIssue{Message: "1 existing issue matches this title", Issues: []model.MatchedIssue{{ShortID: "a1b2", Status: "open", Title: "Fix login"}}}
+
+// refusedCard is a Create card kata has just refused as a duplicate, with the key of the refused request.
+func refusedCard(t *testing.T) (model.Model, string) {
+	t.Helper()
+	m, _ := model.Update(model.Model{}, model.Start{Nonce: "run1"})
+	m.Loading, m.Project = false, model.Project{ID: 7}
+	m, _ = clickPress(m, "n")
+	m = typed(m, "Fix login")
+	m, cmds := model.Update(m, model.KeyMsg{Chord: "ctrl+o"})
+	first := keyOf(t, cmds)
+	if cmds[0].(model.CreateIssueCmd).Force {
+		t.Fatal("the first request is forced")
+	}
+	m, _ = model.Update(m, model.IssueCreated{Err: errDuplicateTitle})
+	return m, first
+}
+
+func TestCreateAnywaySendsTheRefusedRequestForced(t *testing.T) {
+	m, first := refusedCard(t)
+	// Moving between fields changes no text, so the offer stays.
+	m, _ = clickPress(m, "tab")
+	_, cmds := model.Update(m, model.KeyMsg{Chord: "ctrl+f"})
+	if got := keyOf(t, cmds); got != first || !cmds[0].(model.CreateIssueCmd).Force {
+		t.Fatalf("create anyway sent %#v, want key %q forced", cmds[0], first)
+	}
+}
+
+func TestEditingTheTitleOrBodyWithdrawsCreateAnyway(t *testing.T) {
+	for name, edit := range map[string]func(model.Model) model.Model{
+		"title": func(m model.Model) model.Model { return typed(m, "!") },
+		"body":  func(m model.Model) model.Model { return typedInto(m, model.CreateBody, "x") },
+	} {
+		m, _ := refusedCard(t)
+		m = edit(m)
+		if _, ok := m.CreateDuplicate(); ok {
+			t.Errorf("%s edit: the offer stands", name)
+		}
+		if _, cmds := model.Update(m, model.KeyMsg{Chord: "ctrl+f"}); len(cmds) != 0 {
+			t.Errorf("%s edit: ctrl+f sent %v", name, cmds)
+		}
+	}
+}
+
+func TestOtherCreateErrorsOfferNothing(t *testing.T) {
+	m, _ := clickPress(model.Model{Project: model.Project{ID: 7}}, "n")
+	m, _ = clickPress(typed(m, "Fix login"), "ctrl+o")
+	m, _ = model.Update(m, model.IssueCreated{Err: errTest})
+	if _, ok := m.CreateDuplicate(); ok || m.Create.Err == nil || m.Create.Err.Error() != "Network down." {
+		t.Fatalf("create error %v", m.Create.Err)
+	}
+}
+
+func TestARefusedQuickCreateOffersCreateAnywayOnTheCard(t *testing.T) {
+	m, _ := model.Update(model.Model{}, model.Start{Nonce: "run1"})
+	m.Loading, m.Project = false, model.Project{ID: 7}
+	sent := model.CreateIssueCmd{ProjectID: 7, Title: "Fix login", Labels: []string{}, Quick: true, Key: "modal-1"}
+	m, _ = model.Update(m, model.IssueCreated{Quick: &sent, Err: errDuplicateTitle})
+	_, cmds := model.Update(m, model.KeyMsg{Chord: "ctrl+f"})
+	if len(cmds) != 1 {
+		t.Fatalf("cmds %v", cmds)
+	}
+	if got := cmds[0].(model.CreateIssueCmd); got.Key != "modal-1" || !got.Force || got.Quick {
+		t.Fatalf("create anyway sent %#v", got)
+	}
+}

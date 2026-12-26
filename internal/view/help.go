@@ -25,6 +25,7 @@ var cardHelp = map[string][]struct {
 		{"Change field", model.ModeCreate, []model.Action{model.NextField, model.PreviousField}, []model.Page{model.PageIssues, model.PageBoard, model.PageWorkflows}},
 		{"Open editor", model.ModeEditor, []model.Action{model.ExternalEditorAction}, []model.Page{model.PageIssues, model.PageBoard, model.PageWorkflows}},
 		{"Cycle reply kind", model.ModeEditor, []model.Action{model.CycleReplyKind}, []model.Page{model.PageIssues, model.PageBoard, model.PageWorkflows}},
+		{"Create anyway", model.ModeCreate, []model.Action{model.CreateAnyway}, []model.Page{model.PageIssues, model.PageBoard, model.PageWorkflows}},
 		{"Send reply anyway", model.ModeEditor, []model.Action{model.SendReplyAnyway}, []model.Page{model.PageIssues, model.PageBoard, model.PageWorkflows}},
 	},
 	"Filter and search": {
