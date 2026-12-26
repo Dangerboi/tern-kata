@@ -16,7 +16,7 @@ ctl key q
 expect_panes 1
 ctl focus left
 # A second for a toast to show if the plugin read the quit as a failed start.
-sleep 1 # proves a bound: no toast within 1 s of the quit
+pass_time 1 # proves a bound: no toast within 1 s of the quit
 expect_no_kata_toast
 f9_source=$(focused_id)
 ctl key F9
@@ -366,7 +366,7 @@ ctl plugins expect '"Plugin first body"'
 end_hand_started_pane q
 # A real kata that quit back to its shell has no surface any more (kata's is discarded on quit). A shell that keeps the title
 # kata set is still taken for a kata Pane, so only the missing surface keeps a link from going to it: the click opens a new
-# kata Pane that shows the Issue, and the shell gets nothing. Tern's zsh integration resets the title at the prompt, so the
+# kata Pane that shows the Issue, and the shell gets nothing. Tern's shell integration resets the title at the prompt, so the
 # shell is put in that state: it sets the title itself and runs a program that is not tern-kata.
 start_hand_pane "$tmp/pane-bin/tern-kata --issue smoke/$second" '"Plugin second body"'
 quit_shell=$started
@@ -384,7 +384,7 @@ wait_for shell_is_kata || die "shell not taken for kata: $(ctl state | jq -c '.f
 # The title also starts the plugin's title pump, which reuses the Pane while it waits for a surface: 50 ticks of a 200 ms timer
 # (10 s plus the queries between ticks) and nothing observable marks its end, so the wait is three times that; once the pump
 # gives up, only a surface would make the Pane live. The sleep outlasts the wait, so it is ended with Ctrl+c below.
-sleep 30 # proves a bound: the Pane stays unmade for kata for the pump's whole wait, so it is not shortened
+pass_time 30 # proves a bound: the Pane stays unmade for kata for the pump's whole wait, so it is not shortened
 quit_source=$(focused_id)
 ctl click "$x" "$y" cmd
 ctl plugins expect '"Plugin first body"'

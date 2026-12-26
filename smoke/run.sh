@@ -11,9 +11,9 @@ if [[ -d /proc/self/fd ]]; then
     (( inherited_fd > 2 && inherited_fd != 255 )) && eval "exec $inherited_fd>&-" 2>/dev/null || true
   done
 fi
-# The plugin and the Pane need Tern 0.9.55 or newer (internal/model.MinTern), so the steps assume it.
+# The plugin and the Pane need Tern 1.0.2 or newer (internal/model.MinTern), so the steps assume it.
 source "$repo/smoke/ctl.sh"
-tern_at_least 0.9.55 || { echo "smoke needs Tern 0.9.55 or newer" >&2; exit 1; }
+tern_at_least 1.0.2 || { echo "smoke needs Tern 1.0.2 or newer" >&2; exit 1; }
 # A run that is not a shard starts itself again, with --in-own-list, in a process list of its own (a bwrap PID namespace; files
 # and network stay the host's): a cleanup or a step that stops the wrong process reaches only what this run started, and nothing it
 # starts outlives it. The run's folders lie in one mktemp folder owned by this process, since the pids recorded inside mean nothing

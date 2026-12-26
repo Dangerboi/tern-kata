@@ -29,7 +29,7 @@ push_state() { run_in_shell "cd ${push_dirs[push_turn]}"; push_turn=$((1 - push_
 # A bound: the host half writes the worker into tern.kv before it sends it, so 4 s after the next event a widget that is on would show.
 wait_for grep -q '"executor": "plugin-smoke"' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
 push_state
-sleep 4
+pass_time 4
 mount_gone || die "the worker mount showed before it was turned on"
 printf 'palette "Toggle worker widget"\nkey Enter\n' >"$tmp/toggle-worker.ctl"
 ctl --file "$tmp/toggle-worker.ctl"
@@ -64,10 +64,12 @@ jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Nam
   {UID: "01H5MK0000000000000000R003", Job: "digest", Issue: "smoke#e5f6", IssueTitle: "Send the weekly digest", Held: true, HoldLine: "launch_unproven", Resumable: false, Abandonable: false, EndedAt: $at},
   {UID: "01H5MK0000000000000000R004", Job: "nightly", Issue: "smoke#0a0b", IssueTitle: "Nightly sweep", Held: false, EndedAt: "0001-01-01T00:00:00Z"}]}' >"$worker_status_canned.new"
 mv "$worker_status_canned.new" "$worker_status_canned"
-mount_held_now() { push_state; mount_reads "3 held"; }
-wait_for -t 60 -i 4 mount_held_now
 # Runs newly held at a push are announced; headless Tern counts as in front, so the notice is a warning toast, not a notification.
-expect_toast "3 runs are held"
+# The toast leaves after a few seconds, so it is looked for right after each folder change, not after the widget's slower wait.
+held_announced() { push_state; tree_has "$1"; }
+wait_for -t 60 -i 1 held_announced "3 runs are held"
+mount_held_now() { push_state; mount_reads "3 held"; }
+wait_for -i 4 mount_held_now
 ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
@@ -133,9 +135,9 @@ held_as_expected() {
     '[.Runs[] | select((.UID == $a and .Held and .Resumable) or (.UID == $b and .Held and (.Resumable | not) and .Abandonable))] | length == 2' >/dev/null
 }
 wait_for held_as_expected
+wait_for -i 1 held_announced "2 runs are held"
 mount_two_held() { push_state; mount_reads "2 held"; }
 wait_for -i 4 mount_two_held
-expect_toast "2 runs are held"
 wait_for no_toast_up
 # The panes are in the bound workspace for the Panes the buttons start, and no kata Pane is open.
 run_in_shell "cd $tmp/workspace"
@@ -262,7 +264,7 @@ wait_for focused_cwd_is "$tmp/workspace"
 wait_for worker_down
 # A remote host's Pane ids carry its host tag above bit 44, which Tern 0.9.4 dropped for plugins, so they could not split
 # or find such a Pane. A link there opens a kata split and selects its Issue; a second link reuses that Pane.
-ctl remote loopback loop
+remote_loopback loop
 ctl ready
 remote_pane=$(ctl state | jq -r '.focused.id')
 (( remote_pane >= 1 << 44 )) || die "remote Pane id $remote_pane carries no host tag"
@@ -288,7 +290,7 @@ ctl tab 2
 wait_for remote_tab_focused
 for _ in 1 2 3 4 5 6; do
   mount_not_seed || die "the remote Pane drew the tern.kv copy of a host that is not its own"
-  sleep 0.5
+  poll_sleep 0.5
 done
 ctl tab 1
 wait_for -i 4 mount_idle_now

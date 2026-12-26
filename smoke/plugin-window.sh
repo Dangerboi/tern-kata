@@ -11,8 +11,7 @@ export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config"
 export TERN_DAEMON_SOCKET="$tmp/daemon.sock" STENCIL_LOG_DIR="$tmp/logs"
 # The linked plugin's host half reads worker.toml from the config folder: point it at one of the run's own, which worker-card.sh fills in.
 export XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
-# Tern 0.9.61 renamed the crates the log filter names, so it lists both names.
-export STENCIL_LOG=warn,stencil_plugins=debug,stencil_tern=debug,tern_plugins=debug,tern=debug
+export STENCIL_LOG=warn,tern_plugins=debug,tern=debug
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP
 cleanup() {
   status=$?
@@ -52,6 +51,7 @@ cleanup() {
 trap cleanup EXIT
 source "$(dirname "$0")/ctl.sh"
 ctl() { ctl_call "$@"; }
+plugin_time=1
 trace_failures
 # settle <file> <jq args...>: waits until `ctl state` (saved to <file>) satisfies the jq -e program, so a read made while a Pane
 # or tab is still being made does not fail the step; a state that never settles prints the last one.
@@ -170,27 +170,17 @@ export WAIT_AGENT_CWD="$tmp/workspace" WAIT_AGENT_PROMPT="$XDG_STATE_HOME/tern-k
 ln -s "$(command -v kata)" "$tmp/bin/kata"
 ln -s "$(command -v tern)" "$tmp/bin/tern"
 
-# zsh is required: headless Tern runs the window plugin's timers only when it draws a frame (stencil-hq/tern-sdk#298),
-# and since Tern 0.9.14 too few frames come for the plugin to hand a new kata Pane its Issue. Each interactive zsh redraws
-# its prompt every 0.1 s while it waits at it, so frames keep coming; nothing is written while a program runs in the Pane.
-# The redraw runs in zle's own read loop, woken by a ticking pipe (`zle -F`): redrawn from a SIGALRM trap instead, zsh
-# 5.9 crashed now and then when the trap landed while it redrew for a resize, such as a split.
-command -v zsh >/dev/null 2>&1 || die "$part needs zsh"
-export SHELL="$(command -v zsh)"
-# Window process PATH lacks tern-kata; Pane shells resolve it via their shell rc.
-export ZDOTDIR="$tmp" BASH_ENV="$tmp/.bashrc"
-printf 'export PATH=%q:%q:"$PATH"\n' "$tmp/pane-bin" "$tmp/bin" >"$tmp/.zshenv"
-cat >"$tmp/.zshrc" <<'ZSHRC'
-exec {tick}< <(while sleep 0.1 && echo; do :; done)
-redraw_prompt() {
-  local line
-  while read -t 0 -r -u $tick line; do :; done
-  zle reset-prompt
-}
-zle -N redraw_prompt
-zle -F -w $tick redraw_prompt
-ZSHRC
+# Window process PATH lacks tern-kata; Pane shells resolve it through bash's startup files: .bash_profile in a login shell,
+# .bashrc in any other interactive one and, through BASH_ENV, in a script's. The Panes get $tmp as HOME, so the user's own
+# startup files do not put their PATH in front.
+export SHELL="$(command -v bash)"
+export BASH_ENV="$tmp/.bashrc"
 printf 'export PATH=%q:%q:"$PATH"\n' "$tmp/pane-bin" "$tmp/bin" >"$tmp/.bashrc"
+# Tern keeps a resized Pane's size back from its shell for 100 ms of virtual time and waits for the prompt redrawn at it. A Pane
+# opened and closed within that hold leaves the shell's size as it was, so no redraw comes and `ctl ready` never returns.
+# `redraw=0` on the prompt turns both off.
+printf '%s\n' 'PS1='\''\[\e]133;A;redraw=0\a\]$ '\' >>"$tmp/.bashrc"
+printf '. %q\n' "$tmp/.bashrc" >"$tmp/.bash_profile"
 export PATH="$tmp/bin:/usr/bin:/bin"
 # Update tern-kata reads version.txt from here.
 mkdir -p "$tmp/dist"
@@ -199,9 +189,8 @@ serve_dir "$tmp/dist" "$tmp/http.log"
 export TERN_KATA_BASE_URL="$serve_url" TERN_KATA_NO_UPDATE_CHECK=1
 # The host half finds the worker's binary and the omp stub in this folder, not on PATH (the window half must not find tern-kata there).
 export TERN_KATA_INSTALL_DIR="$tmp/host-bin"
-# The shells get the PATH above, with .zshenv's folders in front (pane-bin holds the only tern-kata they can find), ZDOTDIR,
-# TERN_KATA_NO_UPDATE_CHECK and the rest.
-pass_env_to_shells
+# The shells get the startup files above (pane-bin holds the only tern-kata they can find), TERN_KATA_NO_UPDATE_CHECK and the rest.
+HOME="$tmp" pass_env_to_shells
 # q asks "Quit tern-kata?" unless kata's [tui] confirm_quit is false: the steps quit with one key.
 mkdir -p "$KATA_HOME"
 printf '[tui]\nconfirm_quit = false\n' >"$KATA_HOME/config.toml"
@@ -247,6 +236,15 @@ second_tab_has_one_pane() { [[ $(ctl state | jq '.tabs[1].panes') == 1 ]]; }
 # Tern writes a window plugin's tern.kv to kv.json off its UI thread, so a toggle's toast can show before the file has the choice:
 # wait for the file.
 kv_lacks() { ! grep -q "$1" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"; }
+# `ctl remote loopback` waits a fixed 3 s for the daemon it starts, which a loaded machine can miss before anything is
+# attached: remote_loopback asks again. Any other refusal ends the part at once.
+loopback_answers() {
+  local out
+  out=$(ctl remote loopback "$1") && return 0
+  [[ $out == *'the loopback daemon did not answer'* ]] || die "ctl remote loopback $1: $out"
+  return 1
+}
+remote_loopback() { wait_for loopback_answers "$1"; }
 # What the whole run's log must show; every part ends with it.
 check_run_log() {
   jq -Rse 'contains("plugin window halves loaded count=2") and (contains("plugin bind left out") | not) and (contains("plugin hook exceeded its budget") | not)' "$tmp/tern.log" >/dev/null
