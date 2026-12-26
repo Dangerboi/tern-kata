@@ -13,7 +13,7 @@ local M = {}
 export type Create = {
     def: mounts.Def,
     -- Shows the modal for `focus` (focusproject.of's answer), its Body starting as `body`. While one is open the open one takes focus
-    -- and keeps its text and key. True when that open form left a `body` unused, for the caller to say so.
+    -- and keeps its text and key. True when that open form left a `body` unused that it did not start from, for the caller to say so.
     open: (focus: quickcreate.Focus, body: string?) -> boolean,
 }
 
@@ -84,7 +84,7 @@ function M.new(
                 shown = controller:open("create", begin())
             end
             if shown == nil then isOpen = false end
-            return body ~= nil and shown == "updated" and model.project ~= nil
+            return body ~= nil and body ~= model.body and shown == "updated" and model.project ~= nil
         end,
     }
 end

@@ -8,7 +8,8 @@
 -- `kind` says what is known of the folder:
 --   "none"       no folder to ask about (no focused pane, or one with no folder);
 --   "reading"    the host has not read this folder yet (it is not in the snapshot): never to be shown as "no Project";
---   "unopened"   a repository no terminal is in (`ofRepo` alone): the host reads the folders of terminals only, so waiting does not help;
+--   "unopened"   a repository whose top folder the host has not read (`ofRepo` alone): it reads the folders terminals are in, each
+--                exactly, so one in a subfolder does not tell it and waiting alone does not help;
 --   "unbound"    the snapshot lists the folder with no Binding;
 --   "error"      the folder's Binding could not be read (`err` says why);
 --   "project"    a bound folder: `project`, `total` ready Issues of which `issues` are listed (the first rows, in kata's priority
@@ -59,19 +60,17 @@ local function normal(path: string): string
 end
 
 -- What is known for an Issue about a diff of the repository at `root`: the folder of the pane showing it when that folder is `root`
--- or under it and has been read, else `root`.
+-- or under it and the host has read its Binding, else `root`.
 function M.ofRepo(state: snapshot.Snapshot, folder: string?, root: string): Focus
     local base = normal(root)
+    local bindings = state.bindings
     if folder ~= nil and folder ~= "" then
         local inside = normal(folder)
-        if inside == base or inside:sub(1, #base + 1) == base .. "/" then
-            local found = M.of(state, folder)
-            if found.kind ~= "reading" and found.kind ~= "unreadable" then return found end
-        end
+        local known = bindings ~= nil and bindings.folders[folder] ~= nil
+        if known and (inside == base or inside:sub(1, #base + 1) == base .. "/") then return M.of(state, folder) end
     end
     -- The snapshot names folders as their panes do, which on Windows may write the separators another way than git.
     local key = root
-    local bindings = state.bindings
     if bindings ~= nil and bindings.folders[root] == nil then
         for name in bindings.folders do
             if normal(name) == base then

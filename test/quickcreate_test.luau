@@ -96,27 +96,27 @@ test("every folder without a Project says so and offers the kata Pane", function
 end)
 
 test("a surface's selection starts the Body as a Markdown quote", function()
-    eq(quickcreate.selectionBody({ text = "one\n\ntwo\n", source = {} }), "> one\n> \n> two")
+    eq(quickcreate.selectionBody({ kind = "agent", text = "one\n\ntwo\n", source = {} }), "> one\n> \n> two")
 end)
 
 test("a terminal's selection starts the Body as a fenced block, its first line's indentation kept", function()
-    eq(quickcreate.selectionBody({ text = "\n  \n  error: x\r\nat y  \n\n" }), "```\n  error: x\nat y\n```")
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "\n  \n  error: x\r\nat y  \n\n" }), "```\n  error: x\nat y\n```")
 end)
 
 test("the fence is longer than any run of backticks in the text", function()
-    eq(quickcreate.selectionBody({ text = "a ``` b ```` c" }), "`````\na ``` b ```` c\n`````")
-    eq(quickcreate.selectionBody({ text = "a `b` c" }), "```\na `b` c\n```")
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "a ``` b ```` c" }), "`````\na ``` b ```` c\n`````")
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "a `b` c" }), "```\na `b` c\n```")
 end)
 
 test("nothing selected, or only blanks, starts no Body", function()
     eq(quickcreate.selectionBody(nil), nil)
-    eq(quickcreate.selectionBody({ text = "" }), nil)
-    eq(quickcreate.selectionBody({ text = " \n\t " }), nil)
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "" }), nil)
+    eq(quickcreate.selectionBody({ kind = "terminal", text = " \n\t " }), nil)
 end)
 
 test("a selection over Tern's limit keeps its text and says it was cut", function()
-    eq(quickcreate.selectionBody({ text = "abc", chars_clipped = true }), "```\nabc\n```\n\n(The selection was cut here.)")
-    eq(quickcreate.selectionBody({ text = "abc", source = {}, chars_clipped = true }), "> abc\n\n(The selection was cut here.)")
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "abc", chars_clipped = true }), "```\nabc\n```\n\n(The selection was cut here.)")
+    eq(quickcreate.selectionBody({ kind = "agent", text = "abc", source = {}, chars_clipped = true }), "> abc\n\n(The selection was cut here.)")
 end)
 
 test("only the focused pane is asked for its selection, and a failure there is no selection", function()
@@ -128,7 +128,7 @@ test("only the focused pane is asked for its selection, and a failure there is n
     eq(body, nil); eq(#asked, 1); eq(asked[1], 7)
     eq(quickcreate.focusedBody(nil, function(): quickcreate.Selection? error("asked without a pane") end), nil)
     eq(quickcreate.focusedBody(7, function(): quickcreate.Selection? error("the pane is closing") end), nil)
-    eq(quickcreate.focusedBody(7, function(): quickcreate.Selection? return { text = "x" } end), "```\nx\n```")
+    eq(quickcreate.focusedBody(7, function(): quickcreate.Selection? return { kind = "agent", text = "x" } end), "```\nx\n```")
 end)
 
 test("picked diff lines are path and lines as inline code, and old-side lines are called removed", function()
@@ -170,10 +170,22 @@ test("Windows separators compare as the same folders", function()
     eq(focusproject.ofRepo(state, "C:\\elsewhere", "C:/r").project, "root")
 end)
 
-test("with neither the folder nor the repository read, the modal says to open a terminal there", function()
+test("text of a block that is no terminal is quoted, with or without a source", function()
+    eq(quickcreate.selectionBody({ kind = "git", text = "one\ntwo" }), "> one\n> two")
+end)
+
+test("with neither the folder nor the repository read, the modal says to open a terminal in its top folder", function()
     local focus = focusproject.ofRepo(read({}), "/r/sub", "/r")
     eq(focus.kind, "unopened")
-    eq(quickcreate.of(focus).message, "This repository's Project has not been read. Open a terminal in the repository, then try again.")
+    eq(quickcreate.of(focus).message, "This repository's Project has not been read. Open a terminal in its top folder and try again after about ten seconds.")
+    -- A terminal in a subfolder tells the host nothing of the repository's own Binding.
+    eq(focusproject.ofRepo(read({ ["/r/sub"] = "sub" }), "/r", "/r").kind, "unopened")
+end)
+
+test("a folder whose Binding is read keeps its own Project while that Project's list is still to come", function()
+    local state = read({ ["/r"] = "root", ["/r/sub"] = "sub" })
+    state.ready["sub"] = nil
+    eq(focusproject.ofRepo(state, "/r/sub", "/r").kind, "reading")
 end)
 
 test("before the host's first answer, diff lines are still reading as any folder is", function()

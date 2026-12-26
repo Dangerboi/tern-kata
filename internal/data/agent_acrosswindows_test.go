@@ -321,7 +321,59 @@ func open31(g *Gateway) model.AgentPlaced {
 }
 
 func back31(g *Gateway) model.AgentPlaced {
-	return g.sendAgentBack(context.Background(), model.SendAgentBack{Block: "31", IssueRef: "demo#ab12"})
+	return g.sendAgentBack(context.Background(), model.SendAgentBack{Block: "31", IssueRef: "demo#ab12", Asked: true})
+}
+
+func TestAParkedAgentThatGoesBackByItselfStaysParked(t *testing.T) {
+	g, file := parkedAgent(t)
+	before := seeded(t, file)
+	auto := func() model.AgentPlaced {
+		return g.sendAgentBack(context.Background(), model.SendAgentBack{Block: "31", IssueRef: "demo#ab12"})
+	}
+	stays := func(got model.AgentPlaced) {
+		t.Helper()
+		if after := seeded(t, file); got != (model.AgentPlaced{Block: "31", Back: true}) || after.Open != before.Open || after.Background != before.Background {
+			t.Errorf("%+v, entry %+v, want it left parked and no error", got, after)
+		}
+	}
+	calls := parkedTern(g, ownParked(parkedIn("work", true)))
+	stays(auto())
+	ran(t, calls, "ls --json")
+
+	replies := elsewhere(true)
+	replies["ls --json"] = []ternReply{says(`{"sessions":[{"name":"` + model.AgentSession + `","tabs":[{"id":6,"blocks":[{"id":12}]}]}]}`)}
+	replies["move 31 right-of 12 --json"] = []ternReply{refuses(refusedMove)}
+	calls = parkedTern(g, replies)
+	stays(auto())
+	ran(t, calls, "ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json", "ls --window 2 --json")
+}
+
+func TestAnAgentBroughtBackSinceTheRefusalIsShownAndPlaced(t *testing.T) {
+	g, _ := parkedAgent(t)
+	replies := ownParked(string(lsOf("7", "31")))
+	replies["focus 31"] = []ternReply{refuses(refusedFocus), says("")}
+	replies["move 31 right-of 7 --json"] = []ternReply{refuses(refusedMove), says("{}")}
+	calls := parkedTern(g, replies)
+	if err := focus31(g); err != nil {
+		t.Fatal(err)
+	}
+	ran(t, calls, "focus 31", "ls --json", "inspect --json", "focus 31")
+	*calls = nil
+	if got := open31(g); got.Err != nil || !got.Moved {
+		t.Fatalf("%+v", got)
+	}
+	ran(t, calls, "move 31 right-of 7 --json", "ls --json", "inspect --json", "move 31 right-of 7 --json")
+}
+
+func TestAFailedUnparkInAnotherWindowSaysWhereToTakeTheAgentFrom(t *testing.T) {
+	g, _ := parkedAgent(t)
+	replies := elsewhere(true)
+	replies["focus 31"] = []ternReply{refuses(refusedFocus)}
+	replies["unpark 31 --window 2"] = []ternReply{refuses("no Tern window on this machine shows the sessions of window key 2")}
+	parkedTern(g, replies)
+	err := focus31(g)
+	wantErr(t, err, "take it from its parked panes there")
+	wantErr(t, err, "no Tern window on this machine")
 }
 
 func TestGoingToAnAgentInATabFocusesItAndAsksNothingElse(t *testing.T) {

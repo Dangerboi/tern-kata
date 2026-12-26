@@ -13,8 +13,8 @@ export type Held = {
 -- A window of a job's spend limit: the limit and what was spent against it in dollars, and how many runs of the window reported
 -- no cost, so that the sum is partial.
 export type Window = { per: "day" | "week", limit: number, spent: number, unreported: number }
--- A job that has a spend limit. `shared` says a job of another Project has the same name, so a reader tells them apart by
--- `project`; it is decided here, where every job is known.
+-- A job that has a spend limit. `shared` says a job of another Project that has one too has the same name, so a reader tells them
+-- apart by `project`; it is decided here, before any job is left out of a push.
 export type Spend = { uid: string, job: string, project: string, shared: boolean, windows: { Window } }
 export type Summary = {
     executor: string,

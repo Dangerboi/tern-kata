@@ -261,8 +261,8 @@ ctl key q
 expect_panes "$qc_panes"
 sb_at "$tmp/workspace"
 # The Body starts from the selected text: a terminal's cells as a fenced block, a surface's text as a quote, sent as it is by
-# Create. Only the focused pane's selection counts, a form already open keeps its text and says so, and the palette's Enter keeps
-# the selection (a mouse press on its row clears a surface's).
+# Create. Only the focused pane's selection counts, a second opening with the same selection leaves the form as it is and says
+# nothing, and the palette's Enter keeps the selection (a mouse press on its row clears a surface's).
 qc_body() { ctl tree "$qc_mount .qc-field" | jq -r '.nodes[2].value'; }
 qc_body_is() { [[ $(qc_body) == "$1" ]]; }
 selected_word() {
@@ -282,7 +282,8 @@ wait_for qc_open
 wait_for qc_body_is "$qc_fence"
 qc_field_focused 0 || die "a prefilled Body took the focus from the title"
 ctl --file "$tmp/qc-open.ctl"
-expect_toast "The open form kept its text."
+pass_time 1 # proves a bound: no toast within 1 s of the opening
+expect_no_toast "The open form kept its text."
 qc_body_is "$qc_fence" || die "the open form's Body changed: $(qc_body)"
 [[ $(qc_count) == 1 ]] || die "a second opening with a selection made a second modal"
 ctl type '"Selected smoke Issue"'

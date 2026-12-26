@@ -37,9 +37,12 @@ function M.chips(text: string): { string }
     return chips
 end
 
--- What `cx.session:selection` answers, as far as the Body needs it: `source` is set for a chat or another surface, not for a
--- terminal's cells.
-export type Selection = { text: string, source: any?, chars_clipped: boolean? }
+-- What `cx.session:selection` answers, as far as the Body needs it: `kind` is the block's kind, and `source` is set for a chat or
+-- another surface a program draws, not for a terminal's cells nor for text of Tern's own blocks (a git block, say).
+export type Selection = { kind: string, text: string, source: any?, chars_clipped: boolean? }
+
+-- The kinds of block whose selection without a `source` is terminal cells.
+local CELLS: { [string]: boolean } = { terminal = true, agent = true }
 
 -- What a `tern.git.line_item` handler is told of the lines picked in a diff.
 export type Lines = { path: string, side: "old" | "new", from: number, to: number }
@@ -52,14 +55,14 @@ local function longestBackticks(text: string): number
     return longest
 end
 
--- The Body a selection starts: a Markdown quote of a surface's text, else a fenced block whose fence is longer than any run of
--- backticks in the text. nil with nothing selected or only blanks. A cut selection keeps its text and says so after it.
+-- The Body a selection starts: a fenced block of a terminal's cells, whose fence is longer than any run of backticks in the text,
+-- else a Markdown quote. nil with nothing selected or only blanks. A cut selection keeps its text and says so after it.
 function M.selectionBody(selection: Selection?): string?
     if selection == nil or not selection.text:find("%S") then return nil end
     -- Blank lines before the text and blanks after it go; the first line keeps its indentation. (`%s+$` would try every position.)
     local text = ((selection.text:gsub("\r\n", "\n"):match("^.*%S") :: string):gsub("^%s*\n", ""))
     local body: string
-    if selection.source ~= nil then
+    if selection.source ~= nil or not CELLS[selection.kind] then
         body = "> " .. text:gsub("\n", "\n> ")
     else
         local fence = string.rep("`", math.max(3, longestBackticks(text) + 1))
@@ -164,7 +167,7 @@ local MESSAGES: { [string]: string } = {
     unbound = "This folder has no kata Project.",
     none = "This pane has no folder, so there is no kata Project.",
     reading = "Still reading this folder's Project: try again in a moment.",
-    unopened = "This repository's Project has not been read. Open a terminal in the repository, then try again.",
+    unopened = "This repository's Project has not been read. Open a terminal in its top folder and try again after about ten seconds.",
     unreadable = "Cannot read the session host, so the Project of this folder is unknown.",
     outdated = "Update tern-kata on the session host to read this folder's Project.",
     missing = "tern-kata is not installed on the session host.",

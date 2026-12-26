@@ -36,7 +36,7 @@ ln -s "$tern_bin" "$tmp/bin/tern"
 # The host half's tern-kata, first on its PATH: it records that it was asked and answers nothing.
 printf '#!/bin/sh\necho "$@" >>%q\nexit 1\n' "$tmp/host-calls" >"$tmp/bin/tern-kata"
 # The Panes' tern-kata, which ends on a line.
-printf '#!/bin/sh\necho kata stand-in\nread -r _\n' >"$tmp/pane-bin/tern-kata"
+printf '#!/bin/sh\necho "kata stand-in $*"\nread -r _\n' >"$tmp/pane-bin/tern-kata"
 # Nothing here may download: an install script would put a release over the user's own tern-kata.
 printf '#!/bin/sh\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' >"$tmp/bin/curl"
 chmod +x "$tmp/bin/tern-kata" "$tmp/bin/curl" "$tmp/pane-bin/tern-kata"

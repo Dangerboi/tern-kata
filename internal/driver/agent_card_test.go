@@ -122,7 +122,7 @@ func TestTheAgentCardKeysReachTheGateway(t *testing.T) {
 		t.Errorf("down, enter: cmds %#v, want focus of 32", got.Cmds)
 	}
 	got = feed(t, open(), key("down"), key("b"))
-	if len(got.Cmds) != 1 || got.Cmds[0] != (model.SendAgentBack{Block: "32", IssueRef: "work#t1"}) || got.State.Model.TopCard() == model.CardAgent {
+	if len(got.Cmds) != 1 || got.Cmds[0] != (model.SendAgentBack{Block: "32", IssueRef: "work#t1", Asked: true}) || got.State.Model.TopCard() == model.CardAgent {
 		t.Errorf("down, b: cmds %#v", got.Cmds)
 	}
 	if esc := step(t, open(), key("escape")); esc.State.Model.TopCard() == model.CardAgent || len(esc.Cmds) != 0 {

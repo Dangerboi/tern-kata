@@ -823,7 +823,8 @@ if tern.git ~= nil and tern.git.line_item ~= nil then
     tern.git.line_item({
         id = "new-kata-issue",
         title = "New kata Issue…",
-        icon = "kata",
+        -- Tern's own icon: a menu item cannot name the package's.
+        icon = "plus",
         run = function(info, cx)
             local focused = cx.session:focused()
             local pane: number? = info.pane or focused

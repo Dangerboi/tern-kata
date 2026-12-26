@@ -1,5 +1,6 @@
 # Every palette command of the window half, by its action id, in a folder bound to no Project and with no worker. Each step
-# waits for something only that command draws. An unknown id draws an error toast instead, so it fails its step: an info or
+# waits for what the command draws (Open, Show held runs and Wrap up all agents start the same program, so those three show that
+# the command starts it, not which act it sends). An unknown id draws an error toast instead, so it fails its step: an info or
 # warning toast is waited for only after the one before it has left (`wait`, on the run's own clock).
 size 1280 800
 ready
@@ -53,7 +54,7 @@ finished
 
 # Update tern-kata reads the release's version first, then runs the binary's own update in a Pane.
 plugins run plugin.tern-kata.update
-expect "kata stand-in"
+expect "kata stand-in update"
 key Enter
 finished
 

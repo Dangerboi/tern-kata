@@ -27,8 +27,10 @@ local runs: { [string]: { uid: string, action: string? } } = {}
 local selected = 0
 local selectedUid = ""
 local moreDrawn = false
--- The keys of the spend section's job rows and of its "more" line, to remove at a rebuild.
+-- The keys of the spend section's job rows and of its "more" line, to remove at a rebuild, and what they were built for. Apart
+-- from `drawn`, so a change of a limit leaves the held runs and the focus on one of their buttons alone.
 local spendDrawn: { string } = {}
+local spendShape = ""
 
 local function select(ui: any, index: number)
     if #rows == 0 then
@@ -129,6 +131,17 @@ local function spendRow(ui: any, index: number, job: any)
 end
 
 local function drawSpend(ui: any, model: any)
+    local parts: { string } = { tostring(model.spendMore) }
+    for _, job in model.spend do
+        table.insert(parts, "job " .. job.uid)
+        for _, item in job.meters do table.insert(parts, item.per) end
+    end
+    local shape = table.concat(parts, " ")
+    if shape == spendShape then
+        for index, job in model.spend do fillSpend(ui, "s" .. index, job) end
+        return
+    end
+    spendShape = shape
     for _, key in spendDrawn do ui.remove(key) end
     spendDrawn = {}
     for index, job in model.spend do spendRow(ui, index, job) end
@@ -143,11 +156,7 @@ local function drawSpend(ui: any, model: any)
 end
 
 local function structure(model: any): string
-    local parts: { string } = { tostring(model.more), tostring(model.spendMore) }
-    for _, job in model.spend do
-        table.insert(parts, "job " .. job.uid)
-        for _, item in job.meters do table.insert(parts, item.per) end
-    end
+    local parts: { string } = { tostring(model.more) }
     for _, item in model.rows do
         table.insert(parts, table.concat({ item.uid, item.action or "", if item.chip ~= nil then "c" else "" }, ""))
     end
@@ -161,10 +170,10 @@ local function draw(ui: any, model: any)
     ui.attr("ring", "data-fill", tostring(math.floor(model.value * RING_STEPS + 0.5)))
     ui.text("foot-name", model.footer.name)
     ui.text("foot-activity", model.footer.activity)
+    drawSpend(ui, model)
     local sig = structure(model)
     if sig == drawn then
         for index, item in model.rows do fill(ui, rows[index], item) end
-        for index, job in model.spend do fillSpend(ui, "s" .. index, job) end
         return
     end
     drawn = sig
@@ -184,7 +193,6 @@ local function draw(ui: any, model: any)
         if runs[key].uid == selectedUid then index = position end
     end
     select(ui, index)
-    drawSpend(ui, model)
 end
 
 -- Sends the selected run's button, or a button's own act, to the mount and closes the card.

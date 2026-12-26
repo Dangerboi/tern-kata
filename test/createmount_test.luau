@@ -157,8 +157,9 @@ test("a form already open keeps its text and says so only when there was new tex
     local create, _, models = setup()
     create.open({ kind = "project", project = "work" }, "first")
     eq(create.open({ kind = "project", project = "work" }), false)
+    eq(create.open({ kind = "project", project = "work" }, "first"), false)
     eq(create.open({ kind = "project", project = "work" }, "second"), true)
-    eq(models[3].body, "first"); eq(#models, 3)
+    eq(models[4].body, "first"); eq(#models, 4)
 end)
 
 test("an open message modal kept no text, so a new one says nothing of it", function()
