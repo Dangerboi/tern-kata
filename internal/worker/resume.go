@@ -179,26 +179,32 @@ func resumeOrAbandon(uid string) string {
 // savedAdvice is holdAdvice for text that is written once, about held run j as it will be once its report is sent: for
 // the Issue comment and for the inbox request. A refusal that passes when the agent's process ends must not leave the
 // text without the commands that then work. The request is short, so it leaves out the long refusal of a group that
-// cannot be checked, which the hold's detail already gives.
+// cannot be checked. The process is looked up once, so the texts agree.
 func (l lifecycle) savedAdvice(j *Journal) (comment, request string) {
+	_, proof := l.groupAnswer(j)
+	l = l.answering(proof)
 	refusal, blocked := l.mayResume(j), l.mayAbandon(j)
 	advice := holdAdvice(j.RunUID, refusal, blocked)
 	if refusal == "" || blocked == "" || !l.abandonWaits(j) {
 		return advice, advice
 	}
-	_, proof := l.groupAnswer(j)
-	// The zero GroupProof says the group is gone: what would be accepted then.
-	l.Group = func(*LaunchRecord) GroupProof { return GroupProof{} }
-	l.HCGroup = func(*HCRecord) GroupProof { return GroupProof{} }
+	l = l.answering(GroupProof{}) // gone: what would be accepted then
 	then := fmt.Sprintf("Once the process has ended, abandon it with `tern-kata worker abandon %s`.", j.RunUID)
 	if l.mayResume(j) == "" {
 		then = fmt.Sprintf("Once the process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", j.RunUID, j.RunUID)
 	}
 	comment = advice + " " + then
 	if proof.State == GroupUnchecked {
-		return comment, "It cannot be resumed or abandoned yet. " + then
+		return comment, fmt.Sprintf("It cannot be resumed or abandoned yet: %s cannot be checked. %s", j.processName(), then)
 	}
 	return comment, comment
+}
+
+// answering is l with proof as the answer for every process.
+func (l lifecycle) answering(proof GroupProof) lifecycle {
+	l.Group = func(*LaunchRecord) GroupProof { return proof }
+	l.HCGroup = func(*HCRecord) GroupProof { return proof }
+	return l
 }
 
 // holdAdvice is what to do about a held run: resumeRefusal is why it cannot be resumed and abandonRefusal why it cannot

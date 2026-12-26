@@ -192,15 +192,18 @@ func (w *Worker) quarantinedSlots(gates []string) (slots []QuarantinedSlot) {
 			case j.hcLaunchOpen():
 				until = "hc says whether its launch started the agent's terminal, or, when hc cannot tell, someone abandons it"
 				if abandoned {
-					until = "hc says whether its launch started the agent's terminal, or has not been able to for some minutes"
+					until = "hc says whether its launch started the agent's terminal, or has not been able to for about 5 minutes"
 				}
 			case !j.hasProcess() && !abandoned:
 				until = "someone abandons it: it was caught while its agent was being started, so the worker cannot tell whether the agent runs"
 			case !j.hasProcess():
 			case proof.State == GroupUnchecked:
-				until = "its agent is known to be gone, which cannot be checked now: " + j.processLine("the agent", proof)
+				until = "its agent is known to be gone, which cannot be checked now: " + j.processName() + " cannot be checked: " + proof.Reason
 				if gate {
-					until += "; its job waits 5 minutes for that at most"
+					until += "; its job waits about 5 minutes for that at most"
+					if held[uid] {
+						until += ", its slot stays taken"
+					}
 				}
 			case j.HC != nil:
 				until = fmt.Sprintf("its agent's terminal %s has ended (to end it: %s)", j.HC.Address, hcKillCommand(w.opt.Config.HC.bin(), w.opt.Config.HC.session(), j.HC.Address))

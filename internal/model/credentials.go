@@ -101,9 +101,9 @@ func askAccount(m *Model) Cmd {
 	return LoadAuthCapabilities{Workspace: m.Workspace, Request: m.accountReads.Ask(), Account: true}
 }
 
-// reaskAccount asks again when the stream opens and either no read of the connection's capabilities has succeeded, as the daemon
-// was unreachable when the Pane connected (delete and restore stay offered until an answer says otherwise), or the last one said
-// read-only: the daemon may have come back taking writes.
+// reaskAccount asks again when the stream opens and the last read of the connection's capabilities either did not answer, as when the
+// daemon was unreachable (delete and restore stay offered until an answer says otherwise), or said read-only: the daemon may have come
+// back taking writes.
 func reaskAccount(m *Model) []Cmd {
 	if m.accountAnswered && !m.ReadOnly || m.accountReads.out {
 		return nil

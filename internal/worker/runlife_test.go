@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
@@ -219,6 +220,7 @@ func TestMayResume(t *testing.T) {
 		{"interrupted, group present", journalAt(PhaseSettled, HoldInterrupted, launched), GroupPresent, true, still},
 		{"no receipt, group cannot be checked", journalAt(PhaseSettled, HoldNoReceipt, launched), GroupUnchecked, true, unchecked},
 		{"group unproven, group present", journalAt(PhaseSettled, HoldGroupUnproven, launched), GroupPresent, true, still},
+		{"a command step's group is present", journalAt(PhaseSettled, HoldGroupUnproven, launched, onCommandStep), GroupPresent, true, strings.Replace(still, "agent's", "command's", 1)},
 		{"interrupted, group gone, session kept", journalAt(PhaseSettled, HoldInterrupted, launched), GroupGone, true, ""},
 		{"group unproven, group gone, session kept", journalAt(PhaseSettled, HoldGroupUnproven, launched), GroupGone, true, ""},
 		{"interrupted, group gone, no session", journalAt(PhaseSettled, HoldInterrupted, launched), GroupGone, false,
@@ -385,5 +387,41 @@ func TestOnlyReportsAndLastWatchesStartNothing(t *testing.T) {
 		if got := c.j.startsNothing(); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestTheSavedAdviceLooksTheProcessUpOnceAndNamesTheOneThatCannotBeChecked(t *testing.T) {
+	hcRun := journalAt(PhaseSettled, HoldNeedsHuman)
+	hcRun.HC = &HCRecord{Address: "s/7"}
+	for name, c := range map[string]struct {
+		j    *Journal
+		want string
+	}{
+		"an omp agent": {journalAt(PhaseSettled, HoldInterrupted, launched), "the agent's process group 10"},
+		"an hc agent":  {hcRun, "the agent's terminal s/7"},
+		"a command":    {journalAt(PhaseSettled, HoldInterrupted, launched, onCommandStep), "the command's process group 10"},
+	} {
+		l, looks := lifeWith(GroupUnchecked, true, false), 0
+		proof := func() GroupProof { looks++; return GroupProof{State: GroupUnchecked, Reason: "long reason"} }
+		l.Group = func(*LaunchRecord) GroupProof { return proof() }
+		l.HCGroup = func(*HCRecord) GroupProof { return proof() }
+		comment, request := l.savedAdvice(c.j)
+		if looks != 1 {
+			t.Errorf("%s: looked the process up %d times, want once", name, looks)
+		}
+		if want := "It cannot be resumed or abandoned yet: " + c.want + " cannot be checked. Once the process has ended, "; !strings.HasPrefix(request, want) {
+			t.Errorf("%s: request %q, want it to begin %q", name, request, want)
+		}
+		if !strings.Contains(comment, c.want+" cannot be checked: long reason") || !strings.Contains(comment, "Once the process has ended") {
+			t.Errorf("%s: comment %q, want the reason and what works later", name, comment)
+		}
+	}
+}
+
+func TestACancelRequestKataNoLongerListsIsForgotten(t *testing.T) {
+	w, ps := &Worker{}, &projectState{cancelWaits: map[string]string{"gone": "busy", "kept": "busy"}}
+	w.dropStaleWaiting(ps, []CronRequest{{UID: "kept"}})
+	if len(ps.cancelWaits) != 1 || ps.cancelWaits["kept"] == "" {
+		t.Errorf("waits %v, want only the request still listed", ps.cancelWaits)
 	}
 }

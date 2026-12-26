@@ -496,7 +496,7 @@ func (w *Worker) proveHCGroup(runUID string, r *HCRecord) GroupProof {
 		proof.State = GroupPresent
 	}
 	if w.unchecked.changed(runUID, proof) {
-		w.opt.Log("run %s: terminal %s cannot be checked: %s; until the check succeeds the run keeps its slot, and its overlap gate unless it was abandoned", runUID, r.Address, proof.Reason)
+		w.opt.Log("run %s: terminal %s cannot be checked: %s; `tern-kata worker status` says what waits for it", runUID, r.Address, proof.Reason)
 	}
 	return proof
 }
