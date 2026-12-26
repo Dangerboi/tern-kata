@@ -185,6 +185,7 @@ func New(opts Options) (*Worker, error) {
 	w := &Worker{opt: opts, clock: opts.Clock, store: NewStore(opts.Dirs, opts.Hooks), ready: make(chan struct{}), pid: os.Getpid(), starting: make(chan struct{}, startingProjects),
 		flight: map[string]flight{}, retries: map[string]retryWait{}, cancels: map[string]*cancelSignal{}}
 	w.store.onQuarantine = w.quarantined
+	w.store.SeedLostGates()
 	if w.hcli = opts.HC; w.hcli == nil {
 		w.hcli = hc.New(opts.Config.HC.bin(), opts.Config.HC.session())
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -399,13 +400,17 @@ func (s *Store) noteGate(j *Journal) {
 	s.noteGateLocked(j)
 }
 
-func (s *Store) noteGateLocked(j *Journal) {
+func (s *Store) initGatesLocked() {
 	if s.seen == nil {
 		s.seen = map[string]struct{}{}
 		s.closing = map[string]map[string]struct{}{}
 		s.wakers = map[string]map[string]struct{}{}
 		s.last = map[string]*Journal{}
 	}
+}
+
+func (s *Store) noteGateLocked(j *Journal) {
+	s.initGatesLocked()
 	s.seen[j.RunUID] = struct{}{}
 	if j.settled() && !j.held() {
 		delete(s.last, j.RunUID)
@@ -780,26 +785,77 @@ func (s *Store) quarantine(uid string) (moved bool, err error) {
 	if err := os.Rename(s.RunDir(uid), s.Quarantined(uid)); err != nil {
 		return false, err
 	}
-	s.dropFromGates(uid)
 	s.moved.Store(uid, true)
+	s.keepLostGate(uid)
 	return true, nil
 }
 
-// dropFromGates removes a run from every job's closing set: a quarantined run is vetoed by its own folder, and
-// abandoning it must open its job's gate without a restart (ADR-0007).
-func (s *Store) dropFromGates(uid string) {
+// lostGateFile, beside a quarantined journal, names the job whose overlap gate the run closes: the journal no longer says it.
+const lostGateFile = "gate.json"
+
+type lostGate struct {
+	Key string `json:"key"` // gateKey
+}
+
+// keepLostGate keeps a run just moved to quarantine in its job's closing set, also for the next start, until openLostGate. Its wake
+// target is free at once.
+func (s *Store) keepLostGate(uid string) {
 	s.gateMu.Lock()
 	defer s.gateMu.Unlock()
 	for key, set := range s.closing {
-		delete(set, uid)
-		if len(set) == 0 {
-			delete(s.closing, key)
+		if _, ok := set[uid]; ok {
+			_ = saveJSON(filepath.Join(s.Quarantined(uid), lostGateFile), lostGate{Key: key}) // failed, the gate holds until a restart
 		}
 	}
 	for key, set := range s.wakers {
 		delete(set, uid)
 		if len(set) == 0 {
 			delete(s.wakers, key)
+		}
+	}
+}
+
+// SeedLostGates closes the gates of the quarantined runs nobody has abandoned, as an earlier worker left them.
+func (s *Store) SeedLostGates() {
+	for _, uid := range s.Quarantine() {
+		if _, seen := s.Acknowledged(uid); seen {
+			continue
+		}
+		raw, err := readFile(filepath.Join(s.Quarantined(uid), lostGateFile))
+		var g lostGate
+		if err != nil || json.Unmarshal(raw, &g) != nil || g.Key == "" {
+			continue
+		}
+		s.gateMu.Lock()
+		s.initGatesLocked()
+		if s.closing[g.Key] == nil {
+			s.closing[g.Key] = map[string]struct{}{}
+		}
+		s.closing[g.Key][uid] = struct{}{}
+		s.gateMu.Unlock()
+	}
+}
+
+// lostGates are the quarantined runs that still close their job's overlap gate.
+func (s *Store) lostGates() (uids []string) {
+	s.gateMu.Lock()
+	for _, set := range s.closing {
+		uids = slices.AppendSeq(uids, maps.Keys(set))
+	}
+	s.gateMu.Unlock()
+	uids = slices.DeleteFunc(uids, func(uid string) bool { return !s.IsQuarantined(uid) })
+	slices.Sort(uids)
+	return uids
+}
+
+// openLostGate takes a quarantined run out of its job's closing set.
+func (s *Store) openLostGate(uid string) {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	for key, set := range s.closing {
+		delete(set, uid)
+		if len(set) == 0 {
+			delete(s.closing, key)
 		}
 	}
 }

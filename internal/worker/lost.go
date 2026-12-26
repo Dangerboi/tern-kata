@@ -16,7 +16,8 @@ const lostStateSummary = "local state lost"
 // abandonLost settles a run this worker holds no readable journal of (ADR-0002 "Lost journal", ADR-0006 "Quarantine").
 // kata is the only evidence left: a run it records as running for this executor is recorded `unknown` with the
 // summary "local state lost" and the run's Issue gets a comment; it is never rerun. A run that was in quarantine is
-// acknowledged as well: its folder stays and keeps vetoing the uid, and `worker doctor` stops listing it.
+// acknowledged as well: its agent is stopped when this worker drives it, its folder stays and keeps vetoing the uid, and `worker
+// doctor` stops listing it.
 func (w *Worker) abandonLost(ctx context.Context, lost *noRunError, by string) (RunTransition, error) {
 	var run cronjob.Run
 	var ps *projectState
@@ -91,6 +92,14 @@ func (w *Worker) acknowledge(uid, project, by string) (RunTransition, error) {
 	if err := w.store.Acknowledge(uid, by, w.clock.Now()); err != nil {
 		return RunTransition{}, err
 	}
+	w.mu.Lock()
+	driven := w.flight[uid].driven
+	w.mu.Unlock()
+	if driven {
+		w.cancelSignalOf(uid).fire() // supervise needs no journal to stop the agent
+	}
+	w.findLostTerminal(uid)
+	w.openLostGate(uid)
 	for _, ps := range w.projects {
 		w.kick(ps) // the acknowledgement may free the run's slot
 	}

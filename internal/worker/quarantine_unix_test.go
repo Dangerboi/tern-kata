@@ -62,3 +62,29 @@ func TestWhatAQuarantinedRunsAgentLeavesBehindIsStoppedAndTheSlotFreed(t *testin
 		t.Fatal("the agent's descendant outlived the slot")
 	}
 }
+
+func TestAbandoningAQuarantinedRunStopsItsAgentBeforeItsJobRunsAgain(t *testing.T) {
+	h := newHarness(t, "--stub-wait-for", filepath.Join(t.TempDir(), "never"))
+	h.capacity("2")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "slow", Prompt: "Do it.", Checkout: "repo", Overlap: "forbid", Timeout: 8 * 3600})
+	r := h.start(worker.Hooks{})
+	h.admitting(r)
+	uid := h.startedRun(r, job)
+	var pid int
+	h.within("the agent to be at work", func() bool {
+		j, err := worker.NewStore(h.dirs, worker.Hooks{}).Load(uid)
+		if err != nil || j.Launch == nil || j.Launch.SessionID == "" {
+			return false
+		}
+		pid = j.Launch.PGID
+		return true
+	})
+	h.damage(r, uid)
+	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
+		t.Fatalf("abandon: %q", resp.Error)
+	}
+	h.eventually("the job to run again", func() bool { return h.ask(worker.Request{Op: "run", Job: job.UID}).OK })
+	if !processGone(pid) {
+		t.Fatal("the job runs again while the abandoned run's agent is there")
+	}
+}

@@ -567,6 +567,21 @@ func TestAQuarantinedAndAbandonedRunOpensTheJobsGateWithoutARestart(t *testing.T
 		_ = os.WriteFile(filepath.Join(h.dirs.Runs(), uid, "run.json"), []byte("{damaged"), 0o600)
 		return len(r.w.Status().Quarantined) == 1
 	})
+	refused := func(when string) {
+		t.Helper()
+		if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); resp.OK || !strings.Contains(resp.Error, "tern-kata worker abandon "+uid) {
+			t.Fatalf("%s, a run of the job: ok %v, %q; want a refusal that names the abandon", when, resp.OK, resp.Error)
+		}
+	}
+	h.eventually("the slot to be free", func() bool { return h.status(r).InUse == 0 })
+	refused("before the abandon")
+	if s := r.w.Status().String(); !strings.Contains(s, "does not run again until you abandon this run: tern-kata worker abandon "+uid) {
+		t.Fatalf("status:\n%s", s)
+	}
+	r.stop()
+	r = h.start(worker.Hooks{})
+	h.admitting(r)
+	refused("after a restart")
 	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
 		t.Fatalf("abandon: %q", resp.Error)
 	}

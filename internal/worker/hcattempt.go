@@ -421,10 +421,10 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 		if now.Sub(r.LaunchedAt) < 2*hc.CallTimeout {
 			return hcWait, nil // hc may still be creating the terminal: look again after the client's own bound
 		}
+		w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.abortHCLaunch() })
 		if !now.Before(r.Deadline) {
 			return w.holdAttempt(j, HoldTimeout, "the run's timeout passed while the launch could not be confirmed, so the agent is not started again")
 		}
-		w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.abortHCLaunch() })
 		if _, err := w.store.Update(j.RunUID, "hc-launch-aborted", func(j *Journal) error { return j.abortHCLaunch() }); err != nil {
 			return hcDone, err
 		}

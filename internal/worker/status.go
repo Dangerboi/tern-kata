@@ -25,6 +25,8 @@ type Status struct {
 	Quarantined []string
 	// QuarantinedSlots are the quarantined runs that keep a slot, acknowledged ones included.
 	QuarantinedSlots []QuarantinedSlot
+	// QuarantinedGates are the quarantined runs that close their job's overlap gate.
+	QuarantinedGates []string
 	// Paused lists the adapter jobs this worker stopped admitting after repeated failed runs, until they are resumed.
 	Paused []PausedJob
 	// JournalError names the runs whose journals could not be read this time; the others are listed in Runs.
@@ -143,7 +145,7 @@ func (w *Worker) Status() Status {
 	slices.Sort(s.Quarantined)
 	s.Quarantined = slices.Compact(s.Quarantined)
 	s.Quarantined = slices.DeleteFunc(s.Quarantined, func(uid string) bool { _, seen := w.store.Acknowledged(uid); return seen })
-	s.QuarantinedSlots = w.quarantinedSlots()
+	s.QuarantinedSlots, s.QuarantinedGates = w.quarantinedSlots(), w.store.lostGates()
 	slices.SortFunc(journals, func(a, b *Journal) int { return b.StartedAt.Compare(a.StartedAt) })
 	settled := 0
 	for _, j := range journals {
@@ -353,9 +355,16 @@ func (s Status) String() string {
 	}
 	for _, q := range s.Quarantined {
 		fmt.Fprintf(&b, "Quarantined run %s: its journal could not be read; run `tern-kata worker doctor`.\n", q)
+		if slices.Contains(s.QuarantinedGates, q) {
+			fmt.Fprintf(&b, "  Its job, if it forbids overlap, does not run again until you abandon this run: tern-kata worker abandon %s\n", q)
+		}
 	}
 	for _, q := range s.QuarantinedSlots {
-		fmt.Fprintf(&b, "Quarantined run %s keeps its slot until %s.\n", q.UID, q.Until)
+		keeps := "its slot"
+		if slices.Contains(s.QuarantinedGates, q.UID) && !slices.Contains(s.Quarantined, q.UID) { // abandoned
+			keeps = "its slot and its job's overlap gate"
+		}
+		fmt.Fprintf(&b, "Quarantined run %s keeps %s until %s.\n", q.UID, keeps, q.Until)
 	}
 	return b.String()
 }

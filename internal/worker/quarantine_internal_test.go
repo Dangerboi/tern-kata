@@ -1,13 +1,16 @@
 package worker
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/hc"
 )
 
-func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlot(t *testing.T) {
+func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlotAndGate(t *testing.T) {
 	launch := &LaunchRecord{PGID: 1}
 	for _, c := range []struct {
 		name                  string
@@ -47,12 +50,18 @@ func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlot(t *testing.T) {
 		if got := len(ps.held) == 1; got != c.kept {
 			t.Errorf("%s: slot kept %v, want %v", c.name, got, c.kept)
 		}
+		if got := w.store.ClosingRun("", "") != ""; got != (c.name != "over") {
+			t.Errorf("%s: gate closed %v before the abandon", c.name, got)
+		}
 		if _, err := w.acknowledge(j.RunUID, "", "ann"); err != nil {
 			t.Fatal(err)
 		}
 		w.retryPending(ps, true)
 		if got := len(ps.held) == 1; got != c.keptIfAbandoned {
 			t.Errorf("%s, abandoned: slot kept %v, want %v", c.name, got, c.keptIfAbandoned)
+		}
+		if got := w.store.ClosingRun("", "") != ""; got != c.keptIfAbandoned {
+			t.Errorf("%s, abandoned: gate closed %v, want %v", c.name, got, c.keptIfAbandoned)
 		}
 	}
 }
@@ -127,5 +136,40 @@ func TestAQuarantinedRunsSlotIsFreedAlsoWhenItsFolderIsTakenAway(t *testing.T) {
 	w.retryPending(ps, true)
 	if len(ps.held) != 0 {
 		t.Fatal("the slot stays taken")
+	}
+}
+
+// emptyHC is an hc server that holds no terminal, and breaks the run's journal as it says so.
+type emptyHC struct {
+	hc.Client
+	journal string
+}
+
+func (e emptyHC) Info(context.Context) (hc.ServerInfo, error) {
+	return hc.ServerInfo{CoreID: "core"}, nil
+}
+
+func (e emptyHC) List(context.Context, bool, map[string]string) ([]string, error) {
+	return nil, os.WriteFile(e.journal, []byte("{"), 0o600)
+}
+
+// hc is proven to have started nothing, and the journal breaks before that can be saved.
+func TestAnHCLaunchProvenToHaveStartedNothingIsRememberedWithoutItsJournal(t *testing.T) {
+	for name, left := range map[string]time.Duration{"deadline ahead": time.Hour, "deadline passed": -time.Second} {
+		w, j := newSessionTestWorker(t, Hooks{})
+		w.opt.Log, w.hcli = t.Logf, emptyHC{journal: w.store.path(j.RunUID)}
+		now := time.Now()
+		j, err := w.store.Update(j.RunUID, "launching", func(j *Journal) error {
+			return j.markLaunchingHC(&HCRecord{CoreID: "core", LaunchedAt: now.Add(-time.Hour), Deadline: now.Add(left)})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.resolveHCLaunch(t.Context(), j); err == nil {
+			t.Errorf("%s: the broken journal went unnoticed", name)
+		}
+		if last := w.store.lastKnown(j.RunUID); last == nil || w.life(last).lostOccupies(last, false) {
+			t.Errorf("%s: last known %+v, want no process", name, last)
+		}
 	}
 }

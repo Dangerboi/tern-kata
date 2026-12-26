@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/Dangerboi/tern-kata/internal/hc"
 )
 
 // quarantined follows up a journal a scan moved to quarantine: nothing can be reported for the run any more, so a stop waits for
@@ -36,7 +38,61 @@ func (w *Worker) syncLostSlots(ps *projectState, journals []*Journal) {
 	}
 	w.mu.Unlock()
 	for _, uid := range lost {
+		w.findLostTerminal(uid)
 		_ = w.syncSlot(ps, uid)
+	}
+}
+
+// findLostTerminal looks for the terminal of a quarantined run that was caught while hc started it, by the launch's nonce, and notes
+// what it learns as the run's process. No answer, or one that proves nothing, leaves the run as it is.
+func (w *Worker) findLostTerminal(uid string) {
+	j := w.store.lastKnown(uid)
+	if j == nil || j.Phase != PhaseLaunching || j.HC == nil || j.HC.Address != "" || w.hcli == nil || !w.store.IsQuarantined(uid) {
+		return
+	}
+	w.mu.Lock()
+	driven := w.flight[uid].driven
+	w.mu.Unlock()
+	if driven {
+		return
+	}
+	info, err := w.hcli.Info(w.ctx)
+	if err != nil || info.CoreID != j.HC.CoreID {
+		return
+	}
+	found, err := w.hcli.List(w.ctx, true, map[string]string{hcLabelNonce: j.HC.Nonce})
+	switch {
+	case err != nil:
+	case len(found) == 0 && w.clock.Now().Sub(j.HC.LaunchedAt) >= 2*hc.CallTimeout: // as resolveHCLaunch
+		w.store.noteProcess(uid, func(j *Journal) { _ = j.abortHCLaunch() })
+	case len(found) == 1:
+		if term, err := w.hcli.Get(w.ctx, found[0]); err == nil && hcMatches(term, j.HC) {
+			w.store.noteProcess(uid, func(j *Journal) { _ = j.markHCStarted(term) })
+		}
+	}
+}
+
+// openLostGate opens the overlap gate a quarantined run closes, once someone has abandoned the run and its agent is known to be gone.
+func (w *Worker) openLostGate(uid string) (opened bool) {
+	if _, abandoned := w.store.Acknowledged(uid); !abandoned {
+		return false
+	}
+	w.mu.Lock()
+	driven := w.flight[uid].driven
+	w.mu.Unlock()
+	if j := w.store.lastKnown(uid); driven || j != nil && w.life(j).lostOccupies(j, true) {
+		return false
+	}
+	w.store.openLostGate(uid)
+	return true
+}
+
+// openLostGates opens what gates it can and wakes the Project for the occurrences that waited.
+func (w *Worker) openLostGates(ps *projectState) {
+	for _, uid := range w.store.lostGates() {
+		if w.openLostGate(uid) {
+			w.kick(ps)
+		}
 	}
 }
 
