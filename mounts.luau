@@ -85,6 +85,7 @@ export type HostIds = { [number]: true }
 
 export type Controller = {
     define: (self: Controller, def: Def) -> (),
+    own: (self: Controller) -> snapshot.Snapshot,
     start: (self: Controller) -> (),
     receive: (self: Controller, snap: snapshot.Snapshot, raw: string?, pane: number?, own: boolean?, host: string?, machine: number?) -> (),
     repeated: (self: Controller, host: string?, raw: string, pane: number, own: boolean?, machine: number?) -> boolean,
@@ -400,6 +401,13 @@ function Controller.reconcile(self: Controller, hosts: HostIds)
     local before = shownHost(self)
     for _, pane in gone do self:forget(pane) end
     if before ~= shownHost(self) then self:refresh() end
+end
+
+-- The snapshot of the window machine's own host as last received; empty when none is known.
+function Controller.own(self: Controller): snapshot.Snapshot
+    load(self)
+    local host = self._own_host
+    return if host ~= nil then self._states[host] or {} else {}
 end
 
 -- What a command that is no mount asks focusproject.of: the snapshot of the focused pane's host as last received and the folder the

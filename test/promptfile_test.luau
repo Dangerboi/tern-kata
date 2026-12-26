@@ -48,4 +48,17 @@ test("key names a prompt file the same whatever its folder or slash", function()
     assert(promptfile.key(nil) == nil)
 end)
 
+test("an agent's command line is what Tern lists, else the prompt file its block has on this host", function()
+    local agents = {[promptfile.blockKey("7")] = "agent-prompts/prompt-12-345.md"}
+    assert(promptfile.command("omp", 7, agents) == "omp")
+    local null = {} -- tern.json.null
+    local found = promptfile.command(null, 7, agents)
+    assert(found == "agent-prompts/prompt-12-345.md")
+    assert(promptfile.has(found) and promptfile.starter(found) == 12)
+    assert(promptfile.command(null, 8, agents) == nil)
+    assert(promptfile.command(null, 7, nil) == nil)
+    -- A pane of another host is tagged above every block id, so it is not this host's block 7.
+    assert(promptfile.command(null, 4294967296 + 7, agents) == nil)
+end)
+
 harness.finish()

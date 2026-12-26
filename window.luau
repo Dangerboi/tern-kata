@@ -193,6 +193,14 @@ local function waitingMessage(cx: WindowCx, agent: AgentBlock, last: string): st
     return waitingtext.of(if ok then transcript else {}, last)
 end
 
+-- The `agents` section of this machine's own host, set once the mounts controller exists (below).
+local ownAgents: () -> { [string]: string }?
+
+-- The command line that names an agent's prompt file (promptfile.command): every matcher of agents reads it from here.
+local function commandOf(agent: AgentBlock): string?
+    return promptfile.command(agent.command, agent.pane, ownAgents())
+end
+
 -- Every agent block in the session as JSON for the Pane, which matches it against its own agents. The pane id goes as
 -- decimal text; %.0f prints a whole number without an exponent. Tern's API gives the id only as a Luau number (a double),
 -- so the text is exact only for ids up to 2^53: a larger id is already rounded here and matches no agent of the Pane.
@@ -213,7 +221,7 @@ local function agentStates(cx: WindowCx, tabs: { TabInfo }): string
             pane = string.format("%.0f", agent.pane),
             state = agent.state,
             last_message = last,
-            command = if type(agent.command) == "string" then agent.command else "",
+            command = commandOf(agent) or "",
             hidden = if tab then hidden[tab] == true else nil,
         })
     end
@@ -403,7 +411,7 @@ local function starterOf(cx: WindowCx, tab: number): number?
     for _, agent in cx.agents:list() do
         local info = cx.session:pane(agent.pane)
         if info and info.tab == tab then
-            local block = markerOf(agent.command)
+            local block = markerOf(commandOf(agent))
             if block then return block end
         end
     end
@@ -466,7 +474,7 @@ end
 placeAgents = function(cx: WindowCx, tabs: { TabInfo }, panes: { PaneInfo })
     local agents: { placement.AgentRec } = {}
     for _, agent in cx.agents:list() do
-        table.insert(agents, {pane = agent.pane, marker = markerOf(agent.command)})
+        table.insert(agents, {pane = agent.pane, marker = markerOf(commandOf(agent))})
     end
     local plan = placement.plan({
         tabs = tabRecs(tabs),
@@ -494,7 +502,7 @@ local function openFocusedAgent(cx: WindowCx, pane: number, tab: number)
     if not hiddenTabs(cx, cx.session:tabs())[tab] then return end
     local command: string? = nil
     for _, agent in cx.agents:list() do
-        if agent.pane == pane then command = agent.command end
+        if agent.pane == pane then command = commandOf(agent) end
     end
     if not isPromptCommand(command) then return end
     local kata = placement.kataPaneFor(paneRecs(cx.session:panes()), markerOf(command), lastKata)
@@ -528,7 +536,7 @@ local waitInputs: { waitingmodel.Input } = {}
 local function waitingPanes(cx: WindowCx): { number }
     local agents: { waitingagents.Agent } = {}
     for _, agent in cx.agents:list() do
-        table.insert(agents, {pane = agent.pane, command = agent.command, state = agent.state :: string})
+        table.insert(agents, {pane = agent.pane, command = commandOf(agent), state = agent.state :: string})
     end
     return waitingagents.waiting(agents, waitOrder, isPromptCommand)
 end
@@ -596,6 +604,9 @@ local controller = mounts.new({
         return pushread.read(c, pushEnv, pane, url, cx, mayDecode)
     end,
 })
+ownAgents = function(): { [string]: string }?
+    return controller:own().agents
+end
 local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)
 controller:define(workerMount)
 -- The sidebar's ＋ opens the quick-create modal, defined below with the commands; what its waiting agents ask is read by watchWaiting,
@@ -788,10 +799,11 @@ function watchWaiting(cx: WindowCx, closed: number?)
         if agent.pane == closed then continue end
         local state = agent.state :: string
         local message = ""
-        if state == "waiting_input" and isPromptCommand(agent.command) then
+        local command = commandOf(agent)
+        if state == "waiting_input" and isPromptCommand(command) then
             message = waitingMessage(cx, agent, if type(agent.last_message) == "string" then agent.last_message else "")
         end
-        table.insert(inputs, { pane = agent.pane, command = agent.command, state = state, message = message })
+        table.insert(inputs, { pane = agent.pane, command = command, state = state, message = message })
     end
     waitInputs = inputs
 end
@@ -901,7 +913,7 @@ tern.on("agent_state", function(ev, cx)
     -- work, and Tern keeps its waiting alert until the pane is focused: the plugin clears it, as the wait is over (Tern 0.9.57 and newer).
     if ev.old == "waiting_input" and ev.new == "working" and ev.pane ~= cx.session:focused() and cx.session.clear_alert ~= nil then
         for _, agent in cx.agents:list() do
-            if agent.pane == ev.pane and isPromptCommand(agent.command) then cx.session:clear_alert(ev.pane) end
+            if agent.pane == ev.pane and isPromptCommand(commandOf(agent)) then cx.session:clear_alert(ev.pane) end
         end
     end
     if ev.new == "waiting_input" then

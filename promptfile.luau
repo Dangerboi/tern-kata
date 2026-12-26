@@ -33,6 +33,21 @@ function M.has(text: string?): boolean
     return (M.span(text)) ~= nil
 end
 
+-- The key in the `agents` section (snapshot.luau) of the agent in `block`.
+function M.blockKey(block: string): string
+    return "block:" .. block
+end
+
+-- The text that names the prompt file of the agent in `pane`: `command`, the agent block's command line as Tern lists it. Tern
+-- lists none (tern.json.null) for a program it started without a shell, as cmd.exe's arguments are; then it is the key that
+-- `agents`, the `agents` section of this machine's own host, holds for the block, or nil. A pane id of this machine is its
+-- block id, and another host's pane ids are tagged above any block id, so they match none.
+function M.command(command: any, pane: number, agents: { [string]: string }?): string?
+    if type(command) == "string" then return command end
+    if agents == nil then return nil end
+    return agents[M.blockKey(string.format("%.0f", pane))]
+end
+
 -- The block of the kata Pane that started the agent, which the file's name carries; nil for a split agent's name.
 function M.starter(text: string?): number?
     local s, e = M.span(text)
