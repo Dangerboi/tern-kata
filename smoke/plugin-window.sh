@@ -19,6 +19,7 @@ cleanup() {
   unlink_failed=
   if [[ -n "$pid" ]]; then
     if [[ $status -ne 0 ]]; then
+      [[ ! -f "$tmp/tern.log" ]] || check_run_log || true # a plugin error may be why the part failed
       ctl tree >"$tmp/tree.json" 2>/dev/null || true
       ctl state >"$tmp/state.json" 2>/dev/null || true
     fi
@@ -247,5 +248,9 @@ loopback_answers() {
 remote_loopback() { wait_for loopback_answers "$1"; }
 # What the whole run's log must show; every part ends with it.
 check_run_log() {
-  jq -Rse 'contains("plugin window halves loaded count=2") and (contains("plugin bind left out") | not) and (contains("plugin hook exceeded its budget") | not)' "$tmp/tern.log" >/dev/null
+  if grep -E 'plugin (window entry |)failed to load|plugin handler failed|plugin hook exceeded its budget|plugin bind left out' "$tmp/tern.log" >&2; then
+    echo "$part: Tern logged the plugin errors above" >&2
+    return 1
+  fi
+  grep -qF 'plugin window halves loaded count=2' "$tmp/tern.log"
 }
