@@ -55,7 +55,7 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 }
 
 // retryFirst and retryMax bound how long a run whose drive failed waits for the Project loop to drive it again: the wait doubles
-// from the first with each failure in a row that leaves the run where it was.
+// from the first with each failure in a row that leaves the run in its phase.
 const (
 	retryFirst = time.Second
 	retryMax   = time.Minute
@@ -70,7 +70,7 @@ type retryWait struct {
 // pace notes how a drive of uid ended, before the claim on the run is given up: whatever wakes the Project loop then, a run whose
 // drive failed is not driven again before it is due. A failure can last (a full disk), and each drive costs reads, writes and a log line.
 // before and after are the journal around the drive, nil when it could not be read. A cancel saved meanwhile was refused a drive of
-// its own, so the run is due at once.
+// its own, so the run is due at once; one saved after the last read waits like the run.
 func (w *Worker) pace(uid string, failed bool, before, after *Journal) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
