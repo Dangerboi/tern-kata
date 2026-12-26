@@ -324,6 +324,13 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 			return nil, false, err
 		}
 	}
+	var maxCost float64
+	if d.Action.Kind != cronjob.ActionNotify {
+		var why string
+		if maxCost, why = runCap(w.opt.Config, job, persistentAgent, promptProfiles(workflow, profileName)); why != "" {
+			return nil, false, fmt.Errorf("job %q: %s", job.Name, why)
+		}
+	}
 	inputs := d.Action.Kind != cronjob.ActionNotify && (declaresInputs(d.Options) || workflow != nil && workflow.inputs)
 	uid := ""
 	if manual {
@@ -357,7 +364,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 		Version: 1, RunUID: uid, JournalID: newJournalID(), Executor: w.opt.Config.Executor, Actor: ps.actor, Generation: generation,
 		ProjectUID: ps.project.UID, ProjectID: ps.project.ID, ProjectName: ps.project.Name,
 		JobUID: job.UID, JobName: job.Name, DefinitionEventUID: job.DefinitionEventUID, Prompt: d.Action.Prompt, Inputs: inputs, IssuePolicy: issuePolicy, Notify: notify, Workflow: workflow,
-		SecretRefs: d.SecretRefs, PersistentAgent: persistentAgent, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second),
+		SecretRefs: d.SecretRefs, PersistentAgent: persistentAgent, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second), MaxCostUSD: maxCost,
 		OccurrenceKey: occurrenceKey, Occurrence: occurrence.UTC(), Manual: byHand, StartCommit: startCommit, NewCommits: newCommitList,
 		Steps:     stepsFor(workflow),
 		ExpiresAt: workflowExpiry(workflow, w.clock.Now().UTC(), timeout),

@@ -58,6 +58,9 @@ func (m Model) issueCounts() (open, closed int, known bool) {
 		}
 	}
 	for _, issue := range m.Issues {
+		if issue.Below {
+			continue
+		}
 		if IsClosed(issue) {
 			closed++
 		} else {

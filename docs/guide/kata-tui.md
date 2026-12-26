@@ -25,7 +25,7 @@ The Comments tab shows a discussion as a reply tree, as kata's TUI does: a reply
 
 ## Credentials
 
-`Shift+C` opens kata tui's Credentials view as a Lettered Page, and the Menu lists it. Its fields and 30-second refresh are kata tui's, drawn as cards of label and value rows with times in the Pane's zone; see [Pages and the Board](pages-and-board.md#lettered-pages). `N` creates an API token and `X` revokes the selected one after asking, as `kata tokens create` and `kata tokens revoke` do (kata tui itself only lists tokens); the secret goes to a new owner-only file you name and is never shown. The Token card and its rules are in [Pages and the Board](pages-and-board.md#lettered-pages).
+`Shift+C` opens kata tui's Credentials view as a Lettered Page, and the Menu lists it. Its fields and 30-second refresh are kata tui's, drawn as cards of label and value rows with times in the Pane's zone; see [Pages and the Board](pages-and-board.md#lettered-pages). `N` creates an API token (read and write, or read-only) and `X` revokes the selected one after asking, as `kata tokens create` and `kata tokens revoke` do (kata tui itself only lists tokens); the secret goes to a new owner-only file you name and is never shown. The Token card and its rules are in [Pages and the Board](pages-and-board.md#lettered-pages).
 
 ## Federation
 

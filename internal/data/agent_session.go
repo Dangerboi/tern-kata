@@ -103,6 +103,7 @@ func parseSessionTail(r io.ReaderAt, size, limit int64) (model.AgentSessionFacts
 	}
 	pending := map[string]string{}
 	var order []string
+	asked := approvals{args: map[string]json.RawMessage{}}
 	for len(buf) > 0 {
 		line := buf
 		if nl := bytes.IndexByte(buf, '\n'); nl >= 0 {
@@ -110,8 +111,9 @@ func parseSessionTail(r io.ReaderAt, size, limit int64) (model.AgentSessionFacts
 		} else {
 			buf = nil
 		}
-		foldSessionLine(&s, bytes.TrimSpace(line), pending, &order)
+		foldSessionLine(&s, bytes.TrimSpace(line), pending, &order, &asked)
 	}
+	s.Approval, s.ApprovalAsk = asked.lines()
 	for i := len(order) - 1; i >= 0; i-- {
 		if name, open := pending[order[i]]; open {
 			s.CurrentTool = name
@@ -122,8 +124,10 @@ func parseSessionTail(r io.ReaderAt, size, limit int64) (model.AgentSessionFacts
 }
 
 type sessionEntry struct {
-	Type    string `json:"type"`
-	Message *struct {
+	Type       string          `json:"type"`
+	CustomType string          `json:"customType"`
+	Data       json.RawMessage `json:"data"`
+	Message    *struct {
 		Role       string          `json:"role"`
 		Model      string          `json:"model"`
 		ToolCallID string          `json:"toolCallId"`
@@ -137,19 +141,30 @@ type sessionEntry struct {
 }
 
 // foldSessionLine folds one session line into s. pending maps the id of each toolCall with no result yet to its tool's name and
-// order lists the ids in call order. Lines that are not a message, or do not decode, change nothing.
-func foldSessionLine(s *model.AgentSessionFacts, line []byte, pending map[string]string, order *[]string) {
+// order lists the ids in call order; asked takes what a tool approval needs. Lines that are not a message or a `custom` entry, or
+// do not decode, change nothing.
+func foldSessionLine(s *model.AgentSessionFacts, line []byte, pending map[string]string, order *[]string, asked *approvals) {
 	if len(line) == 0 || line[0] != '{' {
 		return
 	}
 	var e sessionEntry
-	if json.Unmarshal(line, &e) != nil || e.Type != "message" || e.Message == nil {
+	if json.Unmarshal(line, &e) != nil {
+		return
+	}
+	if e.Type == "custom" {
+		asked.record(e.CustomType, e.Data)
+		return
+	}
+	if e.Type != "message" || e.Message == nil {
 		return
 	}
 	m := e.Message
 	switch m.Role {
+	case "user":
+		asked.movedOn(nil)
 	case "toolResult":
 		delete(pending, m.ToolCallID)
+		asked.answered(m.ToolCallID)
 	case "assistant":
 		if m.Model != "" {
 			s.Model = m.Model
@@ -159,19 +174,24 @@ func foldSessionLine(s *model.AgentSessionFacts, line []byte, pending map[string
 			s.HasCost = true
 		}
 		var parts []struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-			Name string `json:"name"`
+			Type      string          `json:"type"`
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
 		}
 		if json.Unmarshal(m.Content, &parts) != nil {
 			return
 		}
+		var calls []string
 		for _, p := range parts {
 			if p.Type == "toolCall" {
 				s.ToolCalls++
 				pending[p.ID] = p.Name
 				*order = append(*order, p.ID)
+				asked.args[p.ID] = p.Arguments
+				calls = append(calls, p.ID)
 			}
 		}
+		asked.movedOn(calls)
 	}
 }

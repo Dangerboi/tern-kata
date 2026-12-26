@@ -203,6 +203,9 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 	if w, ok := model.IssueWorkAttention(issue); ok {
 		body = append(body, ui.Badge{Common: ui.Common{Key: "attention", Tone: attentionTone(w)}, Text: w.Word()})
 	}
+	if model.ClosedWithOpenPR(issue) {
+		body = append(body, ui.Badge{Common: ui.Common{Key: "pr", Tone: ui.ToneWarning}, Text: model.OpenPRWords})
+	}
 	if selected {
 		if row := cardFacts(m, card, badge.Other, now); row != nil {
 			body = append(body, row)
@@ -242,7 +245,7 @@ const cardMoreKey = "more"
 // CardMenuKey is the card menu's overlay under the layer: its id is "layer." + CardMenuKey.
 const CardMenuKey = "card-menu"
 
-// cardMenuNodeKey is cardMoreKey, told apart by CardMenuGen once the Pane has closed a menu itself.
+// cardMenuNodeKey is cardMoreKey, told apart by CardMenuGen once the Pane has closed a menu itself or refused an open.
 func cardMenuNodeKey(m model.Model) string {
 	if gen := m.CardMenuGen(); gen > 0 {
 		return cardMoreKey + "-" + strconv.Itoa(gen)
@@ -324,7 +327,7 @@ func cardMenuLayer(m model.Model) tern.Element {
 func boardMenuKeys(m model.Model) contextMenuKeys {
 	menu := newContextMenuKeys(model.ModeBoard, model.OpenLane)
 	menu.moves = m.CardMoveTargets
-	menu.daemon = m.Daemon.Version
+	menu.daemon, menu.readOnly = m.Daemon.Version, m.ReadOnly
 	return menu
 }
 

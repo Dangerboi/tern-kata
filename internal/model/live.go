@@ -91,7 +91,12 @@ func streamLost(m Model, err error) (Model, []Cmd) {
 	m.Stale = true
 	m.StreamErr = err
 	m.ReconnectAttempt++
-	return startStream(m, time.Second<<min(m.ReconnectAttempt-1, 5))
+	m, cmds := startStream(m, time.Second<<min(m.ReconnectAttempt-1, 5))
+	// A daemon that refuses the stream (--insecure-readonly) never opens it, so an account whose last read did not answer is asked from here.
+	if !m.accountAnswered {
+		cmds = append(cmds, reaskAccount(&m)...)
+	}
+	return m, cmds
 }
 
 func updateLive(m Model, msg Msg) (Model, []Cmd) {

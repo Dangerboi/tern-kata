@@ -24,7 +24,7 @@ ctl key n
 expect_tree "[data-id='layer.token.file']" '.count == 1'
 ctl key Tab
 ctl type '"Smoke pane token"'
-for _ in 1 2 3 4 5; do ctl key Tab; done
+for _ in 1 2 3 4 5 6; do ctl key Tab; done
 ctl type "$(jq -Rn --arg path "$pane_token_file" '$path')"
 ctl key enter
 expect_tree "[data-id='layer.token.file']" '.ok and (.nodes[0].text | startswith("The secret is in ") and contains("'"$pane_token_file"'") and (contains("kata_") | not))'
@@ -38,7 +38,7 @@ expect_tree "[data-id='main.columns.list.credentials.$pane_token_id.properties.n
 ctl key n
 ctl key Tab
 ctl type '"Smoke refused token"'
-for _ in 1 2 3 4 5; do ctl key Tab; done
+for _ in 1 2 3 4 5 6; do ctl key Tab; done
 ctl type "$(jq -Rn --arg path "$pane_token_file" '$path')"
 ctl key enter
 expect_tree "[data-id='layer.token.foot.error']" '.ok and (.nodes[0].text | contains("already exists"))'

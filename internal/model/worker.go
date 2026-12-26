@@ -590,6 +590,9 @@ func runJobNow(m Model) (Model, []Cmd) {
 	}
 	// kata takes run requests for execute jobs only; a notify job goes through the worker's socket.
 	if job.Definition.Action.Kind == cronjob.ActionExecute {
+		if m.ReadOnly {
+			return m.fail(ReadOnlyRefusal), nil
+		}
 		return m.say(Progress("Asking kata to have the worker run", fmt.Sprintf("%q", job.Name))),
 			[]Cmd{RequestJobRun{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Jobs.ProjectID, JobUID: job.UID, JobName: job.Name, Actor: m.Actor}}
 	}
@@ -754,6 +757,9 @@ func moveHeldRun(resume bool) func(Model) (Model, []Cmd) {
 		}
 		local, ok := m.LocalRunOf(run.UID)
 		if !resume && run.Status == cronjob.RunRunning && !(ok && local.Held) {
+			if m.ReadOnly {
+				return m.fail(ReadOnlyRefusal), nil
+			}
 			return m, []Cmd{RequestRunCancel{Connection: m.Connection, Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, RunUID: run.UID, Actor: m.Actor}}
 		}
 		if notice := m.notLocal(*run, verb, "the run"); notice != "" {

@@ -106,12 +106,16 @@ func (w *Worker) heldTokens(j *Journal) (in, out *int64) {
 	return r.InputTokens, r.OutputTokens
 }
 
-// heldCost is the cost the held attempt's agent reported, found the way heldTokens finds its tokens.
+// heldCost is the cost of the held attempt: from its saved result, else from the output and session files it left
+// behind. A workflow with no step running has no attempt: its steps' costs are all recorded.
 func (w *Worker) heldCost(j *Journal) *float64 {
 	if r := j.Result; r != nil && r.CostUSD != nil {
 		return r.CostUSD
 	}
-	return readOutput(w.heldFile(j, "output.jsonl")).CostUSD
+	if j.Workflow != nil && j.activeStep() < 0 {
+		return nil
+	}
+	return w.attemptCost(j, w.attemptDir(j), readOutput(w.heldFile(j, "output.jsonl")).CostUSD)
 }
 
 // Abandon ends a run the user no longer wants (ADR-0005 "Abandon"). A held run is recorded as cancelled, "abandoned
@@ -170,6 +174,44 @@ func (w *Worker) Abandon(ctx context.Context, uid, by string) (RunTransition, er
 // and `worker status`.
 func resumeOrAbandon(uid string) string {
 	return "Resume it with `tern-kata worker resume " + uid + "` or abandon it with `tern-kata worker abandon " + uid + "`."
+}
+
+// savedAdvice is holdAdvice for text that is written once, about held run j as it will be once its report is sent: for
+// the Issue comment and for the inbox request. A refusal that passes when the agent's process ends must not leave the
+// text without the commands that then work. The request is short, so it leaves out the long refusal of a group that
+// cannot be checked, which the hold's detail already gives.
+func (l lifecycle) savedAdvice(j *Journal) (comment, request string) {
+	refusal, blocked := l.mayResume(j), l.mayAbandon(j)
+	advice := holdAdvice(j.RunUID, refusal, blocked)
+	if refusal == "" || blocked == "" || !l.abandonWaits(j) {
+		return advice, advice
+	}
+	_, proof := l.groupAnswer(j)
+	// The zero GroupProof says the group is gone: what would be accepted then.
+	l.Group = func(*LaunchRecord) GroupProof { return GroupProof{} }
+	l.HCGroup = func(*HCRecord) GroupProof { return GroupProof{} }
+	then := fmt.Sprintf("Once the process has ended, abandon it with `tern-kata worker abandon %s`.", j.RunUID)
+	if l.mayResume(j) == "" {
+		then = fmt.Sprintf("Once the process has ended, resume it with `tern-kata worker resume %s` or abandon it with `tern-kata worker abandon %s`.", j.RunUID, j.RunUID)
+	}
+	comment = advice + " " + then
+	if proof.State == GroupUnchecked {
+		return comment, "It cannot be resumed or abandoned yet. " + then
+	}
+	return comment, comment
+}
+
+// holdAdvice is what to do about a held run: resumeRefusal is why it cannot be resumed and abandonRefusal why it cannot
+// be abandoned, each empty when it can.
+func holdAdvice(uid, resumeRefusal, abandonRefusal string) string {
+	resumeRefusal = strings.TrimSuffix(resumeRefusal, "; abandon it") // the advice says so itself
+	switch {
+	case resumeRefusal == "":
+		return resumeOrAbandon(uid)
+	case abandonRefusal == "":
+		return fmt.Sprintf("It cannot be resumed: %s. Abandon it with `tern-kata worker abandon %s`.", resumeRefusal, uid)
+	}
+	return fmt.Sprintf("It cannot be resumed or abandoned yet: %s.", abandonRefusal)
 }
 
 func transition(j *Journal) RunTransition {
@@ -270,7 +312,7 @@ func (w *Worker) reopen(ctx context.Context, j *Journal) error {
 // login holds"): 401 and 403 hold agent_login, 429 holds agent_quota. Any other status is an ordinary failure.
 func providerHold(j *Journal) (reason, detail string) {
 	r := j.Result
-	if r == nil || j.Exit == nil || j.Exit.TimedOut || r.StopReason != "error" {
+	if r == nil || j.Exit == nil || j.Exit.TimedOut || r.StopReason != "error" || j.capped() {
 		return "", ""
 	}
 	switch r.ErrorStatus {

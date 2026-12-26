@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -33,6 +34,8 @@ type AgentResult struct {
 	// CostUSD is the sum of the cost omp reported (usage.cost.total) for the attempt; nil when it reported none.
 	CostUSD    *float64 `json:"cost_usd,omitempty"`
 	StderrTail string   `json:"stderr_tail,omitempty"`
+	// CostCapNotice is what omp's cost gate said when it refused a request, "" when it refused none.
+	CostCapNotice string `json:"cost_cap_notice,omitempty"`
 }
 
 type agentParser struct {
@@ -106,6 +109,8 @@ func (p *agentParser) Line(line []byte) {
 		Message    json.RawMessage   `json:"message"`
 		Messages   []json.RawMessage `json:"messages"`
 		IsTerminal *bool             `json:"isTerminal"`
+		Level      string            `json:"level"`
+		Source     string            `json:"source"`
 	}
 	if json.Unmarshal(line, &event) != nil {
 		return
@@ -113,6 +118,11 @@ func (p *agentParser) Line(line []byte) {
 	switch event.Type {
 	case "session":
 		p.session(event.ID)
+	case "notice": // the gate's warning shares the source; only its refusal is an error
+		var text string
+		if event.Source == costCapNotice && event.Level == "error" && json.Unmarshal(event.Message, &text) == nil {
+			p.res.CostCapNotice = truncate(text, 1024)
+		}
 	case "message_end":
 		if m, ok := assistantMessage(event.Message); ok {
 			p.messageEnd(m)
@@ -217,10 +227,11 @@ func sessionFolder(runDir string) string { return filepath.Join(runDir, "session
 // args is the omp command line for a run (ADR-0009): headless JSON, the run's session folder, the profile's model
 // and thinking level, its extensions flags, an unattended approval mode unless the profile sets its own, the profile's extra arguments,
 // tern-kata's omp extension when extension names it, and the prompt as an @file (one positional is one turn; the file keeps the
-// prompt out of argv's size limit).
+// prompt out of argv's size limit). maxCost, when above 0, is what omp may spend: it goes after the profile's arguments,
+// so it wins over a --max-cost there, and takes that one's value when it is lower.
 // Checked against omp 18.12: -p --mode json need no TTY, stdin must be /dev/null, and without an approval mode a
 // headless run that needs approval has no one to ask, so the default is `--approval-mode yolo`.
-func agentArgs(p Profile, runDir, promptFile, resume, extension string) []string {
+func agentArgs(p Profile, runDir, promptFile, resume, extension string, maxCost float64) []string {
 	args := []string{"-p", "--mode", "json", "--session-dir", sessionFolder(runDir)}
 	if resume != "" {
 		args = append(args, "--resume", resume)
@@ -238,6 +249,12 @@ func agentArgs(p Profile, runDir, promptFile, resume, extension string) []string
 	}
 	args = append(args, p.Extensions.args()...)
 	args = append(args, p.Args...)
+	if maxCost > 0 {
+		if c, _ := p.argsCap(); c > 0 {
+			maxCost = min(maxCost, c)
+		}
+		args = append(args, "--max-cost", strconv.FormatFloat(maxCost, 'f', -1, 64))
+	}
 	if extension != "" {
 		args = append(args, ompext.Argv(extension, p.Args, p.Extensions.Mode == extensionsList)...)
 	}

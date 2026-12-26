@@ -38,7 +38,8 @@ type BoardState struct {
 	kept, replaced string
 	// menu is the Issue whose card menu (the … button of the selected card) is open; see CardMenu.
 	menu string
-	// menuGen counts the times the Pane closed Tern's card menu itself; see CardMenuGen.
+	// menuGen counts the times the Pane closed Tern's card menu itself or refused to show one Tern opened, so a node key Tern may
+	// still hold open is not drawn again; see CardMenuGen.
 	menuGen int
 }
 
@@ -224,6 +225,9 @@ func (m Model) boardColumns() []BoardColumn {
 	}
 	viewer := m.BoardViewer()
 	for _, issue := range m.Issues {
+		if issue.Below { // left over from the list until the Board's own read lands
+			continue
+		}
 		card := BoardCard{Issue: issue, Labels: issue.Labels, Relationships: m.Relationships.Of(issue.UID)}
 		i := slices.Index(BoardColumnOrder, ColumnFor(issue, m.boardNow(), viewer))
 		columns[i].Cards = append(columns[i].Cards, card)

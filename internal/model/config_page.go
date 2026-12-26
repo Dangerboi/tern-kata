@@ -419,6 +419,9 @@ func configClicked(m Model, msg ConfigActMsg) (Model, []Cmd) {
 	case ConfigTurnOn:
 		return turnOnEmbeddings(m)
 	case ConfigRestart:
+		if m.Refuses(ConfigRestartDaemon) {
+			return m.fail(ReadOnlyRefusal), nil
+		}
 		return openEmbeddingsCard(m)
 	}
 	return openConfigFile(m)

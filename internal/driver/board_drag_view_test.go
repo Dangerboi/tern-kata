@@ -346,8 +346,12 @@ func TestARefusedOpenReplacesTheCardMenu(t *testing.T) {
 		if s.Model.SelectedUID != "a" {
 			s = step(t, s, key("left")).State
 		}
-		if hasNode(wireNodes(t, view.Render(s.Model, now)), id) {
+		nodes := wireNodes(t, view.Render(s.Model, now))
+		if hasNode(nodes, id) {
 			t.Errorf("%s: the menu Tern holds open keeps its node", c.name)
+		}
+		if _, open := node(t, nodes, id+"-1").P["open"]; open {
+			t.Errorf("%s: the new node is open", c.name)
 		}
 	}
 }

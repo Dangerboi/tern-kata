@@ -309,11 +309,11 @@ func (m Model) freesTeamPlace(next []AgentEntry) bool {
 	return false
 }
 
-// stopHandOff is the hand-off write for a stopped agent whose Issue is open, none otherwise; the labels are swapped only when the
+// stopHandOff is the hand-off write for a stopped agent whose Issue is open, none otherwise or on a read-only connection; the labels are swapped only when the
 // Issue holds ready-for-agent.
 func (m Model) stopHandOff(e AgentEntry) []Cmd {
 	project := m.projectOf(e)
-	if project == 0 || m.issueStatus(e.IssueUID) != "open" {
+	if m.ReadOnly || project == 0 || m.issueStatus(e.IssueUID) != "open" {
 		return nil
 	}
 	cmd := HandOffAgent{Connection: m.Connection, Workspace: m.Workspace, ProjectID: project, UID: e.IssueUID, Actor: m.Actor, Message: AgentStopHandOffMessage}

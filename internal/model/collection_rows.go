@@ -32,6 +32,7 @@ type collectionInputs struct {
 	flat         bool
 	graphOrder   GraphOrder
 	ranked       bool
+	nests        bool
 	onBoard      bool
 	boardMode    BoardMode
 	boardColumn  string
@@ -44,7 +45,7 @@ type collectionInputs struct {
 
 func (m Model) collectionInputs() collectionInputs {
 	in := collectionInputs{firstIssue: first(m.Issues), issueN: len(m.Issues), firstLink: first(m.Snapshot.Links), linkN: len(m.Snapshot.Links),
-		flat: m.Flat, graphOrder: m.GraphOrder, ranked: m.rankedShown(), onBoard: m.OnBoard(), boardMode: m.Board.Mode, boardColumn: m.Board.Column, calendar: m.Calendar, doneLimit: m.doneLimit(), closedTotal: -1, now: m.boardNow(),
+		flat: m.Flat, graphOrder: m.GraphOrder, ranked: m.rankedShown(), nests: m.nestsDescendants(), onBoard: m.OnBoard(), boardMode: m.Board.Mode, boardColumn: m.Board.Column, calendar: m.Calendar, doneLimit: m.doneLimit(), closedTotal: -1, now: m.boardNow(),
 		actor: m.Actor, inbox: m.InboxUser}
 	if m.Snapshot.ClosedTotal != nil {
 		in.closedTotal = *m.Snapshot.ClosedTotal

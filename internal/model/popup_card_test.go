@@ -344,7 +344,7 @@ func popupCards() []popupCard {
 		},
 		{
 			name: "Token", card: model.CardToken, textField: model.TokenName,
-			tabOrder: []model.Field{model.TokenActor, model.TokenName, model.TokenExpires, model.TokenScope, model.TokenIssue, model.TokenTeams, model.TokenFile},
+			tabOrder: []model.Field{model.TokenActor, model.TokenName, model.TokenAccess, model.TokenExpires, model.TokenScope, model.TokenIssue, model.TokenTeams, model.TokenFile},
 			states: []cardState{{"", func() model.Model {
 				m := model.Model{Cols: 160, Page: model.PageCredentials, Credentials: model.CredentialsState{Available: true}}
 				m, _ = clickPress(m, "n")

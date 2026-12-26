@@ -581,11 +581,24 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 			return w.hold(j, HoldExecutionError, "the omp extension could not be written: "+err.Error())
 		}
 	}
+	var maxCost float64
+	if j.MaxCostUSD > 0 {
+		if spent := j.spent(); j.capSpent(spent) {
+			return w.failAttempt(j, "stopped at its cost cap: "+j.capSpentText(*spent))
+		} else if spent != nil {
+			maxCost = j.MaxCostUSD - *spent
+		} else {
+			maxCost = j.MaxCostUSD
+		}
+		if resumeID != "" { // omp's gate starts a resumed session at that file's spend, which is already counted above
+			maxCost += seededCost(sessionFolder(sp.dir), resumeID)
+		}
+	}
 	daemonEnv, err := ownDaemonEnv(sp.dir)
 	if err != nil {
 		return w.hold(j, HoldExecutionError, "the folder for omp's daemon could not be made: "+err.Error())
 	}
-	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension)...)
+	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension, maxCost)...)
 	cmd.Dir = cwd
 	cmd.Env = append(childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive)), inputEnv(inputsOf(ctx))...)
 	cmd.Env = append(cmd.Env, daemonEnv...) // last, so it wins over an inherited value
@@ -614,6 +627,8 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	result := parser.Result()
 	values := w.secretValues(j)
 	result.FinalText, result.ErrorText = maskSecrets(result.FinalText, values), maskSecrets(result.ErrorText, values)
+	result.CostCapNotice = maskSecrets(result.CostCapNotice, values)
+	result.CostUSD = w.attemptCost(j, sp.dir, result.CostUSD)
 	tail := maskSecrets(stderr.tailText(), values)
 	exit.Unrecorded = lossOf(stdout.file, stderr.file)
 	if _, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
@@ -834,6 +849,8 @@ func classify(j *Journal) *Outcome {
 		reason = fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	case e.Signal != "":
 		reason = "the agent was ended by " + e.Signal
+	case j.capped():
+		reason = "stopped at its cost cap: " + r.CostCapNotice
 	case e.Code != 0:
 		reason = fmt.Sprintf("the agent exited with status %d", e.Code)
 	case !r.Terminal:
@@ -841,10 +858,11 @@ func classify(j *Journal) *Outcome {
 	case r.StopReason != "stop":
 		reason = "the agent stopped with " + cmp.Or(r.StopReason, "no stop reason")
 	}
-	if reason != "" && r.ErrorText != "" {
+	switch {
+	case reason == "" || j.capped(): // the gate's notice already says why
+	case r.ErrorText != "":
 		reason += ": " + r.ErrorText
-	}
-	if reason != "" && r.StderrTail != "" && r.ErrorText == "" {
+	case r.StderrTail != "":
 		reason += ": " + r.StderrTail
 	}
 	o := &Outcome{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CostUSD: r.CostUSD}
@@ -953,9 +971,13 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + reasonText(cronjob.RunFailed, j.Outcome.Summary) + pausedSentence(paused)},
 			Intent{Kind: IntentNotify, Text: failedNotice(j, paused)})
 	case cronjob.RunUnknown:
+		// The same answer `worker status` will give once this report is sent and the run settled.
+		reported := *j
+		reported.Phase = PhaseSettled
+		advice, request := w.life(&reported).savedAdvice(&reported)
 		intents = append(intents,
-			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + resumeOrAbandon(j.RunUID)},
-			Intent{Kind: IntentNotify, Text: heldNotice(j)})
+			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + advice},
+			Intent{Kind: IntentNotify, Text: heldNotice(j, request)})
 	case cronjob.RunCancelled:
 		text := "The run was abandoned: " + j.Outcome.Summary
 		if code, _ := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
@@ -1031,9 +1053,16 @@ func quietSuccess(j *Journal) bool {
 	return true
 }
 
-// heldNotice is the inbox request for a held run, saved in its intent so a retry sends the same words.
-func heldNotice(j *Journal) string {
-	return truncate(fmt.Sprintf("Run %s of %q on %s is held: %s %s", j.RunUID, j.JobName, j.Issue.Ref, j.Outcome.holdLine(), resumeOrAbandon(j.RunUID)), maxNotifyBytes)
+// heldNotice is the inbox request for a held run, saved in its intent so a retry sends the same words. The advice ends in
+// the commands, so what does not fit is cut from the hold's detail.
+func heldNotice(j *Journal, advice string) string {
+	head := fmt.Sprintf("Run %s of %q on %s is held: ", j.RunUID, j.JobName, j.Issue.Ref)
+	line, room := j.Outcome.holdLine(), maxNotifyBytes-len(head)-len(" ")-len(advice)
+	if len(line) > room {
+		const cut = "…"
+		line = truncate(line, max(room-len(cut), 0)) + cut
+	}
+	return truncate(head+line+" "+advice, maxNotifyBytes)
 }
 
 // reviewNotice is the Attention request for a succeeded run that left its Issue open, saved in its intent so a retry sends

@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -174,6 +175,9 @@ type Profile struct {
 	// Extensions picks which omp extensions the profile's runs load: "none" (the default when the key is missing),
 	// "ambient" (omp's own discovery) or a list of absolute paths (ADR-0010).
 	Extensions Extensions `toml:"extensions"`
+	// MaxCost caps what a run whose agents use this profile may spend, in US dollars; 0 is no cap. A job's
+	// options.max_cost can only lower it.
+	MaxCost float64 `toml:"max_cost" json:",omitempty"`
 	// Argv is the agent command line of an hc profile; its first element is resolved to an absolute path when a run is
 	// prepared. ModelFlag is the flag the profile's Model follows: the run appends `<model_flag> <model>`.
 	Argv      []string `toml:"argv" json:",omitempty"`
@@ -194,8 +198,8 @@ func (p Profile) validateKind(name string) error {
 		switch {
 		case runtime.GOOS == "windows":
 			return fmt.Errorf("profiles.%s: kind = \"hc\" is not supported on Windows", name)
-		case p.Command != "" || p.Thinking != "" || len(p.Args) > 0 || p.Extensions.Mode != "" || p.Extensions.bad != "":
-			return fmt.Errorf("profiles.%s: command, thinking, args and extensions belong to omp profiles; an hc profile takes argv, model and model_flag", name)
+		case p.Command != "" || p.Thinking != "" || len(p.Args) > 0 || p.Extensions.Mode != "" || p.Extensions.bad != "" || p.MaxCost != 0:
+			return fmt.Errorf("profiles.%s: command, thinking, args, extensions and max_cost belong to omp profiles; an hc profile takes argv, model and model_flag", name)
 		case len(p.Argv) == 0 || p.Argv[0] == "":
 			return fmt.Errorf("profiles.%s: an hc profile needs argv, the agent's command line", name)
 		case strings.ContainsAny(p.Argv[0], `/\`) && !filepath.IsAbs(p.Argv[0]):
@@ -404,6 +408,11 @@ func (c *Config) refuseExplicitZeros(meta toml.MetaData) error {
 	if meta.IsDefined("limits", "max_run_prompts") && c.Limits.MaxRunPrompts == 0 {
 		return errors.New("limits: max_run_prompts must be 1 to 100; remove the line for the default")
 	}
+	for name, p := range c.Profiles {
+		if p.MaxCost == 0 && meta.IsDefined("profiles", name, "max_cost") {
+			return fmt.Errorf("profiles.%s: max_cost must be an amount in dollars above 0; remove the line for no cap", name)
+		}
+	}
 	written := 0
 	for _, k := range meta.Keys() {
 		if len(k) == 2 && k[0] == "projects" && k[1] == "capacity" {
@@ -470,6 +479,16 @@ func (c *Config) validate() error {
 		}
 		if p.isHC() {
 			continue
+		}
+		if p.MaxCost != 0 {
+			switch {
+			case !(p.MaxCost > 0) || math.IsInf(p.MaxCost, 0):
+				return fmt.Errorf("profiles.%s: max_cost must be an amount in dollars above 0", name)
+			case !p.canCap():
+				return fmt.Errorf("profiles.%s: max_cost needs command to be omp: no other program takes --max-cost", name)
+			case p.hasArg("--max-cost"):
+				return fmt.Errorf("profiles.%s: max_cost cannot be combined with --max-cost in args", name)
+			}
 		}
 		if why := p.Extensions.validate(); why != "" {
 			return fmt.Errorf("profiles.%s: extensions: %s", name, why)

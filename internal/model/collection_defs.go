@@ -83,9 +83,10 @@ func FixedCollections() []Collection {
 }
 
 // Keep is the part of a snapshot read through the Collection's daemon view that belongs to the Collection on the local day
-// today: the Issues its Membership keeps and the Links touching them, as the daemon sends them for a view of its own. It
+// today: the Issues its Membership keeps and the Links touching them, as the daemon sends them for a view of its own. With
+// nest, the other Issues move to Below and every parent Link stays, since one may hang under an Issue that is kept. It
 // reuses s's slices.
-func (d CollectionDef) Keep(s Snapshot, today string) Snapshot {
+func (d CollectionDef) Keep(s Snapshot, today string, nest bool) Snapshot {
 	if d.Members == EveryIssue {
 		return s
 	}
@@ -100,10 +101,14 @@ func (d CollectionDef) Keep(s Snapshot, today string) Snapshot {
 		member := d.Members.has(issue, inboxProjects, today)
 		if member {
 			kept[issue.UID] = true
+		} else if nest {
+			s.Below = append(s.Below, issue)
 		}
 		return !member
 	})
-	s.Links = slices.DeleteFunc(s.Links, func(l Link) bool { return !kept[l.FromIssueUID] && !kept[l.ToIssueUID] })
+	s.Links = slices.DeleteFunc(s.Links, func(l Link) bool {
+		return !kept[l.FromIssueUID] && !kept[l.ToIssueUID] && !(nest && l.Type == "parent")
+	})
 	return s
 }
 

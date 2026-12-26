@@ -153,7 +153,7 @@ func issues(m model.Model, now time.Time) tern.Element {
 	}
 	shownGroups := make(map[string]bool, len(m.Groups))
 	menu := newContextMenuKeys(rowMode(m), model.DrillIn)
-	menu.daemon = m.Daemon.Version
+	menu.daemon, menu.readOnly = m.Daemon.Version, m.ReadOnly
 	for i, row := range rows {
 		group := groups[row.UID]
 		if row.Depth == 0 && group.Heading && !shownGroups[group.ID] {
@@ -295,6 +295,11 @@ func topBar(m model.Model) tern.Element {
 	// The right cell never narrows below the Menu button, so the button is never pushed off the bar; the facts inside give way first.
 	rightCell.Min = &ui.Bounds{W: ui.Ch(10)}
 	leftCells := ui.Nodes(ui.Text{Common: headingCell, Spans: heading, Wrap: ui.WrapNone})
+	if m.ReadOnly {
+		mark := flexCell("readonly", ui.ToneWarning, 0)
+		mark.Title = model.ReadOnlyRefusal
+		leftCells = append(leftCells, ui.Text{Common: mark, Spans: []ui.Span{{T: readOnlyChip, S: "warning"}}, Wrap: ui.WrapNone})
+	}
 	if chip := m.VersionChip(); chip != "" {
 		update := flexCell("update", ui.ToneWarning, 0)
 		update.Aria, update.Actions = "Updates available", &ui.Actions{Click: click(MenuClick, model.MenuOnNotice)}
@@ -308,6 +313,9 @@ func topBar(m model.Model) tern.Element {
 	cells = append(cells, ui.Row{Common: rightCell, Gap: ui.GapMD, Children: right})
 	return ui.Row{Common: ui.Common{Key: "topbar", Hidden: m.HelpOpen}, Gap: ui.GapMD, Justify: ui.JustifyBetween, Children: cells}
 }
+
+// readOnlyChip is the top bar's mark of a read-only connection.
+const readOnlyChip = "Read-only"
 
 // topFactCell is one cell of the top bar's facts line: its spans without the separator, and how soon Tern's flex shrinks it.
 type topFactCell struct {
@@ -463,7 +471,11 @@ func idCell(row model.IssueRow) string {
 			gutter = "▾"
 		}
 	}
-	return strings.Repeat("  ", row.Depth) + gutter + row.ShortID
+	id := row.ShortID
+	if row.Project != "" {
+		id = row.Project + "#" + id
+	}
+	return strings.Repeat("  ", row.Depth) + gutter + id
 }
 
 // rowDate is an open Issue's Date badge, in the Board's words, drawn as plain words in the badge's tone; none for a closed Issue.
@@ -582,6 +594,10 @@ func issueRow(row model.IssueRow, owner string, lookups rowLookups, selected boo
 	// An agent's hand-off (work.attention) reads beside the badge, whoever wrote it.
 	if w, ok := model.IssueWorkAttention(row.Issue); ok {
 		flags = append(flags, ui.Span{T: w.Word(), S: string(attentionTone(w))})
+	}
+	// A closed Issue whose PR is still open; never beside the attention word, which only an open Issue has.
+	if model.ClosedWithOpenPR(row.Issue) {
+		flags = append(flags, ui.Span{T: model.OpenPRWords, S: string(ui.ToneWarning)})
 	}
 	parts := rowParts{
 		id:         monoSpan(idCell(row), "muted"),

@@ -203,6 +203,25 @@ test("a held push sends and writes nothing until it is released, then sends the 
     eq(#f.sent, 2)
 end)
 
+test("an ask gets the url a window is sent: nil while unknown, and at the release while held", function()
+    local f = fake()
+    local got: { string } = {}
+    local function answer(url: string?) table.insert(got, url or "none") end
+    f.push:ask(answer)
+    f.push:hold()
+    f.push:section("worker", worker(1))
+    f.push:ask(answer)
+    eq(#got, 1)
+    eq(got[1], "none")
+    f.push:keep(1, cx(f, "a"))
+    f.push:release()
+    eq(got[2], f.sent[1].url)
+    f.push:release()
+    f.push:ask(answer)
+    eq(#got, 3)
+    eq(got[3], f.sent[1].url)
+end)
+
 test("the url names the host id outside the payload while it is known, and not before", function()
     local f = fake()
     f.push:keep(1, cx(f, "a"))

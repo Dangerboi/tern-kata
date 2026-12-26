@@ -32,6 +32,7 @@ const (
 	TokenScope   Field = "scope"
 	TokenIssue   Field = "issue"
 	TokenTeams   Field = "teams"
+	TokenAccess  Field = "access"
 	TokenFile    Field = "file"
 )
 
@@ -45,6 +46,7 @@ var tokenTable = fieldTable[TokenFormState]{
 	fields: []formField[TokenFormState]{
 		textField(TokenActor, func(f *TokenFormState) *string { return &f.Values.Actor }),
 		textField(TokenName, func(f *TokenFormState) *string { return &f.Values.Name }),
+		tokenAccessField(),
 		textField(TokenExpires, func(f *TokenFormState) *string { return &f.Values.Expires }),
 		tokenScopeField(),
 		textField(TokenIssue, func(f *TokenFormState) *string { return &f.Values.Issue }),
@@ -72,6 +74,28 @@ func tokenScopeField() formField[TokenFormState] {
 	}
 }
 
+// tokenAccessField is the Access choice: it steps and picks among tokenAccesses and holds the chosen one as the value's text.
+func tokenAccessField() formField[TokenFormState] {
+	return formField[TokenFormState]{name: TokenAccess,
+		step: func(_ *Model, f *TokenFormState, back bool) {
+			f.Values.Access = tokenAccesses[cycleIndex(max(slices.Index(tokenAccesses, f.Values.Access), 0), len(tokenAccesses), back)]
+		},
+		choose: func(_ *Model, f *TokenFormState, index int) bool {
+			if index < 0 || index >= len(tokenAccesses) {
+				return false
+			}
+			f.Values.Access = tokenAccesses[index]
+			return true
+		},
+		held: func(f *TokenFormState) *string { return &f.Values.Access },
+	}
+}
+
+const (
+	TokenAccessWrite = "write"
+	TokenAccessRead  = "read"
+)
+
 const (
 	TokenScopeAccount = "account"
 	TokenScopeIssue   = "issue"
@@ -86,6 +110,8 @@ func TokenLabel(field Field) string {
 		return "Actor"
 	case TokenName:
 		return "Name"
+	case TokenAccess:
+		return "Access"
 	case TokenExpires:
 		return "Expires in"
 	case TokenScope:
@@ -115,7 +141,7 @@ func TokenHint(field Field) string {
 	return ""
 }
 
-type TokenValues struct{ Actor, Name, Expires, Scope, Issue, Teams, File string }
+type TokenValues struct{ Actor, Name, Access, Expires, Scope, Issue, Teams, File string }
 
 func (v TokenValues) Value(name Field) string {
 	return tokenTable.value(TokenFormState{Values: v}, name)
@@ -159,10 +185,12 @@ type CreateTokenCmd struct {
 	// ExpiresInSeconds is 0 for a token that does not expire.
 	ExpiresInSeconds int64
 	Subtree          bool
-	ProjectID        int64
-	ShortID          string
-	Teams            []string
-	File             string
+	// ReadOnly asks for a token that can read and write nothing.
+	ReadOnly  bool
+	ProjectID int64
+	ShortID   string
+	Teams     []string
+	File      string
 }
 
 func (CreateTokenCmd) cmd() {}
@@ -205,7 +233,7 @@ func openTokenForm(m Model) (Model, []Cmd) {
 	if !m.Credentials.Available || m.TokenForm.Open {
 		return m, nil
 	}
-	m.TokenForm = TokenFormState{Open: true, Field: TokenActor, Values: TokenValues{Actor: m.Actor, Scope: TokenScopeAccount}}
+	m.TokenForm = TokenFormState{Open: true, Field: TokenActor, Values: TokenValues{Actor: m.Actor, Access: TokenAccessWrite, Scope: TokenScopeAccount}}
 	return m, nil
 }
 
@@ -278,6 +306,13 @@ func (m Model) tokenRequest() (CreateTokenCmd, error) {
 	cmd := CreateTokenCmd{Connection: m.Connection, Workspace: m.Workspace, Actor: strings.TrimSpace(v.Actor), Name: strings.TrimSpace(v.Name), File: strings.TrimSpace(v.File)}
 	if cmd.Actor == "" {
 		return cmd, errors.New("actor is required")
+	}
+	switch v.Access {
+	case TokenAccessWrite, "":
+	case TokenAccessRead:
+		cmd.ReadOnly = true
+	default:
+		return cmd, errors.New("access must be write or read")
 	}
 	var err error
 	if cmd.ExpiresInSeconds, err = tokenSeconds(v.Expires); err != nil {

@@ -19,8 +19,10 @@ type Credential struct {
 	ID                                  int64
 	State, Name, Actor                  string
 	ScopeKind, ProjectUID, RootIssueUID string
-	CreatedAt, ExpiresAt                time.Time
-	LastUsedAt, RevokedAt               time.Time
+	// Access is "read" or "write", "" from a daemon older than read-only tokens.
+	Access                string
+	CreatedAt, ExpiresAt  time.Time
+	LastUsedAt, RevokedAt time.Time
 }
 
 // LoadAuthCapabilities asks the daemon what the connection's account may do. Request numbers the asks: an answer to an older
@@ -43,8 +45,10 @@ type AuthCapabilitiesLoaded struct {
 	TokenAuditRead  bool
 	IssueScoped     bool
 	VerifiedSenders bool
-	Actor           string
-	Err             error
+	// ReadOnly says kata refuses every write on the connection: a read-only token, or a daemon run with --insecure-readonly.
+	ReadOnly bool
+	Actor    string
+	Err      error
 }
 
 func (AuthCapabilitiesLoaded) msg() {}
@@ -97,21 +101,23 @@ func askAccount(m *Model) Cmd {
 	return LoadAuthCapabilities{Workspace: m.Workspace, Request: m.accountReads.Ask(), Account: true}
 }
 
-// reaskAccount asks again when the stream opens and no read of the connection's capabilities has succeeded or is out: the daemon
-// was unreachable when the Pane connected, and delete and restore stay offered until an answer says otherwise.
+// reaskAccount asks again when the stream opens and either no read of the connection's capabilities has succeeded, as the daemon
+// was unreachable when the Pane connected (delete and restore stay offered until an answer says otherwise), or the last one said
+// read-only: the daemon may have come back taking writes.
 func reaskAccount(m *Model) []Cmd {
-	if m.accountAnswered || m.accountReads.out {
+	if m.accountAnswered && !m.ReadOnly || m.accountReads.out {
 		return nil
 	}
 	return []Cmd{askAccount(m)}
 }
 
-// accountCapabilities applies the answer to the Pane's own ask: an older one is dropped, and a failure leaves the Pane offering
-// everything, as before the answer.
+// accountCapabilities applies the answer to the Pane's own ask: an older one is dropped, and a failure keeps what the account last
+// answered (nothing limited, verified or read-only before the first answer).
 func accountCapabilities(m Model, msg AuthCapabilitiesLoaded) Model {
 	if m.accountReads.IsCurrent(msg.Request) {
-		m.IssueScoped = msg.Err == nil && msg.IssueScoped
-		m.VerifiedSenders = msg.Err == nil && msg.VerifiedSenders
+		if msg.Err == nil { // a failed read must not offer again what the last answer refused
+			m.IssueScoped, m.VerifiedSenders, m.ReadOnly = msg.IssueScoped, msg.VerifiedSenders, msg.ReadOnly
+		}
 		m.accountAnswered = msg.Err == nil
 	}
 	return m
@@ -148,7 +154,11 @@ func updateCredentials(m Model, msg Msg) (Model, []Cmd, bool) {
 	switch msg := msg.(type) {
 	case AuthCapabilitiesLoaded:
 		if msg.Account {
-			return accountCapabilities(m, msg), nil, true
+			next := accountCapabilities(m, msg)
+			if m.ReadOnly && !next.ReadOnly { // no agent record was published while read-only
+				return next, []Cmd{next.reconcile()}, true
+			}
+			return next, nil, true
 		}
 		c := &m.Credentials
 		if !c.reads.IsCurrent(msg.Request) {
@@ -252,7 +262,7 @@ func (c Credential) Rows(cal PaneCalendar, now time.Time) []FactRow {
 	if c.Name != "" {
 		name = oneLine(c.Name)
 	}
-	return []FactRow{
+	rows := []FactRow{
 		{Key: "Name", Value: name},
 		{Key: "Actor", Value: dashLine(ActorName(c.Actor))},
 		{Key: "Scope", Value: c.Scope()},
@@ -261,6 +271,21 @@ func (c Credential) Rows(cal PaneCalendar, now time.Time) []FactRow {
 		{Key: "Last used", Value: cal.Read(c.LastUsedAt, now)},
 		{Key: "Revoked", Value: cal.Read(c.RevokedAt, now)},
 	}
+	if c.Access != "" {
+		rows = slices.Insert(rows, 3, FactRow{Key: "Access", Value: accessWords(c.Access)})
+	}
+	return rows
+}
+
+// accessWords is a token's access in words; a value a newer kata sends comes back as it is.
+func accessWords(access string) string {
+	switch access {
+	case "read":
+		return "Read-only"
+	case "write":
+		return "Read and write"
+	}
+	return oneLine(access)
 }
 
 // Scope is the token's scope in words: "Global", or "Issue subtree" for one limited to an Issue's subtree. A kind a newer kata

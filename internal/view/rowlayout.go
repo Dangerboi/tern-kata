@@ -169,7 +169,8 @@ func (c listColumns) role() string {
 
 type rowParts struct {
 	id, prio, status ui.Span
-	// flags follow the title: the agentFlags Agent badge spans (the badge, then "message unread" when one waits), then the Work attention word.
+	// flags follow the title: the agentFlags Agent badge spans (the badge, then "message unread" when one waits), then the Work
+	// attention word or, on a closed Issue, "PR open".
 	flags      []ui.Span
 	agentFlags int
 	title      string

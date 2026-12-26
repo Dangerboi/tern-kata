@@ -25,7 +25,7 @@
 -- (snapshot.luau), or `?<pane>` for a push that names none, so hosts that send no id never share a state. It learns a pane's host
 -- from the push: the url is opened on the context of a pane of that host, and the link route says which pane it came in. A pane no
 -- push has named yet is the window machine's own host's when the window says so (`View.own`), whose last state `tern.kv` seeds at
--- load; a pane of another host shows nothing until its host pushes. A window that cannot tell (`own` nil) falls back to the one
+-- load; a pane of another host shows nothing until its host pushes or answers (statepull.luau). A window that cannot tell (`own` nil) falls back to the one
 -- host it has heard from.
 
 local snapshot = require("./snapshot")
@@ -111,6 +111,9 @@ export type Controller = {
     _pane_host: { [number]: string },
     -- The machine id Tern gave each pane a push came from, as its window said when the push was read.
     _pane_machine: { [number]: number },
+    -- When each pane was last placed, as a count of placings.
+    _pane_seq: { [number]: number },
+    _seq: number,
     _own_host: string?,
     _loaded: boolean,
     _mounted: { [string]: boolean },
@@ -127,7 +130,7 @@ Controller.__index = Controller
 
 function M.new(api: Api): Controller
     local self: Controller = setmetatable({
-        _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _pane_machine = {}, _own_host = nil, _view = { folder = nil, pane = nil, own = nil, machine = nil },
+        _api = api, _defs = {}, _by_id = {}, _states = {}, _raws = {}, _pane_host = {}, _pane_machine = {}, _pane_seq = {}, _seq = 0, _own_host = nil, _view = { folder = nil, pane = nil, own = nil, machine = nil },
         _loaded = false, _mounted = {}, _timers = {}, _failed = {}, _instance = {}, _pushes = nil :: any,
     }, Controller) :: any
     -- The state pushes the link route receives wait here for a timer to read them; forget drops a closed pane's.
@@ -269,6 +272,8 @@ local function place(self: Controller, key: string, pane: number?, own: boolean?
     end
     if pane ~= nil then
         self._pane_host[pane] = key
+        self._seq += 1
+        self._pane_seq[pane] = self._seq
         if machine ~= nil then self._pane_machine[pane] = machine end
     end
     if own == true then
@@ -277,33 +282,44 @@ local function place(self: Controller, key: string, pane: number?, own: boolean?
     end
 end
 
+-- The best key a push named for a pane of Tern machine `machine`: one with a host id (of the lowest pane number, so the choice is
+-- stable), unless an id-less one was placed after every push with an id (the host's newest word, as from a half that can no longer
+-- read its id). With no id at all, the id-less one placed last.
+local function machineHost(self: Controller, machine: number): string?
+    local withId: number?, idSeq = nil, 0
+    local without: number?, withoutSeq = nil, 0
+    for mate, id in self._pane_machine do
+        local key = self._pane_host[mate]
+        if id ~= machine or key == nil then continue end
+        local seq = self._pane_seq[mate]
+        if not idless(key) then
+            if withId == nil or mate < withId then withId = mate end
+            idSeq = math.max(idSeq, seq)
+        elseif seq > withoutSeq then
+            without, withoutSeq = mate, seq
+        end
+    end
+    local best = if withoutSeq > idSeq then without else withId
+    return if best ~= nil then self._pane_host[best] else nil
+end
+
 -- The host whose state the focused pane shows: the host a push named for the pane, else the own host for a pane of the window machine,
 -- else (a window that cannot tell) the one host heard from. nil: no state is known for it. A pane of another machine's host that no push
--- named takes the host a push named for a pane of the same Tern machine (one with a host id first, then the lowest pane number); the
--- machines come from the windows' live calls, so a pane that opened after the focus counts.
+-- named takes the host a push named for a pane of the same Tern machine (`machineHost`; the machines come from the windows' live
+-- calls, so a pane that opened after the focus counts), and so does a pane named without a host id: that never hides what a later
+-- push of its machine brought.
 local function shownHost(self: Controller): string?
     local pane = self._view.pane
     local named = if pane ~= nil then self._pane_host[pane] else nil
-    if named ~= nil then return named end
+    if named ~= nil then
+        local machine = self._pane_machine[pane :: number]
+        if not idless(named) or machine == nil then return named end
+        return machineHost(self, machine)
+    end
     if self._view.own == true then return self._own_host end
     if self._view.own == false then
         local machine = self._view.machine
-        if machine == nil then return nil end
-        -- A state keyed by a host id outranks one an id-less push left under `?<pane>`; then the lowest pane number, so the choice is stable.
-        local best: number? = nil
-        local bestKey: string? = nil
-        for mate, id in self._pane_machine do
-            local key = self._pane_host[mate]
-            if id == machine and key ~= nil then
-                local better = best == nil
-                if not better and bestKey ~= nil then
-                    local fresh, bestFresh = not idless(key), not idless(bestKey)
-                    better = if fresh ~= bestFresh then fresh else mate < (best :: number)
-                end
-                if better then best, bestKey = mate, key end
-            end
-        end
-        return bestKey
+        return if machine ~= nil then machineHost(self, machine) else nil
     end
     if self._view.own == nil then
         local only: string? = nil
@@ -384,6 +400,7 @@ function Controller.forget(self: Controller, pane: number)
     self._pushes:drop(pane)
     self._pane_host[pane] = nil
     self._pane_machine[pane] = nil
+    self._pane_seq[pane] = nil
     local key = paneKey(pane)
     self._states[key], self._raws[key] = nil, nil
     if self._own_host == key then self._own_host = nil end

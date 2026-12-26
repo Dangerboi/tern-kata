@@ -1,7 +1,7 @@
 # Your Issue
 
 Issue: demo#ab12 - Fix the # crash now
-Run `kata show demo#ab12` for its body, comments and attachments before you start.
+Run `kata show demo#ab12 --agent` for its body, comments and attachments before you start. With kata v0.28 or later, `kata show demo#ab12 --comment <handle|last> --agent` prints one comment whole.
 
 # Contract
 

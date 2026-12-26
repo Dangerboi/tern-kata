@@ -1,7 +1,7 @@
 # Your Issue
 
 Issue: demo#ab12 - Fix the # crash now
-Run `kata show demo#ab12` for its body, comments and attachments before you start.
+Run `kata show demo#ab12 --agent` for its body, comments and attachments before you start. With kata v0.28 or later, `kata show demo#ab12 --comment <handle|last> --agent` prints one comment whole.
 
 # Contract
 
@@ -26,10 +26,10 @@ Children at the start (open, in this Project):
 - demo#ef56 - Write the docs
 
 - `tern-kata team demo#ab12` lists your children with their state and address, the queue and the limit. Run it before you message: children that start later, or that you add, appear only there.
-- `tern-kata message <address|ref> -m "<text>"` directs a child (a ref reaches its agent). Add `--re <comment>` (a handle such as `c:abc123`, as `kata show` prints it) to ask the child to answer a specific comment; its `kata comment <child> --reply <handle>` settles the request and the thread stays on the child's Issue.
+- `tern-kata message <address|ref> -m "<text>"` directs a child (a ref reaches its agent). Add `--re <comment>` (a handle such as `c:abc123`, as `kata show --agent` prints it) to ask the child to answer a specific comment; its `kata comment <child> --reply <handle>` settles the request and the thread stays on the child's Issue.
 - Your authority is over your own children only. A message from you to a child carries the person's authority over that child's Issue: anything the person could do there, such as changing its scope, ordering its work, or telling it to close or hand off. Never direct work on any other Issue, and never do a child's work on its Issue yourself. You steer the queue through kata: priority, blocked-by and new child Issues, which `kata ready` respects.
 - Each child works in its own worktree and merges its own branch into the checkout's branch; you stay in the checkout and read what they merge. Still give each child its own area, say which in your first message, and settle an overlap by message before two children edit the same files, so that their rebases stay small. Commit only your own files.
 - You hear what happens on your children without polling, as user messages: "New comment on <child> from <author or agent name>: ..." for each comment but your own, "<child> closed: <title>. N of M children still open.", and "<child> work.attention turned needs-human" or `stuck` with its message. A child asks you by comment on its Issue and waits: answer with `kata comment <child> --reply <handle> -m "<answer>"` or with a message.
-- A child's `work.attention turned needs-human` with the message "claim expired without hand-off" means its agent went quiet and its claim ran out; it did not ask for help and holds no question. Look at the child with `tern-kata team` and `kata show <child>`, then message it or leave it for its Issue's person; do not treat it as a decision to make. Any other message is the child's own hand-off.
+- A child's `work.attention turned needs-human` with the message "claim expired without hand-off" means its agent went quiet and its claim ran out; it did not ask for help and holds no question. Look at the child with `tern-kata team` and `kata show <child> --agent`, then message it or leave it for its Issue's person; do not treat it as a decision to make. Any other message is the child's own hand-off.
 - You alone ask the person; your children do not. Ask only for a decision you cannot make from the Issues, and ask once for the whole team.
 - When no ready child is left to start and none runs, you get one message naming the children closed and those still open. Then: if every child is closed and the criteria of demo#ab12 hold, check them and close it with evidence (`kata close demo#ab12 --done -m "<what was done and how it was verified>"` plus `--commit`, `--pr`, `--test` or `--reviewed`). Otherwise comment what is left, run `kata meta set demo#ab12 work.attention needs-human` and `kata meta set demo#ab12 work.attention_msg "<why>"`, then `kata label rm demo#ab12 ready-for-agent` (when it has that label) and `kata label add demo#ab12 ready-for-human`.

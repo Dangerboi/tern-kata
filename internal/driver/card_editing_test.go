@@ -52,7 +52,7 @@ func editingCards() []editingCard {
 			lap:     []model.Field{model.DeleteReason, model.DeleteID}},
 		{name: "Token", card: model.CardToken, open: tokenCard,
 			focused: func(m model.Model) model.Field { return m.TokenForm.Field },
-			lap:     []model.Field{model.TokenName, model.TokenExpires, model.TokenScope, model.TokenIssue, model.TokenTeams, model.TokenFile, model.TokenActor}},
+			lap:     []model.Field{model.TokenName, model.TokenAccess, model.TokenExpires, model.TokenScope, model.TokenIssue, model.TokenTeams, model.TokenFile, model.TokenActor}},
 		{name: "Daemon", card: model.CardDaemon, open: func(t *testing.T) driver.State { return step(t, daemonsManaged(t), key("n")).State },
 			focused: func(m model.Model) model.Field { return m.DaemonForm.Field },
 			hidden:  []model.Field{model.DaemonSecret},

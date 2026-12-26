@@ -34,6 +34,8 @@ type Issue struct {
 	Title               string
 	UID                 string
 	UpdatedAt           time.Time
+	// Below says the Collection does not list the Issue: it is drawn only under its parent.
+	Below bool
 }
 
 func (i Issue) Qualified() string {
@@ -60,13 +62,17 @@ type Model struct {
 	// Connection is the number of the daemon connection the Pane holds, stepped by each successful switch. Answers to ProjectLoaded, ClearAttention and token creation echo the number they were asked on, and an older one is dropped.
 	Connection int
 	// IssueScoped says the connection's credential is limited to one Issue, as the daemon's auth capabilities report. kata refuses
-	// delete and restore to such an account, so the Pane does not offer them. It stays false until the answer arrives, and when the read fails.
+	// delete and restore to such an account, so the Pane does not offer them. It is false until an answer says so; a failed read keeps it.
 	IssueScoped bool
 	// VerifiedSenders says the daemon derives the actor of every write from the credential (kata's identity mode), as the Pane's own
-	// capability read reports. A message from another actor or to another host is refused until it does; false until the answer arrives.
+	// capability read reports. A message from another actor or to another host is refused until it does; false until an answer says so, and a failed read keeps it.
 	VerifiedSenders bool
 	accountReads    Latest
-	// accountAnswered says a read of them succeeded on this connection, so the stream opening again asks no more.
+	// ReadOnly says kata refuses every write on this connection, as the daemon's auth capabilities report, or as a refused
+	// agent write or start showed (any other write refused as read-only makes the Pane ask again). It is false until one of them
+	// says so and with a daemon older than read-only tokens; a failed read keeps it.
+	ReadOnly bool
+	// accountAnswered says the last read of them succeeded, so the stream opening again asks no more unless ReadOnly is set.
 	accountAnswered bool
 	LiveState
 	IssueDetail
@@ -308,6 +314,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 		m = m.clearNotice()
 	}
 	next, cmds := updateWithDetail(m, msg)
+	cmds = append(cmds, askAfterRefusedWrite(&next, msg)...)
 	if _, ok := next.CardMenu(); !ok {
 		next.Board.menu = ""
 	}

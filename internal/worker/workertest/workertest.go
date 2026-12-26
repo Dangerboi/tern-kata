@@ -238,7 +238,9 @@ type Job struct {
 	Adapter  string
 	// PersistentAgent is options.persistent_agent: the name of a running agent to wake instead of starting one.
 	PersistentAgent string
-	Conditions      map[string]any
+	// MaxCost is options.max_cost, left out when nil.
+	MaxCost    any
+	Conditions map[string]any
 	// Inputs and InputValues are options.inputs (name to declaration) and options.input_values.
 	Inputs      map[string]any
 	InputValues map[string]any
@@ -313,6 +315,12 @@ func (j Job) definition() g.CronJobDefinition {
 			def.Options = map[string]any{}
 		}
 		def.Options[key] = value
+	}
+	if j.MaxCost != nil {
+		if def.Options == nil {
+			def.Options = map[string]any{}
+		}
+		def.Options["max_cost"] = j.MaxCost
 	}
 	if j.Conditions != nil {
 		if def.Options == nil {
