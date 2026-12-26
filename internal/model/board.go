@@ -38,6 +38,8 @@ type BoardState struct {
 	kept, replaced string
 	// menu is the Issue whose card menu (the … button of the selected card) is open; see CardMenu.
 	menu string
+	// menuGen counts the times the Pane closed Tern's card menu itself; see CardMenuGen.
+	menuGen int
 }
 
 // doneLimit is the number of closed Issues the Done column asks for.
@@ -60,6 +62,8 @@ func (m Model) LaneViewShown() bool { return m.Page == PageBoard && m.Board.Mode
 type CardMenuMsg struct {
 	UID  string
 	Open bool
+	// Gen is the CardMenuGen of the menu node that reported: a report from a node the Pane has since replaced says nothing.
+	Gen int
 }
 
 func (CardMenuMsg) msg() {}
@@ -73,7 +77,27 @@ func (m Model) CardMenu() (uid string, ok bool) {
 	return m.Board.menu, true
 }
 
+// CardMenuGen is part of the identity of Tern's card menu node. Tern keeps the open state the pointer chose with the node, and a
+// drawing that closes it can be no change to what Tern last got, so the Pane closes the menu by drawing a new, closed node.
+func (m Model) CardMenuGen() int { return m.Board.menuGen }
+
+// retireCardMenu raises CardMenuGen when msg closed the card menu and Tern had not closed it itself.
+func retireCardMenu(prev, next Model, msg Msg) Model {
+	if !next.NativeMenu || prev.Board.menu == "" || next.Board.menu != "" {
+		return next
+	}
+	switch msg.(type) {
+	case CardMenuMsg, ContextMenuPickMsg, MoveCardMsg: // Tern's own toggle, or a row picked, which closed it in Tern
+	default:
+		next.Board.menuGen++
+	}
+	return next
+}
+
 func cardMenu(m Model, msg CardMenuMsg) Model {
+	if msg.Gen != m.Board.menuGen {
+		return m
+	}
 	m.Board.menu = ""
 	if msg.Open && msg.UID == m.SelectedUID && m.BoardShown() {
 		m.Board.menu = msg.UID
@@ -95,25 +119,6 @@ func closeCardMenu(m Model, msg Msg) (Model, bool) {
 		m.Board.menu = ""
 	}
 	return m, false
-}
-
-// CloseCardMenu closes the menu of the card of UID in Tern, where the Pane closed it by itself. Tern may never have received the
-// frame that drew it open, so drawing it closed can be no change Tern would apply; the driver sends the change as ops instead.
-type CloseCardMenu struct{ UID string }
-
-func (CloseCardMenu) cmd() {}
-
-// shutCardMenu asks for CloseCardMenu when msg closed Tern's card menu and was not Tern reporting that the menu closed or a row
-// picked, either of which leaves it closed already.
-func shutCardMenu(prev, next Model, msg Msg) []Cmd {
-	if prev.Board.menu == "" || next.Board.menu != "" || !next.NativeMenu {
-		return nil
-	}
-	switch msg.(type) {
-	case CardMenuMsg, ContextMenuPickMsg, MoveCardMsg:
-		return nil
-	}
-	return []Cmd{CloseCardMenu{UID: prev.Board.menu}}
 }
 
 // ShowLaneMsg is a tap on a column's chip in the Column view: that column shows, its first card selected.

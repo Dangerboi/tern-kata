@@ -217,7 +217,7 @@ func boardCard(m model.Model, card model.BoardCard, tone ui.Tone, done bool, sel
 		// card's top right corner, with the rows of its right-click menu. It is the last child of the badge row so the badges
 		// keep their ids, and CardMoreRole takes it out of the row's flow and leaves room for it.
 		open, _ := m.CardMenu()
-		common := ui.Common{Key: cardMoreKey, Role: CardMoreRole, Title: "Actions"}
+		common := ui.Common{Key: cardMenuNodeKey(m), Role: CardMoreRole, Title: "Actions"}
 		if m.NativeMenu {
 			ids = append(ids, ui.Menu{Common: common, Items: menuEntries(menu.issueLines(issue)), Trigger: ui.ButtonQuiet, Size: ui.SizeSM, Align: ui.AlignEnd, Open: open == issue.UID})
 		} else {
@@ -245,24 +245,28 @@ const cardMoreKey = "more"
 // CardMenuKey is the card menu's overlay under the layer: its id is "layer." + CardMenuKey.
 const CardMenuKey = "card-menu"
 
-// CardMenuTarget is the … button of the card of uid, "" when the Board draws none: only the selected card has one.
-func CardMenuTarget(m model.Model, uid string) string {
-	if !m.BoardShown() || m.SelectedUID != uid {
-		return ""
+// cardMenuNodeKey is cardMoreKey, told apart by CardMenuGen once the Pane has closed a menu itself.
+func cardMenuNodeKey(m model.Model) string {
+	if gen := m.CardMenuGen(); gen > 0 {
+		return cardMoreKey + "-" + strconv.Itoa(gen)
 	}
-	card := CardID(m, uid)
-	if card == "" {
-		return ""
-	}
-	return itemID(itemID(card, "id"), cardMoreKey)
+	return cardMoreKey
 }
 
-// cardMenuUID is the Issue of the card whose … menu is the node id.
-func cardMenuUID(id string) (string, bool) {
+// cardMenuUID is the Issue of the card whose … menu is the node id, and the CardMenuGen the node was drawn with.
+func cardMenuUID(id string) (uid string, gen int, ok bool) {
 	rest, board := strings.CutPrefix(id, BoardID+".")
-	rest, more := strings.CutSuffix(rest, ".id."+cardMoreKey)
-	_, uid, card := strings.Cut(rest, ".cards.")
-	return uid, board && more && card
+	_, rest, card := strings.Cut(rest, ".cards.")
+	uid, key, row := strings.Cut(rest, ".id.")
+	suffix, more := strings.CutPrefix(key, cardMoreKey)
+	if number, numbered := strings.CutPrefix(suffix, "-"); numbered {
+		var err error
+		gen, err = strconv.Atoi(number)
+		more = more && err == nil
+	} else {
+		more = more && suffix == ""
+	}
+	return uid, gen, board && card && row && more
 }
 
 // doneMoreCount is how many more closed cards a press of Done's button shows.
@@ -290,8 +294,8 @@ func cardMenuLayer(m model.Model) tern.Element {
 		return nil
 	}
 	issue, ok := m.LoadedIssue(uid)
-	button := CardMenuTarget(m, uid)
-	if !ok || button == "" {
+	card := CardID(m, uid)
+	if !ok || card == "" {
 		return nil
 	}
 	lines := boardMenuKeys(m).issueLines(issue)
@@ -313,7 +317,7 @@ func cardMenuLayer(m model.Model) tern.Element {
 	// In a Nodes, as every popup card's layer, so the overlay's key names it: layer.card-menu.
 	return ui.Nodes(ui.Overlay{
 		Common:   ui.Common{Key: CardMenuKey, Actions: &ui.Actions{Outside: CardMenuCloseClick}},
-		Anchor:   ui.AtNode(button, "below"),
+		Anchor:   ui.AtNode(itemID(itemID(card, "id"), cardMoreKey), "below"),
 		Size:     ui.SizeSM,
 		Children: rows,
 	})

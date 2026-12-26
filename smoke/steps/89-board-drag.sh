@@ -56,7 +56,8 @@ wait_settled bdr_first_rect
 # The selected card's … button opens the menu a right-click does, floating over the columns: every row is drawn whole inside it.
 ctl click "$(bdr_card 1 "$bdr_first")"
 expect_tree "$(bdr_card 1 "$bdr_first")" '.ok and .count == 1 and (.nodes[0]["aria-selected"] == "true" or (.nodes[0].class | test("(^| )selected( |$)")))'
-bdr_menu="[data-id='main.columns.list.board.lane1.cards.$bdr_first.id.more']"
+# By role: the menu's node id changes each time the Pane closes it.
+bdr_menu="[data-id='main.columns.list.board.lane1.cards.$bdr_first'] [data-role~='tern-kata.card-more']"
 expect_tree "$bdr_menu" '.ok and .count == 1'
 bdr_trigger_rect() { ctl tree "$bdr_menu" | jq -c '.nodes[0].rect'; }
 wait_settled bdr_trigger_rect

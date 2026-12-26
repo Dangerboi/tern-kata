@@ -37,7 +37,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - **Breaking:** tern-kata needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer. Update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
   - An older Tern gets `kata tui`; the Pane, the worker and `tern-kata update` refuse an older daemon.
-  - On a window machine whose Tern is too old to load the plugin whole, a toast names the installed version and the one it needs.
+  - On a window machine whose Tern is too old to load the plugin whole, a toast names the installed version and the one it needs, or asks you to restart Tern when it was already updated on disk.
   - Coming from before kata v0.21, a PostgreSQL store also needs `kata storage postgres migrate` with the daemon stopped, and older kata binaries cannot open the database afterwards.
 
 #### Agents
@@ -55,6 +55,20 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - A run's cost includes its subagents, its advisors and omp's side requests, so `spend_per_day` and `spend_per_week` count all of it and can trip earlier.
 - A job the worker had paused while its kata daemon had no job pause is paused in kata too, after the upgrade.
+
+### Fixed
+
+#### Issues and Pages
+
+- Dragging a card on the Board no longer scrolls its column back to the top.
+- The kata Pane gets keys it missed or misread: `F13` to `F20`, `F3` with a modifier, and keys with modifiers under tmux.
+
+## [0.26.2] - 2026-12-26
+
+### Changed
+
+#### Jobs and worker
+
 - The daemon log names a worker the plugin itself started as running on from an earlier load of the plugin (after a plugin reload, a Tern update or a daemon restart), not as "already running".
 
 ### Fixed
@@ -67,7 +81,6 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 #### Issues and Pages
 
-- Dragging a card on the Board no longer scrolls its column back to the top.
 - An Issue that kata v0.28 refuses as a duplicate can be created anyway: the Create card lists the matches and offers **Create anyway** (`Ctrl+F`), also after a quick create.
   - kata refuses a title that matches an open Issue's, or a title and body very similar to any Issue's, closed ones included.
   - With another card open, or no Page shown, the quick create's toast names the matches and the text is not kept.
@@ -79,7 +92,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - The shared daemon no longer keeps a run's job secrets and `KATA_AUTHOR` after the run, and on Windows the end of a run no longer ends it.
   - Command steps that run omp are unchanged.
 - A report whose cause is fixed while the worker is sending reports is dropped on the next pass, not up to an hour later, so a cause that returns is reported again.
-- A worker secret may no longer alias a credential source named in kata's `config.toml`.
+- **Breaking:** a worker secret may no longer alias a credential source named in kata's `config.toml`. If the worker refuses a secret of yours for this, give the job a credential of its own: another `file` or `env` in `worker.toml`.
   - A `file` that is the `token_file` of `[auth]`, `[agentsview]`, `[mcp]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names (compared without case on Windows), is refused. So is `KATA_MCP_TOKEN_FILE`, as a file or as an `env`.
   - A local `[[daemon]]` profile's `home` is guarded like `KATA_HOME`: its files and the sources its own `config.toml` names.
   - A hard link to kata's `auth-token` or to such a file, and the target of an `auth-token` that is a link out of kata's home, are refused too.
@@ -2704,7 +2717,8 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Text written in `$EDITOR` is kept in a file, and its path is printed, when Tern cannot be reached after the editor closes.
 - `--as` and `--issue` refuse a value that is another flag, so `--as --issue x` no longer starts tern-kata as the actor `--issue`.
 
-[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.26.2...HEAD
+[0.26.2]: https://github.com/Dangerboi/tern-kata/compare/v0.26.1...v0.26.2
 [0.26.1]: https://github.com/Dangerboi/tern-kata/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/Dangerboi/tern-kata/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Dangerboi/tern-kata/compare/v0.24.0...v0.25.0

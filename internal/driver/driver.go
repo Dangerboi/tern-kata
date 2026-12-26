@@ -146,10 +146,6 @@ func (out *Output) route(m model.Model, cmds []model.Cmd) {
 			if id := view.CloseSelectTarget(m, cmd.Card, cmd.Field); id != "" {
 				out.Ops = append(out.Ops, tern.OpSet(id, map[string]any{"open": true}), tern.OpSet(id, map[string]any{"open": nil}))
 			}
-		case model.CloseCardMenu:
-			if id := view.CardMenuTarget(m, cmd.UID); id != "" {
-				out.Ops = append(out.Ops, tern.OpSet(id, map[string]any{"open": true}), tern.OpSet(id, map[string]any{"open": nil}))
-			}
 		case model.OpenDraftEditor:
 			out.Editor = &cmd
 		default:

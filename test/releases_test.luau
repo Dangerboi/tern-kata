@@ -180,8 +180,17 @@ test("an event this Tern does not know is reported, not raised", function()
 end)
 
 test("the toast for an old Tern names the installed version and the minimum", function()
-    assert(releases.oldTern("tern 0.9.56 (9f6b5a5)\n") == "Tern 0.9.56 is installed. tern-kata needs Tern 1.0.2 or newer: update Tern.")
-    assert(releases.oldTern(nil) == "tern-kata needs Tern 1.0.2 or newer: update Tern.")
+    local title, text = releases.oldTern("tern 0.9.56 (9f6b5a5)\n")
+    assert(title == "Update Tern" and text == "Tern 0.9.56 is installed. tern-kata needs Tern 1.0.2 or newer: update Tern.", text)
+    local _, unknown = releases.oldTern(nil)
+    assert(unknown == "tern-kata needs Tern 1.0.2 or newer: update Tern.", unknown)
+end)
+
+test("a Tern already updated on disk is restarted, not updated", function()
+    for _, version in {"1.0.2", "1.0.4"} do
+        local title, text = releases.oldTern("tern " .. version .. " (9f6b5a5)\n")
+        assert(title == "Restart Tern" and text == "Tern " .. version .. " is installed, but this window still runs an older one: restart Tern.", text)
+    end
 end)
 
 harness.finish()

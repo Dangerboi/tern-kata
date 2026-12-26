@@ -1049,7 +1049,7 @@ local loaded = false
 local oldTern = false
 
 local function warnOldTern(cx: WindowCx)
-    local function warn(to: any, output: string?) to:toast("error", "Update Tern", releases.oldTern(output)) end
+    local function warn(to: any, output: string?) to:toast("error", releases.oldTern(output)) end
     local ok = pcall(function()
         tern.process.run({"tern", "--version"}, {timeout_ms = 10000}, function(result, cx2)
             if cx2 then warn(cx2, if result.status == 0 then result.stdout else nil) end
