@@ -46,3 +46,20 @@ func TestRetentionKeepsAnExpiredRunWhileItsOmpDaemonHoldsItsLock(t *testing.T) {
 		t.Fatalf("removed %v, %v; want the run removed once its daemon is gone", removed, err)
 	}
 }
+
+func TestAFifoInPlaceOfADaemonsLockDoesNotBlockRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daemon.lock")
+	if err := unix.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked := make(chan struct{})
+	go func() {
+		_, _ = daemonLockHeld(path)
+		close(asked)
+	}()
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the look at the lock waits for a writer")
+	}
+}

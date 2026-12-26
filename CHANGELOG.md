@@ -49,6 +49,11 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Abandoning such a run stops its omp agent when the worker runs it; before, the agent ran on to its time limit.
   - A cancel asked in kata abandons such a run too; before, it was dropped without a word.
   - A journal damaged while no worker ran holds no job back, as before.
+- A job you fix before its `unsupported` report has reached kata is reported again when the same problem comes back within the hour; before, the worker took it for already reported.
+
+#### Windows
+
+- With `cmd.exe` as Tern's shell, an agent you start with `W` gets its tab beside the kata Pane that started it, and a new agent is recognised at once, also while the kata daemon cannot be reached.
 
 ## [0.27.1] - 2026-12-26
 
