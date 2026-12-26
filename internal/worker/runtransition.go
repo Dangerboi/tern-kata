@@ -367,7 +367,7 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 }
 
 // timeOutWorkflow ends a Run whose expiry passed before its next step started: every step that never ran is skipped
-// and the Run fails as timed out, with no process started.
+// and the Run fails as timed out, with no process started. A Run asked to stop meanwhile ends cancelled instead.
 func (j *Journal) timeOutWorkflow(at time.Time) error {
 	if err := j.needs("time out a workflow", PhaseAdmitted); err != nil {
 		return err

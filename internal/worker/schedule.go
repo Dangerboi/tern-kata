@@ -318,7 +318,7 @@ func (w *Worker) newProjectSchedule(ps *projectState) *projectSchedule {
 	log := func(format string, args ...any) {
 		w.opt.Log("Project %s: "+format, append([]any{name}, args...)...)
 	}
-	ledger := &runLedger{scan: w.store.Scan, projectUID: ps.project.UID}
+	ledger := &runLedger{scan: w.scan, projectUID: ps.project.UID}
 	var drops map[string]checkpoint // the reports' checkpoints, read on the first load
 	return &projectSchedule{
 		store: fileCheckpoints{dir: filepath.Join(w.opt.Dirs.ProjectDir(ps.project.UID), "schedule"), log: log},

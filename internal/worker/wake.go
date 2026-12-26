@@ -297,9 +297,13 @@ func (w *Worker) releaseWake(j *Journal) {
 }
 
 // uncertainWake holds a run whose delivery may or may not have happened. A cancel saved meanwhile does not change that.
+// The hold is saved first: clearing the inbox can take minutes, and a worker that ends meanwhile would lose detail.
 func (w *Worker) uncertainWake(j *Journal, detail string) error {
+	if err := w.saveHold(j, HoldWakeUncertain, detail, true); err != nil {
+		return err
+	}
 	w.releaseWake(j)
-	return w.saveHold(j, HoldWakeUncertain, detail, true)
+	return nil
 }
 
 // probeHCWake finds the terminal to wake: the one live terminal labelled with the agent's name, which has reported its
@@ -459,6 +463,9 @@ func (w *Worker) sendOMPWake(ctx context.Context, j *Journal, plan *WakeRecord) 
 		if from, text, ok := issue.InboxRequest(plan.Recipient); ok && from == j.Actor && text == plan.Text {
 			return true, "", w.confirmWake(j.RunUID, 0)
 		}
+	}
+	if ctx.Err() != nil {
+		return true, "", ctx.Err()
 	}
 	return true, "", w.uncertainWake(j, fmt.Sprintf("sending the prompt to %s failed: %v; the agent may have it, and the worker never sends it twice", plan.words(), nerr))
 }

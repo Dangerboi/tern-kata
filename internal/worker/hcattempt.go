@@ -530,9 +530,9 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 	result, raw, resultErr := hcReadResult(hcResultFile(dir), j.RunUID, step, attempt, r.Nonce)
 	reason := r.StopReason
 	switch {
-	case reason != "":
-	case j.Cancel != nil:
+	case j.Cancel != nil: // also once a stop for another reason is under way
 		reason = "cancel"
+	case reason != "":
 	case !now.Before(r.Deadline) && (term.State == hc.StateLive || resultErr == nil):
 		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
 			return w.hcAccept(j, result, "interrupt")

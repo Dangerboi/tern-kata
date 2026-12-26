@@ -526,6 +526,24 @@ func TestHCAHeldRunIsResumedAsAFreshTerminalOnceTheOldOneEnded(t *testing.T) {
 	}
 }
 
+// The agent writes its result while it is being stopped at its time limit, which holds a run nobody abandoned.
+func TestHCACancelWhileTheAgentIsStoppedAtItsTimeLimitEndsTheRunCancelled(t *testing.T) {
+	h := newHCHarness(t)
+	r, uid, addr := h.launched(60)
+	h.eventually("the terminal to be adopted", func() bool { return h.runState(uid).Terminal == addr })
+	h.reported(addr)
+	h.clock.Advance(61 * time.Second)
+	h.eventually("the agent to be interrupted", func() bool { return h.hc.interruptCount() > 0 })
+	if _, err := r.w.Abandon(context.Background(), uid, "ann"); err != nil {
+		t.Fatalf("the cancel was not accepted: %v", err)
+	}
+	h.report(uid, 1, "succeeded", "just made it")
+	h.hc.edit(addr, func(t *hc.Terminal) { t.State, t.Reason = "finished", "exited" })
+	if run := h.settled(uid); run.Status != "cancelled" || !strings.HasPrefix(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
+	}
+}
+
 func TestHCACancelWhileANeverStartedAgentIsRemovedEndsTheRunCancelled(t *testing.T) {
 	h := newHCHarness(t)
 	r, uid, _ := h.launched(0)

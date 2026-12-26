@@ -135,7 +135,7 @@ func TestRecoveryIsIncompleteUntilEveryHeldRunsSlotIsKnown(t *testing.T) {
 func TestAQuarantinedRunTakesNoSlotAndIsNotWaitedFor(t *testing.T) {
 	w, j := newSessionTestWorker(t, Hooks{})
 	w.opt.Log = t.Logf
-	ps := &projectState{held: map[string]uint64{j.RunUID: 1}}
+	ps := &projectState{held: map[string]uint64{j.RunUID: 1}, kick: make(chan struct{}, 1)}
 	w.projects, w.flight = []*projectState{ps}, map[string]flight{j.RunUID: {owes: true}}
 	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -145,5 +145,25 @@ func TestAQuarantinedRunTakesNoSlotAndIsNotWaitedFor(t *testing.T) {
 	}
 	if len(ps.held) != 0 || len(w.flight) != 0 {
 		t.Errorf("slots %v, in flight %v; want none", ps.held, w.flight)
+	}
+}
+
+// The agent of a run this worker drives lives on when the run's journal is quarantined, so its slot is freed only when the drive ends.
+func TestAQuarantinedRunKeepsItsSlotWhileItIsDriven(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	w.opt.Log = t.Logf
+	ps := &projectState{held: map[string]uint64{j.RunUID: 1}, kick: make(chan struct{}, 1)}
+	w.projects, w.flight = []*projectState{ps}, map[string]flight{j.RunUID: {driven: true, owes: true}}
+	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, quarantined, err := w.scan(); err != nil || len(quarantined) != 1 {
+		t.Fatalf("quarantined %v (%v)", quarantined, err)
+	}
+	if len(ps.held) != 1 || w.inFlightLocked() != 1 {
+		t.Fatalf("slots %v, in flight %v; want both kept while the agent runs", ps.held, w.flight)
+	}
+	if err := w.syncSlot(ps, j.RunUID); !errors.Is(err, ErrNoJournal) || len(ps.held) != 0 { // what the drive's end does
+		t.Fatalf("slots %v (%v), want none once the drive has ended", ps.held, err)
 	}
 }

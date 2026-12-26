@@ -231,7 +231,7 @@ A run whose agent may have started, and whose outcome the worker cannot prove, b
 
 Runs of [hc profiles](#hc-profiles) have holds of their own, listed there.
 
-A run that is not uncertain is never held: a nonzero exit, a timeout and a spawn error are recorded `failed` with the cause (`cancelled` when someone abandoned the run meanwhile and nothing had started). On a timeout the process group is stopped and proven gone: SIGTERM, then SIGKILL after 10 seconds, until nothing of it is left. A command step that the worker stops, by a timeout or an abandon, is stopped the same way, however its children treat SIGTERM; only a command that exited by itself and left a process behind is held.
+A run that is not uncertain is never held: a nonzero exit, a timeout and a spawn error are recorded `failed` with the cause (`cancelled` when someone abandoned the run before its agent started, or while the worker was stopping it). On a timeout the process group is stopped and proven gone: SIGTERM, then SIGKILL after 10 seconds, until nothing of it is left. A command step that the worker stops, by a timeout or an abandon, is stopped the same way, however its children treat SIGTERM; only a command that exited by itself and left a process behind is held.
 
 ### Resume
 
