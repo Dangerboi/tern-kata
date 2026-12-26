@@ -2,11 +2,13 @@ package worker_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -267,6 +269,93 @@ func TestTwoResumesOfOneHoldLeaveTheWinnersSlotAlone(t *testing.T) {
 	gate.Open()
 	if got := r.w.Status().Projects[0].InUse; got != 1 {
 		t.Fatalf("the resumed run holds %d slots, want 1", got)
+	}
+}
+
+// Looking for a held run's process can take seconds. A resume accepted meanwhile binds a slot, which the late answer must not
+// free, and starts the agent without waiting for the next pass.
+func TestAResumeWhileTheHeldRunsProcessIsLookedForKeepsItsSlot(t *testing.T) {
+	for _, who := range []string{"the retry pass", "the drive that held it"} {
+		t.Run(who, func(t *testing.T) {
+			h := newHarness(t, "--stub-hang")
+			h.capacity("2")
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+			uid, _ := h.killedAt("session", job)
+
+			var present, armed atomic.Bool
+			present.Store(true)
+			asked, answer := make(chan struct{}), make(chan struct{})
+			look := func() {
+				present.Store(false)
+				armed.Store(true)
+			}
+			r := h.start(worker.Hooks{
+				AfterSave: func(point string, _ *worker.Journal) error {
+					if point == "settled" && who == "the drive that held it" {
+						look()
+					}
+					return nil
+				},
+				GroupProof: func(*worker.LaunchRecord) (worker.GroupProof, bool) {
+					if armed.CompareAndSwap(true, false) {
+						close(asked)
+						<-answer
+					}
+					if present.Load() {
+						return worker.GroupProof{State: worker.GroupPresent}, true
+					}
+					return worker.GroupProof{State: worker.GroupGone}, true
+				},
+			})
+			if who == "the retry pass" {
+				h.admitting(r)
+				h.journalSettled(uid)
+				h.eventually("the drive to end", func() bool { return r.w.Status().InFlight == 0 && h.status(r).InUse == 1 })
+				look()
+			}
+			h.eventually("the held run's process to be looked for", func() bool {
+				select {
+				case <-asked:
+					return true
+				default:
+					return false
+				}
+			})
+			if resp := h.ask(worker.Request{Op: "resume", Run: uid}); !resp.OK {
+				t.Fatalf("resume: %q", resp.Error)
+			}
+			close(answer)
+			h.within("the agent to start", func() bool { return len(h.launches()) == 2 })
+			time.Sleep(200 * time.Millisecond) // the late answer has been taken
+			if n := h.status(r).InUse; n != 1 {
+				t.Fatalf("the resumed run holds %d slots, want 1", n)
+			}
+		})
+	}
+}
+
+func TestACancelThatMeetsAFailureToStartEndsTheRunCancelled(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo",
+		Inputs: map[string]any{"target": map[string]any{"type": "string", "required": true}}, InputValues: map[string]any{"target": "x"}})
+	var r *running
+	var once sync.Once
+	var failed error
+	h.kata.Intercept(func(q *http.Request) bool { return strings.HasSuffix(q.URL.Path, "/inputs") }, func(w http.ResponseWriter, q *http.Request, next http.Handler) {
+		once.Do(func() { // the run was read without the cancel, and its checkout goes away
+			_, abandoned := r.w.Abandon(context.Background(), r.w.Status().Runs[0].UID, "ann")
+			failed = errors.Join(abandoned, os.Rename(h.repo, h.repo+"-gone"))
+		})
+		next.ServeHTTP(w, q)
+	})
+	r = h.start(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID)
+	if failed != nil {
+		t.Fatal(failed)
+	}
+	if run.Status != "cancelled" || !strings.HasPrefix(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
 	}
 }
 

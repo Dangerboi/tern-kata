@@ -42,6 +42,7 @@ type fakeHC struct {
 	notSent           bool  // Send refuses everything with hc.ErrNotSent
 	sendErr           error // Send fails with this after typing the text (a reply that was lost)
 	sends             []sentText
+	onSend            func() // called while Send types the text
 }
 
 // sentText is one text Send typed into a terminal.
@@ -169,6 +170,9 @@ func (f *fakeHC) Send(_ context.Context, address, text, ifStatus string) (uint64
 		return 0, hc.ErrNotSent
 	}
 	f.sends = append(f.sends, sentText{address, text, ifStatus})
+	if f.onSend != nil {
+		f.onSend()
+	}
 	if f.sendErr != nil {
 		return 0, f.sendErr
 	}

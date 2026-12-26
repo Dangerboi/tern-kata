@@ -77,7 +77,7 @@ func (w *Worker) retire(ctx context.Context, p Project, instance string, journal
 		if j.ProjectUID != p.UID || j.Executor != w.opt.Config.Executor || !j.reportDue() {
 			continue
 		}
-		ps := &projectState{cfg: ProjectConfig{Name: p.Name, Capacity: 1}, actor: j.Actor, project: p, resolved: true, held: map[string]string{}, kick: make(chan struct{}, 1)}
+		ps := &projectState{cfg: ProjectConfig{Name: p.Name, Capacity: 1}, actor: j.Actor, project: p, resolved: true, held: map[string]uint64{}, kick: make(chan struct{}, 1)}
 		if err := w.advance(ctx, ps, j.RunUID); err != nil {
 			if ctx.Err() == nil {
 				w.opt.Log("retired Project %s: run %s: %v", p.Name, j.RunUID, err)

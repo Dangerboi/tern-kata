@@ -29,6 +29,7 @@ import (
 //	markLaunchingHC              from admitted
 //	markHCStarted                from launching
 //	abortHCLaunch                from launching
+//	failToStart                  from admitted, launching or started
 //	settle                       from finished
 //	acceptResume                 from a settled hold that may resume (mayResume)
 //	abandon                      from a settled hold that may be abandoned (mayAbandon)
@@ -208,6 +209,22 @@ func (j *Journal) requestCancel(by string, at time.Time) error {
 	}
 	j.Cancel = &CancelRecord{By: by, At: at}
 	return nil
+}
+
+// failToStart ends an attempt that certainly never ran with o: the run, or its active workflow step. A Run asked to stop
+// meanwhile ends cancelled, as when the request is seen before the attempt begins.
+func (j *Journal) failToStart(o *Outcome, at time.Time) error {
+	if err := j.needs("fail to start", inFlight...); err != nil {
+		return err
+	}
+	switch {
+	case j.Cancel != nil:
+		j.Phase = PhaseAdmitted
+		return j.concludeCancel(at)
+	case j.Workflow != nil:
+		return j.concludeStep(o, at)
+	}
+	return j.finish(o, at)
 }
 
 func (j *Journal) concludeCancel(at time.Time) error {

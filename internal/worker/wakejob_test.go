@@ -245,6 +245,27 @@ func TestWakeHCAnUncertainSendHoldsTheRunAndIsNeverRepeated(t *testing.T) {
 	h.untouched(addr)
 }
 
+func TestWakeHCACancelDuringAnUncertainSendLeavesTheSendErrorInTheHold(t *testing.T) {
+	h := newHCHarness(t)
+	h.agentTerminal("bob", "idle")
+	job := h.wakeJob("nightly", "bob", "agent", h.kata.Issue(t, h.proj, "Standing review"), 0)
+	var r *running
+	var abandoned error
+	h.hc.set(func(f *fakeHC) {
+		f.sendErr = fmt.Errorf("hc send: timed out")
+		f.onSend = func() { _, abandoned = r.w.Abandon(context.Background(), r.w.Status().Runs[0].UID, "ann") }
+	})
+	r = h.startHC(worker.Hooks{})
+	h.admitting(r)
+	run := h.settled(h.wakeRun(job))
+	if abandoned != nil {
+		t.Fatalf("the cancel was not accepted: %v", abandoned)
+	}
+	if run.Status != "unknown" || !strings.HasPrefix(run.Summary, "reason: wake_uncertain\n") || !strings.Contains(run.Summary, "hc send: timed out") {
+		t.Fatalf("the run is %q: %q; want it held with the send error", run.Status, run.Summary)
+	}
+}
+
 // cancelledBy waits for kata to hold the run as cancelled by an abandon.
 func (h *harness) cancelledBy(uid, by string) {
 	h.t.Helper()

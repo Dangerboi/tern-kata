@@ -206,8 +206,7 @@ func (w *Worker) bindWake(ctx context.Context, uid string, rec *WakeRecord) erro
 			return w.concludeCancel(j)
 		}
 		if !w.clock.Now().Before(rec.Deadline) {
-			return w.endAttempt(j, j.withCarried(&Outcome{Status: cronjob.RunFailed,
-				Summary: cronjob.ReasonMessage(cronjob.ReasonNotDelivered, "the run's deadline passed before the prompt could be delivered: "+cmp.Or(why, "no agent could be bound"))}))
+			return w.failAttempt(j, cronjob.ReasonMessage(cronjob.ReasonNotDelivered, "the run's deadline passed before the prompt could be delivered: "+cmp.Or(why, "no agent could be bound")))
 		}
 		proceed, found, err := w.tryWake(ctx, j, rec)
 		if err != nil {
@@ -297,10 +296,10 @@ func (w *Worker) releaseWake(j *Journal) {
 	}
 }
 
-// uncertainWake holds a run whose delivery may or may not have happened.
+// uncertainWake holds a run whose delivery may or may not have happened. A cancel saved meanwhile does not change that.
 func (w *Worker) uncertainWake(j *Journal, detail string) error {
 	w.releaseWake(j)
-	return w.hold(j, HoldWakeUncertain, detail)
+	return w.saveHold(j, HoldWakeUncertain, detail, true)
 }
 
 // probeHCWake finds the terminal to wake: the one live terminal labelled with the agent's name, which has reported its

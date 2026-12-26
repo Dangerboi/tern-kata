@@ -104,8 +104,9 @@ func (w *Worker) isStopping() bool {
 }
 
 // flight is one Run's entry in the in-flight record: whether a goroutine drives it and whether its lifecycle says it
-// still owes a report or its settlement. An entry exists only while one of them holds.
-type flight struct{ driven, owes bool }
+// still owes a report or its settlement. An entry exists only while one of them holds. again is set when a drive was asked for
+// while one was under way: that one may be past its last look at the journal, so the Project loop is woken once it has ended.
+type flight struct{ driven, owes, again bool }
 
 // inFlightLocked counts the Runs in the in-flight record plus the slots reserved for Runs not yet bound to a uid. A
 // held Run owes nothing, so it is counted only while a goroutine drives it. The stop answer and `worker status` both

@@ -32,11 +32,15 @@ func (w *Worker) noteHook(err error) {
 
 func (w *Worker) spawn(ps *projectState, uid string) {
 	w.mu.Lock()
-	if w.flight[uid].driven || w.halted.Load() {
+	f := w.flight[uid]
+	if f.driven || w.halted.Load() {
+		if f.driven {
+			f.again = true
+			w.flight[uid] = f
+		}
 		w.mu.Unlock()
 		return
 	}
-	f := w.flight[uid]
 	f.driven = true
 	w.flight[uid] = f
 	w.mu.Unlock()
@@ -46,7 +50,11 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 		j, lerr := w.store.Load(uid)
 		w.pace(uid, err != nil, before, j)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
-		w.updateFlight(uid, func(f *flight) { f.driven, f.owes = false, owes })
+		again := false
+		w.updateFlight(uid, func(f *flight) { again, *f = f.again, flight{owes: owes} })
+		if again {
+			w.kick(ps)
+		}
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
 			w.opt.Log("run %s: %v", uid, err)
 			w.kick(ps) // the loop takes up when the run is due again
@@ -124,7 +132,9 @@ func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Ti
 		switch step := j.driveStep(); {
 		case step == driveNone:
 			w.dropRetry(j.RunUID)
-			w.syncSlot(ps, j) // a held run whose process has since gone no longer takes a slot
+			if w.holdsSlotOf(ps, j.RunUID) {
+				w.syncSlot(ps, j.RunUID) // a held run whose process has since gone no longer takes a slot
+			}
 		case waits:
 			// recoverProject drives it once the lease is settled
 		case step == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
@@ -154,8 +164,8 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			if j.Phase == PhaseFinished || j.Phase == PhaseSettled {
 				w.dropInputs(uid)
 			}
-			w.syncSlot(ps, j)
 		}
+		w.syncSlot(ps, uid)
 		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
 	for first := true; ctx.Err() == nil && !w.halted.Load(); {
@@ -231,11 +241,15 @@ func (w *Worker) endAttempt(j *Journal, o *Outcome) error {
 // hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005). It was decided from j, so a
 // cancel saved since j was read refuses it with errRunCancelled: the run is looked at again with the cancel known.
 func (w *Worker) hold(j *Journal, reason, detail string) error {
+	return w.saveHold(j, reason, detail, j.Cancel != nil)
+}
+
+// saveHold is hold for a caller that says whether the hold stands with a cancel saved.
+func (w *Worker) saveHold(j *Journal, reason, detail string, despiteCancel bool) error {
 	detail = maskSecrets(detail, w.secretValues(j))
 	defer w.dropHCEnv(j) // a held attempt's hc-exec will not consume it, and it holds the run's secrets
-	cancelKnown := j.Cancel != nil
 	return w.record(j.RunUID, "held", func(j *Journal, at time.Time) error {
-		if j.Cancel != nil && !cancelKnown {
+		if j.Cancel != nil && !despiteCancel {
 			return errRunCancelled
 		}
 		if err := j.hold(reason, detail, at); err != nil {
@@ -570,9 +584,14 @@ func (w *Worker) launch(ctx context.Context, j *Journal) error {
 }
 
 // failAttempt records an attempt that certainly never ran, so the failure is not uncertain: a prompt job's run fails,
-// a workflow step fails (and is retried when it has retries left).
+// a workflow step fails (and is retried when it has retries left). A run asked to stop meanwhile ends cancelled instead.
 func (w *Worker) failAttempt(j *Journal, reason string) error {
-	return w.endAttempt(j, j.withCarried(&Outcome{Status: cronjob.RunFailed, Summary: reason}))
+	o := j.withCarried(&Outcome{Status: cronjob.RunFailed, Summary: maskSecrets(reason, w.secretValues(j))})
+	point := "finished"
+	if j.Workflow != nil {
+		point = "step-concluded"
+	}
+	return w.record(j.RunUID, point, func(j *Journal, at time.Time) error { return j.failToStart(o, at) })
 }
 
 // promptInput is what the attempt's prompt is built from, and the session a resumed attempt asks omp to continue.

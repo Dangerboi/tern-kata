@@ -33,7 +33,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - After a restart, the worker starts nothing an earlier worker left behind until it has the Project's lease or sees that another worker has it; before, a lease it could not read did not stop an admitted run.
 - An abandon the worker has accepted is no longer lost when it puts the run on hold at that moment: the run ends cancelled when its process is known to be gone, and is held when that cannot be told.
 - When the disk is full while the worker sorts out an interrupted run after a restart, it tries again after a second and then ever less often, up to once a minute; before, the run kept its slot until the next restart.
-- A run the worker cannot get on with (a full disk, kata not answering) is tried again after a second and then ever less often, up to once a minute; before, it could be tried hundreds of times a second.
+- A run the worker cannot get on with, for example because the disk is full, is tried again after a second and then ever less often, up to once a minute; before, it could be tried hundreds of times a second.
+  - After a kata outage a run can take up to a minute to go on once the worker has reached kata again.
+- Resuming a held run while the worker is looking for its old process no longer lets the Project run one job more than its capacity, and the agent starts at once instead of up to a minute later.
+- A run you abandon just as its agent turns out not to start (a missing checkout, say) ends cancelled, not failed, and sends no failure notice.
+- When sending a prompt to a waiting agent fails and you abandon the run at that moment, the hold names the send error; before, it said the worker had stopped.
+- `tern-kata worker stop` no longer waits without end for a run in a Project kata cannot find or does not answer for. The next start goes on with it.
 
 ## [0.27.1] - 2026-12-26
 

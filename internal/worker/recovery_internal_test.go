@@ -17,7 +17,7 @@ func TestRecoveryLeavesARunThisWorkerAlreadyDrives(t *testing.T) {
 		if _, err := w.store.Update(j.RunUID, string(phase), func(j *Journal) error { j.Phase = phase; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		w.recoverProject(&projectState{held: map[string]string{}}, map[string]bool{})
+		w.recoverProject(&projectState{held: map[string]uint64{}}, map[string]bool{})
 		w.runs.Wait()
 		if got, err := w.store.Load(j.RunUID); err != nil || got.Phase != phase {
 			t.Errorf("%s: %+v (%v), want the journal left as it was", phase, got, err)
@@ -50,4 +50,36 @@ func TestAFailedDriveWaitsTwiceAsLongEachTimeUpToAMinute(t *testing.T) {
 	w.pace("run", true, admitted, admitted)
 	w.pace("run", false, admitted, finished)
 	waits("a drive that did not fail", 0)
+}
+
+// A resume accepted while the drive that held the run is ending asks for a drive that finds the run still driven. The ending
+// drive has read the journal for the last time, so the Project loop must be woken once more after it.
+func TestADriveAskedForWhileOneEndsWakesTheProjectLoopAfterIt(t *testing.T) {
+	for _, asked := range []bool{false, true} {
+		ps := &projectState{held: map[string]uint64{}, kick: make(chan struct{}, 2)}
+		var w *Worker
+		w, j := newSessionTestWorker(t, Hooks{GroupProof: func(l *LaunchRecord) (GroupProof, bool) {
+			if asked {
+				w.spawn(ps, "run")
+			}
+			return GroupProof{State: GroupPresent}, true
+		}})
+		w.ctx, w.opt.Log, w.opt.Hooks = context.Background(), t.Logf, w.store.hooks
+		w.flight, w.retries = map[string]flight{}, map[string]retryWait{}
+		if _, err := w.store.Update(j.RunUID, "held", func(j *Journal) error {
+			j.Phase, j.Launch, j.Outcome = PhaseSettled, &LaunchRecord{PGID: 1}, &Outcome{Hold: HoldInterrupted}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		w.spawn(ps, j.RunUID)
+		w.runs.Wait()
+		want := 1
+		if asked {
+			want = 2
+		}
+		if len(ps.kick) != want || len(w.flight) != 0 {
+			t.Errorf("asked %v: the loop was woken %d times, want %d; flight %+v", asked, len(ps.kick), want, w.flight)
+		}
+	}
 }
