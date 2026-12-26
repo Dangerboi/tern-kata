@@ -27,7 +27,8 @@ type CreateState struct {
 	refused                                   *refusedCreate
 }
 
-// DuplicateIssue is kata's refusal of a create because open Issues match its title; Create anyway sends it all the same.
+// DuplicateIssue is kata's refusal of a create as a lookalike: its title matches an open Issue's, or its title and body are
+// very similar to an Issue's, closed ones included. Create anyway sends it all the same.
 type DuplicateIssue struct {
 	Message string
 	// Issues are the matches; none when the daemon names them in a shape the Pane does not read.
@@ -78,7 +79,7 @@ type CreateIssueCmd struct {
 	ScheduledOn, DeadlineOn string
 	// Key is kata's Idempotency-Key for this create.
 	Key string
-	// Force creates the Issue although open Issues match its title. It is no part of what Key identifies.
+	// Force creates the Issue although kata finds it a lookalike. It is no part of what Key identifies.
 	Force bool
 	// Quick marks a create-issue act (quickcreate.go): its answer carries the request back and never touches the Create card. Claim
 	// asks for the new Issue to be claimed, without a TTL, once it exists.
@@ -207,7 +208,8 @@ func (m Model) CreatePreview(name Field) string {
 
 func submitCreate(m Model) (Model, []Cmd) { return sendCreate(m, false) }
 
-// sendCreate sends the Create card; force is Create anyway, the same request under the same key.
+// sendCreate sends the Create card as it now stands; force is Create anyway. The last request's key is reused only while
+// nothing in the request has changed.
 func sendCreate(m Model, force bool) (Model, []Cmd) {
 	f := &m.Create
 	if m.Stale {

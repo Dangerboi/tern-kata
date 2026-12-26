@@ -45,7 +45,7 @@ func (c *Client) CreateIssue(ctx context.Context, cmd model.CreateIssueCmd) (mod
 	return created, nil
 }
 
-// createError is daemonError, except that a refusal of the title as a duplicate comes typed, with the Issues kata matched and
+// createError is daemonError, except that a refusal of the Issue as a duplicate comes typed, with the Issues kata matched and
 // without its hint, which names a CLI flag.
 func createError(err error) error {
 	envelope, ok := errors.AsType[g.ErrorEnvelope](err)
