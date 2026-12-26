@@ -40,19 +40,6 @@ func (w *Worker) syncLostSlots(ps *projectState, journals []*Journal) {
 	}
 }
 
-// lostOccupies is occupiesSlot for a run whose journal is in quarantine, answered from its last known process. A run caught while
-// its agent was being started has none to look for, so it counts until someone abandons it. A woken agent is not the worker's.
-func (w *Worker) lostOccupies(uid string) bool {
-	j := w.store.lastKnown(uid)
-	if j == nil || j.Wake != nil || !w.life(j).mayBeAlive(j) {
-		return false
-	}
-	if _, seen := w.store.Acknowledged(uid); seen {
-		return j.hasProcess()
-	}
-	return true
-}
-
 // QuarantinedSlot is a quarantined run that keeps its Project's slot; Until says what frees it.
 type QuarantinedSlot struct{ UID, Until string }
 
@@ -69,14 +56,21 @@ func (w *Worker) quarantinedSlots() (slots []QuarantinedSlot) {
 		if !w.store.IsQuarantined(uid) {
 			continue
 		}
-		until := "someone abandons it: it was caught while its agent was being started, so the worker cannot tell whether the agent runs"
-		switch j := w.store.lastKnown(uid); {
-		case j == nil || j.Wake != nil:
-			until = "the worker's next look at it"
-		case j.HC != nil && j.HC.Address != "":
-			until = fmt.Sprintf("its agent's terminal %s is known to have ended (`hc kill %s` ends it)", j.HC.Address, j.HC.Address)
-		case j.Launch != nil:
-			until = fmt.Sprintf("its process group %d is known to be gone", j.Launch.PGID)
+		until := "the worker's next look at it"
+		if j := w.store.lastKnown(uid); j != nil && j.Wake == nil {
+			_, abandoned := w.store.Acknowledged(uid)
+			switch alive, proof := w.life(j).groupAnswer(j); {
+			case !alive:
+			case !j.hasProcess() && !abandoned:
+				until = "someone abandons it: it was caught while its agent was being started, so the worker cannot tell whether the agent runs"
+			case !j.hasProcess():
+			case proof.State == GroupUnchecked:
+				until = "the worker is restarted or can check again: " + j.processLine("the agent", proof)
+			case j.HC != nil:
+				until = fmt.Sprintf("its agent's terminal %s has ended (%s)", j.HC.Address, hcCommand(w.opt.Config.HC.bin(), w.opt.Config.HC.session(), "kill", j.HC.Address))
+			default:
+				until = fmt.Sprintf("its process group %d is gone", j.Launch.PGID)
+			}
 		}
 		slots = append(slots, QuarantinedSlot{UID: uid, Until: until})
 	}

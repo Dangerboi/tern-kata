@@ -45,27 +45,12 @@ func (w *Worker) spawn(ps *projectState, uid string) {
 	w.flight[uid] = f
 	w.mu.Unlock()
 	w.runs.Go(func() {
-		woken := false
 		before, _ := w.store.Load(uid)
 		err := w.advance(w.ctx, ps, uid)
 		j, lerr := w.store.Load(uid)
 		w.pace(uid, err != nil, before, j)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
-		for again := true; again; {
-			w.updateFlight(uid, func(f *flight) {
-				if again = f.again; again {
-					f.again = false
-				} else {
-					*f = flight{owes: owes}
-				}
-			})
-			if again { // whoever asked saved the journal first
-				j, lerr = w.store.Load(uid)
-				owes = lerr == nil && j.owes()
-				woken = true
-			}
-		}
-		if woken {
+		if w.endFlight(uid, owes) {
 			w.kick(ps)
 		}
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
@@ -734,6 +719,9 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 		result.StderrTail = tail
 		return j.markExited(exit, &result)
 	}); err != nil {
+		if last := w.store.lastKnown(j.RunUID); last != nil && last.Launch != nil && (errors.Is(err, ErrNoJournal) || errors.Is(err, errDamagedJournal)) {
+			_, _ = w.terminateGroup(ctx, last.Launch) // conclude, which stops what the agent left behind, is never reached
+		}
 		return err
 	}
 	w.logUnrecorded(j, exit)

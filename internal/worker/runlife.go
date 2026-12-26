@@ -276,6 +276,13 @@ func (l lifecycle) occupiesSlot(j *Journal) bool {
 	return !j.settled()
 }
 
+// lostOccupies is occupiesSlot for a Run whose journal is in quarantine, with j its last known process: only that process counts.
+// A Run caught while its agent was being started has none to look for, so it counts until someone abandons it. A woken agent is
+// not the Worker's.
+func (l lifecycle) lostOccupies(j *Journal, abandoned bool) bool {
+	return j.Wake == nil && l.mayBeAlive(j) && (j.hasProcess() || !abandoned)
+}
+
 // mayResume is why a Run cannot be resumed, empty when it can (the lease, Issue and capacity are the caller's to check).
 func (l lifecycle) mayResume(j *Journal) string {
 	switch {

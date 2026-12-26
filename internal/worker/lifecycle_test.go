@@ -655,6 +655,9 @@ func TestAbandoningAQuarantinedRunAcknowledgesItAndKeepsItsFolder(t *testing.T) 
 	r := h.start(worker.Hooks{})
 	h.admitting(r)
 	h.eventually("the damaged journal to be quarantined", func() bool { return len(r.w.Status().Quarantined) == 1 })
+	if s := r.w.Status(); s.Projects[0].InUse != 0 || len(s.QuarantinedSlots) != 0 { // nothing is known of its process
+		t.Fatalf("a journal damaged before the start takes a slot: %+v", s)
+	}
 
 	opts := worker.DoctorOptions{Dirs: h.dirs, Kata: h.kata.Kata, Clock: h.clock}
 	if before := worker.Doctor(context.Background(), opts); before.Problems() == 0 || !strings.Contains(before.String(), "tern-kata worker abandon "+uid) {

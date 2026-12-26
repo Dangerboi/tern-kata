@@ -2,6 +2,7 @@ package worker
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,14 +14,15 @@ func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlot(t *testing.T) {
 		edit                  func(*Journal)
 		group                 GroupState
 		kept, keptIfAbandoned bool
+		until                 string
 	}{
-		{"admitted, no process yet", func(*Journal) {}, GroupPresent, false, false},
-		{"caught while the agent was being started", func(j *Journal) { j.Phase = PhaseLaunching }, GroupGone, true, false},
-		{"started, process there", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupPresent, true, true},
-		{"started, process cannot be checked", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupUnchecked, true, true},
-		{"started, process gone", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupGone, false, false},
-		{"a woken agent", func(j *Journal) { j.Phase, j.Wake = PhaseLaunching, &WakeRecord{} }, GroupPresent, false, false},
-		{"over", func(j *Journal) { j.Phase, j.Launch, j.Outcome = PhaseSettled, launch, &Outcome{} }, GroupPresent, false, false},
+		{"admitted, no process yet", func(*Journal) {}, GroupPresent, false, false, "next look"},
+		{"caught while the agent was being started", func(j *Journal) { j.Phase = PhaseLaunching }, GroupGone, true, false, "someone abandons it"},
+		{"started, process there", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupPresent, true, true, "its process group 1 is gone"},
+		{"started, process cannot be checked", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupUnchecked, true, true, "can check again: the agent's process group 1 cannot be checked"},
+		{"started, process gone", func(j *Journal) { j.Phase, j.Launch = PhaseStarted, launch }, GroupGone, false, false, "next look"},
+		{"a woken agent", func(j *Journal) { j.Phase, j.Wake = PhaseLaunching, &WakeRecord{} }, GroupPresent, false, false, "next look"},
+		{"over", func(j *Journal) { j.Phase, j.Launch, j.Outcome = PhaseSettled, launch, &Outcome{} }, GroupPresent, false, false, "next look"},
 	} {
 		w, j := newSessionTestWorker(t, Hooks{})
 		w.opt.Log, w.flight = t.Logf, map[string]flight{j.RunUID: {owes: true}}
@@ -34,7 +36,10 @@ func TestWhatAQuarantinedRunsLastStateSaysAboutItsSlot(t *testing.T) {
 		if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		w.Status() // any scan may find it
+		st := w.Status() // any scan may find it
+		if len(st.QuarantinedSlots) != 1 || !strings.Contains(st.QuarantinedSlots[0].Until, c.until) {
+			t.Errorf("%s: status says %+v, want until %q", c.name, st.QuarantinedSlots, c.until)
+		}
 		if len(w.flight) != 0 || len(ps.kick) != 1 {
 			t.Errorf("%s: in flight %v, woken %d times; want nothing waited for and the Project woken", c.name, w.flight, len(ps.kick))
 		}
@@ -73,5 +78,36 @@ func TestAQuarantineWhileADriveEndsDoesNotLeakTheSlot(t *testing.T) {
 	w.retryPending(ps, true)
 	if len(ps.held) != 0 {
 		t.Fatalf("slots %v, want none once the drive has ended", ps.held)
+	}
+}
+
+// A drive reads that its run owes a report, and a scan quarantines the journal before the drive has ended.
+func TestAQuarantineWhileADriveEndsLeavesNothingToWaitFor(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	w.opt.Log, w.store.onQuarantine, w.retries = t.Logf, w.quarantined, map[string]retryWait{}
+	w.flight = map[string]flight{j.RunUID: {driven: true, owes: true}}
+	if err := os.WriteFile(w.store.path(j.RunUID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, quarantined, err := w.store.Scan(); err != nil || len(quarantined) != 1 {
+		t.Fatalf("quarantined %v (%v)", quarantined, err)
+	}
+	w.endFlight(j.RunUID, true)
+	if len(w.flight) != 0 {
+		t.Fatalf("in flight %v, want nothing", w.flight)
+	}
+}
+
+// Only a quarantined run is judged by its last known process: a run whose folder cannot be found for a moment keeps its slot.
+func TestARunWhoseFolderIsMissingKeepsItsSlot(t *testing.T) {
+	w, j := newSessionTestWorker(t, Hooks{})
+	w.opt.Log, w.flight = t.Logf, map[string]flight{}
+	ps := &projectState{held: map[string]uint64{j.RunUID: 1}, kick: make(chan struct{}, 1)}
+	if err := os.Rename(w.store.dirs.Runs(), w.store.dirs.Runs()+".away"); err != nil {
+		t.Fatal(err)
+	}
+	w.retryPending(ps, true)
+	if len(ps.held) != 1 {
+		t.Fatal("the slot was freed")
 	}
 }

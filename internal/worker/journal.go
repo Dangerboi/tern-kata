@@ -448,7 +448,7 @@ func (s *Store) noteWakerLocked(j *Journal) {
 	s.wakers[target][j.RunUID] = struct{}{}
 }
 
-// processPart is what says whether the run's process may be alive, as a copy no later change of j reaches.
+// processPart is what says whether the run's process may be alive. The hc record, which its watch goes on changing, is copied.
 func (j *Journal) processPart() *Journal {
 	p := &Journal{RunUID: j.RunUID, Phase: j.Phase, Launch: j.Launch, Wake: j.Wake, Outcome: j.Outcome}
 	if j.HC != nil {

@@ -879,12 +879,12 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// hcAttachCommand is the command that attaches to an hc terminal: the configured hc program, naming the session when
+// hcCommand is the command that does verb (attach, kill) to an hc terminal: the configured hc program, naming the session when
 // it is not hc's default.
-func hcAttachCommand(bin, session, address string) string {
+func hcCommand(bin, session, verb, address string) string {
 	bin = shellQuote(cmp.Or(bin, "hc"))
 	if session != "" && session != "default" {
-		return "HC_SESSION=" + shellQuote(session) + " " + bin + " attach " + shellQuote(address)
+		return "HC_SESSION=" + shellQuote(session) + " " + bin + " " + verb + " " + shellQuote(address)
 	}
-	return bin + " attach " + shellQuote(address)
+	return bin + " " + verb + " " + shellQuote(address)
 }

@@ -331,7 +331,7 @@ func (s Status) String() string {
 		}
 		b.WriteString("\n")
 		if r.Terminal != "" {
-			fmt.Fprintf(&b, "    terminal: %s  (%s)\n", r.Terminal, hcAttachCommand(r.TerminalBin, r.TerminalSession, r.Terminal))
+			fmt.Fprintf(&b, "    terminal: %s  (%s)\n", r.Terminal, hcCommand(r.TerminalBin, r.TerminalSession, "attach", r.Terminal))
 		}
 		if r.Wake != "" {
 			fmt.Fprintf(&b, "    %s\n", r.Wake)

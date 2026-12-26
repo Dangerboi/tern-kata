@@ -476,14 +476,19 @@ func (w *Worker) unreserve(ps *projectState) {
 // until its process is known to be gone (ADR-0007).
 func (w *Worker) syncSlot(ps *projectState, uid string) error {
 	w.mu.Lock()
-	seen := ps.held[uid]
+	seen, driven := ps.held[uid], w.flight[uid].driven
 	w.mu.Unlock()
 	j, err := w.store.Load(uid)
-	lost := errors.Is(err, ErrNoJournal)
+	lost := errors.Is(err, ErrNoJournal) && w.store.IsQuarantined(uid)
 	var occupies bool
 	switch {
+	case lost && driven: // its process may start or end yet: the Project loop looks again after the drive
+		return err
 	case lost:
-		occupies = w.lostOccupies(uid)
+		if j := w.store.lastKnown(uid); j != nil {
+			_, abandoned := w.store.Acknowledged(uid)
+			occupies = w.life(j).lostOccupies(j, abandoned)
+		}
 	case err != nil:
 		return err
 	default:
@@ -493,7 +498,6 @@ func (w *Worker) syncSlot(ps *projectState, uid string) error {
 	defer w.mu.Unlock()
 	switch {
 	case ps.held[uid] != seen:
-	case lost && w.flight[uid].driven: // its process may start or end yet: the Project loop looks again after the drive
 	case !occupies:
 		delete(ps.held, uid)
 	case seen == 0:
