@@ -270,13 +270,19 @@ func (m Model) wordsReason() string {
 	case s.Status.TurnOnOffered():
 		return "search by meaning is off on this daemon"
 	case s.Status.RestartOwed():
+		state := "set up"
+		if s.Status.Job.TurningOff {
+			state = "being turned off"
+		}
 		if s.Status.RestartInProgress {
-			return "search by meaning is set up and the kata daemon is restarting"
+			return "search by meaning is " + state + " and the kata daemon is restarting"
 		}
 		if s.Status.Remote && !s.Status.CanRestart {
-			return "search by meaning is set up and waits for a kata daemon restart (" + s.Status.remoteRestartWords() + ")"
+			return "search by meaning is " + state + " and waits for a kata daemon restart (" + s.Status.remoteRestartWords() + ")"
 		}
-		return "search by meaning is set up and waits for a kata daemon restart (`r` on the Config Page, `K`)"
+		return "search by meaning is " + state + " and waits for a kata daemon restart (`r` on the Config Page, `K`)"
+	case s.Status.usesHub():
+		return "this daemon uses your hub's search by meaning (see the Config Page, `K`)"
 	case !s.Status.CanChange && s.Status.Provider == EmbeddingsOff && s.Status.Job != nil && s.Status.Job.State == EmbeddingsFailed:
 		return "turning on search by meaning failed on this daemon; a daemon administrator can try again (kata's Settings or `kata daemon local-embeddings`)"
 	case s.Status.Provider != EmbeddingsOff || s.Status.Job != nil:

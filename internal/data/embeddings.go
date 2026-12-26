@@ -84,9 +84,10 @@ func (c *Client) embeddingsStatus(s g.LocalEmbeddingsStatus) model.EmbeddingsSta
 		Remote: c.kind == model.DaemonRemote, Host: c.remoteHost(),
 		Provider: model.EmbeddingsProvider(s.Provider), DownloadBytes: s.DownloadBytes, OllamaAvailable: s.OllamaAvailable, CanChange: s.CanChange,
 		CanRestart: s.CanRestart != nil && *s.CanRestart, RestartInProgress: s.RestartInProgress != nil && *s.RestartInProgress,
+		CanTurnOff: s.CanTurnOff != nil && *s.CanTurnOff,
 	}
 	if j := s.Job; j != nil {
-		status.Job = &model.EmbeddingsJob{State: model.EmbeddingsJobState(j.State), Downloaded: j.Downloaded, Total: j.Total}
+		status.Job = &model.EmbeddingsJob{State: model.EmbeddingsJobState(j.State), Downloaded: j.Downloaded, Total: j.Total, TurningOff: j.TurningOff != nil && *j.TurningOff}
 		if j.ErrorData != nil {
 			status.Job.Error = *j.ErrorData
 		}

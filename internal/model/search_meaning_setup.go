@@ -33,11 +33,13 @@ const (
 )
 
 // EmbeddingsJob is the setup job living in the daemon's memory. Downloaded and Total are bytes; Error is kata's reason when the
-// job failed (kata words it generally for an account without daemon administration).
+// job failed (kata words it generally for an account without daemon administration). TurningOff marks a restart that applies a
+// saved Turn off; kata older than v0.28 never says it.
 type EmbeddingsJob struct {
 	State             EmbeddingsJobState
 	Downloaded, Total int64
 	Error             string
+	TurningOff        bool
 }
 
 // EmbeddingsIndexing is kata embedding the Issues in the background. Done and Total are Issues; both are zero when kata withholds
@@ -58,6 +60,9 @@ type EmbeddingsStatus struct {
 	CanChange       bool
 	// CanRestart says this account may restart the daemon through kata (the restart route); kata older than v0.24 never says it.
 	CanRestart bool
+	// CanTurnOff says search by meaning is in use and no job is pending, so kata would take a Turn off from an administrator; it
+	// reports it to other accounts too. kata older than v0.28 never says it.
+	CanTurnOff bool
 	// RestartInProgress says kata is restarting the daemon for the setup.
 	RestartInProgress bool
 	Job               *EmbeddingsJob
@@ -83,8 +88,12 @@ func (s EmbeddingsStatus) failed() bool {
 	return s.Job != nil && s.Job.State == EmbeddingsFailed || s.Provider != EmbeddingsOff && s.Indexing != nil && s.Indexing.Failed
 }
 
-// RestartOwed says the setup job finished and waits for a kata daemon restart.
+// RestartOwed says config.toml was written, by the setup job or a Turn off, and waits for a kata daemon restart.
 func (s EmbeddingsStatus) RestartOwed() bool { return s.Job != nil && s.Job.State == EmbeddingsRestart }
+
+// usesHub says the daemon has no provider of its own and searches by meaning through its federation hub: kata offers to turn
+// off what is in use, and only the hub's search is there.
+func (s EmbeddingsStatus) usesHub() bool { return s.Provider == EmbeddingsOff && s.CanTurnOff }
 
 // RestartOffered says the Pane may restart the daemon when a restart is owed: through kata's restart route when kata says this
 // account may use it (a daemon on any machine), otherwise by `kata daemon restart` for a daemon on this machine.
@@ -121,10 +130,14 @@ func (s EmbeddingsStatus) Words() string {
 			}
 			return "turning on · downloading " + megabytes(s.Job.Downloaded) + " MB"
 		case EmbeddingsRestart:
-			if s.RestartInProgress {
-				return "set up · the kata daemon is restarting"
+			state := "set up"
+			if s.Job.TurningOff {
+				state = "turning off"
 			}
-			words := "set up · needs a kata daemon restart"
+			if s.RestartInProgress {
+				return state + " · the kata daemon is restarting"
+			}
+			words := state + " · needs a kata daemon restart"
 			if reason := s.restartReason(); reason != "" {
 				words += " · the last restart failed: " + reason
 			}
@@ -149,6 +162,9 @@ func (s EmbeddingsStatus) Words() string {
 		return "on · your Ollama"
 	case EmbeddingsOther:
 		return "on · another provider (kata's config.toml)"
+	}
+	if s.usesHub() {
+		return "on · your hub's search"
 	}
 	if !s.CanChange {
 		return "off · turning it on needs a daemon administrator"
@@ -250,7 +266,7 @@ func embeddingsRow(s EmbeddingsSetup) ConfigFile {
 		switch {
 		case s.Status.failed():
 			row.Status = ConfigBroken
-		case s.Status.Provider != EmbeddingsOff && s.Status.Job == nil:
+		case (s.Status.Provider != EmbeddingsOff || s.Status.usesHub()) && s.Status.Job == nil:
 			row.Status = ConfigLoads
 		}
 		if s.Status.TurnOnOffered() {
