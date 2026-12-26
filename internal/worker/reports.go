@@ -422,8 +422,7 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	for i := range reports {
 		r := &reports[i]
 		switch {
-		case r.State == reportDone && ((r.Kind == reportDropped || r.Kind == reportSkipped) && r.CreatedAt.Before(now.Add(-retentionAge)) ||
-			r.Kind == reportUnsupported && (r.Request || w.causeGone(ps, r.JobUID))):
+		case w.reportOver(ps, *r, now):
 			if store.remove(*r) == nil {
 				r.State = ""
 			}
@@ -448,8 +447,14 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 		default:
 			r.Error, stopped = err.Error(), true
 		}
+		over := r.Kind == reportUnsupported && w.reportOver(ps, *r, now)
+		if over && store.remove(*r) == nil { // now, since the folder may go unread for an hour after this pass
+			continue
+		}
 		if serr := store.save(*r); serr != nil {
 			w.opt.Log("Project %s: saving the %s report of job %q: %v", ps.cfg.Name, r.Kind, r.JobName, serr)
+		} else if over {
+			store.rescan() // the next pass tries the remove again
 		}
 	}
 	pending, refusals := 0, []JobNote(nil)
@@ -468,6 +473,18 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	ps.reportsPending, ps.reportsRefused = pending, refusals
 	w.mu.Unlock()
 	store.settled(pending, now)
+}
+
+// reportOver says a delivered report's file has served its purpose.
+func (w *Worker) reportOver(ps *projectState, r report, now time.Time) bool {
+	switch {
+	case r.State != reportDone:
+		return false
+	case r.Kind == reportUnsupported:
+		return r.Request || w.causeGone(ps, r.JobUID)
+	default:
+		return r.CreatedAt.Before(now.Add(-retentionAge))
+	}
 }
 
 // causeGone says a job's unsupported cause is over on this worker: its jobs were read and the job is not set aside.

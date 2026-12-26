@@ -12,9 +12,10 @@ import (
 )
 
 // daemonLockHeld asks, without taking it, whether a process holds the lock omp's daemon keeps on path for its whole
-// life. A missing file was never locked.
+// life, from omp 19.0.1 on: on Linux 19.0.0 locked an abstract socket instead, and reads as gone here. A missing file was
+// never locked.
 func daemonLockHeld(path string) (bool, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // a FIFO an agent left there must not block the worker
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}

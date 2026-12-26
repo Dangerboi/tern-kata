@@ -26,6 +26,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - A Background agent you parked no longer raises an error when it would go back by itself: it stays parked.
   - It works from a Tern window on another machine too, once tern-kata is updated there. With an older plugin there, that window shows a file that says what to do.
 - With several Tern windows open, a kata Pane outside the first one no longer drops the agents of the first window as closed, and reaches them for focus, interrupt and stop.
+- On Windows with `cmd.exe` as Tern's shell, an agent you start with `W` gets its tab beside the kata Pane that started it, and a new agent is also recognised while the kata daemon cannot be reached.
 
 #### Jobs and worker
 
@@ -49,6 +50,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Abandoning such a run stops its omp agent when the worker runs it; before, the agent ran on to its time limit.
   - A cancel asked in kata abandons such a run too; before, it was dropped without a word.
   - A journal damaged while no worker ran holds no job back, as before.
+- A job you fix before its `unsupported` report has reached kata is reported again when the same problem comes back within the hour; before, the worker took it for already reported.
 
 ## [0.27.1] - 2026-12-26
 

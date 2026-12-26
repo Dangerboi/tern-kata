@@ -34,6 +34,7 @@ local panecommands = require("./panecommands")
 local questions = require("./questions")
 local readyquestion = require("./readyquestion")
 local reopen = require("./reopen")
+local startedagents = require("./startedagents")
 local statepush = require("./statepush")
 local teamdrive = require("./teamdrive")
 local workersummary = require("./workersummary")
@@ -80,6 +81,13 @@ local push = statepush.new({
 -- Held until the first answer or failure of the snapshot question (set_ready, below): an answer tells this host's id, a failure
 -- releases the push with none, so a window does not wait on a host that cannot say it.
 push:hold()
+-- What the last look said of the host's agents, and the ones seen to start since this file loaded (startedagents.luau).
+local known_agents: { [string]: string }? = nil
+local started: startedagents.Started = {}
+local missing_agents: startedagents.Started = {}
+local function push_agents()
+    push:section("agents", startedagents.with(started, known_agents))
+end
 -- The Kata sidebar's data: the Binding of each pane folder, the ready Issues of the Projects they name and the kata agents of this
 -- host with their Issue refs (readyquestion.luau), set as one change of the push. 
 local function set_ready(bindings: any?, ready: any?, agents: any?, host: string?)
@@ -89,7 +97,15 @@ local function set_ready(bindings: any?, ready: any?, agents: any?, host: string
     if host ~= nil then set.host = host end
     if bindings ~= nil then set.bindings = bindings else table.insert(clear, "bindings") end
     if ready ~= nil then set.ready = ready else table.insert(clear, "ready") end
-    if agents ~= nil then set.agents = agents else table.insert(clear, "agents") end
+    known_agents = agents
+    local listed, panes = pcall(tern.pane.list)
+    if listed then
+        local ids: { number } = {}
+        for _, pane in panes do table.insert(ids, pane.pane) end
+        missing_agents = startedagents.prune(started, ids, missing_agents)
+    end
+    local all = startedagents.with(started, agents)
+    if all ~= nil then set.agents = all else table.insert(clear, "agents") end
     push:sections(set, clear)
     push:release()
 end
@@ -537,9 +553,11 @@ tern.on("process_exit", worker_ended)
 
 -- Windows: Tern runs a Pane's command as `pwsh -c <command>`, which loads the user's PowerShell profile first. The Pane
 -- commands this plugin starts (panecommands.luau) get `-NoProfile`; every other Pane, the user's shells included, starts as
--- it was. A synchronous filter under a 50 ms budget: pure table work, and any error leaves the spawn as it is.
+-- it was. An agent started is noted by its block (startedagents.luau). A synchronous filter under a 50 ms budget: pure table work, and any error leaves the spawn as it is.
 if windows then
     tern.on("spawn", function(spec: any): any?
+        -- Pushed after the filter: sending the state is not the pane's 50 ms to wait for.
+        if startedagents.spawned(started, spec) then tern.timer(1, push_agents) end
         return panecommands.withoutProfile(spec)
     end)
 end
@@ -572,6 +590,7 @@ end)
 tern.on("pane_exited", function(ev: PaneExitedEvent)
     event_cwd[ev.pane] = nil
     push:drop(ev.pane)
+    if startedagents.exited(started, ev.pane) then push_agents() end
 end)
 -- A window asks for the state when a Pane of this host takes focus there (statepull.luau). The answer goes back to the call, not
 -- as a push: a `cx:open` from this hook reaches the window with no Pane of this host. An ask made while the push is held is
