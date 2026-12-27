@@ -93,7 +93,9 @@ didnt_start_toast='It may be older than this plugin or not installed'
 # Both install hints point to the palette command.
 install_hint='Run Install tern-kata'
 update_hint='Update tern-kata'
+# A toast for a Pane that closed would come at the plugin's next look, which is a timer: a second of its clock brings it.
 expect_no_kata_toast() {
+  poll_sleep 0.1 1000
   expect_no_toast "$failed_start_toast"
   expect_no_toast "$not_installed_toast"
   expect_no_toast "$didnt_start_toast"
@@ -107,9 +109,8 @@ no_toast_up() { motion_ends; ctl tree ".toast" | jq -e '.ok and .count == 0' >/d
 # the opening of a menu: this lets them run, so a toast that has expired leaves the tree and a menu's entries stand where a
 # click finds them.
 motion_ends() {
-  ctl thaw >/dev/null
-  ctl wait 400 >/dev/null
-  ctl freeze-anims >/dev/null
+  printf 'thaw\nwait 400\nfreeze-anims\n' >"$tmp/motion-ends.ctl"
+  ctl --file "$tmp/motion-ends.ctl" >/dev/null
 }
 mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app"
 fixture_plugins "$tmp"

@@ -317,10 +317,13 @@ func TestJobsPageNarrowShowsTheListThenTheInspector(t *testing.T) {
 }
 
 func TestJobsPageReadsTheJobsAgainOnEveryDaemonEvent(t *testing.T) {
-	s := jobsPane(t, 160, promptJob("J1", "A"))
-	out := step(t, s, model.StreamEvent{Generation: s.Model.StreamGeneration, ID: 1, Type: "cron.job.created"})
-	if _, ok := askedJobs(out.Cmds); !ok {
-		t.Fatalf("a daemon event asks for %#v, want the jobs read again", out.Cmds)
+	// A job's own event, and the event of the child Issue a delivery makes.
+	for _, event := range []string{"cron.job.created", "issue.created"} {
+		s := jobsPane(t, 160, promptJob("J1", "A"))
+		out := step(t, s, model.StreamEvent{Generation: s.Model.StreamGeneration, ID: 1, Type: event})
+		if _, ok := askedJobs(out.Cmds); !ok {
+			t.Fatalf("a %s event asks for %#v, want the jobs read again", event, out.Cmds)
+		}
 	}
 }
 
