@@ -105,7 +105,8 @@ team_json() { cli team "smoke#$parent" --json; }
 team_json | jq -e --arg first "$first" '.Children | length == 2 and (map(select(.Ref == $first and .State == "agent")) | length == 1) and (map(select(.State == "queued")) | length == 1)' >/dev/null || { team_json >&2; exit 1; }
 [[ $(count_started child) -eq 1 ]] || { echo "a second child started beside the first" >&2; cat "$started" >&2; exit 1; }
 # The first child's agent exits. No Pane exists: the host half's drive, once a poll (10 s), starts the next ready child. The
-# wait proves a bound of four polls: on a busy machine one run had no drive in 25 s and another a drive that failed once.
+# wait proves a bound in which three or four looks fit: on a busy machine one run had no second child in 25 s and another a
+# drive that failed once.
 drive_wait=45
 touch "$tmp/release/${first#*#}"
 second_up() { (( $(count_started child) >= 2 )); }

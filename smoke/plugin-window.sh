@@ -83,8 +83,16 @@ expect_panes() {
   wait_for panes_ready "$1" || { echo "state: $(ctl state | jq -c '.tabs[0]')" >&2; return 1; }
 }
 # `! f` under set -e never fails the script, so the negated checks go through this.
-expect_no_toast() {
+toast_absent() {
   if tree_has "$1"; then echo "unexpected toast: $1" >&2; return 1; fi
+}
+# no_toast_pause: what would raise a toast runs at one of the plugin's looks, which are timers, a second apart at most, and a
+# Pane seen exited gets one more look before its toast: two and a half seconds of the plugin's clock bring both. A toast
+# lasts 5 s, so one raised in that time still shows.
+no_toast_pause() { poll_sleep 0.1 2500; }
+expect_no_toast() {
+  no_toast_pause
+  toast_absent "$1"
 }
 # The startup-failure toasts, told apart by these fragments: which one shows is the contract with the binary.
 failed_start_toast='It may be older than this plugin. Run Update tern-kata'
@@ -93,12 +101,11 @@ didnt_start_toast='It may be older than this plugin or not installed'
 # Both install hints point to the palette command.
 install_hint='Run Install tern-kata'
 update_hint='Update tern-kata'
-# A toast for a Pane that closed would come at the plugin's next look, which is a timer: a second of its clock brings it.
 expect_no_kata_toast() {
-  poll_sleep 0.1 1000
-  expect_no_toast "$failed_start_toast"
-  expect_no_toast "$not_installed_toast"
-  expect_no_toast "$didnt_start_toast"
+  no_toast_pause
+  toast_absent "$failed_start_toast"
+  toast_absent "$not_installed_toast"
+  toast_absent "$didnt_start_toast"
 }
 expect_toast() { wait_for tree_has "$1"; }
 # Tern (0.9.54 on) drops an info or success toast while an error, warning or button toast is up, so a step whose check reads

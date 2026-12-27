@@ -46,7 +46,7 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
   expect_toast "$1"
   for hint in "${@:2}"; do tree_has "$hint"; done
   for toast in "$failed_start_toast" "$not_installed_toast" "$didnt_start_toast"; do
-    [[ $toast == "$1" ]] || expect_no_toast "$toast"
+    [[ $toast == "$1" ]] || toast_absent "$toast" # beside the one that shows
   done
   expect_panes 1
 }
