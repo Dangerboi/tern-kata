@@ -383,8 +383,8 @@ end
 
 -- `W` starts an agent in a new tab. Tern opens a new tab right of the current tab. The agent's
 -- prompt file is named `prompt-<starter>-<random>.md` (internal/data), `<starter>` being the block of the starting kata Pane, and
--- that name is in the command line Tern reports for the new tab's Pane: the running line, else the agent block's `command`, else (cmd.exe) the host's push. The
--- tab is moved right of the starting Pane's tab (placement.positionBeside: left of that tab it takes the tab's own position,
+-- that name is in the command line of the new tab's Pane: the running line, else on Windows the one the host pushed, else the agent
+-- block's `command`. The tab is moved right of the starting Pane's tab (placement.positionBeside: left of that tab it takes the tab's own position,
 -- since it leaves a gap as it goes); no other tab is reordered.
 -- Two ways find a new agent tab. `tab_created` fires for tabs opened on this window's own machine. A window on another machine
 -- gets no `tab_created` for a tab the CLI opens on the session host, and numbers panes differently from the host, so

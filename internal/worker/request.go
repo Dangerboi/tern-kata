@@ -27,6 +27,11 @@ type RunAccepted struct {
 // first and the run is frozen from that fresh definition; when they cannot be read the request is refused (ADR-0011).
 // The run itself then proceeds in the background.
 func (w *Worker) RequestRun(ctx context.Context, jobUID string) (RunAccepted, error) {
+	return w.requestRun(ctx, jobUID, false)
+}
+
+// requestRun is RequestRun; enabledOnly refuses a job that is off.
+func (w *Worker) requestRun(ctx context.Context, jobUID string, enabledOnly bool) (RunAccepted, error) {
 	ps, err := w.findJob(ctx, jobUID)
 	if err != nil {
 		return RunAccepted{}, err
@@ -42,6 +47,9 @@ func (w *Worker) RequestRun(ctx context.Context, jobUID string) (RunAccepted, er
 	w.mu.Unlock()
 	if !ok {
 		return RunAccepted{}, fmt.Errorf("job %s is no longer in Project %s", jobUID, ps.cfg.Name)
+	}
+	if enabledOnly && !job.Definition.Enabled {
+		return RunAccepted{}, errors.New("it is disabled; resume it first")
 	}
 	j, _, err := w.prepare(ctx, ps, job, w.clock.Now(), "")
 	if err != nil {

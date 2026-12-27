@@ -165,6 +165,11 @@ tern.command({id = "waiting-state", title = "Say whether the agent waits", run =
     end
     cx:toast("info", "Stand-in agent not waiting")
 end})
+-- The create the quick-create modal sends the kata Pane, always with one key: run twice, it is a create sent again.
+tern.command({id = "same-create", title = "Send the same create", run = function(cx)
+    local request = {project = "smoke", title = "Sent twice smoke Issue", labels = tern.json.array({}), body = "", claim = false, key = "smoke-same-key"}
+    cx.session:event(cx.session:focused(), {ev = "action", id = "main.columns.list.issues", act = "create-issue", value = tern.json.encode(request)})
+end})
 tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(cx)
     for _, agent in cx.agents:list() do
         if type(agent.command) == "string" and agent.command:find(waitPrompt(), 1, true) then cx.agents:stop(agent.pane) end

@@ -402,6 +402,9 @@ func TestRRequestsTheRunOfAnExecuteJobFromKata(t *testing.T) {
 	}
 	done := step(t, out.State, model.JobRunAsked{JobName: "Triage"})
 	wantText(t, "notice", done.State.Model.Notice, "Asked the worker to run", "Triage")
+	if local := step(t, out.State, model.JobRunAsked{JobName: "Triage", RunUID: "R9"}); !strings.Contains(local.State.Model.Notice, `Started "Triage"`) || len(local.Cmds) == 0 {
+		t.Errorf("a run this machine's worker started: %q %#v; want it said and the worker read again", local.State.Model.Notice, local.Cmds)
+	}
 	refused := step(t, out.State, model.JobRunAsked{JobName: "Triage", Err: errors.New("the job is paused")})
 	wantText(t, "refusal", refused.State.Model.Notice, "the job is paused")
 
@@ -422,6 +425,9 @@ func TestACancelsARunningRunThroughKataButAbandonsAHeldOneThroughTheWorker(t *te
 	}
 	if ask, ok := got.Cmds[0].(model.RequestRunCancel); !ok || ask.RunUID != "R1" {
 		t.Fatalf("cmds %#v, want a kata cancel request for the run", got.Cmds)
+	}
+	if local := step(t, got.State, model.RunCancelAsked{State: "cancelling"}); !strings.Contains(local.State.Model.Notice, "Cancelling the run") || len(local.Cmds) == 0 {
+		t.Errorf("a cancel this machine's worker took: %q %#v; want it said and the worker read again", local.State.Model.Notice, local.Cmds)
 	}
 	done := step(t, got.State, model.RunCancelAsked{})
 	wantText(t, "notice", done.State.Model.Notice, "Asked the worker to cancel the run")

@@ -213,6 +213,20 @@ qc_shown=$(kata --workspace "$tmp/workspace" show "$qc_id" --json)
 expect_toast "Created smoke#$qc_id"
 expect_panes $((qc_panes + 1))
 (( $(qc_issue_count) == qc_issues_before + 1 )) || die "one create made more than one Issue"
+# A create sent again with the key it had makes no second Issue: the Pane toasts the first one's ref both times.
+printf 'palette "Send the same create"\nkey Enter\n' >"$tmp/same-create.ctl"
+wait_for no_toast_up
+ctl --file "$tmp/same-create.ctl"
+qc_again() { kata --workspace "$tmp/workspace" list --json | jq -r '.issues[] | select(.title == "Sent twice smoke Issue") | .short_id'; }
+qc_again_made() { [[ -n $(qc_again) ]]; }
+wait_for qc_again_made
+qc_id=$(qc_again)
+expect_toast "Created smoke#$qc_id"
+wait_for no_toast_up
+ctl --file "$tmp/same-create.ctl"
+expect_toast "Created smoke#$qc_id"
+[[ $(qc_again) == "$qc_id" ]] || die "the same key made another Issue: $(qc_again)"
+qc_issues_before=$((qc_issues_before + 1))
 ctl key q
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"

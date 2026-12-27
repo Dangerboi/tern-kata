@@ -152,6 +152,11 @@ func (w *Worker) dropStaleWaiting(ps *projectState, reqs []CronRequest) {
 			delete(ps.waitingUntil, uid)
 		}
 	}
+	for uid := range ps.cancelWaits {
+		if !slices.ContainsFunc(reqs, func(r CronRequest) bool { return r.UID == uid }) {
+			delete(ps.cancelWaits, uid)
+		}
+	}
 }
 
 // answerRunRequest starts the run a request asked for. It returns false only when the request should be tried again:

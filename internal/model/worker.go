@@ -178,10 +178,11 @@ type RequestJobRun struct {
 
 func (RequestJobRun) cmd() {}
 
-// JobRunAsked answers RequestJobRun. Err is kata's refusal, in words for the user.
+// JobRunAsked answers RequestJobRun. Err is kata's refusal, in words for the user. RunUID is set when this machine's worker started
+// the run, asked over its socket because a federation spoke takes no run request.
 type JobRunAsked struct {
-	JobName string
-	Err     error
+	JobName, RunUID string
+	Err             error
 	// Connection is the connection the request was asked on; an answer from an older one is dropped. NotSent says the Gateway never
 	// sent it because the Pane had switched daemons since.
 	Connection int
@@ -202,9 +203,11 @@ type RequestRunCancel struct {
 
 func (RequestRunCancel) cmd() {}
 
-// RunCancelAsked answers RequestRunCancel.
+// RunCancelAsked answers RequestRunCancel. State is set when this machine's worker took the cancel over its socket, as it does for a
+// federation spoke: the run's state as the worker saved it.
 type RunCancelAsked struct {
-	Err error
+	State string
+	Err   error
 	// Connection is the connection the request was asked on; an answer from an older one is dropped. NotSent says the Gateway never
 	// sent it because the Pane had switched daemons since.
 	Connection int
@@ -639,12 +642,18 @@ func jobRunAsked(m Model, msg JobRunAsked) (Model, []Cmd) {
 	if msg.Err != nil {
 		return m.fail(Cannot("run", fmt.Sprintf("%q now", msg.JobName), msg.Err)), nil
 	}
+	if msg.RunUID != "" {
+		return jobRunRequested(m, JobRunRequested{JobName: msg.JobName, RunUID: msg.RunUID})
+	}
 	return m.say(fmt.Sprintf("Asked the worker to run %q. It shows on the Runs Page when it starts.", msg.JobName)), nil
 }
 
 func runCancelAsked(m Model, msg RunCancelAsked) (Model, []Cmd) {
 	if msg.Err != nil {
 		return m.fail(Cannot("cancel", "the run", msg.Err)), nil
+	}
+	if msg.State != "" {
+		return localRunMoved(m, LocalRunMoved{State: msg.State})
 	}
 	return m.say("Asked the worker to cancel the run."), nil
 }

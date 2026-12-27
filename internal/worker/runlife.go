@@ -216,16 +216,20 @@ func (j *Journal) hasProcess() bool {
 	return j.Launch != nil || j.HC != nil && j.HC.Address != ""
 }
 
-// processLine is the sentence for why the attempt's process is not proven gone: its group for an omp attempt, its
-// terminal for an hc one.
-func (j *Journal) processLine(who string, proof GroupProof) string {
-	if j.HC == nil {
-		return groupLine(who, j.Launch.PGID, proof)
+// runner is what the attempt runs, in words: "agent", or "command" for a command step.
+func (j *Journal) runner() string {
+	if j.activeIsCommand() {
+		return "command"
 	}
-	if proof.State == GroupUnchecked {
-		return fmt.Sprintf("%s's terminal %s cannot be checked: %s", who, j.HC.Address, proof.Reason)
+	return "agent"
+}
+
+// processName names the attempt's process: its group for an omp attempt or a command step, its terminal for an hc one.
+func (j *Journal) processName() string {
+	if j.HC != nil {
+		return fmt.Sprintf("the %s's terminal %s", j.runner(), j.HC.Address)
 	}
-	return fmt.Sprintf("%s's terminal %s is still live", who, j.HC.Address)
+	return fmt.Sprintf("the %s's process group %d", j.runner(), j.Launch.PGID)
 }
 
 // groupLine says why a Run's group is not proven gone, for the sentence a refusal or hold detail builds around it:
@@ -301,13 +305,13 @@ func (l lifecycle) mayResume(j *Journal) string {
 	if alive, proof := l.groupAnswer(j); alive {
 		switch {
 		case !j.hasProcess():
-			return "the worker cannot prove the agent was never started, so it will not start another on this run; abandon it"
+			return "the worker cannot prove the " + j.runner() + " was never started, so it will not start another on this run; abandon it"
 		case proof.State == GroupUnchecked:
-			return j.processLine("the agent", proof) + "; " + uncheckedKeeps + ", so it cannot be resumed until then"
+			return j.processName() + " cannot be checked: " + proof.Reason + "; " + uncheckedKeeps + ", so it cannot be resumed until then"
 		case j.HC != nil:
-			return fmt.Sprintf("the agent's terminal %s is still live; the worker never stops a process to make a resume possible: finish it or `hc kill` it first", j.HC.Address)
+			return j.processName() + " is still live; the worker never stops a process to make a resume possible: finish it or `hc kill` it first"
 		}
-		return fmt.Sprintf("the agent's process group %d is still present; the worker never stops a process to make a resume possible", j.Launch.PGID)
+		return j.processName() + " is still present; the worker never stops a process to make a resume possible"
 	}
 	if j.HC == nil && j.PersistentAgent == "" && !j.activeIsCommand() && !l.SessionKnown(j) {
 		return fmt.Sprintf("there is no omp session to continue (%s); only abandon remains", j.Outcome.Hold)
@@ -329,12 +333,12 @@ func (l lifecycle) mayAbandon(j *Journal) string {
 	}
 	if alive, proof := l.groupAnswer(j); alive {
 		if proof.State == GroupUnchecked {
-			return j.processLine("the agent", proof) + "; " + uncheckedKeeps + ", so it cannot be abandoned until then"
+			return j.processName() + " cannot be checked: " + proof.Reason + "; " + uncheckedKeeps + ", so it cannot be abandoned until then"
 		}
 		if j.HC != nil {
-			return fmt.Sprintf("the agent's terminal %s is still live; stop it first: finish it or `hc kill` it", j.HC.Address)
+			return j.processName() + " is still live; stop it first: finish it or `hc kill` it"
 		}
-		return fmt.Sprintf("the agent's process group %d is still present; stop it first", j.Launch.PGID)
+		return j.processName() + " is still present; stop it first"
 	}
 	return ""
 }
@@ -384,10 +388,7 @@ type recovery struct {
 // with no start record may have delivered the prompt, and a start record with no exit status means the Worker stopped while the process ran; neither is ever
 // repeated. Everything else just continues.
 func (l lifecycle) recover(j *Journal) recovery {
-	what := "agent"
-	if j.activeIsCommand() {
-		what = "command"
-	}
+	what := j.runner()
 	switch {
 	case j.hcWatched():
 		return recovery{Step: recoverContinue} // the watch finds the terminal again (driveWatch)
