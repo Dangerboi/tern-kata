@@ -1,9 +1,9 @@
 ---
 type: Architecture Decision Record
 title: The worker's config is one strict TOML file that names what it may serve and holds no secret values
-description: The worker reads `worker.toml` at start only, a strict TOML file listing the Projects served and the checkouts, profiles, secret sources and limits jobs may name, with no credential in it.
+description: The file `worker.toml` is strict TOML, read at start only, listing the Projects served and the checkouts, profiles, secret sources and limits jobs may name, with no credential in it.
 status: stable
-generated: { by: omp/claude-opus-5-6, at: 2026-12-27T01:31:44Z }
+generated: { by: omp/claude-opus-5-5, at: 2026-12-07T19:44:13Z }
 ---
 
 # The worker's config is one strict TOML file that names what it may serve and holds no secret values

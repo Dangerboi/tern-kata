@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 dir=docs/adr
 index=$dir/index.md
 # generated: who made the last content edit and when, as `{ by: <producer>/<model>, at: <UTC time> }` or `{ by: human:<login>, at: … }`.
-generated_re='^\{ by: (human:[A-Za-z0-9-]+|[A-Za-z0-9._-]+/[A-Za-z0-9._/:@-]*[A-Za-z0-9]), at: [0-9]{4}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z \}$'
+generated_re='^\{ by: (human:[A-Za-z0-9_-]+|[A-Za-z0-9._-]+/[A-Za-z0-9._/:@-]*[A-Za-z0-9]), at: [0-9]{4}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z \}$'
 type_name='Architecture Decision Record'
 
 problems=()

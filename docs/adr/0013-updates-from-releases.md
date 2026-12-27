@@ -3,7 +3,7 @@ type: Architecture Decision Record
 title: tern-kata updates from its own releases, where the binary swaps itself, the plugin comes from the release and only the window half checks
 description: The `tern-kata update` command swaps the binary for the newest release after the new binary's pre-flight, reinstalls installed plugin copies from that release, and only the window half checks for new versions.
 status: stable
-generated: { by: omp/claude-opus-5-6, at: 2026-12-27T01:31:44Z }
+generated: { by: human:Dangerboi, at: 2026-11-17T08:33:52Z }
 ---
 
 # tern-kata updates from its own releases, where the binary swaps itself, the plugin comes from the release and only the window half checks
