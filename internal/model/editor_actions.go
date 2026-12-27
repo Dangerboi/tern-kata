@@ -9,6 +9,7 @@ const (
 	ReplyAction          Action = "reply"
 	CycleReplyKind       Action = "cycle-reply-kind"
 	SendReplyAnyway      Action = "send-reply-anyway"
+	CreateAnyway         Action = "create-anyway"
 	SaveDraftAction      Action = "save-Draft"
 	CancelDraft          Action = "cancel-Draft"
 	DiscardDraft         Action = "discard-Draft"

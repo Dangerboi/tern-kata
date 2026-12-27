@@ -5,8 +5,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 type barFit uint8
@@ -137,6 +137,9 @@ func topBarFit(m model.Model) barFit {
 	cols := displayWidth(barTitle(m))
 	if m.Loading {
 		cols += displayWidth(loadingMarker.T)
+	}
+	if m.ReadOnly {
+		cols += entryGap + displayWidth(readOnlyChip)
 	}
 	if chip := m.VersionChip(); chip != "" {
 		cols += entryGap + displayWidth(chip)

@@ -5,7 +5,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 # The shards make their folders under TMPDIR, which is the scratch folder, so removing it removes every artifacts folder too.
-# `own` marks it as this script's, so if the check is killed the next run's sweeps stop its daemons and remove it.
+# `own` marks it as this script's, so if the check is killed `smoke/daemons.sh sweep-folders` can stop its daemons and remove it.
 "$repo/smoke/daemons.sh" own "$work"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/steps" "$work/bin"
@@ -15,7 +15,7 @@ printf 'echo 02-b >>"$MARK"\nif [[ ! -e "$MARK.failed" ]]; then touch "$MARK.fai
 # The functions come from run.sh itself; $0 inside them must be run.sh, as in a real run.
 export TMPDIR=$work SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$work/tern-kata" MARK="$work/mark" WORK="$work" REPO="$repo"
 bash -c '
-  bin_dir=$WORK/bin durations=$WORK/bin/durations extra_scripts=(plugin.sh) repo=$REPO
+  bin_dir=$WORK/bin durations=$WORK/bin/durations extra_scripts=(worker-card.sh) repo=$REPO
   source <(sed -n "/^  load_now()/,/^  export SMOKE_RUN_ID/p" "$REPO/smoke/run.sh" | sed "\$d")
   source <(sed -n "/^  rerun_failures() {/,/^  if (( failed )); then/p" "$REPO/smoke/run.sh" | sed "\$d")
   timed "steps 01-03" "$0" "$WORK"/steps/01-a.sh "$WORK"/steps/02-b.sh "$WORK"/steps/03-c.sh || true

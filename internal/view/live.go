@@ -4,8 +4,8 @@ import (
 	"strconv"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // staleText is the one line for a Pane whose stream to kata is down: what is on screen, as of when, and what is off.

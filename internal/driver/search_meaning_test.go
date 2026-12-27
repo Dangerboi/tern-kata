@@ -6,7 +6,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // searchLineDrawn is the text of the search line under the search box, empty when none is drawn.

@@ -3,8 +3,6 @@ package model
 import (
 	"reflect"
 	"slices"
-
-	"github.com/Dangerboi/tern-kata/internal/kataversion"
 )
 
 // SnapshotQuery is what picks a snapshot: the Collection and filters, plus the selected Issue's detail riding along. View is the
@@ -22,6 +20,8 @@ type SnapshotQuery struct {
 	IncludeHistory   *bool
 	// ClosedLimit is how many closed Issues the Board asks the daemon to keep in the snapshot (0 leaves it to the daemon).
 	ClosedLimit int64
+	// IncludeDescendants asks for every Issue under the Collection's, whatever the view and filters.
+	IncludeDescendants bool
 }
 
 // The Collection snapshot is how the shown Collection is brought in line with the daemon: the first load, a Collection switch,
@@ -54,7 +54,9 @@ type SnapshotLoaded struct {
 func (SnapshotLoaded) msg() {}
 
 type Snapshot struct {
-	Issues  []Issue
+	Issues []Issue
+	// Below are the Issues the read holds that are not the Collection's: descendants of its Issues.
+	Below   []Issue
 	Links   []Link
 	Catalog []CatalogProject
 	Cursor  int64
@@ -125,8 +127,8 @@ func CollectionQuery(c Collection, f Filters) SnapshotQuery {
 func (m Model) SnapshotQuery() SnapshotQuery {
 	q := CollectionQuery(m.Collection, m.Filters)
 	if m.OnBoard() {
-		q.Status = nil                                                                            // the Board shows every open Issue and pages the closed ones; the status filter belongs to the Issues Page
-		if kataversion.AtLeast(m.Daemon.Version, closedLimitFloor) && !m.searchNarrowsLocally() { // an unknown version is not sent a parameter an older daemon may refuse
+		q.Status = nil // the Board shows every open Issue and pages the closed ones; the status filter belongs to the Issues Page
+		if !m.searchNarrowsLocally() {
 			q.ClosedLimit = int64(m.doneLimit())
 		}
 	}
@@ -136,6 +138,7 @@ func (m Model) SnapshotQuery() SnapshotQuery {
 	if m.rankedShown() {
 		q.Owner, q.Relationship = nil, nil // kata's ranked search does not apply them
 	}
+	q.IncludeDescendants = m.nestsDescendants()
 	return q
 }
 
@@ -347,12 +350,15 @@ func (m Model) applyCollection(snapshot Snapshot) Model {
 	for _, group := range m.Groups {
 		m.Issues = append(m.Issues, group.Issues...)
 	}
+	if m.nestsDescendants() {
+		m.Issues = append(m.Issues, m.issuesBelow(snapshot)...)
+	}
 	m = m.syncSidebarCursor()
 	m = m.afterMoveSelection()
 	if m.pending != "" {
 		m.SelectedUID = m.pending
 		for _, issue := range m.Issues {
-			if issue.UID == m.pending {
+			if issue.UID == m.pending && !(m.Flat && issue.Below) { // the flat list draws no row for it
 				m = m.revealInList(issue.UID)
 				m.pending = ""
 				break

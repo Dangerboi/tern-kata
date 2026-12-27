@@ -14,9 +14,11 @@ import (
 )
 
 // On Windows a run's processes are one Job Object (ADR-0006). The command starts suspended, joins a job named after its
-// pid and creation time, and only then runs, so everything it starts is in the job. The job kills its processes when the
-// worker's handle closes, as the parent-death signal does on Linux: a worker that dies leaves no agent running, and the
-// job's name goes with the last handle. While the worker holds the handle, the job's process count is the proof.
+// pid and creation time, and only then runs, so everything it starts is in the job: the job does not allow breakaway,
+// and a process that asks for it is refused. That keeps the daemon omp starts for the run (ownDaemonEnv) in the job,
+// where omp starts it once breakaway is refused. The job kills its processes when the worker's handle closes, as the
+// parent-death signal does on Linux: a worker that dies leaves no agent running, and the job's name goes with the last
+// handle. While the worker holds the handle, the job's process count is the proof.
 
 const (
 	jobObjectQuery     = 0x0004 // JOB_OBJECT_QUERY

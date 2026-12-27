@@ -28,7 +28,7 @@ expect_tree "$np_form" '.ok and .count == 1'
 expect_tree "[data-id='layer.collections']" '.ok and .count == 0'
 expect_tree "$np_input" '.ok and .count == 1 and (.nodes[0].text | startswith("workspace"))'
 expect_tree "[data-id='layer.project.foot.create']" '.ok and .count == 1 and (.nodes[0].text | startswith("Create"))'
-expect_tree "[data-id='layer.project.foot.cancel']" '.ok and .count == 1 and (.nodes[0].text | startswith("Cancel") and endswith("esc"))'
+expect_tree "[data-id='layer.project.foot.cancel']" '.ok and .count == 1 and (.nodes[0].text | startswith("Cancel") and (ascii_downcase | endswith("esc")))'
 
 # kata's rejection stays in the form with the name; editing the name clears it.
 ctl type '"-archived"'

@@ -184,7 +184,8 @@ func TestACommandStepThatExitsLeavingAProcessBehindIsHeldWithItRunning(t *testin
 }
 
 // A journal save counts only once its folder is synced: when the folder sync of the save before the launch fails, the
-// launch does not happen, and the restarted worker does not start the agent either.
+// launch does not happen. The journal says launching all the same, so the run is held as one that may have started, and a
+// restarted worker does not start the agent either.
 func TestAnAgentIsNotStartedWhenTheFolderSyncOfItsLaunchingSaveFails(t *testing.T) {
 	h := newHarness(t, "--stub-text", "done")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
@@ -197,8 +198,9 @@ func TestAnAgentIsNotStartedWhenTheFolderSyncOfItsLaunchingSaveFails(t *testing.
 	r := h.start(hooks)
 	h.admitting(r)
 	uid := h.ask(worker.Request{Op: "run", Job: job.UID}).Run.RunUID
-	store := worker.NewStore(h.dirs, worker.Hooks{})
-	h.eventually("the launching save to be replaced", func() bool { j, err := store.Load(uid); return err == nil && j.Phase == worker.PhaseLaunching })
+	if run := h.settled(uid); run.Status != "unknown" || !strings.HasPrefix(run.Summary, "reason: launch_unproven\n") {
+		t.Fatalf("the run is %q: %q; want it held as launch_unproven", run.Status, run.Summary)
+	}
 	r.stop() // returns once the worker has exited, so a launch that wrongly went ahead has already happened
 	if n := len(h.launches()); n != 0 {
 		t.Fatalf("agent launched %d times after a failed save, want none", n)
@@ -206,7 +208,6 @@ func TestAnAgentIsNotStartedWhenTheFolderSyncOfItsLaunchingSaveFails(t *testing.
 
 	restarted := h.start(worker.Hooks{})
 	h.admitting(restarted)
-	h.settled(uid)
 	if n := len(h.launches()); n != 0 {
 		t.Fatalf("agent launched %d times after the restart, want none", n)
 	}

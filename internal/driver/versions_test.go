@@ -15,7 +15,7 @@ const (
 	oldBinaryText   = "tern-kata v0.16.0 is available. Reopen this Pane to use it."
 )
 
-// versionPane is a Pane of the given width running tern-kata at version running on a local kata v0.23.0 daemon, first load
+// versionPane is a Pane of the given width running tern-kata at version running on a local kata v0.25.0 daemon, first load
 // done, and the version check its start asked for.
 func versionPane(t *testing.T, cols int, running string) (driver.State, model.CheckVersions) {
 	t.Helper()
@@ -26,7 +26,7 @@ func versionPane(t *testing.T, cols int, running string) (driver.State, model.Ch
 	}
 	s := step(t, started.State, resize(cols)).State
 	project := model.Project{ID: 7, UID: "p", Name: "work"}
-	s.Model = loadFirst(s.Model, model.ProjectLoaded{Project: project, Daemon: model.Daemon{Kind: model.DaemonLocal, Version: "v0.23.0"}},
+	s.Model = loadFirst(s.Model, model.ProjectLoaded{Project: project, Daemon: model.Daemon{Kind: model.DaemonLocal, Version: "v0.25.0"}},
 		model.SnapshotLoaded{Snapshot: model.Snapshot{Catalog: []model.CatalogProject{{Project: project}}}})
 	return s, check
 }
@@ -67,7 +67,7 @@ func TestTheTopBarShowsTheBinarysVersionAfterTheDaemon(t *testing.T) {
 	if kind, _ := nodeText(t, s, "main.topbar.right.facts.fact0"); kind != "local" {
 		t.Errorf("kind cell %q", kind)
 	}
-	if kata, _ := nodeText(t, s, "main.topbar.right.facts.fact1"); kata != " · kata v0.23.0" {
+	if kata, _ := nodeText(t, s, "main.topbar.right.facts.fact1"); kata != " · kata v0.25.0" {
 		t.Errorf("kata cell %q", kata)
 	}
 }
@@ -77,7 +77,7 @@ func TestAReplacedBinaryShowsTheChipAndAMenuEntryButNoToast(t *testing.T) {
 	if got := chip(t, s); got != "" {
 		t.Fatalf("chip before any notice: %q", got)
 	}
-	out, next := checked(t, s, check, model.VersionsChecked{Installed: "v0.16.0", KataCLI: "v0.23.0", Daemon: "v0.23.0"})
+	out, next := checked(t, s, check, model.VersionsChecked{Installed: "v0.16.0", KataCLI: "v0.25.0", Daemon: "v0.25.0"})
 	if next.After != model.VersionCheckEvery {
 		t.Errorf("next check after %s, want %s", next.After, model.VersionCheckEvery)
 	}
@@ -104,7 +104,7 @@ func TestNoOldBinaryNoticeWithoutTwoDifferentStampedVersions(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, check := versionPane(t, 200, tc.running)
-			out, _ := checked(t, s, check, model.VersionsChecked{Installed: tc.installed, KataCLI: "v0.23.0", Daemon: "v0.23.0"})
+			out, _ := checked(t, s, check, model.VersionsChecked{Installed: tc.installed, KataCLI: "v0.25.0", Daemon: "v0.25.0"})
 			if chip(t, out.State) != "" || out.State.Model.Toast != nil {
 				t.Errorf("chip %q, toast %+v; want no notice", chip(t, out.State), out.State.Model.Toast)
 			}
@@ -136,7 +136,7 @@ func restartCmd(cmds []model.Cmd) (model.RestartKataDaemon, bool) {
 
 func TestADaemonOlderThanTheKataCLIIsRestartedFromItsMenuEntryAndTheNoticeClears(t *testing.T) {
 	s, check := versionPane(t, 200, "v0.15.0")
-	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.24.0", Daemon: "v0.23.0"})
+	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.26.0", Daemon: "v0.25.0"})
 	if toast := out.State.Model.Toast; toast != nil {
 		t.Fatalf("toast %+v, want none", toast)
 	}
@@ -144,7 +144,7 @@ func TestADaemonOlderThanTheKataCLIIsRestartedFromItsMenuEntryAndTheNoticeClears
 		t.Fatalf("chip %q", got)
 	}
 	menu := step(t, out.State, openMenu).State
-	wantText(t, "Menu", wireTextOf(t, menu), "kata daemon v0.23.0 is older than kata v0.24.0", "Restart the daemon…")
+	wantText(t, "Menu", wireTextOf(t, menu), "kata daemon v0.25.0 is older than kata v0.26.0", "Restart the daemon…")
 
 	asked := pickNotice(t, out.State, model.NoticeOldDaemon)
 	if _, sent := restartCmd(asked.Cmds); sent {
@@ -165,18 +165,18 @@ func TestADaemonOlderThanTheKataCLIIsRestartedFromItsMenuEntryAndTheNoticeClears
 	if !ok || recheck.After != 0 {
 		t.Fatalf("the restart asked for %#v, want a version check at once", restarted.Cmds)
 	}
-	cleared, _ := checked(t, restarted.State, recheck, model.VersionsChecked{KataCLI: "v0.24.0", Daemon: "v0.24.0"})
+	cleared, _ := checked(t, restarted.State, recheck, model.VersionsChecked{KataCLI: "v0.26.0", Daemon: "v0.26.0"})
 	if got := chip(t, cleared.State); got != "" {
 		t.Errorf("the chip stays after the restart: %q", got)
 	}
-	if kata, _ := nodeText(t, cleared.State, "main.topbar.right.facts.fact1"); kata != " · kata v0.24.0" {
+	if kata, _ := nodeText(t, cleared.State, "main.topbar.right.facts.fact1"); kata != " · kata v0.26.0" {
 		t.Errorf("kata cell %q, want the restarted daemon's version", kata)
 	}
 }
 
 func TestAFailedRestartSaysWhyAndKeepsTheNotice(t *testing.T) {
 	s, check := versionPane(t, 200, "v0.15.0")
-	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.24.0", Daemon: "v0.23.0"})
+	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.26.0", Daemon: "v0.25.0"})
 	confirmed := step(t, pickNotice(t, out.State, model.NoticeOldDaemon).State, key("y"))
 	restart, _ := restartCmd(confirmed.Cmds)
 	failed := step(t, confirmed.State, model.KataDaemonRestarted{Err: errors.New("kata is not on PATH"), Connection: restart.Connection}).State
@@ -190,7 +190,7 @@ func TestAFailedRestartSaysWhyAndKeepsTheNotice(t *testing.T) {
 func TestARemoteDaemonGetsNoDaemonNotice(t *testing.T) {
 	s, check := versionPane(t, 200, "v0.15.0")
 	s.Model.Daemon.Kind = model.DaemonRemote
-	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.24.0", Daemon: "v0.23.0"})
+	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.26.0", Daemon: "v0.25.0"})
 	if _, ok := out.State.Model.NoticeOf(model.NoticeOldDaemon); ok || out.State.Model.Toast != nil {
 		t.Errorf("a remote daemon got the notice; toast %+v", out.State.Model.Toast)
 	}
@@ -199,17 +199,17 @@ func TestARemoteDaemonGetsNoDaemonNotice(t *testing.T) {
 // After `kata update` the release notice gives way to the daemon's: the CLI is new, the daemon still the old one.
 func TestANewerKataReleaseShowsItsNoticeUntilKataIsUpdated(t *testing.T) {
 	s, check := versionPane(t, 200, "v0.15.0")
-	out, next := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.23.0", KataLatest: "v0.24.0", Daemon: "v0.23.0"})
-	const text = "kata v0.24.0 is available. Run kata update to install it."
-	if got := chip(t, out.State); got != "↑ kata v0.24.0" {
+	out, next := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.25.0", KataLatest: "v0.26.0", Daemon: "v0.25.0"})
+	const text = "kata v0.26.0 is available. Run kata update to install it."
+	if got := chip(t, out.State); got != "↑ kata v0.26.0" {
 		t.Fatalf("chip %q", got)
 	}
-	wantText(t, "Menu", wireTextOf(t, step(t, out.State, openMenu).State), "kata v0.24.0 is available", "kata update")
+	wantText(t, "Menu", wireTextOf(t, step(t, out.State, openMenu).State), "kata v0.26.0 is available", "kata update")
 	if picked := pickNotice(t, out.State, model.NoticeKataRelease).State; picked.Model.Notice != text {
 		t.Errorf("the pick's Notice %q, want %q", picked.Model.Notice, text)
 	}
 
-	updated, _ := checked(t, out.State, next, model.VersionsChecked{KataCLI: "v0.24.0", KataLatest: "v0.24.0", Daemon: "v0.23.0"})
+	updated, _ := checked(t, out.State, next, model.VersionsChecked{KataCLI: "v0.26.0", KataLatest: "v0.26.0", Daemon: "v0.25.0"})
 	if _, ok := updated.State.Model.NoticeOf(model.NoticeKataRelease); ok {
 		t.Error("the release notice stays once kata is at that release")
 	}
@@ -225,12 +225,12 @@ func TestKataDevBuildsCountAsTheirTagInTheKataNotices(t *testing.T) {
 		cli, latest, daemon   string
 		daemonNotice, release bool
 	}{
-		"daemon built after the CLI's tag":     {cli: "v0.24.0", daemon: "v0.24.0-3-gabc"},
-		"CLI built after the latest tag":       {cli: "v0.24.0-3-gabc", latest: "v0.24.0", daemon: "v0.24.0-3-gabc"},
-		"CLI built dirty after the latest tag": {cli: "v0.24.0-dirty", latest: "v0.24.0", daemon: "v0.24.0-dirty"},
-		"CLI a pre-release of the latest":      {cli: "v0.24.0-rc.1", latest: "v0.24.0", daemon: "v0.24.0-rc.1"},
-		"daemon built before a later CLI":      {cli: "v0.24.1", daemon: "v0.24.0-3-gabc", daemonNotice: true},
-		"CLI built before a later release":     {cli: "v0.24.0-3-gabc", latest: "v0.24.1", daemon: "v0.24.0-3-gabc", release: true},
+		"daemon built after the CLI's tag":     {cli: "v0.26.0", daemon: "v0.26.0-3-gabc"},
+		"CLI built after the latest tag":       {cli: "v0.26.0-3-gabc", latest: "v0.26.0", daemon: "v0.26.0-3-gabc"},
+		"CLI built dirty after the latest tag": {cli: "v0.26.0-dirty", latest: "v0.26.0", daemon: "v0.26.0-dirty"},
+		"CLI a pre-release of the latest":      {cli: "v0.26.0-rc.1", latest: "v0.26.0", daemon: "v0.26.0-rc.1"},
+		"daemon built before a later CLI":      {cli: "v0.26.1", daemon: "v0.26.0-3-gabc", daemonNotice: true},
+		"CLI built before a later release":     {cli: "v0.26.0-3-gabc", latest: "v0.26.1", daemon: "v0.26.0-3-gabc", release: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, check := versionPane(t, 200, "v0.15.0")
@@ -249,7 +249,7 @@ func TestKataDevBuildsCountAsTheirTagInTheKataNotices(t *testing.T) {
 // version, like the Daemon's, is left out below FoldedLegendCols.
 func TestTheChipStaysAtTheNarrowestWidth(t *testing.T) {
 	s, check := versionPane(t, model.MinCols, "v0.15.0")
-	out, _ := checked(t, s, check, model.VersionsChecked{Installed: "v0.16.0", KataCLI: "v0.23.0", Daemon: "v0.23.0"})
+	out, _ := checked(t, s, check, model.VersionsChecked{Installed: "v0.16.0", KataCLI: "v0.25.0", Daemon: "v0.25.0"})
 	if got := chip(t, out.State); got == "" {
 		t.Errorf("no chip at %d columns", model.MinCols)
 	}
@@ -262,7 +262,7 @@ func TestTheChipStaysAtTheNarrowestWidth(t *testing.T) {
 func noticeRestartOut(t *testing.T) (driver.State, model.RestartKataDaemon) {
 	t.Helper()
 	s, check := versionPane(t, 200, "v0.15.0")
-	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.24.0", Daemon: "v0.23.0"})
+	out, _ := checked(t, s, check, model.VersionsChecked{KataCLI: "v0.26.0", Daemon: "v0.25.0"})
 	confirmed := step(t, pickNotice(t, out.State, model.NoticeOldDaemon).State, key("y"))
 	restart, ok := restartCmd(confirmed.Cmds)
 	if !ok {
@@ -277,7 +277,7 @@ func TestADaemonSwitchEndsTheNoticesRestartOut(t *testing.T) {
 	switched := switchedAnswer(t, s).State
 	late := step(t, switched, model.KataDaemonRestarted{Connection: restart.Connection}).State
 	project := model.Project{ID: 7, UID: "p", Name: "work"}
-	late.Model = loadFirst(late.Model, model.ProjectLoaded{Connection: late.Model.Connection, Project: project, Daemon: model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "v0.23.0"}},
+	late.Model = loadFirst(late.Model, model.ProjectLoaded{Connection: late.Model.Connection, Project: project, Daemon: model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "v0.25.0"}},
 		model.SnapshotLoaded{Snapshot: model.Snapshot{Catalog: []model.CatalogProject{{Project: project}}}})
 	again := step(t, pickNotice(t, late, model.NoticeOldDaemon).State, key("y"))
 	if _, sent := restartCmd(again.Cmds); !sent {
@@ -289,8 +289,8 @@ func TestADaemonSwitchEndsTheNoticesRestartOut(t *testing.T) {
 // so the card no longer offers a restart that has just happened.
 func TestTheNoticesRestartSettlesTheSearchByMeaningCard(t *testing.T) {
 	s := embeddingsRowOn(t, restartOwed)
-	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.23.0"}
-	s = step(t, s, model.VersionsChecked{Request: 0, Connection: s.Model.Connection, KataCLI: "v0.24.0", Daemon: "v0.23.0"}).State
+	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.25.0"}
+	s = step(t, s, model.VersionsChecked{Request: 0, Connection: s.Model.Connection, KataCLI: "v0.26.0", Daemon: "v0.25.0"}).State
 	confirmed := step(t, pickNotice(t, s, model.NoticeOldDaemon).State, key("y"))
 	restart, ok := restartCmd(confirmed.Cmds)
 	if !ok {

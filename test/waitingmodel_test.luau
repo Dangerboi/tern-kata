@@ -3,6 +3,7 @@
 -- Tests of the Kata sidebar's Waiting on you section, on plain data, outside Tern: `luau test/waitingmodel_test.luau`.
 
 local promptfile = require("../promptfile")
+local sidebarmount = require("../sidebarmount")
 local waitingmodel = require("../waitingmodel")
 local harness = require("./harness")
 
@@ -47,6 +48,21 @@ test("an agent the host has not pushed a ref for still shows, with a stand-in", 
     local rows = waitingmodel.rows({ agent(1, "zz") }, {}, {}, REFS, 100)
     eq(#rows, 1)
     eq(rows[1].ref, "agent")
+end)
+
+test("an agent with no command line has a row once the own host's section names its block, through the sidebar's model", function()
+    local asked: waitingmodel.Input = { pane = 7, command = nil, state = "waiting_input", message = "Which branch?" }
+    local watch: waitingmodel.Watch = { agents = { asked }, order = { [7] = 1 }, since = {}, own = nil }
+    local def = sidebarmount.def(function() end, function() end, function() end, function() return watch end, function() end)
+    local function rows(): { waitingmodel.Row }
+        local model = (def.model :: any)({ agents = REFS }, 100, { folder = nil })
+        return model.waiting
+    end
+    eq(#rows(), 0)
+    watch.own = { [promptfile.blockKey("7")] = "agent-prompts/prompt-a.md" }
+    eq(#rows(), 1)
+    eq(rows()[1].ref, "demo#aa11")
+    eq(rows()[1].text, "Which branch?")
 end)
 
 test("a split's prompt file named for its starter block finds the same ref", function()

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -139,6 +141,9 @@ type Journal struct {
 	Profile        Profile             `json:"profile"`
 	Checkout       string              `json:"checkout,omitempty"`
 	TimeoutSeconds int64               `json:"timeout_seconds"`
+	// MaxCostUSD is the run's cost cap in US dollars, 0 when it has none: the lowest max_cost of the job and its profiles.
+	// A --max-cost in a profile's args is not part of it.
+	MaxCostUSD float64 `json:"max_cost_usd,omitempty"`
 	// Notify is set for a notify job's run instead of a prompt: the inbox request it sends and nothing else.
 	Notify *NotifySpec `json:"notify,omitempty"`
 	// Workflow is set for a workflow job's run instead of a prompt: the definition as it was when the run was prepared,
@@ -336,6 +341,8 @@ const maxJournalBytes = 1 << 20
 // runs. No build tag: production leaves both nil.
 type Hooks struct {
 	AfterSave func(point string, j *Journal) error
+	// FailSave, when it returns an error for a save point, makes that save fail with it before anything is written.
+	FailSave func(point string) error
 	// FailDirSync, when it returns an error for a save point, makes that save's folder sync fail with it.
 	FailDirSync func(point string) error
 	// FailAsideRename, when it returns an error for an attempt's output file path, makes setting that file aside fail with it.
@@ -375,6 +382,15 @@ type Store struct {
 	seen    map[string]struct{}
 	// wakers holds, per wake target, the runs that have bound it and still hold it (Journal.wakeTarget).
 	wakers map[string]map[string]struct{}
+	// last is what is known of the process of each run that is unfinished or held, as last saved: a quarantined run's journal no
+	// longer says it.
+	last map[string]*Journal
+	// moved is every run this store moved to quarantine, or took up from there: it stays quarantined should its folder be taken away.
+	moved sync.Map
+	// unsaved are the quarantined runs whose lostRunFile could not be written yet.
+	unsaved map[string]struct{}
+	// onQuarantine, when set, is called with each run a scan moved to quarantine, with no lock held.
+	onQuarantine func(uid string)
 	// killed is set once a test's AfterSave hook killed the worker: like a crash, nothing is saved after that point.
 	killed atomic.Bool
 }
@@ -387,13 +403,23 @@ func (s *Store) noteGate(j *Journal) {
 	s.noteGateLocked(j)
 }
 
-func (s *Store) noteGateLocked(j *Journal) {
+func (s *Store) initGatesLocked() {
 	if s.seen == nil {
 		s.seen = map[string]struct{}{}
 		s.closing = map[string]map[string]struct{}{}
 		s.wakers = map[string]map[string]struct{}{}
+		s.last = map[string]*Journal{}
 	}
+}
+
+func (s *Store) noteGateLocked(j *Journal) {
+	s.initGatesLocked()
 	s.seen[j.RunUID] = struct{}{}
+	if j.settled() && !j.held() {
+		delete(s.last, j.RunUID)
+	} else {
+		s.last[j.RunUID] = j.processPart()
+	}
 	s.noteWakerLocked(j)
 	key := gateKey(j.ProjectUID, j.JobUID)
 	if j.closesGate() {
@@ -430,6 +456,38 @@ func (s *Store) noteWakerLocked(j *Journal) {
 		s.wakers[target] = map[string]struct{}{}
 	}
 	s.wakers[target][j.RunUID] = struct{}{}
+}
+
+// processPart is what says whether the run's process may be alive. The hc record, which its watch goes on changing, is copied.
+func (j *Journal) processPart() *Journal {
+	p := &Journal{RunUID: j.RunUID, Phase: j.Phase, Launch: j.Launch, Wake: j.Wake, Outcome: j.Outcome}
+	if j.HC != nil {
+		r := *j.HC
+		p.HC = &r
+	}
+	return p
+}
+
+// noteProcess changes what is known of the run's process ahead of a save that says the same: should the journal turn out damaged
+// then, this is all that is left of it.
+func (s *Store) noteProcess(uid string, change func(*Journal)) {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	if j := s.last[uid]; j != nil {
+		j = j.processPart() // whoever asked lastKnown still reads the old one
+		change(j)
+		s.last[uid] = j
+		if _, moved := s.moved.Load(uid); moved {
+			s.saveLostLocked(uid, s.Quarantined(uid))
+		}
+	}
+}
+
+// lastKnown is the process part of the run's journal as last saved, noted or first read, nil when the run was over or never read.
+func (s *Store) lastKnown(uid string) *Journal {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	return s.last[uid]
 }
 
 // TargetHolder names a run other than except that holds the wake target, empty when none does. It reads no file.
@@ -574,6 +632,11 @@ func (s *Store) write(j *Journal, point string) error {
 	if s.killed.Load() {
 		return fmt.Errorf("%w: no save at %s after it", ErrKilled, point) // a crashed worker saves nothing more
 	}
+	if s.hooks.FailSave != nil {
+		if err := s.hooks.FailSave(point); err != nil {
+			return err
+		}
+	}
 	// <, > and & are written as they are: escaped, a summary full of them takes six times the room in the file.
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -705,6 +768,9 @@ func (s *Store) Scan() (journals []*Journal, quarantined []string, err error) {
 		}
 		if moved {
 			quarantined = append(quarantined, e.Name())
+			if s.onQuarantine != nil {
+				s.onQuarantine(e.Name())
+			}
 		}
 	}
 	return journals, quarantined, errors.Join(failed...)
@@ -722,28 +788,137 @@ func (s *Store) quarantine(uid string) (moved bool, err error) {
 	if err := os.MkdirAll(filepath.Dir(s.Quarantined(uid)), 0o700); err != nil {
 		return false, err
 	}
+	s.gateMu.Lock()
+	s.saveLostLocked(uid, s.RunDir(uid)) // before the move, which takes it along: a crash in between loses nothing
+	s.gateMu.Unlock()
 	if err := os.Rename(s.RunDir(uid), s.Quarantined(uid)); err != nil {
 		return false, err
 	}
-	s.dropFromGates(uid)
+	s.moved.Store(uid, true)
+	s.keepLostGate(uid)
 	return true, nil
 }
 
-// dropFromGates removes a run from every job's closing set: a quarantined run is vetoed by its own folder, and
-// abandoning it must open its job's gate without a restart (ADR-0007).
-func (s *Store) dropFromGates(uid string) {
+// lostRunFile, beside a quarantined journal that closes an overlap gate, holds what the journal no longer says.
+const lostRunFile = "lost.json"
+
+type lostRun struct {
+	Gate string   `json:"gate"` // gateKey
+	Last *Journal `json:"last"` // processPart
+}
+
+// keepLostGate keeps a run just moved to quarantine in its job's closing set until openLostGate. Its wake target is free at once.
+func (s *Store) keepLostGate(uid string) {
 	s.gateMu.Lock()
 	defer s.gateMu.Unlock()
-	for key, set := range s.closing {
-		delete(set, uid)
-		if len(set) == 0 {
-			delete(s.closing, key)
-		}
+	if _, known := s.seen[uid]; known {
+		s.saveLostLocked(uid, s.Quarantined(uid))
+	} else {
+		s.takeUpLostLocked(uid) // an earlier worker wrote the file and ended before the move
 	}
 	for key, set := range s.wakers {
 		delete(set, uid)
 		if len(set) == 0 {
 			delete(s.wakers, key)
+		}
+	}
+}
+
+// saveLostLocked writes the lostRunFile of a quarantined run that closes a gate, for the next start. A write that fails is noted and
+// done again by the next lostGates.
+func (s *Store) saveLostLocked(uid, dir string) {
+	for key, set := range s.closing {
+		if _, ok := set[uid]; !ok {
+			continue
+		}
+		if s.unsaved == nil {
+			s.unsaved = map[string]struct{}{}
+		}
+		s.unsaved[uid] = struct{}{}
+		if saveJSON(filepath.Join(dir, lostRunFile), lostRun{Gate: key, Last: s.last[uid]}) == nil {
+			delete(s.unsaved, uid)
+		}
+		return
+	}
+}
+
+// SeedLostGates takes up the quarantined runs whose gate an earlier worker left closed, with what it knew of their process.
+func (s *Store) SeedLostGates() {
+	for _, uid := range s.Quarantine() {
+		s.gateMu.Lock()
+		s.takeUpLostLocked(uid)
+		s.gateMu.Unlock()
+	}
+}
+
+func (s *Store) takeUpLostLocked(uid string) {
+	raw, err := readFile(filepath.Join(s.Quarantined(uid), lostRunFile))
+	var l lostRun
+	if err != nil || json.Unmarshal(raw, &l) != nil || l.Gate == "" {
+		return
+	}
+	s.moved.Store(uid, true)
+	s.initGatesLocked()
+	s.seen[uid] = struct{}{}
+	if l.Last != nil {
+		s.last[uid] = l.Last
+	}
+	if s.closing[l.Gate] == nil {
+		s.closing[l.Gate] = map[string]struct{}{}
+	}
+	s.closing[l.Gate][uid] = struct{}{}
+}
+
+// lostGates are the quarantined runs that still close an overlap gate in the Project, or in any with "".
+func (s *Store) lostGates(projectUID string) (uids []string) {
+	s.gateMu.Lock()
+	for uid := range s.unsaved {
+		if _, moved := s.moved.Load(uid); moved { // a folder made ahead of the move would stand in its way
+			s.saveLostLocked(uid, s.Quarantined(uid))
+		}
+	}
+	for key, set := range s.closing {
+		if projectUID == "" || strings.HasPrefix(key, gateKey(projectUID, "")) {
+			uids = slices.AppendSeq(uids, maps.Keys(set))
+		}
+	}
+	s.gateMu.Unlock()
+	uids = slices.DeleteFunc(uids, func(uid string) bool { return !s.IsQuarantined(uid) })
+	slices.Sort(uids)
+	return uids
+}
+
+// lostProject is the Project uid of a quarantined run that closes a gate, "" when it is not known.
+func (s *Store) lostProject(uid string) string {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	for key, set := range s.closing {
+		if _, ok := set[uid]; ok {
+			project, _, _ := strings.Cut(key, "/")
+			return project
+		}
+	}
+	return ""
+}
+
+// lostNote says for the doctor that an abandoned run still holds its job back, "" when it does not.
+func (s *Store) lostNote(uid string) string {
+	if _, err := os.Stat(filepath.Join(s.Quarantined(uid), lostRunFile)); err != nil {
+		return ""
+	}
+	return "; its job, if that forbids overlap, waits while its agent runs (`tern-kata worker status`)"
+}
+
+// openLostGate takes a quarantined run out of its job's closing set, for good.
+func (s *Store) openLostGate(uid string) {
+	s.gateMu.Lock()
+	defer s.gateMu.Unlock()
+	_ = os.Remove(filepath.Join(s.Quarantined(uid), lostRunFile)) // left behind, the next start proves the process again
+	delete(s.unsaved, uid)
+	for key, set := range s.closing {
+		delete(set, uid)
+		if len(set) == 0 {
+			delete(s.closing, key)
 		}
 	}
 }
@@ -760,6 +935,9 @@ func (s *Store) Quarantine() []string {
 }
 
 func (s *Store) IsQuarantined(uid string) bool {
+	if _, ok := s.moved.Load(uid); ok {
+		return true
+	}
 	_, err := os.Stat(s.Quarantined(uid))
 	return err == nil
 }
@@ -798,7 +976,8 @@ func (s *Store) Acknowledged(uid string) (by string, ok bool) {
 
 // Retain removes the folders of runs that are settled, fully reported and ended before cutoff (ADR-0006 "Retention").
 // A held run, one with an unsent write and one still in flight stay, and so does a journal it cannot read (startup
-// recovery owns quarantine). The removed runs' mutexes are retired with them.
+// recovery owns quarantine). So does a run whose omp daemon still holds its lock, or may: removing its folder would take
+// the daemon's socket and token from under it. The removed runs' mutexes are retired with them.
 func (s *Store) Retain(cutoff time.Time) (removed []string, err error) {
 	entries, err := s.readRuns()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -818,7 +997,10 @@ func (s *Store) Retain(cutoff time.Time) (removed []string, err error) {
 		l.Lock()
 		// Read again under the run's lock: what was settled a moment ago is what is removed.
 		if current, lerr := s.Load(e.Name()); lerr == nil && expired(current, cutoff) {
-			if rerr := os.RemoveAll(s.RunDir(e.Name())); rerr != nil {
+			// Asked right before removing, so a daemon is not missed for being asked about early.
+			if held, herr := ompDaemonHeld(s.RunDir(e.Name())); held {
+				err = errors.Join(err, herr)
+			} else if rerr := os.RemoveAll(s.RunDir(e.Name())); rerr != nil {
 				err = errors.Join(err, rerr)
 			} else {
 				s.locks.retire(e.Name())

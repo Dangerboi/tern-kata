@@ -8,7 +8,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // cardOpeners opens each popup card by its own key from a state where it can open. A card of the model's card table with no

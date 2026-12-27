@@ -16,7 +16,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-// EmbeddingsStatus reads kata's search by meaning setup for the connected daemon. An older daemon without the endpoint answers 404,
+// EmbeddingsStatus reads kata's search by meaning setup for the connected daemon. A daemon where setup is unavailable answers 404,
 // which comes back as kata's error line like any other failure.
 func (c *Client) EmbeddingsStatus(ctx context.Context, _ model.LoadEmbeddingsStatus) (model.EmbeddingsStatusLoaded, error) {
 	response, err := c.GetLocalEmbeddingsWithResponse(ctx)
@@ -84,9 +84,10 @@ func (c *Client) embeddingsStatus(s g.LocalEmbeddingsStatus) model.EmbeddingsSta
 		Remote: c.kind == model.DaemonRemote, Host: c.remoteHost(),
 		Provider: model.EmbeddingsProvider(s.Provider), DownloadBytes: s.DownloadBytes, OllamaAvailable: s.OllamaAvailable, CanChange: s.CanChange,
 		CanRestart: s.CanRestart != nil && *s.CanRestart, RestartInProgress: s.RestartInProgress != nil && *s.RestartInProgress,
+		CanTurnOff: s.CanTurnOff != nil && *s.CanTurnOff,
 	}
 	if j := s.Job; j != nil {
-		status.Job = &model.EmbeddingsJob{State: model.EmbeddingsJobState(j.State), Downloaded: j.Downloaded, Total: j.Total}
+		status.Job = &model.EmbeddingsJob{State: model.EmbeddingsJobState(j.State), Downloaded: j.Downloaded, Total: j.Total, TurningOff: j.TurningOff != nil && *j.TurningOff}
 		if j.ErrorData != nil {
 			status.Job.Error = *j.ErrorData
 		}

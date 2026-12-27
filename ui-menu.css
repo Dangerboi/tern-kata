@@ -1,8 +1,7 @@
 /* The Issue actions menu (ui-menu.luau): its head, the Issue's ref, is the node Tern's menu opens below, so it is placed where the
-   command palette opens (top centre of the window), since Tern gives a window mount no pointer position. Every rule is confined
-   to the mount by its prefix: Tern 0.9.56 does not apply a [ui.menu] entry's own styles to a window mount. */
+   command palette opens (top centre of the window), since Tern gives a window mount no pointer position. */
 
-.plugin-mount[data-plugin='tern-kata'][data-ui='menu'] .im-head {
+.im-head {
 	position: fixed;
 	top: 14vh;
 	left: 50%;

@@ -15,7 +15,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/teammate"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 func childEnv(environ []string, actor string, caseInsensitive bool) []string {
@@ -69,8 +69,11 @@ func launchEnvWith(plan LaunchPlan, environ []string, kataVersion func() string)
 // of both are dropped, so a person's shell cannot widen what the agent trusts. plan.AgentCoordinator sets TERN_KATA_COORDINATOR and
 // plan.AgentCoordinating TERN_KATA_COORDINATING=1, with an address prefix only, which also drops inherited values of both.
 // plan.AgentPromptFile sets ompext.PromptFileEnv; an inherited value is always dropped, so only the wrapper's own block names one.
-// OSC7577_TOKEN is always dropped: without it omp reports no OSC 7577 resume of its own, and Tern's restore of the Pane's command line,
-// which runs the wrapper again, brings the agent back through the reopen hook.
+// OSC7577_TOKEN is always dropped (run already takes it out of this process, through resume.New): without it omp reports no OSC 7577
+// resume of its own, and Tern's restore of the Pane's command line, which runs the wrapper again, brings the agent back through the
+// reopen hook. With the token, Tern 1.0.4 leaves the chat to the hook only when the report's command is a program named omp (a
+// compiled omp found on PATH). An omp run as a script reports `bun .../cli.ts --restore`, which Tern runs itself, hook or not:
+// without the wrapper, and continuing an interrupted turn.
 func agentEnv(environ []string, plan LaunchPlan, caseInsensitive bool) []string {
 	dropped := []string{"KATA_REF", "KATA_INBOX_USER", "KATA_TEAMMATE", "TERN_KATA_MESSAGE_FROM", "TERN_KATA_VERIFIED_SENDERS", ompext.PromptFileEnv, "OSC7577_TOKEN"}
 	if plan.Actor != "" {

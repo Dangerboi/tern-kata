@@ -27,6 +27,11 @@ type RunAccepted struct {
 // first and the run is frozen from that fresh definition; when they cannot be read the request is refused (ADR-0011).
 // The run itself then proceeds in the background.
 func (w *Worker) RequestRun(ctx context.Context, jobUID string) (RunAccepted, error) {
+	return w.requestRun(ctx, jobUID, false)
+}
+
+// requestRun is RequestRun; enabledOnly refuses a job that is off.
+func (w *Worker) requestRun(ctx context.Context, jobUID string, enabledOnly bool) (RunAccepted, error) {
 	ps, err := w.findJob(ctx, jobUID)
 	if err != nil {
 		return RunAccepted{}, err
@@ -42,6 +47,9 @@ func (w *Worker) RequestRun(ctx context.Context, jobUID string) (RunAccepted, er
 	w.mu.Unlock()
 	if !ok {
 		return RunAccepted{}, fmt.Errorf("job %s is no longer in Project %s", jobUID, ps.cfg.Name)
+	}
+	if enabledOnly && !job.Definition.Enabled {
+		return RunAccepted{}, errors.New("it is disabled; resume it first")
 	}
 	j, _, err := w.prepare(ctx, ps, job, w.clock.Now(), "")
 	if err != nil {
@@ -190,6 +198,12 @@ func (w *Worker) overlapRefusal(ps *projectState, job cronjob.Job) error {
 	if err != nil {
 		return &transientError{fmt.Errorf("job %q forbids overlap and its runs cannot be read: %w", job.Name, err)}
 	}
+	if earlier != "" && w.store.IsQuarantined(earlier) {
+		if _, abandoned := w.store.Acknowledged(earlier); abandoned {
+			return &busyError{fmt.Sprintf("job %q forbids overlap and the agent of its abandoned run %s may still run; `tern-kata worker status` says what it waits for", job.Name, earlier), false}
+		}
+		return &busyError{fmt.Sprintf("job %q forbids overlap and the journal of its run %s is damaged: abandon that run first (`tern-kata worker abandon %s`)", job.Name, earlier, earlier), false}
+	}
 	if earlier != "" {
 		return &busyError{fmt.Sprintf("job %q forbids overlap and run %s is not settled", job.Name, earlier), false}
 	}
@@ -324,7 +338,14 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 			return nil, false, err
 		}
 	}
-	inputs := d.Action.Kind != cronjob.ActionNotify && w.offersCronControls(ps) && (declaresInputs(d.Options) || workflow != nil && workflow.inputs)
+	var maxCost float64
+	if d.Action.Kind != cronjob.ActionNotify {
+		var why string
+		if maxCost, why = runCap(w.opt.Config, job, persistentAgent, promptProfiles(workflow, profileName)); why != "" {
+			return nil, false, fmt.Errorf("job %q: %s", job.Name, why)
+		}
+	}
+	inputs := d.Action.Kind != cronjob.ActionNotify && (declaresInputs(d.Options) || workflow != nil && workflow.inputs)
 	uid := ""
 	if manual {
 		uid = newManualUID(occurrence)
@@ -357,7 +378,7 @@ func (w *Worker) prepare(ctx context.Context, ps *projectState, job cronjob.Job,
 		Version: 1, RunUID: uid, JournalID: newJournalID(), Executor: w.opt.Config.Executor, Actor: ps.actor, Generation: generation,
 		ProjectUID: ps.project.UID, ProjectID: ps.project.ID, ProjectName: ps.project.Name,
 		JobUID: job.UID, JobName: job.Name, DefinitionEventUID: job.DefinitionEventUID, Prompt: d.Action.Prompt, Inputs: inputs, IssuePolicy: issuePolicy, Notify: notify, Workflow: workflow,
-		SecretRefs: d.SecretRefs, PersistentAgent: persistentAgent, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second),
+		SecretRefs: d.SecretRefs, PersistentAgent: persistentAgent, ProfileName: profileName, Profile: profile, Checkout: checkout, TimeoutSeconds: int64(timeout / time.Second), MaxCostUSD: maxCost,
 		OccurrenceKey: occurrenceKey, Occurrence: occurrence.UTC(), Manual: byHand, StartCommit: startCommit, NewCommits: newCommitList,
 		Steps:     stepsFor(workflow),
 		ExpiresAt: workflowExpiry(workflow, w.clock.Now().UTC(), timeout),

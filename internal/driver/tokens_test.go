@@ -67,7 +67,7 @@ func TestTokenCardOpensOnNWithThePanesActorAndAccountScope(t *testing.T) {
 	if v.Actor != "alice" || v.Scope != model.TokenScopeAccount {
 		t.Errorf("the card opened with actor %q and scope %q, want alice and account", v.Actor, v.Scope)
 	}
-	wantText(t, "the Token card", wireTextOf(t, s), "New token", "Actor", "Expires in", "Scope", "Issue", "Teams", "Token file")
+	wantText(t, "the Token card", wireTextOf(t, s), "New token", "Actor", "Access", "Read and write", "Read-only", "Expires in", "Scope", "Issue", "Teams", "Token file")
 }
 
 func TestNAndXDoNothingWithoutTokenAuditRead(t *testing.T) {

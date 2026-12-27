@@ -68,7 +68,7 @@ func TestDocbankProbeSaysWhetherDocbankAnswersAndAcceptsTheKey(t *testing.T) {
 		"key unavailable":  {503, `{"error":{"code":"docbank_key_unavailable","message":"Docbank API key unavailable"},"status":503}`, "key does not resolve: kata cannot read its Docbank API key"},
 		"another 503":      {503, `{"error":{"code":"other","message":"down"},"status":503}`, ""},
 	} {
-		line, asked := probeLine(t, "v0.24.0", tc.status, tc.body)
+		line, asked := probeLine(t, "v0.25.0", tc.status, tc.body)
 		if !asked || line != tc.want {
 			t.Errorf("%s: asked %v, line %q, want %q", name, asked, line, tc.want)
 		}
@@ -83,7 +83,7 @@ func TestDocbankProbeIsNotAskedWhenKataWouldReachAnotherDaemonThanTheHomesDefaul
 		"active_daemon a profile": {"active_daemon = \"side\"\n[[daemon]]\nname = \"side\"\nlocal = true\nhome = \"/elsewhere/.kata\"\ninstance_uid = \"01HZZZZZZZZZZZZZZZZZZZZZZZ\"\n", ""},
 		"unreadable config.toml":  {"active_daemon = \n", ""},
 	} {
-		line, asked := probeLineOn(t, tc.config, tc.server, "v0.24.0", 200, working)
+		line, asked := probeLineOn(t, tc.config, tc.server, "v0.25.0", 200, working)
 		if asked || line != "" {
 			t.Errorf("%s: asked %v, line %q, want no ask and no line", name, asked, line)
 		}
@@ -92,16 +92,9 @@ func TestDocbankProbeIsNotAskedWhenKataWouldReachAnotherDaemonThanTheHomesDefaul
 
 func TestDocbankProbeIsAskedWhenActiveDaemonIsAPlainLocalEntry(t *testing.T) {
 	config := "active_daemon = \"mine\"\n[[daemon]]\nname = \"mine\"\nlocal = true\n"
-	line, asked := probeLineOn(t, config, "", "v0.24.0", 200, `{"reachable":true,"key_accepted":true}`)
+	line, asked := probeLineOn(t, config, "", "v0.25.0", 200, `{"reachable":true,"key_accepted":true}`)
 	if !asked || line != "Docbank answers and accepts the key" {
 		t.Errorf("asked %v, line %q, want the default local daemon asked", asked, line)
-	}
-}
-
-func TestDocbankProbeIsNotAskedOfADaemonOlderThanTheProbe(t *testing.T) {
-	line, asked := probeLine(t, "v0.23.0", 200, `{"reachable":true,"key_accepted":true}`)
-	if asked || line != "" {
-		t.Errorf("an older daemon was asked (%v) and gave %q, want no ask and no line", asked, line)
 	}
 }
 
@@ -155,7 +148,7 @@ func TestDocbankProbeFollowsWhereAPinPointsKata(t *testing.T) {
 
 func TestDocbankProbeAddsNothingWhenDiscoveryLandedOnARemoteDaemon(t *testing.T) {
 	t.Chdir(t.TempDir())
-	kata := startKata(t, "v0.24.0")
+	kata := startKata(t, "v0.25.0")
 	t.Setenv("KATA_HOME", catalogHome(t, ""))
 	t.Setenv("KATA_SERVER", "")
 	if line, asked := askProbe(t, kata, true, 200, `{"reachable":true,"key_accepted":true}`); asked || line != "" {
@@ -169,7 +162,7 @@ func probeLineInPin(t *testing.T, pin, body string) (string, bool) {
 	t.Helper()
 	config := "active_daemon = \"mine\"\n[[daemon]]\nname = \"mine\"\nlocal = true\n" +
 		"[[daemon]]\nname = \"side\"\nlocal = true\nhome = \"/elsewhere/.kata\"\ninstance_uid = \"01HZZZZZZZZZZZZZZZZZZZZZZZ\"\n"
-	kata := startKata(t, "v0.24.0")
+	kata := startKata(t, "v0.25.0")
 	t.Setenv("KATA_HOME", catalogHome(t, config))
 	t.Setenv("KATA_SERVER", "")
 	writePin(t, pin)

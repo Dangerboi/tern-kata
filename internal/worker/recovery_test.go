@@ -3,8 +3,10 @@ package worker_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -548,9 +550,9 @@ func TestAResumeRefusedOverTheHeldOutputCountsTheHeldTokensOnce(t *testing.T) {
 	}
 }
 
-// A held run of a forbid job whose journal is damaged while the worker runs is quarantined; abandoning it opens the
-// job's gate at once, as a restarted worker would.
-func TestAQuarantinedAndAbandonedRunOpensTheJobsGateWithoutARestart(t *testing.T) {
+// A held run of a forbid job whose journal is damaged while the worker runs is quarantined: the job's gate stays
+// closed, also after a restart, until the run is abandoned, and opens then at once since its agent is gone.
+func TestAQuarantinedRunClosesItsJobsGateUntilItIsAbandoned(t *testing.T) {
 	h := newHarness(t, "--stub-hang-first")
 	h.capacity("2")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo", Overlap: "forbid"})
@@ -565,6 +567,21 @@ func TestAQuarantinedAndAbandonedRunOpensTheJobsGateWithoutARestart(t *testing.T
 		_ = os.WriteFile(filepath.Join(h.dirs.Runs(), uid, "run.json"), []byte("{damaged"), 0o600)
 		return len(r.w.Status().Quarantined) == 1
 	})
+	refused := func(when string) {
+		t.Helper()
+		if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); resp.OK || !strings.Contains(resp.Error, "tern-kata worker abandon "+uid) {
+			t.Fatalf("%s, a run of the job: ok %v, %q; want a refusal that names the abandon", when, resp.OK, resp.Error)
+		}
+	}
+	h.eventually("the slot to be free", func() bool { return h.status(r).InUse == 0 })
+	refused("before the abandon")
+	if s := r.w.Status().String(); !strings.Contains(s, "does not run again until you abandon this run: tern-kata worker abandon "+uid) {
+		t.Fatalf("status:\n%s", s)
+	}
+	r.stop()
+	r = h.start(worker.Hooks{})
+	h.admitting(r)
+	refused("after a restart")
 	if resp := h.ask(worker.Request{Op: "abandon", Run: uid, Actor: "ann"}); !resp.OK {
 		t.Fatalf("abandon: %q", resp.Error)
 	}
@@ -607,5 +624,159 @@ func TestAResumeRefusedOverLaterHeldFileKeepsTheHeldRunsOutputTail(t *testing.T)
 	after, err := restarted.w.RunDetail(uid)
 	if err != nil || after.OutputTail != before.OutputTail {
 		t.Fatalf("held run's output tail after the refused resume: %q (was %q), %v", after.OutputTail, before.OutputTail, err)
+	}
+}
+
+// failLeaseReads answers every read of the Project's lease with 503 until heal, and counts them.
+func (h *harness) failLeaseReads() (reads *atomic.Int64, heal func()) {
+	reads = new(atomic.Int64)
+	path := "/api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10)
+	return reads, h.kata.Intercept(func(r *http.Request) bool { return r.Method == http.MethodGet && r.URL.Path == path }, func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+		reads.Add(1)
+		http.Error(w, `{"error":{"message":"busy"}}`, http.StatusServiceUnavailable)
+	})
+}
+
+// Until the lease is settled nothing an earlier worker left starts anything, whoever holds the Project by now; a report that is
+// due still goes out.
+func TestARunLeftBehindWaitsForTheLeaseButItsReportDoesNot(t *testing.T) {
+	for _, point := range []string{"admitted", "finished"} {
+		t.Run(point, func(t *testing.T) {
+			h := newHarness(t)
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+			uid, _ := h.killedAt(point, job)
+			reads, heal := h.failLeaseReads()
+			h.start(worker.Hooks{})
+			if point == "finished" {
+				if run := h.settled(uid); run.Status != "succeeded" {
+					t.Fatalf("the finished run is %q: %q", run.Status, run.Summary)
+				}
+				return
+			}
+			// Each failed read is followed by a pass over the runs, so the third has seen two.
+			h.eventually("three reads of the lease", func() bool { return reads.Load() >= 3 })
+			if j, err := worker.NewStore(h.dirs, worker.Hooks{}).Load(uid); err != nil || j.Phase != worker.PhaseAdmitted {
+				t.Fatalf("the run went on to %+v (%v) before the lease was read", j, err)
+			}
+			heal()
+			if run := h.settled(uid); run.Status != "succeeded" || len(h.launches()) != 1 {
+				t.Fatalf("after the lease was read: %q: %q, %d launches", run.Status, run.Summary, len(h.launches()))
+			}
+		})
+	}
+}
+
+// An admitted run belongs to the executor that admitted it, also when another worker has taken the Project since (ADR-0003).
+func TestAnAdmittedRunGoesOnWhenAnotherWorkerTookTheProject(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("admitted", job)
+	h.foreignLease("desktop", h.clock.Now(), 9)
+	h.start(worker.Hooks{})
+	if run := h.settled(uid); run.Status != "succeeded" || len(h.launches()) != 1 {
+		t.Fatalf("%q: %q, %d launches", run.Status, run.Summary, len(h.launches()))
+	}
+}
+
+func TestAnIdleStopDoesNotWaitForARunThatWaitsForTheLease(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("admitted", job)
+	_, heal := h.failLeaseReads()
+	restarted := h.start(worker.Hooks{})
+	if resp := h.ask(worker.Request{Op: "stop"}); !resp.OK {
+		t.Fatalf("stop: %q", resp.Error)
+	}
+	h.eventually("the worker to exit", func() bool {
+		select {
+		case <-restarted.ended:
+			return true
+		default:
+			return false
+		}
+	})
+	heal()
+	h.start(worker.Hooks{})
+	if run := h.settled(uid); run.Status != "succeeded" || len(h.launches()) != 1 {
+		t.Fatalf("after the next start: %q: %q, %d launches", run.Status, run.Summary, len(h.launches()))
+	}
+}
+
+// Recovery decides to hold from a journal without the cancel, which is accepted while it asks for the process group.
+func TestACancelAcceptedWhileRecoveryDecidesIsNotOverwrittenByTheHold(t *testing.T) {
+	h := newHarness(t, "--stub-hang")
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("session", job)
+
+	started := make(chan *worker.Worker, 1)
+	var once sync.Once
+	var abandoned error
+	restarted := h.start(worker.Hooks{GroupProof: func(*worker.LaunchRecord) (worker.GroupProof, bool) {
+		once.Do(func() {
+			w := <-started
+			for range 200 { // refused until the route is confirmed
+				if _, abandoned = w.Abandon(context.Background(), uid, "ann"); abandoned == nil {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+		return worker.GroupProof{State: worker.GroupGone}, true
+	}})
+	started <- restarted.w
+	run := h.settled(uid)
+	if abandoned != nil {
+		t.Fatalf("the cancel was not accepted: %v", abandoned)
+	}
+	if run.Status != "cancelled" || !strings.Contains(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
+	}
+}
+
+// A save that keeps failing (a full disk) is tried again as time passes, never without a pause.
+func TestASaveThatFailsIsTriedAgainAsTimePasses(t *testing.T) {
+	for _, c := range []struct{ killed, fails, status, summary string }{
+		{"session", "held", "unknown", "reason: interrupted\n"},
+		{"finished", "intents-planned", "succeeded", "done"},
+	} {
+		t.Run(c.fails, func(t *testing.T) {
+			var args []string
+			if c.killed == "session" {
+				args = []string{"--stub-hang"}
+			}
+			h := newHarness(t, args...)
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+			uid, _ := h.killedAt(c.killed, job)
+
+			var tries atomic.Int64
+			var full atomic.Bool
+			full.Store(true)
+			h.start(worker.Hooks{FailSave: func(point string) error {
+				if point == c.fails && full.Load() {
+					tries.Add(1)
+					return errors.New("no space left on device")
+				}
+				return nil
+			}})
+			h.eventually("a third try", func() bool { return tries.Load() >= 3 })
+			// The clock stands still from here, while events of the Project's Issues go on waking its loop.
+			time.Sleep(200 * time.Millisecond)
+			before, since := tries.Load(), h.clock.Now()
+			for i := range 10 {
+				h.kata.Issue(t, h.proj, "wake "+strconv.Itoa(i))
+				time.Sleep(50 * time.Millisecond)
+			}
+			if n := tries.Load(); n != before || n > 5 {
+				t.Fatalf("%d tries, then %d with no time passing", before, n)
+			}
+			h.eventually("another try", func() bool { return tries.Load() > before })
+			if waited := h.clock.Now().Sub(since); waited > time.Minute {
+				t.Errorf("tried again after %s, want at most a minute", waited)
+			}
+			full.Store(false)
+			if run := h.settled(uid); string(run.Status) != c.status || !strings.HasPrefix(run.Summary, c.summary) {
+				t.Fatalf("the run is %q: %q; want %s %q once the save works", run.Status, run.Summary, c.status, c.summary)
+			}
+		})
 	}
 }

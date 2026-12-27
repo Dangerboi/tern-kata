@@ -31,16 +31,22 @@ func TestTCyclesTheRunsStatusFilterAndReadsAgainWithIt(t *testing.T) {
 	}
 }
 
-func TestTheStatusFilterKeepsOnlyMatchingRunsOfADaemonThatIgnoresIt(t *testing.T) {
-	s := runsPane(t, 160, runOf("R1", cronjob.RunSucceeded), runOf("R2", cronjob.RunFailed))
-	s = step(t, s, key("t")).State // running
-	out := step(t, s, key("t"))    // failed
-	s = answerRuns(t, out, "", runOf("R1", cronjob.RunSucceeded), runOf("R2", cronjob.RunFailed))
-	rows := s.Model.RunRows(now)
-	if len(rows) != 1 || rows[0].Run.UID != "R2" {
-		t.Fatalf("rows %+v, want only the failed run R2", rows)
+// Kata holds a gate-closed run as succeeded, so its succeeded page carries one; it shows as skipped and the filter drops it.
+func TestTheSucceededFilterDropsAGateClosedRun(t *testing.T) {
+	s := runsPane(t, 160)
+	out := step(t, s, key("t"))
+	for range 3 {
+		s = answerRuns(t, out, "")
+		out = step(t, s, key("t"))
 	}
-	if text := pageText(t, s); !strings.Contains(text, "status failed") {
+	closed := runOf("G1", cronjob.RunSucceeded)
+	closed.Summary = "reason: gate_closed\nno commits"
+	s = answerRuns(t, out, "", closed, runOf("P1", cronjob.RunSucceeded))
+	rows := s.Model.RunRows(now)
+	if len(rows) != 1 || rows[0].Run.UID != "P1" {
+		t.Fatalf("rows %+v, want only the succeeded run P1", rows)
+	}
+	if text := pageText(t, s); !strings.Contains(text, "status succeeded") {
 		t.Errorf("heading %q does not name the status filter", text)
 	}
 }
@@ -68,7 +74,7 @@ func TestARunKataMarksStaleShowsABadgeAndTheInspectorSaysSince(t *testing.T) {
 	}
 }
 
-func TestTheRunsHeadingWordsKatasStatsAndAsksOnlyOfADaemonThatHasThem(t *testing.T) {
+func TestTheRunsHeadingWordsKatasStatsAndAsksForThem(t *testing.T) {
 	s := projectPane(t, 160, boardCard("parent-a"))
 	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.25.0"}
 	out := step(t, s, key("3"))
@@ -90,13 +96,6 @@ func TestTheRunsHeadingWordsKatasStatsAndAsksOnlyOfADaemonThatHasThem(t *testing
 	stale := step(t, out.State, model.RunStatsLoaded{Request: ask.Request - 1, ConsecutiveFailures: 5}).State
 	if stale.Model.Runs.Stats != nil {
 		t.Error("an answer to an older stats read was applied")
-	}
-
-	s.Model.Daemon = model.Daemon{Kind: model.DaemonLocal, Version: "v0.24.0"}
-	for _, cmd := range step(t, s, key("3")).Cmds {
-		if _, ok := cmd.(model.LoadRunStats); ok {
-			t.Error("a v0.24 daemon was asked for run statistics")
-		}
 	}
 }
 

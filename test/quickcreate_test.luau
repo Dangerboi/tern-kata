@@ -3,6 +3,7 @@
 -- Tests of the quick-create modal's rules on plain data, outside Tern: `luau test/quickcreate_test.luau`.
 
 local quickcreate = require("../quickcreate")
+local focusproject = require("../focusproject")
 local harness = require("./harness")
 
 local test = harness.test
@@ -92,6 +93,92 @@ test("every folder without a Project says so and offers the kata Pane", function
     end
     eq(quickcreate.of({ kind = "unbound" }).message, "This folder has no kata Project.")
     eq(quickcreate.of({ kind = "error", err = "boom" }).message, "Cannot read this folder's Binding: boom")
+end)
+
+test("a surface's selection starts the Body as a Markdown quote", function()
+    eq(quickcreate.selectionBody({ kind = "agent", text = "one\n\ntwo\n", source = {} }), "> one\n> \n> two")
+end)
+
+test("a terminal's selection starts the Body as a fenced block, its first line's indentation kept", function()
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "\n  \n  error: x\r\nat y  \n\n" }), "```\n  error: x\nat y\n```")
+end)
+
+test("the fence is longer than any run of backticks in the text", function()
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "a ``` b ```` c" }), "`````\na ``` b ```` c\n`````")
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "a `b` c" }), "```\na `b` c\n```")
+end)
+
+test("nothing selected, or only blanks, starts no Body", function()
+    eq(quickcreate.selectionBody(nil), nil)
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "" }), nil)
+    eq(quickcreate.selectionBody({ kind = "terminal", text = " \n\t " }), nil)
+end)
+
+test("a selection over Tern's limit keeps its text and says it was cut", function()
+    eq(quickcreate.selectionBody({ kind = "terminal", text = "abc", chars_clipped = true }), "```\nabc\n```\n\n(The selection was cut here.)")
+    eq(quickcreate.selectionBody({ kind = "agent", text = "abc", source = {}, chars_clipped = true }), "> abc\n\n(The selection was cut here.)")
+end)
+
+test("only the focused pane is asked for its selection, and a failure there is no selection", function()
+    local asked: { number } = {}
+    local body = quickcreate.focusedBody(7, function(pane: number): quickcreate.Selection?
+        table.insert(asked, pane)
+        return nil
+    end)
+    eq(body, nil); eq(#asked, 1); eq(asked[1], 7)
+    eq(quickcreate.focusedBody(nil, function(): quickcreate.Selection? error("asked without a pane") end), nil)
+    eq(quickcreate.focusedBody(7, function(): quickcreate.Selection? error("the pane is closing") end), nil)
+    eq(quickcreate.focusedBody(7, function(): quickcreate.Selection? return { kind = "agent", text = "x" } end), "```\nx\n```")
+end)
+
+test("picked diff lines are path and lines as inline code, and old-side lines are called removed", function()
+    eq(quickcreate.linesBody({ path = "a/b.go", side = "new", from = 12, to = 20 }), "`a/b.go:12-20`")
+    eq(quickcreate.linesBody({ path = "a/b.go", side = "new", from = 12, to = 12 }), "`a/b.go:12`")
+    eq(quickcreate.linesBody({ path = "a/b.go", side = "old", from = 3, to = 5 }), "`a/b.go:3-5` (removed lines)")
+    eq(quickcreate.linesBody({ path = "a/b.go", side = "old", from = 3, to = 3 }), "`a/b.go:3` (removed line)")
+    eq(quickcreate.linesBody({ path = "a`b", side = "new", from = 1, to = 1 }), "`` a`b:1 ``")
+end)
+
+test("a folder with no Project keeps no text", function()
+    eq(quickcreate.of({ kind = "unbound" }, "text").body, nil)
+    eq(quickcreate.of({ kind = "project", project = "work" }, "text").body, "text")
+end)
+
+-- A snapshot that has read `folders`, each with its Project ("" for none).
+local function read(folders: { [string]: string }): any
+    local bound: { [string]: any } = {}
+    local ready: { [string]: any } = {}
+    for folder, project in folders do
+        bound[folder] = { project = if project ~= "" then project else nil }
+        ready[project] = { total = 0, issues = {}, onDaemon = true }
+    end
+    return { bindings = { status = "ok", folders = bound }, ready = ready }
+end
+
+test("diff lines go to the Project of their repository's top folder", function()
+    local state = read({ ["/r"] = "root", ["/r/sub"] = "sub", ["/r2"] = "other" })
+    eq(focusproject.ofRepo(state, "/r").project, "root")
+    eq(focusproject.ofRepo(state, "/r/").project, "root")
+end)
+
+test("Windows separators compare as the same folders", function()
+    eq(focusproject.ofRepo(read({ ["C:\\r\\sub"] = "sub", ["C:\\r"] = "root" }), "C:/r").project, "root")
+end)
+
+test("text of a block that is no terminal is quoted, with or without a source", function()
+    eq(quickcreate.selectionBody({ kind = "git", text = "one\ntwo" }), "> one\n> two")
+end)
+
+test("with the repository not read, the modal says to open a terminal in its top folder", function()
+    local focus = focusproject.ofRepo(read({}), "/r")
+    eq(focus.kind, "unopened")
+    eq(quickcreate.of(focus).message, "This repository's Project has not been read. Open a terminal in its top folder and try again after about ten seconds.")
+    -- A terminal in a subfolder tells the host nothing of the repository's own Binding.
+    eq(focusproject.ofRepo(read({ ["/r/sub"] = "sub" }), "/r").kind, "unopened")
+end)
+
+test("before the host's first answer, diff lines are still reading as any folder is", function()
+    eq(focusproject.ofRepo({} :: any, "/r").kind, "reading")
 end)
 
 harness.finish()

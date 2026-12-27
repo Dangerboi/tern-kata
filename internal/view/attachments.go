@@ -2,7 +2,7 @@ package view
 
 import (
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // attachmentSpans is an Attachments tab row: the file's name as a link, then its kind word and its size, each after a muted

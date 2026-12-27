@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // The roles that tell the style sheet which optional columns of an Issue list row are not drawn, so their boxes take no room, and
@@ -169,7 +169,8 @@ func (c listColumns) role() string {
 
 type rowParts struct {
 	id, prio, status ui.Span
-	// flags follow the title: the agentFlags Agent badge spans (the badge, then "message unread" when one waits), then the Work attention word.
+	// flags follow the title: the agentFlags Agent badge spans (the badge, then "message unread" when one waits), then the Work
+	// attention word or, on a closed Issue, "PR open".
 	flags      []ui.Span
 	agentFlags int
 	title      string

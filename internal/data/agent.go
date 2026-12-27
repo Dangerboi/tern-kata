@@ -18,7 +18,6 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 )
 
@@ -95,6 +94,64 @@ func MoveRightOfArgs(block, target string) []string {
 }
 
 func MoveNewTabArgs(block string) []string { return []string{"move", block, "new-tab", "--json"} }
+
+// UnparkArgs brings a parked block back into a new last tab of the session that parked it; with focus the window shows it there,
+// without it the window goes on showing what it showed.
+func UnparkArgs(block string, focus bool) []string {
+	if focus {
+		return []string{"unpark", block}
+	}
+	return []string{"unpark", block, "--no-focus"}
+}
+
+// unparkError is a refused unpark that the window's plugin did not do either (askWindowToUnpark).
+func unparkError(err error) error {
+	return fmt.Errorf("the agent is parked and could not be brought back (take it from the parked panes of its Tern window; if that window is on another machine, tern-kata may need an update there): %w", err)
+}
+
+const (
+	// unparkAskFolder is the folder in tern-kata's state folder of the files askWindowToUnpark opens. promptfile.luau has its name too.
+	unparkAskFolder = "unpark-agent"
+	unparkAskText   = "The kata Pane asked this Tern window to bring back a parked agent, but tern-kata could not do that here.\n" +
+		"Take the agent from this window's parked panes yourself. If tern-kata on this machine is older than the Pane's, update it.\n" +
+		"You can close this file.\n"
+	// windowActLimit bounds the wait for a remote window's layout to reach the session host after it has answered the open.
+	windowActLimit    = 2 * time.Second
+	windowActInterval = 100 * time.Millisecond
+)
+
+// unparkAskFile is the file that asks for the agent of promptFile, in a folder beside the prompt files' own.
+func unparkAskFile(promptFile string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(promptFile)), unparkAskFolder, filepath.Base(promptFile))
+}
+
+// askWindowToUnpark has the plugin of the window that shows the block bring it back. Tern hands `tern unpark` to windows on this
+// machine alone, but `tern open` to one attached from another machine as well, where window.luau's `tern.route.open` claims the file.
+// The file is named like the agent's prompt file, which tells the agent apart in a window that numbers panes in its own way. A
+// window that does not claim it shows the file, whose text says what to do: the file goes with the prompt file (removePrompt). False
+// when the agent has no prompt file to name. An answered open does not say that the window did it: the caller's own act does.
+func (g *Gateway) askWindowToUnpark(ctx context.Context, block string, window []string) (asked bool, err error) {
+	file, err := g.agentsFile()
+	if err != nil {
+		return false, err
+	}
+	list, err := ReadAgents(file)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(list, func(e model.AgentEntry) bool { return e.Block == block && e.PromptFile != "" })
+	if i < 0 {
+		return false, nil
+	}
+	ask := unparkAskFile(list[i].PromptFile)
+	if err := os.MkdirAll(filepath.Dir(ask), 0o700); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(ask, []byte(unparkAskText), 0o600); err != nil {
+		return false, err
+	}
+	return true, g.ternOpen(ctx, append([]string{"--preview", ask}, window...)...)
+}
 
 func CloseBlockArgs(block string) []string { return []string{"close", block, "--json"} }
 
@@ -388,6 +445,13 @@ func (g *Gateway) syncAgentRecordsAtStart(ctx context.Context, workspace, paneBl
 	if err != nil {
 		return nil, ""
 	}
+	// What is held stays held: kata would refuse each write of a read-only connection.
+	// A daemon whose uid could not be read is not asked again: a second dial would wait out another deadline.
+	if uid != "" {
+		if readOnly, err := g.readOnlyConnection(ctx, workspace); err == nil && readOnly {
+			return nil, ""
+		}
+	}
 	// What is held for this daemon runs first, so the sync finds the records the removals leave.
 	exited, pendingErr := g.runPending(ctx, workspace, uid, paneBlock)
 	syncErr := g.syncAgentRecords(ctx, workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, uid, nil)
@@ -453,6 +517,7 @@ func removePrompt(path string) {
 		_ = os.Remove(path + s.Suffix)
 	}
 	_ = os.Remove(path + AgentSessionSuffix)
+	_ = os.Remove(unparkAskFile(path))
 }
 
 // checkoutRefusal is the error of a start the Issue's checkout refused (a worktree.CheckoutError): the checkout cannot host a worktree,
@@ -461,14 +526,6 @@ func removePrompt(path string) {
 type checkoutRefusal struct{ error }
 
 func (e checkoutRefusal) Unwrap() error { return e.error }
-
-// promptContract is the wording of the contract the daemon of workspace calls for.
-func (g *Gateway) promptContract(ctx context.Context, workspace string) PromptContract {
-	if g.daemonAtLeast(ctx, workspace, worker.AgentGuideFloor) {
-		return GuideContract
-	}
-	return EarlierContract
-}
 
 func teamRole(cmd model.StartAgent) model.TeamRole {
 	role := cmd.Role
@@ -498,6 +555,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	if err := g.checkConnection(ctx); err != nil {
 		return failed(err)
+	}
+	// An agent could neither claim nor comment, so none starts on a read-only connection. A read that fails refuses nothing: kata
+	// answers the writes itself.
+	if readOnly, err := g.readOnlyConnection(ctx, cmd.Workspace); err == nil && readOnly {
+		return failed(model.ErrReadOnly)
 	}
 	if route, err = route.Preflight(ctx, dir); err != nil {
 		return failed(err)
@@ -603,7 +665,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
-	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt, g.promptContract(ctx, cmd.Workspace)))
+	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt))
 	if err != nil {
 		return abortWorktree(err)
 	}
@@ -820,7 +882,7 @@ func (g *Gateway) retireAgents(ctx context.Context, gone []model.AgentEntry, loc
 // startBackground starts the agent in the hidden session: a new tab when `tern ls --json` lists the session, a new session when
 // not, and a new tab after all when a failed new session leaves `tern ls --json` listing it (another Pane made it in between).
 func (g *Gateway) startBackground(ctx context.Context, dir string, line []string) ([]byte, error) {
-	listing, err := g.ternWindowLs(ctx, "")
+	listing, err := g.ternWindowLs(ctx)
 	if err != nil {
 		return nil, notLaunchedError{err}
 	}
@@ -834,7 +896,7 @@ func (g *Gateway) startBackground(ctx context.Context, dir string, line []string
 	if err == nil {
 		return out, nil
 	}
-	if again, lsErr := g.ternWindowLs(ctx, ""); lsErr == nil {
+	if again, lsErr := g.ternWindowLs(ctx); lsErr == nil {
 		if exists, _ := hiddenSession(again); exists {
 			return launch(true)
 		}
@@ -842,13 +904,10 @@ func (g *Gateway) startBackground(ctx context.Context, dir string, line []string
 	return out, err
 }
 
-// explainPlacement adds to a failed placement that the agent is in another Tern window, when it is: `tern move` places a block
-// beside another of its own window only, so the Pane cannot do it from here, and Tern's words alone say no block is called so.
-func (g *Gateway) explainPlacement(ctx context.Context, block string, err error) error {
-	if g.inOtherWindow(ctx, block) {
-		return fmt.Errorf("the agent is in another Tern window, so it cannot be placed from this one (focus it there, or use Move pane to window): %w", err)
-	}
-	return err
+// inOtherWindowError adds to a failed placement that the agent is in another Tern window: `tern move` places a block beside
+// another of its own window only, so the Pane cannot do it from here, and Tern's words alone say no block is called so.
+func inOtherWindowError(err error) error {
+	return fmt.Errorf("the agent is in another Tern window, so it cannot be placed from this one (focus it there, or use Move pane to window): %w", err)
 }
 
 // The open flag is read from agents.json as it stands now.
@@ -871,9 +930,87 @@ func (g *Gateway) setAgentOpenFlag(cmd model.SetAgentOpen) model.AgentOpenSet {
 	return out
 }
 
+// errStaysParked is showOrPlace's answer for a parked block it was not to take out.
+var errStaysParked = errors.New("the agent stays parked")
+
+// showOrPlace runs act, which is a focus of block or a move of it right of another. Tern does neither to a parked block, and looks
+// for a block in the Pane's window only. The person may park the block or bring it back at any moment, so nothing listed earlier
+// decides what follows a refusal: the windows are asked where the block is then. A parked block is unparked only with takeOut; a
+// focus reaches another window, a move does not. parkedBy names the session that had parked a block `tern unpark` took out, which is
+// where the block sits since; a block the window's plugin took out sits in a tab in view.
+func (g *Gateway) showOrPlace(ctx context.Context, block string, act []string, takeOut bool) (parkedBy string, err error) {
+	run := func(args []string) error {
+		_, err := g.ternOutput(ctx, ternTimeout, args)
+		return err
+	}
+	if err = run(act); err == nil {
+		return "", nil
+	}
+	held, ok := g.windowOf(ctx, block)
+	if !ok {
+		return "", err
+	}
+	parked := slices.Contains(held.parked, block)
+	if parked && !takeOut {
+		return "", errStaysParked
+	}
+	focus := act[0] == "focus"
+	var window []string
+	if !held.own {
+		if !focus {
+			return "", inOtherWindowError(err)
+		}
+		window = []string{"--window", held.window}
+		act = append(act, window...)
+	}
+	if !parked {
+		return "", run(act)
+	}
+	if unparkErr := run(append(UnparkArgs(block, focus), window...)); unparkErr != nil {
+		// Tern also refuses to unpark a block the person has brought back since the listing.
+		if run(act) == nil {
+			return "", nil
+		}
+		asked, askErr := g.askWindowToUnpark(ctx, block, window)
+		unparkErr = errors.Join(unparkErr, askErr)
+		if !asked {
+			return "", unparkError(unparkErr)
+		}
+		deadline := time.Now()
+		if askErr == nil {
+			deadline = deadline.Add(windowActLimit)
+		}
+		// Also after a failed open, once: the window may have done it and its answer got lost.
+		for {
+			if err = run(act); err == nil {
+				return "", nil
+			}
+			if ctx.Err() != nil || !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(windowActInterval)
+		}
+		// Back in a tab, the agent is where the window put it, and what failed is the act.
+		if held, ok := g.windowOf(ctx, block); ok && !slices.Contains(held.parked, block) {
+			return "", err
+		}
+		return "", unparkError(unparkErr)
+	}
+	for _, s := range held.sessions {
+		if slices.Contains(s.parked, block) {
+			parkedBy = s.name
+		}
+	}
+	// An unpark that does not pass --no-focus has shown the block already.
+	if focus {
+		return parkedBy, nil
+	}
+	return parkedBy, run(act)
+}
+
 func (g *Gateway) openAgent(ctx context.Context, cmd model.OpenAgent) model.AgentPlaced {
-	if _, err := g.ternOutput(ctx, ternTimeout, MoveRightOfArgs(cmd.Block, cmd.PaneBlock)); err != nil {
-		return model.AgentPlaced{Block: cmd.Block, Err: g.explainPlacement(ctx, cmd.Block, err)}
+	if _, err := g.showOrPlace(ctx, cmd.Block, MoveRightOfArgs(cmd.Block, cmd.PaneBlock), true); err != nil {
+		return model.AgentPlaced{Block: cmd.Block, Err: err}
 	}
 	if err := g.setAgentOpenFlag(model.SetAgentOpen{Block: cmd.Block, Open: true}).Err; err != nil {
 		return model.AgentPlaced{Block: cmd.Block, Err: fmt.Errorf("the agent moved but agents.json could not be written: %w", err)}
@@ -883,12 +1020,18 @@ func (g *Gateway) openAgent(ctx context.Context, cmd model.OpenAgent) model.Agen
 
 // sendAgentBack moves an agent in view (or an open background agent) into a tab of the hidden session and clears its open flag and marks it a background agent. It goes right of a block
 // the session still holds and then into a tab of its own; with none left it goes beside a shell opened for the purpose, which is
-// closed again. The tab is named last, for Tern drops a tab's name when its block moves.
+// closed again. The tab is named last, for Tern drops a tab's name when its block moves. A parked agent is taken out only when the
+// person asked for the move: one that goes back by itself stays where the person parked it, in any window, which is no failure and
+// makes no shell.
 func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) model.AgentPlaced {
 	failed := func(err error) model.AgentPlaced { return model.AgentPlaced{Block: cmd.Block, Back: true, Err: err} }
-	listing, err := g.ternWindowLs(ctx, "")
+	stays := model.AgentPlaced{Block: cmd.Block, Back: true}
+	listing, err := g.ternWindowLs(ctx)
 	if err != nil {
 		return failed(err)
+	}
+	if !cmd.Asked && slices.Contains(listing.parked, cmd.Block) {
+		return stays
 	}
 	exists, blocks := hiddenSession(listing)
 	blocks = slices.DeleteFunc(blocks, func(b string) bool { return b == cmd.Block })
@@ -905,14 +1048,33 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 		}
 		return placed
 	}
+	// unmoved answers for a move that did not happen. A block unparked into the hidden session, which had parked it, sits there all
+	// the same.
+	unmoved := func(parkedBy string, err error) model.AgentPlaced {
+		switch {
+		case errors.Is(err, errStaysParked):
+			return stays
+		case parkedBy == model.AgentSession:
+			return hidden(err)
+		}
+		return failed(err)
+	}
 	if len(blocks) > 0 {
-		if err := step(MoveRightOfArgs(cmd.Block, blocks[0])); err != nil {
-			return failed(g.explainPlacement(ctx, cmd.Block, err))
+		if parkedBy, err := g.showOrPlace(ctx, cmd.Block, MoveRightOfArgs(cmd.Block, blocks[0]), cmd.Asked); err != nil {
+			return unmoved(parkedBy, err)
 		}
 		if err := step(MoveNewTabArgs(cmd.Block)); err != nil {
 			return hidden(err)
 		}
 	} else {
+		// An agent the Pane's window does not list may be parked in another one, so the others are asked before anything is made
+		// for it. When they cannot be listed it stays as well: no move reaches a block outside the Pane's window.
+		if !cmd.Asked && !listing.holds(cmd.Block) {
+			others, err := g.otherWindowListings(ctx)
+			if err != nil || slices.ContainsFunc(others, func(l windowListing) bool { return slices.Contains(l.parked, cmd.Block) }) {
+				return stays
+			}
+		}
 		// A shell (no command) holds the place of an agent that goes back to a session with no block left.
 		out, err := g.ternOutput(ctx, ternTimeout, agentNewArgs(exists, "--json"))
 		if err != nil {
@@ -922,9 +1084,9 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 		if err != nil {
 			return failed(err)
 		}
-		if err := step(MoveRightOfArgs(cmd.Block, shell)); err != nil {
+		if parkedBy, err := g.showOrPlace(ctx, cmd.Block, MoveRightOfArgs(cmd.Block, shell), cmd.Asked); err != nil {
 			_ = step(CloseBlockArgs(shell))
-			return failed(g.explainPlacement(ctx, cmd.Block, err))
+			return unmoved(parkedBy, err)
 		}
 		if err := step(CloseBlockArgs(shell)); err != nil {
 			return hidden(err)
@@ -1088,8 +1250,9 @@ func (g *Gateway) refreshAgents(ctx context.Context, cmd model.RefreshAgents) mo
 	return model.AgentsRefreshed{Seq: cmd.Seq, Agents: agents, Err: err}
 }
 
+// focusAgent shows the agent's block, taking it out if it is parked.
 func (g *Gateway) focusAgent(ctx context.Context, cmd model.FocusAgent) model.AgentFocused {
-	_, err := g.ternOnBlock(ctx, cmd.Block, []string{"focus", cmd.Block})
+	_, err := g.showOrPlace(ctx, cmd.Block, []string{"focus", cmd.Block}, true)
 	return model.AgentFocused{Err: err}
 }
 

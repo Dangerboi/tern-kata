@@ -29,6 +29,29 @@ func (w *Worker) sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// waitUnresolved waits before the Project is looked up in kata again; false means the worker ends. An idle stop does not wait
+// for the runs an earlier worker left in a Project kata cannot answer for: the next start finds them as they are.
+func (w *Worker) waitUnresolved(ctx context.Context, ps *projectState, wait time.Duration) bool {
+	again := w.clock.After(wait)
+	for {
+		if w.isStopping() {
+			journals, _, _ := w.store.Scan() // an unreadable journal delays the stop until the Project is looked up again
+			for _, j := range journals {
+				if j.ProjectName == ps.cfg.Name && j.Executor == w.opt.Config.Executor {
+					w.settleFlight(j.RunUID, false)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ps.kick: // a stop was asked
+		case <-again:
+			return true
+		}
+	}
+}
+
 // serveProject is one Project's loop: resolve it, take or renew its lease, follow its events, refresh its jobs and
 // recover its journals (ADR-0003, ADR-0004). It wakes at least every minute and recomputes what is due, so a sleeping
 // laptop or a changed clock is noticed.
@@ -45,6 +68,8 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 		// read up to maxDirtyWait, and back to the debounce once a read answers.
 		dirtyWait = jobRefreshDebounce
 		recovered bool
+		// leaseSettled is set once the lease was this worker's or seen to be another's, and stays set.
+		leaseSettled bool
 		// recoveredRuns outlives a pass that could not read every journal, so the next one only picks up what is left.
 		recoveredRuns = map[string]bool{}
 		started       bool
@@ -95,7 +120,7 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 					wait = jitter(2*time.Minute+30*time.Second, 5*time.Minute)
 				}
 				retry = min(retry*2, 5*time.Minute)
-				if !w.sleep(ctx, wait) {
+				if !w.waitUnresolved(ctx, ps, wait) {
 					return
 				}
 				continue
@@ -126,14 +151,15 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 				nextLease = now.Add(jitter(3*time.Minute, 5*time.Minute))
 				w.opt.Log("Project %s: %s", ps.cfg.Name, state.Why())
 			}
+			leaseSettled = leaseSettled || !state.Unknown
 			if !recovered && !state.Unknown {
-				recovered, tried = w.recoverProject(ctx, ps, recoveredRuns), true
+				recovered, tried = w.recoverProject(ps, recoveredRuns), true
 			}
 			starting()
 			held = false
 		}
 		if !recovered && !tried && w.leaseHeld(ps) { // a failed recovery is retried on every pass, not only at lease renewal
-			recovered = w.recoverProject(ctx, ps, recoveredRuns)
+			recovered = w.recoverProject(ps, recoveredRuns)
 		}
 		if ps.resolved {
 			nextRoute = failingOr(cmp.Or(nextRoute, now.Add(routeIdle)))
@@ -169,10 +195,12 @@ func (w *Worker) serveProject(ctx context.Context, ps *projectState) {
 				nextDefs = w.clock.Now().Add(w.refreshEvery(ps))
 			}
 		}
-		if ps.resolved && !w.halted.Load() {
-			w.retryPending(ps)
-		}
 		wake := minTime(now.Add(time.Minute), nextLease)
+		if ps.resolved && !w.halted.Load() {
+			if next := w.retryPending(ps, leaseSettled); !next.IsZero() {
+				wake = minTime(wake, next)
+			}
+		}
 		if !recovered && w.leaseHeld(ps) {
 			wake = minTime(wake, now.Add(10*time.Second))
 		}
@@ -427,7 +455,12 @@ func (w *Worker) bind(ps *projectState, j *Journal) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ps.pending = max(ps.pending-1, 0)
-	ps.setSlot(j, occupies)
+	if occupies {
+		ps.bindings++
+		ps.held[j.RunUID] = ps.bindings
+	} else {
+		delete(ps.held, j.RunUID)
+	}
 }
 
 func (w *Worker) unreserve(ps *projectState) {
@@ -437,20 +470,38 @@ func (w *Worker) unreserve(ps *projectState) {
 	w.finishDrain()
 }
 
-func (w *Worker) syncSlot(ps *projectState, j *Journal) {
-	occupies := w.life(j).occupiesSlot(j)
+// syncSlot takes or frees uid's slot as its journal says. The binding is noted before the journal is read: a resume that binds the
+// run while its process is looked for, which can take seconds, makes this answer an old one, and the resume's slot stays. A
+// journal that cannot be read leaves the slot as it is. A quarantined run keeps its slot while this worker drives it, and then
+// until its process is known to be gone (ADR-0007).
+func (w *Worker) syncSlot(ps *projectState, uid string) error {
+	w.mu.Lock()
+	seen, driven := ps.held[uid], w.flight[uid].driven
+	w.mu.Unlock()
+	j, err := w.store.Load(uid)
+	lost := errors.Is(err, ErrNoJournal) && w.store.IsQuarantined(uid)
+	var occupies bool
+	switch {
+	case lost && driven: // its process may start or end yet: the Project loop looks again after the drive
+		return err
+	case lost:
+		occupies = w.lostOccupies(uid)
+	case err != nil:
+		return err
+	default:
+		occupies = w.life(j).occupiesSlot(j)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ps.setSlot(j, occupies)
-}
-
-// setSlot is the slot map's only writer; the caller holds Worker.mu and passes lifecycle.occupiesSlot's answer.
-func (ps *projectState) setSlot(j *Journal, occupies bool) {
-	if occupies {
-		ps.held[j.RunUID] = j.JobUID
-	} else {
-		delete(ps.held, j.RunUID)
+	switch {
+	case ps.held[uid] != seen:
+	case !occupies:
+		delete(ps.held, uid)
+	case seen == 0:
+		ps.bindings++
+		ps.held[uid] = ps.bindings
 	}
+	return err
 }
 
 func (w *Worker) holdsSlotOf(ps *projectState, uid string) bool {
@@ -473,8 +524,8 @@ func (w *Worker) gateClosed(jobUID, projectUID string) (runUID string, err error
 // recoverProject continues the Project's journals after the lease decision (ADR-0006 "Recovery order"): rebuild the
 // slots first, then settle or continue each run. done holds the runs already continued, so a later pass after an
 // incomplete one never recovers a run twice. False means some journal could not be read and the caller tries again.
-func (w *Worker) recoverProject(ctx context.Context, ps *projectState, done map[string]bool) bool {
-	journals, quarantined, err := w.store.Scan()
+func (w *Worker) recoverProject(ps *projectState, done map[string]bool) bool {
+	journals, _, err := w.store.Scan()
 	if err != nil {
 		if msg := err.Error(); msg != ps.loggedScanErr { // a scan that keeps failing is said once
 			ps.loggedScanErr = msg
@@ -483,16 +534,18 @@ func (w *Worker) recoverProject(ctx context.Context, ps *projectState, done map[
 	} else {
 		ps.loggedScanErr = ""
 	}
-	for _, uid := range quarantined {
-		w.opt.Log("run %s: its journal could not be read and was moved to quarantine", uid)
-	}
 	w.store.SeedGates(journals)
 	var mine []*Journal
 	for _, j := range journals {
 		if j.ProjectUID == ps.project.UID && j.Executor == w.opt.Config.Executor && !done[j.RunUID] {
+			if !j.settled() || j.held() {
+				if serr := w.syncSlot(ps, j.RunUID); serr != nil {
+					err = errors.Join(err, fmt.Errorf("run %s: %w", j.RunUID, serr)) // its slot is not known: the next pass takes the run up
+					continue
+				}
+			}
 			mine = append(mine, j)
 			done[j.RunUID] = true
-			w.syncSlot(ps, j)
 		}
 	}
 	w.mu.Lock()
@@ -502,14 +555,10 @@ func (w *Worker) recoverProject(ctx context.Context, ps *projectState, done map[
 	}
 	w.mu.Unlock()
 	for _, j := range mine {
-		if j.settled() {
-			w.handedOn(j.RunUID)
-			continue
+		if !j.settled() {
+			w.spawn(ps, j.RunUID) // no second goroutine when a request or retryPending has the run already
 		}
-		w.runs.Go(func() {
-			defer w.handedOn(j.RunUID) // after recoverRun spawned it, so the run is always counted in one place
-			w.recoverRun(ctx, ps, j.RunUID)
-		})
+		w.handedOn(j.RunUID) // after the spawn, so the run is always counted in one place
 	}
 	return err == nil
 }

@@ -171,7 +171,7 @@ func TestBSendsTheSelectedAgentInViewToTheBackgroundAndMarksIt(t *testing.T) {
 	opened, _ := press(cardModel(first, second), "w", "down")
 	m, cmds := press(opened, "b")
 	back, ok := agentCmd[model.SendAgentBack](cmds)
-	if !ok || back != (model.SendAgentBack{Block: "2", IssueRef: "work#a"}) || m.TopCard() == model.CardAgent {
+	if !ok || back != (model.SendAgentBack{Block: "2", IssueRef: "work#a", Asked: true}) || m.TopCard() == model.CardAgent {
 		t.Fatalf("b: cmds %#v, card %v", cmds, m.TopCard())
 	}
 	m, _ = model.Update(m, model.AgentPlaced{Block: "2", Back: true, Moved: true})

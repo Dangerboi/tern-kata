@@ -621,6 +621,40 @@ test("a state keyed by a host id outranks an id-less push of a lower pane on the
     eq(f.live.worker.name, "fresh")
 end)
 
+test("a state with no host id never hides what a later push of its machine brought", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    c:focus("/a", 1, false, 10)
+    push(c, hostSnap(nil, "pulled"), "r1", 1, false, 10)
+    eq(f.live.worker.name, "pulled")
+    push(c, hostSnap(nil, "pushed"), "r3", 3, false, 10)
+    eq(f.live.worker.name, "pushed")
+    -- another machine's push changes nothing here
+    push(c, hostSnap(nil, "other"), "r7", 7, false, 30)
+    eq(f.live.worker.name, "pushed")
+    push(c, hostSnap("H", "identified"), "rh", 4, false, 10)
+    eq(f.live.worker.name, "identified")
+end)
+
+test("an id-less state newer than every push with an id from its machine is the one shown", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    c:define(followingWidget())
+    c:toggle("worker")
+    push(c, hostSnap("H", "old"), "rh", 1, false, 10)
+    push(c, hostSnap("H", "old"), "rh", 4, false, 10)
+    c:focus("/a", 1, false, 10)
+    push(c, hostSnap(nil, "new"), "rn", 1, false, 10)
+    eq(f.live.worker.name, "new")
+    -- a pane no push named takes it too
+    c:focus("/a", 2, false, 10)
+    eq(f.live.worker.name, "new")
+    eq(c:repeated("H", "rh", 4, false, 10), true)
+    eq(f.live.worker.name, "old")
+end)
+
 local function ids(...: number): mounts.HostIds
     local out: mounts.HostIds = {}
     for _, id in { ... } do out[id] = true end
@@ -914,6 +948,21 @@ test("a push with no id never replaces the state of a host with one", function()
     push(c, hostSnap(nil, "stray"), "rs", 2, true)
     c:focus("/c", 3, true)
     eq(f.live.worker.name, "alpha")
+end)
+
+test("the own host's state is this machine's while a pane of another host is focused", function()
+    local f = fake()
+    local c = mounts.new(f.api)
+    local own = hostSnap("A", "alpha")
+    own.agents = { ["block:7"] = "agent-prompts/prompt-a.md" }
+    local other = hostSnap("B", "bravo")
+    other.agents = { ["block:7"] = "agent-prompts/prompt-b.md" }
+    push(c, own, "ra", 1, true)
+    push(c, other, "rb", 2, false)
+    c:focus("/b", 2, false)
+    local focused = c:read()
+    eq(focused.host, "B")
+    eq(c:own().agents, own.agents)
 end)
 
 test("a pane that is gone is forgotten", function()

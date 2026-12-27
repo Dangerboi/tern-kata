@@ -414,7 +414,7 @@ func TestCronKeepsTheZoneItReadsAndAnIntervalHasNone(t *testing.T) {
 	}
 }
 
-// kata v0.24 refuses an expression with no occurrence, and words the syntax it never enables.
+// kata refuses an expression with no occurrence, and words the syntax it never enables.
 func TestCronRefusesWhatKataRefuses(t *testing.T) {
 	for _, tc := range []struct{ expression, timezone, want string }{
 		{"0 0 30 2 *", "", "cron expression never fires: its day of month does not occur in its months"},

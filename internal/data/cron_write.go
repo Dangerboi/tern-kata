@@ -278,7 +278,8 @@ func positiveOrNil(n int64) *int64 {
 }
 
 // RequestJobRun asks kata for a run of the job, which the worker holding the Project's lease starts. kata names a request it
-// cannot take (a job that is off, a Project whose cron is paused, too many waiting) in its refusal.
+// cannot take (a job that is off, a Project whose cron is paused, too many waiting) in its refusal. A federation spoke takes none:
+// errHubOwned.
 func (c *Client) RequestJobRun(ctx context.Context, cmd model.RequestJobRun) (model.JobRunAsked, error) {
 	id, err := client.NewCronUID()
 	if err != nil {
@@ -289,7 +290,7 @@ func (c *Client) RequestJobRun(ctx context.Context, cmd model.RequestJobRun) (mo
 		Body:       &g.RequestCronJobRunBody{Actor: &cmd.Actor, UID: id},
 	})
 	if err != nil {
-		return model.JobRunAsked{}, daemonError(err)
+		return model.JobRunAsked{}, cronRequestError(err)
 	}
 	return model.JobRunAsked{JobName: cmd.JobName}, nil
 }
@@ -304,17 +305,11 @@ func (c *Client) ReapRun(ctx context.Context, cmd model.ReapRun) (model.RunReape
 	if err != nil {
 		return model.RunReaped{}, reapError(err, cmd.RunUID)
 	}
-	wire := response.JSON200.Run
-	// kata has committed the reap: a failed read of the names must not read as a failed reap, so the run comes without them.
-	names, err := c.oneRunNames(ctx, cmd.ProjectID, wire)
-	if err != nil {
-		names = newRunNames()
-	}
-	run := names.translate(wire)
+	run := c.translateRuns(ctx, []g.CronRun{response.JSON200.Run})[0]
 	return model.RunReaped{Token: cmd.Token, Run: &run}, nil
 }
 
-// RequestRunCancel asks kata to cancel a running run, which the worker that holds it ends.
+// RequestRunCancel asks kata to cancel a running run, which the worker that holds it ends. A federation spoke takes none: errHubOwned.
 func (c *Client) RequestRunCancel(ctx context.Context, cmd model.RequestRunCancel) (model.RunCancelAsked, error) {
 	id, err := client.NewCronUID()
 	if err != nil {
@@ -325,9 +320,19 @@ func (c *Client) RequestRunCancel(ctx context.Context, cmd model.RequestRunCance
 		Body:       &g.RequestCronRunCancelBody{Actor: &cmd.Actor, UID: id},
 	})
 	if err != nil {
-		return model.RunCancelAsked{}, daemonError(err)
+		return model.RunCancelAsked{}, cronRequestError(err)
 	}
 	return model.RunCancelAsked{}, nil
+}
+
+// errHubOwned is a federation spoke's refusal of a run or cancel request: it leaves them to the Project's hub.
+var errHubOwned = errors.New("this kata daemon leaves run and cancel requests to the Project's hub")
+
+func cronRequestError(err error) error {
+	if daemonCode(err) == "federated_read_only" {
+		return errHubOwned
+	}
+	return daemonError(err)
 }
 
 // reapError words kata's refusals of a reap. The two that tell a person to force the reap say what the Pane can: it never forces.

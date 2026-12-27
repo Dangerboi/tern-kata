@@ -6,8 +6,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // choiceControlKey is the key of the control inside a choice field's FormField, so the control's node id is the field's id and

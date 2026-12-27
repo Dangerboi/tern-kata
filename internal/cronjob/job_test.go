@@ -197,7 +197,7 @@ func TestOtherAdapter(t *testing.T) {
 	}
 }
 
-// kata v0.24 runs a job whose zone is the machine's Local, so the worker schedules it; only the Job card refuses to save one.
+// kata runs a job whose zone is the machine's Local, so the worker schedules it; only the Job card refuses to save one.
 func TestAStoredJobInTheLocalZoneStillSchedules(t *testing.T) {
 	for _, trigger := range []cronjob.Trigger{
 		{Kind: cronjob.TriggerCron, Cron: "0 7 * * *", Timezone: "Local"},

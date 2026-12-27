@@ -189,6 +189,35 @@ func TestAnIdleStopAskedAtOnceWaitsForTheReportTheLastWorkerOwed(t *testing.T) {
 	h.exits(r)
 }
 
+// Nothing can go on in a Project kata does not answer for, so a stop leaves its runs to the next start. No time passes: the
+// Project would be looked up again only later.
+func TestAnIdleStopDoesNotWaitForARunInAProjectKataCannotResolve(t *testing.T) {
+	h := newHarness(t)
+	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
+	uid, _ := h.killedAt("admitted", job)
+	heal := h.kata.Intercept(func(q *http.Request) bool {
+		return q.Method == http.MethodGet && strings.HasSuffix(q.URL.Path, "/projects")
+	}, func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+		http.Error(w, `{"error":{"message":"busy"}}`, http.StatusServiceUnavailable)
+	})
+	r := h.start(worker.Hooks{})
+	h.eventually("the Project to be unresolved", func() bool { return strings.Contains(h.status(r).Why, "kata could not be asked") })
+	time.Sleep(100 * time.Millisecond) // the loop waits before it asks again
+	if resp := h.ask(worker.Request{Op: "stop"}); !resp.OK {
+		t.Fatalf("stop: %q", resp.Error)
+	}
+	select {
+	case <-r.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the idle stop waits for a run whose Project kata cannot resolve")
+	}
+	heal()
+	h.start(worker.Hooks{})
+	if run := h.settled(uid); run.Status != "succeeded" || len(h.launches()) != 1 {
+		t.Fatalf("after the next start: %q: %q, %d launches", run.Status, run.Summary, len(h.launches()))
+	}
+}
+
 func TestAnIdleStopWithNothingRunningExitsAtOnce(t *testing.T) {
 	h := newHarness(t)
 	r := h.start(worker.Hooks{})

@@ -11,7 +11,7 @@ func TestTopBarDaemonAndCounts(t *testing.T) {
 	project := model.Project{UID: "p", Name: "work"}
 	issues := []model.Issue{{UID: "a", Status: "open"}, {UID: "b", Status: "closed"}}
 	load := func(m model.Model, stats *model.ProjectStats) model.Model {
-		m, _ = loadFirst(m, model.ProjectLoaded{Project: project, Daemon: model.Daemon{Kind: model.DaemonRemote, Version: "v0.18.0"}}, model.SnapshotLoaded{Snapshot: model.Snapshot{
+		m, _ = loadFirst(m, model.ProjectLoaded{Project: project, Daemon: model.Daemon{Kind: model.DaemonRemote, Version: "v0.25.0"}}, model.SnapshotLoaded{Snapshot: model.Snapshot{
 			Catalog: []model.CatalogProject{{Project: project, Stats: stats}},
 			Issues:  issues,
 		}})
@@ -55,8 +55,8 @@ func TestCountsLineForAnUnboundProjectCollection(t *testing.T) {
 }
 
 func TestDaemonFactsAndWhereTheCountsShow(t *testing.T) {
-	m := model.Model{Daemon: model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "v0.23.0", Account: "alice"}}
-	want := []model.Fact{{Text: "home"}, {Text: "local"}, {Text: "kata", Version: "v0.23.0"}, {Text: "as alice"}}
+	m := model.Model{Daemon: model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "v0.25.0", Account: "alice"}}
+	want := []model.Fact{{Text: "home"}, {Text: "local"}, {Text: "kata", Version: "v0.25.0"}, {Text: "as alice"}}
 	if got := m.DaemonFacts(); !slices.Equal(got, want) {
 		t.Fatalf("facts %v, want %v", got, want)
 	}
@@ -84,11 +84,11 @@ func TestDaemonFactsAndWhereTheCountsShow(t *testing.T) {
 // A subscription that finds another daemon version than the connection held puts it in the top bar and the date gate at once, for
 // the subscription the Pane is on only.
 func TestADaemonVersionReadByTheStreamReplacesTheOneShown(t *testing.T) {
-	m := model.Model{LiveState: model.LiveState{StreamGeneration: 2}, Daemon: model.Daemon{Kind: model.DaemonLocal, Version: "v0.24.0"}}
-	if m, _ = model.Update(m, model.DaemonVersionRead{Generation: 1, Version: "v0.23.0"}); m.Daemon.Version != "v0.24.0" {
-		t.Errorf("version %q after a read for a replaced subscription, want v0.24.0", m.Daemon.Version)
+	m := model.Model{LiveState: model.LiveState{StreamGeneration: 2}, Daemon: model.Daemon{Kind: model.DaemonLocal, Version: "v0.26.0"}}
+	if m, _ = model.Update(m, model.DaemonVersionRead{Generation: 1, Version: "v0.25.0"}); m.Daemon.Version != "v0.26.0" {
+		t.Errorf("version %q after a read for a replaced subscription, want v0.26.0", m.Daemon.Version)
 	}
-	if m, _ = model.Update(m, model.DaemonVersionRead{Generation: 2, Version: "v0.23.0"}); m.Daemon.Version != "v0.23.0" {
-		t.Errorf("version %q after the current subscription's read, want v0.23.0", m.Daemon.Version)
+	if m, _ = model.Update(m, model.DaemonVersionRead{Generation: 2, Version: "v0.25.0"}); m.Daemon.Version != "v0.25.0" {
+		t.Errorf("version %q after the current subscription's read, want v0.25.0", m.Daemon.Version)
 	}
 }

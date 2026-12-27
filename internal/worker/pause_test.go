@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Dangerboi/tern-kata/internal/cronjob"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 	"github.com/Dangerboi/tern-kata/internal/worker/workertest"
 )
@@ -293,7 +295,7 @@ func TestASucceededRunRecordedWhileAJobIsPausedDoesNotLiftThePause(t *testing.T)
 	if p := restarted.w.Status().Paused; len(p) != 1 || p[0].JobUID != job.UID || p[0].Failed != 3 {
 		t.Fatalf("a succeeded run lifted the pause: %+v", p)
 	}
-	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); !strings.Contains(resp.Error, "paused after 3 failed runs in a row") {
+	if resp := h.ask(worker.Request{Op: "run", Job: job.UID}); !strings.Contains(resp.Error, "after 3 failed runs in a row") {
 		t.Fatalf("a run of the still paused job answered %+v", resp)
 	}
 	if resp := h.ask(worker.Request{Op: "resume-job", Job: job.UID}); !resp.OK {
@@ -427,25 +429,6 @@ func TestAPauseKataRefusedBecauseTheJobChangedIsWrittenAfterTheNextListing(t *te
 	}
 }
 
-func TestADaemonWithoutKatasJobPauseKeepsThePauseLocal(t *testing.T) {
-	h := newHarness(t, "--stub-exit", "3")
-	h.limitsOf("pause_after_failures = 1")
-	h.capabilitiesWithout("controls")
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flaky", Prompt: "Do it.", Checkout: "repo"})
-	r := h.start(worker.Hooks{})
-	h.admitting(r)
-	h.runOnce(r, job.UID)
-	if p := r.w.Status().Paused; len(p) != 1 || p[0].InKata {
-		t.Fatalf("paused %+v, want one local pause", p)
-	}
-	if !h.jobEnabled(job.UID) {
-		t.Fatalf("a daemon without the control had its job turned off")
-	}
-	if got := r.w.Status().String(); !strings.Contains(got, "paused after 1 failed run in a row; resume it with `tern-kata worker resume "+job.UID+"`") {
-		t.Fatalf("status:\n%s", got)
-	}
-}
-
 func TestAResumeOfAPauseWhoseAnswerWasLostStillTurnsTheJobBackOnInKata(t *testing.T) {
 	h := newHarness(t, "--stub-exit", "3")
 	h.limitsOf("pause_after_failures = 1")
@@ -466,6 +449,69 @@ func TestAResumeOfAPauseWhoseAnswerWasLostStillTurnsTheJobBackOnInKata(t *testin
 	}
 	if !h.jobEnabled(job.UID) {
 		t.Fatalf("the job is still off in kata after the resume")
+	}
+}
+
+// A failure file can hold a pause that kata never got: the worker made it while the daemon had no job pause.
+func TestAPauseOnlyTheWorkerHoldsIsWrittenToKata(t *testing.T) {
+	for name, tc := range map[string]struct {
+		firstWrite func(w http.ResponseWriter, r *http.Request, next http.Handler)
+		lift       func(t *testing.T, h *harness, r *running, job cronjob.Job)
+	}{
+		"a refused write is sent again, and turning the job on elsewhere lifts the pause": {
+			func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"status":409,"error":{"code":"cron_conflict","message":"the job changed"}}`))
+			},
+			func(t *testing.T, h *harness, r *running, job cronjob.Job) {
+				h.kata.ResumeJob(t, h.proj, job, false)
+				h.eventually("the pause to be lifted", func() bool { return len(r.w.Status().Paused) == 0 })
+			},
+		},
+		"a resume turns the job back on after a lost answer": {
+			func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				next.ServeHTTP(httptest.NewRecorder(), r)
+				w.WriteHeader(http.StatusBadGateway)
+			},
+			func(t *testing.T, h *harness, _ *running, job cronjob.Job) {
+				if resp := h.ask(worker.Request{Op: "resume-job", Job: job.UID}); !resp.OK {
+					t.Fatalf("resume answered %+v", resp)
+				}
+				if !h.jobEnabled(job.UID) {
+					t.Fatal("the job is still off in kata after the resume")
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "flaky", Prompt: "Do it.", Checkout: "repo"})
+			dir := filepath.Join(h.dirs.ProjectDir(h.proj.UID), "failures")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, job.UID+".json"), []byte(`{"version":1,"failed":3,"paused":true}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var writes atomic.Int32
+			h.kata.Intercept(func(r *http.Request) bool {
+				return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cron/jobs/"+job.UID+"/pause")
+			}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				if writes.Add(1) == 1 {
+					tc.firstWrite(w, r, next)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+			r := h.start(worker.Hooks{})
+			h.admitting(r)
+			h.eventually("the job to be off in kata", func() bool { return !h.jobEnabled(job.UID) })
+			if p := r.w.Status().Paused; len(p) != 1 || !p[0].InKata {
+				t.Fatalf("paused %+v, want one pause in kata", p)
+			}
+			tc.lift(t, h, r, job)
+		})
 	}
 }
 

@@ -32,27 +32,84 @@ func (w *Worker) noteHook(err error) {
 
 func (w *Worker) spawn(ps *projectState, uid string) {
 	w.mu.Lock()
-	if w.flight[uid].driven || w.halted.Load() {
+	f := w.flight[uid]
+	if f.driven || w.halted.Load() {
+		if f.driven {
+			f.again = true
+			w.flight[uid] = f
+		}
 		w.mu.Unlock()
 		return
 	}
-	f := w.flight[uid]
 	f.driven = true
 	w.flight[uid] = f
 	w.mu.Unlock()
 	w.runs.Go(func() {
+		before, _ := w.store.Load(uid)
 		err := w.advance(w.ctx, ps, uid)
 		j, lerr := w.store.Load(uid)
+		w.pace(uid, err != nil, before, j)
 		owes := lerr == nil && j.owes() // a transient kata failure stopped it: retryPending will drive it on
-		w.updateFlight(uid, func(f *flight) { f.driven, f.owes = false, owes })
+		if w.endFlight(uid, owes) {
+			w.kick(ps)
+		}
 		if err != nil && w.ctx.Err() == nil && !w.halted.Load() {
 			w.opt.Log("run %s: %v", uid, err)
+			w.kick(ps) // the loop takes up when the run is due again
 		}
 	})
 }
 
-// retryPending resumes runs a transient kata failure left half-reported or half-admitted; the Project loop calls it at least every minute.
-func (w *Worker) retryPending(ps *projectState) {
+// retryFirst and retryMax bound how long a run whose drive failed waits for the Project loop to drive it again: the wait doubles
+// from the first with each failure in a row that leaves the run in its phase.
+const (
+	retryFirst = time.Second
+	retryMax   = time.Minute
+)
+
+// retryWait is how long a run waits after its drives failed, and until when.
+type retryWait struct {
+	wait time.Duration
+	due  time.Time
+}
+
+// pace notes how a drive of uid ended, before the claim on the run is given up: whatever wakes the Project loop then, a run whose
+// drive failed is not driven again before it is due. A failure can last (a full disk), and each drive costs reads, writes and a log line.
+// before and after are the journal around the drive, nil when it could not be read. A cancel saved meanwhile was refused a drive of
+// its own, so the run is due at once; one saved after the last read waits like the run.
+func (w *Worker) pace(uid string, failed bool, before, after *Journal) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	read := before != nil && after != nil
+	if !failed || read && before.Cancel == nil && after.Cancel != nil {
+		delete(w.retries, uid)
+		return
+	}
+	wait := min(max(retryFirst, 2*w.retries[uid].wait), retryMax)
+	if read && before.Phase != after.Phase {
+		wait = retryFirst
+	}
+	w.retries[uid] = retryWait{wait: wait, due: w.clock.Now().Add(wait)}
+}
+
+func (w *Worker) dropRetry(uid string) {
+	w.mu.Lock()
+	delete(w.retries, uid)
+	w.mu.Unlock()
+}
+
+// retryDue is when a run whose drive failed may be driven again, zero for any other.
+func (w *Worker) retryDue(uid string) time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.retries[uid].due
+}
+
+// retryPending drives on the runs nothing drives: a transient kata failure left them half-reported or half-admitted, or their
+// recovery could not be saved. The Project loop calls it at least every minute, and at next, when the first of the runs that wait
+// after a failure is due (zero for none). Until the lease has been settled once (leaseSettled) it drives only what starts nothing
+// (ADR-0006 "Recovery order").
+func (w *Worker) retryPending(ps *projectState, leaseSettled bool) (next time.Time) {
 	journals, _, err := w.store.Scan()
 	if err != nil { // the readable journals are still driven; the unreadable runs are retried by the next scan
 		if msg := err.Error(); w.scanErr.Load() == nil || *w.scanErr.Load() != msg {
@@ -66,20 +123,42 @@ func (w *Worker) retryPending(ps *projectState) {
 		if j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor {
 			continue
 		}
-		w.settleFlight(j.RunUID, j.owes()) // settled or held by another path since: nothing left to wait for
+		waits := !leaseSettled && !j.startsNothing()
 		switch {
-		case j.driveStep() == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
+		case waits && w.isStopping():
+			w.settleFlight(j.RunUID, false) // the next start finds it as it is
+		case !j.owes() && w.inFlight(j.RunUID):
+			w.handedOn(j.RunUID) // settled or held by another path since; a resume may have come after the scan
+		}
+		switch step := j.driveStep(); {
+		case step == driveNone:
+			w.dropRetry(j.RunUID)
+			if w.holdsSlotOf(ps, j.RunUID) {
+				_ = w.syncSlot(ps, j.RunUID) // a held run whose process has since gone no longer takes a slot
+			}
+		case waits:
+			// recoverProject drives it once the lease is settled
+		case step == driveAdmit && !w.holdsSlotOf(ps, j.RunUID):
 			// prepare saved this journal but has not bound its slot yet; RequestRun or the Project schedule spawns it next
-		case j.retryable():
+		default:
+			if due := w.retryDue(j.RunUID); w.clock.Now().Before(due) {
+				if next.IsZero() || due.Before(next) {
+					next = due
+				}
+				continue
+			}
 			w.spawn(ps, j.RunUID)
-		case j.settled():
-			w.syncSlot(ps, j) // a held run whose process has since gone no longer takes a slot
 		}
 	}
+	w.syncLostSlots(ps, journals)
+	w.openLostGates(ps)
+	return next
 }
 
 // advance drives a run from the phase its journal is in to settled. Each step saves before it acts; a step that
-// cannot finish returns its error and the run stays where it is for retryPending or the next start.
+// cannot finish returns its error and the run stays where it is for retryPending or the next start. An attempt found under
+// way at the first step is one nothing in this worker drives any more, so it is recovered; found later, it is advance's own.
+// A cancel that overtook a step changes neither: the run is looked at again as it was.
 func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err error) {
 	defer func() {
 		w.noteHook(err)
@@ -88,11 +167,11 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			if j.Phase == PhaseFinished || j.Phase == PhaseSettled {
 				w.dropInputs(uid)
 			}
-			w.syncSlot(ps, j)
 		}
+		_ = w.syncSlot(ps, uid)
 		w.kick(ps) // a slot or an overlap gate may have opened: queued occurrences are due another look
 	}()
-	for ctx.Err() == nil && !w.halted.Load() {
+	for first := true; ctx.Err() == nil && !w.halted.Load(); {
 		j, err := w.store.Load(uid)
 		if err != nil {
 			return err
@@ -110,8 +189,11 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 			err = w.report(ctx, ps, j)
 		case driveNone:
 			return nil
-		default:
-			return fmt.Errorf("run is %s; recovery classifies that first", j.Phase)
+		case driveRecover:
+			if !first {
+				return fmt.Errorf("run is %s, left there by its own attempt", j.Phase)
+			}
+			err = w.recoverRun(ctx, j)
 		}
 		if errors.Is(err, errRunCancelled) {
 			continue // the cancel request came first: the next pass concludes it
@@ -119,32 +201,25 @@ func (w *Worker) advance(ctx context.Context, ps *projectState, uid string) (err
 		if err != nil {
 			return err
 		}
+		first = false
 	}
 	return ctx.Err()
 }
 
-// recoverRun continues a run found in the journals at start. A launch with no start record may have delivered the
+// recoverRun classifies an attempt found under way that nothing drives: an earlier worker's, or one of this worker whose save
+// failed. A launch with no start record may have delivered the
 // prompt, and a start record with no exit status means the worker stopped while the agent ran; neither is ever
-// repeated (ADR-0005, ADR-0006). Everything else just continues.
-func (w *Worker) recoverRun(ctx context.Context, ps *projectState, uid string) {
-	j, err := w.store.Load(uid)
-	if err != nil {
-		return
-	}
+// repeated (ADR-0005, ADR-0006).
+func (w *Worker) recoverRun(ctx context.Context, j *Journal) error {
 	switch r := w.life(j).recover(j); r.Step {
 	case recoverHold:
-		err = w.hold(j, r.Hold, r.Detail)
+		return w.hold(j, r.Hold, r.Detail)
 	case recoverConcludeCancel:
-		err = w.concludeCancel(j) // asked to stop and its process is provably gone
+		return w.concludeCancel(j) // asked to stop and its process is provably gone
 	case recoverConclude:
-		err = w.conclude(ctx, j)
+		return w.conclude(ctx, j)
 	}
-	w.noteHook(err)
-	if err != nil {
-		w.opt.Log("run %s: %v", uid, err)
-		return
-	}
-	w.spawn(ps, uid)
+	return fmt.Errorf("run is %s, which recovery cannot classify", j.Phase)
 }
 
 func (w *Worker) record(uid, point string, transition func(j *Journal, at time.Time) error) error {
@@ -166,11 +241,20 @@ func (w *Worker) endAttempt(j *Journal, o *Outcome) error {
 	return w.record(j.RunUID, "step-concluded", func(j *Journal, at time.Time) error { return j.concludeStep(o, at) })
 }
 
-// hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005).
+// hold records an uncertain outcome: kata will get `unknown` with the reason first (ADR-0005). It was decided from j, so a
+// cancel saved since j was read refuses it with errRunCancelled: the run is looked at again with the cancel known.
 func (w *Worker) hold(j *Journal, reason, detail string) error {
+	return w.saveHold(j, reason, detail, j.Cancel != nil)
+}
+
+// saveHold is hold for a caller that says whether the hold stands with a cancel saved.
+func (w *Worker) saveHold(j *Journal, reason, detail string, despiteCancel bool) error {
 	detail = maskSecrets(detail, w.secretValues(j))
 	defer w.dropHCEnv(j) // a held attempt's hc-exec will not consume it, and it holds the run's secrets
 	return w.record(j.RunUID, "held", func(j *Journal, at time.Time) error {
+		if j.Cancel != nil && !despiteCancel {
+			return errRunCancelled
+		}
 		if err := j.hold(reason, detail, at); err != nil {
 			return err
 		}
@@ -287,13 +371,9 @@ func (w *Worker) observation(j *Journal, status cronjob.RunStatus, message strin
 	if j.Workflow != nil {
 		o.WorkflowUID, o.WorkflowDefinitionEventUID = j.Workflow.UID, j.Workflow.EventUID
 	}
-	if ps := w.projectNamed(j.ProjectName); ps != nil {
-		if w.hasFeature(ps, featureRunSessions) {
-			o.Sessions, o.SessionsIncomplete = sessionsOf(j)
-		}
-		if w.hasFeature(ps, featureRunSummaryV2) {
-			o.V2 = summaryV2(j, status, message)
-		}
+	o.Sessions, o.SessionsIncomplete = sessionsOf(j)
+	if ps := w.projectNamed(j.ProjectName); ps != nil && w.hasFeature(ps, featureRunSummaryV2) {
+		o.V2 = summaryV2(j, status, message)
 	}
 	return o
 }
@@ -466,6 +546,26 @@ func scrubbedEnv(environ []string, hidden, keep map[string]bool, caseInsensitive
 	return env
 }
 
+// ownDaemonEnv gives the omp of one agent the worker starts a daemon of its own, in a new folder (0700) inside dir. omp's per-user
+// daemon keeps the environment of the omp that started it for its whole life and hands it to what it starts for other
+// sessions, so a run must neither start nor join the user's: its environment holds the job's secrets and the worker's
+// actor. The user's own OMP_DAEMON_DIR and OMP_DAEMON_TCP name a shared daemon too, so these replace them. omp's nested
+// omp processes inherit them; an omp without the variable ignores it, as any other program does. The folder is never
+// removed here: the daemon leaves on its own once nothing holds it, and goes on writing there until then.
+func ownDaemonEnv(dir string) ([]string, error) {
+	dir, err := filepath.Abs(dir) // omp resolves a relative one against its own working directory
+	if err != nil {
+		return nil, err
+	}
+	if dir, err = os.MkdirTemp(dir, ompDaemonPrefix); err != nil {
+		return nil, err
+	}
+	// omp puts a socket whose path would not fit under /tmp/omp-<uid>, so the folder's length needs no care.
+	// omp fills an empty variable from its .env files, hence the space: its address and grace parsers trim, so blank counts
+	// as unset there. The user's own grace, "never exit" (-1) included, would keep a daemon per attempt.
+	return []string{"OMP_DAEMON_DIR=" + dir, "OMP_DAEMON_TCP= ", "OMP_DAEMON_IDLE_GRACE_MS= ", "OMP_DAEMON_RESUME_LEASE_GRACE_MS= "}, nil
+}
+
 func (w *Worker) launch(ctx context.Context, j *Journal) error {
 	if j.Cancel != nil {
 		return w.concludeCancel(j)
@@ -487,9 +587,15 @@ func (w *Worker) launch(ctx context.Context, j *Journal) error {
 }
 
 // failAttempt records an attempt that certainly never ran, so the failure is not uncertain: a prompt job's run fails,
-// a workflow step fails (and is retried when it has retries left).
+// a workflow step fails (and is retried when it has retries left). A run asked to stop meanwhile ends cancelled instead.
 func (w *Worker) failAttempt(j *Journal, reason string) error {
-	return w.endAttempt(j, j.withCarried(&Outcome{Status: cronjob.RunFailed, Summary: reason}))
+	o := j.withCarried(&Outcome{Status: cronjob.RunFailed, Summary: maskSecrets(reason, w.secretValues(j))})
+	point := "finished"
+	if j.Workflow != nil {
+		point = "step-concluded"
+	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { j.Phase, j.Launch, j.HC = PhaseAdmitted, nil, nil })
+	return w.record(j.RunUID, point, func(j *Journal, at time.Time) error { return j.failToStart(o, at) })
 }
 
 // promptInput is what the attempt's prompt is built from, and the session a resumed attempt asks omp to continue.
@@ -507,11 +613,6 @@ func (w *Worker) promptInput(ctx context.Context, j *Journal, sp attemptSpec) (i
 	if attempt > 1 && j.Resume != nil {
 		resumeID = j.Resume.SessionID
 		in.Resumed = &ResumeNote{Hold: j.Resume.Hold, Detail: j.Resume.Detail}
-	}
-	// The daemon may have been upgraded since the worker started, so its version is asked per run; a daemon that does not answer
-	// gets the earlier wording.
-	if version, err := w.opt.Kata.Ping(ctx); err == nil {
-		in.Guide = guideDaemon(version)
 	}
 	return in, resumeID
 }
@@ -565,9 +666,27 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 			return w.hold(j, HoldExecutionError, "the omp extension could not be written: "+err.Error())
 		}
 	}
-	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension)...)
+	var maxCost float64
+	if j.MaxCostUSD > 0 {
+		if spent := j.spent(); j.capSpent(spent) {
+			return w.failAttempt(j, "stopped at its cost cap: "+j.capSpentText(*spent))
+		} else if spent != nil {
+			maxCost = j.MaxCostUSD - *spent
+		} else {
+			maxCost = j.MaxCostUSD
+		}
+		if resumeID != "" { // omp's gate starts a resumed session at that file's spend, which is already counted above
+			maxCost += seededCost(sessionFolder(sp.dir), resumeID)
+		}
+	}
+	daemonEnv, err := ownDaemonEnv(sp.dir)
+	if err != nil {
+		return w.hold(j, HoldExecutionError, "the folder for omp's daemon could not be made: "+err.Error())
+	}
+	cmd := exec.Command(program, agentArgs(sp.profile, sp.dir, promptFile, resumeID, extension, maxCost)...)
 	cmd.Dir = cwd
 	cmd.Env = append(childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive)), inputEnv(inputsOf(ctx))...)
+	cmd.Env = append(cmd.Env, daemonEnv...) // last, so it wins over an inherited value
 	if err := ctx.Err(); err != nil {
 		return err // the worker stopped while the kata version was looked up: start nothing, the journal is still unmarked
 	}
@@ -593,20 +712,25 @@ func (w *Worker) runPrompt(ctx context.Context, j *Journal, sp attemptSpec) erro
 	result := parser.Result()
 	values := w.secretValues(j)
 	result.FinalText, result.ErrorText = maskSecrets(result.FinalText, values), maskSecrets(result.ErrorText, values)
+	result.CostCapNotice = maskSecrets(result.CostCapNotice, values)
+	result.CostUSD = w.attemptCost(j, sp.dir, result.CostUSD)
 	tail := maskSecrets(stderr.tailText(), values)
 	exit.Unrecorded = lossOf(stdout.file, stderr.file)
-	if _, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
+	exited, err := w.store.Update(j.RunUID, "exited", func(j *Journal) error {
 		result.StderrTail = tail
 		return j.markExited(exit, &result)
-	}); err != nil {
-		return err
-	}
-	w.logUnrecorded(j, exit)
-	j, err = w.store.Load(j.RunUID)
+	})
 	if err != nil {
+		if errors.Is(err, ErrNoJournal) || errors.Is(err, errDamagedJournal) {
+			// conclude, which stops what the agent left behind, is never reached for this run
+			if last := w.store.lastKnown(j.RunUID); last != nil && last.Launch != nil && !w.proveGroup(last.Launch).Gone() {
+				_, _ = w.terminateGroup(ctx, last.Launch)
+			}
+		}
 		return err
 	}
-	return w.conclude(ctx, j)
+	w.logUnrecorded(exited, exit)
+	return w.conclude(ctx, exited)
 }
 
 // startError is a process that could not be started: nothing ran, so the failure is certain.
@@ -685,6 +809,7 @@ func (w *Worker) supervise(ctx context.Context, j *Journal, cmd *exec.Cmd, sessi
 	if session != nil {
 		launch.SessionDir, launch.SessionID = session.dir, session.resumeID
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markStarted(launch) })
 	if _, err := w.store.Update(j.RunUID, "started", func(j *Journal) error {
 		return j.markStarted(launch)
 	}); err != nil {
@@ -813,6 +938,8 @@ func classify(j *Journal) *Outcome {
 		reason = fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)
 	case e.Signal != "":
 		reason = "the agent was ended by " + e.Signal
+	case j.capped():
+		reason = "stopped at its cost cap: " + r.CostCapNotice
 	case e.Code != 0:
 		reason = fmt.Sprintf("the agent exited with status %d", e.Code)
 	case !r.Terminal:
@@ -820,10 +947,11 @@ func classify(j *Journal) *Outcome {
 	case r.StopReason != "stop":
 		reason = "the agent stopped with " + cmp.Or(r.StopReason, "no stop reason")
 	}
-	if reason != "" && r.ErrorText != "" {
+	switch {
+	case reason == "" || j.capped(): // the gate's notice already says why
+	case r.ErrorText != "":
 		reason += ": " + r.ErrorText
-	}
-	if reason != "" && r.StderrTail != "" && r.ErrorText == "" {
+	case r.StderrTail != "":
 		reason += ": " + r.StderrTail
 	}
 	o := &Outcome{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CostUSD: r.CostUSD}
@@ -932,9 +1060,13 @@ func (w *Worker) planIntents(ctx context.Context, j *Journal) ([]Intent, error) 
 			Intent{Kind: IntentComment, Key: j.commentKey("failed"), Text: "The run failed: " + reasonText(cronjob.RunFailed, j.Outcome.Summary) + pausedSentence(paused)},
 			Intent{Kind: IntentNotify, Text: failedNotice(j, paused)})
 	case cronjob.RunUnknown:
+		// The same answer `worker status` will give once this report is sent and the run settled.
+		reported := *j
+		reported.Phase = PhaseSettled
+		advice, request := w.life(&reported).savedAdvice(&reported)
 		intents = append(intents,
-			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + resumeOrAbandon(j.RunUID)},
-			Intent{Kind: IntentNotify, Text: heldNotice(j)})
+			Intent{Kind: IntentComment, Key: j.commentKey("held"), Text: "The run is held: " + j.Outcome.holdLine() + "\n\n" + advice},
+			Intent{Kind: IntentNotify, Text: heldNotice(j, request)})
 	case cronjob.RunCancelled:
 		text := "The run was abandoned: " + j.Outcome.Summary
 		if code, _ := cronjob.ReadReason(j.Outcome.Summary); code != "" && j.Outcome.Hold == "" {
@@ -1010,9 +1142,16 @@ func quietSuccess(j *Journal) bool {
 	return true
 }
 
-// heldNotice is the inbox request for a held run, saved in its intent so a retry sends the same words.
-func heldNotice(j *Journal) string {
-	return truncate(fmt.Sprintf("Run %s of %q on %s is held: %s %s", j.RunUID, j.JobName, j.Issue.Ref, j.Outcome.holdLine(), resumeOrAbandon(j.RunUID)), maxNotifyBytes)
+// heldNotice is the inbox request for a held run, saved in its intent so a retry sends the same words. The advice ends in
+// the commands, so what does not fit is cut from the hold's detail.
+func heldNotice(j *Journal, advice string) string {
+	head := fmt.Sprintf("Run %s of %q on %s is held: ", j.RunUID, j.JobName, j.Issue.Ref)
+	line, room := j.Outcome.holdLine(), maxNotifyBytes-len(head)-len(" ")-len(advice)
+	if len(line) > room {
+		const cut = "…"
+		line = truncate(line, max(room-len(cut), 0)) + cut
+	}
+	return truncate(head+line+" "+advice, maxNotifyBytes)
 }
 
 // reviewNotice is the Attention request for a succeeded run that left its Issue open, saved in its intent so a retry sends

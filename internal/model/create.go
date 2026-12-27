@@ -24,7 +24,50 @@ type CreateState struct {
 	Dates                                     DatesPair
 	Completion                                FieldFormState
 	Caret                                     Caret
+	refused                                   *refusedCreate
 }
+
+// DuplicateIssue is kata's refusal of a create as a lookalike: its title matches an open Issue's, or its title and body are
+// very similar to an Issue's, closed ones included. Create anyway sends it all the same.
+type DuplicateIssue struct {
+	Message string
+	// Issues are the matches; none when the daemon names them in a shape the Pane does not read.
+	Issues []MatchedIssue
+}
+
+func (e DuplicateIssue) Error() string { return e.Message }
+
+// MatchedIssue is one Issue a DuplicateIssue names.
+type MatchedIssue struct {
+	ShortID string `json:"short_id"`
+	Status  string `json:"status"`
+	Title   string `json:"title"`
+}
+
+// refusedCreate is a DuplicateIssue with the text and daemon connection it answers: it stands only while the card still has them.
+type refusedCreate struct {
+	DuplicateIssue
+	title, body string
+	connection  int
+}
+
+// CreateDuplicate is the duplicate refusal the Create card offers to override; false once the title or body differs from what was
+// refused, or the Pane switched daemons.
+func (m Model) CreateDuplicate() (DuplicateIssue, bool) {
+	r := m.Create.refused
+	if r == nil || r.title != m.Create.Title || r.body != m.Create.Editor.Text || r.connection != m.Connection {
+		return DuplicateIssue{}, false
+	}
+	return r.DuplicateIssue, true
+}
+
+// refuseCreate keeps kata's duplicate refusal on the card f, in place of its error line.
+func (m Model) refuseCreate(f *CreateState, refusal DuplicateIssue) {
+	refusal.Message = sentenceError(refusal).Error()
+	f.refused = &refusedCreate{DuplicateIssue: refusal, title: f.Title, body: f.Editor.Text, connection: m.Connection}
+	f.Err = nil
+}
+
 type CreateIssueCmd struct {
 	// Connection is the daemon connection the write was asked on; the Gateway does not send it once another daemon is installed.
 	Connection                                      int
@@ -36,6 +79,8 @@ type CreateIssueCmd struct {
 	ScheduledOn, DeadlineOn string
 	// Key is kata's Idempotency-Key for this create.
 	Key string
+	// Force creates the Issue although kata finds it a lookalike. It is no part of what Key identifies.
+	Force bool
 	// Quick marks a create-issue act (quickcreate.go): its answer carries the request back and never touches the Create card. Claim
 	// asks for the new Issue to be claimed, without a TTL, once it exists.
 	Quick, Claim bool
@@ -98,6 +143,11 @@ func (m Model) CreateParentRef() string {
 	return m.RefName(m.projectName(issue.ProjectID), issue.ShortID)
 }
 
+// CreateMatchRef names an Issue of the Create card's Project, the one kata matched a title in.
+func (m Model) CreateMatchRef(shortID string) string {
+	return m.RefName(m.projectName(m.Create.ProjectID), shortID)
+}
+
 func (m Model) CreateSuggestions() []string {
 	f := m.Create.Completion
 	parts := strings.Split(m.Create.Labels, ",")
@@ -156,7 +206,11 @@ func (m Model) CreatePreview(name Field) string {
 	return datePreview(m.Create.Dates.Of(name), m.Calendar.Date)
 }
 
-func submitCreate(m Model) (Model, []Cmd) {
+func submitCreate(m Model) (Model, []Cmd) { return sendCreate(m, false) }
+
+// sendCreate sends the Create card as it now stands; force is Create anyway. The last request's key is reused only while
+// nothing in the request has changed.
+func sendCreate(m Model, force bool) (Model, []Cmd) {
 	f := &m.Create
 	if m.Stale {
 		f.Err = errDraftReadOnly
@@ -172,6 +226,7 @@ func submitCreate(m Model) (Model, []Cmd) {
 	var keyed Keyed
 	m, keyed = m.mintKey(f.Keyed, cmd)
 	f.Keyed, cmd.Key = keyed, keyed.Key
+	cmd.Force = force
 	return m, []Cmd{cmd}
 }
 
@@ -220,6 +275,10 @@ func updateCreate(m Model, msg Msg) (Model, []Cmd, bool) {
 			return m, nil, true
 		}
 		m.Create.Saving = false
+		if refusal, ok := errors.AsType[DuplicateIssue](msg.Err); ok {
+			m.refuseCreate(&m.Create, refusal)
+			return m, nil, true
+		}
 		m.Create.Err = sentenceError(msg.Err)
 		if msg.Err != nil {
 			return m, nil, true
@@ -259,6 +318,11 @@ var createCard = draftCardKeys{
 	},
 	own: func(m Model, b Binding, _ KeyMsg) (Model, []Cmd, bool) {
 		switch b.Action {
+		case CreateAnyway:
+			if _, ok := m.CreateDuplicate(); ok {
+				next, cmds := sendCreate(m, true)
+				return next, cmds, true
+			}
 		case CreateComplete:
 			if m.Create.Field == CreateLabels {
 				if s := m.CreateSuggestions(); len(s) > 0 {

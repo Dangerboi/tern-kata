@@ -15,7 +15,7 @@ func TestEveryCollectionReadsPlanningDatesInTheLocalZone(t *testing.T) {
 	systemCalendar.Now = func() time.Time { return time.Date(2026, 11, 8, 13, 47, 0, 0, time.UTC) } // 05:47 on the 8th in LA
 	t.Cleanup(func() { systemCalendar.Now = now })
 
-	gateway := newGateway(t, newLocator(startKata(t, "0.21.0").target()))
+	gateway := newGateway(t, newLocator(startKata(t, "0.25.0").target()))
 	workspace, p := project(t, gateway, "work")
 	created := as[model.IssueCreated](t, run(t, gateway, model.CreateIssueCmd{Workspace: workspace, Actor: "tester", ProjectID: p.ID, Title: "Late", DeadlineOn: "2026-11-09T03:00:00Z", ScheduledOn: "2026-11-09T03:00:00Z"}))
 	if created.Err != nil {

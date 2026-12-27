@@ -128,7 +128,8 @@ func TestAHeldRunTellsTheIssuesOwnerAndTheRequestSurvivesACrash(t *testing.T) {
 		return ok
 	})
 	from, message, _ := h.kata.InboxRequest(t, h.proj, run.IssueUID, "carol")
-	if from != "robot" || !strings.Contains(message, "secret_unavailable") || !strings.Contains(message, "worker resume "+uid) {
+	// Nothing started, so there is no session to resume: the request offers only what `worker status` offers.
+	if from != "robot" || !strings.Contains(message, "secret_unavailable") || !strings.Contains(message, "worker abandon "+uid) || strings.Contains(message, "worker resume ") {
 		t.Fatalf("carol's request from %q reads %q", from, message)
 	}
 }

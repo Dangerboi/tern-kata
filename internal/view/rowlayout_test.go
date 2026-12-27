@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 func rowCols() listColumns {

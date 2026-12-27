@@ -164,11 +164,12 @@ func (s *reportStore) due(now time.Time) bool {
 	return true
 }
 
-// rescan makes the next delivery pass read the folder.
+// rescan makes the next delivery pass read the folder. A pass reading it now may have judged a report before what
+// asked for this, so that pass does not mark the folder idle either.
 func (s *reportStore) rescan() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.idle = false
+	s.idle, s.scannedAt = false, time.Time{}
 }
 
 // settled marks the folder idle when the pass that read it left nothing pending.
@@ -330,15 +331,11 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 	now := w.clock.Now().UTC()
 	after.Version = 1
 	items := make([]namedReport, 0, len(groups))
-	skipped := w.hasFeature(ps, featureRunSkipped)
 	for _, g := range groups {
 		obs := Observation{
 			RunUID: RunUID(job.UID, "dropped:"+g.reason+":"+OccurrenceKey(g.first), g.first), JobUID: job.UID,
 			DefinitionEventUID: job.DefinitionEventUID, OccurrenceKey: OccurrenceKey(g.first), Executor: w.opt.Config.Executor,
-			Actor: ps.actor, Status: cronjob.RunCancelled, Message: g.message(), StartedAt: now, EndedAt: &now,
-		}
-		if skipped { // kata's skipped Run never started
-			obs.Status, obs.StartedAt = cronjob.RunSkipped, time.Time{}
+			Actor: ps.actor, Status: cronjob.RunSkipped, Message: g.message(), EndedAt: &now, // a skipped Run never started
 		}
 		cp := after
 		items = append(items, namedReport{
@@ -352,10 +349,10 @@ func (w *Worker) reportDrops(ps *projectState, job cronjob.Job, groups []dropGro
 
 // reportSkip records a condition's skip of one occurrence in the job's skipped report of the skip's UTC day, one per job
 // and condition (ADR-0016): the first skip creates it, each later one updates it in place with the count and the last
-// instant. A daemon without skipped Runs gets nothing. An occurrence at or before the report's last one was counted
-// already (a crash replayed it), so it changes nothing.
+// instant. An occurrence at or before the report's last one was counted already (a crash replayed it), so it changes
+// nothing.
 func (w *Worker) reportSkip(ps *projectState, jobUID string, st *jobSchedule, skip Skip) error {
-	if !w.hasFeature(ps, featureRunSkipped) || w.sendsNoReport(ps, jobUID) {
+	if w.sendsNoReport(ps, jobUID) {
 		return nil
 	}
 	at := skip.Occurrence.UTC()
@@ -425,8 +422,7 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	for i := range reports {
 		r := &reports[i]
 		switch {
-		case r.State == reportDone && ((r.Kind == reportDropped || r.Kind == reportSkipped) && r.CreatedAt.Before(now.Add(-retentionAge)) ||
-			r.Kind == reportUnsupported && (r.Request || w.causeGone(ps, r.JobUID))):
+		case w.reportOver(ps, *r, now):
 			if store.remove(*r) == nil {
 				r.State = ""
 			}
@@ -451,8 +447,14 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 		default:
 			r.Error, stopped = err.Error(), true
 		}
+		over := r.Kind == reportUnsupported && w.reportOver(ps, *r, now)
+		if over && store.remove(*r) == nil { // now, since the folder may go unread for an hour after this pass
+			continue
+		}
 		if serr := store.save(*r); serr != nil {
 			w.opt.Log("Project %s: saving the %s report of job %q: %v", ps.cfg.Name, r.Kind, r.JobName, serr)
+		} else if over {
+			store.rescan() // the next pass tries the remove again
 		}
 	}
 	pending, refusals := 0, []JobNote(nil)
@@ -471,6 +473,18 @@ func (w *Worker) deliverReports(ctx context.Context, ps *projectState) {
 	ps.reportsPending, ps.reportsRefused = pending, refusals
 	w.mu.Unlock()
 	store.settled(pending, now)
+}
+
+// reportOver says a delivered report's file has served its purpose.
+func (w *Worker) reportOver(ps *projectState, r report, now time.Time) bool {
+	switch {
+	case r.State != reportDone:
+		return false
+	case r.Kind == reportUnsupported:
+		return r.Request || w.causeGone(ps, r.JobUID)
+	default:
+		return r.CreatedAt.Before(now.Add(-retentionAge))
+	}
 }
 
 // causeGone says a job's unsupported cause is over on this worker: its jobs were read and the job is not set aside.

@@ -159,10 +159,14 @@ func (b Binding) Offered(m Model) bool {
 	return b.entry == nil || b.entry.when == nil || b.entry.when(m)
 }
 
-// run calls the binding's handler unless the binding is not on offer for m, which does nothing: no Cmd and no Notice.
+// run calls the binding's handler unless the binding is not on offer for m, which does nothing: no Cmd and no Notice. A write on
+// a read-only connection stays on offer, and says why it is refused instead.
 func (b Binding) run(m Model) (Model, []Cmd) {
 	if !b.Offered(m) {
 		return m, nil
+	}
+	if m.Refuses(b.Action) {
+		return m.fail(ReadOnlyRefusal), nil
 	}
 	return b.entry.handle(m)
 }

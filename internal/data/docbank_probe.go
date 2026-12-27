@@ -13,8 +13,6 @@ import (
 )
 
 const (
-	// docbankProbeFloor is the first kata release whose daemon answers GET /api/v1/docbank/probe (API 0.54.0).
-	docbankProbeFloor = "v0.24.0"
 	// docbankProbeBudget bounds the whole probe, connect included. The daemon limits its own Docbank call to 5 s, so this is a little
 	// above it: a slow Docbank is answered by the daemon, and only a daemon that does not answer at all is given up on here.
 	docbankProbeBudget = 7 * time.Second
@@ -36,9 +34,9 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 	}
 	c, err := connectLocated(ctx, g.defaultLocate, g.workspace)
 	// connectLocated discovers again, so a `kata daemon use` since defaultDaemonSelected may have moved discovery to a remote daemon.
-	// The located target tells remote from local and no more: a switch to a local profile in that window is not seen (shortcut: kata's
-	// public client exposes only Remote of the daemon it chose).
-	if err != nil || c.kind == model.DaemonRemote || !c.atLeast(docbankProbeFloor) {
+	// The located Target tells remote from local and no more: a switch to a local profile in that window is not seen (shortcut:
+	// kata's client.Discover reports the chosen daemon's Name and Source since v0.27; carry them in Target to see the switch).
+	if err != nil || c.kind == model.DaemonRemote {
 		return ""
 	}
 	response, err := c.ProbeDocbankWithResponse(ctx)
@@ -58,7 +56,7 @@ func (g *Gateway) docbankProbeLine(ctx context.Context) string {
 // local daemon: no KATA_SERVER, no .kata.local.toml pin, and no active_daemon naming a remote or a local profile. Discovery then
 // yields the daemon whose config.toml the Docbank row reads; kata's public client has no way to ask for that daemon alone. A
 // catalog or a pin that cannot be read decides nothing here, so each counts as not selected. A pin naming the default local entry
-// is no case of its own: kata v0.24.0 refuses it (server.daemon requires an explicit local profile with home and instance_uid), so
+// is no case of its own: kata refuses it (server.daemon requires an explicit local profile with home and instance_uid), so
 // discovery fails and nothing is asked.
 func (g *Gateway) defaultDaemonSelected(ctx context.Context) bool {
 	if os.Getenv("KATA_SERVER") != "" {

@@ -60,7 +60,8 @@ func (w *Worker) saveHandled(ps *projectState) {
 }
 
 // pollRequests answers the Project's pending run and cancel requests while the worker may admit; it returns how soon to
-// poll again for the requests left for a later try, 0 for none. Only a daemon offering the controls has any.
+// poll again for the requests left for a later try, 0 for none. Only a daemon offering the controls has any, which a
+// replica's does not.
 func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn time.Duration) {
 	if !w.hasControl(ps, controlRunRequest) && !w.hasControl(ps, controlCancelReq) {
 		return 0
@@ -113,7 +114,9 @@ func (w *Worker) pollRequests(ctx context.Context, ps *projectState) (retryIn ti
 			if !w.hasControl(ps, controlCancelReq) {
 				continue
 			}
-			finished = w.answerCancelRequest(ctx, ps, req)
+			if finished = w.answerCancelRequest(ctx, ps, req); finished {
+				delete(ps.cancelWaits, req.UID)
+			}
 		default:
 			continue
 		}
@@ -147,6 +150,11 @@ func (w *Worker) dropStaleWaiting(ps *projectState, reqs []CronRequest) {
 	for uid := range ps.waitingUntil {
 		if !slices.ContainsFunc(reqs, func(r CronRequest) bool { return r.UID == uid }) {
 			delete(ps.waitingUntil, uid)
+		}
+	}
+	for uid := range ps.cancelWaits {
+		if !slices.ContainsFunc(reqs, func(r CronRequest) bool { return r.UID == uid }) {
+			delete(ps.cancelWaits, uid)
 		}
 	}
 }
@@ -292,27 +300,41 @@ func (w *Worker) refuseRequest(ps *projectState, req CronRequest, why string) bo
 	return true
 }
 
-// answerCancelRequest abandons the run a request named when this worker holds its journal; a run of another worker is
+// logCancelWait says once why a cancel request is left for the next poll.
+func (w *Worker) logCancelWait(ps *projectState, req CronRequest, err error) {
+	if why := err.Error(); ps.cancelWaits[req.UID] != why {
+		if ps.cancelWaits == nil {
+			ps.cancelWaits = map[string]string{}
+		}
+		ps.cancelWaits[req.UID] = why
+		w.opt.Log("Project %s: cancel request %s for run %s waits: %s", ps.cfg.Name, req.UID, req.RunUID, why)
+	}
+}
+
+// answerCancelRequest abandons the run a request named when this worker holds its journal, in quarantine too; a run of another worker is
 // that worker's to answer.
 func (w *Worker) answerCancelRequest(ctx context.Context, ps *projectState, req CronRequest) bool {
 	j, err := w.store.Load(req.RunUID)
-	if errors.Is(err, ErrNoJournal) {
+	quarantined := errors.Is(err, ErrNoJournal) && w.store.IsQuarantined(req.RunUID)
+	if errors.Is(err, ErrNoJournal) && !quarantined {
 		return true // another worker's run, or one this worker never had
 	}
 	if errors.Is(err, errDamagedJournal) {
-		w.opt.Log("Project %s: cancel request %s names run %s, whose journal is damaged; it is not answered", ps.cfg.Name, req.UID, req.RunUID)
-		return true // the damage does not pass by itself, and the request is logged once as it is marked handled
+		w.logCancelWait(ps, req, err)
+		return false // the next scan moves it to quarantine, and then the request abandons it
 	}
-	if err != nil {
+	if err != nil && !quarantined {
+		w.logCancelWait(ps, req, err)
 		return false // unreadable for now: left for the next poll
 	}
-	if j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor {
+	if !quarantined && (j.ProjectUID != ps.project.UID || j.Executor != w.opt.Config.Executor) {
 		return true
 	}
 	if _, err := w.Abandon(ctx, req.RunUID, req.RequestedBy); err != nil {
 		var busy *busyError
 		var transient *transientError
 		if errors.As(err, &busy) || errors.As(err, &transient) || ctx.Err() != nil || errors.As(err, new(*retryLaterError)) {
+			w.logCancelWait(ps, req, err)
 			return false
 		}
 		w.opt.Log("Project %s: cancel request %s for run %s not answered: %v", ps.cfg.Name, req.UID, req.RunUID, err)

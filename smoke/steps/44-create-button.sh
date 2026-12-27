@@ -5,7 +5,7 @@ expect_legend "[data-id='dock.hints.grid.shift+n']" '.ok and .count == 1 and (.n
 ctl key n
 expect_tree "[data-id='layer.create.title']" '.count == 1'
 expect_tree "[data-id='layer.create.foot.save']" '.count == 1 and (.nodes[0].text | startswith("Create Issue") and endswith("Ctrl+O"))'
-expect_tree "[data-id='layer.create.foot.cancel']" '.count == 1 and (.nodes[0].text | startswith("Cancel") and endswith("esc"))'
+expect_tree "[data-id='layer.create.foot.cancel']" '.count == 1 and (.nodes[0].text | startswith("Cancel") and (ascii_downcase | endswith("esc")))'
 ctl click "[data-id='layer.create.foot.cancel']"
 expect_tree "[data-id='layer.create']" '.count == 0'
 ctl key n

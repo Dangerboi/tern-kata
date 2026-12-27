@@ -76,6 +76,16 @@ func press(m model.Model, chords ...string) model.Model {
 	return m
 }
 
+func TestCreateCardOffersCreateAnywayAfterADuplicateRefusal(t *testing.T) {
+	m := press(model.Model{Cols: 160, Project: model.Project{ID: 7}}, "n", "t", "ctrl+o")
+	m, _ = model.Update(m, model.IssueCreated{Err: model.DuplicateIssue{Message: "1 existing issue matches this title", Issues: []model.MatchedIssue{{ShortID: "a1b2", Status: "open", Title: "Fix login"}}}})
+	cardButtons(t, m, "layer.create.foot", []button{{"save", "Create Issue"}, {"force", "Create anyway"}, {"cancel", "Cancel"}}, "save")
+	nodes := pickerNodes(t, m)
+	if got := text(nodes["layer.create.match-0"]); !strings.Contains(got, "a1b2 (open) Fix login") {
+		t.Errorf("match line %q", got)
+	}
+}
+
 func TestCreateCardEndsInButtons(t *testing.T) {
 	for chord, title := range map[string]string{"n": "Create Issue", "shift+n": "Create child Issue"} {
 		m := press(selectedFirst(), chord)

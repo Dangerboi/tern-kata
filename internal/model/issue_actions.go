@@ -36,6 +36,10 @@ func issueActOn(m Model, action Action, ref string) (Model, []Cmd) {
 		m, wait := m.raiseToast(Toast{Text: "Close what is open to " + actPhrase[action] + "."})
 		return m, []Cmd{wait}
 	}
+	if m.ReadOnly {
+		m, wait := m.raiseToast(Toast{Text: ReadOnlyRefusal})
+		return m, []Cmd{wait}
+	}
 	m, cmds := openIssue(m, ref)
 	if m.openRef == ref { // the Issue is being read; a Project the Pane lacks or a malformed reference has already failed
 		m.then = &pendingAct{ref: ref, action: action}
@@ -50,6 +54,10 @@ func (m Model) runPendingAct(msg IssueOpened, cmds []Cmd) (Model, []Cmd) {
 		return m, cmds
 	}
 	m.then = nil
+	if m.ReadOnly { // the answer arrived while the Issue was being read
+		m, wait := m.raiseToast(Toast{Text: ReadOnlyRefusal})
+		return m, append(cmds, wait)
+	}
 	var more []Cmd
 	switch pending.action {
 	case CommentIssueAction:

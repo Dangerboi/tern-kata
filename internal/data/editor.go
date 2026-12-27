@@ -11,18 +11,6 @@ import (
 	g "go.kenn.io/kata/pkg/client/generated"
 )
 
-// contentRevisionFloor is the first kata daemon that refuses an edit made against an old title or body (API 0.53.0); older
-// daemons reject the field, so they keep the check-then-write.
-const contentRevisionFloor = "v0.24.0"
-
-// contentGuard is the revision an edit of the title or body names, or nil for a daemon that does not take one.
-func (c *Client) contentGuard(revision int64) *int64 {
-	if !c.atLeast(contentRevisionFloor) {
-		return nil
-	}
-	return &revision
-}
-
 // revisionConflict reports kata's refusal of an edit made against a title or body that has since changed.
 func revisionConflict(err error) bool {
 	return client.StatusCode(err) == http.StatusPreconditionFailed && daemonCode(err) == "revision_conflict"
@@ -66,8 +54,6 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 	if err != nil {
 		return nil, daemonError(err)
 	}
-	// shortcut: on kata v0.21 to v0.23 this is check-then-write, so a body edit landing between this check and the write is
-	// overwritten (their edit-issue takes no content revision); v0.24 and later refuse the write instead (see editWhileBodyIs).
 	if current.Issue.Body != cmd.BaseText {
 		return c.draftConflict(ctx, cmd.UID)
 	}
@@ -90,7 +76,7 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 		_, werr = c.CreateCommentWithResponse(ctx, &g.CreateCommentRequestOptions{PathParams: &g.CreateCommentPath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: body, Header: &g.CreateCommentHeaders{IdempotencyKey: idempotencyKey(cmd.Key)}})
 	} else {
 		edit := func(revision int64) (*g.EditIssueResp, error) {
-			return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor, ExpectedContentRevision: c.contentGuard(revision)}})
+			return c.EditIssueWithResponse(ctx, &g.EditIssueRequestOptions{PathParams: &g.EditIssuePath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID}, Body: &g.EditIssueBody{Body: &cmd.Text, Actor: &actor, ExpectedContentRevision: &revision}})
 		}
 		var edited *g.EditIssueResp
 		edited, werr = c.editWhileBodyIs(ctx, cmd.ProjectID, cmd.UID, cmd.BaseText, current.Issue.ContentRevision, edit)
@@ -101,13 +87,9 @@ func (c *Client) SaveDraft(ctx context.Context, cmd model.SaveDraft) (model.Msg,
 		if werr == nil {
 			res = written(edited.JSON200.Changed, edited.JSON200.Issue, nil)
 		}
-		// A daemon that guards the content revision writes only over the text the Draft started against, so an undo restores that
-		// text. An older daemon checks and then writes: the text can change between the check and the read the entry is made
-		// from, just before the write, so there an undo restores the text that read saw.
+		// kata writes only over the text the Draft started against (the content revision guard), so an undo restores that text.
 		record = done(res, ambiguousWrite(werr), func(entry *model.UndoEntry) {
-			if c.atLeast(contentRevisionFloor) {
-				entry.Before.Body = cmd.BaseText
-			}
+			entry.Before.Body = cmd.BaseText
 		})
 	}
 	if cmd.ReplyTo != "" && daemonCode(werr) == "duplicate_reply" {

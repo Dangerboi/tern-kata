@@ -16,7 +16,7 @@ import (
 )
 
 func TestGatewaySearchByMeaningOnKataWithoutEmbeddingsAnswersByWordsInKatasOrder(t *testing.T) {
-	kata := startKata(t, "0.23.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace, demo := project(t, gateway, "demo")
 	createIssue(t, gateway, workspace, demo, "Zebra migration plan")
@@ -52,7 +52,7 @@ func TestGatewaySearchByMeaningOnKataWithoutEmbeddingsAnswersByWordsInKatasOrder
 func cannedSearch(t *testing.T, mode, reason string, uids []string, truncated bool) (*kataServer, *atomic.Pointer[url.Values]) {
 	t.Helper()
 	asked := new(atomic.Pointer[url.Values])
-	server := startKata(t, "0.23.0")
+	server := startKata(t, "0.25.0")
 	hook := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != "/api/v1/projects/7/search" {
 			return false
@@ -83,7 +83,7 @@ func cannedSearch(t *testing.T, mode, reason string, uids []string, truncated bo
 }
 
 func TestGatewaySearchByMeaningKeepsAHybridAnswersOrderAndIsNotCutBelowTheLimit(t *testing.T) {
-	// kata v0.23 marks every ranked answer it cannot page as truncated, however few Issues matched.
+	// kata marks every ranked answer it cannot page as truncated, however few Issues matched.
 	server, asked := cannedSearch(t, "hybrid", "", []string{"third", "first", "second"}, true)
 	gateway := newGateway(t, newLocator(server.target()))
 
@@ -129,7 +129,7 @@ func TestGatewaySearchByMeaningCarriesKatasWordsReasonForAWordsAnswer(t *testing
 }
 
 func TestGatewaySearchByMeaningReportsKatasErrorForAProjectItDoesNotHave(t *testing.T) {
-	server := startKata(t, "0.23.0")
+	server := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(server.target()))
 	done := as[model.SearchByMeaningDone](t, run(t, gateway, model.SearchByMeaning{Workspace: t.TempDir(), ProjectID: 9999, Query: "q", Request: 3}))
 	if done.Err == nil || done.Request != 3 || done.Query != "q" {

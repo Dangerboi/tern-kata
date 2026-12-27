@@ -29,6 +29,7 @@ import (
 //	markLaunchingHC              from admitted
 //	markHCStarted                from launching
 //	abortHCLaunch                from launching
+//	failToStart                  from admitted, launching or started
 //	settle                       from finished
 //	acceptResume                 from a settled hold that may resume (mayResume)
 //	abandon                      from a settled hold that may be abandoned (mayAbandon)
@@ -203,11 +204,30 @@ func (j *Journal) settle() error {
 }
 
 func (j *Journal) requestCancel(by string, at time.Time) error {
+	if j.held() {
+		return errHeldNow
+	}
 	if reason := j.mayCancel(); reason != "" {
 		return fmt.Errorf("run %s cannot be abandoned: %s", j.RunUID, reason)
 	}
 	j.Cancel = &CancelRecord{By: by, At: at}
 	return nil
+}
+
+// failToStart ends an attempt that certainly never ran with o: the run, or its active workflow step. A Run asked to stop
+// meanwhile ends cancelled, as when the request is seen before the attempt begins.
+func (j *Journal) failToStart(o *Outcome, at time.Time) error {
+	if err := j.needs("fail to start", inFlight...); err != nil {
+		return err
+	}
+	switch {
+	case j.Cancel != nil:
+		j.Phase = PhaseAdmitted
+		return j.concludeCancel(at)
+	case j.Workflow != nil:
+		return j.concludeStep(o, at)
+	}
+	return j.finish(o, at)
 }
 
 func (j *Journal) concludeCancel(at time.Time) error {
@@ -286,7 +306,7 @@ func (j *Journal) concludeStep(outcome *Outcome, at time.Time) error {
 		// The expiry is the run's, shared by all steps and retries: nothing else would get time to run.
 		r.State = StepFailed
 		j.skipUnfinished(i + 1)
-	case r.Tries <= plan.Retries:
+	case r.Tries <= plan.Retries && !(plan.Kind == cronjob.StepPrompt && j.MaxCostUSD > 0 && (j.capped() || j.capSpent(sumStepCost(j.Steps)))):
 		r.State, r.LastFailure = StepPending, outcome.Summary
 	default:
 		r.State = StepFailed
@@ -350,10 +370,13 @@ func (j *Journal) finishWorkflow(at time.Time) error {
 }
 
 // timeOutWorkflow ends a Run whose expiry passed before its next step started: every step that never ran is skipped
-// and the Run fails as timed out, with no process started.
+// and the Run fails as timed out, with no process started. A Run asked to stop meanwhile ends cancelled instead.
 func (j *Journal) timeOutWorkflow(at time.Time) error {
 	if err := j.needs("time out a workflow", PhaseAdmitted); err != nil {
 		return err
+	}
+	if j.Cancel != nil { // asked to stop before the step it would have started
+		return j.concludeCancel(at)
 	}
 	j.skipUnfinished(0)
 	reason := fmt.Sprintf("timed out after %s", time.Duration(j.TimeoutSeconds)*time.Second)

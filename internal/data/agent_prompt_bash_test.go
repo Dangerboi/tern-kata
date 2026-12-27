@@ -62,7 +62,7 @@ func TestAPathWithABacktickStaysInsideItsCodeSpanAndTheQuotedCommandRunsInBash(t
 		t.Run(string(backend), func(t *testing.T) {
 			wt := &worktree.Result{Backend: backend, Name: "demo-omp-ab12", Path: "/work/my demo-worktrees/omp `ab12`", Branch: "omp/ab`12-fix", Upstream: "ma`in",
 				Checkout: "/work/my demo/it's $HOME `x`", OvnfsName: "demo-main", OvnfsFolder: "/home/dana/my `demo`"}
-			spans := codeSpans(AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt, EarlierContract))
+			spans := codeSpans(AgentPrompt("demo#ab12", "Fix", "dana", nil, model.TeamRole{}, wt))
 			for _, want := range []string{wt.Path, wt.Branch, wt.Upstream, wt.Checkout, wt.OvnfsFolder, "ovnfs land " + wt.OvnfsName} {
 				if !slices.Contains(spans, want) {
 					t.Errorf("no code span holds %q exactly; spans %q", want, spans)

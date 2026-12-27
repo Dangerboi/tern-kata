@@ -38,6 +38,9 @@ func (w *Worker) Stop(mode string) (StopAnswer, error) {
 		w.stopping = mode
 	}
 	answer := StopAnswer{Mode: w.stopping, InFlight: w.inFlightLocked(), Restarts: w.opt.Dirs.RestartsAfterStop(w.opt.Supervisor)}
+	for _, ps := range w.projects {
+		w.kick(ps) // its pass drops the runs the stop does not wait for
+	}
 	w.mu.Unlock()
 	return answer, nil
 }
@@ -101,8 +104,10 @@ func (w *Worker) isStopping() bool {
 }
 
 // flight is one Run's entry in the in-flight record: whether a goroutine drives it and whether its lifecycle says it
-// still owes a report or its settlement. An entry exists only while one of them holds.
-type flight struct{ driven, owes bool }
+// still owes a report or its settlement. An entry exists only while one of them holds. again is set when a drive was asked for
+// while one was under way: that one may be past its last look at the journal, so it looks once more whether the Run owes,
+// and the Project loop is woken once it has ended.
+type flight struct{ driven, owes, again bool }
 
 // inFlightLocked counts the Runs in the in-flight record plus the slots reserved for Runs not yet bound to a uid. A
 // held Run owes nothing, so it is counted only while a goroutine drives it. The stop answer and `worker status` both
@@ -120,6 +125,7 @@ func (w *Worker) inFlightLocked() int {
 // them until recovery hands each on.
 func (w *Worker) seedFlight() {
 	journals, _, _ := w.store.Scan() // the readable journals still seed; an unreadable one cannot be known to owe
+	w.store.SeedGates(journals)      // should a journal break before recovery, its gate and its process are known
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, j := range journals {
@@ -152,8 +158,40 @@ func (w *Worker) settleFlight(uid string, owes bool) {
 	w.updateFlight(uid, func(f *flight) { f.owes = f.owes && owes })
 }
 
-// handedOn is where recovery has handed uid on: it spawned a goroutine, settled the Run or held it, so the Journal
-// decides whether the Run still owes.
+// endFlight ends uid's drive in the in-flight record, with owes as the journal said after it. wake is whether the Project loop
+// is due another look: a drive was asked for meanwhile (whoever asked had saved the journal first, so it is read again), or the
+// journal was quarantined.
+func (w *Worker) endFlight(uid string, owes bool) (wake bool) {
+	for again := true; again; {
+		w.updateFlight(uid, func(f *flight) {
+			if again = f.again; again {
+				f.again = false
+			} else {
+				*f = flight{owes: owes}
+			}
+		})
+		if again {
+			j, err := w.store.Load(uid)
+			owes, wake = err == nil && j.owes(), true
+		}
+	}
+	if w.store.IsQuarantined(uid) {
+		w.dropCancelSignal(uid)    // an abandon may have fired it after the drive's last look
+		w.settleFlight(uid, false) // owes was read before the journal was moved, and the scan that moved it found the run driven
+		return true                // and so did the pass that scan woke: the slot is due another look
+	}
+	return wake
+}
+
+func (w *Worker) inFlight(uid string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.flight[uid]
+	return ok
+}
+
+// handedOn is where recovery has handed uid on: a goroutine drives the Run, or it was settled already, so the Journal decides
+// whether the Run still owes.
 func (w *Worker) handedOn(uid string) {
 	j, err := w.store.Load(uid)
 	w.settleFlight(uid, err == nil && j.owes())

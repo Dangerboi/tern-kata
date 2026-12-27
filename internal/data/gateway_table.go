@@ -633,15 +633,8 @@ func init() {
 			return model.JobWritten{ProjectID: cmd.ProjectID, UID: cmd.UID, Op: model.JobArchived, Err: err}
 		})
 
-	writeCall(
-		(*Client).RequestJobRun,
-		func(cmd model.RequestJobRun, err error) model.Msg {
-			return model.JobRunAsked{JobName: cmd.JobName, Err: err}
-		})
-
-	writeCall(
-		(*Client).RequestRunCancel,
-		func(cmd model.RequestRunCancel, err error) model.Msg { return model.RunCancelAsked{Err: err} })
+	write((*Gateway).requestJobRun)
+	write((*Gateway).requestRunCancel)
 
 	writeCall(
 		(*Client).ReapRun,
@@ -687,14 +680,7 @@ func init() {
 			return model.AttentionCleared{UID: cmd.UID, Err: err}
 		})
 
-	writeCall(
-		func(c *Client, ctx context.Context, cmd model.RaiseAgentAttention) (model.AgentAttentionWritten, error) {
-			from, err := c.RaiseAgentAttention(ctx, cmd)
-			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, From: from}, err
-		},
-		func(cmd model.RaiseAgentAttention, err error) model.Msg {
-			return model.AgentAttentionWritten{UID: cmd.UID, Raise: cmd, Err: err}
-		})
+	write((*Gateway).raiseAgentAttention)
 
 	// A read of an agent's Issue goes to the daemon the Pane asked it on: after a switch it is refused, not answered by another daemon.
 	writeCall(

@@ -516,7 +516,7 @@ func (m Model) settleRuns() (Model, []Cmd) {
 	m.Runs.stale, m.Runs.Loading = false, true
 	refresh := m.Runs.refresh
 	m.Runs.refresh = false
-	if m.Runs.statsStale && !DaemonOlderThan(m.Daemon.Version, runStatsFloor) {
+	if m.Runs.statsStale {
 		m.Runs.statsStale = false
 		cmds = append(cmds, LoadRunStats{Workspace: m.Workspace, ProjectID: id, JobUID: m.Runs.JobUID, Request: m.Runs.stats.Ask()})
 	}
@@ -556,8 +556,7 @@ func runsLoaded(m Model, msg RunsLoaded) Model {
 		return m.settleRunSelection()
 	}
 	m.Runs.ProjectArchived = msg.ProjectArchived
-	// A daemon older than v0.25 ignores the status filter, and a Run that shows as skipped may be kata's succeeded one, so the
-	// Runs the filter does not show are dropped here. The page as read says how far down a refresh reaches.
+	// A gate-closed Run is kata's succeeded one and shows as skipped, so the Runs the filter does not show are dropped here. The page as read says how far down a refresh reaches.
 	page := msg.Runs
 	if m.Runs.Status != "" {
 		msg.Runs = slices.DeleteFunc(slices.Clone(msg.Runs), func(r Run) bool { return r.Shown() != m.Runs.Status })
@@ -664,14 +663,10 @@ func toggleRunJobFilter(m Model) Model {
 	return m.refilteredRuns()
 }
 
-// runStatsFloor is the first kata daemon that filters Runs by status and answers the run statistics.
-const runStatsFloor = "v0.25.0"
-
 // runStatusOrder is the order t cycles the Runs Page's status filter through, ending with no filter.
 var runStatusOrder = []cronjob.RunStatus{"", cronjob.RunRunning, cronjob.RunFailed, cronjob.RunSkipped, cronjob.RunSucceeded, cronjob.RunCancelled, cronjob.RunUnknown}
 
-// cycleRunStatus is t: the Runs narrow to the next status, then back to every status. A daemon older than v0.25 does not filter,
-// so the Pane keeps the matching Runs of the page it read.
+// cycleRunStatus is t: the Runs narrow to the next status, then back to every status.
 func cycleRunStatus(m Model) Model {
 	i := slices.Index(runStatusOrder, m.Runs.Status)
 	m.Runs.Status = runStatusOrder[(i+1)%len(runStatusOrder)]
@@ -733,7 +728,7 @@ func updateRuns(m Model, msg Msg) (Model, []Cmd, bool) {
 			m.Runs.reread, m.Runs.refresh, m.Runs.stale = false, true, true
 		}
 		var cmds []Cmd
-		if settled && m.OnRuns() && m.Runs.ProjectID != 0 && !DaemonOlderThan(m.Daemon.Version, runStatsFloor) {
+		if settled && m.OnRuns() && m.Runs.ProjectID != 0 {
 			// A run reached an end state, which moves the statistics: they are read again now, with no full read to carry the ask.
 			m.Runs.statsStale = false
 			cmds = append(cmds, LoadRunStats{Workspace: m.Workspace, ProjectID: m.Runs.ProjectID, JobUID: m.Runs.JobUID, Request: m.Runs.stats.Ask()})

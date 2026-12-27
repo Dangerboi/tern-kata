@@ -101,12 +101,42 @@ func TestTransitionsFromEveryPhase(t *testing.T) {
 					t.Errorf("outcome = %+v", j.Outcome)
 				}
 			}},
+		{name: "failToStart", legal: inFlight, do: func(j *Journal) error {
+			return j.failToStart(&Outcome{Status: cronjob.RunFailed, Summary: "no checkout"}, at)
+		}, want: PhaseFinished,
+			check: func(t *testing.T, j *Journal) {
+				if j.Outcome.Status != cronjob.RunFailed || j.Outcome.Summary != "no checkout" {
+					t.Errorf("outcome = %+v", j.Outcome)
+				}
+			}},
+		{name: "failToStart of a cancelled run", legal: inFlight, edit: []func(*Journal){cancelled}, do: func(j *Journal) error {
+			return j.failToStart(&Outcome{Status: cronjob.RunFailed, Summary: "no checkout"}, at)
+		}, want: PhaseFinished,
+			check: func(t *testing.T, j *Journal) {
+				if j.Outcome.Status != cronjob.RunCancelled {
+					t.Errorf("outcome = %+v", j.Outcome)
+				}
+			}},
+		{name: "failToStart of a cancelled run's step", legal: inFlight, edit: []func(*Journal){step, cancelled}, do: func(j *Journal) error {
+			return j.failToStart(&Outcome{Status: cronjob.RunFailed, Summary: "no checkout"}, at)
+		}, want: PhaseFinished,
+			check: func(t *testing.T, j *Journal) {
+				if j.Outcome.Status != cronjob.RunCancelled || j.Steps[0].State != StepFailed {
+					t.Errorf("outcome = %+v steps = %+v", j.Outcome, j.Steps)
+				}
+			}},
 		{name: "concludeStep", legal: inFlight, edit: []func(*Journal){step}, do: func(j *Journal) error {
 			return j.concludeStep(&Outcome{Status: cronjob.RunSucceeded, Summary: "ok"}, at)
 		}, want: PhaseAdmitted,
 			check: func(t *testing.T, j *Journal) {
 				if j.Steps[0].State != StepSucceeded || j.Steps[0].Summary != "ok" {
 					t.Errorf("step = %+v", j.Steps[0])
+				}
+			}},
+		{name: "timeOutWorkflow of a cancelled run", legal: []Phase{PhaseAdmitted}, edit: []func(*Journal){step, cancelled}, do: func(j *Journal) error { return j.timeOutWorkflow(at) }, want: PhaseFinished,
+			check: func(t *testing.T, j *Journal) {
+				if j.Outcome.Status != cronjob.RunCancelled {
+					t.Errorf("outcome = %+v", j.Outcome)
 				}
 			}},
 		{name: "finishWorkflow", legal: []Phase{PhaseAdmitted}, edit: []func(*Journal){func(j *Journal) {

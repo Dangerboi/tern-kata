@@ -202,8 +202,8 @@ func openEmbeddingsCard(m Model) (Model, []Cmd) {
 	m.HelpOpen = false
 	m.EmbeddingsCard = EmbeddingsCardState{Open: true}
 	// A failed job is read first, which shows kata's error; s asks again.
-	m.EmbeddingsCard.Asking = m.embeddingsAskable() && m.Embeddings.Status.Job == nil
-	m.EmbeddingsCard.AskingRestart = m.restartOffered()
+	m.EmbeddingsCard.Asking = !m.ReadOnly && m.embeddingsAskable() && m.Embeddings.Status.Job == nil
+	m.EmbeddingsCard.AskingRestart = !m.ReadOnly && m.restartOffered()
 	if m.Embeddings.Err != nil || m.Embeddings.Status.Busy() {
 		return m, []Cmd{askEmbeddings(&m, 0)}
 	}
@@ -212,6 +212,9 @@ func openEmbeddingsCard(m Model) (Model, []Cmd) {
 
 // turnOnEmbeddings is s on the Config row: the card opens on the question, also after a failed job.
 func turnOnEmbeddings(m Model) (Model, []Cmd) {
+	if m.ReadOnly {
+		return m.fail(ReadOnlyRefusal), nil
+	}
 	m, cmds := openEmbeddingsCard(m)
 	if m.embeddingsAskable() {
 		m.EmbeddingsCard.Asking = true
@@ -238,6 +241,10 @@ func (m Model) embeddingsCardRead() Model {
 func embeddingsCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 	binding, ok := LookupBindingForMode(msg.Chord, m.EmbeddingsCardMode())
 	if !ok {
+		return m, nil
+	}
+	if m.Refuses(binding.Action) {
+		m.EmbeddingsCard.Err = errors.New(ReadOnlyRefusal)
 		return m, nil
 	}
 	switch binding.Action {
@@ -310,7 +317,7 @@ func (m Model) restartOffered() bool {
 
 // askRestartOnArrival opens the restart question on a card that is showing when the status has just reached the restart state.
 func (m Model) askRestartOnArrival() Model {
-	if m.EmbeddingsCard.Open && m.restartOffered() {
+	if !m.ReadOnly && m.EmbeddingsCard.Open && m.restartOffered() {
 		m.EmbeddingsCard.Asking, m.EmbeddingsCard.AskingRestart, m.EmbeddingsCard.Err = false, true, nil
 	}
 	return m

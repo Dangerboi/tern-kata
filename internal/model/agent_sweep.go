@@ -31,6 +31,10 @@ type SweepStanding struct {
 // sweepAgents is the wrap-up sweep: the wrap-up text to every agent this host's Panes started that has not exited. An agent that
 // cannot take it, or holds an unread message, is listed with why; the write is the broadcast's.
 func sweepAgents(m Model) (Model, []Cmd) {
+	if m.ReadOnly {
+		m.sweepPending = false
+		return m.fail(ReadOnlyRefusal), nil
+	}
 	if m.Stale {
 		return m.fail(Cannot("sweep", "", ErrDisconnected)), nil
 	}
@@ -59,6 +63,9 @@ func runPendingSweep(m Model) (Model, []Cmd) {
 func sweepKnownAgents(m Model) (Model, []Cmd) {
 	targets := m.runningTargets(func(e AgentEntry) (string, bool) { return e.IssueRef, true })
 	for _, issue := range m.Issues {
+		if issue.Below { // the view does not list it
+			continue
+		}
 		targets = append(targets, m.remoteTargets(issue.UID, issue.QualifiedID)...)
 	}
 	if len(targets) == 0 {

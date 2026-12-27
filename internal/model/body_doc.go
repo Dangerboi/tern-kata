@@ -93,7 +93,7 @@ type BodyDoc struct {
 	// doc held when the edit began: Tern ends an edit when the text changes, and the kept edit changes with every pause in typing.
 	Text string
 	// Editable is false while the Issue holds a Draft the doc cannot take (one of the overlay, a comment, one whose save is in flight
-	// or in conflict): the doc then offers neither an edit nor a comment on a selection.
+	// or in conflict) and on a read-only connection: the doc then offers neither an edit nor a comment on a selection.
 	Editable bool
 	// Err is the failure of a kept doc Draft (an in-place edit or a comment) that no card shows; nil otherwise.
 	Err error
@@ -107,7 +107,7 @@ type BodyDoc struct {
 // BodyDoc is the state of issue's body doc.
 func (m Model) BodyDoc(issue Issue) BodyDoc {
 	draft, held := m.Drafts[issue.UID]
-	doc := BodyDoc{Text: m.docText(issue), Editable: !held || draft.DocCanAct()}
+	doc := BodyDoc{Text: m.docText(issue), Editable: !m.ReadOnly && (!held || draft.DocCanAct())}
 	if m.editsDoc(issue.UID) {
 		doc.Text = m.docEdit.drawn
 	}
@@ -305,6 +305,10 @@ func flushDocEdit(m Model, uid string) (Model, []Cmd) {
 func selectionComment(m Model, msg SelectionComment) (Model, []Cmd) {
 	if !m.InPlaceBody {
 		return m, nil
+	}
+	if m.ReadOnly {
+		m, wait := m.raiseToast(Toast{Text: ReadOnlyRefusal})
+		return m, []Cmd{wait}
 	}
 	quote, note := strings.TrimSpace(normalizeLineBreaks(msg.Quote)), strings.TrimSpace(normalizeLineBreaks(msg.Note))
 	if quote == "" || note == "" {

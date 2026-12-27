@@ -574,6 +574,12 @@ func (g *Gateway) reconcileAgentsOnSwitch(ctx context.Context, cmd model.Reconci
 	if uid == "" {
 		return model.AgentsReconciled{}
 	}
+	// What is held stays held: kata would refuse each write of a read-only connection.
+	if !cmd.HeldOnly {
+		if readOnly, err := g.readOnlyConnection(ctx, cmd.Workspace); err == nil && readOnly {
+			return model.AgentsReconciled{}
+		}
+	}
 	exited, perr := g.runPending(ctx, cmd.Workspace, uid, cmd.PaneBlock)
 	errs := []error{perr}
 	if cmd.HeldOnly {

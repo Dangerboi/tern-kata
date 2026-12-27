@@ -60,6 +60,9 @@ func (ProjectSaved) msg() {}
 // openProjectForm opens the form over whatever is showing. Only a directory
 // that is not bound is bound to the new Project.
 func openProjectForm(m Model) Model {
+	if m.ReadOnly {
+		return m.fail(ReadOnlyRefusal)
+	}
 	name := filepath.Base(m.Workspace)
 	if name == "." || name == string(filepath.Separator) {
 		name = ""

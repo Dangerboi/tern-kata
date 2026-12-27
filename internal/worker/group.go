@@ -71,7 +71,7 @@ func (u *uncheckedLog) changed(runUID string, proof GroupProof) bool {
 
 func (w *Worker) noteGroup(runUID string, l *LaunchRecord, proof GroupProof) {
 	if w.unchecked.changed(runUID, proof) {
-		w.opt.Log("run %s: process group %d cannot be checked: %s; the run keeps its slot and overlap gate until the check succeeds", runUID, l.PGID, proof.Reason)
+		w.opt.Log("run %s: process group %d cannot be checked: %s; `tern-kata worker status` says what waits for it", runUID, l.PGID, proof.Reason)
 	}
 }
 

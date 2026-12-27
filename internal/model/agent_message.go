@@ -451,8 +451,11 @@ func (m Model) addressForgotten(block string) bool {
 }
 
 func agentAddressCleared(m Model, msg AgentAddressCleared) Model {
+	m = m.learnReadOnly(msg.Err)
 	clears := m.clonedGoneAgentClears()
 	switch {
+	case errors.Is(msg.Err, ErrReadOnly): // sent before the Pane learned the connection is read-only
+		delete(clears, msg.Block)
 	case msg.Err != nil:
 		delete(clears, msg.Block)
 		m = m.fail(Cannot("clear", "the message left for an agent that exited", msg.Err))

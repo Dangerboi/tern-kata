@@ -4,6 +4,132 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+#### Jobs and worker
+
+- The worker widget's card shows what each job with a daily or weekly spend limit has spent, with a meter for each limit.
+  - At the limit the meter is full and the line says "limit reached"; a sum that misses runs with no reported cost says it is partial.
+
+#### Tern window
+
+- **New kata Issue…** starts its Body with the text selected in the focused pane: a quote from an agent chat, a fenced block from a terminal.
+- The menu of picked diff lines in a git block or review has **New kata Issue…**, which starts the Body with the file and lines.
+- The plugin and its palette commands show kata's mark, and Settings › Keyboard says what each command does.
+
+### Fixed
+
+#### Agents
+
+- Focusing an agent you parked in Tern brings it back, in whichever window parked it, instead of failing with Tern's error.
+  - Opening a parked agent beside the Pane (`Enter` on a Background agent not opened yet) and sending it back work too, for one parked in the Pane's window.
+  - A Background agent you parked no longer raises an error when it would go back by itself: it stays parked.
+  - It works from a Tern window on another machine too, once tern-kata is updated there. With an older plugin there, that window shows a file that says what to do.
+- With several Tern windows open, a kata Pane outside the first one no longer drops the agents of the first window as closed, and reaches them for focus, interrupt and stop.
+- On Windows with `cmd.exe` as Tern's shell, an agent you start with `W` gets its tab beside the kata Pane that started it, and a new agent is also recognised while the kata daemon cannot be reached.
+
+#### Jobs and worker
+
+- After a restart, the worker no longer holds a run whose agent it has just started (as `group_unproven`, `interrupted` or `launch_unproven`).
+- After a restart, the worker starts nothing an earlier worker left behind until it has the Project's lease or sees that another worker has it; before, a lease it could not read did not stop an admitted run.
+- An abandon the worker has accepted is no longer lost when it puts the run on hold at that moment: the run ends cancelled when its process is known to be gone, and is held when that cannot be told.
+- When the disk is full while the worker sorts out an interrupted run after a restart, it tries again after a second and then ever less often, up to once a minute; before, the run kept its slot until the next restart.
+- A run the worker cannot get on with, for example because the disk is full, is tried again after a second and then ever less often, up to once a minute; before, it could be tried hundreds of times a second.
+  - After a kata outage a run can take up to a minute to go on once the worker has reached kata again.
+- Resuming a held run while the worker is looking for its old process no longer lets the Project run one job more than its capacity, and the agent starts once that look is over instead of up to a minute later.
+- A run you abandon just as its agent turns out not to start (a missing checkout, say), or while the worker stops it for that or for its time limit, ends cancelled, not failed, and sends no failure notice.
+- When sending a prompt to a waiting agent fails and you abandon the run at that moment, the hold names the send error; before, it said the worker had stopped.
+- `tern-kata worker stop` no longer waits without end for a run in a Project the worker has not been able to look up in kata since it started. The next start goes on with it.
+- When a prompt put in an agent's inbox cannot be confirmed, the worker also tries to take the request back out of the inbox when it holds the run.
+- A run whose journal is damaged while the worker runs keeps its slot only until its agent is known to be gone; before, it kept the slot until the worker restarted.
+  - A run caught while its agent was being started keeps the slot until you abandon it, unless the worker stopped that agent itself, or hc shows that it never started.
+  - `tern-kata worker status` names such a run and says what frees the slot.
+  - A stop no longer waits without end for a report such a run can never send.
+- A job that forbids overlap no longer runs again beside an agent whose run's journal was damaged. It waits until you abandon that run, also after a restart, and then only while the agent still runs, or for 5 minutes when the agent cannot be checked.
+  - `tern-kata worker status` and a refused run say what the job waits for.
+  - Abandoning such a run stops its omp agent when the worker runs it; before, the agent ran on to its time limit.
+  - A cancel asked in kata abandons such a run too; before, it was dropped without a word.
+  - A journal damaged while no worker ran holds no job back, as before.
+- A job you fix before its `unsupported` report has reached kata is reported again when the same problem comes back within the hour; before, the worker took it for already reported.
+- On a federation spoke, Run now (`Shift+R`) and cancelling a running run (`Shift+A`) work when this machine's worker runs the job; before, kata refused both.
+- The inbox request of a held run whose agent cannot be checked names the process group or `hc` terminal that cannot be checked.
+
+## [0.27.1] - 2026-12-26
+
+### Changed
+
+#### Requirements
+
+- **Breaking:** version 0.27.0 was never published, so this release carries all its changes, listed in [the 0.27.0 section](https://github.com/Dangerboi/tern-kata/blob/main/CHANGELOG.md#0270---2026-12-26) of the changelog. It needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer: update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
+  - New: nested saved views, `max_cost` for worker runs, pending tool approvals, read-only kata connections, pull requests on Issues.
+  - Do not install the tag `v0.27.0`: it names the commit before that release.
+
+## [0.27.0] - 2026-12-26
+
+### Added
+
+#### Agents
+
+- While an omp agent waits for you to approve a tool call, the Agent card names the call, with the first line of its command or its path, and the Attention request names the tool.
+
+#### Issues and Pages
+
+- Saved views and Collections nest the children of their Issues, across Projects and whether or not they match the filters. Needs kata v0.28 or newer.
+  - Closed children follow the list's status, and a child from another Project than its parent shows as `project#id`.
+- An Issue's detail shows its pull request and the state kata last heard (`work.pr_url`, `work.pr_state`). A closed Issue whose PR was last reported open is flagged **PR open** on rows and Board cards.
+
+#### Jobs and worker
+
+- `max_cost` on a `worker.toml` profile or in a job's `options` caps what one run may spend; the lowest cap wins. A run stopped by its cap fails and is not retried.
+  - A `--max-cost` already in a profile's `args` still limits each attempt, as before. It is not the run's cap: a step it stops is retried unless the run has a `max_cost`.
+
+#### Daemons and Federation
+
+- On a read-only kata connection the Pane shows **Read-only**, refuses writes up front, makes no automatic writes and starts no agents. A change kata refuses as read-only makes the Pane ask again.
+  - The Token card can make read-only tokens, and the Credentials Page shows each token's access. Both need kata v0.28 or newer.
+  - A daemon run with `--insecure-readonly` gives no live updates.
+
+#### Tern window
+
+- A window attached to a remote host asks that host for its state when you focus one of its panes, so its worker and ready Issues show, and are current, without waiting for a folder change or a command there.
+
+### Changed
+
+#### Requirements
+
+- **Breaking:** tern-kata needs Tern 1.0.2 or newer and a kata daemon v0.25.0 or newer. Update Tern, then run `kata update` and `kata daemon restart` on each machine whose daemon you use.
+  - An older Tern gets `kata tui`; the Pane, the worker and `tern-kata update` refuse an older daemon.
+  - On a window machine whose Tern is too old to load the plugin whole, a toast names the installed version and the one it needs, or asks you to restart Tern when it was already updated on disk.
+  - Coming from before kata v0.21, a PostgreSQL store also needs `kata storage postgres migrate` with the daemon stopped, and older kata binaries cannot open the database afterwards.
+
+#### Agents
+
+- Tern itself clears the waiting mark of an agent that went back to work. With omp's Program Status setting off, or omp older than 18.8.7, the mark stays until you focus the pane.
+- The first message of an agent on an Issue has it read the Issue with `kata show <ref> --agent`, and says how to print one comment whole with kata v0.28 or later.
+- The bundled `kata` skill describes kata v0.28, `kata brief`, `kata ready --sort priority` and the stricter duplicate check included.
+
+#### Issues and Pages
+
+- In Tern, the `…` button on a Board card opens Tern's own drop-down menu.
+
+#### Jobs and worker
+
+- A run's cost includes its subagents, its advisors and omp's side requests, so `spend_per_day` and `spend_per_week` count all of it and can trip earlier.
+- A job the worker had paused while its kata daemon had no job pause is paused in kata too, after the upgrade.
+
+### Fixed
+
+#### Issues and Pages
+
+- Dragging a card on the Board no longer scrolls its column back to the top.
+- The kata Pane gets keys it missed or misread: `F13` to `F20`, `F3` with a modifier, and keys with modifiers under tmux.
+
+#### Jobs and worker
+
+- A held run that cannot be resumed no longer tells you to resume it.
+
+## [0.26.2] - 2026-12-26
+
 ### Changed
 
 #### Jobs and worker
@@ -12,20 +138,43 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
-#### Tern window
+#### Agents
 
-- In a window on another machine's session host, every pane of that host shows the host's state in the Kata sidebar and the mounts, not only a pane that carried a push.
-  - Panes opened after the push or after the focus show it too.
-  - Closing the last pane that sent it returns the others to reading.
+- On Tern 1.0.2 and newer, a parked agent is no longer treated as closed: it keeps its entry, prompt file and worktree.
+- On Windows with `cmd.exe` as Tern's shell, the window recognises this machine's kata agents again: Go to waiting agent, the sidebar's waiting rows, alert clearing and opening hidden agents.
+  - It knows a new one from the plugin's next look, about 10 seconds, or once the kata daemon can be reached. Its tab usually stays where Tern opened it.
+
+#### Issues and Pages
+
+- An Issue that kata v0.28 refuses as a duplicate can be created anyway: the Create card lists the matches and offers **Create anyway** (`Ctrl+F`), also after a quick create.
+  - kata refuses a title that matches an open Issue's, or a title and body very similar to any Issue's, closed ones included.
+  - With another card open, or no Page shown, the quick create's toast names the matches and the text is not kept.
+- Closing a parent with open children on kata v0.28 names each child once and shows no `kata` command.
 
 #### Jobs and worker
 
-- A worker secret may no longer alias a credential source named in kata's `config.toml`.
+- Each omp agent the worker starts has an omp daemon of its own, so a run no longer starts or joins the one your other omp sessions share.
+  - The shared daemon no longer keeps a run's job secrets and `KATA_AUTHOR` after the run, and on Windows the end of a run no longer ends it.
+  - Command steps that run omp are unchanged.
+- A report whose cause is fixed while the worker is sending reports is dropped on the next pass, not up to an hour later, so a cause that returns is reported again.
+- **Breaking:** a worker secret may no longer alias a credential source named in kata's `config.toml`. If the worker refuses a secret of yours for this, give the job a credential of its own: another `file` or `env` in `worker.toml`.
   - A `file` that is the `token_file` of `[auth]`, `[agentsview]`, `[mcp]` or a `[[daemon]]` entry, or an `env` that is one of their `token_env` names (compared without case on Windows), is refused. So is `KATA_MCP_TOKEN_FILE`, as a file or as an `env`.
   - A local `[[daemon]]` profile's `home` is guarded like `KATA_HOME`: its files and the sources its own `config.toml` names.
   - A hard link to kata's `auth-token` or to such a file, and the target of an `auth-token` that is a link out of kata's home, are refused too.
   - A secret the worker refuses mid-run is still masked in step summaries (only regular files are read for masking).
   - On macOS and Windows a credential path that is not written yet matches a secret path spelled in another case.
+
+#### Daemons and Federation
+
+- Search by meaning on kata v0.28 reads "turning off · needs a kata daemon restart" after a Turn off, not "set up", and "on · your hub's search" on a federation spoke that uses its hub's search, not "off".
+  - On such a spoke, a search by words in a Project the hub's search does not cover says so.
+
+#### Tern window
+
+- **New kata Issue…** is bound to `Ctrl+Shift+F8` instead of `Ctrl+Shift+F9`, which Tern 1.0.3 and newer use for a new session on Linux and Windows: there the old shortcut no longer opened the Quick-create modal. The key changes on macOS too.
+- In a window on another machine's session host, every pane of that host shows the host's state in the Kata sidebar and the mounts, not only a pane that carried a push.
+  - Panes opened after the push or after the focus show it too.
+  - Closing the last pane that sent it returns the others to reading.
 
 ## [0.26.1] - 2026-12-16
 
@@ -2633,7 +2782,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - Text written in `$EDITOR` is kept in a file, and its path is printed, when Tern cannot be reached after the editor closes.
 - `--as` and `--issue` refuse a value that is another flag, so `--as --issue x` no longer starts tern-kata as the actor `--issue`.
 
-[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/Dangerboi/tern-kata/compare/v0.27.1...HEAD
+[0.27.1]: https://github.com/Dangerboi/tern-kata/compare/v0.26.2...v0.27.1
+[0.27.0]: https://github.com/Dangerboi/tern-kata/compare/v0.26.2...v0.27.0
+[0.26.2]: https://github.com/Dangerboi/tern-kata/compare/v0.26.1...v0.26.2
 [0.26.1]: https://github.com/Dangerboi/tern-kata/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/Dangerboi/tern-kata/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Dangerboi/tern-kata/compare/v0.24.0...v0.25.0

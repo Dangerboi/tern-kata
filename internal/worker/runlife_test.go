@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/cronjob"
@@ -219,6 +220,7 @@ func TestMayResume(t *testing.T) {
 		{"interrupted, group present", journalAt(PhaseSettled, HoldInterrupted, launched), GroupPresent, true, still},
 		{"no receipt, group cannot be checked", journalAt(PhaseSettled, HoldNoReceipt, launched), GroupUnchecked, true, unchecked},
 		{"group unproven, group present", journalAt(PhaseSettled, HoldGroupUnproven, launched), GroupPresent, true, still},
+		{"a command step's group is present", journalAt(PhaseSettled, HoldGroupUnproven, launched, onCommandStep), GroupPresent, true, strings.Replace(still, "agent's", "command's", 1)},
 		{"interrupted, group gone, session kept", journalAt(PhaseSettled, HoldInterrupted, launched), GroupGone, true, ""},
 		{"group unproven, group gone, session kept", journalAt(PhaseSettled, HoldGroupUnproven, launched), GroupGone, true, ""},
 		{"interrupted, group gone, no session", journalAt(PhaseSettled, HoldInterrupted, launched), GroupGone, false,
@@ -324,7 +326,7 @@ func TestStateName(t *testing.T) {
 }
 
 func TestRecover(t *testing.T) {
-	const agentRan = "the worker stopped while the agent ran"
+	const agentRan = "the worker stopped while the agent ran, or could not save its end"
 	cases := []struct {
 		name         string
 		j            *Journal
@@ -337,8 +339,8 @@ func TestRecover(t *testing.T) {
 		{"resuming continues", journalAt(PhaseResuming, ""), GroupGone, false, recovery{Step: recoverContinue}},
 		{"finished continues", journalAt(PhaseFinished, "", ended(cronjob.RunSucceeded)), GroupGone, false, recovery{Step: recoverContinue}},
 		{"launching is held launch unproven", journalAt(PhaseLaunching, ""), GroupGone, false,
-			recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the agent, so it may have started"}},
-		{"launching a command", journalAt(PhaseLaunching, "", onCommandStep), GroupGone, false, recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the command, so it may have started"}},
+			recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the agent, or could not save its start, so it may have started"}},
+		{"launching a command", journalAt(PhaseLaunching, "", onCommandStep), GroupGone, false, recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the command, or could not save its start, so it may have started"}},
 		{"started with an exit status is concluded", journalAt(PhaseStarted, "", launched, exited), GroupPresent, false, recovery{Step: recoverConclude}},
 		{"cancel in flight, group gone", journalAt(PhaseStarted, "", launched, cancelled), GroupGone, false, recovery{Step: recoverConcludeCancel}},
 		{"cancel in flight, group present", journalAt(PhaseStarted, "", launched, cancelled), GroupPresent, false,
@@ -352,7 +354,7 @@ func TestRecover(t *testing.T) {
 		{"started, gone, turn finished", journalAt(PhaseStarted, "", launched), GroupGone, true,
 			recovery{recoverHold, HoldNoReceipt, "the agent finished its turn and its process is gone, but the worker saved no exit status"}},
 		{"started, gone, turn unfinished", journalAt(PhaseStarted, "", launched), GroupGone, false, recovery{recoverHold, HoldInterrupted, agentRan}},
-		{"command step, gone, never a finished turn", journalAt(PhaseStarted, "", launched, onCommandStep), GroupGone, true, recovery{recoverHold, HoldInterrupted, "the worker stopped while the command ran"}},
+		{"command step, gone, never a finished turn", journalAt(PhaseStarted, "", launched, onCommandStep), GroupGone, true, recovery{recoverHold, HoldInterrupted, "the worker stopped while the command ran, or could not save its end"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -360,5 +362,66 @@ func TestRecover(t *testing.T) {
 				t.Errorf("recover = %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+func TestOnlyReportsAndLastWatchesStartNothing(t *testing.T) {
+	hc := func(address string) func(*Journal) { return func(j *Journal) { j.HC = &HCRecord{Address: address} } }
+	wake := func(j *Journal) { j.Wake = &WakeRecord{} }
+	for _, c := range []struct {
+		name string
+		j    *Journal
+		want bool
+	}{
+		{"prepared", journalAt(PhasePrepared, ""), false},
+		{"resuming", journalAt(PhaseResuming, ""), false},
+		{"admitted", journalAt(PhaseAdmitted, ""), false},
+		{"launching", journalAt(PhaseLaunching, ""), false},
+		{"started", journalAt(PhaseStarted, "", launched), false},
+		{"finished", journalAt(PhaseFinished, "", ended(cronjob.RunSucceeded)), true},
+		{"a terminal under way", journalAt(PhaseStarted, "", hc("t1")), true},
+		{"a terminal not known to have started, which may be launched again", journalAt(PhaseLaunching, "", hc("")), false},
+		{"a terminal of a workflow, whose next step may start", journalAt(PhaseStarted, "", hc("t1"), onCommandStep), false},
+		{"a wake", journalAt(PhaseStarted, "", wake), true},
+	} {
+		if got := c.j.startsNothing(); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestTheSavedAdviceLooksTheProcessUpOnceAndNamesTheOneThatCannotBeChecked(t *testing.T) {
+	hcRun := journalAt(PhaseSettled, HoldNeedsHuman)
+	hcRun.HC = &HCRecord{Address: "s/7"}
+	for name, c := range map[string]struct {
+		j    *Journal
+		want string
+	}{
+		"an omp agent": {journalAt(PhaseSettled, HoldInterrupted, launched), "the agent's process group 10"},
+		"an hc agent":  {hcRun, "the agent's terminal s/7"},
+		"a command":    {journalAt(PhaseSettled, HoldInterrupted, launched, onCommandStep), "the command's process group 10"},
+	} {
+		l, looks := lifeWith(GroupUnchecked, true, false), 0
+		proof := func() GroupProof { looks++; return GroupProof{State: GroupUnchecked, Reason: "long reason"} }
+		l.Group = func(*LaunchRecord) GroupProof { return proof() }
+		l.HCGroup = func(*HCRecord) GroupProof { return proof() }
+		comment, request := l.savedAdvice(c.j)
+		if looks != 1 {
+			t.Errorf("%s: looked the process up %d times, want once", name, looks)
+		}
+		if want := "It cannot be resumed or abandoned yet: " + c.want + " cannot be checked. Once the process has ended, "; !strings.HasPrefix(request, want) {
+			t.Errorf("%s: request %q, want it to begin %q", name, request, want)
+		}
+		if !strings.Contains(comment, c.want+" cannot be checked: long reason") || !strings.Contains(comment, "Once the process has ended") {
+			t.Errorf("%s: comment %q, want the reason and what works later", name, comment)
+		}
+	}
+}
+
+func TestACancelRequestKataNoLongerListsIsForgotten(t *testing.T) {
+	w, ps := &Worker{}, &projectState{cancelWaits: map[string]string{"gone": "busy", "kept": "busy"}}
+	w.dropStaleWaiting(ps, []CronRequest{{UID: "kept"}})
+	if len(ps.cancelWaits) != 1 || ps.cancelWaits["kept"] == "" {
+		t.Errorf("waits %v, want only the request still listed", ps.cancelWaits)
 	}
 }

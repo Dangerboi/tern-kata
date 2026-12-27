@@ -12,7 +12,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // laneHeader is what the Column view's header says of the column it shows: the shown column's chip and what follows the chips,
@@ -64,7 +64,7 @@ func laneBoard(t *testing.T, cols int) driver.State {
 		updatedAt(boardCard("t1"), 9), updatedAt(boardCard("t2"), 8),
 		ownedBy(boardCard("i1"), "dana"), stuck(boardCard("h1"), "CI is red"))
 	if cols >= model.SideBySideCols {
-		s = feed(t, s, key("b")).State
+		s = enterBoard(t, s)
 	}
 	return s
 }
@@ -182,7 +182,7 @@ func TestAMoveInTheColumnViewSelectsTheNextCardOnceTheCardHasLeft(t *testing.T) 
 
 func TestMovingTheOnlyCardOfAColumnLeavesItEmpty(t *testing.T) {
 	s := projectPane(t, 160, boardCard("solo"))
-	s = feed(t, s, key("b"), key("enter")).State
+	s = feed(t, enterBoard(t, s), key("enter")).State
 	out := step(t, s, key(">"))
 	wantMove(t, out, "solo", model.BoardMovePlan{Claim: true})
 	done := answered(t, out.State, model.BoardCardMoved{UID: "solo"}, ownedBy(boardCard("solo"), "dana"))
@@ -291,7 +291,7 @@ func TestLeavingTheColumnViewForTheBoardHidesTheDetailAgain(t *testing.T) {
 func emptiedColumnView(t *testing.T) driver.State {
 	t.Helper()
 	s := projectPane(t, 160, boardCard("solo"))
-	s = feed(t, s, key("b"), key("enter")).State
+	s = feed(t, enterBoard(t, s), key("enter")).State
 	out := step(t, s, key(">"))
 	return answered(t, out.State, model.BoardCardMoved{UID: "solo"}, ownedBy(boardCard("solo"), "dana")).State
 }

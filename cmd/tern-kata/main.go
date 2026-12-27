@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/resume"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 	"go.kenn.io/kit/consolewindow"
 	xterm "golang.org/x/term"
 )
@@ -267,31 +268,16 @@ func runPaneClearingOnQuit(ctx context.Context, plan LaunchPlan, term *terminal,
 	return err
 }
 
-// gates are what the Pane draws only for a client that handles it.
-type gates struct{ inPlaceBody, hidesMenuItems, sendsOutside bool }
-
-// The features a client that is not Tern lists in its hello for each gate; Tern is judged by its version instead.
-const (
-	featureInPlaceBody    = "tern-kata.doc"
-	featureHidesMenuItems = "tern-kata.hidden-menu-items"
-	featureSendsOutside   = "tern-kata.outside"
-)
-
-// clientGates reads the gates from the client's hello: Tern's version, or for another renderer (tern-kata serve's Herdr mod)
-// the features it lists.
-func clientGates(c tern.Caps) gates {
-	isTern := model.TernAtLeast(c.Ver, model.MinTern)
-	return gates{
-		inPlaceBody:    isTern || c.HasFeature(featureInPlaceBody),
-		hidesMenuItems: isTern || c.HasFeature(featureHidesMenuItems),
-		sendsOutside:   isTern || c.HasFeature(featureSendsOutside),
-	}
-}
-
 // paneCommands counts the commands runPane has started and not yet seen return. Production never waits on it: a Pane's process
 // exits with them, and serve's end with the connection's context (an agent-request write runs on a context of its own, which the
 // gateway's call budget bounds); a test waits on it so that none still writes into its folders after the test is over.
 var paneCommands sync.WaitGroup
+
+// withClientKinds records which of the kinds not every client draws caps lists.
+func withClientKinds(m model.Model, caps tern.Caps) model.Model {
+	m.InPlaceBody, m.NativeMenu = caps.HasKind("doc"), caps.HasKind("menu")
+	return m
+}
 
 // runPane runs the Pane on term until it quits, a stop signal arrives or its input ends. edit takes a Draft to the person's
 // editor and back; paneBlock is Tern's block id for the Pane, empty outside Tern. quit is true only when the Pane ended because the
@@ -300,9 +286,9 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 	host := data.HostName()
 	caps := term.Caps()
 	size := model.ResizeMsg{Cols: caps.Cols, Rows: term.Rows()}
-	gates := clientGates(caps)
-	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce, InPlaceBody: gates.inPlaceBody, HidesMenuItems: gates.hidesMenuItems, SendsOutside: gates.sendsOutside,
+	state := driver.State{Model: model.Model{Cols: size.Cols, Rows: size.Rows, Actor: plan.Actor, InboxUser: plan.InboxUser, Host: host, HostID: data.ThisHostID(), PaneBlock: paneBlock, QuitAtOnce: quitAtOnce,
 		Versions: model.Versions{Running: buildVersion()}}}
+	state.Model = withClientKinds(state.Model, caps)
 	results := make(chan model.Msg)
 	var chains writeChains // orders the agent-request writes of each Issue
 	loopEnded := make(chan struct{})
@@ -398,6 +384,36 @@ type writeChains struct {
 	// senders is, per Issue, the sender kata reported on the last raise it answered and the daemon connection that answer came from.
 	// It is set by the write's own goroutine, so it holds whether or not the loop ever stepped the answer.
 	senders map[string]writeSender
+	// words are, per Issue, what the Gateway said raises sent in place of their Message (a waiting tool approval). A clear is
+	// built without them when its raise has not answered yet, and it only takes a request whose words it names.
+	words map[string][]string
+}
+
+// withWords is messages with the words raises of uid sent in their place.
+func (c *writeChains) withWords(uid string, messages []string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	messages = slices.Clip(messages)
+	for _, w := range c.words[uid] {
+		if !slices.Contains(messages, w) {
+			messages = append(messages, w)
+		}
+	}
+	return messages
+}
+
+// await returns once uid's writes enqueued so far have returned, or ctx ends.
+func (c *writeChains) await(ctx context.Context, uid string) {
+	c.mu.Lock()
+	tail := c.tails[uid]
+	c.mu.Unlock()
+	if tail == nil {
+		return
+	}
+	select {
+	case <-tail:
+	case <-ctx.Done():
+	}
 }
 
 type writeSender struct {
@@ -421,7 +437,7 @@ func (c *writeChains) enqueue(ctx context.Context, uid string, write func() <-ch
 	done := make(chan struct{})
 	c.mu.Lock()
 	if c.tails == nil {
-		c.tails, c.senders = map[string]chan struct{}{}, map[string]writeSender{}
+		c.tails, c.senders, c.words = map[string]chan struct{}{}, map[string]writeSender{}, map[string][]string{}
 	}
 	prev := c.tails[uid]
 	c.tails[uid] = done
@@ -450,6 +466,10 @@ func (c *writeChains) enqueue(ctx context.Context, uid string, write func() <-ch
 		if w, ok := got.(model.AgentAttentionWritten); ok && w.Err == nil && !w.Clear && w.From != "" {
 			c.senders[uid] = writeSender{from: w.From, connection: w.Connection}
 		}
+		// A failed write may still have landed, so its words count too.
+		if w, ok := got.(model.AgentAttentionWritten); ok && !w.NotSent && w.Written != "" && !slices.Contains(c.words[uid], w.Written) {
+			c.words[uid] = append(c.words[uid], w.Written)
+		}
 		c.mu.Unlock()
 		close(done)
 		c.mu.Lock()
@@ -471,6 +491,10 @@ func (c *writeChains) start(ctx context.Context, uid string, cmd model.Cmd, run 
 	wctx := context.WithoutCancel(ctx)
 	c.enqueue(wctx, uid, func() <-chan model.Msg {
 		defer paneCommands.Done()
+		if clear, ok := cmd.(model.ClearAgentAttention); ok {
+			clear.Messages = c.withWords(uid, clear.Messages)
+			cmd = clear
+		}
 		answer := make(chan model.Msg, 1)
 		run(wctx, cmd, answer)
 		return answer
@@ -499,8 +523,9 @@ func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan
 			if clear, ok := cmd.(model.ClearAgentAttention); ok {
 				if from := chains.senderOf(uid, clear.Connection); from != "" {
 					clear.From = from
-					cmd = clear
 				}
+				clear.Messages = chains.withWords(uid, clear.Messages)
+				cmd = clear
 			}
 			answer := make(chan model.Msg, 1) // read by no one: the Pane is leaving
 			run(ctx, cmd, answer)
@@ -509,7 +534,12 @@ func quitAgentAttention(m model.Model, run func(context.Context, model.Cmd, chan
 	}
 	// The requests raised on another daemon cannot be cleared from here: they are kept for that daemon (agents.json).
 	if held := m.QuitHeldClears(); len(held.Clears) > 0 {
-		run(ctx, held, make(chan model.Msg, 1))
+		for i, clear := range held.Clears {
+			chains.await(ctx, clear.IssueUID)
+			held.Clears[i].Messages = chains.withWords(clear.IssueUID, clear.Messages)
+		}
+		// Kept even when the wait used up the deadline.
+		run(context.WithoutCancel(ctx), held, make(chan model.Msg, 1))
 	}
 	for _, done := range dones {
 		<-done

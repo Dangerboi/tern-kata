@@ -84,7 +84,7 @@ func TestACancelRequestForAResumingRunStaysUnhandledUntilTheRunCanBeCancelled(t 
 	w, j := newSessionTestWorker(t, Hooks{})
 	w.opt.Config.Executor = "laptop"
 	w.opt.Log = func(string, ...any) {}
-	ps := &projectState{cfg: ProjectConfig{Name: "demo"}, resolved: true, recovered: true, lease: LeaseState{Held: true}, held: map[string]string{}}
+	ps := &projectState{cfg: ProjectConfig{Name: "demo"}, resolved: true, recovered: true, lease: LeaseState{Held: true}, held: map[string]uint64{}}
 	ps.project = Project{UID: "P1", Name: "demo"}
 	w.projects = []*projectState{ps}
 	if _, err := w.store.Update(j.RunUID, "resuming", func(j *Journal) error {

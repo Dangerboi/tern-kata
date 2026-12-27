@@ -94,24 +94,12 @@ func (w *Worker) probeRoute(ctx context.Context, project Project, instance strin
 	return caps, nil
 }
 
-// offersCronControls reports whether the Project's daemon advertised kata v0.25's cron controls at the last route check;
-// only such a daemon has the inputs route.
-func (w *Worker) offersCronControls(ps *projectState) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return len(ps.route.controls) > 0
-}
-
-// The cron features and controls the worker's v0.25 duties wait on: the daemon records skipped Runs and agent sessions,
-// and offers run and cancel requests and job pauses.
+// The cron feature and controls a daemon may not offer. A replica's daemon offers no run or cancel requests.
 const (
-	featureRunSkipped  = "cron_run_skipped_v1"
-	featureRunSessions = "cron_run_sessions_v1"
-	// featureRunSummaryV2 is kata's structured run summary: reason, trigger, steps and usage.
+	// featureRunSummaryV2 is kata's structured run summary (kata v0.26): reason, trigger, steps and usage.
 	featureRunSummaryV2 = "cron_run_summary_v2"
 	controlRunRequest   = "run_request"
 	controlCancelReq    = "cancel_request"
-	controlJobPause     = "job_pause"
 )
 
 // hasFeature reports whether the Project's daemon advertised the cron feature at the last route check.

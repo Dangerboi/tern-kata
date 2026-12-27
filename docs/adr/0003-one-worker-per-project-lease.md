@@ -28,4 +28,4 @@ herdr-kata's lane lease (kata-adapter.md "Lane ownership") keeps a lease in the 
 - Each renewal is a `project.metadata_updated` event and a Project revision bump, every 3 minutes per served Project. Panes refresh on any event, so they re-read a Collection snapshot each time; the snapshot request is conditional. Nothing else reads the Project revision.
 - Any writer of the Project's metadata between our read and write makes the conditional write fail with 412. The worker re-reads and retries; if the lease is still its own the retry succeeds.
 - Executor labels must be unique; two workers sharing one defeat the lease, as in herdr-kata. The config requires the label and never defaults it to something shared (ADR-0010).
-- The lease is advisory outside kata: a worker that cannot write Project metadata (read-only token, spoke replica) cannot serve the Project and says so.
+- The lease is advisory outside kata: a worker that cannot write Project metadata (read-only token, a spoke that does not push) cannot serve the Project and says so.

@@ -2,8 +2,8 @@ package view
 
 import (
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // daemonLayer is the card that adds or edits an entry of kata's daemon config. A local entry has no URL, token or insecure

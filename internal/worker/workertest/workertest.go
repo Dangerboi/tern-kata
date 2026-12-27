@@ -127,7 +127,7 @@ func Main(m *testing.M) int {
 	return m.Run()
 }
 
-// StartKata starts kata in process. Its ping reports 0.21.0, as the in-process service reports no version. The test
+// StartKata starts kata in process. Its ping reports 0.25.0, as the in-process service reports no version. The test
 // binary's TestMain must call Main, which keeps kata's discovery variables away from the real daemon.
 func StartKata(t *testing.T) *Daemon {
 	t.Helper()
@@ -144,7 +144,7 @@ func StartKata(t *testing.T) *Daemon {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/ping" {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": "0.21.0"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": "0.25.0"})
 			return
 		}
 		if d.intercept(w, r) {
@@ -238,7 +238,9 @@ type Job struct {
 	Adapter  string
 	// PersistentAgent is options.persistent_agent: the name of a running agent to wake instead of starting one.
 	PersistentAgent string
-	Conditions      map[string]any
+	// MaxCost is options.max_cost, left out when nil.
+	MaxCost    any
+	Conditions map[string]any
 	// Inputs and InputValues are options.inputs (name to declaration) and options.input_values.
 	Inputs      map[string]any
 	InputValues map[string]any
@@ -313,6 +315,12 @@ func (j Job) definition() g.CronJobDefinition {
 			def.Options = map[string]any{}
 		}
 		def.Options[key] = value
+	}
+	if j.MaxCost != nil {
+		if def.Options == nil {
+			def.Options = map[string]any{}
+		}
+		def.Options["max_cost"] = j.MaxCost
 	}
 	if j.Conditions != nil {
 		if def.Options == nil {

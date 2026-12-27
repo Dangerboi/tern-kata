@@ -7,7 +7,8 @@
 -- gives it `tern.pane.list`, `tern.json` and the push.
 --
 -- The folders are read from the pane list at each look: a pane open before the plugin loaded counts, a closed pane's folder is
--- not asked about again, and nothing accumulates. The answer replaces the snapshot's `bindings`, `ready` and `agents` sections together.
+-- not asked about again, and nothing accumulates. The answer replaces the snapshot's `bindings` and `ready` sections and what it says of `agents`
+-- together (host.luau keeps the agents it has seen start beside them).
 -- When a read fails the last good lists stay, with status "stale"; an older binary (it exits 2 on a `snapshot` it does not know)
 -- says "outdated".
 
@@ -29,7 +30,7 @@ export type Env = {
     -- The panes of this host (`tern.pane.list`).
     panes: () -> { Pane },
     json: snapshot.Json,
-    -- Sets the snapshot's three sections together; nil takes them away. `host` is this host's id as the binary last told it (nil until
+    -- Sets the snapshot's three sections together; nil takes them away (of `agents`, what the binary said). `host` is this host's id as the binary last told it (nil until
     -- it has): it is never taken away, for the host stays the same host while no pane has a folder.
     set: (bindings: snapshot.Bindings?, ready: { [string]: snapshot.ReadyProject }?, agents: { [string]: string }?, host: string?) -> (),
     log: questions.Log,
@@ -85,13 +86,16 @@ local function read(decoded: any): (snapshot.Bindings?, { [string]: snapshot.Rea
             }
         end
     end
-    -- Each agent's prompt file, named by its key, to its Issue ref; an agent with no prompt file has no key and is left out.
+    -- Each agent's prompt file, named by its key, to its Issue ref, and its block to that key (promptfile.command); an agent with no
+    -- prompt file has no key and is left out.
     local agents: { [string]: string } = {}
     if type(decoded.Agents) == "table" then
         for _, row in decoded.Agents do
             if type(row) ~= "table" or type(row.IssueRef) ~= "string" or row.IssueRef == "" then continue end
             local key = promptfile.key(if type(row.PromptFile) == "string" then row.PromptFile else nil)
-            if key ~= nil then agents[key] = row.IssueRef end
+            if key == nil then continue end
+            agents[key] = row.IssueRef
+            if type(row.Block) == "string" and row.Block ~= "" then agents[promptfile.blockKey(row.Block)] = key end
         end
     end
     return { folders = folders, status = "ok" }, ready, if next(agents) ~= nil then agents else nil

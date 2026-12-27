@@ -16,8 +16,10 @@ local workermount = require("./workermount")
 local menumount = require("./menumount")
 local issueref = require("./issueref")
 local createmount = require("./createmount")
+local quickcreate = require("./quickcreate")
 local focusproject = require("./focusproject")
 local pushread = require("./pushread")
+local statepull = require("./statepull")
 local panewatch = require("./panewatch")
 local faceid = require("./faceid")
 local heldnotice = require("./heldnotice")
@@ -82,7 +84,7 @@ local markCss = ""
 local function restyleMarks()
     local faces: { string } = {}
     for pane in marked do
-        for _, id in faceid.of(pane) do table.insert(faces, string.format(".tn-face[data-pane='%s']", id)) end
+        table.insert(faces, string.format(".tn-face[data-pane='%s']", faceid.of(pane)))
     end
     table.sort(faces)
     local css = ""
@@ -193,6 +195,16 @@ local function waitingMessage(cx: WindowCx, agent: AgentBlock, last: string): st
     return waitingtext.of(if ok then transcript else {}, last)
 end
 
+-- The `agents` section of this machine's own host, set once the mounts controller exists (below).
+local ownAgents: () -> { [string]: string }?
+
+-- The command line that names an agent's prompt file (promptfile.command), as the block is known now: the matchers that act at
+-- once read it from here. The sidebar's rows resolve it as they are built (waitingmodel.luau), and the relay pass's tab
+-- placement reads Tern's own command line alone (promptfile.relayAgent).
+local function commandOf(agent: AgentBlock): string?
+    return promptfile.command(agent.command, agent.pane, ownAgents())
+end
+
 -- Every agent block in the session as JSON for the Pane, which matches it against its own agents. The pane id goes as
 -- decimal text; %.0f prints a whole number without an exponent. Tern's API gives the id only as a Luau number (a double),
 -- so the text is exact only for ids up to 2^53: a larger id is already rounded here and matches no agent of the Pane.
@@ -213,7 +225,7 @@ local function agentStates(cx: WindowCx, tabs: { TabInfo }): string
             pane = string.format("%.0f", agent.pane),
             state = agent.state,
             last_message = last,
-            command = if type(agent.command) == "string" then agent.command else "",
+            command = commandOf(agent) or "",
             hidden = if tab then hidden[tab] == true else nil,
         })
     end
@@ -371,8 +383,8 @@ end
 
 -- `W` starts an agent in a new tab. Tern opens a new tab right of the current tab. The agent's
 -- prompt file is named `prompt-<starter>-<random>.md` (internal/data), `<starter>` being the block of the starting kata Pane, and
--- that name is in the command line Tern reports for the new tab's Pane: the agent block's `command`, else the running line. The
--- tab is moved right of the starting Pane's tab (placement.positionBeside: left of that tab it takes the tab's own position,
+-- that name is in the command line of the new tab's Pane: the running line, else on Windows the one the host pushed, else the agent
+-- block's `command`. The tab is moved right of the starting Pane's tab (placement.positionBeside: left of that tab it takes the tab's own position,
 -- since it leaves a gap as it goes); no other tab is reordered.
 -- Two ways find a new agent tab. `tab_created` fires for tabs opened on this window's own machine. A window on another machine
 -- gets no `tab_created` for a tab the CLI opens on the session host, and numbers panes differently from the host, so
@@ -385,6 +397,8 @@ end
 -- a run is already beside one, possibly placed exactly by the host window, and stays where it is. So with no window on the
 -- session host, `W` in a kata Pane while another kata Pane's tab is right before the agent tab does not move it. The host
 -- window's exact placement is the `tab_created` one.
+-- An agent Tern lists with no command line is placed by `tab_created` alone, when the host's push names its block within the
+-- tries: a relay pass comes at any later time, when the user may have moved the tab, so it never moves one.
 -- The starter is the kata Pane whose id is `<starter>`, else the focused Pane if it is a kata Pane (the Pane the user just pressed
 -- `W` in), else the window's only kata Pane; with none of these nothing moves.
 local PLACE_TRIES = 10
@@ -395,15 +409,18 @@ local markerOf = promptfile.starter
 
 local function starterOf(cx: WindowCx, tab: number): number?
     for _, info in cx.session:panes() do
-        if info.tab == tab and info.running then
-            local block = markerOf(info.running.line)
+        if info.tab == tab then
+            local block = markerOf(info.running and info.running.line)
+            -- With cmd.exe there is no running line, and the host's push names the pane's agent before Tern lists it as one. Only
+            -- there: elsewhere an old entry whose pane id is used again could move a tab that holds no agent.
+            if block == nil and tern.runtime.os == "windows" then block = markerOf(promptfile.command(nil, info.pane, ownAgents())) end
             if block then return block end
         end
     end
     for _, agent in cx.agents:list() do
         local info = cx.session:pane(agent.pane)
         if info and info.tab == tab then
-            local block = markerOf(agent.command)
+            local block = markerOf(commandOf(agent))
             if block then return block end
         end
     end
@@ -466,7 +483,7 @@ end
 placeAgents = function(cx: WindowCx, tabs: { TabInfo }, panes: { PaneInfo })
     local agents: { placement.AgentRec } = {}
     for _, agent in cx.agents:list() do
-        table.insert(agents, {pane = agent.pane, marker = markerOf(agent.command)})
+        table.insert(agents, promptfile.relayAgent(agent.pane, agent.command))
     end
     local plan = placement.plan({
         tabs = tabRecs(tabs),
@@ -494,7 +511,7 @@ local function openFocusedAgent(cx: WindowCx, pane: number, tab: number)
     if not hiddenTabs(cx, cx.session:tabs())[tab] then return end
     local command: string? = nil
     for _, agent in cx.agents:list() do
-        if agent.pane == pane then command = agent.command end
+        if agent.pane == pane then command = commandOf(agent) end
     end
     if not isPromptCommand(command) then return end
     local kata = placement.kataPaneFor(paneRecs(cx.session:panes()), markerOf(command), lastKata)
@@ -528,7 +545,7 @@ local waitInputs: { waitingmodel.Input } = {}
 local function waitingPanes(cx: WindowCx): { number }
     local agents: { waitingagents.Agent } = {}
     for _, agent in cx.agents:list() do
-        table.insert(agents, {pane = agent.pane, command = agent.command, state = agent.state :: string})
+        table.insert(agents, {pane = agent.pane, command = commandOf(agent), state = agent.state :: string})
     end
     return waitingagents.waiting(agents, waitOrder, isPromptCommand)
 end
@@ -596,14 +613,17 @@ local controller = mounts.new({
         return pushread.read(c, pushEnv, pane, url, cx, mayDecode)
     end,
 })
+ownAgents = function(): { [string]: string }?
+    return controller:own().agents
+end
 local workerMount = workermount.def(function(cx: WindowCx, act: string, value: string) openKata(cx, act, value) end)
 controller:define(workerMount)
 -- The sidebar's ＋ opens the quick-create modal, defined below with the commands; what its waiting agents ask is read by watchWaiting,
 -- below, once the panel is mounted in this window.
-local openCreate: (cx: WindowCx) -> ()
+local openCreate: (cx: WindowCx, body: string?) -> ()
 local watchWaiting: (cx: WindowCx, closed: number?) -> ()
 local sidebar = sidebarmount.def(openKata, function(cx: WindowCx) openCreate(cx) end, goToAgent, function(): waitingmodel.Watch
-    return { agents = waitInputs, order = waitOrder, since = waitSince }
+    return { agents = waitInputs, order = waitOrder, since = waitSince, own = ownAgents() }
 end, function(cx: WindowCx)
     watchWaiting(cx)
     controller:refresh()
@@ -625,11 +645,25 @@ local function hostIds(hosts: { ManagedHost }): mounts.HostIds
     return out
 end
 
--- Drops what the controller holds of panes Tern's host list no longer has the host of (see Controller.reconcile).
-local function reconcileHosts(cx: WindowCx)
-    local hosts = listHosts(cx)
-    if hosts ~= nil then controller:reconcile(hostIds(hosts)) end
-end
+-- A focused pane of another host asks its host for the state (statepull.luau); the answer is queued as a push of a pane of that
+-- host, so it is read by the same rules.
+local statePull = statepull.new({
+    now = tern.now,
+    hosts = listHosts :: any,
+    send = function(cx: any, id: number, done: (cx: any, answer: any) -> ())
+        local sent = pcall(function()
+            cx.hosts:send(id, { op = "state" }, { timeout_ms = statepull.TIMEOUT_MS }):next(function(answer: any, _err: any, cx2: any)
+                done(cx2, answer)
+            end)
+        end)
+        if not sent then done(nil, nil) end
+    end,
+    accept = function(pane: number, url: string)
+        if snapshot.claims(url) then controller:push(pane, url) end
+    end,
+    focused = function(cx: any): number? return cx.session:focused() end,
+    later = function(ms: number, run: (cx: any) -> ()) tern.timer(ms, function(cx) run(cx) end) end,
+})
 
 -- The mounts draw the state of the focused pane's host, so the pane is handed over with its folder.
 local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
@@ -647,6 +681,7 @@ local function syncFocus(cx: WindowCx, pane: number?, folder: string?)
         if host ~= nil then own, machine = host.kind == "local", host.id end
     end
     controller:focus(if folder ~= "" then folder else nil, target, own, machine)
+    statePull:focus(cx, target, hosts :: any)
 end
 
 -- The Issue actions menu (menumount.luau, rows in issuemenu.luau): a choice is a Pane act, sent as a link opens an Issue, or a copy made here.
@@ -686,6 +721,8 @@ end
 tern.command({
     id = "issue-actions",
     title = "Issue actions…",
+    description = "Pick a ready Issue of the focused folder's Project, or type a reference, and open its actions menu.",
+    icon = "kata",
     run = function(cx)
         syncFocus(cx)
         local state, view = controller:read()
@@ -730,6 +767,8 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
     tern.command({
         id = "toggle-" .. def.id,
         title = title,
+        description = on,
+        icon = "kata",
         run = function(cx)
             if refuse ~= nil and not controller:enabled(def.id) then
                 local why = refuse(cx)
@@ -745,14 +784,9 @@ local function toggleCommand(def: mounts.Def, title: string, on: string, off: st
 end
 toggleCommand(workerMount, "Toggle worker widget", "The worker widget shows in the widget bar while a worker runs on the session host.", "The worker widget is off.")
 
--- Whether Tern hides the side tabs (and the panel with them) until the pointer reaches the edge; a Tern without the setting says no.
-local function tabsAutohide(cx: WindowCx): any
-    local ok, value = pcall(function(): any return cx.settings:get("tabs_autohide") end)
-    return if ok then value else nil
-end
 toggleCommand(sidebar, "Toggle Kata sidebar", "The Kata sidebar lists the ready Issues of the focused folder's Project.", "The Kata sidebar is off.",
     function(cx: WindowCx): string?
-        return sidebarmodel.refusal(cx.settings:get("tabs"), tabsAutohide(cx))
+        return sidebarmodel.refusal(cx.settings:get("tabs"), cx.settings:get("tabs_autohide"))
     end)
 
 -- The folder of the focused pane is what the Kata sidebar follows. A `cwd` event of the focused pane carries the new folder itself.
@@ -761,18 +795,49 @@ tern.on("cwd", function(ev: CwdEvent, cx: WindowCx)
     if ev.pane == cx.session:focused() then syncFocus(cx, ev.pane, ev.path) end
 end)
 
+-- A form already open keeps its text, which is said when there was new text for it.
+local function showCreate(cx: WindowCx, focus: focusproject.Focus, body: string?)
+    if quickCreate.open(focus, body) then cx:toast("info", "The open form kept its text.") end
+end
+
 -- The modal files the Issue in the Project bound to the focused pane's folder, as the sidebar shows it.
-openCreate = function(cx: WindowCx)
+openCreate = function(cx: WindowCx, body: string?)
     syncFocus(cx)
     local state, view = controller:read()
-    quickCreate.open(focusproject.of(state, view.folder))
+    showCreate(cx, focusproject.of(state, view.folder), body)
 end
 tern.command({
     id = "new-kata-issue",
     title = "New kata Issue…",
-    keys = {"ctrl+shift+f9"},
-    run = function(cx) openCreate(cx) end,
+    description = "Create an Issue in the focused folder's Project.",
+    icon = "kata",
+    keys = {"ctrl+shift+f8"},
+    run = function(cx)
+        openCreate(cx, quickcreate.focusedBody(cx.session:focused(), function(pane: number): quickcreate.Selection?
+            return cx.session:selection(pane) :: any
+        end))
+    end,
 })
+
+-- "New kata Issue…" on picked diff lines, for the Project of their repository. The state read is that of the git block's host; the
+-- mounts go back to the focused pane's after. Guarded: a Tern older than the minimum has no `tern.git.line_item`, and unguarded this
+-- file would end here.
+if tern.git ~= nil and tern.git.line_item ~= nil then
+    tern.git.line_item({
+        id = "new-kata-issue",
+        title = "New kata Issue…",
+        -- Tern's own icon: a menu item cannot name the package's.
+        icon = "plus",
+        run = function(info, cx)
+            local focused = cx.session:focused()
+            local pane: number? = info.pane or focused
+            syncFocus(cx, pane)
+            local state = controller:read()
+            if pane ~= focused then syncFocus(cx) end
+            showCreate(cx, focusproject.ofRepo(state, info.root), quickcreate.linesBody(info))
+        end,
+    })
+end
 
 -- The agents as the sidebar's Waiting on you section reads them, taken from the window's own list: what a waiting agent asks is read
 -- from its transcript (waitingMessage), which only a waiting agent has.
@@ -788,10 +853,12 @@ function watchWaiting(cx: WindowCx, closed: number?)
         if agent.pane == closed then continue end
         local state = agent.state :: string
         local message = ""
-        if state == "waiting_input" and isPromptCommand(agent.command) then
+        -- An agent with no command line may be named by a push still to come, after its last event, so what it asks is read now.
+        local command: string? = if type(agent.command) == "string" then agent.command else nil
+        if state == "waiting_input" and promptfile.mayWait(agent.pane, command) then
             message = waitingMessage(cx, agent, if type(agent.last_message) == "string" then agent.last_message else "")
         end
-        table.insert(inputs, { pane = agent.pane, command = agent.command, state = state, message = message })
+        table.insert(inputs, { pane = agent.pane, command = command, state = state, message = message })
     end
     waitInputs = inputs
 end
@@ -809,7 +876,9 @@ end)
 tern.on("pane_closed", function(ev, cx)
     waitSince[ev.pane] = nil
     controller:forget(ev.pane)
-    reconcileHosts(cx)
+    statePull:drop(ev.pane)
+    -- The closed pane may have been the one that named the focused pane's host, and no focus event need follow.
+    syncFocus(cx)
     watchWaiting(cx, ev.pane)
     controller:refresh()
 end)
@@ -817,6 +886,8 @@ end)
 tern.command({
     id = "show-held-runs",
     title = "Show held runs",
+    description = "List the worker's runs that wait for you to resume or abandon them.",
+    icon = "kata",
     run = function(cx)
         openKata(cx, "show-held-runs", "")
     end,
@@ -825,6 +896,8 @@ tern.command({
 tern.command({
     id = GO_WAITING_ID,
     title = "Go to waiting agent",
+    description = "Focus the agent that waits for you; a parked one is brought back first.",
+    icon = "kata",
     keys = {"shift+f9"},
     run = function(cx)
         local pane = waitingPanes(cx)[1]
@@ -897,13 +970,6 @@ tern.on("title", function(ev, cx)
 end)
 
 tern.on("agent_state", function(ev, cx)
-    -- A kata agent answered without its pane being looked at (a reply or message from the kata Pane, or from its team) goes back to
-    -- work, and Tern keeps its waiting alert until the pane is focused: the plugin clears it, as the wait is over (Tern 0.9.57 and newer).
-    if ev.old == "waiting_input" and ev.new == "working" and ev.pane ~= cx.session:focused() and cx.session.clear_alert ~= nil then
-        for _, agent in cx.agents:list() do
-            if agent.pane == ev.pane and isPromptCommand(agent.command) then cx.session:clear_alert(ev.pane) end
-        end
-    end
     if ev.new == "waiting_input" then
         if ev.old ~= "waiting_input" then
             waitStamp += 1
@@ -1024,17 +1090,28 @@ local KV_PENDING = "update.pending"
 -- window_start (the plugin the install left behind reports its update and carries the hourly check on).
 local loaded = false
 
--- Whether this Tern delivers a step that outlived its VM as an event (set where the handler is registered, below).
-local hasProcessExit = false
+-- Set below when this Tern raised at an event the plugin needs: the window half says why the plugin is not whole.
+local oldTern = false
+
+local function warnOldTern(cx: WindowCx)
+    local function warn(to: any, output: string?) to:toast("error", releases.oldTern(output)) end
+    local ok = pcall(function()
+        tern.process.run({"tern", "--version"}, {timeout_ms = 10000}, function(result, cx2)
+            if cx2 then warn(cx2, if result.status == 0 then result.stdout else nil) end
+        end)
+    end)
+    if not ok then warn(cx, nil) end
+end
 
 local function onLoad(cx: WindowCx)
     if loaded then return end
     loaded = true
+    if oldTern then warnOldTern(cx) end
     local pending = tern.kv.get(KV_PENDING)
     if pending ~= nil then
         local own = ownVersion()
         local outcome = if own then releases.pendingOutcome(pending, own, os.time()) else "wait"
-        if outcome == "updated" and hasProcessExit and not (pending :: any).done
+        if outcome == "updated" and not (pending :: any).done
             and os.time() - (pending :: any).at <= releases.PENDING_TTL then
             -- The step may still fail after it copied the plugin: its end tells, unless the old VM saw it end well. A step that
             -- never reported (Tern closed while it ran) leaves the key to the load after the 10 minutes, which reports the update.
@@ -1051,21 +1128,19 @@ local function onLoad(cx: WindowCx)
 end
 
 -- A plugin step still running when this plugin reloaded (its install replaced the files) ends as an event here, since its
--- callback went with the old VM. Tern without the event leaves the outcome to onLoad. While the key is set an event is
--- the step's end only when its stdout holds the step's marker line: other children (`tern plugin dir`) end the same way.
--- Clearing the key here also keeps onLoad, which runs on the same load, from reporting a success a second time.
-hasProcessExit = pcall(function()
-    tern.on("process_exit", function(ev: ProcessExitEvent, cx: WindowCx)
-        local pending: any = tern.kv.get(KV_PENDING)
-        if pending == nil or not ev.stdout:find(releases.STEP_MARKER, 1, true) then return end
-        tern.kv.set(KV_PENDING, nil)
-        if ev.status == 0 then
-            cx:toast("success", "Updated the tern-kata plugin to v" .. tostring(pending.version) .. ".")
-        else
-            local line = lastStderrLine(ev.stderr)
-            cx:toast("error", "Cannot update the tern-kata plugin", line ~= "" and line or ("The install script exited with status " .. tostring(ev.status) .. "."))
-        end
-    end)
+-- callback went with the old VM. While the key is set an event is the step's end only when its stdout holds the step's marker line:
+-- other children (`tern plugin dir`) end the same way. Clearing the key here also keeps onLoad, which runs on the same load, from
+-- reporting a success a second time.
+tern.on("process_exit", function(ev: ProcessExitEvent, cx: WindowCx)
+    local pending: any = tern.kv.get(KV_PENDING)
+    if pending == nil or not ev.stdout:find(releases.STEP_MARKER, 1, true) then return end
+    tern.kv.set(KV_PENDING, nil)
+    if ev.status == 0 then
+        cx:toast("success", "Updated the tern-kata plugin to v" .. tostring(pending.version) .. ".")
+    else
+        local line = lastStderrLine(ev.stderr)
+        cx:toast("error", "Cannot update the tern-kata plugin", line ~= "" and line or ("The install script exited with status " .. tostring(ev.status) .. "."))
+    end
 end)
 
 tern.on("window_start", onLoad)
@@ -1076,6 +1151,8 @@ end)
 tern.command({
     id = "update-checks",
     title = "Toggle update checks",
+    description = "Turn the look for a newer tern-kata release on or off.",
+    icon = "kata",
     run = function(cx)
         withPluginDir(function()
             local off, text = releases.toggle(currentCheck())
@@ -1085,36 +1162,46 @@ tern.command({
     end,
 })
 
--- A Tern whose routes cannot claim file opens raises here: Attachments then open in the side panel, as the Pane asks, and the
--- rest of the window half still loads.
+-- An Attachment the Pane opens floats as a preview, unless the side panel is chosen.
 local KV_ATTACHMENTS_SIDE = "attachments.side_panel"
 local function attachmentsInSidePanel(): boolean
     local ok, side = pcall(tern.kv.get, KV_ATTACHMENTS_SIDE)
     return ok and side == true
 end
-local routed, routeErr = pcall(function()
-    tern.route.open(function(req)
-        if not attachmentview.claims(req.path, req.how) or attachmentsInSidePanel() then return nil end
-        return {path = req.path, how = "glimpse"}
-    end)
+tern.route.open(function(req, cx)
+    -- The Pane has this window bring back an agent parked here (promptfile.unparkAsk): the only way it has to a window on another
+    -- machine. The focus stays: the Pane then focuses or moves the agent, and so learns whether it is back. A request for an agent
+    -- this window does not know (Tern lists no command line for one on a Windows host's cmd.exe) is left to Tern, which shows the
+    -- file: its text says what to do.
+    local ask = if req.how == "preview" then promptfile.unparkAsk(req.path) else nil
+    if ask ~= nil then
+        for _, agent in cx.agents:list() do
+            local info = if promptfile.key(commandOf(agent)) == ask then cx.session:pane(agent.pane) else nil
+            -- One already in a tab is back: the person was faster.
+            if info ~= nil and (info.tab ~= nil or cx.layout:unpark(agent.pane, {focus = false})) then return {handled = true} end
+        end
+        return nil
+    end
+    if not attachmentview.claims(req.path, req.how) or attachmentsInSidePanel() then return nil end
+    return {path = req.path, how = "glimpse"}
 end)
-if routed then
-    tern.command({
-        id = "attachments-side-panel",
-        title = "Toggle Attachments panel",
-        run = function(cx)
-            local nowSide, text = attachmentview.toggle(attachmentsInSidePanel())
-            tern.kv.set(KV_ATTACHMENTS_SIDE, if nowSide then true else nil)
-            cx:toast("info", text)
-        end,
-    })
-else
-    tern.log.info("tern-kata: this Tern cannot route file opens, so kata Attachments open in the side panel: " .. tostring(routeErr))
-end
+tern.command({
+    id = "attachments-side-panel",
+    title = "Toggle Attachments panel",
+    description = "Open Attachments in the side panel, or as a floating preview.",
+    icon = "kata",
+    run = function(cx)
+        local nowSide, text = attachmentview.toggle(attachmentsInSidePanel())
+        tern.kv.set(KV_ATTACHMENTS_SIDE, if nowSide then true else nil)
+        cx:toast("info", text)
+    end,
+})
 
 tern.command({
     id = "open",
     title = "Open tern-kata",
+    description = "Open a kata Pane on the focused folder's Project.",
+    icon = "kata",
     keys = {"f9"},
     run = function(cx) openKata(cx, nil, "", openInTab()) end,
 })
@@ -1122,6 +1209,8 @@ tern.command({
 tern.command({
     id = "open-in-tab",
     title = "Toggle tern-kata in a tab",
+    description = "Open tern-kata in a new tab, or in a split beside the focused Pane.",
+    icon = "kata",
     run = function(cx)
         local inTab = not openInTab()
         tern.kv.set(KV_OPEN_IN_TAB, if inTab then true else nil)
@@ -1134,6 +1223,8 @@ tern.command({
 tern.command({
     id = "wrap-up-agents",
     title = "Wrap up all agents",
+    description = "Ask every running agent to commit what it has and comment its status.",
+    icon = "kata",
     run = function(cx)
         openKata(cx, "wrap-up-sweep", "")
     end,
@@ -1152,6 +1243,8 @@ for _, choice in installChoices do choice.detail = choice.command end
 tern.command({
     id = "install",
     title = "Install tern-kata",
+    description = "Run the install script in a new Pane on the session host.",
+    icon = "kata",
     run = function(cx)
         cx:pick({
             items = installChoices,
@@ -1225,6 +1318,8 @@ end
 tern.command({
     id = "update",
     title = "Update tern-kata",
+    description = "Update tern-kata on the session host, then this machine's plugin.",
+    icon = "kata",
     run = function(cx)
         local remote = cx.hosts:current().kind == "remote"
         tern.fetch(versionTextUrl(), {timeout_ms = 15000}, function(result, cx2)
@@ -1255,44 +1350,43 @@ local migrateWorkerWidget = workermount.migrator(function(cx: any): workermount.
         kv = tern.kv,
     }
 end, function() controller:refresh() end)
--- A run the worker newly holds is announced (heldnotice.luau): a system notification while Tern is in the background (Tern 0.9.57 and
--- newer), else a warning toast. Each host has its own notification, taken back once that host holds no run (also one posted before
--- a plugin reload: Tern takes back an id shown or not). A click shows the held runs when the focused pane is on that host (the host
--- the worker widget shows), and otherwise says so rather than show another host's.
+-- A run the worker newly holds is announced (heldnotice.luau): a system notification while Tern is in the background, else a warning
+-- toast. Each host has its own notification, taken back once that host holds no run (also one posted before a plugin reload: Tern
+-- takes back an id shown or not). A click shows the held runs when the focused pane is on that host (the host the worker widget
+-- shows), and otherwise says so rather than show another host's.
 local heldSeen: heldnotice.Seen = {}
 local function announceHeld(cx: WindowCx, snap: snapshot.Snapshot, key: string)
     local notice, none = heldnotice.notice(heldSeen, key, snap.worker)
     local id = heldnotice.ID .. "/" .. key
     if notice ~= nil then
-        if not (cx.notify ~= nil and cx:notify({title = notice.title, body = notice.body, id = id})) then
+        if not cx:notify({title = notice.title, body = notice.body, id = id}) then
             cx:toast("warning", notice.title, notice.body)
         end
-    elseif none and cx.remove_notification ~= nil then
+    elseif none then
         cx:remove_notification(id)
     end
 end
--- Tern before 0.9.57 has no notification_action event, and tern.on raises for an event it does not know.
-pcall(function()
-    tern.on("notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
-        local prefix = heldnotice.ID .. "/"
-        if string.sub(ev.id, 1, #prefix) ~= prefix then return end
-        syncFocus(cx)
-        local shown = controller:shown_host()
-        if shown == nil then
-            cx:toast("warning", "Cannot tell this pane's host yet", "Change folder or run a command in it, then run Show held runs.")
-            return
-        elseif shown ~= string.sub(ev.id, #prefix + 1) then
-            cx:toast("warning", "Those runs are held on another host", "Focus a pane of that host, then run Show held runs.")
-            return
-        end
-        openKata(cx, "show-held-runs", "")
-    end)
+-- A Tern without this event is older than the minimum and has no cx:notify either. Unguarded, the registration would end this
+-- file here, and F9, kata links and Update tern-kata with it.
+oldTern = not releases.register(tern.on :: any, "notification_action", function(ev: { id: string, pane: number? }, cx: WindowCx)
+    local prefix = heldnotice.ID .. "/"
+    if string.sub(ev.id, 1, #prefix) ~= prefix then return end
+    syncFocus(cx)
+    local shown = controller:shown_host()
+    if shown == nil then
+        cx:toast("warning", "Cannot tell this pane's host yet", "Change folder or run a command in it, then run Show held runs.")
+        return
+    elseif shown ~= string.sub(ev.id, #prefix + 1) then
+        cx:toast("warning", "Those runs are held on another host", "Focus a pane of that host, then run Show held runs.")
+        return
+    end
+    openKata(cx, "show-held-runs", "")
 end)
 pushEnv = {
     json = tern.json,
     own = function(cx: any, pane: number): (boolean?, number?) return ownPane(cx, pane) end,
     migrate = migrateWorkerWidget,
-    received = announceHeld,
+    received = if oldTern then function() end else announceHeld,
 }
 -- The host sends its state at every event of every pane it keeps, so most pushes repeat the text last read for their key: those only
 -- say which host the pane is of (pushread.luau). The controller owns the queue: a closed pane's queued push is dropped by
@@ -1302,6 +1396,7 @@ tern.route.link(function(link, cx)
     -- The host half's state push arrives as a link (statepush.luau). It is claimed whatever it holds and never shown as one.
     if snapshot.claims(link.url) then
         -- Queued: the route has 50 ms and a push is decoded and drawn from a timer (pushqueue.luau).
+        statePull:pushed(link.pane)
         controller:push(link.pane, link.url)
         return {handled = true}
     end

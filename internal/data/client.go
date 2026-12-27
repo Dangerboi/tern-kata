@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -155,25 +156,11 @@ func (c *Client) daemonVersion() string {
 }
 
 // atLeast reports whether the daemon is at least floor, a semver with a leading v, by the version it answered its ping with. The
-// version counts by its base release (kataversion.Base): a build after a tag (v0.24.0-3-gabc) counts as that tag. A version that cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan
-// reads an unknown version as new, since it refuses a daemon for its age only when that age is known.
+// version counts by its base release (kataversion.Base): a build after a tag (v0.27.0-3-gabc) counts as that tag. A version that
+// cannot be read counts as older, so a feature is used only once the daemon has said it has it; model.DaemonOlderThan reads an
+// unknown version as new, since it refuses a daemon for its age only when that age is known.
 func (c *Client) atLeast(floor string) bool {
 	return kataversion.AtLeast(c.daemonVersion(), floor)
-}
-
-// daemonAtLeast reports whether the daemon of workspace is at least floor, by the version it answered its ping with, counted by
-// its base release as atLeast does. A daemon
-// that cannot be reached or whose version is unknown counts as older, so the prompt keeps the wording every supported daemon
-// accepts (model.DaemonOlderThan reads an unknown version as new, to refuse a daemon only for a known age).
-func (g *Gateway) daemonAtLeast(ctx context.Context, workspace, floor string) bool {
-	g.mu.Lock()
-	connected := g.locate != nil || g.clients[workspace] != nil
-	g.mu.Unlock()
-	if !connected {
-		return false
-	}
-	c, err := g.client(ctx, workspace)
-	return err == nil && c.atLeast(floor)
 }
 
 // unixSocketHost is the host kata's client names in every request it sends over a daemon's Unix socket: a reserved .invalid
@@ -191,9 +178,13 @@ func plainOverSocket(_ context.Context, req *http.Request) error {
 	return nil
 }
 
+// moreChildrenCommand matches the CLI command kata ends a long list of open children with; the Pane keeps the count.
+var moreChildrenCommand = regexp.MustCompile(`(?m)^(  \.\.\. \(\d+ more), see .*\)$`)
+
 // daemonError is the text the Pane shows for any daemon failure: kata's message, then its recovery hint on its
 // own line, without the status-and-code prefix kata's error type carries. A kata failure with no message shows the
-// status text, or kata's code when there is no status.
+// status text, or kata's code when there is no status. A parent's close refused over open children shows the message
+// alone: it lists the children, the hint only repeats their refs, and both name a CLI command.
 func daemonError(err error) error {
 	envelope, ok := errors.AsType[g.ErrorEnvelope](err)
 	if !ok {
@@ -216,11 +207,28 @@ func daemonError(err error) error {
 	if message == "" {
 		return err
 	}
-	if hint := envelope.ErrorData.Hint; hint != nil && *hint != "" {
+	if envelope.ErrorData.Code == "parent_has_open_children" {
+		message = moreChildrenCommand.ReplaceAllString(message, "$1)")
+	} else if hint := envelope.ErrorData.Hint; hint != nil && *hint != "" {
 		message += "\n" + *hint
+	}
+	if refusesWrite(envelope) {
+		return writeRefused{errors.New(message)}
 	}
 	return errors.New(message)
 }
+
+// refusesWrite says kata refused because the connection takes no writes: a read-only token (403 token_read_only), or a daemon run
+// with --insecure-readonly, whose 401 has the code of a missing token and says so only in its message.
+func refusesWrite(envelope g.ErrorEnvelope) bool {
+	return envelope.ErrorData.Code == "token_read_only" ||
+		envelope.ErrorData.Code == "auth_required" && strings.Contains(envelope.ErrorData.Message, "--insecure-readonly")
+}
+
+// writeRefused is daemonError's text of such a refusal, which errors.Is reads as model.ErrWriteRefused.
+type writeRefused struct{ error }
+
+func (writeRefused) Is(target error) bool { return target == model.ErrWriteRefused }
 
 func daemonCode(err error) string {
 	envelope, _ := errors.AsType[g.ErrorEnvelope](err)

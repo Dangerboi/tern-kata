@@ -10,6 +10,12 @@
 export type Held = {
     uid: string, job: string, ref: string, title: string, reason: string, resumable: boolean, abandonable: boolean, heldAt: number?,
 }
+-- A window of a job's spend limit: the limit and what was spent against it in dollars, and how many runs of the window reported
+-- no cost, so that the sum is partial.
+export type Window = { per: "day" | "week", limit: number, spent: number, unreported: number }
+-- A job that has a spend limit. `shared` says a job of another Project that has one too has the same name, so a reader tells them
+-- apart by `project`; it is decided here, before any job is left out of a push.
+export type Spend = { uid: string, job: string, project: string, shared: boolean, windows: { Window } }
 export type Summary = {
     executor: string,
     pid: number,
@@ -20,6 +26,8 @@ export type Summary = {
     inUse: number,
     -- The held runs, in the worker's order; each reason is the worker's one-line sentence for the hold.
     held: { Held },
+    -- The jobs that have a spend limit, in the worker's order; none from a binary that does not report spend.
+    spend: { Spend },
 }
 
 local M = {}
@@ -65,6 +73,40 @@ function M.epoch(stamp: string): number?
     return days * 86400 + (tonumber(h) :: number) * 3600 + (tonumber(mi) :: number) * 60 + (tonumber(s) :: number) - offset
 end
 
+local function windows(value: any): { Window }
+    local out: { Window } = {}
+    for _, window in list(value) do
+        if type(window) ~= "table" or (window.Per ~= "day" and window.Per ~= "week") or count(window.Limit) <= 0 then continue end
+        table.insert(out, { per = window.Per, limit = window.Limit, spent = count(window.Spent), unreported = count(window.Unreported) })
+    end
+    return out
+end
+
+-- The spend of every Project's limited jobs. Go encodes an empty list as null, which `list` reads as none.
+local function spends(projects: any): { Spend }
+    local out: { Spend } = {}
+    local projectOf: { [string]: string } = {}
+    local shared: { [string]: boolean } = {}
+    for _, project in list(projects) do
+        if type(project) ~= "table" then continue end
+        local name = text(project.Name)
+        for _, job in list(project.Spent) do
+            if type(job) ~= "table" then continue end
+            local limits = windows(job.Windows)
+            if #limits == 0 then continue end
+            local jobName = text(job.Name)
+            if projectOf[jobName] == nil then
+                projectOf[jobName] = name
+            elseif projectOf[jobName] ~= name then
+                shared[jobName] = true
+            end
+            table.insert(out, { uid = text(job.UID), job = jobName, project = name, shared = false, windows = limits })
+        end
+    end
+    for _, spend in out do spend.shared = shared[spend.job] == true end
+    return out
+end
+
 function M.of(status: any): Summary?
     if type(status) ~= "table" or type(status.PID) ~= "number" then return nil end
     local summary: Summary = {
@@ -74,6 +116,7 @@ function M.of(status: any): Summary?
         capacity = 0,
         inUse = 0,
         held = {},
+        spend = spends(status.Projects),
     }
     for _, project in list(status.Projects) do
         if type(project) ~= "table" then continue end

@@ -12,7 +12,7 @@ import (
 
 // Semver is version as semver, with the leading v, "" when it is no version. It only normalises the string and keeps any pre-release
 // and build; it is not the kata rule (Base is the rule; AtLeast and Newer apply it). It reads every version tern-kata meets, Tern's included (whose
-// comparison keeps the pre-release: model.TernAtLeast), the kata CLI, a kata release and the daemon ("0.9.26" and "v0.9.26-dev"
+// comparison keeps the pre-release: model.TernTooOld), the kata CLI, a kata release and the daemon ("0.9.26" and "v0.9.26-dev"
 // both name one).
 func Semver(version string) string {
 	if v := "v" + strings.TrimPrefix(strings.TrimSpace(version), "v"); semver.IsValid(v) {

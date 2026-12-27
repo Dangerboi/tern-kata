@@ -123,4 +123,71 @@ test("the minute timer is wanted only while runs are held", function()
     eq(workercard.tick(worker({ held() })), 60000)
 end)
 
+local function limited(windows: { any }, fields: { [string]: any }?): snapshot.Spend
+    local spend: snapshot.Spend = { uid = "01J1", job = "sweep", project = "kata-a", shared = false, windows = windows }
+    if fields then for key, value in fields do (spend :: any)[key] = value end end
+    return spend
+end
+
+local function window(per: string, spent: number, limit: number, unreported: number?): any
+    return { per = per, limit = limit, spent = spent, unreported = unreported or 0 }
+end
+
+local function meters(windows: { any }): { workercard.Meter }
+    local w = workercard.of(worker({}, { spend = { limited(windows) } }), NOW)
+    assert(w ~= nil)
+    return w.spend[1].meters
+end
+
+test("no job with a spend limit: no spend rows; spend leaves the widget's text, tone and ring as they are", function()
+    local plain = workercard.of(worker({ held() }, { inUse = 1 }), NOW)
+    local spent = workercard.of(worker({ held() }, { inUse = 1, spend = { limited({ window("day", 3, 2.5) }) }, spendMore = 2 }), NOW)
+    assert(plain ~= nil and spent ~= nil)
+    eq(#plain.spend, 0); eq(plain.spendMore, 0)
+    eq(spent.text, plain.text); eq(spent.tone, plain.tone); eq(spent.value, plain.value); eq(spent.spendMore, 2)
+    local idle = workercard.of(worker({}, { spend = { limited({ window("day", 3, 2.5) }) } }), NOW)
+    assert(idle ~= nil)
+    eq(idle.text, "idle"); eq(idle.tone, "muted")
+end)
+
+test("a daily limit is one meter under the job's name; a weekly one adds a second", function()
+    local w = workercard.of(worker({}, { spend = { limited({ window("day", 1.2, 2.5) }) } }), NOW)
+    assert(w ~= nil)
+    eq(w.spend[1].name, "sweep"); eq(#w.spend[1].meters, 1)
+    local day = w.spend[1].meters[1]
+    eq(day.text, "$1.20 of $2.50 today"); eq(day.fill, 10); eq(day.now, 1.2); eq(day.max, 2.5); eq(day.reached, false)
+    eq(day.label, "sweep spend today")
+    local both = meters({ window("day", 1.2, 2.5), window("week", 3, 10) })
+    eq(#both, 2); eq(both[2].text, "$3.00 of $10.00 this week"); eq(both[2].fill, 6)
+end)
+
+test("at or over the limit the meter is full and says so; short of it the meter is never full", function()
+    for _, spent in { 2.5, 4 } do
+        local m = meters({ window("day", spent, 2.5) })[1]
+        eq(m.reached, true); eq(m.fill, workercard.FILL_STEPS); eq(m.now, 2.5)
+        assert(m.text:find("limit reached", 1, true), m.text)
+    end
+    local near = meters({ window("day", 2.49, 2.5) })[1]
+    eq(near.reached, false); eq(near.fill, workercard.FILL_STEPS - 1)
+end)
+
+test("runs that reported no cost make the line say the sum is partial, with their count", function()
+    eq(meters({ window("day", 1, 2, 1) })[1].text, "$1.00 of $2.00 today · partial: 1 run reported no cost and count as $0")
+    eq(meters({ window("week", 1, 2, 3) })[1].text, "$1.00 of $2.00 this week · partial: 3 runs reported no cost and count as $0")
+end)
+
+test("dollars are printed as the worker prints them", function()
+    eq(meters({ window("day", 0.0042, 0.005) })[1].text, "$0.0042 of $0.0050 today")
+    eq(meters({ window("day", 0, 0.01) })[1].text, "$0.00 of $0.01 today")
+end)
+
+test("the same job name in two Projects is listed with each Project's name", function()
+    local w = workercard.of(worker({}, { spend = {
+        limited({ window("day", 1, 2) }, { shared = true }),
+        limited({ window("day", 1, 2) }, { uid = "01J2", project = "kata-b", shared = true }),
+    } }), NOW)
+    assert(w ~= nil)
+    eq(w.spend[1].name, "sweep · kata-a"); eq(w.spend[2].name, "sweep · kata-b")
+end)
+
 harness.finish()

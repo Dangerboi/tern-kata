@@ -18,7 +18,7 @@ import (
 func cannedEmbeddings(t *testing.T, method string, remote bool, code int, body map[string]any) (*Gateway, *atomic.Int32) {
 	t.Helper()
 	hits := new(atomic.Int32)
-	server := startKata(t, "0.23.0")
+	server := startKata(t, "0.25.0")
 	hook := func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != "/api/v1/embeddings/local" || r.Method != method {
 			return false
@@ -64,6 +64,15 @@ func TestGatewayEmbeddingsStatusMapsEachProviderJobAndIndexingShape(t *testing.T
 			map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": true, "can_restart": true, "restart_in_progress": true,
 				"job": map[string]any{"state": "restart", "downloaded": 0, "total": 0}},
 			model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanChange: true, CanRestart: true, RestartInProgress: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart}},
+		},
+		"restart for a Turn off": {
+			map[string]any{"provider": "built_in", "download_bytes": 0, "ollama_available": false, "can_change": false, "can_restart": true,
+				"job": map[string]any{"state": "restart", "downloaded": 0, "total": 0, "turning_off": true}},
+			model.EmbeddingsStatus{Provider: model.EmbeddingsBuiltIn, CanRestart: true, Job: &model.EmbeddingsJob{State: model.EmbeddingsRestart, TurningOff: true}},
+		},
+		"a spoke using its hub's search": {
+			map[string]any{"provider": "none", "download_bytes": 0, "ollama_available": false, "can_change": false, "can_turn_off": true},
+			model.EmbeddingsStatus{Provider: model.EmbeddingsOff, CanTurnOff: true},
 		},
 		"Ollama with indexing failed": {
 			map[string]any{"provider": "ollama", "download_bytes": 0, "ollama_available": true, "can_change": false,

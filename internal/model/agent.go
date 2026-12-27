@@ -355,6 +355,7 @@ func startAgent(m Model, action Action, placement AgentPlacement, worktree bool)
 }
 
 func agentStarted(m Model, msg AgentStarted) Model {
+	m = m.learnReadOnly(msg.Err)
 	if msg.Err != nil {
 		return m.fail(Cannot("start", "an agent on "+m.RefOf(msg.IssueRef), msg.Err))
 	}

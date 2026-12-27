@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 const DetailID = "main.columns.detail"
@@ -187,7 +187,7 @@ func detailRows(m model.Model, now time.Time) (children []detailChild, activity 
 		row := item.Activity
 		action := DetailItemClick(item.Kind.Tab(), row.Key)
 		if item.Kind == model.RowAttachment {
-			menu := attachmentMenu(m.SelectedUID, row.Key, row.File)
+			menu := attachmentMenu(m.SelectedUID, row.Key, row.File, m.ReadOnly)
 			activity = append(activity, ui.Text{Common: ui.Common{Key: row.Key, Mark: mark, Title: attachmentTitle(row), Actions: &ui.Actions{Click: action, Menu: menu, Hold: menu}}, Spans: attachmentSpans(row)})
 			continue
 		}
@@ -402,6 +402,9 @@ func properties(m model.Model, issue *model.Issue, now time.Time) tern.Element {
 	if w, ok := model.IssueWorkAttention(*issue); ok {
 		right = append(right, fact("Work attention", workAttention(w)))
 	}
+	if pr, ok := model.IssueWorkPR(*issue); ok {
+		right = append(right, fact("PR", workPR(pr, model.ClosedWithOpenPR(*issue))))
+	}
 	if !model.IsClosed(*issue) && (model.IssueNotifyOnUnblock(*issue) || m.DetailBlockedBy()) {
 		right = append(right, fact("When unblocked", unblockNotice(m, issue)))
 	}
@@ -466,6 +469,31 @@ func workAttention(w model.WorkAttention) tern.Element {
 	)}
 }
 
+// workPR is the PR fact's value: the state last written, a warning on a closed Issue whose PR is open, then the URL, a link
+// only when the model let it be one. A long URL wraps.
+func workPR(pr model.WorkPR, flagged bool) tern.Element {
+	tone := ui.ToneNeutral
+	if flagged {
+		tone = ui.ToneWarning
+	}
+	if pr.Text == "" {
+		return ui.Badge{Common: ui.Common{Key: "v", Tone: tone}, Text: pr.State}
+	}
+	style := "muted"
+	if pr.Href != "" {
+		style = "accent link"
+	}
+	url := []ui.Span{{T: pr.Text, S: style, Href: pr.Href}}
+	if pr.State == "" {
+		return ui.Text{Common: ui.Common{Key: "v"}, Spans: url}
+	}
+	noShrink := 0.0
+	return ui.Row{Common: ui.Common{Key: "v"}, Gap: ui.GapSM, Align: ui.AlignStart, Children: ui.Nodes(
+		ui.Badge{Common: ui.Common{Key: "state", Tone: tone, Shrink: &noShrink}, Text: pr.State},
+		ui.Text{Common: ui.Common{Key: "url"}, Spans: url},
+	)}
+}
+
 type propertyRow struct {
 	name  string
 	value tern.Element
@@ -511,7 +539,7 @@ func cronProperties(m model.Model) []propertyRow {
 	return rows
 }
 
-// bodyNodes draws the Issue body. On a Tern that draws a doc the body is one the user edits in place and comments on a selection of.
+// bodyNodes draws the Issue body. In a client that draws a doc the body is one the user edits in place and comments on a selection of.
 // An empty body stays Markdown with its placeholder: `e` writes the first one. A body with a picture stays Markdown too, which
 // keeps the picture at its size and opens it large on a click; `e` edits it.
 //

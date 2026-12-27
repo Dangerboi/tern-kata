@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,9 +18,12 @@ type fakeWrites struct {
 	release map[string]chan struct{}
 	started chan string
 	ctxErr  chan error
-	// from is the sender a raise answers with; ran records the commands run.
-	from string
-	ran  chan model.Cmd
+	// from is the sender a raise answers with, written the words it says it sent in place of the command's, fails the error
+	// it answers with; ran records the commands run.
+	from    string
+	written string
+	fails   error
+	ran     chan model.Cmd
 }
 
 func newFakeWrites(blocking ...string) *fakeWrites {
@@ -52,7 +57,11 @@ func (f *fakeWrites) run(ctx context.Context, cmd model.Cmd, out chan<- model.Ms
 	f.ran <- cmd
 	_, isRaise := cmd.(model.RaiseAgentAttention)
 	conn, _ := agentWriteConnection(cmd)
-	out <- model.AgentAttentionWritten{UID: k, Connection: conn, From: map[bool]string{true: f.from}[isRaise]}
+	answer := model.AgentAttentionWritten{UID: k, Connection: conn}
+	if isRaise {
+		answer.From, answer.Written, answer.Err = f.from, f.written, f.fails
+	}
+	out <- answer
 }
 
 func (f *fakeWrites) let(k string) { close(f.release[k]) }
@@ -202,6 +211,75 @@ func TestQuitClearIgnoresTheSenderFromAnotherConnection(t *testing.T) {
 	if got := sent.From; got == "account" {
 		t.Fatalf("the quit clear took the sender %q of another connection", got)
 	}
+}
+
+const approvalWords = "waiting for approval: bash"
+
+// The clear queued behind a raise is built before the raise answers, so it has to take the words the raise really sent, also
+// when kata reported a failure for a write that may have landed.
+func TestAClearBehindARaiseTakesTheWordsTheRaiseSent(t *testing.T) {
+	for name, fails := range map[string]error{"answered": nil, "failed": errors.New("timed out")} {
+		f := newFakeWrites("raise u1")
+		f.written, f.fails = approvalWords, fails
+		var chains writeChains
+		results, ended := make(chan model.Msg, 8), make(chan struct{})
+		startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1"}, results, ended)
+		f.expect(t, "raise u1")
+		startWrite(&chains, context.Background(), f, model.ClearAgentAttention{UID: "u1", Messages: []string{"a"}}, results, ended)
+		f.let("raise u1")
+		<-results
+		<-results
+		close(ended)
+		if got := sentClear(f, "u1").Messages; !slices.Equal(got, []string{"a", approvalWords}) {
+			t.Errorf("%s: the clear takes %q", name, got)
+		}
+	}
+}
+
+func TestQuitClearTakesTheWordsOfARaiseStillOut(t *testing.T) {
+	f := newFakeWrites("raise u1")
+	f.written = approvalWords
+	var chains writeChains
+	results, ended := make(chan model.Msg, 8), make(chan struct{})
+	defer close(ended)
+	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1"}, results, ended)
+	f.expect(t, "raise u1")
+	quit := make(chan struct{})
+	go func() {
+		quitAgentAttention(quitModel(t), f.run, &chains, time.Minute)
+		close(quit)
+	}()
+	f.expect(t, "clear u2")
+	f.let("raise u1")
+	<-quit
+	if got := sentClear(f, "u1").Messages; !slices.Contains(got, approvalWords) {
+		t.Fatalf("the quit clear for u1 takes %q", got)
+	}
+}
+
+// A request raised on a daemon the Pane has left is cleared later from agents.json, which needs the words too.
+func TestQuitKeepsTheSentWordsInAHeldClear(t *testing.T) {
+	f := newFakeWrites()
+	f.written = approvalWords
+	var chains writeChains
+	results, ended := make(chan model.Msg, 8), make(chan struct{})
+	defer close(ended)
+	m := model.Model{Actor: "dana", Workspace: "/w", PaneBlock: "10", Daemon: model.Daemon{UID: "A"},
+		AgentMapping: []model.AgentEntry{{IssueUID: "u1", ProjectID: 3, Block: "11", PaneBlock: "10"}}}
+	m, _ = model.Update(m, model.AgentStatesMsg{States: []model.AgentState{{Block: "11", State: model.AgentWaitingInput, LastMessage: "a"}}})
+	startWrite(&chains, context.Background(), f, model.RaiseAgentAttention{UID: "u1"}, results, ended)
+	<-results
+	m.Daemon.UID = "B"
+	quitAgentAttention(m, f.run, &chains, time.Minute)
+	for len(f.ran) > 0 {
+		if held, ok := (<-f.ran).(model.HoldAgentClears); ok {
+			if len(held.Clears) != 1 || !slices.Contains(held.Clears[0].Messages, approvalWords) {
+				t.Fatalf("held clears %+v", held.Clears)
+			}
+			return
+		}
+	}
+	t.Fatal("no held clear was written")
 }
 
 func sentClear(f *fakeWrites, uid string) (got model.ClearAgentAttention) {

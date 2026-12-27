@@ -1,0 +1,64 @@
+# Every palette command of the window half, by its action id, in a folder bound to no Project and with no worker. Each step
+# waits for what the command draws (Open, Show held runs and Wrap up all agents start the same program, so those three show that
+# the command starts it, not which act it sends). An unknown id draws an error toast instead, so it fails its step: an info or
+# warning toast is waited for only after the one before it has left (`wait`, on the run's own clock).
+size 1280 800
+ready
+
+plugins run plugin.tern-kata.go-to-waiting-agent
+expect-node ".toast.info"
+wait 10000
+plugins run plugin.tern-kata.toggle-worker
+expect-node ".toast.info"
+wait 10000
+plugins run plugin.tern-kata.open-in-tab
+expect-node ".toast.info"
+wait 10000
+plugins run plugin.tern-kata.open-in-tab
+expect-node ".toast.info"
+wait 10000
+plugins run plugin.tern-kata.attachments-side-panel
+expect-node ".toast.info"
+wait 10000
+plugins run plugin.tern-kata.update-checks
+expect-node ".toast.info"
+wait 10000
+
+# With top tabs the sidebar toggle refuses; with side tabs the sidebar's bundle mounts.
+tabs horizontal
+plugins run plugin.tern-kata.toggle-sidebar
+expect-node ".toast.warn"
+tabs vertical
+wait 10000
+plugins run plugin.tern-kata.toggle-sidebar
+expect-node "#sidebar .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar'] .sb-msg"
+
+# No Project: the Quick-create modal's bundle mounts with its message instead of the form.
+plugins run plugin.tern-kata.new-kata-issue
+expect-node ".qc-msg"
+key Escape
+
+# The commands that start the kata Pane, or one running tern-kata: the stand-in prints a line and ends on Enter.
+plugins run plugin.tern-kata.open
+expect "kata stand-in"
+key Enter
+finished
+plugins run plugin.tern-kata.show-held-runs
+expect "kata stand-in"
+key Enter
+finished
+plugins run plugin.tern-kata.wrap-up-agents
+expect "kata stand-in"
+key Enter
+finished
+
+# Update tern-kata reads the release's version first, then runs the binary's own update in a Pane.
+plugins run plugin.tern-kata.update
+expect "kata stand-in update"
+key Enter
+finished
+
+# Issue actions asks in Tern's picker. Install asks in the same one, which a selector cannot tell from this one, so it has a
+# scenario of its own.
+plugins run plugin.tern-kata.issue-actions
+expect-node "#pick .tn-pk-item"

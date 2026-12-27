@@ -4,8 +4,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // pageHead is the one Page head: the title in strong text, then the facts on the same line in muted text, joined by " · ".

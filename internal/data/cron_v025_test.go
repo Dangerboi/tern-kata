@@ -27,23 +27,13 @@ func (f *jobsFixture) observeStatuses(t *testing.T, job g.CronJob, statuses ...s
 	}
 }
 
-func TestGatewayFiltersRunsByStatusOnAV025DaemonAndLeavesItToTheModelBefore(t *testing.T) {
-	for _, c := range []struct {
-		version string
-		want    int
-	}{{"0.25.0", 1}, {"0.24.0", 3}} {
-		t.Run(c.version, func(t *testing.T) {
-			f := newJobsFixtureAt(t, c.version)
-			job := f.adapter(t, "Triage")
-			f.observeStatuses(t, job, "failed", "succeeded", "running")
-			runs := f.runs(t, model.LoadRuns{Status: cronjob.RunFailed}).Runs
-			if len(runs) != c.want {
-				t.Fatalf("%d runs for the failed filter, want %d: %+v", len(runs), c.want, runs)
-			}
-			if c.want == 1 && runs[0].Status != cronjob.RunFailed {
-				t.Errorf("filtered run %+v, want the failed one", runs[0])
-			}
-		})
+func TestGatewayFiltersRunsByStatus(t *testing.T) {
+	f := newJobsFixtureAt(t, "0.25.0")
+	job := f.adapter(t, "Triage")
+	f.observeStatuses(t, job, "failed", "succeeded", "running")
+	runs := f.runs(t, model.LoadRuns{Status: cronjob.RunFailed}).Runs
+	if len(runs) != 1 || runs[0].Status != cronjob.RunFailed {
+		t.Fatalf("runs for the failed filter %+v, want the failed one", runs)
 	}
 }
 

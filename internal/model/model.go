@@ -34,6 +34,8 @@ type Issue struct {
 	Title               string
 	UID                 string
 	UpdatedAt           time.Time
+	// Below says the Collection does not list the Issue: it is drawn only under its parent.
+	Below bool
 }
 
 func (i Issue) Qualified() string {
@@ -60,13 +62,17 @@ type Model struct {
 	// Connection is the number of the daemon connection the Pane holds, stepped by each successful switch. Answers to ProjectLoaded, ClearAttention and token creation echo the number they were asked on, and an older one is dropped.
 	Connection int
 	// IssueScoped says the connection's credential is limited to one Issue, as the daemon's auth capabilities report. kata refuses
-	// delete and restore to such an account, so the Pane does not offer them. It stays false until the answer arrives, and when the read fails.
+	// delete and restore to such an account, so the Pane does not offer them. It is false until an answer says so; a failed read keeps it.
 	IssueScoped bool
 	// VerifiedSenders says the daemon derives the actor of every write from the credential (kata's identity mode), as the Pane's own
-	// capability read reports. A message from another actor or to another host is refused until it does; false until the answer arrives.
+	// capability read reports. A message from another actor or to another host is refused until it does; false until an answer says so, and a failed read keeps it.
 	VerifiedSenders bool
 	accountReads    Latest
-	// accountAnswered says a read of them succeeded on this connection, so the stream opening again asks no more.
+	// ReadOnly says kata refuses every write on this connection, as the daemon's auth capabilities report, or as a refused
+	// agent write or start showed (any other write refused as read-only makes the Pane ask again). It is false until one of them
+	// says so and with a daemon older than read-only tokens; a failed read keeps it.
+	ReadOnly bool
+	// accountAnswered says the last read of them succeeded, so the stream opening again asks no more unless ReadOnly is set.
 	accountAnswered bool
 	LiveState
 	IssueDetail
@@ -117,12 +123,10 @@ type Model struct {
 	// afterMove is the Issue just moved to another Project and its neighbouring row, until a snapshot stops listing it.
 	afterMove *movedIssue
 	Workspace string
-	// InPlaceBody is set when the Tern this Pane runs in draws a doc (Tern 0.9.39 or newer, or a client that lists the feature; a version that cannot be read, a development build or an empty one, gets none): the Issue body is drawn as one, edited in place.
+	// InPlaceBody is set when the client this Pane runs in draws a doc: the Issue body is drawn as one, edited in place. Without it (a renderer that is not Tern and draws none) the body stays Markdown.
 	InPlaceBody bool
-	// HidesMenuItems is set when the Tern this Pane runs in hides a menu item that says `hidden` (Tern 0.9.39 or newer, or a client that lists the feature; a version that cannot be read, a development build or an empty one, gets none).
-	HidesMenuItems bool
-	// SendsOutside is set when the Tern this Pane runs in sends a press on a card's backdrop as the outside action (Tern 0.9.39 or newer, or a client that lists the feature; a version that cannot be read, a development build or an empty one, gets none).
-	SendsOutside bool
+	// NativeMenu is set when the client draws a menu: the Board card's … button is Tern's menu. Without it (the Herdr mod) it is a button that opens the Pane's own overlay.
+	NativeMenu bool
 	// docEdit is the in-place edit of the Issue body the user has open in the doc, nil when none, and docEnded the one that ended last
 	// (what a change that comes late is written against), until the doc begins another; a daemon switch clears both.
 	docEdit, docEnded *docEdit
@@ -304,12 +308,13 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	}
 	var taken bool
 	if m, taken = closeCardMenu(m, msg); taken {
-		return foldLegend(msg, m), nil
+		return foldLegend(msg, retireCardMenu(prev, m, msg)), nil
 	}
 	if _, ok := msg.(KeyMsg); ok {
 		m = m.clearNotice()
 	}
 	next, cmds := updateWithDetail(m, msg)
+	cmds = append(cmds, askAfterRefusedWrite(&next, msg)...)
 	if _, ok := next.CardMenu(); !ok {
 		next.Board.menu = ""
 	}
@@ -326,6 +331,7 @@ func Update(m Model, msg Msg) (Model, []Cmd) {
 	next = next.recordWrite(msg).noteWrites(cmds).federationAsked(cmds)
 	next = next.cancelPending(m, msg).settleDropdown()
 	next, cmds = next.showSelect(prev, pointer, cmds)
+	next = retireCardMenu(prev, next, msg)
 	return foldLegend(msg, next.settleCalendar().withCollectionRows().noteTyped()), cmds
 }
 

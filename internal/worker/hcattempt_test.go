@@ -3,6 +3,7 @@
 package worker_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ type fakeHC struct {
 	core              string
 	down              bool
 	runLost           bool // Run starts the terminal and answers with an error
+	runDown           bool // with runLost: hc answers nothing from then on
 	runFails          bool // Run creates nothing and answers with an error
 	noList            bool // List does not answer, so a lost launch cannot be looked up
 	finishOnInterrupt bool
@@ -41,6 +43,8 @@ type fakeHC struct {
 	notSent           bool  // Send refuses everything with hc.ErrNotSent
 	sendErr           error // Send fails with this after typing the text (a reply that was lost)
 	sends             []sentText
+	onSend            func() // called while Send types the text
+	onRemove          func() // called while Remove removes a terminal
 }
 
 // sentText is one text Send typed into a terminal.
@@ -65,6 +69,7 @@ func (f *fakeHC) Run(_ context.Context, s hc.RunSpec) (hc.Launched, error) {
 	f.terms[addr] = &hc.Terminal{Address: addr, Name: s.Name, State: "live", Argv: slices.Clone(s.Argv), Labels: maps.Clone(s.Labels),
 		CreatedMs: int64(1000 + f.next), PID: uint32(100 + f.next)}
 	if f.runLost {
+		f.down = f.down || f.runDown
 		return hc.Launched{}, errors.New("connection lost")
 	}
 	return hc.Launched{Address: addr}, nil
@@ -153,6 +158,9 @@ func (f *fakeHC) Remove(_ context.Context, address string) error {
 	}
 	delete(f.terms, address)
 	f.removed = append(f.removed, address)
+	if f.onRemove != nil {
+		f.onRemove()
+	}
 	return nil
 }
 
@@ -168,6 +176,9 @@ func (f *fakeHC) Send(_ context.Context, address, text, ifStatus string) (uint64
 		return 0, hc.ErrNotSent
 	}
 	f.sends = append(f.sends, sentText{address, text, ifStatus})
+	if f.onSend != nil {
+		f.onSend()
+	}
 	if f.sendErr != nil {
 		return 0, f.sendErr
 	}
@@ -471,6 +482,16 @@ func TestHCANeedsHumanResultHoldsTheRunAndKeepsTheTerminal(t *testing.T) {
 	if rs.Resumable || !strings.Contains(rs.ResumeRefusal, "terminal "+addr+" is still live") {
 		t.Errorf("a live terminal must refuse a resume: resumable %v, %q", rs.Resumable, rs.ResumeRefusal)
 	}
+	issue := h.issueOf(h.kataRun(uid))
+	var request string
+	h.eventually("the held run's request", func() bool {
+		var ok bool
+		_, request, ok = h.kata.InboxRequest(t, h.proj, issue.UID, cmp.Or(issue.Owner, issue.Author))
+		return ok
+	})
+	if !strings.Contains(request, "terminal "+addr+" is still live; stop it first") {
+		t.Errorf("the request does not say why abandoning waits: %q", request)
+	}
 }
 
 func TestHCAHeldRunIsResumedAsAFreshTerminalOnceTheOldOneEnded(t *testing.T) {
@@ -504,6 +525,50 @@ func TestHCAHeldRunIsResumedAsAFreshTerminalOnceTheOldOneEnded(t *testing.T) {
 	h.settledAs(uid, "succeeded", "chose schema B")
 	if _, runs := h.hc.count(); runs != 2 {
 		t.Errorf("hc run was called %d times, want 2", runs)
+	}
+}
+
+// The agent writes its result while it is being stopped at its time limit, which holds a run nobody abandoned.
+func TestHCACancelWhileTheAgentIsStoppedAtItsTimeLimitEndsTheRunCancelled(t *testing.T) {
+	h := newHCHarness(t)
+	r, uid, addr := h.launched(60)
+	h.eventually("the terminal to be adopted", func() bool { return h.runState(uid).Terminal == addr })
+	h.reported(addr)
+	h.clock.Advance(61 * time.Second)
+	h.eventually("the agent to be interrupted", func() bool { return h.hc.interruptCount() > 0 })
+	if _, err := r.w.Abandon(context.Background(), uid, "ann"); err != nil {
+		t.Fatalf("the cancel was not accepted: %v", err)
+	}
+	h.report(uid, 1, "succeeded", "just made it")
+	h.hc.edit(addr, func(t *hc.Terminal) { t.State, t.Reason = "finished", "exited" })
+	if run := h.settled(uid); run.Status != "cancelled" || !strings.HasPrefix(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
+	}
+}
+
+func TestHCACancelWhileANeverStartedAgentIsRemovedEndsTheRunCancelled(t *testing.T) {
+	h := newHCHarness(t)
+	r, uid, _ := h.launched(0)
+	var asked bool
+	abandoned := make(chan error, 1)
+	h.hc.set(func(f *fakeHC) {
+		f.finishOnInterrupt = true
+		f.onRemove = func() {
+			asked = true
+			_, err := r.w.Abandon(context.Background(), uid, "ann")
+			abandoned <- err
+		}
+	})
+	h.clock.Advance(2*time.Minute + time.Second)
+	run := h.settled(uid)
+	if !asked {
+		t.Fatal("the terminal was never removed")
+	}
+	if err := <-abandoned; err != nil {
+		t.Fatalf("the cancel was not accepted: %v", err)
+	}
+	if run.Status != "cancelled" || !strings.HasPrefix(run.Summary, "abandoned by ann") {
+		t.Fatalf("the run is %q: %q; want it cancelled by ann", run.Status, run.Summary)
 	}
 }
 
@@ -968,5 +1033,27 @@ func TestAnHCRunGetsItsInputsByEnvironmentNeverInItsArgvOrJournal(t *testing.T) 
 	}
 	if strings.Contains(string(raw), "hunter2-value") {
 		t.Errorf("the journal holds the input value")
+	}
+}
+
+func TestAnHCAgentGetsAnOmpDaemonOfItsOwn(t *testing.T) {
+	t.Setenv("OMP_DAEMON_IDLE_GRACE_MS", "-1")
+	t.Setenv("OMP_DAEMON_TCP", "127.0.0.1:4567")
+	h := buildHarness(t) // not newHCHarness: t.Setenv rules out a parallel test
+	h.config += "[profiles.agent]\nkind = \"hc\"\nargv = [" + quote(h.stub) + "]\n"
+	h.dirs = workertest.WriteConfig(t, h.config)
+	hch := &hcHarness{harness: h, hc: newFakeHC()}
+	_, uid, addr := hch.launched(0)
+	term, err := hch.hc.Get(context.Background(), addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := hch.envOf(term)
+	ownDaemon(t, h, uid, env["OMP_DAEMON_DIR"])
+	if tcp, ok := env["OMP_DAEMON_TCP"]; tcp != " " {
+		t.Errorf("OMP_DAEMON_TCP = %q (set %t), want it blank, which omp's .env files do not fill", tcp, ok)
+	}
+	if grace, ok := env["OMP_DAEMON_IDLE_GRACE_MS"]; grace != " " {
+		t.Errorf("OMP_DAEMON_IDLE_GRACE_MS = %q (set %t), want it blank, which omp's .env files do not fill", grace, ok)
 	}
 }

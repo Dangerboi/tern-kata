@@ -6,20 +6,21 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 "$repo/smoke/daemons.sh" own "$tmp"
+echo supervision.sh >"$tmp/smoke-running"
 daemon_pid=
 serve_pid=
-keepalive=
+client=
 tern_bin=$(command -v tern)
 export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock"
 export STENCIL_LOG_DIR="$tmp/logs" XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
-# stencil_tern=info logs the daemon's own stop ("daemon stopped kind=\"idle\""), which explains a host half that went quiet.
-export STENCIL_LOG=warn,tern::plugin=warn,stencil_tern=info
+# The info level of Tern's own crate (tern) logs the daemon's own stop ("daemon stopped
+# kind=\"idle\""), which explains a host half that went quiet.
+export STENCIL_LOG=warn,tern::plugin=warn,tern=info
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP TERN_PANE_SOCKET TERN_WINDOW_SOCKET
 state="$XDG_STATE_HOME/tern-kata"
 cleanup() {
   status=$?
   trap - EXIT
-  [[ -z "$keepalive" ]] || { kill "$keepalive" 2>/dev/null || true; wait "$keepalive" 2>/dev/null || true; }
   stop_daemon
   [[ -z "$serve_pid" ]] || { kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; }
   # A worker the daemon's death left behind is the smoke's own: end it, asking the binary this run built.
@@ -50,13 +51,25 @@ cat >"$tmp/job.json" <<JSON
 JSON
 job=$(kata --workspace "$tmp/workspace" cron job create --file "$tmp/job.json" --json | jq -r '.job.uid')
 
+attached() { grep -c 'daemon client attached' "$STENCIL_LOG_DIR/tern-daemon.log" 2>/dev/null || true; }
+attached_since() { (( $(attached) > $1 )); } # $1 the count before
 start_daemon() {
+  local before
   # A short PATH, as a daemon started by a desktop launcher has: it lists neither tern-kata nor omp.
   env PATH=/usr/bin:/bin "$tern_bin" daemon --socket "$TERN_DAEMON_SOCKET" >"$tmp/daemon.out" 2>&1 &
   daemon_pid=$!
   wait_for socket_ready "$daemon_pid" "$TERN_DAEMON_SOCKET"
+  # A session daemon with no panes stops 60 s after its start when no client has come, and 10 s after its last client leaves, and the
+  # host half under test with it. So one client stays attached as long as the daemon runs. Asking it something every few seconds is
+  # not enough: a daemon that stalls for 10 s on a busy machine finds itself idle before it sees who is waiting.
+  before=$(attached)
+  tern events >/dev/null 2>"$tmp/client.err" &
+  client=$!
+  wait_for attached_since "$before"
 }
 stop_daemon() {
+  [[ -z "$client" ]] || { kill "$client" 2>/dev/null || true; wait "$client" 2>/dev/null || true; }
+  client=
   [[ -z "$daemon_pid" ]] || { kill "$daemon_pid" 2>/dev/null || true; wait "$daemon_pid" 2>/dev/null || true; }
   daemon_pid=
   rm -f "$TERN_DAEMON_SOCKET"
@@ -179,53 +192,39 @@ stop_expecting() {
   esac
   wait_gone "$pid"
 }
-# wait_started <old pid> [seconds]: wait for a new worker, asking the daemon something at every look. Left idle with no
-# worker running the session daemon exits after about 12 s, and with it the host half under test. The seconds are for a step
-# that proves a bound (one_poll covers one poll); without them it waits up to wait_limit.
-started_worker() { tern plugin list >/dev/null 2>&1; new_worker_answers "$1"; }
-wait_started() { wait_for ${2:+-t "$2"} started_worker "$1"; }
-# no_worker_within <seconds> <reason>: the host half starts none within the seconds (one_poll covers a poll), the daemon kept busy.
+# no_worker_within <seconds> <reason>: the host half starts none within the seconds (one_poll covers a poll).
 # A bound the step proves, so the seconds stay fixed.
 no_worker_within() {
-  for tick in $(seq "$1"); do sleep 1; tern plugin list >/dev/null 2>&1; done
+  sleep "$1"
   [[ -z "$(worker_pid)" ]] || ! alive "$(worker_pid)" || { echo "a worker started although $2" >&2; return 1; }
 }
-# From the first `worker stop` on, the waits for a worker (one slow question or poll under load can stretch one to 20 s or
-# more) must not leave the daemon without a client for 12 s: a client asks it something every 2 s, independent of any wait
-# loop, until the cleanup ends it by PID at the end of the script.
-(while sleep 2; do tern plugin list >/dev/null 2>&1 || true; done) &
-keepalive=$!
 # worker.manual beside worker.toml: stop promises nothing follows, and the host half starts none.
 : >"$config/worker.manual"
 stop_expecting none
 no_worker_within "$one_poll" "worker.manual is present"
 # Removing worker.manual: the host half starts a worker within a poll, and stop promises a fresh one, which comes.
 rm "$config/worker.manual"
-wait_started "" "$one_poll" || { echo "removing worker.manual did not start a worker within one poll" >&2; exit 1; }
+wait_new_worker "" "$one_poll" || { echo "removing worker.manual did not start a worker within one poll" >&2; exit 1; }
 manual_worker=$(worker_pid)
 stop_expecting fresh
-wait_started "$manual_worker" || { echo "the host half did not start the fresh worker stop promised" >&2; exit 1; }
+wait_new_worker "$manual_worker" || { echo "the host half did not start the fresh worker stop promised" >&2; exit 1; }
 # No worker.toml: stop promises nothing follows, and the host half starts none. Restoring it starts one within a poll.
 rm "$config/worker.toml"
 stop_expecting none
 no_worker_within "$one_poll" "worker.toml is absent"
 printf '%s\n' "$good_config" >"$config/worker.toml"
-wait_started "" "$one_poll" || { echo "restoring worker.toml did not start a worker within one poll" >&2; exit 1; }
+wait_new_worker "" "$one_poll" || { echo "restoring worker.toml did not start a worker within one poll" >&2; exit 1; }
 # A plugin reload gives the host half fresh state while its worker runs on, as a Tern update's handoff does. The reloaded
 # host half starts no second worker for worker.lock to refuse and knows the held answer (an older host.luau would log it
 # as an unknown status); it names the running worker once, over two reloads and three looks, and starts a worker within a
 # poll of its end.
-# A daemon with no panes stops about 12 s after its last client leaves,
-# taking the host half under test with it, worker or no worker. The stages from here on have stretches with no client of
-# their own (the release cross-builds before the update take that long on a busy machine), so a client asks the daemon
-# something every 2 s until the end (started before the first `worker stop`, see the keepalive above).
 adopted=$(worker_pid)
 log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))
 tern plugin reload tern-kata >/dev/null
 # The fixed 15 s of looks prove a bound: the reload must leave the running worker alone within them.
 for k in {0..14}; do # looks at 0.5 s (first load), then 3.5 s and 13.5 s (the load after the second reload)
   sleep 1
-  if ((k == 2)); then tern plugin reload tern-kata >/dev/null; else tern plugin list >/dev/null 2>&1; fi
+  if ((k == 2)); then tern plugin reload tern-kata >/dev/null; fi
 done
 since_reload=$(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log")
 [[ "$(worker_pid)" == "$adopted" ]] && alive "$adopted" || { echo "the reload replaced the running worker" >&2; exit 1; }
@@ -237,7 +236,7 @@ if grep -q '`worker supervised` exited with status' <<<"$since_reload"; then ech
 log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))
 epoch_us killed_at
 kill -9 "$adopted"
-wait_started "$adopted" "$one_poll" || { echo "the reloaded host half did not start a worker within a poll of the running one's end" >&2; exit 1; }
+wait_new_worker "$adopted" "$one_poll" || { echo "the reloaded host half did not start a worker within a poll of the running one's end" >&2; exit 1; }
 epoch_us started_at
 since_kill_ms=$(( (started_at - killed_at) / 1000 ))
 (( since_kill_ms < 4000 )) || { echo "the reloaded host half started a worker $since_kill_ms ms after the running one's end, not at once" >&2; exit 1; }
@@ -264,7 +263,7 @@ build_old_release "$tmp/bin/tern-kata.old"
 mv "$tmp/bin/tern-kata.old" "$tmp/bin/tern-kata"
 old_worker=$(worker_pid)
 stop_expecting fresh
-wait_started "$old_worker" || { echo "no worker started from the older release build" >&2; exit 1; }
+wait_new_worker "$old_worker" || { echo "no worker started from the older release build" >&2; exit 1; }
 old_worker=$(worker_pid)
 "$tmp/bin/tern-kata" worker status | grep -q 'tern-kata v0.0.1' || { echo "the worker is not the older build" >&2; exit 1; }
 TERN_KATA_BASE_URL="$serve_url" "$tmp/bin/tern-kata" update >"$tmp/update.out"
@@ -272,6 +271,6 @@ grep -q 'Stopping when idle' "$tmp/update.out" || { echo "update did not stop th
 grep -q 'The plugin will start a fresh worker' "$tmp/update.out"
 grep -q 'tern-kata plugin is linked' "$tmp/update.out"
 wait_gone "$old_worker"
-wait_started "$old_worker" || { echo "the host half did not start a worker after update" >&2; exit 1; }
+wait_new_worker "$old_worker" || { echo "the host half did not start a worker after update" >&2; exit 1; }
 "$tmp/bin/tern-kata" worker status | grep -q "tern-kata v$up_version" || { echo "the new worker does not run v$up_version" >&2; exit 1; }
 printf 'Supervision smoke passed: no config = nothing, worker started and run with no window, quick crashes back off, worker back after a daemon restart and when the worker it left behind ends, a reloaded host half leaves the running worker alone and starts one when it ends, update moves the supervised worker to the new release, host half and `worker stop` agree on worker.manual and worker.toml (marker, no marker, no config) over the same config folder, fixing a broken worker.toml drops the wait\n'

@@ -97,8 +97,8 @@ const DoneMoreClick = doneMoreAct
 // CardMoveClick is a card menu's Move to row: the Issue uid goes to the column.
 func CardMoveClick(uid, column string) string { return click(cardMoveAct, uid+":"+column) }
 
-// CardMenuClick is the selected Board card's … button: it opens the card's menu. CardMenuCloseClick closes it, on a press
-// outside the menu and on a second press on the … button.
+// CardMenuClick is the selected Board card's … button where the client draws no menu: it opens the Pane's overlay.
+// CardMenuCloseClick closes it, on a press outside it and on a second press on the … button.
 func CardMenuClick(uid string) string { return click(cardMenuAct, uid) }
 
 const CardMenuCloseClick = cardMenuCloseAct
@@ -313,6 +313,9 @@ func DecodeChange(id string, value any) model.Msg {
 }
 
 func DecodeToggle(id string, open bool) model.Msg {
+	if uid, gen, ok := cardMenuUID(id); ok {
+		return model.CardMenuMsg{UID: uid, Open: open, Gen: gen}
+	}
 	if field, ok := controlField(id); ok {
 		return model.DropdownToggleMsg{Field: field, Open: open}
 	}

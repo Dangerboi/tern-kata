@@ -31,6 +31,9 @@ type Request struct {
 	Run   string `json:"run,omitempty"`
 	Actor string `json:"actor,omitempty"`
 	Mode  string `json:"mode,omitempty"`
+	// ForKata says a "run" or "abandon" stands in for a request a federation spoke's kata does not take, so kata's rules hold: a job
+	// that is off does not start, and only a run that is not held is cancelled.
+	ForKata bool `json:"for_kata,omitempty"`
 }
 
 // Response answers a Request; Error is set when it was refused, in words for the user.
@@ -130,7 +133,7 @@ func (w *Worker) handle(ctx context.Context, req Request) Response {
 	case OpIdentity:
 		return Response{OK: true, Identity: &Identity{PID: w.pid, Version: w.opt.Version, Supervisor: w.opt.Supervisor}}
 	case OpRun:
-		accepted, err := w.RequestRun(ctx, req.Job)
+		accepted, err := w.requestRun(ctx, req.Job, req.ForKata)
 		return answer(Response{Run: &accepted}, err)
 	case OpResumeJob:
 		p, err := w.ResumeJob(ctx, req.Job, req.Actor)
@@ -145,6 +148,9 @@ func (w *Worker) handle(ctx context.Context, req Request) Response {
 		verb := w.Resume
 		if req.Op == OpAbandon {
 			verb = w.Abandon
+			if req.ForKata {
+				verb = w.cancelForKata
+			}
 		}
 		t, err := verb(ctx, req.Run, req.Actor)
 		return answer(Response{Transition: &t}, err)

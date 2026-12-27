@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // An action's value reaches the model only when Tern sent it as a string: a number, a boolean, an object or nothing leaves the

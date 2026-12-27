@@ -26,7 +26,7 @@ func landedThen502(kata *kataServer, on *atomic.Bool) {
 }
 
 func TestAnArchiveThatLandedAnswersEvenWhenTheParentReadFails(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace, demo := project(t, gateway, "demo")
 	f := &jobsFixture{gateway: gateway, client: kata.target().Client, workspace: workspace, demo: demo}
@@ -56,7 +56,7 @@ func TestAnArchiveThatLandedAnswersEvenWhenTheParentReadFails(t *testing.T) {
 }
 
 func TestATokenCreatedBehindAnAmbiguousAnswerSaysItMayExist(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace, _ := project(t, gateway, "demo")
 	var on atomic.Bool
@@ -94,30 +94,6 @@ func TestAHungDaemonWriteEndsAtTheCallBudgetAsUnknown(t *testing.T) {
 	}
 	if written.Err == nil || !written.Record.Unknown {
 		t.Fatalf("hung write answered %+v, want an error with an unknown outcome", written)
-	}
-}
-
-func TestAFailedDeleteReasonCommentLeavesTheUndoHistoryAlone(t *testing.T) {
-	f := newUndoFixture(t)
-	uid := f.issue("target")
-	hook := func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments") {
-			http.Error(w, "bad gateway", http.StatusBadGateway)
-			return true
-		}
-		return false
-	}
-	f.kata.intercept.Store(&hook)
-	got := f.deleteIssue(uid, "because")
-	if got.Err == nil {
-		t.Fatal("the delete did not fail")
-	}
-	if got.Record.Unknown || got.Record.Entry != nil || got.Record.Boundary != "" {
-		t.Errorf("record %+v, want none: nothing was deleted", got.Record)
-	}
-	f.kata.intercept.Store(nil)
-	if !f.listed(uid) {
-		t.Error("the Issue is gone")
 	}
 }
 

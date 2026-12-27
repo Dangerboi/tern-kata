@@ -235,9 +235,9 @@ func settleHeldRun(ctx context.Context, plan LaunchPlan, env workerEnv, out io.W
 	case "cancelling":
 		_, err = fmt.Fprintf(out, "Run %s of job %q in Project %s is being stopped: the worker signals its process group (SIGTERM, then SIGKILL after 10 s) and kata records it cancelled once it is gone.\n", t.RunUID, t.Job, t.Project)
 	case "unknown":
-		_, err = fmt.Fprintf(out, "Run %s in Project %s had lost its local state: kata now records it unknown (\"local state lost\") and it is never rerun.\n", t.RunUID, t.Project)
+		_, err = fmt.Fprintf(out, "Run %s in Project %s had lost its local state: kata now records it unknown (\"local state lost\") and it is never rerun; `tern-kata worker status` says whether its agent still holds anything back.\n", t.RunUID, t.Project)
 	case "acknowledged":
-		_, err = fmt.Fprintf(out, "Run %s: its damaged journal is acknowledged. The folder stays in quarantine and keeps vetoing the run.\n", t.RunUID)
+		_, err = fmt.Fprintf(out, "Run %s: its damaged journal is acknowledged. The folder stays in quarantine and keeps vetoing the run; `tern-kata worker status` says whether its agent still holds anything back.\n", t.RunUID)
 	default:
 		_, err = fmt.Fprintf(out, "Run %s of job %q in Project %s abandoned: kata will record it cancelled and its slot is free.\n", t.RunUID, t.Job, t.Project)
 	}

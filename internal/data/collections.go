@@ -33,7 +33,7 @@ func (c *Client) ReadSnapshot(ctx context.Context, cmd model.ReadSnapshot) (mode
 	if err != nil {
 		return result, daemonError(err)
 	}
-	result.Snapshot = def.Keep(translateSnapshot(response.JSON200), date)
+	result.Snapshot = def.Keep(translateSnapshot(response.JSON200), date, cmd.Query.IncludeDescendants)
 	result.Selected = translateDetail(response.JSON200.Selected, response.JSON200.Capabilities)
 	c.detailReferences(ctx, result.Selected)
 	if response.Headers200 != nil {
@@ -52,6 +52,21 @@ func translateSnapshot(s *g.UISnapshotResponseBody) model.Snapshot {
 	for _, l := range s.CollectionLinks {
 		snapshot.Links = append(snapshot.Links, translateLink(l))
 	}
+	if d := s.Descendants; d != nil {
+		for i := range d.Issues {
+			snapshot.Below = append(snapshot.Below, translateIssue(&d.Issues[i]))
+		}
+		// kata's collection links already hold those whose parent is in the collection: a second copy would count twice.
+		member := make(map[string]bool, len(s.Collection))
+		for i := range s.Collection {
+			member[s.Collection[i].UID] = true
+		}
+		for _, l := range d.Links {
+			if !member[l.ToIssueUID] {
+				snapshot.Links = append(snapshot.Links, translateLink(l))
+			}
+		}
+	}
 	for _, p := range s.Catalog {
 		entry := model.CatalogProject{Project: translateProject(p.Project)}
 		if p.Stats != nil {
@@ -69,6 +84,9 @@ func wireQuery(q model.SnapshotQuery, daemonView string) g.ReadUISnapshotQuery {
 	}
 	if q.ClosedLimit > 0 {
 		w.ClosedLimit = &q.ClosedLimit
+	}
+	if q.IncludeDescendants {
+		w.IncludeDescendants = &q.IncludeDescendants
 	}
 	for _, r := range q.Relationship {
 		w.Relationship = append(w.Relationship, g.ReadUISnapshotQueryRelationship(r))

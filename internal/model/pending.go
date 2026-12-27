@@ -277,6 +277,9 @@ func daemonUIDRead(m Model, msg DaemonUIDRead) (Model, []Cmd) {
 		return m, nil
 	}
 	m.Daemon.UID = msg.UID
+	if m.ReadOnly {
+		return m, nil
+	}
 	return m, []Cmd{m.reconcile()}
 }
 
@@ -293,7 +296,7 @@ func (m Model) withDaemon(d Daemon) (Model, []Cmd) {
 		d.UID = had
 	}
 	m.Daemon = d
-	if had == "" && d.UID != "" && m.agentsPruned && m.prunedUID != d.UID {
+	if had == "" && d.UID != "" && m.agentsPruned && m.prunedUID != d.UID && !m.ReadOnly {
 		return m, []Cmd{m.reconcile()}
 	}
 	return askDaemonUID(m)

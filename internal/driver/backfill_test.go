@@ -297,7 +297,7 @@ func TestEnablingAPausedJobThroughTheJobCardAsksAboutTheBackfillAndSendsTheCards
 	s := step(t, jobsPane(t, 160, disabled(owing("J1", "open", "all"))), key("e")).State
 	s = set(t, s, model.JobFieldName, "Renamed")
 	s = choose(t, s, model.JobFieldEnabled, 1)
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	if len(out.Cmds) != 0 || !backfillOpen(out.State) || !out.State.Model.JobForm.Open {
 		t.Fatalf("saving sent %#v, Backfill card on top %v", out.Cmds, backfillOpen(out.State))
 	}
@@ -325,11 +325,11 @@ func TestEnablingAPausedJobThroughTheJobCardAsksAboutTheBackfillAndSendsTheCards
 func TestSavingAPausedJobThatStaysPausedOrCatchesUpWithLatestAsksNothing(t *testing.T) {
 	s := step(t, jobsPane(t, 160, disabled(owing("J1", "open", "all"))), key("e")).State
 	s = set(t, s, model.JobFieldName, "Renamed")
-	if _, ok := savedJob(step(t, s, key("ctrl+o")).Cmds); !ok {
+	if _, ok := savedJob(submit(t, s).Cmds); !ok {
 		t.Fatal("a rename that leaves the job paused asked about a Backfill")
 	}
 	s = choose(t, choose(t, s, model.JobFieldEnabled, 1), model.JobFieldCatchup, 0)
-	if backfillOpen(step(t, s, key("ctrl+o")).State) {
+	if backfillOpen(submit(t, s).State) {
 		t.Fatal("a catch-up of latest asked about a Backfill")
 	}
 }
@@ -456,12 +456,12 @@ func TestSavingAPausedLocalZoneJobAsEnabledThroughTheJobCardIsRefusedUntilItsZon
 	job := disabled(owingLocal("J1", "all"))
 	s := step(t, jobsPane(t, 160, job), key("e")).State
 	s = choose(t, s, model.JobFieldEnabled, 1)
-	refused := step(t, s, key("ctrl+o"))
+	refused := submit(t, s)
 	if len(refused.Cmds) != 0 || backfillOpen(refused.State) || refused.State.Model.JobForm.Err == nil {
 		t.Fatalf("saving with zone Local sent %#v, Backfill card on top %v, error %v", refused.Cmds, backfillOpen(refused.State), refused.State.Model.JobForm.Err)
 	}
 	s = set(t, s, model.JobFieldZone, "Europe/Berlin")
-	out := step(t, s, key("ctrl+o"))
+	out := submit(t, s)
 	if len(out.Cmds) != 0 || !backfillOpen(out.State) {
 		t.Fatalf("saving sent %#v, Backfill card on top %v", out.Cmds, backfillOpen(out.State))
 	}

@@ -206,8 +206,7 @@ func (w *Worker) bindWake(ctx context.Context, uid string, rec *WakeRecord) erro
 			return w.concludeCancel(j)
 		}
 		if !w.clock.Now().Before(rec.Deadline) {
-			return w.endAttempt(j, j.withCarried(&Outcome{Status: cronjob.RunFailed,
-				Summary: cronjob.ReasonMessage(cronjob.ReasonNotDelivered, "the run's deadline passed before the prompt could be delivered: "+cmp.Or(why, "no agent could be bound"))}))
+			return w.failAttempt(j, cronjob.ReasonMessage(cronjob.ReasonNotDelivered, "the run's deadline passed before the prompt could be delivered: "+cmp.Or(why, "no agent could be bound")))
 		}
 		proceed, found, err := w.tryWake(ctx, j, rec)
 		if err != nil {
@@ -257,7 +256,7 @@ func (w *Worker) tryWake(ctx context.Context, j *Journal, rec *WakeRecord) (proc
 		w.wakeMu.Unlock()
 		return false, fmt.Sprintf("run %s holds the agent; the runs naming it take turns", holder), nil
 	}
-	_, err = w.store.Update(j.RunUID, "wake-sending", func(j *Journal) error { return j.markLaunchingWake(&plan) })
+	bound, err := w.store.Update(j.RunUID, "wake-sending", func(j *Journal) error { return j.markLaunchingWake(&plan) })
 	w.wakeMu.Unlock()
 	if err != nil {
 		return false, "", err
@@ -266,9 +265,9 @@ func (w *Worker) tryWake(ctx context.Context, j *Journal, rec *WakeRecord) (proc
 		return true, "", cmp.Or(w.unbindWake(j.RunUID), ctx.Err())
 	}
 	if plan.Backend == wakeBackendHC {
-		return w.sendHCWake(ctx, j, &plan)
+		return w.sendHCWake(ctx, bound, &plan)
 	}
-	return w.sendOMPWake(ctx, j, &plan)
+	return w.sendOMPWake(ctx, bound, &plan)
 }
 
 // unbindWake gives the binding back after a send that provably typed nothing: the run is admitted again and looks for a
@@ -297,10 +296,14 @@ func (w *Worker) releaseWake(j *Journal) {
 	}
 }
 
-// uncertainWake holds a run whose delivery may or may not have happened.
+// uncertainWake holds a run whose delivery may or may not have happened. A cancel saved meanwhile does not change that.
+// The hold is saved first: clearing the inbox can take minutes, and a worker that ends meanwhile would lose detail.
 func (w *Worker) uncertainWake(j *Journal, detail string) error {
+	if err := w.saveHold(j, HoldWakeUncertain, detail, true); err != nil {
+		return err
+	}
 	w.releaseWake(j)
-	return w.hold(j, HoldWakeUncertain, detail)
+	return nil
 }
 
 // probeHCWake finds the terminal to wake: the one live terminal labelled with the agent's name, which has reported its
@@ -460,6 +463,9 @@ func (w *Worker) sendOMPWake(ctx context.Context, j *Journal, plan *WakeRecord) 
 		if from, text, ok := issue.InboxRequest(plan.Recipient); ok && from == j.Actor && text == plan.Text {
 			return true, "", w.confirmWake(j.RunUID, 0)
 		}
+	}
+	if ctx.Err() != nil {
+		return true, "", ctx.Err()
 	}
 	return true, "", w.uncertainWake(j, fmt.Sprintf("sending the prompt to %s failed: %v; the agent may have it, and the worker never sends it twice", plan.words(), nerr))
 }

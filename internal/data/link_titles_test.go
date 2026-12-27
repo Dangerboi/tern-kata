@@ -12,7 +12,7 @@ import (
 // linkTitleFixture is a parent with closed children and a related Issue in another Project, as the live daemon holds them.
 func linkTitleFixture(t *testing.T) (gateway *Gateway, workspace string, demo model.Project, parent string) {
 	t.Helper()
-	gateway = newGateway(t, newLocator(startKata(t, "0.21.0").target()))
+	gateway = newGateway(t, newLocator(startKata(t, "0.25.0").target()))
 	workspace, demo = project(t, gateway, "demo")
 	otherWorkspace, other := project(t, gateway, "other")
 	parent = createIssue(t, gateway, workspace, demo, "The parent")
@@ -102,7 +102,7 @@ func TestATitleAlreadyReadSurvivesAReadThatCannotRepeatIt(t *testing.T) {
 
 // A parent with a hundred children, most of them closed, still gets every title in one read, within the time budget.
 func TestAParentWithAHundredChildrenGetsEveryTitle(t *testing.T) {
-	gateway := newGateway(t, newLocator(startKata(t, "0.21.0").target()))
+	gateway := newGateway(t, newLocator(startKata(t, "0.25.0").target()))
 	workspace, demo := project(t, gateway, "demo")
 	parent := createIssue(t, gateway, workspace, demo, "Big parent")
 	const children = 100

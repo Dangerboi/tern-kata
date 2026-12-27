@@ -72,6 +72,7 @@ func (c *Client) ClearAttention(ctx context.Context, cmd model.ClearAttention) (
 // readable slot), which is who the request reads as written by. An Issue that is closed, which kata refuses (it gives code
 // "validation" and the message "cannot notify on a closed issue", no code of its own), has nothing to raise: no error, no `from`.
 func (c *Client) RaiseAgentAttention(ctx context.Context, cmd model.RaiseAgentAttention) (from string, err error) {
+	defer func() { err = c.namingReadOnly(ctx, err) }()
 	body := &g.NotifyIssueBody{Actor: &cmd.Actor, To: &cmd.Address, Message: cmd.Message}
 	if cmd.Teammate != "" {
 		body.Teammate = &cmd.Teammate
@@ -93,7 +94,7 @@ func (c *Client) RaiseAgentAttention(ctx context.Context, cmd model.RaiseAgentAt
 
 // HandOffAgent writes what an agent that stops without closing its Issue writes: work.attention = needs-human and work.attention_msg
 // = the reason in one metadata patch, then, when asked, the label ready-for-agent removed and ready-for-human added, as the Pane's
-// actor. It stops at the first write that fails; a v0.24+ daemon takes the label swap as one request.
+// actor. It stops at the first write that fails; the label swap is one request.
 func (c *Client) HandOffAgent(ctx context.Context, cmd model.HandOffAgent) error {
 	options, _ := metadataPatch(cmd.ProjectID, cmd.UID, cmd.Actor, map[string]any{
 		model.WorkAttentionKey: model.WorkAttentionNeedsHuman, model.WorkAttentionMsgKey: cmd.Message,
@@ -105,15 +106,15 @@ func (c *Client) HandOffAgent(ctx context.Context, cmd model.HandOffAgent) error
 	if !cmd.SwapLabels {
 		return nil
 	}
-	_, err = c.writeLabelSteps(ctx, model.WriteField{ProjectID: cmd.ProjectID, UID: cmd.UID, Actor: cmd.Actor}, []labelStep{
-		{model.RemoveLabelAction, "ready-for-agent"}, {model.AddLabelAction, "ready-for-human"}})
+	_, _, err = c.updateLabels(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, []string{"ready-for-human"}, []string{"ready-for-agent"})
 	return daemonError(err)
 }
 
 // ClearAgentAttention removes the request for cmd.Address on an Issue as `kata notify --clear` does, but only while it still
 // reads as cmd.From wrote it (whatever its teammate) with one of cmd.Messages, and guarded on the value read, so a request someone
 // else wrote since survives. A slot that is gone, someone else's, or rewritten between the read and the write counts as cleared.
-func (c *Client) ClearAgentAttention(ctx context.Context, cmd model.ClearAgentAttention) error {
+func (c *Client) ClearAgentAttention(ctx context.Context, cmd model.ClearAgentAttention) (err error) {
+	defer func() { err = c.namingReadOnly(ctx, err) }()
 	key := model.NotificationKey(cmd.Address)
 	// A slot that does not read as a request, or reads as someone else's, is not this Pane's to clear.
 	return c.clearSlotIf(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, key, func(raw string) bool {
@@ -132,7 +133,7 @@ func (c *Client) SendAgentMessage(ctx context.Context, cmd model.SendAgentMessag
 	key := model.NotificationKey(cmd.Address)
 	value := notifyValue(cmd.Actor, cmd.Message, cmd.Re, cmd.Teammate)
 	sent := model.AgentMessageSent{UID: cmd.UID, Address: cmd.Address}
-	if cmd.Replacing == "" && c.atLeast(notifyHoldFloor) {
+	if cmd.Replacing == "" {
 		got, err := c.sendKeepingHeld(ctx, cmd, key, sent)
 		if !errors.Is(err, errNotifyRefused) {
 			return got, err
@@ -162,9 +163,6 @@ func (c *Client) SendAgentMessage(ctx context.Context, cmd model.SendAgentMessag
 	}
 	return sent, errors.New("what kata holds for the agent kept changing; send the message again")
 }
-
-// notifyHoldFloor is the first kata whose notify route takes replace:false and refuses to replace a request the recipient holds.
-const notifyHoldFloor = "v0.25.0"
 
 // errNotifyRefused is a 400 validation refusal of the notify route (a closed Issue, a message over 1024 bytes, a teammate name or a
 // field the daemon does not know), which the guarded metadata write does not make: it delivers a longer message whole.
@@ -219,7 +217,8 @@ func (c *Client) sendKeepingHeld(ctx context.Context, cmd model.SendAgentMessage
 
 // ClearAgentAddress removes whatever is left at an exited agent's Agent address on an Issue, whoever wrote it: nobody reads that
 // address again. The clear is guarded on the value read, so a write that lands in between stays.
-func (c *Client) ClearAgentAddress(ctx context.Context, cmd model.ClearAgentAddress) error {
+func (c *Client) ClearAgentAddress(ctx context.Context, cmd model.ClearAgentAddress) (err error) {
+	defer func() { err = c.namingReadOnly(ctx, err) }()
 	return c.clearSlotIf(ctx, cmd.ProjectID, cmd.UID, cmd.Actor, model.NotificationKey(cmd.Address), func(string) bool { return true })
 }
 

@@ -286,7 +286,7 @@ type teamDriveState struct {
 // owed when one is out. A relay (probe false) drives only a Pane that knows of a team; a stream event, the Agent card opening and
 // a team starting (probe true) also look for teams another Pane wrote, so a Pane with no team adds no command to a relay.
 func driveTeams(m Model, probe bool) (Model, []Cmd) {
-	if !m.agentsKnown() || m.Actor == "" || !probe && len(m.Teams) == 0 {
+	if !m.agentsKnown() || m.Actor == "" || m.ReadOnly || !probe && len(m.Teams) == 0 {
 		return m, nil
 	}
 	if m.teamDrive.inFlight {
@@ -363,6 +363,7 @@ func (msg TeamStarted) Sentence() string {
 }
 
 func teamStarted(m Model, msg TeamStarted) (Model, []Cmd) {
+	m = m.learnReadOnly(msg.Err)
 	if msg.Err != nil {
 		m = m.fail(Cannot("start", "a team on "+msg.IssueRef, msg.Err))
 		return m, nil

@@ -1,27 +1,34 @@
 schema = 1
 id = "tern-kata"
 name = "Kata"
-version = "0.26.1"
+version = "0.27.1"
 description = "Browse and edit kata Issues in a Tern Pane; kata links open the Issue."
+icon = "kata"
 window = "window.luau"
 host = "host.luau"
-styles = ["ui-worker.css", "ui-sidebar.css", "ui-menu.css", "ui-create.css"]
+
+# kata's mark for the plugin itself and its palette commands (window.luau), drawn in the theme's ink.
+[icons]
+kata = "icon-kata.svg"
 
 # The plugin's own UI in Tern's window slots (window.luau mounts each with tern.ui.mount); a UI bundle has no I/O and none declares a capability.
-# Tern 0.9.56 does not apply a `[ui.<name>]` entry's `styles` to a window mount, so the mounts' styles are the top-level `styles` sheets, each rule
-# confined to its mount by `.plugin-mount[data-plugin='tern-kata'][data-ui='<name>']`.
+# Tern confines each entry's `styles` to its own mounts.
 [ui.worker]
 entry = "ui-worker.luau"
+styles = ["ui-worker.css"]
 
 [ui.sidebar]
 entry = "ui-sidebar.luau"
+styles = ["ui-sidebar.css"]
 
 # The Issue actions menu: opened on an Alt-click of a kata link, it draws Tern's own menu below the Issue's ref.
 [ui.menu]
 entry = "ui-menu.luau"
+styles = ["ui-menu.css"]
 
 # The quick-create modal: Title, Priority, Labels, Body and Claim it for the focused folder's Project. The bundle loads quickcreate.luau for
 # its chips and priority choices.
 [ui.create]
 entry = "ui-create.luau"
 modules = ["quickcreate.luau"]
+styles = ["ui-create.css"]

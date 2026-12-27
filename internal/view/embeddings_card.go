@@ -2,8 +2,8 @@ package view
 
 import (
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 // keepsGoingWords tells that closing the card stops nothing: the setup job and the indexing run in the kata daemon.

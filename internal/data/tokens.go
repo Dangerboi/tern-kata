@@ -34,6 +34,11 @@ func (c *Client) CreateToken(ctx context.Context, cmd model.CreateTokenCmd) (don
 	if cmd.Name != "" {
 		body.Name = &cmd.Name
 	}
+	// A read-and-write token is kata's default, so it names no access: a daemon older than read-only tokens takes the request.
+	if cmd.ReadOnly {
+		access := g.CreateTokenRequestBodyAccessRead
+		body.Access = &access
+	}
 	if cmd.ExpiresInSeconds > 0 {
 		body.ExpiresInSeconds = &cmd.ExpiresInSeconds
 	}
@@ -98,6 +103,9 @@ func checkIssued(issued *g.CreateTokenResponseBody, cmd model.CreateTokenCmd, sc
 	}
 	if token.Actor != cmd.Actor {
 		return errors.New("kata daemon returned a token for a different actor")
+	}
+	if cmd.ReadOnly && token.Access != g.TokenOutAccessRead {
+		return errors.New("kata daemon returned a token that is not read-only")
 	}
 	if scope == nil {
 		return nil

@@ -5,17 +5,8 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"github.com/Dangerboi/tern-kata/internal/model"
 	g "go.kenn.io/kata/pkg/client/generated"
 )
-
-// labelsUpdateFloor is the first kata daemon that changes an Issue's labels in one request, all or nothing.
-const labelsUpdateFloor = "v0.24.0"
-
-// updatesLabels reports whether the connected daemon takes a label change as one request. An older one is written label by label.
-func (c *Client) updatesLabels() bool {
-	return c.atLeast(labelsUpdateFloor)
-}
 
 // labelChange is what one label request did: the Issue's labels after it, and the labels that request itself attached and
 // detached, read from the label events kata recorded for it. A label another actor changed meanwhile, or one the request asked
@@ -53,39 +44,4 @@ func (c *Client) updateLabels(ctx context.Context, projectID int64, uid, actor s
 		}
 	}
 	return written(r.JSON200.Changed, r.JSON200.Issue, nil), change, nil
-}
-
-// labelStep is one label write: add or remove label.
-type labelStep struct {
-	action model.Action
-	label  string
-}
-
-// writeLabelSteps applies steps to the Issue base names: as one request on a daemon that takes a label change that way, else
-// one write per step, in order, stopping at the first that fails. It returns the last write that changed the Issue.
-func (c *Client) writeLabelSteps(ctx context.Context, base model.WriteField, steps []labelStep) (issueWrite, error) {
-	if c.updatesLabels() {
-		var add, remove []string
-		for _, step := range steps {
-			if step.action == model.AddLabelAction {
-				add = append(add, step.label)
-			} else {
-				remove = append(remove, step.label)
-			}
-		}
-		res, _, err := c.updateLabels(ctx, base.ProjectID, base.UID, base.Actor, add, remove)
-		return res, err
-	}
-	var last issueWrite
-	for _, step := range steps {
-		base.Action, base.Value = step.action, step.label
-		res, err := c.writeField(ctx, base)
-		if err != nil {
-			return last, err
-		}
-		if res.Changed {
-			last = res
-		}
-	}
-	return last, nil
 }

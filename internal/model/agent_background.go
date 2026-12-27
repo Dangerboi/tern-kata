@@ -10,8 +10,12 @@ type OpenAgent struct{ Block, PaneBlock string }
 func (OpenAgent) cmd() {}
 
 // SendAgentBack moves an agent's block back into its own tab of the hidden session, names that tab IssueRef and
-// clears the entry's open flag and marks it background.
-type SendAgentBack struct{ Block, IssueRef string }
+// clears the entry's open flag and marks it background. Asked is set when the person asked for it: only then is an agent they
+// parked in Tern taken out of its parked panes.
+type SendAgentBack struct {
+	Block, IssueRef string
+	Asked           bool
+}
 
 func (SendAgentBack) cmd() {}
 
@@ -52,7 +56,8 @@ func agentPlaced(m Model, msg AgentPlaced) Model {
 // session when a relay moves it from waiting_input to working, which means its user answered it. It counts as open when the
 // entry says so or when the relay shows it outside the hidden session, so an agent another Pane opened goes back on the first
 // answer. A second window reporting the same state is no move. An agent that is idle or has
-// exited stays where it is, and so does every other Pane's agent (that Pane sends its own back).
+// exited stays where it is, and so does one the person parked in Tern (the Gateway sees that) and every other Pane's agent (that
+// Pane sends its own back).
 func sendAgentsBack(m Model) (Model, []Cmd) {
 	return m.sendBack(func(block string) bool { return m.Agents.answered(block) })
 }

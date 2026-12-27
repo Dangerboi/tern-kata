@@ -337,9 +337,9 @@ func fakeInstance(t *testing.T, kind string) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/ping":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": "0.22.0"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "kata", "version": "0.25.0"})
 		case "/api/v1/instance":
-			_ = json.NewEncoder(w).Encode(map[string]any{"instance_uid": "u", "version": "0.22.0", "auth": map[string]any{"kind": kind}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"instance_uid": "u", "version": "0.25.0", "auth": map[string]any{"kind": kind}})
 		default:
 			http.NotFound(w, r)
 		}

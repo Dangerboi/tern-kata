@@ -1,5 +1,5 @@
-# Sourced by run.sh, plugin.sh, supervision.sh, team-drive.sh and release-check.sh, which set $repo and $tmp; run.sh, plugin.sh and
-# release-check.sh serve Tern on "$tmp/control.sock".
+# Sourced by run.sh, plugin-window.sh, plugin-scenarios.sh, supervision.sh, team-drive.sh and release-check.sh, which set $repo and $tmp; run.sh,
+# plugin-window.sh and release-check.sh serve Tern on "$tmp/control.sock".
 # Tern's own waits (`ready`, `expect`, ...) give up after a fixed 20 s that `tern ctl` cannot lengthen, and a shell
 # starting while a dozen shards run at once can need longer. They are asked again until wait_limit seconds have passed;
 # a condition that never comes still fails, and every other command runs once.
@@ -11,7 +11,7 @@ export KATA_HTTP_TIMEOUT=${KATA_HTTP_TIMEOUT:-30s}
 source "$repo/scripts/plugin-info.sh"
 # Microseconds since the epoch; EPOCHREALTIME's radix character follows the locale.
 epoch_us() { printf -v "$1" '%s' "${EPOCHREALTIME//[.,]/}"; }
-# trace_failures: names the file, line and command of any command that ends a script run by itself (plugin.sh, release-check.sh),
+# trace_failures: names the file, line and command of any command that ends a script run by itself (the plugin smoke's parts, release-check.sh),
 # which has no step name for run.sh to print. A command whose failure is handled (`||`, `if`) is not named.
 trace_failures() {
   set -E
@@ -27,13 +27,14 @@ source_line() {
 # skips. <line> is the failing line in the innermost frame, <kind> "failed" or "die", [command] the failing command. It names the running script's
 # own top-level line first (the outermost call, or <line> when the failure is at top level) and its text, then, when the failure is
 # inside functions, the innermost location: "(<kind> inside FN at file:line[: command])". When the outermost function is the EXIT trap's
-# cleanup, that function's failing line is named instead, since the line it was called from is not a line of the script.
+# cleanup, that function's failing line is named instead, since the line it was called from is not a line of the script; so is the
+# failing line of a file the script sources, which says more than the `source` line.
 trace_where() {
   local n=${#FUNCNAME[@]} s=2 o file line inner=
   o=$((n - 2))
   if (( s >= n - 1 )); then
     file=${BASH_SOURCE[n - 1]} line=$1
-  elif [[ ${FUNCNAME[o]} == cleanup ]]; then
+  elif [[ ${FUNCNAME[o]} == cleanup || ${FUNCNAME[o]} == source ]]; then
     file=${BASH_SOURCE[o]}
     if (( o == s )); then line=$1; else line=${BASH_LINENO[o - 1]} inner=" ($2 inside ${FUNCNAME[s]} at ${BASH_SOURCE[s]##*/}:$1${3:+: $3})"; fi
   else
@@ -99,8 +100,7 @@ kata_daemon_start() {
   HOME="$tmp/daemon-home" kata daemon start "$@"
 }
 # wait_for [-t seconds] [-i interval] <command...>: polls (every 0.1 s unless -i gives the seconds) until the command succeeds,
-# for up to wait_limit seconds, and names the command when time runs out. Headless Tern runs plugin timers only on frames, so a
-# caller waiting on one keeps frames coming.
+# for up to wait_limit seconds, and names the command when time runs out.
 wait_for() {
   local limit=$wait_limit interval=0.1 now deadline
   while :; do
@@ -119,8 +119,23 @@ wait_for() {
       [[ -z ${tmp:-} ]] || printf 'timed out after %s s waiting for: %s\n' "$limit" "$*" >"$tmp/failure-reason"
       return 1
     }
-    sleep "$interval"
+    poll_sleep "$interval"
   done
+}
+# poll_sleep <seconds>: the pause of a wait. Headless Tern runs plugin timers and ages toasts on its own virtual time, which
+# passes as frames draw and in `ctl wait`, not while nothing draws: a script whose Tern runs window plugins sets plugin_time,
+# and each pause then passes as much virtual time as real.
+poll_sleep() {
+  sleep "$1"
+  [[ -n ${plugin_time:-} ]] || return 0
+  local ms
+  printf -v ms %.0f "${1}e3"
+  tern ctl --control "$tmp/control.sock" wait "$ms" >/dev/null 2>&1 || true # no window yet, or one already gone
+}
+# pass_time <seconds>: lets at least that much real and virtual time pass, for a check that nothing happens within it.
+pass_time() {
+  local left=$(($1 * 10))
+  while (( left-- > 0 )); do poll_sleep 0.1; done
 }
 # wait_settled <command...>: polls the command (every 0.05 s, through wait_for) until what it prints is the same on three reads in
 # a row, which is when whatever it reads has stopped moving. Callers that expect a change wait for it first, as a late effect
@@ -151,6 +166,14 @@ tern_at_least() {
   : "${tern_version:=$(tern --version | sed -n 's/^tern \([0-9.]*\).*/\1/p')}"
   [[ -n $tern_version ]] || { echo "cannot read tern's version" >&2; exit 1; }
   [[ $(printf '%s\n%s\n' "$tern_version" "$1" | sort -V | sed -n 1p) == "$1" ]]
+}
+# fixture_plugins <dir>: makes the crate folder headless Tern takes its fixtures from, under <dir>, and sets fixtures_dir to
+# the folder `ctl plugins fixtures` loads plugins from: the crate folder's sibling `tern-plugins/fixtures`. A plugin in the
+# wrong one is not an error: the command loads nothing and still answers ok.
+fixture_plugins() {
+  export STENCIL_FIXTURE_ROOT="$1/crates/tern"
+  fixtures_dir="$STENCIL_FIXTURE_ROOT/../tern-plugins/fixtures"
+  mkdir -p "$STENCIL_FIXTURE_ROOT/goldens" "$fixtures_dir"
 }
 # tree_has <text>: the rendered tree (toasts included, which are not terminal text) holds the text.
 tree_has() { ctl tree | jq -e --arg text "$1" 'tostring | contains($text)' >/dev/null; }

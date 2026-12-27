@@ -6,13 +6,15 @@
 -- A held run's row has a button when the worker would resume it (Resume) or only abandon it (Abandon), and the card's foot has Open
 -- Jobs page. A button sends its act to the mount (`ui.send`; workermount.luau turns it into a kata Pane act) and closes the card, since
 -- the Pane takes the focus. The keyboard works in the card: ↑ and ↓ move between the runs, Enter presses the selected run's button.
--- The run list scrolls inside the card, so no held run is dropped.
+-- The run list scrolls inside the card, so no held run is dropped. Under it, each job with a spend limit has a meter for each
+-- window of the limit; that section scrolls by itself, and up and down do not enter it.
 
 local WIDGET = "wk"
 local CARD = "card"
 local CLOSE = "close"
 local LIST = "list"
 local JOBS = "jobs"
+local SPEND = "spend"
 -- The ring of slots in use is drawn in this many steps (ui-worker.css has a rule for each): a UI bundle cannot set a style attribute.
 local RING_STEPS = 20
 
@@ -25,6 +27,10 @@ local runs: { [string]: { uid: string, action: string? } } = {}
 local selected = 0
 local selectedUid = ""
 local moreDrawn = false
+-- The keys of the spend section's job rows and of its "more" line, to remove at a rebuild, and what they were built for. Apart
+-- from `drawn`, so a change of a limit leaves the held runs and the focus on one of their buttons alone.
+local spendDrawn: { string } = {}
+local spendShape = ""
 
 local function select(ui: any, index: number)
     if #rows == 0 then
@@ -90,6 +96,65 @@ local function row(ui: any, index: number, item: any)
     runs[key] = { uid = item.uid, action = item.action }
 end
 
+local function fillSpend(ui: any, key: string, job: any)
+    ui.text(key .. "-name", job.name)
+    for position, item in job.meters do
+        local window = key .. "-w" .. position
+        ui.attr(window, "data-tone", if item.reached then "warning" else "muted")
+        ui.attr(window .. "-meter", "data-fill", tostring(item.fill))
+        ui.attr(window .. "-meter", "aria-label", item.label)
+        ui.attr(window .. "-meter", "aria-valuenow", tostring(item.now))
+        ui.attr(window .. "-meter", "aria-valuemax", tostring(item.max))
+        ui.text(window .. "-text", item.text)
+    end
+end
+
+local function spendRow(ui: any, index: number, job: any)
+    local key = "s" .. index
+    ui.el(key, SPEND, "div")
+    ui.classes(key, "wk-job")
+    ui.el(key .. "-name", key, "div")
+    ui.classes(key .. "-name", "wk-job-name")
+    for position in job.meters do
+        local window = key .. "-w" .. position
+        ui.el(window, key, "div")
+        ui.classes(window, "wk-window")
+        ui.el(window .. "-meter", window, "div")
+        ui.classes(window .. "-meter", "wk-meter")
+        ui.attr(window .. "-meter", "role", "meter")
+        ui.attr(window .. "-meter", "aria-valuemin", "0")
+        ui.el(window .. "-text", window, "div")
+        ui.classes(window .. "-text", "wk-spent")
+    end
+    fillSpend(ui, key, job)
+    table.insert(spendDrawn, key)
+end
+
+local function drawSpend(ui: any, model: any)
+    local parts: { string } = { tostring(model.spendMore) }
+    for _, job in model.spend do
+        table.insert(parts, "job " .. job.uid)
+        for _, item in job.meters do table.insert(parts, item.per) end
+    end
+    local shape = table.concat(parts, " ")
+    if shape == spendShape then
+        for index, job in model.spend do fillSpend(ui, "s" .. index, job) end
+        return
+    end
+    spendShape = shape
+    for _, key in spendDrawn do ui.remove(key) end
+    spendDrawn = {}
+    for index, job in model.spend do spendRow(ui, index, job) end
+    if model.spendMore > 0 then
+        local jobs = if model.spendMore == 1 then " more job" else " more jobs"
+        ui.el("spend-more", SPEND, "div")
+        ui.classes("spend-more", "wk-more")
+        ui.text("spend-more", "and " .. model.spendMore .. jobs .. " with a spend limit")
+        table.insert(spendDrawn, "spend-more")
+    end
+    ui.classes(SPEND, if #spendDrawn > 0 then "wk-spend on" else "wk-spend")
+end
+
 local function structure(model: any): string
     local parts: { string } = { tostring(model.more) }
     for _, item in model.rows do
@@ -105,6 +170,7 @@ local function draw(ui: any, model: any)
     ui.attr("ring", "data-fill", tostring(math.floor(model.value * RING_STEPS + 0.5)))
     ui.text("foot-name", model.footer.name)
     ui.text("foot-activity", model.footer.activity)
+    drawSpend(ui, model)
     local sig = structure(model)
     if sig == drawn then
         for index, item in model.rows do fill(ui, rows[index], item) end
@@ -169,6 +235,13 @@ return {
         ui.shortcut(LIST, "up", "prev")
         ui.shortcut(LIST, "down", "next")
         ui.shortcut(LIST, "enter", "press")
+        ui.el(SPEND, CARD, "div")
+        ui.attr(SPEND, "tabindex", "0")
+        ui.attr(SPEND, "role", "group")
+        ui.attr(SPEND, "aria-label", "Spend limits")
+        ui.el("spend-head", SPEND, "div")
+        ui.classes("spend-head", "wk-spend-head")
+        ui.text("spend-head", "Spend limits")
         ui.el("foot", CARD, "div")
         ui.classes("foot", "wk-foot")
         ui.el("foot-name", "foot", "span")

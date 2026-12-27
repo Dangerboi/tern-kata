@@ -50,6 +50,29 @@ func TestARefusedLinkSaysWhyInThePanesWords(t *testing.T) {
 	}
 }
 
+func TestARefusedParentCloseNamesEachOpenChildOnceAndNoCommand(t *testing.T) {
+	const list = "refusing — issue has 3 open children:\n  ab12  First\n  other#cd34  Second\n"
+	const end = "\nClose children first, or scope this issue differently"
+	for _, tt := range []struct {
+		name, more, hint string
+	}{
+		{"kata v0.28 with its hint", "  ... (1 more, see all child links with `kata show --json -- 'demo#zz99'`)",
+			"Close open children first: demo#ab12, other#cd34 (1 more, see all child links with `kata show --json -- 'demo#zz99'`)"},
+		{"an older kata without a hint", "  ... (1 more, see `kata show zz99 --json`)", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := g.ErrorBody{Code: "parent_has_open_children", Message: list + tt.more + end}
+			if tt.hint != "" {
+				body.Hint = &tt.hint
+			}
+			got := daemonError(g.ErrorEnvelope{Status: 409, ErrorData: body}).Error()
+			if want := list + "  ... (1 more)" + end; got != want {
+				t.Fatalf("%q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestAMissingCronGrantSaysWhoDecidesAndKatasHint(t *testing.T) {
 	refusal := g.ErrorEnvelope{Status: 403, ErrorData: g.ErrorBody{Code: "cron_permission_denied", Message: "cron permission denied",
 		Hint: new("ask the daemon owner to add you to a team with the define grant (kata cron access show <project>)")}}

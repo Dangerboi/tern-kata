@@ -24,7 +24,7 @@ M.TICK_MS = 60000
 
 local function rowsOf(watch: () -> waitingmodel.Watch, state: snapshot.Snapshot, now: number): { waitingmodel.Row }
     local seen = watch()
-    return waitingmodel.rows(seen.agents, seen.order, seen.since, state.agents or {}, now)
+    return waitingmodel.rows(seen.agents, seen.order, seen.since, state.agents or {}, now, seen.own)
 end
 
 function M.def(open: (cx: any, act: string?, value: string) -> (), create: (cx: any) -> (), go: (cx: any, pane: number) -> (), watch: () -> waitingmodel.Watch,

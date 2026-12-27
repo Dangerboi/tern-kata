@@ -267,8 +267,8 @@ func TestSnapshotListsTheRunningAgentsWithTheirPromptFilesAndIssueRefs(t *testin
 	}
 	agents := decodeSnapshot(t, out).Agents
 	want := []model.SnapshotAgent{
-		{PromptFile: "/state/agent-prompts/prompt-1-abc.md", IssueRef: "demo#aa11"},
-		{PromptFile: "/state/agent-prompts/prompt-3-def.md", IssueRef: "demo#cc33"},
+		{PromptFile: "/state/agent-prompts/prompt-1-abc.md", IssueRef: "demo#aa11", Block: "1"},
+		{PromptFile: "/state/agent-prompts/prompt-3-def.md", IssueRef: "demo#cc33", Block: "3"},
 	}
 	if len(agents) != len(want) || agents[0] != want[0] || agents[1] != want[1] {
 		t.Fatalf("agents %+v, want %+v (an agent with no prompt file is left out)", agents, want)

@@ -70,6 +70,8 @@ type Worker struct {
 	starting chan struct{}
 	// flight is the in-flight record keyed by run uid (see flight); guarded by mu.
 	flight map[string]flight
+	// retries is when each run whose last drive failed is due again (pace); guarded by mu.
+	retries map[string]retryWait
 	// gates serializes the overlap check with the journal that closes it, per Project and job; runOps gives resume and
 	// abandon one owner per run at a time.
 	gates, runOps keyedMutex
@@ -77,14 +79,18 @@ type Worker struct {
 	streaks keyedMutex
 	// commits serializes a job's saved commit (see newcommits.go).
 	commits   keyedMutex
-	unchecked uncheckedLog             // the last reason each run group could not be checked, so the log says it once
-	cancels   map[string]*cancelSignal // guarded by mu: wakes the goroutine supervising a run that was asked to stop
-	hcli      hc.Client
+	unchecked uncheckedLog // the last reason each run group could not be checked, so the log says it once
+	// lostUnchecked is since when the agent of an abandoned quarantined run could not be checked; guarded by mu (openLostGate).
+	lostUnchecked map[string]time.Time
+	cancels       map[string]*cancelSignal // guarded by mu: wakes the goroutine supervising a run that was asked to stop
+	hcli          hc.Client
 }
 
 type projectState struct {
-	cfg   ProjectConfig
-	actor string
+	// cancelWaits is, per cancel request left for another poll, why it was, logged once; only the request poll uses it.
+	cancelWaits map[string]string
+	cfg         ProjectConfig
+	actor       string
 
 	project  Project
 	resolved bool
@@ -114,9 +120,11 @@ type projectState struct {
 	jobsReads  uint64
 	streamOpen bool
 
-	// pending counts slots reserved before a uid exists; held maps each slot-holding run uid to its job uid.
-	pending int
-	held    map[string]string
+	// pending counts slots reserved before a uid exists; held maps each slot-holding run uid to its binding, a number from bindings
+	// that no other binding of the Project has.
+	pending  int
+	held     map[string]uint64
+	bindings uint64
 
 	wake chan struct{}
 	// kick asks the Project loop to look at its queued occurrences again; sched is that loop's own schedule.
@@ -179,14 +187,15 @@ func New(opts Options) (*Worker, error) {
 		return nil, errors.New("worker: no executor label")
 	}
 	w := &Worker{opt: opts, clock: opts.Clock, store: NewStore(opts.Dirs, opts.Hooks), ready: make(chan struct{}), pid: os.Getpid(), starting: make(chan struct{}, startingProjects),
-		flight: map[string]flight{}, cancels: map[string]*cancelSignal{}}
+		flight: map[string]flight{}, retries: map[string]retryWait{}, cancels: map[string]*cancelSignal{}}
+	w.store.onQuarantine = w.quarantined
 	if w.hcli = opts.HC; w.hcli == nil {
 		w.hcli = hc.New(opts.Config.HC.bin(), opts.Config.HC.session())
 	}
 	for _, p := range opts.Config.Projects {
 		cfg, _ := opts.Config.project(p.Name)
 		actor := cmp.Or(cfg.Actor, opts.Config.Actor, opts.Actor)
-		w.projects = append(w.projects, &projectState{cfg: cfg, actor: actor, held: map[string]string{}, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), issueKick: make(chan struct{}, 1), requestKick: make(chan struct{}, 1)})
+		w.projects = append(w.projects, &projectState{cfg: cfg, actor: actor, held: map[string]uint64{}, wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), issueKick: make(chan struct{}, 1), requestKick: make(chan struct{}, 1)})
 	}
 	return w, nil
 }
@@ -211,6 +220,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	w.ctx, w.cancel, w.started = ctx, stop, w.clock.Now()
+	w.store.SeedLostGates()
 	w.seedFlight()                     // before the socket answers, so an idle stop asked at once still waits for them
 	_ = os.Remove(w.opt.Dirs.Socket()) // the lock is ours, so a socket file is stale
 	ln, err := new(net.ListenConfig).Listen(ctx, "unix", w.opt.Dirs.Socket())

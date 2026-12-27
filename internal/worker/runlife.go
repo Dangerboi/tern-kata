@@ -97,11 +97,17 @@ func (j *Journal) driveStep() driveStep {
 	return driveRecover
 }
 
-// retryable is whether the Project loop's pass may hand the Run to a goroutine: a transient kata failure left it
-// half-admitted or half-reported. A launching or started Run is left to recovery.
-func (j *Journal) retryable() bool {
-	s := j.driveStep()
-	return s != driveNone && s != driveRecover
+// startsNothing is whether driving the Run cannot start an agent or a command: its report is due, or its attempt runs outside the
+// worker, in a terminal whose address is known or by a prompt sent to an agent, and is the Run's last. A workflow goes on to its
+// next step.
+func (j *Journal) startsNothing() bool {
+	switch j.driveStep() {
+	case driveReport:
+		return true
+	case driveWatch:
+		return j.Workflow == nil && (j.Wake != nil || j.HC.Address != "")
+	}
+	return false
 }
 
 // stateName is the Run's state as `worker status` and the answers to requests show it: held with its reason, the
@@ -210,16 +216,20 @@ func (j *Journal) hasProcess() bool {
 	return j.Launch != nil || j.HC != nil && j.HC.Address != ""
 }
 
-// processLine is the sentence for why the attempt's process is not proven gone: its group for an omp attempt, its
-// terminal for an hc one.
-func (j *Journal) processLine(who string, proof GroupProof) string {
-	if j.HC == nil {
-		return groupLine(who, j.Launch.PGID, proof)
+// runner is what the attempt runs, in words: "agent", or "command" for a command step.
+func (j *Journal) runner() string {
+	if j.activeIsCommand() {
+		return "command"
 	}
-	if proof.State == GroupUnchecked {
-		return fmt.Sprintf("%s's terminal %s cannot be checked: %s", who, j.HC.Address, proof.Reason)
+	return "agent"
+}
+
+// processName names the attempt's process: its group for an omp attempt or a command step, its terminal for an hc one.
+func (j *Journal) processName() string {
+	if j.HC != nil {
+		return fmt.Sprintf("the %s's terminal %s", j.runner(), j.HC.Address)
 	}
-	return fmt.Sprintf("%s's terminal %s is still live", who, j.HC.Address)
+	return fmt.Sprintf("the %s's process group %d", j.runner(), j.Launch.PGID)
 }
 
 // groupLine says why a Run's group is not proven gone, for the sentence a refusal or hold detail builds around it:
@@ -270,6 +280,13 @@ func (l lifecycle) occupiesSlot(j *Journal) bool {
 	return !j.settled()
 }
 
+// lostOccupies is occupiesSlot for a Run whose journal is in quarantine, with j its last known process: only that process counts.
+// A Run caught while its agent was being started has none to look for, so it counts until someone abandons it. A woken agent is
+// not the Worker's.
+func (l lifecycle) lostOccupies(j *Journal, abandoned bool) bool {
+	return j.Wake == nil && l.mayBeAlive(j) && (j.hasProcess() || !abandoned)
+}
+
 // mayResume is why a Run cannot be resumed, empty when it can (the lease, Issue and capacity are the caller's to check).
 func (l lifecycle) mayResume(j *Journal) string {
 	switch {
@@ -279,6 +296,8 @@ func (l lifecycle) mayResume(j *Journal) string {
 		return fmt.Sprintf("it was held (%s) before kata saw it and nothing ran, so there is nothing to continue; abandon it", j.Outcome.Hold)
 	case !j.settled():
 		return "its hold is still being reported to kata; try again in a moment"
+	case !j.activeIsCommand() && j.capSpent(j.Outcome.CostUSD):
+		return "it " + j.capSpentText(*j.Outcome.CostUSD) + "; abandon it"
 	}
 	if j.Wake != nil && j.Outcome.Hold == HoldWakeUncertain {
 		return "the worker cannot tell whether the prompt reached the agent and never sends it twice; abandon the run, or send the prompt yourself"
@@ -286,13 +305,13 @@ func (l lifecycle) mayResume(j *Journal) string {
 	if alive, proof := l.groupAnswer(j); alive {
 		switch {
 		case !j.hasProcess():
-			return "the worker cannot prove the agent was never started, so it will not start another on this run; abandon it"
+			return "the worker cannot prove the " + j.runner() + " was never started, so it will not start another on this run; abandon it"
 		case proof.State == GroupUnchecked:
-			return j.processLine("the agent", proof) + "; " + uncheckedKeeps + ", so it cannot be resumed until then"
+			return j.processName() + " cannot be checked: " + proof.Reason + "; " + uncheckedKeeps + ", so it cannot be resumed until then"
 		case j.HC != nil:
-			return fmt.Sprintf("the agent's terminal %s is still live; the worker never stops a process to make a resume possible: finish it or `hc kill` it first", j.HC.Address)
+			return j.processName() + " is still live; the worker never stops a process to make a resume possible: finish it or `hc kill` it first"
 		}
-		return fmt.Sprintf("the agent's process group %d is still present; the worker never stops a process to make a resume possible", j.Launch.PGID)
+		return j.processName() + " is still present; the worker never stops a process to make a resume possible"
 	}
 	if j.HC == nil && j.PersistentAgent == "" && !j.activeIsCommand() && !l.SessionKnown(j) {
 		return fmt.Sprintf("there is no omp session to continue (%s); only abandon remains", j.Outcome.Hold)
@@ -314,12 +333,12 @@ func (l lifecycle) mayAbandon(j *Journal) string {
 	}
 	if alive, proof := l.groupAnswer(j); alive {
 		if proof.State == GroupUnchecked {
-			return j.processLine("the agent", proof) + "; " + uncheckedKeeps + ", so it cannot be abandoned until then"
+			return j.processName() + " cannot be checked: " + proof.Reason + "; " + uncheckedKeeps + ", so it cannot be abandoned until then"
 		}
 		if j.HC != nil {
-			return fmt.Sprintf("the agent's terminal %s is still live; stop it first: finish it or `hc kill` it", j.HC.Address)
+			return j.processName() + " is still live; stop it first: finish it or `hc kill` it"
 		}
-		return fmt.Sprintf("the agent's process group %d is still present; stop it first", j.Launch.PGID)
+		return j.processName() + " is still present; stop it first"
 	}
 	return ""
 }
@@ -344,11 +363,11 @@ type retryLaterError struct{ err error }
 func (e *retryLaterError) Error() string { return e.err.Error() }
 func (e *retryLaterError) Unwrap() error { return e.err }
 
-// recoveryStep is what recovery does with a Journal found at start.
+// recoveryStep is what recovery does with a Journal nothing drives.
 type recoveryStep int
 
 const (
-	// recoverContinue: nothing to classify; hand the Run to a goroutine.
+	// recoverContinue: nothing to classify; the goroutine that drives the Run goes on from its Phase.
 	recoverContinue recoveryStep = iota
 	// recoverHold: hold the Run with the recovery's Hold and Detail.
 	recoverHold
@@ -365,21 +384,18 @@ type recovery struct {
 	Detail string
 }
 
-// recover classifies a Journal found at start (ADR-0005, ADR-0006). A launch with no start record may have delivered
-// the prompt, and a start record with no exit status means the Worker stopped while the process ran; neither is ever
+// recover classifies a Journal nothing drives (ADR-0005, ADR-0006): found at start, or left by a save that failed. A launch
+// with no start record may have delivered the prompt, and a start record with no exit status means the Worker stopped while the process ran; neither is ever
 // repeated. Everything else just continues.
 func (l lifecycle) recover(j *Journal) recovery {
-	what := "agent"
-	if j.activeIsCommand() {
-		what = "command"
-	}
+	what := j.runner()
 	switch {
 	case j.hcWatched():
 		return recovery{Step: recoverContinue} // the watch finds the terminal again (driveWatch)
 	case j.wakeWatched():
 		return recovery{Step: recoverContinue} // the wake watch confirms or doubts the delivery (driveWatch)
 	case j.Phase == PhaseLaunching:
-		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", so it may have started"}
+		return recovery{recoverHold, HoldLaunchUnproven, "the worker stopped while starting the " + what + ", or could not save its start, so it may have started"}
 	case j.Phase != PhaseStarted:
 		return recovery{Step: recoverContinue}
 	case j.Exit != nil:
@@ -394,5 +410,5 @@ func (l lifecycle) recover(j *Journal) recovery {
 	case what == "agent" && l.FinishedTurn(j):
 		return recovery{recoverHold, HoldNoReceipt, "the agent finished its turn and its process is gone, but the worker saved no exit status"}
 	}
-	return recovery{recoverHold, HoldInterrupted, "the worker stopped while the " + what + " ran"}
+	return recovery{recoverHold, HoldInterrupted, "the worker stopped while the " + what + " ran, or could not save its end"}
 }

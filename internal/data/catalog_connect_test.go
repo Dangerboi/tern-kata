@@ -27,7 +27,7 @@ func startTokenKata(t *testing.T, token string) *kataServer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = service.Close() })
-	return serve(t, service.Handler(), "0.21.0")
+	return serve(t, service.Handler(), "0.25.0")
 }
 
 // loadsProject binds a Project through a Gateway that finds its daemon with loc, and returns the daemon the Project loads from.
@@ -107,7 +107,7 @@ func TestSwitchingToARemoteEntrySendsItsOwnTokenAndNeverTheGlobalOne(t *testing.
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "global-secret")
 	t.Setenv("WORK_TOKEN", "work-secret")
-	server := startKata(t, "0.21.0")
+	server := startKata(t, "0.25.0")
 	log := watch(server, nil)
 	writeCatalog(t, "[[daemon]]\nname = \"work\"\nurl = \""+server.URL+"\"\ntoken_env = \"WORK_TOKEN\"\nallow_insecure = true\n")
 

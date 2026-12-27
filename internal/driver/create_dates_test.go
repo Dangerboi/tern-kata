@@ -133,18 +133,3 @@ func TestCreateCardDoesNotRepeatATypedReadableDate(t *testing.T) {
 		}
 	}
 }
-
-func TestCreateCardOnADaemonOlderThanV024RefusesAZonedDateNamingTheField(t *testing.T) {
-	s := createCard(t)
-	s.Model.Daemon = model.Daemon{Name: "home", Kind: model.DaemonLocal, Version: "0.23.0"}
-	out := step(t, typed(t, s, "2026-12-10[Asia/Tokyo]"), key("ctrl+o"))
-	const reason = "Scheduled must not name a zone: a zoned date needs kata v0.24 or later, and this daemon is v0.23.0."
-	if f := out.State.Model.Create; f.Err == nil || f.Err.Error() != reason {
-		t.Fatalf("err %v, want %q", f.Err, reason)
-	}
-	for _, c := range out.Cmds {
-		if _, ok := c.(model.CreateIssueCmd); ok {
-			t.Fatalf("cmds %+v, want no create", out.Cmds)
-		}
-	}
-}

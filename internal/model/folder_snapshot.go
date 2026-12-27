@@ -27,9 +27,10 @@ type FolderSnapshot struct {
 	Agents []SnapshotAgent
 }
 
-// SnapshotAgent is one agent of FolderSnapshot.Agents: the file it was started with and the ref of its Issue (<project>#<short id>).
+// SnapshotAgent is one agent of FolderSnapshot.Agents: the file it was started with, the ref of its Issue (<project>#<short id>) and its
+// Tern block on this host, by which the window knows an agent that Tern lists with no command line.
 type SnapshotAgent struct {
-	PromptFile, IssueRef string
+	PromptFile, IssueRef, Block string
 }
 
 // FolderBinding is one folder's Binding: the Project's name, Unbound for a folder with no Binding, or Err for a Binding that

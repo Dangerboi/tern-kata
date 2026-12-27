@@ -12,8 +12,7 @@ const (
 	RunSucceeded RunStatus = "succeeded"
 	RunFailed    RunStatus = "failed"
 	RunCancelled RunStatus = "cancelled"
-	// RunSkipped is a Run kata records for work that was not done on purpose (a dropped occurrence, a skip condition);
-	// kata records it from v0.25.
+	// RunSkipped is a Run kata records for work that was not done on purpose (a dropped occurrence, a skip condition).
 	RunSkipped RunStatus = "skipped"
 	// RunUnknown is a Run an executor could not settle (held, or lost track of), and any status this package does not know.
 	RunUnknown RunStatus = "unknown"

@@ -36,19 +36,6 @@ func TestAnOmpRunListsItsSessionInKatasRecordOfTheRun(t *testing.T) {
 	}
 }
 
-func TestADaemonWithoutSessionRecordsIsSentNone(t *testing.T) {
-	h := newHarness(t)
-	h.asOmp()
-	h.capabilitiesWithoutFeature("cron_run_sessions_v1")
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
-	r := h.start(worker.Hooks{})
-	h.admitting(r)
-	uid := h.runOnce(r, job.UID)
-	if run := h.kataRun(uid); len(run.Sessions) != 0 {
-		t.Fatalf("sessions %+v sent to a daemon that does not record them", run.Sessions)
-	}
-}
-
 func TestARunOfAnAgentThatIsNotOmpSaysItsSessionsAreIncomplete(t *testing.T) {
 	h := newHarness(t)
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})

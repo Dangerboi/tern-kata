@@ -461,9 +461,17 @@ func (g *Gateway) driveListedTeams(ctx context.Context, cmd model.DriveTeams) mo
 	if err != nil {
 		return model.TeamsDriven{Err: err}
 	}
+	// On a read-only connection kata refuses a child's claim and the end message, so no child is claimed or started and nothing is
+	// written; a team still retires locally. Asked before any claim, which would otherwise hold the child for TeamPendingMaxAge. A
+	// read that fails refuses nothing.
+	readOnly := false
+	if len(teams) > 0 {
+		refused, err := g.readOnlyConnection(ctx, cmd.Workspace)
+		readOnly = err == nil && refused
+	}
 	var out model.TeamsDriven
 	for _, t := range teams {
-		if err := g.driveTeam(ctx, cmd, teamsFile, agentsFile, t.ParentUID, daemon, &out); err != nil {
+		if err := g.driveTeam(ctx, cmd, teamsFile, agentsFile, t.ParentUID, daemon, readOnly, &out); err != nil {
 			if refused, ok := errors.AsType[refusedTeamWrite](err); ok {
 				out.Refused = refused.what
 			}
@@ -487,7 +495,7 @@ type refusedTeamWrite struct {
 
 func (e refusedTeamWrite) Unwrap() error { return e.error }
 
-func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, agentsFile, uid, daemon string, out *model.TeamsDriven) error {
+func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile, agentsFile, uid, daemon string, readOnly bool, out *model.TeamsDriven) error {
 	teams, err := ReadTeams(teamsFile)
 	if err != nil {
 		return err
@@ -535,7 +543,7 @@ func (g *Gateway) driveTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 		noteTeamWrite(out, note)
 		return err
 	case model.TeamEnding, model.TeamRunning:
-		if !own || t.OnOtherDaemon(daemon) {
+		if !own || readOnly || t.OnOtherDaemon(daemon) {
 			return nil
 		}
 		if t.State == model.TeamEnding {

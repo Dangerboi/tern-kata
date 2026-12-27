@@ -48,7 +48,7 @@ local function cx(f: Fake, name: string, raises: boolean?): statepush.Cx
 end
 
 local function worker(running: number): workersummary.Summary
-    return { executor = "box", pid = 1, running = running, capacity = 2, inUse = running, held = {} }
+    return { executor = "box", pid = 1, running = running, capacity = 2, inUse = running, held = {}, spend = {} }
 end
 
 local function sentTo(f: Fake, name: string): number
@@ -201,6 +201,25 @@ test("a held push sends and writes nothing until it is released, then sends the 
     eq(snap.host, "feed0001")
     f.push:release()
     eq(#f.sent, 2)
+end)
+
+test("an ask gets the url a window is sent: nil while unknown, and at the release while held", function()
+    local f = fake()
+    local got: { string } = {}
+    local function answer(url: string?) table.insert(got, url or "none") end
+    f.push:ask(answer)
+    f.push:hold()
+    f.push:section("worker", worker(1))
+    f.push:ask(answer)
+    eq(#got, 1)
+    eq(got[1], "none")
+    f.push:keep(1, cx(f, "a"))
+    f.push:release()
+    eq(got[2], f.sent[1].url)
+    f.push:release()
+    f.push:ask(answer)
+    eq(#got, 3)
+    eq(got[3], f.sent[1].url)
 end)
 
 test("the url names the host id outside the payload while it is known, and not before", function()

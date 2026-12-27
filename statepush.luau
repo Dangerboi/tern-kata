@@ -8,8 +8,8 @@
 -- The host half cannot see its windows. A host event hands it the context of the pane it came from, and `cx:open` on that context
 -- reaches every window showing that pane's window key; so it keeps the newest context of each pane and opens the state url
 -- (snapshot.luau) on each of them when the state changes, and again at later events of a kept pane. A window that is not attached
--- to any pane that has had an event learns nothing until one has: it starts from the copy of the state in `tern.kv` (written on
--- every change, on the session host's own machine) or shows nothing.
+-- to any pane that has had an event is pushed nothing until one has: it starts from the copy of the state in `tern.kv` (written on
+-- every change, on the session host's own machine), asks for the state (statepull.luau) or shows nothing.
 -- Several kept panes can reach one window; the window ignores a payload it has just seen.
 -- An agent chat pane fires neither `cwd` nor `command_finished`, but sets its title, many times a second while an agent works. A
 -- `title` event's context is kept in a pool of its own (so busy chats never push a terminal pane's context out), and an unchanged
@@ -44,6 +44,7 @@ export type Push = {
     hold: (self: Push) -> (),
     release: (self: Push) -> (),
     drop: (self: Push, pane: number) -> (),
+    ask: (self: Push, answer: (url: string?) -> ()) -> (),
     _env: Env,
     _parts: { [string]: any },
     _known: boolean,
@@ -57,6 +58,8 @@ export type Push = {
     -- that comes back within GLANCE_MS is not sent the same state again), and dropped when the pane exits.
     _sentAt: { [number]: number },
     _logged: string?,
+    -- The asks that came while the state was held.
+    _waiting: { (url: string?) -> () },
 }
 
 local Push = {}
@@ -64,7 +67,7 @@ Push.__index = Push
 
 function M.new(env: Env): Push
     local self: Push = setmetatable({
-        _env = env, _parts = {}, _known = false, _held = false, _text = "", _url = "", _events = { kept = {}, order = {} }, _titles = { kept = {}, order = {} }, _sentAt = {}, _logged = nil,
+        _env = env, _parts = {}, _known = false, _held = false, _text = "", _url = "", _events = { kept = {}, order = {} }, _titles = { kept = {}, order = {} }, _sentAt = {}, _logged = nil, _waiting = {},
     }, Push) :: any
     return self
 end
@@ -109,6 +112,18 @@ end
 function Push.release(self: Push)
     self._held = false
     commit(self)
+    local waiting = self._waiting
+    self._waiting = {}
+    for _, answer in waiting do answer(self._url) end
+end
+
+-- A window asks for the state: `answer` gets its url as it stands, at `release` while it is held; nil while no state is known.
+function Push.ask(self: Push, answer: (url: string?) -> ())
+    if self._held then
+        table.insert(self._waiting, answer)
+    else
+        answer(if self._known then self._url else nil)
+    end
 end
 
 -- Sets one section of the state (nil takes it away) and sends the state if that changed it. The first call, even of a nil, makes

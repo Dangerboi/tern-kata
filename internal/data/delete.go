@@ -2,10 +2,7 @@ package data
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
@@ -17,58 +14,12 @@ import (
 // `kata delete --confirm` takes. kata refuses a delete without it (confirm_required) or with another (confirm_mismatch).
 func deleteConfirmation(qualifiedID string) string { return "DELETE " + qualifiedID }
 
-// deleteReasonFloor is the first kata whose delete takes a reason and records it on the issue.soft_deleted event.
-const deleteReasonFloor = "v0.25.0"
-
-// deletedHistoryFloor is the first kata that reads a deleted Issue's own history for the actor who may restore it (API 0.58.0).
-const deletedHistoryFloor = "v0.24.0"
-
-// deleteReasonPrefix starts the comment that keeps a delete's reason on the Issue on daemons older than deleteReasonFloor, whose
-// soft delete records no reason: the Pane writes it as a comment just before the delete.
-const deleteReasonPrefix = "Deleted: "
-
-// deleteReasonKey is the Idempotency-Key of the reason comment, so a retry (or a press again after kata refused the delete) does
-// not post it twice. It holds the Issue, the reason and how many times the Issue was restored: kata's soft delete and restore
-// leave the Issue's revision alone, so the restore count is what tells a later delete of a restored Issue from a retry. When the
-// history cannot be read the count is left out and only the Issue and reason key it.
-func (c *Client) deleteReasonKey(ctx context.Context, cmd model.DeleteIssueCmd, reason string) *string {
-	sum := sha256.Sum256([]byte(cmd.Actor + "\x00" + reason))
-	key := "tern-kata:delete-reason:" + cmd.UID + ":" + hex.EncodeToString(sum[:8])
-	if detail, err := c.ReadDetail(ctx, cmd.UID); err == nil && detail.Selected != nil {
-		restores := 0
-		for _, e := range detail.Selected.History {
-			if e.Type == restoreEventType {
-				restores++
-			}
-		}
-		key += fmt.Sprintf(":%d", restores)
-	}
-	return &key
-}
-
-func (c *Client) commentDeleteReason(ctx context.Context, cmd model.DeleteIssueCmd, reason string) error {
-	actor := cmd.Actor
-	_, err := c.CreateCommentWithResponse(ctx, &g.CreateCommentRequestOptions{
-		PathParams: &g.CreateCommentPath{ProjectID: fmt.Sprint(cmd.ProjectID), Ref: cmd.UID},
-		Body:       &g.CreateCommentBody{Body: deleteReasonPrefix + reason, Actor: &actor},
-		Header:     &g.CreateCommentHeaders{IdempotencyKey: c.deleteReasonKey(ctx, cmd, reason)},
-	})
-	return err
-}
-
-// deleteRaw soft-deletes the Issue with kata's own error and answer. A non-empty reason goes to kata with the delete from v0.25;
-// an older daemon gets it first as a comment on the Issue: if that fails nothing is deleted, and if the delete then fails the
-// comment stays.
+// deleteRaw soft-deletes the Issue with kata's own error and answer. A non-empty reason goes to kata with the delete.
 func (c *Client) deleteRaw(ctx context.Context, cmd model.DeleteIssueCmd) (issueWrite, error) {
 	confirm := deleteConfirmation(cmd.QualifiedID)
 	body := g.DeleteIssueBody{Actor: cmd.Actor}
-	if reason := strings.TrimSpace(cmd.Reason); reason != "" && c.atLeast(deleteReasonFloor) {
+	if reason := strings.TrimSpace(cmd.Reason); reason != "" {
 		body.Reason = &reason
-	} else if reason != "" {
-		if err := c.commentDeleteReason(ctx, cmd, reason); err != nil {
-			// The DELETE is never sent: whatever the comment's outcome, the Issue is not deleted.
-			return issueWrite{}, localFailure{err}
-		}
 	}
 	r, err := c.DeleteIssueWithResponse(ctx, &g.DeleteIssueRequestOptions{
 		PathParams: &g.DeleteIssuePath{ProjectID: cmd.ProjectID, Ref: cmd.UID},
@@ -155,12 +106,13 @@ func (c *Client) LookupDeleted(ctx context.Context, cmd model.LookupDeleted) (mo
 	return model.DeletedLooked{Ref: cmd.Typed, Issue: found}, nil
 }
 
-// fillDeleteRecord adds who deleted the Issue, when and why, from kata's issue.soft_deleted event (v0.24 on). A delete with no
-// reason on the event (every delete before v0.25) shows the newest "Deleted: " comment. Whatever cannot be read is left empty: the card is the same without it.
+// deleteReasonPrefix starts the comment that holds the reason of a delete made while the daemon recorded none on the event.
+const deleteReasonPrefix = "Deleted: "
+
+// fillDeleteRecord adds who deleted the Issue, when and why, from kata's issue.soft_deleted event. A delete with no reason on the
+// event shows the newest "Deleted: " comment, where a delete made before kata v0.25 kept it. Whatever cannot be read is left
+// empty: the card is the same without it.
 func (c *Client) fillDeleteRecord(ctx context.Context, actor string, shown *g.ShowIssueResponseBody, found *model.DeletedIssue) {
-	if !c.atLeast(deletedHistoryFloor) {
-		return
-	}
 	const page = 1000
 	var newest, restored *g.EventEnvelope
 	var after int64

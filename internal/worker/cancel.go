@@ -3,10 +3,12 @@ package worker
 import (
 	"errors"
 	"sync"
+	"time"
 )
 
-// errRunCancelled stops an attempt that was about to start: a cancel request was saved first, so nothing is started.
-var errRunCancelled = errors.New("the run was cancelled before its process started")
+// errRunCancelled stops a step a cancel request overtook: an attempt that was about to start, so nothing is started, or a
+// hold that was decided without the cancel. advance then looks at the run again.
+var errRunCancelled = errors.New("the run was cancelled first")
 
 type cancelSignal struct {
 	ch   chan struct{}
@@ -49,5 +51,12 @@ func (w *Worker) cancelRunning(ps *projectState, uid, by string) (*Journal, erro
 // tokens the stopped attempt and its resumed predecessors used are kept.
 func (w *Worker) concludeCancel(j *Journal) error {
 	defer w.dropHCEnv(j)
-	return w.record(j.RunUID, "cancelled", (*Journal).concludeCancel)
+	return w.record(j.RunUID, "cancelled", func(j *Journal, at time.Time) error {
+		if j.Result == nil && j.Launch != nil { // the worker stopped before saving the exit: the files still say what it cost
+			if cost := w.heldCost(j); cost != nil {
+				j.Result = &AgentResult{CostUSD: cost}
+			}
+		}
+		return j.concludeCancel(at)
+	})
 }

@@ -237,7 +237,12 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 	if err != nil {
 		return w.hold(j, HoldExecutionError, err.Error())
 	}
+	daemonEnv, err := ownDaemonEnv(dir)
+	if err != nil {
+		return w.hold(j, HoldExecutionError, "the folder for omp's daemon could not be made: "+err.Error())
+	}
 	env := append(childEnv(ctx, program, j.Actor, secrets, w.opt.Config.secretEnvNames(envname.CaseInsensitive)), inputEnv(inputsOf(ctx))...)
+	env = append(env, daemonEnv...)
 	vars := make(map[string]string, len(env)+4)
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
@@ -297,6 +302,7 @@ func (w *Worker) runHC(ctx context.Context, j *Journal, sp attemptSpec, attempt 
 	if !hcMatches(term, rec) {
 		return w.hold(j, HoldLaunchAmbiguous, fmt.Sprintf("the terminal %s that hc started is not the one the launch asked for", launched.Address))
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markHCStarted(term) })
 	if _, err := w.store.Update(j.RunUID, "started", func(j *Journal) error { return j.markHCStarted(term) }); err != nil {
 		return err
 	}
@@ -415,6 +421,7 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 		if now.Sub(r.LaunchedAt) < 2*hc.CallTimeout {
 			return hcWait, nil // hc may still be creating the terminal: look again after the client's own bound
 		}
+		w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.abortHCLaunch() })
 		if !now.Before(r.Deadline) {
 			return w.holdAttempt(j, HoldTimeout, "the run's timeout passed while the launch could not be confirmed, so the agent is not started again")
 		}
@@ -438,6 +445,7 @@ func (w *Worker) resolveHCLaunch(ctx context.Context, j *Journal) (hcStep, error
 	if !hcMatches(term, r) {
 		return w.holdAttempt(j, HoldLaunchAmbiguous, fmt.Sprintf("the terminal %s carries the launch's nonce but is not the terminal the launch asked for", found[0]))
 	}
+	w.store.noteProcess(j.RunUID, func(j *Journal) { _ = j.markHCStarted(term) })
 	_, err = w.store.Update(j.RunUID, "started", func(j *Journal) error { return j.markHCStarted(term) })
 	return hcAgain, err
 }
@@ -488,7 +496,7 @@ func (w *Worker) proveHCGroup(runUID string, r *HCRecord) GroupProof {
 		proof.State = GroupPresent
 	}
 	if w.unchecked.changed(runUID, proof) {
-		w.opt.Log("run %s: terminal %s cannot be checked: %s; the run keeps its slot and overlap gate until the check succeeds", runUID, r.Address, proof.Reason)
+		w.opt.Log("run %s: terminal %s cannot be checked: %s; `tern-kata worker status` says what waits for it", runUID, r.Address, proof.Reason)
 	}
 	return proof
 }
@@ -525,9 +533,9 @@ func (w *Worker) stepHC(ctx context.Context, j *Journal) (hcStep, error) {
 	result, raw, resultErr := hcReadResult(hcResultFile(dir), j.RunUID, step, attempt, r.Nonce)
 	reason := r.StopReason
 	switch {
-	case reason != "":
-	case j.Cancel != nil:
+	case j.Cancel != nil: // also once a stop for another reason is under way
 		reason = "cancel"
+	case reason != "":
 	case !now.Before(r.Deadline) && (term.State == hc.StateLive || resultErr == nil):
 		if resultErr == nil && w.resultWrittenBefore(j, r.Deadline) { // the agent reported in time and the worker was down
 			return w.hcAccept(j, result, "interrupt")
@@ -850,6 +858,9 @@ func (w *Worker) hcFinish(j *Journal) error {
 		point = "step-concluded"
 	}
 	return w.record(j.RunUID, point, func(j *Journal, at time.Time) error {
+		if j.Cancel != nil && j.HC.StopReason != "" { // asked to stop since j was read, and the worker stopped the agent: not its own result
+			return j.concludeCancel(at)
+		}
 		j.Exit = &ExitRecord{Code: code, TimedOut: s.TimedOut, At: at}
 		if j.Workflow == nil {
 			return j.finish(o, at)
@@ -877,4 +888,10 @@ func hcAttachCommand(bin, session, address string) string {
 		return "HC_SESSION=" + shellQuote(session) + " " + bin + " attach " + shellQuote(address)
 	}
 	return bin + " attach " + shellQuote(address)
+}
+
+// hcKillCommand is the command that ends an hc terminal. It always names the worker's own session, whatever the shell it is pasted
+// into has set: an address may belong to another terminal in another session.
+func hcKillCommand(bin, session, address string) string {
+	return "env -u HC_SOCKET HC_SESSION=" + shellQuote(session) + " " + shellQuote(cmp.Or(bin, "hc")) + " kill " + shellQuote(address)
 }

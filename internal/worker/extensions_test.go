@@ -27,7 +27,7 @@ func TestAProfilesExtensionsBecomeOmpArguments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			args := agentArgs(cfg.Profiles["default"], t.TempDir(), "/p", "", "")
+			args := agentArgs(cfg.Profiles["default"], t.TempDir(), "/p", "", "", 0)
 			for _, flag := range []string{"--no-extensions", "--trusted-extension"} {
 				if got, want := slices.Contains(args, flag), slices.Contains(c.want, flag); got != want {
 					t.Fatalf("args %v: %s present = %v, want %v", args, flag, got, want)
@@ -435,7 +435,7 @@ func TestARunLoadsTernKatasExtensionWithTheFlagItsProfileAllows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			args := agentArgs(cfg.Profiles["default"], t.TempDir(), "/p", "", ext)
+			args := agentArgs(cfg.Profiles["default"], t.TempDir(), "/p", "", ext, 0)
 			if n := len(args); n < 3 || args[n-3] != c.flag || args[n-2] != ext || args[n-1] != "@/p" {
 				t.Fatalf("args %v: want %s %s just before the prompt", args, c.flag, ext)
 			}

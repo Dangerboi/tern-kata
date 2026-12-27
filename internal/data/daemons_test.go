@@ -42,8 +42,8 @@ func switched(t *testing.T, gateway *Gateway, workspace, name string) model.Daem
 }
 
 func TestGatewaySwitchesBetweenTwoInProcessDaemons(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
-	beta := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
+	beta := startKata(t, "0.25.0")
 	writeCatalog(t, "active_daemon = \"alpha\"\n\n"+remoteEntry("alpha", alpha)+remoteEntry("beta", beta))
 	gateway := newGateway(t, newLocator(alpha.target()))
 	betaGateway := newGateway(t, newLocator(beta.target()))
@@ -72,7 +72,7 @@ func TestGatewaySwitchesBetweenTwoInProcessDaemons(t *testing.T) {
 	as[model.StreamOpened](t, receive(t, opened))
 
 	answer := switched(t, gateway, workspace, "beta")
-	if answer.Err != nil || answer.Name != "beta" || answer.Request != 1 || answer.Daemon.Name != "beta" || answer.Daemon.Kind != model.DaemonRemote || answer.Daemon.Version != "v0.21.0" {
+	if answer.Err != nil || answer.Name != "beta" || answer.Request != 1 || answer.Daemon.Name != "beta" || answer.Daemon.Kind != model.DaemonRemote || answer.Daemon.Version != "v0.25.0" {
 		t.Fatalf("switch answered %+v", answer)
 	}
 	<-done // the old daemon's event stream ended
@@ -110,8 +110,8 @@ func TestGatewaySwitchesBetweenTwoInProcessDaemons(t *testing.T) {
 }
 
 func TestGatewaySwitchToAProjectTheNewDaemonLacksStartsOnTheInbox(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
-	beta := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
+	beta := startKata(t, "0.25.0")
 	writeCatalog(t, remoteEntry("alpha", alpha)+remoteEntry("beta", beta))
 	gateway := newGateway(t, newLocator(alpha.target()))
 	workspace, _ := project(t, gateway, "only-on-alpha")
@@ -131,8 +131,8 @@ func TestGatewaySwitchToAProjectTheNewDaemonLacksStartsOnTheInbox(t *testing.T) 
 }
 
 func TestGatewayFailedSwitchKeepsTheCurrentConnection(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
-	beta := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
+	beta := startKata(t, "0.25.0")
 	t.Setenv("MISSING_TOKEN", "")
 	writeCatalog(t, remoteEntry("alpha", alpha)+
 		"[[daemon]]\nname = \"gated\"\nurl = \""+beta.URL+"\"\ntoken_env = \"MISSING_TOKEN\"\nallow_insecure = true\n\n"+
@@ -199,7 +199,7 @@ func (s stubKata) lines(t *testing.T) []string {
 }
 
 func TestGatewaySwitchToAStoppedLocalEntryWithoutAKataProgramReportsItStopped(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
 	writeCatalog(t, remoteEntry("alpha", alpha)+"[[daemon]]\nname = \"mine\"\nlocal = true\n")
 	previous := kataExecutable
 	kataExecutable = func() string { return "" }
@@ -218,7 +218,7 @@ func TestGatewaySwitchToAStoppedLocalEntryWithoutAKataProgramReportsItStopped(t 
 }
 
 func TestGatewayStartsAStoppedProfileThroughKatasRecover(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
 	writeCatalog(t, remoteEntry("alpha", alpha)+"[[daemon]]\nname = \"mine\"\nlocal = true\nhome = \""+t.TempDir()+"\"\ninstance_uid = \""+profileInstanceUID+"\"\n")
 	stub := installStubKata(t, "")
 	gateway := newGateway(t, newLocator(alpha.target()))
@@ -233,7 +233,7 @@ func TestGatewayStartsAStoppedProfileThroughKatasRecover(t *testing.T) {
 }
 
 func TestGatewayStartsTheCurrentHomeEntryThroughKatasStart(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
 	writeCatalog(t, remoteEntry("alpha", alpha)+"[[daemon]]\nname = \"mine\"\nlocal = true\n")
 	stub := installStubKata(t, "")
 	gateway := newGateway(t, newLocator(alpha.target()))
@@ -247,7 +247,7 @@ func TestGatewayStartsTheCurrentHomeEntryThroughKatasStart(t *testing.T) {
 }
 
 func TestGatewayFailedStartKeepsTheCurrentConnectionAndShowsKatasReason(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
 	writeCatalog(t, remoteEntry("alpha", alpha)+"[[daemon]]\nname = \"mine\"\nlocal = true\n")
 	installStubKata(t, "port in use")
 	gateway := newGateway(t, newLocator(alpha.target()))
@@ -264,7 +264,7 @@ func TestGatewayFailedStartKeepsTheCurrentConnectionAndShowsKatasReason(t *testi
 }
 
 func TestGatewayDaemonsListsTheCatalogInKataTuisColumns(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
 	t.Setenv("BETA_TOKEN", "x")
 	home := os.Getenv("KATA_HOME")
 	writeCatalog(t, "active_daemon = \"beta\"\n\n"+
@@ -294,7 +294,7 @@ func TestGatewayDaemonsListsTheCatalogInKataTuisColumns(t *testing.T) {
 }
 
 func TestGatewayNamesTheDaemonAWorkspacePinSelectsNotTheActiveOne(t *testing.T) {
-	beta := startKata(t, "0.21.0")
+	beta := startKata(t, "0.25.0")
 	t.Setenv("ALPHA_TOKEN", "alpha-secret")
 	writeCatalog(t, "active_daemon = \"alpha\"\n\n"+
 		"[[daemon]]\nname = \"alpha\"\nurl = \"https://alpha.example.com\"\ntoken_env = \"ALPHA_TOKEN\"\n\n"+
@@ -332,7 +332,7 @@ func TestGatewayNamesTheDaemonAWorkspacePinSelectsNotTheActiveOne(t *testing.T) 
 }
 
 func TestGatewayDaemonsWithoutACatalogIsEmptyAndNamesTheFile(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(alpha.target()))
 	got := as[model.DaemonsLoaded](t, run(t, gateway, model.LoadDaemons{Request: 1}))
 	if got.Err != nil || len(got.Entries) != 0 || got.ConfigPath != filepath.Join(os.Getenv("KATA_HOME"), "config.toml") {
@@ -458,7 +458,7 @@ func TestWorkspacePinFollowsKatasRules(t *testing.T) {
 }
 
 func TestGatewayDaemonsPageMarksTheDaemonTheWorkspaceConnectionNames(t *testing.T) {
-	beta := startKata(t, "0.21.0")
+	beta := startKata(t, "0.25.0")
 	writeCatalog(t, "active_daemon = \"alpha\"\n\n"+
 		"[[daemon]]\nname = \"alpha\"\nurl = \"https://alpha.example.com\"\n\n"+
 		"[[daemon]]\nname = \"beta\"\nurl = \""+beta.URL+"\"\nallow_insecure = true\n")
@@ -526,7 +526,7 @@ func TestResolvedEntryReadsTheGitCheckedPinOnItsOwnDeadline(t *testing.T) {
 
 func TestCurrentDaemonBeforeAnyConnectionFollowsThePinAndThePlainLocalRule(t *testing.T) {
 	t.Setenv("KATA_SERVER", "")
-	beta := startKata(t, "0.21.0")
+	beta := startKata(t, "0.25.0")
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -553,7 +553,7 @@ func TestCurrentDaemonBeforeAnyConnectionFollowsThePinAndThePlainLocalRule(t *te
 }
 
 func TestClientConnectsWithoutHoldingTheGatewayLockAndSharesOneClientPerWorkspace(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	var gateway *Gateway
 	var locked, arrived atomic.Int32
 	gateway = NewGateway(func(ctx context.Context, _ string) (Target, error) {
@@ -612,7 +612,7 @@ func TestGatewayDoesNotSendAnAgentWriteAskedOnAnOlderConnection(t *testing.T) {
 
 // A switch that lands while a write waits on its dial does not send the write to the new daemon.
 func TestGatewayDoesNotSendAnAgentWriteDialedAcrossASwitch(t *testing.T) {
-	alpha := startKata(t, "0.21.0")
+	alpha := startKata(t, "0.25.0")
 	beta := newLocator(alpha.target())
 	gateway := newGateway(t, newLocator(Target{}))
 	dialing, release := make(chan struct{}), make(chan struct{})
@@ -685,7 +685,7 @@ func TestGatewayDoesNotSendAnyWriteDialedAcrossASwitch(t *testing.T) {
 	}
 	for _, cmd := range writes {
 		t.Run(fmt.Sprintf("%T", cmd), func(t *testing.T) {
-			alpha, beta := startKata(t, "0.21.0"), startKata(t, "0.21.0")
+			alpha, beta := startKata(t, "0.25.0"), startKata(t, "0.25.0")
 			var received atomic.Int32
 			hook := func(http.ResponseWriter, *http.Request) bool { received.Add(1); return false }
 			beta.intercept.Store(&hook)
@@ -720,7 +720,7 @@ func TestGatewayDoesNotSendAnyWriteDialedAcrossASwitch(t *testing.T) {
 // A write that is sent answers with the connection it was asked on, whether it landed or failed, so the Pane does not drop it as an
 // older daemon's answer. The answers a client builds itself (a draft's, a move's) carry it too.
 func TestGatewayWriteAnswersCarryTheConnectionTheyWereAskedOn(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	gateway.install("alpha", newLocator(kata.target()).locate, "", nil, 3)
 	workspace := t.TempDir()

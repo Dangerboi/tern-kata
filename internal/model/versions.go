@@ -133,7 +133,7 @@ func versionsChecked(m Model, msg VersionsChecked) (Model, []Cmd) {
 	m, asked := askDaemonUID(m)
 	cmds := append([]Cmd{askVersions(&m, VersionCheckEvery)}, asked...)
 	// What is kept for the daemon is retried at each check, so a Pane that stays on one daemon sees it land.
-	if m.Daemon.UID != "" && m.Daemon.Kind != "" && m.PaneBlock != "" {
+	if !m.ReadOnly && m.Daemon.UID != "" && m.Daemon.Kind != "" && m.PaneBlock != "" {
 		held := m.reconcile().(ReconcileAgents)
 		held.HeldOnly = true
 		cmds = append(cmds, held)
@@ -159,6 +159,8 @@ func openNotice(m Model, kind VersionNoticeKind) (Model, []Cmd) {
 	notice, ok := m.NoticeOf(kind)
 	switch {
 	case !ok:
+	case kind == NoticeOldDaemon && m.ReadOnly:
+		m = m.fail(ReadOnlyRefusal)
 	case kind == NoticeOldDaemon:
 		m.Versions.askRestart, m.HelpOpen = true, false
 	default:

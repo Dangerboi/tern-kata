@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/stencil-hq/tern-sdk/go/tern/ui"
+	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
 
 func TestProseTurnsMarkersIntoKeycaps(t *testing.T) {

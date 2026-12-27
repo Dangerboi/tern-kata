@@ -9,13 +9,12 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/view"
-	"github.com/stencil-hq/tern-sdk/go/tern"
+	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
 // outsideIDs is the id of every drawn node that runs the outside action.
 func outsideIDs(t *testing.T, s driver.State) []string {
 	t.Helper()
-	s.Model.SendsOutside = true
 	var ids []string
 	for _, n := range wireNodes(t, view.Render(s.Model, now)) {
 		if actions, _ := n.P["actions"].(map[string]any); actions["outside"] == view.OutsideClick {
@@ -28,7 +27,6 @@ func outsideIDs(t *testing.T, s driver.State) []string {
 
 func pressOutside(t *testing.T, s driver.State) driver.State {
 	t.Helper()
-	s.Model.SendsOutside = true
 	ids := outsideIDs(t, s)
 	if len(ids) != 1 {
 		t.Fatalf("outside runs on %v, want exactly one node", ids)
@@ -258,23 +256,5 @@ func TestALateOutsideFromAGoneLayerIsIgnored(t *testing.T) {
 		t.Fatalf("the card's own outside, late while its calendar shows, closed card %v", s.Model.TopCard())
 	} else if _, shown := s.Model.ShownCalendar(); !shown {
 		t.Fatal("the card's own outside closed the calendar")
-	}
-}
-
-// A client that sends no press on a card's backdrop gets no outside action, the calendar's included.
-func TestAClientThatSendsNoBackdropPressGetsNoOutsideAction(t *testing.T) {
-	open := step(t, step(t, projectPane(t, 160, withDates("a", "", "")), key("d")).State, key("ctrl+d")).State
-	if _, shown := open.Model.ShownCalendar(); !shown {
-		t.Fatal("ctrl+d showed no calendar")
-	}
-	open.Model.SendsOutside = true
-	if ids := outsideIDs(t, open); len(ids) != 1 {
-		t.Fatalf("a Tern that sends it: outside runs on %v, want the calendar's layer", ids)
-	}
-	open.Model.SendsOutside = false
-	for _, n := range wireNodes(t, view.Render(open.Model, now)) {
-		if actions, _ := n.P["actions"].(map[string]any); actions["outside"] != nil {
-			t.Errorf("node %s runs an outside action on a Tern that sends no backdrop press", n.ID)
-		}
 	}
 }

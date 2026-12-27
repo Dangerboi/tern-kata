@@ -39,7 +39,7 @@ func (g *Gateway) snapshotAgents() []model.SnapshotAgent {
 	var agents []model.SnapshotAgent
 	for _, a := range running {
 		if a.PromptFile != "" {
-			agents = append(agents, model.SnapshotAgent{PromptFile: a.PromptFile, IssueRef: a.IssueRef})
+			agents = append(agents, model.SnapshotAgent{PromptFile: a.PromptFile, IssueRef: a.IssueRef, Block: a.Block})
 		}
 	}
 	return agents

@@ -227,6 +227,7 @@ const (
 var cardBindings = []Binding{
 	{Chord: "ctrl+o", Key: "ctrl+o", Action: SaveDraftAction, Help: "create Issue", Mode: ModeCreate, twin: true},
 	{Chord: "escape", Key: "esc", Action: CancelDraft, Help: "discard?", Mode: ModeCreate},
+	{Chord: "ctrl+f", Key: "ctrl+f", Action: CreateAnyway, Help: "create anyway", Mode: ModeCreate, twin: true},
 	{Chord: "ctrl+space", Key: "ctrl+space", Action: CreateComplete, Help: "complete label", Mode: ModeCreate, ShowInFooter: true},
 	{Chord: "ctrl+d", Key: "ctrl+d", Action: ShowCalendar, Help: "calendar", Mode: ModeCreate, twin: true, ShowInFooter: true},
 	{Chord: "ctrl+o", Key: "ctrl+o", Action: SaveDraftAction, Help: "save Draft", Mode: ModeEditor, twin: true},

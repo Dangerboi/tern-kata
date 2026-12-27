@@ -746,37 +746,6 @@ func TestAFirstLaunchWhoseInputsCouldNotBeReadIsStillCheckedWhenItIsTriedAgain(t
 	}
 }
 
-// capabilitiesWithout makes the daemon's capabilities answer as an older kata's: no cron controls.
-func (h *harness) capabilitiesWithout(key string) {
-	h.kata.Intercept(isCapabilities, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-		rec := httptest.NewRecorder()
-		next.ServeHTTP(rec, r)
-		var body map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			h.t.Errorf("capabilities: %v", err)
-		}
-		delete(body, key)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(body)
-	})
-}
-
-func TestADaemonWithoutKatasCronControlsIsNeverAskedForInputs(t *testing.T) {
-	h := newHarness(t)
-	h.capabilitiesWithout("controls")
-	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "inputs", Prompt: "Do it.", Checkout: "repo",
-		Inputs: map[string]any{"target": map[string]any{"type": "string", "default": "x"}}})
-	r := h.start(worker.Hooks{})
-	h.admitting(r)
-	uid := h.runOnce(r, job.UID)
-	if run := h.kataRun(uid); run.Status != cronjob.RunSucceeded {
-		t.Fatalf("run %q %q, want an ordinary run on a daemon without the inputs route", run.Status, run.Summary)
-	}
-	if n := h.kata.Requests("/inputs"); n != 0 {
-		t.Fatalf("kata was asked for inputs %d times", n)
-	}
-}
-
 // inputsAnswer rewrites kata's answer to the inputs read.
 func (h *harness) inputsAnswer(edit func(body map[string]any)) {
 	h.kata.Intercept(func(r *http.Request) bool { return strings.HasSuffix(r.URL.Path, "/inputs") }, func(w http.ResponseWriter, r *http.Request, next http.Handler) {

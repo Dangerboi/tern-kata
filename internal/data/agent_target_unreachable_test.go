@@ -39,7 +39,7 @@ func TestAnAgentTargetIsUnreachableOnlyWhenNoDaemonAnswered(t *testing.T) {
 		}
 	})
 	t.Run("the connection is refused", func(t *testing.T) {
-		kata := startKata(t, "0.21.0")
+		kata := startKata(t, "0.25.0")
 		target := kata.target()
 		kata.Close()
 		gateway := newGateway(t, newLocator(target))
@@ -48,7 +48,7 @@ func TestAnAgentTargetIsUnreachableOnlyWhenNoDaemonAnswered(t *testing.T) {
 		}
 	})
 	t.Run("the daemon answers with a server error", func(t *testing.T) {
-		kata := startKata(t, "0.21.0")
+		kata := startKata(t, "0.25.0")
 		gateway := newGateway(t, newLocator(kata.target()))
 		workspace, _ := project(t, gateway, "demo")
 		hook := func(w http.ResponseWriter, r *http.Request) bool {
@@ -66,7 +66,7 @@ func TestAnAgentTargetIsUnreachableOnlyWhenNoDaemonAnswered(t *testing.T) {
 		}
 	})
 	t.Run("the daemon has no such Issue", func(t *testing.T) {
-		kata := startKata(t, "0.21.0")
+		kata := startKata(t, "0.25.0")
 		gateway := newGateway(t, newLocator(kata.target()))
 		workspace, _ := project(t, gateway, "demo")
 		if got := read(gateway, workspace); got.Err == nil || got.Unreachable || !got.NotFound {
@@ -78,7 +78,7 @@ func TestAnAgentTargetIsUnreachableOnlyWhenNoDaemonAnswered(t *testing.T) {
 // The read carries the uid of the daemon it was made on, from the same connection, for every answer a daemon gave; with no daemon
 // there is none to carry.
 func TestAnAgentTargetCarriesTheUidOfTheDaemonThatAnsweredIt(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace, demo := project(t, gateway, "demo")
 	issue := createIssue(t, gateway, workspace, demo, "an issue")
@@ -120,7 +120,7 @@ func TestAnAgentTargetCarriesTheUidOfTheDaemonThatAnsweredIt(t *testing.T) {
 // A folder bound to a Project the reached daemon has not initialised is a daemon that says no such Issue: the folder's Project is
 // another daemon's, whose entries the verbs then match by the Binding.
 func TestAnAgentTargetInAFolderBoundToAProjectTheDaemonLacksIsNotFound(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n\n[project]\nname = \"only-on-d2\"\n"), 0o600); err != nil {
@@ -136,7 +136,7 @@ func TestAnAgentTargetInAFolderBoundToAProjectTheDaemonLacksIsNotFound(t *testin
 // A call that connects and then runs out of its budget is another error: a daemon was there, so a verb refuses instead of matching
 // by the folder's Binding.
 func TestAnAgentTargetCallThatTimesOutAfterConnectingIsNotUnreachable(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace, _ := project(t, gateway, "demo")
 	gateway.callBudget = 100 * time.Millisecond
@@ -160,7 +160,7 @@ func TestAnAgentTargetCallThatTimesOutAfterConnectingIsNotUnreachable(t *testing
 // Only a bare short id is read against the folder's Binding, so only it is told "no such Issue" when the daemon lacks the bound
 // Project. A qualified ref or a uid keeps the daemon's own words as a failed read.
 func TestAnAgentTargetOfAQualifiedRefOrUidInAFolderBoundToAProjectTheDaemonLacksKeepsTheDaemonsWords(t *testing.T) {
-	kata := startKata(t, "0.21.0")
+	kata := startKata(t, "0.25.0")
 	gateway := newGateway(t, newLocator(kata.target()))
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n\n[project]\nname = \"only-on-d2\"\n"), 0o600); err != nil {
