@@ -224,6 +224,11 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 	rows := m.AgentCardRows()
 	cursor := m.AgentCardCursor()
 	remote, onRemote := m.AgentCardSelectedRemote()
+	if m.AgentCardUnavailable(binding.Action) == noAgentReason {
+		// An agent just started is not listed until its start has answered, so the key is answered and the card stays for the next one.
+		m = m.fail(m.agentCardNotice(binding.Action, noAgentReason))
+		return m, nil
+	}
 	switch binding.Action {
 	case AgentCardCancel:
 		m.AgentCard = AgentCardState{}
@@ -241,9 +246,6 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		m.AgentCard.Forgetting = remote.Key()
 		return m, nil
 	case AgentCardMessage, AgentCardQuickReply:
-		if len(rows)+len(m.AgentCardRemoteRows()) == 0 {
-			return m, nil
-		}
 		return openAgentCardMessage(m, binding.Action == AgentCardQuickReply)
 	case AgentCardTeam:
 		return openTeamDialog(m)
@@ -258,31 +260,20 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 	return m, nil
 }
 
+// updateLocalAgentKey runs action on the selected agent, which is one of this host's.
 func updateLocalAgentKey(m Model, action Action) (Model, []Cmd) {
 	rows := m.AgentCardRows()
 	cursor := m.AgentCardCursor()
 	switch action {
 	case AgentCardGo:
-		if m.AgentCardUnavailable(AgentCardGo) != "" {
-			return m, nil
-		}
 		block := rows[cursor].Block
 		m.AgentCard = AgentCardState{}
 		return jumpToAgent(m, block)
 	case AgentCardBackground:
-		if len(rows) == 0 {
-			return m, nil
-		}
 		return sendToBackground(m, rows[cursor].AgentEntry)
 	case AgentCardInterrupt:
-		if len(rows) == 0 {
-			return m, nil
-		}
 		return interruptAgent(m, rows[cursor].AgentEntry)
 	case AgentCardStop:
-		if len(rows) == 0 {
-			return m, nil
-		}
 		if reason := m.AgentCardUnavailable(AgentCardStop); reason != "" {
 			m.AgentCard = AgentCardState{}
 			m = m.fail(m.agentCardNotice(AgentCardStop, reason))
@@ -339,8 +330,8 @@ func agentCardSelected(m Model, msg AgentCardSelected) Model {
 }
 
 // AgentCardUnavailable is why action cannot run on the Agent card now, or "" when it can. The card's handlers refuse with this
-// reason as a Notice, and the card's buttons are drawn disabled with it; the one difference is that with no agent listed the card
-// stays open and says nothing.
+// reason as a Notice, and the card's buttons are drawn disabled with it; with no agent listed the card stays
+// open.
 func (m Model) AgentCardUnavailable(action Action) string {
 	if m.Refuses(action) {
 		return ReadOnlyRefusal
