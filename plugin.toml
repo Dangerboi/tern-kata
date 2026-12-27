@@ -1,7 +1,7 @@
 schema = 1
 id = "tern-kata"
 name = "Kata"
-version = "0.27.1"
+version = "0.28.0"
 description = "Browse and edit kata Issues in a Tern Pane; kata links open the Issue."
 icon = "kata"
 window = "window.luau"
