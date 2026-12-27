@@ -219,7 +219,7 @@ mount_seeded() { mount_reads "2 running"; }
 wait_for mount_seeded
 # The loop runs until the stop file exists, since an interrupt left the pane busy.
 run_in_shell "i=0; while [ ! -e $tmp/titles-stop ]; do printf '\\033]0;title %s\\007' \$i; i=\$((i + 1)); sleep 0.3; done"
-wait_for -t 15 mount_reads idle # the fill comes while the loop still runs (no command_finished)
+wait_for mount_reads idle # the fill comes while the loop still runs (no command_finished)
 touch "$tmp/titles-stop"
 shell_free() { [[ $(ctl state | jq '.tabs[0].busy') == false ]]; }
 wait_for shell_free

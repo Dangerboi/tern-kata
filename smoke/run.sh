@@ -88,22 +88,11 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   bin_dir=$(mktemp -d)
   "$repo/smoke/daemons.sh" own "$bin_dir"
   # The jobs are subshells that wait for a shard or script, so the signal goes to each job's own child; each of those
-  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. The release build
-  # has no cleanup that would end its compilers, so while it runs (no status file yet) the signal goes to it and everything
-  # below it, each parent before its children, so none starts another compiler; once it has ended its pid may be another
-  # process's, and it gets no signal.
-  end_tree() { # end_tree <pid>
-    local child children
-    children=$(pgrep -P "$1" 2>/dev/null) || children=
-    kill -TERM "$1" 2>/dev/null || true
-    for child in $children; do end_tree "$child"; done
-  }
-  releases_pid=
+  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. Only jobs still
+  # running are signalled: a finished job's pid may be another process's by now.
   stop_jobs() {
     local job
-    [[ -z $releases_pid || -e $releases/status ]] || end_tree "$releases_pid"
-    for job in $(jobs -p); do
-      [[ $job != "$releases_pid" ]] || continue
+    for job in $(jobs -pr); do
       pkill -TERM -P "$job" 2>/dev/null || true
     done
     wait 2>/dev/null || true
@@ -175,6 +164,10 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # A release build that failed fails the run here: a rerun of the jobs that wait for it would read the same status.
   wait "$releases_pid" 2>/dev/null || true
   if [[ $(cat "$releases/status" 2>/dev/null) != 0 ]]; then
+    for log in "$bin_dir"/failure.*; do
+      [[ $log != *.args && $log != *.load && $log != *.running && -s $log ]] || continue
+      printf 'Smoke failed at %s\n' "$(head -n1 "$log")" >&2
+    done
     printf 'Smoke failed at the release build (scripts/release.sh, or the build of the old release); see its output above\n' >&2
     exit 1
   fi
