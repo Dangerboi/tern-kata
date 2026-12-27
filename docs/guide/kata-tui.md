@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Compared with kata tui
-description: Compare tern-kata keyboard navigation with kata tui.
+description: How the keys and features of tern-kata compare with kata tui.
 generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:34:34Z }
 ---
 

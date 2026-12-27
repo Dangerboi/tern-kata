@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 dir=docs/adr
 index=$dir/index.md
 # generated: who made the last content edit and when, as `{ by: <producer>/<model>, at: <UTC time> }` or `{ by: human:<login>, at: … }`.
-generated_re='^\{ by: (human:[^ ,/]+|[^ ,:/]+/[^ ,]+), at: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z \}$'
+generated_re='^\{ by: (human:[A-Za-z0-9-]+|[A-Za-z0-9._-]+/[A-Za-z0-9._/:@-]*[A-Za-z0-9]), at: [0-9]{4}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z \}$'
 type_name='Architecture Decision Record'
 
 problems=()
@@ -41,7 +41,7 @@ for f in "$dir"/*.md; do
           title | description)
             # A plain YAML value, read here without a parser: no quote mark, nothing YAML reads as a key or a comment, and none of its indicators in front.
             if [[ $value == *'"'* || $value == *': '* || $value == *: || $value == *' #'* || $value == [\'\`\#\&\*\!\|\>\%\@\[\{\]\},\ ]* || $value == [-?:]\ * || $value == *\  ]]; then
-              fail "$key must be one plain YAML line"
+              fail "$key must be one plain YAML line (the rules are in docs/agents/domain.md)"
               continue
             fi
             printf -v "$key" %s "$value"
