@@ -3,7 +3,7 @@ type: Architecture Decision Record
 title: Each run has one journal, written before its side effects, and recovery continues it
 description: Each run has one JSON journal written before its side effects, and after a crash the worker continues saved work without inferring a rerun from kata.
 status: stable
-generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T01:50:00Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T21:44:13Z }
 ---
 
 # Each run has one journal, written before its side effects, and recovery continues it

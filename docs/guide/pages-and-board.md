@@ -2,7 +2,7 @@
 type: Guide
 title: Pages and the Board
 description: Navigate the Pages, issues and Board in tern-kata.
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-16T18:36:14Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T23:14:20Z }
 ---
 
 # Pages and the Board

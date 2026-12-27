@@ -3,7 +3,7 @@ type: Architecture Decision Record
 title: The worker follows one event stream per Project and reconciles on a slow, jittered timer
 description: The worker follows one event stream per Project and re-reads kata on a slow, jittered timer, treating the stream cursor as a hint only.
 status: stable
-generated: { by: human:Dangerboi, at: 2026-11-29T17:24:55Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:00:34Z }
 ---
 
 # The worker follows one event stream per Project and reconciles on a slow, jittered timer

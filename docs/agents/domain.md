@@ -2,7 +2,7 @@
 type: Guide
 title: Domain Docs
 description: Use the glossary and architecture decisions when exploring and changing the codebase.
-generated: { by: codex/gpt-6.1-terra, at: 2026-12-19T18:54:31Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-27T01:27:24Z }
 ---
 
 # Domain Docs
@@ -31,8 +31,8 @@ generated: { by: <producer>/<model>, at: 2026-12-06T10:16:21Z }
 ---
 ```
 
-- Write `title` and `description` as plain YAML values on one line each. Avoid quotation marks, a colon followed by a space and inline comments.
-- `generated` records the actor and UTC time of the last meaningful edit.
+- Write `title` and `description` as plain YAML values on one line each: no quotation marks, no colon followed by a space, no ` #`, and no YAML indicator such as a backtick, `[` or `*` in front.
+- `generated` records who made the last content edit and when, in UTC. `by` is `omp/<model>` (or another tool's `<producer>/<model>`), or `human:<GitHub login>` for a person. Write `omp/unknown` when the model is not known; never guess it. Update the line in every ADR, guide or glossary edit that changes what the page says.
 - An ADR that a later one replaces gets `status: deprecated` and `superseded_by: <file name of the replacing ADR>`. An ADR that only amends another stays `stable` and says so in its text.
 - A key of your own starts with `x-tern-kata-`; any other unknown key fails the check.
 - After adding or changing an ADR, run `scripts/adr-index.sh` to rewrite `docs/adr/index.md`. `scripts/check.sh static` runs it with `--check`.

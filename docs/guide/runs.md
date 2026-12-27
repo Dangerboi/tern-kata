@@ -2,7 +2,7 @@
 type: Guide
 title: Runs
 description: Inspect job and workflow runs and their results.
-generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T05:17:03Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T23:14:20Z }
 ---
 
 # Runs

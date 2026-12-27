@@ -2,7 +2,7 @@
 type: Reference
 title: Glossary
 description: Terms used for tern-kata, its interface, workers and agents.
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-16T18:16:55Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T11:36:21Z }
 ---
 
 # Glossary

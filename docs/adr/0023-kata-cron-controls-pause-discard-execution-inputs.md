@@ -3,7 +3,7 @@ type: Architecture Decision Record
 title: The worker follows kata's cron controls for Project pause, discard cutoffs, execution policy and typed inputs
 description: A Project paused in kata admits nothing and resumes under catch-up, a discard cutoff drops occurrences without a report, the execution policy sets jobs aside, and typed inputs are resolved at launch and never stored.
 status: stable
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-14T21:25:40Z }
+generated: { by: omp/claude-opus-5-5, at: 2026-12-14T21:25:40Z }
 ---
 
 # The worker follows kata's cron controls for Project pause, discard cutoffs, execution policy and typed inputs

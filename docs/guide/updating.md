@@ -2,7 +2,7 @@
 type: Guide
 title: Updating
 description: Update the tern-kata binary and window plugin.
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-13T16:10:31Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:00:34Z }
 ---
 
 # Updating

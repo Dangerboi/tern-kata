@@ -2,7 +2,7 @@
 type: Guide
 title: Jobs
 description: View and manage cron jobs in the Jobs Page.
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-15T02:57:35Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T23:14:20Z }
 ---
 
 # Jobs

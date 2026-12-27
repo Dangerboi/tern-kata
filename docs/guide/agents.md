@@ -2,7 +2,7 @@
 type: Guide
 title: Agents
 description: Start and manage agents on issues and use the agent integrations.
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-16T07:26:52Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T13:07:27Z }
 ---
 
 # Agents

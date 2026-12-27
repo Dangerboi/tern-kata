@@ -2,7 +2,7 @@
 type: Guide
 title: Attachments
 description: Attach, list and retrieve files on issues with Docbank.
-generated: { by: omp/gpt-6.2-astra, at: 2026-12-09T05:42:50Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:00:34Z }
 ---
 
 # Attachments

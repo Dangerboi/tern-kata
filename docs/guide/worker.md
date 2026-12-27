@@ -2,7 +2,7 @@
 type: Guide
 title: The worker
 description: Configure and operate the worker that runs kata jobs.
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-16T21:03:22Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T17:40:16Z }
 ---
 
 # The worker

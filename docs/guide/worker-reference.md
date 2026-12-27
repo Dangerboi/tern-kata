@@ -2,7 +2,7 @@
 type: Reference
 title: Worker reference
 description: Worker configuration, execution, state and recovery details.
-generated: { by: omp/gpt-6.3-astra, at: 2026-12-14T21:21:28Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T21:56:58Z }
 ---
 
 # Worker reference
