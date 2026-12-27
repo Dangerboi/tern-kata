@@ -133,22 +133,14 @@ func envValue(environ []string, name string, caseInsensitive bool) string {
 	return value
 }
 
-// ternHelloWait is how long the Pane waits for Tern's answer to its hello in a pane of Tern. A Tern that is busy when the Pane
-// starts can take longer than the SDK's one second, and the Pane then opened `kata tui` as if Tern had no TSP.
-const ternHelloWait = 5 * time.Second
-
-// helloWait is the wait for the hello's answer. Only a pane of Tern (TERM_PROGRAM=tern, which Tern sets for every pane's
-// program) gets the long one: any other terminal passes the SDK's probe too and never answers, so the wait there is the time
-// before `kata tui` opens, and stays the SDK's default (0).
-func helloWait(getenv func(string) string) time.Duration {
-	if getenv("TERM_PROGRAM") == "tern" {
-		return ternHelloWait
-	}
-	return 0
-}
+// paneHelloWait is how long the Pane waits for Tern's answer to its hello. A Tern that is busy when the Pane starts, or when it
+// comes back from an editor, can take longer than the SDK's one second, and the Pane then took it for a terminal without TSP.
+// Another terminal does not sit the wait out: the SDK asks for the device attributes with the hello, and a terminal that
+// answers those first is refused at once. Only one that answers neither waits this long before `kata tui` opens.
+const paneHelloWait = 5 * time.Second
 
 func editorOptions() tern.Options {
-	opts := tern.Options{App: "tern-kata", Version: buildVersion(), Features: []string{tern.FeatureEdit, tern.FeatureUndo}, Timeout: helloWait(os.Getenv)}
+	opts := tern.Options{App: "tern-kata", Version: buildVersion(), Features: []string{tern.FeatureEdit, tern.FeatureUndo}, Timeout: paneHelloWait}
 	paneInput(&opts)
 	return opts
 }

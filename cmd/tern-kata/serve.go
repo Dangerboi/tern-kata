@@ -47,8 +47,8 @@ Serve stops when the tern-kata binary it was started from is replaced by another
 the client starts the new one; the Panes it ran end and lose what they held in memory.
 `
 
-// serveHelloTimeout is how long the Pane waits for its client's hello reply. Tern answers over a pty within the SDK's default
-// second; a mod answers from a script that may still be loading when the socket opens, so it gets longer.
+// serveHelloTimeout is how long the Pane waits for its client's hello reply. Over a pty Tern gets paneHelloWait; a mod answers
+// from a script that may still be loading when the socket opens, so it gets longer.
 const serveHelloTimeout = 10 * time.Second
 
 // serveEndTimeout bounds the last write to a client: the message that tells it why its Pane failed, or the close frame after a

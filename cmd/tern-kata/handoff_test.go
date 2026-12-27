@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -407,22 +410,37 @@ func TestEditInTerminalHoldsPaneGateUntilThePaneHasReconnected(t *testing.T) {
 	}
 }
 
-func TestOnlyAPaneOfTernWaitsLongerForTheHello(t *testing.T) {
-	env := func(program string) func(string) string {
-		return func(name string) string {
-			if name == "TERM_PROGRAM" {
-				return program
+// A Tern that is busy when the Pane starts answers the hello late. The stand-in terminal answers after the SDK's default wait
+// has passed, which used to make the Pane take Tern for a terminal without TSP and open kata tui.
+func TestThePaneConnectsToATernThatAnswersTheHelloLate(t *testing.T) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		var seen []byte
+		chunk := make([]byte, 4096)
+		for !bytes.Contains(seen, []byte("\x1b_tsp;")) {
+			n, err := outR.Read(chunk)
+			if err != nil {
+				return
 			}
-			return ""
+			seen = append(seen, chunk[:n]...)
 		}
-	}
-	if got := helloWait(env("tern")); got <= tern.DefaultTimeout {
-		t.Fatalf("in a pane of Tern the hello waits %s, want longer than the SDK's %s", got, tern.DefaultTimeout)
-	}
-	// Any other terminal never answers, so its wait is the delay before kata tui opens.
-	for _, program := range []string{"", "xterm", "tmux"} {
-		if got := helloWait(env(program)); got != 0 {
-			t.Fatalf("with TERM_PROGRAM=%q the hello waits %s, want the SDK's default", program, got)
+		go func() { _, _ = io.Copy(io.Discard, outR) }()
+		time.Sleep(tern.DefaultTimeout + 200*time.Millisecond)
+		_, _ = io.WriteString(inW, "\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":2,\"cols\":160}\x1b\\\x1b[?62c")
+	}()
+	opts := editorOptions()
+	opts.In, opts.Out = inR, outW
+	opts.MakeRaw = func() (func() error, error) { return func() error { return nil }, nil }
+	session, err := tern.Connect(context.Background(), opts)
+	t.Cleanup(func() {
+		if session != nil {
+			_ = session.Close()
 		}
+		_ = inW.Close()
+		_ = outR.Close()
+	})
+	if err != nil {
+		t.Fatalf("a hello answered after %s: %v, want a session", tern.DefaultTimeout+200*time.Millisecond, err)
 	}
 }
