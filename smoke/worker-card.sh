@@ -156,11 +156,19 @@ expect_panes 1
 ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
-[[ $(card_rows) == 2 ]] || die "held rows: $(card_rows)"
-[[ $(card_titles) == 'Held A|Held B' || $(card_titles) == 'Held B|Held A' ]] || die "titles: $(card_text .wk-title)"
-if [[ $(card_titles) == 'Held A|Held B' ]]; then [[ $(card_text .wk-act) == 'Resume|Abandon' ]]; else [[ $(card_text .wk-act) == 'Abandon|Resume' ]]; fi || die "run buttons: $(card_text .wk-act) for $(card_text .wk-title)"
+# The card is drawn again whenever the host half pushes, so its rows are read until one reading has them whole (on a busy
+# machine a reading once had both titles and no button).
+held_rows_shown() {
+  local titles acts
+  titles=$(card_titles) acts=$(card_text .wk-act)
+  [[ $(card_rows) == 2 ]] || return 1
+  [[ ($titles == 'Held A|Held B' && $acts == 'Resume|Abandon') || ($titles == 'Held B|Held A' && $acts == 'Abandon|Resume') ]]
+}
+wait_for held_rows_shown || die "held rows: $(card_rows) rows, titles $(card_text .wk-title), buttons $(card_text .wk-act)"
 # Enter presses the selected run's button: move to the run with Resume, and press it with no kata Pane open: the plugin starts one,
 # the Pane runs the worker's resume and says so, and the run leaves the card.
+a_run_selected() { [[ -n $(selected_title) ]]; }
+wait_for a_run_selected
 selected_is "Held A" || { ctl key Down; wait_for selected_is "Held A"; }
 ctl key Enter
 wait_for card_closed
@@ -175,7 +183,8 @@ wait_pushed mount_reads "1 held"
 ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
-[[ $(card_rows) == 1 && $(card_titles) == 'Held B' && $(card_text .wk-act) == Abandon ]] || die "the card after the resume: $(card_rows) rows, $(card_text .wk-title), $(card_text .wk-act)"
+abandon_row_shown() { [[ $(card_rows) == 1 && $(card_titles) == 'Held B' && $(card_text .wk-act) == Abandon ]]; }
+wait_for abandon_row_shown || die "the card after the resume: $(card_rows) rows, $(card_text .wk-title), $(card_text .wk-act)"
 ctl click .wk-act.abandon
 wait_for card_closed
 ctl focus left
@@ -214,7 +223,7 @@ wait_pushed mount_reads idle
 # from the copy in tern.kv, here a snapshot of two running runs put there before it.
 jq '.["state.snapshot"] = {v: 1, worker: {executor: "seeded", pid: 1, running: 2, capacity: 3, inUse: 2, held: [], heldMore: 0}}' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
 mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
-ctl plugins fixtures
+load_plugins
 mount_seeded() { mount_reads "2 running"; }
 wait_for mount_seeded
 # The loop runs until the stop file exists, since an interrupt left the pane busy.
@@ -234,7 +243,7 @@ ctl widgets set clock tern-kata/worker tern-kata/waiting
 wait_for kv_lacks '"mounts.worker": true' # the toggle's own write, which would undo this edit of the file
 jq 'del(.["mounts.worker.migrated"])' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
 mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
-ctl plugins fixtures
+load_plugins
 # The widget leaves the bar once the window has had a push from the host half: the folder change that makes it send.
 bar_migrated() { [[ $(ctl state | jq -c '.widgets.ids') == '["clock","tern-kata/waiting"]' ]]; }
 wait_pushed bar_migrated
@@ -275,7 +284,7 @@ ctl tab 1
 wait_pushed mount_reads idle
 jq '.["state.snapshot"] = {v: 1, host: "feedfeedfeedfeed", worker: {executor: "seeded", pid: 1, running: 2, capacity: 3, inUse: 2, held: [], heldMore: 0}}' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
 mv "$tmp/kv.json" "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json"
-ctl plugins fixtures
+load_plugins
 ctl tab 2
 wait_for remote_tab_focused
 for _ in 1 2 3 4 5 6; do

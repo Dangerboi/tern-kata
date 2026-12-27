@@ -66,8 +66,9 @@ ba_tern ls --json | jq -e '[.sessions[] | select(.name == "kata agents")][0].sho
 # wrapper is not run to the stand-in here.
 ba_command=$(ba_tern ls --json | jq -r --arg b "$ba_block" '[.sessions[].tabs[].blocks[] | select(.id == ($b | tonumber)) | .command][0]')
 [[ $ba_command == "tern-kata agent --home $KATA_HOME '--ref=smoke#$ba_short' -- $ba_standin @"*"/agent-prompts/prompt-"*".md" ]]
-# agents.json (the Agent mapping) holds the block as a background agent that is not open.
-jq -e --arg block "$ba_block" --arg uid "$ba_uid" '.agents | length == 1 and .[0].block == $block and .[0].issue_uid == $uid and .[0].background == true and .[0].open == false' \
+# agents.json (the Agent mapping) holds the block as a background agent that is not open. The Pane writes it after the daemon
+# has the block, so this and the later reads of it wait.
+wait_for jq -e --arg block "$ba_block" --arg uid "$ba_uid" '.agents | length == 1 and .[0].block == $block and .[0].issue_uid == $uid and .[0].background == true and .[0].open == false' \
   "$ba_state/tern-kata/agents.json" >/dev/null
 # The Agent badge shows on the row, with no state until the window half relays one.
 expect_tree "$ba_row" '.ok and (.nodes[0].text | contains("agent"))'
@@ -83,7 +84,7 @@ ba_block_beside_pane() { [[ $(ba_where "$ba_block") == "$ba_pane_tab" ]]; }
 wait_for ba_block_beside_pane
 # The tab it left is gone with it, and agents.json says it is open.
 ba_wait_tabs 'length == 0'
-jq -e --arg block "$ba_block" '.agents | length == 1 and .[0].block == $block and .[0].background == true and .[0].open == true' \
+wait_for jq -e --arg block "$ba_block" '.agents | length == 1 and .[0].block == $block and .[0].background == true and .[0].open == true' \
   "$ba_state/tern-kata/agents.json" >/dev/null
 
 # w on an Issue that has an agent opens the card, and g there starts another in the background: it finds the session that is
@@ -93,7 +94,7 @@ expect_tree "[data-id^='layer.agent']" '.ok and .count >= 1'
 ctl key g
 expect_tree "[data-id^='layer.agent']" '.ok and .count == 0'
 ba_wait_tabs 'length == 1'
-jq -e --arg block "$ba_block" '.agents | length == 2 and all(.[]; .background == true) and ([.[] | select(.open)] | length == 1 and .[0].block == $block)' \
+wait_for jq -e --arg block "$ba_block" '.agents | length == 2 and all(.[]; .background == true) and ([.[] | select(.open)] | length == 1 and .[0].block == $block)' \
   "$ba_state/tern-kata/agents.json" >/dev/null
 ba_stop
 trap cleanup EXIT

@@ -1,7 +1,7 @@
 # J on an Issue opens the Job card with that Issue as the parent; an every-60-seconds native job made from it makes a child
 # Issue under the parent. The child is marked in the list and its detail names the job, and the parent's detail lists the job.
 # p disables the job in kata and p again enables it, and x archives it (on an archived job it restores).
-# Own Issue and job; it cleans up. Kata's daemon delivers a due occurrence every 30 seconds at most, so this step waits once.
+# Own Issue and job; it cleans up. The first occurrence is due a minute after the job is saved, and this step waits for it once.
 jc_dir="$tmp/workspace"
 kata --workspace "$jc_dir" create "Smoke job parent" --body "Parent of an every-minute job" --json >"$tmp/jobcard-parent.json"
 jc_uid=$(jq -r '.issue.uid' "$tmp/jobcard-parent.json")
@@ -10,6 +10,11 @@ jc_children() {
   kata --workspace "$jc_dir" list --json | jq '[.issues[] | select(.title | startswith("Smoke every minute tick"))] | length'
 }
 jc_has_child() { (( $(jc_children) >= 1 )); }
+# The first occurrence is due by the daemon's clock, which is this machine's; jc_due_ns is that moment, read once after the save
+# (kata moves the job's next due time on when it delivers).
+jc_due_or_child() { (( $(date +%s%N) >= jc_due_ns )) || jc_has_child; }
+# The occurrence is a minute away, whatever the limit of the other waits.
+jc_limit=$(( wait_limit > 150 ? wait_limit : 150 ))
 jc_enabled_is() { kata --workspace "$jc_dir" cron job list --json | jq -e --arg uid "$jc_job" --argjson want "$1" '.jobs[] | select(.uid == $uid) | .definition.enabled == $want' >/dev/null; }
 
 expect_tree "[data-id='main.columns.list.issues.$jc_uid']" '.ok and .count == 1'
@@ -46,13 +51,21 @@ expect_tree "[data-id='layer.job.preview']" '.ok and .count == 1 and (.nodes[0] 
 ctl key Ctrl+o
 expect_tree "[data-id='layer.job']" '.ok and .count == 0'
 jc_job=$(kata --workspace "$jc_dir" cron job list --json | jq -r '.jobs[0].uid')
+jc_due_at=$(kata --workspace "$jc_dir" cron job list --json | jq -r '.jobs[0].delivery.next_due_at // empty')
+[[ -n $jc_due_at ]] || die "kata lists the new job with no next due time"
+jc_due_ns=$(date -d "$jc_due_at" +%s%N)
 kata --workspace "$jc_dir" cron job list --json | jq -e '.jobs | length == 1 and .[0].name == "Smoke every minute" and .[0].definition.enabled == true and .[0].definition.trigger.interval_seconds == 60 and .[0].definition.issue.parent_uid == "'"$jc_uid"'"' >/dev/null
 
 # The Jobs Page lists it; a child appears under the parent.
 ctl key 2
 expect_tree "[data-id='main.columns.list.jobs.$jc_job']" '.ok and .count == 1 and (.nodes[0].text | contains("active") and contains("Smoke every minute") and contains("every minute"))'
-# An occurrence is due within about 90 seconds (the daemon delivers every 30 s at most), so wait at least 150 s.
-wait_for -t $(( wait_limit > 150 ? wait_limit : 150 )) -i 1 jc_has_child
+# kata's daemon delivers what is due when it starts and every 30 s after that, so the child would come 60 to 90 s after the save.
+# Starting the daemon again once the occurrence is due delivers it then, unless a sweep just has, and the Pane goes on with the
+# new daemon. When kata refuses to start it again the old one stays, and its next sweep delivers: the step then says so and
+# shows nothing about a restart.
+wait_for -i 1 -t "$jc_limit" jc_due_or_child
+jc_has_child || kata_daemon_restart >/dev/null || echo "smoke: kata's daemon did not start again; waiting for its own sweep" >&2
+wait_for -t "$jc_limit" jc_has_child
 # Delivery names the child kata made last, and the sweep that delivered it.
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[] | .. | objects | .text? // empty] | join(" ") | test("Delivery ?active") and test("Last child ?#") and test("Last sweep ?delivered"))'
 

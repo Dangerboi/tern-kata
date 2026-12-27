@@ -83,8 +83,16 @@ expect_panes() {
   wait_for panes_ready "$1" || { echo "state: $(ctl state | jq -c '.tabs[0]')" >&2; return 1; }
 }
 # `! f` under set -e never fails the script, so the negated checks go through this.
-expect_no_toast() {
+toast_absent() {
   if tree_has "$1"; then echo "unexpected toast: $1" >&2; return 1; fi
+}
+# no_toast_pause: what would raise a toast runs at one of the plugin's looks, which are timers, a second apart at most, and a
+# Pane seen exited gets one more look before its toast: two and a half seconds of the plugin's clock bring both. A toast
+# lasts 5 s, so one raised in that time still shows.
+no_toast_pause() { poll_sleep 0.1 2500; }
+expect_no_toast() {
+  no_toast_pause
+  toast_absent "$1"
 }
 # The startup-failure toasts, told apart by these fragments: which one shows is the contract with the binary.
 failed_start_toast='It may be older than this plugin. Run Update tern-kata'
@@ -94,15 +102,23 @@ didnt_start_toast='It may be older than this plugin or not installed'
 install_hint='Run Install tern-kata'
 update_hint='Update tern-kata'
 expect_no_kata_toast() {
-  expect_no_toast "$failed_start_toast"
-  expect_no_toast "$not_installed_toast"
-  expect_no_toast "$didnt_start_toast"
+  no_toast_pause
+  toast_absent "$failed_start_toast"
+  toast_absent "$not_installed_toast"
+  toast_absent "$didnt_start_toast"
 }
 expect_toast() { wait_for tree_has "$1"; }
 # Tern (0.9.54 on) drops an info or success toast while an error, warning or button toast is up, so a step whose check reads
-# an info or success toast first waits until no toast shows: the toast before it (6 s at most, then its fade) has left,
+# an info or success toast first waits until no toast shows: the toast before it (5 s at most, then its fade) has left,
 # whatever its kind or text. Tern's toast layer draws each toast as one `.toast` element.
-no_toast_up() { ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
+no_toast_up() { motion_ends; ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
+# The timeline stands still between the waits (load_plugins in smoke/ctl.sh), and with it the fade of a toast whose time is up and
+# the opening of a menu: this lets them run, so a toast that has expired leaves the tree and a menu's entries stand where a
+# click finds them.
+motion_ends() {
+  printf 'thaw\nwait 400\nfreeze-anims\n' >"$tmp/motion-ends.ctl"
+  ctl --file "$tmp/motion-ends.ctl" >/dev/null
+}
 mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app"
 fixture_plugins "$tmp"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
@@ -217,7 +233,7 @@ ctl ready
 # Each split Pane gets half the window, and the checks below expect kata's wide layout (80 columns and up).
 read -r window_height < <(ctl stats | jq -r '.viewport[1]')
 ctl resize 1600 "$window_height"
-ctl plugins fixtures
+load_plugins
 run_in_shell() { printf 'run %s\n' "$(jq -rRn --arg command "$1" '$command | @json')" >"$tmp/shell.ctl"; ctl --file "$tmp/shell.ctl"; }
 focused_cwd_is() { [[ $(ctl state | jq -r '.focused.cwd') == "$1" ]]; }
 printf 'palette "Toggle tern-kata in a tab"\nkey Enter\n' >"$tmp/open-tab-toggle.ctl"

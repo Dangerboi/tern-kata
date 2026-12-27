@@ -90,7 +90,6 @@ copy_plugin "$tmp/plugin"
 (cd "$tmp/plugin" && tern plugin link . --json >/dev/null)
 tern plugin reload tern-kata >/dev/null
 
-drive_wait=25 # s: the host half drives once every 10 s, after its look at the worker; the wait proves a bound
 cli() { (cd "$tmp/workspace" && "$tmp/bin/tern-kata" "$@"); }
 out=$(cli team start "smoke#$parent" --limit 1 --no-worktrees --json)
 jq -e --arg parent "smoke#$parent" '.ParentRef == $parent and .State == "running" and .Limit == 1' <<<"$out" >/dev/null || { echo "team start printed: $out" >&2; exit 1; }
@@ -105,7 +104,10 @@ first=$(sed -n 's/^child //p' "$started")
 team_json() { cli team "smoke#$parent" --json; }
 team_json | jq -e --arg first "$first" '.Children | length == 2 and (map(select(.Ref == $first and .State == "agent")) | length == 1) and (map(select(.State == "queued")) | length == 1)' >/dev/null || { team_json >&2; exit 1; }
 [[ $(count_started child) -eq 1 ]] || { echo "a second child started beside the first" >&2; cat "$started" >&2; exit 1; }
-# The first child's agent exits. No Pane exists: the host half's drive, once a poll, starts the next ready child.
+# The first child's agent exits. No Pane exists: the host half's drive, once a poll (10 s), starts the next ready child. The
+# wait proves a bound in which three or four looks fit: on a busy machine one run had no second child in 25 s and another a
+# drive that failed once.
+drive_wait=45
 touch "$tmp/release/${first#*#}"
 second_up() { (( $(count_started child) >= 2 )); }
 wait_for -t "$drive_wait" second_up || { echo "no second child started within $drive_wait s of the first one's exit" >&2; cat "$started" >&2; exit 1; }
