@@ -406,3 +406,23 @@ func TestEditInTerminalHoldsPaneGateUntilThePaneHasReconnected(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyAPaneOfTernWaitsLongerForTheHello(t *testing.T) {
+	env := func(program string) func(string) string {
+		return func(name string) string {
+			if name == "TERM_PROGRAM" {
+				return program
+			}
+			return ""
+		}
+	}
+	if got := helloWait(env("tern")); got <= tern.DefaultTimeout {
+		t.Fatalf("in a pane of Tern the hello waits %s, want longer than the SDK's %s", got, tern.DefaultTimeout)
+	}
+	// Any other terminal never answers, so its wait is the delay before kata tui opens.
+	for _, program := range []string{"", "xterm", "tmux"} {
+		if got := helloWait(env(program)); got != 0 {
+			t.Fatalf("with TERM_PROGRAM=%q the hello waits %s, want the SDK's default", program, got)
+		}
+	}
+}

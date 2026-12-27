@@ -4,6 +4,13 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+#### Tern window
+
+- The Pane no longer opens `kata tui` when Tern is busy as the Pane starts: in a pane of Tern, tern-kata waits up to 5 s for Tern's answer instead of 1 s.
+  - A Tern that never answers gets `kata tui` after those 5 s. Other terminals get it after 1 s, as before.
+
 ## [0.28.0] - 2026-12-27
 
 ### Added
