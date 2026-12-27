@@ -100,9 +100,17 @@ expect_no_kata_toast() {
 }
 expect_toast() { wait_for tree_has "$1"; }
 # Tern (0.9.54 on) drops an info or success toast while an error, warning or button toast is up, so a step whose check reads
-# an info or success toast first waits until no toast shows: the toast before it (6 s at most, then its fade) has left,
+# an info or success toast first waits until no toast shows: the toast before it (5 s at most, then its fade) has left,
 # whatever its kind or text. Tern's toast layer draws each toast as one `.toast` element.
-no_toast_up() { ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
+no_toast_up() { motion_ends; ctl tree ".toast" | jq -e '.ok and .count == 0' >/dev/null; }
+# The timeline stands still between the waits (load_plugins in smoke/ctl.sh), and with it the fade of a toast whose time is up and
+# the opening of a menu: this lets them run, so a toast that has expired leaves the tree and a menu's entries stand where a
+# click finds them.
+motion_ends() {
+  ctl thaw >/dev/null
+  ctl wait 400 >/dev/null
+  ctl freeze-anims >/dev/null
+}
 mkdir -p "$tmp/workspace" "$tmp/bin" "$tmp/pane-bin" "$tmp/app"
 fixture_plugins "$tmp"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/app/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/app/tern-kata" ./cmd/tern-kata); fi
@@ -217,7 +225,7 @@ ctl ready
 # Each split Pane gets half the window, and the checks below expect kata's wide layout (80 columns and up).
 read -r window_height < <(ctl stats | jq -r '.viewport[1]')
 ctl resize 1600 "$window_height"
-ctl plugins fixtures
+load_plugins
 run_in_shell() { printf 'run %s\n' "$(jq -rRn --arg command "$1" '$command | @json')" >"$tmp/shell.ctl"; ctl --file "$tmp/shell.ctl"; }
 focused_cwd_is() { [[ $(ctl state | jq -r '.focused.cwd') == "$1" ]]; }
 printf 'palette "Toggle tern-kata in a tab"\nkey Enter\n' >"$tmp/open-tab-toggle.ctl"

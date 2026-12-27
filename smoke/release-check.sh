@@ -76,7 +76,7 @@ asks_log="$tmp/plugin-dir-asks.log"
 asks_before=0
 mark_asks() { asks_before=$(wc -l <"$asks_log"); }
 plugin_dir_asked() { [[ $(wc -l <"$asks_log") -gt $asks_before ]]; }
-reload_plugin() { mark_asks; ctl plugins fixtures; }
+reload_plugin() { mark_asks; load_plugins; }
 start_tern() {
   mark_asks
   rm -f "$tmp/control.sock"
@@ -85,7 +85,7 @@ start_tern() {
   wait_for socket_ready "$pid" "$tmp/control.sock"
   ctl ready
   # Headless Tern loads plugins only from the fixtures folder: it holds a link to the plugin folder in use.
-  ctl plugins fixtures
+  load_plugins
   # The start's own ask (before the first check decides) is logged: a reload's mark does not count it as its own.
   wait_for plugin_dir_asked
 }

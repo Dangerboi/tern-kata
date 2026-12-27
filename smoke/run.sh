@@ -76,7 +76,7 @@ fi
 # window each (smoke/plugin-window.sh).
 extra_scripts=(pane-links.sh sidebar-create.sh worker-card.sh install-update.sh parked-agent.sh plugin-scenarios.sh supervision.sh team-drive.sh release-check.sh)
 
-# With no argument the suite fans out. Step 62 waits on kata's daemon clock (a job's delivery window) and steps 81 and 82 on
+# With no argument the suite fans out. Step 62 waits a minute for an every-minute job's first occurrence and steps 81 and 82 on
 # the release build, so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
 # a shard is one such run (SMOKE_SHARD set, the steps given as arguments, the binary built once in SMOKE_BIN).
 # With arguments the run is only those: step files in the order given on one server, then the extra_scripts that are named

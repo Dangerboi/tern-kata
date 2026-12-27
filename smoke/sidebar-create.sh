@@ -307,6 +307,7 @@ diff_form_asked() {
   ctl git diff '"f.txt"'
   ctl git pick "$1"
   ctl git menu rows
+  motion_ends # the menu's entries are where a click finds them once it has opened
   read -r x y < <(ctl tree '[role=menuitem]' | jq -r 'first(.nodes[] | select(.text == "New kata Issue…")) | .rect | "\(.[0] + 6) \(.[1] + 6)"')
   [[ -n ${x:-} ]] || die "no New kata Issue… entry in the menu of picked lines"
   ctl click "$x" "$y"

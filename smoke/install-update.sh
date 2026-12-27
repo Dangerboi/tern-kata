@@ -19,6 +19,8 @@ exit 1
 STUB
 ctl plugins run plugin.tern-kata.open
 ctl plugins expect smoke
+# The plugin learns that the Pane drew at one of its looks, which are timers: half a second of its clock brings several.
+poll_sleep 0.1 500
 seen=0
 failing_pane_closed() {
   panes=$(ctl state | jq -r '[.tabs[].panes] | add')
@@ -34,7 +36,7 @@ expect_no_kata_toast
 # A launch of tern-kata that fails before it draws closes its Pane and toasts by exit status: 2 (Go panic) and 3
 # (the binary's own error) are a failed start; 1 can be either (PowerShell's not-found, and Windows reports every failing
 # launch as 1); anything else, such as 127, is "not installed".
-no_kata_toast() { ! tree_has "$failed_start_toast" && ! tree_has "$not_installed_toast" && ! tree_has "$didnt_start_toast"; }
+no_kata_toast() { motion_ends; ! tree_has "$failed_start_toast" && ! tree_has "$not_installed_toast" && ! tree_has "$didnt_start_toast"; }
 expect_launch_toast() { # $1 the one startup-failure toast that must show, the rest text it must also carry
   wait_for no_kata_toast
   ctl plugins run plugin.tern-kata.open
@@ -123,7 +125,7 @@ real_tern=$(readlink "$tmp/bin/tern")
 printf '#!/bin/sh\n[ "$1 $2" = "plugin dir" ] && { echo asked >>%q; echo %q; exit 0; }\nexec %q "$@"\n' "$tmp/plugin-dir-asks" "$fixtures_dir" "$real_tern" >"$tmp/stub-tern"
 chmod +x "$tmp/stub-tern"
 mv -f "$tmp/stub-tern" "$tmp/bin/tern"
-ctl plugins fixtures
+load_plugins
 ctl focus left
 click_issue_link "kata://smoke/$first"
 wait_for panes_are 3
@@ -167,7 +169,7 @@ reload_during_step() {
   wait_for test -e "$tmp/step-started"
   wait_for grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending not set while the step runs"
   asks=$(plugin_dir_asks)
-  ctl plugins fixtures
+  load_plugins
   wait_for asked_since "$asks"
   # The stand-in has not answered yet, so only the reloaded VM can see the step end. The caller looks for its toast first, which
   # leaves after a few seconds, and then for the pending key to be gone.
@@ -200,7 +202,7 @@ expect_toast "The tern-kata plugin v$own_version is up to date."
 wait_for second_tab_has_one_pane
 # A linked window plugin is left as it is, as the install script would: no plugin step, and the toast says so.
 ln -sfn "$real_tern" "$tmp/bin/tern"
-ctl plugins fixtures
+load_plugins
 printf '9.9.9\n' >"$tmp/dist/version.txt"
 rm -f "$tmp/plugin-step.log" "$tmp/update-args.txt"
 ctl --file "$tmp/update.ctl"

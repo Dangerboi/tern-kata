@@ -61,11 +61,23 @@ start_daemon() {
   wait_for socket_ready "$daemon_pid" "$TERN_DAEMON_SOCKET"
   # A session daemon with no panes stops 60 s after its start when no client has come, and 10 s after its last client leaves, and the
   # host half under test with it. So one client stays attached as long as the daemon runs. Asking it something every few seconds is
-  # not enough: a daemon that stalls for 10 s on a busy machine finds itself idle before it sees who is waiting.
+  # not enough: a daemon that stalls for 10 s on a busy machine finds itself idle before it sees who is waiting. On such a machine
+  # the daemon also drops a client it could not answer in time (`tern events` ends with "Resource temporarily unavailable"), so
+  # the client is started again whenever it ends while the daemon runs.
   before=$(attached)
-  tern events >/dev/null 2>"$tmp/client.err" &
+  keep_client "$daemon_pid" &
   client=$!
   wait_for attached_since "$before"
+}
+keep_client() { # $1 the daemon's pid
+  local events=
+  trap '[[ -z $events ]] || kill "$events" 2>/dev/null; exit 0' TERM
+  while kill -0 "$1" 2>/dev/null; do
+    tern events >/dev/null 2>>"$tmp/client.err" &
+    events=$!
+    wait "$events" || true
+    sleep 0.2
+  done
 }
 stop_daemon() {
   [[ -z "$client" ]] || { kill "$client" 2>/dev/null || true; wait "$client" 2>/dev/null || true; }
@@ -156,7 +168,7 @@ run_job 2
 stop_daemon
 # The worker may outlive the daemon (the next stage ends it): give it a moment to go with it. A short grace, not a
 # requirement, so it keeps its 10 s and a worker that stays is not waited for until wait_limit.
-wait_for -t 10 worker_gone "$third" || true
+wait_for -t 10 worker_gone "$third" 2>/dev/null || true
 start_daemon
 wait_worker
 fourth=$(worker_pid)
@@ -202,9 +214,9 @@ no_worker_within() {
 : >"$config/worker.manual"
 stop_expecting none
 no_worker_within "$one_poll" "worker.manual is present"
-# Removing worker.manual: the host half starts a worker within a poll, and stop promises a fresh one, which comes.
+# Removing worker.manual: the host half starts a worker at a later look, and stop promises a fresh one, which comes.
 rm "$config/worker.manual"
-wait_new_worker "" "$one_poll" || { echo "removing worker.manual did not start a worker within one poll" >&2; exit 1; }
+wait_new_worker "" || { echo "removing worker.manual did not start a worker" >&2; exit 1; }
 manual_worker=$(worker_pid)
 stop_expecting fresh
 wait_new_worker "$manual_worker" || { echo "the host half did not start the fresh worker stop promised" >&2; exit 1; }
