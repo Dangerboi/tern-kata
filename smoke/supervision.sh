@@ -65,7 +65,7 @@ start_daemon() {
   # the daemon also drops a client it could not answer in time (`tern events` ends with "Resource temporarily unavailable"), so
   # the client is started again whenever it ends while the daemon runs.
   before=$(attached)
-  keep_client "$daemon_pid" &
+  keep_client "$daemon_pid" >/dev/null 2>&1 &
   client=$!
   wait_for attached_since "$before"
 }
@@ -191,7 +191,8 @@ printf '%s\n' "$good_config" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
 wait_new_worker "$fifth" "$one_poll" || { echo "fixing worker.toml did not start a worker within one poll" >&2; exit 1; }
 # The supervision rule lives in Go (worker.SupervisionOn, whose config folder is worker.ConfigDir). It answers `worker stop`
 # ("a fresh worker" or "nothing will start it again") and the host half asks it through `worker supervised`; the host half
-# either starts a worker within a poll (10 s) or does not. This end-to-end step checks the host half acts on the answer.
+# either starts a worker at one of its looks (every 10 s) or does not. This end-to-end step checks the host half acts on the
+# answer; that a start comes within one poll is checked above, after the broken worker.toml, and below, after a reload.
 config="$XDG_CONFIG_HOME/tern-kata"
 # stop_expecting <fresh|none>: `worker stop` the running worker and check what it promises.
 stop_expecting() {

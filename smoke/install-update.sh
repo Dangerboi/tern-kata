@@ -5,9 +5,9 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 source "$repo/smoke/plugin-window.sh"
 # A tern-kata that fails after its Pane drew its screen still closes the Pane, with no install toast. The stub runs the real
 # tern-kata, which draws, and kills it and fails once `stub-fail` exists. The step waits until kata's screen shows (the workspace's
-# name, asserted by `ctl plugins expect`), then makes the stub fail with no fixed wait, so a slow start cannot read as a failed
-# one. By then kata has drawn, which keeps the close silent. Tern 0.9.57's `ctl focus` returns only when the stub has exited, hence
-# it comes last.
+# name, asserted by `ctl plugins expect`) and the plugin's watch has had a look at it, then makes the stub fail, so a slow start
+# cannot read as a failed one. By then kata has drawn, which keeps the close silent. Tern 0.9.57's `ctl focus` returns only when
+# the stub has exited, hence it comes last.
 cat >"$tmp/pane-bin/tern-kata" <<STUB
 #!/bin/sh
 exec 3<&0
@@ -19,8 +19,10 @@ exit 1
 STUB
 ctl plugins run plugin.tern-kata.open
 ctl plugins expect smoke
-# The plugin learns that the Pane drew at one of its looks, which are timers: half a second of its clock brings several.
-poll_sleep 0.1 500
+# The plugin learns that the Pane drew at one of its looks, which are timers, every 100 ms at first and every second once the
+# Pane is 2 s old: a second and a half of its clock brings one. Nothing shows that it has looked, so no wait is possible; this
+# is not a bound.
+poll_sleep 0.1 1500
 seen=0
 failing_pane_closed() {
   panes=$(ctl state | jq -r '[.tabs[].panes] | add')

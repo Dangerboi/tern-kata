@@ -104,7 +104,8 @@ first=$(sed -n 's/^child //p' "$started")
 team_json() { cli team "smoke#$parent" --json; }
 team_json | jq -e --arg first "$first" '.Children | length == 2 and (map(select(.Ref == $first and .State == "agent")) | length == 1) and (map(select(.State == "queued")) | length == 1)' >/dev/null || { team_json >&2; exit 1; }
 [[ $(count_started child) -eq 1 ]] || { echo "a second child started beside the first" >&2; cat "$started" >&2; exit 1; }
-# The first child's agent exits. No Pane exists: the host half's drive, once a poll, starts the next ready child.
+# The first child's agent exits. No Pane exists: the host half's drive, once a poll, starts the next ready child. How soon is
+# not checked here: on a busy machine a drive and the start it makes took longer than two polls.
 touch "$tmp/release/${first#*#}"
 second_up() { (( $(count_started child) >= 2 )); }
 wait_for second_up || { echo "the host half's drive started no second child after the first one's exit" >&2; cat "$started" >&2; exit 1; }

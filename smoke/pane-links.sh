@@ -321,17 +321,14 @@ expect_no_toast "Cannot send the action to tern-kata"
 expect_no_toast "Cannot send the click"
 ctl key q
 wait_for panes_are 2
-read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[1].rect | "\(.[0]+4) \(.[1]+8)"')
-ctl click "$x" "$y"
+wait_for standin_focused
 end_hand_started_pane Enter
 start_hand_pane "$standin_dir/my-tern-kata"
 ctl click "$x" "$y" cmd
 wait_panes 3
 ctl key q
 wait_panes 2
-# Focus went back to the left Pane; ctl focus would stall, so a click on the stand-in's Pane focuses it.
-read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[1].rect | "\(.[0]+4) \(.[1]+8)"')
-ctl click "$x" "$y"
+wait_for standin_focused
 end_hand_started_pane Enter
 # An Attachment the kata Pane opens with `tern open --preview <its download folder>/...` floats over the tab; the palette toggle
 # puts it back in the side panel, and a file outside that folder is left to Tern.

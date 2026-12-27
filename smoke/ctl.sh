@@ -104,7 +104,8 @@ kata_daemon_restart() { HOME="$tmp/daemon-home" kata daemon restart; }
 # wait_for [-t seconds] [-i interval] <command...>: polls (every 0.1 s unless -i gives the seconds) until the command succeeds,
 # for up to wait_limit seconds, and names the command when time runs out. Where Tern runs window plugins (plugin_time), each
 # pause passes the interval of virtual time and at least half a second: most such waits are for a plugin timer (the host half's
-# 10 s poll, a toast's 5 s), which a wait has no reason to sit out in real time. Half a second keeps ten looks at a toast.
+# 10 s poll, a toast's 5 s), which a wait has no reason to sit out in real time. Half a second keeps ten looks at a toast that
+# lasts 5 s (info, warning, error) and four at one that lasts 2 s (success).
 wait_for() {
   local limit=$wait_limit interval=0.1 now deadline virtual_ms
   while :; do
@@ -130,10 +131,11 @@ wait_for() {
 }
 # poll_sleep <seconds> [virtual ms]: a pause. Headless Tern runs plugin timers and ages toasts on its own virtual time, which
 # also follows the real time between two ctl commands: on a busy machine, where a look takes seconds, a toast was gone before
-# anything looked. So a script whose Tern runs window plugins sets plugin_time and stops Tern's timeline once its plugins are
-# loaded (load_plugins), and each pause moves the clock on by `ctl advance`: as much virtual time as real, or the milliseconds given.
-# A toast then lasts the same number of looks however slow the looks are. With the timeline stopped nothing fades or slides,
-# so a wait for something to leave lets it run first (motion_ends in smoke/plugin-window.sh).
+# anything looked. So a script whose Tern runs window plugins sets plugin_time and keeps Tern's timeline stopped (load_plugins
+# leaves it stopped, and `ctl advance` stops it too), and each pause moves the clock on by `ctl advance`: as much virtual time
+# as real, or the milliseconds given. A toast then lasts the same number of looks however slow the looks are. What stands still
+# is toasts, motion and the window half's timers; the host half's timers also follow real time, as before. With the timeline
+# stopped nothing fades or slides, so a wait for something to leave lets it run first (motion_ends in smoke/plugin-window.sh).
 poll_sleep() {
   sleep "$1"
   [[ -n ${plugin_time:-} ]] || return 0

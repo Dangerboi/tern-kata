@@ -167,6 +167,8 @@ held_rows_shown() {
 wait_for held_rows_shown || die "held rows: $(card_rows) rows, titles $(card_text .wk-title), buttons $(card_text .wk-act)"
 # Enter presses the selected run's button: move to the run with Resume, and press it with no kata Pane open: the plugin starts one,
 # the Pane runs the worker's resume and says so, and the run leaves the card.
+a_run_selected() { [[ -n $(selected_title) ]]; }
+wait_for a_run_selected
 selected_is "Held A" || { ctl key Down; wait_for selected_is "Held A"; }
 ctl key Enter
 wait_for card_closed
@@ -181,7 +183,8 @@ wait_pushed mount_reads "1 held"
 ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
-[[ $(card_rows) == 1 && $(card_titles) == 'Held B' && $(card_text .wk-act) == Abandon ]] || die "the card after the resume: $(card_rows) rows, $(card_text .wk-title), $(card_text .wk-act)"
+abandon_row_shown() { [[ $(card_rows) == 1 && $(card_titles) == 'Held B' && $(card_text .wk-act) == Abandon ]]; }
+wait_for abandon_row_shown || die "the card after the resume: $(card_rows) rows, $(card_text .wk-title), $(card_text .wk-act)"
 ctl click .wk-act.abandon
 wait_for card_closed
 ctl focus left
