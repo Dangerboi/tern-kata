@@ -88,9 +88,18 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   bin_dir=$(mktemp -d)
   "$repo/smoke/daemons.sh" own "$bin_dir"
   # The jobs are subshells that wait for a shard or script, so the signal goes to each job's own child; each of those
-  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done.
+  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. The release build
+  # has no cleanup that would end its compilers, so while it runs (no status file yet) the signal goes to everything below it,
+  # children first; once it has ended its pid may be another process's.
+  end_tree() { # end_tree <pid>
+    local child
+    for child in $(pgrep -P "$1" 2>/dev/null); do end_tree "$child"; done
+    kill -TERM "$1" 2>/dev/null || true
+  }
+  releases_pid=
   stop_jobs() {
     local job
+    [[ -z $releases_pid || -e $releases/status ]] || end_tree "$releases_pid"
     for job in $(jobs -p); do
       pkill -TERM -P "$job" 2>/dev/null || true
     done
@@ -101,18 +110,8 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   trap 'exit 143' TERM
   # -buildvcs=false keeps a build at a release tag a dev build: a stamped one opens its release notes over the Pane at its first start.
   (cd "$repo" && go build -buildvcs=false -o "$bin_dir/tern-kata" ./cmd/tern-kata)
-  # Steps 81 and 82 and supervision.sh serve a release built at the current version, and the last two update from a build older than
-  # any release. One build of each serves all three, made beside the jobs (six cross-builds: a minute after a Go change) and at the
-  # lowest priority, so it takes no processor from the servers starting up: release_dist and old_release (smoke/ctl.sh) wait for
-  # the status file.
   releases="$bin_dir/releases"
   mkdir "$releases"
-  (
-    status=0
-    renice -n 19 -p "$BASHPID" >/dev/null 2>&1 || true
-    { build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"; } || status=$?
-    echo "$status" >"$releases/status.new" && mv "$releases/status.new" "$releases/status"
-  ) &
   slow=(62-job-card.sh 81-install-from-release.sh 82-update-from-release.sh)
   # The rest is cut at steps that start from the freshly launched Pane (each shard has its own seeded Project), so the
   # four groups run side by side: steps 01-21, 22-31, 32-57 and 58 on.
@@ -153,6 +152,20 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   for extra in "${extra_scripts[@]}"; do
     timed "$extra" "$repo/smoke/$extra" "$SMOKE_BIN" & jobs+=($!)
   done
+  # Steps 81 and 82 and supervision.sh serve a release built at the current version, and the last two update from a build older than
+  # any release. One build of each serves all three, made beside the jobs (six cross-builds: a minute after a Go change):
+  # release_dist and old_release (smoke/ctl.sh) wait for the status file. The build starts once every shard has its Pane up
+  # (each leaves a shard-up file; a shard that failed before that holds the build back a minute at most) and runs at the lowest
+  # priority, so it takes no processor from a dozen servers starting at once, where the bounds the scripts prove are tightest.
+  shards_up() { local up=("$releases"/shard-up.*); [[ -e ${up[0]} ]] && (( ${#up[@]} >= $1 )); }
+  (
+    status=0
+    wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" || true
+    renice -n 19 -p "$BASHPID" >/dev/null 2>&1 || true
+    { build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"; } || status=$?
+    echo "$status" >"$releases/status.new" && mv "$releases/status.new" "$releases/status"
+  ) &
+  releases_pid=$!
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
   # A failed job (a shard of steps, or one script) reruns once as a whole, from its first step, on a fresh server, after everything
@@ -437,6 +450,8 @@ stop_live_daemon() {
   wait_for kata_daemon_gone
 }
 
+# The full run starts its release build once its shards have come this far.
+[[ -z ${SMOKE_RELEASES:-} ]] || : >"$SMOKE_RELEASES/shard-up.$$"
 for step in "${steps[@]}"; do
   current=$(basename "$step")
   echo "$current" >"$tmp/smoke-running"

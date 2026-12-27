@@ -12,7 +12,7 @@ ctl ready
 ctl close
 expect_panes 1
 # The Kata sidebar (a window mount in Tern's sidebar, drawn by ui-sidebar.luau from the host half's snapshot of each pane folder's
-# Binding and ready Issues): it shows only with side tabs, lists the ready Issues of the focused folder's Project, follows the
+# Binding and ready Issues): with side tabs it lists the ready Issues of the focused folder's Project, follows the
 # focus to another folder, opens quick-create from its plus, opens an Issue in the Pane on a click, and drops an Issue that
 # was closed within a host poll. Every toggle and setting it changes is put back before the section ends.
 sidebar_mount="#sidebar .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar']"
@@ -26,7 +26,6 @@ printf 'palette "Toggle Kata sidebar"\nkey Enter\n' >"$tmp/toggle-sidebar.ctl"
 mkdir -p "$tmp/free"
 sb_gone || die "the Kata sidebar showed before it was turned on"
 sb_panes=$(ctl state | jq '.tabs[0].panes')
-# It shows only with side tabs.
 ctl tabs vertical
 kata --workspace "$tmp/workspace" create 'Plugin third Issue' --body 'Plugin third body' --json >"$tmp/third.json"
 third=$(jq -r '.issue.short_id' "$tmp/third.json")
@@ -264,8 +263,7 @@ ctl key q
 expect_panes "$qc_panes"
 sb_at "$tmp/workspace"
 # The Body starts from the selected text: a terminal's cells as a fenced block, a surface's text as a quote, sent as it is by
-# Create. Only the focused pane's selection counts, and the palette's Enter keeps the selection (a mouse press on its row clears
-# a surface's).
+# Create. The palette's Enter keeps the selection (a mouse press on its row clears a surface's).
 qc_fence=$'```\nqcselword\n```'
 selected_word
 ctl --file "$tmp/qc-open.ctl"

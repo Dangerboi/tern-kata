@@ -206,7 +206,7 @@ copy_plugin() {
 # status once both are built): run_releases waits for that build and fails when it failed, or returns 1 when the run has none.
 run_releases() {
   [[ -n ${SMOKE_RELEASES:-} ]] || return 1
-  wait_for -t 600 test -s "$SMOKE_RELEASES/status"
+  wait_for -t 600 test -s "$SMOKE_RELEASES/status" || die "this run's release build did not finish within 600 s"
   [[ $(<"$SMOKE_RELEASES/status") == 0 ]] || die "this run's release build failed (see its output above)"
 }
 # release_dist <var> <dir>: sets the variable to the release folder to serve: the run's when it has one, else one built

@@ -16,7 +16,6 @@ worker_mount="#widgetbar .plugin-mount[data-plugin='tern-kata'][data-ui='worker'
 mount_count() { ctl tree "$worker_mount" | jq '.count'; }
 mount_text() { ctl tree "$worker_mount .wk-text" | jq -r '.nodes[0].text // ""'; }
 mount_reads() { [[ $(mount_text) == "$1" ]]; }
-mount_shown() { [[ $(mount_count) == 1 ]]; }
 mount_gone() { [[ $(mount_count) == 0 ]]; }
 card_rows() { ctl tree "$worker_mount .wk-run" | jq '.count'; }
 card_open() { [[ $(ctl tree "$worker_mount .wk-card" | jq '.count') == 1 ]]; }
@@ -60,10 +59,10 @@ wait_for card_open
 ctl key Escape
 wait_for card_closed
 # Held runs as the worker's status would list them: the host half asks for it at its next poll (every 10 s) and pushes what it made of
-# it, so the card has a row for each, with its title and verb, and the
+# it, so the card has a row for each, with the Issue ref chip, the title, the job and age, and the whole reason in words, and the
 # widget reads held in the warning tone. The push reaches the window through the contexts of the host's last events, and a host half
 # that loaded again since (seen once: a second `worker supervised` answer naming this run's worker) keeps none until the next event,
-# so the wait sends a folder change at each try, as the reload steps below do.
+# so the wait sends a folder change, and another every 4 s, as the reload steps below do.
 held_at=$(date -u -d "@$(( $(date +%s) - 7300 ))" +%Y-%m-%dT%H:%M:%SZ)
 jq -n --arg at "$held_at" '{Executor: "plugin-smoke", PID: 4242, Projects: [{Name: "smoke", Capacity: 3, InUse: 1, Spent: [{UID: "01H5MK0000000000000000J001", Name: "review", Windows: [
   {Condition: "spend_per_day", Per: "day", Limit: 2.5, Spent: 1.2, Unreported: 0},
@@ -82,10 +81,16 @@ ctl a11y focus .wk
 ctl a11y click .wk
 wait_for card_open
 [[ $(card_rows) == 3 ]] || die "held rows: $(card_rows)"
+[[ $(card_text .wk-chip) == 'smoke#a1b2|smoke#c3d4|smoke#e5f6' ]] || die "chips: $(card_text .wk-chip)"
 [[ $(card_text .wk-title) == 'Review open pull requests|Triage incoming reports|Send the weekly digest' ]] || die "titles: $(card_text .wk-title)"
+[[ $(card_text .wk-byt) == 'review · 2h|triage · 2h|digest · 2h' ]] || die "bylines: $(card_text .wk-byt)"
+[[ $(card_text .wk-why) == 'Quota reached: out of tokens for this billing period; resume it once the quota resets at midnight, or switch the job to another agent|Interrupted|Launch not confirmed' ]] || die "reasons: $(card_text .wk-why)"
 [[ $(card_text .wk-more) == 'and 1 more job with a spend limit' ]] || die "more: $(card_text .wk-more)"
-# A job with a spend limit has a meter for each window under its name, the reached one full and in the warning tone. The
+[[ $(card_text .wk-foot-activity) == '1 running · 1 of 3 slots' ]] || die "footer: $(card_text .wk-foot-activity)"
+# A job with a spend limit has a meter for each window under its name, the reached one full, in words and in the warning tone. The
 # card holds the first 12 jobs and counts the thirteenth.
+[[ $(card_text .wk-job-name) == 'review|limited 0|'*'|limited 10' ]] || die "spend jobs: $(card_text .wk-job-name)"
+[[ $(card_text .wk-spent) == '$1.20 of $2.50 today|$10.50 of $10.00 this week · limit reached · partial: 2 runs reported no cost and count as $0|$0.00 of $1.00 today|'* ]] || die "spend lines: $(card_text .wk-spent)"
 [[ $(ctl tree "$worker_mount .wk-meter" | jq '.count') == 13 && $(ctl tree "$worker_mount .wk-window[data-tone='warning'] .wk-meter[data-fill='20']" | jq '.count') == 1 ]] || die "the spend meters are not as the limits say"
 # A run the worker would resume has Resume, one it would only abandon has Abandon (outlined in the error colour), and one it would take
 # neither verb for has no button; Open Jobs page is the card's own.
@@ -222,9 +227,9 @@ wait_for shell_free
 ctl --file "$tmp/toggle-worker.ctl"
 expect_toast "The worker widget is off."
 wait_for mount_gone
-# The host-drawn worker widget this plugin once offered is gone from the bar's widgets setting, and the mount is turned on in its place,
-# once: the setting holds the old id (and the dead waiting one, which stays), the window's record of having looked is cleared, and the
-# plugin is loaded again.
+# The host-drawn worker widget this plugin once offered is gone from the bar's widgets setting, and the mount is turned on in its
+# place: the setting holds the old id (and the dead waiting one, which stays), the window's record of having looked is cleared, and
+# the plugin is loaded again.
 ctl widgets set clock tern-kata/worker tern-kata/waiting
 wait_for kv_lacks '"mounts.worker": true' # the toggle's own write, which would undo this edit of the file
 jq 'del(.["mounts.worker.migrated"])' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" >"$tmp/kv.json"
@@ -334,4 +339,4 @@ expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
 ctl remote disconnect loop
 settle "$tmp/remote-gone.json" '(.tabs | length) == 1 and .tabs[0].active'
 check_run_log
-printf '%s passed: %s\n' "$part" "the worker widget card settling held runs and opening the Jobs Page through the kata Pane (keyboard included), the old widget id leaving the bar once, a remote host's Pane not drawing another host's state, links on a remote host's Pane, and F9 opening a tab on a remote host by the palette toggle"
+printf '%s passed: %s\n' "$part" "the worker widget card settling held runs and opening the Jobs Page through the kata Pane (keyboard included), the old widget id leaving the bar, a remote host's Pane not drawing another host's state, links on a remote host's Pane, and F9 opening a tab on a remote host by the palette toggle"

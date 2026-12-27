@@ -72,6 +72,13 @@ expect_tree "$pc_dialog" '.ok and .count == 1'
 pc_confirm "$pc_pid"
 kata --workspace "$tmp/workspace" delete "$pc_live" --force --confirm "DELETE smoke#$(jq -r '.issue.short_id' "$tmp/pc-live.json")" --json >/dev/null
 
+# tern-kata waiting on an unreachable daemon is asked about too, and ends as fast.
+pc_start "KATA_SERVER=http://127.0.0.1:1"
+expect_tree "[data-id='main.error']" '.ok and .count == 1'
+ctl key "$pc_chord" >/dev/null
+expect_tree "$pc_dialog" '.ok and .count == 1'
+pc_confirm "$pc_pid"
+
 # With confirm_quit off at the Pane's start Tern closes the Pane without asking and no tern-kata is left.
 printf '[tui]\nconfirm_quit = false\n' >"$KATA_HOME/config.toml"
 pc_start ""

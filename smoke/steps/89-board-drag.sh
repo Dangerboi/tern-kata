@@ -65,3 +65,4 @@ expect_tree "[data-id='layer.close']" '.ok and .count == 1'
 expect_tree "$bdr_menu_open" '.ok and .count == 0'
 ctl key Escape
 expect_tree "[data-id='layer.close']" '.ok and .count == 0'
+ctl key 1

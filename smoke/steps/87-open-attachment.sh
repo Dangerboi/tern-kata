@@ -1,7 +1,6 @@
 # A click on an image Attachment shows it in Tern: `tern open --preview` runs from the Pane, so the tab gets a preview file block on
 # the downloaded copy in tern-kata's cache and the focus stays in the Pane. A second Attachment replaces the preview. This step
-# gives the smoke daemon a Docbank of its own (a vault in run.sh's DOCBANK_HOME, in $tmp) and runs last, because the earlier steps
-# expect no Docbank.
+# gives the smoke daemon a Docbank of its own (a vault in run.sh's DOCBANK_HOME, in $tmp) and takes it away again when it ends.
 oa_dir="$tmp/workspace"
 quit_app
 kata --workspace "$oa_dir" docbank setup --yes >/dev/null

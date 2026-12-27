@@ -47,16 +47,16 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
   expect_panes 1
 }
 # The fallback: a tern-kata with TSP off hands its Pane to `kata tui`, titling it "kata tui" first. kata failing later is kata's
-# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs until released, a second after it started:
-# time for the window to hear the title event before kata fails (a bound: the event comes with Tern's next frame, which
-# that second draws).
+# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs until released, which is once the window
+# shows the Pane under that title, so it has heard the title event before kata fails.
 printf '#!/bin/sh\ntouch %q\nwhile [ ! -e %q ]; do sleep 0.05; done\nexit 1\n' "$tmp/fallback-started" "$tmp/fallback-release" >"$tmp/pane-bin/kata"
 chmod +x "$tmp/pane-bin/kata"
 printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 wait_for no_kata_toast
 ctl plugins run plugin.tern-kata.open
 wait_for test -e "$tmp/fallback-started"
-pass_time 1
+fallback_titled() { ctl state | grep -q 'kata tui'; }
+wait_for fallback_titled
 touch "$tmp/fallback-release"
 fallback_closed() { (( $(ctl state | jq '[.tabs[].panes] | add') == 1 )); }
 wait_for fallback_closed
@@ -169,19 +169,19 @@ reload_during_step() {
   asks=$(plugin_dir_asks)
   ctl plugins fixtures
   wait_for asked_since "$asks"
-  # The stand-in has not answered yet, so only the reloaded VM can see the step end.
+  # The stand-in has not answered yet, so only the reloaded VM can see the step end. The caller looks for its toast first, which
+  # leaves after a few seconds, and then for the pending key to be gone.
   : >"$tmp/step-release"
-  wait_for kv_lacks 'update.pending'
 }
 wait_for no_toast_up
 reload_during_step 'echo "exit 0"'
 expect_toast 'Updated the tern-kata plugin to v9.9.9.'
-! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending left behind after a reloaded success"
+wait_for kv_lacks 'update.pending' || die "update.pending left behind after a reloaded success"
 wait_for second_tab_has_one_pane
 reload_during_step 'echo "curl: smoke stand-in refuses after a reload" >&2; exit 1'
 expect_toast 'curl: smoke stand-in refuses after a reload'
 expect_toast 'Cannot update the tern-kata plugin'
-! grep -q 'update.pending' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "update.pending left behind after a reloaded failure"
+wait_for kv_lacks 'update.pending' || die "update.pending left behind after a reloaded failure"
 wait_for second_tab_has_one_pane
 # The original refusing stand-in again, for the checks below.
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/plugin-step.log" >"$tmp/bin/curl"

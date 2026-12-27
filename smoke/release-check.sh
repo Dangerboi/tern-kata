@@ -3,7 +3,6 @@
 # locally served version.txt: one toast at window start, none after a restart, none with TERN_KATA_NO_UPDATE_CHECK, and a
 # linked plugin never checks (the toggle command says so). A plugin reload, which runs the plugin again without a window
 # start, checks again and reports a finished plugin update. Own temp state and headless Tern; no kata daemon is needed.
-# When and how often a release is toasted is decided in releases.luau, whose rules test/releases_test.luau holds.
 # Usage: smoke/release-check.sh
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -120,6 +119,7 @@ clear_kv() { find "$TERN_CONFIG_DIR" -name kv.json -delete; }
 kv_file() { kv=$(find "$TERN_CONFIG_DIR" -name kv.json | head -n1); [[ -n $kv ]]; }
 # kv_has <key> <true|false>: the stored state has (or has not) the key; a read that catches the file mid-write tries again.
 kv_has() { [[ $(jq --arg key "$1" 'has($key)' "$kv" 2>/dev/null) == "$2" ]]; }
+kv_toasted_once() { jq -e '(.["release_check.toasted"] | type == "string") and .["release_check.toasted_times"] == 1' "$kv" >/dev/null 2>&1; }
 
 
 # Installed (the plugin dir the plugin is told holds it), newer release: one toast at window start.
@@ -179,5 +179,33 @@ expect_no_toast "$out_toast"
 printf 'palette "Toggle update checks"\nkey Enter\n' >"$tmp/palette.ctl"
 ctl --file "$tmp/palette.ctl"
 expect_toast 'A linked plugin never checks'
+stop_tern
+
+# A release toasts at two checks an hour apart, since Tern drops an info toast that arrives under an error toast, and never
+# at a third. The checks an hour later are made by moving the stored last check back while Tern is stopped.
+plugin_dir="$installed_dir"
+clear_kv
+fetches_now=$(fetches)
+start_tern
+expect_toast "$out_toast"
+# The toasted version stays a bare string, which plugins from before the second toast read; the count has its own key.
+wait_for kv_file
+wait_for kv_toasted_once
+stop_tern
+an_hour_ago() {
+  local kv
+  kv=$(find "$TERN_CONFIG_DIR" -name kv.json)
+  jq --argjson at "$(($(date +%s) - 3700))" '.["release_check.last"] = $at' "$kv" >"$kv.new" && mv "$kv.new" "$kv"
+}
+an_hour_ago
+start_tern
+expect_toast "$out_toast"
+[[ $(fetches) -eq $((fetches_now + 2)) ]]
+stop_tern
+an_hour_ago
+start_tern
+fetched_third() { [[ $(fetches) -eq $((fetches_now + 3)) ]]; }
+wait_for fetched_third
+expect_no_toast "$out_toast"
 stop_tern
 printf '\nRelease check smoke passed\n'

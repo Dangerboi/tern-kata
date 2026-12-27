@@ -69,6 +69,22 @@ ctl click "[data-id\$='.$parent_uid']"
 expect_tree "[data-id\$='.${parent_children[-1]}']" '.ok and .count == 1'
 parent_expect_drawn
 
+# The top bar stays put with the tall detail focused, at the window's height and a short one:
+# only the detail's scroller scrolls, never the Pane.
+parent_bar() { ctl tree "[data-id='main.topbar']" | jq -c '.nodes[0].rect'; }
+ctl key enter
+for parent_pane_height in "$parent_height" 420; do
+  ctl resize 1200 "$parent_pane_height"
+  expect_tree "[data-id='main.topbar']" '.ok and .count == 1'
+  parent_bar_before=$(parent_bar)
+  for _ in $(seq 8); do ctl key tab; done
+  for _ in $(seq 45); do ctl key j; done
+  sleep 0.5 # proves a bound: the bar must not have moved within 0.5 s of the keys, so waiting longer would weaken it
+  [[ $(parent_bar) == "$parent_bar_before" ]] || { printf 'Top bar moved with the detail focused at height %s: %s -> %s\n' "$parent_pane_height" "$parent_bar_before" "$(parent_bar)" >&2; return 1; }
+done
+ctl resize 1200 "$parent_height"
+ctl key esc
+
 # The plugin met no surface error but a rejected reveal of the tab names (the Pane drops that one,
 # view.ExpectedUnknownID), and the Pane is still its Pane.
 expect_tree "[data-id^='main.']" '.ok and .count > 0'

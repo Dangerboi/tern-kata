@@ -11,7 +11,7 @@ expect_tree "[data-id='main.columns.collections']" '.ok and .count == 0'
 expect_tree "[data-id='main.columns.detail']" '.ok and .count == 1'
 expect_tree "[data-id='layer.collections']" '.ok and .count == 0'
 
-# enter switches to the filtered Collection; reopening shows it as current while the bound Project stays first.
+# enter switches to the filtered Collection.
 picker_projects_entry="[data-id='layer.collections.list.projects']"
 ctl click "[data-id='main.topbar.right.menu']"
 for letter in a l p h a; do ctl key "$letter"; done

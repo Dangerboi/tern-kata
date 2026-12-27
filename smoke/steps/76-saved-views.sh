@@ -42,7 +42,7 @@ ctl key c
 expect_tree "[data-id='main.filters.icon']" '.ok and .count == 0'
 grep -q 'name = "openbugs"' "$sv_file"
 
-# Delete asks first; n or the Keep button keeps the view, y removes it.
+# Delete asks first, and y removes the view.
 ctl click "[data-id='main.topbar.right.menu']"
 for letter in o p e n b u g s; do ctl key "$letter"; done
 ctl key Ctrl+d

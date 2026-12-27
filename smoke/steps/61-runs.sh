@@ -31,6 +31,7 @@ ctl key escape
 # The since-you-last-looked mode: never marked, so every ended run is new and sits above the Now line, newest first.
 ctl key n
 expect_tree "[data-id='main.columns.list.runs.now']" '.ok and .count == 1'
+expect_tree "[data-id='main.columns.list.runs.$rn_run'], [data-id='main.columns.list.runs.now']" '.ok and .count == 2 and ([.nodes[] | select(.text == "Now")][0].rect[1]) > ([.nodes[] | select(.text != "Now")][0].rect[1])'
 # s marks them seen: the mark is the newest end among the loaded runs.
 ctl key s
 expect_tree "[data-id='main.columns.list.runs.nothing-new']" '.ok and .count == 1 and (.nodes[0].text | contains("Nothing new since"))'
