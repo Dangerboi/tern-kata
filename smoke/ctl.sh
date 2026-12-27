@@ -273,5 +273,8 @@ ctl_waiting() {
       printf '%s\n' "$out"
       return 1
     fi
+    # In a plugin part Tern's timeline stands still (poll_sleep), and these commands pass none of it: what a try waits for
+    # may need a timer of the window half, so the clock moves on before the next try.
+    [[ -z ${plugin_time:-} ]] || tern ctl --control "$tmp/control.sock" advance 1000 >/dev/null 2>&1 || true
   done
 }

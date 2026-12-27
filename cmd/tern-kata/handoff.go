@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/data/ompext"
@@ -132,8 +133,15 @@ func envValue(environ []string, name string, caseInsensitive bool) string {
 	return value
 }
 
+// paneHelloWait is how long the Pane waits for Tern's answer to its hello. A Tern that is busy when the Pane starts, or when it
+// comes back from an editor, can take longer than the SDK's one second, and the Pane then took it for a terminal without TSP.
+// Another terminal does not sit the wait out: outside tmux the SDK asks for the device attributes with the hello, and a
+// terminal that answers those first is refused at once. What waits this long before `kata tui` opens is a terminal that
+// answers neither, and a tmux session that still carries Tern's mark (@tern-tsp) with no Tern drawing it.
+const paneHelloWait = 5 * time.Second
+
 func editorOptions() tern.Options {
-	opts := tern.Options{App: "tern-kata", Version: buildVersion(), Features: []string{tern.FeatureEdit, tern.FeatureUndo}}
+	opts := tern.Options{App: "tern-kata", Version: buildVersion(), Features: []string{tern.FeatureEdit, tern.FeatureUndo}, Timeout: paneHelloWait}
 	paneInput(&opts)
 	return opts
 }

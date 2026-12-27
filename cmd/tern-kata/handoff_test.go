@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/model"
@@ -404,5 +407,45 @@ func TestEditInTerminalHoldsPaneGateUntilThePaneHasReconnected(t *testing.T) {
 				t.Errorf("gate still held %d after editInTerminal returned", got)
 			}
 		})
+	}
+}
+
+// A Tern that is busy when the Pane starts answers the hello late. The stand-in terminal answers after the SDK's default wait
+// has passed, which used to make the Pane take Tern for a terminal without TSP and open kata tui.
+func TestThePaneConnectsToATernThatAnswersTheHelloLate(t *testing.T) {
+	// The SDK reads these before it says hello: the terminal the test runs in must not decide the result.
+	for _, name := range []string{"TERN_TSP", "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP_RECORD"} {
+		t.Setenv(name, "")
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		var seen []byte
+		chunk := make([]byte, 4096)
+		for !bytes.Contains(seen, []byte("\x1b_tsp;")) {
+			n, err := outR.Read(chunk)
+			if err != nil {
+				return
+			}
+			seen = append(seen, chunk[:n]...)
+		}
+		go func() { _, _ = io.Copy(io.Discard, outR) }()
+		time.Sleep(tern.DefaultTimeout + 200*time.Millisecond)
+		_, _ = io.WriteString(inW, "\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":2,\"cols\":160}\x1b\\\x1b[?62c")
+	}()
+	opts := editorOptions()
+	// On a terminal editorOptions wires the real one in; the stand-in replaces all of it.
+	opts.In, opts.Out, opts.CancelRead = inR, outW, inR.Close
+	opts.MakeRaw = func() (func() error, error) { return func() error { return nil }, nil }
+	session, err := tern.Connect(context.Background(), opts)
+	t.Cleanup(func() {
+		if session != nil {
+			_ = session.Close()
+		}
+		_ = inW.Close()
+		_ = outR.Close()
+	})
+	if err != nil {
+		t.Fatalf("a hello answered after %s: %v, want a session", tern.DefaultTimeout+200*time.Millisecond, err)
 	}
 }
