@@ -224,8 +224,8 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 	rows := m.AgentCardRows()
 	cursor := m.AgentCardCursor()
 	remote, onRemote := m.AgentCardSelectedRemote()
-	if m.AgentCardUnavailable(binding.Action) == noAgentReason {
-		// An agent just started is not listed until its start has answered, so the key is answered and the card stays for the next one.
+	if needsAgent(binding.Action) && len(rows)+len(m.AgentCardRemoteRows()) == 0 {
+		// An agent just started may not be listed yet, so the key is answered and the card stays for the next one.
 		m = m.fail(m.agentCardNotice(binding.Action, noAgentReason))
 		return m, nil
 	}
@@ -258,6 +258,15 @@ func updateAgentCardKey(m Model, msg KeyMsg) (Model, []Cmd) {
 		moveCursor(&m.AgentCard.Cursor, len(rows)+len(m.AgentCardRemoteRows()), binding.Action)
 	}
 	return m, nil
+}
+
+// needsAgent says action acts on the agent selected on the card.
+func needsAgent(action Action) bool {
+	switch action {
+	case AgentCardGo, AgentCardBackground, AgentCardMessage, AgentCardQuickReply, AgentCardInterrupt, AgentCardStop, AgentCardForget:
+		return true
+	}
+	return false
 }
 
 // updateLocalAgentKey runs action on the selected agent, which is one of this host's.
@@ -330,19 +339,16 @@ func agentCardSelected(m Model, msg AgentCardSelected) Model {
 }
 
 // AgentCardUnavailable is why action cannot run on the Agent card now, or "" when it can. The card's handlers refuse with this
-// reason as a Notice, and the card's buttons are drawn disabled with it; with no agent listed the card stays
-// open.
+// reason as a Notice, and the card's buttons are drawn disabled with it. A key that needs an
+// agent says noAgentReason on a card that lists none, also on a read-only connection, and the card stays open.
 func (m Model) AgentCardUnavailable(action Action) string {
 	if m.Refuses(action) {
 		return ReadOnlyRefusal
 	}
 	local, isLocal := m.AgentCardSelectedLocal()
 	remote, isRemote := m.AgentCardSelectedRemote()
-	switch action {
-	case AgentCardGo, AgentCardBackground, AgentCardMessage, AgentCardQuickReply, AgentCardInterrupt, AgentCardStop, AgentCardForget:
-		if !isLocal && !isRemote {
-			return noAgentReason
-		}
+	if needsAgent(action) && !isLocal && !isRemote {
+		return noAgentReason
 	}
 	if isAgentStart(action) {
 		return StartRefusal(m.issueByUID(m.AgentCard.IssueUID), action)
