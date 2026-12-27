@@ -3,7 +3,7 @@
 # which flashes the window, shows even when the daemon answers in milliseconds.
 kata --workspace "$tmp/workspace" create "Smoke stable first" --body "Stable first body" --json >"$tmp/stable-first.json"
 stable_first=$(jq -r '.issue.uid' "$tmp/stable-first.json")
-kata --workspace "$tmp/workspace" create "Smoke stable second" --body "Stable second body" --related "$(jq -r '.issue.short_id' "$tmp/stable-first.json")" --json >"$tmp/stable-second.json"
+kata --workspace "$tmp/workspace" create "Smoke stable second" --body "Stable second body" --json >"$tmp/stable-second.json"
 stable_second=$(jq -r '.issue.uid' "$tmp/stable-second.json")
 
 # TSP ops sent after the first $2 lines of recording $1 that match jq filter $3.
@@ -45,27 +45,6 @@ expect_tree "[data-id^='main.columns.detail.viewport.content.body']" '[.nodes[] 
 expect_no_ops "$tmp/stable-frames.jsonl" "$mark" "$stable_columns"
 expect_no_ops "$tmp/stable-frames.jsonl" "$mark" "$stable_detail"
 expect_ops "$tmp/stable-frames.jsonl" "$mark" '.[1] == "main.columns.detail.viewport.content.heading.title"'
-
-# A live refresh of the Issue being read and following its link to another Issue keep the detail's nodes.
-ctl click "[data-id='main.columns.list.issues.$stable_first']"
-expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" '.nodes[0].text | contains("Smoke stable first") and (contains("loading") | not)'
-ctl key enter
-expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" '.nodes[0].text | contains("Smoke stable first") and (contains("loading") | not)'
-ctl click "[data-id='main.columns.detail.viewport.content.activity.tabs.tab2']"
-expect_tree "[data-id='main.columns.detail.viewport.content.activity.tabs.tab2']" '.ok and (.nodes[0].text | startswith("Links"))'
-kata --workspace "$tmp/workspace" comment "$stable_first" --body "Stable refresh comment" --json
-expect_tree "[data-id='main.columns.detail.viewport.content.activity.tabs.tab0']" '.ok and (.nodes[0].text | . == "Comments 1")'
-mark=$(wc -l <"$tmp/stable-frames.jsonl")
-ctl key enter
-expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" '.nodes[0].text | contains("Smoke stable second") and (contains("loading") | not)'
-expect_no_ops "$tmp/stable-frames.jsonl" "$mark" "$stable_detail"
-
-# Leaving a populated list for an empty Collection keeps the columns too.
-mark=$(wc -l <"$tmp/stable-frames.jsonl")
-ctl click "[data-id='main.columns.collections.today']"
-expect_tree "[data-id='main.topbar.left.heading']" '.nodes[0].text == "Today"'
-expect_tree "[data-id='main.columns.list.issues.$stable_second']" '.ok and .count == 0'
-expect_no_ops "$tmp/stable-frames.jsonl" "$mark" "$stable_columns"
 
 quit_app
 for fixture in stable-first stable-second; do

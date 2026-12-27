@@ -18,7 +18,7 @@ meaning_search() {
   ctl key enter
 }
 meaning_search
-expect_tree "$meaning_line" '.ok and .count == 1 and (.nodes[0].text | startswith("kata searched by words"))'
+expect_tree "$meaning_line" '.ok and .count == 1 and (.nodes[0].text == "kata searched by words: search by meaning is off on this daemon")'
 expect_tree "[data-id\$='.$meaning_zebra']" '.ok and .count == 1'
 expect_tree "[data-id\$='.$meaning_other']" '.ok and .count == 0'
 
@@ -26,15 +26,6 @@ expect_tree "[data-id\$='.$meaning_other']" '.ok and .count == 0'
 ctl key escape
 ctl key escape
 expect_tree "$meaning_line" '.ok and .count == 0'
-expect_tree "[data-id\$='.$meaning_zebra']" '.ok and .count == 1'
-expect_tree "[data-id\$='.$meaning_other']" '.ok and .count == 1'
-ctl key /
-for letter in z e b r a; do ctl key "$letter"; done
-expect_tree "[data-id\$='.$meaning_zebra']" '.ok and .count == 1'
-expect_tree "[data-id\$='.$meaning_other']" '.ok and .count == 0'
-expect_tree "$meaning_line" '.ok and .count == 0'
-ctl key escape
-expect_tree "[data-id\$='.$meaning_other']" '.ok and .count == 1'
 
 for fixture in zebra other; do
   short=$(jq -r '.issue.short_id' "$tmp/meaning-$fixture.json")

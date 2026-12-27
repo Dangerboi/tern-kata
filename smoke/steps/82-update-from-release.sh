@@ -8,7 +8,7 @@ release_dist up_dist "$tmp/update-dist"
 serve_dir "$up_dist" "$tmp/update-server.log"
 
 up_bin="$tmp/update-bin/tern-kata"
-build_old_release "$up_bin"
+old_release "$up_bin"
 [[ $("$up_bin" --version) == *"v0.0.1"* ]]
 
 # This machine's plugin copy, installed older, comes along. The daemon socket points at nobody, so no running window reloads,

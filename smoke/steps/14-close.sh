@@ -1,7 +1,4 @@
-# Restore the bound Project and use a dedicated parent-close guard fixture.
-ctl key q
-expect_tree ".sf-list" '.ok and .count == 0'
-ctl --file "$tmp/launch.ctl"
+# A dedicated fixture for the guard that refuses to close a parent with open children.
 kata --workspace "$tmp/workspace" create "Smoke close guard parent" --json >"$tmp/close-guard-parent.json"
 close_guard_parent=$(jq -r '.issue.uid' "$tmp/close-guard-parent.json")
 kata --workspace "$tmp/workspace" create "Smoke close guard child" --parent "$close_guard_parent" --json >"$tmp/close-guard-child.json"
@@ -43,3 +40,4 @@ for fixture in close-guard-child close-guard-parent close-target; do
   short=$(jq -r '.issue.short_id' "$tmp/$fixture.json")
   kata --workspace "$tmp/workspace" delete "$uid" --force --confirm "DELETE smoke#$short" --json
 done
+expect_tree "[data-id$='.$close_uid']" '.ok and .count == 0'

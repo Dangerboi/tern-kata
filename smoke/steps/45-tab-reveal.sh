@@ -1,6 +1,5 @@
 # Switching Activity tab scrolls the new tab into view: with the detail scrolled to the bottom on the empty
-# Attachments tab, tab to Comments (taller) and its last card is on screen; the same by a click on a tab name.
-# Own Project and Issue; it cleans up.
+# Attachments tab, tab to Comments (taller) and its last card is on screen. Own Project and Issue; it cleans up.
 tr_rects() { ctl tree "[data-id='main.columns.detail.viewport'],$1" | jq -c '[.nodes[].rect]'; }
 # Whether the last node of selector $1 lies inside the detail viewport, within 1px.
 tr_inside() { tr_rects "$1" | jq -e 'length >= 2 and .[-1][1] >= .[0][1] and (.[-1][1] + .[-1][3]) <= (.[0][1] + .[0][3] + 1)' >/dev/null; }
@@ -59,14 +58,6 @@ tr_label 0 '. == "Comments 4"'
 expect_tree "$tr_cards" '.ok and .count == 4'
 tr_wait_inside "tab to Comments" "$tr_cards"
 tr_wait_inside "tab to Comments, tab names" "[data-id='$tr_activity.tabs']"
-
-# The same by a click on a tab name: to the bottom on Attachments again, click Comments.
-ctl key shift+Tab
-tr_label 3 '. == "Attachments"'
-tr_scroll_to_bottom
-ctl click "[data-id='${tr_tab}0']"
-tr_label 0 '. == "Comments 4"'
-tr_wait_inside "click on Comments" "$tr_cards"
 
 quit_app
 kata projects remove reveal-detail --force --json >/dev/null

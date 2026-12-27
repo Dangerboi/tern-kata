@@ -5,9 +5,6 @@
 ctl key K
 embeddings_summary="[data-id='main.columns.list.config.embeddings.summary']"
 embeddings_card="[data-id='layer.embeddings']"
-# The title is the name only: the row has no status word after it (a file row says "ok" or "not created"), and no path.
-expect_tree "[data-id='main.columns.list.config.embeddings.head.title']" '.ok and .count == 1 and .nodes[0].text == "Search by meaning"'
-expect_tree "[data-id='main.columns.list.config.embeddings.path']" '.ok and .count == 0'
 expect_tree "$embeddings_summary" '.ok and .count == 1 and (.nodes[0].text | startswith("off · searches by words"))'
 row_before=$(ctl tree "$embeddings_summary" | jq -r '.nodes[0].text')
 

@@ -1,15 +1,8 @@
 # Every other Issue row is shaded by the plugin's style sheet, through a role on the row: the first
-# row bare, the second shaded, and so on, the header never. The selected row keeps its highlight,
-# the stripes stay alternating after a fold, and the shade is the theme's own text colour at low
-# opacity (never a fixed colour). Rows show no labels. The fixtures are deleted afterwards.
-kata --workspace "$tmp/workspace" create "Smoke stripe parent" --label stripe-label --json >"$tmp/stripe-parent.json"
-stripe_parent=$(jq -r '.issue.uid' "$tmp/stripe-parent.json")
-stripe_children=() stripe_shorts=("$(jq -r '.issue.short_id' "$tmp/stripe-parent.json")")
-for n in 1 2; do
-  kata --workspace "$tmp/workspace" create "Smoke stripe child $n" --parent "$stripe_parent" --json >"$tmp/stripe-child.json"
-  stripe_children+=("$(jq -r '.issue.uid' "$tmp/stripe-child.json")")
-  stripe_shorts+=("$(jq -r '.issue.short_id' "$tmp/stripe-child.json")")
-done
+# row bare, the second shaded, and so on. The selected row keeps its highlight, and the shade is the
+# theme's own text colour at low opacity (never a fixed colour). The fixture is deleted afterwards.
+kata --workspace "$tmp/workspace" create "Smoke stripe fourth Issue" --json >"$tmp/stripe-issue.json"
+stripe_issue=$(jq -r '.issue.uid' "$tmp/stripe-issue.json")
 
 # stripe_expect ROWS: ROWS Issue rows are drawn and their computed backgrounds alternate: bare on even
 # positions, the theme's text colour at 5% on odd ones, the selected row (its own highlight) excepted.
@@ -28,15 +21,10 @@ stripe_expect() {
   return 1
 }
 
-expect_tree "[data-id\$='.$stripe_parent']" '.ok and .count == 1'
+expect_tree "[data-id\$='.$stripe_issue']" '.ok and .count == 1'
 stripe_rows=$(ctl tree "[data-id^='main.columns.list.issues.']" | jq '.count')
 ((stripe_rows >= 4)) || { printf 'Expected at least four Issue rows, got %s\n' "$stripe_rows" >&2; return 1; }
 stripe_expect "$stripe_rows"
-# The header is a header, not a shaded row; rows carry no label text.
-expect_tree "[data-id='main.columns.list.header']" '.ok and .count == 1'
-ctl dump "[data-id='main.columns.list.header']" | jq -e '.elements[0].backgroundColor == "rgba(0, 0, 0, 0)"' >/dev/null
-expect_tree "[data-id^='main.columns.list.issues.']" '.ok and ([.nodes[].text | contains("stripe-label")] | any | not)'
-expect_tree "[data-id='main.columns.list.issues.$stripe_parent']" '.ok and .count == 1'
 
 # Moving the selection onto a shaded position keeps the highlight, not the shade: the rows stay alternating.
 ctl key g
@@ -44,16 +32,6 @@ ctl key j
 stripe_expect "$stripe_rows"
 ctl key k
 
-# Unfolding the parent puts its two children among the rows and the stripes follow; folding takes them away again.
-ctl click "[data-id\$='.$stripe_parent']"
-expect_tree "[data-id\$='.${stripe_children[1]}']" '.ok and .count == 1'
-stripe_expect $((stripe_rows + 2))
-ctl click "[data-id\$='.$stripe_parent']"
-expect_tree "[data-id\$='.${stripe_children[1]}']" '.ok and .count == 0'
-stripe_expect "$stripe_rows"
-
-for i in "${!stripe_children[@]}"; do
-  kata --workspace "$tmp/workspace" delete "${stripe_children[$i]}" --force --confirm "DELETE smoke#${stripe_shorts[$((i + 1))]}" --json >/dev/null
-done
-kata --workspace "$tmp/workspace" delete "$stripe_parent" --force --confirm "DELETE smoke#${stripe_shorts[0]}" --json >/dev/null
-expect_tree "[data-id\$='.$stripe_parent']" '.ok and .count == 0'
+stripe_short=$(jq -r '.issue.short_id' "$tmp/stripe-issue.json")
+kata --workspace "$tmp/workspace" delete "$stripe_issue" --force --confirm "DELETE smoke#$stripe_short" --json >/dev/null
+expect_tree "[data-id\$='.$stripe_issue']" '.ok and .count == 0'

@@ -76,8 +76,8 @@ fi
 # window each (smoke/plugin-window.sh).
 extra_scripts=(pane-links.sh sidebar-create.sh worker-card.sh install-update.sh parked-agent.sh plugin-scenarios.sh supervision.sh team-drive.sh release-check.sh)
 
-# With no argument the suite fans out. The steps wait on kata's daemon clocks (a timed claim's sweep, a job's delivery
-# window), so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
+# With no argument the suite fans out. Step 62 waits on kata's daemon clock (a job's delivery window) and steps 81 and 82 on
+# the release build, so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
 # a shard is one such run (SMOKE_SHARD set, the steps given as arguments, the binary built once in SMOKE_BIN).
 # With arguments the run is only those: step files in the order given on one server, then the extra_scripts that are named
 # (./smoke/run.sh smoke/steps/72-x.sh smoke/supervision.sh), handed the binary built once.
@@ -88,10 +88,11 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   bin_dir=$(mktemp -d)
   "$repo/smoke/daemons.sh" own "$bin_dir"
   # The jobs are subshells that wait for a shard or script, so the signal goes to each job's own child; each of those
-  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done.
+  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. Only jobs still
+  # running are signalled: a finished job's pid may be another process's by now.
   stop_jobs() {
     local job
-    for job in $(jobs -p); do
+    for job in $(jobs -pr); do
       pkill -TERM -P "$job" 2>/dev/null || true
     done
     wait 2>/dev/null || true
@@ -101,12 +102,12 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   trap 'exit 143' TERM
   # -buildvcs=false keeps a build at a release tag a dev build: a stamped one opens its release notes over the Pane at its first start.
   (cd "$repo" && go build -buildvcs=false -o "$bin_dir/tern-kata" ./cmd/tern-kata)
-  # Steps 81 and 82 and supervision.sh serve a release built at the current version; one build serves all three.
-  build_release_dist "$bin_dir/dist"
-  slow=(51-claim-expiry.sh 60-cron-made-issue.sh 62-job-card.sh 81-install-from-release.sh 82-update-from-release.sh)
+  releases="$bin_dir/releases"
+  mkdir -p "$releases/tmp"
+  slow=(62-job-card.sh 81-install-from-release.sh 82-update-from-release.sh)
   # The rest is cut at steps that start from the freshly launched Pane (each shard has its own seeded Project), so the
-  # five groups run side by side: steps 01-21, 22-31, 32-44, 45-57 and 58 on.
-  groups=("" "" "" "" "")
+  # four groups run side by side: steps 01-21, 22-31, 32-57 and 58 on.
+  groups=("" "" "" "")
   for step in "$repo"/smoke/steps/*; do
     name=$(basename "$step")
     [[ " ${slow[*]} " != *" $name "* ]] || continue
@@ -114,8 +115,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
     index=0
     (( number < 22 )) || index=1
     (( number < 32 )) || index=2
-    (( number < 45 )) || index=3
-    (( number < 58 )) || index=4
+    (( number < 58 )) || index=3
     groups[index]+="$step "
   done
   jobs=()
@@ -134,7 +134,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
     if (( status )) && [[ ! -s $log ]]; then load_now >"$log.load"; printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
     return "$status"
   }
-  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_DIST="$bin_dir/dist"
+  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_RELEASES="$releases"
   for group in "${groups[@]}"; do
     set -- $group
     first=$(basename "$1") last=$(basename "${!#}")
@@ -144,8 +144,33 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   for extra in "${extra_scripts[@]}"; do
     timed "$extra" "$repo/smoke/$extra" "$SMOKE_BIN" & jobs+=($!)
   done
+  # Steps 81 and 82 and supervision.sh serve a release built at the current version, and the last two update from a build older than
+  # any release. One build of each serves all three, made beside the jobs (six cross-builds: a minute after a Go change):
+  # release_dist and old_release (smoke/ctl.sh) wait for the status file. The build starts once every shard has its Pane up
+  # (each leaves a shard-up file; a shard that failed before that holds the build back a minute at most) and runs at a lower
+  # priority, so it is not one more load while the shards' servers start. Its temporary files stay in the run's folder.
+  shards_up() { local up=("$releases"/shard-up.*); [[ -e ${up[0]} ]] && (( ${#up[@]} >= $1 )); }
+  (
+    status=0
+    export TMPDIR="$releases/tmp"
+    wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" 2>/dev/null || echo "smoke: a shard is not up after 60 s; the release build starts without it" >&2
+    renice -n 10 -p "$BASHPID" >/dev/null 2>&1 || true
+    { build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"; } || status=$?
+    echo "$status" >"$releases/status.new" && mv "$releases/status.new" "$releases/status"
+  ) &
+  releases_pid=$!
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
+  # A release build that failed fails the run here: a rerun of the jobs that wait for it would read the same status.
+  wait "$releases_pid" 2>/dev/null || true
+  if [[ $(cat "$releases/status" 2>/dev/null) != 0 ]]; then
+    for log in "$bin_dir"/failure.*; do
+      [[ $log != *.args && $log != *.load && $log != *.running && -s $log ]] || continue
+      printf 'Smoke failed at %s\n' "$(head -n1 "$log")" >&2
+    done
+    printf 'Smoke failed at the release build (scripts/release.sh, or the build of the old release); see its output above\n' >&2
+    exit 1
+  fi
   # A failed job (a shard of steps, or one script) reruns once as a whole, from its first step, on a fresh server, after everything
   # else has ended and the load has dropped: a step that fails because an earlier step of its shard left state fails again.
   # A job that passes the second time is reported as FLAKY with the load average and this run's servers from the moment it
@@ -428,6 +453,8 @@ stop_live_daemon() {
   wait_for kata_daemon_gone
 }
 
+# The full run starts its release build once its shards have come this far.
+[[ -z ${SMOKE_RELEASES:-} ]] || : >"$SMOKE_RELEASES/shard-up.$$"
 for step in "${steps[@]}"; do
   current=$(basename "$step")
   echo "$current" >"$tmp/smoke-running"

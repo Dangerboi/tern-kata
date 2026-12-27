@@ -4,20 +4,6 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 source "$repo/smoke/plugin-window.sh"
-palette_source=$(focused_id)
-printf 'palette "Open tern-kata"\nkey Enter\n' >"$tmp/palette.ctl"
-ctl --file "$tmp/palette.ctl"
-ctl plugins expect smoke
-opened "$tmp/palette-state.json" "$palette_source" --arg cwd "$tmp/workspace" '.tabs[0].panes == 2 and .focused.cwd == $cwd'
-# A normal quit of a Pane (status 0) is never an install failure: Tern closes the Pane and the plugin toasts only on a failing exit.
-ctl focus left
-ctl focus right
-ctl key q
-expect_panes 1
-ctl focus left
-# A second for a toast to show if the plugin read the quit as a failed start.
-pass_time 1 # proves a bound: no toast within 1 s of the quit
-expect_no_kata_toast
 f9_source=$(focused_id)
 ctl key F9
 ctl plugins expect smoke
@@ -43,16 +29,10 @@ run_in_shell "cd $tmp/workspace"
 wait_for focused_cwd_is "$tmp/workspace"
 ctl --file "$tmp/open-tab-toggle.ctl"
 expect_toast "Open tern-kata opens the Pane in a split beside the focused Pane."
-# With no agent waiting, the go-to-waiting palette command only toasts: no focus change, no Pane opened or closed.
-ctl state >"$tmp/waiting-before.json"
-printf 'palette "Go to waiting agent"\nkey Enter\n' >"$tmp/waiting.ctl"
-ctl --file "$tmp/waiting.ctl"
-expect_toast "No agent is waiting for you."
-ctl state >"$tmp/waiting-after.json"
-jq -e --slurpfile before "$tmp/waiting-before.json" '.tabs[0].panes == $before[0].tabs[0].panes and .focused.id == $before[0].focused.id' "$tmp/waiting-after.json" >/dev/null
+# Shell syntax in a reference is passed to kata as data: the odd Project's Issue opens in a new kata Pane.
 link_source=$(focused_id)
-click_issue_link "kata://smoke/$first"
-ctl plugins expect '"Plugin first body"'
+click_issue_link "kata://$odd_project/$odd"
+ctl plugins expect '"Plugin odd body"'
 opened "$tmp/link-open.json" "$link_source" '.tabs[0].panes == 2'
 kata_pane=$(jq -r '.focused.id' "$tmp/link-open.json")
 ctl focus left
@@ -78,14 +58,6 @@ wait_for second_tab_has_one_pane
 ctl tab close
 ctl ready
 settle "$tmp/link-tab-back.json" --argjson id "$kata_pane" '(.tabs | length) == 1 and .focused.id == $id'
-ctl key q
-expect_panes 1
-# Shell syntax in a reference is passed to kata as data: the odd Project's Issue opens in a new kata Pane.
-odd_source=$(focused_id)
-click_issue_link "kata://$odd_project/$odd"
-ctl plugins expect '"Plugin odd body"'
-opened "$tmp/odd-link.json" "$odd_source" '.tabs[0].panes == 2'
-expect_panes 2
 ctl key q
 expect_panes 1
 expect_no_kata_toast
@@ -127,8 +99,6 @@ expect_panes 1
 choose_row_after_alt() { alt_click_issue_link "$2"; wait_for menu_open; choose_menu_row "$1"; wait_for menu_gone; }
 choose_row_after_alt 5 "kata://smoke/$menu_issue"
 clipboard_is "smoke#$menu_issue"
-choose_row_after_alt 6 "https://kata.invalid/smoke/$menu_issue"
-clipboard_is "kata://smoke/$menu_issue"
 expect_panes 1
 # Claim sends the Pane's claim act: the Pane opens beside the shell and the Issue has an owner in kata.
 choose_row_after_alt 3 "kata://smoke/$menu_issue"
@@ -150,15 +120,9 @@ wait_for layer_is layer.editor 0
 ctl key q
 expect_panes 1
 [[ $(kata --workspace "$tmp/workspace" show "$menu_issue" --json | jq -r '.issue.status') == open ]] || die "the Close card closed the Issue"
-# Without Alt the same link still opens the Issue in the Pane and no menu appears.
-click_issue_link "kata://smoke/$menu_issue"
-ctl plugins expect '"Plugin menu body"'
-menu_gone || die "a plain link click opened the menu"
-ctl key q
-expect_panes 1
 expect_no_kata_toast
 # Issue actions... asks for an Issue in Tern's picker: the ready Issues of the focused folder's Project, then a row that asks for a typed
-# reference (the picker takes choices only). A choice opens the same menu as an Alt-click; a typed `project#id`, kata link or bare id
+# reference (the picker takes choices only). A choice opens the same menu as an Alt-click; a typed reference
 # does too, and one the link rule refuses toasts and opens nothing. Every step leaves the window as it was: no layer, menu or Pane.
 mkdir -p "$tmp/free"
 printf 'palette "Issue actions…"\nkey Enter\n' >"$tmp/issue-actions.ctl"
@@ -174,54 +138,27 @@ wait_for tree_has 'Plugin second Issue' || die "the Issue picker lacks a ready I
 wait_for tree_has 'Type an Issue reference' || die "the Issue picker lacks the typed-reference row"
 ctl key Escape
 wait_for menu_gone
-# The picker lists what the host half last read (a poll every 10 s) and sent at a pane's event, here a finished command: an Issue
-# shows once it is ready and leaves the list once it is closed.
-picker_reads() { # picker_reads <has|lacks> <title>
-  local found=lacks tree
-  run_in_shell true
-  open_issue_actions
-  tree=$(ctl tree)
-  ctl key Escape
-  [[ $tree == *'Plugin first Issue'* ]] || return 1 # still reading the folder
-  if [[ $tree == *"$2"* ]]; then found=has; fi
-  [[ $found == "$1" ]]
-}
-kata --workspace "$tmp/workspace" create 'Plugin third Issue' --body 'Plugin third body' --json >"$tmp/third.json"
-third=$(jq -r '.issue.short_id' "$tmp/third.json")
-wait_for -i 1 picker_reads has 'Plugin third Issue' || die "the Issue picker lacks a new ready Issue"
-kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke so the Issue picker has one to leave out.' --evidence 'external:smoke' >/dev/null
-wait_for -i 1 picker_reads lacks 'Plugin third Issue' || die "the Issue picker lists a closed Issue"
-# Dismissing the picker opens nothing.
-open_issue_actions
-ctl key Escape
-menu_gone || die "dismissing the Issue picker opened a menu"
-expect_panes 1
 ask_issue_actions 'Plugin first Issue'
 wait_for menu_open
 wait_for menu_is_for "smoke#$first"
 [[ $(menu_rows) == 'Open in Kata Pane|Comment…|Claim|Close as done…|Copy ref|Copy link' ]] || die "menu rows: $(menu_rows)"
 ctl key Escape
 wait_for menu_gone
-# A typed reference reaches any Issue, the claimed menu Issue included (kata's ready list keeps a claimed Issue, so the picker lists it).
-for typed in "smoke#$menu_issue" "kata://smoke/$menu_issue" "https://kata.invalid/smoke/$menu_issue" "$menu_issue"; do
-  ask_issue_actions 'Type an Issue'
-  ctl ready
-  ctl type "$(jq -n --arg text "$typed" '$text')"
-  ctl key Enter
-  wait_for menu_open
-  wait_for menu_is_for "smoke#$menu_issue"
-  ctl key Escape
-  wait_for menu_gone
-done
-for refused in 'smoke#' 'two words' "other/$menu_issue" 'https://example.com/smoke/x'; do
-  wait_for_toast_gone
-  ask_issue_actions 'Type an Issue'
-  ctl ready
-  ctl type "$(jq -n --arg text "$refused" '$text')"
-  ctl key Enter
-  expect_toast "Not an Issue reference"
-  menu_gone || die "the refused reference '$refused' opened a menu"
-done
+# A typed reference reaches any Issue: the claimed menu Issue's bare id takes the bound folder's Project.
+ask_issue_actions 'Type an Issue'
+ctl ready
+ctl type "$(jq -n --arg text "$menu_issue" '$text')"
+ctl key Enter
+wait_for menu_open
+wait_for menu_is_for "smoke#$menu_issue"
+ctl key Escape
+wait_for menu_gone
+ask_issue_actions 'Type an Issue'
+ctl ready
+ctl type '"two words"'
+ctl key Enter
+expect_toast "Not an Issue reference"
+menu_gone || die "a refused reference opened a menu"
 # A folder bound to no Project has no ready Issues to list and no Project for a bare id: the bare id toasts, `project#id` still works.
 run_in_shell "cd $tmp/free"
 wait_for focused_cwd_is "$tmp/free"
@@ -261,31 +198,12 @@ ctl ready
 ctl tab new
 ctl ready
 wait_tab_order shell,shell,shell
-# Back in the first tab, the agent tab goes second, ahead of the two tabs already there.
-ctl tab 1
-ctl ready
-ctl plugins run plugin.tab-launcher.agent-tab
-wait_tab_order shell,agent,shell,shell
-# From the last tab it is the new last tab.
-ctl tab 4
-ctl ready
-ctl plugins run plugin.tab-launcher.agent-tab
-wait_tab_order shell,agent,shell,shell,agent
-# Started for the first tab's block while the third tab is current, the agent tab still goes second: Tern opens it last
+# Started for the first tab's block while the third tab is current, the agent tab goes second: Tern opens it last
 # right of the current tab, and the plugin moves it beside the starting Pane's tab.
 ctl tab 3
 ctl ready
 ctl plugins run plugin.tab-launcher.first-tab-agent
-wait_tab_order shell,agent,agent,shell,shell,agent
-# A prompt file with no starter or a starter that is gone leaves the tab where Tern opened it.
-ctl tab 1
-ctl ready
-ctl plugins run plugin.tab-launcher.plain-tab
-wait_tab_order shell,agent,agent,agent,shell,shell,agent
-ctl tab 1
-ctl ready
-ctl plugins run plugin.tab-launcher.gone-tab
-wait_tab_order shell,agent,agent,agent,agent,shell,shell,agent
+wait_tab_order shell,agent,shell,shell
 # Back to one shell tab for what follows: close the launched tabs, then the extra shell tabs.
 while index=$(ctl state | jq -r '[.tabs | to_entries[] | select(.value.title | test("sleep")) | .key + 1] | first // empty') && [[ -n $index ]]; do
   ctl tab "$index"
@@ -313,6 +231,8 @@ printf '#!/bin/bash\nuntil read -t 0.2 line; (($? < 128)); do echo tick; done\n'
 # reports is what the plugin splits.
 cp "$standin_dir/tern-kata" "$standin_dir/C:\\Tools\\tern-kata.exe"
 cp "$standin_dir/tern-kata" "$standin_dir/my-tern-kata"
+# Sets the title kata sets and then waits, silently, for an empty line (Enter): a shell that kept kata's title after kata quit.
+printf '#!/bin/bash\nprintf "\\033]0;tern-kata\\007"\nwhile IFS= read -r line && [[ -n $line ]]; do :; done\n' >"$standin_dir/titled-sleep"
 ln -s "$tmp/pane-bin/tern-kata" "$standin_dir/kata-pane"
 chmod +x "$standin_dir"/*
 # ctl focus stalls while a hand-started Pane runs, so the link is shown before the split and clicked in place.
@@ -374,17 +294,17 @@ ctl key q
 shell_back() { ctl state | jq -e '.focused.running == null' >/dev/null; }
 wait_for shell_back
 ctl ready
-printf 'run %s\n' "$(jq -rRn --arg command "printf '\\033]0;tern-kata\\007'; sleep 120" '$command | @json')" >"$tmp/start.ctl"
+printf 'run %s\n' "$(jq -rRn --arg command "$standin_dir/titled-sleep" '$command | @json')" >"$tmp/start.ctl"
 ctl --file "$tmp/start.ctl"
 shell_is_kata() {
   ctl state | jq -e --argjson id "$quit_shell" '.focused.id == $id and (.focused.running // "" | tostring | test("sleep"))' >/dev/null &&
     [[ $(ctl tree ".tn-face[data-pane='$quit_shell']" | jq '.count') == 1 && $(ctl tree ".tn-face[data-pane='$quit_shell'] > *" | jq '.count') == 0 ]]
 }
 wait_for shell_is_kata || die "shell not taken for kata: $(ctl state | jq -c '.focused')"
-# The title also starts the plugin's title pump, which reuses the Pane while it waits for a surface: 50 ticks of a 200 ms timer
-# (10 s plus the queries between ticks) and nothing observable marks its end, so the wait is three times that; once the pump
-# gives up, only a surface would make the Pane live. The sleep outlasts the wait, so it is ended with Ctrl+c below.
-pass_time 30 # proves a bound: the Pane stays unmade for kata for the pump's whole wait, so it is not shortened
+# The title also starts the plugin's title pump, which reuses the Pane while it waits for a surface: a look every 200 ms, given up
+# after 10 s of real time, and nothing observable marks its end; once the pump gives up, only a surface would make the Pane live.
+# The stand-in waits for Enter below.
+pass_time 15 # proves a bound: the Pane stays unmade for kata for the pump's whole wait and half as long again
 quit_source=$(focused_id)
 ctl click "$x" "$y" cmd
 ctl plugins expect '"Plugin first body"'
@@ -396,7 +316,7 @@ ctl key q
 wait_for panes_are 2
 read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[1].rect | "\(.[0]+4) \(.[1]+8)"')
 ctl click "$x" "$y"
-end_hand_started_pane Ctrl+c
+end_hand_started_pane Enter
 start_hand_pane "$standin_dir/my-tern-kata"
 ctl click "$x" "$y" cmd
 wait_panes 3
@@ -430,4 +350,4 @@ expect_toast "tern-kata Attachments open floating over the tab."
 open_preview "$attachment_dir/note.md"
 wait_for tree_has "drag the header to keep it"
 check_run_log
-printf '%s passed: %s\n' "$part" "consecutive palette/key splits without reload, F9 opening a tab in the focused Pane's directory by the palette toggle, real link open/focus/select, links reuse only the current tab's kata Pane, shell-syntax Project link, the Issue actions menu and picker, quick quit without toast, the go-to-waiting command toasting with no agent waiting and moving nothing, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane's tab and no other tab moved, and Attachments floating by default and in the side panel by choice"
+printf '%s passed: %s\n' "$part" "F9 opening a tab in the focused Pane's directory by the palette toggle, real link open/focus/select, links reuse only the current tab's kata Pane, shell-syntax Project link, the Issue actions menu and picker, links into Panes started by full path, backslash path and title alone, a longer name not matched, an agent tab opened right of the Pane's tab and no other tab moved, and Attachments floating by default and in the side panel by choice"

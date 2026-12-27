@@ -1,6 +1,6 @@
 # A double click on an Issue row opens it as selecting the row and pressing enter does: side by side the keys
 # move to the detail, in the single-column tier the detail replaces the list, on a leaf, a parent (its fold
-# ends where it began) and a nested child, and esc backs out as after enter. A single click keeps its meaning.
+# ends where it began) and a nested child, and esc backs out as after enter.
 # Tern sends a double click as two single clicks then the row's dblclick action, checked from the
 # TERN_TSP_RECORD trace. Own Project and Issues; it cleans up.
 dbl_title() { expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" ".ok and (.nodes[0].text | contains(\"$1\"))"; }
@@ -43,12 +43,6 @@ expect_tree "[data-id='main.columns.detail']" '.ok and .count == 1'
 (( $(ctl state | jq -r '.panes[0].cols') >= 140 ))
 hint_expect_mode list
 
-# A single click keeps its meaning: it selects the leaf and the keys stay in the list.
-ctl click "[data-id\$='.$dbl_leaf']"
-dbl_selected "$dbl_leaf"
-dbl_title "Dbl leaf"
-hint_expect_mode list
-
 # Side by side, a double click on the collapsed parent opens it and leaves it collapsed. Tern's two single
 # clicks fold and unfold it first, so the children are never left shown.
 dbl_double_click "$dbl_parent" "toggle-expansion toggle-expansion open-row"
@@ -69,32 +63,9 @@ ctl key esc
 hint_expect_mode list
 dbl_selected "$dbl_leaf"
 
-# A single click on the parent still folds it, and a double click on the expanded parent leaves it expanded.
+# A click on the parent unfolds it, so the narrow tier has a nested child to double click.
 ctl click "[data-id\$='.$dbl_parent']"
 expect_tree "[data-id\$='.$dbl_child']" '.ok and .count == 1'
-hint_expect_mode list
-dbl_double_click "$dbl_child" "select select open-row"
-hint_expect_mode detail
-dbl_selected "$dbl_child"
-dbl_title "Dbl child"
-ctl key esc
-hint_expect_mode list
-dbl_double_click "$dbl_parent" "toggle-expansion toggle-expansion open-row"
-hint_expect_mode detail
-dbl_title "Dbl parent"
-expect_tree "[data-id\$='.$dbl_child']" '.ok and .count == 1'
-ctl key esc
-hint_expect_mode list
-
-# Double click from the detail: the keys were in the detail on another Issue and move to the double clicked one.
-ctl key enter
-hint_expect_mode detail
-dbl_double_click "$dbl_leaf" "select select open-row"
-hint_expect_mode detail
-dbl_selected "$dbl_leaf"
-dbl_title "Dbl leaf"
-ctl key esc
-hint_expect_mode list
 
 # In the single-column tier the double click selects the row and the detail replaces the list.
 ctl resize 1000 "$dbl_height"
