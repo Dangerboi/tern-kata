@@ -413,6 +413,10 @@ func TestEditInTerminalHoldsPaneGateUntilThePaneHasReconnected(t *testing.T) {
 // A Tern that is busy when the Pane starts answers the hello late. The stand-in terminal answers after the SDK's default wait
 // has passed, which used to make the Pane take Tern for a terminal without TSP and open kata tui.
 func TestThePaneConnectsToATernThatAnswersTheHelloLate(t *testing.T) {
+	// The SDK reads these before it says hello: the terminal the test runs in must not decide the result.
+	for _, name := range []string{"TERN_TSP", "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "TERN_TSP_RECORD"} {
+		t.Setenv(name, "")
+	}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	go func() {
@@ -430,7 +434,8 @@ func TestThePaneConnectsToATernThatAnswersTheHelloLate(t *testing.T) {
 		_, _ = io.WriteString(inW, "\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":2,\"cols\":160}\x1b\\\x1b[?62c")
 	}()
 	opts := editorOptions()
-	opts.In, opts.Out = inR, outW
+	// On a terminal editorOptions wires the real one in; the stand-in replaces all of it.
+	opts.In, opts.Out, opts.CancelRead = inR, outW, inR.Close
 	opts.MakeRaw = func() (func() error, error) { return func() error { return nil }, nil }
 	session, err := tern.Connect(context.Background(), opts)
 	t.Cleanup(func() {

@@ -135,8 +135,9 @@ func envValue(environ []string, name string, caseInsensitive bool) string {
 
 // paneHelloWait is how long the Pane waits for Tern's answer to its hello. A Tern that is busy when the Pane starts, or when it
 // comes back from an editor, can take longer than the SDK's one second, and the Pane then took it for a terminal without TSP.
-// Another terminal does not sit the wait out: the SDK asks for the device attributes with the hello, and a terminal that
-// answers those first is refused at once. Only one that answers neither waits this long before `kata tui` opens.
+// Another terminal does not sit the wait out: outside tmux the SDK asks for the device attributes with the hello, and a
+// terminal that answers those first is refused at once. What waits this long before `kata tui` opens is a terminal that
+// answers neither, and a tmux session that still carries Tern's mark (@tern-tsp) with no Tern drawing it.
 const paneHelloWait = 5 * time.Second
 
 func editorOptions() tern.Options {
