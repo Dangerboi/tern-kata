@@ -89,18 +89,21 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   "$repo/smoke/daemons.sh" own "$bin_dir"
   # The jobs are subshells that wait for a shard or script, so the signal goes to each job's own child; each of those
   # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. The release build
-  # has no cleanup that would end its compilers, so while it runs (no status file yet) the signal goes to everything below it,
-  # children first; once it has ended its pid may be another process's.
+  # has no cleanup that would end its compilers, so while it runs (no status file yet) the signal goes to it and everything
+  # below it, each parent before its children, so none starts another compiler; once it has ended its pid may be another
+  # process's, and it gets no signal.
   end_tree() { # end_tree <pid>
-    local child
-    for child in $(pgrep -P "$1" 2>/dev/null); do end_tree "$child"; done
+    local child children
+    children=$(pgrep -P "$1" 2>/dev/null) || children=
     kill -TERM "$1" 2>/dev/null || true
+    for child in $children; do end_tree "$child"; done
   }
   releases_pid=
   stop_jobs() {
     local job
     [[ -z $releases_pid || -e $releases/status ]] || end_tree "$releases_pid"
     for job in $(jobs -p); do
+      [[ $job != "$releases_pid" ]] || continue
       pkill -TERM -P "$job" 2>/dev/null || true
     done
     wait 2>/dev/null || true
@@ -111,7 +114,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # -buildvcs=false keeps a build at a release tag a dev build: a stamped one opens its release notes over the Pane at its first start.
   (cd "$repo" && go build -buildvcs=false -o "$bin_dir/tern-kata" ./cmd/tern-kata)
   releases="$bin_dir/releases"
-  mkdir "$releases"
+  mkdir -p "$releases/tmp"
   slow=(62-job-card.sh 81-install-from-release.sh 82-update-from-release.sh)
   # The rest is cut at steps that start from the freshly launched Pane (each shard has its own seeded Project), so the
   # four groups run side by side: steps 01-21, 22-31, 32-57 and 58 on.
@@ -155,19 +158,26 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # Steps 81 and 82 and supervision.sh serve a release built at the current version, and the last two update from a build older than
   # any release. One build of each serves all three, made beside the jobs (six cross-builds: a minute after a Go change):
   # release_dist and old_release (smoke/ctl.sh) wait for the status file. The build starts once every shard has its Pane up
-  # (each leaves a shard-up file; a shard that failed before that holds the build back a minute at most) and runs at the lowest
-  # priority, so it takes no processor from a dozen servers starting at once, where the bounds the scripts prove are tightest.
+  # (each leaves a shard-up file; a shard that failed before that holds the build back a minute at most) and runs at a lower
+  # priority, so it is not one more load while the shards' servers start. Its temporary files stay in the run's folder.
   shards_up() { local up=("$releases"/shard-up.*); [[ -e ${up[0]} ]] && (( ${#up[@]} >= $1 )); }
   (
     status=0
-    wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" || true
-    renice -n 19 -p "$BASHPID" >/dev/null 2>&1 || true
+    export TMPDIR="$releases/tmp"
+    wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" 2>/dev/null || echo "smoke: a shard is not up after 60 s; the release build starts without it" >&2
+    renice -n 10 -p "$BASHPID" >/dev/null 2>&1 || true
     { build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"; } || status=$?
     echo "$status" >"$releases/status.new" && mv "$releases/status.new" "$releases/status"
   ) &
   releases_pid=$!
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
+  # A release build that failed fails the run here: a rerun of the jobs that wait for it would read the same status.
+  wait "$releases_pid" 2>/dev/null || true
+  if [[ $(cat "$releases/status" 2>/dev/null) != 0 ]]; then
+    printf 'Smoke failed at the release build (scripts/release.sh, or the build of the old release); see its output above\n' >&2
+    exit 1
+  fi
   # A failed job (a shard of steps, or one script) reruns once as a whole, from its first step, on a fresh server, after everything
   # else has ended and the load has dropped: a step that fails because an earlier step of its shard left state fails again.
   # A job that passes the second time is reported as FLAKY with the load average and this run's servers from the moment it

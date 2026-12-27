@@ -1,5 +1,5 @@
 # Closing a Pane that runs tern-kata with confirm_quit on: Tern asks, and once the user confirms no tern-kata
-# process is left, also with the live stream open. With confirm_quit off Tern closes the Pane without asking.
+# process is left, also with the live stream open or the daemon unreachable. With confirm_quit off Tern closes the Pane without asking.
 # Each tern-kata runs in a tab of its own, so the Pane the next steps use is untouched. Own Issue; it cleans up.
 pc_now() { date +%s%N; }
 pc_pids() { pgrep -f "^$tmp/tern-kata" | sort | paste -sd' ' - || true; }

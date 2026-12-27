@@ -28,7 +28,7 @@ ctl key enter
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Tokens in1200"))) and ([.nodes[].text] | any(. == "340"))'
 ctl key escape
 
-# The since-you-last-looked mode: never marked, so every ended run is new and sits above the Now line, newest first.
+# The since-you-last-looked mode: never marked, so every ended run is new and sits above the Now line.
 ctl key n
 expect_tree "[data-id='main.columns.list.runs.now']" '.ok and .count == 1'
 expect_tree "[data-id='main.columns.list.runs.$rn_run'], [data-id='main.columns.list.runs.now']" '.ok and .count == 2 and ([.nodes[] | select(.text == "Now")][0].rect[1]) > ([.nodes[] | select(.text != "Now")][0].rect[1])'

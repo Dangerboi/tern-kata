@@ -55,7 +55,7 @@ printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tm
 wait_for no_kata_toast
 ctl plugins run plugin.tern-kata.open
 wait_for test -e "$tmp/fallback-started"
-fallback_titled() { ctl state | grep -q 'kata tui'; }
+fallback_titled() { ctl state | jq -e '[.tabs[].title, .focused.label] | any(. == "kata tui")' >/dev/null; }
 wait_for fallback_titled
 touch "$tmp/fallback-release"
 fallback_closed() { (( $(ctl state | jq '[.tabs[].panes] | add') == 1 )); }
