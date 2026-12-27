@@ -1,3 +1,10 @@
+---
+type: Reference
+title: Glossary
+description: Terms used for tern-kata, its interface, workers and agents.
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T11:36:21Z }
+---
+
 # Glossary
 
 **Pane**: The Tern area the program draws into. Under `tern-kata serve` the same program draws through another renderer instead: a client that is not Tern (the Herdr mod) and draws the Pane's TSP node tree itself. _Avoid_: block (in Tern a block is a pane type; in kata `blocks` is a link).

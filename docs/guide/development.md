@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Development
+description: Build, test and run a development checkout of tern-kata.
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T12:56:44Z }
+---
+
 # Development
 
 ```sh

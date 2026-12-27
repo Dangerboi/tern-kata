@@ -7,6 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=docs/adr
 index=$dir/index.md
+# generated: who made the last content edit and when, as `{ by: <producer>/<model>, at: <UTC time> }` or `{ by: human:<login>, at: … }`.
+generated_re='^\{ by: (human:[A-Za-z0-9_-]+|[A-Za-z0-9._-]+/[A-Za-z0-9._/:@-]*[A-Za-z0-9]), at: [0-9]{4}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z \}$'
 type_name='Architecture Decision Record'
 
 problems=()
@@ -17,7 +19,7 @@ for f in "$dir"/*.md; do
   name=${f##*/}
   [[ $name == index.md ]] && continue
   [[ -s $f ]] || { fail 'is empty'; continue; }
-  type= title= description= status= superseded_by= heading=
+  type= title= description= status= superseded_by= generated= heading=
   state=start
   while IFS= read -r line; do
     case $state in
@@ -37,13 +39,18 @@ for f in "$dir"/*.md; do
         key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
         case $key in
           title | description)
-            if [[ ! $value =~ ^\"([^\"\\]+)\"$ ]]; then
-              fail "$key is not one double-quoted line free of \" and \\"
+            # A plain YAML value, read here without a parser: no quote mark, nothing YAML reads as a key or a comment, and none of its indicators in front.
+            if [[ $value == *'"'* || $value == *': '* || $value == *: || $value == *' #'* || $value == [\'\`\#\&\*\!\|\>\%\@\[\{\]\},\ ]* || $value == [-?:]\ * || $value == *\  ]]; then
+              fail "$key must be one plain YAML line (the rules are in docs/agents/domain.md)"
               continue
             fi
-            printf -v "$key" %s "${BASH_REMATCH[1]}"
+            printf -v "$key" %s "$value"
             ;;
           type | status | superseded_by) printf -v "$key" %s "$value" ;;
+          generated)
+            [[ $value =~ $generated_re ]] || fail "generated is not '{ by: <producer>/<model> or human:<login>, at: <YYYY-MM-DDThh:mm:ssZ> }'"
+            generated=$value
+            ;;
           x-tern-kata-*) ;;
           *) fail "unknown frontmatter key $key (keys of our own start with x-tern-kata-)" ;;
         esac
@@ -63,6 +70,7 @@ for f in "$dir"/*.md; do
   [[ $type == "$type_name" ]] || fail "type is not \"$type_name\""
   [[ -n $title ]] || fail 'no title'
   [[ -n $description ]] || fail 'no description'
+  [[ -n $generated ]] || fail 'no generated'
   [[ $heading == "# $title" ]] || fail "first heading is not '# $title'"
   note=
   case $status in
@@ -90,8 +98,8 @@ want=$(
   cat <<'EOF'
 ---
 okf_version: "0.3"
-title: "tern-kata architecture decisions"
-description: "Why tern-kata's worker, Pane and agents work the way they do. Read the decisions that touch the area you change."
+title: tern-kata architecture decisions
+description: Read the decisions behind tern-kata's worker, Pane and agents before changing them.
 license: MIT
 ---
 

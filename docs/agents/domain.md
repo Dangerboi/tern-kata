@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Domain Docs
+description: Use the glossary and architecture decisions when exploring and changing the codebase.
+generated: { by: omp/claude-opus-5-6, at: 2026-12-27T01:31:44Z }
+---
+
 # Domain Docs
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
@@ -17,16 +24,26 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 ```yaml
 ---
 type: Architecture Decision Record
-title: "<the ADR's heading, without the #>"
-description: "<one sentence: what was decided>"
+title: The worker reads its configuration at startup
+description: The worker reads one configuration file when it starts.
 status: stable
+generated: { by: <producer>/<model>, at: 2026-12-06T10:16:21Z }
 ---
 ```
 
-- `title` and `description` are one double-quoted line each, without `"` or `\`.
+- `description` is one sentence that says what was decided.
+- Write `title` and `description` as plain YAML values on one line each: no `"`, no colon at the end or followed by a space, no ` #`, no space at the end, and no quote or YAML indicator such as a backtick, `[` or `*` in front.
 - An ADR that a later one replaces gets `status: deprecated` and `superseded_by: <file name of the replacing ADR>`. An ADR that only amends another stays `stable` and says so in its text.
 - A key of your own starts with `x-tern-kata-`; any other unknown key fails the check.
 - After adding or changing an ADR, run `scripts/adr-index.sh` to rewrite `docs/adr/index.md`. `scripts/check.sh static` runs it with `--check`.
+
+## Who wrote a page
+
+The glossary, the ADRs, the guides in `docs/guide/` and the pages here (not `README.md`, `changelog.md` or the ADR index) name in `generated` who made the last content edit and when, in UTC:
+
+- `by` is `omp/<model>` (or another tool's `<producer>/<model>`), or `human:<GitHub login>` for a person. Write `omp/unknown` when the model is not known; never guess it.
+- Update the line in every edit that changes what the page says. A reworded title or description or a fixed typo does not count.
+- `scripts/check.sh static` checks the line's form in the ADRs only.
 
 ## File structure
 

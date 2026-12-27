@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "A run whose outcome is uncertain is held, and the reason says what to check"
-description: "A run whose outcome is uncertain is held until the user resumes or abandons it, its reason says what to check, and no prompt that may have reached the agent is repeated."
+title: A run whose outcome is uncertain is held, and the reason says what to check
+description: A run whose outcome is uncertain is held until the user resumes or abandons it, its reason says what to check, and no prompt that may have reached the agent is repeated.
 status: stable
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T15:24:12Z }
 ---
 
 # A run whose outcome is uncertain is held, and the reason says what to check

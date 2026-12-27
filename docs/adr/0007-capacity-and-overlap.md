@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "Slots are reserved before preparation and held runs keep them until their process is gone"
-description: "Each Project has run slots, reserved before preparation and kept by a held run until its process is gone, and a job's overlap gate is separate from them."
+title: Slots are reserved before preparation and held runs keep them until their process is gone
+description: Each Project has run slots, reserved before preparation and kept by a held run until its process is gone, and a job's overlap gate is separate from them.
 status: stable
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T20:36:10Z }
 ---
 
 # Slots are reserved before preparation and held runs keep them until their process is gone

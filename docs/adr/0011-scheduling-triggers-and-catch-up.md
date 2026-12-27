@@ -1,8 +1,9 @@
 ---
 type: Architecture Decision Record
-title: "Triggers follow kata's contract; catch-up is computed from a local checkpoint"
-description: "The worker schedules `execute` and `notify` adapter jobs by kata's trigger contract and applies overlap, catch-up and grace from a per-job local checkpoint."
+title: Triggers follow kata's contract; catch-up is computed from a local checkpoint
+description: The worker schedules `execute` and `notify` adapter jobs by kata's trigger contract and applies overlap, catch-up and grace from a per-job local checkpoint.
 status: stable
+generated: { by: omp/claude-opus-5-5, at: 2026-12-07T21:40:40Z }
 ---
 
 # Triggers follow kata's contract; catch-up is computed from a local checkpoint

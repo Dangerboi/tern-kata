@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Tracking issues with kata
+description: Use kata to track issues, specs and implementation work for tern-kata.
+generated: { by: human:Dangerboi, at: 2026-10-18T11:14:36Z }
+---
+
 # Issue tracker: kata
 
 Issues and specs for this repo live in kata, project `tern-kata` (bound by `.kata.toml`). Use the CLI with `--agent` for reads; run `kata quickstart` once per session for the full agent contract.

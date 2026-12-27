@@ -1,3 +1,10 @@
+---
+type: Guide
+title: Runs
+description: Inspect job and workflow runs and their results.
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T23:14:20Z }
+---
+
 # Runs
 
 `3` in a Project opens the Runs Page. It lists the Project's **Runs**, newest first as kata lists them (by when each was first observed).

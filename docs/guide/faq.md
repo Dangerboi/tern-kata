@@ -1,3 +1,10 @@
+---
+type: Reference
+title: FAQ
+description: Answers to common questions about installing and using tern-kata.
+generated: { by: omp/claude-opus-5-6, at: 2026-12-26T02:00:34Z }
+---
+
 # FAQ
 
 ## Questions
