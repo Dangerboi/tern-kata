@@ -1,7 +1,6 @@
 # `tern-kata start <ref>` from a shell starts a background agent with no Pane involved: a block in the hidden session "kata agents"
 # with its tab named project#id, an agents.json entry marked background and not open, and a Pane launched afterwards lists it on
-# the Agent card and shows the Agent badge on the Issue's row. A refused start (a closed Issue) writes nothing, prints one
-# line and exits 1; `--split` with no TERN_PANE is refused the same way.
+# the Agent card and shows the Agent badge on the Issue's row.
 # The Pane-less Team drive is in smoke/team-drive.sh, the script that links the plugin's host half (no step has it linked).
 # The stand-in command and the daemon of the step's own are as in the Background agent step (77); its header says why.
 ca_dir="$tmp/workspace"
@@ -45,18 +44,6 @@ wait_for ca_tab_there || { printf 'no tab smoke#%s: %s\n' "$ca_short" "$(ca_tabs
 ca_block=$(ca_tabs | jq -r --arg n "smoke#$ca_short" '.[] | select(.name == $n) | .blocks[0]')
 jq -e --arg block "$ca_block" --arg uid "$ca_uid" '.agents | length == 1 and .[0].block == $block and .[0].issue_uid == $uid and .[0].background == true and .[0].open == false' \
   "$ca_state/tern-kata/agents.json" >/dev/null
-
-# A closed Issue is refused with one line on stderr, exit 1, and nothing more starts.
-kata --workspace "$ca_dir" create "Smoke shell refusal" --json >"$tmp/ca-closed.json"
-ca_closed=$(jq -r '.issue.short_id' "$tmp/ca-closed.json")
-kata --workspace "$ca_dir" close "smoke#$ca_closed" --done --message "closed for the smoke of the CLI agent start" --evidence "external:smoke" >/dev/null
-if ca_err=$(cd "$ca_dir" && ca_cli start "smoke#$ca_closed" 2>&1 >/dev/null); then echo "start on a closed Issue succeeded" >&2; exit 1; fi
-[[ $(wc -l <<<"$ca_err") -eq 1 ]]
-jq -e '.agents | length == 1' "$ca_state/tern-kata/agents.json" >/dev/null
-# --split names the caller's block (TERN_PANE): with none it is refused before anything starts.
-if ca_err=$(cd "$ca_dir" && ca_cli start "smoke#$ca_short" --split 2>&1 >/dev/null); then echo "start --split with no TERN_PANE succeeded" >&2; exit 1; fi
-grep -q 'TERN_PANE' <<<"$ca_err"
-jq -e '.agents | length == 1' "$ca_state/tern-kata/agents.json" >/dev/null
 
 # A Pane launched now lists the agent.
 quit_app

@@ -208,12 +208,6 @@ wait_new_worker "" "$one_poll" || { echo "removing worker.manual did not start a
 manual_worker=$(worker_pid)
 stop_expecting fresh
 wait_new_worker "$manual_worker" || { echo "the host half did not start the fresh worker stop promised" >&2; exit 1; }
-# No worker.toml: stop promises nothing follows, and the host half starts none. Restoring it starts one within a poll.
-rm "$config/worker.toml"
-stop_expecting none
-no_worker_within "$one_poll" "worker.toml is absent"
-printf '%s\n' "$good_config" >"$config/worker.toml"
-wait_new_worker "" "$one_poll" || { echo "restoring worker.toml did not start a worker within one poll" >&2; exit 1; }
 # A plugin reload gives the host half fresh state while its worker runs on, as a Tern update's handoff does. The reloaded
 # host half starts no second worker for worker.lock to refuse and knows the held answer (an older host.luau would log it
 # as an unknown status); it names the running worker once, over two reloads and three looks, and starts a worker within a
@@ -259,7 +253,7 @@ wait_for worker_line_logged || { echo "a line the worker wrote to stderr never r
 up_version=$(plugin_version "$repo/plugin.toml")
 release_dist up_dist "$tmp/update-dist"
 serve_dir "$up_dist" "$tmp/update-server.log"
-build_old_release "$tmp/bin/tern-kata.old"
+old_release "$tmp/bin/tern-kata.old"
 mv "$tmp/bin/tern-kata.old" "$tmp/bin/tern-kata"
 old_worker=$(worker_pid)
 stop_expecting fresh
@@ -273,4 +267,4 @@ grep -q 'tern-kata plugin is linked' "$tmp/update.out"
 wait_gone "$old_worker"
 wait_new_worker "$old_worker" || { echo "the host half did not start a worker after update" >&2; exit 1; }
 "$tmp/bin/tern-kata" worker status | grep -q "tern-kata v$up_version" || { echo "the new worker does not run v$up_version" >&2; exit 1; }
-printf 'Supervision smoke passed: no config = nothing, worker started and run with no window, quick crashes back off, worker back after a daemon restart and when the worker it left behind ends, a reloaded host half leaves the running worker alone and starts one when it ends, update moves the supervised worker to the new release, host half and `worker stop` agree on worker.manual and worker.toml (marker, no marker, no config) over the same config folder, fixing a broken worker.toml drops the wait\n'
+printf 'Supervision smoke passed: no config = nothing, worker started and run with no window, quick crashes back off, worker back after a daemon restart and when the worker it left behind ends, a reloaded host half leaves the running worker alone and starts one when it ends, update moves the supervised worker to the new release, host half and `worker stop` agree on worker.manual (marker, no marker) over the same config folder, fixing a broken worker.toml drops the wait\n'

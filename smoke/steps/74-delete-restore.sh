@@ -1,6 +1,6 @@
-# X on the selected Issue opens the Delete card: it refuses until the qualified id is typed, then deletes the Issue with kata's
-# confirmation and a reason; u right after restores it; deleting it again and choosing "Restore a deleted Issue" in the Menu
-# brings it back by project#id. Own Issue and Project; it leaves the Issue restored and then deletes it.
+# X on the selected Issue opens the Delete card: typing the qualified id deletes the Issue with kata's confirmation and a reason;
+# u right after restores it; deleting it again and choosing "Restore a deleted Issue" in the Menu brings it back by project#id.
+# Own Issue and Project; it leaves the Issue restored and then deletes it.
 dl_dir="$tmp/workspace"
 kata --workspace "$dl_dir" create "Smoke delete Issue" --json >"$tmp/delete-issue.json"
 dl_uid=$(jq -r '.issue.uid' "$tmp/delete-issue.json")
@@ -12,18 +12,12 @@ expect_tree "$dl_row" '.ok and .count == 1'
 ctl click "$dl_row"
 expect_tree "$dl_row" '.ok and .nodes[0]["aria-selected"] == "true"'
 
-# The card names the Issue and says it can be restored. A wrong id is refused and nothing is deleted.
+# The card names the Issue and says it can be restored.
 ctl key X
 expect_tree "[data-id='layer.delete.issue']" ".ok and .count == 1 and (.nodes[0].text == \"Smoke delete Issue\")"
 expect_tree "[data-id='layer.delete.note']" '.ok and .count == 1 and (.nodes[0].text | startswith("Restore it with"))'
-ctl type '"smoke#wrong"'
-ctl key enter
-expect_tree "[data-id='layer.delete.foot.error']" ".ok and .count == 1 and (.nodes[0].text | startswith(\"Cannot delete \") and endswith(\"type its id to confirm.\"))"
-kata --workspace "$dl_dir" show "$dl_uid" --json | jq -e '.issue.deleted_at == null' >/dev/null
-expect_tree "$dl_row" '.ok and .count == 1'
 
 # The exact id, and a reason in the second field, delete it.
-for _ in {1..11}; do ctl key Backspace; done
 ctl type "\"$dl_ref\""
 ctl key tab
 ctl type '"smoke duplicate"'

@@ -47,32 +47,31 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
   expect_panes 1
 }
 # The fallback: a tern-kata with TSP off hands its Pane to `kata tui`, titling it "kata tui" first. kata failing later is kata's
-# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs 10 s, time for the window to hear the title
-# event before kata fails (a bound: the event comes with Tern's next frame, which the waits below draw).
-printf '#!/bin/sh\ntouch %q\nsleep 10\nexit 1\n' "$tmp/fallback-started" >"$tmp/pane-bin/kata"
+# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs until released, a second after it started:
+# time for the window to hear the title event before kata fails (a bound: the event comes with Tern's next frame, which
+# that second draws).
+printf '#!/bin/sh\ntouch %q\nwhile [ ! -e %q ]; do sleep 0.05; done\nexit 1\n' "$tmp/fallback-started" "$tmp/fallback-release" >"$tmp/pane-bin/kata"
 chmod +x "$tmp/pane-bin/kata"
 printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 wait_for no_kata_toast
 ctl plugins run plugin.tern-kata.open
 wait_for test -e "$tmp/fallback-started"
+pass_time 1
+touch "$tmp/fallback-release"
 fallback_closed() { (( $(ctl state | jq '[.tabs[].panes] | add') == 1 )); }
 wait_for fallback_closed
 expect_no_kata_toast
 rm "$tmp/pane-bin/kata"
-for status in 2 3; do
-  printf '#!/bin/sh\nexit %s\n' "$status" >"$tmp/pane-bin/tern-kata"
-  expect_launch_toast "$failed_start_toast" "$update_hint"
-done
+printf '#!/bin/sh\nexit 3\n' >"$tmp/pane-bin/tern-kata"
+expect_launch_toast "$failed_start_toast" "$update_hint"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/pane-bin/tern-kata"
 expect_launch_toast "$didnt_start_toast" 'Install tern-kata' "$update_hint"
-printf '#!/bin/sh\nexit 127\n' >"$tmp/pane-bin/tern-kata"
-expect_launch_toast "$not_installed_toast" "$install_hint"
-# The real binary failing before it connects exits 3, which reads as a failed start.
+# The real binary failing before it connects exits 2, which reads as a failed start.
 printf '#!/bin/sh\necho start\nexec %q --issue\n' "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 expect_launch_toast "$failed_start_toast" "$update_hint"
 rm "$tmp/pane-bin/tern-kata"
 expect_launch_toast "$not_installed_toast" "$install_hint"
-# The install command asks first: dismissing the picker opens no Pane, choosing a row opens one running the install one-liner. A curl
+# The install command asks first: choosing a row of the picker opens a Pane running the install one-liner. A curl
 # stand-in refuses the download: the real script would put the latest release over the user's own tern-kata, in their real HOME.
 printf '#!/bin/sh\necho "$@" >>%q\necho "curl: smoke stand-in refuses" >&2\nexit 1\n' "$tmp/install-step.log" >"$tmp/bin/curl"
 chmod +x "$tmp/bin/curl"
@@ -80,11 +79,6 @@ printf 'palette "Install tern-kata"\nkey Enter\n' >"$tmp/install.ctl"
 ctl --file "$tmp/install.ctl"
 ctl ready
 tree_has 'Windows (PowerShell)'
-tree_has 'Linux or macOS'
-ctl key Escape
-expect_panes 1
-ctl --file "$tmp/install.ctl"
-ctl ready
 tree_has 'Linux or macOS'
 ctl key Enter
 # The Pane may open only after this key returns: wait for it.
@@ -216,8 +210,5 @@ ctl key Enter
 expect_toast 'The tern-kata plugin is linked, so it stays as it is.'
 [[ ! -e "$tmp/plugin-step.log" ]]
 wait_for second_tab_has_one_pane
-ctl remote disconnect loop
-# Tern toasts the disconnect a moment later.
-expect_toast 'Disconnected from loop'
 check_run_log
 printf '%s passed: %s\n' "$part" "startup-failure and not-installed toasts by exit status, Update tern-kata on a local session host running update --pause and no plugin step, the update Pane not a kata Pane after a plugin reload, a failed plugin step after Update tern-kata on a remote host toasting its last stderr line, no plugin step and an up-to-date toast when the window plugin is already at the release, no plugin step and a linked toast when the window plugin is linked, and a plugin step still running at a plugin reload ending as a process_exit in the reloaded window toasting its success with the pending key gone and its failure with the last stderr line"

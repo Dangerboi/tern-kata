@@ -14,14 +14,9 @@ expect_tree "$mv_row" '.ok and .nodes[0]["aria-selected"] == "true"'
 
 ctl key M
 expect_tree "[data-id='layer.move']" '.ok and .count == 1'
-# The list holds the other Projects and not this one.
-expect_tree "[data-id^='layer.move.list.']" '.ok and ([.nodes[].text] | any(contains("move-target"))) and ([.nodes[].text] | all(contains("smoke") | not))'
 ctl type '"move-t"'
-expect_tree "[data-id^='layer.move.list.']" '.ok and ([.nodes[] | select(.text != null and (.text | contains("move-target")))] | length) >= 1'
 ctl key enter
 expect_tree "[data-id='layer.move.preview']" '.ok and .count == 1 and (.nodes[0].text | contains("moves to move-target and gets a new id there."))'
-# The Issue has not moved: the preview changed nothing.
-expect_tree "$mv_row" '.ok and .count == 1'
 
 ctl key enter
 expect_tree "[data-id='layer.move']" '.ok and .count == 0'

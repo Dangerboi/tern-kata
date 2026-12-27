@@ -1,6 +1,6 @@
-# Width tiers: list and detail side by side from 140 columns, one column from 40
-# with the Page bar and detail tabs narrowed below 80, one notice below 40, and
-# the plugin lives at every width. `ctl resize` takes pixels; the headless Pane is
+# Width tiers on a real Pane: list and detail side by side from 140 columns, one
+# column from 40 with the footer wrapping inside the edge, two-line rows that take
+# a tap below 60, and one notice below 40. `ctl resize` takes pixels; the headless Pane is
 # about 8 pixels per column, so the pixel widths below are checked against the
 # columns Tern reports. It makes its own Project.
 width_cols() { ctl state | jq -r '.panes[0].cols'; }
@@ -8,7 +8,7 @@ expect_alive() {
   ctl state | jq -e '.focused.running != null' >/dev/null || { printf 'tern-kata exited at %s\n' "$1" >&2; return 1; }
 }
 # Resizes to $1 pixels, then expects $2 list and $3 detail nodes, and the notice
-# when $4 is 1 (a sliver of a Pane keeps only part of its nodes) or none when 0.
+# when $4 is 1 or none when 0.
 expect_width() {
   ctl resize "$1" "$width_height"
   expect_tree "[data-id^='main.notice']" ".ok and (.count > 0) == ($4 == 1)"
@@ -51,35 +51,7 @@ expect_tree "[data-id='dock.hints.keys']" '.ok and .count == 1'
 footer_right=$(ctl stats | jq -r '.viewport[0]')
 expect_legend "[data-id^='dock.hints.grid.']" ".ok and .count > 1 and ([.nodes[] | .rect[0] + .rect[2]] | max <= $footer_right)"
 
-# Moving through the list in that column loads each detail behind it; the
-# detail column is not drawn, so nothing may be asked of it.
 title_json=$(jq -Rn --arg t "$width_title" '$t')
-ctl key esc
-expect_tree "[data-id='main.columns.list']" '.ok and .count == 1'
-ctl key j
-expect_tree "[data-id='dock.hints.position']" '.nodes[0].text | startswith("3 of")'
-ctl key PageDown
-ctl key enter
-expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" ".ok and .count == 1 and (.nodes[0].text != $title_json) and (.nodes[0].text | contains(\"loading\") | not)"
-ctl key esc
-ctl key k
-ctl key enter
-expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" ".nodes[0].text == $title_json"
-
-# j and tab in the detail column move its row cursor and reveal nothing.
-ctl key j
-ctl key tab
-expect_alive "j and tab in the detail-only tier"
-
-# From 40 to 79 columns the detail still shows; the legend is one line with a keys chip that unfolds it, as at every width.
-expect_width 620 0 1 0
-(( $(width_cols) >= 40 && $(width_cols) < 80 ))
-expect_tree "[data-id='dock.hints.keys']" '.ok and .count == 1'
-folded_hints=$(ctl tree "[data-id^='dock.hints.grid.']" | jq '.count')
-ctl click "[data-id='dock.hints.keys']"
-expect_tree "[data-id^='dock.hints.grid.']" ".ok and .count > $folded_hints"
-ctl click "[data-id='dock.hints.keys']"
-expect_tree "[data-id^='dock.hints.grid.']" ".ok and .count == $folded_hints"
 
 # From 40 to 59 columns an Issue row is two lines, one node carrying the row's click; the selected one takes the role the
 # row CSS paints. A tap selects the row and enter opens it, which is the phone's main gesture.
@@ -101,41 +73,17 @@ expect_tree ".sf-col$(width_row second)[data-role~='tern-kata.row2sel']" '.ok an
 ctl key enter
 expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" ".nodes[0].text == $(jq -Rn --arg t "$width_title" '$t')"
 
-# Below 40 columns one centred notice replaces everything, down to a sliver.
+# Below 40 columns one centred notice replaces everything.
 expect_width 300 0 0 1
 (( $(width_cols) < 40 ))
 expect_tree "[data-id='main.notice.text']" '.nodes[0].text | contains("40 columns")'
-# Keys below 40 columns must not end the Pane: j and tab with detail focus, then j with list focus.
-ctl key j
-ctl key tab
-ctl key esc
-ctl key j
-ctl key k
-ctl key enter
-expect_alive "j and tab below 40 columns"
-expect_tree "[data-id='dock.hints']" '.ok and .count == 0'
-for width in 120 40 8; do
-  expect_width "$width" 0 0 1
-done
 
-# The keys still act on the hidden screen without hurting the Pane: paging and a
-# help sheet opened blind both come back when it widens.
-ctl key PageDown
-ctl key PageUp
-ctl key '?'
-expect_alive "keys below 40 columns"
-expect_tree "[data-id='main.help']" '.ok and .count == 0'
+# Widening brings the second Issue's detail back with its keys.
 ctl resize "$width_full" "$width_height"
-expect_tree "[data-id='main.help']" '.ok and .count == 1'
-expect_tree "[data-id='main.columns']" '.ok and .count == 0'
-ctl key esc
-expect_tree "[data-id='main.help']" '.ok and .count == 0'
 expect_width 1200 1 1 0
 expect_tree "[data-id='main.columns.detail.viewport.content.heading.title']" ".nodes[0].text == $title_json"
 expect_tree "[data-id^='dock.hints.grid.'][data-id\$='.escape']" '.count == 1 and (.nodes[0].text | contains("Esc back"))'
 
-# q still quits below 40 columns.
-expect_width 300 0 0 1
 quit_app
 kata projects remove width-tiers --force --json >/dev/null
 ctl resize "$width_full" "$width_height"

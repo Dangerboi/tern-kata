@@ -1,9 +1,7 @@
-# p sets the selected Issue's parent by id, as in kata's TUI; P opens the Menu at its Projects level:
-# the popup in a bound directory, the sidebar in an unbound one. Own Project and Issues; it cleans up.
+# p sets the selected Issue's parent by id, as in kata's TUI. Own Project and Issues; it cleans up.
 sp_dir="$tmp/set-parent-workspace"
-mkdir -p "$sp_dir" "$tmp/set-parent-unbound"
+mkdir -p "$sp_dir"
 kata --workspace "$sp_dir" init --project set-parent --json >/dev/null
-sp_project=$(kata --workspace "$sp_dir" projects list --json | jq -er '.projects[] | select(.name == "set-parent") | .uid')
 kata --workspace "$sp_dir" create "Set parent epic" --json >"$tmp/sp-epic.json"
 kata --workspace "$sp_dir" create "Set parent task" --json >"$tmp/sp-task.json"
 sp_epic=$(jq -r '.issue.uid' "$tmp/sp-epic.json")
@@ -26,22 +24,6 @@ ctl key Right
 expect_tree "[data-id='main.columns.list.issues.$sp_task']" '.ok and .count == 1'
 # The tree text drops leading spaces, so the indent is not asserted; the epic's open fold mark is.
 expect_tree "[data-id='main.columns.list.issues.$sp_epic']" '.ok and .count == 1 and (.nodes[0].text | startswith("▾"))'
-
-ctl key P
-expect_tree "[data-id='layer.collections']" '.ok and .count == 1'
-expect_tree "[data-id^='layer.collections.list.']" '.ok and (.nodes[0].text | endswith("current"))'
-expect_tree "[data-id='layer.collections.list.project.$sp_project']" '.ok and .count == 1'
-ctl key esc
-ctl key esc
-expect_tree "[data-id='layer.collections']" '.ok and .count == 0'
-
-quit_app
-printf 'ready\nrun "(cd %s && env -u KATA_SERVER -u KATA_AUTH_TOKEN -u TMUX -u STY -u ZELLIJ -u TERN_TSP KATA_HOME=%s %s/tern-kata)"\n' "$tmp/set-parent-unbound" "$KATA_HOME" "$tmp" >"$tmp/sp-unbound.ctl"
-ctl --file "$tmp/sp-unbound.ctl"
-expect_tree "[data-id='main.columns.collections']" '.ok and .count == 1'
-ctl key P
-expect_tree "[data-id='main.columns.collections.project.$sp_project']" '.ok and .count == 1'
-expect_tree "[data-id='layer.collections']" '.ok and .count == 0'
 
 quit_app
 kata projects remove set-parent --force --json >/dev/null

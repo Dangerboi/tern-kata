@@ -76,8 +76,8 @@ fi
 # window each (smoke/plugin-window.sh).
 extra_scripts=(pane-links.sh sidebar-create.sh worker-card.sh install-update.sh parked-agent.sh plugin-scenarios.sh supervision.sh team-drive.sh release-check.sh)
 
-# With no argument the suite fans out. The steps wait on kata's daemon clocks (a timed claim's sweep, a job's delivery
-# window), so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
+# With no argument the suite fans out. Step 62 waits on kata's daemon clock (a job's delivery window) and steps 81 and 82 on
+# the release build, so those steps and the other scripts run beside the rest on their own headless Tern and kata daemon;
 # a shard is one such run (SMOKE_SHARD set, the steps given as arguments, the binary built once in SMOKE_BIN).
 # With arguments the run is only those: step files in the order given on one server, then the extra_scripts that are named
 # (./smoke/run.sh smoke/steps/72-x.sh smoke/supervision.sh), handed the binary built once.
@@ -101,12 +101,22 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   trap 'exit 143' TERM
   # -buildvcs=false keeps a build at a release tag a dev build: a stamped one opens its release notes over the Pane at its first start.
   (cd "$repo" && go build -buildvcs=false -o "$bin_dir/tern-kata" ./cmd/tern-kata)
-  # Steps 81 and 82 and supervision.sh serve a release built at the current version; one build serves all three.
-  build_release_dist "$bin_dir/dist"
-  slow=(51-claim-expiry.sh 60-cron-made-issue.sh 62-job-card.sh 81-install-from-release.sh 82-update-from-release.sh)
+  # Steps 81 and 82 and supervision.sh serve a release built at the current version, and the last two update from a build older than
+  # any release. One build of each serves all three, made beside the jobs (six cross-builds: a minute after a Go change) and at the
+  # lowest priority, so it takes no processor from the servers starting up: release_dist and old_release (smoke/ctl.sh) wait for
+  # the status file.
+  releases="$bin_dir/releases"
+  mkdir "$releases"
+  (
+    status=0
+    renice -n 19 -p "$BASHPID" >/dev/null 2>&1 || true
+    { build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"; } || status=$?
+    echo "$status" >"$releases/status.new" && mv "$releases/status.new" "$releases/status"
+  ) &
+  slow=(62-job-card.sh 81-install-from-release.sh 82-update-from-release.sh)
   # The rest is cut at steps that start from the freshly launched Pane (each shard has its own seeded Project), so the
-  # five groups run side by side: steps 01-21, 22-31, 32-44, 45-57 and 58 on.
-  groups=("" "" "" "" "")
+  # four groups run side by side: steps 01-21, 22-31, 32-57 and 58 on.
+  groups=("" "" "" "")
   for step in "$repo"/smoke/steps/*; do
     name=$(basename "$step")
     [[ " ${slow[*]} " != *" $name "* ]] || continue
@@ -114,8 +124,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
     index=0
     (( number < 22 )) || index=1
     (( number < 32 )) || index=2
-    (( number < 45 )) || index=3
-    (( number < 58 )) || index=4
+    (( number < 58 )) || index=3
     groups[index]+="$step "
   done
   jobs=()
@@ -134,7 +143,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
     if (( status )) && [[ ! -s $log ]]; then load_now >"$log.load"; printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
     return "$status"
   }
-  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_DIST="$bin_dir/dist"
+  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_RELEASES="$releases"
   for group in "${groups[@]}"; do
     set -- $group
     first=$(basename "$1") last=$(basename "${!#}")

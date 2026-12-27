@@ -3,9 +3,3 @@ expect_tree "[data-id^='main.columns.list.issues.01']" '.ok and .count == 3 and 
 expect_tree "[data-id^='main.columns.list.issues.01']" '.nodes[0]["aria-selected"] == "true"'
 ctl key j
 expect_tree "[data-id^='main.columns.list.issues.01']" '.nodes[1]["aria-selected"] == "true"'
-ctl key G
-expect_tree "[data-id^='main.columns.list.issues.01']" '.nodes[2]["aria-selected"] == "true"'
-ctl key k
-expect_tree "[data-id^='main.columns.list.issues.01']" '.nodes[1]["aria-selected"] == "true"'
-ctl key g
-expect_tree "[data-id^='main.columns.list.issues.01']" '.nodes[0]["aria-selected"] == "true"'

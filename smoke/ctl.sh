@@ -100,9 +100,11 @@ kata_daemon_start() {
   HOME="$tmp/daemon-home" kata daemon start "$@"
 }
 # wait_for [-t seconds] [-i interval] <command...>: polls (every 0.1 s unless -i gives the seconds) until the command succeeds,
-# for up to wait_limit seconds, and names the command when time runs out.
+# for up to wait_limit seconds, and names the command when time runs out. Where Tern runs window plugins (plugin_time), each
+# pause passes the interval of virtual time and at least half a second: most such waits are for a plugin timer (the host half's
+# 10 s poll, a toast's 6 s), which a wait has no reason to sit out in real time. Half a second keeps a dozen looks at a toast.
 wait_for() {
-  local limit=$wait_limit interval=0.1 now deadline
+  local limit=$wait_limit interval=0.1 now deadline virtual_ms
   while :; do
     case ${1:-} in
       -t) limit=$2; shift 2 ;;
@@ -110,6 +112,8 @@ wait_for() {
       *) break ;;
     esac
   done
+  printf -v virtual_ms %.0f "${interval}e3"
+  (( virtual_ms >= 500 )) || virtual_ms=500
   epoch_us deadline
   deadline=$((deadline + limit * 1000000))
   until "$@"; do
@@ -119,23 +123,24 @@ wait_for() {
       [[ -z ${tmp:-} ]] || printf 'timed out after %s s waiting for: %s\n' "$limit" "$*" >"$tmp/failure-reason"
       return 1
     }
-    poll_sleep "$interval"
+    poll_sleep "$interval" "$virtual_ms"
   done
 }
-# poll_sleep <seconds>: the pause of a wait. Headless Tern runs plugin timers and ages toasts on its own virtual time, which
-# passes as frames draw and in `ctl wait`, not while nothing draws: a script whose Tern runs window plugins sets plugin_time,
-# and each pause then passes as much virtual time as real.
+# poll_sleep <seconds> [virtual ms]: a pause. Headless Tern runs plugin timers and ages toasts on its own virtual time, which
+# passes as frames draw and in `ctl wait` (at once, however long), not while nothing draws: a script whose Tern runs window
+# plugins sets plugin_time, and each pause then passes as much virtual time as real, or the milliseconds given.
 poll_sleep() {
   sleep "$1"
   [[ -n ${plugin_time:-} ]] || return 0
-  local ms
-  printf -v ms %.0f "${1}e3"
+  local ms=${2:-}
+  [[ -n $ms ]] || printf -v ms %.0f "${1}e3"
   tern ctl --control "$tmp/control.sock" wait "$ms" >/dev/null 2>&1 || true # no window yet, or one already gone
 }
-# pass_time <seconds>: lets at least that much real and virtual time pass, for a check that nothing happens within it.
+# pass_time <seconds>: lets that much real and virtual time pass, for a check that nothing happens within it. Half a second at a
+# time, so the two clocks stay together and what a plugin timer starts has real time to finish.
 pass_time() {
-  local left=$(($1 * 10))
-  while (( left-- > 0 )); do poll_sleep 0.1; done
+  local left=$(($1 * 2))
+  while (( left-- > 0 )); do poll_sleep 0.5; done
 }
 # wait_settled <command...>: polls the command (every 0.05 s, through wait_for) until what it prints is the same on three reads in
 # a row, which is when whatever it reads has stopped moving. Callers that expect a change wait for it first, as a late effect
@@ -197,18 +202,29 @@ copy_plugin() {
   local f
   for f in $plugin_files; do cp "$repo/$f" "$1/"; done
 }
-# release_dist <var> <dir>: sets the variable to the release folder to serve: SMOKE_DIST when the run has one, else one built
+# The full run builds the release folder and the old release once, beside its jobs, in SMOKE_RELEASES (dist/, tern-kata.old, and
+# status once both are built): run_releases waits for that build and fails when it failed, or returns 1 when the run has none.
+run_releases() {
+  [[ -n ${SMOKE_RELEASES:-} ]] || return 1
+  wait_for -t 600 test -s "$SMOKE_RELEASES/status"
+  [[ $(<"$SMOKE_RELEASES/status") == 0 ]] || die "this run's release build failed (see its output above)"
+}
+# release_dist <var> <dir>: sets the variable to the release folder to serve: the run's when it has one, else one built
 # in <dir> at the plugin's current version.
 release_dist() {
-  if [[ -n ${SMOKE_DIST:-} ]]; then
-    printf -v "$1" '%s' "$SMOKE_DIST"
+  if run_releases; then
+    printf -v "$1" '%s' "$SMOKE_RELEASES/dist"
   else
     build_release_dist "$2"
     printf -v "$1" '%s' "$2"
   fi
 }
 build_release_dist() { "$repo/scripts/release.sh" "v$(plugin_version "$repo/plugin.toml")" "$1" >/dev/null; }
-# build_old_release <out>: the binary built with a release version older than any real one.
+# old_release <out>: the binary built with a release version older than any real one, copied from the run's when it has one.
+old_release() {
+  mkdir -p "$(dirname "$1")"
+  if run_releases; then cp "$SMOKE_RELEASES/tern-kata.old" "$1"; else build_old_release "$1"; fi
+}
 build_old_release() { (cd "$repo" && go build -ldflags "-X main.version=v0.0.1" -o "$1" ./cmd/tern-kata); }
 # rect <selector>: the first match's "x y w h", whole pixels.
 rect() { ctl tree "$1" | jq -er '.nodes[0].rect | map(floor) | "\(.[0]) \(.[1]) \(.[2]) \(.[3])"'; }

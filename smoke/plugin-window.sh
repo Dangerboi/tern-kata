@@ -125,18 +125,14 @@ mkdir -p "$tmp/host-bin"
 printf '#!/bin/sh\nif [ "$1 $2 $3" = "worker status --json" ] && [ -f %q ]; then exec cat %q; fi\nexec %q "$@"\n' "$worker_status_canned" "$worker_status_canned" "$tmp/app/tern-kata" >"$tmp/host-bin/tern-kata"
 chmod +x "$tmp/host-bin/tern-kata"
 ln -s "$tmp/app/omp" "$tmp/host-bin/omp"
-# A second plugin stands in for the Pane's `W`: its commands open a tab through the window's own new-tab path with a command
-# shaped like an agent's (prompt file named for the starting Pane, here the focused one), as `tern new tab` does.
+# A second plugin stands in for the Pane's `W`: it opens a tab through the window's own new-tab path with a command
+# shaped like an agent's (prompt file named for the starting Pane), as `tern new tab` does.
 mkdir -p "$fixtures_dir/tab-launcher"
 printf 'schema = 1\nid = "tab-launcher"\nname = "Tab launcher"\nversion = "0.0.1"\ndescription = "Smoke stand-in for W."\nwindow = "window.luau"\n' >"$fixtures_dir/tab-launcher/plugin.toml"
 cat >"$fixtures_dir/tab-launcher/window.luau" <<'LUAU'
 local function tab(cx: WindowCx, name: string)
     cx.layout:new_tab({command = "sleep 600 @/state/agent-prompts/" .. name .. ".md"})
 end
-tern.command({id = "agent-tab", title = "Launch agent tab", run = function(cx)
-    local focused = cx.session:focused()
-    tab(cx, string.format("prompt-%.0f-12345", focused or 0))
-end})
 -- The starter is the first tab's block while another tab is current: the agent tab opens away from its starter.
 tern.command({id = "first-tab-agent", title = "Launch agent tab for the first tab", run = function(cx)
     local starter = 0
@@ -145,8 +141,6 @@ tern.command({id = "first-tab-agent", title = "Launch agent tab for the first ta
     end
     tab(cx, string.format("prompt-%.0f-12345", starter))
 end})
-tern.command({id = "plain-tab", title = "Launch plain tab", run = function(cx) tab(cx, "prompt-12345") end})
-tern.command({id = "gone-tab", title = "Launch gone-starter tab", run = function(cx) tab(cx, "prompt-999999-12345") end})
 local function waitPrompt(): string
     return tern.getenv("WAIT_AGENT_PROMPT") or ""
 end
@@ -164,11 +158,6 @@ tern.command({id = "waiting-state", title = "Say whether the agent waits", run =
         end
     end
     cx:toast("info", "Stand-in agent not waiting")
-end})
--- The create the quick-create modal sends the kata Pane, always with one key: run twice, it is a create sent again.
-tern.command({id = "same-create", title = "Send the same create", run = function(cx)
-    local request = {project = "smoke", title = "Sent twice smoke Issue", labels = tern.json.array({}), body = "", claim = false, key = "smoke-same-key"}
-    cx.session:event(cx.session:focused(), {ev = "action", id = "main.columns.list.issues", act = "create-issue", value = tern.json.encode(request)})
 end})
 tern.command({id = "stop-waiting", title = "Stop waiting agent", run = function(cx)
     for _, agent in cx.agents:list() do

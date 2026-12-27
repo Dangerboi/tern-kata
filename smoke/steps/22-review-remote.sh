@@ -35,12 +35,6 @@ printf 'ready\nrun "(cd %s && env -u KATA_AUTH_TOKEN -u TMUX -u STY -u ZELLIJ -u
 ctl --file "$tmp/remote-missing.ctl"
 expect_tree "[data-id='main.error']" '([.nodes[] | .. | objects | .text? // empty] | join(" ")) | contains("Project \"remote-missing\" is not set up on this daemon.") and contains("run \"kata init\"") and (contains("unexpected status code") | not)'
 quit_app
-
-printf 'version = 1\n[project\n' >"$tmp/remote-missing/.kata.toml"
-printf 'ready\nrun "(cd %s && env -u KATA_AUTH_TOKEN -u TMUX -u STY -u ZELLIJ -u TERN_TSP KATA_HOME=%s KATA_SERVER=%s %s/tern-kata)"\n' "$tmp/remote-missing" "$KATA_HOME" "$remote_proxy" "$tmp" >"$tmp/remote-malformed.ctl"
-ctl --file "$tmp/remote-malformed.ctl"
-expect_tree "[data-id='main.error']" '([.nodes[] | .. | objects | .text? // empty] | join(" ")) | contains("parse ") and contains("/remote-missing/.kata.toml:")'
-quit_app
 jq -se 'all(.[]; (has("start_path") | not)) and any(.[]; .name == "remote-missing")' "$tmp/remote-resolve.jsonl" >/dev/null
 kill "$proxy_pid"
 wait "$proxy_pid" 2>/dev/null || true

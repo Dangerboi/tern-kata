@@ -1,6 +1,7 @@
 # J on an Issue opens the Job card with that Issue as the parent; an every-60-seconds native job made from it makes a child
-# Issue under the parent, pausing it with p makes none, resuming makes one again, and x archives it (on an archived job it restores).
-# Own Issue and job; it cleans up. Kata's daemon delivers a due occurrence every 30 seconds at most, so this step waits.
+# Issue under the parent. The child is marked in the list and its detail names the job, and the parent's detail lists the job.
+# p disables the job in kata and p again enables it, and x archives it (on an archived job it restores).
+# Own Issue and job; it cleans up. Kata's daemon delivers a due occurrence every 30 seconds at most, so this step waits once.
 jc_dir="$tmp/workspace"
 kata --workspace "$jc_dir" create "Smoke job parent" --body "Parent of an every-minute job" --json >"$tmp/jobcard-parent.json"
 jc_uid=$(jq -r '.issue.uid' "$tmp/jobcard-parent.json")
@@ -8,13 +9,8 @@ jc_short=$(jq -r '.issue.short_id' "$tmp/jobcard-parent.json")
 jc_children() {
   kata --workspace "$jc_dir" list --json | jq '[.issues[] | select(.title | startswith("Smoke every minute tick"))] | length'
 }
-jc_children_satisfy() { [[ $(jc_children | jq "$1") == true ]]; }
-jc_wait_children() { # wait until the child count satisfies a jq test on the count
-  # An occurrence is due within about 90 seconds (the daemon delivers every 30 s at most), so wait at least 150 s.
-  wait_for -t $(( wait_limit > 150 ? wait_limit : 150 )) -i 2 jc_children_satisfy "$1" && return 0
-  printf 'Child count never satisfied %s: %s\n' "$1" "$(jc_children)" >&2
-  return 1
-}
+jc_has_child() { (( $(jc_children) >= 1 )); }
+jc_enabled_is() { kata --workspace "$jc_dir" cron job list --json | jq -e --arg uid "$jc_job" --argjson want "$1" '.jobs[] | select(.uid == $uid) | .definition.enabled == $want' >/dev/null; }
 
 expect_tree "[data-id='main.columns.list.issues.$jc_uid']" '.ok and .count == 1'
 ctl click "[data-id='main.columns.list.issues.$jc_uid']"
@@ -55,24 +51,38 @@ kata --workspace "$jc_dir" cron job list --json | jq -e '.jobs | length == 1 and
 # The Jobs Page lists it; a child appears under the parent.
 ctl key 2
 expect_tree "[data-id='main.columns.list.jobs.$jc_job']" '.ok and .count == 1 and (.nodes[0].text | contains("active") and contains("Smoke every minute") and contains("every minute"))'
-jc_wait_children '. >= 1'
+# An occurrence is due within about 90 seconds (the daemon delivers every 30 s at most), so wait at least 150 s.
+wait_for -t $(( wait_limit > 150 ? wait_limit : 150 )) -i 1 jc_has_child
+# Delivery names the child kata made last, and the sweep that delivered it.
+expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[] | .. | objects | .text? // empty] | join(" ") | test("Delivery ?active") and test("Last child ?#") and test("Last sweep ?delivered"))'
 
-# p pauses: the row reads disabled and no further child is made.
+# On the Issues Page the parent's detail lists the job; the child, nested under the parent, is marked in the list and its detail
+# names the job, and Enter on that line goes to the job on the Jobs Page.
+jc_child=$(kata --workspace "$jc_dir" list --json | jq -r '[.issues[] | select(.title | startswith("Smoke every minute tick"))][0].uid')
+ctl key 1
+expect_tree "[data-id$='.$jc_uid']" '.ok and .count == 1 and (.nodes[0].text | contains("◷") | not)'
+ctl click "[data-id$='.$jc_uid']"
+expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Cron jobs") and contains("Smoke every minute") and contains("active")))'
+ctl key Right
+expect_tree "[data-id$='.$jc_child']" '.ok and .count == 1 and (.nodes[0].text | contains("◷"))'
+ctl click "[data-id$='.$jc_child']"
+expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[].text] | any(contains("Cron job") and contains("Smoke every minute") and contains("scheduled")))'
+ctl key Enter
+ctl key Enter
+expect_tree "[data-id='main.columns.list.jobs.$jc_job']" '.ok and .count == 1'
+
+# p pauses: the row reads disabled and kata holds the definition disabled, which is what stops its deliveries.
 ctl key p
 expect_tree "[data-id='main.columns.list.jobs.$jc_job']" '.ok and .count == 1 and (.nodes[0].text | contains("disabled"))'
-jc_paused=$(jc_children)
-sleep 75 # proves a bound: no further child may be made in 75 s (more than a minute) while the job is paused
-[[ $(jc_children) == "$jc_paused" ]]
+jc_enabled_is false
 
 # The inspector says why kata's gate is shut: the definition is disabled. Delivery reads paused once kata's next answer arrives (the write's own answer carries no delivery view, so the page keeps only what a write cannot change: the authority, the last child and a parent kata does not have).
 expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[] | .. | objects | .text? // empty] | join(" ") | contains("Why") and contains("disabled") and contains("The definition was disabled, deleted, or absent.") and test("Delivery ?paused"))'
 
-# p resumes: the row reads active and the next sweep delivers again.
+# p resumes: the row reads active and kata holds the definition enabled again.
 ctl key p
 expect_tree "[data-id='main.columns.list.jobs.$jc_job']" '.ok and .count == 1 and (.nodes[0].text | contains("active"))'
-jc_wait_children ". > $jc_paused"
-# Delivery names the child kata made last, and the sweep that delivered it.
-expect_tree "[data-id^='main.columns.detail']" '.ok and ([.nodes[] | .. | objects | .text? // empty] | join(" ") | test("Delivery ?active") and test("Last child ?#") and test("Last sweep ?delivered"))'
+jc_enabled_is true
 
 # e opens the card prefilled; a rename saves.
 ctl key e

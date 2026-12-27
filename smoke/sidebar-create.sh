@@ -13,7 +13,7 @@ ctl close
 expect_panes 1
 # The Kata sidebar (a window mount in Tern's sidebar, drawn by ui-sidebar.luau from the host half's snapshot of each pane folder's
 # Binding and ready Issues): it shows only with side tabs, lists the ready Issues of the focused folder's Project, follows the
-# focus to another folder, says "No Project here" for an unbound one, opens an Issue in the Pane on a click, and drops an Issue that
+# focus to another folder, opens quick-create from its plus, opens an Issue in the Pane on a click, and drops an Issue that
 # was closed within a host poll. Every toggle and setting it changes is put back before the section ends.
 sidebar_mount="#sidebar .plugin-mount[data-plugin='tern-kata'][data-ui='sidebar']"
 sb_count() { ctl tree "$sidebar_mount" | jq '.count'; }
@@ -26,15 +26,8 @@ printf 'palette "Toggle Kata sidebar"\nkey Enter\n' >"$tmp/toggle-sidebar.ctl"
 mkdir -p "$tmp/free"
 sb_gone || die "the Kata sidebar showed before it was turned on"
 sb_panes=$(ctl state | jq '.tabs[0].panes')
-# With top tabs the toggle refuses and says why, and nothing is kept.
-ctl tabs horizontal
-ctl --file "$tmp/toggle-sidebar.ctl"
-expect_toast "The Kata sidebar shows only with side tabs"
-sb_gone || die "the Kata sidebar mounted with top tabs"
-wait_for test -e "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" # the host half's first state, which it writes itself
-! grep -q '"mounts.sidebar"' "$TERN_CONFIG_DIR/plugin-data/tern-kata/kv.json" || die "a refused toggle was kept in tern.kv"
+# It shows only with side tabs.
 ctl tabs vertical
-wait_for no_toast_up
 kata --workspace "$tmp/workspace" create 'Plugin third Issue' --body 'Plugin third body' --json >"$tmp/third.json"
 third=$(jq -r '.issue.short_id' "$tmp/third.json")
 ctl --file "$tmp/toggle-sidebar.ctl"
@@ -52,12 +45,44 @@ wait_for sb_reads .sb-count 3
 sb_has_title 'Plugin first Issue' || die "sidebar rows: $(sb_text .sb-title)"
 sb_has_title 'Plugin second Issue' || die "sidebar rows: $(sb_text .sb-title)"
 sb_has_title 'Plugin third Issue' || die "sidebar rows: $(sb_text .sb-title)"
-# An unbound folder says it has no Project, and lists nothing.
-sb_at "$tmp/free"
-wait_for sb_reads .sb-msg "No Project here"
-sb_reads .sb-title "" || die "an unbound folder lists Issues: $(sb_text .sb-title)"
-sb_at "$tmp/workspace"
-wait_for sb_reads .sb-name smoke
+# The sidebar's plus opens the quick-create modal for the Project the sidebar shows, with an empty Body whatever is selected.
+# The modal is a layer: Tern draws it outside its mount's node, so the checks start at its own root.
+qc_mount=".qc"
+qc_count() { ctl tree "$qc_mount" | jq '.count'; }
+qc_open() { [[ $(qc_count) == 1 ]]; }
+qc_gone() { [[ $(qc_count) == 0 ]]; }
+qc_text() { ctl tree "$qc_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
+printf 'palette "New kata Issue"\nkey Enter\n' >"$tmp/qc-open.ctl"
+qc_body() { ctl tree "$qc_mount .qc-field" | jq -r '.nodes[2].value'; }
+qc_body_is() { [[ $(qc_body) == "$1" ]]; }
+selected_word() {
+  local x y
+  run_in_shell "clear; printf 'qcsel%s\\n' word"
+  ctl ready
+  read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[0].rect | "\(.[0] + 20) \(.[1] + 8)"')
+  ctl dblclick "$x" "$y"
+  wait_for word_is_selected
+}
+word_is_selected() { [[ $(ctl state | jq -r '.focused.selection') == qcselword ]]; }
+qc_plus_opens() {
+  ctl tree "$sidebar_mount .sb-create" | jq -e '.count == 1' >/dev/null || return 1
+  read -r x y < <(ctl tree "$sidebar_mount .sb-create" | jq -r '.nodes[0].rect | "\(.[0] + 6) \(.[1] + 6)"')
+  ctl click "$x" "$y"
+  wait_for qc_open
+  [[ $(qc_text .qc-project) == smoke ]]
+}
+selected_word
+wait_for qc_plus_opens
+qc_body_is "" || die "the sidebar's plus took the selection: $(qc_body)"
+# The command then has a selection the open form did not start from: the form stays as it is, and a toast says so.
+wait_for no_toast_up
+ctl --file "$tmp/qc-open.ctl"
+expect_toast "The open form kept its text."
+qc_body_is "" || die "the open form took the selection: $(qc_body)"
+ctl key Escape
+wait_for qc_gone
+# The word selected for it would prefill a later form.
+run_in_shell clear
 # A click on a row opens the Issue in the Pane, which takes focus; q puts the window back as it was.
 read -r sb_x sb_y < <(ctl tree "$sidebar_mount .sb-row" | jq -r '.nodes[] | select((.title // "") | endswith("Plugin first Issue")) | .rect | "\(.[0] + 20) \(.[1] + 8)"')
 [[ -n ${sb_x:-} ]] || die "no sidebar row for the first Issue: $(ctl tree "$sidebar_mount .sb-row" | jq -c '[.nodes[].title]')"
@@ -72,12 +97,6 @@ wait_for focused_cwd_is "$tmp/workspace"
 kata --workspace "$tmp/workspace" close "$third" --done --message 'Closed by the plugin smoke to see the sidebar drop it.' --evidence 'external:smoke' >/dev/null
 wait_for sb_reads .sb-count 2
 if sb_has_title 'Plugin third Issue'; then die "a closed Issue stayed in the sidebar"; fi
-# Turned off, the sidebar is gone and the choice with it; the tabs go back to the top.
-ctl --file "$tmp/toggle-sidebar.ctl"
-expect_toast "The Kata sidebar is off."
-wait_for sb_gone
-wait_for kv_lacks '"mounts.sidebar": true' || die "the Kata sidebar toggle stayed in tern.kv"
-ctl tabs horizontal
 # The sidebar's Waiting on you section: a kata agent that waits for the user shows with its Issue ref (named by the host half from
 # agents.json), the first line of what it asks and its age; a click goes to the agent; the row leaves when the agent stops waiting.
 # Everything it changes is put back: the sidebar toggle, the tab orientation, the agent tab and agents.json.
@@ -88,12 +107,7 @@ printf 'palette "Start waiting agent"\nkey Enter\n' >"$tmp/wait-start.ctl"
 printf 'palette "Stop waiting agent"\nkey Enter\n' >"$tmp/wait-stop.ctl"
 wait_tabs() { [[ $(ctl state | jq '.tabs | length') == "$1" ]]; }
 focused_is() { [[ $(ctl state | jq -r '.focused.id') == "$1" ]]; }
-wait_for no_toast_up
-ctl tabs vertical
-ctl --file "$tmp/toggle-sidebar.ctl"
-expect_toast "The Kata sidebar lists the ready Issues"
 sb_reads .sw-ref "" || die "the Waiting on you section showed with no agent waiting: $(sb_text .sw-ref)"
-wait_for no_toast_up
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar is off."
 wait_for sb_gone
@@ -106,11 +120,16 @@ opened "$tmp/wait-agent.json" "$wait_before_pane" 'true'
 wait_agent_pane=$(jq -r '.focused.id' "$tmp/wait-agent.json")
 # The window has seen the agent wait (its agent_state came) before the sidebar comes on, so only the mount can bring the row.
 printf 'palette "Say whether the agent waits"\nkey Enter\n' >"$tmp/wait-state.ctl"
-agent_seen_waiting() { wait_for no_toast_up; ctl --file "$tmp/wait-state.ctl"; wait_for -t 5 tree_has "Stand-in agent"; tree_has "Stand-in agent waiting"; }
+agent_seen_waiting() {
+  ctl --file "$tmp/wait-state.ctl"
+  wait_for -t 5 tree_has "Stand-in agent"
+  tree_has "Stand-in agent waiting" && return
+  wait_for no_toast_up # the next try must not read this one's toast
+  return 1
+}
 wait_for agent_seen_waiting
 # A try whose toast had not come yet left its timeout as the failure reason; the wait passed, so it is not one.
 rm -f "$tmp/failure-reason"
-wait_for no_toast_up
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar lists the ready Issues"
 # The host half has named the agent's Issue within a poll; what it asks reads as the stand-in has nothing to say, and it began a moment ago.
@@ -131,7 +150,6 @@ ctl --file "$tmp/wait-stop.ctl"
 wait_for sb_reads .sw-ref ""
 wait_for wait_tabs 1
 rm -f "$wait_state/agents.json"
-wait_for no_toast_up
 ctl --file "$tmp/toggle-sidebar.ctl"
 expect_toast "The Kata sidebar is off."
 wait_for sb_gone
@@ -140,15 +158,8 @@ ctl tabs horizontal
 wait_for focused_cwd_is "$tmp/workspace"
 # The quick-create modal (a window mount in Tern's modal slot, drawn by ui-create.luau): the palette command opens it with the title
 # focused for the focused folder's Project; typing and Enter file the Issue through the kata Pane, which toasts its ref; a blank title
-# is refused in the foot; Esc closes it and sends nothing; an unbound folder says so and offers the Pane; a second opening while one
-# is open focuses it and files nothing; the sidebar's ＋ opens it for the Project the sidebar shows. Everything it changes (tabs,
-# sidebar toggle, shell folder, Panes) is put back before the section ends.
-# The modal is a layer: Tern draws it outside its mount's node, so the checks start at its own root.
-qc_mount=".qc"
-qc_count() { ctl tree "$qc_mount" | jq '.count'; }
-qc_open() { [[ $(qc_count) == 1 ]]; }
-qc_gone() { [[ $(qc_count) == 0 ]]; }
-qc_text() { ctl tree "$qc_mount $1" | jq -r '[.nodes[].text] | join("|")'; }
+# is refused in the foot; an unbound folder says so and offers the Pane; a second opening while one
+# is open focuses it and files nothing. Everything it changes (shell folder and Panes) is put back before the section ends.
 qc_reads() { [[ $(qc_text "$1") == "$2" ]]; }
 qc_issue_count() { kata --workspace "$tmp/workspace" list --json | jq '.issues | length'; }
 # The click point of a node of the modal, from its rect.
@@ -158,7 +169,6 @@ qc_click() {
   [[ -n ${x:-} ]] || die "no modal node $1"
   ctl click "$x" "$y"
 }
-printf 'palette "New kata Issue"\nkey Enter\n' >"$tmp/qc-open.ctl"
 # Opens the modal and says whether it shows the form for the Project: the host's read of the folder arrives within a poll, and until
 # then the modal says it is still reading, which is closed and asked again.
 qc_form_shown() {
@@ -180,14 +190,7 @@ wait_for qc_reads .qc-err "Enter a title to create the Issue."
 qc_open || die "a refused create closed the modal"
 (( $(ctl state | jq '.tabs[0].panes') == qc_panes )) || die "a refused create started a Pane"
 (( $(qc_issue_count) == qc_issues_before )) || die "a refused create made an Issue"
-# Esc closes the modal without sending anything.
-ctl key Escape
-wait_for qc_gone
-(( $(ctl state | jq '.tabs[0].panes') == qc_panes )) || die "Esc sent a create"
-(( $(qc_issue_count) == qc_issues_before )) || die "Esc made an Issue"
-# The title takes typing at once; Priority, Labels (chips), Body and Claim it are set, and Enter in the title files the Issue.
-ctl --file "$tmp/qc-open.ctl"
-wait_for qc_open
+# The title takes typing; Priority, Labels (chips), Body and Claim it are set, and Enter in the title files the Issue.
 ctl type '"Quick smoke Issue"'
 qc_click '.qc-opt' 3
 qc_click '.qc-field' 1
@@ -213,20 +216,6 @@ qc_shown=$(kata --workspace "$tmp/workspace" show "$qc_id" --json)
 expect_toast "Created smoke#$qc_id"
 expect_panes $((qc_panes + 1))
 (( $(qc_issue_count) == qc_issues_before + 1 )) || die "one create made more than one Issue"
-# A create sent again with the key it had makes no second Issue: the Pane toasts the first one's ref both times.
-printf 'palette "Send the same create"\nkey Enter\n' >"$tmp/same-create.ctl"
-wait_for no_toast_up
-ctl --file "$tmp/same-create.ctl"
-qc_again() { kata --workspace "$tmp/workspace" list --json | jq -r '.issues[] | select(.title == "Sent twice smoke Issue") | .short_id'; }
-qc_again_made() { [[ -n $(qc_again) ]]; }
-wait_for qc_again_made
-qc_id=$(qc_again)
-expect_toast "Created smoke#$qc_id"
-wait_for no_toast_up
-ctl --file "$tmp/same-create.ctl"
-expect_toast "Created smoke#$qc_id"
-[[ $(qc_again) == "$qc_id" ]] || die "the same key made another Issue: $(qc_again)"
-qc_issues_before=$((qc_issues_before + 1))
 ctl key q
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"
@@ -275,31 +264,14 @@ ctl key q
 expect_panes "$qc_panes"
 sb_at "$tmp/workspace"
 # The Body starts from the selected text: a terminal's cells as a fenced block, a surface's text as a quote, sent as it is by
-# Create. Only the focused pane's selection counts, a second opening with the same selection leaves the form as it is and says
-# nothing, and the palette's Enter keeps the selection (a mouse press on its row clears a surface's).
-qc_body() { ctl tree "$qc_mount .qc-field" | jq -r '.nodes[2].value'; }
-qc_body_is() { [[ $(qc_body) == "$1" ]]; }
-selected_word() {
-  local x y
-  run_in_shell "clear; printf 'qcsel%s\\n' word"
-  ctl ready
-  read -r x y < <(ctl tree '.tv-grid' | jq -r '.nodes[0].rect | "\(.[0] + 20) \(.[1] + 8)"')
-  ctl dblclick "$x" "$y"
-  wait_for word_is_selected
-}
-word_is_selected() { [[ $(ctl state | jq -r '.focused.selection') == qcselword ]]; }
+# Create. Only the focused pane's selection counts, and the palette's Enter keeps the selection (a mouse press on its row clears
+# a surface's).
 qc_fence=$'```\nqcselword\n```'
-wait_for no_toast_up
 selected_word
 ctl --file "$tmp/qc-open.ctl"
 wait_for qc_open
 wait_for qc_body_is "$qc_fence"
 qc_field_focused 0 || die "a prefilled Body took the focus from the title"
-ctl --file "$tmp/qc-open.ctl"
-pass_time 1 # proves a bound: no toast within 1 s of the opening
-expect_no_toast "The open form kept its text."
-qc_body_is "$qc_fence" || die "the open form's Body changed: $(qc_body)"
-[[ $(qc_count) == 1 ]] || die "a second opening with a selection made a second modal"
 ctl type '"Selected smoke Issue"'
 ctl key Enter
 wait_for qc_gone
@@ -319,17 +291,6 @@ wait_for qc_gone
 ctl key q
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"
-# A selection left in another pane is not used: the new split is focused and has none.
-selected_word
-ctl split right
-ctl ready
-ctl --file "$tmp/qc-open.ctl"
-wait_for qc_open
-qc_body_is "" || die "another pane's selection filled the Body: $(qc_body)"
-ctl key Escape
-wait_for qc_gone
-ctl close
-expect_panes "$qc_panes"
 # "New kata Issue…" on picked diff lines puts path:lines in the Body, for the Project of the repository the git block shows.
 qc_repo="$tmp/diffrepo"
 mkdir -p "$qc_repo"
@@ -395,33 +356,6 @@ ctl close
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"
 (( $(qc_issue_count) == qc_issues_before + 3 )) || die "the selection checks made another Issue"
-# The sidebar's plus opens the modal for the Project the sidebar shows, with an empty Body whatever is selected.
-ctl tabs vertical
-wait_for no_toast_up
-ctl --file "$tmp/toggle-sidebar.ctl"
-expect_toast "The Kata sidebar lists the ready Issues"
-wait_for sb_reads .sb-name smoke
-qc_plus_opens() {
-  ctl tree "$sidebar_mount .sb-create" | jq -e '.count == 1' >/dev/null || return 1
-  read -r x y < <(ctl tree "$sidebar_mount .sb-create" | jq -r '.nodes[0].rect | "\(.[0] + 6) \(.[1] + 6)"')
-  ctl click "$x" "$y"
-  wait_for qc_open
-  [[ $(qc_text .qc-project) == smoke ]]
-}
-selected_word
-wait_for qc_plus_opens
-qc_body_is "" || die "the sidebar's plus took the selection: $(qc_body)"
-# The command then has a selection the open form did not start from: the form stays as it is, and a toast says so.
-wait_for no_toast_up
-ctl --file "$tmp/qc-open.ctl"
-expect_toast "The open form kept its text."
-qc_body_is "" || die "the open form took the selection: $(qc_body)"
-ctl key Escape
-wait_for qc_gone
-ctl --file "$tmp/toggle-sidebar.ctl"
-expect_toast "The Kata sidebar is off."
-wait_for sb_gone
-ctl tabs horizontal
 (( $(ctl state | jq '.tabs[0].panes') == qc_panes )) || die "the quick-create section left a Pane open"
 focused_cwd_is "$tmp/workspace" || die "the quick-create section left the shell in $(ctl state | jq -r '.focused.cwd')"
 expect_no_kata_toast

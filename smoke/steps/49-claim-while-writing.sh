@@ -1,8 +1,5 @@
 # An agent claims an Issue from the CLI while a Draft is open and again while the Close card is open: the claim
 # moves the Issue's revision but not its text, so the save and the close both go through. Own Issues; it cleans up.
-ctl key q
-expect_tree ".sf-list" '.ok and .count == 0'
-ctl --file "$tmp/launch.ctl"
 kata --workspace "$tmp/workspace" create "Smoke claim Draft Issue" --body "Claim seeded body" --json >"$tmp/claim-draft.json"
 kata --workspace "$tmp/workspace" create "Smoke claim close Issue" --body "Claim close body" --json >"$tmp/claim-close.json"
 claim_draft=$(jq -r '.issue.uid' "$tmp/claim-draft.json")
