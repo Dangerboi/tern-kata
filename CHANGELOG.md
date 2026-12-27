@@ -27,6 +27,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - It works from a Tern window on another machine too, once tern-kata is updated there. With an older plugin there, that window shows a file that says what to do.
 - With several Tern windows open, a kata Pane outside the first one no longer drops the agents of the first window as closed, and reaches them for focus, interrupt and stop.
 - On Windows with `cmd.exe` as Tern's shell, an agent you start with `W` gets its tab beside the kata Pane that started it, and a new agent is also recognised while the kata daemon cannot be reached.
+- **A key for an agent on an empty Agent card** (`Enter`, `B`, `I`, `X`, `M`, `R`) now says that the Issue has no agent yet. Before, it did nothing, also in the moment after a start when the agent already runs but the card does not list it yet.
 
 #### Jobs and worker
 

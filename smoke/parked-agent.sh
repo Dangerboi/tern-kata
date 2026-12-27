@@ -35,6 +35,8 @@ ctl plugins expect '"Plugin second body"'
 ctl key w
 ctl key g
 wait_for agent_is '.background and (.open | not)'
+# agents.json has the agent before the Pane knows of it, and a card opened in between may list none for Enter to go to.
+wait_for tree_has "Started an agent on"
 ctl key w
 ctl key Enter
 wait_for agent_is '.open'

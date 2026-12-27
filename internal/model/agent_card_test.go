@@ -144,12 +144,21 @@ func TestTheCardsStartKeysStartWhereTheyNameAndCloseTheCard(t *testing.T) {
 	}
 }
 
-func TestEnterAndBDoNothingOnACardWithNoAgents(t *testing.T) {
+func TestKeysForAnAgentSayThereIsNoneAndLeaveTheCardOpen(t *testing.T) {
 	opened, _ := press(cardModel(), "w")
-	for _, chord := range []string{"enter", "b"} {
-		m, cmds := press(opened, chord)
-		if len(cmds) != 0 || m.TopCard() != model.CardAgent {
-			t.Errorf("%s with no agents: cmds %#v, card %v", chord, cmds, m.TopCard())
+	readOnly := opened
+	readOnly.ReadOnly = true
+	for chord, want := range map[string]string{
+		"enter": "Cannot go to the agent: no agent on this Issue yet.", "b": "Cannot send the agent to the background: no agent on this Issue yet.",
+		"i": "Cannot interrupt the agent: no agent on this Issue yet.", "x": "Cannot stop the agent: no agent on this Issue yet.",
+		"m": "Cannot message the agent: no agent on this Issue yet.", "r": "Cannot message the agent: no agent on this Issue yet.",
+		"f": "Cannot forget the agent: no agent on this Issue yet.",
+	} {
+		for name, card := range map[string]model.Model{"writable": opened, "read-only": readOnly} {
+			m, cmds := press(card, chord)
+			if len(cmds) != 0 || m.TopCard() != model.CardAgent || m.CurrentMode() != model.ModeAgentCard || m.Notice != want {
+				t.Errorf("%s, %s with no agents: cmds %#v, card %v, mode %v, notice %q; want %q with the card open", name, chord, cmds, m.TopCard(), m.CurrentMode(), m.Notice, want)
+			}
 		}
 	}
 }
