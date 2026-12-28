@@ -142,6 +142,30 @@ func TestJobsPageShowsKatasDetailInPlaceOfItsMeaningAndTheLastSweep(t *testing.T
 	wantNoText(t, "a daemon that records no sweeps", inspectorText(t, s), "Last sweep")
 }
 
+func TestJobsPageReadsTheLastSweepAgainOnADaemonEvent(t *testing.T) {
+	a := withDelivery(nativeJob("job-a", "Report", jobParent("open", false)), cronjob.Delivery{State: cronjob.DeliveryBehind, NextDue: now.Add(-time.Hour), Pending: 2})
+	sweep := func(at time.Time, delivered int64) cronjob.Dispatch {
+		return cronjob.Dispatch{Reason: "idle", ObservingSince: at.Add(-time.Hour), LastNonIdle: &cronjob.DispatchDecision{At: at, Reason: "delivered", Delivered: delivered}}
+	}
+	s, asked := asking(t, a)
+	s = why(t, s, asked, sweep(now.Add(-time.Hour), 2))
+	wantText(t, "inspector before the event", inspectorText(t, s), "Last sweep", "delivered 2")
+
+	event := step(t, s, model.StreamEvent{Generation: s.Model.StreamGeneration, ID: 1, Type: "issue.created"})
+	load, ok := askedJobs(event.Cmds)
+	if !ok {
+		t.Fatalf("the daemon event asked for no jobs read: %#v", event.Cmds)
+	}
+	read := step(t, event.State, model.JobsLoaded{Request: load.Request, Jobs: []model.CronJob{a}})
+	again := askedDispatches(read.Cmds)
+	if len(again) != 1 {
+		t.Fatalf("the read after the event asked %+v, want the explanation once", again)
+	}
+	text := inspectorText(t, why(t, read.State, again[0], sweep(now.Add(-time.Minute), 5)))
+	wantText(t, "inspector after the event", text, "Last sweep", "delivered 5")
+	wantNoText(t, "inspector after the event", text, "delivered 2")
+}
+
 func TestJobsPageShowsNoWhyForAnEmptyOrFailedAnswer(t *testing.T) {
 	a := nativeJob("job-a", "Report", jobParent("open", false))
 	for name, answer := range map[string]model.DispatchLoaded{
