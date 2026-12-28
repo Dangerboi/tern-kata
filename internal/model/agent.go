@@ -365,8 +365,8 @@ func agentStarted(m Model, msg AgentStarted) Model {
 	return m.say(msg.Sentence(m.RefOf(msg.IssueRef)))
 }
 
-// noteSentence is a note the gateway wrote in lower case, as a sentence: its first letter capital and a period at the end.
-func noteSentence(note string) string {
+// NoteSentence is a note the gateway wrote in lower case, as a sentence: its first letter capital and a period at the end.
+func NoteSentence(note string) string {
 	note = strings.TrimSuffix(strings.TrimSpace(note), ".")
 	r, size := utf8.DecodeRuneInString(note)
 	return string(unicode.ToUpper(r)) + note[size:] + "."

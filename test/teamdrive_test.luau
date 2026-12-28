@@ -76,7 +76,7 @@ test("a succeeding drive's note is logged once until it changes, and what it sta
     local started = "Started an agent on demo#a for its team.\n"
     q.on_answer({status = 0, stdout = started, stderr = "", timed_out = false})
     eq(#warned, 0)
-    local noted = {status = 0, stdout = started .. "The agent on demo#a started, but cannot keep it awake: no.\n", stderr = "", timed_out = false}
+    local noted = {status = 0, stdout = started .. "Note: The agent on demo#a started, but cannot keep it awake: no.\n", stderr = "", timed_out = false}
     q.on_answer(noted)
     q.on_answer(noted)
     eq(#warned, 1)
@@ -84,6 +84,14 @@ test("a succeeding drive's note is logged once until it changes, and what it sta
     q.on_answer(result(0))
     q.on_answer(noted)
     eq(#warned, 2)
+end)
+
+test("a failing drive's note is logged beside its failure", function()
+    local q, warned = setup()
+    q.on_answer({status = 1, stdout = "Note: The agent on demo#a is not awake.\n", stderr = "boom", timed_out = false})
+    eq(#warned, 2)
+    eq(warned[1], "tern-kata: The agent on demo#a is not awake.")
+    assert(warned[2]:find("boom", 1, true), warned[2])
 end)
 
 test("a success makes the next failure log again", function()

@@ -27,14 +27,10 @@ function teamdrive.failure(result: any): string
     return questions.failure(result.status, result.stderr or "")
 end
 
--- What a drive that succeeded has to say besides the agents it started, "" for nothing: a child that started but could not be
--- kept awake, for instance. `team drive` prints one "Started an agent on ... for its team." line for each start, then its note.
+-- What went wrong beside what the drive did, "" for nothing: a child that started but could not be kept awake, for instance.
+-- `team drive` prints it on a stdout line that starts with "Note: ", whether or not the drive then fails.
 function teamdrive.note(result: any): string
-    local lines: { string } = {}
-    for line in (result.stdout or ""):gmatch("[^\r\n]+") do
-        if line:match("^Started an agent on .+ for its team%.$") == nil then table.insert(lines, line) end
-    end
-    return table.concat(lines, " ")
+    return (("\n" .. (result.stdout or "")):match("\nNote: ([^\r\n]+)")) or ""
 end
 
 local NOTE = "team drive note"
@@ -45,8 +41,8 @@ teamdrive.LOADED_ENV = "TERN_KATA_HOST_LOADED_AT"
 
 -- The question for `log`, the failing-question memory of the host (questions.newLog); `warn` and `debug` write a line to Tern's
 -- daemon log at that level; `loaded_at` is the Unix time of this load. A failure is logged once until its text changes or a
--- drive succeeds, and the next poll asks again; a succeeding drive's note is logged the same way. Every drive that succeeds writes a debug line, which Tern's default log filter
--- drops, so a log that keeps it shows when drives ran.
+-- drive succeeds, and the next poll asks again; a note is logged once until it changes or a drive has none. Every drive that
+-- succeeds writes a debug line, which Tern's default log filter drops, so a log that keeps it shows when drives ran.
 function teamdrive.question(log: questions.Log, warn: (string) -> (), debug: (string) -> (), loaded_at: number): questions.Question
     local function failed(why: string)
         if questions.failed(log, teamdrive.NAME, why) then
@@ -54,15 +50,15 @@ function teamdrive.question(log: questions.Log, warn: (string) -> (), debug: (st
         end
     end
     local function handle(result: any)
+        local note = teamdrive.note(result)
+        if note == "" then
+            questions.succeeded(log, NOTE)
+        elseif questions.failed(log, NOTE, note) then
+            warn("tern-kata: " .. note)
+        end
         local why = teamdrive.failure(result)
         if why == "" then
             questions.succeeded(log, teamdrive.NAME)
-            local note = teamdrive.note(result)
-            if note == "" then
-                questions.succeeded(log, NOTE)
-            elseif questions.failed(log, NOTE, note) then
-                warn("tern-kata: " .. note)
-            end
             debug("tern-kata: the team drive ran")
         else
             failed(why)

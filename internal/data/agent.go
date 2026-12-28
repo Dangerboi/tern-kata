@@ -750,12 +750,15 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	lock.release()
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
 	var notes, problems []string
-	problem := func(text string) { notes, problems = append(notes, text), append(problems, text) }
+	// A problem goes on in the drive's sentence about a child, so there it is the reason's first line alone.
+	problem := func(what string, err error) {
+		notes, problems = append(notes, what+": "+err.Error()), append(problems, what+": "+model.Reason(err))
+	}
 	// Every agent is pinned, wherever it runs: sleep stops its omp extension, so it would miss comments and closes on children and
 	// blockers, and waking it may send its task again. The kata daemon's calls come after it, since a Pane that quits during them
 	// ends the start there.
 	if err := g.keepAwake(ctx, block); err != nil {
-		problem("cannot keep it awake, so Tern may put it to sleep while idle: " + model.Reason(err))
+		problem("cannot keep it awake, so Tern may put it to sleep while idle", err)
 	}
 	if wt != nil && wt.BranchRemade {
 		if slices.Contains(cmd.RemoteBranches, wt.Branch) {
@@ -768,7 +771,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if notSent(err) {
 			return failed(g.rollBackStart(ctx, agentsFile, entry, err))
 		}
-		problem("cannot publish its agent record: " + err.Error())
+		problem("cannot publish its agent record", err)
 	} else {
 		started.Entry = published
 	}
@@ -781,15 +784,15 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			held := daemonUID != "" && branchRetryable(err) && g.holdBranch(model.PendingBranch{DaemonUID: daemonUID, DaemonName: daemonName, ProjectID: cmd.ProjectID,
 				IssueUID: cmd.IssueUID, Actor: cmd.Actor, Branch: wt.Branch, Was: cmd.WorkBranch}) == nil
 			if held {
-				problem("could not record its branch yet; it is written when the daemon answers")
+				notes = append(notes, "could not record its branch yet; it is written when the daemon answers")
 			} else {
-				problem("cannot record its branch: " + err.Error())
+				problem("cannot record its branch", err)
 			}
 		}
 	}
 	if entry.Background {
 		if err := g.nameHiddenTab(ctx, block, cmd.IssueRef); err != nil {
-			problem("cannot name its tab: " + err.Error())
+			problem("cannot name its tab", err)
 		}
 	}
 	if wt != nil && wt.OvnfsName != "" {
