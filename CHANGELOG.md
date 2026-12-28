@@ -6,6 +6,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+#### Jobs and worker
+
+- When the worker, the team drive or the read of the Kata sidebar's ready Issues fails and prints no reason, the line in Tern's daemon log says so instead of leaving the reason empty.
+
 #### Tern window
 
 - The Pane no longer opens `kata tui` when Tern is busy as the Pane starts, or ends with an error when Tern is busy as the Pane comes back from an editor: tern-kata waits up to 5 s for Tern's answer instead of 1 s.
