@@ -22,3 +22,4 @@ expect_tree "$ek_rows" '.nodes[0]["aria-selected"] == "true"'
 
 quit_app
 ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke # a key typed before the Pane draws is dropped

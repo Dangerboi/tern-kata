@@ -22,3 +22,4 @@ expect_tree "$history_rows" "$(history_text 'contains("Finished the history fixt
 quit_app
 kata --workspace "$tmp/workspace" delete "$history_uid" --force --confirm "DELETE smoke#$history_short" --json
 ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke # a key typed before the Pane draws is dropped

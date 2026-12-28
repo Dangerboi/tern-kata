@@ -78,11 +78,17 @@ test("a launched Pane is looked at once a second after its startup window", func
     eq(panewatch.delay(true, watch, 2000), 1000)
 end)
 
-test("a Pane found by its title is looked at every 200 ms and given up on after 10 s of real time", function()
+test("a Pane found by its title is looked at every 200 ms and given up on after 15 s of real time", function()
     local watch = panewatch.start(300)
     eq(panewatch.delay(false, watch, 300), 200)
-    eq(panewatch.waitedLongEnough(watch, 300 + 9999), false)
-    eq(panewatch.waitedLongEnough(watch, 300 + 10000), true)
+    eq(panewatch.waitedLongEnough(watch, 300 + 14999), false)
+    eq(panewatch.waitedLongEnough(watch, 300 + 15000), true)
+end)
+
+test("a shell-started Pane that goes live 9 s after a 5 s hello wait is still waited on", function()
+    -- A shell titles the Pane "tern-kata" for that command line, so the hello wait is spent from the watch before tern-kata can draw.
+    local watch = panewatch.start(300)
+    eq(panewatch.waitedLongEnough(watch, 300 + 5000 + 9000), false)
 end)
 
 test("a launched Pane that fails between two looks that found it running toasts", function()

@@ -162,6 +162,8 @@ wait_for focused_cwd_is "$tmp/workspace"
 qc_reads() { [[ $(qc_text "$1") == "$2" ]]; }
 qc_issue_count() { kata --workspace "$tmp/workspace" list --json | jq '.issues | length'; }
 # The click point of a node of the modal, from its rect.
+# A key typed before a Pane draws is dropped: a Pane just opened is waited for before it gets one.
+qc_pane_drawn() { ctl tree "[data-id^='main.']" | jq -e '.ok and .count > 0' >/dev/null; }
 qc_click() {
   local x y
   read -r x y < <(ctl tree "$qc_mount $1" | jq -r --argjson n "${2:-0}" '.nodes[$n].rect | "\(.[0] + 6) \(.[1] + 6)"')
@@ -215,6 +217,7 @@ qc_shown=$(kata --workspace "$tmp/workspace" show "$qc_id" --json)
 expect_toast "Created smoke#$qc_id"
 expect_panes $((qc_panes + 1))
 (( $(qc_issue_count) == qc_issues_before + 1 )) || die "one create made more than one Issue"
+wait_for qc_pane_drawn
 ctl key q
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"
@@ -240,6 +243,7 @@ qc_second_made() { [[ $(qc_issue_count) == $((qc_issues_before + 2)) ]]; }
 wait_for qc_second_made
 [[ $(kata --workspace "$tmp/workspace" list --json | jq '[.issues[] | select(.title == "Typed once and more")] | length') == 1 ]] || die "the second opening lost the text or made two Issues"
 expect_panes $((qc_panes + 1))
+wait_for qc_pane_drawn
 ctl key q
 expect_panes "$qc_panes"
 wait_for focused_cwd_is "$tmp/workspace"
@@ -259,6 +263,7 @@ qc_click '.qc-primary'
 wait_for qc_gone
 expect_panes $((qc_panes + 1))
 (( $(qc_issue_count) == qc_issues_before + 2 )) || die "the unbound modal made an Issue"
+wait_for qc_pane_drawn
 ctl key q
 expect_panes "$qc_panes"
 sb_at "$tmp/workspace"
