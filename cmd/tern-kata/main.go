@@ -273,6 +273,14 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		return quitStart()
 	}
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
+	// The pin comes off when the person quits, as the block may go on as the shell the Pane was typed in; any other way out
+	// keeps it for the Pane Tern restores. Deferred before term.Close, so that the screen is given back before tern is waited on.
+	unpin, userQuit := pinAwake(data.RunTern, os.Getenv("TERN_PANE")), false
+	defer func() {
+		if userQuit {
+			unpin()
+		}
+	}()
 	defer term.Close()
 	// Tern restores the Pane with this command after it restarts: the same arguments, so it opens on the Issue it started with, or
 	// else on its default Page, and the daemon route as --env options, since Tern runs it without the user's shell.
@@ -280,7 +288,10 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	edit := func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 		return editInTerminal(term, draft, editorCommand)
 	}
-	return runPaneClearingOnQuit(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit, reporter.Clear)
+	return runPaneClearingOnQuit(ctx, plan, term, workspace, os.Getenv("TERN_PANE"), quitAtOnce, edit, func() {
+		userQuit = true
+		reporter.Clear()
+	})
 }
 
 // fallBack hands the Pane to `kata tui`: in a Tern pane (TERM_PROGRAM=tern, which Tern sets for every pane's program) it titles the

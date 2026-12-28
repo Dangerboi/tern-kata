@@ -236,6 +236,15 @@ The kata Pane comes back after such a restart too: Tern runs the `tern-kata` com
 
 An agent started on a socket route (a pinned checkout, above) keeps that socket in its command line. After a reboot or `kata daemon stop` its `kata` commands fail until a Pane starts the daemon again: `KATA_SERVER` never starts a daemon.
 
+### Agents and sleep
+
+Tern stops an idle `omp` chat, on macOS and Linux, and starts it again when you look at it. An agent that sleeps misses comments on its children and closes of its children and blockers, so tern-kata pins each agent it starts awake with `tern keep-awake`, in a split, a tab or the background. The kata Pane pins its own block too, until you quit it.
+
+- A pinned agent keeps its memory until its block closes. `tern keep-awake <block> off` lets one sleep; `tern-kata agents` lists the block ids.
+- When Tern refuses the pin the agent starts anyway, and the Notice says so.
+- Agents started by an older tern-kata and forks of an agent chat are not pinned: run `tern keep-awake <block> on` for those.
+- The pin stops automatic sleep only. An agent you put to sleep yourself (`tern hibernate`) gets messages when it wakes, and misses the comments and closes made while it slept.
+
 ### Agent badge
 
 The Agent badge on an Issue's list row, Column view row, Board card and detail shows "agent working", "agent waiting for you", "agent idle" or "agent exited", with " · N" when the Issue has several agents, remote ones included (see [Agents on other hosts](#agents-on-other-hosts)); the working badge is drawn in the pending tone, not the accent. While an agent of the Issue has a message at its address that it has not cleared, a second badge in the warning tone, `message unread`, sits beside it, and the Agent card row is followed by a muted line "message unread: " and the first line of the message. The Issue detail's Agent property shows the state word alone (`working`, `waiting for you`, `idle`, `exited` or `state unknown`, with " · N" for several agents) and the `message unread` badge when one waits. The badge goes on the next read after the slot clears (the agent, or `kata notify --clear`) and when the agent exits. On the Board card and in the detail, a click focuses the agent.

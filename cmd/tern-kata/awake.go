@@ -1,0 +1,44 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/data"
+)
+
+const (
+	pinTimeout = 30 * time.Second
+	// unpinTimeout bounds how long a quit waits on tern, for the rest of the pin and the unpin together.
+	unpinTimeout = 2 * time.Second
+)
+
+// pinAwake keeps block from Tern's automatic sleep, which would stop an idle Pane and lose what it holds in memory. It does
+// not wait for tern; a failed pin is ignored, as the Pane works without it. unpin waits for the pin to end before it takes it
+// off, so that a late pin cannot follow the unpin, and gives up on both after unpinTimeout. A blank block is not pinned.
+func pinAwake(run func(context.Context, time.Duration, []string) ([]byte, error), block string) (unpin func()) {
+	if strings.TrimSpace(block) == "" {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	pinned := make(chan struct{})
+	go func() {
+		defer close(pinned)
+		_, _ = run(ctx, pinTimeout, data.KeepAwakeArgs(block, true))
+	}()
+	return func() {
+		defer cancel()
+		bound, release := context.WithTimeout(context.Background(), unpinTimeout)
+		defer release()
+		select {
+		case <-pinned:
+		case <-bound.Done():
+			cancel()
+			<-pinned
+			return
+		}
+		// A failed pin is unpinned too: Tern may have taken it before the failure.
+		_, _ = run(bound, unpinTimeout, data.KeepAwakeArgs(block, false))
+	}
+}

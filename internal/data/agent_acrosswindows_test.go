@@ -621,9 +621,9 @@ func TestOpeningAParkedAgentUnparksItAndMovesIt(t *testing.T) {
 func TestSendingBackAParkedAgentUnparksIt(t *testing.T) {
 	newShell := "new tab " + model.AgentSession + " --json"
 	blockLeft := []string{"ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
-		"move 31 right-of 12 --json", "move 31 new-tab --json", "rename 31 demo#ab12"}
+		"move 31 right-of 12 --json", "move 31 new-tab --json", "rename session kata agents kata agents", "rename 31 demo#ab12"}
 	noBlockLeft := []string{"ls --json", newShell, "move 31 right-of 40 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
-		"move 31 right-of 40 --json", "close 40 --json", "rename 31 demo#ab12"}
+		"move 31 right-of 40 --json", "close 40 --json", "rename session kata agents kata agents", "rename 31 demo#ab12"}
 	for name, c := range map[string]struct {
 		listings []ternReply
 		want     []string
@@ -660,8 +660,8 @@ func TestSendingBackAnAgentBroughtBackSinceTheListingMovesIt(t *testing.T) {
 		want        []string
 	}{
 		"a block left in the hidden session": {true, []string{"ls --json", "move 31 right-of 12 --json", "move 31 new-tab --json",
-			"rename 31 demo#ab12"}},
-		"no block left": {false, []string{"ls --json", newShell, "move 31 right-of 40 --json", "close 40 --json", "rename 31 demo#ab12"}},
+			"rename session kata agents kata agents", "rename 31 demo#ab12"}},
+		"no block left": {false, []string{"ls --json", newShell, "move 31 right-of 40 --json", "close 40 --json", "rename session kata agents kata agents", "rename 31 demo#ab12"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, _ := parkedAgent(t)

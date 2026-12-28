@@ -275,6 +275,9 @@ func TestAgentLaunchWorkspaceUnixKeepsSelectedEndpoint(t *testing.T) {
 	gateway, dirs := agentGateway(t)
 	writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "")
 	gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		if out, ok := ternProbe(args); ok {
+			return out, nil
+		}
 		cwdIndex, agentIndex := slices.Index(args, "--cwd"), slices.Index(args, "agent")
 		if cwdIndex < 0 || cwdIndex+1 >= len(args) || agentIndex < 0 {
 			return nil, fmt.Errorf("unexpected Tern launch: %q", args)

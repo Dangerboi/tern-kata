@@ -88,6 +88,26 @@ func agentNewArgs(sessionExists bool, rest ...string) []string {
 // RenameAgentArgs names the tab of an agent's block; Tern keeps the name only while the tab lives, so it runs after every move.
 func RenameAgentArgs(block, name string) []string { return []string{"rename", block, name} }
 
+// KeepAwakeArgs pins a block against Tern's automatic sleep, or unpins it; Tern saves the pin with the block, over restarts too.
+func KeepAwakeArgs(block string, on bool) []string {
+	state := "off"
+	if on {
+		state = "on"
+	}
+	return []string{"keep-awake", block, state}
+}
+
+// nameHiddenTab names the tab of an agent's block in the hidden session. The session is given a name of its own first: Tern renames
+// a session without one along with its only tab, and later starts and send backs would then miss it. It runs on every call: another
+// Pane may have made the session and not named it yet. When that fails the tab stays unnamed.
+func (g *Gateway) nameHiddenTab(ctx context.Context, block, ref string) error {
+	if _, err := g.ternOutput(ctx, ternTimeout, []string{"rename", "session", model.AgentSession, model.AgentSession}); err != nil {
+		return err
+	}
+	_, err := g.ternOutput(ctx, ternTimeout, RenameAgentArgs(block, ref))
+	return err
+}
+
 // MoveRightOfArgs moves a block right of another (target "" names the focused block, as w does).
 func MoveRightOfArgs(block, target string) []string {
 	return []string{"move", block, "right-of", cmp.Or(target, "@focused"), "--json"}
@@ -746,8 +766,13 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			}
 		}
 	}
+	// Every agent is pinned, wherever it runs: sleep stops its omp extension, so it would miss comments and closes on children and
+	// blockers, and waking it may send its task again.
+	if _, err := g.ternOutput(ctx, ternTimeout, KeepAwakeArgs(block, true)); err != nil {
+		notes = append(notes, "cannot keep it awake, so Tern may put it to sleep while idle: "+err.Error())
+	}
 	if entry.Background {
-		if _, err := g.ternOutput(ctx, ternTimeout, RenameAgentArgs(block, cmd.IssueRef)); err != nil {
+		if err := g.nameHiddenTab(ctx, block, cmd.IssueRef); err != nil {
 			notes = append(notes, "cannot name its tab: "+err.Error())
 		}
 	}
@@ -1096,7 +1121,7 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 	if placed.Err != nil {
 		return placed
 	}
-	if err := step(RenameAgentArgs(cmd.Block, cmd.IssueRef)); err != nil {
+	if err := g.nameHiddenTab(ctx, cmd.Block, cmd.IssueRef); err != nil {
 		placed.Err = fmt.Errorf("cannot name its tab: %w", err)
 	}
 	return placed

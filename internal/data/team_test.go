@@ -72,7 +72,7 @@ func (h *teamHost) fakeTern(g *Gateway) {
 		switch args[0] {
 		case "ls":
 			return []byte(lsWithoutAgents), nil
-		case "rename", "close":
+		case "rename", "close", "keep-awake":
 			return nil, nil
 		}
 		h.runs = append(h.runs, args)
@@ -878,7 +878,7 @@ func TestAChildWhoseStartOutlastsTheClaimWindowKeepsItsClaimAndNoSecondPaneStart
 	original := h.gateway.runTern
 	var during model.TeamsDriven
 	h.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
-		if args[0] == "ls" || args[0] == "rename" || args[0] == "close" {
+		if args[0] == "ls" || args[0] == "rename" || args[0] == "close" || args[0] == "keep-awake" {
 			return original(ctx, args)
 		}
 		// The start is still under way (the worktree is being made) after the claim window passed: the claim has been renewed
