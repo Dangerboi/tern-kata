@@ -193,6 +193,9 @@ func TestStartingAnAgentWritesThePromptRunsTernAndRecordsTheBlock(t *testing.T) 
 	writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "actor = \"me-agent\"\n[projects.demo]\ncheckout = \"/work/demo\"\n")
 	var ran []string
 	g.runTern = func(_ context.Context, args []string) ([]byte, error) {
+		if out, ok := ternProbe(args); ok {
+			return out, nil
+		}
 		ran = args
 		return []byte(`{"session": 1, "tab": 2, "block": 31}`), nil
 	}
@@ -241,6 +244,9 @@ func TestAnAgentThatCannotLoadTheExtensionStartsWithoutAnAgentAddressAndSaysWhy(
 	g, dirs := agentGateway(t)
 	var ran []string
 	g.runTern = func(_ context.Context, args []string) ([]byte, error) {
+		if out, ok := ternProbe(args); ok {
+			return out, nil
+		}
 		ran = args
 		return []byte(`{"session": 1, "tab": 2, "block": 31}`), nil
 	}
@@ -272,6 +278,9 @@ func TestAnOmpAgentWithTrustedExtensionInItsArgsLoadsTheExtensionThroughThatFlag
 	g, dirs := agentGateway(t)
 	var ran []string
 	g.runTern = func(_ context.Context, args []string) ([]byte, error) {
+		if out, ok := ternProbe(args); ok {
+			return out, nil
+		}
 		ran = args
 		return []byte(`{"session": 1, "tab": 2, "block": 31}`), nil
 	}
@@ -875,13 +884,13 @@ func TestStartingABackgroundAgentUsesTheHiddenSessionAsItIs(t *testing.T) {
 		replies map[string]func() ([]byte, error)
 		want    []string
 	}{
-		"session exists": {lsWithAgents, "", map[string]func() ([]byte, error){"new tab kata agents": ternOut(`{"session":3,"tab":9,"block":31}`)}, []string{"ls --json", "new tab kata agents --cwd /bound --json --", "rename 31 demo#ab12"}},
-		"no session":     {lsWithoutAgents, "", map[string]func() ([]byte, error){"new session kata agents": ternOut(`{"session":3,"tab":9,"block":31}`)}, []string{"ls --json", "new session kata agents --cwd /bound --json --", "rename 31 demo#ab12"}},
+		"session exists": {lsWithAgents, "", map[string]func() ([]byte, error){"new tab kata agents": ternOut(`{"session":3,"tab":9,"block":31}`)}, []string{"ls --json", "new tab kata agents --cwd /bound --json --", "rename session kata agents kata agents", "rename 31 demo#ab12"}},
+		"no session":     {lsWithoutAgents, "", map[string]func() ([]byte, error){"new session kata agents": ternOut(`{"session":3,"tab":9,"block":31}`)}, []string{"ls --json", "new session kata agents --cwd /bound --json --", "rename session kata agents kata agents", "rename 31 demo#ab12"}},
 		"a race for the session": {lsWithoutAgents, lsWithAgents, map[string]func() ([]byte, error){
 			"new session kata agents": func() ([]byte, error) {
 				return []byte("tern new: a session is already called `kata agents`\n"), errors.New("exit status 1")
 			},
-			"new tab kata agents": ternOut(`{"session":3,"tab":9,"block":31}`)}, []string{"ls --json", "new session kata agents --cwd /bound --json --", "ls --json", "new tab kata agents --cwd /bound --json --", "rename 31 demo#ab12"}},
+			"new tab kata agents": ternOut(`{"session":3,"tab":9,"block":31}`)}, []string{"ls --json", "new session kata agents --cwd /bound --json --", "ls --json", "new tab kata agents --cwd /bound --json --", "rename session kata agents kata agents", "rename 31 demo#ab12"}},
 	} {
 		g, dirs := agentGateway(t)
 		lsCalls := 0
@@ -901,7 +910,7 @@ func TestStartingABackgroundAgentUsesTheHiddenSessionAsItIs(t *testing.T) {
 		var seen []string
 		for i := range *calls {
 			p := prefix(*calls, i)
-			if p == "rename 31 demo#ab12" || p == "ls --json" {
+			if (*calls)[i][0] == "rename" || p == "ls --json" {
 				p = strings.Join((*calls)[i], " ")
 			}
 			if (*calls)[i][0] == "new" {
@@ -940,6 +949,67 @@ func TestABackgroundAgentThatCannotStartLeavesNothing(t *testing.T) {
 	named := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentBackground, IssueRef: "demo#ab12", ProjectName: "demo", Workspace: "/bound"}))
 	if named.Err != nil || named.Note != "cannot name its tab: exit status 1: no block" {
 		t.Errorf("rename failure: %+v", named)
+	}
+}
+
+func TestAHiddenSessionThatCannotBeNamedLeavesTheTabUnnamed(t *testing.T) {
+	g, dirs := agentGateway(t)
+	calls := ternScript(g, map[string]func() ([]byte, error){
+		"ls":                         ternOut(lsWithAgents),
+		"new tab":                    ternOut(`{"block":31}`),
+		"move":                       ternOut(`{"block":31}`),
+		"rename":                     ternOut(""),
+		"rename session kata agents": func() ([]byte, error) { return []byte("no session\n"), errors.New("exit status 1") },
+	})
+	tabNamed := func() bool {
+		return slices.ContainsFunc(*calls, func(c []string) bool { return c[0] == "rename" && c[1] != "session" })
+	}
+	started := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentBackground, IssueRef: "demo#ab12", ProjectName: "demo", Workspace: "/bound"}))
+	if started.Err != nil || started.Note != "cannot name its tab: exit status 1: no session" || tabNamed() {
+		t.Errorf("start: %+v, ran %q", started, *calls)
+	}
+	seedAgent(t, dirs, model.AgentEntry{Block: "32", Open: true})
+	back := as[model.AgentPlaced](t, run(t, g, model.SendAgentBack{Block: "32", IssueRef: "demo#cd34"}))
+	if back.Err == nil || back.Err.Error() != "cannot name its tab: exit status 1: no session" || !back.Moved || tabNamed() {
+		t.Errorf("send back: %+v, ran %q", back, *calls)
+	}
+}
+
+func TestEveryStartedAgentIsKeptAwake(t *testing.T) {
+	for name, placement := range map[string]model.AgentPlacement{"split": model.AgentSplit, "tab": model.AgentTab, "background": model.AgentBackground} {
+		g, _ := agentGateway(t)
+		calls := ternScript(g, map[string]func() ([]byte, error){
+			"split":      ternOut(`{"block":31}`),
+			"new tab":    ternOut(`{"block":31}`),
+			"ls":         ternOut(lsWithAgents),
+			"rename":     ternOut(""),
+			"keep-awake": ternOut(""),
+		})
+		got := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: placement, IssueRef: "demo#ab12", ProjectName: "demo", Workspace: "/bound"}))
+		var pins [][]string
+		for _, c := range *calls {
+			if c[0] == "keep-awake" {
+				pins = append(pins, c)
+			}
+		}
+		if got.Err != nil || got.Note != "" || !reflect.DeepEqual(pins, [][]string{{"keep-awake", "31", "on"}}) {
+			t.Errorf("%s: %+v, pinned with %q", name, got, pins)
+		}
+	}
+}
+
+func TestAnAgentThatCannotBeKeptAwakeStillStarts(t *testing.T) {
+	g, dirs := agentGateway(t)
+	ternScript(g, map[string]func() ([]byte, error){
+		"split":      ternOut(`{"block":31}`),
+		"keep-awake": func() ([]byte, error) { return []byte("unknown command\n"), errors.New("exit status 2") },
+	})
+	got := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentSplit, IssueRef: "demo#ab12", ProjectName: "demo", Workspace: "/bound"}))
+	if got.Err != nil || got.Note != "cannot keep it awake, so Tern may put it to sleep while idle: exit status 2: unknown command" {
+		t.Errorf("start: %+v", got)
+	}
+	if stored, _ := ReadAgents(filepath.Join(dirs.State, AgentsFile)); len(stored) != 1 || stored[0].Block != "31" {
+		t.Errorf("agents.json %+v", stored)
 	}
 }
 
@@ -1009,13 +1079,13 @@ func TestGoingBackMovesTheAgentIntoTheHiddenSessionAndNamesItsTab(t *testing.T) 
 		want    [][]string
 	}{
 		"a block is left": {lsWithAgents, map[string]func() ([]byte, error){"move": ternOut(`{"block":31}`)}, [][]string{
-			{"ls", "--json"}, {"move", "31", "right-of", "18494129176578", "--json"}, {"move", "31", "new-tab", "--json"}, {"rename", "31", "demo#ab12"}}},
+			{"ls", "--json"}, {"move", "31", "right-of", "18494129176578", "--json"}, {"move", "31", "new-tab", "--json"}, {"rename", "session", "kata agents", "kata agents"}, {"rename", "31", "demo#ab12"}}},
 		"the session has no block": {`{"sessions":[{"id":3,"name":"kata agents","tabs":[]}]}`, map[string]func() ([]byte, error){
 			"new tab": ternOut(`{"session":3,"tab":9,"block":40}`), "move": ternOut(`{"block":31}`), "close": ternOut(`{"block":40}`)}, [][]string{
-			{"ls", "--json"}, {"new", "tab", "kata agents", "--json"}, {"move", "31", "right-of", "40", "--json"}, {"close", "40", "--json"}, {"rename", "31", "demo#ab12"}}},
+			{"ls", "--json"}, {"new", "tab", "kata agents", "--json"}, {"move", "31", "right-of", "40", "--json"}, {"close", "40", "--json"}, {"rename", "session", "kata agents", "kata agents"}, {"rename", "31", "demo#ab12"}}},
 		"the session is gone": {lsWithoutAgents, map[string]func() ([]byte, error){
 			"new session": ternOut(`{"session":3,"tab":9,"block":40}`), "move": ternOut(`{"block":31}`), "close": ternOut(`{"block":40}`)}, [][]string{
-			{"ls", "--json"}, {"new", "session", "kata agents", "--json"}, {"move", "31", "right-of", "40", "--json"}, {"close", "40", "--json"}, {"rename", "31", "demo#ab12"}}},
+			{"ls", "--json"}, {"new", "session", "kata agents", "--json"}, {"move", "31", "right-of", "40", "--json"}, {"close", "40", "--json"}, {"rename", "session", "kata agents", "kata agents"}, {"rename", "31", "demo#ab12"}}},
 	} {
 		g, dirs := agentGateway(t)
 		file := seedAgent(t, dirs, model.AgentEntry{Block: "31", Open: true, Placement: model.AgentSplit})
@@ -1551,6 +1621,9 @@ func TestStartingAnAgentRecordsAndPassesItsMessageFrom(t *testing.T) {
 	writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "message_from = [\"dana-laptop\"]\n[projects.demo]\ncheckout = \"/work/demo\"\n")
 	var ran []string
 	g.runTern = func(_ context.Context, args []string) ([]byte, error) {
+		if out, ok := ternProbe(args); ok {
+			return out, nil
+		}
 		ran = args
 		return []byte(`{"session": 1, "tab": 2, "block": 31}`), nil
 	}
@@ -1637,6 +1710,9 @@ func startRoutedAgent(t *testing.T, g *Gateway, dirs worker.Dirs, ternErr error)
 	t.Helper()
 	writeAgentFile(t, filepath.Join(dirs.Config, "agent.toml"), "")
 	g.runTern = func(_ context.Context, args []string) ([]byte, error) {
+		if out, ok := ternProbe(args); ok {
+			return out, nil
+		}
 		ran = args
 		return []byte(`{"session": 1, "tab": 2, "block": 31}`), ternErr
 	}

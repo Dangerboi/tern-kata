@@ -222,9 +222,15 @@ func (g *Gateway) updateTeams(path string, change func([]model.Team) []model.Tea
 
 // noteTeamWrite puts the sidecar clean-up that failed after teams.json was written, if it did, in out as the Notice to show.
 func noteTeamWrite(out *model.TeamsDriven, note error) {
-	if text := teamWriteNote(note); text != "" {
-		out.Note = text
+	out.Note = joinNotes(out.Note, teamWriteNote(note))
+}
+
+// joinNotes is two notes of a drive as one, either of them "" for none; what a already says is not said again.
+func joinNotes(a, b string) string {
+	if strings.Contains(a, b) {
+		return a
 	}
+	return strings.TrimSpace(a + " " + b)
 }
 
 // teamWriteNote words the failed sidecar clean-up for a Notice, "" when there was none.
@@ -665,6 +671,9 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			}
 			continue
 		}
+		if started.Problem != "" {
+			out.Note = joinNotes(out.Note, "The agent on "+c.QualifiedID+" started, but "+started.Problem+".")
+		}
 		if err := g.setChildBlock(teamsFile, t.ParentUID, c.UID, started.Entry.Block); err != nil {
 			return err
 		}
@@ -1033,7 +1042,7 @@ func (g *Gateway) headlessDrive(ctx context.Context, cmd model.DriveTeams) model
 		out.Teams, out.Refused = driven.Teams, cmp.Or(out.Refused, driven.Refused)
 		out.Started = append(out.Started, driven.Started...)
 		out.Failures = append(out.Failures, driven.Failures...)
-		out.Note = cmp.Or(out.Note, driven.Note)
+		out.Note = joinNotes(out.Note, driven.Note)
 		out.Err = cmp.Or(out.Err, driven.Err)
 	}
 	return out

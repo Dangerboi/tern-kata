@@ -770,7 +770,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 reaches the daemon (a catalog name) it runs on.
                                 No team on the Issue: says so, exit status 1. --json prints the
                                 team as one object: ParentRef, State, Limit, Coordinator,
-                                Worktree and Children (Ref, State, Address, Branch)
+                                Worktree, Children (Ref, State, Address, Branch) and, when
+                                there is one, Note
   team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab]
                 [--json] [--daemon <name>] [--as <actor>]
                                 start a team on the parent Issue: its coordinator, then the
@@ -795,8 +796,9 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 longer lists, start the next child of each team its own actor
                                 started (in the checkout agent.toml or worker.toml names). The
                                 plugin's host half runs it every poll, so teams move with no
-                                kata Pane open; prints a line per agent started, nothing when
-                                there is nothing to do, exit status 1 on a failure.
+                                kata Pane open; prints a line per agent started and a "Note: "
+                                line for what went wrong beside it, nothing when there is
+                                nothing to do, exit status 1 on a failure.
                                 --daemon <name> drives the teams of that daemon instead
   message <address|ref> -m <text> [--re <comment>] [--daemon <name>]
                                 write a message to the agent at that Agent address, or to every

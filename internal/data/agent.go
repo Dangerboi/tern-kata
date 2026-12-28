@@ -88,6 +88,40 @@ func agentNewArgs(sessionExists bool, rest ...string) []string {
 // RenameAgentArgs names the tab of an agent's block; Tern keeps the name only while the tab lives, so it runs after every move.
 func RenameAgentArgs(block, name string) []string { return []string{"rename", block, name} }
 
+// KeepAwakeArgs pins a block against Tern's automatic sleep, or unpins it; Tern saves the pin with the block, over restarts too.
+func KeepAwakeArgs(block string, on bool) []string {
+	state := "off"
+	if on {
+		state = "on"
+	}
+	return []string{"keep-awake", block, state}
+}
+
+// agentPinTimeout bounds the pin of a started agent, the look in other windows included: the agent's record and a team's wait for it.
+const agentPinTimeout = 10 * time.Second
+
+// keepAwake pins an agent's block, in whichever window holds it by now.
+func (g *Gateway) keepAwake(ctx context.Context, block string) error {
+	bound, cancel := context.WithTimeout(ctx, agentPinTimeout)
+	defer cancel()
+	_, err := g.ternOnBlock(bound, block, KeepAwakeArgs(block, true))
+	if err != nil && ctx.Err() == nil && bound.Err() != nil {
+		return fmt.Errorf("tern did not answer within %s", agentPinTimeout)
+	}
+	return err
+}
+
+// nameHiddenTab names the tab of an agent's block in the hidden session. The session is given a name of its own first: Tern renames
+// a session without one along with its only tab, and later starts and send backs would then miss it. It runs on every call: another
+// Pane may have made the session and not named it yet. When that fails the tab keeps the title it has.
+func (g *Gateway) nameHiddenTab(ctx context.Context, block, ref string) error {
+	if _, err := g.ternOutput(ctx, ternTimeout, []string{"rename", "session", model.AgentSession, model.AgentSession}); err != nil {
+		return err
+	}
+	_, err := g.ternOutput(ctx, ternTimeout, RenameAgentArgs(block, ref))
+	return err
+}
+
 // MoveRightOfArgs moves a block right of another (target "" names the focused block, as w does).
 func MoveRightOfArgs(block, target string) []string {
 	return []string{"move", block, "right-of", cmp.Or(target, "@focused"), "--json"}
@@ -715,7 +749,18 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	lock.release()
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
-	var notes []string
+	var notes, problems []string
+	// A problem goes on in the drive's sentence about a child, so there it is the reason's first line alone.
+	problem := func(what string, err error) {
+		notes, problems = append(notes, what+": "+err.Error()), append(problems, what+": "+model.Reason(err))
+	}
+	// Every agent is pinned, wherever it runs: sleep stops its omp extension, so it would miss comments and closes on children and
+	// blockers, and waking it may send its task again. The kata daemon's calls come after it, since a Pane that quits during them
+	// ends the start there.
+	if err := g.keepAwake(ctx, block); err != nil {
+		err = errors.New(model.Reason(err)) // tern's own words can span lines
+		problem("cannot keep it awake, so Tern may put it to sleep while idle", err)
+	}
 	if wt != nil && wt.BranchRemade {
 		if slices.Contains(cmd.RemoteBranches, wt.Branch) {
 			notes = append(notes, "new branch here; "+wt.Branch+" also exists on another host")
@@ -727,7 +772,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if notSent(err) {
 			return failed(g.rollBackStart(ctx, agentsFile, entry, err))
 		}
-		notes = append(notes, "cannot publish its agent record: "+err.Error())
+		problem("cannot publish its agent record", err)
 	} else {
 		started.Entry = published
 	}
@@ -742,19 +787,19 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			if held {
 				notes = append(notes, "could not record its branch yet; it is written when the daemon answers")
 			} else {
-				notes = append(notes, "cannot record its branch: "+err.Error())
+				problem("cannot record its branch", err)
 			}
 		}
 	}
 	if entry.Background {
-		if _, err := g.ternOutput(ctx, ternTimeout, RenameAgentArgs(block, cmd.IssueRef)); err != nil {
-			notes = append(notes, "cannot name its tab: "+err.Error())
+		if err := g.nameHiddenTab(ctx, block, cmd.IssueRef); err != nil {
+			problem("cannot name its tab", err)
 		}
 	}
 	if wt != nil && wt.OvnfsName != "" {
 		notes = append(notes, ovnfsNote(*wt))
 	}
-	started.Note = strings.Join(notes, "; ")
+	started.Note, started.Problem = strings.Join(notes, "; "), strings.Join(problems, "; ")
 	return started
 }
 
@@ -1096,7 +1141,7 @@ func (g *Gateway) sendAgentBack(ctx context.Context, cmd model.SendAgentBack) mo
 	if placed.Err != nil {
 		return placed
 	}
-	if err := step(RenameAgentArgs(cmd.Block, cmd.IssueRef)); err != nil {
+	if err := g.nameHiddenTab(ctx, cmd.Block, cmd.IssueRef); err != nil {
 		placed.Err = fmt.Errorf("cannot name its tab: %w", err)
 	}
 	return placed

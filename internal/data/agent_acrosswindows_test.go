@@ -46,6 +46,33 @@ func TestAnAgentInAnotherWindowKeepsItsEntryAndAnAgentGoneFromEveryWindowIsPrune
 	}
 }
 
+func TestAStartedAgentMovedToAnotherWindowIsKeptAwakeThere(t *testing.T) {
+	g, _ := agentGateway(t)
+	calls := ternScript(g, map[string]func() ([]byte, error){
+		"split":         ternOut(`{"session":1,"tab":2,"block":9007199254740993}`),
+		"inspect":       ternOut(twoWindows),
+		"ls":            func() ([]byte, error) { return lsOf("7"), nil },
+		"ls --window 2": func() ([]byte, error) { return lsOf("9007199254740993"), nil },
+	})
+	inner := g.runTern
+	var pins [][]string
+	g.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		if args[0] != "keep-awake" {
+			return inner(ctx, args)
+		}
+		pins = append(pins, args)
+		if !slices.Contains(args, "--window") {
+			return []byte("no block\n"), errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	got := as[model.AgentStarted](t, run(t, g, model.StartAgent{Placement: model.AgentSplit, IssueRef: "demo#ab12", ProjectName: "demo", Workspace: "/bound", PaneBlock: "7"}))
+	want := [][]string{{"keep-awake", "9007199254740993", "on"}, {"keep-awake", "9007199254740993", "on", "--window", "2"}}
+	if got.Err != nil || got.Note != "" || !slices.EqualFunc(pins, want, slices.Equal[[]string]) {
+		t.Fatalf("%+v, pinned with %q, want %q; ran %q", got, pins, want, *calls)
+	}
+}
+
 func TestAParkedAgentKeepsItsEntryPromptAndWorktree(t *testing.T) {
 	for name, listing := range map[string]string{
 		"parked in its session": `{"sessions":[{"id":1,"tabs":[{"id":5,"blocks":[{"id":7}]}],"parked":[{"id":%s,"exited":%s}]}],"detached":[]}`,
@@ -621,9 +648,9 @@ func TestOpeningAParkedAgentUnparksItAndMovesIt(t *testing.T) {
 func TestSendingBackAParkedAgentUnparksIt(t *testing.T) {
 	newShell := "new tab " + model.AgentSession + " --json"
 	blockLeft := []string{"ls --json", "move 31 right-of 12 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
-		"move 31 right-of 12 --json", "move 31 new-tab --json", "rename 31 demo#ab12"}
+		"move 31 right-of 12 --json", "move 31 new-tab --json", "rename session kata agents kata agents", "rename 31 demo#ab12"}
 	noBlockLeft := []string{"ls --json", newShell, "move 31 right-of 40 --json", "ls --json", "inspect --json", "unpark 31 --no-focus",
-		"move 31 right-of 40 --json", "close 40 --json", "rename 31 demo#ab12"}
+		"move 31 right-of 40 --json", "close 40 --json", "rename session kata agents kata agents", "rename 31 demo#ab12"}
 	for name, c := range map[string]struct {
 		listings []ternReply
 		want     []string
@@ -660,8 +687,8 @@ func TestSendingBackAnAgentBroughtBackSinceTheListingMovesIt(t *testing.T) {
 		want        []string
 	}{
 		"a block left in the hidden session": {true, []string{"ls --json", "move 31 right-of 12 --json", "move 31 new-tab --json",
-			"rename 31 demo#ab12"}},
-		"no block left": {false, []string{"ls --json", newShell, "move 31 right-of 40 --json", "close 40 --json", "rename 31 demo#ab12"}},
+			"rename session kata agents kata agents", "rename 31 demo#ab12"}},
+		"no block left": {false, []string{"ls --json", newShell, "move 31 right-of 40 --json", "close 40 --json", "rename session kata agents kata agents", "rename 31 demo#ab12"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, _ := parkedAgent(t)

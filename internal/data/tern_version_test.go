@@ -9,10 +9,13 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
-// ternProbe answers the call a stub that does not care about it makes of Tern: its window clients.
+// ternProbe answers the calls a stub that does not care about them makes of Tern: its window clients and the pin on a started agent.
 func ternProbe(args []string) ([]byte, bool) {
-	if args[0] == "inspect" {
+	switch args[0] {
+	case "inspect":
 		return []byte(`{"clients":[]}`), true
+	case "keep-awake":
+		return nil, true
 	}
 	return nil, false
 }

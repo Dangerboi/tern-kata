@@ -60,6 +60,10 @@ ba_wait_tabs --arg n "smoke#$ba_short" '[.[] | select(.name == $n)] | length == 
 ba_block=$(ba_tabs | jq -r --arg n "smoke#$ba_short" '.[] | select(.name == $n) | .blocks[0]')
 # Hidden: the session is not shown, so the block is not beside the Pane.
 ba_tern ls --json | jq -e '[.sessions[] | select(.name == "kata agents")][0].shown == false' >/dev/null
+# Tern puts idle blocks to sleep unless they are pinned awake: the Pane pins its own block and every agent it starts.
+ba_pinned() { ba_tern ls --json | jq -e --arg b "$1" '[.sessions[].tabs[].blocks[] | select(.id == ($b | tonumber))][0].keep_awake == true' >/dev/null; }
+wait_for ba_pinned "$ba_block"
+wait_for ba_pinned "$ba_pane"
 # With no actor in agent.toml the block's command still runs through `tern-kata agent` with the Issue's ref (as --ref=, and no
 # --as), then the stand-in with the Issue's prompt file as omp's first message. The Pane runs with KATA_HOME set, so the wrapper
 # also gets --home to reach the Pane's daemon. The command is as the daemon lists it; the block's login shell resets PATH, so the
@@ -96,5 +100,13 @@ expect_tree "[data-id^='layer.agent']" '.ok and .count == 0'
 ba_wait_tabs 'length == 1'
 wait_for jq -e --arg block "$ba_block" '.agents | length == 2 and all(.[]; .background == true) and ([.[] | select(.open)] | length == 1 and .[0].block == $block)' \
   "$ba_state/tern-kata/agents.json" >/dev/null
+
+# The Pane takes its own pin off when it is quit, and leaves its agents'.
+quit_app
+ba_unpinned() { ba_tern ls --json | jq -e --arg b "$1" '[.sessions[].tabs[].blocks[] | select(.id == ($b | tonumber))][0].keep_awake == false' >/dev/null; }
+wait_for ba_unpinned "$ba_pane"
+ba_pinned "$ba_block"
 ba_stop
+ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke
 trap cleanup EXIT

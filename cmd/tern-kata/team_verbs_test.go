@@ -430,6 +430,15 @@ func TestTeamReadAndVerbsShareOneUntaggedJSONShape(t *testing.T) {
 	}
 }
 
+func TestTeamStartJSONSaysWhatWentWrongBesideTheStart(t *testing.T) {
+	f := newTeamVerbFake()
+	f.started.Note, f.driven.Note = "cannot name its tab: no block", "The agent on demo#c1c1 started, but cannot keep it awake."
+	out, err := f.run(t, dana, "start", "demo#aa11", "--json")
+	if want := "Cannot name its tab: no block. " + f.driven.Note; err != nil || decodeTeamJSON(t, out)["Note"] != want {
+		t.Errorf("start --json: %q, %v; want the Note %q", out, err, want)
+	}
+}
+
 func TestTeamStartJSONShowsTheTeamAfterTheDrive(t *testing.T) {
 	f := newTeamVerbFake()
 	after := f.onStart

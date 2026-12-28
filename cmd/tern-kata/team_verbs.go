@@ -105,7 +105,7 @@ type teamJSON struct {
 	Coordinator string
 	Worktree    bool
 	Children    []teamChildJSON
-	// Note is set only when the children are not listed because no daemon answered.
+	// Note says why the children are not listed (no daemon answered) and, after a write, what went wrong beside it.
 	Note string `json:",omitempty"`
 }
 
@@ -249,7 +249,11 @@ func runTeamStart(plan LaunchPlan, workspace string, files func() ([]model.Team,
 	if started.Err != nil {
 		return subcommandError{errors.New(model.Cannot("start", "a team on "+issue.QualifiedID, started.Err))}
 	}
-	return finishTeamWrite(plan, workspace, started.Sentence(), true, false, issue.UID, files, now, send, out)
+	note := ""
+	if started.Note != "" {
+		note = model.NoteSentence(started.Note)
+	}
+	return finishTeamWrite(plan, workspace, started.Sentence(), note, true, false, issue.UID, files, now, send, out)
 }
 
 // runTeamPause is `team pause` and `team resume`: the team is found in teams.json, refused as the card refuses it, and the verb
@@ -291,7 +295,7 @@ func runTeamPause(plan LaunchPlan, workspace string, files func() ([]model.Team,
 	if verdict.bindingOnly && !paused {
 		sentence += " " + teamNoDriveNeedsDaemon
 	}
-	return finishTeamWrite(plan, workspace, sentence, !paused, verdict.bindingOnly, t.ParentUID, files, now, send, out)
+	return finishTeamWrite(plan, workspace, sentence, set.Note, !paused, verdict.bindingOnly, t.ParentUID, files, now, send, out)
 }
 
 // teamNoDriveNeedsDaemon is said after a resume that only the Binding named: no daemon answered, so no child was started now.
@@ -300,14 +304,16 @@ const teamNoDriveNeedsDaemon = "No daemon answered, so no child was started now.
 // finishTeamWrite is what a team write ends with: the drive of no Pane when drive is set (a start and a resume; a team that only the
 // Binding named has no daemon to drive with, so none), then what was said and what the drive started, or with --json the team as it
 // stands, found again by its parent's uid and with the verdict the write was made under, never resolved a second time. A failing
-// drive is the exit status, after the lines of what was written and started: the write itself stays.
-func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive, bindingOnly bool, parentUID string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg, out io.Writer) error {
+// drive is the exit status, after the lines of what was written and started: the write itself stays. note is what went wrong beside
+// the write; sentence says it too, and --json gives it as Note.
+func finishTeamWrite(plan LaunchPlan, workspace, sentence, note string, drive, bindingOnly bool, parentUID string, files func() ([]model.Team, []model.AgentEntry, []model.AgentState, error), now time.Time, send func(model.Cmd) model.Msg, out io.Writer) error {
 	var driveErr error
 	var lines []string
 	if drive && !bindingOnly {
 		var driven model.TeamsDriven
 		driven, driveErr = driveTeamsNow(workspace, time.Time{}, send)
 		lines = driveReport(driven)
+		note += " " + driven.Note
 	}
 	if plan.JSON {
 		teams, entries, states, err := files()
@@ -325,6 +331,7 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence string, drive, binding
 		if drive && bindingOnly {
 			read.note += " " + teamNoDriveNeedsDaemon
 		}
+		read.note = strings.TrimSpace(read.note + " " + strings.TrimSpace(note))
 		if err := printTeamJSON(out, read); err != nil {
 			return err
 		}

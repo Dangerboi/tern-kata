@@ -139,7 +139,7 @@ func (msg AgentStarted) Sentence(ref string) string {
 	}
 	text += "."
 	if msg.Note != "" {
-		return text + " " + noteSentence(msg.Note)
+		return text + " " + NoteSentence(msg.Note)
 	}
 	return text
 }

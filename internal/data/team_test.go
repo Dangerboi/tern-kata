@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -35,6 +36,9 @@ type teamHost struct {
 	mu    sync.Mutex
 	runs  [][]string // every `tern split|new` command line, in order
 	block int
+	pins  []string // the blocks `tern keep-awake <block> on` named, in order
+	// pinErr fails every keep-awake.
+	pinErr error
 }
 
 var childTitles = []string{"Alpha rollout", "Bravo migration", "Charlie telemetry", "Delta billing"}
@@ -74,6 +78,11 @@ func (h *teamHost) fakeTern(g *Gateway) {
 			return []byte(lsWithoutAgents), nil
 		case "rename", "close":
 			return nil, nil
+		case "keep-awake":
+			h.pins = append(h.pins, args[1])
+			return nil, h.pinErr
+		case "inspect":
+			return []byte(`{"clients":[]}`), nil
 		}
 		h.runs = append(h.runs, args)
 		h.block++
@@ -237,6 +246,24 @@ func TestATeamStartsTheLimitAsBackgroundChildrenAndTheNextWhenOneExits(t *testin
 	}
 	if more := h.drive(h.gateway, driven.Started[0].Block, driven.Started[1].Block, third.Started[0].Block); len(more.Started) != 0 || h.runCount() != 4 {
 		t.Fatalf("a child already run started again: %+v", more.Started)
+	}
+}
+
+func TestATeamsAgentsAreKeptAwakeAndAChildThatIsNotIsSaid(t *testing.T) {
+	h := newTeamHost(t, 2)
+	coordinator := h.startTeam(2).Entry
+	h.pinErr = errors.New("tern refused.\nTry again.")
+	driven := h.drive(h.gateway)
+	if driven.Err != nil || len(driven.Failures) != 0 || len(driven.Started) != 2 {
+		t.Fatalf("drive: %+v", driven)
+	}
+	if want := []string{coordinator.Block, driven.Started[0].Block, driven.Started[1].Block}; !slices.Equal(h.pins, want) {
+		t.Errorf("pinned %q, want %q", h.pins, want)
+	}
+	for _, e := range driven.Started {
+		if want := "The agent on " + e.IssueRef + " started, but cannot keep it awake, so Tern may put it to sleep while idle: tern refused."; !strings.Contains(driven.Note, want) || strings.Contains(driven.Note, "\n") {
+			t.Errorf("note %q does not say %q", driven.Note, want)
+		}
 	}
 }
 
@@ -878,7 +905,7 @@ func TestAChildWhoseStartOutlastsTheClaimWindowKeepsItsClaimAndNoSecondPaneStart
 	original := h.gateway.runTern
 	var during model.TeamsDriven
 	h.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
-		if args[0] == "ls" || args[0] == "rename" || args[0] == "close" {
+		if args[0] == "ls" || args[0] == "rename" || args[0] == "close" || args[0] == "keep-awake" {
 			return original(ctx, args)
 		}
 		// The start is still under way (the worktree is being made) after the claim window passed: the claim has been renewed

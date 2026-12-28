@@ -73,6 +73,16 @@ func TestTeamDriveFailuresAreOneErrorLine(t *testing.T) {
 	}
 }
 
+// The host half finds the note by the start of its line, also beside a failure.
+func TestTeamDriveSaysItsNoteOnALineOfItsOwnBesideAFailure(t *testing.T) {
+	d := &driveSend{driven: model.TeamsDriven{Started: []model.AgentEntry{{IssueRef: "demo#c1c1"}}, Note: "The agent is not awake.", Failures: []string{"Cannot start another."}}}
+	var out bytes.Buffer
+	err := runTeamDrive(LaunchPlan{Subcommand: "team", Drive: true}, "/w", d.send, &out)
+	if lines := strings.Split(out.String(), "\n"); err == nil || len(lines) != 3 || lines[1] != "Note: The agent is not awake." {
+		t.Fatalf("printed %q, error %v", out.String(), err)
+	}
+}
+
 func TestTeamDriveDaemonSwitchesConnectionZeroFirst(t *testing.T) {
 	d := &driveSend{}
 	if err := runTeamDrive(LaunchPlan{Subcommand: "team", Drive: true, Daemon: "other"}, "/w", d.send, &bytes.Buffer{}); err != nil {

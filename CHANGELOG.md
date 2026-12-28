@@ -6,6 +6,16 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+#### Agents
+
+- Background agents stay in the hidden "kata agents" session on Tern 1.0.6, which renamed that session after the agent's Issue.
+  - A session that already carries an Issue's name is not repaired: stop its agent, or rename the session to `kata agents`.
+- Agents that tern-kata starts no longer go to sleep when idle, so a coordinator doesn't miss comments and closes on its children.
+  - Each agent keeps its memory until its block closes; `tern keep-awake <block> off` lets one sleep.
+  - Agents already running are not covered: run `tern keep-awake <block> on` for those.
+- When a team's child starts but a step after it fails, such as its tab's name, that is now said: in the Pane, by `tern-kata team`, or in Tern's daemon log.
+  - `Note` in the `--json` of `team start` and `team resume` says it too.
+
 #### Jobs and worker
 
 - When the worker, the team drive or the read of the Kata sidebar's ready Issues fails and prints no reason, the line in Tern's daemon log says so instead of leaving the reason empty.
@@ -15,6 +25,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 - The Pane no longer opens `kata tui` when Tern is busy as the Pane starts, or ends with an error when Tern is busy as the Pane comes back from an editor: tern-kata waits up to 5 s for Tern's answer instead of 1 s.
   - Another terminal still gets `kata tui` at once; one that answers no terminal query at all gets it after 5 s instead of 1 s.
   - In tmux it gives tmux up to 5 s too, instead of half a second.
+- Tern no longer puts the kata Pane to sleep while it runs.
 - `Ctrl+C` now ends tern-kata while a starting Pane waits for Tern.
 - Other keys and pastes typed while the Pane waits for Tern no longer act on it when it appears.
 - A Pane that is closed or told to stop while it waits for Tern now ends cleanly, also on the way back from an editor, where your edited Draft is kept.
