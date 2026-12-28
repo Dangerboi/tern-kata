@@ -252,4 +252,18 @@ test("answering: an answer ends the start failure logged for the question, so it
     eq(questions.failed(log, "supervised", "no such file"), true)
 end)
 
+test("a failed process is named by its status and last stderr line, blank lines skipped", function()
+    eq(questions.failure(2, "first\nsecond\n  \n\t\n"), "status 2: second")
+    eq(questions.printed("first\r\nsecond\r\n   "), "second")
+    eq(questions.last_line(" \n\n"), "")
+end)
+
+test("a failed process that printed nothing is said to have printed no reason", function()
+    for _, stderr in {"", "\n\r\n", "  \n\t\n"} do
+        eq(questions.failure(1, stderr), "status 1, and it printed no reason")
+        eq(questions.printed(stderr), "it printed no reason")
+    end
+    eq(questions.failure(-1, ""), "status -1 (a signal ended it), and it printed no reason")
+end)
+
 harness.finish()

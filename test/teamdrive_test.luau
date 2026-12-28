@@ -16,10 +16,12 @@ local function result(status: number, stderr: string?, timed_out: boolean?): any
     return {status = status, stdout = "", stderr = stderr or "", timed_out = timed_out or false}
 end
 
-local function setup(): (questions.Question, { string })
+local function setup(): (questions.Question, { string }, { string })
     local warned: { string } = {}
-    local q = teamdrive.question(questions.newLog(), function(line: string) table.insert(warned, line) end, 1765800000.4)
-    return q, warned
+    local debugged: { string } = {}
+    local q = teamdrive.question(questions.newLog(), function(line: string) table.insert(warned, line) end,
+        function(line: string) table.insert(debugged, line) end, 1765800000.4)
+    return q, warned, debugged
 end
 
 test("the question runs `team drive` with no time limit", function()
@@ -37,10 +39,26 @@ test("the drive has the side slot, never dropped with the worker's answer, and l
     eq(q.env[teamdrive.LOADED_ENV], "1765800000")
 end)
 
-test("a drive that succeeds logs nothing and asks for no sooner look", function()
+test("a drive that succeeds warns of nothing and asks for no sooner look", function()
     local q, warned = setup()
     eq(q.on_answer(result(0)), nil)
     eq(#warned, 0)
+end)
+
+test("every drive that succeeds writes a debug line, a failing one does not", function()
+    local q, _, debugged = setup()
+    q.on_answer(result(0))
+    q.on_answer(result(0))
+    q.on_answer(result(1, "boom"))
+    eq(#debugged, 2)
+end)
+
+test("a drive that fails with no line to quote says that it printed no reason", function()
+    for _, stderr in {"", "\n\r\n", "  \n\t\n"} do
+        eq(teamdrive.failure(result(1, stderr)), "status 1, and it printed no reason")
+    end
+    eq(teamdrive.failure(result(-1)), "status -1 (a signal ended it), and it printed no reason")
+    eq(teamdrive.failure(result(1, "Cannot drive the teams: busy.\n   \n")), "status 1: Cannot drive the teams: busy.")
 end)
 
 test("a failing drive logs its last stderr line once until the line changes", function()

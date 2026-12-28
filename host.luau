@@ -64,7 +64,8 @@ local look_binary = ""
 -- timeout_ms, when, on_answer, on_fail; see questions.Question) here. timeout_ms nil is no limit.
 local extras: { questions.Question } = {}
 -- Teams and agent cleanup move with no Pane open: `tern-kata team drive` runs at the end of every look.
-table.insert(extras, teamdrive.question(question_log, function(line: string) tern.log.warn(line) end, os.time()))
+table.insert(extras, teamdrive.question(question_log, function(line: string) tern.log.warn(line) end,
+    function(line: string) tern.log.debug(line) end, os.time()))
 -- worker.toml's text when the worker was last started: a different text on disk means the wait no longer applies.
 local started_text: string? = nil
 local warned_missing = false
@@ -255,12 +256,6 @@ local function arm(ms: number)
     end)
 end
 
-local function last_line(text: string): string
-    local line = ""
-    for l in text:gmatch("[^\r\n]+") do line = l end
-    return line
-end
-
 -- The windows' worker widget shows `last_summary`: it goes to the push (which sends only a changed snapshot), a nil summary too,
 -- which takes the widget away.
 local function show_worker()
@@ -362,7 +357,7 @@ local function status_question(): questions.Question
         on_fail = failed_read,
         on_answer = function(result: ProcessResult): number?
             if result.status ~= 0 or result.timed_out then
-                failed_read(if result.timed_out then "timed out" else "status " .. result.status .. ": " .. last_line(result.stderr))
+                failed_read(if result.timed_out then "timed out" else questions.failure(result.status, result.stderr))
                 return nil
             end
             local decoded, status = pcall(tern.json.decode, result.stdout)
@@ -392,7 +387,7 @@ local function launch(binary: string, config: string): number
         local ran = tern.now() - started
         if ran >= HEALTHY_MS or timed_out then restart_delay = MIN_DELAY end
         local waited = schedule_restart()
-        tern.log.warn("tern-kata: the worker exited with status " .. status .. " after " .. ran // 1000 .. " s (" .. last .. "); restarting in " .. waited // 1000 .. " s")
+        tern.log.warn("tern-kata: the worker exited with status " .. status .. " after " .. ran // 1000 .. " s (" .. questions.printed(last) .. "); restarting in " .. waited // 1000 .. " s")
         arm(math.min(next_start - tern.now(), POLL_MS))
     end
     -- Spawning raises on iOS and in Carly's VM, and this half lives in the session daemon: a raise here is a start failure.
@@ -404,7 +399,7 @@ local function launch(binary: string, config: string): number
             cwd = options.cwd,
             env = options.env,
             stderr = function(line: string)
-                if line == "" then return end
+                if not line:match("%S") then return end
                 if line:sub(1, #WORKER_PREFIX) ~= WORKER_PREFIX then line = WORKER_PREFIX .. line end
                 last = line
                 tern.log.warn(line)
@@ -441,7 +436,7 @@ end
 local function answered(binary: string, result: ProcessResult): number?
     if result.status == HELD and not result.timed_out then
         -- worker.lock would refuse a second worker: start none, and look again next poll.
-        local line = last_line(result.stdout)
+        local line = questions.last_line(result.stdout)
         if line ~= held_line then
             held_line = line
             local ok, logged = pcall(tern.kv.get, KV_HELD)
@@ -462,7 +457,7 @@ local function answered(binary: string, result: ProcessResult): number?
             clear_summary()
         elseif not result.timed_out and result.status ~= -1 and not warned_status then
             warned_status = true
-            tern.log.warn("tern-kata: `worker supervised` exited with status " .. result.status .. " (" .. last_line(result.stderr) .. "), so the worker is not started; the tern-kata binary is probably older than this plugin: run `tern-kata update`")
+            tern.log.warn("tern-kata: `worker supervised` exited with status " .. result.status .. " (" .. questions.printed(result.stderr) .. "), so the worker is not started; the tern-kata binary is probably older than this plugin: run `tern-kata update`")
         end
         return nil
     end
@@ -536,7 +531,7 @@ local function worker_ended(ev: any)
     local pid = line ~= nil and tonumber(line:match("^worker (%d+) ")) or nil
     if pid ~= nil and pid == ev.pid then
         local how = ev.timed_out and "timed out at the run limit" or "exited with status " .. ev.status
-        tern.log.warn("tern-kata: worker " .. pid .. " " .. how .. " (" .. last_line(ev.stderr) .. "); starting a new one")
+        tern.log.warn("tern-kata: worker " .. pid .. " " .. how .. " (" .. questions.printed(ev.stderr) .. "); starting a new one")
         -- The line may come from tern.kv alone (the reloaded VM's first poll has not answered), so forget_held sees it.
         held_line = line
         forget_held()

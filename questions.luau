@@ -178,6 +178,30 @@ function questions.succeeded(log: Log, name: string)
     log[name] = nil
 end
 
+-- The last line of a process's output that is more than whitespace, "" when there is none.
+function questions.last_line(text: string): string
+    local line = ""
+    for l in text:gmatch("[^\r\n]+") do
+        if l:match("%S") then line = l end
+    end
+    return line
+end
+
+-- For a log line that already names the status: what the process printed last on stderr, or that it printed nothing.
+function questions.printed(stderr: string): string
+    local line = questions.last_line(stderr)
+    return if line ~= "" then line else "it printed no reason"
+end
+
+-- Why a process failed: its status and its last stderr line, or that it printed none (Tern's status -1 is a process a signal
+-- ended).
+function questions.failure(status: number, stderr: string): string
+    local line = questions.last_line(stderr)
+    if line ~= "" then return "status " .. status .. ": " .. line end
+    local signal = if status == -1 then " (a signal ended it)" else ""
+    return "status " .. status .. signal .. ", and it printed no reason"
+end
+
 -- `on_answer` for the question `name` of `log`: the process started and answered, so a start failure logged earlier is over and its next
 -- occurrence is logged again; the answer itself is handled by `handle`.
 function questions.answering(log: Log, name: string, handle: (result: any) -> number?): (result: any) -> number?

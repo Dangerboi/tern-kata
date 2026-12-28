@@ -15,7 +15,7 @@ daemon_pid=
 tern_bin=$(command -v tern)
 export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock"
 export STENCIL_LOG_DIR="$tmp/logs" XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
-export STENCIL_LOG=warn,tern::plugin=warn,stencil_tern=info,tern=info
+export STENCIL_LOG=warn,tern::plugin=debug,stencil_tern=info,tern=info
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP TERN_PANE TERN_PANE_SOCKET TERN_WINDOW_SOCKET
 cleanup() {
   status=$?
@@ -108,6 +108,11 @@ team_json | jq -e --arg first "$first" '.Children | length == 2 and (map(select(
 # wait proves a bound in which three or four looks fit: on a busy machine one run had no second child in 25 s and another a
 # drive that failed once.
 drive_wait=45
+# The bound is for a host half that is driving this Team: a drive that succeeds after the Team is up (its debug line) comes first.
+drives() { grep -c 'the team drive ran' "$STENCIL_LOG_DIR/tern-daemon.log" || true; }
+drives_before=$(drives)
+drove_again() { (( $(drives) > drives_before )); }
+wait_for drove_again || { echo "the host half logged no team drive that ran with the Team up" >&2; exit 1; }
 touch "$tmp/release/${first#*#}"
 second_up() { (( $(count_started child) >= 2 )); }
 wait_for -t "$drive_wait" second_up || { echo "no second child started within $drive_wait s of the first one's exit" >&2; cat "$started" >&2; exit 1; }
