@@ -97,6 +97,20 @@ func KeepAwakeArgs(block string, on bool) []string {
 	return []string{"keep-awake", block, state}
 }
 
+// agentPinTimeout bounds the pin of a started agent, the look in other windows included: the agent's record and a team's wait for it.
+const agentPinTimeout = 10 * time.Second
+
+// keepAwake pins an agent's block, in whichever window holds it by now.
+func (g *Gateway) keepAwake(ctx context.Context, block string) error {
+	bound, cancel := context.WithTimeout(ctx, agentPinTimeout)
+	defer cancel()
+	_, err := g.ternOnBlock(bound, block, KeepAwakeArgs(block, true))
+	if err != nil && ctx.Err() == nil && bound.Err() != nil {
+		return fmt.Errorf("tern did not answer within %s", agentPinTimeout)
+	}
+	return err
+}
+
 // nameHiddenTab names the tab of an agent's block in the hidden session. The session is given a name of its own first: Tern renames
 // a session without one along with its only tab, and later starts and send backs would then miss it. It runs on every call: another
 // Pane may have made the session and not named it yet. When that fails the tab keeps the title it has.
@@ -740,8 +754,8 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	// Every agent is pinned, wherever it runs: sleep stops its omp extension, so it would miss comments and closes on children and
 	// blockers, and waking it may send its task again. The kata daemon's calls come after it, since a Pane that quits during them
 	// ends the start there.
-	if _, err := g.ternOnBlock(ctx, block, KeepAwakeArgs(block, true)); err != nil {
-		problem("cannot keep it awake, so Tern may put it to sleep while idle: " + err.Error())
+	if err := g.keepAwake(ctx, block); err != nil {
+		problem("cannot keep it awake, so Tern may put it to sleep while idle: " + model.Reason(err))
 	}
 	if wt != nil && wt.BranchRemade {
 		if slices.Contains(cmd.RemoteBranches, wt.Branch) {

@@ -295,7 +295,16 @@ func (p *daemonPair) startCmd(connection int) model.StartAgent {
 func TestAStartThatStraddlesASwitchIsRefusedAndRolledBack(t *testing.T) {
 	p := newDaemonPair(t)
 	closed := p.startThenSwitch(p.b, 1)
+	pinned := false // the pin comes before the record, which this start is refused at
+	inner := p.gateway.runTern
+	p.gateway.runTern = func(ctx context.Context, args []string) ([]byte, error) {
+		pinned = pinned || args[0] == "keep-awake"
+		return inner(ctx, args)
+	}
 	got := as[model.AgentStarted](t, run(t, p.gateway, p.startCmd(0)))
+	if !pinned {
+		t.Error("the agent was not pinned before its record was written")
+	}
 	if !got.NotSent || !errors.Is(got.Err, errStaleConnection) || got.Connection != 0 {
 		t.Fatalf("answer %+v, want the start not sent on connection 0", got)
 	}

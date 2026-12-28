@@ -220,7 +220,6 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		if handOver() {
 			return quitStart()
 		}
-		unpinBlock(context.Background(), data.RunTern, os.Getenv("TERN_PANE")) // kata tui takes the block over from a restored Pane
 		return fallBack(kata, plan)
 	}
 	session, err := connectTern(ctx, editorOptions(), interrupts)

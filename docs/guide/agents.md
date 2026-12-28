@@ -240,8 +240,8 @@ An agent started on a socket route (a pinned checkout, above) keeps that socket 
 
 Tern stops an idle `omp` chat, on macOS and Linux, and starts it again when you type into it. An agent that sleeps misses comments on its children and closes of its children and blockers, so tern-kata pins each agent it starts awake with `tern keep-awake`, in a split, a tab or the background. The kata Pane pins its own block too, until you quit it; quitting also takes off a pin you had set on that block.
 
-- A pinned agent keeps its memory until its block closes. `tern keep-awake <block> off` lets one sleep; `tern ls` lists the block ids.
-- When Tern refuses the pin the agent starts anyway, and the Notice says so, for a team's children too.
+- A pinned agent keeps its memory until its block closes. `tern keep-awake <block> off` lets one sleep; `tern ls` lists the block ids of a window (`--window` names another).
+- When Tern refuses the pin the agent starts anyway, and the Notice says so. For a team's child started while no kata Pane is open, Tern's daemon log does.
 - Agents started by an older tern-kata and forks of an agent chat are not pinned: run `tern keep-awake <block> on` for those.
 - A pinned agent also starts at once when Tern restores it after a reboot, where Tern may leave another chat asleep until you look at its tab.
 - You can still put a pinned agent to sleep yourself (`tern hibernate`): it gets messages when it wakes, and misses the comments and closes made while it slept.
@@ -342,7 +342,7 @@ Once the team is recorded, the command drives it once with no Pane (see [Teams w
 
 `tern-kata team pause <ref>` and `tern-kata team resume <ref>` are `P` on the parent's card, naming the state they write, so repeating one is no error and no race with a toggle; `resume` also drives once. A team that is stopping or ending, or no team at all, is refused. `--daemon <name>` reaches a team of that daemon.
 
-`--json` on `team <ref>`, `start`, `pause` and `resume` prints one object with the same Go-field names (no tags): `ParentRef`, `State`, `Limit`, `Coordinator` (its Agent address), `Worktree` and `Children`, a list of `Ref`, `State`, `Address` and `Branch`. After a write it shows the team as the drive left it; for a team the Binding alone named (no daemon answered) `Children` is empty and a `Note` field says the children need the daemon, and after a `resume` also that no child was started now. A refusal prints nothing on stdout.
+`--json` on `team <ref>`, `start`, `pause` and `resume` prints one object with the same Go-field names (no tags): `ParentRef`, `State`, `Limit`, `Coordinator` (its Agent address), `Worktree` and `Children`, a list of `Ref`, `State`, `Address` and `Branch`. After a write it shows the team as the drive left it; for a team the Binding alone named (no daemon answered) `Children` is empty and a `Note` field says the children need the daemon, and after a `resume` also that no child was started now. After a write `Note` also says what went wrong beside it, such as a child that could not be kept awake. A refusal prints nothing on stdout.
 
 #### Teams with no Pane open
 

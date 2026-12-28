@@ -27,13 +27,25 @@ function teamdrive.failure(result: any): string
     return questions.failure(result.status, result.stderr or "")
 end
 
+-- What a drive that succeeded has to say besides the agents it started, "" for nothing: a child that started but could not be
+-- kept awake, for instance. `team drive` prints one "Started an agent on ... for its team." line for each start, then its note.
+function teamdrive.note(result: any): string
+    local lines: { string } = {}
+    for line in (result.stdout or ""):gmatch("[^\r\n]+") do
+        if line:match("^Started an agent on .+ for its team%.$") == nil then table.insert(lines, line) end
+    end
+    return table.concat(lines, " ")
+end
+
+local NOTE = "team drive note"
+
 -- The environment variable through which every drive learns when this load of the host half began (Unix seconds): a drive retires
 -- no agent in the minute after it, for Tern lists only some blocks while it restores them.
 teamdrive.LOADED_ENV = "TERN_KATA_HOST_LOADED_AT"
 
 -- The question for `log`, the failing-question memory of the host (questions.newLog); `warn` and `debug` write a line to Tern's
 -- daemon log at that level; `loaded_at` is the Unix time of this load. A failure is logged once until its text changes or a
--- drive succeeds, and the next poll asks again. Every drive that succeeds writes a debug line, which Tern's default log filter
+-- drive succeeds, and the next poll asks again; a succeeding drive's note is logged the same way. Every drive that succeeds writes a debug line, which Tern's default log filter
 -- drops, so a log that keeps it shows when drives ran.
 function teamdrive.question(log: questions.Log, warn: (string) -> (), debug: (string) -> (), loaded_at: number): questions.Question
     local function failed(why: string)
@@ -45,6 +57,12 @@ function teamdrive.question(log: questions.Log, warn: (string) -> (), debug: (st
         local why = teamdrive.failure(result)
         if why == "" then
             questions.succeeded(log, teamdrive.NAME)
+            local note = teamdrive.note(result)
+            if note == "" then
+                questions.succeeded(log, NOTE)
+            elseif questions.failed(log, NOTE, note) then
+                warn("tern-kata: " .. note)
+            end
             debug("tern-kata: the team drive ran")
         else
             failed(why)

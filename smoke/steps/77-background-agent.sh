@@ -107,4 +107,6 @@ ba_unpinned() { ba_tern ls --json | jq -e --arg b "$1" '[.sessions[].tabs[].bloc
 wait_for ba_unpinned "$ba_pane"
 ba_pinned "$ba_block"
 ba_stop
+ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke
 trap cleanup EXIT

@@ -225,8 +225,13 @@ func noteTeamWrite(out *model.TeamsDriven, note error) {
 	out.Note = joinNotes(out.Note, teamWriteNote(note))
 }
 
-// joinNotes is two notes of a drive as one, either of them "" for none.
-func joinNotes(a, b string) string { return strings.TrimSpace(a + " " + b) }
+// joinNotes is two notes of a drive as one, either of them "" for none; what a already says is not said again.
+func joinNotes(a, b string) string {
+	if strings.Contains(a, b) {
+		return a
+	}
+	return strings.TrimSpace(a + " " + b)
+}
 
 // teamWriteNote words the failed sidecar clean-up for a Notice, "" when there was none.
 func teamWriteNote(note error) string {
@@ -666,13 +671,13 @@ func (g *Gateway) queueTeam(ctx context.Context, cmd model.DriveTeams, teamsFile
 			}
 			continue
 		}
+		if started.Problem != "" {
+			out.Note = joinNotes(out.Note, "The agent on "+c.QualifiedID+" started, but "+started.Problem+".")
+		}
 		if err := g.setChildBlock(teamsFile, t.ParentUID, c.UID, started.Entry.Block); err != nil {
 			return err
 		}
 		out.Started = append(out.Started, started.Entry)
-		if started.Problem != "" {
-			out.Note = joinNotes(out.Note, "The agent on "+c.QualifiedID+" started, but "+started.Problem+".")
-		}
 	}
 	if held || failed || remoteHeld || localHeld {
 		return nil
