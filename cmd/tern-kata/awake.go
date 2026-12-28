@@ -39,6 +39,13 @@ func pinAwake(run func(context.Context, time.Duration, []string) ([]byte, error)
 			return
 		}
 		// A failed pin is unpinned too: Tern may have taken it before the failure.
-		_, _ = run(bound, unpinTimeout, data.KeepAwakeArgs(block, false))
+		unpinBlock(bound, run, block)
+	}
+}
+
+// unpinBlock takes the pin off block, in unpinTimeout at most. A blank block has none.
+func unpinBlock(ctx context.Context, run func(context.Context, time.Duration, []string) ([]byte, error), block string) {
+	if strings.TrimSpace(block) != "" {
+		_, _ = run(ctx, unpinTimeout, data.KeepAwakeArgs(block, false))
 	}
 }

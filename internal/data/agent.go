@@ -99,7 +99,7 @@ func KeepAwakeArgs(block string, on bool) []string {
 
 // nameHiddenTab names the tab of an agent's block in the hidden session. The session is given a name of its own first: Tern renames
 // a session without one along with its only tab, and later starts and send backs would then miss it. It runs on every call: another
-// Pane may have made the session and not named it yet. When that fails the tab stays unnamed.
+// Pane may have made the session and not named it yet. When that fails the tab keeps the title it has.
 func (g *Gateway) nameHiddenTab(ctx context.Context, block, ref string) error {
 	if _, err := g.ternOutput(ctx, ternTimeout, []string{"rename", "session", model.AgentSession, model.AgentSession}); err != nil {
 		return err
@@ -735,7 +735,14 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	}
 	lock.release()
 	started := model.AgentStarted{Placement: cmd.Placement, IssueRef: cmd.IssueRef, Entry: entry}
-	var notes []string
+	var notes, problems []string
+	problem := func(text string) { notes, problems = append(notes, text), append(problems, text) }
+	// Every agent is pinned, wherever it runs: sleep stops its omp extension, so it would miss comments and closes on children and
+	// blockers, and waking it may send its task again. The kata daemon's calls come after it, since a Pane that quits during them
+	// ends the start there.
+	if _, err := g.ternOnBlock(ctx, block, KeepAwakeArgs(block, true)); err != nil {
+		problem("cannot keep it awake, so Tern may put it to sleep while idle: " + err.Error())
+	}
 	if wt != nil && wt.BranchRemade {
 		if slices.Contains(cmd.RemoteBranches, wt.Branch) {
 			notes = append(notes, "new branch here; "+wt.Branch+" also exists on another host")
@@ -747,7 +754,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		if notSent(err) {
 			return failed(g.rollBackStart(ctx, agentsFile, entry, err))
 		}
-		notes = append(notes, "cannot publish its agent record: "+err.Error())
+		problem("cannot publish its agent record: " + err.Error())
 	} else {
 		started.Entry = published
 	}
@@ -760,26 +767,21 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			held := daemonUID != "" && branchRetryable(err) && g.holdBranch(model.PendingBranch{DaemonUID: daemonUID, DaemonName: daemonName, ProjectID: cmd.ProjectID,
 				IssueUID: cmd.IssueUID, Actor: cmd.Actor, Branch: wt.Branch, Was: cmd.WorkBranch}) == nil
 			if held {
-				notes = append(notes, "could not record its branch yet; it is written when the daemon answers")
+				problem("could not record its branch yet; it is written when the daemon answers")
 			} else {
-				notes = append(notes, "cannot record its branch: "+err.Error())
+				problem("cannot record its branch: " + err.Error())
 			}
 		}
 	}
-	// Every agent is pinned, wherever it runs: sleep stops its omp extension, so it would miss comments and closes on children and
-	// blockers, and waking it may send its task again.
-	if _, err := g.ternOutput(ctx, ternTimeout, KeepAwakeArgs(block, true)); err != nil {
-		notes = append(notes, "cannot keep it awake, so Tern may put it to sleep while idle: "+err.Error())
-	}
 	if entry.Background {
 		if err := g.nameHiddenTab(ctx, block, cmd.IssueRef); err != nil {
-			notes = append(notes, "cannot name its tab: "+err.Error())
+			problem("cannot name its tab: " + err.Error())
 		}
 	}
 	if wt != nil && wt.OvnfsName != "" {
 		notes = append(notes, ovnfsNote(*wt))
 	}
-	started.Note = strings.Join(notes, "; ")
+	started.Note, started.Problem = strings.Join(notes, "; "), strings.Join(problems, "; ")
 	return started
 }
 

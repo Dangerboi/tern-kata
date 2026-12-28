@@ -213,9 +213,11 @@ type AgentStarted struct {
 	Placement  AgentPlacement
 	IssueRef   string
 	Entry      AgentEntry
-	// Note is a step after the start that failed (naming a background agent's tab); the agent runs.
-	Note string
-	Err  error
+	// Note is what the start has to add, steps after it that failed included; the agent runs. Problem is those failed steps alone,
+	// which the team drive says of a child.
+	Note    string
+	Problem string
+	Err     error
 }
 
 func (AgentStarted) msg() {}

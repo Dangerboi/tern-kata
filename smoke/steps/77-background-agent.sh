@@ -100,5 +100,11 @@ expect_tree "[data-id^='layer.agent']" '.ok and .count == 0'
 ba_wait_tabs 'length == 1'
 wait_for jq -e --arg block "$ba_block" '.agents | length == 2 and all(.[]; .background == true) and ([.[] | select(.open)] | length == 1 and .[0].block == $block)' \
   "$ba_state/tern-kata/agents.json" >/dev/null
+
+# The Pane takes its own pin off when it is quit, and leaves its agents'.
+quit_app
+ba_unpinned() { ba_tern ls --json | jq -e --arg b "$1" '[.sessions[].tabs[].blocks[] | select(.id == ($b | tonumber))][0].keep_awake == false' >/dev/null; }
+wait_for ba_unpinned "$ba_pane"
+ba_pinned "$ba_block"
 ba_stop
 trap cleanup EXIT
