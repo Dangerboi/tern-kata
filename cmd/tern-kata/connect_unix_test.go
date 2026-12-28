@@ -712,6 +712,24 @@ func TestKittyCtrlCIsFoundWhateverTheLockKeys(t *testing.T) {
 	}
 }
 
+// An interrupt that comes as the gate opens ends the Pane's context no more than one dropped by it: the last look has it.
+func TestAnInterruptAsTheGateOpensIsStillRead(t *testing.T) {
+	gate := &handoffGate{ignored: []os.Signal{os.Interrupt}}
+	release := gate.holdWithoutGrace()
+	interrupts := make(chan os.Signal, 1)
+	pressed := 0
+	heard := readInterrupts(interrupts, func() { pressed++ }, func() {
+		release()
+		if !gate.drops(os.Interrupt) {
+			interrupts <- os.Interrupt
+		}
+	})
+	heard()
+	if pressed != 1 {
+		t.Errorf("heard %d interrupts, want 1", pressed)
+	}
+}
+
 // A stop signal at the reconnect, or just after it, ends the Pane before it takes the text, so the file stays.
 func TestAStopAtTheReconnectKeepsTheDraft(t *testing.T) {
 	for name, succeeds := range map[string]bool{"during the wait": false, "just after it": true} {

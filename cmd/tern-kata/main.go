@@ -195,15 +195,30 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// A terminate or a hangup ends the Pane cleanly: the loop returns, so the surface and the gateway close.
 	ctx, _, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
 	defer stop()
-	// Before the terminal is raw, as while tmux is asked, Ctrl+C is SIGINT, which unheard would end the process. It is heard
-	// until the Pane is drawn, and to the exit when the start ends instead: a repeated or held Ctrl+C must not kill tern-kata
-	// between what the first one ended and the exit.
+	// Before the terminal is raw, as while tmux is asked, Ctrl+C is SIGINT, which unheard would end the process. From here every
+	// way out keeps it caught to the exit, so that a repeated or held Ctrl+C cannot kill tern-kata halfway, or hands it over
+	// (handOver) to the drawn Pane or kata tui.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	// The person quit, as q does: a Pane Tern restored must not come back.
 	quitStart := func() error {
 		reporter.ClearInherited()
 		return nil
+	}
+	// handOver gives SIGINT back, so that it does what it does to any program, and reports a press raised before that: the
+	// start then ends, and SIGINT is heard again before anything else is done.
+	handOver := func() (pressed bool) {
+		if !stopHearing(interrupts) {
+			return false
+		}
+		signal.Notify(interrupts, os.Interrupt)
+		return true
+	}
+	openTUI := func(kata string) error {
+		if handOver() {
+			return quitStart()
+		}
+		return fallBack(kata, plan)
 	}
 	session, err := connectTern(ctx, editorOptions(), interrupts)
 	if errors.Is(err, errCtrlC) {
@@ -217,7 +232,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		if err != nil {
 			return err
 		}
-		return fallBack(kata, plan)
+		return openTUI(kata)
 	}
 	if err != nil {
 		return err
@@ -229,7 +244,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 			return fmt.Errorf("this Tern is %s; the kata Pane needs Tern %s or newer, and kata tui cannot open instead: %w", ver, strings.TrimPrefix(model.MinTern, "v"), err)
 		}
 		fmt.Fprintf(os.Stderr, "tern-kata: this Tern is %s; the kata Pane needs Tern %s or newer, so kata tui opens instead. Update Tern to get the Pane.\n", ver, strings.TrimPrefix(model.MinTern, "v"))
-		return fallBack(kata, plan)
+		return openTUI(kata)
 	}
 	if len(plan.TUIArgs) > 0 {
 		session.Close()
@@ -251,8 +266,8 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		session.Close()
 		return err
 	}
-	// The Pane is drawn from here on, and a SIGINT does to it what it does to any Pane. One raised until now ends the start.
-	if stopHearing(interrupts) {
+	// The Pane is drawn from here on.
+	if handOver() {
 		surface.Close()
 		session.Close()
 		return quitStart()

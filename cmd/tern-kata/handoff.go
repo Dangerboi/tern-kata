@@ -272,30 +272,7 @@ func connectTern(ctx context.Context, opts tern.Options, interrupts <-chan os.Si
 	if interrupts != nil {
 		// Where Ctrl+C is an interrupt (Windows' console until connected) it must not end ctx while it is read here. Without
 		// the grace, a later one, which the console may forward late, still ends the Pane.
-		release := paneGate.holdWithoutGrace()
-		quit, done := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(done)
-			for {
-				select {
-				case <-interrupts:
-					pressed()
-				case <-quit:
-					return
-				}
-			}
-		}()
-		heard = func() {
-			close(quit)
-			<-done
-			// The gate goes before the last look, so that no interrupt is swallowed: one from here on also ends ctx.
-			release()
-			select {
-			case <-interrupts:
-				pressed()
-			default:
-			}
-		}
+		heard = readInterrupts(interrupts, pressed, paneGate.holdWithoutGrace())
 	}
 	connected := paneWaiting(&opts, pressed, cancel)
 	before, done := context.WithTimeout(waiting, paneHelloWait)
@@ -339,6 +316,34 @@ func connectTern(ctx context.Context, opts tern.Options, interrupts <-chan os.Si
 		session.Close()
 	}
 	return nil, err
+}
+
+// readInterrupts calls pressed for each of interrupts until the returned heard, which opens the gate with release and returns
+// once the ones received by then have been handled.
+func readInterrupts(interrupts <-chan os.Signal, pressed, release func()) (heard func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-interrupts:
+				pressed()
+			case <-quit:
+				return
+			}
+		}
+	}()
+	return func() {
+		close(quit)
+		<-done
+		// The gate goes before the last look, so that no interrupt is swallowed: one from here on also ends the Pane's context.
+		release()
+		select {
+		case <-interrupts:
+			pressed()
+		default:
+		}
+	}
 }
 
 // stopHearing gives SIGINT back and reports whether one raised before that is still unread. signal.Stop returns only once
