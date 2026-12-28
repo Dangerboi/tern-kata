@@ -67,20 +67,21 @@ func (h *harness) pollReal(what string, cond func() bool) {
 // returns the instant the occurrences were let through.
 func (h *harness) resumeDiscarding(r *running, job cronjob.Job) time.Time {
 	h.t.Helper()
-	h.kata.PauseProject(h.t, h.proj, "away")
-	time.Sleep(200 * time.Millisecond) // the event reaches the worker; its job read is debounced on the manual clock
-	h.clock.Advance(2100 * time.Millisecond)
-	h.pollReal("the worker to see the pause", func() bool { return h.status(r).CronPaused != "" })
+	h.within("the event stream to open", func() bool { return h.status(r).Following })
+	h.heard(func() { h.kata.PauseProject(h.t, h.proj, "away") })
+	h.clock.Advance(2100 * time.Millisecond) // past the debounce of the job read the event asks for
+	// The loop may still be setting its timer as the clock moves, so this wait and the one for the resume nudge the clock.
+	waitNudging(h.t, h, "the worker to see the pause", func() bool { return h.status(r).CronPaused != "" })
 	through := h.clock.Now().Add(time.Second)
 	h.advanceTo(through)
 	h.quiet(job, 0)
-	// The worker reads the resume after the manual clock moves 2.1 s more (the debounce); kata's cutoff must cover that instant.
-	time.Sleep(time.Until(through.Add(2150 * time.Millisecond)))
-	h.kata.ResumeProject(h.t, h.proj, true)
-	time.Sleep(200 * time.Millisecond)
+	// The worker reads the resume after the manual clock moves 2.1 s more (the debounce); kata's cutoff must cover that
+	// instant, and the 1 ms nudges of the wait below, of which the margin holds about 199.
+	time.Sleep(time.Until(through.Add(2300 * time.Millisecond)))
+	h.heard(func() { h.kata.ResumeProject(h.t, h.proj, true) })
 	h.clock.Advance(2100 * time.Millisecond)
 	through = through.Add(2100 * time.Millisecond)
-	h.pollReal("the worker to see the resume", func() bool { return h.status(r).CronPaused == "" })
+	waitNudging(h.t, h, "the worker to see the resume", func() bool { return h.status(r).CronPaused == "" })
 	return through
 }
 
@@ -351,6 +352,9 @@ func TestARunWhoseRouteCheckReadsTheGrantGoneMakesNoIssue(t *testing.T) {
 	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
 	r := h.start(worker.Hooks{})
 	h.scheduled(r, 1)
+	// Opening the event stream checks the route once. Read after the grant has gone, that check sets the job aside and
+	// no run is made, so the stream opens first.
+	h.within("the event stream to open", func() bool { return h.status(r).Following })
 	// The grant goes after the last job listing: the admission's own route check reads it before any Issue is made.
 	h.reportObserve(false)
 	h.clock.Advance(10 * time.Second) // past the reuse of the last route check

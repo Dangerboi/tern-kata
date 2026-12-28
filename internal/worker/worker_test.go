@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +37,7 @@ type harness struct {
 	log    string
 	stub   string
 	config string
+	woke   atomic.Int32 // the wakes Project loops have taken (Hooks.ProjectWoke), whatever left them; see heard
 }
 
 // newHarness is buildHarness for a test that may run beside the others: it marks the test parallel, so it must be the
@@ -82,6 +86,13 @@ func (h *harness) start(hooks worker.Hooks, mutate ...func(*worker.Options)) *ru
 	cfg, err := worker.LoadConfig(h.dirs.ConfigPath())
 	if err != nil {
 		h.t.Fatal(err)
+	}
+	then := hooks.ProjectWoke
+	hooks.ProjectWoke = func() {
+		h.woke.Add(1)
+		if then != nil {
+			then()
+		}
 	}
 	opts := worker.Options{Config: cfg, Dirs: h.dirs, Kata: h.kata.Kata, Clock: h.clock, Actor: "fallback", Hooks: hooks}
 	for _, m := range mutate {
@@ -135,6 +146,58 @@ func (h *harness) admitting(r *running) {
 		s := r.w.Status()
 		return len(s.Projects) == 1 && s.Projects[0].Admitting
 	})
+}
+
+// heard makes a change kata's event stream tells the worker of, and returns once a Project loop has taken a wake after
+// it was called: the job list is then marked to be read again, on the manual clock, which heard does not move. The stream
+// must be open. A wake is not tied to its cause: a job or workflow event, a pause, resume or run request in the Project's
+// metadata, a stream reset, or a change a route check or an admission found each raises the count. An earlier one still
+// on its way satisfies heard, so a test that needs this change noted makes sure none is.
+func (h *harness) heard(change func()) {
+	h.t.Helper()
+	before := h.woke.Load()
+	change()
+	h.within("the Project loop to take the event's wake", func() bool { return h.woke.Load() > before })
+}
+
+// listings counts the reads of the Project's Cron jobs that have reached kata, the test's own among them.
+func (h *harness) listings() int {
+	return h.kata.Requests("GET /api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10) + "/cron/jobs")
+}
+
+// replaceListed replaces the job and returns its new version once kata has answered a listing of the worker's with that
+// version, which the worker may not have applied yet. A count of listings would not do: ReplaceJob ends with a listing of
+// its own, and one the worker began before the write may be answered after it. So the listings answered with the new
+// version are counted, the worker's being the second.
+// wait is h.eventually, which moves the clock past the debounce of the listing, or a wait that moves it less.
+func (h *harness) replaceListed(job cronjob.Job, def workertest.Job, wait func(string, func() bool)) cronjob.Job {
+	h.t.Helper()
+	var mu sync.Mutex
+	var answers []string
+	remove := h.kata.Intercept(isJobList, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		mu.Lock()
+		answers = append(answers, rec.Body.String())
+		mu.Unlock()
+		maps.Copy(w.Header(), rec.Header())
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	})
+	defer remove()
+	job = h.kata.ReplaceJob(h.t, h.proj, job, def)
+	wait("the worker to list the replaced job", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, a := range answers {
+			if strings.Contains(a, job.DefinitionEventUID) {
+				n++
+			}
+		}
+		return n > 1
+	})
+	return job
 }
 
 func (h *harness) ask(req worker.Request) worker.Response {

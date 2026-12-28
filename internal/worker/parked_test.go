@@ -370,15 +370,12 @@ func TestABurstOfIssueEventsListsTheCronJobsOncePerDebounceWhileAnOccurrenceWait
 	h.waitsFor(r, "Issue is someday")
 	time.Sleep(200 * time.Millisecond)
 
-	listings := func() int {
-		return h.kata.Requests("GET /api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10) + "/cron/jobs")
-	}
-	before := listings()
+	before := h.listings()
 	for i := range 40 {
 		h.kata.EditIssue(t, h.proj, issue.UID, "Parked "+strconv.Itoa(i), "")
 	}
 	time.Sleep(500 * time.Millisecond)
-	if n := listings() - before; n > 1 {
+	if n := h.listings() - before; n > 1 {
 		t.Fatalf("a burst of 40 Issue events listed the Cron jobs %d times inside one debounce interval, want at most 1", n)
 	}
 	h.quiet(job, 0)
@@ -397,24 +394,21 @@ func TestAJobEventAnsweredAtTheSameClockReadingStillLetsIssueEventsReuseTheListi
 	h.waitsFor(r, "Issue is someday")
 	time.Sleep(200 * time.Millisecond)
 
-	listings := func() int {
-		return h.kata.Requests("GET /api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10) + "/cron/jobs")
-	}
-	before := listings()
+	before := h.listings()
 	h.kata.CreateWorkflow(t, h.proj, "unrelated", workertest.Step{Key: "noop", Command: "true"})
 	// Wait in real time only: the clock must not move between the event and the listing that answers it.
-	for deadline := time.Now().Add(10 * time.Second); listings() == before; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); h.listings() == before; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the workflow event never made the worker list the jobs")
 		}
 	}
 	time.Sleep(200 * time.Millisecond)
-	before = listings()
+	before = h.listings()
 	for i := range 40 {
 		h.kata.EditIssue(t, h.proj, issue.UID, "Parked "+strconv.Itoa(i), "")
 	}
 	time.Sleep(500 * time.Millisecond)
-	if n := listings() - before; n > 1 {
+	if n := h.listings() - before; n > 1 {
 		t.Fatalf("after a job event answered at the same clock reading, 40 Issue events listed the Cron jobs %d times, want at most 1", n)
 	}
 }
@@ -431,22 +425,20 @@ func TestAnIssueEventDoesNotAdmitADisabledJobFromAListingTakenBeforeItWasDisable
 	h.eventually("the event stream to open", func() bool { return h.status(r).Following })
 	h.quiet(job, 0)
 
-	listings := func() int {
-		return h.kata.Requests("GET /api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10) + "/cron/jobs")
-	}
-	before := listings()
 	edit := def
 	edit.Prompt = "Do it now."
-	job = h.kata.ReplaceJob(t, h.proj, job, edit)
-	h.within("a fresh listing", func() bool {
-		h.clock.Advance(100 * time.Millisecond)
-		return listings() > before
+	// Small steps, so the listing the edit brings is still young on the manual clock when the next events arrive.
+	job = h.replaceListed(job, edit, func(what string, cond func() bool) {
+		h.within(what, func() bool {
+			h.clock.Advance(100 * time.Millisecond)
+			return cond()
+		})
 	})
+	h.quiet(job, 0) // the listing is applied, and the edit's wake taken before heard counts
 
 	off := edit
 	off.Disabled = true
-	job = h.kata.ReplaceJob(t, h.proj, job, off)
-	time.Sleep(400 * time.Millisecond) // the job event reaches the worker; the clock does not move
+	h.heard(func() { job = h.kata.ReplaceJob(t, h.proj, job, off) })
 
 	h.kata.SetIssueDate(t, h.proj, issue.UID, "scheduled_on", h.minuteIn(-5*time.Minute))
 	time.Sleep(800 * time.Millisecond)

@@ -252,8 +252,9 @@ func TestAnIssueDateMovedIntoTheTimeOffIsNotCaughtUpWhenTheReEnableIsPlannedBefo
 	h.kata.SetIssueDate(t, h.proj, issue.UID, "scheduled_on", h.minuteIn(-10*time.Minute))
 	h.quiet(job, 0)
 
-	job = h.kata.ReplaceJob(t, h.proj, job, def)
-	time.Sleep(500 * time.Millisecond) // the job event reaches the worker; the clock does not move
+	// The parked occurrence of the other job makes the tick that takes the event's wake list the jobs, after it has read
+	// the dates and without the clock moving: the job is planned again before its date is read.
+	job = h.replaceListed(job, def, h.within)
 	h.eventually("the re-enabled job to be scheduled", func() bool { return h.status(r).Scheduled == 2 })
 	h.clock.Advance(5 * time.Second) // the next look, well inside the one-minute recompute
 	h.quiet(job, 0)

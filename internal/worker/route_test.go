@@ -116,6 +116,23 @@ func TestAnInstanceDifferentFromTheOneAProjectWasPinnedToAdmitsNothing(t *testin
 	}
 }
 
+// StartKata copies one new database for every daemon; a pin only tells two daemons apart if each copy gets an
+// instance of its own.
+func TestEveryKataStartedForATestIsAnInstanceOfItsOwn(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	for range 2 {
+		instance, err := workertest.StartKata(t).Kata.Instance(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if instance.UID == "" || seen[instance.UID] {
+			t.Fatalf("instance %q: two daemons must be two instances", instance.UID)
+		}
+		seen[instance.UID] = true
+	}
+}
+
 func TestAProjectWhosePinCannotBeSavedIsNotServed(t *testing.T) {
 	h := newHarness(t)
 	if err := os.WriteFile(filepath.Join(h.dirs.State, "projects"), []byte("in the way"), 0o600); err != nil {
@@ -350,6 +367,7 @@ func TestAProjectRemovedFromTheConfigIsNotRetiredWhileItsPinnedInstanceIsNotTheD
 }
 
 func TestTheWorkerRefusesAKataV019DaemonAndNamesTheMinimum(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	d.Intercept(func(r *http.Request) bool { return r.URL.Path == "/api/v1/ping" },
 		func(w http.ResponseWriter, r *http.Request, _ http.Handler) {
@@ -364,6 +382,7 @@ func TestTheWorkerRefusesAKataV019DaemonAndNamesTheMinimum(t *testing.T) {
 }
 
 func TestPingAcceptsABuildAfterTheMinimumTag(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	d.Intercept(func(r *http.Request) bool { return r.URL.Path == "/api/v1/ping" },
 		func(w http.ResponseWriter, r *http.Request, _ http.Handler) {

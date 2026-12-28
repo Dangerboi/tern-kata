@@ -140,6 +140,7 @@ func refuseLargeRunWrites(h *harness, status int, message string) (refusals *ato
 // A final observation kata refuses as too large must not leave the run without its end: the worker sends the outcome
 // again with a short summary.
 func TestAFinalObservationKataRefusesAsTooLargeIsSentAgainWithAShortSummary(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		status  int
 		message string
@@ -149,7 +150,7 @@ func TestAFinalObservationKataRefusesAsTooLargeIsSentAgainWithAShortSummary(t *t
 		"400 summary size":    {http.StatusBadRequest, "document exceeds size limit"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+			h := newHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
 			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 			_, remove := refuseLargeRunWrites(h, tc.status, tc.message)
 			defer remove()
@@ -176,6 +177,7 @@ func TestAFinalObservationKataRefusesWithAnotherBadRequestIsNotSentShortened(t *
 	h.eventually("the final observation to be refused", func() bool { return refusals.Load() >= 1 })
 	// No event follows a refusal that is not retried as shortened, so this sleep is only a bound: long enough for the worker to
 	// have sent a shortened summary had it meant to.
+	// The test stays serial: under the load of parallel tests the bound could pass before a wrong summary arrives.
 	time.Sleep(300 * time.Millisecond)
 	if run := h.kataRun(uid); run.Status == "succeeded" {
 		t.Fatalf("a refusal that names no size sent a shortened %d-byte summary", len(run.Summary))
@@ -184,7 +186,7 @@ func TestAFinalObservationKataRefusesWithAnotherBadRequestIsNotSentShortened(t *
 
 // A failed run's shortened summary still opens with its first line.
 func TestAShortenedFailedSummaryKeepsItsFirstLine(t *testing.T) {
-	h := buildHarness(t, "--stub-exit", "1", "--stub-text", "<>&", "--stub-text-bytes", "70000")
+	h := newHarness(t, "--stub-exit", "1", "--stub-text", "<>&", "--stub-text-bytes", "70000")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 	_, remove := refuseLargeRunWrites(h, http.StatusRequestEntityTooLarge, "request body too large")
 	defer remove()
@@ -201,7 +203,7 @@ func TestAShortenedFailedSummaryKeepsItsFirstLine(t *testing.T) {
 // The run's journal, Pane and Issue comment keep the agent's text to the old bound; only the message sent to kata is cut
 // by its encoded size.
 func TestAnEscapeHeavyOutcomeIsCutOnlyInTheMessageSentToKata(t *testing.T) {
-	h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+	h := newHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 	var largest atomic.Int64
 	defer h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
@@ -231,9 +233,10 @@ func TestAnEscapeHeavyOutcomeIsCutOnlyInTheMessageSentToKata(t *testing.T) {
 // kata stores a final observation whose answer is lost: the read-back counts it as delivered when kata holds the message
 // the worker sent, which for a refused-then-shortened observation is the short one.
 func TestALostAnswerToACappedOrShortenedFinalObservationCountsAsDelivered(t *testing.T) {
+	t.Parallel()
 	for name, refuseLarge := range map[string]bool{"capped": false, "shortened": true} {
 		t.Run(name, func(t *testing.T) {
-			h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+			h := newHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
 			job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 			var lost atomic.Bool
 			defer h.kata.Intercept(isRunWrite, func(w http.ResponseWriter, r *http.Request, next http.Handler) {

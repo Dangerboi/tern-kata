@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -614,21 +613,17 @@ func TestAJobDisabledJustBeforeItsOccurrenceIsDueDoesNotRunFromTheLastListing(t 
 	h.eventually("the event stream to open", func() bool { return h.status(r).Following })
 	due := h.nextRun(r, time.Time{})
 
-	listings := func() int {
-		return h.kata.Requests("GET /api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10) + "/cron/jobs")
-	}
-	before := listings()
+	before := h.listings()
 	h.advanceTo(due.Add(-1500 * time.Millisecond))
 	h.within("the jobs to be listed 1.5 s before the occurrence", func() bool {
 		h.clock.Advance(time.Millisecond) // wakes a loop whose wait was set just before the jump
-		return listings() > before
+		return h.listings() > before
 	})
 
 	h.advanceTo(due.Add(-500 * time.Millisecond))
 	off := def
 	off.Disabled = true
-	h.kata.ReplaceJob(t, h.proj, job, off)
-	time.Sleep(300 * time.Millisecond) // the job event reaches the worker, whose debounced listing is not due yet
+	h.heard(func() { h.kata.ReplaceJob(t, h.proj, job, off) }) // the debounced listing it asks for is not due yet
 
 	h.advanceTo(due)
 	h.quiet(job, 0)
