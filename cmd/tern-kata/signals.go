@@ -38,7 +38,7 @@ type handoffGate struct {
 	now func() time.Time
 }
 
-// paneGate gates the Pane's stop signals while $EDITOR has the terminal; paneInterrupt is empty on Unix, so there it drops nothing.
+// paneGate gates the Pane's stop signals while $EDITOR has the terminal and while a start waits for Tern; paneInterrupt is empty on Unix, so there it drops nothing.
 var paneGate = &handoffGate{ignored: paneInterrupt}
 
 func (g *handoffGate) clock() time.Time {
@@ -46,6 +46,12 @@ func (g *handoffGate) clock() time.Time {
 		return g.now()
 	}
 	return time.Now()
+}
+
+// holdWithoutGrace drops the ignored signals until release is called, and no longer.
+func (g *handoffGate) holdWithoutGrace() (release func()) {
+	g.held.Add(1)
+	return sync.OnceFunc(func() { g.held.Add(-1) })
 }
 
 // hold starts dropping the ignored signals until release is called, and for handoffGrace after.

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -171,7 +172,7 @@ func paneTmux(before context.Context, hello *helloWriter, opts *tern.Options) {
 		return runTmux(ctx, args...)
 	}
 	opts.RunTmux = func(args ...string) (string, error) {
-		if hello.written.Load() {
+		if hello.started() {
 			return undo(args...)
 		}
 		answer, err := runTmux(before, args...)
@@ -183,15 +184,44 @@ func paneTmux(before context.Context, hello *helloWriter, opts *tern.Options) {
 	}
 }
 
-// helloWriter notes the first write, which on a session is the hello.
+// helloWriter owns whether the hello goes out or the wait is over: a session's first write is the hello, and it is refused
+// when waiting has ended by then. A hello that is not sent has no answer to reach the shell.
 type helloWriter struct {
 	w       io.Writer
-	written atomic.Bool
+	waiting context.Context
+
+	mu sync.Mutex
+	// first is set by the first write, refused or not: what the SDK asks tmux from then on only undoes.
+	first bool
 }
 
+var errHelloRefused = errors.New("the wait for Tern ended before the hello")
+
 func (h *helloWriter) Write(p []byte) (int, error) {
-	h.written.Store(true)
+	h.mu.Lock()
+	refused := !h.first && h.waiting.Err() != nil
+	h.first = true
+	h.mu.Unlock()
+	if refused {
+		return 0, errHelloRefused
+	}
 	return h.w.Write(p)
+}
+
+func (h *helloWriter) started() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.first
+}
+
+// endUnsent ends the wait if the hello has not gone out, and reports whether it did.
+func (h *helloWriter) endUnsent(end context.CancelFunc) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.first {
+		end()
+	}
+	return !h.first
 }
 
 func runTmux(ctx context.Context, args ...string) (string, error) {
@@ -214,20 +244,18 @@ var (
 )
 
 // ctrlCGrace is how long a Ctrl+C at the start still lets Tern's answer to the hello arrive, so that a late answer is not
-// typed at the shell's prompt.
+// typed at the shell's prompt. One that comes later than this still is.
 const ctrlCGrace = time.Second
 
 // connectTern is tern.Connect for a Pane that has nothing on screen: what is typed or pasted until it returns is dropped, so
 // it does not act on a Pane the person had not seen. The end of the input and ctx end the wait at once. Ctrl+C ends a start
-// (errCtrlC, within ctrlCGrace once the hello is out); when the Pane comes back from an editor it is dropped like any other
-// key, as it may have been meant for the editor.
+// (errCtrlC, at once before the hello and within ctrlCGrace after); when the Pane comes back from an editor it is dropped
+// like any other key, as it may have been meant for the editor. There the caller owns SIGINT and the stop gate
+// (editInTerminal); at a start they are connectTern's.
 func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Session, error) {
-	// Where Ctrl+C is an interrupt (Windows' console until connected) it must not end ctx: it is handled here.
-	release := paneGate.hold()
-	defer release()
 	waiting, cancel := context.WithCancel(ctx)
 	defer cancel()
-	hello := &helloWriter{w: cmp.Or[io.Writer](opts.Out, os.Stdout)}
+	hello := &helloWriter{w: cmp.Or[io.Writer](opts.Out, os.Stdout), waiting: waiting}
 	opts.Out = hello
 
 	var ctrlC atomic.Bool
@@ -235,26 +263,19 @@ func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Sess
 		if !start || ctrlC.Swap(true) {
 			return
 		}
-		if !hello.written.Load() {
-			cancel()
-			return
+		if !hello.endUnsent(cancel) {
+			time.AfterFunc(ctrlCGrace, cancel)
 		}
-		time.AfterFunc(ctrlCGrace, cancel)
 	}
-	// Before the terminal is raw, as while tmux is asked, Ctrl+C is a signal; unheard it would end the process.
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
-	defer signal.Stop(interrupts)
-	go func() {
-		for {
-			select {
-			case <-interrupts:
-				pressed()
-			case <-waiting.Done():
-				return
-			}
-		}
-	}()
+	heard := func() {}
+	if start {
+		// Where Ctrl+C is an interrupt (Windows' console until connected) it must not end ctx: it is heard here. Without the
+		// grace, a later one, which the console may forward late, still ends the Pane.
+		release := paneGate.holdWithoutGrace()
+		defer release()
+		heard = hearInterrupts(pressed)
+		defer heard()
+	}
 	connected := paneWaiting(&opts, pressed, cancel)
 	before, done := context.WithTimeout(waiting, paneHelloWait)
 	defer done()
@@ -282,6 +303,8 @@ func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Sess
 			}
 		}
 	}
+	// An interrupt already raised is part of this wait.
+	heard()
 	// The Ctrl+C and Tern's answer can arrive together: the mark decides, whatever Connect returned.
 	switch {
 	case ctrlC.Load():
@@ -295,6 +318,35 @@ func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Sess
 		session.Close()
 	}
 	return nil, err
+}
+
+// hearInterrupts calls pressed for every SIGINT until the returned stop, which returns once each one raised before it has
+// been heard. Before the terminal is raw, as while tmux is asked, Ctrl+C is this signal; unheard it would end the process.
+func hearInterrupts(pressed func()) (stop func()) {
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-interrupts:
+				pressed()
+			case <-quit:
+				return
+			}
+		}
+	}()
+	return sync.OnceFunc(func() {
+		signal.Stop(interrupts)
+		close(quit)
+		<-done
+		select {
+		case <-interrupts:
+			pressed()
+		default:
+		}
+	})
 }
 
 // editorSurfaceOptions are the Pane's surface options: Tern's sans face, in which machine strings take the mono span token.
@@ -329,8 +381,8 @@ func resolveEditor() (string, error) {
 }
 
 // editInTerminal gives the terminal to the editor for the Draft and resumes the Pane. With no editor to run the Pane stays
-// as it is and the refusal comes back as the result. When resuming fails after the editor succeeded, the edited text
-// stays in its file, whose path is printed and named in the error.
+// as it is and the refusal comes back as the result. When the editor succeeded but the Pane does not take the text, because
+// resuming failed or a stop came, the file stays and its path is printed, and named in the error if there is one.
 func editInTerminal(t *terminal, draft model.OpenDraftEditor, build func(editor, file string) *exec.Cmd) (model.DraftEditorClosed, error) {
 	editor, err := resolveEditor()
 	if err != nil {
@@ -342,6 +394,11 @@ func editInTerminal(t *terminal, draft model.OpenDraftEditor, build func(editor,
 	// The editor owns the console: an interrupt meant for it must not end the Pane, until the Pane has reconnected.
 	release := paneGate.hold()
 	defer release()
+	// Once the editor has left the terminal cooked, another Ctrl+C is a SIGINT. It is caught, not ignored, which the editor
+	// would inherit, and nothing reads it.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
 	err = t.Suspend(func() { result, kept = editDraft(draft, editor, build) })
 	// A stop can arrive just after the Pane is back: it then ends before it takes the text.
 	stopped := t.ctx.Err() != nil || errors.Is(err, errWaitStopped)

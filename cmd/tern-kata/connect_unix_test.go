@@ -135,9 +135,9 @@ func TestCtrlCAtTheStartEndsItHoweverItArrives(t *testing.T) {
 				typeInto(t, w, "\x1b[?62c")
 			}
 		},
-		// The input's own look is for the byte; this form is found in what is dropped.
-		"as the kitty keyboard protocol sends it": func(t *testing.T, out *ternOutput, w *os.File, _ noticedInput) {
-			out.onHello = func() { typeInto(t, w, "\x1b[99;5u"+helloReply) }
+		// The input's own look misses this form, with its event type; it is found in what is dropped.
+		"as a key in what is dropped": func(t *testing.T, out *ternOutput, w *os.File, _ noticedInput) {
+			out.onHello = func() { typeInto(t, w, "\x1b[99;5:1u"+helloReply) }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -533,37 +533,152 @@ func inChild(t *testing.T) bool {
 }
 
 // Before the terminal is raw Ctrl+C is a signal. The stand-in tmux sends it, so it arrives while tmux is asked.
-func TestAnInterruptWhileTmuxIsAsked(t *testing.T) {
-	for name, tt := range map[string]struct {
-		start  bool
-		script string
-		want   error
-	}{
-		"ends a start at once":      {true, "kill -INT $PPID; exec sleep 30", errCtrlC},
-		"is dropped at a reconnect": {false, `case "$*" in show*) kill -INT $PPID; sleep 0.2;; esac; echo 1`, nil},
+func TestAnInterruptWhileTmuxIsAskedEndsAStartAtOnce(t *testing.T) {
+	if !inChild(t) {
+		return
+	}
+	clearTerminalEnv(t)
+	standInTmux(t, "kill -INT $PPID; exec sleep 30")
+	opts, _, _ := pipeOptions(t, &ternOutput{})
+	start := time.Now()
+	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, errCtrlC) {
+		t.Fatalf("err = %v, want errCtrlC", err)
+	}
+	// No hello is out, so there is no answer to wait for.
+	if took := time.Since(start); took >= ctrlCGrace {
+		t.Errorf("took %v", took)
+	}
+}
+
+// From the editor until the Pane is back, a SIGINT is dropped: it may have been meant for the editor.
+func TestAnInterruptOnTheWayBackFromTheEditorIsDropped(t *testing.T) {
+	for name, tt := range map[string]struct{ editor, tmux string }{
+		// The editor must still die of the signal itself: ignoring it would be inherited.
+		"as the editor exits": {editor: `sh -c 'kill -INT $$' && exit 1; printf edited > "$1"; kill -INT $PPID`},
+		"while tmux is asked": {editor: `printf edited > "$1"`, tmux: `case "$*" in show*) kill -INT $PPID; sleep 0.2;; esac; echo 1`},
 	} {
 		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
 			if !inChild(t) {
 				return
 			}
 			clearTerminalEnv(t)
-			standInTmux(t, tt.script)
-			out := &ternOutput{}
-			opts, w, _ := pipeOptions(t, out)
-			out.onHello = func() { typeInto(t, w, helloReply) }
-			start := time.Now()
-			session, err := connectTern(context.Background(), opts, tt.start)
-			if session != nil {
-				session.Close()
+			t.Setenv("TMPDIR", t.TempDir())
+			t.Setenv("EDITOR", "x")
+			if tt.tmux != "" {
+				standInTmux(t, tt.tmux)
 			}
-			if !errors.Is(err, tt.want) {
-				t.Fatalf("err = %v, want %v", err, tt.want)
+			reconnect := func(ctx context.Context) (paneSession, paneSurface, error) {
+				if tt.tmux == "" {
+					return stubSession{}, stubSurface{}, nil
+				}
+				out := &ternOutput{}
+				opts, w, _ := pipeOptions(t, out)
+				out.onHello = func() { typeInto(t, w, helloReply) }
+				session, err := connectTern(ctx, opts, false)
+				if err != nil {
+					return nil, nil, err
+				}
+				t.Cleanup(func() { session.Close() })
+				return session, stubSurface{}, nil
 			}
-			// No hello is out, so there is no answer to wait for.
-			if took := time.Since(start); took >= ctrlCGrace {
-				t.Errorf("took %v", took)
+			term := newTerminal(context.Background(), stubSession{}, stubSurface{}, reconnect, ttyRows{})
+			defer term.stopInput()
+			got, err := editInTerminal(term, model.OpenDraftEditor{Text: "original"}, func(_, file string) *exec.Cmd {
+				return exec.Command("sh", "-c", tt.editor, "fake", file)
+			})
+			if err != nil || got.Err != nil || got.Text != "edited" {
+				t.Fatalf("got %q, %v, %v; want the edit", got.Text, got.Err, err)
 			}
 		})
+	}
+}
+
+// A Ctrl+C or a stop before the hello is written sends none: there is then no answer to reach the shell.
+func TestAWaitThatEndsBeforeTheHelloSendsNone(t *testing.T) {
+	for name, tt := range map[string]struct {
+		end  func(t *testing.T, stop context.CancelFunc)
+		want error
+	}{
+		"ctrl+c": {func(t *testing.T, _ context.CancelFunc) {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Fatal(err)
+			}
+			// Nothing shows that the signal was heard; this is many times what that takes.
+			time.Sleep(50 * time.Millisecond)
+		}, errCtrlC},
+		"a stop signal": {func(_ *testing.T, stop context.CancelFunc) { stop() }, errWaitStopped},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearTerminalEnv(t)
+			out := &ternOutput{}
+			opts, _, _ := pipeOptions(t, out)
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			// The terminal is made raw before the hello is written.
+			opts.MakeRaw = func() (func() error, error) {
+				tt.end(t, stop)
+				return func() error { return nil }, nil
+			}
+			if _, err := connectTern(ctx, opts, true); !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			if len(out.seen) != 0 {
+				t.Errorf("written after the wait ended: %q", out.seen)
+			}
+		})
+	}
+}
+
+// Closing a session whose hello was refused still has to give tmux its titles back, though the wait is over.
+func TestARefusedHelloStillLetsTmuxBeUndone(t *testing.T) {
+	clearTerminalEnv(t)
+	patientUndo(t, 10*time.Second)
+	commands := loggingTmux(t, "echo 1")
+	waiting, stop := context.WithCancel(context.Background())
+	stop()
+	hello := &helloWriter{w: io.Discard, waiting: waiting}
+	var opts tern.Options
+	paneTmux(waiting, hello, &opts)
+	if _, err := hello.Write([]byte("hello")); !errors.Is(err, errHelloRefused) {
+		t.Fatalf("err = %v, want the hello refused", err)
+	}
+	if _, err := opts.RunTmux("set-option", "-pu", "-t", "%1", "allow-set-title"); err != nil || commands() != titlesRestored {
+		t.Errorf("%v, tmux was asked %q", err, commands())
+	}
+}
+
+// Where Ctrl+C is an interrupt, a start holds it back from the Pane's stop signals, and not a moment longer.
+func TestAStartHoldsTheStopGateOnlyWhileItWaits(t *testing.T) {
+	clearTerminalEnv(t)
+	real := paneGate
+	paneGate = &handoffGate{ignored: []os.Signal{os.Interrupt}}
+	t.Cleanup(func() { paneGate = real })
+	out := &ternOutput{}
+	opts, w, _ := pipeOptions(t, out)
+	held := false
+	out.onHello = func() {
+		held = paneGate.drops(os.Interrupt)
+		typeInto(t, w, helloReply)
+	}
+	session, err := connectTern(context.Background(), opts, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if !held || paneGate.drops(os.Interrupt) {
+		t.Errorf("held while waiting: %v, still dropping after: %v", held, paneGate.drops(os.Interrupt))
+	}
+}
+
+// An earlier program can leave the kitty keyboard protocol on, and Tern may never answer.
+func TestAKittyCtrlCEndsAStartThatGetsNoHello(t *testing.T) {
+	clearTerminalEnv(t)
+	out := &ternOutput{}
+	opts, w, _ := pipeOptions(t, out)
+	opts.Timeout = 3 * time.Second
+	out.onHello = func() { typeInto(t, w, "\x1b[99;5u") }
+	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, errCtrlC) {
+		t.Fatalf("err = %v, want errCtrlC", err)
 	}
 }
 

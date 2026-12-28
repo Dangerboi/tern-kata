@@ -47,7 +47,8 @@ type waitWatch struct{ ctrlC, ended func() }
 func (t *ttyInput) Read(p []byte) (int, error) {
 	n, err := t.read(p)
 	if watch := t.wait.Load(); watch != nil {
-		if bytes.IndexByte(p[:n], ctrlC) >= 0 {
+		// The kitty form comes where an earlier program left that keyboard protocol on.
+		if bytes.IndexByte(p[:n], ctrlC) >= 0 || bytes.Contains(p[:n], kittyCtrlC) {
 			watch.ctrlC()
 		}
 		if err != nil && !errors.Is(err, os.ErrClosed) {
@@ -59,6 +60,8 @@ func (t *ttyInput) Read(p []byte) (int, error) {
 
 // ctrlC is the byte Ctrl+C types in a raw terminal.
 const ctrlC = 0x03
+
+var kittyCtrlC = []byte("\x1b[99;5u")
 
 func (t *ttyInput) watchWait(watch *waitWatch) { t.wait.Store(watch) }
 
