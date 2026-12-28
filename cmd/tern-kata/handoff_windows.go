@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"syscall"
@@ -75,9 +74,11 @@ func setProcessedInput(console windows.Handle, on bool) error {
 	return windows.SetConsoleMode(console, mode)
 }
 
-// paneWaiting adds nothing to ctx on Windows: Ctrl+C is an interrupt until connected turns processed input off, and ctx
-// already ends on it (paneStopSignals), except where paneGate drops one that may have been the editor's.
-func paneWaiting(ctx context.Context, _ *tern.Options) (waiting context.Context, cancel context.CancelFunc, connected func() error) {
-	waiting, cancel = context.WithCancel(ctx)
-	return waiting, cancel, func() error { return setProcessedInput(windows.Handle(os.Stdin.Fd()), false) }
+// paneWaiting has nothing to watch on Windows: until connected turns processed input off, Ctrl+C is an interrupt, which
+// connectTern hears.
+func paneWaiting(_ *tern.Options, _, _ func()) (connected func() error) {
+	return func() error { return setProcessedInput(windows.Handle(os.Stdin.Fd()), false) }
 }
+
+// ownProcessGroup does nothing on Windows.
+func ownProcessGroup(*exec.Cmd) {}

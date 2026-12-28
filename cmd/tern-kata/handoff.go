@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -139,7 +140,8 @@ func envValue(environ []string, name string, caseInsensitive bool) string {
 // comes back from an editor, can take longer than the SDK's one second, and the Pane then took it for a terminal without TSP.
 // Another terminal does not sit the wait out: outside tmux the SDK asks for the device attributes with the hello, and a
 // terminal that answers those first is refused at once. What waits this long before `kata tui` opens is a terminal that
-// answers neither, and a tmux session that still carries Tern's mark (@tern-tsp) with no Tern drawing it.
+// answers neither, and a tmux session that still carries Tern's mark (@tern-tsp) with no Tern drawing it. The tmux commands
+// before the hello share a limit of the same length (paneTmux), so inside a slow or hung tmux the wait can be twice as long.
 const paneHelloWait = 5 * time.Second
 
 func editorOptions() tern.Options {
@@ -149,26 +151,33 @@ func editorOptions() tern.Options {
 }
 
 // tmuxUndoWait is the SDK's own limit for a tmux command. It stays the limit of what runs when a session closes, so a hung
-// tmux does not hold up quitting or opening the editor for longer.
-const tmuxUndoWait = 500 * time.Millisecond
+// tmux does not hold up quitting or opening the editor for longer. A variable so a test on a loaded machine can give its
+// stand-in tmux longer to start.
+var tmuxUndoWait = 500 * time.Millisecond
 
-// paneTmux sets opts to run tmux for one connect. What Connect asks before the hello gets the hello's wait as its limit, as a
-// busy machine can take longer than the SDK's 500 ms and the SDK then takes tmux for a terminal without TSP; it runs under
-// waiting, so whatever ends the wait ends the command too. From the hello on, commands undo that and run for tmuxUndoWait.
-func paneTmux(waiting context.Context, opts *tern.Options) {
+// tmuxPipeWait is how long a tmux command's output is read after its process ended: a wrapper script's child can keep it open.
+const tmuxPipeWait = 100 * time.Millisecond
+
+// paneTmux sets opts to run tmux for one connect. What Connect asks before the hello shares the limit of before, which is
+// longer than the SDK's 500 ms because a busy machine can take longer and the SDK then takes tmux for a terminal without TSP;
+// before ends with the wait, so whatever ends the wait ends the command too. From the hello on, each command has tmuxUndoWait.
+func paneTmux(before context.Context, hello *helloWriter, opts *tern.Options) {
 	if os.Getenv("TMUX") == "" {
 		return
 	}
-	out := &helloWriter{w: cmp.Or[io.Writer](opts.Out, os.Stdout)}
-	opts.Out = out
+	undo := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxUndoWait)
+		defer cancel()
+		return runTmux(ctx, args...)
+	}
 	opts.RunTmux = func(args ...string) (string, error) {
-		if out.written.Load() {
-			return runTmux(context.Background(), tmuxUndoWait, args...)
+		if hello.written.Load() {
+			return undo(args...)
 		}
-		answer, err := runTmux(waiting, paneHelloWait, args...)
+		answer, err := runTmux(before, args...)
 		// A set-option that was cut short may have reached tmux, and the SDK restores only what it saw succeed.
 		if err != nil && args[0] == "set-option" {
-			_, _ = runTmux(context.Background(), tmuxUndoWait, "set-option", "-pu", "-t", os.Getenv("TMUX_PANE"), "allow-set-title")
+			_, _ = undo("set-option", "-pu", "-t", os.Getenv("TMUX_PANE"), "allow-set-title")
 		}
 		return answer, err
 	}
@@ -185,52 +194,107 @@ func (h *helloWriter) Write(p []byte) (int, error) {
 	return h.w.Write(p)
 }
 
-func runTmux(ctx context.Context, limit time.Duration, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
+func runTmux(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "tmux", args...)
-	// A wrapper script's child can keep the output open after the script is killed.
-	cmd.WaitDelay = tmuxUndoWait / 5
+	ownProcessGroup(cmd)
+	cmd.WaitDelay = tmuxPipeWait
 	out, err := cmd.Output()
+	// Go reports ErrWaitDelay only for a command that succeeded.
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
 	return string(out), err
 }
 
-// errWaitStopped is connectTern's answer when Ctrl+C, the end of the terminal's input or a stop signal ended the wait for
-// Tern: the Pane ends cleanly.
-var errWaitStopped = errors.New("stopped while waiting for Tern")
+var (
+	// errCtrlC is connectTern's answer at the start when the person pressed Ctrl+C before the Pane had the input.
+	errCtrlC = errors.New("ended with Ctrl+C before the Pane was drawn")
+	// errWaitStopped is connectTern's answer when the end of the terminal's input or a stop signal ended the wait for Tern.
+	errWaitStopped = errors.New("stopped while waiting for Tern")
+)
 
-// connectTern is tern.Connect for a Pane that has nothing on screen yet. Until it returns, Ctrl+C and the end of the input
-// end the wait (see paneWaiting); what else was typed or pasted meanwhile is dropped, so it does not act on a Pane the
-// person had not seen.
-func connectTern(ctx context.Context, opts tern.Options) (*tern.Session, error) {
-	waiting, cancel, connected := paneWaiting(ctx, &opts)
+// ctrlCGrace is how long a Ctrl+C at the start still lets Tern's answer to the hello arrive, so that a late answer is not
+// typed at the shell's prompt.
+const ctrlCGrace = time.Second
+
+// connectTern is tern.Connect for a Pane that has nothing on screen: what is typed or pasted until it returns is dropped, so
+// it does not act on a Pane the person had not seen. The end of the input and ctx end the wait at once. Ctrl+C ends a start
+// (errCtrlC, within ctrlCGrace once the hello is out); when the Pane comes back from an editor it is dropped like any other
+// key, as it may have been meant for the editor.
+func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Session, error) {
+	// Where Ctrl+C is an interrupt (Windows' console until connected) it must not end ctx: it is handled here.
+	release := paneGate.hold()
+	defer release()
+	waiting, cancel := context.WithCancel(ctx)
 	defer cancel()
-	paneTmux(waiting, &opts)
+	hello := &helloWriter{w: cmp.Or[io.Writer](opts.Out, os.Stdout)}
+	opts.Out = hello
+
+	var ctrlC atomic.Bool
+	pressed := func() {
+		if !start || ctrlC.Swap(true) {
+			return
+		}
+		if !hello.written.Load() {
+			cancel()
+			return
+		}
+		time.AfterFunc(ctrlCGrace, cancel)
+	}
+	// Before the terminal is raw, as while tmux is asked, Ctrl+C is a signal; unheard it would end the process.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	go func() {
+		for {
+			select {
+			case <-interrupts:
+				pressed()
+			case <-waiting.Done():
+				return
+			}
+		}
+	}()
+	connected := paneWaiting(&opts, pressed, cancel)
+	before, done := context.WithTimeout(waiting, paneHelloWait)
+	defer done()
+	paneTmux(before, hello, &opts)
+
 	session, err := tern.Connect(waiting, opts)
 	if err == nil {
 		if err = connected(); err != nil {
 			session.Close()
+			session = nil
 		}
 	}
-	// Asked after a successful connect too: the hello and the Ctrl+C can arrive together.
-	if waiting.Err() != nil {
-		if err == nil {
-			session.Close()
-		}
-		return nil, errWaitStopped
-	}
-	if err != nil {
-		return nil, err
-	}
-	// With its context already cancelled, Next hands out what is queued and then returns. An input error stays for the
-	// Pane's own reads, and resize, theme and motion changes are in the session's caps already.
-	queued, drained := context.WithCancel(context.Background())
-	drained()
-	for {
-		if _, err := session.Next(queued); err != nil {
-			return session, nil
+	if session != nil {
+		// With its context already cancelled, Next hands out what is queued and then returns. An input error stays for the
+		// Pane's own reads, and resize, theme and motion changes are in the session's caps already.
+		queued, drained := context.WithCancel(context.Background())
+		drained()
+		for {
+			in, err := session.Next(queued)
+			if err != nil {
+				break
+			}
+			if key, ok := in.(tern.Key); ok && key.Name == "c" && key.Ctrl && !key.Alt && !key.Shift && !key.Meta {
+				pressed()
+			}
 		}
 	}
+	// The Ctrl+C and Tern's answer can arrive together: the mark decides, whatever Connect returned.
+	switch {
+	case ctrlC.Load():
+		err = errCtrlC
+	case waiting.Err() != nil:
+		err = errWaitStopped
+	case err == nil:
+		return session, nil
+	}
+	if session != nil {
+		session.Close()
+	}
+	return nil, err
 }
 
 // editorSurfaceOptions are the Pane's surface options: Tern's sans face, in which machine strings take the mono span token.
@@ -279,13 +343,18 @@ func editInTerminal(t *terminal, draft model.OpenDraftEditor, build func(editor,
 	release := paneGate.hold()
 	defer release()
 	err = t.Suspend(func() { result, kept = editDraft(draft, editor, build) })
-	if err != nil && kept != "" {
+	// A stop can arrive just after the Pane is back: it then ends before it takes the text.
+	stopped := t.ctx.Err() != nil || errors.Is(err, errWaitStopped)
+	if kept != "" && (err != nil || stopped) {
 		what := "could not reconnect to Tern"
-		if errors.Is(err, errWaitStopped) {
-			what = "stopped before the Pane was back"
+		if stopped {
+			what = "stopped before the Pane took your edit"
 		}
 		fmt.Fprintf(os.Stderr, "tern-kata: %s; your edited Draft is kept in %s\n", what, kept)
-		return result, fmt.Errorf("%w; your edited Draft is kept in %s", err, kept)
+		if err != nil {
+			err = fmt.Errorf("%w; your edited Draft is kept in %s", err, kept)
+		}
+		return result, err
 	}
 	if kept != "" {
 		os.Remove(kept)

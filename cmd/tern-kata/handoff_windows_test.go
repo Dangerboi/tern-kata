@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/stencil-hq/tern/sdk/go/tern"
 	"golang.org/x/sys/windows"
 )
 
@@ -31,7 +32,10 @@ func TestTheConsoleKeepsProcessedInputOnlyWhileWaiting(t *testing.T) {
 	if m := mode(); m&windows.ENABLE_PROCESSED_INPUT == 0 || m&windows.ENABLE_LINE_INPUT != 0 {
 		t.Errorf("waiting: console mode %#x, want raw with processed input", m)
 	}
-	if err := setProcessedInput(console, false); err != nil {
+	stdin := os.Stdin
+	os.Stdin = file
+	defer func() { os.Stdin = stdin }()
+	if err := paneWaiting(&tern.Options{}, func() {}, func() {})(); err != nil {
 		t.Fatal(err)
 	}
 	if m := mode(); m&windows.ENABLE_PROCESSED_INPUT != 0 {

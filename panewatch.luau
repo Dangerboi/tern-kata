@@ -14,7 +14,8 @@ local M = {}
 M.STARTUP_MS = 2000
 -- A Pane found by its title is waited on for this long to go live or to be relayed to. A shell titles the Pane with the command
 -- line, so for a bare `tern-kata` the watch begins there, before tern-kata has said hello to Tern: the limit covers the longest
--- hello wait (paneHelloWait in cmd/tern-kata/handoff.go) and leaves the surface its own time after it.
+-- hello wait (paneHelloWait in cmd/tern-kata/handoff.go) and leaves the surface its own time after it. In tmux up to as much
+-- again can go before the hello, which comes off the surface's time.
 local HELLO_WAIT_MS = 5000
 local SURFACE_WAIT_MS = 10000
 M.RELAY_MS = HELLO_WAIT_MS + SURFACE_WAIT_MS

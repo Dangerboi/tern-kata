@@ -14,7 +14,7 @@ import (
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
 // paneStopSignals end the Pane: a terminate or a hangup, as when its terminal goes, and on Windows an interrupt (paneInterrupt).
-// Ctrl+c reaches the Pane as a key. An editor the Pane hands the terminal to gets its own, and on Windows paneGate drops the
+// Ctrl+c reaches a drawn Pane as a key; while the Pane waits for Tern, connectTern handles it. An editor the Pane hands the terminal to gets its own, and on Windows paneGate drops the
 // interrupt the Pane receives meanwhile.
 var paneStopSignals = append([]os.Signal{syscall.SIGTERM, syscall.SIGHUP}, paneInterrupt...)
 

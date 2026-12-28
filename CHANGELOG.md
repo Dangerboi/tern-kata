@@ -10,11 +10,10 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - The Pane no longer opens `kata tui` when Tern is busy as the Pane starts, or ends with an error when Tern is busy as the Pane comes back from an editor: tern-kata waits up to 5 s for Tern's answer instead of 1 s.
   - Another terminal still gets `kata tui` at once; one that answers no terminal query at all gets it after 5 s instead of 1 s.
-  - In tmux too, a busy machine no longer makes the Pane open `kata tui`, or end with an error after an editor: as it starts, tern-kata waits up to 5 s for tmux to answer instead of half a second.
-- `Ctrl+C` now ends tern-kata while it waits for Tern, as the Pane starts and, except on Windows, as it comes back from an editor, where it keeps your edited Draft and prints where it is.
-- Other keys and pastes typed while tern-kata waits for Tern no longer act on the Pane when it appears.
-- Closing the terminal while tern-kata waits for Tern ends it at once, without opening `kata tui`.
-- A Pane that is told to stop while it comes back from an editor now ends cleanly instead of with an error.
+  - In tmux it gives tmux up to 5 s too, instead of half a second.
+- `Ctrl+C` now ends tern-kata while a starting Pane waits for Tern.
+- Other keys and pastes typed while the Pane waits for Tern no longer act on it when it appears.
+- A Pane that is closed or told to stop while it waits for Tern now ends cleanly, also on the way back from an editor, where your edited Draft is kept.
 
 ## [0.28.0] - 2026-12-27
 

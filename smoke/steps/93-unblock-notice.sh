@@ -32,3 +32,4 @@ ctl key escape
 # Later steps run the plain Pane, not the one started with --as smoke-unblock.
 quit_app
 ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke # a key typed before the Pane draws is dropped

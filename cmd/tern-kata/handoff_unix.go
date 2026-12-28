@@ -4,12 +4,10 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"sync/atomic"
 	"syscall"
 
@@ -36,17 +34,25 @@ func editorCommand(editor, file string) *exec.Cmd {
 type ttyInput struct {
 	f      *os.File
 	closed atomic.Bool
-	// stop is set while the Pane waits for Tern: Read calls it on Ctrl+C, a key in the raw terminal, and when the input ends.
-	stop atomic.Pointer[context.CancelFunc]
+	// wait is set while the Pane waits for Tern.
+	wait atomic.Pointer[waitWatch]
 }
 
 // ttyPollMillis bounds how long Read takes to notice a cancel.
 const ttyPollMillis = 10
 
+// waitWatch is what Read reports while the Pane waits for Tern: Ctrl+C, a key in the raw terminal, and the end of the input.
+type waitWatch struct{ ctrlC, ended func() }
+
 func (t *ttyInput) Read(p []byte) (int, error) {
 	n, err := t.read(p)
-	if stop := t.stop.Load(); stop != nil && (err != nil && !errors.Is(err, os.ErrClosed) || bytes.IndexByte(p[:n], ctrlC) >= 0) {
-		(*stop)()
+	if watch := t.wait.Load(); watch != nil {
+		if bytes.IndexByte(p[:n], ctrlC) >= 0 {
+			watch.ctrlC()
+		}
+		if err != nil && !errors.Is(err, os.ErrClosed) {
+			watch.ended()
+		}
 	}
 	return n, err
 }
@@ -54,13 +60,7 @@ func (t *ttyInput) Read(p []byte) (int, error) {
 // ctrlC is the byte Ctrl+C types in a raw terminal.
 const ctrlC = 0x03
 
-func (t *ttyInput) stopWaitWith(stop context.CancelFunc) {
-	if stop == nil {
-		t.stop.Store(nil)
-		return
-	}
-	t.stop.Store(&stop)
-}
+func (t *ttyInput) watchWait(watch *waitWatch) { t.wait.Store(watch) }
 
 func (t *ttyInput) read(p []byte) (int, error) {
 	fd := int(t.f.Fd())
@@ -98,21 +98,22 @@ func (t *ttyInput) cancel() error {
 	return nil
 }
 
-// paneWaiting is what ends the wait for Tern besides ctx: Ctrl+C or the end of the input, read by the Pane's input, and an
-// interrupt signal, which is what Ctrl+C sends before the terminal is raw (a slow tmux is asked then). connected is called
-// once the session is there, and leaves Ctrl+C to the Pane again.
-func paneWaiting(ctx context.Context, opts *tern.Options) (waiting context.Context, cancel context.CancelFunc, connected func() error) {
-	waiting, cancel = signal.NotifyContext(ctx, os.Interrupt)
-	input, ok := opts.In.(interface{ stopWaitWith(context.CancelFunc) })
+// paneWaiting has the Pane's input report Ctrl+C and its end while the Pane waits for Tern. connected is called once the
+// session is there, and leaves both to the Pane again.
+func paneWaiting(opts *tern.Options, pressed, ended func()) (connected func() error) {
+	input, ok := opts.In.(interface{ watchWait(*waitWatch) })
 	if !ok {
-		return waiting, cancel, func() error { return nil }
+		return func() error { return nil }
 	}
-	input.stopWaitWith(cancel)
-	return waiting, cancel, func() error {
-		input.stopWaitWith(nil)
+	input.watchWait(&waitWatch{ctrlC: pressed, ended: ended})
+	return func() error {
+		input.watchWait(nil)
 		return nil
 	}
 }
+
+// ownProcessGroup keeps the terminal's Ctrl+C from cmd, so it is tern-kata that decides what it ends.
+func ownProcessGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
 
 // paneInput gives the SDK the interruptible input when stdin and stdout are terminals; otherwise the options stay as they are
 // and Connect reports the terminal unsupported, as it does for any pipe.

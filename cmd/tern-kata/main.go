@@ -194,7 +194,12 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// A terminate or a hangup ends the Pane cleanly: the loop returns, so the surface and the gateway close.
 	ctx, _, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
 	defer stop()
-	session, err := connectTern(ctx, editorOptions())
+	session, err := connectTern(ctx, editorOptions(), true)
+	if errors.Is(err, errCtrlC) {
+		// The person quit, as q does: a Pane Tern restored must not come back.
+		reporter.ClearInherited()
+		return nil
+	}
 	if errors.Is(err, errWaitStopped) {
 		return nil
 	}
@@ -342,6 +347,10 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 					return err
 				}
 				input, state = closed, state.Fresh()
+				// The editor had the terminal meanwhile: take the size the Pane came back to.
+				if caps := term.Caps(); caps.Cols > 0 {
+					state.Model.Cols, state.Model.Rows = caps.Cols, term.Rows()
+				}
 				continue
 			}
 			select {
