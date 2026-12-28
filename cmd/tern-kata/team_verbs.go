@@ -313,9 +313,7 @@ func finishTeamWrite(plan LaunchPlan, workspace, sentence, note string, drive, b
 		var driven model.TeamsDriven
 		driven, driveErr = driveTeamsNow(workspace, time.Time{}, send)
 		lines = driveReport(driven)
-		if !strings.Contains(note, driven.Note) {
-			note += " " + driven.Note
-		}
+		note += " " + driven.Note
 	}
 	if plan.JSON {
 		teams, entries, states, err := files()

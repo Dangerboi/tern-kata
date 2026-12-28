@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -135,4 +136,23 @@ func TestPinAwakeLeavesABlankBlockAlone(t *testing.T) {
 			f.ran(t)
 		}
 	})
+}
+
+func TestOnlyARestoredPaneQuitBeforeItIsDrawnIsUnpinned(t *testing.T) {
+	for name, c := range map[string]struct {
+		env  []string
+		want [][]string
+	}{
+		"restored by Tern": {[]string{"KATA_HOME=/home/dana/.kata"}, [][]string{{"keep-awake", "7", "off"}}},
+		"any other start":  {nil, nil},
+	} {
+		var ran [][]string
+		unpinRestored(LaunchPlan{Env: c.env}, func(_ context.Context, _ time.Duration, args []string) ([]byte, error) {
+			ran = append(ran, args)
+			return nil, nil
+		}, "7")
+		if !reflect.DeepEqual(ran, c.want) {
+			t.Errorf("%s: tern ran %q, want %q", name, ran, c.want)
+		}
+	}
 }

@@ -14,7 +14,7 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
   - Each agent keeps its memory until its block closes; `tern keep-awake <block> off` lets one sleep.
   - Agents already running are not covered: run `tern keep-awake <block> on` for those.
 - When a team's child starts but a step after it fails, such as its tab's name, that is now said: in the Pane, by `tern-kata team`, or in Tern's daemon log.
-  - `Note` in the `--json` of `team start`, `pause` and `resume` says it too.
+  - `Note` in the `--json` of `team start` and `team resume` says it too.
 
 #### Jobs and worker
 

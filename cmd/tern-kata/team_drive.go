@@ -44,8 +44,9 @@ func driveReport(driven model.TeamsDriven) []string {
 	return lines
 }
 
-// runTeamDrive is `team drive`: one drive of no Pane (driveTeamsNow), the --daemon switch first. It prints one line per agent it started, a "Note: " line for what went wrong beside it,
-// and nothing when there was nothing to do; a failure is one error line and exit status 1, which the host half logs once.
+// runTeamDrive is `team drive`: one drive of no Pane (driveTeamsNow), the --daemon switch first. It prints one line per agent it
+// started, a "Note: " line for what went wrong beside it, and nothing when there was nothing to do; a failure is one error line and
+// exit status 1, which the host half logs once.
 func runTeamDrive(plan LaunchPlan, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
 	if err := switchDaemon(plan, workspace, send); err != nil {
 		return err

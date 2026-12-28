@@ -758,6 +758,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	// blockers, and waking it may send its task again. The kata daemon's calls come after it, since a Pane that quits during them
 	// ends the start there.
 	if err := g.keepAwake(ctx, block); err != nil {
+		err = errors.New(model.Reason(err)) // tern's own words can span lines
 		problem("cannot keep it awake, so Tern may put it to sleep while idle", err)
 	}
 	if wt != nil && wt.BranchRemade {

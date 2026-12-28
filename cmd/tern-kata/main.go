@@ -200,13 +200,10 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// (handOver) to the drawn Pane or kata tui.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
-	// The person quit, as q does: a Pane Tern restored must not come back, and its block, which Tern restored with the pin, may go
-	// on as a shell. Tern's restore passes --env (reportResume); any other start has set no pin yet.
+	// The person quit, as q does: a Pane Tern restored must not come back.
 	quitStart := func() error {
 		reporter.ClearInherited()
-		if len(plan.Env) > 0 {
-			unpinBlock(context.Background(), data.RunTern, os.Getenv("TERN_PANE"))
-		}
+		unpinRestored(plan, data.RunTern, os.Getenv("TERN_PANE"))
 		return nil
 	}
 	// handOver gives SIGINT back, so that it does what it does to any program, and reports a press raised before that: the

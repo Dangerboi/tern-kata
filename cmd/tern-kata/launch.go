@@ -770,7 +770,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 reaches the daemon (a catalog name) it runs on.
                                 No team on the Issue: says so, exit status 1. --json prints the
                                 team as one object: ParentRef, State, Limit, Coordinator,
-                                Worktree and Children (Ref, State, Address, Branch)
+                                Worktree, Children (Ref, State, Address, Branch) and, when
+                                there is one, Note
   team start <ref> [--limit <1-8>] [--no-worktrees] [--background|--split|--tab]
                 [--json] [--daemon <name>] [--as <actor>]
                                 start a team on the parent Issue: its coordinator, then the

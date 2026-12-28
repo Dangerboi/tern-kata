@@ -252,7 +252,7 @@ func TestATeamStartsTheLimitAsBackgroundChildrenAndTheNextWhenOneExits(t *testin
 func TestATeamsAgentsAreKeptAwakeAndAChildThatIsNotIsSaid(t *testing.T) {
 	h := newTeamHost(t, 2)
 	coordinator := h.startTeam(2).Entry
-	h.pinErr = errors.New("tern refused")
+	h.pinErr = errors.New("tern refused.\nTry again.")
 	driven := h.drive(h.gateway)
 	if driven.Err != nil || len(driven.Failures) != 0 || len(driven.Started) != 2 {
 		t.Fatalf("drive: %+v", driven)
@@ -261,7 +261,7 @@ func TestATeamsAgentsAreKeptAwakeAndAChildThatIsNotIsSaid(t *testing.T) {
 		t.Errorf("pinned %q, want %q", h.pins, want)
 	}
 	for _, e := range driven.Started {
-		if want := "The agent on " + e.IssueRef + " started, but cannot keep it awake, so Tern may put it to sleep while idle: tern refused."; !strings.Contains(driven.Note, want) {
+		if want := "The agent on " + e.IssueRef + " started, but cannot keep it awake, so Tern may put it to sleep while idle: tern refused."; !strings.Contains(driven.Note, want) || strings.Contains(driven.Note, "\n") {
 			t.Errorf("note %q does not say %q", driven.Note, want)
 		}
 	}
