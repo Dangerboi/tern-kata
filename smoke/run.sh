@@ -45,7 +45,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
       done < <(left)
     }
     stop_run() { # stop_run <status>: ends the namespace, and so every process in it, at once; a second signal changes nothing
-      trap '' INT TERM HUP PIPE
+      trap '' INT TERM HUP QUIT PIPE
       boxed=${boxed:-${!:-}}
       [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
       [[ -z $run_dir ]] || name_folders
@@ -53,6 +53,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     }
     trap 'stop_run 129' HUP
     trap 'stop_run 130' INT
+    trap 'stop_run 131' QUIT
     trap 'stop_run 143' TERM
     "$repo/smoke/daemons.sh" sweep-folders spare
     run_dir=$(mktemp -d)
@@ -61,7 +62,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     boxed=$!
     status=0
     wait "$boxed" || status=$?
-    trap '' INT TERM HUP PIPE # the run is over: nothing to stop, and its pid may be another's by now
+    trap '' INT TERM HUP QUIT PIPE # the run is over: nothing to stop, and its pid may be another's by now
     (( status <= 128 )) || name_folders # killed, by the OOM killer say
     end_run "$status"
   fi
@@ -88,17 +89,21 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   bin_dir=$(mktemp -d)
   "$repo/smoke/daemons.sh" own "$bin_dir"
   # The jobs are subshells that wait for a shard or script, so the signal goes to each job's own child; each of those
-  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. Only jobs still
-  # running are signalled: a finished job's pid may be another process's by now.
+  # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. The release build
+  # leads a process group of its own, which is signalled instead, so that the compilers under scripts/release.sh end with it:
+  # SIGKILL, since a hung build may not heed less and all it leaves is under $bin_dir. No other job leads a group, so for those
+  # the group signal fails and their child gets TERM. Only jobs still running are signalled: a finished job's pid may be
+  # another process's by now.
   stop_jobs() {
     local job
     for job in $(jobs -pr); do
-      pkill -TERM -P "$job" 2>/dev/null || true
+      kill -KILL -- "-$job" 2>/dev/null || pkill -TERM -P "$job" 2>/dev/null || true
     done
     wait 2>/dev/null || true
   }
   trap 'stop_jobs; rm -rf "$bin_dir"' EXIT
   trap 'exit 130' INT
+  trap 'exit 131' QUIT # bash ignores it otherwise, while the programs of the run in its process group can die of it
   trap 'exit 143' TERM
   # -buildvcs=false keeps a build at a release tag a dev build: a stamped one opens its release notes over the Pane at its first start.
   (cd "$repo" && go build -buildvcs=false -o "$bin_dir/tern-kata" ./cmd/tern-kata)
@@ -134,15 +139,25 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
     if (( status )) && [[ ! -s $log ]]; then load_now >"$log.load"; printf '%s; failed without naming a step (see its output above)\n' "$1" >"$log"; fi
     return "$status"
   }
-  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_RELEASES="$releases"
-  for group in "${groups[@]}"; do
-    set -- $group
-    first=$(basename "$1") last=$(basename "${!#}")
-    timed "steps ${first:0:2}-${last:0:2}" "$0" "$@" & jobs+=($!)
+  export SMOKE_RUN_ID=$$ SMOKE_SHARD=1 SMOKE_BIN="$bin_dir/tern-kata" SMOKE_RELEASES="$releases" SMOKE_STEP_TIMES="$bin_dir/step-times"
+  # The jobs start a moment apart, longest first (groupN is groups[N]), so that a loaded machine does not start a dozen Tern
+  # servers at once. A shard or script the list misses still runs, last.
+  start_order=(supervision.sh pane-links.sh group3 62-job-card.sh group1 release-check.sh worker-card.sh sidebar-create.sh group2
+    81-install-from-release.sh 82-update-from-release.sh group0 install-update.sh parked-agent.sh team-drive.sh plugin-scenarios.sh)
+  for name in group0 group1 group2 group3 "${slow[@]}" "${extra_scripts[@]}"; do
+    [[ " ${start_order[*]} " == *" $name "* ]] || start_order+=("$name")
   done
-  for name in "${slow[@]}"; do timed "$name" "$0" "$repo/smoke/steps/$name" & jobs+=($!); done
-  for extra in "${extra_scripts[@]}"; do
-    timed "$extra" "$repo/smoke/$extra" "$SMOKE_BIN" & jobs+=($!)
+  for name in "${start_order[@]}"; do
+    case $name in
+      group*)
+        set -- ${groups[${name#group}]}
+        first=$(basename "$1") last=$(basename "${!#}")
+        timed "steps ${first:0:2}-${last:0:2}" "$0" "$@" & ;;
+      [0-9]*) timed "$name" "$0" "$repo/smoke/steps/$name" & ;;
+      *) timed "$name" "$repo/smoke/$name" "$SMOKE_BIN" & ;;
+    esac
+    jobs+=($!)
+    sleep 0.2
   done
   # Steps 81 and 82 and supervision.sh serve a release built at the current version, and the last two update from a build older than
   # any release. One build of each serves all three, made beside the jobs (six cross-builds: a minute after a Go change):
@@ -150,25 +165,42 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # (each leaves a shard-up file; a shard that failed before that holds the build back a minute at most) and runs at a lower
   # priority, so it is not one more load while the shards' servers start. Its temporary files stay in the run's folder.
   shards_up() { local up=("$releases"/shard-up.*); [[ -e ${up[0]} ]] && (( ${#up[@]} >= $1 )); }
+  # Monitor mode for this one start gives the build its own process group. It reads no stdin, and ignores TTOU: a background
+  # group that read the terminal, or wrote to one set to `stty tostop`, would be stopped. The group's leader ends the whole group
+  # release_limit seconds (smoke/ctl.sh) after its start, whatever the jobs are doing. A signal to the run ends it through stop_jobs,
+  # except a SIGKILL to the run's process group without bwrap: the build then runs until it finishes or that limit ends it.
+  set -m
   (
-    status=0
+    trap '' TTOU
+    started=$SECONDS
     export TMPDIR="$releases/tmp"
-    wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" 2>/dev/null || echo "smoke: a shard is not up after 60 s; the release build starts without it" >&2
-    renice -n 10 -p "$BASHPID" >/dev/null 2>&1 || true
-    { build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"; } || status=$?
+    {
+      wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" 2>/dev/null || echo "smoke: a shard is not up after 60 s; the release build starts without it" >&2
+      renice -n 10 -p "$BASHPID" >/dev/null 2>&1 || true
+      build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"
+    } &
+    building=$!
+    while jobs -pr | grep -qx "$building" && (( SECONDS - started < release_limit )); do sleep 0.2; done
+    status=hung
+    jobs -pr | grep -qx "$building" || { status=0; wait "$building" || status=$?; }
     echo "$status" >"$releases/status.new" && mv "$releases/status.new" "$releases/status"
-  ) &
+    [[ $status != hung ]] || kill -KILL -- "-$BASHPID"
+  ) </dev/null &
   releases_pid=$!
+  set +m
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
-  # A release build that failed fails the run here: a rerun of the jobs that wait for it would read the same status.
   wait "$releases_pid" 2>/dev/null || true
-  if [[ $(cat "$releases/status" 2>/dev/null) != 0 ]]; then
+  # A release build that failed fails the run here: a rerun of the jobs that wait for it would read the same status.
+  status=$(cat "$releases/status" 2>/dev/null || true)
+  if [[ $status != 0 ]]; then
+    hung=
+    [[ $status != hung ]] || hung=": it did not finish within $release_limit s"
     for log in "$bin_dir"/failure.*; do
       [[ $log != *.args && $log != *.load && $log != *.running && -s $log ]] || continue
       printf 'Smoke failed at %s\n' "$(head -n1 "$log")" >&2
     done
-    printf 'Smoke failed at the release build (scripts/release.sh, or the build of the old release); see its output above\n' >&2
+    printf 'Smoke failed at the release build (scripts/release.sh, or the build of the old release)%s; see its output above\n' "$hung" >&2
     exit 1
   fi
   # A failed job (a shard of steps, or one script) reruns once as a whole, from its first step, on a fresh server, after everything
@@ -211,8 +243,13 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
       exit 1
     fi
   fi
-  slowest=$(sort -rn "$durations" | head -3 | awk '{ s = $1; $1 = ""; printf "%s%s %d s", sep, substr($0, 2), s; sep = ", " }')
-  printf '\nSmoke passed in %d s; slowest: %s\n' "$SECONDS" "$slowest"
+  # slowest_of <count> <file of "<seconds> <name>" lines>: a rerun records its steps again, so each name counts once.
+  slowest_of() {
+    sort -rn "$2" | awk -v count="$1" '{ s = $1; $1 = ""; name = substr($0, 2) }
+      !seen[name]++ && n++ < count { printf "%s%s %d s", sep, name, s; sep = ", " }'
+  }
+  [[ ! -s $SMOKE_STEP_TIMES ]] || printf '\nSlowest steps: %s\n' "$(slowest_of 10 "$SMOKE_STEP_TIMES")"
+  printf '\nSmoke passed in %d s; slowest: %s\n' "$SECONDS" "$(slowest_of 3 "$durations")"
   exit 0
 fi
 
@@ -460,12 +497,14 @@ for step in "${steps[@]}"; do
   echo "$current" >"$tmp/smoke-running"
   rm -f "$tmp/failure-reason" # a reason a tolerated wait wrote in an earlier step is not this step's
   printf '\nRunning %s\n' "$(basename "$step")"
+  step_start=$SECONDS
   case "$step" in
     *.ctl) ctl --file "$step" ;;
     *.sh) source "$step" ;;
     *) printf 'Unknown step %s: a step is a .ctl or .sh file under smoke/steps\n' "$step" >&2; exit 1 ;;
   esac
   printf 'Step passed %s\n' "$(basename "$step")"
+  [[ -z ${SMOKE_STEP_TIMES:-} ]] || printf '%s %s\n' "$((SECONDS - step_start))" "${current%.*}" >>"$SMOKE_STEP_TIMES"
 done
 current=quit_app
 echo "$current" >"$tmp/smoke-running"
