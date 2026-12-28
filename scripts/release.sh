@@ -35,7 +35,7 @@ for f in "$stage"/plugin/*.luau; do
 	done
 done
 
-# The six builds run side by side; a failed one fails the script at its wait.
+# The six builds run side by side.
 pids=
 for os in linux darwin windows; do
 	for arch in amd64 arm64; do

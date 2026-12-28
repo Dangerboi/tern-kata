@@ -45,7 +45,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
       done < <(left)
     }
     stop_run() { # stop_run <status>: ends the namespace, and so every process in it, at once; a second signal changes nothing
-      trap '' INT TERM HUP PIPE
+      trap '' INT TERM HUP QUIT PIPE
       boxed=${boxed:-${!:-}}
       [[ -z $boxed ]] || { kill -KILL "$boxed" 2>/dev/null || true; wait "$boxed" 2>/dev/null || true; }
       [[ -z $run_dir ]] || name_folders
@@ -53,6 +53,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     }
     trap 'stop_run 129' HUP
     trap 'stop_run 130' INT
+    trap 'stop_run 131' QUIT
     trap 'stop_run 143' TERM
     "$repo/smoke/daemons.sh" sweep-folders spare
     run_dir=$(mktemp -d)
@@ -61,7 +62,7 @@ elif [[ -z ${SMOKE_SHARD:-} ]]; then
     boxed=$!
     status=0
     wait "$boxed" || status=$?
-    trap '' INT TERM HUP PIPE # the run is over: nothing to stop, and its pid may be another's by now
+    trap '' INT TERM HUP QUIT PIPE # the run is over: nothing to stop, and its pid may be another's by now
     (( status <= 128 )) || name_folders # killed, by the OOM killer say
     end_run "$status"
   fi
@@ -102,6 +103,7 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   }
   trap 'stop_jobs; rm -rf "$bin_dir"' EXIT
   trap 'exit 130' INT
+  trap 'exit 131' QUIT # bash ignores it otherwise, while the programs of the run in its process group can die of it
   trap 'exit 143' TERM
   # -buildvcs=false keeps a build at a release tag a dev build: a stamped one opens its release notes over the Pane at its first start.
   (cd "$repo" && go build -buildvcs=false -o "$bin_dir/tern-kata" ./cmd/tern-kata)
@@ -165,8 +167,8 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   shards_up() { local up=("$releases"/shard-up.*); [[ -e ${up[0]} ]] && (( ${#up[@]} >= $1 )); }
   # Monitor mode for this one start gives the build its own process group. It reads no stdin, and ignores TTOU: a background
   # group that read the terminal, or wrote to one set to `stty tostop`, would be stopped. The group's leader ends the whole group
-  # release_limit seconds (smoke/ctl.sh) after its start, whatever the jobs are doing. A SIGKILL to the run's own process group
-  # without bwrap misses the build, which then runs until it finishes or that limit ends it.
+  # release_limit seconds (smoke/ctl.sh) after its start, whatever the jobs are doing. A signal to the run ends it through stop_jobs,
+  # except a SIGKILL to the run's process group without bwrap: the build then runs until it finishes or that limit ends it.
   set -m
   (
     trap '' TTOU

@@ -220,13 +220,17 @@ copy_plugin() {
 }
 # The full run builds the release folder and the old release once, beside its jobs, in SMOKE_RELEASES (dist/, tern-kata.old, and
 # status once both are built): run_releases waits for that build and fails when it failed, or returns 1 when the run has none.
-# release_limit is how long the build may take: run.sh's build ends itself that long after its start, and a script that waits
-# for it, which starts later, gives up after as long.
+# release_limit is how long the build may take: run.sh's build ends itself that long after its start and records "hung" as
+# its status, and a script gives up after waiting that long for it.
 release_limit=${SMOKE_RELEASE_LIMIT:-600}
 run_releases() {
   [[ -n ${SMOKE_RELEASES:-} ]] || return 1
   wait_for -t "$release_limit" test -s "$SMOKE_RELEASES/status" || die "this run's release build did not finish within $release_limit s"
-  [[ $(<"$SMOKE_RELEASES/status") == 0 ]] || die "this run's release build failed (see its output above)"
+  case $(<"$SMOKE_RELEASES/status") in
+    0) ;;
+    hung) die "this run's release build did not finish within $release_limit s" ;;
+    *) die "this run's release build failed (see its output above)" ;;
+  esac
 }
 # release_dist <var> <dir>: sets the variable to the release folder to serve: the run's when it has one, else one built
 # in <dir> at the plugin's current version.
