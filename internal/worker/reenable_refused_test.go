@@ -35,13 +35,21 @@ func TestAJobEnabledAgainWhileTheProjectRefusesWorkCatchesUpFromTheEnableWhenThe
 	h.eventually("the event stream to open", func() bool { return h.status(r).Following })
 	off := def
 	off.Disabled = true
+	path := h.dirs.ProjectDir(h.proj.UID) + "/schedule/" + job.UID + ".json"
+	// The worker saves the instant it applies a listing at, so the clock stands still until it has.
+	pauseSaved := func(want bool) func() bool {
+		return func() bool {
+			raw, _ := os.ReadFile(path)
+			return len(raw) > 0 && strings.Contains(string(raw), "paused") == want
+		}
+	}
 	job = h.replaceListed(job, off, h.eventually)
-	time.Sleep(200 * time.Millisecond)
+	h.within("the disable to be saved", pauseSaved(true))
 	h.advanceTo(job.CreatedAt.Add(time.Hour + 30*time.Minute))
 	time.Sleep(300 * time.Millisecond)
 
 	job = h.replaceListed(job, def, h.eventually)
-	time.Sleep(300 * time.Millisecond)
+	h.within("the enable to be saved", pauseSaved(false))
 	h.advanceTo(job.CreatedAt.Add(5*time.Hour + 30*time.Minute))
 	time.Sleep(300 * time.Millisecond)
 	if err := os.Remove(runs); err != nil {

@@ -160,14 +160,15 @@ func (h *harness) heard(change func()) {
 	h.within("the Project loop to take the event's wake", func() bool { return h.woke.Load() > before })
 }
 
-// listings counts the reads of the Project's Cron jobs kata has served, the test's own among them.
+// listings counts the reads of the Project's Cron jobs that have reached kata, the test's own among them.
 func (h *harness) listings() int {
 	return h.kata.Requests("GET /api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10) + "/cron/jobs")
 }
 
-// replaceListed replaces the job and returns its new version once the worker has listed the jobs and read that version.
-// A count of listings would not do: ReplaceJob ends with a listing of its own, and one the worker began before the write
-// may be answered after it. So the listings answered with the new version are counted, the worker's being the second.
+// replaceListed replaces the job and returns its new version once kata has answered a listing of the worker's with that
+// version, which the worker may not have applied yet. A count of listings would not do: ReplaceJob ends with a listing of
+// its own, and one the worker began before the write may be answered after it. So the listings answered with the new
+// version are counted, the worker's being the second.
 // wait is h.eventually, which moves the clock past the debounce of the listing, or a wait that moves it less.
 func (h *harness) replaceListed(job cronjob.Job, def workertest.Job, wait func(string, func() bool)) cronjob.Job {
 	h.t.Helper()
