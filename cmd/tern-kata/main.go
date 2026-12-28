@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -194,18 +195,46 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// A terminate or a hangup ends the Pane cleanly: the loop returns, so the surface and the gateway close.
 	ctx, _, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
 	defer stop()
-	session, err := tern.Connect(ctx, editorOptions())
+	// Before the terminal is raw, as while tmux is asked, Ctrl+C is SIGINT, which unheard would end the process. From here every
+	// way out keeps it caught to the exit, so that a repeated or held Ctrl+C cannot kill tern-kata halfway, or hands it over
+	// (handOver) to the drawn Pane or kata tui.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	// The person quit, as q does: a Pane Tern restored must not come back.
+	quitStart := func() error {
+		reporter.ClearInherited()
+		return nil
+	}
+	// handOver gives SIGINT back, so that it does what it does to any program, and reports a press raised before that: the
+	// start then ends, and SIGINT is heard again before anything else is done.
+	handOver := func() (pressed bool) {
+		if !stopHearing(interrupts) {
+			return false
+		}
+		signal.Notify(interrupts, os.Interrupt)
+		return true
+	}
+	openTUI := func(kata string) error {
+		if handOver() {
+			return quitStart()
+		}
+		return fallBack(kata, plan)
+	}
+	session, err := connectTern(ctx, editorOptions(), interrupts)
+	if errors.Is(err, errCtrlC) {
+		return quitStart()
+	}
+	if errors.Is(err, errWaitStopped) {
+		return nil
+	}
 	if errors.Is(err, tern.ErrUnsupported) {
 		kata, err := exec.LookPath("kata")
 		if err != nil {
 			return err
 		}
-		return fallBack(kata, plan)
+		return openTUI(kata)
 	}
 	if err != nil {
-		if ctx.Err() != nil { // a stop signal during the connect ends the Pane cleanly
-			return nil
-		}
 		return err
 	}
 	if ver := session.Caps().Ver; model.TernTooOld(ver) {
@@ -215,7 +244,7 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 			return fmt.Errorf("this Tern is %s; the kata Pane needs Tern %s or newer, and kata tui cannot open instead: %w", ver, strings.TrimPrefix(model.MinTern, "v"), err)
 		}
 		fmt.Fprintf(os.Stderr, "tern-kata: this Tern is %s; the kata Pane needs Tern %s or newer, so kata tui opens instead. Update Tern to get the Pane.\n", ver, strings.TrimPrefix(model.MinTern, "v"))
-		return fallBack(kata, plan)
+		return openTUI(kata)
 	}
 	if len(plan.TUIArgs) > 0 {
 		session.Close()
@@ -236,6 +265,12 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	if err != nil {
 		session.Close()
 		return err
+	}
+	// The Pane is drawn from here on.
+	if handOver() {
+		surface.Close()
+		session.Close()
+		return quitStart()
 	}
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
 	defer term.Close()
@@ -336,9 +371,16 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			if out.Editor != nil {
 				closed, err := edit(*out.Editor)
 				if err != nil {
+					if ctx.Err() != nil || errors.Is(err, errWaitStopped) {
+						return nil //nolint:nilerr // a stop during the edit or the reconnect after it ends the Pane cleanly
+					}
 					return err
 				}
 				input, state = closed, state.Fresh()
+				// The editor had the terminal meanwhile: take the size the Pane came back to.
+				if caps := term.Caps(); caps.Cols > 0 {
+					state.Model.Cols, state.Model.Rows = caps.Cols, term.Rows()
+				}
 				continue
 			}
 			select {

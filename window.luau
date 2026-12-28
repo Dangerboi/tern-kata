@@ -302,7 +302,7 @@ end
 -- silently (panewatch.luau `exitVerdict`; a failing exit seen before either gets one more look first, as the title event may come
 -- after it). A look that finds the Pane's surface live counts as the Pane having drawn (`panewatch.launchedLook`).
 -- Any other Pane the plugin waits on (a kata started from a shell, found by its title) is polled every 200 ms until its surface is
--- live, it has been relayed to, or 10 s are up. The 10 s is real time (panewatch.luau): a timer fires no sooner than
+-- live, it has been relayed to, or 15 s are up. The 15 s is real time (panewatch.luau): a timer fires no sooner than
 -- asked, and Tern may fire it much later, so the looks are not counted.
 
 local function dropOwed(cx: WindowCx, st: PaneState)
@@ -950,7 +950,7 @@ end)
 
 -- tern-kata sets its title as it starts, so a title event finds a kata Pane started from any shell; other titles, such as an
 -- agent's spinner, cost no lookup. The title is also set before the surface opens and again on every run in the same pane, so a
--- new one clears the sent mark, and a Pane without a surface is retried until it has one (10 s at most).
+-- new one clears the sent mark, and a Pane without a surface is retried until it has one (15 s at most).
 
 local function followTitle(cx: WindowCx, ev: any)
     markIf(cx, ev.pane)

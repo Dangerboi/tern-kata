@@ -408,6 +408,7 @@ ctl_typed() {
 # VISUAL wins over EDITOR in tern-kata, so one inherited from the shell would replace the editor fixture.
 printf 'ready\nrun "env -u KATA_SERVER -u KATA_AUTH_TOKEN -u TMUX -u STY -u ZELLIJ -u TERN_TSP -u VISUAL EDITOR=%s/smoke/editor.sh KATA_HOME=%s %s/tern-kata"\n' "$repo" "$KATA_HOME" "$tmp" >"$tmp/launch.ctl"
 ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke # a key typed before the Pane draws is dropped
 
 expect_tree() {
   local deadline=$((SECONDS + wait_limit))

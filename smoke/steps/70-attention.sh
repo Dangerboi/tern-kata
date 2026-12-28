@@ -46,3 +46,4 @@ at_count_is "$at_base"
 ctl key 1
 quit_app
 ctl --file "$tmp/launch.ctl"
+ctl plugins expect smoke # a key typed before the Pane draws is dropped

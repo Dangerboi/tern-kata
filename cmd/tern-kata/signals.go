@@ -14,8 +14,9 @@ import (
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
 // paneStopSignals end the Pane: a terminate or a hangup, as when its terminal goes, and on Windows an interrupt (paneInterrupt).
-// Ctrl+c reaches the Pane as a key. An editor the Pane hands the terminal to gets its own, and on Windows paneGate drops the
-// interrupt the Pane receives meanwhile.
+// Ctrl+c reaches a drawn Pane as a key. Before a start is drawn its interrupt is runPlan's, which connectTern reads; from the
+// editor until the Pane is back it is editInTerminal's, which drops it; the editor itself gets its own. On Windows paneGate
+// keeps the interrupt from these signals while a start waits for Tern, and from the editor until handoffGrace after.
 var paneStopSignals = append([]os.Signal{syscall.SIGTERM, syscall.SIGHUP}, paneInterrupt...)
 
 // handoffGrace is how long the gate keeps dropping after its last release. On Windows the console control handler runs on a
@@ -38,7 +39,8 @@ type handoffGate struct {
 	now func() time.Time
 }
 
-// paneGate gates the Pane's stop signals while $EDITOR has the terminal; paneInterrupt is empty on Unix, so there it drops nothing.
+// paneGate gates the Pane's stop signals while a start waits for Tern, and from $EDITOR getting the terminal until handoffGrace
+// after the Pane is back. paneInterrupt is empty on Unix, so there it drops nothing.
 var paneGate = &handoffGate{ignored: paneInterrupt}
 
 func (g *handoffGate) clock() time.Time {
@@ -46,6 +48,12 @@ func (g *handoffGate) clock() time.Time {
 		return g.now()
 	}
 	return time.Now()
+}
+
+// holdWithoutGrace drops the ignored signals until release is called, and no longer.
+func (g *handoffGate) holdWithoutGrace() (release func()) {
+	g.held.Add(1)
+	return sync.OnceFunc(func() { g.held.Add(-1) })
 }
 
 // hold starts dropping the ignored signals until release is called, and for handoffGrace after.
