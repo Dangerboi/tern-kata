@@ -116,7 +116,7 @@ func TestAnInstanceDifferentFromTheOneAProjectWasPinnedToAdmitsNothing(t *testin
 	}
 }
 
-// StartKata copies one migrated database for every daemon; a pin only tells two daemons apart if each copy gets an
+// StartKata copies one new database for every daemon; a pin only tells two daemons apart if each copy gets an
 // instance of its own.
 func TestEveryKataStartedForATestIsAnInstanceOfItsOwn(t *testing.T) {
 	t.Parallel()

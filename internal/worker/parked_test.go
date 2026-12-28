@@ -445,8 +445,7 @@ func TestAnIssueEventDoesNotAdmitADisabledJobFromAListingTakenBeforeItWasDisable
 
 	off := edit
 	off.Disabled = true
-	job = h.kata.ReplaceJob(t, h.proj, job, off)
-	time.Sleep(400 * time.Millisecond) // the job event reaches the worker; the clock does not move
+	h.heard(func() { job = h.kata.ReplaceJob(t, h.proj, job, off) })
 
 	h.kata.SetIssueDate(t, h.proj, issue.UID, "scheduled_on", h.minuteIn(-5*time.Minute))
 	time.Sleep(800 * time.Millisecond)

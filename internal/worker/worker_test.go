@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ type harness struct {
 	log    string
 	stub   string
 	config string
+	woke   atomic.Int32 // the wakes job and workflow events left that a Project loop has taken
 }
 
 // newHarness is buildHarness for a test that may run beside the others: it marks the test parallel, so it must be the
@@ -82,6 +84,13 @@ func (h *harness) start(hooks worker.Hooks, mutate ...func(*worker.Options)) *ru
 	cfg, err := worker.LoadConfig(h.dirs.ConfigPath())
 	if err != nil {
 		h.t.Fatal(err)
+	}
+	then := hooks.ProjectWoke
+	hooks.ProjectWoke = func() {
+		h.woke.Add(1)
+		if then != nil {
+			then()
+		}
 	}
 	opts := worker.Options{Config: cfg, Dirs: h.dirs, Kata: h.kata.Kata, Clock: h.clock, Actor: "fallback", Hooks: hooks}
 	for _, m := range mutate {
@@ -135,6 +144,15 @@ func (h *harness) admitting(r *running) {
 		s := r.w.Status()
 		return len(s.Projects) == 1 && s.Projects[0].Admitting
 	})
+}
+
+// heard makes a change kata's event stream tells the worker of, and returns once a Project loop has taken the wake: by
+// then the job list is marked to be read again, on the manual clock, which heard does not move. The stream must be open.
+func (h *harness) heard(change func()) {
+	h.t.Helper()
+	before := h.woke.Load()
+	change()
+	h.within("the Project loop to take the event's wake", func() bool { return h.woke.Load() > before })
 }
 
 func (h *harness) ask(req worker.Request) worker.Response {

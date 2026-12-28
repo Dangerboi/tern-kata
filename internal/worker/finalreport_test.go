@@ -167,7 +167,7 @@ func TestAFinalObservationKataRefusesAsTooLargeIsSentAgainWithAShortSummary(t *t
 
 // A 400 that does not name a size is not a reason to cut the summary: the worker keeps the whole observation.
 func TestAFinalObservationKataRefusesWithAnotherBadRequestIsNotSentShortened(t *testing.T) {
-	h := newHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
+	h := buildHarness(t, "--stub-text", "<>&", "--stub-text-bytes", "70000")
 	job := h.kata.CreateJob(t, h.proj, workertest.Job{Name: "review", Prompt: "Do it.", Checkout: "repo"})
 	refusals, remove := refuseLargeRunWrites(h, http.StatusBadRequest, "summary is not valid")
 	defer remove()
@@ -177,6 +177,7 @@ func TestAFinalObservationKataRefusesWithAnotherBadRequestIsNotSentShortened(t *
 	h.eventually("the final observation to be refused", func() bool { return refusals.Load() >= 1 })
 	// No event follows a refusal that is not retried as shortened, so this sleep is only a bound: long enough for the worker to
 	// have sent a shortened summary had it meant to.
+	// The test stays serial: under the load of parallel tests the bound could pass before a wrong summary arrives.
 	time.Sleep(300 * time.Millisecond)
 	if run := h.kataRun(uid); run.Status == "succeeded" {
 		t.Fatalf("a refusal that names no size sent a shortened %d-byte summary", len(run.Summary))

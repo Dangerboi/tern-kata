@@ -14,8 +14,8 @@ import (
 
 // A 103 Early Hints answer delivers a first byte but is not the daemon accepting the stream: such a stream counts as open on its
 // first event, not on the grace.
+// It stays serial: under the load of parallel tests a wrong "opened" could come after the bounds it waits out.
 func TestFollowEventsDoesNotCountAnEarlyHintsAnswerAsAnAcceptedStream(t *testing.T) {
-	t.Parallel()
 	release, event := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Link", "</style.css>; rel=preload")

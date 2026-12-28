@@ -627,8 +627,7 @@ func TestAJobDisabledJustBeforeItsOccurrenceIsDueDoesNotRunFromTheLastListing(t 
 	h.advanceTo(due.Add(-500 * time.Millisecond))
 	off := def
 	off.Disabled = true
-	h.kata.ReplaceJob(t, h.proj, job, off)
-	time.Sleep(300 * time.Millisecond) // the job event reaches the worker, whose debounced listing is not due yet
+	h.heard(func() { h.kata.ReplaceJob(t, h.proj, job, off) }) // the debounced listing it asks for is not due yet
 
 	h.advanceTo(due)
 	h.quiet(job, 0)

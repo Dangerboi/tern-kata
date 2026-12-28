@@ -40,10 +40,6 @@ func TestAJobEnabledAgainWhileTheProjectRefusesWorkCatchesUpFromTheEnableWhenThe
 	off.Disabled = true
 	before := listings()
 	job = h.kata.ReplaceJob(t, h.proj, job, off)
-	for range 3 {
-		time.Sleep(300 * time.Millisecond)
-		h.clock.Advance(3 * time.Second)
-	}
 	h.eventually("the worker to list the disabled job", func() bool { return listings() > before })
 	time.Sleep(200 * time.Millisecond)
 	h.advanceTo(job.CreatedAt.Add(time.Hour + 30*time.Minute))
@@ -51,7 +47,9 @@ func TestAJobEnabledAgainWhileTheProjectRefusesWorkCatchesUpFromTheEnableWhenThe
 
 	before = listings()
 	job = h.kata.ReplaceJob(t, h.proj, job, def)
-	for range 3 { // the job event's listing waits on the worker's clock
+	// The wait below can be met by a listing the enable did not ask for. These steps move the clock past the debounce of
+	// the one it did ask for; without them the enable is not caught up.
+	for range 3 {
 		time.Sleep(300 * time.Millisecond)
 		h.clock.Advance(3 * time.Second)
 	}
