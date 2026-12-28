@@ -23,7 +23,7 @@ copy=$work/repo
 set_up() {
   local step script
   mkdir -p "$copy/smoke/steps" "$copy/scripts" "$work/bin" "$work/tmp"
-  cp "$repo/smoke/ctl.sh" "$repo/smoke/daemons.sh" "$copy/smoke/"
+  cp "$repo/smoke/ctl.sh" "$repo/smoke/daemons.sh" "$repo/smoke/locked.sh" "$copy/smoke/"
   cp "$repo/scripts/plugin-info.sh" "$copy/scripts/"
   cp "$repo/plugin.toml" "$copy/"
   grep -q '^# The arguments are step files' "$repo/smoke/run.sh" || fail "run.sh no longer has the line its shard part is cut at"
@@ -70,8 +70,10 @@ unset SMOKE_SHARD SMOKE_RELEASE_LIMIT MODE
 none_alive() { flock -w 2 "$work/lock" true || fail "$1 left compilers of the release build running"; }
 three_started() { (( $(wc -l <"$work/pids") == 3 )); }
 
-# signalled <name> <signal> <command...>: the run ends with the signal's status and leaves no compiler. It is a background job
-# of its own group, else it would start with QUIT ignored; QUIT goes to the group, as Ctrl+\ does.
+# signalled <name> <signal> <command...>: the run ends with the signal's status, or that of $ends_as when set, and leaves no
+# compiler. It is a background job of its own group, else it would start with QUIT ignored; QUIT goes to the group, as Ctrl+\
+# does.
+ends_as=
 signalled() {
   local sig=$2 status=0 target
   : >"$work/pids"
@@ -88,7 +90,7 @@ signalled() {
   ! kill -0 "$pid" 2>/dev/null || fail "$1 did not end the run"
   wait "$pid" 2>/dev/null || status=$?
   pid=
-  (( status == 128 + $(kill -l "$sig") )) || fail "$1 ended the run with $status"
+  (( status == 128 + $(kill -l "${ends_as:-$sig}") )) || fail "$1 ended the run with $status"
   none_alive "$1"
 }
 
@@ -104,6 +106,11 @@ fi
 # --in-own-list: run.sh as it runs without bwrap, so that its own traps have to end the build.
 run=("$copy/smoke/run.sh" --in-own-list)
 for sig in TERM HUP QUIT; do signalled "SIG$sig" "$sig" "${run[@]}"; done
+# locked.sh passes QUIT on as TERM.
+export TERN_KATA_SMOKE_LOCK=$work/run-lock
+ends_as=TERM
+signalled "SIGQUIT to locked.sh" QUIT "$copy/smoke/locked.sh" --in-own-list
+ends_as=
 
 # release_line <mode> <limit>: the run fails, and its last line, left in $last, is the release build's.
 release_line() {

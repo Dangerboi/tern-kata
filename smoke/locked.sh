@@ -2,7 +2,7 @@
 # Runs ./smoke/run.sh (with the arguments given) holding a machine-wide lock, so two full runs never share the machine: the
 # steps wait on daemon clocks and fail under the load of a second run. Waits TERN_KATA_SMOKE_LOCK_WAIT seconds (default 900)
 # for the lock; on timeout lists the processes that have the lock file open and exits 1. The lock lives as long as this
-# script (until a SIGKILL), which passes INT, TERM and HUP on to the run and ends with it.
+# script (until a SIGKILL), which passes INT, QUIT, TERM and HUP on to the run and ends with it.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,8 +49,8 @@ child=
 forward() {
   [[ -z $child ]] || kill -s "$1" "$child" 2>/dev/null || true
 }
-# The run starts in the background, where a non-interactive bash ignores INT for good, so an INT is passed on as TERM.
-trap 'forward TERM' INT
+# The run starts in the background, where a non-interactive bash ignores INT and QUIT for good, so both are passed on as TERM.
+trap 'forward TERM' INT QUIT
 trap 'forward TERM' TERM
 trap 'forward HUP' HUP
 "$repo/smoke/run.sh" "$@" &
