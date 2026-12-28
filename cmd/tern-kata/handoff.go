@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
@@ -146,6 +148,91 @@ func editorOptions() tern.Options {
 	return opts
 }
 
+// tmuxUndoWait is the SDK's own limit for a tmux command. It stays the limit of what runs when a session closes, so a hung
+// tmux does not hold up quitting or opening the editor for longer.
+const tmuxUndoWait = 500 * time.Millisecond
+
+// paneTmux sets opts to run tmux for one connect. What Connect asks before the hello gets the hello's wait as its limit, as a
+// busy machine can take longer than the SDK's 500 ms and the SDK then takes tmux for a terminal without TSP; it runs under
+// waiting, so whatever ends the wait ends the command too. From the hello on, commands undo that and run for tmuxUndoWait.
+func paneTmux(waiting context.Context, opts *tern.Options) {
+	if os.Getenv("TMUX") == "" {
+		return
+	}
+	out := &helloWriter{w: cmp.Or[io.Writer](opts.Out, os.Stdout)}
+	opts.Out = out
+	opts.RunTmux = func(args ...string) (string, error) {
+		if out.written.Load() {
+			return runTmux(context.Background(), tmuxUndoWait, args...)
+		}
+		answer, err := runTmux(waiting, paneHelloWait, args...)
+		// A set-option that was cut short may have reached tmux, and the SDK restores only what it saw succeed.
+		if err != nil && args[0] == "set-option" {
+			_, _ = runTmux(context.Background(), tmuxUndoWait, "set-option", "-pu", "-t", os.Getenv("TMUX_PANE"), "allow-set-title")
+		}
+		return answer, err
+	}
+}
+
+// helloWriter notes the first write, which on a session is the hello.
+type helloWriter struct {
+	w       io.Writer
+	written atomic.Bool
+}
+
+func (h *helloWriter) Write(p []byte) (int, error) {
+	h.written.Store(true)
+	return h.w.Write(p)
+}
+
+func runTmux(ctx context.Context, limit time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tmux", args...)
+	// A wrapper script's child can keep the output open after the script is killed.
+	cmd.WaitDelay = tmuxUndoWait / 5
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+// errWaitStopped is connectTern's answer when Ctrl+C, the end of the terminal's input or a stop signal ended the wait for
+// Tern: the Pane ends cleanly.
+var errWaitStopped = errors.New("stopped while waiting for Tern")
+
+// connectTern is tern.Connect for a Pane that has nothing on screen yet. Until it returns, Ctrl+C and the end of the input
+// end the wait (see paneWaiting); what else was typed or pasted meanwhile is dropped, so it does not act on a Pane the
+// person had not seen.
+func connectTern(ctx context.Context, opts tern.Options) (*tern.Session, error) {
+	waiting, cancel, connected := paneWaiting(ctx, &opts)
+	defer cancel()
+	paneTmux(waiting, &opts)
+	session, err := tern.Connect(waiting, opts)
+	if err == nil {
+		if err = connected(); err != nil {
+			session.Close()
+		}
+	}
+	// Asked after a successful connect too: the hello and the Ctrl+C can arrive together.
+	if waiting.Err() != nil {
+		if err == nil {
+			session.Close()
+		}
+		return nil, errWaitStopped
+	}
+	if err != nil {
+		return nil, err
+	}
+	// With its context already cancelled, Next hands out what is queued and then returns. An input error stays for the
+	// Pane's own reads, and resize, theme and motion changes are in the session's caps already.
+	queued, drained := context.WithCancel(context.Background())
+	drained()
+	for {
+		if _, err := session.Next(queued); err != nil {
+			return session, nil
+		}
+	}
+}
+
 // editorSurfaceOptions are the Pane's surface options: Tern's sans face, in which machine strings take the mono span token.
 // closable lets Tern close the Pane without asking; it is set only when kata's [tui].confirm_quit is false, so a Pane that
 // asks before q quits is not lost to a close without warning.
@@ -193,7 +280,11 @@ func editInTerminal(t *terminal, draft model.OpenDraftEditor, build func(editor,
 	defer release()
 	err = t.Suspend(func() { result, kept = editDraft(draft, editor, build) })
 	if err != nil && kept != "" {
-		fmt.Fprintf(os.Stderr, "tern-kata: could not reconnect to Tern; your edited Draft is kept in %s\n", kept)
+		what := "could not reconnect to Tern"
+		if errors.Is(err, errWaitStopped) {
+			what = "stopped before the Pane was back"
+		}
+		fmt.Fprintf(os.Stderr, "tern-kata: %s; your edited Draft is kept in %s\n", what, kept)
 		return result, fmt.Errorf("%w; your edited Draft is kept in %s", err, kept)
 	}
 	if kept != "" {

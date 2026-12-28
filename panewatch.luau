@@ -2,7 +2,7 @@
 
 -- The state of the window half's watch of a Pane the plugin waits on (window.luau `pump`). The watch is a chain of timers whose delay
 -- Tern keeps only as a lower bound (Tern 0.9.57 fires them far apart), so the looks' spacing is the clock's: the pace of the looks
--- (every 100 ms for the first 2 s of a launched Pane) and the 10 s a shell-started Pane is waited for are judged by the elapsed
+-- (every 100 ms for the first 2 s of a launched Pane) and the 15 s a shell-started Pane is waited for are judged by the elapsed
 -- milliseconds of a monotonic clock. Whether a launched Pane that exits failing failed at startup is judged by what the looks saw,
 -- not by a clock (`failedAtStartup`): what counts is whether a look saw the Pane's surface or the Pane titled itself "kata tui", as
 -- tern-kata does before it hands over to the fallback.
@@ -12,8 +12,12 @@ local M = {}
 
 -- A launched Pane is looked at often this long, since it is the stretch in which it is likeliest to draw or fail.
 M.STARTUP_MS = 2000
--- A Pane found by its title is waited on for this long to go live or to be relayed to.
-M.RELAY_MS = 10000
+-- A Pane found by its title is waited on for this long to go live or to be relayed to. A shell titles the Pane with the command
+-- line, so for a bare `tern-kata` the watch begins there, before tern-kata has said hello to Tern: the limit covers the longest
+-- hello wait (paneHelloWait in cmd/tern-kata/handoff.go) and leaves the surface its own time after it.
+local HELLO_WAIT_MS = 5000
+local SURFACE_WAIT_MS = 10000
+M.RELAY_MS = HELLO_WAIT_MS + SURFACE_WAIT_MS
 
 -- Delays between looks: a launched Pane in its startup window, a launched Pane after it, a Pane found by its title.
 local STARTUP_POLL_MS = 100

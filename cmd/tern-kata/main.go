@@ -194,7 +194,10 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// A terminate or a hangup ends the Pane cleanly: the loop returns, so the surface and the gateway close.
 	ctx, _, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
 	defer stop()
-	session, err := tern.Connect(ctx, editorOptions())
+	session, err := connectTern(ctx, editorOptions())
+	if errors.Is(err, errWaitStopped) {
+		return nil
+	}
 	if errors.Is(err, tern.ErrUnsupported) {
 		kata, err := exec.LookPath("kata")
 		if err != nil {
@@ -203,9 +206,6 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 		return fallBack(kata, plan)
 	}
 	if err != nil {
-		if ctx.Err() != nil { // a stop signal during the connect ends the Pane cleanly
-			return nil
-		}
 		return err
 	}
 	if ver := session.Caps().Ver; model.TernTooOld(ver) {
@@ -336,6 +336,9 @@ func runPane(ctx context.Context, plan LaunchPlan, term *terminal, workspace, pa
 			if out.Editor != nil {
 				closed, err := edit(*out.Editor)
 				if err != nil {
+					if ctx.Err() != nil || errors.Is(err, errWaitStopped) {
+						return nil //nolint:nilerr // a stop during the edit or the reconnect after it ends the Pane cleanly
+					}
 					return err
 				}
 				input, state = closed, state.Fresh()

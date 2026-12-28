@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync/atomic"
 	"testing"
@@ -100,7 +101,27 @@ func TestOnlyADeliberateQuitClearsThePanesRestore(t *testing.T) {
 	}
 }
 
-func TestAStopSignalDuringTheEditorDoesNotClearThePanesRestore(t *testing.T) {
+// A stop that ends the edit or the reconnect after it ends the Pane cleanly; any other failure to resume is still the Pane's.
+func TestAStopDuringTheEditorEndsThePaneAndDoesNotClearItsRestore(t *testing.T) {
+	gone := errors.New("tern gone")
+	for name, tt := range map[string]struct {
+		signal bool
+		err    error
+		want   error
+	}{
+		"a stop signal":                   {signal: true},
+		"a stop signal and a failed edit": {signal: true, err: gone},
+		"ctrl+c at the reconnect":         {err: fmt.Errorf("%w; your edited Draft is kept", errWaitStopped)},
+		"the reconnect fails":             {err: gone, want: gone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stopDuringTheEditor(t, tt.signal, tt.err, tt.want)
+		})
+	}
+}
+
+func stopDuringTheEditor(t *testing.T, signal bool, editErr, want error) {
+	t.Helper()
 	isolatePaneRoute(t)
 	defer paneCommands.Wait() // see the quit test: the commands end with ctx and must be done before the folders go
 	ctx, cancel := context.WithCancel(context.Background())
@@ -127,12 +148,14 @@ func TestAStopSignalDuringTheEditorDoesNotClearThePanesRestore(t *testing.T) {
 	err := runPaneClearingOnQuit(ctx, LaunchPlan{}, term, t.TempDir(), "", true,
 		func(draft model.OpenDraftEditor) (model.DraftEditorClosed, error) {
 			edited.Add(1)
-			cancel() // the stop signal arrives while the editor runs
-			return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text}, nil
+			if signal {
+				cancel() // the stop signal arrives while the editor runs
+			}
+			return model.DraftEditorClosed{UID: draft.UID, Text: draft.Text}, editErr
 		},
 		func() { cleared++ })
-	if err != nil {
-		t.Errorf("err = %v, want a clean stop", err)
+	if !errors.Is(err, want) {
+		t.Errorf("err = %v, want %v", err, want)
 	}
 	if edited.Load() != 1 {
 		t.Fatalf("the editor ran %d times, want once", edited.Load())

@@ -264,6 +264,7 @@ wait_panes() {
 link_opens_new_pane() { # the click opened a third Pane (the new kata) beside the stand-in
   ctl click "$x" "$y" cmd
   wait_panes 3
+  ctl plugins expect '"Plugin first body"' # a key typed before the Pane draws is dropped
   ctl key q
   wait_panes 2
   # Focus went back to the left Pane; ctl focus would stall, so a click on the stand-in's Pane focuses it. The click is made
@@ -312,9 +313,9 @@ shell_is_kata() {
 }
 wait_for shell_is_kata || die "shell not taken for kata: $(ctl state | jq -c '.focused')"
 # The title also starts the plugin's title pump, which reuses the Pane while it waits for a surface: a look every 200 ms, given up
-# after 10 s of real time, and nothing observable marks its end; once the pump gives up, only a surface would make the Pane live.
+# after 15 s of real time, and nothing observable marks its end; once the pump gives up, only a surface would make the Pane live.
 # The stand-in waits for Enter below.
-pass_time 15 # proves a bound: the Pane stays unmade for kata for the pump's whole wait and half as long again
+pass_time 22 # proves a bound: the Pane stays unmade for kata for the pump's whole wait and 7 s more
 quit_source=$(focused_id)
 ctl click "$x" "$y" cmd
 ctl plugins expect '"Plugin first body"'
@@ -327,11 +328,7 @@ wait_for panes_are 2
 focus_standin
 end_hand_started_pane Enter
 start_hand_pane "$standin_dir/my-tern-kata"
-ctl click "$x" "$y" cmd
-wait_panes 3
-ctl key q
-wait_panes 2
-focus_standin
+link_opens_new_pane
 end_hand_started_pane Enter
 # An Attachment the kata Pane opens with `tern open --preview <its download folder>/...` floats over the tab; the palette toggle
 # puts it back in the side panel, and a file outside that folder is left to Tern.

@@ -3,10 +3,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"sync/atomic"
 	"syscall"
 
@@ -33,12 +36,33 @@ func editorCommand(editor, file string) *exec.Cmd {
 type ttyInput struct {
 	f      *os.File
 	closed atomic.Bool
+	// stop is set while the Pane waits for Tern: Read calls it on Ctrl+C, a key in the raw terminal, and when the input ends.
+	stop atomic.Pointer[context.CancelFunc]
 }
 
 // ttyPollMillis bounds how long Read takes to notice a cancel.
 const ttyPollMillis = 10
 
 func (t *ttyInput) Read(p []byte) (int, error) {
+	n, err := t.read(p)
+	if stop := t.stop.Load(); stop != nil && (err != nil && !errors.Is(err, os.ErrClosed) || bytes.IndexByte(p[:n], ctrlC) >= 0) {
+		(*stop)()
+	}
+	return n, err
+}
+
+// ctrlC is the byte Ctrl+C types in a raw terminal.
+const ctrlC = 0x03
+
+func (t *ttyInput) stopWaitWith(stop context.CancelFunc) {
+	if stop == nil {
+		t.stop.Store(nil)
+		return
+	}
+	t.stop.Store(&stop)
+}
+
+func (t *ttyInput) read(p []byte) (int, error) {
 	fd := int(t.f.Fd())
 	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}} //nolint:gosec // G115: a file descriptor fits in int32
 	for {
@@ -72,6 +96,22 @@ func (t *ttyInput) Read(p []byte) (int, error) {
 func (t *ttyInput) cancel() error {
 	t.closed.Store(true)
 	return nil
+}
+
+// paneWaiting is what ends the wait for Tern besides ctx: Ctrl+C or the end of the input, read by the Pane's input, and an
+// interrupt signal, which is what Ctrl+C sends before the terminal is raw (a slow tmux is asked then). connected is called
+// once the session is there, and leaves Ctrl+C to the Pane again.
+func paneWaiting(ctx context.Context, opts *tern.Options) (waiting context.Context, cancel context.CancelFunc, connected func() error) {
+	waiting, cancel = signal.NotifyContext(ctx, os.Interrupt)
+	input, ok := opts.In.(interface{ stopWaitWith(context.CancelFunc) })
+	if !ok {
+		return waiting, cancel, func() error { return nil }
+	}
+	input.stopWaitWith(cancel)
+	return waiting, cancel, func() error {
+		input.stopWaitWith(nil)
+		return nil
+	}
 }
 
 // paneInput gives the SDK the interruptible input when stdin and stdout are terminals; otherwise the options stay as they are
