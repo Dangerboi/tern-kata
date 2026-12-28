@@ -75,8 +75,8 @@ func (h *harness) resumeDiscarding(r *running, job cronjob.Job) time.Time {
 	through := h.clock.Now().Add(time.Second)
 	h.advanceTo(through)
 	h.quiet(job, 0)
-	// The worker reads the resume after the manual clock moves 2.1 s more (the debounce) and a few nudges; kata's cutoff
-	// must cover that instant.
+	// The worker reads the resume after the manual clock moves 2.1 s more (the debounce); kata's cutoff must cover that
+	// instant, and the 1 ms nudges of the wait below, of which the margin holds about 199.
 	time.Sleep(time.Until(through.Add(2300 * time.Millisecond)))
 	h.heard(func() { h.kata.ResumeProject(h.t, h.proj, true) })
 	h.clock.Advance(2100 * time.Millisecond)

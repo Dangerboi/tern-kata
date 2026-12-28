@@ -2,7 +2,7 @@ package worker_test
 
 import (
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,27 +33,14 @@ func TestAJobEnabledAgainWhileTheProjectRefusesWorkCatchesUpFromTheEnableWhenThe
 		return len(s.Projects) == 1 && strings.Contains(s.Projects[0].Why, "not all recovered yet")
 	})
 	h.eventually("the event stream to open", func() bool { return h.status(r).Following })
-	listings := func() int {
-		return h.kata.Requests("GET /api/v1/projects/" + strconv.FormatInt(h.proj.ID, 10) + "/cron/jobs")
-	}
 	off := def
 	off.Disabled = true
-	before := listings()
-	job = h.kata.ReplaceJob(t, h.proj, job, off)
-	h.eventually("the worker to list the disabled job", func() bool { return listings() > before })
+	job = h.replaceListed(job, off, h.eventually)
 	time.Sleep(200 * time.Millisecond)
 	h.advanceTo(job.CreatedAt.Add(time.Hour + 30*time.Minute))
 	time.Sleep(300 * time.Millisecond)
 
-	before = listings()
-	job = h.kata.ReplaceJob(t, h.proj, job, def)
-	// The wait below can be met by a listing the enable did not ask for. These steps move the clock past the debounce of
-	// the one it did ask for; without them the enable is not caught up.
-	for range 3 {
-		time.Sleep(300 * time.Millisecond)
-		h.clock.Advance(3 * time.Second)
-	}
-	h.eventually("the worker to list the enabled job", func() bool { return listings() > before })
+	job = h.replaceListed(job, def, h.eventually)
 	time.Sleep(300 * time.Millisecond)
 	h.advanceTo(job.CreatedAt.Add(5*time.Hour + 30*time.Minute))
 	time.Sleep(300 * time.Millisecond)
@@ -62,7 +49,14 @@ func TestAJobEnabledAgainWhileTheProjectRefusesWorkCatchesUpFromTheEnableWhenThe
 	}
 	h.clock.Advance(15 * time.Second)
 	h.admitting(r)
-	h.waitRuns(job, 4)
+	// The occurrences after the enable run; the one an hour after the job's creation fell in the time off.
+	var want []string
+	for hour := 2; hour <= 5; hour++ {
+		want = append(want, worker.OccurrenceKey(job.CreatedAt.Add(time.Duration(hour)*time.Hour)))
+	}
+	if got := occurrenceKeys(h.waitRuns(job, 4)); !slices.Equal(got, want) {
+		t.Fatalf("the runs are for %v, want %v", got, want)
+	}
 }
 
 // A corrupt checkpoint of an enabled job is reported once, not on every tick of a refusal.
