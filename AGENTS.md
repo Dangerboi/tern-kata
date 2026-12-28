@@ -26,7 +26,7 @@ Commands, smoke options and the Windows dev install: `docs/guide/development.md`
 - After a UI change: the smoke steps that cover it, plus every step naming an id, class or text the diff renames or removes (`grep -rl <id> smoke/steps`), each as `./smoke/run.sh smoke/steps/NN-name.sh` (5-15 s).
 - The full `./smoke/run.sh` once per branch (about 2 min; the push gate runs it).
 - Stop only the smoke servers you started; other agents run theirs beside yours.
-- Before you ask the user to try a change, merge it and run `scripts/dev-install.sh` from the primary checkout: it installs the build here and on the Windows window machine, which runs its own plugin copy.
+- After each merge or release the user can notice, before you report it: pull `main` in the primary checkout and run `scripts/dev-install.sh` there. You install it, not the user: it puts the build here and on the Windows window machine, which runs its own plugin copy.
 
 ## Branches
 
