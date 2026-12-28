@@ -16,31 +16,26 @@ teamdrive.NAME = "team drive"
 -- A binary older than this plugin reads `drive` as an Issue ref and exits 1 with this beginning.
 local OLD_BINARY = "no team on drive"
 
-local function last_line(text: string): string
-    local line = ""
-    for l in text:gmatch("[^\r\n]+") do line = l end
-    return line
-end
-
 -- Why the drive failed, "" when it did not. A drive that fails says why in one stderr line, its last.
 function teamdrive.failure(result: any): string
     if result.timed_out then return "timed out" end
     if result.status == 0 then return "" end
-    local line = last_line(result.stderr or "")
+    local line = questions.last_line(result.stderr or "")
     if line:sub(1, #OLD_BINARY) == OLD_BINARY then
         return line .. " (the tern-kata binary is older than this plugin: run `tern-kata update`)"
     end
-    return "status " .. result.status .. ": " .. line
+    return questions.failure(result.status, result.stderr or "")
 end
 
 -- The environment variable through which every drive learns when this load of the host half began (Unix seconds): a drive retires
 -- no agent in the minute after it, for Tern lists only some blocks while it restores them.
 teamdrive.LOADED_ENV = "TERN_KATA_HOST_LOADED_AT"
 
--- The question for `log`, the failing-question memory of the host (questions.newLog); `warn` writes a line to Tern's daemon log;
--- `loaded_at` is the Unix time of this load. A failure is logged once until its text changes or a drive succeeds, and the next
--- poll asks again.
-function teamdrive.question(log: questions.Log, warn: (string) -> (), loaded_at: number): questions.Question
+-- The question for `log`, the failing-question memory of the host (questions.newLog); `warn` and `debug` write a line to Tern's
+-- daemon log at that level; `loaded_at` is the Unix time of this load. A failure is logged once until its text changes or a
+-- drive succeeds, and the next poll asks again. Every drive that succeeds writes a debug line, which Tern's default log filter
+-- drops, so a log that keeps it shows when drives ran.
+function teamdrive.question(log: questions.Log, warn: (string) -> (), debug: (string) -> (), loaded_at: number): questions.Question
     local function failed(why: string)
         if questions.failed(log, teamdrive.NAME, why) then
             warn("tern-kata: the team drive failed (" .. why .. "); trying again next poll")
@@ -50,6 +45,7 @@ function teamdrive.question(log: questions.Log, warn: (string) -> (), loaded_at:
         local why = teamdrive.failure(result)
         if why == "" then
             questions.succeeded(log, teamdrive.NAME)
+            debug("tern-kata: the team drive ran")
         else
             failed(why)
         end

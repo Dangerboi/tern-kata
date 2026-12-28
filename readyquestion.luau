@@ -37,12 +37,6 @@ export type Env = {
     warn: (line: string) -> (),
 }
 
-local function last_line(text: string): string
-    local line = ""
-    for l in text:gmatch("[^\r\n]+") do line = l end
-    return line
-end
-
 -- The distinct folders of `panes`, sorted, at most MAX_FOLDERS.
 function M.folders(panes: { Pane }): { string }
     local seen: { [string]: boolean } = {}
@@ -131,14 +125,14 @@ function M.question(env: Env): questions.Question
         if result.timed_out then return failed("timed out") end
         if result.status == USAGE then
             if questions.failed(env.log, M.NAME, "outdated") then
-                env.warn("tern-kata: the tern-kata binary has no `snapshot` (" .. last_line(result.stderr or "") .. "), so the Kata sidebar cannot list ready Issues: run `tern-kata update`")
+                env.warn("tern-kata: the tern-kata binary has no `snapshot` (" .. questions.printed(result.status, result.stderr or "") .. "), so the Kata sidebar cannot list ready Issues: run `tern-kata update`")
             end
             identified = true
             if asked_folders == 0 then return env.set(bindings, ready, agents, host) end
             bindings, ready, agents = { folders = {}, status = "outdated" }, nil, nil
             return env.set(bindings, ready, agents, host)
         end
-        if result.status ~= 0 then return failed("status " .. result.status .. ": " .. last_line(result.stderr or "")) end
+        if result.status ~= 0 then return failed(questions.failure(result.status, result.stderr or "")) end
         local ok, decoded = pcall(env.json.decode, result.stdout)
         local fresh, lists, running = nil, nil, nil
         if ok then fresh, lists, running = read(decoded) end

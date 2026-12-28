@@ -95,6 +95,19 @@ test("the answer becomes the bindings and the ready lists", function()
     eq(pushed.ready.alpha.onDaemon, true)
 end)
 
+test("a failed or outdated snapshot that printed nothing is logged as such", function()
+    local failing = fake()
+    failing.panes = { { cwd = "/a" } }
+    ask(failing)
+    failing.q.on_answer(result(1, "", "\n  \n"))
+    assert(failing.warned[1]:find("(status 1, and it printed no reason)", 1, true), failing.warned[1])
+    local old = fake()
+    old.panes = { { cwd = "/a" } }
+    ask(old)
+    old.q.on_answer(result(2))
+    assert(old.warned[1]:find("no `snapshot` (it printed no reason)", 1, true), old.warned[1])
+end)
+
 test("the agents section also maps each agent's block to its prompt file", function()
     local f = fake()
     f.panes = { { cwd = "/a" } }
