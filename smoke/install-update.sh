@@ -51,15 +51,16 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
   expect_panes 1
 }
 # The fallback: a tern-kata with TSP off hands its Pane to `kata tui`, titling it "kata tui" first. kata failing later is kata's
-# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs until released, which is once the window
-# shows the Pane under that title, so it has heard the title event before kata fails.
+# quit, not a failed start: the Pane closes with no toast. The stand-in kata runs until released, which is once the focused
+# Pane has that title (Tern puts a title event on the Pane; the tab's title only follows the focused Pane), so the window has
+# heard the event before kata fails.
 printf '#!/bin/sh\ntouch %q\nwhile [ ! -e %q ]; do sleep 0.05; done\nexit 1\n' "$tmp/fallback-started" "$tmp/fallback-release" >"$tmp/pane-bin/kata"
 chmod +x "$tmp/pane-bin/kata"
 printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"
 wait_for no_kata_toast
 ctl plugins run plugin.tern-kata.open
 wait_for test -e "$tmp/fallback-started"
-fallback_titled() { ctl state | jq -e '[.tabs[].title, .focused.label] | any(. == "kata tui")' >/dev/null; }
+fallback_titled() { ctl state | jq -e '.focused.label == "kata tui"' >/dev/null; }
 wait_for fallback_titled
 touch "$tmp/fallback-release"
 fallback_closed() { (( $(ctl state | jq '[.tabs[].panes] | add') == 1 )); }
