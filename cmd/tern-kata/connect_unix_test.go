@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -91,6 +92,15 @@ func typeInto(t *testing.T, w *os.File, s string) {
 	}
 }
 
+// startInterrupts is the SIGINT a start's caller owns and connectTern reads.
+func startInterrupts(t *testing.T) chan os.Signal {
+	t.Helper()
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	t.Cleanup(func() { signal.Stop(interrupts) })
+	return interrupts
+}
+
 // What was typed while the Pane had nothing on screen must not act on it; what is typed afterwards is the Pane's, Ctrl+C
 // included.
 func TestKeysTypedWhileWaitingForTheHelloAreDropped(t *testing.T) {
@@ -98,7 +108,7 @@ func TestKeysTypedWhileWaitingForTheHelloAreDropped(t *testing.T) {
 	out := &ternOutput{}
 	opts, w, _ := pipeOptions(t, out)
 	out.onHello = func() { typeInto(t, w, "q\x1b[A pasted text\r"+helloReply) }
-	session, err := connectTern(context.Background(), opts, true)
+	session, err := connectTern(context.Background(), opts, startInterrupts(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,9 +145,9 @@ func TestCtrlCAtTheStartEndsItHoweverItArrives(t *testing.T) {
 				typeInto(t, w, "\x1b[?62c")
 			}
 		},
-		// The input's own look misses this form, with its event type; it is found in what is dropped.
+		// The input's own look misses this form, with its alternate key code; it is found in what is dropped.
 		"as a key in what is dropped": func(t *testing.T, out *ternOutput, w *os.File, _ noticedInput) {
-			out.onHello = func() { typeInto(t, w, "\x1b[99;5:1u"+helloReply) }
+			out.onHello = func() { typeInto(t, w, "\x1b[99:67;5u"+helloReply) }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -145,7 +155,7 @@ func TestCtrlCAtTheStartEndsItHoweverItArrives(t *testing.T) {
 			out := &ternOutput{}
 			opts, w, input := pipeOptions(t, out)
 			tt(t, out, w, input)
-			session, err := connectTern(context.Background(), opts, true)
+			session, err := connectTern(context.Background(), opts, startInterrupts(t))
 			if !errors.Is(err, errCtrlC) {
 				if session != nil {
 					session.Close()
@@ -166,7 +176,7 @@ func TestCtrlCAtAReconnectIsDropped(t *testing.T) {
 		<-input.ctrlC
 		typeInto(t, w, helloReply)
 	}
-	session, err := connectTern(context.Background(), opts, false)
+	session, err := connectTern(context.Background(), opts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +194,7 @@ func TestWithoutAHelloTypedKeysDoNotStopTheFallback(t *testing.T) {
 	opts, w, _ := pipeOptions(t, out)
 	opts.Timeout = 300 * time.Millisecond
 	out.onHello = func() { typeInto(t, w, "q\r") }
-	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, tern.ErrUnsupported) {
+	if _, err := connectTern(context.Background(), opts, startInterrupts(t)); !errors.Is(err, tern.ErrUnsupported) {
 		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 }
@@ -382,7 +392,7 @@ func TestASlowTmuxDoesNotCostThePane(t *testing.T) {
 			out := &ternOutput{}
 			opts, w, _ := pipeOptions(t, out)
 			out.onHello = func() { typeInto(t, w, helloReply) }
-			session, err := connectTern(context.Background(), opts, true)
+			session, err := connectTern(context.Background(), opts, startInterrupts(t))
 			if session != nil {
 				defer session.Close()
 			}
@@ -436,7 +446,7 @@ func TestAStopEndsAHungTmuxAtOnce(t *testing.T) {
 		stopped <- time.Now()
 		stop()
 	}()
-	if _, err := connectTern(ctx, opts, true); !errors.Is(err, errWaitStopped) {
+	if _, err := connectTern(ctx, opts, startInterrupts(t)); !errors.Is(err, errWaitStopped) {
 		t.Fatalf("err = %v, want errWaitStopped", err)
 	}
 	if took := time.Since(<-stopped); took > 2*time.Second {
@@ -456,7 +466,7 @@ func TestCtrlCWhileTmuxTurnsTitlesOffTurnsThemBackOn(t *testing.T) {
 		pressed <- time.Now()
 		typeInto(t, w, "\x03")
 	}()
-	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, errCtrlC) {
+	if _, err := connectTern(context.Background(), opts, startInterrupts(t)); !errors.Is(err, errCtrlC) {
 		t.Fatalf("err = %v, want errCtrlC", err)
 	}
 	if took := time.Since(<-pressed); took > 2*time.Second {
@@ -474,7 +484,7 @@ func TestCtrlCWhileWaitingForTheHelloInTmuxTurnsTitlesBackOn(t *testing.T) {
 	out := &ternOutput{}
 	opts, w, _ := pipeOptions(t, out)
 	out.onHello = func() { typeInto(t, w, "\x03") }
-	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, errCtrlC) {
+	if _, err := connectTern(context.Background(), opts, startInterrupts(t)); !errors.Is(err, errCtrlC) {
 		t.Fatalf("err = %v, want errCtrlC", err)
 	}
 	if got := commands(); !strings.HasSuffix(got, titlesRestored) {
@@ -489,7 +499,7 @@ func TestAHungTmuxDoesNotHoldUpClosingTheSession(t *testing.T) {
 	out := &ternOutput{}
 	opts, w, _ := pipeOptions(t, out)
 	out.onHello = func() { typeInto(t, w, helloReply) }
-	session, err := connectTern(context.Background(), opts, true)
+	session, err := connectTern(context.Background(), opts, startInterrupts(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +519,7 @@ func TestTheTmuxCommandsShareOneLimit(t *testing.T) {
 	standInTmux(t, `case "$*" in *" off") exec sleep 30;; show*) sleep 3; echo 1;; esac`)
 	opts, _, _ := pipeOptions(t, &ternOutput{})
 	start := time.Now()
-	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, tern.ErrUnsupported) {
+	if _, err := connectTern(context.Background(), opts, startInterrupts(t)); !errors.Is(err, tern.ErrUnsupported) {
 		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 	if took := time.Since(start); took > paneHelloWait+2*time.Second {
@@ -541,7 +551,7 @@ func TestAnInterruptWhileTmuxIsAskedEndsAStartAtOnce(t *testing.T) {
 	standInTmux(t, "kill -INT $PPID; exec sleep 30")
 	opts, _, _ := pipeOptions(t, &ternOutput{})
 	start := time.Now()
-	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, errCtrlC) {
+	if _, err := connectTern(context.Background(), opts, startInterrupts(t)); !errors.Is(err, errCtrlC) {
 		t.Fatalf("err = %v, want errCtrlC", err)
 	}
 	// No hello is out, so there is no answer to wait for.
@@ -574,7 +584,7 @@ func TestAnInterruptOnTheWayBackFromTheEditorIsDropped(t *testing.T) {
 				out := &ternOutput{}
 				opts, w, _ := pipeOptions(t, out)
 				out.onHello = func() { typeInto(t, w, helloReply) }
-				session, err := connectTern(ctx, opts, false)
+				session, err := connectTern(ctx, opts, nil)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -596,17 +606,15 @@ func TestAnInterruptOnTheWayBackFromTheEditorIsDropped(t *testing.T) {
 // A Ctrl+C or a stop before the hello is written sends none: there is then no answer to reach the shell.
 func TestAWaitThatEndsBeforeTheHelloSendsNone(t *testing.T) {
 	for name, tt := range map[string]struct {
-		end  func(t *testing.T, stop context.CancelFunc)
+		end  func(interrupts chan<- os.Signal, stop context.CancelFunc)
 		want error
 	}{
-		"ctrl+c": {func(t *testing.T, _ context.CancelFunc) {
-			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-				t.Fatal(err)
-			}
-			// Nothing shows that the signal was heard; this is many times what that takes.
-			time.Sleep(50 * time.Millisecond)
+		"ctrl+c": {func(interrupts chan<- os.Signal, _ context.CancelFunc) {
+			interrupts <- os.Interrupt
+			// Taken only once the first has been acted on.
+			interrupts <- os.Interrupt
 		}, errCtrlC},
-		"a stop signal": {func(_ *testing.T, stop context.CancelFunc) { stop() }, errWaitStopped},
+		"a stop signal": {func(_ chan<- os.Signal, stop context.CancelFunc) { stop() }, errWaitStopped},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clearTerminalEnv(t)
@@ -614,12 +622,13 @@ func TestAWaitThatEndsBeforeTheHelloSendsNone(t *testing.T) {
 			opts, _, _ := pipeOptions(t, out)
 			ctx, stop := context.WithCancel(context.Background())
 			defer stop()
+			interrupts := make(chan os.Signal)
 			// The terminal is made raw before the hello is written.
 			opts.MakeRaw = func() (func() error, error) {
-				tt.end(t, stop)
+				tt.end(interrupts, stop)
 				return func() error { return nil }, nil
 			}
-			if _, err := connectTern(ctx, opts, true); !errors.Is(err, tt.want) {
+			if _, err := connectTern(ctx, opts, interrupts); !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
 			}
 			if len(out.seen) != 0 {
@@ -660,7 +669,7 @@ func TestAStartHoldsTheStopGateOnlyWhileItWaits(t *testing.T) {
 		held = paneGate.drops(os.Interrupt)
 		typeInto(t, w, helloReply)
 	}
-	session, err := connectTern(context.Background(), opts, true)
+	session, err := connectTern(context.Background(), opts, startInterrupts(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,9 +685,30 @@ func TestAKittyCtrlCEndsAStartThatGetsNoHello(t *testing.T) {
 	out := &ternOutput{}
 	opts, w, _ := pipeOptions(t, out)
 	opts.Timeout = 3 * time.Second
-	out.onHello = func() { typeInto(t, w, "\x1b[99;5u") }
-	if _, err := connectTern(context.Background(), opts, true); !errors.Is(err, errCtrlC) {
+	// With Num Lock on.
+	out.onHello = func() { typeInto(t, w, "\x1b[99;133u") }
+	if _, err := connectTern(context.Background(), opts, startInterrupts(t)); !errors.Is(err, errCtrlC) {
 		t.Fatalf("err = %v, want errCtrlC", err)
+	}
+}
+
+func TestKittyCtrlCIsFoundWhateverTheLockKeys(t *testing.T) {
+	for typed, want := range map[string]bool{
+		"\x1b[99;5u":              true,
+		"\x1b[99;69u":             true, // Caps Lock
+		"\x1b[99;133u":            true, // Num Lock
+		"\x1b[99;5:1u":            true,
+		"\x1b[99;197:2u":          true,
+		"q\x1b[99;5:3u\x1b[99;5u": true,
+		"\x1b[99;5:3u":            false, // released
+		"\x1b[99;129u":            false, // Num Lock, no Ctrl
+		"\x1b[99;3u":              false,
+		"\x1b[99;5":               false,
+		"\x1b[99u":                false,
+	} {
+		if got := kittyCtrlC([]byte(typed)); got != want {
+			t.Errorf("kittyCtrlC(%q) = %v, want %v", typed, got, want)
+		}
 	}
 }
 
@@ -706,7 +736,7 @@ func TestAStopAtTheReconnectKeepsTheDraft(t *testing.T) {
 				out := &ternOutput{}
 				opts, _, _ := pipeOptions(t, out)
 				out.onHello = stop
-				_, err := connectTern(ctx, opts, false)
+				_, err := connectTern(ctx, opts, nil)
 				return nil, nil, err
 			}
 			term := newTerminal(ctx, stubSession{}, stubSurface{}, reconnect, ttyRows{})

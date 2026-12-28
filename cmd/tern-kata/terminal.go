@@ -73,7 +73,7 @@ func (t *terminal) Suspend(run func()) error {
 
 func connectPane(closable bool) reconnect {
 	return func(ctx context.Context) (paneSession, paneSurface, error) {
-		session, err := connectTern(ctx, editorOptions(), false)
+		session, err := connectTern(ctx, editorOptions(), nil)
 		if err != nil {
 			return nil, nil, err
 		}

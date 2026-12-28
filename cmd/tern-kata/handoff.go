@@ -248,11 +248,12 @@ var (
 const ctrlCGrace = time.Second
 
 // connectTern is tern.Connect for a Pane that has nothing on screen: what is typed or pasted until it returns is dropped, so
-// it does not act on a Pane the person had not seen. The end of the input and ctx end the wait at once. Ctrl+C ends a start
-// (errCtrlC, at once before the hello and within ctrlCGrace after); when the Pane comes back from an editor it is dropped
-// like any other key, as it may have been meant for the editor. There the caller owns SIGINT and the stop gate
-// (editInTerminal); at a start they are connectTern's.
-func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Session, error) {
+// it does not act on a Pane the person had not seen. The end of the input and ctx end the wait at once. A start passes the
+// SIGINT its caller owns as interrupts, which is only read here: Ctrl+C then ends the start (errCtrlC, at once before the
+// hello and within ctrlCGrace after), and the stop gate is held for the wait. When the Pane comes back from an editor,
+// interrupts is nil and Ctrl+C is dropped like any other key, as it may have been meant for the editor; SIGINT and the gate
+// are then editInTerminal's.
+func connectTern(ctx context.Context, opts tern.Options, interrupts <-chan os.Signal) (*tern.Session, error) {
 	waiting, cancel := context.WithCancel(ctx)
 	defer cancel()
 	hello := &helloWriter{w: cmp.Or[io.Writer](opts.Out, os.Stdout), waiting: waiting}
@@ -260,7 +261,7 @@ func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Sess
 
 	var ctrlC atomic.Bool
 	pressed := func() {
-		if !start || ctrlC.Swap(true) {
+		if interrupts == nil || ctrlC.Swap(true) {
 			return
 		}
 		if !hello.endUnsent(cancel) {
@@ -268,13 +269,33 @@ func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Sess
 		}
 	}
 	heard := func() {}
-	if start {
-		// Where Ctrl+C is an interrupt (Windows' console until connected) it must not end ctx: it is heard here. Without the
-		// grace, a later one, which the console may forward late, still ends the Pane.
+	if interrupts != nil {
+		// Where Ctrl+C is an interrupt (Windows' console until connected) it must not end ctx while it is read here. Without
+		// the grace, a later one, which the console may forward late, still ends the Pane.
 		release := paneGate.holdWithoutGrace()
-		defer release()
-		heard = hearInterrupts(pressed)
-		defer heard()
+		quit, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-interrupts:
+					pressed()
+				case <-quit:
+					return
+				}
+			}
+		}()
+		heard = func() {
+			close(quit)
+			<-done
+			// The gate goes before the last look, so that no interrupt is swallowed: one from here on also ends ctx.
+			release()
+			select {
+			case <-interrupts:
+				pressed()
+			default:
+			}
+		}
 	}
 	connected := paneWaiting(&opts, pressed, cancel)
 	before, done := context.WithTimeout(waiting, paneHelloWait)
@@ -303,7 +324,7 @@ func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Sess
 			}
 		}
 	}
-	// An interrupt already raised is part of this wait.
+	// An interrupt already received is part of this wait.
 	heard()
 	// The Ctrl+C and Tern's answer can arrive together: the mark decides, whatever Connect returned.
 	switch {
@@ -320,33 +341,16 @@ func connectTern(ctx context.Context, opts tern.Options, start bool) (*tern.Sess
 	return nil, err
 }
 
-// hearInterrupts calls pressed for every SIGINT until the returned stop, which returns once each one raised before it has
-// been heard. Before the terminal is raw, as while tmux is asked, Ctrl+C is this signal; unheard it would end the process.
-func hearInterrupts(pressed func()) (stop func()) {
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
-	quit, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-interrupts:
-				pressed()
-			case <-quit:
-				return
-			}
-		}
-	}()
-	return sync.OnceFunc(func() {
-		signal.Stop(interrupts)
-		close(quit)
-		<-done
-		select {
-		case <-interrupts:
-			pressed()
-		default:
-		}
-	})
+// stopHearing gives SIGINT back and reports whether one raised before that is still unread. signal.Stop returns only once
+// those have been delivered.
+func stopHearing(interrupts chan os.Signal) (waiting bool) {
+	signal.Stop(interrupts)
+	select {
+	case <-interrupts:
+		return true
+	default:
+		return false
+	}
 }
 
 // editorSurfaceOptions are the Pane's surface options: Tern's sans face, in which machine strings take the mono span token.

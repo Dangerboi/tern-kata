@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -194,11 +195,19 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	// A terminate or a hangup ends the Pane cleanly: the loop returns, so the surface and the gateway close.
 	ctx, _, stop := withGatedSignals(context.Background(), paneGate, paneStopSignals...)
 	defer stop()
-	session, err := connectTern(ctx, editorOptions(), true)
-	if errors.Is(err, errCtrlC) {
-		// The person quit, as q does: a Pane Tern restored must not come back.
+	// Before the terminal is raw, as while tmux is asked, Ctrl+C is SIGINT, which unheard would end the process. It is heard
+	// until the Pane is drawn, and to the exit when the start ends instead: a repeated or held Ctrl+C must not kill tern-kata
+	// between what the first one ended and the exit.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	// The person quit, as q does: a Pane Tern restored must not come back.
+	quitStart := func() error {
 		reporter.ClearInherited()
 		return nil
+	}
+	session, err := connectTern(ctx, editorOptions(), interrupts)
+	if errors.Is(err, errCtrlC) {
+		return quitStart()
 	}
 	if errors.Is(err, errWaitStopped) {
 		return nil
@@ -241,6 +250,12 @@ func runPlan(plan LaunchPlan, reporter *resume.Reporter) error {
 	if err != nil {
 		session.Close()
 		return err
+	}
+	// The Pane is drawn from here on, and a SIGINT does to it what it does to any Pane. One raised until now ends the start.
+	if stopHearing(interrupts) {
+		surface.Close()
+		session.Close()
+		return quitStart()
 	}
 	term := newTerminal(ctx, session, surface, connectPane(quitAtOnce), ttyRows{})
 	defer term.Close()
