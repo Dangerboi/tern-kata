@@ -220,7 +220,8 @@ copy_plugin() {
 }
 # The full run builds the release folder and the old release once, beside its jobs, in SMOKE_RELEASES (dist/, tern-kata.old, and
 # status once both are built): run_releases waits for that build and fails when it failed, or returns 1 when the run has none.
-# release_limit is how long the build may take: a script waits that long for it, and run.sh ends it that long after its start.
+# release_limit is how long the build may take: run.sh's build ends itself that long after its start, and a script that waits
+# for it, which starts later, gives up after as long.
 release_limit=${SMOKE_RELEASE_LIMIT:-600}
 run_releases() {
   [[ -n ${SMOKE_RELEASES:-} ]] || return 1
@@ -265,7 +266,7 @@ ctl_call() {
   esac
 }
 ctl_waiting() {
-  local out deadline=$((SECONDS + wait_limit))
+  local out tries=0 deadline=$((SECONDS + wait_limit))
   while :; do
     if out=$(tern ctl --control "$tmp/control.sock" "$@"); then
       printf '%s\n' "$out"
@@ -276,7 +277,8 @@ ctl_waiting() {
       return 1
     fi
     # In a plugin part Tern's timeline stands still (poll_sleep), and these commands pass none of it: what a try waits for
-    # may need a timer of the window half, so the clock moves on before the next try.
-    [[ -z ${plugin_time:-} ]] || tern ctl --control "$tmp/control.sock" advance 1000 >/dev/null 2>&1 || true
+    # may need a timer of the window half, so the clock moves on before the next try. By two seconds in all: an error toast
+    # lasts 5 s, and one raised early in this wait must still show at the end of an expect_no_toast (2.5 s) that follows.
+    (( ++tries > 2 )) || [[ -z ${plugin_time:-} ]] || tern ctl --control "$tmp/control.sock" advance 1000 >/dev/null 2>&1 || true
   done
 }

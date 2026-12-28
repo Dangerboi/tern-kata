@@ -89,17 +89,14 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   "$repo/smoke/daemons.sh" own "$bin_dir"
   # The jobs are subshells that wait for a shard or script, so the signal goes to each job's own child; each of those
   # runs its cleanup on TERM, and the subshell ends with it, so `wait` returns once every cleanup is done. The release build
-  # has a process group of its own, so that the compilers under scripts/release.sh end with it: SIGKILL, since a hung build
-  # may not heed less and all it leaves is under $bin_dir. Only jobs still running are signalled: a finished job's pid may be
+  # leads a process group of its own, which is signalled instead, so that the compilers under scripts/release.sh end with it:
+  # SIGKILL, since a hung build may not heed less and all it leaves is under $bin_dir. No other job leads a group, so for those
+  # the group signal fails and their child gets TERM. Only jobs still running are signalled: a finished job's pid may be
   # another process's by now.
   stop_jobs() {
     local job
     for job in $(jobs -pr); do
-      if [[ $job == "${releases_pid:-}" ]]; then
-        kill -KILL -- "-$job" 2>/dev/null || true
-      else
-        pkill -TERM -P "$job" 2>/dev/null || true
-      fi
+      kill -KILL -- "-$job" 2>/dev/null || pkill -TERM -P "$job" 2>/dev/null || true
     done
     wait 2>/dev/null || true
   }
@@ -166,31 +163,37 @@ if [[ -z ${SMOKE_SHARD:-} && $# -eq 0 ]]; then
   # (each leaves a shard-up file; a shard that failed before that holds the build back a minute at most) and runs at a lower
   # priority, so it is not one more load while the shards' servers start. Its temporary files stay in the run's folder.
   shards_up() { local up=("$releases"/shard-up.*); [[ -e ${up[0]} ]] && (( ${#up[@]} >= $1 )); }
-  releases_started=$SECONDS
-  # Monitor mode for this one start gives the build its own process group. It reads no stdin: a background group that read the
-  # terminal would be stopped.
+  # Monitor mode for this one start gives the build its own process group. It reads no stdin, and ignores TTOU: a background
+  # group that read the terminal, or wrote to one set to `stty tostop`, would be stopped. The group's leader ends the whole group
+  # release_limit seconds (smoke/ctl.sh) after its start, whatever the jobs are doing. A SIGKILL to the run's own process group
+  # without bwrap misses the build, which then runs until it finishes or that limit ends it.
   set -m
   (
-    status=0
+    trap '' TTOU
+    started=$SECONDS
     export TMPDIR="$releases/tmp"
-    wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" 2>/dev/null || echo "smoke: a shard is not up after 60 s; the release build starts without it" >&2
-    renice -n 10 -p "$BASHPID" >/dev/null 2>&1 || true
-    { build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"; } || status=$?
+    {
+      wait_for -t 60 shards_up "$(( ${#groups[@]} + ${#slow[@]} ))" 2>/dev/null || echo "smoke: a shard is not up after 60 s; the release build starts without it" >&2
+      renice -n 10 -p "$BASHPID" >/dev/null 2>&1 || true
+      build_release_dist "$releases/dist" && build_old_release "$releases/tern-kata.old"
+    } &
+    building=$!
+    while jobs -pr | grep -qx "$building" && (( SECONDS - started < release_limit )); do sleep 0.2; done
+    status=hung
+    jobs -pr | grep -qx "$building" || { status=0; wait "$building" || status=$?; }
     echo "$status" >"$releases/status.new" && mv "$releases/status.new" "$releases/status"
+    [[ $status != hung ]] || kill -KILL -- "-$BASHPID"
   ) </dev/null &
   releases_pid=$!
   set +m
   failed=0
   for job in "${jobs[@]}"; do wait "$job" || failed=1; done
-  # Only the release build can still be running. It has release_limit seconds (smoke/ctl.sh) from its start.
-  while [[ -n $(jobs -pr) ]] && (( SECONDS - releases_started < release_limit )); do sleep 0.2; done
-  hung=
-  if [[ -n $(jobs -pr) ]]; then
-    hung=": it did not finish within $release_limit s"
-    stop_jobs
-  fi
+  wait "$releases_pid" 2>/dev/null || true
   # A release build that failed fails the run here: a rerun of the jobs that wait for it would read the same status.
-  if [[ $(cat "$releases/status" 2>/dev/null) != 0 ]]; then
+  status=$(cat "$releases/status" 2>/dev/null || true)
+  if [[ $status != 0 ]]; then
+    hung=
+    [[ $status != hung ]] || hung=": it did not finish within $release_limit s"
     for log in "$bin_dir"/failure.*; do
       [[ $log != *.args && $log != *.load && $log != *.running && -s $log ]] || continue
       printf 'Smoke failed at %s\n' "$(head -n1 "$log")" >&2

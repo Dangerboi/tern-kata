@@ -46,9 +46,12 @@ for os in linux darwin windows; do
 		pids="$pids $!"
 	done
 done
+# A failed build fails the script only once the others have ended, so none of them outlives it.
+failed=0
 for pid in $pids; do
-	wait "$pid"
+	wait "$pid" || failed=$?
 done
+[ "$failed" -eq 0 ] || exit "$failed"
 
 for os in linux darwin windows; do
 	for arch in amd64 arm64; do

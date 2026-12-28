@@ -52,8 +52,8 @@ expect_launch_toast() { # $1 the one startup-failure toast that must show, the r
 }
 # The fallback: a tern-kata with TSP off hands its Pane to `kata tui`, titling it "kata tui" first. kata failing later is kata's
 # quit, not a failed start: the Pane closes with no toast. The stand-in kata runs until released, which is once the focused
-# Pane has that title (Tern puts a title event on the Pane; the tab's title only follows the focused Pane), so the window has
-# heard the event before kata fails.
+# Pane has that title. Only tern-kata's title write gives it (without the write the Pane keeps the name "tern-kata", whatever it
+# runs; the tab's title follows the focused Pane), so Tern has read the write before kata fails.
 printf '#!/bin/sh\ntouch %q\nwhile [ ! -e %q ]; do sleep 0.05; done\nexit 1\n' "$tmp/fallback-started" "$tmp/fallback-release" >"$tmp/pane-bin/kata"
 chmod +x "$tmp/pane-bin/kata"
 printf '#!/bin/sh\nexec env TERN_TSP=0 KATA_HOME=%q %q "$@"\n' "$KATA_HOME" "$tmp/app/tern-kata" >"$tmp/pane-bin/tern-kata"

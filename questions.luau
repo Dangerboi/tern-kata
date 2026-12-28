@@ -187,19 +187,23 @@ function questions.last_line(text: string): string
     return line
 end
 
--- For a log line that already names the status: what the process printed last on stderr, or that it printed nothing.
-function questions.printed(stderr: string): string
+-- What Tern's status -1 stands for (its time limit's kill included). Said as Tern's meaning, since a stderr line beside it may
+-- be an earlier warning and not the cause.
+local KILLED = "Tern's status for a process a signal ended"
+
+-- For a log line that already names `status`: what the process printed last on stderr, or that it printed nothing; for -1
+-- also what that status stands for.
+function questions.printed(status: number, stderr: string): string
     local line = questions.last_line(stderr)
-    return if line ~= "" then line else "it printed no reason"
+    local said = if line ~= "" then line else "it printed no reason"
+    return if status == -1 then KILLED .. "; " .. said else said
 end
 
--- Why a process failed: its status and its last stderr line, or that it printed none (Tern's status -1 is a process a signal
--- ended).
+-- Why a process failed: its status (for -1 with what it stands for) and its last stderr line, or that it printed none.
 function questions.failure(status: number, stderr: string): string
+    local named = "status " .. status .. if status == -1 then " (" .. KILLED .. ")" else ""
     local line = questions.last_line(stderr)
-    if line ~= "" then return "status " .. status .. ": " .. line end
-    local signal = if status == -1 then " (a signal ended it)" else ""
-    return "status " .. status .. signal .. ", and it printed no reason"
+    return if line ~= "" then named .. ": " .. line else named .. ", and it printed no reason"
 end
 
 -- `on_answer` for the question `name` of `log`: the process started and answered, so a start failure logged earlier is over and its next

@@ -387,7 +387,7 @@ local function launch(binary: string, config: string): number
         local ran = tern.now() - started
         if ran >= HEALTHY_MS or timed_out then restart_delay = MIN_DELAY end
         local waited = schedule_restart()
-        tern.log.warn("tern-kata: the worker exited with status " .. status .. " after " .. ran // 1000 .. " s (" .. questions.printed(last) .. "); restarting in " .. waited // 1000 .. " s")
+        tern.log.warn("tern-kata: the worker exited with status " .. status .. " after " .. ran // 1000 .. " s (" .. questions.printed(status, last) .. "); restarting in " .. waited // 1000 .. " s")
         arm(math.min(next_start - tern.now(), POLL_MS))
     end
     -- Spawning raises on iOS and in Carly's VM, and this half lives in the session daemon: a raise here is a start failure.
@@ -457,7 +457,7 @@ local function answered(binary: string, result: ProcessResult): number?
             clear_summary()
         elseif not result.timed_out and result.status ~= -1 and not warned_status then
             warned_status = true
-            tern.log.warn("tern-kata: `worker supervised` exited with status " .. result.status .. " (" .. questions.printed(result.stderr) .. "), so the worker is not started; the tern-kata binary is probably older than this plugin: run `tern-kata update`")
+            tern.log.warn("tern-kata: `worker supervised` exited with status " .. result.status .. " (" .. questions.printed(result.status, result.stderr) .. "), so the worker is not started; the tern-kata binary is probably older than this plugin: run `tern-kata update`")
         end
         return nil
     end
@@ -531,7 +531,7 @@ local function worker_ended(ev: any)
     local pid = line ~= nil and tonumber(line:match("^worker (%d+) ")) or nil
     if pid ~= nil and pid == ev.pid then
         local how = ev.timed_out and "timed out at the run limit" or "exited with status " .. ev.status
-        tern.log.warn("tern-kata: worker " .. pid .. " " .. how .. " (" .. questions.printed(ev.stderr) .. "); starting a new one")
+        tern.log.warn("tern-kata: worker " .. pid .. " " .. how .. " (" .. questions.printed(ev.status, ev.stderr) .. "); starting a new one")
         -- The line may come from tern.kv alone (the reloaded VM's first poll has not answered), so forget_held sees it.
         held_line = line
         forget_held()

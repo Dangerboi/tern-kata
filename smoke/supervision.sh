@@ -13,9 +13,9 @@ client=
 tern_bin=$(command -v tern)
 export CGO_ENABLED=0 KATA_HOME="$tmp/kata" TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock"
 export STENCIL_LOG_DIR="$tmp/logs" XDG_CONFIG_HOME="$tmp/xdg-config" XDG_STATE_HOME="$tmp/xdg-state"
-# The info level of Tern's own crate (tern) logs the daemon's own stop ("daemon stopped
+# The plugin's debug level shows when the host half looks (see drives). The info level of Tern's own crate (tern) logs the daemon's own stop ("daemon stopped
 # kind=\"idle\""), which explains a host half that went quiet.
-export STENCIL_LOG=warn,tern::plugin=warn,tern=info
+export STENCIL_LOG=warn,tern::plugin=debug,tern=info
 unset KATA_SERVER KATA_AUTH_TOKEN KATA_AUTHOR TMUX STY ZELLIJ TERN_TSP TERN_PANE_SOCKET TERN_WINDOW_SOCKET
 state="$XDG_STATE_HOME/tern-kata"
 cleanup() {
@@ -35,7 +35,6 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 source "$repo/smoke/ctl.sh"
-one_poll=13 # s: the host half polls every 10 s, so this covers one; the look that uses it proves that nothing starts and stays short
 some_polls=45 # s: room for a start on a busy machine; three or four looks fit in it
 mkdir -p "$tmp/bin" "$tmp/workspace" "$tmp/checkout" "$XDG_CONFIG_HOME/tern-kata" "$state"
 if [[ $# -gt 0 ]]; then cp "$1" "$tmp/bin/tern-kata"; else (cd "$repo" && go build -buildvcs=false -o "$tmp/bin/tern-kata" ./cmd/tern-kata); fi
@@ -52,6 +51,11 @@ cat >"$tmp/job.json" <<JSON
 JSON
 job=$(kata --workspace "$tmp/workspace" cron job create --file "$tmp/job.json" --json | jq -r '.job.uid')
 
+# Every look of the host half runs the team drive, which logs one debug line when it ends.
+drives() { grep -c 'tern-kata: the team drive ran' "$STENCIL_LOG_DIR/tern-daemon.log" 2>/dev/null || true; }
+drove_past() { (( $(drives) > $1 )); } # $1 a count of drives
+logged() { tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log"; } # the daemon log from line log_from on
+log_ms() { date -d "${1%% *}" +%s%3N; } # the time of a daemon log line, in milliseconds
 attached() { grep -c 'daemon client attached' "$STENCIL_LOG_DIR/tern-daemon.log" 2>/dev/null || true; }
 attached_since() { (( $(attached) > $1 )); } # $1 the count before
 start_daemon() {
@@ -115,7 +119,7 @@ copy_plugin "$tmp/plugin"
 start_daemon
 sleep 3 # proves a bound: no worker or log line may come from the host half within 3 s of its start without worker.toml
 [[ -z "$(worker_pid)" ]] || { echo "a worker started without worker.toml" >&2; exit 1; }
-if grep -qs 'tern-kata:' "$STENCIL_LOG_DIR/tern-daemon.log"; then echo "host half logged without worker.toml" >&2; exit 1; fi
+if grep -s 'tern-kata:' "$STENCIL_LOG_DIR/tern-daemon.log" | grep -qv 'the team drive ran'; then echo "host half logged without worker.toml" >&2; exit 1; fi
 
 cat >"$XDG_CONFIG_HOME/tern-kata/worker.toml" <<TOML
 executor = "smoke-machine"
@@ -169,8 +173,8 @@ run_job 2
 # A daemon restart: the host half loads again and the worker runs again.
 stop_daemon
 # The worker may outlive the daemon (the next stage ends it): give it a moment to go with it. A short grace, not a
-# requirement, so it keeps its 10 s and a worker that stays is not waited for until wait_limit.
-wait_for -t 10 worker_gone "$third" 2>/dev/null || true
+# requirement: a worker that stays is not waited for until wait_limit.
+wait_for -t 3 worker_gone "$third" 2>/dev/null || true
 start_daemon
 wait_worker
 fourth=$(worker_pid)
@@ -182,25 +186,29 @@ alive "$third" && kill -9 "$third"
 wait_new_worker "$third"
 run_job 4
 good_config=$(<"$XDG_CONFIG_HOME/tern-kata/worker.toml")
-# A crash loop on a broken worker.toml grows the wait to 32 s, past three polls; fixing the file drops the wait, so a worker
-# starts at the next look.
+# A crash loop on a broken worker.toml grows the wait to 32 s, past three polls; fixing the file drops the wait, so the look
+# that sees the fixed file, a poll (10 s) after the last exit, starts a worker.
 fifth=$(worker_pid)
 printf 'this is = = not toml\n' >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
 log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))
 kill -9 "$fifth"
-backoff_grew() { grown=$(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log" | grep -m1 'restarting in 32 s'); }
+backoff_grew() { grown=$(grep -m1 'restarting in 32 s' <(logged)); }
 wait_for backoff_grew || { echo "the broken config never grew the wait to 32 s" >&2; exit 1; }
 printf '%s\n' "$good_config" >"$XDG_CONFIG_HOME/tern-kata/worker.toml"
-wait_new_worker "$fifth" "$some_polls" || { echo "fixing worker.toml did not start a worker within $some_polls s" >&2; exit 1; }
-epoch_us started_at
-# The host half logs that line as it sets the wait, so a start that sat the wait out comes 32 s after the line's time or
-# later. One before that dropped the wait; the look that sees the fixed file is due 10 s after the line, so 22 s are spare.
-waited_ms=$(( started_at / 1000 - $(date -d "${grown%% *}" +%s%3N) ))
-(( waited_ms < 32000 )) || { echo "fixing worker.toml did not drop the wait: a worker answered $waited_ms ms after the 32 s backoff began" >&2; exit 1; }
+fixed_start() {
+  started=$(awk '/restarting in 32 s/ { grew = 1 } grew && /tern-kata: worker started/ { print; exit }' <(logged))
+  [[ -n $started ]]
+}
+wait_for fixed_start || { echo "fixing worker.toml did not start a worker" >&2; exit 1; }
+# Both times are the daemon log's own. A look is due 10 s after the backoff's line: 20 s holds the poll on a busy machine
+# and stays under the 32 s that a start would take had it sat the wait out.
+waited_ms=$(( $(log_ms "$started") - $(log_ms "$grown") ))
+(( waited_ms < 20000 )) || { echo "fixing worker.toml started a worker $waited_ms ms after the 32 s backoff began, not at the next look" >&2; exit 1; }
+wait_new_worker "$fifth"
 # The supervision rule lives in Go (worker.SupervisionOn, whose config folder is worker.ConfigDir). It answers `worker stop`
 # ("a fresh worker" or "nothing will start it again") and the host half asks it through `worker supervised`; the host half
 # either starts a worker at one of its looks (every 10 s) or does not. This end-to-end step checks the host half acts on the
-# answer; that a start comes within one poll is checked above, after the broken worker.toml, and below, after a reload.
+# answer; how soon a look comes is checked above, after the broken worker.toml.
 config="$XDG_CONFIG_HOME/tern-kata"
 # stop_expecting <fresh|none>: `worker stop` the running worker and check what it promises.
 stop_expecting() {
@@ -213,16 +221,14 @@ stop_expecting() {
   esac
   wait_gone "$pid"
 }
-# no_worker_within <seconds> <reason>: the host half starts none within the seconds (one_poll covers a poll).
-# A bound the step proves, so the seconds stay fixed.
-no_worker_within() {
-  sleep "$1"
-  [[ -z "$(worker_pid)" ]] || ! alive "$(worker_pid)" || { echo "a worker started although $2" >&2; return 1; }
-}
-# worker.manual beside worker.toml: stop promises nothing follows, and the host half starts none.
+# worker.manual beside worker.toml: stop promises nothing follows, and the host half starts none. The worker's exit arms a
+# look 1 s later: its drive line shows that it ran, and a start it made would show within the 3 s after.
 : >"$config/worker.manual"
+log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))
 stop_expecting none
-no_worker_within "$one_poll" "worker.manual is present"
+wait_for drove_past "$(drives)" || { echo "the host half did not look again after the worker stopped" >&2; exit 1; }
+sleep 3 # proves a bound: no worker may come of that look
+if grep -q 'tern-kata: worker started' <(logged) || alive "$(worker_pid)"; then echo "a worker started although worker.manual is present" >&2; exit 1; fi
 # Removing worker.manual: the host half starts a worker at one of its next looks (the wait proves a bound, some_polls), and
 # stop promises a fresh one, which comes.
 rm "$config/worker.manual"
@@ -232,33 +238,42 @@ stop_expecting fresh
 wait_new_worker "$manual_worker" || { echo "the host half did not start the fresh worker stop promised" >&2; exit 1; }
 # A plugin reload gives the host half fresh state while its worker runs on, as a Tern update's handoff does. The reloaded
 # host half starts no second worker for worker.lock to refuse and knows the held answer (an older host.luau would log it
-# as an unknown status); it names the running worker once, over two reloads and three looks, and starts a worker within a
-# poll of its end.
+# as an unknown status); it names the running worker once, over two reloads and three looks, and starts a worker at once
+# when it ends.
 adopted=$(worker_pid)
 log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))
+before=$(drives)
 tern plugin reload tern-kata >/dev/null
-# The fixed 15 s of looks prove a bound: the reload must leave the running worker alone within them.
-for k in {0..14}; do # looks at 0.5 s (first load), then 3.5 s and 13.5 s (the load after the second reload)
-  sleep 1
-  if ((k == 2)); then epoch_us reloaded_at; tern plugin reload tern-kata >/dev/null; fi
-done
-since_reload=$(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log")
+wait_for drove_past "$before" # the first look of this load
+before=$(drives)
+tern plugin reload tern-kata >/dev/null
+# Two looks of the second load, at 0.5 s and a poll later.
+wait_for drove_past $((before + 1))
+# The second look's other questions end within 3 s, and the next look comes 10 s after them: at the kill below no poll is
+# due for 5 s or more.
+sleep 3
+since_reload=$(logged)
 [[ "$(worker_pid)" == "$adopted" ]] && alive "$adopted" || { echo "the reload replaced the running worker" >&2; exit 1; }
 if grep -q 'already running on this machine' <<<"$since_reload"; then echo "the reloaded host half started a second worker" >&2; exit 1; fi
 if grep -q '`worker supervised` exited with status' <<<"$since_reload"; then echo "the reloaded host half does not know the held answer" >&2; exit 1; fi
 [[ $(grep -c "worker $adopted .*runs on from an earlier load of the plugin" <<<"$since_reload") -eq 1 ]] || { echo "the reloaded host half did not name the running worker once" >&2; exit 1; }
-# The reloaded host half is told when the worker its earlier load started ends: it starts a worker at once, without waiting
-# for its next poll, and logs the old one's exit.
+# The reloaded host half is told when the worker its earlier load started ends: it logs the exit and starts a worker at once,
+# without waiting for its next poll.
 log_from=$(( $(wc -l <"$STENCIL_LOG_DIR/tern-daemon.log") + 1 ))
 kill -9 "$adopted"
-wait_new_worker "$adopted" "$some_polls" || { echo "the reloaded host half did not start a worker within $some_polls s of the running one's end" >&2; exit 1; }
-epoch_us started_at
-# The second reload's load looks 0.5 s after it, then 10 s after each look ends: its second look is past at the kill (12 s of
-# sleeps after the reload) and its third comes 20.5 s after the reload at the earliest. A worker that answers 20 s after the
-# reload began or sooner was therefore not started by a poll; about 8 s of that are left at the kill.
-since_reload_ms=$(( (started_at - reloaded_at) / 1000 ))
-(( since_reload_ms < 20000 )) || { echo "the reloaded host half started a worker $since_reload_ms ms after its reload, not at once: a poll may have started it" >&2; exit 1; }
-[[ $(tail -n +"$log_from" "$STENCIL_LOG_DIR/tern-daemon.log" | grep -c "worker $adopted exited with status") -eq 1 ]] || { echo "the reloaded host half did not log the old worker's exit once" >&2; exit 1; }
+# ends: the old worker's exit line, if it was logged first, and the next start's line.
+ended_then_started() {
+  ends=$(awk -v gone="worker $adopted exited with status " 'index($0, gone) && /starting a new one/ { print; next }
+    /tern-kata: worker started/ { print; exit }' <(logged))
+  [[ $ends == *'worker started'* ]]
+}
+wait_for ended_then_started || { echo "the reloaded host half started no worker after the running one's end" >&2; exit 1; }
+[[ ${ends%%$'\n'*} == *'starting a new one'* ]] || { echo "a worker started before the reloaded host half was told of the old one's end" >&2; exit 1; }
+# Both times are the daemon log's own, so a slow reload or worker start is not in them. The next poll is 5 s or more away.
+since_exit_ms=$(( $(log_ms "${ends##*$'\n'}") - $(log_ms "${ends%%$'\n'*}") ))
+(( since_exit_ms < 5000 )) || { echo "the reloaded host half started a worker $since_exit_ms ms after the old one's exit, not at once" >&2; exit 1; }
+wait_new_worker "$adopted"
+[[ $(grep -c "worker $adopted exited with status" <(logged)) -eq 1 ]] || { echo "the reloaded host half did not log the old worker's exit once" >&2; exit 1; }
 run_job 5
 # The worker has no time limit and Tern streams its stderr to the daemon log as it comes. A job that fails three
 # times in a row makes the worker write "job ... is paused after 3 failed runs" to stderr: that line must reach the daemon

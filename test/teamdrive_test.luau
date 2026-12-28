@@ -57,7 +57,7 @@ test("a drive that fails with no line to quote says that it printed no reason", 
     for _, stderr in {"", "\n\r\n", "  \n\t\n"} do
         eq(teamdrive.failure(result(1, stderr)), "status 1, and it printed no reason")
     end
-    eq(teamdrive.failure(result(-1)), "status -1 (a signal ended it), and it printed no reason")
+    eq(teamdrive.failure(result(-1)), "status -1 (Tern's status for a process a signal ended), and it printed no reason")
     eq(teamdrive.failure(result(1, "Cannot drive the teams: busy.\n   \n")), "status 1: Cannot drive the teams: busy.")
 end)
 

@@ -125,7 +125,7 @@ function M.question(env: Env): questions.Question
         if result.timed_out then return failed("timed out") end
         if result.status == USAGE then
             if questions.failed(env.log, M.NAME, "outdated") then
-                env.warn("tern-kata: the tern-kata binary has no `snapshot` (" .. questions.printed(result.stderr or "") .. "), so the Kata sidebar cannot list ready Issues: run `tern-kata update`")
+                env.warn("tern-kata: the tern-kata binary has no `snapshot` (" .. questions.printed(result.status, result.stderr or "") .. "), so the Kata sidebar cannot list ready Issues: run `tern-kata update`")
             end
             identified = true
             if asked_folders == 0 then return env.set(bindings, ready, agents, host) end
