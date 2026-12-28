@@ -351,6 +351,9 @@ func TestARunWhoseRouteCheckReadsTheGrantGoneMakesNoIssue(t *testing.T) {
 	h.kata.CreateJob(t, h.proj, workertest.Job{Name: "hourly", Prompt: "Do it.", Trigger: interval(60), Catchup: "all"})
 	r := h.start(worker.Hooks{})
 	h.scheduled(r, 1)
+	// Opening the event stream checks the route once. Read after the grant has gone, that check sets the job aside and
+	// no run is made, so the stream opens first.
+	h.eventually("the event stream to open", func() bool { return h.status(r).Following })
 	// The grant goes after the last job listing: the admission's own route check reads it before any Issue is made.
 	h.reportObserve(false)
 	h.clock.Advance(10 * time.Second) // past the reuse of the last route check

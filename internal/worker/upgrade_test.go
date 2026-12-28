@@ -26,6 +26,7 @@ func upgraded(t *testing.T, d *workertest.Daemon, text string) (string, []string
 }
 
 func TestUpgradeAddsWhatTheJobsUseToThatProjectsTableOnly(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	demo, other := d.Project(t, "demo"), d.Project(t, "other")
 	wf := d.CreateWorkflow(t, demo, "build", workertest.Step{Key: "make", Command: "make"})
@@ -53,6 +54,7 @@ func TestUpgradeAddsWhatTheJobsUseToThatProjectsTableOnly(t *testing.T) {
 }
 
 func TestUpgradeIgnoresAJobKeyedToAnotherAdapter(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	demo := d.Project(t, "demo")
 	wf := d.CreateWorkflow(t, demo, "build", workertest.Step{Key: "make", Command: "make"})
@@ -74,6 +76,7 @@ func TestUpgradeIgnoresAJobKeyedToAnotherAdapter(t *testing.T) {
 }
 
 func TestUpgradeLeavesAKeyTheUserWroteAndReportsTheNeed(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	demo := d.Project(t, "demo")
 	wf := d.CreateWorkflow(t, demo, "build", workertest.Step{Key: "make", Command: "make"})
@@ -94,6 +97,7 @@ func TestUpgradeLeavesAKeyTheUserWroteAndReportsTheNeed(t *testing.T) {
 }
 
 func TestUpgradeReportsASecretWorkerTomlDoesNotDefineAndAddsNothingForIt(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	demo := d.Project(t, "demo")
 	d.CreateJob(t, demo, workertest.Job{Name: "uses secret", Prompt: "Do it.", Secrets: map[string]string{"TOKEN": "undefined"}})
@@ -109,6 +113,7 @@ func TestUpgradeReportsASecretWorkerTomlDoesNotDefineAndAddsNothingForIt(t *test
 }
 
 func TestUpgradeWritesNothingWhenAProjectCannotBeResolvedOrWhenProjectsAreInline(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	d.Project(t, "demo")
 
@@ -123,6 +128,7 @@ func TestUpgradeWritesNothingWhenAProjectCannotBeResolvedOrWhenProjectsAreInline
 }
 
 func TestDoctorSuggestsUpgradeOnlyWhenJobsAreSetAsideForUnlistedSecretsOrCommands(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	demo := d.Project(t, "demo")
 	dirs := workertest.WriteConfig(t, "executor = \"laptop\"\n[[projects]]\nname = \"demo\"\n"+upgradeTail(t))
@@ -141,6 +147,7 @@ func TestDoctorSuggestsUpgradeOnlyWhenJobsAreSetAsideForUnlistedSecretsOrCommand
 }
 
 func TestDoctorSuggestsUpgradeForACommandStepInAProjectWithoutCommands(t *testing.T) {
+	t.Parallel()
 	d := workertest.StartKata(t)
 	demo := d.Project(t, "demo")
 	dirs := workertest.WriteConfig(t, "executor = \"laptop\"\n[[projects]]\nname = \"demo\"\n"+upgradeTail(t))

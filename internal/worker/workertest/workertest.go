@@ -5,8 +5,10 @@ package workertest
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -103,12 +105,13 @@ type rule struct {
 	handle func(w http.ResponseWriter, r *http.Request, next http.Handler)
 }
 
-// stubDir holds the stub agent Main built once for the whole test binary; empty when the binary has no Main.
+// stubDir holds what is built once for the whole test binary, the stub agent and the migrated database; empty when the
+// binary has no Main.
 var stubDir string
 
 // Main runs a test binary's tests (call it from TestMain as os.Exit(workertest.Main(m))) after pointing kata's
 // discovery variables away from the real daemon, once for the binary, so tests using StartKata can run in parallel.
-// It also builds the stub agent once, for BuildStub, and removes it at the end.
+// It also owns the folder of what is built once, on first use (BuildStub, StartKata), and removes it at the end.
 func Main(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "workertest")
 	if err != nil {
@@ -127,14 +130,52 @@ func Main(m *testing.M) int {
 	return m.Run()
 }
 
+func openKata(path string) (*kata.Service, error) {
+	return kata.New(context.Background(), kata.Config{DSN: path, Auth: kata.AuthConfig{TrustCallerAuthentication: true}})
+}
+
+// migratedDB is the content of a database kata has just created, made once per test binary: under the race detector
+// the migration from nothing is a large part of a run's CPU time.
+var migratedDB = sync.OnceValues(func() ([]byte, error) {
+	path := filepath.Join(stubDir, "migrated.db")
+	service, err := openKata(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := service.Close(); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path) // the driver kata registers
+	if err != nil {
+		return nil, err
+	}
+	// Without these rows kata gives each copy an instance of its own when it opens it; pins compare instances.
+	_, err = db.Exec(`DELETE FROM meta WHERE key IN ('instance_uid', 'instance_created_at')`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		return nil, err
+	}
+	// The copies are of the main file only, so nothing may be left in the write-ahead log.
+	if wal, err := os.Stat(path + "-wal"); err == nil && wal.Size() > 0 {
+		return nil, fmt.Errorf("%s-wal still holds %d bytes", path, wal.Size())
+	}
+	return os.ReadFile(path)
+})
+
 // StartKata starts kata in process. Its ping reports 0.25.0, as the in-process service reports no version. The test
 // binary's TestMain must call Main, which keeps kata's discovery variables away from the real daemon.
 func StartKata(t *testing.T) *Daemon {
 	t.Helper()
-	service, err := kata.New(context.Background(), kata.Config{
-		DSN:  filepath.Join(t.TempDir(), "kata.db"),
-		Auth: kata.AuthConfig{TrustCallerAuthentication: true},
-	})
+	path := filepath.Join(t.TempDir(), "kata.db")
+	if stubDir != "" {
+		migrated, err := migratedDB()
+		if err != nil {
+			t.Fatalf("creating the database to copy: %v", err)
+		}
+		if err := os.WriteFile(path, migrated, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service, err := openKata(path)
 	if err != nil {
 		t.Fatal(err)
 	}

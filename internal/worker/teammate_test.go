@@ -54,6 +54,7 @@ func writeThroughWorker(t *testing.T, executor string) (*workertest.Daemon, stri
 }
 
 func TestTheWorkersIssueWritesNameItsExecutorAsTheTeammateInKatasHistory(t *testing.T) {
+	t.Parallel()
 	d, uid := writeThroughWorker(t, "ci-worker")
 	got := recordedTeammates(t, d, uid)
 	want := []string{"issue.created=ci-worker", "issue.commented=ci-worker", "issue.closed=ci-worker"}
@@ -63,6 +64,7 @@ func TestTheWorkersIssueWritesNameItsExecutorAsTheTeammateInKatasHistory(t *test
 }
 
 func TestAnExecutorKataWouldNotTakeAsATeammateWritesWithoutOne(t *testing.T) {
+	t.Parallel()
 	d, uid := writeThroughWorker(t, "host:worker")
 	got := recordedTeammates(t, d, uid)
 	want := []string{"issue.created=", "issue.commented=", "issue.closed="}

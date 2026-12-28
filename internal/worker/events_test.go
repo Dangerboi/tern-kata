@@ -15,6 +15,7 @@ import (
 // A 103 Early Hints answer delivers a first byte but is not the daemon accepting the stream: such a stream counts as open on its
 // first event, not on the grace.
 func TestFollowEventsDoesNotCountAnEarlyHintsAnswerAsAnAcceptedStream(t *testing.T) {
+	t.Parallel()
 	release, event := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Link", "</style.css>; rel=preload")
@@ -90,6 +91,7 @@ func TestFollowEventsDoesNotCountAnEarlyHintsAnswerAsAnAcceptedStream(t *testing
 // A 103 answer in front of a refusal does not cut the read of the refusal's message short: the final answer comes after the body
 // grace, and the stream still ends with the daemon's own message.
 func TestFollowEventsExplainsARefusalThatFollowsAnEarlyHintsAnswer(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Link", "</style.css>; rel=preload")
 		w.WriteHeader(http.StatusEarlyHints)
@@ -115,6 +117,7 @@ func TestFollowEventsExplainsARefusalThatFollowsAnEarlyHintsAnswer(t *testing.T)
 
 // A daemon that keeps sending 1xx answers is not followed for ever: the stream's request fails after a handful of them.
 func TestFollowEventsFailsAStreamThatAnswersWithTooManyInterimAnswers(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		for range maxInterimAnswers + 1 {
 			w.Header().Set("Link", "</style.css>; rel=preload")
@@ -140,6 +143,7 @@ func TestFollowEventsFailsAStreamThatAnswersWithTooManyInterimAnswers(t *testing
 // The refusal read has the same cap on 1xx answers: a daemon that keeps sending them gives up the probe, and the stream's own
 // error stands instead of whatever the probe's final answer says.
 func TestRefusalOfKeepsTheStreamsErrorWhenTheProbeAnswersWithTooManyInterimAnswers(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		message := "first"
 		if r.Header.Get("Last-Event-ID") == "" { // the probe carries no cursor; the stream below resumes from one

@@ -141,7 +141,7 @@ func TestAResumeThatCouldNotReadTheLeaseLeavesTheCachedLeaseHeld(t *testing.T) {
 
 // A quarantined run belongs to the machine, not to a Project: doctor reports it once however many Projects are served.
 func TestDoctorReportsAQuarantinedRunOnceWhateverTheNumberOfProjects(t *testing.T) {
-	h := buildHarness(t)
+	h := newHarness(t)
 	h.kata.Project(t, "other")
 	h.config = strings.Replace(h.config, "[checkouts]", "[[projects]]\nname = \"other\"\n[checkouts]", 1)
 	h.dirs = workertest.WriteConfig(t, h.config)
