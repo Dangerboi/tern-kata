@@ -4,8 +4,8 @@
 // names the session to `kata close` so a close carries a transcript reference, and, in a Crunch's lead, reports provider
 // errors to `crunch-lead` and tells the lead the Crunch's state again after a compaction.
 
-import { renameSync, rmSync, writeFileSync } from "node:fs";
-import { asRecord, createFollower, optionalText, readConfig, type Config, type Follower, type Spawned } from "./follow.ts";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { asRecord, createFollower, READ_LIMIT_MS, optionalText, readConfig, type Config, type Follower, type Spawned } from "./follow.ts";
 
 export type { Spawned };
 
@@ -105,7 +105,8 @@ export function writeSessionPath(promptFile: string | undefined, ctx: ExtensionC
   } catch {
     return undefined;
   }
-  if (!session || session === written) return undefined;
+  // The Pane removes the prompt file first: a session that outlives it must not bring its files back.
+  if (!session || session === written || !existsSync(promptFile)) return undefined;
   const target = promptFile + SESSION_PATH_SUFFIX;
   const temp = `${target}.${process.pid}.tmp`;
   try {
@@ -156,10 +157,8 @@ export const bunKataIo: KataIo = {
     const proc = spawnKata(args, cwd);
     return { lines: readLines(proc.stdout), exited: proc.exited, kill: () => proc.kill() };
   },
-  async run(args, cwd) {
-    const proc = spawnKata(args, cwd);
-    const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    return { code, stdout };
+  run(args, cwd) {
+    return this.exec(["kata", ...args], cwd, READ_LIMIT_MS);
   },
   async exec(argv, cwd, timeoutMs) {
     const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe", env: process.env });

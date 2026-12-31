@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // RemoteAgent is an agent another host started, as the Agent record on its Issue names it (ADR-0018). It has no relayed state: the
@@ -76,8 +74,8 @@ func RemoteAgentRefusal(host string) string {
 // rule refuses (the agent is on another host, so the daemon must verify actors).
 func (m Model) remoteMessageRefusal(r RemoteAgent) string {
 	switch {
-	case r.NoAddress == AgentNoMessages && !r.Runs().Abilities().Has(program.Messages):
-		return r.Runs().Missing(program.Messages)
+	case r.NoAddress == AgentNoMessages && noMessagesRefusal(r.Runs()) != "":
+		return noMessagesRefusal(r.Runs())
 	case r.Address == "":
 		return AgentWithoutAddressRefusal
 	}

@@ -2,11 +2,9 @@ package view
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
-	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 	"github.com/stencil-hq/tern/sdk/go/tern/ui"
 )
@@ -32,8 +30,12 @@ func agentMessageLayer(m model.Model) tern.Element {
 		note = "Sent to every running agent on " + ref + " and its open children. Agents with an unread message are skipped."
 	}
 	// Codex cannot listen: what is queued for it waits for its turn, and after an interrupt for one the person starts.
-	if !f.Broadcast && slices.ContainsFunc(m.AgentMapping, func(e model.AgentEntry) bool { return e.Address == f.Address && e.Runs() == program.Codex }) {
-		note = "Delivered after the agent's current turn. After an interrupt it waits until you type into the agent's terminal."
+	if m.MessageReachesCodex() {
+		if f.Broadcast {
+			note += " A Codex agent gets it after its current turn; after an interrupt it waits until you type into its terminal."
+		} else {
+			note = codexDeliveryNote
+		}
 	}
 	var children []tern.Element
 	var foot tern.Element
@@ -79,6 +81,8 @@ func broadcastOutcomeLayer(m model.Model) tern.Element {
 	return ui.Nodes(popup(ui.Overlay{Common: ui.Common{Key: layerKey(model.CardAgentMessage)}, Head: ui.T("Message the agents"), Meta: refMeta(m.RefOf(f.IssueRef)), Icon: ui.IconSend, Modal: true, Size: ui.SizeMD}, skippedAndClose(m, children, true)))
 }
 
+const codexDeliveryNote = "Delivered after the agent's current turn. After an interrupt it waits until you type into the agent's terminal."
+
 // quickReplyLayer lists the three canned replies, each a button that sends it, with its number as the keycap, and what it sends beside it.
 func quickReplyLayer(m model.Model) tern.Element {
 	f := m.AgentMessage
@@ -87,6 +91,9 @@ func quickReplyLayer(m model.Model) tern.Element {
 		button := cardButton("reply-"+q.Key, model.ModeAgentQuickReply, q.Action, q.Name, false)
 		children = append(children, ui.Row{Common: ui.Common{Key: "row-" + q.Key}, Gap: ui.GapMD, Align: ui.AlignCenter, Children: ui.Nodes(
 			button, toneText("text-"+q.Key, ui.ToneMuted, q.Text))})
+	}
+	if m.MessageReachesCodex() {
+		children = append(children, toneText("note", ui.ToneMuted, codexDeliveryNote))
 	}
 	children = append(children, formFootExit(exitButton("cancel", model.ModeAgentQuickReply, model.AgentMessageCancel, "Cancel")))
 	return ui.Nodes(popup(ui.Overlay{Common: ui.Common{Key: layerKey(model.CardAgentMessage)}, Head: ui.T("Quick reply to " + f.Agent), Meta: refMeta(m.RefOf(f.IssueRef)), Icon: ui.IconSend, Modal: true, Size: ui.SizeMD}, children))

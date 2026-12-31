@@ -7,7 +7,7 @@ import (
 )
 
 // openThread is the thread the process pid or one it started holds the session file of, "" before its first message.
-func openThread(pid int) (thread, rollout string) {
+func openThread(pid int, held *openings) (thread, rollout string) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return "", ""
@@ -40,5 +40,5 @@ func openThread(pid int) (thread, rollout string) {
 			}
 		}
 		return paths
-	})
+	}, held)
 }

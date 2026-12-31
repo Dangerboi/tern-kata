@@ -29,7 +29,33 @@ func TestTheThreadIsTheOneWrittenLastOfTheNearestProcess(t *testing.T) {
 	nested := rolloutFile(t, dir, "rollout-2026-03-01.jsonl", "nested", now.Add(time.Minute))
 	files := map[int][]string{2: {left, older}, 3: {nested}}
 	children := map[int][]int{1: {2}, 2: {3}}
-	if thread, rollout := nearestThread(1, children, func(pid int) []string { return files[pid] }); thread != "resumed" || rollout != older {
+	if thread, rollout := nearestThread(1, children, func(pid int) []string { return files[pid] }, &openings{}); thread != "resumed" || rollout != older {
 		t.Errorf("thread %q in %q", thread, rollout)
+	}
+}
+
+// After /resume or /new nothing is written to the thread moved to yet, and the one left was written last.
+func TestAThreadOpenedSinceTheLastLookIsTheOneMovedTo(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	left := rolloutFile(t, dir, "rollout-2026-02-01.jsonl", "left", now.Add(-time.Minute))
+	moved := rolloutFile(t, dir, "rollout-2026-01-01.jsonl", "moved to", now.Add(-time.Hour))
+	held := &openings{}
+	files := []string{left}
+	look := func() string {
+		thread, _ := nearestThread(1, nil, func(int) []string { return files }, held)
+		return thread
+	}
+	look()
+	files = []string{left, moved}
+	if thread := look(); thread != "moved to" {
+		t.Errorf("thread %q", thread)
+	}
+	// The one left is written again, by a turn that goes on there.
+	if err := os.Chtimes(left, now.Add(time.Minute), now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if thread := look(); thread != "left" {
+		t.Errorf("thread %q after it was written", thread)
 	}
 }

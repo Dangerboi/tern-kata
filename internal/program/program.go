@@ -71,10 +71,17 @@ var abilities = map[Program]Abilities{
 func init() {
 	if runtime.GOOS != "windows" {
 		abilities[Codex] = Messages | Interrupt | Resume | ReportsProviderError | LeadsTeam
+		return
+	}
+	for _, a := range []Abilities{Messages, Interrupt, Resume, ReportsProviderError, LeadsTeam} {
+		reasons[Codex][a] = CodexOnWindows
 	}
 }
 
 func (p Program) Abilities() Abilities { return abilities[p] }
+
+// CodexOnWindows is why a Codex agent started on Windows has no abilities.
+const CodexOnWindows = "tern-kata cannot do that for a Codex agent on Windows, where it cannot find Codex's session."
 
 // Why an ability is off for a program tern-kata does not know.
 const (

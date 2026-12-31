@@ -71,6 +71,10 @@ func (codexAdapter) ownSession(command, _ []string) ([]string, bool) {
 	return withoutFlags(WithoutPromptWord(command), []string{"--last"}, nil), true
 }
 
+// unsent: Codex says nothing of a task it has not answered, and its session file exists only from the first message, which
+// the watcher may not have seen. So it is never known.
+func (codexAdapter) unsent(_, _ []string) bool { return false }
+
 // continueSession continues the thread an earlier run of this very start recorded, with the configured flags.
 func (codexAdapter) continueSession(command, _ []string) ([]string, bool) {
 	line := WithoutPromptWord(command)
@@ -96,6 +100,9 @@ func (codexAdapter) note(_ context.Context, e model.AgentEntry) string {
 	var notes []string
 	if state.Undeliverable > 0 {
 		notes = append(notes, fmt.Sprintf("%d message(s) could not be handed to Codex and were set aside", state.Undeliverable))
+	}
+	if state.Refused != "" && len(state.Outbox) > 0 {
+		notes = append(notes, fmt.Sprintf("%d message(s) wait: Codex refused one (%s)", len(state.Outbox), state.Refused))
 	}
 	if state.Thread == "" {
 		notes = append(notes, codexNoThread)

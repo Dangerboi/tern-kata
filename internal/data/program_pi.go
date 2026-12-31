@@ -77,6 +77,20 @@ func (piAdapter) ownSession(command, _ []string) ([]string, bool) {
 	return withoutFlags(WithoutPromptWord(command), []string{"-c", "--continue"}, nil), true
 }
 
+// unsent: the extension says when a turn starts, and pi writes a session file from the first answer on.
+func (piAdapter) unsent(command, _ []string) bool {
+	prompt := promptWord(command)
+	if turnReported(prompt) {
+		return false
+	}
+	session := piSessionFile(prompt)
+	if session == "" {
+		return true
+	}
+	_, err := os.Stat(session)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // continueSession continues the session the extension last named, which is another than the one chosen at the start when the
 // person opened one in pi. pi writes a session file only at its first answer: a named session without one is not there to
 // continue, and the one before it is not the person's any more.

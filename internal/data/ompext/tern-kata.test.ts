@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -1056,7 +1056,7 @@ describe("createFollower", () => {
     for (let i = 0; i < 7; i++) {
       h.children.at(-1)?.exit(1);
       await flush();
-      seen.push(h.timers.at(-1)?.ms ?? -1);
+      seen.push(h.timers.findLast((t) => !t.cleared)?.ms ?? -1);
       h.fire();
       await flush();
     }
@@ -1565,6 +1565,7 @@ describe("session path file", () => {
     const root = mkdtempSync(join(tmpdir(), "tern-kata-session-"));
     const dir = join(root, "agent-prompts");
     mkdirSync(dir);
+    writeFileSync(join(dir, "prompt-abc.md"), "");
     try {
       body(dir);
     } finally {
@@ -1584,7 +1585,7 @@ describe("session path file", () => {
       expect(readFileSync(`${prompt}.session`, "utf8").trim()).toBe("/s/two.jsonl");
       handlers.get("session_branch")?.({}, session("/s/three.jsonl"));
       expect(readFileSync(`${prompt}.session`, "utf8").trim()).toBe("/s/three.jsonl");
-      expect(readdirSync(dir).sort()).toEqual(["prompt-abc.md.session"]);
+      expect(readdirSync(dir).sort()).toEqual(["prompt-abc.md", "prompt-abc.md.session"]);
     });
   });
 
@@ -1612,12 +1613,22 @@ describe("session path file", () => {
     });
   });
 
+  test("a removed prompt file's session path is not written again", () => {
+    withFolder((dir) => {
+      const prompt = join(dir, "prompt-abc.md");
+      const handlers = wired([`@${prompt}`]);
+      rmSync(prompt);
+      handlers.get("session_start")?.({}, session("/s/one.jsonl"));
+      expect(readdirSync(dir)).toEqual([]);
+    });
+  });
+
   test("no prompt file on the command line, or a session without a file, writes nothing", () => {
     withFolder((dir) => {
       const prompt = join(dir, "prompt-abc.md");
       wired(["omp"]).get("session_start")?.({}, session("/s/one.jsonl"));
       wired([`@${prompt}`]).get("session_start")?.({}, session(undefined));
-      expect(readdirSync(dir)).toEqual([]);
+      expect(readdirSync(dir)).toEqual(["prompt-abc.md"]);
     });
   });
 

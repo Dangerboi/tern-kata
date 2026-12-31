@@ -1,6 +1,7 @@
 package data
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -40,15 +41,37 @@ type claudeAdapter struct {
 	g *Gateway
 }
 
+// claudeSession is the session the plugin last heard of, in a file of its own beside the state.
+type claudeSession struct {
+	Session    string `json:"session"`
+	Transcript string `json:"transcript"`
+}
+
+// claudeSessionSuffix follows the state file's path.
+const claudeSessionSuffix = ".session"
+
+// readClaudeSession is the session record beside the state file at state, zero while there is none.
+func readClaudeSession(state string) (claudeSession, error) {
+	var session claudeSession
+	if state == "" {
+		return session, nil
+	}
+	raw, err := os.ReadFile(state + claudeSessionSuffix)
+	if errors.Is(err, fs.ErrNotExist) {
+		return session, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &session)
+	}
+	return session, err
+}
+
 // claudeState is what the plugin writes (State in claudeplugin's register.ts).
 type claudeState struct {
 	// Question is every question and permission still open, for the card; Ask is what the Attention request says of the first.
 	Question string `json:"question"`
 	Ask      string `json:"ask"`
-	// Session and Transcript are the session the agent is in and its file.
-	Session    string `json:"session"`
-	Transcript string `json:"transcript"`
-	Error      struct {
+	Error    struct {
 		Status  int    `json:"status"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -133,11 +156,47 @@ func (claudeAdapter) ownSession(command, environ []string) ([]string, bool) {
 	return withoutFlags(WithoutPromptWord(command), []string{"-c", "--continue", "--fork-session"}, []string{"--session-id"}), true
 }
 
+// unsent: Claude Code writes a session's transcript at its first message, and the plugin says when a turn starts. Without
+// either, of the session chosen at the start or of the one the plugin last heard of, it never had the task.
+func (claudeAdapter) unsent(command, environ []string) bool {
+	state := getenv(environ, ClaudeStateEnv)
+	i := slices.Index(command, "--session-id")
+	if state == "" || i < 0 || i+1 >= len(command) || turnReported(promptWord(command)) {
+		return false
+	}
+	session, err := readClaudeSession(state)
+	if err != nil {
+		return false
+	}
+	if _, err := os.Stat(session.Transcript); session.Transcript != "" && !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	config := getenv(environ, "CLAUDE_CONFIG_DIR")
+	if config == "" {
+		home := cmp.Or(getenv(environ, "HOME"), getenv(environ, "USERPROFILE"))
+		if home == "" {
+			return false
+		}
+		config = filepath.Join(home, ".claude")
+	}
+	projects := filepath.Join(config, "projects")
+	folders, err := os.ReadDir(projects)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	for _, folder := range folders {
+		if _, err := os.Stat(filepath.Join(projects, folder.Name(), command[i+1]+".jsonl")); err == nil {
+			return false
+		}
+	}
+	return true
+}
+
 // continueSession resumes the session the plugin last recorded, which is another than the one chosen at the start after /clear
 // or /resume. Claude Code writes a session's transcript at its first message: before that there is none to resume.
 func (claudeAdapter) continueSession(command, environ []string) ([]string, bool) {
 	line := WithoutPromptWord(command)
-	state, _, err := readClaudeState(getenv(environ, ClaudeStateEnv))
+	state, err := readClaudeSession(getenv(environ, ClaudeStateEnv))
 	i := slices.Index(line, "--session-id")
 	if err != nil || i < 0 || i+1 >= len(line) || state.Session == "" {
 		return withoutFlags(line, nil, []string{"--session-id"}), false

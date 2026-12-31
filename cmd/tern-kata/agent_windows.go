@@ -10,6 +10,9 @@ import (
 )
 
 func execAgent(plan LaunchPlan, environ []string) error {
+	if _, err := exec.LookPath(plan.Operands[0]); err == nil {
+		plan.found()
+	}
 	return subcommandError{runChild(plan.Operands[0], plan.Operands[1:], launchEnv(plan, environ))}
 }
 

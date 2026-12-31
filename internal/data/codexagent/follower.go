@@ -110,10 +110,9 @@ type Follower struct {
 	reacted   int64
 	cursor    int64
 	states    map[string]Record
-	// head is the newest event kata held at the start, when it said (headKnown): the stream replays its whole history, and only
-	// an event above it is news written since.
+	// head is the newest event kata held when it was asked, once it said (headKnown): the stream replays its whole history, and
+	// only an event above it is news written since.
 	head      int64
-	headAsked bool
 	headKnown bool
 	// replayInbox is the inbox as read for the writes the stream replays, one read for all of them: the value of each open slot.
 	replayInbox map[string]string
@@ -150,6 +149,7 @@ func (f *Follower) Delivered() map[string]Record { return f.states }
 
 // Read reads the Issue's blockers and children and the open slots: at the start, after a reset and after the stream restarted.
 func (f *Follower) Read() {
+	f.replayInbox = nil
 	f.readHead()
 	f.readBlockers()
 	f.readInbox()
@@ -176,7 +176,7 @@ func (f *Follower) Line(line string) {
 		return
 	}
 	if after, ok := number(event["reset_after_id"]); reset && event["reset_required"] == true && ok {
-		f.cursor = after
+		f.reset(after)
 		f.readInbox()
 		f.readBlockers()
 		return
@@ -186,6 +186,14 @@ func (f *Follower) Line(line string) {
 	}
 	if reaction {
 		f.react(event)
+	}
+}
+
+// reset takes a stream reset: the log is another one than the ids were taken from, so all that came of them starts afresh.
+func (f *Follower) reset(after int64) {
+	f.cursor, f.head, f.headKnown, f.replayInbox, f.reacted = after, after, true, nil, 0
+	for ref, r := range f.states {
+		f.states[ref] = Record{Value: r.Value}
 	}
 }
 
@@ -218,6 +226,7 @@ func (f *Follower) slotEvent(event map[string]any) bool {
 	// A write from before this start is news only while the inbox still holds it, or every message the agent ever got would
 	// come again after a resume; the write is still what names its actor. Without a head no event is known to be new, so each
 	// is checked against its own read. A failed read delivers from the event.
+	f.readHead()
 	if !f.headKnown || id <= f.head && value != nil {
 		if held, ok := f.replayed(); ok {
 			current, listed := held[ref]
@@ -231,13 +240,12 @@ func (f *Follower) slotEvent(event map[string]any) bool {
 	return true
 }
 
-// readHead asks for the newest event kata holds, once: asking for events after an id no daemon has reached answers with a reset
+// readHead asks for the newest event kata holds until it has said: asking for events after an id no daemon has reached answers with a reset
 // to it, and no events.
 func (f *Follower) readHead() {
-	if f.headAsked {
+	if f.headKnown {
 		return
 	}
-	f.headAsked = true
 	stdout, ok := f.run("events", "--after", strconv.FormatInt(maxEventID, 10), "--all", "--json")
 	answer := object(stdout)
 	if !ok || answer["reset_required"] != true {
@@ -590,12 +598,13 @@ func (f *Follower) onCommented(e kataEvent) {
 			if f.config.ForwardComments {
 				f.deliver(Message{Text: commentText(e.ref, author, body, uid)})
 			}
-		case name == teammateOf(f.config.Coordinator):
+		case name == teammateOf(f.config.Coordinator) && author == trustedSender(f.config.Address):
 			f.deliver(Message{Text: commentText(e.ref, "your coordinator "+f.config.Coordinator, body, uid)})
 		}
 		return
 	}
-	if _, mine := f.children[e.ref]; !f.config.Coordinating || !mine || name != "" && name == teammateOf(f.config.Address) {
+	own := name != "" && name == teammateOf(f.config.Address) && author == trustedSender(f.config.Address)
+	if _, mine := f.children[e.ref]; !f.config.Coordinating || !mine || own {
 		return
 	}
 	if name != "" {
@@ -624,7 +633,13 @@ func commentText(ref, author, body, uid string) string {
 	return "New comment on " + ref + " from " + author + ": " + excerpt + " (c:" + uid + ")"
 }
 
+// commentID is what `kata comment --reply` takes; a slot's re goes into a command the agent may run, and its writer chose it.
+var commentID = regexp.MustCompile(`^[A-Za-z0-9:_-]+$`)
+
 func deliveryText(ref, address string, s slot, coordinator string) string {
+	if !commentID.MatchString(s.re) {
+		s.re = ""
+	}
 	var notes []string
 	switch {
 	case coordinator != "":

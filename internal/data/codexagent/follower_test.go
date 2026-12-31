@@ -35,6 +35,9 @@ func TestTheFollowerDecidesAsTheExtensionDoes(t *testing.T) {
 		// Head is the newest event kata holds at the start: 0 when the case names none, null when kata does not say.
 		Head       json.RawMessage
 		InboxFails bool
+		// HeadFails head reads fail first; with HeadHangs none ever answers, so each runs into its time limit.
+		HeadFails int
+		HeadHangs bool
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
@@ -42,9 +45,17 @@ func TestTheFollowerDecidesAsTheExtensionDoes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			delivered := []string{}
+			headFails := 0
 			f := NewFollower(c.Config, nil, time.Unix(0, 0), func(args ...string) (string, bool) {
 				switch args[0] {
 				case "events":
+					if c.HeadHangs {
+						return "", false
+					}
+					if headFails < c.HeadFails {
+						headFails++
+						return "", false
+					}
 					head := cmp.Or(string(c.Head), "0")
 					return `{"reset_required":true,"reset_after_id":` + head + `}`, head != "null"
 				case "inbox":

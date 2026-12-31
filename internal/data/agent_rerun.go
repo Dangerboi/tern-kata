@@ -10,9 +10,13 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
-// AgentRunSuffix names, after the prompt file, the file `tern-kata agent` writes at an agent's first run. A later run of the
-// same line finds it and does not send the task again. It holds what the Agent card says of the last run.
+// AgentRunSuffix names, after the prompt file, the file `tern-kata agent` writes once it has found the program to run. A later
+// run of the same line finds it. It holds what the Agent card says of the last run.
 const AgentRunSuffix = ".run"
+
+// AgentSentSuffix names, after the prompt file, the file a program's own hooks write once a turn has started: the program has
+// its task then.
+const AgentSentSuffix = ".sent"
 
 const (
 	// runOwnSession is the note of an agent whose command picks its session itself.
@@ -27,48 +31,49 @@ type rerunner interface {
 	// ownSession is, for a command that picks its session itself, the line a later run runs: without the prompt and without the
 	// flags that would continue whichever session is newest, which may be another agent's. own is false for every other command.
 	ownSession(command, environ []string) (line []string, own bool)
+	// unsent reports that the program is known never to have had the task, so that running command again sends it once.
+	unsent(command, environ []string) bool
 	// continueSession is the line that continues the session the agent was last in. found is false when that session cannot be
 	// told for certain: line then starts a fresh one. Neither line holds the prompt.
 	continueSession(command, environ []string) (line []string, found bool)
 }
 
 // RerunCommand is what `tern-kata agent` runs for command. The first run of a line runs it as it is; a later one continues the
-// session and never sends the prompt again. rerunnable says the line can be run again, so the wrapper reports its own line to
-// the terminal.
-func RerunCommand(command, environ []string) (line []string, rerunnable bool) {
+// session and does not send the prompt again, unless the program is known never to have had it. rerunnable says the line can be
+// run again, so the wrapper reports its own line to the terminal. found, never nil, is for the wrapper to call once it has found
+// the program.
+func RerunCommand(command, environ []string) (line []string, rerunnable bool, found func()) {
 	p := program.Of(command)
 	r, ok := (&Gateway{}).adapterFor(p).(rerunner)
 	prompt := promptWord(command)
 	if !ok || !p.Abilities().Has(program.Resume) || prompt == "" {
-		return command, false
+		return command, false, func() {}
 	}
 	line, own := r.ownSession(command, environ)
 	note := ""
 	if own {
 		note = runOwnSession
 	}
-	if firstRun(prompt) {
+	if _, err := os.Stat(prompt + AgentRunSuffix); errors.Is(err, fs.ErrNotExist) {
 		line = command
 	} else if !own {
-		var found bool
-		if line, found = r.continueSession(command, environ); !found {
-			note = runSessionLost
+		if r.unsent(command, environ) {
+			line = command
+		} else {
+			var continued bool
+			if line, continued = r.continueSession(command, environ); !continued {
+				note = runSessionLost
+			}
 		}
 	}
-	// A note that cannot be written costs the card one row.
-	_ = os.WriteFile(prompt+AgentRunSuffix, []byte(note), 0o600)
-	return line, true
+	// A note that cannot be written costs the card one row, and the next run sends the task as a first one does.
+	return line, true, func() { _ = os.WriteFile(prompt+AgentRunSuffix, []byte(note), 0o600) }
 }
 
-// firstRun marks the run of the prompt's line and reports whether none was marked before. A marker that cannot be made counts
-// as a first run: the prompt folder has just taken the prompt, and a first start must carry its task.
-func firstRun(prompt string) bool {
-	f, err := os.OpenFile(prompt+AgentRunSuffix, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return !errors.Is(err, fs.ErrExist)
-	}
-	_ = f.Close()
-	return true
+// turnReported says a hook of the program told that a turn started, or that this cannot be told.
+func turnReported(prompt string) bool {
+	_, err := os.Stat(prompt + AgentSentSuffix)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // runNote is what the last run of the prompt's line left for the Agent card.

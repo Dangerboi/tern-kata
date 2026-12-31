@@ -40,11 +40,37 @@ func threadOf(path string) string {
 	return meta.Payload.ID
 }
 
-// newestThread is the thread, and its session file, of the conversation written last among the session files at paths. Codex
-// keeps the one it left with /new or /resume open too, and the one a person is in is the one it writes, however old it is. Two
-// written at the same time go by the name, which begins with when the file was made.
-func newestThread(paths []string) (thread, rollout string) {
-	var written time.Time
+// openings is when each session file was first seen held. One that Codex opens while it runs is the conversation the person
+// just moved to, before anything is written to it.
+type openings struct {
+	since map[string]time.Time
+	// looked is set once a thread was found: what is held from then on was opened since.
+	looked bool
+}
+
+// used is when the conversation of the file at path, last written at written, was last turned to.
+func (o *openings) used(path string, written time.Time) time.Time {
+	first, seen := o.since[path]
+	if !seen {
+		if o.looked {
+			first = time.Now()
+		}
+		if o.since == nil {
+			o.since = map[string]time.Time{}
+		}
+		o.since[path] = first
+	}
+	if first.After(written) {
+		return first
+	}
+	return written
+}
+
+// newestThread is the thread, and its session file, of the conversation turned to last among the session files at paths: written
+// to, or opened. Codex keeps the one it left with /new or /resume open too, and the one a person is in is the one it writes,
+// however old it is. Two of the same time go by the name, which begins with when the file was made.
+func newestThread(paths []string, held *openings) (thread, rollout string) {
+	var last time.Time
 	for _, p := range paths {
 		if !isRollout(p) {
 			continue
@@ -53,12 +79,12 @@ func newestThread(paths []string) (thread, rollout string) {
 		if err != nil {
 			continue
 		}
-		at := info.ModTime()
-		if thread != "" && (at.Before(written) || at.Equal(written) && filepath.Base(p) < filepath.Base(rollout)) {
+		at := held.used(p, info.ModTime())
+		if thread != "" && (at.Before(last) || at.Equal(last) && filepath.Base(p) < filepath.Base(rollout)) {
 			continue
 		}
 		if id := threadOf(p); id != "" {
-			thread, rollout, written = id, p, at
+			thread, rollout, last = id, p, at
 		}
 	}
 	return thread, rollout
@@ -66,7 +92,7 @@ func newestThread(paths []string) (thread, rollout string) {
 
 // nearestThread walks the process tree from root a level at a time and takes the thread of the nearest processes that hold one:
 // those are the agent's Codex, and one its shell started sits deeper. open lists the files a process holds.
-func nearestThread[P comparable](root P, children map[P][]P, open func(P) []string) (thread, rollout string) {
+func nearestThread[P comparable](root P, children map[P][]P, open func(P) []string, held *openings) (thread, rollout string) {
 	for level := []P{root}; len(level) > 0; {
 		var paths []string
 		var next []P
@@ -74,7 +100,8 @@ func nearestThread[P comparable](root P, children map[P][]P, open func(P) []stri
 			paths = append(paths, open(id)...)
 			next = append(next, children[id]...)
 		}
-		if thread, rollout := newestThread(paths); thread != "" {
+		if thread, rollout := newestThread(paths, held); thread != "" {
+			held.looked = true
 			return thread, rollout
 		}
 		level = next

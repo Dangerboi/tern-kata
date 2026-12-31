@@ -50,11 +50,18 @@ func TestARestartOfPiContinuesTheSessionThePersonIsInOrStartsWithoutTheTask(t *t
 	command := []string{"pi", "--session-id", "abc", "-e", "ext.ts", "@" + prompt}
 	run := func(want ...string) {
 		t.Helper()
-		if got, _ := RerunCommand(command, nil); !slices.Equal(got, want) {
+		got, _, found := RerunCommand(command, nil)
+		found()
+		if !slices.Equal(got, want) {
 			t.Errorf("ran %q, want %q", got, want)
 		}
 	}
 	run(command...)
+	// No turn started and no session file: pi never had the task.
+	run(command...)
+	if err := os.WriteFile(prompt+AgentSentSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	run("pi", "-e", "ext.ts")
 	// /new names a session pi writes only at its first answer: neither the task nor the one left goes on.
 	if err := os.WriteFile(prompt+AgentSessionSuffix, []byte(session+"\n"), 0o600); err != nil {

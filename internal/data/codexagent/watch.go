@@ -16,6 +16,8 @@ import (
 type Agent struct {
 	// Program is the codex the agent runs, which also queues for it.
 	Program string
+	// Args are the arguments of the line Codex was started with.
+	Args []string
 	// Env is the agent's environment: its Codex home and its kata route.
 	Env []string
 	// PID is the agent's process, under which its session file is looked for.
@@ -28,6 +30,9 @@ type Agent struct {
 	SaveThread func(thread string) bool
 }
 
+// retryUnit is doubled for each refused try in a row before the next one.
+var retryUnit = time.Second
+
 const (
 	lookEvery    = time.Second
 	commandLimit = 30 * time.Second
@@ -39,6 +44,7 @@ const (
 // the agent's.
 func Watch(ctx context.Context, agent Agent) {
 	state := LoadState(agent.PromptFile)
+	state.continues(agent.Args)
 	var follower *Follower
 	var lines chan string
 	if agent.Listens {
@@ -65,10 +71,15 @@ func Watch(ctx context.Context, agent Agent) {
 		}
 		state.save(agent.PromptFile)
 	}
+	save()
 	saved := ""
+	held := &openings{}
+	// refusals counts the tries in a row Codex refused a message at, and the next one waits for retryAt.
+	refusals := 0
+	var retryAt time.Time
 	// look finds the thread, which the agent has only after its first message and changes with /new, and hands on what waits.
 	look := func() {
-		if thread, rollout := openThread(agent.PID); thread != "" && thread != state.Thread {
+		if thread, rollout := openThread(agent.PID, held); thread != "" && thread != state.Thread {
 			state.Thread, state.Rollout = thread, rollout
 			save()
 		}
@@ -79,16 +90,35 @@ func Watch(ctx context.Context, agent Agent) {
 		if state.Thread != saved && agent.SaveThread(state.Thread) {
 			saved = state.Thread
 		}
-		for len(state.Outbox) > 0 {
+		if len(state.Outbox) == 0 || time.Now().Before(retryAt) {
+			save()
+			return
+		}
+		refused := ""
+		// No new command starts once Codex has ended; the one that runs is waited for.
+		for i := 0; i < len(state.Outbox) && ctx.Err() == nil; {
 			// Success means Codex stored the message; the slot itself stays until the agent, having read it, clears it.
-			err := agent.queue(ctx, state.Thread, state.Outbox[0].Text)
+			err := agent.queue(ctx, state.Thread, state.Outbox[i].Text)
 			if errors.Is(err, errUndeliverable) {
 				state.Undeliverable++
 			} else if err != nil {
-				break
+				refused = reason(err)
+				// Order holds while the fault may be Codex's own. After that the message may be what it refuses, and those
+				// behind it go past.
+				if refusals < passAfter {
+					break
+				}
+				i++
+				continue
 			}
-			state.Outbox = state.Outbox[1:]
+			state.Outbox = slices.Delete(state.Outbox, i, i+1)
 			save()
+		}
+		if state.Refused = refused; refused == "" {
+			refusals = 0
+		} else {
+			refusals++
+			retryAt = time.Now().Add(min(retryUnit<<min(refusals, 5), maxBackoff))
 		}
 		save()
 	}
@@ -114,6 +144,24 @@ func Watch(ctx context.Context, agent Agent) {
 			look()
 		}
 	}
+}
+
+// passAfter is how many refused tries in a row hold the messages behind a refused one.
+const passAfter = 3
+
+// reason is what a failed command said of itself, cut to fit the Agent card.
+func reason(err error) string {
+	text := err.Error()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if said, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n"); said != "" {
+			text = said
+		}
+	}
+	if runes := []rune(text); len(runes) > 120 {
+		text = string(runes[:120]) + "…"
+	}
+	return text
 }
 
 // errUndeliverable is a message no command line can carry, so no retry will hand it over.
