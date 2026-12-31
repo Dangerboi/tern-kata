@@ -4,8 +4,8 @@
 -- status_changed` prints a line for every running pane as it subscribes, then one at each change. It says working, waiting and
 -- idle only, and it keeps a pane's last word when the program there is gone, printing nothing for the next one until that word
 -- changes. An agent that is a block's own program exited when its pane says so (`info.exited`, "exited"). One typed into a shell
--- has no exit of its own: what the shell ran tells that it ended ("ended"), which is only a guess, shown as exited and acted on
--- nowhere. Tern's `cx.agents:list()` has the agent blocks (a block started with a command) but no program typed into a shell;
+-- has no exit of its own: what the shell ran tells that it ended ("ended"), which is only a guess, shown as exited; nothing is
+-- cleared, closed or refused for it. Tern's `cx.agents:list()` has the agent blocks (a block started with a command) but no program typed into a shell;
 -- this adds those. internal/data/agent_states.go does the same for the host half, with no window. Plain data, no Tern call, so
 -- `luau test/programstates_test.luau` tests it.
 
@@ -30,8 +30,9 @@ M.SILENT_MS = 10000
 
 -- `states` is the daemon's last word of each pane, "" for one whose program has not reported yet: the daemon calls such a pane
 -- idle too. `reported` says which panes have reported, and outlives a subscription. `typed` is the agent line each shell pane
--- last ran: it runs, is set aside (suspended, or in the background) or has ended. `busy` are the panes whose shell runs a line.
-type Typed = { line: string, phase: "running" | "aside" | "ended" }
+-- last ran: it runs, is set aside (suspended, or in the background), has ended, or either of the last two ("unsure"). `heard` is
+-- what the daemon said of the pane since, about another program there. `busy` are the panes whose shell runs a line.
+type Typed = { line: string, phase: "running" | "aside" | "ended" | "unsure", heard: string? }
 export type Watch = {
     states: { [number]: string }, reported: { [number]: boolean }, typed: { [number]: Typed }, busy: { [number]: boolean },
 }
@@ -65,8 +66,11 @@ local function runs(watch: Watch, pane: number, line: string)
     local kept = typed[pane]
     if M.covers(line) then
         typed[pane] = {line = line, phase = "running"}
-    elseif kept and kept.phase == "aside" and (line:match("^%s*fg%f[%W]") or line:match("^%s*%%")) then
+    elseif kept and (kept.phase == "aside" or kept.phase == "unsure")
+        and ((";" .. line .. " "):match("[;&|]%s*fg[%s;&|]") or line:match("^%s*%%")) then
         kept.phase = "running"
+        -- The daemon says nothing while the agent is in the state it last said of the pane, so that one counts from here.
+        if kept.heard then watch.states[pane], kept.heard = kept.heard, nil end
     end
 end
 
@@ -76,11 +80,13 @@ local function rests(watch: Watch, pane: number, program: string?, line: string,
     if M.covers(line) then typed[pane] = {line = line, phase = "running"} end
     local kept = typed[pane]
     if kept == nil or kept.phase ~= "running" then return false end
-    -- Suspended, or started in the background (`&`). fish ends a suspended line with status 0.
-    local aside = STOPPED[status] or line:match("[^&]&[!|]?%s*$") ~= nil
-        or (status == 0 and (program or ""):match("fish$") ~= nil)
-    kept.phase = if aside then "aside" else "ended"
-    return not aside
+    if STOPPED[status] or line:match("[^&]&[!|]?%s*$") then
+        kept.phase = "aside"
+    else
+        -- fish ends a suspended line with status 0 too.
+        kept.phase = if status == 0 and (program or ""):match("fish$") then "unsure" else "ended"
+    end
+    return kept.phase == "ended"
 end
 
 -- What a pane (`info`, a PaneInfo of Tern) says of its agent. It also takes in what the window's command events did not say,
@@ -146,7 +152,11 @@ function M.apply(watch: Watch, event: any): (number?, string?, string?)
         -- While an unrelated line runs, a word is not about the agent set aside or ended there. Only an agent's line brings one
         -- back (`runs`): run again through a script or an alias it stays shown as ended.
         local kept = (watch.typed :: { [number]: Typed? })[pane]
-        if old == state or (kept ~= nil and kept.phase ~= "running" and watch.busy[pane]) then return nil, nil, nil end
+        if kept ~= nil and kept.phase ~= "running" and watch.busy[pane] then
+            kept.heard = state
+            return nil, nil, nil
+        end
+        if old == state then return nil, nil, nil end
         states[pane] = state
         return pane, old, state
     elseif event.event == "pane_exited" then

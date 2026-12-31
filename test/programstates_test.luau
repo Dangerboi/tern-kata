@@ -114,7 +114,7 @@ local function shell(program: string?)
 end
 
 test("a typed agent that was suspended keeps its state, and fg brings it back to be ended", function()
-    for _, fg in {"fg", "%", "%1", "fg 1", "fg %1", "fg %+", "fg %-", "fg %claude", "fg; true"} do
+    for _, fg in {"fg", "%", "%1", "fg 1", "fg %1", "fg %+", "fg %-", "fg %claude", "fg; true", "clear && fg", "cd x; fg"} do
         local watch, run, done, look = shell()
         run(claude)
         status(watch, 4, "working")
@@ -130,6 +130,33 @@ test("a typed agent that was suspended keeps its state, and fg brings it back to
         run(fg)
         same(done(0), true)
         same(look(), "4:ended")
+    end
+end)
+
+test("the agent fg brings back is in the state the daemon last said, which it does not repeat", function()
+    local watch, run, done = shell("/bin/bash")
+    run(line("claude"))
+    status(watch, 4, "working")
+    done(148)
+    run("claude")
+    status(watch, 4, "waiting_input")
+    same(watch.states[4], "working")
+    done(0)
+    run("git log fg-branch")
+    same(watch.states[4], "working")
+    done(0)
+    run("fg")
+    same(watch.states[4], "waiting_input")
+end)
+
+test("fish does not tell a quit from a suspend, so its agent is not said to be set aside", function()
+    for program, aside in {["/usr/bin/fish"] = false, ["/bin/bash"] = true} do
+        local watch = programstates.watch()
+        programstates.started(watch, 4, line("claude"))
+        programstates.finished(watch, 4, program, line("claude"), if aside then 148 else 0)
+        local pane = programstates.pane(watch, {pane = 4, program = program})
+        same(pane.aside, aside)
+        same(pane.ended, false)
     end
 end)
 
@@ -178,15 +205,15 @@ test("an ended agent comes back only when an agent's line starts, whatever the d
 end)
 
 test("an agent set aside keeps its state while another line runs, and says it is set aside", function()
-    local watch, run, done = shell("/usr/bin/fish")
+    local watch, run, done = shell("/bin/bash")
     local function said(): string
-        local info = {pane = 4, program = "/usr/bin/fish"}
+        local info = {pane = 4, program = "/bin/bash"}
         local agent = programstates.agents(watch, {}, {programstates.pane(watch, info)})[1]
         return `{agent.state} {agent.aside}`
     end
     run(claude)
     status(watch, 4, "idle", "done")
-    done(0)
+    done(148)
     same(said(), "idle true")
     run("claude")
     status(watch, 4, "working")
