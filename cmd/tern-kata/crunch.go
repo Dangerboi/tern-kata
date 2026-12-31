@@ -197,6 +197,18 @@ func runCrunch(plan LaunchPlan, workspace string, status crunchStatusRead, send 
 	return startCrunch(plan, project, found, workspace, send, out)
 }
 
+// crunchFinishedWork says what a run just started does with the work its agents finish.
+func crunchFinishedWork(run model.CrunchRun) string {
+	switch {
+	case !run.Flags.PR:
+		return "It pushes nothing and opens no pull request: finished work stays on its branch, and Issues that wait for it do not start until it is merged.\n" +
+			"Where this repository's rules do not count a local commit as done, the work is handed to you with its branch, and the run closes only Issues that need no new work.\n"
+	case !run.Flags.Merge || !run.MayMerge:
+		return "It pushes each finished branch and opens its pull request, which you merge: Issues that wait for it do not start until then.\n"
+	}
+	return "It pushes each finished branch, opens its pull request and merges it once its checks pass. A pull request that needs you is left open.\n"
+}
+
 func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace string, send func(model.Cmd) model.Msg, out io.Writer) error {
 	verb := "start"
 	if resume {
@@ -231,8 +243,7 @@ func startCrunch(plan LaunchPlan, project model.Project, resume bool, workspace 
 		}
 	}
 	b.WriteString(".\n")
-	b.WriteString("It pushes nothing and opens no pull request: finished work stays on its branch, and Issues that wait for it do not start until it is merged.\n")
-	b.WriteString("Where this repository's rules do not count a local commit as done, the work is handed to you with its branch, and the run closes only Issues that need no new work.\n")
+	b.WriteString(crunchFinishedWork(started.Run))
 	b.WriteString("Follow it with `tern-kata crunch status`; `tern-kata crunch pause` or `tern-kata crunch stop` holds or ends it.\n")
 	if started.Note != "" {
 		fmt.Fprintf(&b, "Note: %s\n", model.NoteSentence(started.Note))

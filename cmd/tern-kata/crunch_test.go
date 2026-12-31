@@ -186,6 +186,23 @@ func TestCrunchStartsARunInATabAndSaysWhatHappensToFinishedWork(t *testing.T) {
 	}
 }
 
+func TestCrunchSaysWhatARunWithPullRequestsDoesWithFinishedWork(t *testing.T) {
+	for _, c := range []struct {
+		flags    model.CrunchFlags
+		mayMerge bool
+		want     string
+	}{
+		{model.CrunchFlags{PR: true}, false, "which you merge"},
+		{model.CrunchFlags{PR: true, Merge: true}, false, "which you merge"},
+		{model.CrunchFlags{PR: true, Merge: true}, true, "merges it once its checks pass"},
+	} {
+		got := crunchFinishedWork(model.CrunchRun{Flags: c.flags, MayMerge: c.mayMerge})
+		if !strings.Contains(got, c.want) || strings.Contains(got, "pushes nothing") {
+			t.Errorf("%+v, may merge %v: %q", c.flags, c.mayMerge, got)
+		}
+	}
+}
+
 func TestCrunchResumesAPausedRunWithItsOwnFlags(t *testing.T) {
 	f := newCrunchFake()
 	f.runs[3] = crunchRun(model.CrunchPaused)
