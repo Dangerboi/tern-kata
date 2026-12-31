@@ -190,30 +190,37 @@ func crunchGitWrite(ctx context.Context, dir string, timeout time.Duration, args
 	return fmt.Errorf("git %s in %s: %w:\n%s", args[0], dir, err, string(said))
 }
 
-// startCrunchBranch moves an Issue branch that has no work of its own to the base as last fetched, so that the work starts from
-// what the pull request will go into. A branch with commits of its own stays where it is. from is the lead's checkout, which was
-// fetched into and whose objects a worktree made before that fetch may lack.
-func startCrunchBranch(ctx context.Context, dir, from string, run model.CrunchRun) error {
+// startCrunchBranch sets an Issue branch this start has just made, in the worktree dir, to the base as last fetched, so that the
+// work starts from what the pull request will go into: never from commits of the person's checkout that are not there. It was made
+// at the branch upstream of the checkout and must still stand there, unchanged, or nothing is done. from is the lead's checkout,
+// which was fetched into and whose objects a worktree made before that fetch may lack. made is where the branch stood before.
+func startCrunchBranch(ctx context.Context, dir, from, branch, upstream string, run model.CrunchRun) (made string, err error) {
 	ref := "refs/remotes/" + run.BaseRemote + "/" + run.BaseBranch
 	base, err := crunchResolve(ctx, from, ref)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if base == "" {
-		return fmt.Errorf("%s has no %s to start the branch from", from, ref)
+		return "", fmt.Errorf("%s has no %s to start the branch from", from, ref)
+	}
+	if made, err = crunchResolve(ctx, dir, "refs/heads/"+upstream); err != nil {
+		return "", err
+	}
+	untouched, err := crunchUntouched(ctx, dir, branch, made)
+	if err != nil {
+		return "", err
+	}
+	if !untouched {
+		return "", fmt.Errorf("the new worktree %s is not as it was made from %s, so its branch is not moved", dir, upstream)
 	}
 	if have, err := crunchResolve(ctx, dir, base); err != nil {
-		return err
+		return "", err
 	} else if have == "" {
 		if err := crunchGitWrite(ctx, dir, crunchFetchTimeout, "fetch", "--no-tags", "--", from, ref); err != nil {
-			return err
+			return "", err
 		}
 	}
-	behind, err := crunchReaches(ctx, dir, "HEAD", base)
-	if err != nil || !behind {
-		return err
-	}
-	return crunchGitWrite(ctx, dir, crunchFetchTimeout, "merge", "--ff-only", base)
+	return made, crunchGitWrite(ctx, dir, crunchFetchTimeout, "reset", "--quiet", "--hard", base)
 }
 
 // finishForPR takes the finished commit of a run with --pr: confirmed under --verify, then saved. Nothing is pushed; the lead

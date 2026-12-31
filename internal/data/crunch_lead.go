@@ -1260,6 +1260,8 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 
 	claimed, begun, verifySet := false, false, false
 	var made readyWorktree
+	// movedFrom is where a branch made by this start stood before it was set to the base.
+	var movedFrom string
 	// fail takes back what was done, the record before the worktree: while the record names it, the worktree stays.
 	fail := func(cause error) (string, error) {
 		// A cancelled command still takes back what it did.
@@ -1303,6 +1305,14 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 			c.run = undo.run
 		}
 		if made.undo != nil {
+			// Put back, so that the undo sees a branch with nothing of its own and drops it.
+			if movedFrom != "" {
+				if changed, err := crunchGit(ctx, made.Path, "status", "--porcelain=v1", "--untracked-files=no"); err == nil && changed == "" {
+					if err := crunchGitWrite(ctx, made.Path, crunchFetchTimeout, "reset", "--quiet", "--hard", movedFrom); err != nil {
+						cause = errors.Join(cause, err)
+					}
+				}
+			}
 			cause = made.undo(cause)
 		}
 		return "", cause
@@ -1352,10 +1362,13 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 
 	startCommit := before.StartCommit
 	if startCommit == "" {
-		if run.Flags.PR {
-			if err := startCrunchBranch(c.ctx, made.Path, checkout, run); err != nil {
-				return fail(fmt.Errorf("the branch of %s could not be moved to %s/%s: %w", before.Ref, run.BaseRemote, run.BaseBranch, err))
+		// A branch that was there before may hold work, and stays where it is.
+		if run.Flags.PR && made.BranchMade {
+			at, err := startCrunchBranch(c.ctx, made.Path, checkout, made.Branch, made.Upstream, run)
+			if err != nil {
+				return fail(fmt.Errorf("the branch of %s could not be set to %s/%s: %w", before.Ref, run.BaseRemote, run.BaseBranch, err))
 			}
+			movedFrom = at
 		}
 		if startCommit, err = crunchResolve(c.ctx, made.Path, "refs/heads/"+made.Branch); err != nil {
 			return fail(err)

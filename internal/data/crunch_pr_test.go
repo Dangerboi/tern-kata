@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	g "go.kenn.io/kata/pkg/client/generated"
+
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
@@ -231,19 +233,27 @@ func TestCrunchWithoutItsFlagsPushesNothingAndNeverRunsGH(t *testing.T) {
 	}
 }
 
+// otherMerges puts a commit on origin's base from elsewhere and fetches it into the checkout.
+func (f prFixture) otherMerges() string {
+	f.t.Helper()
+	other := f.t.TempDir()
+	git(f.t, other, "clone", "-q", f.origin, ".")
+	git(f.t, other, "commit", "-q", "--allow-empty", "-m", "merged elsewhere")
+	git(f.t, other, "push", "-q", "origin", "HEAD:"+f.base)
+	f.must(f.gateway.fetchCrunchBase(f.ctx, f.repo, "origin", f.base))
+	return gitOutput(f.t, other, "rev-parse", "HEAD")
+}
+
 func TestCrunchStartsANewBranchFromTheFetchedBase(t *testing.T) {
 	f := newPRFixture(t, model.CrunchFlags{})
-	before := gitOutput(t, f.repo, "rev-parse", "HEAD")
 	// A copy of the repository as an ovnfs checkout made before the fetch is: it lacks what arrives next.
 	stale := t.TempDir()
 	git(t, stale, "clone", "-q", f.repo, ".")
-
-	other := t.TempDir()
-	git(t, other, "clone", "-q", f.origin, ".")
-	git(t, other, "commit", "-q", "--allow-empty", "-m", "merged elsewhere")
-	git(t, other, "push", "-q", "origin", "HEAD:"+f.base)
-	merged := gitOutput(t, other, "rev-parse", "HEAD")
-	f.must(f.gateway.fetchCrunchBase(f.ctx, f.repo, "origin", f.base))
+	git(t, stale, "checkout", "-q", "-b", "new")
+	merged := f.otherMerges()
+	// Commits the person has not pushed are not part of an Issue's work.
+	git(t, f.repo, "commit", "-q", "--allow-empty", "-m", "unpushed")
+	before := gitOutput(t, f.repo, "rev-parse", "HEAD")
 
 	uid, _, entry := f.started("one", "")
 	if got := gitOutput(t, entry.Worktree, "rev-parse", "HEAD"); got != merged || f.entry(uid).StartCommit != merged {
@@ -253,18 +263,48 @@ func TestCrunchStartsANewBranchFromTheFetchedBase(t *testing.T) {
 		t.Fatalf("the person's checkout moved to %s", got)
 	}
 
-	run := f.record()
-	f.must(startCrunchBranch(f.ctx, stale, f.repo, run))
-	if got := gitOutput(t, stale, "rev-parse", "HEAD"); got != merged {
-		t.Fatalf("a copy without the base is at %s", got)
+	made, err := startCrunchBranch(f.ctx, stale, f.repo, "new", f.base, f.record())
+	f.must(err)
+	if got := gitOutput(t, stale, "rev-parse", "HEAD"); got != merged || made == merged {
+		t.Fatalf("a copy without the base is at %s, was made at %s", got, made)
 	}
-	// A branch with work of its own stays.
-	git(t, stale, "reset", "-q", "--hard", before)
-	git(t, stale, "commit", "-q", "--allow-empty", "-m", "own work")
-	own := gitOutput(t, stale, "rev-parse", "HEAD")
-	f.must(startCrunchBranch(f.ctx, stale, f.repo, run))
-	if got := gitOutput(t, stale, "rev-parse", "HEAD"); got != own {
-		t.Fatalf("a branch with its own commit moved to %s", got)
+}
+
+func TestCrunchMovesNoBranchThatIsNotAsItWasMade(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{})
+	dir := t.TempDir()
+	git(t, dir, "clone", "-q", f.repo, ".")
+	git(t, dir, "checkout", "-q", "-b", "new")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "own work")
+	own := gitOutput(t, dir, "rev-parse", "HEAD")
+	f.otherMerges()
+	if _, err := startCrunchBranch(f.ctx, dir, f.repo, "new", f.base, f.record()); err == nil {
+		t.Fatal("a branch with its own commit was moved")
+	}
+	git(t, dir, "reset", "-q", "--hard", "HEAD~1")
+	f.must(os.WriteFile(filepath.Join(dir, "left.txt"), []byte("x"), 0o600))
+	if _, err := startCrunchBranch(f.ctx, dir, f.repo, "new", f.base, f.record()); err == nil {
+		t.Fatal("a worktree with a change was moved")
+	}
+	if got := gitOutput(t, dir, "rev-parse", "HEAD"); got == own || got != gitOutput(t, f.repo, "rev-parse", "HEAD") {
+		t.Fatalf("moved to %s", got)
+	}
+}
+
+func TestCrunchLeavesAnExistingIssueBranchWhereItIs(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{})
+	uid, ref := f.prepared("one", "one.txt")
+	git(t, f.repo, "checkout", "-q", "-b", "kept")
+	git(t, f.repo, "commit", "-q", "--allow-empty", "-m", "earlier work")
+	kept := gitOutput(t, f.repo, "rev-parse", "HEAD")
+	git(t, f.repo, "checkout", "-q", f.base)
+	f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{model.WorkBranchKey: "kept"}))
+	f.otherMerges()
+
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref})
+	entry := f.entry(uid)
+	if got := gitOutput(t, entry.Worktree, "rev-parse", "HEAD"); got != kept || entry.StartCommit != kept {
+		t.Fatalf("an existing branch moved to %s, want %s", got, kept)
 	}
 }
 
@@ -412,4 +452,52 @@ func (f prFixture) record() model.CrunchRun {
 	runs, err := ReadCrunchRuns(f.file)
 	f.must(err)
 	return runs[0]
+}
+
+func TestCrunchStartAgainOnAWaitingIssueOnlyPrintsItsBrief(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{Merge: true})
+	uid, ref, sha, entry := f.finished("one")
+	f.ok(prCall(ref))
+	f.otherMerges()
+	started := f.record().Started
+	start := model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref}
+	f.refused(start, "waits for its pull request")
+
+	start.Again = true
+	brief := f.ok(start)
+	got := f.entry(uid)
+	if !strings.Contains(brief, entry.Branch) || got.Stage != model.CrunchMerging || got.PR == nil || f.record().Started != started {
+		t.Fatalf("%+v, %d started\n%s", got, f.record().Started, brief)
+	}
+	if head := gitOutput(t, got.Worktree, "rev-parse", "HEAD"); head != sha {
+		t.Fatalf("the branch moved to %s", head)
+	}
+}
+
+func TestCrunchMarksAMergedIssueWithTheCommitGitHubPutInTheBase(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Squashed", 1)
+	pr := h.open(uid)
+	pr.MergeCommit = strings.Repeat("d", 40)
+	h.look()
+	mark := h.state(uid).Mark
+	if h.stage(uid) != model.CrunchClosed || mark == nil || mark.Commit != pr.MergeCommit || !mark.Closed {
+		t.Fatalf("%s, mark %+v", h.stage(uid), mark)
+	}
+}
+
+func TestCrunchParkingPutsVerifyRequiredBack(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{Verify: true})
+	uid, ref, entry := f.started("one", "")
+	if required := f.state(uid).VerifyRequired; required == nil || !*required {
+		t.Fatalf("verify.required %v", required)
+	}
+	sha := f.work(entry, "one.txt")
+	claim := f.comment(uid, "tester", "worker-1", "Done in "+sha+": the change is made and its tests pass.", "", "")
+	f.comment(uid, "tester", "lead-1", "Checked the work and ran its tests myself; both are fine.", g.Confirm, claim)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
+	f.ok(prCall(ref))
+	if got, required := f.entry(uid).Stage, f.state(uid).VerifyRequired; got != model.CrunchParked || required != nil {
+		t.Fatalf("%s, verify.required %v", got, required)
+	}
 }

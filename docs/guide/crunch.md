@@ -134,7 +134,7 @@ For each Issue:
 
 Issues that depend on a parked Issue wait until the pull request is merged. The run closes every Issue itself, so `--closes` has no effect. With `--verify`, the confirmation is checked before anything is pushed.
 
-The run fetches the default branch when it starts and after it sees a merge, and starts each new Issue branch from what it fetched. Your checked-out branch and your files are not changed.
+The run fetches the default branch when it starts and after it sees a merge, and starts each new Issue branch from what it fetched, so commits you have not pushed are not part of it. A branch that exists already stays where it is. Your checked-out branch and your files are not changed.
 
 ## Merge them with `--merge`
 

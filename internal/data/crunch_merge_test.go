@@ -23,6 +23,7 @@ type fakeGHPR struct {
 	Checks                         []string // conclusions, one check each, named test0, test1…
 	Files, Previous                []string
 	Short                          bool // GitHub lists fewer files than it counts
+	MergeCommit                    string
 }
 
 // fakeGH answers the reads and writes the merge makes. A merge moves origin's main, as GitHub would.
@@ -55,8 +56,12 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 		for i, c := range pr.Checks {
 			rollup = append(rollup, map[string]any{"name": "test" + strconv.Itoa(i), "status": "COMPLETED", "conclusion": c})
 		}
-		return out(map[string]any{"number": n, "state": pr.State, "headRefOid": pr.Head, "baseRefName": "main",
-			"mergeable": pr.Mergeable, "reviewDecision": pr.Review, "statusCheckRollup": rollup})
+		view := map[string]any{"number": n, "state": pr.State, "headRefOid": pr.Head, "baseRefName": "main",
+			"mergeable": pr.Mergeable, "reviewDecision": pr.Review, "statusCheckRollup": rollup}
+		if pr.MergeCommit != "" {
+			view["mergeCommit"] = map[string]string{"oid": pr.MergeCommit}
+		}
+		return out(view)
 	case "pr merge":
 		n, _ := strconv.Atoi(args[2])
 		pr := f.prs[n]
