@@ -42,7 +42,7 @@ tern-kata crunch --label bug --priority P2 --limit 5 --parallel 2
 | `--pr` | Pull requests | Push each finished branch and open a pull request ([below](#open-pull-requests-with---pr)). |
 | `--merge` | Merge | As `--pr`, and merge the pull requests. |
 | `--tab`, `--split`, `--background` | Tab, Split, Background | Where the lead opens. From a shell a new tab is the default, and `--split` needs `TERN_PANE`. |
-| `--dry-run` | Preview | Show what a run would do, and which Issues carry a label that means something is still to settle (`needs-triage`, `needs-exploration`, `needs-review`). It reads kata only, so it cannot tell what the lead will find out while preparing. |
+| `--dry-run` | Preview | Show what a run would do, and which Issues carry a label that means something is still to settle (`needs-triage`, `needs-exploration`, `needs-review`). It reads kata, and with `--pr` or `--merge` GitHub, which tells whether you may merge, so it cannot tell what the lead will find out while preparing. |
 
 Without `--limit` and `--parallel`, a run in a Project with many ready Issues can use a lot of your model quota. Look at the preview first.
 

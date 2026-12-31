@@ -69,7 +69,9 @@ type CrunchPreviewed struct {
 	ProjectID int64
 	Flags     CrunchFlags
 	Plan      CrunchPlan
-	Err       error
+	// Merging says, for a preview with --merge, whether the person may merge.
+	Merging string
+	Err     error
 }
 
 func (CrunchPreviewed) msg() {}

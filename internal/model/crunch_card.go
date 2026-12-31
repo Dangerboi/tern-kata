@@ -114,6 +114,8 @@ type CrunchCardState struct {
 	Previewing bool
 	Preview    *CrunchPlan
 	PreviewOf  CrunchValues
+	// PreviewMerging is the preview's line on whether the person may merge, "" without --merge.
+	PreviewMerging string
 	// Cursor is the row of CrunchRows the list is scrolled to, counting the rows that are not headings.
 	Cursor int
 	// AskStop is set while the card asks whether to stop a run that has Issues being worked.
@@ -478,7 +480,7 @@ func crunchPreviewed(m Model, msg CrunchPreviewed) Model {
 		m.Crunch.BadField, m.Crunch.Err = "", cardFailure("preview", "the Crunch run", msg.Err)
 		return m
 	}
-	m.Crunch.Preview = &msg.Plan
+	m.Crunch.Preview, m.Crunch.PreviewMerging = &msg.Plan, msg.Merging
 	return m
 }
 

@@ -487,6 +487,17 @@ func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) mo
 	if site, err := g.issueCheckout(cmd.Workspace, run.Project); err == nil {
 		run.Checkout = site.dir
 	}
+	// A start with --pr is refused without GitHub, so its preview is too.
+	if cmd.Flags.PR {
+		pulls, err := g.readCrunchPulls(ctx, run.Checkout, cmd.Flags.Merge)
+		if err != nil {
+			out.Err = err
+			return out
+		}
+		if cmd.Flags.Merge {
+			out.Merging = cmp.Or(pulls.mergeNote, fmt.Sprintf("You may merge in %s.", pulls.repo.Name))
+		}
+	}
 	issues, err := g.crunchIssues(ctx, run)
 	if err != nil {
 		out.Err = err

@@ -279,6 +279,9 @@ func previewCrunch(flags model.CrunchFlags, project model.Project, workspace str
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Dry run in %s: nothing was started.\n", project.Name)
+	if previewed.Merging != "" {
+		fmt.Fprintln(&b, previewed.Merging)
+	}
 	writeCrunchPlan(&b, previewed.Plan, nil)
 	_, err := io.WriteString(out, b.String())
 	return err

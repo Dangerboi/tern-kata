@@ -644,3 +644,25 @@ func TestCrunchCountsAMergedPullRequestOfARenamedRepository(t *testing.T) {
 		t.Fatalf("not merged: %v", f.gh.calls)
 	}
 }
+
+func TestPreviewingAMergeRunSaysWhetherThePersonMayMerge(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{PR: true, Merge: true})
+	preview := func(flags model.CrunchFlags) model.CrunchPreviewed {
+		return as[model.CrunchPreviewed](t, run(t, f.gateway, model.PreviewCrunch{Workspace: f.repo, ProjectID: f.project.ID, Flags: flags}))
+	}
+	merge := model.CrunchFlags{PR: true, Merge: true}
+	for permission, want := range map[string]string{"WRITE": "You may merge in o/r.", "READ": "You may not merge in o/r, so the run opens pull requests and leaves them to be merged."} {
+		f.gh.permission = permission
+		if got := preview(merge); got.Err != nil || got.Merging != want {
+			t.Errorf("%s: %q, %v", permission, got.Merging, got.Err)
+		}
+	}
+	if got := preview(model.CrunchFlags{PR: true}); got.Err != nil || got.Merging != "" {
+		t.Errorf("without --merge: %q, %v", got.Merging, got.Err)
+	}
+	// What would refuse the start refuses the preview.
+	f.gh.loggedOut = true
+	if got := preview(merge); got.Err == nil || !strings.Contains(got.Err.Error(), "gh auth login") {
+		t.Errorf("logged out: %+v", got)
+	}
+}

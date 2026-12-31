@@ -79,6 +79,9 @@ func crunchForm(m model.Model) tern.Element {
 	case form.Previewing:
 		children = append(children, toneText("pending", ui.TonePending, model.Progress("Reading", "what a run would do")))
 	case form.Preview != nil:
+		if form.PreviewMerging != "" {
+			children = append(children, toneText("merging", ui.ToneMuted, form.PreviewMerging))
+		}
 		if len(m.CrunchRows()) == 0 {
 			children = append(children, toneText("nothing", ui.ToneMuted, "Nothing to work on."))
 		} else {
