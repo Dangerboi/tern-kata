@@ -120,7 +120,7 @@ While the Project has a run, `Shift+Z` shows its state, its options and its Issu
 | | `tern-kata crunch status [--json]` | Show where the run stands, with the reason for every Issue that waits or is left out. |
 
 - To change the options, stop the run and start another one.
-- Stopping ends the run at once when no Issue is being worked and the lead has accepted every closed one, or as soon as the lead has been told which subagent to stop. A lead that does not answer keeps the Issues it works, as its subagents may still be at work: `crunch status` says so, and closing the lead's terminal ends the run. With nothing being worked, a silent lead does not hold it: the run ends and the summary lists the closes nobody accepted.
+- Stopping ends the run at once when no Issue is being worked and the lead has accepted every closed one. If the lead still has to hear which subagent to stop, it ends right after that. A lead that does not answer keeps the Issues it works, as its subagents may still be at work: `crunch status` says so, and closing the lead's terminal ends the run. With nothing being worked, a silent lead does not hold it: the run ends and the summary lists the closes nobody accepted.
 - Stopping a run whose lead is gone hands you the Issues that have work in them, with their branches, and releases the others.
 - Closing the run's own Issue in kata stops the run in the same way, also a paused one.
 - The run goes on with no kata Pane open: the plugin looks after it about every 10 seconds. When the lead goes quiet while there is something for it to do, the run sends it a message.

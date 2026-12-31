@@ -398,11 +398,6 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 		case r.State == model.CrunchStopping:
 			return &model.CrunchMoveError{Reason: "The run is stopping, so it cannot be paused."}
 		}
-		if r.Pause == model.CrunchPauseLeadSilent {
-			// That pause lifts with the lead's next command; one the person asked for stays.
-			r.Pause, r.PauseNote = model.CrunchPauseAsked, ""
-			return nil
-		}
 		r.PauseFor(model.CrunchPauseAsked, "")
 		return nil
 	})

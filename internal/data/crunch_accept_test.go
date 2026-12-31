@@ -188,6 +188,16 @@ func TestACrunchProviderErrorIsNoSignOfTheLead(t *testing.T) {
 	}
 }
 
+func TestACrunchUsageLimitOutlastsThePauseForASilentLead(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	f.change(func(r *model.CrunchRun) { r.PauseFor(model.CrunchPauseLeadSilent, "silent") })
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadProviderError, Status: 429, Text: "limit reached"})
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadState})
+	if got := f.record(); got.State != model.CrunchPaused || got.Pause != model.CrunchPauseQuota {
+		t.Errorf("record %s %s", got.State, got.Pause)
+	}
+}
+
 func TestCrunchKnowsADelegateByTheNameThePluginMakesOfIt(t *testing.T) {
 	run := model.CrunchRun{LeadSessions: []string{"s1"}}
 	state := CrunchIssueState{Teammate: "fix-auth-1a2b3c", Subagent: "Fix:Auth", Session: "s1"}

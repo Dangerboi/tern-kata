@@ -89,7 +89,8 @@ func (g *Gateway) newCrunchCall(ctx context.Context, cmd model.CrunchLeadCall) (
 	c := &crunchCall{g: g, ctx: ctx, cmd: cmd, file: CrunchFile(state)}
 	now := g.now()
 	if err := c.update(func(r *model.CrunchRun) error {
-		// The omp extension reports provider errors by itself, so they are no sign of the lead.
+		// The omp extension reports provider errors by itself, so they are no sign of the lead. The state it fetches after a compaction
+		// is one: only a lead at work compacts.
 		if cmd.Verb != model.CrunchLeadProviderError {
 			r.Heard(now)
 		}

@@ -827,10 +827,12 @@ func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun) err
 			reason = fmt.Sprintf("It was reopened after the run closed it; its work is on the branch %s.", t.Branch)
 		}
 		// The run let its claim go with the close, so one under no name is the person's.
-		if !crunchTheirs(*run, *t, state) {
-			if err := c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(), reason); err != nil {
-				return err
-			}
+		if crunchTheirs(*run, *t, state) {
+			t.Stage, t.Reason, t.Finished, t.Owed = model.CrunchPassed, "it was reopened, and somebody else has it", false, ""
+			continue
+		}
+		if err := c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(), reason); err != nil {
+			return err
 		}
 		t.Stage, t.Reason, t.Finished, t.Owed = model.CrunchHanded, reason, false, ""
 	}
