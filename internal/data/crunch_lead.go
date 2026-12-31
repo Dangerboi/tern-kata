@@ -638,7 +638,7 @@ func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, erro
 
 // askStep prints the questions of one form and records which they are, for `asked`.
 func (c *crunchCall) askStep(plan model.CrunchPlan, number func(string, ...any), b *strings.Builder) error {
-	number("Ask the person in one `ask` form for all of these. Make the first choice one that accepts all recommendations, preselect nothing and require no field. A form that timed out or was dismissed is no answer. When it closes, run `%s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%s asked` once.", crunchLeadCmd, crunchLeadCmd)
+	number("Ask the person in one `ask` form for all of these. Make the first choice one that accepts all recommendations, preselect nothing (no `checked` or `selected`: a form that times out sends what is preselected, which would answer for the person) and require no field. A form that timed out or was dismissed is no answer. When it closes, run `%s answer <id> --text T` for each question the person answered (`--recommended` in place of --text when they accept the recommendation), and then `%s asked` once.", crunchLeadCmd, crunchLeadCmd)
 	for _, id := range plan.Ask {
 		q := c.run.Question(id)
 		if q == nil {
