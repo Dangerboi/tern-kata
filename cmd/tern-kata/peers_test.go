@@ -148,7 +148,7 @@ func TestAgentsTakesOnlyAnIssue(t *testing.T) {
 
 func TestAgentsListsTheRunningOnesAndCutsToAnIssue(t *testing.T) {
 	list := running(omp("demo#aa11", "1", "dana/omp-1"), omp("demo#bb22", "2", "dana/omp-2"), omp("demo#aa11", "3", "dana/omp-3"),
-		model.AgentEntry{IssueRef: "demo#aa11", IssueUID: "uid-aa11", Block: "4", Teammate: "other", NoAddress: model.AgentNotOmp})
+		model.AgentEntry{IssueRef: "demo#aa11", IssueUID: "uid-aa11", Block: "4", Teammate: "other", NoAddress: model.AgentNoMessages})
 	list[0].State = model.AgentWaitingInput
 	list = slices.Delete(list, 2, 3) // block 3 exited: the relay does not list it among the running
 	var all, one bytes.Buffer
@@ -246,7 +246,7 @@ func TestMessageToARefReachesEveryAgentOnTheIssueButTheSenderAndNamesTheOnesNotW
 }
 
 func TestMessageRefusesWhatReachesNobodyBeforeWritingAnything(t *testing.T) {
-	list := running(omp("demo#aa11", "1", "dana/omp-1"), model.AgentEntry{IssueRef: "demo#bb22", IssueUID: "uid-bb22", Block: "2", NoAddress: model.AgentNotOmp})
+	list := running(omp("demo#aa11", "1", "dana/omp-1"), model.AgentEntry{IssueRef: "demo#bb22", IssueUID: "uid-bb22", Block: "2", NoAddress: model.AgentNoMessages})
 	old := omp("demo#cc33", "3", "dana/omp-3")
 	old.ProjectID = 0
 	list = append(list, running(old)...)

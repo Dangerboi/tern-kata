@@ -18,7 +18,7 @@ func sessionRead(t *testing.T, cmds []model.Cmd) model.ReadAgentSessions {
 
 func TestTheAgentCardReadsSessionsWhenItOpensAndEveryTwoSecondsWhileOpen(t *testing.T) {
 	notOmp := entry("a", "2", 2)
-	notOmp.NoAddress = model.AgentNotOmp
+	notOmp.NoAddress = model.AgentNoMessages
 	first := entry("a", "1", 1)
 	first.PromptFile = "/state/agent-prompts/prompt-1.md"
 	m, cmds := press(cardModel(first, notOmp, entry("other", "3", 3)), "w")

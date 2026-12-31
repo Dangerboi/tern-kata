@@ -10,6 +10,9 @@ import (
 )
 
 func execAgent(plan LaunchPlan, environ []string) error {
+	if _, err := exec.LookPath(plan.Operands[0]); err == nil {
+		plan.found()
+	}
 	return subcommandError{runChild(plan.Operands[0], plan.Operands[1:], launchEnv(plan, environ))}
 }
 
@@ -30,3 +33,6 @@ func runChild(name string, args, env []string) error {
 	}
 	return err
 }
+
+// endAs ends this process with the exit status of state's.
+func endAs(state *os.ProcessState) { os.Exit(state.ExitCode()) }

@@ -52,7 +52,8 @@ type AgentChange struct {
 // at all is "no state yet"). States holds the last known state of each block any relay listed, and a relay leaves the blocks it
 // does not list as they were. Listed are the blocks the latest relay listed, and Changes the real transitions that relay caused:
 // a second window reporting a state the first one already reported changes nothing. States stays bounded: a block that is
-// neither mapped nor in the latest relay is dropped.
+// neither mapped nor in the latest relay is dropped. A relayed state "" is a window with no word of a living agent: it keeps
+// the last state, unless that was exited, which the agent run again is not.
 type AgentStatesRelay struct {
 	Received bool
 	States   []AgentState
@@ -86,6 +87,9 @@ func (r AgentStatesRelay) apply(msg AgentStatesMsg, mapped func(block string) bo
 			next = append(next, s)
 			r.Changes = append(r.Changes, AgentChange{Block: s.Block, To: s.State})
 		default:
+			if s.State == "" && next[i].State != AgentExited {
+				s.State = next[i].State
+			}
 			if next[i].State != s.State {
 				r.Changes = append(r.Changes, AgentChange{Block: s.Block, From: next[i].State, To: s.State})
 			}

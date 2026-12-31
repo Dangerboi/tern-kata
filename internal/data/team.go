@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/guardedfile"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/teammate"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
 	gen "go.kenn.io/kata/pkg/client/generated"
@@ -259,11 +260,11 @@ func (g *Gateway) teamPaths() (teams, agents string, err error) {
 }
 
 // teamRefusal is why the agent settings cannot make a team, "" when they can: a coordinator directs children by message, so it
-// needs an omp agent with an Agent address, and a child needs a name for which <name>-<block id> is a teammate: without one it
+// needs an agent of a program that can lead one, with an Agent address, and a child needs a name for which <name>-<block id> is a teammate: without one it
 // cannot tell its coordinator from the person.
 func teamRefusal(settings AgentSettings, actor string) string {
-	if reason := agentNoAddress(settings.Command); reason != "" {
-		return "A team needs an omp agent: the agent command is not omp, so no extension loads."
+	if reason := program.Of(settings.Command).Missing(program.LeadsTeam); reason != "" {
+		return reason
 	}
 	if actor == "" {
 		return "A team needs an actor: agents have no address without one."
@@ -882,7 +883,7 @@ func (g *Gateway) ReadTeamFiles() ([]model.Team, []model.AgentEntry, []model.Age
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	states, err := readAgentStates(filepath.Join(filepath.Dir(agentsFile), AgentStatesFile))
+	states, err := g.agentStates(context.Background(), agentsFile, entries)
 	return teams, entries, states, err
 }
 

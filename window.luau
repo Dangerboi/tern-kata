@@ -4,6 +4,7 @@ local placement = require("./placement")
 local releases = require("./releases")
 local panecommands = require("./panecommands")
 local waitingtext = require("./waitingtext")
+local programstates = require("./programstates")
 local waitingagents = require("./waitingagents")
 local waitingmodel = require("./waitingmodel")
 local attachmentview = require("./attachmentview")
@@ -190,6 +191,24 @@ local function hiddenTabs(cx: WindowCx, all: { TabInfo }): { [number]: boolean }
     return tabs
 end
 
+-- What the daemon said of the panes (programstates.luau), for the agents Tern's list leaves out; `watchStates` below fills it.
+local programWatch = programstates.watch()
+
+local function commandLine(info: PaneInfo): string?
+    local command = info.running or (if info.exited ~= nil then info.last else nil)
+    return if command then command.line else nil
+end
+
+-- The window's agents with their states: Tern's own, and the Claude Code, pi and Codex agents it leaves out. Everything that
+-- reads an agent's state reads it from this list.
+local function agentsOf(cx: WindowCx): { AgentBlock }
+    local panes: { programstates.Pane } = {}
+    for _, info in cx.session:panes() do
+        table.insert(panes, {pane = info.pane, line = commandLine(info), exited = info.exited ~= nil})
+    end
+    return programstates.agents(programWatch, cx.agents:list(), panes) :: any
+end
+
 local function waitingMessage(cx: WindowCx, agent: AgentBlock, last: string): string
     local ok, transcript = pcall(function() return cx.agents:transcript(agent.pane, {last = 2}) end)
     return waitingtext.of(if ok then transcript else {}, last)
@@ -217,7 +236,7 @@ end
 local function agentStates(cx: WindowCx, tabs: { TabInfo }): string
     local list = tern.json.array({})
     local hidden = hiddenTabs(cx, tabs)
-    for _, agent in cx.agents:list() do
+    for _, agent in agentsOf(cx) do
         local last = if type(agent.last_message) == "string" then agent.last_message else ""
         if agent.state == "waiting_input" then last = waitingMessage(cx, agent, last) end
         local tab = cx.session:tab_of(agent.pane)
@@ -510,7 +529,7 @@ local isPromptCommand = promptfile.has
 local function openFocusedAgent(cx: WindowCx, pane: number, tab: number)
     if not hiddenTabs(cx, cx.session:tabs())[tab] then return end
     local command: string? = nil
-    for _, agent in cx.agents:list() do
+    for _, agent in agentsOf(cx) do
         if agent.pane == pane then command = commandOf(agent) end
     end
     if not isPromptCommand(command) then return end
@@ -544,7 +563,7 @@ local waitInputs: { waitingmodel.Input } = {}
 
 local function waitingPanes(cx: WindowCx): { number }
     local agents: { waitingagents.Agent } = {}
-    for _, agent in cx.agents:list() do
+    for _, agent in agentsOf(cx) do
         table.insert(agents, {pane = agent.pane, command = commandOf(agent), state = agent.state :: string})
     end
     return waitingagents.waiting(agents, waitOrder, isPromptCommand)
@@ -849,7 +868,7 @@ function watchWaiting(cx: WindowCx, closed: number?)
         return
     end
     local inputs: { waitingmodel.Input } = {}
-    for _, agent in cx.agents:list() do
+    for _, agent in agentsOf(cx) do
         if agent.pane == closed then continue end
         local state = agent.state :: string
         local message = ""
@@ -969,20 +988,109 @@ tern.on("title", function(ev, cx)
     if watched then panewatch.sawTitle(watched.watch, ev.title) end
 end)
 
-tern.on("agent_state", function(ev, cx)
-    if ev.new == "waiting_input" then
-        if ev.old ~= "waiting_input" then
+local function agentChanged(cx: WindowCx, pane: number, new: string?)
+    if new == "waiting_input" then
+        -- A new subscription says again that an agent waits: it has waited since the first word of it.
+        if waitOrder[pane] == nil then
             waitStamp += 1
-            waitOrder[ev.pane] = waitStamp
-            waitSince[ev.pane] = os.time()
+            waitOrder[pane] = waitStamp
+            waitSince[pane] = os.time()
         end
     else
-        waitOrder[ev.pane] = nil
-        waitSince[ev.pane] = nil
+        waitOrder[pane] = nil
+        waitSince[pane] = nil
     end
     watchWaiting(cx)
     controller:refresh()
     relayAll(cx, false)
+end
+
+tern.on("agent_state", function(ev, cx)
+    agentChanged(cx, ev.pane, ev.new)
+end)
+
+-- One subscription to the daemon's states per window. It ends with a daemon that stops or restarts, and is made again: the new
+-- one starts with every running pane's state, so the old ones are dropped. One that prints nothing, on a Tern without the events
+-- or with no daemon, is made again ever later, at last once a minute (programstates.retryDelay).
+local stateWatcher: Child? = nil
+local statesEnded = false
+local stateFailures = 0
+-- Changes heard before the window knew the pane or its command line, or with no cx: what each pane last said.
+local unsent: { [number]: { new: string? } } = {}
+
+local function commandOfPane(cx: WindowCx, info: PaneInfo): string?
+    local line = commandLine(info)
+    if line ~= nil then return line end
+    for _, agent in cx.agents:list() do
+        if agent.pane == info.pane then return commandOf(agent) end
+    end
+    return nil
+end
+
+local function sendStates(cx: WindowCx)
+    for pane, change in unsent do
+        local info = cx.session:pane(pane)
+        local line = if info ~= nil then commandOfPane(cx, info) else nil
+        if line == nil then continue end
+        unsent[pane] = nil
+        if programstates.covers(line) then agentChanged(cx, pane, change.new) end
+    end
+end
+
+local function sendStatesSoon()
+    tern.timer(500, function(cx)
+        if not cx then return end
+        sendStates(cx)
+        relayAll(cx, false)
+    end)
+end
+
+tern.on("command_started", function()
+    if next(unsent) ~= nil then sendStatesSoon() end
+end)
+
+local function watchStates()
+    if statesEnded or stateWatcher ~= nil or tern.process == nil then return end
+    table.clear(programWatch.states)
+    local heard = false
+    local function ended()
+        stateWatcher = nil
+        stateFailures = if heard then 0 else stateFailures + 1
+        tern.timer(programstates.retryDelay(stateFailures), watchStates)
+    end
+    local ok, child = pcall(tern.process.spawn, programstates.ARGV, {
+        stdout = function(line: string, cx: WindowCx?)
+            local decoded, event = pcall(tern.json.decode, line)
+            if not decoded then return end
+            heard = true
+            local pane, _, new = programstates.apply(programWatch, event)
+            if pane == nil then return end
+            if event.event == "pane_closed" then
+                unsent[pane] = nil
+                return
+            end
+            unsent[pane] = {new = new}
+            if cx ~= nil then sendStates(cx) end
+            -- An exit is read from the pane, which may learn of it after this line: the relay runs again shortly.
+            if unsent[pane] ~= nil or new == "exited" then sendStatesSoon() end
+        end,
+        exit = ended,
+    })
+    if not ok then
+        ended()
+        return
+    end
+    stateWatcher = child
+    tern.timer(programstates.SILENT_MS, function()
+        if not heard and stateWatcher == child then child:kill("kill") end
+    end)
+end
+
+tern.on("window_start", watchStates)
+tern.timer(1, watchStates)
+tern.on("unload", function()
+    statesEnded = true
+    if stateWatcher ~= nil then stateWatcher:kill() end
 end)
 
 -- The release check: window start, then every hour while the window stays open. The decisions are in releases.luau; this
@@ -1175,7 +1283,7 @@ tern.route.open(function(req, cx)
     -- file: its text says what to do.
     local ask = if req.how == "preview" then promptfile.unparkAsk(req.path) else nil
     if ask ~= nil then
-        for _, agent in cx.agents:list() do
+        for _, agent in agentsOf(cx) do
             local info = if promptfile.key(commandOf(agent)) == ask then cx.session:pane(agent.pane) else nil
             -- One already in a tab is back: the person was faster.
             if info ~= nil and (info.tab ~= nil or cx.layout:unpark(agent.pane, {focus = false})) then return {handled = true} end

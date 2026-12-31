@@ -100,6 +100,14 @@ func TestARaiseSendsTheWaitingApprovalWithoutItsArguments(t *testing.T) {
 	if got := raise("dana"); got.Written != "" || message("dana") != "pushing now" {
 		t.Fatalf("with no session file: written %q, slot %q", got.Written, message("dana"))
 	}
+	// Claude Code records what it waits on beside the prompt; a permission is named by its tool alone there too.
+	state := `{"question":"Bash: git push","ask":"waiting for approval: Bash"}`
+	if err := os.WriteFile(prompt+ClaudeStateSuffix, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := raise("dana"); got.Written != "waiting for approval: Bash" || message("dana") != "waiting for approval: Bash" {
+		t.Fatalf("Claude Code: written %q, slot %q", got.Written, message("dana"))
+	}
 	session := filepath.Join(dir, "s.jsonl")
 	lines := callLine("c1", "bash", map[string]any{"command": "git push https://u:hunter2@host"}) + "\n" + requestLine("c1", "", "bash") + "\n"
 	for path, text := range map[string]string{session: lines, prompt + AgentSessionSuffix: session + "\n"} {

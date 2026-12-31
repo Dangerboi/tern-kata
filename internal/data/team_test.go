@@ -19,6 +19,7 @@ import (
 	g "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
@@ -190,7 +191,7 @@ func TestATeamIsRefusedWithItsReasonAndStartsNothing(t *testing.T) {
 		limit    int
 		want     string
 	}{
-		"an agent that is not omp":     {"command = [\"claude\"]\n", 1, 2, "not omp"},
+		"an agent that is not omp":     {"command = [\"aider\"]\n", 1, 2, "not omp"},
 		"a name too long to be a mate": {"name = \"" + strings.Repeat("a", 50) + "\"\n", 1, 2, "cannot be a teammate"},
 		"no open child":                {"", 0, 2, "no open child in the Project demo"},
 		"a limit out of range":         {"", 1, 9, "1 to 8"},
@@ -1263,5 +1264,16 @@ func TestAWriteKeepsTheSidecarLineAnotherInstanceOfTheParentJustRecorded(t *test
 	doc, err := readJSONDoc[teamSidecarDoc](teamSidecarPath(path))
 	if err != nil || len(doc.Teams) != 1 || doc.Teams[0].CoordinatorBlock != "b2" {
 		t.Errorf("the sidecar after the write: %+v, %v", doc, err)
+	}
+}
+
+func TestEveryProgramCanMakeATeam(t *testing.T) {
+	for _, p := range []program.Program{program.Claude, program.Pi, program.Codex} {
+		if !p.Abilities().Has(program.LeadsTeam) {
+			continue // Codex on Windows
+		}
+		if reason := teamRefusal(AgentSettings{Command: []string{string(p)}}, "dana"); reason != "" && strings.Contains(reason, "team of") {
+			t.Errorf("%s: %s", p, reason)
+		}
 	}
 }

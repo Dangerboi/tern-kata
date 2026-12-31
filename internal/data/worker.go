@@ -142,7 +142,8 @@ func (g *Gateway) openRunSession(ctx context.Context, cmd model.OpenRunSession) 
 // SessionTabArgs is the tern command line that opens a run's omp session: a new tab in the run's working folder that continues the
 // session. Tern quotes each word after -- for the login shell, so the words go as they are.
 func SessionTabArgs(cmd model.OpenRunSession) []string {
-	return []string{"new", "tab", "--cwd", cmd.Cwd, "--", "omp", "--resume", cmd.SessionID, "--session-dir", cmd.SessionDir}
+	// A run's session is always omp's.
+	return append([]string{"new", "tab", "--cwd", cmd.Cwd, "--"}, ompAdapter{}.resumeCommand(cmd.SessionID, cmd.SessionDir)...)
 }
 
 func translateWorkerStatus(s worker.Status) model.WorkerStatus {

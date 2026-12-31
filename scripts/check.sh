@@ -94,7 +94,7 @@ failures='
 '
 tests() {
   go test -json ./... >"$out/gotest.jsonl" || { jq -js "$failures" "$out/gotest.jsonl"; return 1; }
-  bun test internal/data/ompext
+  bun test internal/data/ompext internal/data/piext internal/data/claudeplugin
 }
 
 smoke() { ./smoke/run.sh; }

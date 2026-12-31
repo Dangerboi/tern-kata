@@ -8,7 +8,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/data"
 )
 
-const agentSynopsis = "[--as <actor>] [--ref <ref>] [--address-prefix <actor>/<name> [--forward-comments] [--message-from <actor>]... [--coordinator <address> | --coordinating]] [--crunch <run>] [--forked-from <block>] [--prompt-file <file>] [--home <dir>] [--db <file>] [--schema <name>] [--dsn-file <file>] [--env-file <file>] [--daemon <name> [--socket <address>] [--token-file <file>] [--auth-file <file>] | --server <url> [--token-file <file>] [--auth-file <file>] [--allow-insecure] [--trust-private-network]] -- <command> [args...]"
+const agentSynopsis = "[--as <actor>] [--ref <ref>] [--address-prefix <actor>/<name> [--forward-comments] [--message-from <actor>]... [--coordinator <address> | --coordinating]] [--crunch <run>] [--env <name>=<value>]... [--forked-from <block>] [--prompt-file <file>] [--home <dir>] [--db <file>] [--schema <name>] [--dsn-file <file>] [--env-file <file>] [--daemon <name> [--socket <address>] [--token-file <file>] [--auth-file <file>] | --server <url> [--token-file <file>] [--auth-file <file>] [--allow-insecure] [--trust-private-network]] -- <command> [args...]"
 
 const agentUsage = "usage: tern-kata agent " + agentSynopsis
 
@@ -50,6 +50,7 @@ var agentFlags = slices.Concat([]tableFlag{
 	{"coordinator", true, "the Agent address of this child's coordinator", func(p *LaunchPlan, v string) { p.AgentCoordinator = v }},
 	{"coordinating", false, "mark this agent as the coordinator of a team", func(p *LaunchPlan, _ string) { p.AgentCoordinating = true }},
 	{"crunch", true, "the Issue uid of the Crunch run this agent leads", func(p *LaunchPlan, v string) { p.AgentCrunch = v }},
+	{"env", true, "a NAME=value the agent's program needs (repeatable)", func(p *LaunchPlan, v string) { p.AgentEnv = append(p.AgentEnv, v) }},
 	{"address-prefix", true, "an Agent address up to its block id", func(p *LaunchPlan, v string) { p.AgentAddressPrefix = v }},
 	{"forked-from", true, "the block of the chat Tern forked this one from", func(p *LaunchPlan, v string) { p.AgentForkedFrom = v }},
 	{"prompt-file", true, "the agent's prompt file", func(p *LaunchPlan, v string) { p.AgentPromptFile = v }},
@@ -116,6 +117,11 @@ func planAgent(args []string) (LaunchPlan, error) {
 	}
 	if route := plan.AgentRoute; route.Socket != "" && route.Daemon == "" {
 		return LaunchPlan{}, fmt.Errorf("agent: --socket needs --daemon, the local catalog entry the socket belongs to; %s", agentUsage)
+	}
+	for _, pair := range plan.AgentEnv {
+		if name, _, ok := strings.Cut(pair, "="); !ok || name == "" {
+			return LaunchPlan{}, fmt.Errorf("agent: --env needs <name>=<value>, got %q; %s", pair, agentUsage)
+		}
 	}
 	if plan.AgentAddressPrefix == "" {
 		for _, f := range []struct {

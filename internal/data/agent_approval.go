@@ -139,6 +139,9 @@ func (g *Gateway) raiseAgentAttention(ctx context.Context, cmd model.RaiseAgentA
 	if cmd.PromptFile != "" {
 		written = readAgentSession(model.AgentSessionAsk{PromptFile: cmd.PromptFile}).ApprovalAsk
 	}
+	if written == "" {
+		written = claudeAsk(cmd.PromptFile)
+	}
 	return daemonHandler(
 		func(c *Client, ctx context.Context, cmd model.RaiseAgentAttention) (model.AgentAttentionWritten, error) {
 			send := cmd

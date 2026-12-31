@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // AgentRecordPrefix starts the metadata key of an Agent record: the prefix, the Host id of the Pane that started the agent, a
@@ -26,11 +28,16 @@ type AgentRecord struct {
 	Actor     string         `json:"actor"`
 	StartedAt time.Time      `json:"started_at"`
 	NoAddress AgentNoAddress `json:"no_address"`
+	// Program is the agent's program, omitted for omp and in a record written before it was kept.
+	Program program.Program `json:"program,omitempty"`
 	// MessageFrom is the actors, besides Actor, whose messages the agent acts on.
 	MessageFrom []string `json:"message_from"`
 	// Branch is the branch of the Issue worktree the agent works in; omitted for an agent in the shared checkout and in a record written before it was kept.
 	Branch string `json:"branch,omitempty"`
 }
+
+// Runs is the agent's program.
+func (r AgentRecord) Runs() program.Program { return runs(r.Program, r.NoAddress) }
 
 func AgentRecordKey(hostID, block string) string { return AgentRecordPrefix + hostID + "-" + block }
 

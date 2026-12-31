@@ -105,13 +105,17 @@ type LaunchPlan struct {
 	AgentCoordinating bool
 	// AgentCrunch is `agent --crunch`: the Issue uid of the Crunch run this agent leads, "" for every other agent.
 	AgentCrunch string
+	// AgentEnv is every `agent --env`: the NAME=value pairs the agent's program needs.
+	AgentEnv []string
 	// AgentForkedFrom is `agent --forked-from`: the block of the chat Tern forked this one from, which the host half's reopen hook
 	// adds to a fork's line. The wrapper then reads its own copies of the Pane's secret files (data.AgentRoute.Forked).
 	AgentForkedFrom string
 	// AgentPromptFile is `agent --prompt-file`: the agent's prompt file, which the host half's reopen hook names where it drops a
 	// reopened chat's `@<prompt>` word. The wrapper names it to the omp extension in ompext.PromptFileEnv.
 	AgentPromptFile string
-	AgentRoute      data.AgentRoute
+	// Found, set for an agent whose line can be run again, records that the program to run was found.
+	Found      func()
+	AgentRoute data.AgentRoute
 	// Crunch is what a `crunch` command line says, Lead what a `crunch-lead` one does.
 	Crunch         crunchArgs
 	Lead           crunchLeadArgs
@@ -941,7 +945,8 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 marks the agent as the lead of the Crunch run whose Issue uid <run>
                                 is, setting TERN_KATA_CRUNCH to it and TERN_KATA_BIN to this
                                 tern-kata (both are dropped from every other agent's environment);
-                                its
+                                each --env <name>=<value> sets one variable the agent's program
+                                needs; its
                                 arguments passed on as typed and its exit status as ours;
                                 -- is required. --home sets KATA_HOME; --daemon names a catalog entry
                                 (its url and allow_insecure become KATA_SERVER and KATA_ALLOW_INSECURE,
@@ -994,3 +999,9 @@ Docs: https://github.com/Dangerboi/tern-kata#readme
 // usage is the help text with the agent subcommand's synopsis (agentSynopsis) filled in, the one spelling the usage line, the help
 // entry and the parser's errors share.
 var usage = strings.ReplaceAll(usageTemplate, "{agent}", agentSynopsis)
+
+func (p LaunchPlan) found() {
+	if p.Found != nil {
+		p.Found()
+	}
+}

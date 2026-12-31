@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // A person messages a running agent from the Attention Page: `m` on a request an agent raised opens the Message card, whose text
@@ -32,7 +34,7 @@ const (
 const (
 	NoAgentRaisedRefusal       = "No agent this host started raised this request."
 	AgentExitedRefusal         = "The agent has exited; no message would reach it."
-	AgentNotOmpRefusal         = "The agent is not omp; messages reach only omp agents, through tern-kata's extension."
+	AgentNotOmpRefusal         = program.OtherMessages
 	AgentWithoutAddressRefusal = "The agent was started before messages could reach it; start a new one."
 	NoAgentOnIssueRefusal      = "No agent this host started is running on this Issue."
 	AgentOtherActorRefusal     = "The agent takes messages only from the actor that started it and the actors in its message_from."
@@ -183,7 +185,7 @@ func (m Model) newestAgentOn(issueUID string, match func(AgentEntry) bool) (Agen
 	return target, found
 }
 
-// agentMessageRefusal is why a message reaches no omp agent e, "" when it can: the agent exited, it is not omp, or it was started
+// agentMessageRefusal is why a message reaches no agent e, "" when it can: the agent exited, its program takes none, or it was started
 // before it had an Agent address.
 func (m Model) agentMessageRefusal(e AgentEntry) string {
 	switch {
@@ -193,8 +195,8 @@ func (m Model) agentMessageRefusal(e AgentEntry) string {
 		return OtherDaemonMessageRefusal(e.DaemonName)
 	case agentExited(m.Agents.States, e.Block):
 		return AgentExitedRefusal
-	case e.NoAddress == AgentNotOmp:
-		return AgentNotOmpRefusal
+	case e.NoAddress == AgentNoMessages && noMessagesRefusal(e.Runs()) != "":
+		return noMessagesRefusal(e.Runs())
 	case e.Address == "":
 		return AgentWithoutAddressRefusal
 	}
@@ -475,4 +477,29 @@ func PlainText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// noMessagesRefusal is why an agent of p that started without messages takes none, "" when a new start of it would. Only
+// Codex's abilities depend on the host, so a Codex agent without them was started on Windows.
+func noMessagesRefusal(p program.Program) string {
+	switch {
+	case !p.Abilities().Has(program.Messages):
+		return p.Missing(program.Messages)
+	case p == program.Codex:
+		return program.CodexOnWindows
+	}
+	return ""
+}
+
+// MessageReachesCodex says the Message card writes to a Codex agent, which hears nothing inside a turn.
+func (m Model) MessageReachesCodex() bool {
+	f := m.AgentMessage
+	if f.Broadcast {
+		return slices.ContainsFunc(m.BroadcastTargets(f.IssueUID, f.IssueRef), func(t BroadcastTarget) bool {
+			return t.Skipped == "" && t.Program == program.Codex
+		})
+	}
+	codex := func(address string, p program.Program) bool { return address == f.Address && p == program.Codex }
+	return slices.ContainsFunc(m.AgentMapping, func(e AgentEntry) bool { return codex(e.Address, e.Runs()) }) ||
+		slices.ContainsFunc(m.RemoteAgents(f.IssueUID), func(r RemoteAgent) bool { return codex(r.Address, r.Runs()) })
 }

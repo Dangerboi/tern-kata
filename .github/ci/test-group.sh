@@ -53,6 +53,6 @@ for p in $(jq -r '[.groups[] | select(.prefixes) | .pkg] | unique[]' "$file"); d
 	gt "$p" -skip "^Test(?:$all)" || status=1
 done
 if [ "$mode" != list ]; then
-	bun test internal/data/ompext || status=1
+	bun test internal/data/ompext internal/data/piext internal/data/claudeplugin || status=1
 fi
 exit "$status"

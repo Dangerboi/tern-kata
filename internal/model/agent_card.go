@@ -1,6 +1,10 @@
 package model
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/Dangerboi/tern-kata/internal/program"
+)
 
 // The Agent card opens when `w` is pressed on an Issue: it lists the Issue's agents, goes to one, sends one to the background, or
 // starts a new agent in a split, a tab or the background.
@@ -64,7 +68,7 @@ const (
 // Why the Agent card's Interrupt and Stop are off for the selected agent.
 const (
 	AgentCardExitedReason  = "That agent has exited."
-	AgentCardNotOmpReason  = "Interrupt reaches only omp agents; that agent is not omp."
+	AgentCardNotOmpReason  = program.OtherInterrupt
 	agentCardInterruptSent = "Interrupt sent."
 )
 
@@ -315,7 +319,7 @@ func interruptAgent(m Model, e AgentEntry) (Model, []Cmd) {
 		return m, nil
 	}
 	m = m.say(agentCardInterruptSent)
-	return m, []Cmd{InterruptAgent{Block: e.Block}}
+	return m, []Cmd{InterruptAgent{Block: e.Block, Program: e.Program}}
 }
 
 // AgentCardSelected is a click on an agent of the card's list; Block is its block id, or the record's key for an agent on another host.
@@ -385,8 +389,8 @@ func (m Model) AgentCardUnavailable(action Action) string {
 		case e.State == AgentExited:
 			return AgentCardExitedReason
 		case action == AgentCardStop:
-		case e.NoAddress == AgentNotOmp:
-			return AgentCardNotOmpReason
+		default:
+			return e.Runs().Missing(program.Interrupt)
 		}
 	case AgentCardTeam:
 		issue := m.issueByUID(m.AgentCard.IssueUID)
@@ -472,9 +476,33 @@ type AgentCardFact struct {
 func (m Model) AgentCardFacts(block string) []AgentCardFact {
 	var facts []AgentCardFact
 	if s, ok := m.AgentSessionFor(block); ok {
-		if s.Reason != "" {
+		switch {
+		case s.Program != "":
+			// The question is what a waiting agent asks: once it works again, what was recorded has been answered.
+			waits := agentWaiting(m.Agents.States, block)
+			question := s.Question
+			if !waits {
+				question = ""
+			}
+			for _, f := range []AgentCardFact{{Label: "Waiting for", Text: question}, {Label: "Provider error", Text: s.ProviderError}, {Label: "Note", Text: s.Note}} {
+				if f.Text != "" {
+					f.Text = truncateRunes(f.Text, agentLastLineMax)
+					facts = append(facts, f)
+				}
+			}
+			// What the program cannot do is said where its row would stand. The disabled buttons say why for messages and Interrupt.
+			for _, missing := range []struct {
+				label   string
+				ability program.Abilities
+				shown   bool
+			}{{"Waiting for", program.ShowsQuestion, waits}, {"Provider error", program.ReportsProviderError, true}, {"Resume", program.Resume, true}} {
+				if why := s.Program.Missing(missing.ability); why != "" && missing.shown {
+					facts = append(facts, AgentCardFact{Label: missing.label, Text: why, Muted: true})
+				}
+			}
+		case s.Reason != "":
 			facts = append(facts, AgentCardFact{Label: "Session", Text: s.Reason, Muted: true})
-		} else {
+		default:
 			facts = append(facts, AgentCardFact{Label: "Session", Text: sessionSummary(s)})
 		}
 		// The session file keeps a request a killed omp left open; only a waiting agent has a dialog up.

@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createExtension,
   createFollower,
-  promptFileFromArgv,
   readConfig,
   slotKey,
-  type ExtensionApi,
   type FollowerDeps,
+} from "./follow";
+import {
+  createExtension,
+  promptFileFromArgv,
+  type ExtensionApi,
   type KataIo,
   type Spawned,
 } from "./tern-kata";
@@ -84,6 +86,7 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
   let inbox = inboxStdout;
   let held: Array<(stdout: string) => void> | undefined;
   let showFails = false;
+  let head = 0;
   const deps: FollowerDeps = {
     address: ADDRESS,
     project: "demo",
@@ -96,6 +99,8 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
       return c;
     },
     async run(args) {
+      // The newest event kata holds at the start; what a stream sends up to it is replayed history.
+      if (args[0] === "events") return { code: 0, stdout: JSON.stringify({ reset_required: true, reset_after_id: head }) };
       if (args[0] === "show") {
         if (showFails && args[1] === REF) return { code: 1, stdout: "" };
         return { code: 0, stdout: shows.get(args[1]) ?? showJson(args[1], "", []) };
@@ -124,6 +129,9 @@ function harness(inboxStdout: () => string = () => emptyInbox(), options: Partia
     runs,
     delivered,
     timers,
+    setHead(id: number) {
+      head = id;
+    },
     setShow(ref: string, stdout: string) {
       shows.set(ref, stdout);
     },
@@ -820,6 +828,18 @@ describe("createFollower", () => {
     expect(h.runs).toEqual([["inbox", "--for", ADDRESS, "--json", "--project", "demo"]]);
   });
 
+  test("of the writes a new stream replays, only the one the inbox still holds is delivered", async () => {
+    const held = { from: "dangerboi", message: "the latest" };
+    const h = harness(() => inboxWith({ ref: "3909", ...held }));
+    h.setHead(4);
+    h.follower.start();
+    h.children[0].push(slotLine(3, { from: "dangerboi", message: "long handled" }));
+    h.children[0].push(slotLine(4, held));
+    await flush();
+    expect(h.delivered).toHaveLength(1);
+    expect(h.delivered[0]).toContain("the latest");
+  });
+
   test("re and kind appear in the delivery text", async () => {
     const h = harness();
     h.follower.start();
@@ -1036,7 +1056,7 @@ describe("createFollower", () => {
     for (let i = 0; i < 7; i++) {
       h.children.at(-1)?.exit(1);
       await flush();
-      seen.push(h.timers.at(-1)?.ms ?? -1);
+      seen.push(h.timers.findLast((t) => !t.cleared)?.ms ?? -1);
       h.fire();
       await flush();
     }
@@ -1547,6 +1567,7 @@ describe("session path file", () => {
     const root = mkdtempSync(join(tmpdir(), "tern-kata-session-"));
     const dir = join(root, "agent-prompts");
     mkdirSync(dir);
+    writeFileSync(join(dir, "prompt-abc.md"), "");
     try {
       body(dir);
     } finally {
@@ -1566,7 +1587,7 @@ describe("session path file", () => {
       expect(readFileSync(`${prompt}.session`, "utf8").trim()).toBe("/s/two.jsonl");
       handlers.get("session_branch")?.({}, session("/s/three.jsonl"));
       expect(readFileSync(`${prompt}.session`, "utf8").trim()).toBe("/s/three.jsonl");
-      expect(readdirSync(dir).sort()).toEqual(["prompt-abc.md.session"]);
+      expect(readdirSync(dir).sort()).toEqual(["prompt-abc.md", "prompt-abc.md.session"]);
     });
   });
 
@@ -1594,12 +1615,22 @@ describe("session path file", () => {
     });
   });
 
+  test("a removed prompt file's session path is not written again", () => {
+    withFolder((dir) => {
+      const prompt = join(dir, "prompt-abc.md");
+      const handlers = wired([`@${prompt}`]);
+      rmSync(prompt);
+      handlers.get("session_start")?.({}, session("/s/one.jsonl"));
+      expect(readdirSync(dir)).toEqual([]);
+    });
+  });
+
   test("no prompt file on the command line, or a session without a file, writes nothing", () => {
     withFolder((dir) => {
       const prompt = join(dir, "prompt-abc.md");
       wired(["omp"]).get("session_start")?.({}, session("/s/one.jsonl"));
       wired([`@${prompt}`]).get("session_start")?.({}, session(undefined));
-      expect(readdirSync(dir)).toEqual([]);
+      expect(readdirSync(dir)).toEqual(["prompt-abc.md"]);
     });
   });
 

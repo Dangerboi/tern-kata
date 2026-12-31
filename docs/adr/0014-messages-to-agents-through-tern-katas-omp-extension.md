@@ -3,7 +3,7 @@ type: Architecture Decision Record
 title: Messages reach a running agent through tern-kata's own omp extension
 description: A person's message to an omp agent is a kata Attention request on the agent's Issue, delivered by an omp extension tern-kata embeds and loads into every agent it starts.
 status: stable
-generated: { by: human:Dangerboi, at: 2026-11-08T14:18:44Z }
+generated: { by: omp/claude-opus-5-6, at: 2026-12-31T11:41:24Z }
 ---
 
 # Messages reach a running agent through tern-kata's own omp extension
@@ -33,7 +33,7 @@ This departs, for the extension only, from [ADR-0001](0001-daemon-client-not-emb
 
 ## Consequences
 
-- Only omp agents the Pane starts receive messages; agents of other programs and worker runs (`omp -p`, one prompt) do not.
+- Only omp agents the Pane starts receive messages; agents of other programs and worker runs (`omp -p`, one prompt) do not. *Amended 2026-12-31: Claude Code, pi and Codex agents receive them too. pi and Claude Code run this extension's rules in an extension and a plugin of tern-kata's own. Codex cannot listen, so `tern-kata agent` follows kata for it and uses `codex queue`. The Pane's actions are off for a program that lacks the ability, not for every agent that is not omp. Agents of any other program and worker runs still receive none. See [ADR-0026](0026-claude-code-pi-and-codex-agents-hear-kata-through-tern-kata.md).*
 - The extension later took a second job, naming the omp session to `kata close` for kata's transcript references, so worker runs whose command is omp load it too. The worker strips `KATA_INBOX_USER` from a run's environment, so the extension follows no events there and worker runs still receive no messages.
 - An omp agent pays one `kata events` child for its life. Without a cursor, kata replays the Project's events before going live (at most 10 000, beyond which it resets to the newest), which the extension skims without parsing lines that do not name its key.
 - The extension is versioned with tern-kata: each agent start rewrites the file when its content differs, and a running agent keeps the one it loaded.

@@ -24,6 +24,7 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/atomicfile"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/kataversion"
+	"github.com/Dangerboi/tern-kata/internal/program"
 )
 
 // Source is tern-kata.ts: in an omp agent it names the session to `kata close` (KATA_TRANSCRIPT_AGENT and
@@ -34,12 +35,19 @@ var Source []byte
 
 const FileName = "tern-kata.ts"
 
-const Program = "omp"
+// Follow is follow.ts, the rules for what an agent hears. The extension imports it, so it is written beside it, and tern-kata's
+// plugins for the other programs hold their own copy.
+//
+//go:embed follow.ts
+var Follow []byte
 
-func IsOmp(program string) bool {
-	base := filepath.Base(program)
-	return strings.TrimSuffix(base, filepath.Ext(base)) == Program
-}
+const FollowFileName = "follow.ts"
+
+const Program = string(program.Omp)
+
+// IsOmp is for what is about omp itself: its extension and its session files. A question about what tern-kata can do with an
+// agent asks internal/program for the ability.
+func IsOmp(command string) bool { return program.Of([]string{command}) == program.Omp }
 
 // Argv is the omp flag and path that load the extension at path. omp refuses -e beside --trusted-extension, so an agent that
 // trusts paths (args hold --trusted-extension, or the caller's `extensions` list does: trustsPaths) gets one more of those; omp
@@ -66,13 +74,22 @@ func Install(folder string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if held, err := os.ReadFile(path); err == nil && bytes.Equal(held, Source) {
-		return path, nil
+	// follow.ts goes first: the extension must never stand without it.
+	if err := WriteChanged(filepath.Join(filepath.Dir(path), FollowFileName), Follow); err != nil {
+		return "", err
 	}
-	if err := atomicfile.Write(path, Source, atomicfile.Options{Mode: 0o600, DirMode: 0o700}); err != nil {
+	if err := WriteChanged(path, Source); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// WriteChanged puts data at path, private to the user, unless the file already holds it.
+func WriteChanged(path string, data []byte) error {
+	if held, err := os.ReadFile(path); err == nil && bytes.Equal(held, data) {
+		return nil
+	}
+	return atomicfile.Write(path, data, atomicfile.Options{Mode: 0o600, DirMode: 0o700})
 }
 
 // PromptFileEnv names the agent's prompt file for the extension, which writes the session path beside it, when the agent's

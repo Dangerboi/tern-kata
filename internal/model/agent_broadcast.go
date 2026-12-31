@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"slices"
 )
 
@@ -33,6 +34,7 @@ type BroadcastTarget struct {
 	Commented, Reading bool
 	// Host and HostID name the host of an agent another host started (an Agent record); both are "" for an agent of this host.
 	Host, HostID string
+	Program      program.Program
 }
 
 func (t BroadcastTarget) Remote() bool { return t.HostID != "" }
@@ -67,7 +69,7 @@ func (m Model) remoteTargets(uid, ref string) []BroadcastTarget {
 
 func (m Model) remoteBroadcastTarget(r RemoteAgent, uid, ref string) BroadcastTarget {
 	t := BroadcastTarget{Agent: r.Name, Address: r.Address, Block: r.Block, IssueUID: uid, IssueRef: ref, Skipped: m.remoteMessageRefusal(r),
-		Host: r.HostLabel(), HostID: r.HostID}
+		Host: r.HostLabel(), HostID: r.HostID, Program: r.Runs()}
 	if issue := m.issueByUID(uid); issue != nil {
 		t.ProjectID = issue.ProjectID
 	}
@@ -88,7 +90,7 @@ func (m Model) runningTargets(issueRef func(AgentEntry) (string, bool)) []Broadc
 
 func (m Model) broadcastTarget(e AgentEntry, issueRef string) BroadcastTarget {
 	return BroadcastTarget{Agent: e.Teammate, Address: e.Address, Block: e.Block, IssueUID: e.IssueUID, IssueRef: issueRef,
-		ProjectID: m.projectOf(e), Skipped: m.agentMessageRefusal(e), OtherDaemon: m.onOtherDaemon(e)}
+		ProjectID: m.projectOf(e), Skipped: m.agentMessageRefusal(e), OtherDaemon: m.onOtherDaemon(e), Program: e.Runs()}
 }
 
 // openAgentBroadcast is `S`: the Message card for the agents of the selected Issue and its open children, or the reason there is
