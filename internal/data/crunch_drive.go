@@ -414,9 +414,9 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 			}
 			switch {
 			case message != "":
-				return c.HandOverCrunchIssue(ctx, uid, run.Actor, message)
+				return c.HandOverCrunchIssue(ctx, uid, run.Claimant(), message)
 			case held:
-				return c.ReleaseCrunchIssue(ctx, uid, run.Actor)
+				return c.ReleaseCrunchIssue(ctx, uid, run.Claimant())
 			}
 			return nil
 		}); err != nil {
