@@ -1575,7 +1575,7 @@ describe("a Crunch's lead", () => {
     await flush();
     expect(w.runs).toEqual([{ argv: ["/opt/tern-kata", "crunch-lead", "state"], cwd: "/repo", timeoutMs: 30_000 }]);
     expect(w.sent).toEqual([
-      { text: "The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\nheld: demo#abcd", options: { deliverAs: "aside" } },
+      { text: "The conversation was compacted. Before you start anything, see which agents of yours still run. Here is where the Crunch you lead stands:\n\nheld: demo#abcd", options: { deliverAs: "aside" } },
     ]);
   });
 
