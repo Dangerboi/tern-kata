@@ -54,7 +54,7 @@ var crunchLeadForms = []crunchLeadForm{
 	{model.CrunchLeadProviderError, "", []string{"status", "message"}, []string{"agent"}},
 	{model.CrunchLeadRecover, "<ref>", nil, nil},
 	{model.CrunchLeadActivity, "", []string{"agent"}, []string{"running"}},
-	{model.CrunchLeadWaiting, "", nil, []string{"over"}},
+	{model.CrunchLeadWaiting, "", nil, []string{"over", "form"}},
 	{model.CrunchLeadTurnOver, "", nil, []string{"cut"}},
 }
 
@@ -83,6 +83,7 @@ var crunchLeadFlags = []tableFlag{
 	{"agent", true, "the subagent the error or the activity came from", func(p *LaunchPlan, v string) { p.Lead.Call.Agent = v }},
 	{"running", false, "a tool call of the subagent has been going on for a while", func(p *LaunchPlan, _ string) { p.Lead.Call.Running = true }},
 	{"over", false, "the lead no longer waits inside a turn", func(p *LaunchPlan, _ string) { p.Lead.Call.Over = true }},
+	{"form", false, "what the lead waits for is a question form", func(p *LaunchPlan, _ string) { p.Lead.Call.Form = true }},
 	{"cut", false, "the lead's turn was cut short", func(p *LaunchPlan, _ string) { p.Lead.Call.Cut = true }},
 }
 

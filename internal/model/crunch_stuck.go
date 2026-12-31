@@ -39,6 +39,9 @@ func (t *CrunchIssue) Look(work string, now time.Time) {
 		p.Still = 0
 	} else {
 		p.Still++
+		if p.Still == crunchStill {
+			p.StuckAt = &now
+		}
 	}
 	p.Mark, p.LookedAt = mark, &now
 }

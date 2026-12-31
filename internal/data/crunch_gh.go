@@ -65,8 +65,25 @@ func ghFailed(args []string, out []byte, said string) error {
 	return err
 }
 
+// sleptKey carries the flag that a `gh` call under a context sets when the machine slept during it.
+type sleptKey struct{}
+
+// withSleepWatch sets slept when a `gh` call under ctx takes longer than any call may: only a machine that slept does that.
+func withSleepWatch(ctx context.Context, slept *bool) context.Context {
+	return context.WithValue(ctx, sleptKey{}, slept)
+}
+
 // runGH runs `gh` in dir and returns what it printed.
 func (g *Gateway) runGH(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	if slept, ok := ctx.Value(sleptKey{}).(*bool); ok {
+		// The wall clock: the monotonic one that bounds the call may stand still while the machine sleeps.
+		start := g.now().Round(0)
+		defer func() {
+			if g.now().Round(0).Sub(start) > ghTimeout+10*time.Second {
+				*slept = true
+			}
+		}()
+	}
 	ctx, until := netContext(ctx)
 	defer until()
 	ctx, cancel := context.WithTimeout(ctx, ghTimeout)

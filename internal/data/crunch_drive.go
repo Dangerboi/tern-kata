@@ -210,6 +210,14 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 	case !alive:
 	case run.LeadSilent(now, crunchLeadPatience):
 		pause, unheard = model.CrunchPauseLeadSilent, "It ran no command for 30 minutes after a message reached it."
+		// Read now: a paused run lists no stuck agent.
+		var stuck []string
+		for _, s := range model.PlanCrunch(run, nil).Stuck {
+			stuck = append(stuck, s.Ref)
+		}
+		if len(stuck) > 0 {
+			unheard += " Stuck meanwhile: " + strings.Join(stuck, ", ") + "."
+		}
 	case run.State == model.CrunchStopping:
 		// What a failed message left there; see nudgeCrunchLead.
 		unheard = run.Unheard

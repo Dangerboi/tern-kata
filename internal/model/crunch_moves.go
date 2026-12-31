@@ -354,7 +354,7 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 	if t.Stage == CrunchClaiming || t.VerifyBefore == nil {
 		t.VerifyBefore = start.VerifyBefore
 	}
-	t.Stage = CrunchWorking
+	t.Stage, t.PRPending = CrunchWorking, false
 	t.Worktree = cmp.Or(start.Worktree, t.Worktree)
 	t.Branch = cmp.Or(start.Branch, t.Branch)
 	t.Checkout = cmp.Or(start.Checkout, t.Checkout)
@@ -667,13 +667,22 @@ const (
 	CrunchWaitMost = 4 * time.Hour
 )
 
-// Waits records that the lead's program says it waits inside a turn.
-func (r *CrunchRun) Waits(now time.Time) {
-	if w := r.LeadWait; w != nil && now.Sub(w.Said) < CrunchWaitFresh {
+// Waits records that the lead's program says it waits inside a turn, form for a question form that is open.
+func (r *CrunchRun) Waits(now time.Time, form bool) {
+	r.forgetSilence()
+	if w := r.LeadWait; w != nil && w.Form == form && now.Sub(w.Said) < CrunchWaitFresh {
 		w.Said = now
 		return
 	}
-	r.LeadWait = &CrunchWait{Since: now, Said: now}
+	r.LeadWait = &CrunchWait{Since: now, Said: now, Form: form}
+}
+
+// forgetSilence drops the silence a stopping run kept of its lead, which its wait shows to be there. A lead a message
+// could not be delivered to stays out of reach.
+func (r *CrunchRun) forgetSilence() {
+	if r.UnsentSince == nil {
+		r.Unheard = ""
+	}
 }
 
 // WaitOver records that the wait ended, from when a message that reached the lead meanwhile counts anew. It reports
@@ -683,6 +692,7 @@ func (r *CrunchRun) WaitOver(now time.Time) bool {
 		return false
 	}
 	r.LeadWait = nil
+	r.forgetSilence()
 	if r.ToldAt != nil {
 		r.ToldAt = &now
 	}
@@ -690,29 +700,45 @@ func (r *CrunchRun) WaitOver(now time.Time) bool {
 }
 
 // LeadExcused reports whether a wait keeps the lead from counting as silent: it was reported lately, it has not lasted for
-// hours, and no agent is stuck, which only the lead can see to.
+// hours, and, unless a form waits for the person, no agent is stuck, which only the lead can see to.
 func (r *CrunchRun) LeadExcused(now time.Time) bool {
 	w := r.LeadWait
-	return w != nil && now.Sub(w.Said) < CrunchWaitFresh && now.Sub(w.Since) < CrunchWaitMost && len(r.stuckIssues()) == 0
+	return w != nil && now.Sub(w.Said) < CrunchWaitFresh && now.Sub(w.Since) < CrunchWaitMost &&
+		(w.Form || len(r.stuckIssues()) == 0)
 }
 
 // LeadSilent reports whether a message that reached the lead has gone unanswered for patience, the time it was excused
-// apart. A wait whose end was never reported stops counting by itself.
+// apart. A wait whose end was never reported stops counting by itself. A wait for subagents that a stuck agent ends is
+// counted until the agent was found stuck, so that the lead is told of it first.
 func (r *CrunchRun) LeadSilent(now time.Time, patience time.Duration) bool {
 	if r.ToldAt == nil || r.LeadExcused(now) {
 		return false
 	}
 	since := *r.ToldAt
-	if w := r.LeadWait; w != nil && len(r.stuckIssues()) == 0 {
+	if w := r.LeadWait; w != nil {
 		held := w.Said
 		if most := w.Since.Add(CrunchWaitMost); held.After(most) {
 			held = most
+		}
+		if stuck := r.stuckIssues(); !w.Form && len(stuck) > 0 {
+			held = r.stuckSince(stuck)
 		}
 		if held.After(since) {
 			since = held
 		}
 	}
 	return now.Sub(since) >= patience
+}
+
+// stuckSince is when the first of the stuck Issues was found so, zero when no look recorded it.
+func (r *CrunchRun) stuckSince(stuck []CrunchLeft) time.Time {
+	var first time.Time
+	for _, s := range stuck {
+		if t := r.Issue(s.UID); t.Progress.StuckAt != nil && (first.IsZero() || t.Progress.StuckAt.Before(first)) {
+			first = *t.Progress.StuckAt
+		}
+	}
+	return first
 }
 
 // Heard records a command of the lead. A pause for its silence lifts with it, as nothing else was wrong.

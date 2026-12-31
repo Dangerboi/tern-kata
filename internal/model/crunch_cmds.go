@@ -168,6 +168,8 @@ type CrunchLeadCall struct {
 	Running bool
 	// Over says that the wait a `waiting` reported has ended.
 	Over bool
+	// Form says that what a `waiting` reports is a question form that is open.
+	Form bool
 	// Cut says that the turn a `turn-over` reports was cut short, by the person or by an error.
 	Cut bool
 	// Again redoes a `start` of an Issue being worked; JSON says the answer is read as data, which carries no words.

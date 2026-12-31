@@ -137,7 +137,8 @@ func (g *Gateway) claimCrunchLook(path, runUID, uid string) (entry model.CrunchI
 			return errCrunchUnchanged
 		}
 		// A time limit starts over after looks that do not follow each other.
-		if t.PR.LookedAt == nil || now.Sub(*t.PR.LookedAt) > crunchRowGap {
+		afterGap := t.PR.LookedAt == nil || now.Sub(*t.PR.LookedAt) > crunchRowGap
+		if afterGap {
 			t.PR.BlockedSince, t.PR.DeniedSince, t.PR.UnfoundSince = nil, nil, nil
 		}
 		t.PR.LookedAt = &now
@@ -156,6 +157,7 @@ func (g *Gateway) claimCrunchLook(path, runUID, uid string) (entry model.CrunchI
 		}
 		entry = *t
 		pr := *t.PR
+		pr.AfterGap = afterGap
 		entry.PR = &pr
 		return nil
 	})
@@ -558,6 +560,8 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 	if unconfirmed != "" {
 		return false, g.parkClaimedCrunchPR(ctx, path, run, t, "the commit it holds is not confirmed: "+unconfirmed, "")
 	}
+	var slept bool
+	ctx = withSleepWatch(ctx, &slept)
 	repo, err := g.ghRepoInfo(ctx, run.Checkout, t.PR.Repo)
 	if err != nil {
 		return false, crunchGitHubError{err}
@@ -577,8 +581,10 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 	switch {
 	case err != nil:
 		return false, err
+	case slow && slept:
+		return false, nil
 	case slow:
-		return false, g.countCrunchRefusal(ctx, path, run, t, fmt.Sprintf("reading it took more than %d minutes, too long to merge on what was read", int(crunchCallWithin/time.Minute)))
+		return false, g.countCrunchSlowRead(ctx, path, run, t)
 	case !send:
 		return false, nil
 	}
@@ -606,6 +612,23 @@ func (g *Gateway) mergeCrunchPR(ctx context.Context, path string, run model.Crun
 		return true, nil
 	}
 	return true, g.countCrunchRefusal(ctx, path, run, t, "GitHub refused the merge: "+oneLine(refusal.Error()))
+}
+
+// countCrunchSlowRead records that GitHub answered too slowly to merge on what was read. The first look after a sleep or a
+// resume is not counted. The reads were watched to their end, so the next look follows this one however long they took.
+func (g *Gateway) countCrunchSlowRead(ctx context.Context, path string, run model.CrunchRun, t model.CrunchIssue) error {
+	why := fmt.Sprintf("reading it took more than %d minutes, too long to merge on what was read", int(crunchCallWithin/time.Minute))
+	now := g.now().UTC().Truncate(time.Second)
+	if err := g.saveCrunchPR(path, run.IssueUID, t, func(saved *model.CrunchPR) {
+		// A resume during the reads took it away, to start the time limits over.
+		if saved.LookedAt != nil {
+			saved.LookedAt = &now
+		}
+		saved.Waits = why
+	}); err != nil || t.PR.AfterGap {
+		return err
+	}
+	return g.countCrunchRefusal(ctx, path, run, t, why)
 }
 
 // countCrunchRefusal records why a pull request found ready was not merged, and parks it at the crunchRefusals time. The

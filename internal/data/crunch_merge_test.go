@@ -886,25 +886,60 @@ func TestCrunchTriesNoOtherMergeAfterARefusedReadFollowingTheCall(t *testing.T) 
 	}
 }
 
+// slowGH has every call take each of skew from now on, as a slow GitHub does.
+func (h *mergeHost) slowGH(each time.Duration) {
+	h.gateway.gh = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		h.skew += each
+		return h.gh.run(ctx, dir, args...)
+	}
+}
+
 func TestCrunchSaysAndThenParksWhenReadingTakesTooLongToMerge(t *testing.T) {
 	h := newMergeHost(t)
 	uid := h.issue("Slow", 1)
 	h.open(uid)
-	// The reads under the claim are the second ones of a look.
-	reads := 0
-	h.gh.compared = func(*fakeGHPR) {
-		if reads++; reads%2 == 0 {
-			h.skew += crunchCallWithin + time.Minute
-		}
-	}
+	looked := h.clock().UTC()
+	h.edit(func(r *model.CrunchRun) error {
+		r.Issue(uid).PR.LookedAt = &looked
+		return nil
+	})
+	// No call is longer than `gh` may take, and together they outlast the claim's use.
+	h.slowGH(50 * time.Second)
 	h.look()
 	if entry := h.record().Issue(uid); !strings.Contains(entry.PR.Waits, "too long to merge") {
 		t.Fatalf("waits %q", entry.PR.Waits)
 	}
+	// Each look takes longer than two looks may be apart, and still follows the one before.
 	h.look()
 	h.look()
 	if h.stage(uid) != model.CrunchParked || len(h.gh.merges) != 0 {
 		t.Fatalf("%s, merges %v", h.stage(uid), h.gh.merges)
+	}
+}
+
+func TestCrunchDoesNotCountASlowReadOfASleepingMachineOrAfterAGap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		each, gap time.Duration
+	}{
+		"slept during the reads": {each: time.Hour},
+		"first look after a gap": {each: 50 * time.Second, gap: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newMergeHost(t)
+			uid := h.issue("Slow", 1)
+			h.open(uid)
+			looked := h.clock().UTC().Add(-tc.gap)
+			h.edit(func(r *model.CrunchRun) error {
+				r.Issue(uid).PR.LookedAt = &looked
+				return nil
+			})
+			// Under the claim one call is enough to make the reads slow.
+			h.slowGH(tc.each)
+			h.look()
+			if refused := h.record().Issue(uid).PR.Refused; refused != 0 || len(h.gh.merges) != 0 {
+				t.Fatalf("counted %d, merges %v", refused, h.gh.merges)
+			}
+		})
 	}
 }
 

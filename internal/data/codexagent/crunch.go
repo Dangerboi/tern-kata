@@ -22,11 +22,13 @@ type Crunch struct {
 
 	since time.Time
 	files map[string]*rolloutSeen
-	// waits says that the lead's session file shows a wait inside a turn, told that the run was last told so, at said.
-	waits, told bool
-	said        time.Time
-	// over is the lead's last turn whose end the run was told of.
-	over string
+	// waits says that the lead's session file shows a wait inside a turn, and form that it is for the person; told and
+	// toldForm are what the run was last told, at said.
+	waits, form    bool
+	told, toldForm bool
+	said           time.Time
+	// over is the report of how the lead's last turn ended.
+	over turnReport
 }
 
 // rolloutSeen is what was last read of one session file and reported of it.
@@ -35,14 +37,42 @@ type rolloutSeen struct {
 	name, agent   string
 	written, sent time.Time
 	pending       bool
-	// failed is the turn whose error was reported or given up on; tries counts the reports of the turn trying, and retry
-	// is when the next is due, zero for none.
-	failed, trying string
-	tries          int
-	retry          time.Time
+	// failed is the report of a turn's error.
+	failed turnReport
 }
 
-// reportWaits are the waits before each further try to report one turn's error: what refuses it at once may not a little
+// turnReport is one report about a turn: done is the turn reported or given up on; tries counts the reports of the turn
+// trying, and retry is when the next is due, zero for none.
+type turnReport struct {
+	done, trying string
+	tries        int
+	retry        time.Time
+}
+
+func (r *turnReport) due(now time.Time) bool { return !r.retry.IsZero() && !now.Before(r.retry) }
+
+// send reports turn once, trying again after reportWaits while that fails. turn is "" when the session file shows nothing
+// to report any more, which ends the tries.
+func (r *turnReport) send(turn string, now time.Time, report func() error) {
+	if turn == "" || turn == r.done {
+		r.retry = time.Time{}
+		return
+	}
+	if turn != r.trying {
+		r.trying, r.tries, r.retry = turn, 0, time.Time{}
+	}
+	if now.Before(r.retry) {
+		return
+	}
+	r.tries++
+	if report() == nil || r.tries > len(reportWaits) {
+		r.done, r.retry = turn, time.Time{}
+	} else {
+		r.retry = now.Add(reportWaits[r.tries-1])
+	}
+}
+
+// reportWaits are the waits before each further try to make one report about a turn: what refuses it at once may not a little
 // later, and a run that has ended refuses it for good.
 var reportWaits = []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute}
 
@@ -54,12 +84,14 @@ const earlierRun = 10 * time.Second
 func (c *Crunch) sayWaits(ctx context.Context, run func(ctx context.Context, name string, args ...string) (string, error), now time.Time) {
 	args := []string{"crunch-lead", "waiting"}
 	switch {
-	case !c.waits && !c.told, c.waits && c.told && now.Sub(c.said) < activityEvery:
+	case !c.waits && !c.told, c.waits && c.told && c.form == c.toldForm && now.Sub(c.said) < activityEvery:
 		return
 	case !c.waits:
 		args = append(args, "--over")
+	case c.form:
+		args = append(args, "--form")
 	}
-	c.told, c.said = c.waits, now
+	c.told, c.toldForm, c.said = c.waits, c.form, now
 	_, _ = run(ctx, c.Bin, args...)
 }
 
@@ -91,45 +123,46 @@ func (c *Crunch) look(ctx context.Context, run func(ctx context.Context, name st
 			continue
 		}
 		written := info.ModTime()
-		if due := !seen.retry.IsZero() && !now.Before(seen.retry); due || !written.Equal(seen.written) {
+		own := c.Worker == "" && rollout == main
+		if seen.failed.due(now) || own && c.over.due(now) || !written.Equal(seen.written) {
 			calls := openCalls(rollout)
 			seen.written, seen.pending = written, len(calls) > 0
-			lead := c.Worker == "" && rollout == main
-			if lead {
-				c.waits = waitsInTurn(calls)
+			if own {
+				// A call left open by a Codex that is gone waits for nothing.
+				c.waits, c.form = false, false
+				if written.After(c.since) {
+					c.waits, c.form = waitsInTurn(calls)
+				}
 			}
-			retry := seen.retry
-			seen.retry = time.Time{}
 			turn, err := LastTurn(rollout)
 			// A turn that ended before this watch began is an earlier run's, also when the file was written since.
 			ours := err == nil && written.After(c.since) && (turn.At.IsZero() || turn.At.After(c.since.Add(-earlierRun)))
-			if lead && ours && (turn.Event == "task_complete" || turn.Event == "turn_aborted") && turn.ID != c.over {
-				c.over = turn.ID
-				args := []string{"crunch-lead", "turn-over"}
-				if turn.Event == "turn_aborted" || turn.Message != "" {
-					args = append(args, "--cut")
+			if own {
+				ended := ""
+				if ours && (turn.Event == "task_complete" || turn.Event == "turn_aborted") {
+					ended = turn.ID
 				}
-				_, _ = run(ctx, c.Bin, args...)
-			}
-			if ours && turn.Message != "" && turn.ID != seen.failed {
-				if turn.ID != seen.trying {
-					seen.trying, seen.tries, retry = turn.ID, 0, time.Time{}
-				}
-				if now.Before(retry) {
-					seen.retry = retry
-				} else {
-					args := []string{"crunch-lead", "provider-error", "--status", strconv.Itoa(turn.Status), "--message", turn.Message}
-					if seen.agent != "" {
-						args = append(args, "--agent", seen.agent)
+				c.over.send(ended, now, func() error {
+					args := []string{"crunch-lead", "turn-over"}
+					if turn.Event == "turn_aborted" || turn.Message != "" {
+						args = append(args, "--cut")
 					}
-					seen.tries++
-					if _, err := run(ctx, c.Bin, args...); err == nil || seen.tries > len(reportWaits) {
-						seen.failed = turn.ID
-					} else {
-						seen.retry = now.Add(reportWaits[seen.tries-1])
-					}
-				}
+					_, err := run(ctx, c.Bin, args...)
+					return err
+				})
 			}
+			failed := ""
+			if ours && turn.Message != "" {
+				failed = turn.ID
+			}
+			seen.failed.send(failed, now, func() error {
+				args := []string{"crunch-lead", "provider-error", "--status", strconv.Itoa(turn.Status), "--message", turn.Message}
+				if seen.agent != "" {
+					args = append(args, "--agent", seen.agent)
+				}
+				_, err := run(ctx, c.Bin, args...)
+				return err
+			})
 		}
 		running := seen.pending && written.After(c.since) && now.Sub(written) >= activityEvery
 		// A write before this watch is an earlier run's.

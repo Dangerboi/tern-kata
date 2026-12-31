@@ -148,12 +148,15 @@ func openCalls(rollout string) map[string]string {
 }
 
 // waitsInTurn says whether one of the open calls keeps the turn waiting for a subagent or for the person, during which
-// Codex takes no message and its agent runs no command.
-func waitsInTurn(open map[string]string) bool {
+// Codex takes no message and its agent runs no command, and whether it is for the person.
+func waitsInTurn(open map[string]string) (waits, form bool) {
 	for _, name := range open {
-		if name == "wait_agent" || name == "request_user_input" {
-			return true
+		switch name {
+		case "request_user_input":
+			return true, true
+		case "wait_agent":
+			waits = true
 		}
 	}
-	return false
+	return waits, false
 }

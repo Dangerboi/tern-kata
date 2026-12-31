@@ -420,7 +420,7 @@ test("a Crunch lead says when its turn is held by the question form or a subagen
   await s.fire("tool.run", { tool: "Agent", tool_use_id: "a", run_in_background: true });
   await s.fire("tool.run", { tool: "AskUserQuestion", tool_use_id: "q", questions: [] });
   await s.fire("tool.run", { tool: "Agent", tool_use_id: "b" });
-  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting --over", "waiting", "waiting --over"]);
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting --form", "waiting --over", "waiting", "waiting --over"]);
 });
 
 // The run drops a wait it hears nothing of, so the lead's program says it again each minute, until the wait is over.
@@ -438,6 +438,21 @@ test("a Crunch lead says each minute that its turn is still held", async () => {
   for (const tick of s.timers.splice(0)) tick();
   await settle();
   expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting", "waiting", "waiting --over"]);
+});
+
+// A stuck agent ends the excuse of a wait for subagents, not of a form the person has yet to answer.
+test("a Crunch lead says when a question form is among the calls that hold its turn", async () => {
+  const s = await crunchSession("");
+  const agent = Promise.withResolvers<void>();
+  const form = Promise.withResolvers<void>();
+  const held = s.hold("tool.run", { tool: "Agent", tool_use_id: "a" }, agent.promise);
+  const asked = s.hold("tool.run", { tool: "AskUserQuestion", tool_use_id: "q", questions: [] }, form.promise);
+  await settle();
+  form.resolve();
+  await asked;
+  agent.resolve();
+  await held;
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting", "waiting --form", "waiting", "waiting --over"]);
 });
 
 test("a Crunch agent that ends its turn for a background command stays at work", async () => {

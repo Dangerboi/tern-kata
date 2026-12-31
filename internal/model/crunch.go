@@ -221,6 +221,8 @@ type CrunchForm struct {
 type CrunchWait struct {
 	Since time.Time `json:"since"`
 	Said  time.Time `json:"said"`
+	// Form says that a question form is open, else the lead waits for subagents.
+	Form bool `json:"form,omitempty"`
 }
 
 type CrunchQuestionState string
@@ -293,6 +295,9 @@ type CrunchPR struct {
 	// from then on the run can no longer be held back from merging it.
 	ClaimID  string     `json:"claim_id,omitempty"`
 	CalledAt *time.Time `json:"called_at,omitempty"`
+	// AfterGap says of a look in progress that it follows no other closely: it is the first after a sleep or a resume. It is
+	// not saved.
+	AfterGap bool `json:"-"`
 	// UnfoundSince is since when GitHub has said merged with no merge commit of it in the base.
 	UnfoundSince *time.Time `json:"unfound_since,omitempty"`
 	// BlockedSince is since when GitHub's rules have blocked the merge with nothing running; DeniedSince since when GitHub has
@@ -312,6 +317,8 @@ type CrunchProgress struct {
 	ActiveAt  *time.Time `json:"active_at,omitempty"`
 	Running   *time.Time `json:"running,omitempty"`
 	Recovered bool       `json:"recovered,omitempty"`
+	// StuckAt is when a look last found the agent stuck; it says nothing while Still is short of that.
+	StuckAt *time.Time `json:"stuck_at,omitempty"`
 	// Report is the newest comment of the agent at the latest look, "" for none; Told the last one the lead was told of.
 	Report string `json:"report,omitempty"`
 	Told   string `json:"told,omitempty"`

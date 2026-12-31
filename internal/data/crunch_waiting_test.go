@@ -240,3 +240,22 @@ func TestACrunchReportFromBeforeAMendIsNotOfTheMend(t *testing.T) {
 		}
 	}
 }
+
+// A paused run lists no stuck agent, so the pause itself has to say which one the lead left unread.
+func TestTheCrunchPauseForASilentLeadNamesTheStuckIssue(t *testing.T) {
+	h := newDriveHost(t)
+	h.issue("Urgent", 1)
+	stuck := h.issue("Stuck", 2)
+	h.begin()
+	h.idle()
+	h.drive(h.gateway)
+	h.edit(func(r *model.CrunchRun) error {
+		r.Issues = append(r.Issues, model.CrunchIssue{UID: stuck, Ref: "demo#stuck", Stage: model.CrunchWorking, Progress: &model.CrunchProgress{Still: 2}})
+		return nil
+	})
+	h.later(31 * time.Minute)
+	h.drive(h.gateway)
+	if r := h.record(); r.Pause != model.CrunchPauseLeadSilent || !strings.Contains(r.PauseNote, "demo#stuck") {
+		t.Fatalf("%s %s: %q", r.State, r.Pause, r.PauseNote)
+	}
+}

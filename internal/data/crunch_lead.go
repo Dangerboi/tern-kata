@@ -135,7 +135,7 @@ func (g *Gateway) crunchLeadWaiting(cmd model.CrunchLeadCall) model.CrunchLeadAn
 		now := g.now().UTC().Truncate(time.Second)
 		_, err = UpdateCrunchRun(path, cmd.RunUID, func(r *model.CrunchRun) error {
 			if !cmd.Over {
-				r.Waits(now)
+				r.Waits(now, cmd.Form)
 			} else if !r.WaitOver(now) {
 				return errCrunchUnchanged
 			}

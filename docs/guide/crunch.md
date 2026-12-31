@@ -187,7 +187,7 @@ These stay for you to merge, whatever their checks say. The pull request is park
 
 - it changes CI, release or publish steps, credentials, permissions, git hooks, or the hooks and settings of agents (such as `.github/workflows/`, `ci/`, `CODEOWNERS`, `.husky/`, `.claude/`, `.omp/`, `.agents/`), a renamed file under either name. Git hooks count wherever they lie: by their names (such as `pre-push`), in any `hooks` folder, and in the folder `core.hooksPath` names. A `hooks` folder of application code counts too
 - it changes what a `package.json` runs or publishes: its scripts, hook tools, publish and release settings, or version. One that cannot be read counts as changed
-- the run found it ready three times and could not merge it: GitHub refused, or reading it took more than five minutes
+- the run found it ready three times and could not merge it: GitHub refused, or reading it took more than five minutes (not counted when the machine slept during the read, or just after a sleep or a pause)
 - its list of files cannot be read in full
 - the run did not open it
 - its base takes pull requests through a merge queue
@@ -264,7 +264,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 
 | Reason | What to do |
 |---|---|
-| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | A lead whose question form is open, or that waits inside its turn for a subagent (Claude Code and Codex), does not count as silent for up to 4 hours of one wait, unless an agent is [stuck](#stuck-agents). Its program says every minute that it waits; 30 minutes after it last did, the lead counts as silent. Nothing was ended or released. The lead's next command resumes the run by itself; if none comes, look at its terminal and get it going again. |
+| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | A lead whose question form is open, or that waits inside its turn for a subagent (Claude Code and Codex), does not count as silent for up to 4 hours of one wait. A wait for a subagent stops counting once an agent is [stuck](#stuck-agents): the lead then has 30 minutes from that, and the pause names the agent's Issue. An open question form keeps its 4 hours. Its program says every minute that it waits; 30 minutes after it last did, the lead counts as silent. Nothing was ended or released. The lead's next command resumes the run by itself; if none comes, look at its terminal and get it going again. |
 | The lead cannot be reached: no message could be delivered to it for 30 minutes | The pause names the reason. Fix it, then resume. |
 | The lead is gone: its terminal was closed or its program exited | Resume. A new lead continues the Issues being worked in their worktrees. Those with no commit and no change yet go back to prepared and are started again. |
 | The model provider's usage limit is reached | Wait until the limit resets, or change the model. |

@@ -242,6 +242,8 @@ async function reportError($: EngineInterface, agentId: string | undefined, stat
 // subagent. The run counts no silence meanwhile. A lead's calls only; reports go out in the order they were made.
 let holding = 0;
 let holds = 0;
+// The question forms among the held calls: the run treats a wait for the person apart from one for a subagent.
+let forms = 0;
 const HOLD_SAY_MS = 60_000;
 let reports: Promise<unknown> = Promise.resolve();
 // Background work that will wake a turn which has ended, as the last Stop named it, and whether that turn completed.
@@ -256,7 +258,8 @@ function holdsTurn(tool: string, input: unknown): boolean {
 function sayHolding($: EngineInterface, over: boolean): void {
   if (!crunch) return;
   const bin = crunch.bin;
-  reports = reports.then(() => crunchLead($, bin, "waiting", over ? ["--over"] : []));
+  const args = over ? ["--over"] : forms > 0 ? ["--form"] : [];
+  reports = reports.then(() => crunchLead($, bin, "waiting", args));
 }
 
 // The run drops a wait it hears nothing of, so it is said again each minute the lead holds.
@@ -432,16 +435,20 @@ export const register: Register = (on) => {
     if (e.tool !== "AskUserQuestion") answered($, e.tool, e, e.tool_use_id);
     observe(e.agentId, { type: "tool_execution_start", toolCallId: e.tool_use_id });
     const held = crunch !== undefined && crunch.worker === "" && e.agentId === undefined && holdsTurn(e.tool, e);
+    const form = held && e.tool === "AskUserQuestion";
+    if (form) forms++;
     if (held && holding++ === 0) {
       sayHolding($, false);
       sayWhileHeld($, ++holds);
-    }
+    } else if (form && forms === 1) sayHolding($, false);
     try {
       return await next(e);
     } finally {
       observe(e.agentId, { type: "tool_execution_end", toolCallId: e.tool_use_id });
       // A turn that was cut short has already said the wait is over.
+      const closed = form && forms > 0 && --forms === 0;
       if (held && holding > 0 && --holding === 0) sayHolding($, true);
+      else if (closed && holding > 0) sayHolding($, false);
     }
   });
   on("classic.PermissionDenied", ($, e, next) => {
@@ -500,7 +507,7 @@ export const register: Register = (on) => {
     if (e.agentId === undefined) {
       completed = true;
       if (holding > 0) {
-        holding = 0;
+        holding = forms = 0;
         sayHolding($, true);
       }
       forgetOpen($);

@@ -150,6 +150,60 @@ func TestACodexLeadSaysWhenItWaitsForASubagent(t *testing.T) {
 	}
 }
 
+// A wait for the person is told apart from one for a subagent, and a call whose turn or Codex is gone is no wait.
+func TestACodexLeadSaysWhatItWaitsFor(t *testing.T) {
+	form := `{"type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"q"}}`
+	wait := `{"type":"response_item","payload":{"type":"function_call","name":"wait_agent","call_id":"w"}}`
+	aborted := `{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t"}}`
+	start := time.Now()
+	for name, tc := range map[string]struct {
+		written time.Time
+		lines   []string
+		want    []string
+	}{
+		"form":        {start.Add(time.Second), []string{wait, form}, []string{"waiting --form"}},
+		"subagent":    {start.Add(time.Second), []string{wait}, []string{"waiting"}},
+		"ended turn":  {start.Add(time.Second), []string{wait, aborted}, nil},
+		"earlier run": {start.Add(-time.Hour), []string{wait}, nil},
+	} {
+		var calls []string
+		run := func(_ context.Context, _ string, args ...string) (string, error) {
+			if args[1] == "waiting" {
+				calls = append(calls, strings.Join(args[1:], " "))
+			}
+			return "", nil
+		}
+		c := &Crunch{Bin: "tk"}
+		c.look(t.Context(), run, start, writeRollout(t, "main", tc.written, tc.lines...), nil)
+		if !slices.Equal(calls, tc.want) {
+			t.Errorf("%s: calls %q, want %q", name, calls, tc.want)
+		}
+	}
+}
+
+// A lost report of a turn's end would leave a question that was asked to be asked again.
+func TestALostCodexTurnReportIsMadeAgain(t *testing.T) {
+	reports := 0
+	run := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[1] != "turn-over" {
+			return "", nil
+		}
+		if reports++; reports == 1 {
+			return "", errors.New("the record is locked")
+		}
+		return "", nil
+	}
+	start := time.Now()
+	c := &Crunch{Bin: "tk"}
+	main := writeRollout(t, "main", start.Add(time.Second), `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t"}}`)
+	for i := range 120 {
+		c.look(t.Context(), run, start.Add(time.Duration(i)*time.Second), main, nil)
+	}
+	if reports != 2 {
+		t.Errorf("%d reports, want the failed one and one more", reports)
+	}
+}
+
 // A chat question counts as asked only after a normal end of the turn, so the run is told how each of the lead's turns ended.
 func TestACodexLeadSaysHowItsTurnEnded(t *testing.T) {
 	var calls []string
