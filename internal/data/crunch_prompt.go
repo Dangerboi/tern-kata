@@ -23,7 +23,7 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string)
 	b.WriteString("- Each design is a file with the headings `Current code`, `Files`, `Change`, `Acceptance`, `Blockers` and `Open questions`. `Acceptance` names what can be checked, such as a test or a command and what it shows; only `Blockers` and `Open questions` may be `none`. Name under `Files` every file you pass with `--files`.\n")
 	b.WriteString("- Before you record a design, check it: it matches the current code, names the files, has acceptance that can be tested, has its blockers linked in Kata, and has every open decision saved as a question. A dependency you find that Kata does not show: `kata edit <ref> --blocked-by <ref>`.\n")
 	fmt.Fprintf(&b, "- Record it with `%s prepared <ref> --files a,b --design-file F`. Then remove the label the design settled (`needs-triage`, `needs-exploration`, `needs-review`) with `kata label rm <ref> <label>`.\n", crunchLeadCmd)
-	b.WriteString("- With `--verify`, a subagent that did not write the design checks it by the same list: `next` says which, and how it answers the design comment.\n")
+	b.WriteString("- With `--verify`, a subagent that did not write the design checks it by the same list: `next` says which, and how it answers the design comment. Its task too names the Issue by its id alone.\n")
 	b.WriteString("- An Issue that is already fixed or a duplicate: close it with `kata close` and the evidence that shows it. One that is too big for one subagent: split it with `kata create --parent <ref>`, giving the parts its priority and labels, and prepare those. The parent is worked after them.\n\n")
 
 	b.WriteString("# Questions\n\n")

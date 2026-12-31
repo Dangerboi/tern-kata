@@ -513,14 +513,14 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 	}
 	if running && len(plan.Check) > 0 {
-		number("Have these designs checked, each by a subagent that did not write it, against the list: current code, files, change, testable acceptance, blockers, open questions. It answers the design comment:")
+		number("Have these designs checked, each by a subagent that did not write it, against the list: current code, files, change, testable acceptance, blockers, open questions. It answers the design comment. In its task name the Issue by the id listed here and nothing more: a ref with a `#` there claims the Issue for the checker, which may then close it:")
 		for _, issue := range plan.Check {
 			t := c.run.Issue(issue.UID)
 			if t == nil {
 				continue
 			}
-			_, short, _ := strings.Cut(issue.Ref, "#")
-			fmt.Fprintf(&b, "   - %s: `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong\n", issue.Ref, issue.Ref, short, strings.ToLower(t.DesignCheck))
+			short := shortIDOf(issue.Ref)
+			fmt.Fprintf(&b, "   - %s: `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong\n", short, short, short, strings.ToLower(t.DesignCheck))
 		}
 	}
 	if running && len(plan.Prepare) > 0 {
@@ -720,9 +720,9 @@ func (c *crunchCall) prepared() (string, error) {
 		return "", err
 	}
 	if c.run.Flags.Verify {
-		_, short, _ := strings.Cut(ref, "#")
-		return fmt.Sprintf("%s is prepared, and its design is a comment on it. With --verify another subagent, which did not write it, checks it against the list and answers `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong. It does not start before that.\n",
-			ref, ref, short, strings.ToLower(comment)), nil
+		short := shortIDOf(ref)
+		return fmt.Sprintf("%s is prepared, and its design is a comment on it. With --verify another subagent, which did not write it, checks it against the list and answers `kata comment %s --teammate Check-%s --confirm c:%s -m \"<evidence, 40 characters or more>\"`, or `--refute` with what is wrong. In its task name the Issue by the id %s and nothing more: a ref with a `#` there claims the Issue for the checker, which may then close it. It does not start before that.\n",
+			ref, short, short, strings.ToLower(comment), short), nil
 	}
 	return fmt.Sprintf("%s is prepared, and its design is a comment on it.\n", ref), nil
 }
