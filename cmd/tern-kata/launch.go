@@ -854,7 +854,7 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 --limit caps the Issues started, --parallel those worked at once,
                                 --verify has a second agent confirm each one's work. The lead
                                 opens in a new tab; --split and --background put it elsewhere.
-                                --full-agents works each Issue with an omp session in a
+                                --full-agents works each Issue with an agent in a
                                 terminal of its own, in the hidden session, instead of a
                                 subagent; it goes on when the lead stops.
                                 --dry-run prints what a run would do and starts nothing.

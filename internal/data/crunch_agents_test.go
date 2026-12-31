@@ -188,7 +188,7 @@ func TestACrunchWithFullAgentsStartsAnAgentInTheIssueWorktree(t *testing.T) {
 	if entry.Stage != model.CrunchWorking || entry.Block != "101" || len(starts) != 1 {
 		t.Fatalf("entry %+v, starts %q", entry, starts)
 	}
-	for _, want := range []string{entry.Worktree, "--crunch-worker=" + f.run + ":" + entry.Agent, "--coordinator=tester/omp-7"} {
+	for _, want := range []string{entry.Worktree, "--crunch-worker=" + f.run + ":" + entry.Agent, "--coordinator=tester/omp-7", "crunch-agent.yml"} {
 		if !strings.Contains(starts[0], want) {
 			t.Errorf("the start lacks %q: %s", want, starts[0])
 		}

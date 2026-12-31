@@ -26,8 +26,12 @@ import (
 // is now, after a restart or a missed change alike. It says working, waiting and idle only; whether a program exited is what
 // `tern ls` says of its block. programstates.luau does this for a window; this file does it for a process that hears no window.
 
-// statesWait bounds the ask of one window. It ends sooner, once every running block of an agent in that window has its line.
-const statesWait = 2 * time.Second
+// statesWait bounds the ask of one window. It ends sooner, once every running block of an agent in that window has its line, or
+// once nothing more was printed for statesQuiet: Tern prints the line of every pane it knows at once.
+const (
+	statesWait  = 2 * time.Second
+	statesQuiet = time.Second
+)
 
 var statesArgs = []string{"events", "--filter", "status_changed"}
 
@@ -78,7 +82,14 @@ func execTailStates(ctx context.Context, args, wanted []string) ([]byte, error) 
 		missing[block] = true
 	}
 	var out bytes.Buffer
+	var quiet *time.Timer
 	for scanner := bufio.NewScanner(stdout); len(missing) > 0 && scanner.Scan(); {
+		if quiet == nil {
+			quiet = time.AfterFunc(statesQuiet, cancel)
+			defer quiet.Stop()
+		} else {
+			quiet.Reset(statesQuiet)
+		}
 		block, _, ok := statusLine(scanner.Bytes())
 		if !ok {
 			continue
@@ -95,6 +106,13 @@ func execTailStates(ctx context.Context, args, wanted []string) ([]byte, error) 
 		return out.Bytes(), nil
 	}
 	return nil, cmp.Or(err, errors.New("tern events said no pane's state"))
+}
+
+// startedSince says `tern-kata agent` ran the line of the prompt file again after the states at saved were written.
+func startedSince(prompt, saved string) bool {
+	run, runErr := os.Stat(prompt + AgentRunSuffix)
+	states, err := os.Stat(saved)
+	return runErr == nil && err == nil && run.ModTime().After(states.ModTime())
 }
 
 // daemonStated reports whether an agent's state comes from the daemon here, because no window may relay it. An omp agent is in
@@ -163,8 +181,11 @@ func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []
 		return states, nil //nolint:nilerr // the saved states stand while Tern cannot list its windows
 	}
 	said, failed := daemonStates(ctx, listings, entries)
-	held, exited, asleep := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	held, exited, asleep, typed := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, l := range listings {
+		for _, b := range l.typed {
+			typed[b] = true
+		}
 		for _, b := range l.parked {
 			held[b] = true
 		}
@@ -194,6 +215,9 @@ func (g *Gateway) agentStates(ctx context.Context, agentsFile string, entries []
 		switch {
 		case exited[e.Block]:
 			state = model.AgentExited
+		case saved == model.AgentExited && typed[e.Block] && !startedSince(e.PromptFile, filepath.Join(filepath.Dir(agentsFile), AgentStatesFile)):
+			// The window saw its line end in a shell that stays; the daemon still says its last word.
+			continue
 		case heard && (!word.bare || saved != ""):
 			state = word.state
 		case heard:

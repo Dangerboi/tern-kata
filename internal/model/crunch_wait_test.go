@@ -123,3 +123,38 @@ func TestOnlyFinishMakesACrunchIssueWaitForItsPullRequest(t *testing.T) {
 		t.Fatalf("reopened: %v, %+v", err, issue)
 	}
 }
+
+// A form and a wait for a subagent ran together; once the form is answered, the agent found stuck long before does not make
+// the lead silent at once.
+func TestACrunchLeadsSilenceCountsFromAWaitBegunAfterAStuckAgent(t *testing.T) {
+	const patience = 30 * time.Minute
+	start := time.Unix(1_000_000, 0)
+	at := func(d time.Duration) time.Time { return start.Add(d) }
+	run, issue := stuckRun()
+	run.ToldAt = &start
+	issue.progress().Still, issue.progress().StuckAt = crunchStill, &start
+	for d := time.Duration(0); d <= time.Hour; d += time.Minute {
+		run.Waits(at(d), true)
+	}
+	run.Waits(at(time.Hour), false)
+	if run.LeadSilent(at(time.Hour+patience-time.Second), patience) || !run.LeadSilent(at(time.Hour+patience), patience) {
+		t.Error("not counted from the answer of the form")
+	}
+}
+
+func TestACrunchLeadsSilenceTimesStartOverAfterAGapBetweenDrives(t *testing.T) {
+	start := time.Unix(1_000_000, 0)
+	run := CrunchRun{ToldAt: &start, UnsentSince: &start, LeadWait: &CrunchWait{Since: start, Said: start}}
+	run.Drove(start, 5*time.Minute)
+	if run.Drove(start.Add(10*time.Second), 5*time.Minute) {
+		t.Error("every drive writes the record")
+	}
+	if !run.Drove(start.Add(5*time.Minute), 5*time.Minute) || !run.ToldAt.Equal(start) {
+		t.Errorf("a short gap counted as time nobody looked: told %v", run.ToldAt)
+	}
+	woke := start.Add(time.Hour)
+	run.Drove(woke, 5*time.Minute)
+	if !run.ToldAt.Equal(woke) || !run.UnsentSince.Equal(woke) || !run.LeadWait.Since.Equal(woke) {
+		t.Errorf("told %v, unsent %v, waiting since %v", run.ToldAt, run.UnsentSince, run.LeadWait.Since)
+	}
+}

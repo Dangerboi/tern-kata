@@ -60,31 +60,56 @@ type crunchBlocker struct {
 	Checkout string
 }
 
-// readPullRequests fills in the pull request of each of closed whose commit is not merged in checkout: after a squash or a rebase
-// only that says whether the work is there.
-func (c *Client) readPullRequests(ctx context.Context, checkout string, closed map[string][]crunchBlocker) error {
-	urls := map[string]string{}
-	for _, blockers := range closed {
-		for i := range blockers {
-			b := &blockers[i]
-			if b.PRURL != "" || crunchMerged(ctx, checkout, b.Commit) {
-				continue
-			}
-			url, read := urls[b.UID]
-			if !read {
-				shown, err := c.crunchShow(ctx, b.UID)
-				if _, gone := errors.AsType[errNoSuchIssue](err); err != nil && !gone {
-					return err
+// readPullRequests fills in the pull request of each of closed, of the run's Project, whose commit is not merged in its checkout:
+// after a squash or a rebase only that says whether the work is there. Another Project's blocker came with its metadata.
+func (c *Client) readPullRequests(ctx context.Context, run model.CrunchRun, closed ...map[string][]crunchBlocker) error {
+	var missing []*crunchBlocker
+	for _, held := range closed {
+		for _, blockers := range held {
+			for i := range blockers {
+				b := &blockers[i]
+				if project, _, _ := strings.Cut(b.Ref, "#"); project == run.Project && b.PRURL == "" && !crunchMerged(ctx, run.Checkout, b.Commit) {
+					missing = append(missing, b)
 				}
-				if err == nil {
-					url, _ = shown.Issue.Metadata[model.WorkPRURLKey].(string)
-				}
-				urls[b.UID] = url
 			}
-			b.PRURL = url
 		}
 	}
-	return nil
+	if len(missing) == 0 {
+		return nil
+	}
+	// A compact list carries only the metadata it is filtered by, so those with a pull request are listed by that too.
+	urls := map[string]string{}
+	err := c.eachFinishedIssue(ctx, run.ProjectID, []string{crunchFinishedKey, model.WorkPRURLKey}, func(issue g.IssueOut) {
+		urls[issue.UID], _ = issue.Metadata[model.WorkPRURLKey].(string)
+	})
+	for _, b := range missing {
+		b.PRURL = urls[b.UID]
+	}
+	return err
+}
+
+// eachFinishedIssue visits the closed Issues of a Project that carry all of the metadata keys, with those keys only.
+func (c *Client) eachFinishedIssue(ctx context.Context, projectID int64, keys []string, visit func(g.IssueOut)) error {
+	closed, limit, compact := g.ListIssuesQueryStatusClosed, int64(remoteAgentsPage), true
+	var cursor *string
+	for {
+		page, err := c.ListIssuesWithResponse(ctx, &g.ListIssuesRequestOptions{
+			PathParams: &g.ListIssuesPath{ProjectID: projectID},
+			Query:      &g.ListIssuesQuery{Status: &closed, Meta: keys, Compact: &compact, Limit: &limit, Cursor: cursor}})
+		if err != nil {
+			return daemonError(err)
+		}
+		body := page.JSON200
+		for _, issue := range body.Issues {
+			visit(issue)
+		}
+		if cursor = body.NextCursor; cursor == nil || *cursor == "" {
+			if body.Truncated {
+				return errors.New("kata cut the list of closed Issues off")
+			}
+			return nil
+		}
+	}
 }
 
 // CrunchClaim is an Issue's latest claim comment that was ruled on or replaces one; Confirmation is nil unless kata counts it as
@@ -227,33 +252,18 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 		}
 	}
 	if len(open) > 0 {
-		closed, limit, compact := g.ListIssuesQueryStatusClosed, int64(remoteAgentsPage), true
-		var cursor *string
-		for {
-			page, err := c.ListIssuesWithResponse(ctx, &g.ListIssuesRequestOptions{
-				PathParams: &g.ListIssuesPath{ProjectID: projectID},
-				Query:      &g.ListIssuesQuery{Status: &closed, Meta: []string{crunchFinishedKey}, Compact: &compact, Limit: &limit, Cursor: cursor}})
-			if err != nil {
-				return nil, nil, daemonError(err)
+		if err := c.eachFinishedIssue(ctx, projectID, []string{crunchFinishedKey}, func(issue g.IssueOut) {
+			if own[issue.UID] {
+				keep(issue.UID, issue.QualifiedID, issue.ClosedReason, issue.Metadata)
 			}
-			body := page.JSON200
-			for _, issue := range body.Issues {
-				if own[issue.UID] {
-					keep(issue.UID, issue.QualifiedID, issue.ClosedReason, issue.Metadata)
-				}
-				if issue.Parent != nil && parents[issue.Parent.UID] && derefString(issue.ClosedReason) == string(model.ReasonDone) {
-					if mark := crunchMark(issue.Metadata); mark != nil {
-						children[issue.Parent.UID] = append(children[issue.Parent.UID],
-							crunchBlocker{UID: issue.UID, Ref: issue.QualifiedID, Commit: mark.Commit, Checkout: mark.Checkout})
-					}
+			if issue.Parent != nil && parents[issue.Parent.UID] && derefString(issue.ClosedReason) == string(model.ReasonDone) {
+				if mark := crunchMark(issue.Metadata); mark != nil {
+					children[issue.Parent.UID] = append(children[issue.Parent.UID],
+						crunchBlocker{UID: issue.UID, Ref: issue.QualifiedID, Commit: mark.Commit, Checkout: mark.Checkout})
 				}
 			}
-			if cursor = body.NextCursor; cursor == nil || *cursor == "" {
-				if body.Truncated {
-					return nil, nil, errors.New("kata cut the list of closed Issues off")
-				}
-				break
-			}
+		}); err != nil {
+			return nil, nil, err
 		}
 	}
 	for uid := range others {

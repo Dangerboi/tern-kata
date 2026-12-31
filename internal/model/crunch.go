@@ -104,7 +104,7 @@ const (
 	CrunchHanded CrunchStage = "handed"
 	// CrunchSkipped: released after a failed try, or left without an answer.
 	CrunchSkipped CrunchStage = "skipped"
-	// CrunchPassed: another session claimed it first.
+	// CrunchPassed: another session has it, or took it before the run did.
 	CrunchPassed CrunchStage = "passed"
 )
 
@@ -387,6 +387,8 @@ type CrunchRun struct {
 
 	// Offered are the Issues `next` told the lead to prepare, one of which may be closed without ever getting an entry.
 	Offered []CrunchOffer `json:"offered,omitempty"`
+	// DroveAt is when a drive last looked at the run, to the minute; see Drove.
+	DroveAt *time.Time `json:"drove_at,omitempty"`
 	// ToldAt is when the first message since the lead's last command reached it; a lead that leaves it unanswered is silent.
 	ToldAt *time.Time `json:"told_at,omitempty"`
 	// UnsentSince is when messages to the lead began to fail, and UnsentWhy the last reason.

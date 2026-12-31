@@ -549,7 +549,7 @@ func (r *CrunchRun) Pass(uid string, now time.Time) error {
 		return err
 	}
 	t.end(CrunchPassed, now)
-	t.Owed = CrunchOwesReading
+	t.Owed, t.Reason = CrunchOwesReading, ""
 	r.resetFailures()
 	return nil
 }
@@ -567,8 +567,8 @@ func (r *CrunchRun) Release(uid, reason string, now time.Time) error {
 }
 
 // Fail uses up the Issue's one try. paused says that it was the last of CrunchSameFailures Issues in a row to fail for this
-// reason: the fault is then not theirs, so they are prepared and untried again and the run is paused, or stays paused for what
-// paused it first. A stopping run starts nothing more, so there they stay skipped.
+// reason: the fault is then not theirs, so they are prepared and untried again and the run is paused, as far as PauseFor lets
+// that reason in. A stopping run starts nothing more, so there they stay skipped.
 func (r *CrunchRun) Fail(uid, reason, message string, now time.Time) (paused bool, err error) {
 	t, err := r.entry(uid, "failed", CrunchClaiming, CrunchWorking, CrunchAside, CrunchMerging)
 	if err != nil {
@@ -707,9 +707,34 @@ func (r *CrunchRun) LeadExcused(now time.Time) bool {
 		(w.Form || len(r.stuckIssues()) == 0)
 }
 
+// Drove records that a drive looks at the run, at most once a minute, and reports whether that changed the record. Time in
+// which no drive looked for more than gap, as while the machine slept, does not count toward any time the lead's silence is
+// judged by: those start over.
+func (r *CrunchRun) Drove(now time.Time, gap time.Duration) bool {
+	if r.DroveAt != nil {
+		away := now.Sub(*r.DroveAt)
+		if away >= 0 && away < time.Minute {
+			return false
+		}
+		if away > gap {
+			if r.ToldAt != nil {
+				r.ToldAt = &now
+			}
+			if r.UnsentSince != nil {
+				r.UnsentSince = &now
+			}
+			if w := r.LeadWait; w != nil {
+				w.Since = now
+			}
+		}
+	}
+	r.DroveAt = &now
+	return true
+}
+
 // LeadSilent reports whether a message that reached the lead has gone unanswered for patience, the time it was excused
 // apart. A wait whose end was never reported stops counting by itself. A wait for subagents that a stuck agent ends is
-// counted until the agent was found stuck, so that the lead is told of it first.
+// counted until the agent was found stuck, or else until it began, so that the lead is told of the agent first.
 func (r *CrunchRun) LeadSilent(now time.Time, patience time.Duration) bool {
 	if r.ToldAt == nil || r.LeadExcused(now) {
 		return false
@@ -722,6 +747,10 @@ func (r *CrunchRun) LeadSilent(now time.Time, patience time.Duration) bool {
 		}
 		if stuck := r.stuckIssues(); !w.Form && len(stuck) > 0 {
 			held = r.stuckSince(stuck)
+			// A wait that began later, as after an answered form, was no silence until then either.
+			if w.Since.After(held) {
+				held = w.Since
+			}
 		}
 		if held.After(since) {
 			since = held

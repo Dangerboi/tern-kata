@@ -89,6 +89,43 @@ test("an exit no subscription saw is read from the pane, and a window opened aft
     same(relayed(watch, {}, {{pane = 8, line = line("pi"), exited = false}}), "8:")
 end)
 
+test("an agent typed into a shell is gone once its line ended, not while suspended", function()
+    local claude = line("claude")
+    local function ended(status: number, program: string?, last: string?): boolean
+        local _, gone = programstates.line({program = program or "/bin/zsh", last = {line = last or claude, status = status}})
+        return gone
+    end
+    -- Quit, killed, terminated, crashed.
+    for _, status in {0, 1, 137, 143} do same(ended(status), true) end
+    for status = 145, 150 do same(ended(status), false) end
+    same(ended(0, "/usr/bin/fish"), false)
+    same(ended(137, "/usr/bin/fish"), true)
+    -- A tmux or a wrapper script at the prompt says nothing of the agent inside.
+    same(ended(0, nil, "tmux attach"), false)
+    local typed, gone = programstates.line({running = {line = claude}, last = {line = claude, status = 137}})
+    same(typed, claude)
+    same(gone, false)
+
+    local watch = programstates.watch()
+    status(watch, 4, "working")
+    local said, exited = programstates.line({last = {line = claude, status = 137}})
+    same(relayed(watch, {}, {{pane = 4, line = said, exited = exited}}), "4:exited")
+end)
+
+test("an agent that never reported stays unknown after a new subscription", function()
+    local watch = programstates.watch()
+    local listed = {{pane = 5, command = line("claude"), state = "idle"}}
+    status(watch, 5, "idle")
+    table.clear(watch.states)
+    same(relayed(watch, listed, {}), "5:")
+end)
+
+test("only an event of the daemon counts as heard", function()
+    same(programstates.isEvent({event = "status_changed", pane = 4, state = "idle"}), true)
+    same(programstates.isEvent({error = "unknown kind"}), false)
+    same(programstates.isEvent("settings loaded"), false)
+end)
+
 test("another host's pane and another line change nothing", function()
     local watch = programstates.watch()
     same(status(watch, 2 ^ 52 + 4, "working"), nil)

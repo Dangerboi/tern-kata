@@ -195,8 +195,7 @@ end
 local programWatch = programstates.watch()
 
 local function commandLine(info: PaneInfo): string?
-    local command = info.running or (if info.exited ~= nil then info.last else nil)
-    return if command then command.line else nil
+    return (programstates.line(info))
 end
 
 -- The window's agents with their states: Tern's own, and the Claude Code, pi and Codex agents it leaves out. Everything that
@@ -204,7 +203,8 @@ end
 local function agentsOf(cx: WindowCx): { AgentBlock }
     local panes: { programstates.Pane } = {}
     for _, info in cx.session:panes() do
-        table.insert(panes, {pane = info.pane, line = commandLine(info), exited = info.exited ~= nil})
+        local line, gone = programstates.line(info)
+        table.insert(panes, {pane = info.pane, line = line, exited = gone})
     end
     return programstates.agents(programWatch, cx.agents:list(), panes) :: any
 end
@@ -1045,9 +1045,12 @@ local function sendStatesSoon()
     end)
 end
 
-tern.on("command_started", function()
-    if next(unsent) ~= nil then sendStatesSoon() end
-end)
+-- The daemon says nothing of an agent killed, or run again, in a shell that stays: its command's start and end do.
+local function commandChanged(ev: { line: string })
+    if next(unsent) ~= nil or programstates.covers(ev.line) then sendStatesSoon() end
+end
+tern.on("command_started", commandChanged)
+tern.on("command_finished", commandChanged)
 
 local function watchStates()
     if statesEnded or stateWatcher ~= nil or tern.process == nil then return end
@@ -1061,7 +1064,7 @@ local function watchStates()
     local ok, child = pcall(tern.process.spawn, programstates.ARGV, {
         stdout = function(line: string, cx: WindowCx?)
             local decoded, event = pcall(tern.json.decode, line)
-            if not decoded then return end
+            if not decoded or not programstates.isEvent(event) then return end
             heard = true
             local pane, _, new = programstates.apply(programWatch, event)
             if pane == nil then return end

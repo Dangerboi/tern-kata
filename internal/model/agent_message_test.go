@@ -22,6 +22,38 @@ func addressClears(cmds []model.Cmd) []model.Cmd {
 	return slices.DeleteFunc(slices.Clone(cmds), func(c model.Cmd) bool { _, ok := c.(model.ClearAgentAddress); return !ok })
 }
 
+// The exit removed the record: run again in its block it is published at once, and its next exit clears anew.
+func TestAnExitedAgentRunAgainIsPublishedAgain(t *testing.T) {
+	published := func(cmds []model.Cmd) (blocks []string) {
+		for _, c := range cmds {
+			if p, ok := c.(model.PublishAgentRecord); ok {
+				blocks = append(blocks, p.Entry.Block)
+			}
+		}
+		return blocks
+	}
+	m, _ := relay(t, addressPane(), st("11", "working", ""))
+	m, _ = relay(t, m, st("11", "exited", ""))
+	// The run again reaches the Pane before the clear is answered: the record would be removed after it.
+	m, cmds := relay(t, m, st("11", "", ""))
+	if got := published(cmds); got != nil {
+		t.Fatalf("published %v while the clear was out", got)
+	}
+	m, _ = model.Update(m, model.AgentAddressCleared{UID: "u1", Block: "11"})
+	m, cmds = relay(t, m, st("11", "", ""))
+	if got := published(cmds); !slices.Equal(got, []string{"11"}) {
+		t.Fatalf("published %v, want the agent run again", got)
+	}
+	m, cmds = relay(t, m, st("11", "working", ""))
+	if got := published(cmds); got != nil {
+		t.Fatalf("published twice: %v", got)
+	}
+	_, cmds = relay(t, m, st("11", "exited", ""))
+	if got, want := addressClears(cmds), []model.Cmd{clearAddress("u1", 3, "11", "dana/omp-11")}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("a second exit cleared %v", got)
+	}
+}
+
 func clearAddress(uid string, project int64, block, address string) model.ClearAgentAddress {
 	return model.ClearAgentAddress{Workspace: "/w", ProjectID: project, UID: uid, Actor: "dana", Block: block, Address: address}
 }

@@ -38,7 +38,7 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 		if blockers, children, err = c.crunchClosedBlockers(ctx, run.ProjectID, open); err != nil {
 			return err
 		}
-		if err := errors.Join(c.readPullRequests(ctx, run.Checkout, blockers), c.readPullRequests(ctx, run.Checkout, children)); err != nil {
+		if err := c.readPullRequests(ctx, run, blockers, children); err != nil {
 			return err
 		}
 		for _, candidate := range found {
@@ -63,19 +63,23 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 	if err != nil {
 		return nil, err
 	}
-	// A squash or a rebase leaves the commit out of the base, so its pull request is asked too.
-	merged := func(commit, prURL string) bool {
-		return crunchMerged(ctx, run.Checkout, commit) || g.crunchPRMerged(ctx, run, prURL, commit)
-	}
 	for i := range candidates {
-		if uid := candidates[i].UID; commits[uid] != "" {
-			candidates[i].Merged = merged(commits[uid], pulls[uid])
-			if c := &candidates[i]; !run.Flags.PR && !c.Merged && c.PRURL != "" && !c.ChangesAsked {
-				if err := g.lookUpCrunchPR(ctx, run, pulls[uid], commits[uid]).err; err != nil {
-					c.Unreadable = "has an open pull request, and `gh` cannot tell whether it is merged: " + model.Reason(err)
+		if c := &candidates[i]; commits[c.UID] != "" {
+			commit, prURL := commits[c.UID], pulls[c.UID]
+			c.Merged = crunchMerged(ctx, run.Checkout, commit)
+			// A squash or a rebase leaves the commit out of the base, so its pull request is asked too.
+			if !c.Merged {
+				switch pr := g.lookUpCrunchPR(ctx, run, prURL, commit); {
+				// Closed now, its mark could never tell what to wait for: the run has nothing to do with it.
+				case pr.merged && pr.commit == "" && !c.ChangesAsked:
+					c.Unreadable = "has a merged pull request, but GitHub names no merge commit for it yet, so it is left open"
+				case pr.merged:
+					c.Merged = true
+				case pr.err != nil && !run.Flags.PR && c.PRURL != "" && !c.ChangesAsked:
+					c.Unreadable = "has an open pull request, and `gh` cannot tell whether it is merged: " + model.Reason(pr.err)
 				}
 			}
-			candidates[i].Unpulled = candidates[i].Merged && !g.crunchInStart(ctx, run, commits[uid], pulls[uid])
+			c.Unpulled = c.Merged && !g.crunchInStart(ctx, run, commit, prURL)
 		}
 		for _, blocker := range blockers[candidates[i].UID] {
 			if !g.crunchHasCode(ctx, run, blocker) {
@@ -92,10 +96,16 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 }
 
 // crunchHasCode says whether work on an Issue of the run's Project would start with what closed finished. Another Project's work
-// only has to be merged where it was made.
+// only has to be merged where it was made, as its commit or as what GitHub made of its pull request.
 func (g *Gateway) crunchHasCode(ctx context.Context, run model.CrunchRun, closed crunchBlocker) bool {
 	if project, _, _ := strings.Cut(closed.Ref, "#"); project != run.Project {
-		return crunchMerged(ctx, cmp.Or(closed.Checkout, run.Checkout), closed.Commit)
+		dir := cmp.Or(closed.Checkout, run.Checkout)
+		if crunchMerged(ctx, dir, closed.Commit) {
+			return true
+		}
+		// Asked as a run of that checkout without --pr would: it only reads, and only about a pull request of its repository.
+		pr := g.lookUpCrunchPR(ctx, model.CrunchRun{Checkout: dir}, closed.PRURL, closed.Commit)
+		return pr.merged && crunchMerged(ctx, dir, pr.commit)
 	}
 	return g.crunchInStart(ctx, run, closed.Commit, closed.PRURL)
 }

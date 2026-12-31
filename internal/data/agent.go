@@ -1,7 +1,6 @@
 package data
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -725,7 +724,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		removePrompt(promptFile)
 		return abortWorktree(err)
 	}
-	launch, err := g.adapterFor(agent).prepareStart(ctx, programStart{folder: dirs.State, args: settings.Command[1:], listens: messaging.AddressPrefix != "", lead: cmd.Lead != nil, prompt: promptFile})
+	launch, err := g.adapterFor(agent).prepareStart(ctx, programStart{folder: dirs.State, args: settings.Command[1:], listens: messaging.AddressPrefix != "", lead: cmd.Lead != nil, crunch: cmd.Lead != nil || cmd.Worker != nil, prompt: promptFile})
 	if err != nil {
 		return abort(err)
 	}
@@ -901,22 +900,29 @@ func (g *Gateway) launchAgent(ctx context.Context, cmd model.StartAgent, dir str
 	return block, nil
 }
 
-const crunchLeadConfigFile = "crunch-lead.yml"
+// crunchAgentConfig is the omp config overlay of an agent a Crunch run started. omp turns a question in the text of an answer into a
+// form of its own that has no time limit and holds messages back until somebody types, so that is off.
+const crunchAgentConfig = "features:\n  yieldToAsk: \"off\"\n"
 
-// crunchLeadConfig is the omp config overlay of a Crunch lead: a question it puts to the person closes by itself after ten minutes, so
-// that an unattended run goes on.
-var crunchLeadConfig = []byte("ask:\n  timeout: 600\n")
+// crunchLeadConfig is that of its lead: a question it puts to the person also closes by itself after ten minutes, so that an
+// unattended run goes on.
+const crunchLeadConfig = "ask:\n  timeout: 600\n" + crunchAgentConfig
 
-// writeCrunchLeadConfig puts the overlay in folder and returns its absolute path, as ompext.Install does with the extension.
-func writeCrunchLeadConfig(folder string) (string, error) {
-	path, err := filepath.Abs(filepath.Join(folder, crunchLeadConfigFile))
+// writeCrunchConfig puts the overlay of a run's lead, or of its other agents, in folder and returns its absolute path, as
+// ompext.Install does with the extension.
+func writeCrunchConfig(folder string, lead bool) (string, error) {
+	name, config := "crunch-agent.yml", crunchAgentConfig
+	if lead {
+		name, config = "crunch-lead.yml", crunchLeadConfig
+	}
+	path, err := filepath.Abs(filepath.Join(folder, name))
 	if err != nil {
 		return "", err
 	}
-	if held, err := os.ReadFile(path); err == nil && bytes.Equal(held, crunchLeadConfig) {
+	if held, err := os.ReadFile(path); err == nil && string(held) == config {
 		return path, nil
 	}
-	if err := atomicfile.Write(path, crunchLeadConfig, atomicfile.Options{Mode: 0o600, DirMode: 0o700}); err != nil {
+	if err := atomicfile.Write(path, []byte(config), atomicfile.Options{Mode: 0o600, DirMode: 0o700}); err != nil {
 		return "", err
 	}
 	return path, nil

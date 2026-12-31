@@ -165,7 +165,7 @@ func (g *Gateway) newCrunchCall(ctx context.Context, cmd model.CrunchLeadCall) (
 	if err := c.update(func(r *model.CrunchRun) error {
 		// A worker's report says nothing about the lead.
 		if cmd.Worker == "" {
-			// The omp extension reports provider errors by itself, so they are no sign of the lead. The state it fetches after a
+			// The lead's program reports provider errors by itself, so they are no sign of the lead. The state it fetches after a
 			// compaction is one: only a lead at work compacts.
 			if cmd.Verb != model.CrunchLeadProviderError {
 				r.Heard(now)
@@ -730,7 +730,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 		again := fmt.Sprintf("`%s start %s --again`", crunchLeadCmd, t.Ref)
 		if t.Closer == "" {
-			again = fmt.Sprintf("`%s start %s --again --closes <agent or run>`", crunchLeadCmd, t.Ref)
+			again = fmt.Sprintf("`%[1]s start %[2]s --again --closes agent` or `%[1]s start %[2]s --again --closes run`", crunchLeadCmd, t.Ref)
 		}
 		switch {
 		case t.AwaitsPR() && !refusedNews:
@@ -896,14 +896,18 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 		number("%s", start)
 		for _, issue := range plan.Start {
-			flags, note, task := " --closes <agent or run>", "", brief
+			flags, note, task := []string{" --closes agent", " --closes run"}, "", brief
 			if t := c.run.Issue(issue.UID); t != nil && t.Stage == model.CrunchAside {
-				flags, note = "", " (goes on in the worktree it has)"
+				flags, note = []string{""}, " (goes on in the worktree it has)"
 				if _, runs := agents[issue.UID]; runs {
 					task, note = "", " (its agent still runs and gets the answer by message)"
 				}
 			}
-			fmt.Fprintf(&b, "   - `%s start %s%s%s`%s\n", crunchLeadCmd, issue.Ref, flags, task, note)
+			var commands []string
+			for _, closes := range flags {
+				commands = append(commands, fmt.Sprintf("`%s start %s%s%s`", crunchLeadCmd, issue.Ref, closes, task))
+			}
+			fmt.Fprintf(&b, "   - %s%s\n", strings.Join(commands, " or "), note)
 		}
 		if c.run.Flags.Verify && full {
 			b.WriteString("   With --verify you confirm each agent's claim yourself: a subagent's confirmation does not count.\n")
@@ -2107,9 +2111,9 @@ func (c *crunchCall) accept(t model.CrunchIssue) (string, error) {
 	return fmt.Sprintf("%s is accepted as closed.\n", t.Ref) + c.checkoutNote(), nil
 }
 
-// judgedAnew is the answer when the Issue was closed again while its close was judged: nothing was done about it.
+// judgedAnew is the answer when the close that was judged does not stand any more: nothing was done about it.
 func judgedAnew(ref string) error {
-	return fmt.Errorf("%s was closed again while its close was judged, so nothing was done: run the command again", ref)
+	return fmt.Errorf("%s was reopened or closed again while its close was judged, so nothing was done: run the command again", ref)
 }
 
 // finishClosed takes a close that was made already: one as done is judged, and reopened when it falls short.

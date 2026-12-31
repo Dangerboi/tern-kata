@@ -96,6 +96,9 @@ type Message struct {
 	Text  string `json:"text"`
 	Ref   string `json:"ref,omitempty"`
 	Value string `json:"value,omitempty"`
+	// Handed is when `codex queue` was started for it, saved before it is: a message that still has it at a later try may be in
+	// Codex's hands already.
+	Handed time.Time `json:"handed,omitzero"`
 	// What Codex's refusals of this message left: how many tries in a row, when the next one is due, and what it last said.
 	tries   int
 	retryAt time.Time

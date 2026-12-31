@@ -416,9 +416,19 @@ func (m Model) clonedGoneAgentClears() map[string]goneAgentClear {
 	return map[string]goneAgentClear{}
 }
 
+// PublishAgentRecord publishes again the Agent record of an agent whose exit removed it, now that it runs again in its block.
+type PublishAgentRecord struct {
+	Connection int
+	Workspace  string
+	Entry      AgentEntry
+}
+
+func (PublishAgentRecord) cmd() {}
+
 // sweepGoneAgents clears what is left at the address of each agent this Pane started that has exited or whose block went, and
-// removes its Agent record (an agent with no address has one too), once per agent: nobody reads that address again. A clear that
-// failed is asked again at the next sweep. The sweep keeps a note only of the agents still mapped or gone.
+// removes its Agent record (an agent with no address has one too), once per exit: nobody reads that address again until the agent
+// is run again in its block, which publishes the record again. A clear that failed is asked again at the next sweep. The sweep
+// keeps a note only of the agents still mapped or gone.
 func sweepGoneAgents(m Model) (Model, []Cmd) {
 	var cmds []Cmd
 	clears := m.clonedGoneAgentClears()
@@ -435,8 +445,14 @@ func sweepGoneAgents(m Model) (Model, []Cmd) {
 		clearOnce(e)
 	}
 	for _, e := range m.AgentMapping {
-		if e.PaneBlock == m.PaneBlock && agentExited(m.Agents.States, e.Block) {
+		switch {
+		case e.PaneBlock != m.PaneBlock:
+		case agentExited(m.Agents.States, e.Block):
 			clearOnce(e)
+		// The latest relay lists it and not as exited: it runs again.
+		case clears[e.Block] == clearDone && slices.Contains(m.Agents.Listed, e.Block) && !m.onOtherDaemon(e):
+			delete(clears, e.Block)
+			cmds = append(cmds, PublishAgentRecord{Connection: m.Connection, Workspace: m.Workspace, Entry: e})
 		}
 	}
 	for block, state := range clears {

@@ -619,7 +619,8 @@ func (m Model) crunchChanges(now []CrunchRun) []string {
 		switch {
 		case i < 0:
 			lines = append(lines, "The Crunch run on "+old.Project+" ended.")
-		case old.State != CrunchPaused && now[i].State == CrunchPaused && now[i].Pause != CrunchPauseAsked && !(m.Crunch.Open && onCard && shown.IssueUID == old.IssueUID):
+		// A pause for another reason takes the place of the one for a silent lead, so the reason tells of it.
+		case old.Pause != now[i].Pause && now[i].State == CrunchPaused && now[i].Pause != CrunchPauseAsked && !(m.Crunch.Open && onCard && shown.IssueUID == old.IssueUID):
 			lines = append(lines, "The Crunch run on "+old.Project+" paused: "+crunchPauseWords(now[i].Pause)+".")
 		}
 	}

@@ -101,6 +101,22 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 		return err
 	}
 	drives = true
+	if now := g.now().UTC().Truncate(time.Second); run.Drove(now, crunchRowGap) {
+		saved, err := UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {
+			if !r.Drove(now, crunchRowGap) {
+				return errCrunchUnchanged
+			}
+			return nil
+		})
+		switch {
+		case err == nil:
+			run = saved
+		case errors.Is(err, ErrNoCrunchRun):
+			return nil
+		case !errors.Is(err, errCrunchUnchanged):
+			return err
+		}
+	}
 	if run.LeadBlock == "" {
 		since := run.StartedAt
 		if run.LeadSeen != nil {
@@ -132,7 +148,7 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 		}
 	}
 	alive := agentAlive(entries, exited, run.LeadBlock)
-	if !alive && run.State == model.CrunchRunning {
+	if !alive && (run.State == model.CrunchRunning || run.Pause == model.CrunchPauseLeadSilent) {
 		block := run.LeadBlock
 		saved, err := UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {
 			// A resume that replaced the lead meanwhile is not this lead's loss.
@@ -477,7 +493,7 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 	waits := run.Flags.FullAgents && !actionable && !reported && len(idle)+len(plan.Stuck)+len(gone) == 0
 	var sent model.AgentMessageSent
 	if run.LeadAddress == "" {
-		err = errors.New("the lead has no address to be told at")
+		err = errors.New("the lead has no address to be told at: close its terminal")
 	} else {
 		sent, err = g.tellCrunchLead(ctx, workspace, run, fmt.Sprintf("Crunch on %s has work waiting for you. Run `tern-kata crunch-lead next`.", run.IssueRef))
 	}
@@ -739,7 +755,7 @@ func (g *Gateway) letGoUnanswered(ctx context.Context, path, uid string) error {
 func crunchSame(a, b model.CrunchRun) bool {
 	text := func(r model.CrunchRun) string {
 		r.LeadSeen, r.Nudged, r.NudgedAt, r.EndingAt, r.Published, r.ToldAt = nil, "", nil, nil, nil, nil
-		r.UnsentSince, r.UnsentWhy, r.Unheard = nil, "", ""
+		r.UnsentSince, r.UnsentWhy, r.Unheard, r.DroveAt = nil, "", "", nil
 		raw, err := json.Marshal(r)
 		if err != nil {
 			return ""
@@ -906,12 +922,19 @@ func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.Cru
 // handBackReopened hands to the person each Issue the run lists as closed and that is open again, so that the summary does not call
 // it closed and no claim of the run stays on it. An Issue another actor took is left as it is.
 func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun, agentLeft func(model.CrunchIssue) string, now time.Time) error {
+	// Only those in the list of open Issues are read: the end has read each closed one already, and has to fit its time.
+	var open map[string]bool
+	if slices.ContainsFunc(run.Issues, func(t model.CrunchIssue) bool { return t.Stage == model.CrunchClosed }) {
+		var err error
+		if open, err = c.openCrunchUIDs(ctx, run.ProjectID); err != nil {
+			return err
+		}
+	}
 	for i := 0; i < len(run.Issues); i++ {
 		t := &run.Issues[i]
-		if t.Stage != model.CrunchClosed {
+		if t.Stage != model.CrunchClosed || !open[t.UID] {
 			continue
 		}
-		// One request each: a long run has many, and the end has to fit its time.
 		shown, err := c.crunchShow(ctx, t.UID)
 		if _, gone := errors.AsType[errNoSuchIssue](err); gone {
 			continue
@@ -937,7 +960,11 @@ func (c *Client) handBackReopened(ctx context.Context, run *model.CrunchRun, age
 		reason += agentLeft(*t)
 		// The run let its claim go with the close, so one under no name is the person's.
 		if crunchTheirs(*run, *t, state, now) {
-			t.Stage, t.Reason, t.Finished, t.Owed = model.CrunchPassed, "it was reopened, and somebody else has it", false, ""
+			passed := "it was reopened, and somebody else has it"
+			if t.Branch != "" {
+				passed += "; the run's work is on the branch " + t.Branch
+			}
+			t.Stage, t.Reason, t.Finished, t.Owed = model.CrunchPassed, passed, false, ""
 			continue
 		}
 		if err := c.HandOverCrunchIssue(ctx, t.UID, run.Claimant(), reason); err != nil {

@@ -742,6 +742,16 @@ func init() {
 		(*Client).ReadRemoteAgents,
 		func(_ model.LoadRemoteAgents, err error) model.Msg { return model.RemoteAgentsLoaded{Err: err} })
 
+	// An exited agent run again gets back the record its exit removed. A failure is left to the next reconcile.
+	write(func(g *Gateway, ctx context.Context, cmd model.PublishAgentRecord) model.Msg {
+		dirs, derr := g.workerDirs()
+		file, ferr := g.agentsFile()
+		if derr != nil || dirs.State == "" || ferr != nil {
+			return model.AgentsReconciled{Err: errors.Join(derr, ferr)}
+		}
+		_, err := g.publishAgent(ctx, cmd.Workspace, agentDirs{config: dirs.Config, state: dirs.State}, file, cmd.Entry)
+		return model.AgentsReconciled{Err: err}
+	})
 	// An exited agent's record goes beside its address: nobody reads either again.
 	write(func(g *Gateway, ctx context.Context, cmd model.ClearAgentAddress) model.Msg {
 		cleared := model.AgentAddressCleared{UID: cmd.UID, Block: cmd.Block}

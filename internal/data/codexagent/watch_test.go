@@ -2,6 +2,7 @@ package codexagent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -332,6 +333,47 @@ printf '%s\n' "$3" >>queued
 }
 
 // A state that cannot be written whole, as on a full disk, is not left behind: it holds message text.
+// A wrapper killed while `codex queue` ran leaves the message in the outbox with its mark: it is sent again only when neither
+// Codex's queue nor its session file has it.
+func TestAMessageCodexHasIsNotSentAgain(t *testing.T) {
+	s := newStandIn(t, `[ "$1" = events ] && [ "$2" = --tail ] && sleep 60
+exit 0
+`, `if [ "$1" = app-server ]; then
+  read a; read b; read c
+  echo '{"id":1,"result":{}}'
+  echo '{"id":2,"result":{"data":[{"input":[{"type":"text","text":"still queued"}]}]}}'
+  exit 0
+fi
+[ "$3" = "--message=never handed" ] && cp prompt-a.md.codex seen
+printf '%s\n' "$3" >>queued
+`)
+	handed := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	rollout := filepath.Join(s.dir, "rollout-2026-01-01T10-00-00-a.jsonl")
+	said := func(at time.Time, text string) string {
+		return `{"timestamp":"` + at.Format(time.RFC3339Nano) + `","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + text + `"}]}}` + "\n"
+	}
+	f, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(said(handed.Add(-time.Hour), "said before") + said(handed.Add(time.Second), "delivered"))
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	State{Thread: "t1", Outbox: []Message{
+		{Text: "still queued", Handed: handed}, {Text: "delivered", Handed: handed}, {Text: "said before", Handed: handed},
+		{Text: "lost", Handed: handed}, {Text: "never handed"},
+	}}.save(s.prompt)
+	s.watch(t, func(state State) bool { return len(state.Outbox) == 0 })
+	if got, want := s.queued(), "--message=said before\n--message=lost\n--message=never handed\n"; got != want {
+		t.Errorf("codex queued %q, want %q", got, want)
+	}
+	seen, err := os.ReadFile(filepath.Join(s.dir, "seen"))
+	if err != nil || !strings.Contains(string(seen), `"text":"never handed","handed":`) {
+		t.Errorf("no mark was saved before codex queue started: %s %v", seen, err)
+	}
+}
+
 func TestAHalfWrittenStateIsRemoved(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("/dev/full stands for a full disk")

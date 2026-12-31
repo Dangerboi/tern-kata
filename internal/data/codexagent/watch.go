@@ -113,7 +113,19 @@ func Watch(ctx context.Context, agent Agent) {
 			}
 			if !time.Now().Before(m.retryAt) {
 				// Success means Codex stored the message; the slot itself stays until the agent, having read it, clears it.
-				err := agent.queue(ctx, state.Thread, m.Text)
+				var err error
+				if m.Handed.IsZero() || !agent.arrived(ctx, state.Thread, cmp.Or(rollout, state.Rollout), *m) {
+					if m.Handed.IsZero() {
+						m.Handed = time.Now().Truncate(time.Millisecond)
+						save()
+					}
+					err = agent.queue(ctx, state.Thread, m.Text)
+					// A command that ran to its end and refused stored nothing; one that was cut short may have.
+					var exit *exec.ExitError
+					if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+						m.Handed = time.Time{}
+					}
+				}
 				if errors.Is(err, errUndeliverable) {
 					state.Undeliverable++
 				}

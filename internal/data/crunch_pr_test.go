@@ -431,7 +431,8 @@ func TestCrunchCountsASquashedPullRequestOfAnEarlierRunAsMerged(t *testing.T) {
 		i := slices.IndexFunc(issues, func(c model.CrunchCandidate) bool { return c.UID == uid })
 		return issues[i].Merged
 	}
-	f.gh.view = map[string]any{"state": "MERGED", "headRefOid": sha, "baseRefName": f.base}
+	f.gh.view = map[string]any{"state": "MERGED", "headRefOid": sha, "baseRefName": f.base,
+		"mergeCommit": map[string]string{"oid": strings.Repeat("c", 40)}}
 
 	// A plain run looks the pull request up too, and writes nothing to GitHub.
 	f.change(func(r *model.CrunchRun) { r.Flags.PR, r.MergeRepo, r.BaseRemote, r.BaseBranch = false, "", "", "" })

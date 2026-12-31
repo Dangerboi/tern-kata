@@ -106,6 +106,8 @@ type ternListing struct {
 	exited []string
 	// asleep are the listed blocks put to sleep (hibernated): no program of theirs runs.
 	asleep []string
+	// typed are the tab blocks with no command of their own: a shell, which an agent's line is typed into.
+	typed []string
 }
 
 func (l ternListing) holds(block string) bool {
@@ -128,6 +130,8 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window ...string) (ternListi
 		ID         json.Number `json:"id"`
 		Exited     ternExit    `json:"exited"`
 		Hibernated bool        `json:"hibernated"`
+		// Command is null for a shell block.
+		Command json.RawMessage `json:"command"`
 	}
 	var ls struct {
 		Sessions []struct {
@@ -159,6 +163,9 @@ func (g *Gateway) ternWindowLs(ctx context.Context, window ...string) (ternListi
 		for _, t := range s.Tabs {
 			for _, b := range t.Blocks {
 				session.blocks = append(session.blocks, b.ID.String())
+				if string(b.Command) == "null" {
+					listing.typed = append(listing.typed, b.ID.String())
+				}
 				if b.Hibernated {
 					listing.asleep = append(listing.asleep, b.ID.String())
 				}

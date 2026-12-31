@@ -183,6 +183,53 @@ func TestAgentStatesAskTheDaemonNothingForOmpAlone(t *testing.T) {
 	}
 }
 
+// An agent typed into a shell that was killed has no exit in `tern ls`, and the daemon goes on saying its last word.
+func TestAShellTypedAgentAWindowSawExitStaysExitedUntilItsLineRunsAgain(t *testing.T) {
+	g, dirs := agentGateway(t)
+	ternScript(g, map[string]func() ([]byte, error){"ls --json": ternOut(`{"sessions":[{"id":1,"tabs":[{"id":2,"blocks":[{"id":1,"command":null}]}]}]}`)})
+	prompt := filepath.Join(t.TempDir(), "prompt-a.md")
+	putAgents(t, filepath.Join(dirs.State, AgentsFile), model.AgentEntry{Block: "1", Program: program.Claude, PromptFile: prompt})
+	if err := os.WriteFile(prompt+AgentRunSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(prompt+AgentRunSuffix, time.Time{}, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if r := as[model.AgentStatesSaved](t, run(t, g, model.SaveAgentStates{States: []model.AgentState{{Block: "1", State: model.AgentExited}}})); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	answerStates(t, `{"event":"status_changed","pane":1,"state":"working"}`+"\n", nil)
+	if got := stateOf(t, g); got != "1=exited" {
+		t.Fatalf("states %q", got)
+	}
+	if err := os.Chtimes(prompt+AgentRunSuffix, time.Time{}, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := stateOf(t, g); got != "1=working" {
+		t.Fatalf("states %q after its line ran again", got)
+	}
+}
+
+// The daemon prints nothing for a pane it does not know, so the ask ends once it has said all it has.
+func TestTailingTernStopsOnceItSaidAllItKnows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for tern")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tern"), []byte("#!/bin/sh\necho '{\"event\":\"status_changed\",\"pane\":4,\"state\":\"working\"}'\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	out, err := execTailStates(t.Context(), statesArgs, []string{"4", "5"})
+	if err != nil || !strings.Contains(string(out), `"pane":4`) {
+		t.Fatalf("%q, %v", out, err)
+	}
+	if took := time.Since(start); took >= statesWait {
+		t.Fatalf("waited %s for a pane Tern does not know", took)
+	}
+}
+
 func TestTailingTernReadsUntilEveryWantedBlockHasItsLine(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in tern is a shell script")

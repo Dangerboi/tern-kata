@@ -197,7 +197,9 @@ func crunchDelegated(run model.CrunchRun, state CrunchIssueState) bool {
 // crunchMadeOf says whether teammate is the name kata-plugin makes for the subagent called subagent.
 func crunchMadeOf(teammate, subagent string) bool {
 	i := strings.LastIndex(teammate, "-")
-	return i > 0 && strings.HasPrefix(crunchTeammateOf(subagent), strings.ToLower(teammate[:i]))
+	name := crunchTeammateOf(subagent)
+	// The plugin cuts a long name so that the teammate, with its suffix, has 64 characters at most: a shorter beginning is another's.
+	return i > 0 && strings.ToLower(teammate[:i]) == name[:min(len(name), 57)]
 }
 
 // crunchOutsideTeammate matches what kata-plugin does not keep of a subagent's id in its teammate name.
@@ -246,10 +248,15 @@ func crunchDir(run model.CrunchRun, t model.CrunchIssue) string {
 	return run.Checkout
 }
 
+// crunchClosedAt reports whether the run has t recorded as closed by the close made at closed.
+func crunchClosedAt(t model.CrunchIssue, closed time.Time) bool {
+	return t.Stage == model.CrunchClosed && t.ClosedAt != nil && t.ClosedAt.Equal(closed)
+}
+
 // applyCrunchClose does what a verdict says, in Kata first and then in the record: an accepted close ends the entry, with the
 // finished mark when the close leaves a commit, and puts verify.required back; one that is not accepted reopens the Issue, claims
 // one the run held again, and leaves the reason for `next`. A repeat finishes what an interrupted call left. stale says that the
-// Issue was closed anew since the verdict, so that nothing was done.
+// close that was judged does not stand any more, so that nothing was done.
 func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, v crunchVerdict) (updated model.CrunchRun, stale bool, err error) {
 	path, err := g.crunchRunsPath()
 	if err != nil {
@@ -259,6 +266,14 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 	taken := false
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		if v.Accepted {
+			// Another drive may have refused this close, and reopened the Issue, while it was judged.
+			shown, err := c.crunchShow(ctx, issue.UID)
+			if err != nil {
+				return err
+			}
+			if stale = shown.Issue.Status == "open" || !derefTime(shown.Issue.ClosedAt).Equal(v.ClosedAt); stale {
+				return nil
+			}
 			if v.Commit != "" {
 				mark := CrunchMark{Commit: v.Commit, Branch: issue.Branch, Checkout: issue.Checkout, At: now, Closed: true}
 				if err := c.MarkCrunchFinished(ctx, issue.UID, run.Actor, mark); err != nil {
@@ -271,9 +286,14 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 		// interrupted call left.
 		judged := func() (*gen.ShowIssueResponseBody, error) {
 			shown, err := c.crunchShow(ctx, issue.UID)
-			if err == nil {
-				stale = shown.Issue.Status != "open" && !derefTime(shown.Issue.ClosedAt).Equal(v.ClosedAt)
+			if err != nil || shown.Issue.Status == "open" {
+				return shown, err
 			}
+			// Nor is one that was accepted while it was judged here: `finish --test` names tests that this verdict had not.
+			recorded, _, err := findCrunchRun(path, run.IssueUID)
+			t := recorded.Issue(issue.UID)
+			stale = !derefTime(shown.Issue.ClosedAt).Equal(v.ClosedAt) ||
+				t != nil && crunchClosedAt(*t, v.ClosedAt) && !crunchClosedAt(issue, v.ClosedAt)
 			return shown, err
 		}
 		if _, err := judged(); err != nil || stale {

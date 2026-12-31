@@ -50,7 +50,10 @@ func TestACrunchLeadThatOnlyWaitsForItsAgentsIsNotSilent(t *testing.T) {
 	writeAgents(t, f.agents, append(f.entries(), model.AgentEntry{Block: "7", Teammate: "lead", Address: "tester/omp-7", StartedAt: time.Unix(1, 0)})...)
 	start := time.Now()
 	drive := func(after time.Duration) model.CrunchRun {
-		f.gateway.now = func() time.Time { return start.Add(after) }
+		now := start.Add(after)
+		f.gateway.now = func() time.Time { return now }
+		// Drives looked all along.
+		f.change(func(r *model.CrunchRun) { r.DroveAt = &now })
 		f.gateway.driveCrunch(context.Background(), model.DriveCrunch{Workspace: f.repo, Actor: "tester"})
 		return f.record()
 	}

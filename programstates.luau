@@ -2,7 +2,7 @@
 
 -- The state of the Claude Code, pi and Codex agents of this machine, from the session daemon: `tern events --filter
 -- status_changed` prints a line for every running pane as it subscribes, then one at each change. It says working, waiting and
--- idle only. Whether an agent exited is read from its pane (`info.exited`), never kept from the daemon: an exit that no
+-- idle only. Whether an agent exited is read from its pane (`M.line`), never kept from the daemon: an exit that no
 -- subscription saw is still seen, and a program run again in the same block has no exit left over. The daemon prints nothing for
 -- such a run while its own word is unchanged, so the last word is kept across the exit. Tern's `cx.agents:list()` has the agent
 -- blocks (a block started with a command) but no program typed into a shell; this adds those. internal/data/agent_states.go
@@ -32,6 +32,9 @@ M.SILENT_MS = 10000
 export type Watch = { states: { [number]: string }, reported: { [number]: boolean } }
 export type Agent = { pane: number, command: string?, state: string, last_message: string? }
 export type Pane = { pane: number, line: string?, exited: boolean? }
+-- 128 + a signal that stops a job (SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU on Linux and macOS): a suspended program's command ends
+-- with one.
+local STOPPED: { [number]: boolean } = {[145] = true, [146] = true, [147] = true, [148] = true, [149] = true, [150] = true}
 
 function M.watch(): Watch
     return {states = {}, reported = {}}
@@ -47,6 +50,22 @@ function M.covers(line: string?): boolean
     if word == nil then return false end
     local base = word:match("([^/\\]*)$") :: string
     return PROGRAMS[(string.gsub(base, "%.%w+$", ""))] == true
+end
+
+-- The command line a pane stands for, and whether its program is gone. An agent typed into a shell that still runs has no exit:
+-- it is gone when the shell says its line ended and it was not merely suspended. fish ends a suspended job with status 0.
+function M.line(info: any): (string?, boolean)
+    local running, last = info.running, info.last
+    if running then return running.line, info.exited ~= nil end
+    if info.exited ~= nil then return if last then last.line else nil, true end
+    if last == nil or STOPPED[last.status] or not M.covers(last.line) then return nil, false end
+    if last.status == 0 and (info.program or ""):match("fish$") then return nil, false end
+    return last.line, true
+end
+
+-- Whether a decoded line of `tern events` is an event. A Tern that answers the subscription with an error and ends was not heard.
+function M.isEvent(event: any): boolean
+    return type(event) == "table" and type(event.event) == "string"
 end
 
 -- Applies one decoded line of `tern events`. Returns the pane, its state before and the news of it when the line changed
@@ -97,7 +116,7 @@ function M.agents(watch: Watch, listed: { any }, panes: { Pane }): { any }
             if info ~= nil and info.exited then
                 watch.reported[agent.pane] = true
                 state = "exited"
-            elseif state == "idle" and watch.states[agent.pane] == "" then
+            elseif state == "idle" and (watch.states[agent.pane] == "" or not watch.reported[agent.pane]) then
                 state = ""
             end
         end
