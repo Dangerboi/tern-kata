@@ -883,7 +883,7 @@ func (g *Gateway) ReadTeamFiles() ([]model.Team, []model.AgentEntry, []model.Age
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	states, err := readAgentStates(filepath.Join(filepath.Dir(agentsFile), AgentStatesFile))
+	states, err := g.agentStates(context.Background(), agentsFile, entries)
 	return teams, entries, states, err
 }
 

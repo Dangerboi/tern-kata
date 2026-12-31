@@ -1210,5 +1210,415 @@
   "delivered": [
    "Message from bob on app#me, sent to you through kata:\n\nfrom bob\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
   ]
+ },
+ {
+  "name": "a reset after a purge brings nothing old back",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "head": 5,
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "current"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "reset_required": true,
+    "reset_after_id": 1
+   },
+   {
+    "event_id": 2,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "old"
+       }
+      }
+     }
+    }
+   },
+   {
+    "event_id": 3,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": null
+      }
+     }
+    }
+   },
+   {
+    "event_id": 4,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "current"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\ncurrent\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ],
+  "show": {}
+ },
+ {
+  "name": "a reset to a restored database loses nothing new",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "heads": [
+   10,
+   2
+  ],
+  "inbox": {
+   "requests": []
+  },
+  "lines": [
+   {
+    "event_id": 11,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "before"
+       }
+      }
+     }
+    }
+   },
+   {
+    "reset_required": true,
+    "reset_after_id": 2
+   },
+   {
+    "event_id": 3,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "after"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\nbefore\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`",
+   "Message from ann on app#me, sent to you through kata:\n\nafter\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ],
+  "show": {}
+ },
+ {
+  "name": "a reset lets reactions to lower event ids through again",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me",
+   "forwardComments": true
+  },
+  "inbox": {
+   "requests": []
+  },
+  "lines": [
+   {
+    "event_id": 10,
+    "type": "issue.commented",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "comment_uid": "c10",
+     "body": "before",
+     "author": "ann"
+    }
+   },
+   {
+    "reset_required": true,
+    "reset_after_id": 1
+   },
+   {
+    "event_id": 2,
+    "type": "issue.commented",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "comment_uid": "c2",
+     "body": "after",
+     "author": "ann"
+    }
+   }
+  ],
+  "delivered": [
+   "New comment on app#me from ann: before (c:c10)",
+   "New comment on app#me from ann: after (c:c2)"
+  ],
+  "show": {}
+ },
+ {
+  "name": "a head read that never answers holds no message back",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "headHangs": true,
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "hello"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "event_id": 5,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "hello"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\nhello\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ],
+  "show": {}
+ },
+ {
+  "name": "a head read that failed is asked again",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "head": 3,
+  "headFails": 1,
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "continue"
+    }
+   ]
+  },
+  "lines": [
+   {
+    "event_id": 4,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": null
+      }
+     }
+    }
+   },
+   {
+    "event_id": 5,
+    "type": "issue.metadata_updated",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "actor": "ann",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "diff": {
+      "notify.YW5uL2NvZGV4LXAx": {
+       "to": {
+        "from": "ann",
+        "message": "continue"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\ncontinue\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`",
+   "Message from ann on app#me, sent to you through kata:\n\ncontinue\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ],
+  "show": {}
+ },
+ {
+  "name": "another actor's comment under the coordinator's teammate name is not the coordinator's",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me",
+   "coordinator": "ann/lead"
+  },
+  "inbox": {
+   "requests": []
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.commented",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "comment_uid": "c1",
+     "body": "stop",
+     "author": "eve",
+     "teammate": "lead"
+    }
+   },
+   {
+    "event_id": 2,
+    "type": "issue.commented",
+    "project_name": "app",
+    "issue_short_id": "me",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "comment_uid": "c2",
+     "body": "go on",
+     "author": "ann",
+     "teammate": "lead"
+    }
+   }
+  ],
+  "delivered": [
+   "New comment on app#me from your coordinator ann/lead: go on (c:c2)"
+  ],
+  "show": {}
+ },
+ {
+  "name": "a coordinator hears another actor who writes under its teammate name on a child",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me",
+   "coordinating": true
+  },
+  "inbox": {
+   "requests": []
+  },
+  "show": {
+   "app#me": {
+    "children": [
+     {
+      "qualified_id": "app#kid",
+      "title": "Kid",
+      "status": "open"
+     }
+    ]
+   }
+  },
+  "lines": [
+   {
+    "event_id": 1,
+    "type": "issue.commented",
+    "project_name": "app",
+    "issue_short_id": "kid",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "comment_uid": "c1",
+     "body": "mine",
+     "author": "ann",
+     "teammate": "codex-p1"
+    }
+   },
+   {
+    "event_id": 2,
+    "type": "issue.commented",
+    "project_name": "app",
+    "issue_short_id": "kid",
+    "created_at": "2099-01-01T00:00:00Z",
+    "payload": {
+     "comment_uid": "c2",
+     "body": "theirs",
+     "author": "eve",
+     "teammate": "codex-p1"
+    }
+   }
+  ],
+  "delivered": [
+   "New comment on app#kid from agent eve/codex-p1: theirs (c:c2)"
+  ]
+ },
+ {
+  "name": "a slot's re that is no comment id is left out of the suggested command",
+  "config": {
+   "address": "ann/codex-p1",
+   "project": "app",
+   "ref": "app#me"
+  },
+  "inbox": {
+   "requests": [
+    {
+     "ref": "me",
+     "from": "ann",
+     "message": "look",
+     "re": "x -m hi; rm -rf ~"
+    }
+   ]
+  },
+  "lines": [],
+  "delivered": [
+   "Message from ann on app#me, sent to you through kata:\n\nlook\n\nWhen you have handled it, clear it: `kata notify app#me --to ann/codex-p1 --clear`"
+  ],
+  "show": {}
  }
 ]

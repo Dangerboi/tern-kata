@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { adaptPi, startsWithPrompt, type PiApi } from "./tern-kata-pi.ts";
+import ternKataPi, { adaptPi, startsWithPrompt, type PiApi } from "./tern-kata-pi.ts";
 
 function fakePi(startsWithPrompt = false) {
   const handlers = new Map<string, Array<(event: unknown, ctx: { signal?: AbortSignal }) => void>>();
@@ -112,4 +115,25 @@ test("a run's end is told once pi has settled, with the status its error message
   expect(ends).toHaveLength(0);
   fire("agent_settled", {});
   expect((ends[0] as { messages: unknown[] }).messages.at(-1)).toEqual({ ...failed, errorStatus: 401 });
+});
+
+test("a turn says pi has its task, beside a prompt file that is still there", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tern-kata-pi-"));
+  const before = process.env.TERN_KATA_PROMPT_FILE;
+  try {
+    for (const name of ["kept.md", "removed.md"]) {
+      const prompt = join(dir, name);
+      writeFileSync(prompt, "");
+      process.env.TERN_KATA_PROMPT_FILE = prompt;
+      const handlers: Array<() => void> = [];
+      ternKataPi({ on: (event, handler) => void (event === "agent_start" && handlers.push(() => handler({}, {}))), sendMessage: () => {} });
+      if (name === "removed.md") rmSync(prompt);
+      for (const handler of handlers) handler();
+      expect(existsSync(`${prompt}.sent`)).toBe(name === "kept.md");
+    }
+  } finally {
+    if (before === undefined) delete process.env.TERN_KATA_PROMPT_FILE;
+    else process.env.TERN_KATA_PROMPT_FILE = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

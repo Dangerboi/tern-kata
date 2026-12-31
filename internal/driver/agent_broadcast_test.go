@@ -7,6 +7,8 @@ import (
 
 	"github.com/Dangerboi/tern-kata/internal/driver"
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
+	"github.com/Dangerboi/tern-kata/internal/view"
 	"github.com/stencil-hq/tern/sdk/go/tern"
 )
 
@@ -114,5 +116,42 @@ func TestABroadcastIsWrittenAsTheAccountOfADaemonThatVerifiesActors(t *testing.T
 	got := sentMessages(step(t, s, key("enter")).Cmds)["dana/omp-31"]
 	if got.Actor != "dana" {
 		t.Fatalf("broadcast written as %q, want the daemon's account", got.Actor)
+	}
+}
+
+// Claude Code, pi and Codex agents are reached as omp agents are, one at a time, by a broadcast and by the wrap-up sweep, and
+// the card says beforehand when a Codex agent is among them.
+func TestEveryProgramTakesABroadcastAndTheCardSaysCodexWaits(t *testing.T) {
+	agents := []model.AgentEntry{broadcastAgent("p", "31"), broadcastAgent("c1", "32"), broadcastAgent("c1", "33")}
+	agents[0].Program, agents[1].Program, agents[2].Program = program.Claude, program.Pi, program.Codex
+	if !program.Codex.Abilities().Has(program.Messages) {
+		agents = agents[:2]
+	}
+	s := broadcastPane(t, nil, agents...)
+	for _, target := range s.Model.BroadcastTargets("p", "work#p") {
+		if target.Skipped != "" {
+			t.Errorf("%s skipped: %s", target.Address, target.Skipped)
+		}
+	}
+	swept := step(t, s, view.DecodeAction("", string(model.WrapUpSweepAction), ""))
+	if got := sentMessages(swept.Cmds); len(got) != len(agents) {
+		t.Errorf("the sweep wrote to %v, want each of the %d agents", got, len(agents))
+	}
+	open := step(t, s, tern.Key{Name: "s", Shift: true})
+	if len(agents) == 3 {
+		wantShown(t, "the broadcast card", open.State, "A Codex agent gets it after its current turn")
+	}
+}
+
+// A Codex agent's record without messages was published by a Windows host: a new start there would not help.
+func TestACodexAgentStartedOnWindowsSaysSo(t *testing.T) {
+	if !program.Codex.Abilities().Has(program.Messages) {
+		t.Skip("this host is Windows too")
+	}
+	entry := broadcastAgent("p", "31")
+	entry.Program, entry.Address, entry.NoAddress = program.Codex, "", model.AgentNoMessages
+	targets := broadcastPane(t, nil, entry).Model.BroadcastTargets("p", "work#p")
+	if len(targets) != 1 || targets[0].Skipped != program.CodexOnWindows {
+		t.Errorf("targets %+v", targets)
 	}
 }

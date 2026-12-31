@@ -7,7 +7,7 @@ import (
 )
 
 // openThread is the thread the process pid or one it started holds the session file of, "" before its first message.
-func openThread(pid int, every bool) (thread, rollout string, open []string) {
+func openThread(pid int, every bool, held *openings) (thread, rollout string, open []string) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return "", "", nil
@@ -30,7 +30,7 @@ func openThread(pid int, every bool) (thread, rollout string, open []string) {
 			}
 		}
 	}
-	held := func(id int) []string {
+	files := func(id int) []string {
 		var paths []string
 		dir := "/proc/" + strconv.Itoa(id) + "/fd/"
 		fds, _ := os.ReadDir(dir)
@@ -41,9 +41,9 @@ func openThread(pid int, every bool) (thread, rollout string, open []string) {
 		}
 		return paths
 	}
-	thread, rollout = nearestThread(pid, children, held)
+	thread, rollout = nearestThread(pid, children, files, held)
 	if every {
-		open = everyOpen(pid, children, held)
+		open = everyOpen(pid, children, files)
 	}
 	return thread, rollout, open
 }

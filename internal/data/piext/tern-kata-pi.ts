@@ -4,13 +4,17 @@
 // tools are done.
 
 import { execFile, spawn } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-import { asRecord } from "../ompext/follow.ts";
-import { createExtension, promptFileFromArgv, type ExtensionApi, type KataIo } from "../ompext/tern-kata.ts";
+import { asRecord, READ_LIMIT_MS } from "../ompext/follow.ts";
+import { createExtension, PROMPT_FILE_ENV, promptFileFromArgv, type ExtensionApi, type KataIo } from "../ompext/tern-kata.ts";
 
 /** The custom message type of a delivery; pi shows it under this name and hands it to the model as the user's. */
 export const MESSAGE_TYPE = "tern-kata";
+
+/** AgentSentSuffix in agent_rerun.go. */
+const SENT_SUFFIX = ".sent";
 
 type Handler = (event: unknown, ctx: PiContext) => void;
 
@@ -34,7 +38,7 @@ export const nodeKataIo: KataIo = {
     return { lines: createInterface({ input: child.stdout }), exited: exited.promise, kill: () => void child.kill() };
   },
   run(args, cwd) {
-    return this.exec(["kata", ...args], cwd, 0);
+    return this.exec(["kata", ...args], cwd, READ_LIMIT_MS);
   },
   exec(argv, cwd, timeout) {
     const done = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
@@ -125,7 +129,17 @@ export function startsWithPrompt(argv: string[]): boolean {
 }
 
 export default function ternKataPi(pi: PiApi): void {
+  const prompt = promptFileFromArgv(process.argv) ?? process.env[PROMPT_FILE_ENV];
   createExtension(process.env, nodeKataIo)(adaptPi(pi, startsWithPrompt(process.argv)));
+  // A turn says pi has its task, so that a restart does not send it again. Not beside a removed prompt file.
+  pi.on("agent_start", () => {
+    if (!prompt || !existsSync(prompt)) return;
+    try {
+      writeFileSync(prompt + SENT_SUFFIX, "");
+    } catch {
+      // a restart then goes by the session file
+    }
+  });
   // tern-kata.ts names the session to `kata close` as omp's; this one is pi's.
   pi.on("session_start", () => {
     if (process.env.KATA_TRANSCRIPT_AGENT !== undefined) process.env.KATA_TRANSCRIPT_AGENT = "pi";

@@ -15,6 +15,7 @@ func execAgent(plan LaunchPlan, environ []string) error {
 	if err != nil {
 		return subcommandError{err}
 	}
+	plan.found()
 	if err := syscall.Exec(path, plan.Operands, launchEnv(plan, environ)); err != nil {
 		return subcommandError{err}
 	}

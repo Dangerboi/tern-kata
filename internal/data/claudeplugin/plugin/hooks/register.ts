@@ -13,15 +13,12 @@ const UNSEEN_MS = 3000;
 // A message is submitted at most this often: a session that never shows it must not get it at every turn's end for ever.
 const MAX_SUBMITS = 2;
 
-/** What the Pane reads (claudeState in program_claude.go). A state file exists once the session has started. */
+/** What the Pane reads (claudeState in program_claude.go). A state file exists once the plugin has loaded. */
 interface State {
   /** Every question and permission still open. */
   question?: string;
   /** What an Attention request says of the first: a permission is named by its tool alone. */
   ask?: string;
-  /** The session the agent is in and its transcript, which a restart resumes. */
-  session?: string;
-  transcript?: string;
   error?: { status: number; message: string };
   /** Messages the session refused and this plugin still holds. */
   held?: number;
@@ -33,23 +30,44 @@ const state: State = {};
 interface Message {
   text: string;
   submits: number;
+  status: "waiting" | "submitting" | "accepted";
 }
-const held: Message[] = [];
-// Submitted messages no row of the conversation has carried yet: accepted is not the same as read.
-let unseen: Message[] = [];
+// Every message no row of the conversation has carried yet, in the order it came: accepted is not the same as read. Only the
+// functions below change it, and they leave the order as it is.
+let messages: Message[] = [];
 let turns = 0;
 let startedAt = 0;
 // One submit at a time keeps the messages in the order they came.
 let submitting: Promise<void> = Promise.resolve();
 let writing: Promise<void> = Promise.resolve();
+// The session the agent is in and its transcript, which a restart resumes.
+let session: { session: string; transcript: string } | undefined;
+// Whether this process has said that a turn started, which tells a restart that the task reached Claude Code.
+let reported = false;
 
-function save($: EngineInterface): Promise<void> {
+// Writes a file beside the prompt file, unless the Pane has removed that: a late write must not bring its files back.
+function write($: EngineInterface, suffix: string, text: string): Promise<void> {
   const path = statePath;
   if (path === undefined) return Promise.resolve();
-  state.held = held.length || undefined;
-  const text = JSON.stringify(state);
-  writing = writing.then(() => $.fs.write(path, text)).catch(() => {});
+  const prompt = path.replace(/\.claude$/, "");
+  writing = writing
+    .then(async () => {
+      await $.fs.read(prompt);
+      await $.fs.write(suffix === ".sent" ? prompt + suffix : path + suffix, text);
+    })
+    .catch(() => {});
   return writing;
+}
+
+function save($: EngineInterface): Promise<void> {
+  state.held = messages.filter((m) => m.status !== "accepted").length || undefined;
+  return write($, "", JSON.stringify(state));
+}
+
+// The session has a file of its own, written only when it changes: a process that ends before it hears of its session, or a
+// failed write of the rest, leaves the record of the one before.
+function saveSession($: EngineInterface): void {
+  if (session) void write($, ".session", JSON.stringify(session));
 }
 
 // wait: false puts the message into the running turn after its tool calls, and starts a turn when the session is idle or the
@@ -63,40 +81,50 @@ async function submit($: EngineInterface, text: string): Promise<boolean> {
   }
 }
 
-// A refused message (the person stopped a turn and has not typed since) stays held, in order, until a later turn ends.
+// A refused message (the person stopped a turn and has not typed since) stays waiting until a later turn ends.
 function deliver($: EngineInterface, text: string): void {
-  held.push({ text, submits: 0 });
+  messages.push({ text, submits: 0, status: "waiting" });
   flush($);
 }
 
 function flush($: EngineInterface): void {
   submitting = submitting
     .then(async () => {
-      while (held.length > 0) {
-        const message = held[0]!;
-        // Listed before the call: its row can be appended before the call resolves.
-        unseen.push(message);
+      for (;;) {
+        const message = messages.find((m) => m.status === "waiting");
+        if (!message) break;
+        // Its row can be appended before the call resolves, which takes it off the list.
+        message.status = "submitting";
         if (!(await submit($, message.text))) {
-          unseen = unseen.filter((m) => m !== message);
+          message.status = "waiting";
           break;
         }
         message.submits++;
-        held.shift();
+        message.status = "accepted";
       }
       await save($);
     })
     .catch(() => {});
 }
 
-// Claude Code accepts a message sent during a final answer and can then drop it. One no row has carried once the turn is over,
-// and no queued turn has followed, goes again.
+function seen(texts: string[]): void {
+  // One waiting to go again has been submitted before, and this can be its row arriving late.
+  messages = messages.filter((m) => (m.status === "waiting" && m.submits === 0) || !texts.some((t) => t.includes(m.text.trim())));
+}
+
+// Claude Code accepts a message sent during a final answer and can then drop it. One accepted when the turn ended that no row
+// has carried, and no queued turn has followed, goes again.
 function resendUnseen($: EngineInterface): void {
-  if (unseen.length === 0) return;
+  const ended = messages.filter((m) => m.status === "accepted");
+  if (ended.length === 0) return;
   const turn = turns;
   $.clock.after(UNSEEN_MS, () => {
     if (turn !== turns) return;
-    held.unshift(...unseen.filter((m) => m.submits < MAX_SUBMITS));
-    unseen = [];
+    for (const message of ended) {
+      if (message.status !== "accepted") continue;
+      if (message.submits < MAX_SUBMITS) message.status = "waiting";
+      else messages = messages.filter((m) => m !== message);
+    }
     flush($);
   });
 }
@@ -137,6 +165,7 @@ async function start($: EngineInterface): Promise<void> {
   // Claude Code lists what a module reads from the environment, so each name is spelled where it is read.
   statePath = await $.env.get("TERN_KATA_CLAUDE_STATE");
   await save($);
+  saveSession($);
   const env = {
     KATA_INBOX_USER: await $.env.get("KATA_INBOX_USER"),
     KATA_REF: await $.env.get("KATA_REF"),
@@ -257,24 +286,55 @@ function asked(tool: string, input: unknown): string {
   return detail ? `${tool}: ${detail}` : tool;
 }
 
-// What is open, by the text the card shows, with what an Attention request says of it. PermissionRequest names no call, so the
-// text also tells which one a PostToolUse closes.
-const open = new Map<string, string>();
+// Every question and permission still open, with what the card shows and what an Attention request says of it.
+// PermissionRequest names no call, so the text tells which one a call that goes on closes.
+let open: Array<{ question: string; ask: string }> = [];
+// The tool calls of the conversation that have no result yet, by id, and the ids that have already closed a question.
+const calls = new Map<string, { tool: string; input: unknown }>();
+const closed = new Set<string>();
+// The questions closed by an event that named no call: that call's later events close no other one.
+let unnamed: string[] = [];
 
 function showOpen($: EngineInterface): void {
-  state.question = open.size > 0 ? [...open.keys()].join("\n") : undefined;
-  state.ask = open.values().next().value;
+  state.question = open.length > 0 ? [...new Set(open.map((o) => o.question))].join("\n") : undefined;
+  state.ask = open[0]?.ask;
   void save($);
 }
 
 function waitingFor($: EngineInterface, tool: string, input: unknown): void {
   const question = asked(tool, input);
-  open.set(question, tool === "AskUserQuestion" ? question : `waiting for approval: ${tool}`);
+  // A question may be announced twice; two calls may ask for the same permission.
+  if (tool === "AskUserQuestion" && open.some((o) => o.question === question)) return;
+  open.push({ question, ask: tool === "AskUserQuestion" ? question : `waiting for approval: ${tool}` });
   showOpen($);
 }
 
-function answered($: EngineInterface, tool: string, input: unknown): void {
-  if (open.delete(asked(tool, input))) showOpen($);
+// One call closes one question, however many events report it.
+function answered($: EngineInterface, tool: string, input: unknown, call: unknown): void {
+  const id = text(call);
+  if (closed.has(id)) return;
+  const question = asked(tool, input);
+  const ran = id === "" ? -1 : unnamed.indexOf(question);
+  if (ran >= 0) {
+    unnamed.splice(ran, 1);
+    closed.add(id);
+    return;
+  }
+  const at = open.findIndex((o) => o.question === question);
+  if (at < 0) return;
+  if (id !== "") closed.add(id);
+  else unnamed.push(question);
+  open.splice(at, 1);
+  showOpen($);
+}
+
+function forgetOpen($: EngineInterface): void {
+  calls.clear();
+  closed.clear();
+  unnamed = [];
+  if (open.length === 0) return;
+  open = [];
+  showOpen($);
 }
 
 const STATUS: Record<string, number> = {
@@ -296,19 +356,31 @@ export const register: Register = (on) => {
     if (e.reason !== "clear" && e.reason !== "resume") {
       follower?.stop();
       crunch?.activity.stop();
-    } else if (open.size > 0) {
-      open.clear();
-      showOpen($);
+    } else forgetOpen($);
+    return next(e);
+  });
+  // A row of the main conversation that is not the model's and carries a submitted text is that message arriving. A call's
+  // result closes its question too, which is all that says a person denied it.
+  on("session.append", ($, e, next) => {
+    observe(e.agentId, { type: "message_end" });
+    const content: Array<{ type: string; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown }> =
+      Array.isArray(e.message.content) ? e.message.content : [];
+    for (const block of content) {
+      if (block.type === "tool_use") calls.set(text(block.id), { tool: text(block.name), input: block.input });
+      if (block.type !== "tool_result") continue;
+      const id = text(block.tool_use_id);
+      const call = calls.get(id);
+      if (call) answered($, call.tool, call.input, id);
+      calls.delete(id);
+    }
+    if (messages.length > 0 && e.agentId === undefined && e.message.type !== "assistant") {
+      seen(content.map((block) => (block.type === "text" ? text(block.text) : "")));
     }
     return next(e);
   });
-  // A row of the main conversation that is not the model's and carries a submitted text is that message arriving.
-  on("session.append", ($, e, next) => {
-    observe(e.agentId, { type: "message_end" });
-    if (unseen.length > 0 && e.agentId === undefined && e.message.type !== "assistant") {
-      const texts = e.message.content.map((block: { type: string; text?: unknown }) => (block.type === "text" ? text(block.text) : ""));
-      unseen = unseen.filter((m) => !texts.some((t: string) => t.includes(m.text.trim())));
-    }
+  // A compaction holds a queued turn back for longer than UNSEEN_MS.
+  on("classic.PreCompact", ($, e, next) => {
+    turns++;
     return next(e);
   });
   on("classic.PreToolUse", { tool: "AskUserQuestion" }, ($, e, next) => {
@@ -320,15 +392,14 @@ export const register: Register = (on) => {
     return next(e);
   });
   on("classic.SessionStart", ($, e, next) => {
-    state.session = e.session_id;
-    state.transcript = e.transcript_path;
-    void save($);
+    session = { session: e.session_id, transcript: e.transcript_path };
+    saveSession($);
     if (e.source === "compact") void compacted($).catch(() => {});
     return next(e);
   });
   // A call that runs has been allowed. AskUserQuestion's question is asked while it runs, so only its end closes it.
   on("tool.run", async ($, e, next) => {
-    if (e.tool !== "AskUserQuestion") answered($, e.tool, e);
+    if (e.tool !== "AskUserQuestion") answered($, e.tool, e, e.tool_use_id);
     observe(e.agentId, { type: "tool_execution_start", toolCallId: e.tool_use_id });
     try {
       return await next(e);
@@ -337,15 +408,15 @@ export const register: Register = (on) => {
     }
   });
   on("classic.PermissionDenied", ($, e, next) => {
-    answered($, e.tool_name, e.tool_input);
+    answered($, e.tool_name, e.tool_input, e.tool_use_id);
     return next(e);
   });
   on("classic.PostToolUse", ($, e, next) => {
-    answered($, e.tool_name, e.tool_input);
+    answered($, e.tool_name, e.tool_input, e.tool_use_id);
     return next(e);
   });
   on("classic.PostToolUseFailure", ($, e, next) => {
-    answered($, e.tool_name, e.tool_input);
+    answered($, e.tool_name, e.tool_input, e.tool_use_id);
     return next(e);
   });
   on("classic.StopFailure", ($, e, next) => {
@@ -364,7 +435,13 @@ export const register: Register = (on) => {
       if (name) subagents.set(e.agentId, name);
     }
     observe(e.agentId, { type: "turn_start" });
-    if (e.agentId === undefined) turns++;
+    if (e.agentId === undefined) {
+      turns++;
+      if (!reported && statePath !== undefined) {
+        reported = true;
+        void write($, ".sent", "");
+      }
+    }
     if (e.agentId === undefined && state.error !== undefined) {
       state.error = undefined;
       void save($);
@@ -376,10 +453,7 @@ export const register: Register = (on) => {
     const result = await next(e);
     observe(e.agentId, { type: "agent_end" });
     if (e.agentId === undefined) {
-      if (open.size > 0) {
-        open.clear();
-        showOpen($);
-      }
+      forgetOpen($);
       resendUnseen($);
       flush($);
     }

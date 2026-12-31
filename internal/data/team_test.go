@@ -19,6 +19,7 @@ import (
 	g "go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	"github.com/Dangerboi/tern-kata/internal/program"
 	"github.com/Dangerboi/tern-kata/internal/worker"
 )
 
@@ -1263,5 +1264,16 @@ func TestAWriteKeepsTheSidecarLineAnotherInstanceOfTheParentJustRecorded(t *test
 	doc, err := readJSONDoc[teamSidecarDoc](teamSidecarPath(path))
 	if err != nil || len(doc.Teams) != 1 || doc.Teams[0].CoordinatorBlock != "b2" {
 		t.Errorf("the sidecar after the write: %+v, %v", doc, err)
+	}
+}
+
+func TestEveryProgramCanMakeATeam(t *testing.T) {
+	for _, p := range []program.Program{program.Claude, program.Pi, program.Codex} {
+		if !p.Abilities().Has(program.LeadsTeam) {
+			continue // Codex on Windows
+		}
+		if reason := teamRefusal(AgentSettings{Command: []string{string(p)}}, "dana"); reason != "" && strings.Contains(reason, "team of") {
+			t.Errorf("%s: %s", p, reason)
+		}
 	}
 }

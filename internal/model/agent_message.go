@@ -195,8 +195,8 @@ func (m Model) agentMessageRefusal(e AgentEntry) string {
 		return OtherDaemonMessageRefusal(e.DaemonName)
 	case agentExited(m.Agents.States, e.Block):
 		return AgentExitedRefusal
-	case e.NoAddress == AgentNoMessages && !e.Runs().Abilities().Has(program.Messages):
-		return e.Runs().Missing(program.Messages)
+	case e.NoAddress == AgentNoMessages && noMessagesRefusal(e.Runs()) != "":
+		return noMessagesRefusal(e.Runs())
 	case e.Address == "":
 		return AgentWithoutAddressRefusal
 	}
@@ -477,4 +477,29 @@ func PlainText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// noMessagesRefusal is why an agent of p that started without messages takes none, "" when a new start of it would. Only
+// Codex's abilities depend on the host, so a Codex agent without them was started on Windows.
+func noMessagesRefusal(p program.Program) string {
+	switch {
+	case !p.Abilities().Has(program.Messages):
+		return p.Missing(program.Messages)
+	case p == program.Codex:
+		return program.CodexOnWindows
+	}
+	return ""
+}
+
+// MessageReachesCodex says the Message card writes to a Codex agent, which hears nothing inside a turn.
+func (m Model) MessageReachesCodex() bool {
+	f := m.AgentMessage
+	if f.Broadcast {
+		return slices.ContainsFunc(m.BroadcastTargets(f.IssueUID, f.IssueRef), func(t BroadcastTarget) bool {
+			return t.Skipped == "" && t.Program == program.Codex
+		})
+	}
+	codex := func(address string, p program.Program) bool { return address == f.Address && p == program.Codex }
+	return slices.ContainsFunc(m.AgentMapping, func(e AgentEntry) bool { return codex(e.Address, e.Runs()) }) ||
+		slices.ContainsFunc(m.RemoteAgents(f.IssueUID), func(r RemoteAgent) bool { return codex(r.Address, r.Runs()) })
 }

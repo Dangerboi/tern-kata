@@ -12,7 +12,7 @@ import (
 
 // openThread is the thread the process pid or one it started holds the session file of, "" before its first message. Without
 // /proc, ps names the tree and lsof its open files.
-func openThread(pid int, every bool) (thread, rollout string, paths []string) {
+func openThread(pid int, every bool, held *openings) (thread, rollout string, paths []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=").Output()
@@ -42,10 +42,10 @@ func openThread(pid int, every bool) (thread, rollout string, paths []string) {
 			open[id] = append(open[id], path)
 		}
 	}
-	held := func(id string) []string { return open[id] }
-	thread, rollout = nearestThread(strconv.Itoa(pid), children, held)
+	files := func(id string) []string { return open[id] }
+	thread, rollout = nearestThread(strconv.Itoa(pid), children, files, held)
 	if every {
-		paths = everyOpen(strconv.Itoa(pid), children, held)
+		paths = everyOpen(strconv.Itoa(pid), children, files)
 	}
 	return thread, rollout, paths
 }

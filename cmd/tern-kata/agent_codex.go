@@ -9,16 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/data"
 	"github.com/Dangerboi/tern-kata/internal/data/codexagent"
 	"github.com/Dangerboi/tern-kata/internal/envname"
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
-
-// codexWatchEnd bounds the wait for the watcher's commands once Codex has ended.
-const codexWatchEnd = 3 * time.Second
 
 // runCodex runs the Codex agent of plan as a child and stays until it ends, because Codex cannot listen: beside it, its thread
 // is recorded and what it must hear is queued for it (codexagent.Watch). It ends as Codex ended and returns only when Codex could
@@ -44,6 +40,7 @@ func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
 	if err := cmd.Start(); err != nil {
 		return subcommandError{err}
 	}
+	plan.found()
 	go func() {
 		for sig := range signals {
 			if sig == syscall.SIGTERM || sig == syscall.SIGHUP {
@@ -60,11 +57,11 @@ func runCodex(plan LaunchPlan, environ []string, promptFile string) error {
 		}
 	}()
 	err = cmd.Wait()
+	// With Codex gone nothing is left to hand a signal to: each does what it does to any command, so it ends the wait below.
+	signal.Reset(os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	cancel()
-	select {
-	case <-watched:
-	case <-time.After(codexWatchEnd):
-	}
+	// A `codex queue` under way is waited for, so that what it stored is recorded; every command has its own time limit.
+	<-watched
 	if cmd.ProcessState == nil {
 		return subcommandError{err}
 	}
@@ -106,7 +103,7 @@ func codexAgent(plan LaunchPlan, env []string, program string, pid int, promptFi
 		}
 		crunch = &codexagent.Crunch{Bin: bin, Worker: worker}
 	}
-	return codexagent.Agent{Program: program, Env: env, PID: pid, PromptFile: promptFile, Config: config, Crunch: crunch,
+	return codexagent.Agent{Program: program, Args: plan.Operands[1:], Env: env, PID: pid, PromptFile: promptFile, Config: config, Crunch: crunch,
 		// An address inherited from the person's shell is dropped above, so only the Pane's prefix gives one.
 		Listens: listens && plan.AgentAddressPrefix != "" && strings.HasPrefix(config.Address, plan.AgentAddressPrefix+"-"),
 		// The Pane writes the entry once Tern made the block, which can be after the thread exists.

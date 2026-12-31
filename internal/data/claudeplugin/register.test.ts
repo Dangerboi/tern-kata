@@ -25,11 +25,18 @@ test("a refused message is held, said so, and given after a later turn; a questi
   const shown: string[] = [];
   let refusing = true;
   let state: Record<string, unknown> = {};
-  const env: Record<string, string> = { KATA_INBOX_USER: ADDRESS, KATA_REF: "demo#ab12", TERN_KATA_CLAUDE_STATE: "/state/s1.json" };
+  const files: Record<string, string> = {};
+  const env: Record<string, string> = { KATA_INBOX_USER: ADDRESS, KATA_REF: "demo#ab12", TERN_KATA_CLAUDE_STATE: "/state/s1.claude" };
   const inbox = JSON.stringify({ requests: [{ ref: "ab12", from: "dana", message: "hello" }] });
   const $ = {
     env: { get: async (name: string) => env[name] },
-    fs: { write: async (_: string, text: string) => void (state = JSON.parse(text)) },
+    fs: {
+      read: async () => "",
+      write: async (path: string, text: string) => {
+        files[path] = text;
+        if (path.endsWith(".claude")) state = JSON.parse(text);
+      },
+    },
     session: { cwd: async () => "/work" },
     clock: { now: async () => 0, after: () => ({ cancel() {} }) },
     process: {
@@ -73,12 +80,14 @@ test("a refused message is held, said so, and given after a later turn; a questi
   expect(state.ask).toBeUndefined();
 
   await fire("classic.SessionStart", { session_id: "after-clear", transcript_path: "/t.jsonl" });
-  expect([state.session, state.transcript]).toEqual(["after-clear", "/t.jsonl"]);
+  expect(JSON.parse(files["/state/s1.claude.session"]!)).toEqual({ session: "after-clear", transcript: "/t.jsonl" });
 
   await fire("classic.StopFailure", { error: "rate_limit", last_assistant_message: "You've hit your limit" });
   expect(state.error).toEqual({ status: 429, message: "You've hit your limit" });
   await fire("turn.start", {});
   expect(state.error).toBeUndefined();
+  // A turn says Claude Code has its task.
+  expect(files["/state/s1.sent"]).toBe("");
 });
 
 /** The plugin over a stand-in engine; each call loads its own copy, whose module state is one session's. */
@@ -91,11 +100,32 @@ async function session(name: string, inbox: () => unknown[]) {
   register((event: string, ...rest: unknown[]) => hooks.set(event, rest.at(-1) as Hook), {});
   const submitted: string[] = [];
   const timers: Array<() => void> = [];
-  const session = { submitted, state: {} as Record<string, unknown>, refusing: false, spawns: 0, fire, fireTimers };
-  const env: Record<string, string> = { KATA_INBOX_USER: ADDRESS, KATA_REF: "demo#ab12", TERN_KATA_CLAUDE_STATE: "/state/s.json" };
+  // removed: the Pane removed the prompt file.
+  const session = {
+    submitted,
+    state: {} as Record<string, unknown>,
+    files: {} as Record<string, string>,
+    refusing: false,
+    removed: false,
+    // Set by a test to hold one submit open.
+    gate: undefined as Promise<void> | undefined,
+    spawns: 0,
+    fire,
+    fireTimers,
+  };
+  const env: Record<string, string> = { KATA_INBOX_USER: ADDRESS, KATA_REF: "demo#ab12", TERN_KATA_CLAUDE_STATE: "/state/s.claude" };
   const $ = {
     env: { get: async (key: string) => env[key] },
-    fs: { write: async (_: string, text: string) => void (session.state = JSON.parse(text)) },
+    fs: {
+      read: async () => {
+        if (session.removed) throw new Error("ENOENT");
+        return "";
+      },
+      write: async (path: string, text: string) => {
+        session.files[path] = text;
+        if (path.endsWith(".claude")) session.state = JSON.parse(text);
+      },
+    },
     // Slow, so that two starts can be under way at once.
     session: { cwd: async () => (await Bun.sleep(2), "/work") },
     clock: {
@@ -121,6 +151,7 @@ async function session(name: string, inbox: () => unknown[]) {
       submit: async ({ text }: { text: string }) => {
         if (session.refusing) return { drop: "stopped" };
         submitted.push(text);
+        await session.gate;
         return { text };
       },
     },
@@ -242,4 +273,105 @@ test("a Crunch lead reports its named subagents' activity and errors, and gets t
   expect(calls.at(-1)).toEqual(["/bin/tk", "crunch-lead", "state"]);
   expect(shown.at(-1)).toContain("The run on demo#r1 is running.");
   await fire("session.end", { reason: "exit" });
+});
+
+const other = { ref: "cd34", from: "dana", message: "second" };
+const bodies = (submitted: string[]) => submitted.map((text) => text.split("\n\n")[1]);
+
+test("the resend timer firing while another message is being submitted loses neither and repeats none", async () => {
+  let inbox: unknown[] = [slot];
+  const s = await session("race-", () => inbox);
+  await s.fire("session.start", {});
+  await s.fire("turn.complete", {});
+  // The first was accepted and never shown; the second's submit is under way when the timer fires.
+  const gate = Promise.withResolvers<void>();
+  s.gate = gate.promise;
+  inbox = [slot, other];
+  await s.fire("session.end", { reason: "other" });
+  await s.fire("session.start", {});
+  expect(bodies(s.submitted)).toEqual(["hello", "second"]);
+  await s.fireTimers();
+  s.gate = undefined;
+  gate.resolve();
+  await settle();
+  expect(bodies(s.submitted)).toEqual(["hello", "second", "hello"]);
+});
+
+test("a message accepted after the turn ended is not sent again by that turn's timer", async () => {
+  let inbox: unknown[] = [slot];
+  const s = await session("late-", () => inbox);
+  await s.fire("session.start", {});
+  await s.fire("turn.complete", {});
+  inbox = [slot, other];
+  await s.fire("session.end", { reason: "other" });
+  await s.fire("session.start", {});
+  await s.fireTimers();
+  expect(bodies(s.submitted)).toEqual(["hello", "second", "hello"]);
+});
+
+test("a compaction holding a queued turn back does not make its message go again", async () => {
+  const s = await session("compact-", () => [slot]);
+  await s.fire("session.start", {});
+  await s.fire("turn.complete", {});
+  await s.fire("classic.PreCompact", {});
+  await s.fireTimers();
+  expect(s.submitted).toHaveLength(1);
+});
+
+test("a denied permission closes with its call's result, and two of the same stay two", async () => {
+  const s = await session("denied-", () => []);
+  await s.fire("session.start", {});
+  const use = (id: string) => ({ type: "tool_use", id, name: "Bash", input: { command: "rm x" } });
+  await s.fire("session.append", { message: { type: "assistant", content: [use("a"), use("b")] } });
+  await s.fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm x" } });
+  await s.fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm x" } });
+  await s.fire("tool.run", { tool: "Bash", command: "rm x", tool_use_id: "a" });
+  await s.fire("classic.PostToolUse", { tool_name: "Bash", tool_input: { command: "rm x" }, tool_use_id: "a" });
+  expect(s.state.question).toBe("Bash: rm x");
+  await s.fire("session.append", { message: { type: "user", content: [{ type: "tool_result", tool_use_id: "b" }] } });
+  expect(s.state.question).toBeUndefined();
+});
+
+test("the session record is left as it is until another session is heard of, and a removed agent's files stay away", async () => {
+  const s = await session("record-", () => []);
+  await s.fire("session.start", {});
+  expect(s.files["/state/s.claude.session"]).toBeUndefined();
+  s.removed = true;
+  s.files = {};
+  await s.fire("classic.SessionStart", { session_id: "one", transcript_path: "/t.jsonl" });
+  await s.fire("turn.start", {});
+  await s.fire("classic.PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm x" } });
+  expect(s.files).toEqual({});
+});
+
+test("a message set to go again whose row arrives late is not sent again", async () => {
+  let inbox: unknown[] = [slot];
+  const s = await session("late-row-", () => inbox);
+  await s.fire("session.start", {});
+  await s.fire("turn.complete", {});
+  const gate = Promise.withResolvers<void>();
+  s.gate = gate.promise;
+  inbox = [slot, other];
+  await s.fire("session.end", { reason: "other" });
+  await s.fire("session.start", {});
+  await s.fireTimers();
+  await s.fire("session.append", row(s.submitted[0]!));
+  s.gate = undefined;
+  gate.resolve();
+  await settle();
+  expect(bodies(s.submitted)).toEqual(["hello", "second"]);
+});
+
+test("a call whose run names no id closes one of two same permission requests, not both", async () => {
+  const s = await session("unnamed-", () => []);
+  await s.fire("session.start", {});
+  const asks = { tool_name: "Bash", tool_input: { command: "rm x" } };
+  await s.fire("classic.PermissionRequest", asks);
+  await s.fire("classic.PermissionRequest", asks);
+  await s.fire("tool.run", { tool: "Bash", command: "rm x" });
+  await s.fire("classic.PostToolUse", { ...asks, tool_use_id: "a" });
+  expect(s.state.question).toBe("Bash: rm x");
+  await s.fire("tool.run", { tool: "Bash", command: "rm x" });
+  await s.fire("classic.PostToolUse", { ...asks, tool_use_id: "b" });
+  expect(s.state.question).toBeUndefined();
 });

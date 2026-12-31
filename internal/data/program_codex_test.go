@@ -32,7 +32,9 @@ func TestCodexResumesTheThreadItsStartRecordedOrStartsWithoutTheTask(t *testing.
 	start := []string{"codex", "-m", "x", "--no-daemon", "@" + prompt}
 	run := func(want []string, note string) {
 		t.Helper()
-		if got, _ := RerunCommand(start, nil); !slices.Equal(got, want) || runNote(prompt) != note {
+		got, _, found := RerunCommand(start, nil)
+		found()
+		if !slices.Equal(got, want) || runNote(prompt) != note {
 			t.Errorf("ran %q, note %q; want %q and %q", got, runNote(prompt), want, note)
 		}
 	}
@@ -71,7 +73,8 @@ func TestTheCardOfACodexAgentSaysWhyMessagesWait(t *testing.T) {
 	}
 	for state, want := range map[string]string{
 		`{}`: codexNoThread,
-		`{"thread":"t1","rollout":"` + filepath.ToSlash(rollout) + `"}`: codexInterrupted,
+		`{"thread":"t1","refused":"no such thing","outbox":[{"text":"x"}]}`: "1 message(s) wait: Codex refused one (no such thing)",
+		`{"thread":"t1","rollout":"` + filepath.ToSlash(rollout) + `"}`:     codexInterrupted,
 		`{"thread":"t1"}`:                   "",
 		`{"thread":"t1","undeliverable":2}`: "2 message(s) could not be handed to Codex and were set aside",
 	} {

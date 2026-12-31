@@ -116,7 +116,9 @@ type LaunchPlan struct {
 	// AgentPromptFile is `agent --prompt-file`: the agent's prompt file, which the host half's reopen hook names where it drops a
 	// reopened chat's `@<prompt>` word. The wrapper names it to the omp extension in ompext.PromptFileEnv.
 	AgentPromptFile string
-	AgentRoute      data.AgentRoute
+	// Found, set for an agent whose line can be run again, records that the program to run was found.
+	Found      func()
+	AgentRoute data.AgentRoute
 	// Crunch is what a `crunch` command line says, Lead what a `crunch-lead` one does.
 	Crunch         crunchArgs
 	Lead           crunchLeadArgs
@@ -1013,3 +1015,9 @@ Docs: https://github.com/Dangerboi/tern-kata#readme
 // usage is the help text with the agent subcommand's synopsis (agentSynopsis) filled in, the one spelling the usage line, the help
 // entry and the parser's errors share.
 var usage = strings.ReplaceAll(usageTemplate, "{agent}", agentSynopsis)
+
+func (p LaunchPlan) found() {
+	if p.Found != nil {
+		p.Found()
+	}
+}
