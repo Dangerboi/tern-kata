@@ -274,8 +274,8 @@ resumed=$(cli crunch --background)
 has "$resumed" "Resumed Crunch on $run"
 next_lead 3
 verb next
-has "$out" "Continue what was started without you" "crunch-lead start smoke#$foxtrot"
-verb "start smoke#$foxtrot"
+has "$out" "started by the earlier lead" "crunch-lead start smoke#$foxtrot --again"
+verb "start smoke#$foxtrot --again"
 has "$out" "Worktree: $foxtrot_tree" "Subagent name: Crunch-$foxtrot-2"
 stopping=$(cli crunch stop)
 has "$stopping" "is stopping"

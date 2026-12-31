@@ -973,3 +973,23 @@ func TestACrunchMarkFromBeforeAReopenHoldsNothingBack(t *testing.T) {
 		t.Fatalf("candidates %+v", issues)
 	}
 }
+
+func TestACrunchEndHandsBackAnIssueReopenedAfterItsClose(t *testing.T) {
+	h := newDriveHost(t)
+	uid := h.issue("Work", 1)
+	record := h.begin().Run
+	h.take(uid, model.CrunchBegin{Closer: model.CrunchAgentCloses})
+	h.edit(func(r *model.CrunchRun) error { return r.Close(uid, "", h.clock()) })
+	// Open and claimed, as a lead leaves it that reopens what its repository does not count as done.
+	h.idle()
+	h.drive(h.gateway)
+	if !h.ended() {
+		t.Fatalf("the run did not end: %+v", h.record())
+	}
+	if got := h.state(uid); got.Status != "open" || got.Owner != "" || got.Attention != model.WorkAttentionNeedsHuman {
+		t.Errorf("the reopened Issue: %+v", got)
+	}
+	if got := h.comments(record.IssueUID); len(got) != 1 || !strings.Contains(got[0], "Needs you:\n- demo#"+uid) || strings.Contains(got[0], "Closed:") {
+		t.Errorf("summary %q", got)
+	}
+}
