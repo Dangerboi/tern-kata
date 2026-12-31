@@ -66,8 +66,9 @@ end
 
 -- A shell began `line` in `pane`. A new agent's line starts with no state of its own: the words kept are an earlier one's.
 function M.started(watch: Watch, pane: number, line: string)
+    -- An omp agent's line too: Tern has that one's state.
+    if promptfile.has(line) then (watch.ended :: { [number]: string? })[pane] = nil end
     if not M.covers(line) then return end
-    (watch.ended :: { [number]: string? })[pane] = nil
     (watch.states :: { [number]: string? })[pane] = nil
     (watch.reported :: { [number]: boolean? })[pane] = nil
 end

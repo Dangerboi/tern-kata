@@ -141,6 +141,9 @@ test("an ended agent comes back only when an agent's line starts, whatever the d
     same(look(), "4:")
     status(watch, 4, "working")
     same(look(), "4:working")
+    done(137)
+    run(line("omp"))
+    same(look(), "")
 end)
 
 test("an agent that never reported stays unknown after a new subscription", function()

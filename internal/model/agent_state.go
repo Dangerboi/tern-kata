@@ -9,10 +9,9 @@ const (
 	AgentWorking      AgentStateWord = "working"
 	AgentWaitingInput AgentStateWord = "waiting_input"
 	AgentExited       AgentStateWord = "exited"
-	// AgentEnded is an agent typed into a shell whose line ended with an error or a signal. The window reads that off the shell, and
-	// the agent may run again in another way it cannot see: it is shown
-	// as exited (Shown) and nothing is cleared, removed or refused for it, which only AgentExited, the word of a block's own
-	// program, does.
+	// AgentEnded is an agent typed into a shell whose line ended with an error or a signal. The window reads that off the shell,
+	// and the agent may run again in a way it cannot see, so it is shown as exited (Shown) and a wrap-up sweep counts it as
+	// finished, but nothing is cleared, closed or refused for it: only AgentExited, the word of a block's own program, does that.
 	AgentEnded AgentStateWord = "ended"
 )
 
