@@ -153,7 +153,15 @@ func (claudeAdapter) ownSession(command, environ []string) ([]string, bool) {
 	if getenv(environ, ClaudeStateEnv) != "" {
 		return nil, false
 	}
-	return withoutFlags(WithoutPromptWord(command), []string{"-c", "--continue", "--fork-session"}, []string{"--session-id"}), true
+	drop := []string{"-c", "--continue"}
+	// A command that forks a named session forks it again: without --fork-session it would go on in that session itself, which
+	// the person and other agents may use.
+	if !slices.ContainsFunc(command, func(a string) bool {
+		return a == "-r" || a == "--resume" || strings.HasPrefix(a, "--resume=")
+	}) {
+		drop = append(drop, "--fork-session")
+	}
+	return withoutFlags(WithoutPromptWord(command), drop, []string{"--session-id"}), true
 }
 
 // sent: Claude Code writes a session's transcript at its first message, of the session chosen at the start or of the one the
