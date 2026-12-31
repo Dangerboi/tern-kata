@@ -112,7 +112,10 @@ func CrunchFlagsText(flags CrunchFlags) string {
 
 // CrunchSummary is what the run did, for its Issue when it ends.
 func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
-	var closed, handed, needs, skipped, blocked, left []string
+	var closed, handed, needs, skipped, blocked, left, unaccepted []string
+	for _, t := range run.Unaccepted() {
+		unaccepted = append(unaccepted, oneLine(t.Ref+" "+t.Title))
+	}
 	for _, t := range run.Issues {
 		line := oneLine(t.Ref + " " + t.Title)
 		why := oneLine(t.Reason)
@@ -140,6 +143,35 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 	for _, w := range plan.Waiting {
 		blocked = append(blocked, oneLine(w.Ref+": "+w.Why))
 	}
+	// Only a stopped run ends with Issues that could still have been worked on.
+	var unstarted []string
+	if run.Stopped {
+		for _, c := range slices.Concat(plan.Prepare, plan.Check, plan.Start) {
+			unstarted = append(unstarted, oneLine(c.Ref+" "+c.Title))
+		}
+	}
+	var unanswered []string
+	for _, q := range run.Questions {
+		if q.State != CrunchWaiting && q.State != CrunchUnanswered {
+			continue
+		}
+		var held []string
+		for _, t := range run.Issues {
+			if t.UID != q.IssueUID && slices.Contains(t.HeldFor, q.ID) {
+				held = append(held, t.Ref)
+			}
+		}
+		for _, ref := range plan.Holds[q.ID] {
+			if ref != q.IssueRef && !slices.Contains(held, ref) {
+				held = append(held, ref)
+			}
+		}
+		line := q.IssueRef + ": " + q.Text
+		if len(held) > 0 {
+			line += " (holds up " + strings.Join(held, ", ") + ")"
+		}
+		unanswered = append(unanswered, oneLine(line))
+	}
 	for _, l := range plan.LeftOut {
 		// An Issue the run ended is listed above.
 		if !slices.ContainsFunc(run.Issues, func(t CrunchIssue) bool { return t.UID == l.UID && t.Stage.Ended() }) {
@@ -152,14 +184,20 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 
 	var b strings.Builder
 	b.WriteString("Crunch run ended.\n")
+	if run.Stopped {
+		b.WriteString("You stopped it, so it did not work everything it could have.\n")
+	}
 	for _, section := range []struct {
 		title string
 		lines []string
 	}{
 		{"Closed", closed},
+		{"Closed without the lead having accepted the report", unaccepted},
 		{"Handed over, finished and waiting to be merged", handed},
 		{"Needs you", needs},
+		{"Questions without an answer", unanswered},
 		{"Blocked", blocked},
+		{"Not started when the run stopped", unstarted},
 		{"Skipped", skipped},
 		{"Left out", left},
 	} {
@@ -171,17 +209,44 @@ func CrunchSummary(run CrunchRun, plan CrunchPlan) string {
 			fmt.Fprintf(&b, "- %s\n", line)
 		}
 	}
-	if len(closed)+len(handed)+len(needs)+len(blocked)+len(skipped)+len(left) == 0 {
+	if len(closed)+len(handed)+len(needs)+len(unanswered)+len(blocked)+len(unstarted)+len(skipped)+len(left) == 0 {
 		b.WriteString("\nThere was nothing to work on.\n")
 	}
 	return b.String()
 }
 
+// crunchOpenLabels are the labels that mean an Issue has something to settle before it can be worked.
+var crunchOpenLabels = []string{"needs-triage", "needs-exploration", "needs-review"}
+
+// CrunchToSettle names the labels of an Issue that mean open questions, for a preview; "" when it has none.
+func CrunchToSettle(labels []string) string {
+	var open []string
+	for _, label := range crunchOpenLabels {
+		if slices.Contains(labels, label) {
+			open = append(open, label)
+		}
+	}
+	if len(open) == 0 {
+		return ""
+	}
+	return "to settle: " + strings.Join(open, ", ")
+}
+
 // crunchDesignSections are the headings a design file needs, in the order the list names them.
 var crunchDesignSections = []string{"Current code", "Files", "Change", "Acceptance", "Blockers", "Open questions"}
 
-// CheckCrunchDesign returns what a design lacks: each section that is missing or empty, and each of files that is not named
-// under Files.
+// crunchPlaceholder reports whether a line under a heading only says that there is nothing.
+func crunchPlaceholder(line string) bool {
+	switch strings.ToLower(strings.Trim(line, " \t-*+>_`.:()[]!?")) {
+	case "", "none", "n/a", "na", "nothing", "no", "tbd", "todo", "unknown":
+		return true
+	}
+	return false
+}
+
+// CheckCrunchDesign returns what a design lacks: each section that is missing or says nothing, and each of files that is not named
+// under Files. Only Blockers and Open questions may say that there is nothing: the others have to name something to work on
+// or to check.
 func CheckCrunchDesign(markdown string, files []string) []string {
 	filled := map[string]bool{}
 	var named strings.Builder
@@ -200,7 +265,10 @@ func CheckCrunchDesign(markdown string, files []string) []string {
 				continue
 			}
 		}
-		if current == "" || trimmed == "" {
+		if current == "" || trimmed == "" || strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			continue
+		}
+		if current != "Blockers" && current != "Open questions" && crunchPlaceholder(trimmed) {
 			continue
 		}
 		filled[current] = true
@@ -212,7 +280,7 @@ func CheckCrunchDesign(markdown string, files []string) []string {
 	var lacks []string
 	for _, section := range crunchDesignSections {
 		if !filled[section] {
-			lacks = append(lacks, fmt.Sprintf("the section %q is missing or empty", section))
+			lacks = append(lacks, fmt.Sprintf("the section %q is missing or says nothing", section))
 		}
 	}
 	for _, file := range files {

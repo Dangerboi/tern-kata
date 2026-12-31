@@ -25,6 +25,9 @@ func TestClassify(t *testing.T) {
 		{"no key for the provider", 0, "No API key found for anthropic.\n\nUse /login, set an API key environment variable", "agent_login"},
 		{"no credential", 0, `No credentials for provider "openai". Run ` + "`omp`" + ` and use /login, or set the provider API key.`, "agent_login"},
 		{"expired sign-in", 0, "Mistral sign-in expired; run /login again", "agent_login"},
+		{"no model", 0, "No model selected. Use /model to pick one.", Model},
+		{"unknown model", 0, "Unknown model: acme/none-1", Model},
+		{"model missing", 0, "model \"m-1\" does not exist or you have no access", Model},
 		{"nothing reported", 0, "", None},
 	}
 	for _, c := range cases {

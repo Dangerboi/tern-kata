@@ -2,7 +2,9 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -165,7 +167,7 @@ func TestCrunchCandidatesReadFinishedWorkAndRepliesToIt(t *testing.T) {
 	f.must(f.client.MarkCrunchFinished(f.ctx, quiet, "tester", mark))
 	f.must(f.client.MarkCrunchFinished(f.ctx, asked, "tester", mark))
 	f.comment(quiet, "tester", "worker-1", "an agent's report", "", "")
-	if _, err := f.client.CommentCrunch(f.ctx, quiet, "tester", "the run's own note"); err != nil {
+	if _, err := f.client.CommentCrunch(f.ctx, "run", quiet, "tester", "the run's own note"); err != nil {
 		t.Fatal(err)
 	}
 	f.comment(asked, "tester", "", "please change the colour", "", "")
@@ -232,26 +234,75 @@ func TestCrunchCandidatesFailRatherThanComeUpShort(t *testing.T) {
 	}
 }
 
-func TestCreateCrunchIssueRepeatsAsOneIssuePerRun(t *testing.T) {
+func TestCrunchCandidatesLeaveOutAnIssueWhoseCommentsKataCutOff(t *testing.T) {
+	f := newCrunchFixture(t)
+	other, long := f.uid, f.add("Long thread")
+	f.must(f.client.MarkCrunchFinished(f.ctx, long, "tester", CrunchMark{Commit: crunchCommit, At: time.Now()}))
+	// kata 0.28 cuts only a thread read, so the answer of another release is made here.
+	cut := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/issues/"+long {
+			return false
+		}
+		recorder := httptest.NewRecorder()
+		f.kata.handler.ServeHTTP(recorder, r)
+		var body map[string]any
+		f.must(json.Unmarshal(recorder.Body.Bytes(), &body))
+		body["comments_truncated"] = true
+		w.Header().Set("Content-Type", "application/json")
+		f.must(json.NewEncoder(w).Encode(body))
+		return true
+	}
+	f.kata.intercept.Store(&cut)
+	t.Cleanup(func() { f.kata.intercept.Store(nil) })
+
+	list, err := f.client.CrunchCandidates(f.ctx, f.project.ID, nil)
+	f.must(err)
+	plan := model.PlanCrunch(model.CrunchRun{Flags: model.CrunchFlags{All: true}}, list)
+	if len(plan.LeftOut) != 1 || plan.LeftOut[0].UID != long || !strings.Contains(plan.LeftOut[0].Why, "comments") {
+		t.Errorf("left out %+v", plan.LeftOut)
+	}
+	if len(plan.Prepare) != 1 || plan.Prepare[0].UID != other {
+		t.Errorf("prepare %+v, want the other Issue", plan.Prepare)
+	}
+	if _, err := f.client.ReadCrunchIssue(f.ctx, long); err != nil {
+		t.Errorf("reading it failed: %v", err)
+	}
+}
+
+func TestCrunchRunIssueIsMadeOncePerStart(t *testing.T) {
 	f := newCrunchFixture(t)
 	flags := model.CrunchFlags{Label: "ui", Limit: 2}
-	uid, ref, err := f.client.CreateCrunchIssue(f.ctx, f.project.ID, "tester", flags)
+	state := t.TempDir()
+	// The daemon stores the Issue, but its answer is lost.
+	lost := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/issues") {
+			return false
+		}
+		f.kata.handler.ServeHTTP(httptest.NewRecorder(), r)
+		w.WriteHeader(http.StatusGatewayTimeout)
+		return true
+	}
+	f.kata.intercept.Store(&lost)
+	if _, _, err := f.client.createCrunchRunIssue(f.ctx, state, f.project.ID, "tester", flags); err == nil {
+		t.Fatal("a lost answer read as a success")
+	}
+	f.kata.intercept.Store(nil)
+
+	uid, ref, err := f.client.createCrunchRunIssue(f.ctx, state, f.project.ID, "tester", flags)
 	f.must(err)
-	again, _, err := f.client.CreateCrunchIssue(f.ctx, f.project.ID, "tester", flags)
-	f.must(err)
-	if again != uid || !strings.HasPrefix(ref, "demo#") {
-		t.Fatalf("first %s (%s), repeated %s", uid, ref, again)
+	if open := len(f.candidates(nil)); open != 2 || !strings.HasPrefix(ref, "demo#") {
+		t.Fatalf("the repeated start gave %s and left %d open Issues, want the first one's Issue", ref, open)
 	}
 	issue := f.issue(t, uid)
 	if !slices.Contains(issue.Labels, "crunch-run") || issue.Metadata["tern-kata.crunch.run"] == nil || !strings.Contains(issue.Body, `"ui"`) {
 		t.Errorf("run Issue %+v", issue)
 	}
 
-	f.must(f.client.CloseCrunchIssue(f.ctx, uid, "tester", []model.CloseEvidence{{Kind: model.EvidenceCommit, Value: crunchCommit}}))
-	next, _, err := f.client.CreateCrunchIssue(f.ctx, f.project.ID, "tester", flags)
+	// Another start is another Issue, also while an older one is open.
+	next, _, err := f.client.createCrunchRunIssue(f.ctx, state, f.project.ID, "tester", flags)
 	f.must(err)
 	if next == uid {
-		t.Error("the run after an ended one got the closed Issue")
+		t.Error("a new start got an earlier run's Issue")
 	}
 }
 
@@ -308,7 +359,7 @@ func TestCrunchCloseAndReopen(t *testing.T) {
 	if state.Status != "closed" || state.ClosedReason != "done" || !slices.Equal(state.Evidence, evidence) {
 		t.Fatalf("state %+v", state)
 	}
-	f.must(f.client.ReopenCrunchIssue(f.ctx, f.uid, "tester"))
+	f.reopen(f.uid)
 	if got := f.state(f.uid).Status; got != "open" {
 		t.Fatalf("status %q after the reopen", got)
 	}
@@ -316,6 +367,13 @@ func TestCrunchCloseAndReopen(t *testing.T) {
 	if got := f.state(f.uid).Status; got != "closed" {
 		t.Errorf("status %q after the second close", got)
 	}
+}
+
+func (f crunchFixture) reopen(uid string) {
+	f.t.Helper()
+	shown, err := f.client.crunchShow(f.ctx, uid)
+	f.must(err)
+	f.must(f.client.ReopenCrunchIssue(f.ctx, shown, "tester"))
 }
 
 func TestCrunchVerifyNeedsAConfirmedClaim(t *testing.T) {
@@ -342,7 +400,7 @@ func TestCrunchVerifyNeedsAConfirmedClaim(t *testing.T) {
 	}
 	f.must(f.client.CloseCrunchIssue(f.ctx, f.uid, "tester", []model.CloseEvidence{{Kind: EvidenceConfirmedClaim, Value: got.Comment}, commit}))
 
-	f.must(f.client.ReopenCrunchIssue(f.ctx, f.uid, "tester"))
+	f.reopen(f.uid)
 	f.comment(f.uid, "tester", "lead-1", "On a second look the tests do not cover the change at all.", g.Refute, claim)
 	if got := f.state(f.uid).Claim; got == nil || got.Confirmation != nil {
 		t.Errorf("a refuted claim still reads as confirmed: %+v", got)
@@ -371,7 +429,7 @@ func TestRelateAndCommentCrunch(t *testing.T) {
 	f := newCrunchFixture(t)
 	run := f.add("The run")
 	f.must(f.client.RelateCrunchIssue(f.ctx, run, f.uid, "tester"))
-	uid, err := f.client.CommentCrunch(f.ctx, f.uid, "tester", "a design")
+	uid, err := f.client.CommentCrunch(f.ctx, "run", f.uid, "tester", "a design")
 	f.must(err)
 	shown, err := f.client.crunchShow(f.ctx, f.uid)
 	f.must(err)

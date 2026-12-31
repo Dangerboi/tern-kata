@@ -3,6 +3,7 @@ package data
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -51,11 +52,60 @@ func (g *Gateway) onCrunchDaemon(ctx context.Context, workspace string, fn func(
 	return err
 }
 
-// publishCrunchState writes the run's flags and state on its Issue, for people reading Kata. The record decides, so a write that
-// fails stops nothing.
+// crunchEndedState is the state written on the run's Issue when the run ends; the record is removed then.
+const crunchEndedState model.CrunchState = "ended"
+
+// crunchProgressEvery is how often at most the counts of the stages are written while nothing else changes.
+const crunchProgressEvery = time.Minute
+
+// crunchProgress is what the run's Issue says about the run: its flags, its state and why it is paused, and how many of its
+// Issues stand in each stage.
+func crunchProgress(run model.CrunchRun, state model.CrunchState) map[string]any {
+	counts := map[model.CrunchStage]int{}
+	for _, t := range run.Issues {
+		counts[t.Stage]++
+	}
+	progress := map[string]any{"flags": run.Flags, "state": state, "issues": counts}
+	if run.Pause != "" {
+		progress["pause"], progress["pause_note"] = run.Pause, run.PauseNote
+	}
+	if needs := model.CrunchNeeds(run); len(needs) > 0 && state != crunchEndedState {
+		progress["waits_for"] = needs
+	}
+	return progress
+}
+
+// publishCrunchState writes the run's progress on its Issue, for people reading Kata, when it changed: at most once a minute, but
+// at once when the run is paused or resumed. The record decides, so a write that fails stops nothing and is made by a later call.
 func (g *Gateway) publishCrunchState(ctx context.Context, run model.CrunchRun) {
-	_ = g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
-		return c.patchCrunch(ctx, run.IssueUID, run.Actor, map[string]any{crunchRunKey: map[string]any{"flags": run.Flags, "state": run.State}})
+	path, err := g.crunchRunsPath()
+	if err != nil {
+		return
+	}
+	run, found, err := findCrunchRun(path, run.IssueUID)
+	// An end writes the Issue itself.
+	if err != nil || !found || run.EndingAt != nil {
+		return
+	}
+	progress := crunchProgress(run, run.State)
+	raw, err := json.Marshal(progress)
+	if err != nil {
+		return
+	}
+	now := g.now().UTC().Truncate(time.Second)
+	if last := run.Published; last != nil {
+		if last.Body == string(raw) || last.State == run.State && last.Pause == run.Pause && !crunchAged(now, last.At, crunchProgressEvery) {
+			return
+		}
+	}
+	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
+		return c.patchCrunch(ctx, run.IssueUID, run.Actor, map[string]any{crunchRunKey: progress})
+	}); err != nil {
+		return
+	}
+	_, _ = UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
+		r.Published = &model.CrunchPublished{At: now, State: run.State, Pause: run.Pause, Body: string(raw)}
+		return nil
 	})
 }
 
@@ -84,6 +134,19 @@ func crunchRefusal(settings AgentSettings, actor string) string {
 		return fmt.Sprintf("The agent name %q cannot be a teammate: <name>-<block id> must be at most 64 bytes.", settings.Name)
 	}
 	return ""
+}
+
+// crunchLeadActor is the actor the lead of a new run writes as. A daemon that verifies actors takes no agent's word for one.
+func (g *Gateway) crunchLeadActor(ctx context.Context, cmd model.StartCrunch, settings AgentSettings) string {
+	if settings.Actor == "" || settings.Actor == cmd.Actor {
+		return cmd.Actor
+	}
+	if g.locate != nil {
+		if verified, err := ReadVerifiedSenders(ctx, g.locate, cmd.Workspace); err == nil && verified {
+			return cmd.Actor
+		}
+	}
+	return settings.Actor
 }
 
 // startCrunch starts a run in the Project, or resumes its paused one (see model.StartCrunch).
@@ -128,14 +191,14 @@ func (g *Gateway) startCrunch(ctx context.Context, cmd model.StartCrunch) model.
 	case found:
 		out.Existing = &have
 	default:
-		out = g.newCrunch(ctx, cmd, path, daemonUID, daemonName)
+		out = g.newCrunch(ctx, cmd, path, daemonUID, daemonName, g.crunchLeadActor(ctx, cmd, cfg.For(cmd.ProjectName)))
 	}
 	runs, err = ReadCrunchRuns(path)
 	out.Runs, out.Err = runs, cmp.Or(out.Err, err)
 	return out
 }
 
-func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName string) model.CrunchStarted {
+func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, daemonUID, daemonName, leadActor string) model.CrunchStarted {
 	failed := func(err error) model.CrunchStarted { return model.CrunchStarted{Err: err} }
 	site, err := g.issueCheckout(cmd.Workspace, cmd.ProjectName)
 	if err != nil {
@@ -145,15 +208,15 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	before, changesErr := crunchChanges(ctx, site.dir)
 	var uid, ref string
 	if err := g.onCrunchDaemon(ctx, cmd.Workspace, func(ctx context.Context, c *Client) (err error) {
-		uid, ref, err = c.CreateCrunchIssue(ctx, cmd.ProjectID, cmd.Actor, cmd.Flags)
+		uid, ref, err = c.createCrunchRunIssue(ctx, filepath.Dir(path), cmd.ProjectID, cmd.Actor, cmd.Flags)
 		return err
 	}); err != nil {
 		return failed(err)
 	}
 	now := g.now().UTC().Truncate(time.Second)
-	run := model.CrunchRun{IssueUID: uid, IssueRef: ref, ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Actor: cmd.Actor, Flags: cmd.Flags,
-		State: model.CrunchRunning, Checkout: site.dir, CheckoutBefore: before, StartedAt: now, LeadSeen: &now,
-		DaemonUID: daemonUID, DaemonName: daemonName}
+	run := model.CrunchRun{LeadActor: leadActor, IssueUID: uid, IssueRef: ref, ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Actor: cmd.Actor, Flags: cmd.Flags,
+		State: model.CrunchRunning, Checkout: site.dir, CheckoutBefore: before, CheckoutUnread: changesErr != nil, StartedAt: now,
+		LeadSeen: &now, LeadStarting: &now, DaemonUID: daemonUID, DaemonName: daemonName}
 	if err := AddCrunchRun(path, run); err != nil {
 		if exists, ok := errors.AsType[*CrunchRunExistsError](err); ok {
 			// Two starts at once get the same Issue from kata; then it is the other's run and stays open.
@@ -199,6 +262,7 @@ func (g *Gateway) startCrunchLead(ctx context.Context, cmd model.StartCrunch, pa
 	entry := started.Entry
 	saved, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 		r.LeadBlock, r.LeadAddress, r.LeadTeammate = entry.Block, entry.Address, entry.Teammate+"-"+entry.Block
+		r.LeadStarting = nil
 		return nil
 	})
 	if err != nil {
@@ -260,16 +324,30 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 	}
 	var pause model.CrunchPause
 	var note string
-	// One guarded write leaves the paused state, so of two resumes at once only one starts a lead.
+	var starting, replace bool
+	// One guarded write leaves the paused state and marks a lead start, so that of two resumes only one starts a lead, also when
+	// the run is paused again while that lead is still being started.
 	resumed, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 		pause, note = r.Pause, r.PauseNote
 		if err := r.Resume(); err != nil {
 			return err
 		}
-		r.Nudged, r.NudgedAt = "", nil
-		if !alive {
-			now := g.now().UTC().Truncate(time.Second)
-			r.LeadBlock, r.LeadAddress, r.LeadTeammate, r.LeadSeen = "", "", "", &now
+		now := g.now().UTC().Truncate(time.Second)
+		// The lead is given its two minutes to read what it is told before it is nudged.
+		r.Nudged, r.NudgedAt, r.LeadSeen = "", nil, &now
+		starting = r.LeadStarting != nil && !crunchAged(now, *r.LeadStarting, model.TeamPendingMaxAge)
+		replace = !alive && !starting && r.LeadBlock == run.LeadBlock
+		if replace {
+			// Work started before the lost lead's block was recorded is as much that lead's as the rest.
+			for i := range r.Issues {
+				if t := &r.Issues[i]; t.Stage == model.CrunchWorking && t.LeadBlock == "" {
+					t.LeadBlock = cmp.Or(r.LeadBlock, "unrecorded")
+				}
+			}
+			if r.LeadTeammate != "" {
+				r.PastTeammates = append(r.PastTeammates, r.LeadTeammate)
+			}
+			r.LeadBlock, r.LeadAddress, r.LeadTeammate, r.LeadStarting = "", "", "", &now
 		}
 		return nil
 	})
@@ -277,7 +355,10 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 		return failed(err)
 	}
 	out := model.CrunchStarted{Run: resumed, Resumed: true, Lead: entry}
-	if alive {
+	switch {
+	case starting:
+		out.Note = "A lead is being started already, so no other one was."
+	case !replace:
 		sent, err := g.tellCrunchLead(ctx, cmd.Workspace, resumed, fmt.Sprintf("Crunch on %s is running again. Run `tern-kata crunch-lead next`.", resumed.IssueRef))
 		switch {
 		case err != nil:
@@ -285,11 +366,12 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 		case sent.Held != "":
 			out.Note = "The lead has not read an earlier message, so it was not told again."
 		}
-	} else {
+	default:
 		saved, lead, leadNote, err := g.startCrunchLead(ctx, cmd, path, resumed)
 		if err != nil {
 			_, pauseErr := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
 				r.PauseFor(pause, note)
+				r.LeadStarting = nil
 				return nil
 			})
 			return failed(errors.Join(err, pauseErr))
@@ -326,7 +408,9 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 	if err == nil {
 		g.publishCrunchState(ctx, run)
 		if cmd.Stop && !crunchBusy(run) {
-			out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID)
+			if out.Summary, out.Ended, err = g.endCrunch(ctx, run.IssueUID, crunchEnd{holdUntold: true}); err != nil {
+				err = fmt.Errorf("The run is stopping, but could not be ended now: %w", err)
+			}
 		}
 	}
 	out.Err = err
@@ -339,7 +423,20 @@ func (g *Gateway) setCrunchState(ctx context.Context, cmd model.SetCrunchState) 
 func (g *Gateway) previewCrunch(ctx context.Context, cmd model.PreviewCrunch) model.CrunchPreviewed {
 	run := model.CrunchRun{ProjectID: cmd.ProjectID, Flags: cmd.Flags, State: model.CrunchRunning, Checkout: cmd.Workspace}
 	out := model.CrunchPreviewed{ProjectID: cmd.ProjectID, Flags: cmd.Flags}
-	issues, err := g.crunchIssues(withConnection(ctx, cmd.Connection), run)
+	ctx = withConnection(ctx, cmd.Connection)
+	// A run works in the Project's own checkout, which is not the Pane's folder for another Project: merges are looked up there.
+	if err := g.onCrunchDaemon(ctx, cmd.Workspace, func(ctx context.Context, c *Client) error {
+		names, err := c.projectNames(ctx)
+		run.Project = names[cmd.ProjectID]
+		return err
+	}); err != nil {
+		out.Err = err
+		return out
+	}
+	if site, err := g.issueCheckout(cmd.Workspace, run.Project); err == nil {
+		run.Checkout = site.dir
+	}
+	issues, err := g.crunchIssues(ctx, run)
 	if err != nil {
 		out.Err = err
 		return out

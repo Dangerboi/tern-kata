@@ -1486,7 +1486,7 @@ describe("a Crunch's lead", () => {
     await flush();
     expect(w.runs).toEqual([{ argv: ["/opt/tern-kata", "crunch-lead", "state"], cwd: "/repo", timeoutMs: 30_000 }]);
     expect(w.sent).toEqual([
-      { text: "The conversation was compacted, so here is where the Crunch you lead stands:\n\nheld: demo#abcd", options: { deliverAs: "aside" } },
+      { text: "The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\nheld: demo#abcd", options: { deliverAs: "aside" } },
     ]);
   });
 
@@ -1507,7 +1507,9 @@ describe("a Crunch's lead", () => {
     w.emit("session_start");
     w.emit("agent_end", failed(401, "no"));
     await flush();
-    expect(w.warnings).toEqual(["tern-kata: crunch-lead provider-error failed"]);
+    // Tried again, since nothing tells of the error a second time.
+    expect(w.runs).toHaveLength(3);
+    expect(w.warnings).toEqual(Array(3).fill("tern-kata: crunch-lead provider-error failed"));
     expect(w.sent).toEqual([]);
   });
 

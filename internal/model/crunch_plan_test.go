@@ -137,7 +137,8 @@ func TestPlanCrunch(t *testing.T) {
 				planIssue("6", 1, func(c *CrunchCandidate) { c.PRURL = "https://example.test/pr/1" }),
 				planIssue("7", 1, func(c *CrunchCandidate) { c.Finished, c.ChangesAsked = true, true }),
 			},
-			prepare: []string{"9", "7"},
+			prepare: []string{"7"},
+			waiting: map[string]string{"9": "waits for its child abc#4: child of abc#9, which has a team"},
 			leftOut: map[string]string{
 				"1": "owned by alice",
 				"2": "the issue of a crunch run",

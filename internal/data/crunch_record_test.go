@@ -221,3 +221,16 @@ func TestAnUnreadableCrunchFileHoldsEveryWorktree(t *testing.T) {
 		t.Fatalf("%q, %v", ref, held)
 	}
 }
+
+func TestAWorktreeCleanupUnderAnUnreadableCrunchFileIsKeptForLater(t *testing.T) {
+	h := newHeadlessHost(t, 0)
+	e := model.AgentEntry{Branch: "work", Worktree: filepath.Join(t.TempDir(), "work")}
+	recordLeaving(h.dirs.State, e)
+	if err := os.WriteFile(CrunchFile(h.dirs.State), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.gateway.removeFinishedWorktree(t.Context(), h.dirs.State, e, nil)
+	if _, err := os.Stat(leavingRecordFile(h.dirs.State, e)); err != nil {
+		t.Fatal("the cleanup was dropped, so it is not retried once the file is repaired:", err)
+	}
+}

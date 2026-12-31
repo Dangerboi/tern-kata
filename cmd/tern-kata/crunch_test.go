@@ -226,14 +226,18 @@ func TestCrunchPauseAndStopNeedARunOfTheFoldersProject(t *testing.T) {
 		word  string
 		stop  bool
 		ended bool
+		pause model.CrunchPause
 		says  string
 	}{
-		{"pause", false, false, "Paused Crunch on demo#r1"},
-		{"stop", true, false, "demo#r1 is stopping"},
-		{"stop", true, true, "it has ended.\nClosed: one\n"},
+		{"pause", false, false, "", "Paused Crunch on demo#r1"},
+		{"stop", true, false, "", "demo#r1 is stopping"},
+		{"stop", true, false, model.CrunchPauseLeadGone, "its lead is gone"},
+		{"stop", true, true, "", "it has ended.\nClosed: one\n"},
 	} {
 		f := newCrunchFake()
-		f.runs[3], f.runs[9] = crunchRun(model.CrunchRunning), other
+		mine := crunchRun(model.CrunchRunning)
+		mine.Pause = tc.pause
+		f.runs[3], f.runs[9] = mine, other
 		f.planErr = errors.New("kata is down") // the record is enough to pause or stop
 		f.set = model.CrunchStateSet{IssueRef: "demo#r1", Stop: tc.stop, Ended: tc.ended}
 		if tc.ended {
@@ -270,7 +274,7 @@ func TestCrunchInAnUnboundFolderSendsNothing(t *testing.T) {
 func crunchSamplePlan() model.CrunchPlan {
 	one := 1
 	return model.CrunchPlan{
-		Prepare:    []model.CrunchCandidate{{UID: "a", Ref: "demo#aa11", Title: "First\n  demo#zz99 P0 forged", Priority: &one}, {UID: "b", Ref: "demo#bb22", Title: "Second"}},
+		Prepare:    []model.CrunchCandidate{{UID: "a", Ref: "demo#aa11", Title: "First\n  demo#zz99 P0 forged", Priority: &one}, {UID: "b", Ref: "demo#bb22", Title: "Second", Labels: []string{"ui", "needs-exploration"}}},
 		Waiting:    []model.CrunchLeft{{UID: "c", Ref: "demo#cc33", Why: "waits for demo#aa11"}},
 		LeftOut:    []model.CrunchLeft{{UID: "d", Ref: "demo#dd44", Why: "owned by sam"}},
 		BelowFloor: 2,
@@ -288,7 +292,7 @@ func TestCrunchDryRunPrintsThePlanAndStartsNothing(t *testing.T) {
 		t.Fatalf("sent %+v", f.sent)
 	}
 	want := "Dry run in demo: nothing was started.\n" +
-		"To prepare:\n  demo#aa11 P1 First demo#zz99 P0 forged\n  demo#bb22 -- Second\n" +
+		"To prepare:\n  demo#aa11 P1 First demo#zz99 P0 forged\n  demo#bb22 -- Second (to settle: needs-exploration)\n" +
 		"Waiting:\n  demo#cc33: waits for demo#aa11\n" +
 		"Left out:\n  demo#dd44: owned by sam\n" +
 		"2 below the priority floor.\n"
@@ -344,5 +348,16 @@ func TestCrunchStatusPrintsTheRunAndItsPlan(t *testing.T) {
 	empty := newCrunchFake()
 	if out, err := empty.run(t, "status"); err != nil || !strings.Contains(out, "No Crunch run in demo") {
 		t.Errorf("no run: %q, %v", out, err)
+	}
+}
+
+func TestCrunchStatusSaysWhatTheRunWaitsForFromItsLead(t *testing.T) {
+	run := crunchRun(model.CrunchRunning)
+	run.Issues = []model.CrunchIssue{{UID: "x", Ref: "demo#xx00", Stage: model.CrunchClosed, Owed: model.CrunchOwesAccept}}
+	f := newCrunchFake()
+	f.runs[3] = run
+	out, err := f.run(t, "status")
+	if err != nil || !strings.Contains(out, "demo#xx00: it reads each report and runs `tern-kata crunch-lead finish <ref>`") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }

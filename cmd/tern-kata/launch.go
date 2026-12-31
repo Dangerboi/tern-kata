@@ -653,8 +653,8 @@ Usage:
   tern-kata crunch-lead hold <ref> --for <q,q>
   tern-kata crunch-lead asked
   tern-kata crunch-lead answer <id> --text <text>|--recommended
-  tern-kata crunch-lead start <ref> [--closes agent|run] [--confirmer <name>]
-  tern-kata crunch-lead finish <ref> --commit <sha> [--test <command>]...
+  tern-kata crunch-lead start <ref> [--closes agent|run] [--confirmer <name>] [--again]
+  tern-kata crunch-lead finish <ref> [--commit <sha>] [--test <command>]...
   tern-kata crunch-lead fail <ref> --reason <word> --message <text>
   tern-kata crunch-lead hand-over <ref> --message <text>
   tern-kata crunch-lead provider-error --status <n> --message <text> [--agent <name>]
@@ -856,7 +856,9 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 "crunch" resumes it, with the flags it was started with
   crunch pause                  start nothing more; agents at work finish, and "crunch" resumes
   crunch stop                   start nothing more and end the run once the Issues being worked
-                                are finished, with a summary on the run's Issue
+                                are finished and the lead has accepted every closed one, with a
+                                summary on the run's Issue. It does not wait for a lead that is
+                                gone, nor, with nothing being worked, for one that is silent
   crunch status [--json]        print the run and what it can do now, in run order, with the
                                 reason for every Issue that waits or is left out; --json prints
                                 {run, plan}
@@ -865,7 +867,10 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 and next say where the run stands and what to do (--json prints
                                 {run, plan}); prepared, question, hold, asked and answer record
                                 the designs and the person's answers; start, finish, fail,
-                                hand-over and provider-error move an Issue. --design-file and
+                                hand-over and provider-error move an Issue. finish also accepts
+                                a closed Issue whose report the lead has read. start --again
+                                prints the brief of an Issue being worked whose subagent is
+                                gone, without using up its try. --design-file and
                                 --file read a file, - standard input, of at most 256 KiB; a
                                 question is JSON with text, findings, options, recommendation
   message <address|ref> -m <text> [--re <comment>] [--daemon <name>]

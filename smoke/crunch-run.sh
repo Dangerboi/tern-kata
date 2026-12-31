@@ -144,9 +144,9 @@ run_uid=$(show "$run" | jq -r '.issue.uid')
 has "$out" "$run_uid" "$tmp/bin/tern-kata" "$ws"
 
 verb next
-has "$out" "Prepare these" "smoke#$alpha Alpha" "smoke#$bravo Bravo" "smoke#$charlie Charlie"
-lacks "$out" "smoke#$delta"
-lacks "$out" "smoke#$echo_"
+has "$out" "Prepare these" "$alpha Alpha" "$bravo Bravo" "$charlie Charlie"
+lacks "$out" "$delta"
+lacks "$out" "$echo_"
 design() { # design <file>: a design that changes that file, written for the lead
   printf '# Current code\n\nA demo repository.\n\n## Files\n\n- %s\n\n## Change\n\nAdd the file.\n\n## Acceptance\n\nThe file exists.\n\n## Blockers\n\nNone beyond the Issue links.\n\n## Open questions\n\nNone.\n' "$1" >"$tmp/$1.design.md"
 }
@@ -256,7 +256,7 @@ started=$(cli crunch --background)
 run=$(sed -n 's/.*Started Crunch on \(smoke#[a-z0-9]*\):.*/\1/p' <<<"$started")
 next_lead 2
 verb next
-has "$out" "smoke#$foxtrot Foxtrot"
+has "$out" "$foxtrot Foxtrot"
 design foxtrot.txt
 verb "prepared smoke#$foxtrot --files foxtrot.txt --design-file $tmp/foxtrot.txt.design.md"
 verb next
@@ -274,13 +274,24 @@ resumed=$(cli crunch --background)
 has "$resumed" "Resumed Crunch on $run"
 next_lead 3
 verb next
-has "$out" "Continue what was started without you" "crunch-lead start smoke#$foxtrot"
-verb "start smoke#$foxtrot"
+has "$out" "started by the earlier lead" "crunch-lead start smoke#$foxtrot --again"
+verb "start smoke#$foxtrot --again"
 has "$out" "Worktree: $foxtrot_tree" "Subagent name: Crunch-$foxtrot-2"
+close=$(sed -n 's/.*close it yourself: `\(.*\)`\.$/\1/p' <<<"$out")
+[[ -n $close ]] || die "the brief names no close command: $out"
+close=${close/<what was done and how it was verified>/Added foxtrot.txt and checked that the file exists in the worktree.}
+close=${close/<full sha>/$foxtrot_sha}
+close=${close/<command>/test -f foxtrot.txt}
 stopping=$(cli crunch stop)
 has "$stopping" "is stopping"
-verb "finish smoke#$foxtrot --commit $foxtrot_sha --test 'test -f foxtrot.txt'"
-# The stopped run has nothing being worked: the drive or the lead's `next`, whichever comes first, ends it.
+# The subagent closes its Issue: the stopped run stays until its lead accepts the close.
+lead "cd '$foxtrot_tree' && $close"
+verb next
+has "$out" "smoke#$foxtrot is closed. Read the report"
+lacks "$out" "end: the run is over."
+verb "finish smoke#$foxtrot"
+has "$out" "smoke#$foxtrot is accepted as closed."
+# The stopped run has nothing left to accept: the drive or the lead's `next`, whichever comes first, ends it.
 ended() { show "$run" | jq -e '.issue.status == "closed"' >/dev/null && no_run; }
 wait_for ended || die "the stopped run did not end: $(cli crunch status)"
 closed_with "$foxtrot" "$foxtrot_sha"

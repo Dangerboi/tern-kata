@@ -33,10 +33,19 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 	}
 	p.listLeft(&plan)
 	p.prepare(&plan)
+	p.check(&plan)
 	startable := p.start(&plan)
 	p.ask(&plan, startable)
-	plan.Done = len(plan.Working) == 0 && len(plan.Prepare) == 0 && len(plan.Start) == 0 && len(plan.Ask) == 0 && len(plan.Close) == 0
+	for _, t := range run.Unaccepted() {
+		plan.Unaccepted = append(plan.Unaccepted, t.Ref)
+	}
+	plan.Done = plan.NoWork() && len(plan.Unaccepted) == 0
 	return plan
+}
+
+// NoWork says that nothing is being worked and nothing is left to prepare, ask, start or close.
+func (p CrunchPlan) NoWork() bool {
+	return len(p.Working) == 0 && len(p.Prepare) == 0 && len(p.Check) == 0 && len(p.Start) == 0 && len(p.Ask) == 0 && len(p.Close) == 0
 }
 
 // Key changes only when what the lead can do changes, so that it is nudged once per change.
@@ -51,9 +60,11 @@ func (p CrunchPlan) Key() string {
 		b.WriteByte(';')
 	}
 	list("prepare", p.Prepare)
+	list("check", p.Check)
 	list("start", p.Start)
 	b.WriteString("ask " + strings.Join(p.Ask, " ") + ";")
 	list("close", p.Close)
+	b.WriteString("accept " + strings.Join(p.Unaccepted, " ") + ";")
 	b.WriteString("done " + strconv.FormatBool(p.Done))
 	return b.String()
 }
@@ -88,6 +99,8 @@ type crunchPlanner struct {
 	priority []int
 	order    []int
 	stuck    map[int]string
+	// children are the open Issues of the list under each parent of it.
+	children map[int][]int
 	// held maps an Issue to the first open question that keeps it from starting.
 	held  map[int]*CrunchQuestion
 	holds map[string][]int
@@ -106,6 +119,7 @@ func newCrunchPlanner(run *CrunchRun, issues []CrunchCandidate) *crunchPlanner {
 		stuck:    map[int]string{},
 		held:     map[int]*CrunchQuestion{},
 		holds:    map[string][]int{},
+		children: map[int][]int{},
 	}
 	for i := range run.Issues {
 		p.entries[run.Issues[i].UID] = &run.Issues[i]
@@ -115,6 +129,11 @@ func newCrunchPlanner(run *CrunchRun, issues []CrunchCandidate) *crunchPlanner {
 		p.priority[i] = crunchNoPriority
 		if c.Priority != nil {
 			p.priority[i] = *c.Priority
+		}
+	}
+	for i, c := range issues {
+		if parent, ok := p.index[c.ParentUID]; ok {
+			p.children[parent] = append(p.children[parent], i)
 		}
 	}
 	for i := range issues {
@@ -150,11 +169,14 @@ func (p *crunchPlanner) stand(i int) (crunchStanding, string) {
 		return crunchExcluded, "owned by " + c.Owner
 	case c.Finished && c.Merged && !c.ChangesAsked:
 		return crunchMerged, ""
+	case c.Unreadable != "":
+		return crunchExcluded, c.Unreadable
 	case c.PRURL != "":
 		return crunchExcluded, "has an open pull request"
 	case c.Finished && !c.ChangesAsked:
 		return crunchExcluded, crunchUnmergedWhy
-	case !c.Ready && len(c.BlockedBy) == 0:
+	// Kata's "not ready" without an open blocker is its own schedule.
+	case !c.Ready && !slices.ContainsFunc(c.BlockedBy, func(uid string) bool { return !slices.Contains(c.ClosedBlockers, uid) }):
 		return crunchScheduled, "scheduled for later or for someday"
 	}
 	return crunchWorkable, ""
@@ -301,7 +323,7 @@ func (p *crunchPlanner) findStuck(u int) string {
 			// Closed with a commit: the run finished it, and the run never merges.
 			case entry != nil && entry.Stage == CrunchClosed && entry.Commit != "":
 				return "waits for " + entry.Ref + " to be merged"
-			case unknown == "":
+			case unknown == "" && !slices.Contains(c.ClosedBlockers, uid):
 				unknown = uid
 			}
 			continue
@@ -343,6 +365,36 @@ func endedBlockerWhy(entry *CrunchIssue) string {
 		return "waits for " + entry.Ref + ", taken by another session"
 	}
 	return "waits for " + entry.Ref
+}
+
+// childWhy says why a parent is not prepared or started yet: it is worked only after all its children are closed, whether the
+// run works them or not, and after the finished ones are merged.
+func (p *crunchPlanner) childWhy(u int) string {
+	if refs := p.issues[u].UnmergedChildren; len(refs) > 0 {
+		return "waits for " + refs[0] + " to be merged"
+	}
+	if len(p.children[u]) == 0 {
+		return ""
+	}
+	// One the run is working through names the wait best.
+	i := slices.IndexFunc(p.children[u], func(b int) bool { return p.inScope[b] })
+	b := p.children[u][max(i, 0)]
+	c := &p.issues[b]
+	wait := "waits for its child " + c.Ref
+	switch {
+	case (c.Finished || c.PRURL != "") && (!c.Merged || c.Unpulled):
+		return "waits for " + c.Ref + " to be merged"
+	case p.inScope[b]:
+	case p.standing[b] == crunchEnded:
+		return endedBlockerWhy(p.entries[c.UID])
+	case p.standing[b] == crunchExcluded || p.standing[b] == crunchScheduled:
+		return wait + ": " + p.why[b]
+	case p.standing[b] == crunchWorkable && !p.run.Flags.Takes(c.Priority):
+		return wait + ", below the priority floor"
+	case p.standing[b] == crunchWorkable:
+		return wait + ", which this run does not take"
+	}
+	return wait
 }
 
 // holdQuestions finds what each question without an answer keeps back: its own Issue, what that blocks through chains, and the
@@ -431,18 +483,18 @@ func (p *crunchPlanner) prepare(plan *CrunchPlan) {
 	if limit := p.run.Flags.Limit; limit > 0 {
 		room = limit - p.run.Started
 		for _, u := range p.order {
-			// One that was started before is in Started already.
-			if t := p.entries[p.issues[u].UID]; t != nil && t.Stage == CrunchPrepared && t.StartedAt == nil {
+			// One that was started before is in Started already. A parent that waits for its children leaves them its place.
+			if t := p.entries[p.issues[u].UID]; t != nil && t.Stage == CrunchPrepared && !t.Refuted && t.StartedAt == nil && p.childWhy(u) == "" {
 				room--
 			}
 		}
 		room = max(room, 0)
 	}
 	for _, u := range p.order {
-		if p.entries[p.issues[u].UID] != nil {
+		if t := p.entries[p.issues[u].UID]; t != nil && !t.Refuted {
 			continue
 		}
-		if why := p.stuckWhy(u); why != "" {
+		if why := cmp.Or(p.stuckWhy(u), p.childWhy(u)); why != "" {
 			p.wait(plan, u, why)
 			continue
 		}
@@ -497,7 +549,7 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 	for _, t := range p.run.Issues {
 		working := t.Stage == CrunchWorking || t.Stage == CrunchClaiming
 		unmerged := t.Stage == CrunchHanded && t.Finished || t.Stage == CrunchClosed && t.Commit != ""
-		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged {
+		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged && !p.issues[i].Unpulled {
 			unmerged = false
 		}
 		if working || unmerged {
@@ -507,22 +559,48 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 	return busy
 }
 
+// asideFiles are those of the Issues set aside with work done on them.
+func (p *crunchPlanner) asideFiles() []crunchFile {
+	var files []crunchFile
+	for _, t := range p.run.Issues {
+		if t.Stage == CrunchAside {
+			files = append(files, crunchFiles(t.Files, t.Ref)...)
+		}
+	}
+	return files
+}
+
+// check lists the prepared Issues whose design another agent still has to confirm.
+func (p *crunchPlanner) check(plan *CrunchPlan) {
+	for _, u := range p.order {
+		t := p.entries[p.issues[u].UID]
+		if t != nil && t.Stage == CrunchPrepared && t.DesignCheck != "" && p.stuckWhy(u) == "" && p.childWhy(u) == "" {
+			plan.Check = append(plan.Check, p.issues[u])
+		}
+	}
+}
+
 // start fills Start and reports whether any Issue could start if `--parallel` allowed it.
 func (p *crunchPlanner) start(plan *CrunchPlan) (startable bool) {
 	// Before the first start every design has to be there, so that the person is asked about all of them at once. What turns up
 	// later holds nothing back.
-	preparing := p.run.Started == 0 && len(plan.Prepare) > 0
+	preparing := p.run.Started == 0 && len(plan.Prepare)+len(plan.Check) > 0
 	limit, parallel := p.run.Flags.Limit, p.run.Flags.Parallel
 	left, free := limit-p.run.Started, parallel-len(plan.Working)
 	busy := p.busyFiles()
+	aside := p.asideFiles()
 	for _, u := range p.order {
 		c := &p.issues[u]
 		t := p.entries[c.UID]
-		if t == nil || t.Stage != CrunchPrepared && t.Stage != CrunchAside {
+		if t == nil || t.Refuted || t.Stage != CrunchPrepared && t.Stage != CrunchAside {
 			continue
 		}
-		if why := p.stuckWhy(u); why != "" {
+		if why := cmp.Or(p.stuckWhy(u), p.childWhy(u)); why != "" {
 			p.wait(plan, u, why)
+			continue
+		}
+		// Listed under Check.
+		if t.Stage == CrunchPrepared && t.DesignCheck != "" {
 			continue
 		}
 		if p.held[u] != nil {
@@ -538,7 +616,12 @@ func (p *crunchPlanner) start(plan *CrunchPlan) (startable bool) {
 			continue
 		}
 		files := crunchFiles(t.Files, t.Ref)
-		if why := crunchOverlap(files, busy); why != "" {
+		why := crunchOverlap(files, busy)
+		// Work set aside holds its files too, against new work only: two set aside would else wait for each other.
+		if why == "" && t.Stage == CrunchPrepared {
+			why = crunchOverlap(files, aside)
+		}
+		if why != "" {
 			p.wait(plan, u, why)
 			continue
 		}
@@ -574,7 +657,19 @@ func (p *crunchPlanner) openBlocker(u int) string {
 // while that work runs; a question that came up in the work, after an earlier round, or that was asked once waits until there is
 // nothing else to do.
 func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
-	if len(plan.Prepare) > 0 || startable {
+	// What a question without an answer holds up is named in the run's summary.
+	for _, q := range p.run.Questions {
+		if q.State != CrunchUnanswered {
+			continue
+		}
+		for _, u := range p.holds[q.ID] {
+			if plan.Holds == nil {
+				plan.Holds = map[string][]string{}
+			}
+			plan.Holds[q.ID] = append(plan.Holds[q.ID], p.issues[u].Ref)
+		}
+	}
+	if len(plan.Prepare)+len(plan.Check) > 0 || startable {
 		return
 	}
 	firstRound := !slices.ContainsFunc(p.run.Questions, func(q CrunchQuestion) bool { return q.Asked > 0 })
@@ -606,7 +701,9 @@ func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 	slices.SortStableFunc(picked, func(a, b *CrunchQuestion) int {
 		return cmp.Or(cmp.Compare(len(p.holds[b.ID]), len(p.holds[a.ID])), cmp.Compare(place(a), place(b)))
 	})
-	plan.Holds = make(map[string][]string, len(picked))
+	if plan.Holds == nil {
+		plan.Holds = make(map[string][]string, len(picked))
+	}
 	for _, q := range picked {
 		plan.Ask = append(plan.Ask, q.ID)
 		for _, u := range p.holds[q.ID] {

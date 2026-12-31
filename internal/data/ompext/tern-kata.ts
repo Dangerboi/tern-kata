@@ -184,6 +184,8 @@ export const SUBAGENT_EVENT_CHANNEL = "task:subagent:event";
 /** The longest provider error message passed to `crunch-lead`. */
 const MAX_ERROR_CHARS = 2000;
 const CRUNCH_TIMEOUT_MS = 30_000;
+/** How often a report of a provider error is tried: nothing tells of the error again, and a lost one leaves the run going. */
+const REPORT_TRIES = 3;
 
 /**
  * The provider error that ended a run, from an `agent_end`; undefined for any other end. An end with `willContinue` is one
@@ -236,7 +238,13 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
     reported.add(agent);
     const args = ["--status", String(failed.status), "--message", failed.message];
     if (agent !== "") args.push("--agent", agent);
-    void crunchLead("provider-error", args);
+    void report(args);
+  }
+
+  async function report(args: string[]): Promise<void> {
+    for (let tried = 0; tried < REPORT_TRIES; tried++) {
+      if ((await crunchLead("provider-error", args)) !== undefined) return;
+    }
   }
 
   function onSubagent(data: unknown): void {
@@ -271,7 +279,7 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
       deliver(
         pi,
         state
-          ? `The conversation was compacted, so here is where the Crunch you lead stands:\n\n${state}`
+          ? `The conversation was compacted. See which of your subagents still run before you start anything. Here is where the Crunch you lead stands:\n\n${state}`
           : "The conversation was compacted and the Crunch's state could not be read: run `tern-kata crunch-lead state` yourself.",
       );
     },

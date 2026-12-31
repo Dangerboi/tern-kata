@@ -99,12 +99,24 @@ func crunchUntouched(ctx context.Context, dir, branch, start string) (bool, erro
 	if err != nil || !old {
 		return false, err
 	}
+	// Commits made after a switch to another branch, or on a detached HEAD, are work too.
+	head, err := crunchResolve(ctx, dir, "HEAD")
+	if err != nil || head == "" {
+		return false, err
+	}
+	if old, err = crunchReaches(ctx, dir, head, start); err != nil || !old {
+		return false, err
+	}
 	out, err := crunchGit(ctx, dir, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--",
 		".", ":(exclude).kata.toml", ":(exclude).kata.local.toml")
 	return err == nil && out == "", err
 }
 
-// crunchChanges maps each file that git reports as changed in the checkout dir belongs to onto the hash of what it holds now.
+// crunchHeadKey holds the checked-out commit among the changes; git reports no file under .git.
+const crunchHeadKey = ".git/HEAD"
+
+// crunchChanges maps each file that git reports as changed in the checkout dir belongs to onto the hash of what it holds now,
+// and crunchHeadKey onto the checked-out commit.
 func crunchChanges(ctx context.Context, dir string) (map[string]string, error) {
 	top, err := crunchGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -115,7 +127,11 @@ func crunchChanges(ctx context.Context, dir string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := map[string]string{}
+	head, err := crunchResolve(ctx, top, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]string{crunchHeadKey: head}
 	for entry := range strings.SplitSeq(out, "\x00") {
 		// Two letters of status, a space, the path.
 		if len(entry) < 4 {
@@ -155,9 +171,10 @@ func crunchFileHash(path string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// crunchChangedSince lists the files of the checkout dir that differ from before, what crunchChanges read there at the start.
-// Files under one of skip, the run's own worktrees, are not the checkout's.
-func crunchChangedSince(ctx context.Context, dir string, before map[string]string, skip []string) ([]string, error) {
+// crunchChangedSince lists the files of the checkout dir that differ from before, what crunchChanges read there at the start,
+// or that a commit made there since changed. Files under one of skip, the run's own worktrees, are not the checkout's, and
+// the commits of own, each a `start..branch` range of one Issue, are the run's work, merged by the person.
+func crunchChangedSince(ctx context.Context, dir string, before map[string]string, skip, own []string) ([]string, error) {
 	now, err := crunchChanges(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -169,13 +186,43 @@ func crunchChangedSince(ctx context.Context, dir string, before map[string]strin
 	top = strings.TrimSuffix(top, "\n")
 	var changed []string
 	for path, hash := range now {
-		if old, had := before[path]; !had || old != hash {
+		if old, had := before[path]; path != crunchHeadKey && (!had || old != hash) {
 			changed = append(changed, path)
+		}
+	}
+	if old, head := before[crunchHeadKey], now[crunchHeadKey]; old != "" && head != old {
+		merged := map[string]bool{}
+		for _, span := range own {
+			// A branch deleted since has nothing to leave out.
+			shas, err := crunchGit(ctx, top, "rev-list", span, "--")
+			if err != nil {
+				continue
+			}
+			for sha := range strings.FieldsSeq(shas) {
+				merged[sha] = true
+			}
+		}
+		// Each commit is a line "\x01<sha>" and then its files.
+		// What a remote has already is somebody's work that was pulled, as a lead pushes nothing.
+		out, err := crunchGit(ctx, top, "log", "--no-merges", "--no-renames", "--name-only", "--pretty=format:%x01%H", old+".."+head, "--not", "--remotes", "--")
+		if err != nil {
+			return nil, err
+		}
+		for commit := range strings.SplitSeq(out, "\x01") {
+			sha, files, _ := strings.Cut(commit, "\n")
+			if sha == "" || merged[sha] {
+				continue
+			}
+			for path := range strings.SplitSeq(files, "\n") {
+				if path != "" && !slices.Contains(changed, path) {
+					changed = append(changed, path)
+				}
+			}
 		}
 	}
 	// A file that had changes at the start and has none now was committed or put back.
 	for path, old := range before {
-		if _, listed := now[path]; listed {
+		if _, listed := now[path]; listed || path == crunchHeadKey {
 			continue
 		}
 		hash, err := crunchFileHash(filepath.Join(top, filepath.FromSlash(path)))

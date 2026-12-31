@@ -2,12 +2,15 @@ package data
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +31,8 @@ const (
 	needsReviewLabel  = "needs-review"
 	// crunchTeammate marks the comments a run writes, so that they never read as the person's.
 	crunchTeammate = "crunch"
+	// teammateKey is the metadata that names the teammate holding a claim.
+	teammateKey = "teammate"
 )
 
 // EvidenceConfirmedClaim cites a claim comment another agent confirmed, which kata asks of a close under `verify.required`.
@@ -47,7 +52,11 @@ type CrunchMark struct {
 }
 
 // crunchBlocker is a closed blocker that carries a finished mark, with the commit that may not be merged yet.
-type crunchBlocker struct{ Ref, Commit string }
+type crunchBlocker struct {
+	Ref, Commit string
+	// Checkout is where the commit was made, which for a blocker of another Project is another repository.
+	Checkout string
+}
 
 // CrunchClaim is an Issue's latest claim comment that was ruled on or replaces one; Confirmation is nil unless kata counts it as
 // confirmed with no refutation open.
@@ -69,6 +78,15 @@ type CrunchConfirmation struct {
 type CrunchIssueState struct {
 	Status       string
 	ClosedReason string
+	// ClosedBy is the teammate name a close was made under, "" for a close without one, which is a person's.
+	ClosedBy string
+	// ClosedAt is when the close was made, which tells one close from the next.
+	ClosedAt time.Time
+	// Teammate is the name the claim is held under, and Session the omp session kata-plugin says delegated it.
+	Teammate string
+	Session  string
+	// Subagent is the id of the subagent kata-plugin says holds the claim.
+	Subagent     string
 	Evidence     []model.CloseEvidence
 	Owner        string
 	Labels       []string
@@ -135,16 +153,21 @@ func (c *Client) crunchCandidates(ctx context.Context, projectID int64, teams []
 				continue
 			}
 			candidate.Finished = true
-			candidate.ChangesAsked = crunchChangesAsked(shown, mark)
+			if commentsCut(shown) {
+				// Whether the person asked for changes cannot be known, so this Issue is left out and the others go on.
+				candidate.Unreadable = "kata cut its comments off, so a reply asking for changes could be missed"
+			} else {
+				candidate.ChangesAsked = crunchChangesAsked(shown, mark)
+			}
 		}
 		candidates = append(candidates, candidate)
 	}
 	return candidates, open, nil
 }
 
-// crunchClosedBlockers maps each of open to its blockers that are closed as done and carry a finished mark. The Project's own are
-// read in one list, however many there are; another Project's one by one.
-func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open []g.IssueOut) (map[string][]crunchBlocker, error) {
+// crunchClosedBlockers maps each of open to its blockers, and to its children, that are closed as done and carry a finished mark.
+// The Project's own are read in one list, however many there are; another Project's blockers one by one.
+func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open []g.IssueOut) (held, children map[string][]crunchBlocker, err error) {
 	// own are the closed blockers of this Project, others those of another one.
 	own, others := map[string]bool{}, map[string]bool{}
 	for _, issue := range open {
@@ -159,13 +182,18 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 			}
 		}
 	}
+	parents := map[string]bool{}
+	for _, issue := range open {
+		parents[issue.UID] = true
+	}
 	marked := map[string]crunchBlocker{}
+	children = map[string][]crunchBlocker{}
 	keep := func(uid, ref string, reason *string, metadata map[string]any) {
 		if mark := crunchMark(metadata); mark != nil && derefString(reason) == string(model.ReasonDone) {
-			marked[uid] = crunchBlocker{Ref: ref, Commit: mark.Commit}
+			marked[uid] = crunchBlocker{Ref: ref, Commit: mark.Commit, Checkout: mark.Checkout}
 		}
 	}
-	if len(own) > 0 {
+	if len(open) > 0 {
 		closed, limit, compact := g.ListIssuesQueryStatusClosed, int64(remoteAgentsPage), true
 		var cursor *string
 		for {
@@ -173,17 +201,23 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 				PathParams: &g.ListIssuesPath{ProjectID: projectID},
 				Query:      &g.ListIssuesQuery{Status: &closed, Meta: []string{crunchFinishedKey}, Compact: &compact, Limit: &limit, Cursor: cursor}})
 			if err != nil {
-				return nil, daemonError(err)
+				return nil, nil, daemonError(err)
 			}
 			body := page.JSON200
 			for _, issue := range body.Issues {
 				if own[issue.UID] {
 					keep(issue.UID, issue.QualifiedID, issue.ClosedReason, issue.Metadata)
 				}
+				if issue.Parent != nil && parents[issue.Parent.UID] && derefString(issue.ClosedReason) == string(model.ReasonDone) {
+					if mark := crunchMark(issue.Metadata); mark != nil {
+						children[issue.Parent.UID] = append(children[issue.Parent.UID],
+							crunchBlocker{Ref: issue.QualifiedID, Commit: mark.Commit, Checkout: mark.Checkout})
+					}
+				}
 			}
 			if cursor = body.NextCursor; cursor == nil || *cursor == "" {
 				if body.Truncated {
-					return nil, errors.New("kata cut the list of closed Issues off")
+					return nil, nil, errors.New("kata cut the list of closed Issues off")
 				}
 				break
 			}
@@ -195,7 +229,7 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		name := ""
 		for _, issue := range open {
@@ -207,7 +241,7 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 		}
 		keep(uid, name, shown.Issue.ClosedReason, shown.Issue.Metadata)
 	}
-	held := map[string][]crunchBlocker{}
+	held = map[string][]crunchBlocker{}
 	for _, issue := range open {
 		for _, blocker := range issue.BlockedBy {
 			if found, ok := marked[blocker.UID]; ok {
@@ -215,7 +249,7 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 			}
 		}
 	}
-	return held, nil
+	return held, children, nil
 }
 
 func crunchCandidate(issue g.IssueOut, ready bool, teams []model.Team) model.CrunchCandidate {
@@ -234,6 +268,9 @@ func crunchCandidate(issue g.IssueOut, ready bool, teams []model.Team) model.Cru
 	}
 	for _, blocker := range issue.BlockedBy {
 		candidate.BlockedBy = append(candidate.BlockedBy, blocker.UID)
+		if blocker.Status != "open" {
+			candidate.ClosedBlockers = append(candidate.ClosedBlockers, blocker.UID)
+		}
 	}
 	// A pull request whose state nobody wrote counts as open.
 	if state := issue.Metadata[model.WorkPRStateKey]; state != "merged" && state != "closed" {
@@ -270,7 +307,7 @@ func commentTeammate(comment g.CommentOut) string {
 	return derefString(comment.AttributedTeammate)
 }
 
-// crunchShow reads an Issue by uid with its comments. A thread kata cut off is an error.
+// crunchShow reads an Issue by uid with its comments. A reader of those asks commentsCut first.
 func (c *Client) crunchShow(ctx context.Context, uid string) (*g.ShowIssueResponseBody, error) {
 	r, err := c.ShowIssueByUIDWithResponse(ctx, &g.ShowIssueByUIDRequestOptions{PathParams: &g.ShowIssueByUIDPath{UID: uid}})
 	if err != nil {
@@ -279,33 +316,55 @@ func (c *Client) crunchShow(ctx context.Context, uid string) (*g.ShowIssueRespon
 		}
 		return nil, daemonError(err)
 	}
-	if r.JSON200.CommentsTruncated != nil && *r.JSON200.CommentsTruncated {
-		return nil, fmt.Errorf("kata cut off the comments of %s", r.JSON200.Issue.ShortID)
-	}
 	return r.JSON200, nil
 }
 
-// CreateCrunchIssue makes the run's own Issue. Its idempotency key counts the runs that have ended, so a start repeated after a
-// timeout gets the same Issue back and the next run gets a new one.
-func (c *Client) CreateCrunchIssue(ctx context.Context, projectID int64, actor string, flags model.CrunchFlags) (uid, ref string, err error) {
-	closed, limit, total := g.ListIssuesQueryStatusClosed, int64(1), true
-	ended, err := c.ListIssuesWithResponse(ctx, &g.ListIssuesRequestOptions{
-		PathParams: &g.ListIssuesPath{ProjectID: projectID},
-		Query:      &g.ListIssuesQuery{Status: &closed, Label: []string{crunchRunLabel}, Limit: &limit, IncludeTotal: &total}})
-	if err != nil {
-		return "", "", daemonError(err)
+// commentsCut reports that kata left comments out. It offers no way to page through them.
+func commentsCut(shown *g.ShowIssueResponseBody) bool {
+	return shown.CommentsTruncated != nil && *shown.CommentsTruncated
+}
+
+// crunchCreateUnsure is a create that may have been stored: its start is repeated with the same key.
+type crunchCreateUnsure struct{ error }
+
+func (e crunchCreateUnsure) Unwrap() error { return e.error }
+
+// createCrunchRunIssue makes the run's own Issue for one start. The start's key is kept in stateDir until kata has answered, so
+// that a start repeated after a timeout gets the Issue the first one made.
+func (c *Client) createCrunchRunIssue(ctx context.Context, stateDir string, projectID int64, actor string, flags model.CrunchFlags) (uid, ref string, err error) {
+	path := filepath.Join(stateDir, fmt.Sprintf("crunch-start-%d.key", projectID))
+	// kata refuses a key that comes back with another request, so the file says which request its key is for.
+	request := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%s", actor, model.CrunchFlagsText(flags))))
+	held, readErr := os.ReadFile(path)
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		return "", "", readErr
 	}
-	if ended.JSON200.Total == nil {
-		return "", "", errors.New("kata did not count the ended Crunch runs")
+	key, found := strings.CutPrefix(string(held), request+" ")
+	if !found {
+		key = "tern-kata-crunch-" + rand.Text()
+		if err := os.MkdirAll(stateDir, 0o700); err != nil {
+			return "", "", err
+		}
+		if err := os.WriteFile(path, []byte(request+" "+key), 0o600); err != nil {
+			return "", "", err
+		}
 	}
+	uid, ref, err = c.CreateCrunchIssue(ctx, projectID, actor, key, flags)
+	if _, unsure := errors.AsType[crunchCreateUnsure](err); !unsure {
+		// A key that could not be removed only hands a later start this Issue again, which refuses it once it is closed.
+		_ = os.Remove(path)
+	}
+	return uid, ref, err
+}
+
+// CreateCrunchIssue makes the run's own Issue. key is new for each start and the same when that start is repeated.
+func (c *Client) CreateCrunchIssue(ctx context.Context, projectID int64, actor, key string, flags model.CrunchFlags) (uid, ref string, err error) {
 	names, err := c.projectNames(ctx)
 	if err != nil {
-		return "", "", err
+		// Nothing was sent, but an earlier try of this start may have made the Issue.
+		return "", "", crunchCreateUnsure{err}
 	}
-	// Two machines of one actor are two runs; a failed hostname only costs them that difference.
-	host, _ := os.Hostname()
 	text := model.CrunchFlagsText(flags)
-	key := fmt.Sprintf("tern-kata-crunch-%x", sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s\x00%s\x00%d", projectID, actor, host, text, *ended.JSON200.Total)))
 	// kata refuses a title like an older one, which every run's is.
 	force := true
 	body := g.CreateIssueBody{Title: "Crunch run", Body: &text, Actor: &actor, Labels: []string{crunchRunLabel}, ForceNew: &force,
@@ -313,10 +372,17 @@ func (c *Client) CreateCrunchIssue(ctx context.Context, projectID int64, actor s
 	r, err := c.CreateIssueWithResponse(ctx, &g.CreateIssueRequestOptions{
 		PathParams: &g.CreateIssuePath{ProjectID: strconv.FormatInt(projectID, 10)}, Body: &body,
 		Header: &g.CreateIssueHeaders{IdempotencyKey: &key}})
+	if ambiguousWrite(err) {
+		return "", "", crunchCreateUnsure{daemonError(err)}
+	}
 	if err != nil {
 		return "", "", daemonError(err)
 	}
-	return r.JSON200.Issue.UID, names[projectID] + "#" + r.JSON200.Issue.ShortID, nil
+	ref = names[projectID] + "#" + r.JSON200.Issue.ShortID
+	if r.JSON200.Issue.Status != "open" {
+		return "", "", fmt.Errorf("%s, made by an earlier try of this start, is closed; start again", ref)
+	}
+	return r.JSON200.Issue.UID, ref, nil
 }
 
 // ClaimCrunchIssue claims uid without an expiry, only if nobody owns it. claimed is false when it has an owner, actor included.
@@ -342,7 +408,33 @@ func (c *Client) ClaimCrunchIssue(ctx context.Context, uid, actor string) (claim
 	return r.JSON200.Changed, derefString(r.JSON200.Issue.Owner), nil
 }
 
-// ReleaseCrunchIssue gives up actor's claim on uid. Another owner's claim stays.
+// SetCrunchTeammate says which teammate of actor holds uid's claim: kata-plugin passes a claim on to a subagent only from the
+// teammate that holds it.
+func (c *Client) SetCrunchTeammate(ctx context.Context, uid, actor, teammate string) error {
+	if teammate == "" {
+		return nil
+	}
+	return c.patchCrunch(ctx, uid, actor, map[string]any{teammateKey: teammate})
+}
+
+// sessionKey is where kata-plugin names the session of the lead that delegated a claim, subagentKey the subagent it delegated to.
+const (
+	sessionKey  = "omp.session_id"
+	subagentKey = "omp.subagent_id"
+)
+
+// freeOfDelegate is the metadata patch that takes kata-plugin's marks of a subagent off an Issue. The plugin hands an Issue that
+// keeps them to no other subagent, and one that went with its lead takes none of them off.
+func freeOfDelegate() map[string]any {
+	return map[string]any{subagentKey: nil, "omp.delegate_session_id": nil, sessionKey: nil}
+}
+
+// ClearCrunchDelegate takes the marks of a subagent that is gone off uid.
+func (c *Client) ClearCrunchDelegate(ctx context.Context, uid, actor string) error {
+	return c.patchCrunch(ctx, uid, actor, freeOfDelegate())
+}
+
+// ReleaseCrunchIssue gives up actor's claim on uid, with the teammate that held it. Another owner's claim stays.
 func (c *Client) ReleaseCrunchIssue(ctx context.Context, uid, actor string) error {
 	shown, err := c.crunchShow(ctx, uid)
 	if err != nil {
@@ -355,16 +447,21 @@ func (c *Client) ReleaseCrunchIssue(ctx context.Context, uid, actor string) erro
 	_, err = c.UnassignIssueWithResponse(ctx, &g.UnassignIssueRequestOptions{
 		PathParams: &g.UnassignIssuePath{ProjectID: shown.Issue.ProjectID, Ref: uid},
 		Body:       &g.UnassignIssueBody{Actor: &actor}, Header: &g.UnassignIssueHeaders{IfMatch: &tag}})
-	return daemonError(err)
+	if err != nil {
+		return daemonError(err)
+	}
+	// Left behind, it would keep the next session from taking the Issue.
+	patch := freeOfDelegate()
+	patch[teammateKey] = nil
+	return c.patchCrunch(ctx, uid, actor, patch)
 }
 
-// ReopenCrunchIssue reopens uid.
-func (c *Client) ReopenCrunchIssue(ctx context.Context, uid, actor string) error {
-	shown, err := c.crunchShow(ctx, uid)
-	if err != nil {
-		return err
-	}
-	_, err = c.reopenRaw(ctx, model.ReopenIssueCmd{UID: uid, ProjectID: shown.Issue.ProjectID, Actor: actor})
+// ReopenCrunchIssue reopens shown, the Issue as the caller read it: a change since then refuses the reopen.
+func (c *Client) ReopenCrunchIssue(ctx context.Context, shown *g.ShowIssueResponseBody, actor string) error {
+	tag := etag(shown.Issue.Revision)
+	_, err := c.ReopenIssueWithResponse(ctx, &g.ReopenIssueRequestOptions{
+		PathParams: &g.ReopenIssuePath{ProjectID: shown.Issue.ProjectID, Ref: shown.Issue.UID},
+		Body:       &g.ReopenIssueBody{Actor: &actor}, Header: &g.ReopenIssueHeaders{IfMatch: &tag}})
 	return daemonError(err)
 }
 
@@ -404,6 +501,19 @@ func (c *Client) MarkCrunchFinished(ctx context.Context, uid, actor string, mark
 // ClearCrunchFinished removes the finished mark, for an Issue that is taken again.
 func (c *Client) ClearCrunchFinished(ctx context.Context, uid, actor string) error {
 	return c.patchCrunch(ctx, uid, actor, map[string]any{crunchFinishedKey: nil})
+}
+
+// ClearCrunchSignals removes what an earlier hand-over left on an Issue that is worked again: the finished mark, needs-review and
+// the attention signal.
+func (c *Client) ClearCrunchSignals(ctx context.Context, uid, actor string) error {
+	shown, err := c.crunchShow(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if _, _, err := c.updateLabels(ctx, shown.Issue.ProjectID, uid, actor, nil, []string{needsReviewLabel}); err != nil {
+		return daemonError(err)
+	}
+	return c.patchCrunch(ctx, uid, actor, map[string]any{crunchFinishedKey: nil, model.WorkAttentionKey: nil, model.WorkAttentionMsgKey: nil})
 }
 
 // CloseCrunchIssue closes uid as done with evidence. An Issue already closed as done is left as it is.
@@ -453,8 +563,8 @@ func (c *Client) HandOverCrunchIssue(ctx context.Context, uid, actor, message st
 	return c.ReleaseCrunchIssue(ctx, uid, actor)
 }
 
-// CommentCrunch writes body as a comment on uid and returns the comment's uid.
-func (c *Client) CommentCrunch(ctx context.Context, uid, actor, body string) (commentUID string, err error) {
+// CommentCrunch writes body as a comment of the run whose Issue is run on uid and returns the comment's uid.
+func (c *Client) CommentCrunch(ctx context.Context, run, uid, actor, body string) (commentUID string, err error) {
 	shown, err := c.crunchShow(ctx, uid)
 	if err != nil {
 		return "", err
@@ -462,9 +572,13 @@ func (c *Client) CommentCrunch(ctx context.Context, uid, actor, body string) (co
 	// The name goes in the body, as `kata comment` sends it: a teammate tagged on the request only is display attribution, which
 	// kata does not count when it weighs who confirmed a claim.
 	name := crunchTeammate
+	// A repeat of a command whose answer was lost gets the comment it made, not a second one. Another run that writes the
+	// same words writes its own.
+	key := fmt.Sprintf("tern-kata-crunch-comment-%x", sha256.Sum256([]byte(run+"\x00"+uid+"\x00"+body)))
 	r, err := c.CreateCommentWithResponse(ctx, &g.CreateCommentRequestOptions{
 		PathParams: &g.CreateCommentPath{ProjectID: strconv.FormatInt(shown.Issue.ProjectID, 10), Ref: uid},
-		Body:       &g.CreateCommentBody{Actor: &actor, Body: body, Teammate: &name}})
+		Body:       &g.CreateCommentBody{Actor: &actor, Body: body, Teammate: &name},
+		Header:     &g.CreateCommentHeaders{IdempotencyKey: &key}})
 	if err != nil {
 		return "", daemonError(err)
 	}
@@ -482,10 +596,17 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 		Status: issue.Status, ClosedReason: derefString(issue.ClosedReason), Owner: derefString(issue.Owner),
 		Mark: crunchMark(issue.Metadata), Claim: crunchClaim(shown),
 	}
+	state.claimMarks(issue.Metadata)
+	state.ClosedAt = derefTime(issue.ClosedAt)
 	state.Attention, _ = issue.Metadata[model.WorkAttentionKey].(string)
 	state.AttentionMsg, _ = issue.Metadata[model.WorkAttentionMsgKey].(string)
 	if required, ok := issue.Metadata[verifyRequiredKey].(bool); ok {
 		state.VerifyRequired = &required
+	}
+	if issue.Status != "open" {
+		if state.ClosedBy, err = c.crunchCloser(ctx, uid); err != nil {
+			return CrunchIssueState{}, err
+		}
 	}
 	for _, label := range shown.Labels {
 		state.Labels = append(state.Labels, label.Label)
@@ -494,6 +615,50 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 		state.Evidence = append(state.Evidence, crunchEvidence(e))
 	}
 	return state, nil
+}
+
+// claimMarks reads who holds the claim from an Issue's metadata.
+func (s *CrunchIssueState) claimMarks(metadata map[string]any) {
+	s.Teammate, _ = metadata[teammateKey].(string)
+	s.Session, _ = metadata[sessionKey].(string)
+	s.Subagent, _ = metadata[subagentKey].(string)
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}
+
+// crunchCloser is the teammate name of the request that closed uid, "" when it named none. kata keeps it on the close event.
+func (c *Client) crunchCloser(ctx context.Context, uid string) (string, error) {
+	view, history := model.DetailDaemonView(), true
+	response, err := c.ReadUISnapshotWithResponse(ctx, &g.ReadUISnapshotRequestOptions{
+		Query: &g.ReadUISnapshotQuery{View: &view, SelectedIssueUID: &uid, IncludeHistory: &history},
+	}, plainOverSocket)
+	if err != nil {
+		return "", daemonError(err)
+	}
+	selected := response.JSON200.Selected
+	if selected == nil {
+		return "", fmt.Errorf("kata returned no history for the closed Issue %s", uid)
+	}
+	if event := selected.EffectiveCloseEvent; event != nil {
+		var payload struct {
+			Teammate string `json:"attributed_teammate"`
+		}
+		if err := json.Unmarshal([]byte(event.Payload), &payload); err != nil {
+			return "", err
+		}
+		return payload.Teammate, nil
+	}
+	for _, e := range slices.Backward(selected.History) {
+		if e.Type == "issue.closed" {
+			return derefString(e.AttributedTeammate), nil
+		}
+	}
+	return "", nil
 }
 
 func crunchEvidence(e g.RetainedEvidence) model.CloseEvidence {
@@ -510,10 +675,16 @@ func crunchEvidence(e g.RetainedEvidence) model.CloseEvidence {
 		Value: value(e.Sha, e.URL, e.Command, e.Comment, e.IssueRef, e.Rationale, e.Account, e.AttachmentID)}
 }
 
-// crunchClaim finds the latest claim: a comment someone confirmed or refuted, or one that supersedes another. kata has no mark
-// of its own for a claim nobody has answered. Comments come oldest first.
+// crunchDesignHead starts the comment that holds a design. A second agent's answer to it rules on the design, not on work.
+const crunchDesignHead = "Crunch design\n\n"
+
+// crunchClaim finds the latest claim: a comment someone confirmed or refuted, or one that supersedes another, a design apart.
+// kata has no mark of its own for a claim nobody has answered. Comments come oldest first.
 func crunchClaim(shown *g.ShowIssueResponseBody) *CrunchClaim {
 	claims := map[string]bool{}
+	if commentsCut(shown) {
+		return nil
+	}
 	for _, comment := range shown.Comments {
 		switch derefString(comment.ReplyKind) {
 		case "confirm", "refute":
@@ -526,7 +697,7 @@ func crunchClaim(shown *g.ShowIssueResponseBody) *CrunchClaim {
 	for i := range shown.Comments {
 		comment := &shown.Comments[i]
 		kind := derefString(comment.ReplyKind)
-		if claims[comment.UID] && kind != "confirm" && kind != "refute" {
+		if claims[comment.UID] && kind != "confirm" && kind != "refute" && !strings.HasPrefix(comment.Body, crunchDesignHead) {
 			latest = comment
 		}
 	}
