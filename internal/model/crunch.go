@@ -50,6 +50,11 @@ type CrunchFlags struct {
 	Limit    int    `json:"limit,omitempty"`
 	Parallel int    `json:"parallel,omitempty"`
 	Verify   bool   `json:"verify,omitempty"`
+	// PR has the run push finished work and open a pull request for it; Merge, which includes PR, has it merge them.
+	PR    bool `json:"pr,omitempty"`
+	Merge bool `json:"merge,omitempty"`
+	// FullAgents works each Issue with an agent in a terminal of its own instead of a subagent of the lead.
+	FullAgents bool `json:"full_agents,omitempty"`
 }
 
 // Takes reports whether an Issue of this priority (nil: none) is at or above the floor.
@@ -77,7 +82,13 @@ const (
 	// CrunchAside: a question came up in the work; its commits wait on its branch for the answer.
 	CrunchAside CrunchStage = "aside"
 
+	// CrunchMerging: its pull request is open and the run will merge it; the claim is kept.
+	CrunchMerging CrunchStage = "merging"
+
 	// The stages below end the Issue for this run.
+
+	// CrunchParked: it waits on a pull request the person merges.
+	CrunchParked CrunchStage = "parked"
 
 	CrunchClosed CrunchStage = "closed"
 	// CrunchHanded: handed to the person with a reason; Finished tells finished work that waits for a merge from the rest.
@@ -90,12 +101,12 @@ const (
 
 // Ended reports whether the run is through with the Issue.
 func (s CrunchStage) Ended() bool {
-	return s == CrunchClosed || s == CrunchHanded || s == CrunchSkipped || s == CrunchPassed
+	return s == CrunchClosed || s == CrunchHanded || s == CrunchSkipped || s == CrunchPassed || s == CrunchParked
 }
 
 // Held reports whether the run holds the Issue's claim in Kata.
 func (s CrunchStage) Held() bool {
-	return s == CrunchClaiming || s == CrunchWorking || s == CrunchAside
+	return s == CrunchClaiming || s == CrunchWorking || s == CrunchAside || s == CrunchMerging
 }
 
 // CrunchCloser says who closes an Issue as done: its own agent, or the run once a confirmation, a PR or a merge is there.
@@ -129,15 +140,19 @@ type CrunchIssue struct {
 	// LeadBlock is the block of the lead that started the Issue's subagent; a lead in another block inherited the work.
 	LeadBlock string `json:"lead_block,omitempty"`
 	// LeadTold says that the lead knows how the Issue ended.
-	LeadTold     bool       `json:"lead_told,omitempty"`
-	Commit       string     `json:"commit,omitempty"`
-	Finished     bool       `json:"finished,omitempty"`
-	Tried        bool       `json:"tried,omitempty"`
-	Reason       string     `json:"reason,omitempty"`
-	Confirmer    string     `json:"confirmer,omitempty"`
-	VerifyBefore *bool      `json:"verify_before,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	LeadTold     bool            `json:"lead_told,omitempty"`
+	Commit       string          `json:"commit,omitempty"`
+	Finished     bool            `json:"finished,omitempty"`
+	Tried        bool            `json:"tried,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Confirmer    string          `json:"confirmer,omitempty"`
+	VerifyBefore *bool           `json:"verify_before,omitempty"`
+	PR           *CrunchPR       `json:"pr,omitempty"`
+	Progress     *CrunchProgress `json:"progress,omitempty"`
+	// Block is the terminal of its own agent in a run with full agents.
+	Block     string     `json:"block,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -179,6 +194,31 @@ type CrunchQuestion struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
+// CrunchPR is the pull request of an Issue the run opened. Head is the commit the run pushed last. Behind and Failing say what keeps it
+// from its merge and is the lead's to mend; FixRounds counts the rounds after a failing check. Note is why the person has to merge it.
+type CrunchPR struct {
+	URL       string     `json:"url"`
+	Number    int        `json:"number"`
+	Repo      string     `json:"repo"`
+	Head      string     `json:"head"`
+	Behind    bool       `json:"behind,omitempty"`
+	Failing   []string   `json:"failing,omitempty"`
+	FixRounds int        `json:"fix_rounds,omitempty"`
+	Note      string     `json:"note,omitempty"`
+	LookedAt  *time.Time `json:"looked_at,omitempty"`
+}
+
+// CrunchProgress is what the drive last saw of the work on an Issue. Mark changes with every sign of work; Still counts the looks in a
+// row that found the same one. Running is a tool call that has been going on since then. Recovered says that the one recovery was used.
+type CrunchProgress struct {
+	Mark      string     `json:"mark,omitempty"`
+	Still     int        `json:"still,omitempty"`
+	LookedAt  *time.Time `json:"looked_at,omitempty"`
+	ActiveAt  *time.Time `json:"active_at,omitempty"`
+	Running   *time.Time `json:"running,omitempty"`
+	Recovered bool       `json:"recovered,omitempty"`
+}
+
 // CrunchRun is one record of crunch.json.
 type CrunchRun struct {
 	IssueUID  string      `json:"issue_uid"`
@@ -214,6 +254,11 @@ type CrunchRun struct {
 	Asking *CrunchForm `json:"asking,omitempty"`
 	// EndingAt is set by the one caller that is ending the run; one that crashed leaves it to another once it is old.
 	EndingAt *time.Time `json:"ending_at,omitempty"`
+
+	// MayMerge is GitHub's answer at the start, for the repository MergeRepo the pull requests go to; MergeNote says why not.
+	MayMerge  bool   `json:"may_merge,omitempty"`
+	MergeRepo string `json:"merge_repo,omitempty"`
+	MergeNote string `json:"merge_note,omitempty"`
 
 	StartedAt time.Time `json:"started_at"`
 	// DaemonUID and DaemonName are the daemon the run was started on, as on a Team.
@@ -328,6 +373,9 @@ type CrunchPlan struct {
 	LeftOut []CrunchLeft      `json:"left_out,omitempty"`
 	// BelowFloor counts the Issues only the priority floor leaves out.
 	BelowFloor int `json:"below_floor,omitempty"`
+	// Mend are Issues whose pull request is behind its base or has a failing check, Stuck those whose agent shows no progress.
+	Mend  []CrunchLeft `json:"mend,omitempty"`
+	Stuck []CrunchLeft `json:"stuck,omitempty"`
 	// Done says that nothing is being worked and nothing is left to prepare, ask, start or close.
 	Done bool `json:"done,omitempty"`
 }

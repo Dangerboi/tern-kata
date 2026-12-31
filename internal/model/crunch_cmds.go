@@ -110,6 +110,9 @@ const (
 	CrunchLeadFail          CrunchLeadVerb = "fail"
 	CrunchLeadHandOver      CrunchLeadVerb = "hand-over"
 	CrunchLeadProviderError CrunchLeadVerb = "provider-error"
+	CrunchLeadPR            CrunchLeadVerb = "pr"
+	CrunchLeadRecover       CrunchLeadVerb = "recover"
+	CrunchLeadActivity      CrunchLeadVerb = "activity"
 )
 
 // CrunchLeadCall asks the gateway to do what the lead of the run RunUID asked. Only the fields its verb takes are set.
@@ -132,6 +135,10 @@ type CrunchLeadCall struct {
 	Reason      string
 	Status      int
 	Agent       string
+	Title       string
+	Brief       string
+	// Running says that a tool call of the agent has been going on for a while.
+	Running bool
 }
 
 func (CrunchLeadCall) cmd() {}
