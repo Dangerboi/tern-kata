@@ -1018,7 +1018,7 @@ func (c *crunchCall) closeMerged(issues []model.CrunchCandidate) ([]string, erro
 
 // askStep prints the questions of one form and records which they are, for `asked`.
 func (c *crunchCall) askStep(plan model.CrunchPlan, number func(string, ...any), b *strings.Builder) error {
-	number("Ask the person "+crunchWordsFor(c.run).step, crunchLeadCmd)
+	number("Ask the person %s", fmt.Sprintf(crunchWordsFor(c.run).step, crunchLeadCmd))
 	for _, id := range plan.Ask {
 		q := c.run.Question(id)
 		if q == nil {

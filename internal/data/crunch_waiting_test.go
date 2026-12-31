@@ -124,6 +124,27 @@ func TestACrunchQuestionToolLeadRunsAskedAfterTheFormCloses(t *testing.T) {
 	}
 }
 
+// The step as the lead reads it names the command to answer with, for every program.
+func TestTheCrunchQuestionStepNamesItsCommands(t *testing.T) {
+	for p := range crunchWordsOf {
+		h := newDriveHost(t)
+		uid := h.issue("Urgent", 1)
+		h.begin()
+		h.edit(func(r *model.CrunchRun) error {
+			r.LeadProgram = p
+			if err := r.Prepare(uid, "demo#a", "Urgent", nil, nil); err != nil {
+				return err
+			}
+			_, err := r.AddQuestion(model.CrunchQuestion{IssueUID: uid, IssueRef: "demo#a", Text: "Which way?"})
+			return err
+		})
+		text := h.next()
+		if !strings.Contains(text, "`"+crunchLeadCmd+" answer <id> --text T`") || !strings.Contains(text, "`"+crunchLeadCmd+" asked`") || strings.Contains(text, "%!") {
+			t.Errorf("%s: %s", p, text)
+		}
+	}
+}
+
 // Codex refuses a task name in use, and only a number after the name is counted for the Issue.
 func TestACodexLeadIsToldHowToNameALaterSubagent(t *testing.T) {
 	prompt := CrunchLeadPrompt(model.StartAgent{Lead: &model.CrunchLead{}}, "", nil, program.Codex)
