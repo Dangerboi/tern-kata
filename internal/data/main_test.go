@@ -12,7 +12,7 @@ func TestMain(m *testing.M) {
 	locateDaemon = func(context.Context, []string, string) (string, string, error) {
 		return "", "", errors.New("locate is not stubbed in this test")
 	}
-	tailStates = func(context.Context, []string) ([]byte, error) {
+	tailStates = func(context.Context, []string, []string) ([]byte, error) {
 		return nil, errors.New("tern events is not stubbed in this test")
 	}
 	os.Exit(m.Run())

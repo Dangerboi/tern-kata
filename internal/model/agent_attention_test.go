@@ -359,6 +359,18 @@ func TestARelayFromASecondWindowDoesNotRaiseTheExitRequestTwice(t *testing.T) {
 	}
 }
 
+func TestARelayWithNoWordKeepsTheStateOfAnAgentUnlessItHadExited(t *testing.T) {
+	m, _ := relay(t, exitedPane("open"), st("11", "waiting_input", ""))
+	if m, cmds := relay(t, m, st("11", "", "")); len(cmds) != 0 || m.Agents.States[0].State != model.AgentWaitingInput {
+		t.Fatalf("cmds %v, states %+v", cmds, m.Agents.States)
+	}
+	m, _ = relay(t, m, st("11", "exited", ""))
+	// The agent is run again in its block, in a window that has no word of the new run.
+	if m, _ = relay(t, m, st("11", "", "")); m.Agents.States[0].State != "" {
+		t.Fatalf("states %+v", m.Agents.States)
+	}
+}
+
 func TestAgentExitingWithItsIssueClosedRaisesNothing(t *testing.T) {
 	m, _ := relay(t, exitedPane("closed"), st("11", "working", ""))
 	if m, cmds := relay(t, m, st("11", "exited", "")); len(attentionWrites(cmds)) != 0 || len(m.AgentAttention) != 0 {
