@@ -179,7 +179,7 @@ func (m Model) menuEntries(level MenuLevel, filter string, popup bool) []PickerE
 		entries = append(entries, PickerEntry{Collection: Collection{Title: ProjectsTitle}, Kind: EntryProjects})
 	}
 	for _, def := range pageDefs {
-		if def.lettered && match(def.label) {
+		if (def.lettered || def.shown != nil && def.shown(m)) && match(def.label) {
 			entries = append(entries, PickerEntry{Collection: Collection{Title: def.label}, Kind: EntryLettered, Page: def.page, Section: SectionPages, Hint: def.chord})
 		}
 	}

@@ -138,6 +138,20 @@ While the Project has a run:
 | `J`/`K` or `↓`/`↑` | Move down or up |
 | `Esc` | Close |
 
+## Crunch (`7`)
+
+The Page exists only while a Crunch run of the Project shown is on or paused.
+
+| Key | Does |
+|---|---|
+| `↑`/`↓`, `J`/`K` | Move between the questions |
+| `←`/`→`, `H`/`L` | Highlight another choice |
+| `Enter` | Answer with the highlighted choice (your own words when the question has none) |
+| `O` | Answer in your own words |
+| `P` | Put the question off |
+| `A` | Take all recommendations |
+| `Esc` | Open the Menu |
+
 ## Board (`5` or `B`)
 
 | Key | Does |

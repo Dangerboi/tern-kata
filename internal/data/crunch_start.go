@@ -140,6 +140,14 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	if err != nil {
 		return failed(err)
 	}
+	// Asked before anything is made or claimed: a run that cannot open its pull requests is refused.
+	var pulls model.CrunchRun
+	if cmd.Flags.PR {
+		pulls.Flags = cmd.Flags
+		if err := g.prepareCrunchPR(ctx, site.dir, &pulls); err != nil {
+			return failed(err)
+		}
+	}
 	// Read before the lead starts, so that nothing it does counts as having been there.
 	before, changesErr := crunchChanges(ctx, site.dir)
 	var uid, ref string
@@ -152,7 +160,9 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	now := g.now().UTC().Truncate(time.Second)
 	run := model.CrunchRun{IssueUID: uid, IssueRef: ref, ProjectID: cmd.ProjectID, Project: cmd.ProjectName, Actor: cmd.Actor, Flags: cmd.Flags,
 		State: model.CrunchRunning, Checkout: site.dir, CheckoutBefore: before, StartedAt: now, LeadSeen: &now,
-		DaemonUID: daemonUID, DaemonName: daemonName}
+		DaemonUID: daemonUID, DaemonName: daemonName, Inbox: cmd.Inbox,
+		MayMerge: pulls.MayMerge, MergeRepo: pulls.MergeRepo, MergeNote: pulls.MergeNote,
+		BaseRemote: pulls.BaseRemote, BaseBranch: pulls.BaseBranch}
 	if err := AddCrunchRun(path, run); err != nil {
 		if exists, ok := errors.AsType[*CrunchRunExistsError](err); ok {
 			// Two starts at once get the same Issue from kata; then it is the other's run and stays open.
@@ -174,6 +184,9 @@ func (g *Gateway) newCrunch(ctx context.Context, cmd model.StartCrunch, path, da
 	if changesErr != nil {
 		note = joinNotes(note, "The checkout's changed files could not be read, so the run cannot tell which change later: "+model.Reason(changesErr)+".")
 	}
+	if saved.MergeNote != "" {
+		note = joinNotes(note, saved.MergeNote)
+	}
 	return model.CrunchStarted{Run: saved, Lead: entry, Note: note}
 }
 
@@ -191,7 +204,7 @@ func (g *Gateway) closeUnusedCrunchIssue(ctx context.Context, run model.CrunchRu
 func (g *Gateway) startCrunchLead(ctx context.Context, cmd model.StartCrunch, path string, run model.CrunchRun) (model.CrunchRun, model.AgentEntry, string, error) {
 	started := g.startAgent(ctx, model.StartAgent{Placement: cmd.Placement, IssueUID: run.IssueUID, IssueRef: run.IssueRef, IssueTitle: crunchRunTitle,
 		ProjectID: run.ProjectID, ProjectName: run.Project, Workspace: run.Checkout, PaneBlock: cmd.PaneBlock, Actor: run.Actor,
-		Lead: &model.CrunchLead{RunUID: run.IssueUID}})
+		Lead: &model.CrunchLead{RunUID: run.IssueUID, PR: run.Flags.PR, Merge: run.Flags.Merge && run.MayMerge}})
 	if started.Err != nil {
 		return run, model.AgentEntry{}, "", started.Err
 	}
@@ -266,6 +279,7 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 			return err
 		}
 		r.Nudged, r.NudgedAt = "", nil
+		r.Inbox = cmp.Or(cmd.Inbox, r.Inbox)
 		if !alive {
 			now := g.now().UTC().Truncate(time.Second)
 			r.LeadBlock, r.LeadAddress, r.LeadTeammate, r.LeadSeen = "", "", "", &now
@@ -294,6 +308,12 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 			return failed(errors.Join(err, pauseErr))
 		}
 		out.Run, out.Lead, out.Note = saved, lead, leadNote
+	}
+	// The base may have moved while the run was paused. A fetch that fails leaves it as it was, and the next one says why.
+	if out.Run.Flags.PR {
+		if err := g.fetchCrunchBase(ctx, out.Run.Checkout, out.Run.BaseRemote, out.Run.BaseBranch); err != nil {
+			out.Note = joinNotes(out.Note, "The base could not be fetched: "+model.Reason(err)+".")
+		}
 	}
 	g.publishCrunchState(ctx, out.Run)
 	return out

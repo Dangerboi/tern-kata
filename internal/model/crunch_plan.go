@@ -31,11 +31,13 @@ func PlanCrunch(run CrunchRun, issues []CrunchCandidate) CrunchPlan {
 			plan.Working = append(plan.Working, t.Ref)
 		}
 	}
+	merging := planMerging(&run, &plan)
 	p.listLeft(&plan)
 	p.prepare(&plan)
 	startable := p.start(&plan)
 	p.ask(&plan, startable)
-	plan.Done = len(plan.Working) == 0 && len(plan.Prepare) == 0 && len(plan.Start) == 0 && len(plan.Ask) == 0 && len(plan.Close) == 0
+	plan.Stuck = run.stuckIssues()
+	plan.Done = !merging && len(plan.Working) == 0 && len(plan.Prepare) == 0 && len(plan.Start) == 0 && len(plan.Ask) == 0 && len(plan.Close) == 0
 	return plan
 }
 
@@ -54,6 +56,12 @@ func (p CrunchPlan) Key() string {
 	list("start", p.Start)
 	b.WriteString("ask " + strings.Join(p.Ask, " ") + ";")
 	list("close", p.Close)
+	for _, s := range p.Stuck {
+		b.WriteString("stuck " + s.UID + " " + s.Why + ";")
+	}
+	for _, m := range p.Mend {
+		b.WriteString("mend " + m.UID + " " + m.Why + ";")
+	}
 	b.WriteString("done " + strconv.FormatBool(p.Done))
 	return b.String()
 }
@@ -333,7 +341,7 @@ func (p *crunchPlanner) findStuck(u int) string {
 
 func endedBlockerWhy(entry *CrunchIssue) string {
 	switch {
-	case entry.Stage == CrunchHanded && entry.Finished, entry.Stage == CrunchClosed && entry.Commit != "":
+	case entry.Stage == CrunchParked, entry.Stage == CrunchHanded && entry.Finished, entry.Stage == CrunchClosed && entry.Commit != "":
 		return "waits for " + entry.Ref + " to be merged"
 	case entry.Stage == CrunchHanded:
 		return "waits for " + entry.Ref + ", handed to you"
@@ -496,7 +504,8 @@ func (p *crunchPlanner) busyFiles() []crunchFile {
 	var busy []crunchFile
 	for _, t := range p.run.Issues {
 		working := t.Stage == CrunchWorking || t.Stage == CrunchClaiming
-		unmerged := t.Stage == CrunchHanded && t.Finished || t.Stage == CrunchClosed && t.Commit != ""
+		unmerged := t.Stage == CrunchMerging || t.Stage == CrunchParked ||
+			t.Stage == CrunchHanded && t.Finished || t.Stage == CrunchClosed && t.Commit != ""
 		if i, ok := p.index[t.UID]; ok && p.issues[i].Merged {
 			unmerged = false
 		}

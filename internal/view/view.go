@@ -58,6 +58,8 @@ func Render(m model.Model, now time.Time) tern.View {
 					columns = append(columns, daemons(m))
 				case m.OnFederation():
 					columns = append(columns, federation(m, now))
+				case m.OnCrunch():
+					columns = append(columns, crunchPage(m))
 				case m.OnAttention():
 					columns = append(columns, attention(m, now))
 				case m.OnCredentials():

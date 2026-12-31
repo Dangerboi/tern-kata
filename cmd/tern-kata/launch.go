@@ -105,6 +105,9 @@ type LaunchPlan struct {
 	AgentCoordinating bool
 	// AgentCrunch is `agent --crunch`: the Issue uid of the Crunch run this agent leads, "" for every other agent.
 	AgentCrunch string
+	// AgentCrunchWorker is `agent --crunch-worker`: `<run uid>:<name>` of the agent a Crunch run started on an Issue, "" for every
+	// other agent.
+	AgentCrunchWorker string
 	// AgentForkedFrom is `agent --forked-from`: the block of the chat Tern forked this one from, which the host half's reopen hook
 	// adds to a fork's line. The wrapper then reads its own copies of the Pane's secret files (data.AgentRoute.Forked).
 	AgentForkedFrom string
@@ -187,9 +190,6 @@ func subcommandFlag(sub string, args []string, i *int, plan *LaunchPlan) (matche
 		return true, nil
 	case sub == "worker" && arg == "--now":
 		plan.Now = true
-		return true, nil
-	case sub == "crunch" && slices.Contains(crunchUnavailable, arg):
-		plan.Crunch.Unavailable = arg
 		return true, nil
 	case sub == "crunch-lead" && parseCrunchLeadText(args, i, plan):
 		return true, nil
@@ -642,18 +642,21 @@ Usage:
   tern-kata team drive [--daemon <name>]
   tern-kata crunch pause|stop
   tern-kata crunch status [--json]
-  tern-kata crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--split|--tab|--background] [--dry-run]
+  tern-kata crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify] [--pr] [--merge] [--full-agents] [--split|--tab|--background] [--dry-run]
   tern-kata crunch-lead state|next [--json]
   tern-kata crunch-lead prepared <ref> --files <a,b> --design-file <file> [--hold <q,q>]
   tern-kata crunch-lead question <ref> --file <q.json> [--replaces <id>]
   tern-kata crunch-lead hold <ref> --for <q,q>
   tern-kata crunch-lead asked
   tern-kata crunch-lead answer <id> --text <text>|--recommended
-  tern-kata crunch-lead start <ref> [--closes agent|run] [--confirmer <name>]
+  tern-kata crunch-lead start <ref> [--closes agent|run] [--confirmer <name>] [--brief-file <file>]
   tern-kata crunch-lead finish <ref> --commit <sha> [--test <command>]...
+  tern-kata crunch-lead pr <ref> --title <title> --body-file <file>
   tern-kata crunch-lead fail <ref> --reason <word> --message <text>
   tern-kata crunch-lead hand-over <ref> --message <text>
   tern-kata crunch-lead provider-error --status <n> --message <text> [--agent <name>]
+  tern-kata crunch-lead recover <ref>
+  tern-kata crunch-lead activity --agent <name> [--running]
   tern-kata message <address|ref> -m <text> [--re <comment>] [--daemon <name>] [--as <actor>]
   tern-kata start <ref> [--background|--split|--tab] [--worktree] [--daemon <name>] [--json] [--as <actor>]
   tern-kata stop <ref|block> [--hand-off] [--json] [--as <actor>]
@@ -835,7 +838,7 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 It drives the Crunch runs too, a failure of one never stopping
                                 the other, and prints their lines the same way
   crunch [--label <label>] [--priority <P0-P4>] [--all] [--limit <n>] [--parallel <n>] [--verify]
-         [--split|--tab|--background] [--dry-run]
+         [--full-agents] [--split|--tab|--background] [--dry-run]
                                 work through the ready Issues of the folder's Project: a lead
                                 agent on the run's own Issue prepares each one, asks you what it
                                 cannot settle, and has a subagent work it in a worktree of its
@@ -845,11 +848,17 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 --limit caps the Issues started, --parallel those worked at once,
                                 --verify has a second agent confirm each one's work. The lead
                                 opens in a new tab; --split and --background put it elsewhere.
+                                --full-agents works each Issue with an omp session in a
+                                terminal of its own, in the hidden session, instead of a
+                                subagent; it goes on when the lead stops.
                                 --dry-run prints what a run would do and starts nothing.
                                 Finished work stays on its branch, and Issues that wait for it
-                                do not start until it is merged (--pr, --merge and --full-agents
-                                are not available yet). A Project has one run: on a paused one
-                                "crunch" resumes it, with the flags it was started with
+                                do not start until it is merged. --pr pushes each finished
+                                branch to origin and opens a pull request (in upstream's
+                                repository when there is that remote); it needs a GitHub remote
+                                and a logged-in gh. --merge does the same and merges each one
+                                once its checks and reviews allow. A Project has one run: on a
+                                paused one "crunch" resumes it, with the flags it was started with
   crunch pause                  start nothing more; agents at work finish, and "crunch" resumes
   crunch stop                   start nothing more and end the run once the Issues being worked
                                 are finished, with a summary on the run's Issue
@@ -861,9 +870,13 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 and next say where the run stands and what to do (--json prints
                                 {run, plan}); prepared, question, hold, asked and answer record
                                 the designs and the person's answers; start, finish, fail,
-                                hand-over and provider-error move an Issue. --design-file and
-                                --file read a file, - standard input, of at most 256 KiB; a
-                                question is JSON with text, findings, options, recommendation
+                                hand-over and provider-error move an Issue, and pr pushes a
+                                finished one's branch and opens its pull request. --design-file,
+                                --file and --brief-file read a file, - standard input, of at most
+                                256 KiB; a question is JSON with text, findings, options,
+                                recommendation. --brief-file is the task of the Issue's agent in
+                                a run with full agents. Such an agent has TERN_KATA_CRUNCH_WORKER
+                                instead, and only provider-error and activity take it
   message <address|ref> -m <text> [--re <comment>] [--daemon <name>]
                                 write a message to the agent at that Agent address, or to every
                                 agent that can receive one on that Issue, as the --as actor
@@ -936,7 +949,9 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 marks the agent as the lead of the Crunch run whose Issue uid <run>
                                 is, setting TERN_KATA_CRUNCH to it and TERN_KATA_BIN to this
                                 tern-kata (both are dropped from every other agent's environment);
-                                its
+                                --crunch-worker <run>:<name> marks it as the agent that run
+                                started on an Issue, setting TERN_KATA_CRUNCH_WORKER to that and
+                                TERN_KATA_BIN likewise; its
                                 arguments passed on as typed and its exit status as ours;
                                 -- is required. --home sets KATA_HOME; --daemon names a catalog entry
                                 (its url and allow_insecure become KATA_SERVER and KATA_ALLOW_INSECURE,

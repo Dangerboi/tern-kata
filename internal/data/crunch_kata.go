@@ -46,8 +46,9 @@ type CrunchMark struct {
 	Closed bool `json:"closed,omitempty"`
 }
 
-// crunchBlocker is a closed blocker that carries a finished mark, with the commit that may not be merged yet.
-type crunchBlocker struct{ Ref, Commit string }
+// crunchBlocker is a closed blocker that carries a finished mark, with the commit that may not be merged yet and the pull request
+// it has, if any.
+type crunchBlocker struct{ Ref, Commit, PRURL string }
 
 // CrunchClaim is an Issue's latest claim comment that was ruled on or replaces one; Confirmation is nil unless kata counts it as
 // confirmed with no refutation open.
@@ -78,6 +79,8 @@ type CrunchIssueState struct {
 	VerifyRequired *bool
 	Mark           *CrunchMark
 	Claim          *CrunchClaim
+	// PRURL is `work.pr_url`, whatever the pull request's state.
+	PRURL string
 }
 
 // CrunchCandidates reads every open Issue of the Project, the ready ones first in kata's order and then the others. BlockedBy
@@ -162,7 +165,8 @@ func (c *Client) crunchClosedBlockers(ctx context.Context, projectID int64, open
 	marked := map[string]crunchBlocker{}
 	keep := func(uid, ref string, reason *string, metadata map[string]any) {
 		if mark := crunchMark(metadata); mark != nil && derefString(reason) == string(model.ReasonDone) {
-			marked[uid] = crunchBlocker{Ref: ref, Commit: mark.Commit}
+			url, _ := metadata[model.WorkPRURLKey].(string)
+			marked[uid] = crunchBlocker{Ref: ref, Commit: mark.Commit, PRURL: url}
 		}
 	}
 	if len(own) > 0 {
@@ -482,6 +486,7 @@ func (c *Client) ReadCrunchIssue(ctx context.Context, uid string) (CrunchIssueSt
 		Status: issue.Status, ClosedReason: derefString(issue.ClosedReason), Owner: derefString(issue.Owner),
 		Mark: crunchMark(issue.Metadata), Claim: crunchClaim(shown),
 	}
+	state.PRURL, _ = issue.Metadata[model.WorkPRURLKey].(string)
 	state.Attention, _ = issue.Metadata[model.WorkAttentionKey].(string)
 	state.AttentionMsg, _ = issue.Metadata[model.WorkAttentionMsgKey].(string)
 	if required, ok := issue.Metadata[verifyRequiredKey].(bool); ok {

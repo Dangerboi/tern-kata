@@ -58,7 +58,6 @@ func TestCrunchRefusesABadCommandLineWithItsUsage(t *testing.T) {
 		{"--label"}, {"--label", "--all"}, {"--label="}, {"--limit="}, {"--limit", "0"}, {"--limit", "1.5"}, {"--limit", "-1"},
 		{"--parallel", "none"}, {"--priority", "P5"}, {"--priority", "high"}, {"--priority", "-1"}, {"--all=yes"},
 		{"--all", "--priority", "P1"}, {"--tab", "--background"}, {"--split"},
-		{"--pr"}, {"--merge"}, {"--full-agents"},
 		{"stop", "--label", "x"}, {"pause", "--tab"}, {"status", "--all"}, {"--json"}, {"--as", "bob"},
 	} {
 		_, err := PlanLaunch(append([]string{"crunch"}, args...), peerEnv(nil), "test")
@@ -71,9 +70,20 @@ func TestCrunchRefusesABadCommandLineWithItsUsage(t *testing.T) {
 			t.Errorf("%v: %q does not show the usage once", args, err)
 		}
 	}
-	for _, args := range [][]string{{"--pr"}, {"--merge"}, {"--full-agents"}} {
-		if _, err := PlanLaunch(append([]string{"crunch"}, args...), peerEnv(nil), "test"); err == nil || !strings.Contains(err.Error(), "not available yet") {
-			t.Errorf("%v: %v", args, err)
+}
+
+// --merge takes --pr with it, so naming both is naming --merge.
+func TestCrunchPullRequestFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args      []string
+		pr, merge bool
+	}{{nil, false, false}, {[]string{"--pr"}, true, false}, {[]string{"--merge"}, true, true}, {[]string{"--pr", "--merge"}, true, true}} {
+		plan, err := PlanLaunch(append([]string{"crunch"}, tc.args...), peerEnv(nil), "test")
+		if err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if got := plan.Crunch.Flags; got.PR != tc.pr || got.Merge != tc.merge {
+			t.Errorf("%v: pr %v, merge %v", tc.args, got.PR, got.Merge)
 		}
 	}
 }

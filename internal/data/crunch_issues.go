@@ -25,7 +25,7 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 		return nil, err
 	}
 	var candidates []model.CrunchCandidate
-	commits := map[string]string{}
+	commits, pulls := map[string]string{}, map[string]string{}
 	var blockers map[string][]crunchBlocker
 	err = g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		found, open, err := c.crunchCandidates(ctx, run.ProjectID, teams)
@@ -48,7 +48,7 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 				return err
 			}
 			if state.Mark != nil {
-				commits[candidate.UID] = state.Mark.Commit
+				commits[candidate.UID], pulls[candidate.UID] = state.Mark.Commit, state.PRURL
 			}
 		}
 		candidates = found
@@ -57,12 +57,16 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 	if err != nil {
 		return nil, err
 	}
+	// A squash or a rebase leaves the commit out of the base, so its pull request is asked too.
+	merged := func(commit, prURL string) bool {
+		return crunchMerged(ctx, run.Checkout, commit) || g.crunchPRMerged(ctx, run, prURL, commit)
+	}
 	for i := range candidates {
-		if commit := commits[candidates[i].UID]; commit != "" {
-			candidates[i].Merged = crunchMerged(ctx, run.Checkout, commit)
+		if uid := candidates[i].UID; commits[uid] != "" {
+			candidates[i].Merged = merged(commits[uid], pulls[uid])
 		}
 		for _, blocker := range blockers[candidates[i].UID] {
-			if !crunchMerged(ctx, run.Checkout, blocker.Commit) {
+			if !merged(blocker.Commit, blocker.PRURL) {
 				candidates[i].Unmerged = append(candidates[i].Unmerged, blocker.Ref)
 			}
 		}
@@ -153,7 +157,14 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 	merged, handed := map[string]string{}, map[string]string{}
 	for _, t := range run.Issues {
 		done := t.Stage == model.CrunchClosed || t.Stage == model.CrunchHanded && t.Finished
-		if !done || t.Commit == "" || !crunchMerged(ctx, run.Checkout, t.Commit) {
+		if !done || t.Commit == "" {
+			continue
+		}
+		var prURL string
+		if t.PR != nil {
+			prURL = t.PR.URL
+		}
+		if !crunchMerged(ctx, run.Checkout, t.Commit) && !g.crunchPRMerged(ctx, run, prURL, t.Commit) {
 			continue
 		}
 		if t.Stage == model.CrunchClosed {
@@ -279,7 +290,11 @@ func (c *Client) closeMergedCrunchIssue(ctx context.Context, uid, actor, commit 
 	} else if derefString(shown.Issue.ClosedReason) != string(model.ReasonDone) {
 		return false, nil
 	}
-	if err := c.patchCrunch(ctx, uid, actor, map[string]any{crunchFinishedKey: nil, model.WorkAttentionKey: nil, model.WorkAttentionMsgKey: nil}); err != nil {
+	patch := map[string]any{crunchFinishedKey: nil, model.WorkAttentionKey: nil, model.WorkAttentionMsgKey: nil}
+	if url, _ := shown.Issue.Metadata[model.WorkPRURLKey].(string); url != "" {
+		patch[model.WorkPRStateKey] = "merged"
+	}
+	if err := c.patchCrunch(ctx, uid, actor, patch); err != nil {
 		return false, err
 	}
 	if _, _, err := c.updateLabels(ctx, shown.Issue.ProjectID, uid, actor, nil, []string{needsReviewLabel}); err != nil {

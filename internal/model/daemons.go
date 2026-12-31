@@ -201,6 +201,7 @@ func daemonSwitched(m Model, msg DaemonSwitched) (Model, []Cmd) {
 	m.teamDrive = teamDriveState{}
 	// The same for runs: what was asked of the old daemon changes nothing on the new one.
 	m.Crunch, m.crunchDrive, m.crunchOut = CrunchCardState{}, teamDriveState{}, nil
+	m.CrunchPage = CrunchPageState{}
 	m.uidAsked = false
 	// A failed exit raise is for an Issue of the old daemon; its statuses are gone, so no retry may go to the new one.
 	m.AgentAttention = slices.Clone(m.AgentAttention)

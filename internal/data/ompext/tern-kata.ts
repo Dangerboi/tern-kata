@@ -652,7 +652,7 @@ const SESSION_EVENTS = ["session_start", "session_switch", "session_branch"] as 
 
 export interface ExtensionApi {
   on(
-    event: (typeof SESSION_EVENTS)[number] | "agent_start" | "agent_end" | "session_compact" | "session_shutdown",
+    event: (typeof SESSION_EVENTS)[number] | (typeof WORKER_EVENTS)[number] | "agent_start" | "agent_end" | "session_compact" | "session_shutdown",
     handler: (event: unknown, ctx: ExtensionContext) => void,
   ): void;
   sendUserMessage(text: string, options: { deliverAs: "aside" }): Promise<unknown> | void;
@@ -839,14 +839,120 @@ function deliver(pi: ExtensionApi, text: string): void {
   }
 }
 
-/** What a Crunch's lead does about omp's events. `bin` is this tern-kata (TERN_KATA_BIN). Only the main session calls it. */
-function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
+/** The events that show an agent of a Crunch at work. */
+const ACTIVITY_EVENT = /^(?:tool|message|turn)_/;
+/** How often one agent's activity is reported at most, and how long a tool call lasts before it is reported as running. */
+export const ACTIVITY_MS = 60_000;
+
+/**
+ * Reports, under the agent's name, that a Crunch agent does something (`crunch-lead activity`), at most once a minute for each
+ * name, and every minute while a tool call has lasted over one. `id` is the id omp gave the agent: `<name>`, or
+ * `<name>.<its subagent>` for one the agent started, whose work counts for it. `context` is the session whose timers are used.
+ */
+export function createActivity(
+  report: (name: string, running: boolean) => void,
+  context: () => ExtensionContext | undefined,
+) {
+  // The open tool calls of each id, with when each began.
+  const calls = new Map<string, Map<unknown, number>>();
+  const sent = new Map<string, number>();
+  let timer: { handle: unknown; ctx: ExtensionContext | undefined } | undefined;
+
+  const nameOf = (id: string) => id.split(".", 1)[0];
+  function running(name: string, now: number): boolean {
+    for (const [id, open] of calls) {
+      if (nameOf(id) !== name) continue;
+      for (const since of open.values()) if (now - since >= ACTIVITY_MS) return true;
+    }
+    return false;
+  }
+  function tell(name: string): void {
+    const now = Date.now();
+    if (now - (sent.get(name) ?? -Infinity) < ACTIVITY_MS) return;
+    sent.set(name, now);
+    report(name, running(name, now));
+  }
+  function disarm(): void {
+    if (!timer) return;
+    if (timer.ctx?.clearTimer) timer.ctx.clearTimer(timer.handle);
+    else clearTimeout(timer.handle as never);
+    timer = undefined;
+  }
+  function arm(): void {
+    if (timer || calls.size === 0) return;
+    const ctx = context();
+    const tick = () => {
+      timer = undefined;
+      try {
+        const now = Date.now();
+        for (const name of new Set([...calls.keys()].map(nameOf))) if (running(name, now)) tell(name);
+        arm();
+      } catch {
+        // a timer must never throw into omp
+      }
+    };
+    timer = { handle: ctx?.setTimeout ? ctx.setTimeout(tick, ACTIVITY_MS) : setTimeout(tick, ACTIVITY_MS), ctx };
+  }
+
+  return {
+    observe(id: string, event: unknown): void {
+      const e = asRecord(event);
+      const type = e?.type;
+      if (typeof type !== "string") return;
+      // The end of a run closes the calls an abort left without an end of their own.
+      if (type === "agent_end") calls.delete(id);
+      else if (ACTIVITY_EVENT.test(type)) {
+        if (type === "tool_execution_start") {
+          let open = calls.get(id);
+          if (!open) calls.set(id, (open = new Map()));
+          open.set(e?.toolCallId, Date.now());
+        } else if (type === "tool_execution_end") {
+          const open = calls.get(id);
+          open?.delete(e?.toolCallId);
+          if (open?.size === 0) calls.delete(id);
+        }
+        tell(nameOf(id));
+      }
+      if (calls.size === 0) disarm();
+      else arm();
+    },
+    stop(): void {
+      disarm();
+      calls.clear();
+      sent.clear();
+    },
+  };
+}
+
+/** The events of its own session that a Crunch's full agent reports its activity from. */
+const WORKER_EVENTS = [
+  "turn_start",
+  "turn_end",
+  "message_start",
+  "message_update",
+  "message_end",
+  "tool_execution_start",
+  "tool_execution_update",
+  "tool_execution_end",
+] as const;
+
+/**
+ * What a Crunch's lead does about omp's events, and, with `worker` (its name in the run), what the agent a run started for an
+ * Issue does: that one reports its own provider errors and activity and those of its subagents under its name, and reads no
+ * state. `bin` is this tern-kata (TERN_KATA_BIN). Only the main session calls it.
+ */
+function createLead(pi: ExtensionApi, io: KataIo, bin: string, worker = "") {
   let cwd: string | undefined;
   // Moves on when the conversation is replaced or ends, so a state read for the one before is not sent into the next.
   let conversation = 0;
   let unsubscribe: unknown;
   // Whose error was reported since its turn started: "" for the lead, else a subagent's id.
   const reported = new Set<string>();
+  let context: ExtensionContext | undefined;
+  const activity = createActivity(
+    (name, running) => void crunchLead("activity", running ? ["--agent", name, "--running"] : ["--agent", name]),
+    () => context,
+  );
 
   async function crunchLead(command: string, args: string[] = []): Promise<string | undefined> {
     let failure: string;
@@ -866,7 +972,8 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
     if (!failed || reported.has(agent)) return;
     reported.add(agent);
     const args = ["--status", String(failed.status), "--message", failed.message];
-    if (agent !== "") args.push("--agent", agent);
+    const who = worker && agent ? `${worker}.${agent}` : agent || worker;
+    if (who !== "") args.push("--agent", who);
     void crunchLead("provider-error", args);
   }
 
@@ -876,12 +983,16 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
     if (typeof id !== "string" || id === "") return;
     if (asRecord(payload?.event)?.type === "agent_start") reported.delete(id);
     else if (asRecord(payload?.event)?.type === "agent_end") ended(id, payload?.event);
+    // The run's subagents carry the names `start` gave them; the others are not looked at for progress.
+    if (worker) activity.observe(`${worker}.${id}`, payload?.event);
+    else if (/^crunch-/i.test(id)) activity.observe(id, payload?.event);
   }
 
   return {
     /** The main session started, or its conversation was replaced. */
     session(c: ExtensionContext): void {
       cwd = c.cwd;
+      context = c;
       conversation++;
       reported.clear();
       // Subscribed here and not at load: a subagent loads the extension too, and must not report a second time.
@@ -893,6 +1004,13 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
     turnEnded(event: unknown, c: ExtensionContext): void {
       cwd = c.cwd;
       ended("", event);
+      if (worker) activity.observe(worker, { ...asRecord(event), type: "agent_end" });
+    },
+    /** A worker's own session did something. */
+    observed(type: string, event: unknown, c: ExtensionContext): void {
+      cwd = c.cwd;
+      context = c;
+      activity.observe(worker, { ...asRecord(event), type });
     },
     async compacted(c: ExtensionContext): Promise<void> {
       cwd = c.cwd;
@@ -910,6 +1028,7 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string) {
       conversation++;
       if (typeof unsubscribe === "function") unsubscribe();
       unsubscribe = undefined;
+      activity.stop();
     },
   };
 }
@@ -923,6 +1042,10 @@ export function createExtension(
     const config = readConfig(env);
     const bin = (env.TERN_KATA_BIN ?? "").trim();
     const lead = (env.TERN_KATA_CRUNCH ?? "").trim() !== "" && bin !== "" ? createLead(pi, io, bin) : undefined;
+    // `<run uid>:<name>`, set for the agent a run with full agents started on an Issue.
+    const workerName = (env.TERN_KATA_CRUNCH_WORKER ?? "").split(":")[1]?.trim() ?? "";
+    const worker = !lead && workerName !== "" && bin !== "" ? createLead(pi, io, bin, workerName) : undefined;
+    const crunch = lead ?? worker;
     // A reopened agent's command line has lost its @<prompt> word; the wrapper names the file instead (ompext.PromptFileEnv).
     const promptFile = promptFileFromArgv(argv) ?? optionalText(env[PROMPT_FILE_ENV]);
     let ctx: ExtensionContext = {};
@@ -963,7 +1086,7 @@ export function createExtension(
         if (c.agent?.kind === "sub") return;
         exportTranscriptSession(env, c);
         writeSession(c);
-        lead?.session(c);
+        crunch?.session(c);
         if (name !== "session_start" || !config) return;
         ctx = c;
         follower ??= build(config);
@@ -973,19 +1096,28 @@ export function createExtension(
     pi.on("agent_start", (_event, c) => {
       if (c.agent?.kind === "sub") return;
       writeSession(c);
-      lead?.turnStarted();
+      crunch?.turnStarted();
     });
     pi.on("session_shutdown", () => {
       follower?.stop();
-      lead?.shutdown();
+      crunch?.shutdown();
     });
-    if (lead) {
+    if (crunch) {
       pi.on("agent_end", (event, c) => {
-        if (c.agent?.kind !== "sub") lead.turnEnded(event, c);
+        if (c.agent?.kind !== "sub") crunch.turnEnded(event, c);
       });
+    }
+    if (lead) {
       pi.on("session_compact", (_event, c) => {
         if (c.agent?.kind !== "sub") void lead.compacted(c);
       });
+    }
+    if (worker) {
+      for (const type of WORKER_EVENTS) {
+        pi.on(type, (event, c) => {
+          if (c.agent?.kind !== "sub") worker.observed(type, event, c);
+        });
+      }
     }
   };
 }

@@ -15,6 +15,8 @@ type StartCrunch struct {
 	Placement                   AgentPlacement
 	// Resume refuses to start a new run, and its absence to resume one: the caller has read which it is.
 	Resume bool
+	// Inbox is the address the person reads Attention requests at, "" for Actor.
+	Inbox string
 }
 
 func (StartCrunch) cmd() {}
@@ -136,7 +138,11 @@ type CrunchLeadCall struct {
 	Status      int
 	Agent       string
 	Title       string
-	Brief       string
+	// Body is the pull request's body, from `pr --body-file`.
+	Body  string
+	Brief string
+	// Worker is the agent name of a run's worker when the call comes from its session, which may only report on itself.
+	Worker string
 	// Running says that a tool call of the agent has been going on for a while.
 	Running bool
 }

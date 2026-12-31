@@ -62,6 +62,9 @@ func AgentCommandLine(actor, ref string, messaging AgentMessaging, route AgentRo
 	if messaging.CrunchRun != "" {
 		line = append(line, "--crunch="+messaging.CrunchRun)
 	}
+	if messaging.CrunchWorker != "" {
+		line = append(line, "--crunch-worker="+messaging.CrunchWorker)
+	}
 	line = append(line, route.Args()...)
 	line = append(line, "--ref="+ref, "--")
 	line = append(line, command...)
@@ -586,6 +589,10 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	if cmd.Lead != nil && !ompext.IsOmp(settings.Command[0]) {
 		return failed(fmt.Errorf("a Crunch lead must be omp: the agent command %q cannot be given the --config overlay the lead needs", settings.Command[0]))
 	}
+	// Its provider errors and its messages come through the extension, which only omp loads and only with an address.
+	if cmd.Worker != nil && (agentNoAddress(settings.Command) != "" || cmd.Actor == "" || settings.Name == "") {
+		return failed(fmt.Errorf("an agent of a Crunch run must be omp with an address: the agent command %q or agent name %q gives it none", settings.Command[0], settings.Name))
+	}
 	// The agent belongs to the daemon the start was asked on: its uid and name are read there, and a start asked on a connection the
 	// Pane has left is refused before it makes anything.
 	daemonUID, daemonName, err := g.daemonOf(ctx, cmd.Workspace)
@@ -622,6 +629,11 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 	switch {
 	case cmd.Lead != nil:
 		// The lead of a Crunch run stays in the checkout: it works no Issue's code itself, and its subagents have worktrees of their own.
+	case cmd.Worker != nil:
+		// The run made the worktree and holds it while it holds the Issue, so this start takes no lock and never removes it.
+		held := cmd.Worker.Worktree
+		held.Made = false
+		wt, dir = &held, held.StartDir
 	case cmd.Worktree:
 		made, madeLock, err := g.makeWorktree(ctx, dirs.State, key, req)
 		if err != nil {
@@ -683,6 +695,9 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 			MessageFrom: settings.MessageFrom, Coordinator: cmd.Coordinator, Coordinating: cmd.Coordinating}
 		sender = cmd.Actor
 	}
+	if cmd.Worker != nil {
+		messaging.CrunchWorker = cmd.Worker.RunUID + ":" + cmd.Worker.Name
+	}
 	command := settings.Command
 	if cmd.Lead != nil {
 		config, err := writeCrunchLeadConfig(filepath.Join(dirs.State, OmpExtensionFolder))
@@ -693,9 +708,12 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		messaging.CrunchRun = cmd.Lead.RunUID
 	}
 	var prompt string
-	if cmd.Lead != nil {
+	switch {
+	case cmd.Lead != nil:
 		prompt = CrunchLeadPrompt(cmd, sender, messaging.MessageFrom)
-	} else {
+	case cmd.Worker != nil:
+		prompt = crunchWorkerPrompt(cmd, sender, messaging.MessageFrom)
+	default:
 		prompt = AgentPrompt(cmd.IssueRef, cmd.IssueTitle, sender, messaging.MessageFrom, teamRole(cmd), wt)
 	}
 	promptFile, err := writeAgentPrompt(filepath.Join(dirs.State, AgentPromptsFolder), starter, prompt)
@@ -737,7 +755,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 		_, closeErr := g.ternOutput(ctx, ternTimeout, CloseBlockArgs(block))
 		if closeErr != nil {
 			// The agent may run on, in its worktree: its files and the worktree stay, and the worktree is held.
-			return failed(g.keepWorktree(dirs.State, wt, closeStartError("agent", block, "agents.json could not be written", err, closeErr)))
+			return failed(launchedError{g.keepWorktree(dirs.State, wt, closeStartError("agent", block, "agents.json could not be written", err, closeErr))})
 		}
 		return abort(closeStartError("agent", block, "agents.json could not be written", err, closeErr))
 	}
@@ -808,7 +826,7 @@ func (g *Gateway) startAgent(ctx context.Context, cmd model.StartAgent) model.Ag
 // sent; when the block cannot be closed the agent runs on, and the error says so instead.
 func (g *Gateway) rollBackStart(ctx context.Context, agentsFile string, entry model.AgentEntry, cause error) error {
 	if _, err := g.ternOnBlock(ctx, entry.Block, CloseBlockArgs(entry.Block)); err != nil {
-		return fmt.Errorf("the Pane switched daemons while the agent started in block %s, and the block could not be closed (%w): close block %s by hand", entry.Block, err, entry.Block)
+		return launchedError{fmt.Errorf("the Pane switched daemons while the agent started in block %s, and the block could not be closed (%w): close block %s by hand", entry.Block, err, entry.Block)}
 	}
 	_, _ = UpdateAgents(agentsFile, func(list []model.AgentEntry) []model.AgentEntry {
 		return slices.DeleteFunc(list, func(e model.AgentEntry) bool { return e.Block == entry.Block })

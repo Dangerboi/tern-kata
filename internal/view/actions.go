@@ -29,6 +29,8 @@ const (
 	refAct             = "ref"
 	jobAct             = "job"
 	runAct             = "run"
+	crunchQuestionAct  = "crunch-question"
+	crunchOptionAct    = "crunch-option"
 	attentionAct       = "attention"
 	openJobAct         = "open-job"
 	jobOpenAct         = "job-open"
@@ -149,19 +151,21 @@ func parseTab(text string) (model.ActivityTab, bool) {
 }
 
 var uidActs = map[string]func(value string) model.Msg{
-	jumpAct:          func(v string) model.Msg { return model.JumpIssueMsg{UID: v} },
-	agentAct:         func(v string) model.Msg { return model.AgentJumpMsg{Block: v} },
-	cardAct:          func(v string) model.Msg { return model.SelectMsg{UID: v} },
-	refAct:           func(v string) model.Msg { return model.ShowCardMsg{UID: v} },
-	runAct:           func(v string) model.Msg { return model.RunSelectMsg{UID: v} },
-	attentionAct:     func(v string) model.Msg { return model.AttentionSelectMsg{UID: v} },
-	openJobAct:       func(v string) model.Msg { return model.OpenJobMsg{UID: v} },
-	jobAct:           func(v string) model.Msg { return model.JobSelectMsg{UID: v} },
-	jobOpenAct:       func(v string) model.Msg { return model.JobOpenMsg{UID: v} },
-	runOpenAct:       func(v string) model.Msg { return model.RunOpenMsg{UID: v} },
-	attentionOpenAct: func(v string) model.Msg { return model.AttentionOpenMsg{UID: v} },
-	workflowOpenAct:  func(v string) model.Msg { return model.WorkflowOpenMsg{UID: v} },
-	workflowAct:      func(v string) model.Msg { return model.WorkflowSelectMsg{UID: v} },
+	jumpAct:           func(v string) model.Msg { return model.JumpIssueMsg{UID: v} },
+	agentAct:          func(v string) model.Msg { return model.AgentJumpMsg{Block: v} },
+	cardAct:           func(v string) model.Msg { return model.SelectMsg{UID: v} },
+	refAct:            func(v string) model.Msg { return model.ShowCardMsg{UID: v} },
+	runAct:            func(v string) model.Msg { return model.RunSelectMsg{UID: v} },
+	attentionAct:      func(v string) model.Msg { return model.AttentionSelectMsg{UID: v} },
+	openJobAct:        func(v string) model.Msg { return model.OpenJobMsg{UID: v} },
+	jobAct:            func(v string) model.Msg { return model.JobSelectMsg{UID: v} },
+	jobOpenAct:        func(v string) model.Msg { return model.JobOpenMsg{UID: v} },
+	runOpenAct:        func(v string) model.Msg { return model.RunOpenMsg{UID: v} },
+	crunchQuestionAct: func(v string) model.Msg { return model.CrunchQuestionSelectMsg{ID: v} },
+	crunchOptionAct:   decodeCrunchOption,
+	attentionOpenAct:  func(v string) model.Msg { return model.AttentionOpenMsg{UID: v} },
+	workflowOpenAct:   func(v string) model.Msg { return model.WorkflowOpenMsg{UID: v} },
+	workflowAct:       func(v string) model.Msg { return model.WorkflowSelectMsg{UID: v} },
 }
 
 func DecodeAction(id, act, value string) model.Msg {

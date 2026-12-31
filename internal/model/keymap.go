@@ -402,6 +402,8 @@ var cardBindings = []Binding{
 	{Chord: "2", Key: "2", Action: AgentQuickReplyTwo, Help: "wrap up", Mode: ModeAgentQuickReply},
 	{Chord: "3", Key: "3", Action: AgentQuickReplyThree, Help: "commit and close", Mode: ModeAgentQuickReply},
 	{Chord: "escape", Key: "esc", Action: AgentMessageCancel, Help: "cancel", Mode: ModeAgentQuickReply},
+	{Chord: "enter", Key: "enter", Action: CrunchOwnSend, Help: "send answer", Mode: ModeCrunchAnswer},
+	{Chord: "escape", Key: "esc", Action: CrunchOwnCancel, Help: "cancel", Mode: ModeCrunchAnswer},
 	{Chord: "enter", Key: "enter", Action: FederationNameSave, Help: "save name", Mode: ModeFederationName},
 	{Chord: "escape", Key: "esc", Action: FederationNameCancel, Help: "cancel", Mode: ModeFederationName},
 	{Chord: "enter", Key: "enter", Action: FederationAdoptConfirm, Help: "adopt", Mode: ModeFederationAdopt},

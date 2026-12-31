@@ -153,29 +153,57 @@ func (g *Gateway) driveCrunchRun(ctx context.Context, cmd model.DriveCrunch, pat
 	}); err != nil {
 		return g.crunchOutage(ctx, path, uid, err, out)
 	}
+	if !closedByHand {
+		if err := g.crunchAttention(ctx, path, uid, false); err != nil {
+			return g.crunchOutage(ctx, path, uid, err, out)
+		}
+	}
+
+	if alive && !closedByHand && run.State != model.CrunchPaused {
+		if run, err = g.lookAtCrunch(ctx, path, run); err != nil {
+			return g.crunchOutage(ctx, path, uid, err, out)
+		}
+	}
 
 	end := closedByHand
 	switch {
 	case closedByHand:
-		if err := g.letGoWorked(ctx, run, "the run's Issue was closed"); err != nil {
+		if err := g.letGoWorked(ctx, crunchIdle(run, entries, exited), "the run's Issue was closed"); err != nil {
 			return g.crunchOutage(ctx, path, uid, err, out)
 		}
 	case run.State == model.CrunchStopping:
 		if !alive {
-			if err := g.letGoWorked(ctx, run, "the run was stopped and its lead is gone"); err != nil {
+			// An agent of its own goes on without the lead, so the run waits for it.
+			if err := g.letGoWorked(ctx, crunchIdle(run, entries, exited), "the run was stopped and its lead is gone"); err != nil {
 				return g.crunchOutage(ctx, path, uid, err, out)
 			}
 		}
 		// A lead still there finishes what is being worked.
 		end = !alive || !crunchBusy(run)
+		// A stuck agent would keep the run from ending, so its lead hears of it while stopping too.
+		if !end {
+			stuck, gone := model.PlanCrunch(run, nil).Stuck, crunchAgentsGone(run, entries, exited)
+			if len(stuck)+len(gone) > 0 {
+				return g.nudgeCrunchLead(ctx, workspace, path, run, model.CrunchPlan{Stuck: stuck}, gone...)
+			}
+		}
 	case run.State == model.CrunchRunning:
+		merged, err := g.mergeCrunch(ctx, run)
+		if err != nil {
+			return g.crunchOutage(ctx, path, uid, err, out)
+		}
+		if run = merged; run.State == model.CrunchPaused && run.Pause == model.CrunchPauseGitHub {
+			out.Lines = append(out.Lines, fmt.Sprintf("Crunch on %s is paused: GitHub cannot be reached.", run.IssueRef))
+			g.publishCrunchState(ctx, run)
+			return nil
+		}
 		issues, err := g.crunchIssues(ctx, run)
 		if err != nil {
 			return g.crunchOutage(ctx, path, uid, err, out)
 		}
 		plan := model.PlanCrunch(run, issues)
 		if !plan.Done {
-			return g.nudgeCrunchLead(ctx, workspace, path, run, plan)
+			return g.nudgeCrunchLead(ctx, workspace, path, run, plan, crunchAgentsGone(run, entries, exited)...)
 		}
 		end = true
 	}
@@ -216,8 +244,8 @@ func (g *Gateway) crunchOutage(ctx context.Context, path, uid string, err error,
 
 // nudgeCrunchLead tells an idle lead that there is something to do, when the plan changed or enough time passed. A lead that only
 // has to wait is left alone.
-func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, run model.CrunchRun, plan model.CrunchPlan) error {
-	if run.LeadAddress == "" || len(plan.Prepare)+len(plan.Start)+len(plan.Ask)+len(plan.Close) == 0 {
+func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, run model.CrunchRun, plan model.CrunchPlan, gone ...string) error {
+	if run.LeadAddress == "" || len(plan.Prepare)+len(plan.Start)+len(plan.Ask)+len(plan.Close)+len(plan.Mend)+len(plan.Stuck)+len(gone) == 0 {
 		return nil
 	}
 	now := g.now().UTC().Truncate(time.Second)
@@ -229,11 +257,14 @@ func (g *Gateway) nudgeCrunchLead(ctx context.Context, workspace, path string, r
 		return nil
 	}
 	key := plan.Key()
+	if len(gone) > 0 {
+		key += " gone " + strings.Join(gone, " ")
+	}
 	var before string
 	var beforeAt *time.Time
 	// The nudge is recorded before it is sent, so two drives at once send one.
 	_, err := UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
-		if r.State != model.CrunchRunning || r.Nudged == key && r.NudgedAt != nil && now.Sub(*r.NudgedAt) < crunchNudgeAgain {
+		if r.State == model.CrunchPaused || r.Nudged == key && r.NudgedAt != nil && now.Sub(*r.NudgedAt) < crunchNudgeAgain {
 			return errCrunchUnchanged
 		}
 		before, beforeAt = r.Nudged, r.NudgedAt
@@ -445,7 +476,7 @@ func (g *Gateway) endCrunch(ctx context.Context, uid string) (summary string, en
 	now := g.now().UTC().Truncate(time.Second)
 	// The end is claimed in the record: a claim that is old was left by a caller that died.
 	run, err = UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {
-		if r.EndingAt != nil && now.Sub(*r.EndingAt) < model.TeamPendingMaxAge || crunchBusy(*r) {
+		if r.EndingAt != nil && now.Sub(*r.EndingAt) < model.TeamPendingMaxAge || crunchBusy(*r) || crunchMergeUnderWay(*r, now) {
 			return errCrunchUnchanged
 		}
 		r.EndingAt = &now
@@ -460,6 +491,8 @@ func (g *Gateway) endCrunch(ctx context.Context, uid string) (summary string, en
 	if err != nil {
 		return "", false, err
 	}
+	// A request that cannot be cleared is not worth a run that never ends.
+	_ = g.crunchAttention(ctx, path, uid, true)
 	if summary, err = g.writeCrunchEnd(ctx, path, run); err != nil {
 		_, releaseErr := UpdateCrunchRun(path, uid, func(r *model.CrunchRun) error {
 			r.EndingAt = nil
@@ -472,6 +505,9 @@ func (g *Gateway) endCrunch(ctx context.Context, uid string) (summary string, en
 }
 
 func (g *Gateway) writeCrunchEnd(ctx context.Context, path string, run model.CrunchRun) (string, error) {
+	if err := g.parkCrunchPRs(ctx, path, run); err != nil {
+		return "", err
+	}
 	if err := g.letGoUnanswered(ctx, path, run.IssueUID); err != nil {
 		return "", err
 	}

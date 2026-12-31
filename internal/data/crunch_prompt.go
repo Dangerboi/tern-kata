@@ -7,6 +7,18 @@ import (
 	"github.com/Dangerboi/tern-kata/internal/model"
 )
 
+// writeCrunchPRRules are the lead's rules of a run that opens pull requests.
+func writeCrunchPRRules(b *strings.Builder, merge bool) {
+	fmt.Fprintf(b, "- `%s start <ref>`, only for what `next` lists. The run closes each Issue itself once its pull request is merged.\n", crunchLeadCmd)
+	fmt.Fprintf(b, "- After `finish`, do the repository's own review and gate steps in the Issue's worktree (what its agent instructions ask for before a push), commit what they need, then `%s pr <ref> --title \"<title>\" --body-file F`. That is the only way anything is pushed: never push, open or merge a pull request yourself.\n", crunchLeadCmd)
+	b.WriteString("- The body says what changed and how it was checked, in the repository's own style for pull requests.\n")
+	if merge {
+		fmt.Fprintf(b, "- The run merges. When `next` lists a pull request to mend, fix its branch in its worktree, run the checks, then `%s pr` again.\n", crunchLeadCmd)
+	} else {
+		b.WriteString("- The person merges. An Issue is parked on its pull request, and what depends on it waits.\n")
+	}
+}
+
 // CrunchLeadPrompt is the first message of a Crunch run's lead: what the run is, that `crunch-lead next` says what to do, and the
 // rules it works by. It holds no Issue text. sender and messageFrom are as in AgentPrompt.
 func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string) string {
@@ -29,8 +41,13 @@ func CrunchLeadPrompt(cmd model.StartAgent, sender string, messageFrom []string)
 	fmt.Fprintf(&b, "- Ask when `next` says to, in one `ask` form for all of them: the first choice accepts all recommendations, nothing is preselected, no field is required. A form that timed out or was dismissed is no answer. Then run `%s answer <id> --text T` (or `--recommended`) for each question answered, and `%s asked` once.\n\n", crunchLeadCmd, crunchLeadCmd)
 
 	b.WriteString("# Working an Issue\n\n")
-	fmt.Fprintf(&b, "- `%s start <ref> --closes agent|run`, only for what `next` lists. Use `--closes run` when the repository's rules do not count a local commit as done, such as when a PR or a merge is needed; else `agent`.\n", crunchLeadCmd)
+	if cmd.Lead.PR {
+		writeCrunchPRRules(&b, cmd.Lead.Merge)
+	} else {
+		fmt.Fprintf(&b, "- `%s start <ref> --closes agent|run`, only for what `next` lists. Use `--closes run` when the repository's rules do not count a local commit as done, such as when a PR or a merge is needed; else `agent`.\n", crunchLeadCmd)
+	}
 	b.WriteString("- One background subagent for each started Issue, the whole wave together, named as `start` says. Its task carries the Issue's full ref and the lines `start` prints.\n")
+	fmt.Fprintf(&b, "- In a run with full agents (`%s state` says so), start no subagent for an Issue: write its task to a file and give it to `start` with `--brief-file`. The run starts an agent in a terminal of its own, which reports by a comment on the Issue and a message to you; write to it with `tern-kata message`.\n", crunchLeadCmd)
 	b.WriteString("- When it reports, check the report against the design's `Acceptance`. Then:\n")
 	fmt.Fprintf(&b, "  - `%s finish <ref> --commit <sha> --test \"<command>\"` when it holds. A refusal says what is missing: send the agent back for it.\n", crunchLeadCmd)
 	fmt.Fprintf(&b, "  - `%s fail <ref> --reason <word> --message T` when the try failed. It is the Issue's one try; use the same word for the same cause.\n", crunchLeadCmd)

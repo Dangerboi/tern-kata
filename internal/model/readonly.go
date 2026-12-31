@@ -21,6 +21,7 @@ const ReadOnlyRefusal = "Cannot change kata: this connection is read-only."
 var writingActions = map[Action]bool{
 	NewIssue: true, NewChild: true, CreateIssueAction: true, EditBody: true, AddComment: true, ReplyAction: true, UndoAction: true,
 	CommentIssueAction: true, ClaimIssueAction: true, OpenClose: true, ReopenAction: true, OpenDelete: true, RestoreDeletedAction: true,
+	CrunchChoose: true, CrunchOwnWords: true, CrunchOwnSend: true, CrunchPutOffQuestion: true, CrunchTakeAll: true,
 	OpenMoveProject: true, OpenDates: true, OpenRecurrenceAction: true, NotifyOnUnblockAction: true, MoveCardLeft: true, MoveCardRight: true,
 	WrapUpSweepAction: true,
 
@@ -77,6 +78,8 @@ func writeError(msg Msg) error {
 	case CrunchStarted:
 		return msg.Err
 	case CrunchStateSet:
+		return msg.Err
+	case CrunchSettled:
 		return msg.Err
 	}
 	_, _, err, _ := outcomeOf(msg)

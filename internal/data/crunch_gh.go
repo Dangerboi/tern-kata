@@ -1,0 +1,389 @@
+package data
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// This file is the only place that runs `gh`. Every call is an argument array, never a shell string, ends after ghTimeout and reads
+// JSON where `gh` has it. Titles, bodies and branch names reach `gh` as the value of a `--flag=value` argument, so none of them
+// reads as a flag.
+
+const (
+	ghTimeout = time.Minute
+	// ghMaxFiles is the most files GitHub lists for a pull request.
+	ghMaxFiles = 3000
+)
+
+// runGH runs `gh` in dir and returns what it printed.
+func (g *Gateway) runGH(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
+	defer cancel()
+	if g.gh != nil {
+		return g.gh(ctx, dir, args...)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	// A child of `gh` that keeps the pipes open would otherwise hold the call past its limit.
+	cmd.WaitDelay = time.Second
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		switch {
+		case errors.Is(err, exec.ErrNotFound):
+			return nil, errors.New("`gh`, GitHub's command line, is not installed")
+		case ctx.Err() != nil:
+			return nil, fmt.Errorf("gh %s did not answer: %w", ghVerb(args), ctx.Err())
+		}
+		return nil, fmt.Errorf("gh %s: %s", ghVerb(args), cmp.Or(ghSaid(stderr.String()), err.Error()))
+	}
+	return stdout.Bytes(), nil
+}
+
+// ghVerb names a call in an error without its arguments, which may hold a whole PR body.
+func ghVerb(args []string) string { return strings.Join(args[:min(len(args), 2)], " ") }
+
+// ghSaid is what `gh` printed about a failure, on one line and bounded.
+func ghSaid(stderr string) string {
+	said := []rune(oneLine(strings.Join(strings.Fields(stderr), " ")))
+	if len(said) > 300 {
+		return string(said[:300]) + "…"
+	}
+	return string(said)
+}
+
+func (g *Gateway) ghJSON(ctx context.Context, dir string, into any, args ...string) error {
+	out, err := g.runGH(ctx, dir, args...)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(out, into); err != nil {
+		return fmt.Errorf("gh %s printed what cannot be read: %w", ghVerb(args), err)
+	}
+	return nil
+}
+
+// ghRepository is a repository pull requests go to. Methods are the merge methods it allows, the preferred one first.
+type ghRepository struct {
+	Name          string
+	DefaultBranch string
+	Permission    string
+	Methods       []string
+}
+
+// mayMerge says whether the permission GitHub gives the viewer includes merging.
+func (r ghRepository) mayMerge() bool {
+	return r.Permission == "ADMIN" || r.Permission == "MAINTAIN" || r.Permission == "WRITE"
+}
+
+// ghRepoInfo reads the repository name: owner/repo, with the host in front off github.com.
+func (g *Gateway) ghRepoInfo(ctx context.Context, dir, name string) (ghRepository, error) {
+	var view struct {
+		DefaultBranchRef struct {
+			Name string `json:"name"`
+		} `json:"defaultBranchRef"`
+		ViewerPermission   string `json:"viewerPermission"`
+		SquashMergeAllowed bool   `json:"squashMergeAllowed"`
+		MergeCommitAllowed bool   `json:"mergeCommitAllowed"`
+		RebaseMergeAllowed bool   `json:"rebaseMergeAllowed"`
+	}
+	if err := g.ghJSON(ctx, dir, &view, "repo", "view", name, "--json",
+		"defaultBranchRef,viewerPermission,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"); err != nil {
+		return ghRepository{}, err
+	}
+	repo := ghRepository{Name: name, DefaultBranch: view.DefaultBranchRef.Name, Permission: view.ViewerPermission}
+	for _, method := range []struct {
+		name    string
+		allowed bool
+	}{{"squash", view.SquashMergeAllowed}, {"merge", view.MergeCommitAllowed}, {"rebase", view.RebaseMergeAllowed}} {
+		if method.allowed {
+			repo.Methods = append(repo.Methods, method.name)
+		}
+	}
+	return repo, nil
+}
+
+type ghCheckState string
+
+const (
+	ghCheckPending ghCheckState = "pending"
+	ghCheckPassed  ghCheckState = "passed"
+	ghCheckFailed  ghCheckState = "failed"
+)
+
+type ghCheck struct {
+	Name  string
+	State ghCheckState
+}
+
+// ghPullRequest is one read of a pull request. State, Mergeable, MergeState and ReviewDecision are GitHub's words.
+type ghPullRequest struct {
+	URL    string
+	Number int
+	// State is OPEN, CLOSED or MERGED.
+	State string
+	Draft bool
+	// Head is the commit the branch HeadBranch of the repository of HeadOwner stands at; Base is a branch name.
+	Head       string
+	HeadBranch string
+	HeadOwner  string
+	Base       string
+	// Mergeable is MERGEABLE, CONFLICTING or UNKNOWN. MergeState says BEHIND only where the base is protected for it: ghBehindBy
+	// tells for any.
+	Mergeable        string
+	MergeState       string
+	ReviewDecision   string
+	ChangesRequested bool
+	Checks           []ghCheck
+	MergeCommit      string
+}
+
+// ghRollup is one entry of statusCheckRollup: a check run, or a commit status with its own names.
+type ghRollup struct {
+	Name         string    `json:"name"`
+	WorkflowName string    `json:"workflowName"`
+	Status       string    `json:"status"`
+	Conclusion   string    `json:"conclusion"`
+	Context      string    `json:"context"`
+	State        string    `json:"state"`
+	StartedAt    time.Time `json:"startedAt"`
+}
+
+func (r ghRollup) state() ghCheckState {
+	word := r.State
+	if r.Status != "" {
+		if r.Status != "COMPLETED" {
+			return ghCheckPending
+		}
+		word = r.Conclusion
+	}
+	switch word {
+	case "SUCCESS", "NEUTRAL", "SKIPPED":
+		return ghCheckPassed
+	case "PENDING", "EXPECTED", "":
+		return ghCheckPending
+	}
+	return ghCheckFailed
+}
+
+// ghChecks keeps of a check that was run again only its newest run.
+func ghChecks(rollup []ghRollup) []ghCheck {
+	var checks []ghCheck
+	var started []time.Time
+	at := map[[2]string]int{}
+	for _, r := range rollup {
+		key := [2]string{r.WorkflowName, cmp.Or(r.Name, r.Context)}
+		check := ghCheck{Name: key[1], State: r.state()}
+		i, seen := at[key]
+		switch {
+		case !seen:
+			at[key] = len(checks)
+			checks, started = append(checks, check), append(started, r.StartedAt)
+		// A run that has not started yet has no time and is the newest.
+		case r.StartedAt.IsZero() || !started[i].IsZero() && r.StartedAt.After(started[i]):
+			checks[i], started[i] = check, r.StartedAt
+		}
+	}
+	return checks
+}
+
+// ghPR reads the pull request number of repo afresh. number may also be its URL, with repo "".
+func (g *Gateway) ghPR(ctx context.Context, dir, repo string, number int) (ghPullRequest, error) {
+	return g.ghViewPR(ctx, dir, strconv.Itoa(number), "--repo="+repo)
+}
+
+// ghPRAt reads the pull request at url.
+func (g *Gateway) ghPRAt(ctx context.Context, dir, url string) (ghPullRequest, error) {
+	return g.ghViewPR(ctx, dir, url)
+}
+
+func (g *Gateway) ghViewPR(ctx context.Context, dir string, which ...string) (ghPullRequest, error) {
+	var view struct {
+		URL             string `json:"url"`
+		Number          int    `json:"number"`
+		State           string `json:"state"`
+		IsDraft         bool   `json:"isDraft"`
+		HeadRefOid      string `json:"headRefOid"`
+		HeadRefName     string `json:"headRefName"`
+		BaseRefName     string `json:"baseRefName"`
+		Mergeable       string `json:"mergeable"`
+		MergeStateState string `json:"mergeStateStatus"`
+		ReviewDecision  string `json:"reviewDecision"`
+		HeadOwner       struct {
+			Login string `json:"login"`
+		} `json:"headRepositoryOwner"`
+		LatestReviews []struct {
+			State string `json:"state"`
+		} `json:"latestReviews"`
+		StatusCheckRollup []ghRollup `json:"statusCheckRollup"`
+		MergeCommit       *struct {
+			OID string `json:"oid"`
+		} `json:"mergeCommit"`
+	}
+	args := append(append([]string{"pr", "view"}, which...), "--json", "url,number,state,isDraft,headRefOid,headRefName,"+
+		"headRepositoryOwner,baseRefName,mergeable,mergeStateStatus,reviewDecision,latestReviews,statusCheckRollup,mergeCommit")
+	if err := g.ghJSON(ctx, dir, &view, args...); err != nil {
+		return ghPullRequest{}, err
+	}
+	pr := ghPullRequest{URL: view.URL, Number: view.Number, State: view.State, Draft: view.IsDraft, Head: view.HeadRefOid,
+		HeadBranch: view.HeadRefName, HeadOwner: view.HeadOwner.Login, Base: view.BaseRefName, Mergeable: view.Mergeable,
+		MergeState: view.MergeStateState, ReviewDecision: view.ReviewDecision, Checks: ghChecks(view.StatusCheckRollup)}
+	for _, review := range view.LatestReviews {
+		pr.ChangesRequested = pr.ChangesRequested || review.State == "CHANGES_REQUESTED"
+	}
+	pr.ChangesRequested = pr.ChangesRequested || view.ReviewDecision == "CHANGES_REQUESTED"
+	if view.MergeCommit != nil {
+		pr.MergeCommit = view.MergeCommit.OID
+	}
+	return pr, nil
+}
+
+// ghAPIArgs calls the REST path of repo, on the host its name carries.
+func ghAPIArgs(repo, path string, extra ...string) []string {
+	args := []string{"api"}
+	if parts := strings.Split(repo, "/"); len(parts) == 3 {
+		args = append(args, "--hostname="+parts[0])
+		repo = parts[1] + "/" + parts[2]
+	}
+	return append(append(args, extra...), "repos/"+repo+"/"+path)
+}
+
+// ghBehindBy is how many commits of the branch base the commit head lacks.
+func (g *Gateway) ghBehindBy(ctx context.Context, dir, repo, base, head string) (int, error) {
+	var compared struct {
+		BehindBy *int `json:"behind_by"`
+	}
+	path := "compare/" + escapeRef(base) + "..." + escapeRef(head) + "?per_page=1"
+	if err := g.ghJSON(ctx, dir, &compared, ghAPIArgs(repo, path)...); err != nil {
+		return 0, err
+	}
+	if compared.BehindBy == nil {
+		return 0, errors.New("gh api did not say how far the branch is behind")
+	}
+	return *compared.BehindBy, nil
+}
+
+// escapeRef keeps a branch name from being read as part of the path or the query of an API call.
+func escapeRef(ref string) string {
+	return strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(ref)
+}
+
+// errCrunchFilesIncomplete says GitHub answered and the pull request's files still cannot all be told, unlike a `gh` that failed.
+var errCrunchFilesIncomplete = errors.New("the pull request's list of changed files is not complete")
+
+// ghPRFiles are the paths the pull request touches, a renamed file under both names. It fails rather than return part of the list.
+func (g *Gateway) ghPRFiles(ctx context.Context, dir, repo string, number int) ([]string, error) {
+	var pull struct {
+		ChangedFiles *int `json:"changed_files"`
+	}
+	at := "pulls/" + strconv.Itoa(number)
+	if err := g.ghJSON(ctx, dir, &pull, ghAPIArgs(repo, at)...); err != nil {
+		return nil, err
+	}
+	switch {
+	case pull.ChangedFiles == nil:
+		return nil, fmt.Errorf("%w: GitHub did not say how many there are", errCrunchFilesIncomplete)
+	case *pull.ChangedFiles > ghMaxFiles:
+		return nil, fmt.Errorf("%w: it changes %d files, and GitHub lists only %d", errCrunchFilesIncomplete, *pull.ChangedFiles, ghMaxFiles)
+	}
+	out, err := g.runGH(ctx, dir, ghAPIArgs(repo, at+"/files?per_page=100", "--paginate")...)
+	if err != nil {
+		return nil, err
+	}
+	// `gh api --paginate` prints one array, or one for each page, as its version has it.
+	var files []string
+	listed := 0
+	for pages := json.NewDecoder(bytes.NewReader(out)); ; {
+		var page []struct {
+			Filename string `json:"filename"`
+			Previous string `json:"previous_filename"`
+		}
+		if err := pages.Decode(&page); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("%w: it cannot be read: %w", errCrunchFilesIncomplete, err)
+		}
+		for _, file := range page {
+			if file.Filename == "" {
+				return nil, fmt.Errorf("%w: a file is listed without its name", errCrunchFilesIncomplete)
+			}
+			listed++
+			files = append(files, file.Filename)
+			if file.Previous != "" {
+				files = append(files, file.Previous)
+			}
+		}
+	}
+	if listed != *pull.ChangedFiles {
+		return nil, fmt.Errorf("%w: it changes %d files and %d were listed", errCrunchFilesIncomplete, *pull.ChangedFiles, listed)
+	}
+	return files, nil
+}
+
+// ghListedPR is a pull request as `gh pr list` names it.
+type ghListedPR struct {
+	URL       string `json:"url"`
+	Number    int    `json:"number"`
+	HeadOwner struct {
+		Login string `json:"login"`
+	} `json:"headRepositoryOwner"`
+}
+
+// ghOpenPR is the open pull request of repo whose head is branch in the repository of headOwner, found false without one.
+func (g *Gateway) ghOpenPR(ctx context.Context, dir, repo, headOwner, branch string) (pr ghListedPR, found bool, err error) {
+	var list []ghListedPR
+	if err := g.ghJSON(ctx, dir, &list, "pr", "list", "--repo="+repo, "--head="+branch, "--state=open", "--limit=100",
+		"--json", "url,number,headRepositoryOwner"); err != nil {
+		return ghListedPR{}, false, err
+	}
+	i := slices.IndexFunc(list, func(p ghListedPR) bool { return strings.EqualFold(p.HeadOwner.Login, headOwner) })
+	if i < 0 {
+		return ghListedPR{}, false, nil
+	}
+	return list[i], true, nil
+}
+
+// ghNewPR is a pull request to open. Head is a branch, or owner:branch from a fork.
+type ghNewPR struct {
+	Head, Base, Title, Body string
+}
+
+// ghCreatePR opens the pull request in repo and returns where it is.
+func (g *Gateway) ghCreatePR(ctx context.Context, dir, repo string, pr ghNewPR) (url string, number int, err error) {
+	out, err := g.runGH(ctx, dir, "pr", "create", "--repo="+repo, "--head="+pr.Head, "--base="+pr.Base, "--title="+pr.Title, "--body="+pr.Body)
+	if err != nil {
+		return "", 0, err
+	}
+	// The URL is the last line `gh pr create` prints.
+	lines := strings.Fields(string(out))
+	if len(lines) > 0 {
+		url = lines[len(lines)-1]
+		if _, last, found := strings.Cut(url, "/pull/"); found {
+			if number, err = strconv.Atoi(last); err == nil && number > 0 {
+				return url, number, nil
+			}
+		}
+	}
+	return "", 0, errors.New("gh pr create did not print the address of the pull request")
+}
+
+// ghMergePR merges the pull request with method (squash, merge or rebase), and only while its head is still head.
+func (g *Gateway) ghMergePR(ctx context.Context, dir, repo string, number int, method, head string) error {
+	if method != "squash" && method != "merge" && method != "rebase" {
+		return fmt.Errorf("%q is no way to merge a pull request", method)
+	}
+	_, err := g.runGH(ctx, dir, "pr", "merge", strconv.Itoa(number), "--repo="+repo, "--"+method, "--match-head-commit="+head)
+	return err
+}

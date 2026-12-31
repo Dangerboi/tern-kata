@@ -1,0 +1,619 @@
+package model
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// The Crunch Page is where the person answers a run's questions and reads how far the run is. It exists only while a run of the
+// shown Project is on or paused: the Page bar, the Menu and its key offer it only then, and it is left when the run ends. The
+// questions come from the run record the Pane last drove or read; what each holds up, and what waits and is left out, come with
+// LoadCrunch, as the Pane does not read the Project's Issues for that itself.
+
+const (
+	ModeCrunchPage   Mode = "crunch-page"
+	ModeCrunchAnswer Mode = "crunch-answer"
+)
+
+const (
+	ShowCrunchPage Action = "show-crunch"
+
+	// CrunchChoose answers the selected question with the highlighted choice.
+	CrunchChoose         Action = "crunch-choose"
+	CrunchNextChoice     Action = "crunch-next-choice"
+	CrunchPreviousChoice Action = "crunch-previous-choice"
+	CrunchOwnWords       Action = "crunch-own-words"
+	CrunchPutOffQuestion Action = "crunch-put-off"
+	CrunchTakeAll        Action = "crunch-take-all"
+	CrunchOwnSend        Action = "crunch-own-send"
+	CrunchOwnCancel      Action = "crunch-own-cancel"
+)
+
+// CrunchPageTitle names the Page in the Page bar and the Menu.
+const CrunchPageTitle = "Crunch"
+
+// Why an action of the Page is off.
+const (
+	CrunchNoQuestionReason       = "No question is waiting."
+	CrunchNoChoiceReason         = "The question has no choices: answer in your own words."
+	CrunchNoRecommendationReason = "No question that is left has a recommendation."
+	CrunchEmptyAnswerReason      = "Write an answer first."
+	CrunchPutOffAlreadyReason    = "It is put off already."
+	CrunchQuestionGoneReason     = "The question is not waiting for an answer any more."
+)
+
+// CrunchOutlook is what Kata adds to a run's record: what each waiting question holds up, and the Issues that wait or are left out.
+type CrunchOutlook struct {
+	Holds   map[string][]string
+	Waiting []CrunchLeft
+	LeftOut []CrunchLeft
+}
+
+// OutlookOfCrunch reads the outlook from the run and the open Issues of its Project (see PlanCrunch).
+func OutlookOfCrunch(run CrunchRun, issues []CrunchCandidate) CrunchOutlook {
+	plan := PlanCrunch(run, issues)
+	p := newCrunchPlanner(&run, issues)
+	p.scope()
+	p.sortRunOrder()
+	p.holdQuestions()
+	out := CrunchOutlook{Holds: map[string][]string{}, Waiting: plan.Waiting, LeftOut: plan.LeftOut}
+	for _, q := range run.Questions {
+		for _, u := range p.holds[q.ID] {
+			out.Holds[q.ID] = append(out.Holds[q.ID], p.issues[u].Ref)
+		}
+	}
+	return out
+}
+
+// CrunchPageState is what the Page keeps: the selected question and highlighted choice, the outlook of each run read, and the one
+// read and the one answer that are out.
+type CrunchPageState struct {
+	Selected string
+	// Choice is the highlighted choice counted from 1; 0 is the recommended one.
+	Choice   int
+	Sending  bool
+	Outlooks map[string]CrunchOutlook
+	Own      CrunchOwnAnswer
+	loading  bool
+	again    bool
+}
+
+// CrunchOwnAnswer is the card that takes an answer in the person's own words.
+type CrunchOwnAnswer struct {
+	Open  bool
+	ID    string
+	Text  string
+	Caret Caret
+	Err   error
+}
+
+// CrunchQuestionSelectMsg is a click on a question's card; CrunchOptionMsg one on its choice number Option, counted from 0.
+type CrunchQuestionSelectMsg struct{ ID string }
+
+func (CrunchQuestionSelectMsg) msg() {}
+
+type CrunchOptionMsg struct {
+	ID     string
+	Option int
+}
+
+func (CrunchOptionMsg) msg()        {}
+func (CrunchOptionMsg) userAction() {}
+
+type CrunchAnswerKind string
+
+const (
+	CrunchAnswerText      CrunchAnswerKind = "answer"
+	CrunchAnswerPutOff    CrunchAnswerKind = "put-off"
+	CrunchAnswerRecommend CrunchAnswerKind = "recommended"
+)
+
+// AnswerCrunch asks the gateway to settle questions of the run RunUID: one answered with Text, one put off, or every one that is
+// neither answered nor put off answered with its recommendation. Actor must be who started the run.
+type AnswerCrunch struct {
+	Connection              int
+	Workspace, RunUID       string
+	Actor                   string
+	Kind                    CrunchAnswerKind
+	QuestionID, Text, Label string
+}
+
+func (AnswerCrunch) cmd() {}
+
+// CrunchSettled answers AnswerCrunch. IDs are the questions it settled, Runs the records as they stand afterwards, so that a
+// refused action redraws what is true. Note is worded for a Notice: something that went wrong after and stopped nothing.
+type CrunchSettled struct {
+	Connection int
+	Kind       CrunchAnswerKind
+	IDs        []string
+	Runs       []CrunchRun
+	Note       string
+	Err        error
+}
+
+func (CrunchSettled) msg() {}
+
+// LoadCrunch reads the run records, writing nothing, and the outlook of the run of ProjectID (0: none). A read-only Pane uses it in
+// place of DriveCrunch.
+type LoadCrunch struct {
+	Connection int
+	Workspace  string
+	ProjectID  int64
+}
+
+func (LoadCrunch) cmd() {}
+
+type CrunchLoaded struct {
+	Connection int
+	Runs       []CrunchRun
+	Outlooks   map[string]CrunchOutlook
+	Err        error
+}
+
+func (CrunchLoaded) msg() {}
+
+// CrunchPageRun is the run of the shown Project on the connected daemon.
+func (m Model) CrunchPageRun() (CrunchRun, bool) {
+	if len(m.CrunchRuns) == 0 {
+		return CrunchRun{}, false
+	}
+	project, ok := m.crunchProject()
+	if !ok {
+		return CrunchRun{}, false
+	}
+	i := slices.IndexFunc(m.CrunchRuns, func(r CrunchRun) bool { return r.ProjectID == project.ID && !OtherDaemon(r.DaemonUID, m.Daemon.UID) })
+	if i < 0 {
+		return CrunchRun{}, false
+	}
+	return m.CrunchRuns[i], true
+}
+
+// CrunchPageShown says the Page exists: a run of the shown Project is on or paused.
+func (m Model) CrunchPageShown() bool {
+	_, ok := m.CrunchPageRun()
+	return ok
+}
+
+func (m Model) OnCrunch() bool { return m.Page == PageCrunch }
+
+// CrunchPageQuestion is a waiting question as the Page lists it.
+type CrunchPageQuestion struct {
+	CrunchQuestion
+	// Holds are the refs of the Issues it holds up.
+	Holds []string
+}
+
+// Choices are the options, and the recommendation when it is none of them.
+func (q CrunchPageQuestion) Choices() []string {
+	if q.Recommendation == "" || slices.Contains(q.Options, q.Recommendation) {
+		return q.Options
+	}
+	return append(slices.Clone(q.Options), q.Recommendation)
+}
+
+// CrunchQuestions are the waiting questions of the run, the one that holds up most first, then in the order they were asked.
+func (m Model) CrunchQuestions() []CrunchPageQuestion {
+	run, ok := m.CrunchPageRun()
+	if !ok {
+		return nil
+	}
+	outlook := m.CrunchPage.Outlooks[run.IssueUID]
+	var out []CrunchPageQuestion
+	for _, q := range run.Questions {
+		if q.State != CrunchWaiting {
+			continue
+		}
+		holds := outlook.Holds[q.ID]
+		if holds == nil {
+			holds = crunchRecordHolds(run, q)
+		}
+		out = append(out, CrunchPageQuestion{CrunchQuestion: q, Holds: holds})
+	}
+	slices.SortStableFunc(out, func(a, b CrunchPageQuestion) int { return cmp.Compare(len(b.Holds), len(a.Holds)) })
+	return out
+}
+
+// crunchRecordHolds is what the record alone knows a question holds up, until the outlook is read.
+func crunchRecordHolds(run CrunchRun, q CrunchQuestion) []string {
+	holds := []string{q.IssueRef}
+	for _, t := range run.Issues {
+		if t.UID != q.IssueUID && slices.Contains(t.HeldFor, q.ID) {
+			holds = append(holds, t.Ref)
+		}
+	}
+	return holds
+}
+
+// SelectedCrunchQuestion is the question the cursor is on: the selected one, else the first.
+func (m Model) SelectedCrunchQuestion() (CrunchPageQuestion, bool) {
+	questions := m.CrunchQuestions()
+	if len(questions) == 0 {
+		return CrunchPageQuestion{}, false
+	}
+	return questions[max(slices.IndexFunc(questions, func(q CrunchPageQuestion) bool { return q.ID == m.CrunchPage.Selected }), 0)], true
+}
+
+// CrunchChoice is the highlighted choice of q, counted from 0, and -1 when q has none.
+func (m Model) CrunchChoice(q CrunchPageQuestion) int {
+	choices := q.Choices()
+	if len(choices) == 0 {
+		return -1
+	}
+	if m.CrunchPage.Choice > 0 && m.CrunchPage.Choice <= len(choices) {
+		return m.CrunchPage.Choice - 1
+	}
+	return max(slices.Index(choices, q.Recommendation), 0)
+}
+
+// CrunchStateRows are the Page's rows for the state of the run, those of the card with what Kata adds.
+func (m Model) CrunchStateRows() []CrunchRow {
+	run, ok := m.CrunchPageRun()
+	if !ok {
+		return nil
+	}
+	return crunchSectionRows(m.crunchStateSections(run, m.CrunchPage.Outlooks[run.IssueUID])...)
+}
+
+// crunchStateSections are the run's Issues by where they stand, for the card and the Page. outlook adds why an Issue waits and
+// what is left out; the card, which reads none, passes its zero value.
+func (m Model) crunchStateSections(run CrunchRun, outlook CrunchOutlook) []crunchSection {
+	worked, pulls, waits, closed, handed, skipped, left := crunchSection{title: "Being worked"}, crunchSection{title: "Waiting on pull requests"},
+		crunchSection{title: "Waiting"}, crunchSection{title: "Closed"}, crunchSection{title: "Handed over"}, crunchSection{title: "Skipped"},
+		crunchSection{title: "Left out"}
+	why := make(map[string]string, len(outlook.Waiting))
+	for _, w := range outlook.Waiting {
+		why[w.UID] = w.Why
+	}
+	for _, t := range run.Issues {
+		row := CrunchRow{Ref: m.RefOf(t.Ref), Title: crunchPlain(t.Title), Detail: crunchPlain(t.Reason)}
+		into := &skipped
+		switch t.Stage {
+		case CrunchWorking, CrunchClaiming:
+			into, row.Detail = &worked, crunchPlain(t.Agent)
+		case CrunchMerging, CrunchParked:
+			into = &pulls
+			if t.PR != nil {
+				row.Detail = crunchPlain(strings.TrimSpace(t.PR.URL + " " + t.PR.Note))
+			}
+		case CrunchAside:
+			into, row.Detail = &waits, "set aside until its question is answered"
+		case CrunchPrepared:
+			into, row.Detail = &waits, cmp.Or(crunchPlain(why[t.UID]), "prepared, not started")
+			if len(t.HeldFor) > 0 {
+				row.Detail = "waits for the answer to a question"
+			}
+		case CrunchClosed:
+			into = &closed
+		case CrunchHanded:
+			into = &handed
+			if t.Finished {
+				row.Detail = "finished, waits for a merge"
+				if t.Branch != "" {
+					row.Detail += " of " + crunchPlain(t.Branch)
+				}
+			}
+		case CrunchPassed:
+			if row.Detail == "" {
+				row.Detail = "another session claimed it"
+			}
+		}
+		into.rows = append(into.rows, row)
+	}
+	outside := func(into *crunchSection, list []CrunchLeft) {
+		for _, l := range list {
+			if run.Issue(l.UID) != nil {
+				continue
+			}
+			row := CrunchRow{Ref: m.RefOf(l.Ref), Detail: crunchPlain(l.Why)}
+			if issue := m.issueByUID(l.UID); issue != nil {
+				row.Title = crunchPlain(issue.Title)
+			}
+			into.rows = append(into.rows, row)
+		}
+	}
+	outside(&waits, outlook.Waiting)
+	outside(&left, outlook.LeftOut)
+	return []crunchSection{worked, pulls, waits, closed, handed, skipped, left}
+}
+
+// CrunchPageRefusal is why action cannot run on the Page now, "" when it can. The buttons are drawn disabled with it.
+func (m Model) CrunchPageRefusal(action Action) string {
+	if m.ReadOnly {
+		return ReadOnlyRefusal
+	}
+	run, ok := m.CrunchPageRun()
+	if !ok {
+		return CrunchNoRunReason
+	}
+	if run.Actor != "" && run.Actor != m.MessageActor() {
+		return fmt.Sprintf("Only %s, who started the run, can answer it.", crunchPlain(ActorName(run.Actor)))
+	}
+	if m.CrunchPage.Sending {
+		return CrunchSendingReason
+	}
+	q, ok := m.SelectedCrunchQuestion()
+	if action == CrunchTakeAll {
+		if !slices.ContainsFunc(m.CrunchQuestions(), func(q CrunchPageQuestion) bool { return !q.PutOff && q.Recommendation != "" }) {
+			return CrunchNoRecommendationReason
+		}
+		return ""
+	}
+	switch {
+	case !ok:
+		return CrunchNoQuestionReason
+	case action == CrunchChoose && len(q.Choices()) == 0:
+		return CrunchNoChoiceReason
+	case action == CrunchPutOffQuestion && q.PutOff:
+		return CrunchPutOffAlreadyReason
+	}
+	return ""
+}
+
+func (m Model) refuseCrunchPage(verb, thing, reason string) Model {
+	if reason == ReadOnlyRefusal {
+		return m.fail(reason)
+	}
+	return m.fail(Refused(verb, thing, Clause(reason)))
+}
+
+func crunchPageMode(Model) Mode { return ModeCrunchPage }
+
+func enterCrunchPage(m Model) (Model, []Cmd) {
+	m.CrunchPage.Choice = 0
+	m, drive := driveCrunch(m, true)
+	m, load := loadCrunch(m)
+	return m, append(drive, load...)
+}
+
+func clearCrunchPage(m Model) Model {
+	m.CrunchPage.Own = CrunchOwnAnswer{}
+	return m
+}
+
+// settleCrunchPage leaves the Page once it no longer exists: its run ended, or another Project or daemon is shown.
+func (m Model) settleCrunchPage() Model {
+	if m.Page == PageCrunch && !m.CrunchPageShown() {
+		return m.leavePage()
+	}
+	return m
+}
+
+// loadCrunch asks for the records and the shown run's outlook, one read at a time.
+func loadCrunch(m Model) (Model, []Cmd) {
+	if m.CrunchPage.loading {
+		m.CrunchPage.again = true
+		return m, nil
+	}
+	m.CrunchPage.loading = true
+	cmd := LoadCrunch{Connection: m.Connection, Workspace: m.Workspace}
+	if m.Page == PageCrunch {
+		if project, ok := m.crunchProject(); ok {
+			cmd.ProjectID = project.ID
+		}
+	}
+	return m, []Cmd{cmd}
+}
+
+func crunchLoaded(m Model, msg CrunchLoaded) (Model, []Cmd) {
+	if msg.Connection != m.Connection || !m.CrunchPage.loading {
+		return m, nil
+	}
+	m.CrunchPage.loading = false
+	if msg.Err != nil {
+		m = m.fail(Cannot("read", "the Crunch runs", msg.Err))
+	} else {
+		// A Pane that drives learns of ended runs there; this read says it for one that does not.
+		if m.ReadOnly {
+			if lines := m.crunchChanges(msg.Runs); len(lines) > 0 {
+				m = m.say(crunchPlain(strings.Join(lines, " ")))
+			}
+		}
+		m.CrunchRuns = msg.Runs
+		m.CrunchPage.Outlooks = msg.Outlooks
+	}
+	if !m.CrunchPage.again {
+		return m, nil
+	}
+	m.CrunchPage.again = false
+	return loadCrunch(m)
+}
+
+func moveCrunchQuestion(m Model, action Action) Model {
+	questions := m.CrunchQuestions()
+	if len(questions) == 0 {
+		return m
+	}
+	i := max(slices.IndexFunc(questions, func(q CrunchPageQuestion) bool { return q.ID == m.CrunchPage.Selected }), 0)
+	moveCursor(&i, len(questions), action)
+	return m.selectCrunchQuestion(questions[i].ID)
+}
+
+func (m Model) selectCrunchQuestion(id string) Model {
+	if q, ok := m.SelectedCrunchQuestion(); !ok || q.ID != id {
+		m.CrunchPage.Choice = 0
+	}
+	m.CrunchPage.Selected = id
+	return m
+}
+
+func stepCrunchChoice(back bool) func(Model) Model {
+	return func(m Model) Model {
+		q, ok := m.SelectedCrunchQuestion()
+		if n := len(q.Choices()); ok && n > 0 {
+			m.CrunchPage.Selected = q.ID
+			m.CrunchPage.Choice = cycleIndex(m.CrunchChoice(q), n, back) + 1
+		}
+		return m
+	}
+}
+
+// answerCrunch sends one AnswerCrunch for the run shown; the caller has checked CrunchPageRefusal.
+func answerCrunch(m Model, kind CrunchAnswerKind, id, text string) (Model, []Cmd) {
+	run, ok := m.CrunchPageRun()
+	if !ok {
+		return m, nil
+	}
+	label := "all recommendations"
+	if id != "" {
+		label = id
+	}
+	m.CrunchPage.Sending = true
+	return m.say(Progress("Sending", label)), []Cmd{AnswerCrunch{Connection: m.Connection, Workspace: m.crunchWorkspace(run.ProjectID), RunUID: run.IssueUID,
+		Actor: m.MessageActor(), Kind: kind, QuestionID: id, Text: text, Label: label}}
+}
+
+func chooseCrunch(m Model) (Model, []Cmd) {
+	if q, ok := m.SelectedCrunchQuestion(); ok && len(q.Choices()) == 0 && m.CrunchPageRefusal(CrunchOwnWords) == "" {
+		return ownCrunch(m)
+	}
+	if reason := m.CrunchPageRefusal(CrunchChoose); reason != "" {
+		return m.refuseCrunchPage("answer", "the question", reason), nil
+	}
+	q, _ := m.SelectedCrunchQuestion()
+	return answerCrunch(m, CrunchAnswerText, q.ID, q.Choices()[m.CrunchChoice(q)])
+}
+
+func ownCrunch(m Model) (Model, []Cmd) {
+	if reason := m.CrunchPageRefusal(CrunchOwnWords); reason != "" {
+		return m.refuseCrunchPage("answer", "the question", reason), nil
+	}
+	q, _ := m.SelectedCrunchQuestion()
+	m.CrunchPage.Selected = q.ID
+	m.CrunchPage.Own = CrunchOwnAnswer{Open: true, ID: q.ID}
+	return m, nil
+}
+
+func putOffCrunch(m Model) (Model, []Cmd) {
+	if reason := m.CrunchPageRefusal(CrunchPutOffQuestion); reason != "" {
+		return m.refuseCrunchPage("put off", "the question", reason), nil
+	}
+	q, _ := m.SelectedCrunchQuestion()
+	return answerCrunch(m, CrunchAnswerPutOff, q.ID, "")
+}
+
+func takeAllCrunch(m Model) (Model, []Cmd) {
+	if reason := m.CrunchPageRefusal(CrunchTakeAll); reason != "" {
+		return m.refuseCrunchPage("take", "the recommendations", reason), nil
+	}
+	return answerCrunch(m, CrunchAnswerRecommend, "", "")
+}
+
+func crunchOwnKey(m Model, msg KeyMsg) (Model, []Cmd) {
+	own := &m.CrunchPage.Own
+	binding, bound := LookupBindingForMode(msg.Chord, ModeCrunchAnswer)
+	switch {
+	case bound && binding.Action == CrunchOwnCancel:
+		m.CrunchPage.Own = CrunchOwnAnswer{}
+	case bound && binding.Action == CrunchOwnSend:
+		text := strings.TrimSpace(own.Text)
+		if text == "" {
+			own.Err = errors.New(CrunchEmptyAnswerReason)
+			return m, nil
+		}
+		// The question may have been settled or replaced while the answer was typed: the card stays, with what was written.
+		if !slices.ContainsFunc(m.CrunchQuestions(), func(q CrunchPageQuestion) bool { return q.ID == own.ID }) {
+			own.Err = errors.New(CrunchQuestionGoneReason)
+			return m, nil
+		}
+		if reason := m.CrunchPageRefusal(CrunchOwnWords); reason != "" {
+			own.Err = errors.New(reason)
+			return m, nil
+		}
+		id := own.ID
+		m.CrunchPage.Own = CrunchOwnAnswer{}
+		return answerCrunch(m, CrunchAnswerText, id, text)
+	default:
+		var edited bool
+		if own.Text, edited = editText(own.Text, &own.Caret, "", bound, msg); edited {
+			own.Err = nil
+		}
+	}
+	return m, nil
+}
+
+func crunchSettled(m Model, msg CrunchSettled) (Model, []Cmd) {
+	// A daemon switch forgets what was out, so an answer of the daemon left behind finds nothing.
+	if msg.Connection != m.Connection || !m.CrunchPage.Sending {
+		return m, nil
+	}
+	m.CrunchPage.Sending = false
+	m = m.learnReadOnly(msg.Err)
+	if msg.Runs != nil {
+		m.CrunchRuns = msg.Runs
+		m.CrunchPage.Choice = 0
+	}
+	switch {
+	case msg.Err != nil:
+		m = m.fail(Cannot("settle", "the question", msg.Err))
+	default:
+		text := "Answered " + strings.Join(msg.IDs, ", ") + "."
+		if msg.Kind == CrunchAnswerPutOff {
+			text = "Put off " + strings.Join(msg.IDs, ", ") + "."
+		}
+		if msg.Note != "" {
+			text += " " + msg.Note
+		}
+		m = m.say(crunchPlain(text))
+	}
+	m, drive := driveCrunch(m, true)
+	m, load := loadCrunch(m)
+	return m, append(drive, load...)
+}
+
+func updateCrunchPage(m Model, msg Msg) (Model, []Cmd, bool) {
+	switch msg := msg.(type) {
+	case CrunchSettled:
+		m, cmds := crunchSettled(m, msg)
+		return m, cmds, true
+	case CrunchLoaded:
+		m, cmds := crunchLoaded(m, msg)
+		return m, cmds, true
+	case CrunchQuestionSelectMsg:
+		return m.selectCrunchQuestion(msg.ID), nil, true
+	case CrunchOptionMsg:
+		if !m.OnCrunch() || m.covered() {
+			return m, nil, true
+		}
+		m = m.selectCrunchQuestion(msg.ID)
+		if q, ok := m.SelectedCrunchQuestion(); ok && q.ID == msg.ID && msg.Option >= 0 && msg.Option < len(q.Choices()) {
+			m.CrunchPage.Choice = msg.Option + 1
+			m, cmds := chooseCrunch(m)
+			return m, cmds, true
+		}
+		return m.refuseCrunchPage("answer", "the question", CrunchQuestionGoneReason), nil, true
+	}
+	return m, nil, false
+}
+
+var crunchPageRows = func() []actionEntry {
+	modes := []Mode{ModeCrunchPage}
+	row := func(action Action, bound []KeyLabel, help, line string, rank int, handle func(Model) (Model, []Cmd)) actionEntry {
+		return actionEntry{action: action, modes: modes, keys: bound, help: help, footer: modes, sheet: []sheetLine{{sheetCrunch, rank, line}}, handle: handle}
+	}
+	return []actionEntry{
+		row(CrunchChoose, keys("enter", "enter"), "answer", "Answer with the highlighted choice", 3, chooseCrunch),
+		row(CrunchNextChoice, keys("right", "→", "l", "l"), "choice", "Highlight the next choice", 4, pure(stepCrunchChoice(false))),
+		row(CrunchPreviousChoice, keys("left", "←", "h", "h"), "previous choice", "Highlight the previous choice", 5, pure(stepCrunchChoice(true))),
+		row(CrunchOwnWords, keys("o", "o"), "own words", "Answer in your own words", 6, ownCrunch),
+		row(CrunchPutOffQuestion, keys("p", "p"), "put off", "Put the question off", 7, putOffCrunch),
+		row(CrunchTakeAll, keys("a", "a"), "take all", "Take all recommendations", 8, takeAllCrunch),
+	}
+}()
+
+// PutOffQuestion counts the question as shown and left without an answer, as a form that was dismissed does: one put off after it
+// was asked before, when no Issue is being worked, is over for the run.
+func (r *CrunchRun) PutOffQuestion(id string) error {
+	q := r.Question(id)
+	switch {
+	case q == nil || q.State != CrunchWaiting:
+		return r.Answer(id, "")
+	case q.PutOff:
+		return refused("Question %s is put off already.", id)
+	}
+	q.PutOff = true
+	r.FormShown([]string{id}, crunchWorked(*r) == 0)
+	return nil
+}

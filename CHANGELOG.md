@@ -10,7 +10,12 @@ All notable changes to tern-kata are listed here. The format follows [Keep a Cha
 
 - Crunch works through a Project's ready Issues: a lead agent prepares them, asks you what it cannot decide, and has each worked by a subagent on its own branch. Start it with `Shift+Z` or `tern-kata crunch`. Needs omp.
   - Preview a run first, and choose its label, lowest priority and limits. You can pause, resume and stop it.
+  - While a run is on or paused, a **Crunch** Page (`7`, or the Menu) lists its waiting questions, the one that holds up most first. Choose an answer, write your own, put one off or take all recommendations. A waiting question also raises an Attention request.
+  - With `--full-agents`, or "Full agents" on the start card, each Issue is worked by an omp session in a terminal of its own that you can open and write to. It goes on if the lead stops.
   - Finished work stays on its branch. Issues that depend on it wait until you merge it.
+  - With `--pr`, the run pushes each finished branch and opens a pull request for it, in the upstream repository when you work in a fork. Needs a GitHub remote and a logged-in `gh`.
+  - With `--merge`, the run also merges those pull requests once their checks passed, one at a time, and then starts the Issues that waited for them. It needs write access. Pull requests that change CI, releases, credentials, permissions or hooks are left for you.
+  - An agent that shows no progress for two checks gets one recovery attempt; then its Issue is handed to you with its branch. A long command that is still running does not count as stuck.
 
 ## [0.28.1] - 2026-12-28
 

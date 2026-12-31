@@ -7,7 +7,7 @@ generated: { by: omp/claude-opus-5-6, at: 2026-12-31T10:20:00Z }
 
 # Crunch
 
-A Crunch run works through the ready Issues of one Project until none is left that it can work on. It starts one agent, the **lead**, in a terminal of its own. The lead prepares each Issue, asks you what only you can decide, and gives each Issue to a subagent, which works in a worktree on a branch of its own. A run never pushes, merges or opens a pull request: you merge the branches.
+A Crunch run works through the ready Issues of one Project until none is left that it can work on. It starts one agent, the **lead**, in a terminal of its own. The lead prepares each Issue, asks you what only you can decide, and gives each Issue to a subagent, which works in a worktree on a branch of its own. By default a run never pushes, merges or opens a pull request: you merge the branches. [`--pr`](#open-pull-requests-with---pr) and [`--merge`](#merge-them-with---merge) change that.
 
 To put agents on the children of one parent Issue, use a [Team](agents.md#teams) instead.
 
@@ -39,12 +39,12 @@ tern-kata crunch --label bug --priority P2 --limit 5 --parallel 2
 | `--limit <n>` | Limit | Start work on at most this many Issues. No limit unless you set one. Issues the lead closes while preparing do not count. |
 | `--parallel <n>` | Parallel | Work on at most this many Issues at once, and prepare as many at once. No limit unless you set one. |
 | `--verify` | Verify | Have a second agent confirm each Issue's work ([below](#confirm-the-work-with---verify)). |
+| `--pr` | Pull requests | Push each finished branch and open a pull request ([below](#open-pull-requests-with---pr)). |
+| `--merge` | Merge | As `--pr`, and merge the pull requests. |
 | `--tab`, `--split`, `--background` | Tab, Split, Background | Where the lead opens. From a shell a new tab is the default, and `--split` needs `TERN_PANE`. |
 | `--dry-run` | Preview | Show what a run would do. It reads kata only, so it cannot tell what the lead will find out while preparing. |
 
 Without `--limit` and `--parallel`, a run in a Project with many ready Issues can use a lot of your model quota. Look at the preview first.
-
-`--pr`, `--merge` and `--full-agents` are not available yet and are refused.
 
 ## What is worked, and in which order
 
@@ -80,6 +80,25 @@ A question can also come up during the work. That Issue is set aside with its co
 
 Your answers are saved as comments on the Issues too.
 
+## The Crunch page
+
+While a run of the Project shown is on or paused, the Page bar and the Menu have a **Crunch** Page (`7`). It goes when the run ends, and the Pane says so.
+
+The waiting questions come first, the one that holds up most at the top, each with its ticket, its findings, its choices with the recommendation marked, and the tickets it holds up. Below them is the state of the run: being worked, waiting on pull requests, waiting and for what, closed, handed over, skipped and left out.
+
+| Key or button | Does |
+|---|---|
+| `←`/`→`, then `Enter`, or a click on a choice | Answer with that choice |
+| `O`, **Own words** | Write your own answer |
+| `P`, **Put off** | Leave the question for later. It counts as a question shown without an answer, so one you put off after the lead already asked it is over for the run once nothing is being worked. |
+| `A`, **Take all recommendations** | Answer every question that has a recommendation and is neither answered nor put off |
+
+An answer is written on the ticket and the lead is told which questions were answered. With `--full-agents` the ticket's own agent is told too. The first answer counts: a form the lead has open stays open, and its answer to the same question is refused with the first one. A question that replaces another says which one, and only the new one can be answered.
+
+A waiting question raises an Attention request on its ticket (one per ticket, at your inbox), so it also shows on the [Attention Page](pages-and-board.md). It is cleared when the ticket's last question is settled or the run ends. A request someone else wrote there is left as it is.
+
+On a read-only connection, and for a run another person started, the Page shows the run and its actions are off with the reason.
+
 ## Where the work is
 
 Each Issue is worked in its own [Issue worktree](agents.md#agents-in-an-issue-worktree), on the branch its `work.branch` names. Your checkout is not touched. If files change there during the run, the lead tells you and leaves them alone.
@@ -94,6 +113,70 @@ When a branch the run handed to you is merged during the run, the run closes its
 A run that starts later holds the same Issues back: each Issue closed on a commit carries a mark with that commit (`tern-kata.crunch.finished`), and what it blocks waits until the commit is merged. That goes by the commit itself, so merge the branch as it is: after a squash or a rebase the commit never arrives and the dependents keep waiting. To free them then, remove the mark from the blocker with `kata meta unset <ref> tern-kata.crunch.finished`.
 
 To have finished work changed instead of merging it, reply on its Issue. The next run takes it up again on the same branch.
+A run with `--pr` also counts work as merged when its pull request is, however it was merged.
+
+## Open pull requests with `--pr`
+
+The run pushes each finished branch to `origin` and opens a pull request for it. When the checkout has an `upstream` remote, as in a fork, the pull request is opened in that repository, else in origin's. It goes into the repository's default branch.
+
+This needs a GitHub `origin` remote and a `gh` that is logged in and can reach the repository. Without them the run is refused before it claims anything. Without `--pr` the run never pushes and never runs `gh`.
+
+For each Issue:
+
+1. When its agent is done, the lead does the repository's own review and gate steps in the worktree.
+2. `tern-kata crunch-lead pr` pushes the branch, with your push hooks, never forced. It refuses a worktree with uncommitted changes and a head that is not the finished commit or built on it. A pull request that is already open for the branch is taken over.
+3. The Issue's `work.pr_url` names the pull request. The run releases the Issue and parks it there for you to merge. The end summary lists these pull requests.
+
+Issues that depend on a parked Issue wait until the pull request is merged. The run closes every Issue itself, so `--closes` has no effect. With `--verify`, the confirmation is checked before anything is pushed.
+
+The run fetches the default branch when it starts and after it sees a merge, and starts each new Issue branch from what it fetched. Your checked-out branch and your files are not changed.
+
+## Merge them with `--merge`
+
+`--merge` does what `--pr` does, and then merges the pull requests the run opened, so that a chain of dependent Issues can finish in one run. It needs write access to the repository the pull requests go to: with less, the run says so at the start, opens the pull requests and leaves them parked.
+
+The run merges one pull request at a time, and looks at each on GitHub at most once a minute. It merges only when all of this holds in one fresh read:
+
+- it is open, not a draft, and goes into the default branch
+- its head is the commit the run pushed
+- every check has finished and passed (skipped and neutral count as passed). Without any check it waits two minutes after the push
+- no review asks for changes, and a required approval is there
+- it has no conflict and is not behind its base
+
+The merge uses the first of squash, merge commit and rebase that the repository allows. It is refused if the head moved after the read. The run never uses `--admin` or `--auto`, skips no hook and changes no branch rule. After a merge it fetches the base, closes the Issue with the pull request as evidence, and starts what waited for it.
+
+When a pull request cannot merge as it is, the lead is told what to do, then pushes again with `tern-kata crunch-lead pr`:
+
+| What happened | What the lead does |
+|---|---|
+| The branch is behind the base | Merges the base into the branch and runs the checks |
+| It conflicts with the base | Merges the base, resolves the conflicts and runs the checks |
+| A check failed | Fixes the cause. There is one such round: if a check fails again, the Issue is handed to you |
+| Somebody else pushed to the branch | Merges what was pushed, reads it and runs the checks |
+
+These stay for you to merge, whatever their checks say. The pull request is parked, and the end summary names the files or the reason:
+
+- it changes CI, release or publish steps, credentials, permissions, git hooks, or the hooks and settings of agents (such as `.github/workflows/`, `CODEOWNERS`, `.husky/`, `.claude/`, `.omp/`, `.agents/`), a renamed file under either name
+- its list of files cannot be read in full
+- GitHub refuses the merge
+
+A pull request you merge yourself is noticed, and its Issue closed. One you close without merging is handed back to you. Both are watched only while the run is on.
+
+A pause merges nothing and leaves the pull requests open. A stop, or the end of the run, leaves those still open parked for you.
+
+## Full agents with `--full-agents`
+
+By default the lead works each Issue with a subagent of its own. With `--full-agents`, or "Full agents" on the start card, each started Issue gets an omp session in a terminal of its own, in that Issue's worktree. The terminals open in the background (the hidden `kata agents` session); open one to watch the agent or write to it. The lead still explores with subagents.
+
+The lead writes each agent's task, and the agent reports with a comment on its Issue and a message to the lead. The same checks close an Issue, `--verify` included.
+
+- **They go on without the lead.** When the lead stops, the run pauses and nothing new starts, but the agents already at work carry on. A resumed run's new lead takes over the ones still running and starts none twice.
+- **A closed terminal is noticed.** If an agent's terminal goes away before its work is finished, the lead checks what was done, and either finishes it or starts a new agent in the same worktree.
+- **`stop` waits for them**, also when the lead is gone.
+- **A provider error in any of them pauses the run**, as one in the lead does.
+- **Terminals stay open** after the work is finished. Close them yourself.
+
+Each full agent is a whole omp session, so a run with them uses considerably more memory than one with subagents. omp's limit on subagents does not apply to them, and there is no other cap unless `--parallel` sets one.
 
 ## Confirm the work with `--verify`
 
@@ -118,6 +201,16 @@ While the Project has a run, `Shift+Z` shows its state, its options and its Issu
 - Closing the run's own Issue in kata ends the run in the same way.
 - The run goes on with no kata Pane open: the plugin looks after it about every 10 seconds.
 
+## Stuck agents
+
+While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that omp reports from the agent. A tool call that is still running counts as activity, so a long build or test is not stuck.
+
+After two looks in a row without any of these, the lead is told to look at what the agent does. It gets one recovery: the lead tells it to go on, or starts another agent in the same worktree. If there is still no progress, the lead stops the agent and hands you the Issue with its branch. The run itself never stops an agent.
+
+A paused run is not looked at, and after a resume or after the machine slept the run starts counting again.
+
+When the lead's context is compacted, it gets the state of the run again and is told to check which of its subagents still run before it starts anything.
+
 ## When a run pauses by itself
 
 The card and `tern-kata crunch status` name the reason. A pause does not use up an Issue's try. Fix the cause, then resume. The run does not check whether the cause is gone: if it isn't, it pauses again.
@@ -129,6 +222,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 | The provider refused the login | Sign in to the provider in omp. |
 | The model is not available | Choose another model for the agent. |
 | kata could not be reached | Check the daemon with `kata daemon status`. |
+| GitHub could not be reached for ten minutes (`--merge`, or watching parked pull requests) | Check `gh auth status` and your connection. |
 | Three Issues in a row failed for the same reason | Read the reason, which often lies outside the Issues, such as a broken build. The three are tried again after you resume. |
 
 A paused run never ends or resumes by itself.
@@ -140,6 +234,7 @@ A paused run never ends or resumes by itself.
 | Closed | The work is done, with the commit and its tests as evidence. The branch still has to be merged. | Closed as done |
 | Handed over, finished | The work is done, but this repository does not count a local commit as done. Merge the branch. | Open, `needs-review`, `needs-human` with the branch |
 | Handed over, needs you | Only you can go on. The message says why. | Open, `needs-review`, `needs-human` with the message |
+| Parked | With `--pr`: the pull request is open and waits for you to merge it. | Open and unowned, with `work.pr_url` |
 | Skipped | Its one try failed, or its question got no answer. | Open and unowned. With an unanswered question also `needs-review` and `needs-human` |
 | Passed | Another session claimed it first or took it over. | As that session left it |
 

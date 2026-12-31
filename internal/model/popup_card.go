@@ -60,6 +60,7 @@ const (
 	CardDaemon
 	CardDaemonRemove
 	CardCrunch
+	CardCrunchAnswer
 )
 
 type cardEntry struct {
@@ -368,6 +369,17 @@ func buildCards() []cardEntry {
 			table:   &crunchTable,
 			editing: []fieldEditing{{mode: ModeCrunch, actions: []Action{NextField, PreviousField, NextChoice, PreviousChoice, DeleteInput, ClearInput}, nextAlso: []string{"enter"}}},
 			choices: crunchChoiceSet,
+		},
+		{
+			card: CardCrunchAnswer, name: "crunch-answer", open: func(m Model) bool { return m.CrunchPage.Own.Open },
+			typed:  func(m Model) string { return m.CrunchPage.Own.Text },
+			modes:  []Mode{ModeCrunchAnswer},
+			key:    crunchOwnKey,
+			busy:   func(Model) bool { return false },
+			fields: []FieldSpec{}, input: true,
+			editing: []fieldEditing{{mode: ModeCrunchAnswer, actions: []Action{DeleteInput, ClearInput}, clear: "clear answer"}},
+			text:    func(m *Model) (*string, *Caret) { return &m.CrunchPage.Own.Text, &m.CrunchPage.Own.Caret },
+			erased:  func(m Model, _ Action, _ bool) Model { m.CrunchPage.Own.Err = nil; return m },
 		},
 		{
 			card: CardAgentMessage, name: "agent-message", open: func(m Model) bool { return m.AgentMessage.Open },

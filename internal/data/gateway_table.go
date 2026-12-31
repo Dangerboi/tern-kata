@@ -250,6 +250,12 @@ func init() {
 		return g.driveCrunch(withConnection(ctx, cmd.Connection), cmd)
 	})
 	local((*Gateway).setCrunchState)
+	local(func(g *Gateway, ctx context.Context, cmd model.AnswerCrunch) model.Msg {
+		return g.answerCrunch(withConnection(ctx, cmd.Connection), cmd)
+	})
+	local(func(g *Gateway, ctx context.Context, cmd model.LoadCrunch) model.Msg {
+		return g.loadCrunch(withConnection(ctx, cmd.Connection), cmd)
+	})
 	local((*Gateway).previewCrunch)
 	local((*Gateway).crunchLead)
 	write((*Gateway).reconcileAgentsOnSwitch)

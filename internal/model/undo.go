@@ -205,7 +205,7 @@ func undoBoundary(cmd Cmd) (string, bool) {
 		LoadTeamKids, ResolveComment, ReadFolderSnapshot,
 		ForgetAgentRecord,
 		LoadRemoteAgents, LoadAgentTarget, ReadIssueWorktree, RemoveIssueWorktree,
-		SetTeamPaused, StartCrunch, SetCrunchState, PreviewCrunch, DriveCrunch, CrunchLeadCall,
+		SetTeamPaused, StartCrunch, SetCrunchState, PreviewCrunch, DriveCrunch, CrunchLeadCall, AnswerCrunch, LoadCrunch,
 		CloseIssueCmd, ReopenIssueCmd, SetDatesCmd, DeleteIssueCmd, UndoChange:
 		return "", false
 	case MoveBoardCardCmd:

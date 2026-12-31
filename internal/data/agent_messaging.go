@@ -24,6 +24,8 @@ type AgentMessaging struct {
 	Coordinating bool
 	// CrunchRun is the Issue uid of the Crunch run the agent leads, "" for every other agent. It needs no address.
 	CrunchRun string
+	// CrunchWorker is `<run uid>:<name>` for the worker a Crunch run started on an Issue, "" for every other agent.
+	CrunchWorker string
 }
 
 // AgentAddress is the Agent address of the agent in block whose address prefix is prefix: the one spelling the Pane records and

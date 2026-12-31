@@ -81,6 +81,9 @@ func TestCrunchLeadSendsEveryVerbAsItsCall(t *testing.T) {
 		{[]string{"provider-error", "--status", "429", "--message", "--help", "--agent", "Crunch-aa11"}, "",
 			model.CrunchLeadCall{Verb: model.CrunchLeadProviderError, Status: 429, Text: "--help", Agent: "Crunch-aa11"}},
 		{[]string{"provider-error", "--status", "0", "--message", ""}, "", model.CrunchLeadCall{Verb: model.CrunchLeadProviderError}},
+		{[]string{"recover", "aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadRecover, Ref: "aa11"}},
+		{[]string{"activity", "--agent", "Crunch-aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadActivity, Agent: "Crunch-aa11"}},
+		{[]string{"activity", "--running", "--agent", "Crunch-aa11"}, "", model.CrunchLeadCall{Verb: model.CrunchLeadActivity, Agent: "Crunch-aa11", Running: true}},
 	} {
 		sent, out, err := runLead(t, crunchLeadEnv, tc.stdin, model.CrunchLeadAnswered{Text: "done\n"}, tc.args...)
 		tc.want.Workspace, tc.want.RunUID = "/w", "run-uid"

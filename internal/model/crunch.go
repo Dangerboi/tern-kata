@@ -34,6 +34,7 @@ const (
 	CrunchPauseModel       CrunchPause = "agent_model"
 	CrunchPauseKata        CrunchPause = "kata_outage"
 	CrunchPauseSameFailure CrunchPause = "same_failure"
+	CrunchPauseGitHub      CrunchPause = "github_outage"
 )
 
 // CrunchDefaultFloor is the lowest priority a run takes without `--priority` or `--all`.
@@ -190,6 +191,8 @@ type CrunchQuestion struct {
 	Replaces       string              `json:"replaces,omitempty"`
 	// Comment is the Kata comment that holds the question.
 	Comment string `json:"comment,omitempty"`
+	// PutOff says the person set it aside on the Crunch Page, so that taking all recommendations leaves it open.
+	PutOff bool `json:"put_off,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -206,6 +209,19 @@ type CrunchPR struct {
 	FixRounds int        `json:"fix_rounds,omitempty"`
 	Note      string     `json:"note,omitempty"`
 	LookedAt  *time.Time `json:"looked_at,omitempty"`
+	// PushedAt is when Head was pushed: a PR without checks only counts as passing some minutes after it.
+	PushedAt *time.Time `json:"pushed_at,omitempty"`
+	// Base is the branch of Repo the pull request goes into, Remote the checkout's remote that has it.
+	Base   string `json:"base,omitempty"`
+	Remote string `json:"remote,omitempty"`
+	// Checks are the names of the checks seen on the pull request, which a later head has to have run too before a merge.
+	Checks []string `json:"checks,omitempty"`
+	// Conflict says it cannot be merged into its base; Moved that its branch on GitHub no longer stands at Head; Waits what else a
+	// merge waits for; MergingAt since when a merge of it is under way.
+	Conflict  bool       `json:"conflict,omitempty"`
+	Moved     bool       `json:"moved,omitempty"`
+	Waits     string     `json:"waits,omitempty"`
+	MergingAt *time.Time `json:"merging_at,omitempty"`
 }
 
 // CrunchProgress is what the drive last saw of the work on an Issue. Mark changes with every sign of work; Still counts the looks in a
@@ -217,6 +233,20 @@ type CrunchProgress struct {
 	ActiveAt  *time.Time `json:"active_at,omitempty"`
 	Running   *time.Time `json:"running,omitempty"`
 	Recovered bool       `json:"recovered,omitempty"`
+}
+
+// CrunchOutage is a row of failed calls: when the first and the latest of them failed.
+type CrunchOutage struct {
+	Since  time.Time `json:"since"`
+	Latest time.Time `json:"latest"`
+}
+
+// CrunchRaise is an Attention request the run raised on an Issue with a waiting question: the address it went to and the sender the
+// request reads as.
+type CrunchRaise struct {
+	IssueUID string `json:"issue_uid"`
+	Address  string `json:"address"`
+	From     string `json:"from"`
 }
 
 // CrunchRun is one record of crunch.json.
@@ -252,6 +282,10 @@ type CrunchRun struct {
 	NudgedAt *time.Time `json:"nudged_at,omitempty"`
 	// Asking is the form `next` told the lead to show and `asked` has not yet counted.
 	Asking *CrunchForm `json:"asking,omitempty"`
+	// Inbox is the address the person reads Attention requests at, "" for their actor. Raised are the requests the run raised there,
+	// which are the only ones it clears.
+	Inbox  string        `json:"inbox,omitempty"`
+	Raised []CrunchRaise `json:"raised,omitempty"`
 	// EndingAt is set by the one caller that is ending the run; one that crashed leaves it to another once it is old.
 	EndingAt *time.Time `json:"ending_at,omitempty"`
 
@@ -259,6 +293,11 @@ type CrunchRun struct {
 	MayMerge  bool   `json:"may_merge,omitempty"`
 	MergeRepo string `json:"merge_repo,omitempty"`
 	MergeNote string `json:"merge_note,omitempty"`
+	// BaseRemote and BaseBranch are what a run that opens pull requests fetches, and starts its new branches from.
+	BaseRemote string `json:"base_remote,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
+	// GitHubDown is the current row of `gh` calls that failed while merging, nil while GitHub answers.
+	GitHubDown *CrunchOutage `json:"github_down,omitempty"`
 
 	StartedAt time.Time `json:"started_at"`
 	// DaemonUID and DaemonName are the daemon the run was started on, as on a Team.

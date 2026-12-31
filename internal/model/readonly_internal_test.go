@@ -60,6 +60,7 @@ var readingActions = []Action{
 	ConfirmDeleteViewAction, KeepViewAction, OpenWorkerCard, WorkerSave, WorkerCancel, WorkerRestartIdle, WorkerRestartNow, WorkerLeave,
 	WorkerEdit, WorkerSupervision, WorkerOffIdle, WorkerOffNow, WorkerOffCancel, WorkflowStepAdd, WorkflowStepRemove, WorkflowStepMoveUp,
 	WorkflowStepMoveDown, OpenCrunchCard, CrunchCardCancel, CrunchCardPreview, CrunchCardStopKeep,
+	ShowCrunchPage, CrunchNextChoice, CrunchPreviousChoice, CrunchOwnCancel,
 }
 
 // declaredActions reads every Action constant from the package's source, by name.

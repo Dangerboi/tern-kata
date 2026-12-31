@@ -18,6 +18,9 @@ var crunchFieldWords = map[model.Field]struct{ label, hint string }{
 	model.CrunchCardLimit:    {"Limit", "The most Issues to start. Empty is no cap."},
 	model.CrunchCardParallel: {"Parallel", "The most Issues worked at once. Empty is no cap."},
 	model.CrunchCardVerify:   {"Verify", "A second agent confirms each Issue's work before it closes."},
+	model.CrunchCardPR:       {"Pull requests", "Pushes each finished branch and opens a pull request for you to merge."},
+	model.CrunchCardMerge:    {"Merge", "Also merges each pull request once its checks and reviews allow. Includes pull requests."},
+	model.CrunchCardFull:     {"Full agents", "Each Issue's agent is an omp session in a terminal of its own. They use more memory."},
 }
 
 func crunchLayer(m model.Model) tern.Element {
