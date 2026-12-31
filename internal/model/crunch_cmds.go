@@ -132,6 +132,8 @@ type CrunchLeadCall struct {
 	Reason      string
 	Status      int
 	Agent       string
+	// Again redoes a `start` of an Issue being worked; JSON says the answer is read as data, which carries no words.
+	Again, JSON bool
 }
 
 func (CrunchLeadCall) cmd() {}

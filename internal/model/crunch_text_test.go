@@ -132,11 +132,11 @@ func TestCheckCrunchDesignNamesWhatIsLacking(t *testing.T) {
 		{"part of a longer path is not the file", full, []string{"b.go", "a/b"},
 			[]string{"b.go is not named under Files", "a/b is not named under Files"}},
 		{"empty and missing sections", "## Current code\n\n## Files\nx.go\n", []string{"x.go"}, []string{
-			`the section "Current code" is missing or empty`, `the section "Change" is missing or empty`,
-			`the section "Acceptance" is missing or empty`, `the section "Blockers" is missing or empty`,
-			`the section "Open questions" is missing or empty`}},
+			`the section "Current code" is missing or says nothing`, `the section "Change" is missing or says nothing`,
+			`the section "Acceptance" is missing or says nothing`, `the section "Blockers" is missing or says nothing`,
+			`the section "Open questions" is missing or says nothing`}},
 		{"a heading inside a fence is not a section", strings.Replace(full, "## Blockers\nnone\n", "```\n## Blockers\nnone\n```\n", 1), nil,
-			[]string{`the section "Blockers" is missing or empty`}},
+			[]string{`the section "Blockers" is missing or says nothing`}},
 		{"a file named elsewhere does not count", full + "d.go\n", []string{"d.go"}, []string{"d.go is not named under Files"}},
 	} {
 		if got := model.CheckCrunchDesign(c.markdown, c.files); !reflect.DeepEqual(got, c.want) {

@@ -23,6 +23,9 @@ var (
 		`spend(?:ing)?[- _]?limit|resource.?exhausted|free limit reached|额度不足|额度耗尽`)
 	// loginText is what omp says when it has no credential to send the request with.
 	loginText = regexp.MustCompile(`(?i)no api[ _-]?key|no credentials? |no auth available|(?:use|run) /login`)
+	// modelText is a model that was not named or that the provider does not have.
+	modelText = regexp.MustCompile(`(?i)\bno model\b|model[_ -]not[_ -]found|(?:unknown|invalid|no such) model|` +
+		`\bmodel\b[^.\n]{0,80}(?:not found|does not exist|is not (?:available|supported))`)
 )
 
 // Classify sorts a failed request by the status the provider answered. The text is read only when no status was
@@ -41,6 +44,8 @@ func Classify(status int, text string) Class {
 			return Quota
 		case loginText.MatchString(text):
 			return Login
+		case modelText.MatchString(text):
+			return Model
 		}
 	}
 	return None

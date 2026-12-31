@@ -471,7 +471,8 @@ func crunchPreviewed(m Model, msg CrunchPreviewed) Model {
 func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 	sent := m.crunchOut
 	// A daemon switch forgets what was out, so an answer of the daemon left behind finds nothing.
-	if sent == nil || OtherDaemon(msg.Run.DaemonUID, m.Daemon.UID) {
+	// A Pane that has not learned its daemon's uid cannot tell, and must not stay waiting for an answer that came.
+	if sent == nil || m.Daemon.UID != "" && OtherDaemon(msg.Run.DaemonUID, m.Daemon.UID) {
 		return m, nil
 	}
 	m.crunchOut = nil
@@ -621,6 +622,8 @@ func crunchPauseWords(p CrunchPause) string {
 		return "the model is not available"
 	case CrunchPauseKata:
 		return "kata could not be reached"
+	case CrunchPauseCheckout:
+		return "no worktree can be made from the checkout"
 	case CrunchPauseSameFailure:
 		return "Issues kept failing for one reason"
 	}
@@ -705,7 +708,10 @@ func (m Model) crunchRunRows(run CrunchRun) []CrunchRow {
 			into, row.Detail = &waits, "set aside until its question is answered"
 		case CrunchPrepared:
 			into, row.Detail = &waits, "prepared, not started"
-			if len(t.HeldFor) > 0 {
+			switch {
+			case t.DesignCheck != "":
+				row.Detail = "its design waits to be checked"
+			case len(t.HeldFor) > 0:
 				row.Detail = "waits for the answer to a question"
 			}
 		case CrunchClosed:
@@ -752,6 +758,12 @@ func (m Model) crunchPreviewRows(plan CrunchPlan) []CrunchRow {
 		row := CrunchRow{Ref: m.RefOf(c.Ref), Title: crunchPlain(c.Title)}
 		if len(after) > 0 {
 			row.Detail = "after " + strings.Join(after, ", ")
+		}
+		if settle := CrunchToSettle(c.Labels); settle != "" {
+			if row.Detail != "" {
+				row.Detail += "; "
+			}
+			row.Detail += settle
 		}
 		work.rows = append(work.rows, row)
 	}

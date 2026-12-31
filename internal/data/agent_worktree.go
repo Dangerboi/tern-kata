@@ -643,7 +643,8 @@ func (g *Gateway) retryBusyLeaving(ctx context.Context) {
 
 func (g *Gateway) removeFinishedWorktree(ctx context.Context, state string, e model.AgentEntry, lock *worktreeLock) {
 	reason, err := g.worktreeInUse(ctx, state, e.Worktree)
-	if err != nil || reason == worktreeTernSilentReason {
+	// Both are about what cannot be asked just now, so the record stays for a later cleanup.
+	if err != nil || reason == worktreeTernSilentReason || reason == worktreeCrunchUnread {
 		return
 	}
 	if reason != "" {

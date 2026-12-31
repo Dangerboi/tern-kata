@@ -184,7 +184,8 @@ func (r *CrunchRun) Answer(id, text string) error {
 	return nil
 }
 
-// Claim marks a prepared Issue as about to be claimed in Kata. Only a running run starts anything.
+// Claim marks a prepared Issue as about to be claimed in Kata. Only a running run starts anything. It checks again what the plan
+// the caller read said, as a question or another start may have been recorded since.
 func (r *CrunchRun) Claim(uid string) error {
 	t, err := r.entry(uid, "claimed", CrunchPrepared)
 	if err != nil {
@@ -193,7 +194,38 @@ func (r *CrunchRun) Claim(uid string) error {
 	if r.State != CrunchRunning {
 		return refused("The run is %s, so it starts nothing.", r.State)
 	}
+	if err := r.answerable(t); err != nil {
+		return err
+	}
+	claiming, busy := 0, 0
+	for _, other := range r.Issues {
+		switch other.Stage {
+		case CrunchClaiming:
+			claiming++
+			busy++
+		case CrunchWorking:
+			busy++
+		}
+	}
+	if r.Flags.Parallel > 0 && busy >= r.Flags.Parallel {
+		return refused("%d Issues are being worked already, the most this run works at once.", busy)
+	}
+	// An Issue started before is counted already.
+	if r.Flags.Limit > 0 && t.StartedAt == nil && r.Started+claiming >= r.Flags.Limit {
+		return refused("The run has started the %d Issues it may start.", r.Flags.Limit)
+	}
 	t.Stage = CrunchClaiming
+	return nil
+}
+
+// answerable refuses to start an Issue while a question about it, or one it is held for, has no answer.
+func (r *CrunchRun) answerable(t *CrunchIssue) error {
+	for _, q := range r.Questions {
+		open := q.State == CrunchWaiting || q.State == CrunchUnanswered
+		if open && (q.IssueUID == t.UID || slices.Contains(t.HeldFor, q.ID)) {
+			return refused("%s waits for the answer to question %s.", t.Ref, q.ID)
+		}
+	}
 	return nil
 }
 
@@ -204,6 +236,32 @@ func (r *CrunchRun) Unclaim(uid string) error {
 		return err
 	}
 	t.Stage = CrunchPrepared
+	t.StartSign = nil
+	return nil
+}
+
+// PutBack puts an Issue nobody did anything on back to prepared, and gives back its count under `--limit`.
+func (r *CrunchRun) PutBack(uid string) error {
+	t, err := r.entry(uid, "put back", CrunchClaiming, CrunchWorking)
+	if err != nil {
+		return err
+	}
+	if t.StartedAt != nil && r.Started > 0 {
+		r.Started--
+	}
+	t.Stage = CrunchPrepared
+	t.StartedAt, t.StartSign, t.VerifyBefore, t.LeadBlock, t.Reopened = nil, nil, nil, "", ""
+	return nil
+}
+
+// Reopen records that the close of an Issue was refused: it is being worked again, and why says what was missing. An accepted
+// close the lead reopened goes back to work the same way.
+func (r *CrunchRun) Reopen(uid, why string) error {
+	t, err := r.entry(uid, "reopened", CrunchClaiming, CrunchWorking, CrunchAside, CrunchClosed)
+	if err != nil {
+		return err
+	}
+	t.Stage, t.Reopened, t.EndedAt = CrunchWorking, why, nil
 	return nil
 }
 
@@ -242,6 +300,7 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 func (t *CrunchIssue) end(stage CrunchStage, now time.Time) {
 	t.Stage = stage
 	t.EndedAt = &now
+	t.Reopened, t.StartSign = "", nil
 }
 
 func (r *CrunchRun) resetFailures() { r.FailReason, r.FailCount = "", 0 }
@@ -288,7 +347,7 @@ func (r *CrunchRun) CloseMerged(uid string, now time.Time) error {
 
 // Pass records that another session has the Issue.
 func (r *CrunchRun) Pass(uid string, now time.Time) error {
-	t, err := r.entry(uid, "passed on", CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "passed on", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
 	if err != nil {
 		return err
 	}
@@ -383,6 +442,6 @@ func (r *CrunchRun) Stop() error {
 	if r.State == CrunchStopping {
 		return refused("The run is stopping already.")
 	}
-	r.State, r.Pause, r.PauseNote = CrunchStopping, "", ""
+	r.State, r.Pause, r.PauseNote, r.Stopped = CrunchStopping, "", "", true
 	return nil
 }

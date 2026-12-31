@@ -2,7 +2,9 @@ package data
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,26 +234,75 @@ func TestCrunchCandidatesFailRatherThanComeUpShort(t *testing.T) {
 	}
 }
 
-func TestCreateCrunchIssueRepeatsAsOneIssuePerRun(t *testing.T) {
+func TestCrunchCandidatesLeaveOutAnIssueWhoseCommentsKataCutOff(t *testing.T) {
+	f := newCrunchFixture(t)
+	other, long := f.uid, f.add("Long thread")
+	f.must(f.client.MarkCrunchFinished(f.ctx, long, "tester", CrunchMark{Commit: crunchCommit, At: time.Now()}))
+	// kata 0.28 cuts only a thread read, so the answer of another release is made here.
+	cut := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/issues/"+long {
+			return false
+		}
+		recorder := httptest.NewRecorder()
+		f.kata.handler.ServeHTTP(recorder, r)
+		var body map[string]any
+		f.must(json.Unmarshal(recorder.Body.Bytes(), &body))
+		body["comments_truncated"] = true
+		w.Header().Set("Content-Type", "application/json")
+		f.must(json.NewEncoder(w).Encode(body))
+		return true
+	}
+	f.kata.intercept.Store(&cut)
+	t.Cleanup(func() { f.kata.intercept.Store(nil) })
+
+	list, err := f.client.CrunchCandidates(f.ctx, f.project.ID, nil)
+	f.must(err)
+	plan := model.PlanCrunch(model.CrunchRun{Flags: model.CrunchFlags{All: true}}, list)
+	if len(plan.LeftOut) != 1 || plan.LeftOut[0].UID != long || !strings.Contains(plan.LeftOut[0].Why, "comments") {
+		t.Errorf("left out %+v", plan.LeftOut)
+	}
+	if len(plan.Prepare) != 1 || plan.Prepare[0].UID != other {
+		t.Errorf("prepare %+v, want the other Issue", plan.Prepare)
+	}
+	if _, err := f.client.ReadCrunchIssue(f.ctx, long); err != nil {
+		t.Errorf("reading it failed: %v", err)
+	}
+}
+
+func TestCrunchRunIssueIsMadeOncePerStart(t *testing.T) {
 	f := newCrunchFixture(t)
 	flags := model.CrunchFlags{Label: "ui", Limit: 2}
-	uid, ref, err := f.client.CreateCrunchIssue(f.ctx, f.project.ID, "tester", flags)
+	state := t.TempDir()
+	// The daemon stores the Issue, but its answer is lost.
+	lost := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/issues") {
+			return false
+		}
+		f.kata.handler.ServeHTTP(httptest.NewRecorder(), r)
+		w.WriteHeader(http.StatusGatewayTimeout)
+		return true
+	}
+	f.kata.intercept.Store(&lost)
+	if _, _, err := f.client.createCrunchRunIssue(f.ctx, state, f.project.ID, "tester", flags); err == nil {
+		t.Fatal("a lost answer read as a success")
+	}
+	f.kata.intercept.Store(nil)
+
+	uid, ref, err := f.client.createCrunchRunIssue(f.ctx, state, f.project.ID, "tester", flags)
 	f.must(err)
-	again, _, err := f.client.CreateCrunchIssue(f.ctx, f.project.ID, "tester", flags)
-	f.must(err)
-	if again != uid || !strings.HasPrefix(ref, "demo#") {
-		t.Fatalf("first %s (%s), repeated %s", uid, ref, again)
+	if open := len(f.candidates(nil)); open != 2 || !strings.HasPrefix(ref, "demo#") {
+		t.Fatalf("the repeated start gave %s and left %d open Issues, want the first one's Issue", ref, open)
 	}
 	issue := f.issue(t, uid)
 	if !slices.Contains(issue.Labels, "crunch-run") || issue.Metadata["tern-kata.crunch.run"] == nil || !strings.Contains(issue.Body, `"ui"`) {
 		t.Errorf("run Issue %+v", issue)
 	}
 
-	f.must(f.client.CloseCrunchIssue(f.ctx, uid, "tester", []model.CloseEvidence{{Kind: model.EvidenceCommit, Value: crunchCommit}}))
-	next, _, err := f.client.CreateCrunchIssue(f.ctx, f.project.ID, "tester", flags)
+	// Another start is another Issue, also while an older one is open.
+	next, _, err := f.client.createCrunchRunIssue(f.ctx, state, f.project.ID, "tester", flags)
 	f.must(err)
 	if next == uid {
-		t.Error("the run after an ended one got the closed Issue")
+		t.Error("a new start got an earlier run's Issue")
 	}
 }
 

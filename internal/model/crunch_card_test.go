@@ -381,3 +381,14 @@ func TestAnswersAfterADaemonSwitchChangeNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestAStartAnswerReachesAPaneThatDoesNotKnowItsDaemonsUID(t *testing.T) {
+	m, _ := press(crunchPane(t), "shift+z")
+	m, _ = press(m, "ctrl+t")
+	run := crunchRun(model.CrunchRunning)
+	run.DaemonUID = "daemon-1"
+	m, _ = model.Update(m, model.CrunchStarted{Run: run, Runs: []model.CrunchRun{run}})
+	if len(m.CrunchRuns) != 1 || !strings.Contains(m.Notice, "Started Crunch") {
+		t.Errorf("notice %q, runs %v", m.Notice, m.CrunchRuns)
+	}
+}
