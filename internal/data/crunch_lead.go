@@ -292,7 +292,7 @@ func (c *crunchCall) releaseInherited() ([]string, error) {
 			if err := restoreCrunchVerify(ctx, k, c.run.Actor, t); err != nil {
 				return err
 			}
-			return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Actor)
+			return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Claimant())
 		}); err != nil {
 			return released, err
 		}
@@ -724,7 +724,7 @@ func (c *crunchCall) cannotStart(t model.CrunchIssue, issues []model.CrunchCandi
 		return "", fmt.Errorf("%s is not open in Kata any more", t.Ref)
 	}
 	if owner := issues[i].Owner; t.Stage == model.CrunchPrepared && owner != "" {
-		if owner == c.run.Actor {
+		if owner == c.run.Claimant() {
 			return "", crunchOwnedByUs(t.Ref, owner)
 		}
 		if err := c.update(func(r *model.CrunchRun) error {
@@ -799,7 +799,7 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 					}
 				}
 				if claimed {
-					return k.ReleaseCrunchIssue(ctx, before.UID, run.Actor)
+					return k.ReleaseCrunchIssue(ctx, before.UID, run.Claimant())
 				}
 				return nil
 			}); err != nil {
@@ -835,7 +835,7 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 		var took bool
 		var owner string
 		err := c.kata(func(ctx context.Context, k *Client) (err error) {
-			took, owner, err = k.ClaimCrunchIssue(ctx, before.UID, run.Actor)
+			took, owner, err = k.ClaimCrunchIssue(ctx, before.UID, run.Claimant())
 			return err
 		})
 		switch {
@@ -843,7 +843,7 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 			// The claim may have reached kata before the answer was lost, so it is released as if it had.
 			claimed = true
 			return fail(err)
-		case !took && owner != "" && owner != run.Actor:
+		case !took && owner != "" && owner != run.Claimant():
 			if err := c.update(func(r *model.CrunchRun) error { return c.pass(r, before.UID) }); err != nil {
 				return "", err
 			}
@@ -852,7 +852,7 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 			if err := c.update(func(r *model.CrunchRun) error { return r.Unclaim(before.UID) }); err != nil {
 				return "", err
 			}
-			return "", crunchOwnedByUs(before.Ref, run.Actor)
+			return "", crunchOwnedByUs(before.Ref, run.Claimant())
 		}
 		claimed = true
 	}
@@ -908,6 +908,10 @@ func (c *crunchCall) begin(before model.CrunchIssue, closer model.CrunchCloser) 
 				return err
 			}
 			verifySet = before.Stage == model.CrunchPrepared
+		}
+		// The claim says whose it is by teammate too, and a new lead has another one.
+		if err := k.SetCrunchTeammate(ctx, t.UID, run.Claimant(), run.LeadTeammate); err != nil {
+			return err
 		}
 		return k.ClearCrunchFinished(ctx, t.UID, run.Actor)
 	}); err != nil {
@@ -973,9 +977,9 @@ func crunchConfirmed(run model.CrunchRun, t model.CrunchIssue, shown *g.ShowIssu
 		return "", fmt.Sprintf("its claim %s is not confirmed", latest.Comment)
 	}
 	teammate := cmp.Or(t.Confirmer, run.LeadTeammate)
-	if by := latest.Confirmation; by.Actor != run.Actor || by.Teammate != teammate {
+	if by := latest.Confirmation; by.Actor != run.Claimant() || by.Teammate != teammate {
 		return "", fmt.Sprintf("its claim %s was confirmed by %s (teammate %s), and the run takes a confirmation from %s (teammate %s) only",
-			latest.Comment, oneLine(by.Actor), oneLine(by.Teammate), run.Actor, teammate)
+			latest.Comment, oneLine(by.Actor), oneLine(by.Teammate), run.Claimant(), teammate)
 	}
 	for _, comment := range shown.Comments {
 		if derefString(comment.Handle) != latest.Comment && "c:"+strings.ToLower(comment.UID) != latest.Comment {
@@ -1020,7 +1024,7 @@ func (c *crunchCall) finish() (string, error) {
 	switch {
 	case state.Status != "open":
 		text, err = c.finishClosed(t, start, state)
-	case state.Owner != "" && state.Owner != c.run.Actor:
+	case state.Owner != "" && state.Owner != c.run.Claimant():
 		if err = c.update(func(r *model.CrunchRun) error { return c.pass(r, t.UID) }); err == nil {
 			text = fmt.Sprintf("%s is owned by %s now, so the run passes on it and leaves its worktree.\n", t.Ref, oneLine(state.Owner))
 		}
@@ -1079,8 +1083,10 @@ func (c *crunchCall) finishClosed(t model.CrunchIssue, start string, state Crunc
 			return err
 		}
 		// The close may have dropped the claim.
-		_, _, err := k.ClaimCrunchIssue(ctx, t.UID, c.run.Actor)
-		return err
+		if _, _, err := k.ClaimCrunchIssue(ctx, t.UID, c.run.Claimant()); err != nil {
+			return err
+		}
+		return k.SetCrunchTeammate(ctx, t.UID, c.run.Claimant(), c.run.LeadTeammate)
 	}); err != nil {
 		return "", err
 	}
@@ -1106,7 +1112,7 @@ func (c *crunchCall) handOverFinished(t model.CrunchIssue, sha string) (string, 
 		if err := restoreCrunchVerify(ctx, k, c.run.Actor, t); err != nil {
 			return err
 		}
-		return k.HandOverCrunchIssue(ctx, t.UID, c.run.Actor, reason)
+		return k.HandOverCrunchIssue(ctx, t.UID, c.run.Claimant(), reason)
 	}); err != nil {
 		return "", err
 	}
@@ -1217,7 +1223,7 @@ func (c *crunchCall) fail() (string, error) {
 		if err := restoreCrunchVerify(ctx, k, c.run.Actor, t); err != nil {
 			return err
 		}
-		return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Actor)
+		return k.ReleaseCrunchIssue(ctx, t.UID, c.run.Claimant())
 	}); err != nil {
 		return "", err
 	}
@@ -1250,7 +1256,7 @@ func (c *crunchCall) handOver() (string, error) {
 		if err := restoreCrunchVerify(ctx, k, c.run.Actor, t); err != nil {
 			return err
 		}
-		return k.HandOverCrunchIssue(ctx, t.UID, c.run.Actor, message)
+		return k.HandOverCrunchIssue(ctx, t.UID, c.run.Claimant(), message)
 	}); err != nil {
 		return "", err
 	}

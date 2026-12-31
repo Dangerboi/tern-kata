@@ -335,7 +335,7 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 					CrunchMark{Commit: state.Evidence[i].Value, Branch: t.Branch, Checkout: t.Checkout, At: g.now(), Closed: true})
 			}
 		}
-		if state.Status != "open" || state.Owner != "" && state.Owner != run.Actor {
+		if state.Status != "open" || state.Owner != "" && state.Owner != run.Claimant() {
 			return nil
 		}
 		if held {
@@ -345,9 +345,9 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 		}
 		switch {
 		case message != "":
-			return c.HandOverCrunchIssue(ctx, uid, run.Actor, message)
+			return c.HandOverCrunchIssue(ctx, uid, run.Claimant(), message)
 		case held:
-			return c.ReleaseCrunchIssue(ctx, uid, run.Actor)
+			return c.ReleaseCrunchIssue(ctx, uid, run.Claimant())
 		}
 		return nil
 	}); err != nil {
@@ -361,7 +361,7 @@ func (g *Gateway) letGoCrunch(ctx context.Context, runUID, uid, reason, question
 			return errCrunchUnchanged
 		case state.Status != "open" && current.Stage.Held():
 			return r.Close(uid, "", now)
-		case state.Owner != "" && state.Owner != r.Actor && current.Stage.Held():
+		case state.Owner != "" && state.Owner != r.Claimant() && current.Stage.Held():
 			return r.Pass(uid, now)
 		case worked && question == "":
 			return r.HandOver(uid, reason, "", false, now)

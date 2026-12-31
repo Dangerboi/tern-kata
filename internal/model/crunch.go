@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -179,13 +180,21 @@ type CrunchQuestion struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
+// Claimant is the actor the run claims its Issues as: the lead's, so that what works beside it in the lead's session, such as
+// kata-plugin, sees the claims as the lead's own and can pass them on to its subagents.
+func (r CrunchRun) Claimant() string {
+	return cmp.Or(r.LeadActor, r.Actor)
+}
+
 // CrunchRun is one record of crunch.json.
 type CrunchRun struct {
-	IssueUID  string      `json:"issue_uid"`
-	IssueRef  string      `json:"issue_ref"`
-	ProjectID int64       `json:"project_id"`
-	Project   string      `json:"project"`
-	Actor     string      `json:"actor"`
+	IssueUID  string `json:"issue_uid"`
+	IssueRef  string `json:"issue_ref"`
+	ProjectID int64  `json:"project_id"`
+	Project   string `json:"project"`
+	Actor     string `json:"actor"`
+	// LeadActor is the actor the lead and its subagents write as, when agent.toml gives them one; see Claimant.
+	LeadActor string      `json:"lead_actor,omitempty"`
 	Flags     CrunchFlags `json:"flags"`
 	State     CrunchState `json:"state"`
 	Pause     CrunchPause `json:"pause,omitempty"`

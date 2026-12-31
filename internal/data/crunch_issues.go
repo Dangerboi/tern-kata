@@ -195,7 +195,7 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 				}
 				states[t.UID] = state
 				// An Issue another actor took leaves the run open, with verify.required as it was.
-				if state.Status == "open" && state.Owner != "" && state.Owner != run.Actor {
+				if state.Status == "open" && state.Owner != "" && state.Owner != run.Claimant() {
 					if err := restoreCrunchVerify(ctx, c, run.Actor, t); err != nil {
 						return err
 					}
@@ -240,12 +240,12 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			case t.Stage == model.CrunchClaiming:
 				switch {
 				case claiming:
-				case state.Owner == r.Actor:
+				case state.Owner == r.Claimant():
 					err = r.Begin(t.UID, model.CrunchBegin{}, now)
 				default:
 					err = r.Unclaim(t.UID)
 				}
-			case state.Owner != "" && state.Owner != r.Actor:
+			case state.Owner != "" && state.Owner != r.Claimant():
 				err = r.Pass(t.UID, now)
 			}
 			if err != nil {

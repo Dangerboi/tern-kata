@@ -463,3 +463,21 @@ func TestCrunchLeadPromptNamesTheSendersOnlyWithMessaging(t *testing.T) {
 		t.Errorf("prompt:\n%s", got)
 	}
 }
+
+func TestCrunchClaimsAsTheLeadSoThatItsSubagentsCanTakeTheClaim(t *testing.T) {
+	f := newLeadFixture(t, model.CrunchFlags{})
+	f.change(func(r *model.CrunchRun) { r.LeadActor = "agent" })
+	uid, ref, _ := f.started("One", model.CrunchAgentCloses)
+	holder := func() (owner string, teammate any) {
+		shown, err := f.client.crunchShow(f.ctx, uid)
+		f.must(err)
+		return derefString(shown.Issue.Owner), shown.Issue.Metadata["teammate"]
+	}
+	if owner, teammate := holder(); owner != "agent" || teammate != "lead-1" {
+		t.Fatalf("claimed by %q, teammate %v", owner, teammate)
+	}
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFail, Ref: ref, Reason: "tests", Text: "they fail"})
+	if owner, teammate := holder(); owner != "" || teammate != nil {
+		t.Errorf("released Issue is held by %q, teammate %v", owner, teammate)
+	}
+}
