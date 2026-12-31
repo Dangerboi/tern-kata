@@ -1,11 +1,12 @@
 --!strict
 
--- The state of the Claude Code, pi and Codex agents of this machine. Tern's `cx.agents:list()` covers agent blocks and shells
--- running omp alone, so it leaves them out, but the session daemon knows the state of every pane and says it with `tern events
--- --filter status_changed`: a line for every running pane as the command subscribes, then one at each change. So a subscription
--- started again (a window opened, a daemon restarted, a line missed) holds the state as it is now. This module keeps those lines
--- and adds such agents to Tern's list; internal/data/agent_states.go does the same for the host half, with no window.
--- Plain data, no Tern call, so `luau test/programstates_test.luau` tests it.
+-- The state of the Claude Code, pi and Codex agents of this machine, from the session daemon: `tern events --filter
+-- status_changed` prints a line for every running pane as it subscribes, then one at each change. It says working, waiting and
+-- idle only. Whether an agent exited is read from its pane (`info.exited`), never kept from the daemon: an exit that no
+-- subscription saw is still seen, and a program run again in the same block has no exit left over. The daemon prints nothing for
+-- such a run while its own word is unchanged, so the last word is kept across the exit. Tern's `cx.agents:list()` has the agent
+-- blocks (a block started with a command) but no program typed into a shell; this adds those. internal/data/agent_states.go
+-- does the same for the host half, with no window. Plain data, no Tern call, so `luau test/programstates_test.luau` tests it.
 
 local promptfile = require("./promptfile")
 
@@ -13,62 +14,113 @@ local M = {}
 
 M.ARGV = {"tern", "events", "--filter", "status_changed,pane_exited,pane_closed,pane_hibernated"}
 
--- The programs whose state Tern's agent list leaves out. Another program keeps the unknown state: the daemon calls a pane that
--- reports nothing idle, which for it would be a guess.
+-- The programs whose state the daemon is asked for. Another program keeps what Tern says of it, or the unknown state.
 local PROGRAMS: { [string]: boolean } = {claude = true, pi = true, codex = true}
 
 -- Tern packs another machine's pane id with bit 52 set: that agent's state stays unknown here.
 local FOREIGN = 2 ^ 52
 
-export type States = { [number]: string }
-export type Agent = { pane: number, command: string?, state: string, last_message: string? }
-export type Pane = { pane: number, line: string? }
+-- A subscription that printed nothing is asked again after a growing delay, and left alone after this many in a row.
+local MAX_FAILURES = 6
+local FIRST_DELAY_MS = 1000
+-- A subscription that printed nothing for this long is ended, and counts as a failure.
+M.SILENT_MS = 10000
 
--- Whether `line` runs a tern-kata agent of one of the programs: `tern-kata agent <flags> -- <program> ... @<prompt file>`.
-function M.covers(line: string?): boolean
-    if type(line) ~= "string" or not promptfile.has(line) then return false end
-    local word = line:match("%sagent%s.-%s%-%-%s+['\"]?([^%s'\"]+)")
-    if word == nil then return false end
-    local base = word:match("([^/\\]*)$") :: string
-    return PROGRAMS[(string.gsub(base, "%.%w+$", "")) :: string] == true
+-- `states` is the daemon's last word of each pane, "" for one whose program has not reported yet: the daemon calls such a pane
+-- idle too. `reported` says which panes have reported, and outlives a subscription.
+export type Watch = { states: { [number]: string }, reported: { [number]: boolean } }
+export type Agent = { pane: number, command: string?, state: string, last_message: string? }
+export type Pane = { pane: number, line: string?, exited: boolean? }
+
+function M.watch(): Watch
+    return {states = {}, reported = {}}
 end
 
--- Applies one decoded line of `tern events`. Returns the pane and its state before and after when the line changed it.
-function M.apply(states: States, event: any): (number?, string?, string?)
+-- Whether `line` runs a tern-kata agent of one of the programs: `tern-kata agent <flags> -- <program> ... @<prompt file>`. The
+-- program may be quoted, as a path with a space is.
+function M.covers(line: string?): boolean
+    if type(line) ~= "string" or not promptfile.has(line) then return false end
+    local rest = line:match("%sagent%s.-%s%-%-%s+(.*)")
+    if rest == nil then return false end
+    local word = rest:match("^'([^']*)'") or rest:match('^"([^"]*)"') or rest:match("^[^%s'\"]+")
+    if word == nil then return false end
+    local base = word:match("([^/\\]*)$") :: string
+    return PROGRAMS[(string.gsub(base, "%.%w+$", ""))] == true
+end
+
+-- Applies one decoded line of `tern events`. Returns the pane, its state before and the news of it when the line changed
+-- something: an exit is news ("exited") but not stored, since the pane says it.
+function M.apply(watch: Watch, event: any): (number?, string?, string?)
     if type(event) ~= "table" then return nil, nil, nil end
     local pane = event.pane
     if type(pane) ~= "number" or pane >= FOREIGN then return nil, nil, nil end
-    local state: string? = nil
+    local states = watch.states :: { [number]: string? }
+    local old = states[pane]
     if event.event == "status_changed" then
         if type(event.state) ~= "string" then return nil, nil, nil end
-        state = event.state
+        local state: string = event.state
+        -- An idle with no outcome is also what Tern says of a pane that has reported nothing.
+        if state == "idle" and event.outcome == nil and not watch.reported[pane] then
+            state = ""
+        else
+            watch.reported[pane] = true
+        end
+        if old == state then return nil, nil, nil end
+        states[pane] = state
+        return pane, old, state
     elseif event.event == "pane_exited" then
-        state = "exited"
-    elseif event.event ~= "pane_closed" and event.event ~= "pane_hibernated" then
-        return nil, nil, nil
+        watch.reported[pane] = true
+        return pane, old, "exited"
+    elseif event.event == "pane_closed" or event.event == "pane_hibernated" then
+        states[pane] = nil
+        (watch.reported :: { [number]: boolean? })[pane] = nil
+        if old == nil then return nil, nil, nil end
+        return pane, old, nil
     end
-    local old = states[pane]
-    if old == state then return nil, nil, nil end
-    (states :: { [number]: string? })[pane] = state
-    return pane, old, state
+    return nil, nil, nil
 end
 
--- `listed`, Tern's own agents unchanged, and then an agent for each pane of `panes` that Tern lists none for, that runs one of
--- the programs and whose state is known.
-function M.agents(states: States, listed: { any }, panes: { Pane }): { any }
+-- The window's agents: `listed`, Tern's own, and then an agent for each pane of `panes` that Tern lists none for and that runs
+-- one of the programs. For those programs an exited pane reads "exited", and one that has not reported reads "" (no word).
+-- Tern's entries of other programs are passed on as they are.
+function M.agents(watch: Watch, listed: { any }, panes: { Pane }): { any }
+    local byPane: { [number]: Pane } = {}
+    for _, info in panes do byPane[info.pane] = info end
     local seen: { [number]: boolean } = {}
     local agents = table.create(#listed) :: { any }
     for _, agent in listed do
         seen[agent.pane] = true
+        local info = byPane[agent.pane]
+        local state: string = agent.state
+        if M.covers(agent.command) or (info ~= nil and M.covers(info.line)) then
+            if info ~= nil and info.exited then
+                watch.reported[agent.pane] = true
+                state = "exited"
+            elseif state == "idle" and watch.states[agent.pane] == "" then
+                state = ""
+            end
+        end
+        if state ~= agent.state then
+            agent = table.clone(agent)
+            agent.state = state
+        end
         table.insert(agents, agent)
     end
     for _, info in panes do
-        local state = states[info.pane]
-        if state ~= nil and not seen[info.pane] and M.covers(info.line) then
+        if not seen[info.pane] and info.pane < FOREIGN and M.covers(info.line) then
+            if info.exited then watch.reported[info.pane] = true end
+            local state = if info.exited then "exited" else watch.states[info.pane] or ""
             table.insert(agents, {pane = info.pane, command = info.line, state = state, last_message = ""} :: Agent)
         end
     end
     return agents
+end
+
+-- The delay before subscribing again after `failures` subscriptions in a row that printed nothing; nil to rest until the plugin
+-- is loaded again.
+function M.retryDelay(failures: number): number?
+    if failures >= MAX_FAILURES then return nil end
+    return FIRST_DELAY_MS * 2 ^ math.max(failures - 1, 0)
 end
 
 return M

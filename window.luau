@@ -192,7 +192,7 @@ local function hiddenTabs(cx: WindowCx, all: { TabInfo }): { [number]: boolean }
 end
 
 -- What the daemon said of the panes (programstates.luau), for the agents Tern's list leaves out; `watchStates` below fills it.
-local programStates: programstates.States = {}
+local programWatch = programstates.watch()
 
 local function commandLine(info: PaneInfo): string?
     local command = info.running or (if info.exited ~= nil then info.last else nil)
@@ -204,9 +204,9 @@ end
 local function agentsOf(cx: WindowCx): { AgentBlock }
     local panes: { programstates.Pane } = {}
     for _, info in cx.session:panes() do
-        table.insert(panes, {pane = info.pane, line = commandLine(info)})
+        table.insert(panes, {pane = info.pane, line = commandLine(info), exited = info.exited ~= nil})
     end
-    return programstates.agents(programStates, cx.agents:list(), panes) :: any
+    return programstates.agents(programWatch, cx.agents:list(), panes) :: any
 end
 
 local function waitingMessage(cx: WindowCx, agent: AgentBlock, last: string): string
@@ -988,9 +988,10 @@ tern.on("title", function(ev, cx)
     if watched then panewatch.sawTitle(watched.watch, ev.title) end
 end)
 
-local function agentChanged(cx: WindowCx, pane: number, old: string?, new: string?)
+local function agentChanged(cx: WindowCx, pane: number, new: string?)
     if new == "waiting_input" then
-        if old ~= "waiting_input" then
+        -- A new subscription says again that an agent waits: it has waited since the first word of it.
+        if waitOrder[pane] == nil then
             waitStamp += 1
             waitOrder[pane] = waitStamp
             waitSince[pane] = os.time()
@@ -1005,33 +1006,85 @@ local function agentChanged(cx: WindowCx, pane: number, old: string?, new: strin
 end
 
 tern.on("agent_state", function(ev, cx)
-    agentChanged(cx, ev.pane, ev.old, ev.new)
+    agentChanged(cx, ev.pane, ev.new)
 end)
 
--- One subscription to the daemon's states per window. It ends with a daemon that stops or restarts, and is made again: the
--- new one starts with every running pane's state, so the old ones are dropped.
-local STATES_RETRY_MS = 1000
+-- One subscription to the daemon's states per window. It ends with a daemon that stops or restarts, and is made again: the new
+-- one starts with every running pane's state, so the old ones are dropped. One that prints nothing, on a Tern without the events
+-- or with no daemon, is made again ever later and then no more (programstates.retryDelay).
 local stateWatcher: Child? = nil
 local statesEnded = false
+local stateFailures = 0
+-- Changes heard before the window knew the pane or its command line, or with no cx: what each pane last said.
+local unsent: { [number]: { new: string? } } = {}
+
+local function commandOfPane(cx: WindowCx, info: PaneInfo): string?
+    local line = commandLine(info)
+    if line ~= nil then return line end
+    for _, agent in cx.agents:list() do
+        if agent.pane == info.pane then return commandOf(agent) end
+    end
+    return nil
+end
+
+local function sendStates(cx: WindowCx)
+    for pane, change in unsent do
+        local info = cx.session:pane(pane)
+        local line = if info ~= nil then commandOfPane(cx, info) else nil
+        if line == nil then continue end
+        unsent[pane] = nil
+        if programstates.covers(line) then agentChanged(cx, pane, change.new) end
+    end
+end
+
+local function sendStatesSoon()
+    tern.timer(500, function(cx)
+        if not cx then return end
+        sendStates(cx)
+        relayAll(cx, false)
+    end)
+end
+
+tern.on("command_started", function()
+    if next(unsent) ~= nil then sendStatesSoon() end
+end)
 
 local function watchStates()
     if statesEnded or stateWatcher ~= nil or tern.process == nil then return end
-    table.clear(programStates)
+    table.clear(programWatch.states)
+    local heard = false
+    local function ended()
+        stateWatcher = nil
+        stateFailures = if heard then 0 else stateFailures + 1
+        local delay = programstates.retryDelay(stateFailures)
+        if delay ~= nil then tern.timer(delay, watchStates) end
+    end
     local ok, child = pcall(tern.process.spawn, programstates.ARGV, {
         stdout = function(line: string, cx: WindowCx?)
             local decoded, event = pcall(tern.json.decode, line)
-            if not decoded or cx == nil then return end
-            local pane, old, new = programstates.apply(programStates, event)
+            if not decoded then return end
+            heard = true
+            local pane, _, new = programstates.apply(programWatch, event)
             if pane == nil then return end
-            local info = cx.session:pane(pane)
-            if info ~= nil and programstates.covers(commandLine(info)) then agentChanged(cx, pane, old, new) end
+            if event.event == "pane_closed" then
+                unsent[pane] = nil
+                return
+            end
+            unsent[pane] = {new = new}
+            if cx ~= nil then sendStates(cx) end
+            -- An exit is read from the pane, which may learn of it after this line: the relay runs again shortly.
+            if unsent[pane] ~= nil or new == "exited" then sendStatesSoon() end
         end,
-        exit = function()
-            stateWatcher = nil
-            tern.timer(STATES_RETRY_MS, watchStates)
-        end,
+        exit = ended,
     })
-    if ok then stateWatcher = child end
+    if not ok then
+        ended()
+        return
+    end
+    stateWatcher = child
+    tern.timer(programstates.SILENT_MS, function()
+        if not heard and stateWatcher == child then child:kill("kill") end
+    end)
 end
 
 tern.on("window_start", watchStates)
