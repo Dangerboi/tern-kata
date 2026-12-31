@@ -118,7 +118,7 @@ func (h *driveHost) comments(uid string) (bodies []string) {
 func (h *driveHost) claim(uid string) {
 	h.t.Helper()
 	h.kataCall(func(ctx context.Context, c *Client) error {
-		claimed, owner, err := c.ClaimCrunchIssue(ctx, uid, "dana")
+		claimed, owner, err := c.ClaimCrunchIssue(ctx, uid, h.record().Claimant())
 		if err == nil && !claimed {
 			err = errors.New("owned by " + owner)
 		}
@@ -487,6 +487,8 @@ func TestStoppingACrunchRunWhoseLeadIsGoneHandsOverWorkAndReleasesTheRest(t *tes
 	gitOutput(t, tree, "commit", "-q", "-m", "work")
 	still := filepath.Join(t.TempDir(), "quiet")
 	gitOutput(t, repo, "worktree", "add", "-q", still, "quiet")
+	// The claims are the lead's, under the actor agent.toml gives it.
+	h.edit(func(r *model.CrunchRun) error { r.LeadActor = "agent"; return nil })
 	h.take(committed, model.CrunchBegin{Worktree: tree, Branch: "work", Base: "main"})
 	h.take(idle, model.CrunchBegin{Worktree: still, Branch: "quiet", Base: "main"})
 	h.edit(func(r *model.CrunchRun) error { return r.Stop() })
