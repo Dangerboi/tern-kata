@@ -557,7 +557,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 			fmt.Fprintf(&b, "   - `%s start %s%s`%s\n", crunchLeadCmd, issue.Ref, flags, note)
 		}
 		if c.run.Flags.Verify {
-			b.WriteString("   With --verify you confirm each subagent's claim. If you do the work yourself, add `--confirmer NAME`, the teammate that will confirm yours.\n")
+			b.WriteString("   With --verify you confirm each subagent's claim yourself: another subagent's confirmation does not count. If you do the work yourself, add `--confirmer NAME`, the teammate that will confirm yours.\n")
 		}
 	}
 	if len(refs) > 0 {
@@ -1332,7 +1332,7 @@ func crunchBrief(run model.CrunchRun, t model.CrunchIssue, dir string, verify bo
 		b.WriteString("- The person decided:\n" + strings.Join(decided, "\n") + "\n")
 	}
 	if verify {
-		fmt.Fprintf(&b, "\nWhen it reports, check the work, then confirm its claim: `kata comment %s --confirm <claim> -m \"<what you checked, 40 characters or more>\"`.\n", t.Ref)
+		fmt.Fprintf(&b, "\nWhen it reports, check the work and confirm its claim yourself, in this session: the run takes no subagent's confirmation. `kata comment %s --confirm <claim> -m \"<what you checked, 40 characters or more>\"`.\n", t.Ref)
 	}
 	return b.String()
 }
