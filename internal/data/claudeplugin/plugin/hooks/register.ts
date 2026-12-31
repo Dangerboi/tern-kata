@@ -277,7 +277,13 @@ function answered($: EngineInterface, tool: string, input: unknown): void {
   if (open.delete(asked(tool, input))) showOpen($);
 }
 
-const STATUS: Record<string, number> = { rate_limit: 429, authentication_failed: 401, billing_error: 402 };
+const STATUS: Record<string, number> = {
+  rate_limit: 429,
+  authentication_failed: 401,
+  oauth_org_not_allowed: 403,
+  billing_error: 402,
+  model_not_found: 404,
+};
 
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {

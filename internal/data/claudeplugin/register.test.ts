@@ -235,6 +235,9 @@ test("a Crunch lead reports its named subagents' activity and errors, and gets t
   await fire("classic.StopFailure", { agent_id: "a1", error: "rate_limit", last_assistant_message: "You have hit your limit" });
   expect(calls.at(-1)).toEqual(["/bin/tk", "crunch-lead", "provider-error", "--status", "429", "--message", "You have hit your limit", "--agent", "Crunch-ab12"]);
 
+  await fire("classic.StopFailure", { error: "model_not_found", last_assistant_message: "There's an issue with the selected model" });
+  expect(calls.at(-1)?.slice(2, 5)).toEqual(["provider-error", "--status", "404"]);
+
   await fire("classic.SessionStart", { source: "compact", session_id: "s", transcript_path: "/t" });
   expect(calls.at(-1)).toEqual(["/bin/tk", "crunch-lead", "state"]);
   expect(shown.at(-1)).toContain("The run on demo#r1 is running.");
