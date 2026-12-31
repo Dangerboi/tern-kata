@@ -332,7 +332,6 @@ printf '%s\n' "$3" >>queued
 	}
 }
 
-// A state that cannot be written whole, as on a full disk, is not left behind: it holds message text.
 // A wrapper killed while `codex queue` ran leaves the message in the outbox with its mark: it is sent again only when neither
 // Codex's queue nor its session file has it.
 func TestAMessageCodexHasIsNotSentAgain(t *testing.T) {
@@ -374,6 +373,65 @@ printf '%s\n' "$3" >>queued
 	}
 }
 
+// Codex ending while its queue is read says nothing of the message: it is not sent again, and the app-server, which here
+// outlives its closed stdin, is not waited for.
+func TestEndingWhileTheQueueIsReadSendsNothing(t *testing.T) {
+	s := newStandIn(t, `[ "$1" = events ] && [ "$2" = --tail ] && sleep 60
+exit 0
+`, `if [ "$1" = app-server ]; then
+  touch asked
+  exec sleep 60
+fi
+printf '%s\n' "$3" >>queued
+`)
+	State{Thread: "t1", Outbox: []Message{{Text: "once", Handed: time.Now()}}}.save(s.prompt)
+	start := time.Now()
+	s.watch(t, func(State) bool {
+		_, err := os.Stat(filepath.Join(s.dir, "asked"))
+		return err == nil
+	})
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the watch ended after %s", took)
+	}
+	if got := s.queued(); got != "" {
+		t.Errorf("codex queued %q", got)
+	}
+}
+
+// An app-server that says nothing holds the watch for the queue's own limit, not a command's.
+func TestASilentAppServerIsGivenUp(t *testing.T) {
+	old := queueReadLimit
+	queueReadLimit = 200 * time.Millisecond
+	t.Cleanup(func() { queueReadLimit = old })
+	s := newStandIn(t, `exit 0
+`, `exec sleep 60
+`)
+	start := time.Now()
+	if (Agent{Program: s.codex, Env: os.Environ()}).waitsInQueue(t.Context(), "t1", "there") {
+		t.Error("a message was found")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("waited %s for the app-server", took)
+	}
+}
+
+// An app-server that answers and does not end is killed once it has answered.
+func TestTheQueueReadDoesNotWaitForTheAppServerToEnd(t *testing.T) {
+	s := newStandIn(t, `exit 0
+`, `read a; read b; read c
+echo '{"id":2,"result":{"data":[{"input":[{"text":"there"}]}]}}'
+exec sleep 60
+`)
+	start := time.Now()
+	if !(Agent{Program: s.codex, Env: os.Environ()}).waitsInQueue(t.Context(), "t1", "there") {
+		t.Error("the queued message was not found")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("waited %s for the app-server", took)
+	}
+}
+
+// A state that cannot be written whole, as on a full disk, is not left behind: it holds message text.
 func TestAHalfWrittenStateIsRemoved(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("/dev/full stands for a full disk")

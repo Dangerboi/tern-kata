@@ -144,7 +144,7 @@ func TestAnotherProjectsSquashedBlockerCountsByItsPullRequest(t *testing.T) {
 	here := t.TempDir()
 	closed := crunchBlocker{Ref: "other#x", Commit: sha, Checkout: f.repo, PRURL: "https://github.com/o/r/pull/3"}
 	run := model.CrunchRun{Project: "demo", Checkout: here}
-	if !f.gateway.crunchHasCode(context.Background(), run, closed) {
+	if has, _ := f.gateway.crunchHasCode(context.Background(), run, closed); !has {
 		t.Fatalf("still waits for a merged pull request: %v", f.gh.calls)
 	}
 	for _, args := range f.gh.calls {
@@ -154,7 +154,7 @@ func TestAnotherProjectsSquashedBlockerCountsByItsPullRequest(t *testing.T) {
 	}
 	f.gateway.prSeen.seen, f.gh.calls = nil, nil
 	closed.PRURL = "https://github.com/other/repo/pull/3"
-	if f.gateway.crunchHasCode(context.Background(), run, closed) || f.gh.call("pr view") != nil {
+	if has, _ := f.gateway.crunchHasCode(context.Background(), run, closed); has || f.gh.call("pr view") != nil {
 		t.Fatalf("a pull request of another repository was asked about: %v", f.gh.calls)
 	}
 }

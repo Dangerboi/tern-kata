@@ -39,16 +39,28 @@ func TestAnExitedAgentRunAgainIsPublishedAgain(t *testing.T) {
 	if got := published(cmds); got != nil {
 		t.Fatalf("published %v while the clear was out", got)
 	}
-	m, _ = model.Update(m, model.AgentAddressCleared{UID: "u1", Block: "11"})
-	m, cmds = relay(t, m, st("11", "", ""))
+	// The answer itself publishes: no further relay may come.
+	m, cmds = model.Update(m, model.AgentAddressCleared{UID: "u1", Block: "11"})
 	if got := published(cmds); !slices.Equal(got, []string{"11"}) {
 		t.Fatalf("published %v, want the agent run again", got)
+	}
+	entry := m.AgentMapping[slices.IndexFunc(m.AgentMapping, func(e model.AgentEntry) bool { return e.Block == "11" })]
+	// A write kata refused is asked again at the next sweep.
+	m, _ = model.Update(m, model.AgentRecordPublished{Entry: entry, Err: errors.New("daemon down")})
+	m, cmds = relay(t, m, st("11", "working", ""))
+	if got := published(cmds); !slices.Equal(got, []string{"11"}) {
+		t.Fatalf("published %v after a failure", got)
 	}
 	m, cmds = relay(t, m, st("11", "working", ""))
 	if got := published(cmds); got != nil {
 		t.Fatalf("published twice: %v", got)
 	}
-	_, cmds = relay(t, m, st("11", "exited", ""))
+	// It exits while the write is out: the clear follows the answer, so the write cannot land after it.
+	m, cmds = relay(t, m, st("11", "exited", ""))
+	if got := addressClears(cmds); len(got) != 0 {
+		t.Fatalf("cleared %v while the write was out", got)
+	}
+	_, cmds = model.Update(m, model.AgentRecordPublished{Entry: entry})
 	if got, want := addressClears(cmds), []model.Cmd{clearAddress("u1", 3, "11", "dana/omp-11")}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("a second exit cleared %v", got)
 	}

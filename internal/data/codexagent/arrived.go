@@ -21,9 +21,12 @@ func (a Agent) arrived(ctx context.Context, thread, rollout string, m Message) b
 	return a.waitsInQueue(ctx, thread, m.Text) || written(rollout, m.Text, m.Handed)
 }
 
+// queueReadLimit bounds the read of the queue, during which the watch does nothing else. A variable so that a test can shorten it.
+var queueReadLimit = 10 * time.Second
+
 // waitsInQueue asks `codex app-server` for the thread's queue, which `codex queue` itself cannot list.
 func (a Agent) waitsInQueue(ctx context.Context, thread, text string) bool {
-	ctx, cancel := context.WithTimeout(ctx, commandLimit)
+	ctx, cancel := context.WithTimeout(ctx, queueReadLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, a.Program, "app-server")
 	cmd.Env = a.Env
@@ -37,7 +40,8 @@ func (a Agent) waitsInQueue(ctx context.Context, thread, text string) bool {
 	if err != nil || cmd.Start() != nil {
 		return false
 	}
-	defer func() { _ = in.Close(); _ = cmd.Wait() }()
+	// An app-server that goes on past its closed stdin is killed, not waited for.
+	defer func() { _ = in.Close(); cancel(); _ = cmd.Wait() }()
 	id, _ := json.Marshal(thread)
 	if _, err := io.WriteString(in, `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tern-kata","version":"1"},"capabilities":{"experimentalApi":true}}}
 {"method":"initialized"}

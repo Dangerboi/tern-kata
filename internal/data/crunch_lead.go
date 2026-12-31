@@ -2111,9 +2111,18 @@ func (c *crunchCall) accept(t model.CrunchIssue) (string, error) {
 	return fmt.Sprintf("%s is accepted as closed.\n", t.Ref) + c.checkoutNote(), nil
 }
 
-// judgedAnew is the answer when the close that was judged does not stand any more: nothing was done about it.
-func judgedAnew(ref string) error {
-	return fmt.Errorf("%s was reopened or closed again while its close was judged, so nothing was done: run the command again", ref)
+// judgedAnew is the answer when the close of t made at closed, which was judged, does not stand any more: nothing was done
+// about it.
+func (c *crunchCall) judgedAnew(t model.CrunchIssue, closed time.Time) error {
+	run, _, err := findCrunchRun(c.file, c.run.IssueUID)
+	if err != nil {
+		return err
+	}
+	happened := "was reopened or closed again while its close was judged"
+	if now := run.Issue(t.UID); now != nil && crunchClosedAt(*now, closed) && !crunchClosedAt(t, closed) {
+		happened = "had its close accepted by another look while this one judged it"
+	}
+	return fmt.Errorf("%s %s, so nothing was done: run the command again", t.Ref, happened)
 }
 
 // finishClosed takes a close that was made already: one as done is judged, and reopened when it falls short.
@@ -2129,7 +2138,7 @@ func (c *crunchCall) overruleClose(t model.CrunchIssue, state CrunchIssueState) 
 		return state, "", err
 	}
 	if stale {
-		return state, "", judgedAnew(t.Ref)
+		return state, "", c.judgedAnew(t, v.ClosedAt)
 	}
 	if entry := c.run.Issue(t.UID); entry != nil && entry.Stage == model.CrunchPassed {
 		return state, fmt.Sprintf("%s is another session's now, so the run passes on it and leaves its worktree.\n", t.Ref), nil
@@ -2163,7 +2172,7 @@ func (c *crunchCall) finishClosed(t model.CrunchIssue, state CrunchIssueState) (
 		return "", err
 	}
 	if stale {
-		return "", judgedAnew(t.Ref)
+		return "", c.judgedAnew(t, v.ClosedAt)
 	}
 	if after := c.run.Issue(t.UID); after != nil && after.Stage == model.CrunchPassed {
 		if err := c.told([]string{t.UID}, nil); err != nil {
@@ -2365,7 +2374,7 @@ func (c *crunchCall) openToGiveUp(t model.CrunchIssue) (done string, err error) 
 		return "", err
 	}
 	if stale {
-		return "", judgedAnew(t.Ref)
+		return "", c.judgedAnew(t, v.ClosedAt)
 	}
 	if after := c.run.Issue(t.UID); after == nil || !after.Stage.Held() {
 		if err := c.told([]string{t.UID}, nil); err != nil {

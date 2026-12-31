@@ -195,7 +195,7 @@ end
 local programWatch = programstates.watch()
 
 local function commandLine(info: PaneInfo): string?
-    return (programstates.line(info))
+    return programstates.pane(programWatch, info).line
 end
 
 -- The window's agents with their states: Tern's own, and the Claude Code, pi and Codex agents it leaves out. Everything that
@@ -203,8 +203,7 @@ end
 local function agentsOf(cx: WindowCx): { AgentBlock }
     local panes: { programstates.Pane } = {}
     for _, info in cx.session:panes() do
-        local line, gone = programstates.line(info)
-        table.insert(panes, {pane = info.pane, line = line, exited = gone})
+        table.insert(panes, programstates.pane(programWatch, info))
     end
     return programstates.agents(programWatch, cx.agents:list(), panes) :: any
 end
@@ -1046,11 +1045,17 @@ local function sendStatesSoon()
 end
 
 -- The daemon says nothing of an agent killed, or run again, in a shell that stays: its command's start and end do.
-local function commandChanged(ev: { line: string })
+tern.on("command_started", function(ev: CommandStartedEvent)
+    programstates.started(programWatch, ev.pane, ev.line)
+    if programstates.covers(ev.line) then unsent[ev.pane] = nil end
     if next(unsent) ~= nil or programstates.covers(ev.line) then sendStatesSoon() end
-end
-tern.on("command_started", commandChanged)
-tern.on("command_finished", commandChanged)
+end)
+tern.on("command_finished", function(ev: CommandFinishedEvent, cx: WindowCx)
+    local info = cx.session:pane(ev.pane)
+    local program = if info ~= nil then info.program else nil
+    if programstates.finished(programWatch, ev.pane, program, ev.line, ev.status) then unsent[ev.pane] = {new = "exited"} end
+    if next(unsent) ~= nil or programstates.covers(ev.line) then sendStatesSoon() end
+end)
 
 local function watchStates()
     if statesEnded or stateWatcher ~= nil or tern.process == nil then return end

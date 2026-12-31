@@ -37,7 +37,7 @@ func TestACrunchLeadThatWaitsInItsTurnIsNotSilent(t *testing.T) {
 	before.LeadWait = nil
 	waiting(false)
 	var out model.CrunchDriven
-	if err := h.gateway.pauseUnheardLead(h.runsFile(), before, model.CrunchPauseLeadSilent, "", &out); err != nil {
+	if err := h.gateway.pauseUnheardLead(h.runsFile(), before, model.CrunchPauseLeadSilent, "", h.clock(), &out); err != nil {
 		t.Fatal(err)
 	}
 	h.drive(h.gateway)

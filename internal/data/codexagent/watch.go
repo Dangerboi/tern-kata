@@ -115,6 +115,10 @@ func Watch(ctx context.Context, agent Agent) {
 				// Success means Codex stored the message; the slot itself stays until the agent, having read it, clears it.
 				var err error
 				if m.Handed.IsZero() || !agent.arrived(ctx, state.Thread, cmp.Or(rollout, state.Rollout), *m) {
+					// Codex may have ended while it was asked: the message stays for the next run.
+					if ctx.Err() != nil {
+						break
+					}
 					if m.Handed.IsZero() {
 						m.Handed = time.Now().Truncate(time.Millisecond)
 						save()

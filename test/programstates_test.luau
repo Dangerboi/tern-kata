@@ -112,6 +112,35 @@ test("an agent typed into a shell is gone once its line ended, not while suspend
     same(relayed(watch, {}, {{pane = 4, line = said, exited = exited}}), "4:exited")
 end)
 
+test("an agent gone from its shell stays exited until an agent's line runs there again", function()
+    local claude, codex = line("claude"), line("codex")
+    local watch = programstates.watch()
+    local function pane(info: any): string
+        info.pane, info.program = 4, "/bin/zsh"
+        return relayed(watch, {}, {programstates.pane(watch, info)})
+    end
+    status(watch, 4, "working")
+    same(programstates.finished(watch, 4, "/bin/zsh", claude, 137), true)
+    same(pane({last = {line = claude, status = 137}}), "4:exited")
+    same(pane({running = {line = "ls"}, last = {line = claude, status = 137}}), "4:exited")
+    same(programstates.finished(watch, 4, "/bin/zsh", "ls", 0), false)
+    same(pane({last = {line = "ls", status = 0}}), "4:exited")
+    -- The next agent's line is unknown until its program reports, and its suspend is no exit.
+    programstates.started(watch, 4, codex)
+    same(pane({running = {line = codex}}), "4:")
+    status(watch, 4, "idle")
+    same(pane({running = {line = codex}}), "4:")
+    same(programstates.finished(watch, 4, "/bin/zsh", codex, 148), false)
+    same(pane({last = {line = "ls", status = 0}}), "")
+end)
+
+test("a line that starts the agent in the background has not ended it", function()
+    for _, typed in {line("claude") .. " &", line("claude") .. "&!"} do
+        local _, gone = programstates.line({program = "/bin/zsh", last = {line = typed, status = 0}})
+        same(gone, false)
+    end
+end)
+
 test("an agent that never reported stays unknown after a new subscription", function()
     local watch = programstates.watch()
     local listed = {{pane = 5, command = line("claude"), state = "idle"}}

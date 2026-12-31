@@ -431,7 +431,8 @@ export const register: Register = (on) => {
       calls.delete(id);
       release($, id);
       // A form opened by a PreToolUse that named no call is held under no id.
-      if (call?.tool === "AskUserQuestion") release($, "");
+      // Only the lead's forms are held, so a subagent's lets none go.
+      if (call?.tool === "AskUserQuestion" && e.agentId === undefined) release($, "");
     }
     if (messages.length > 0 && e.agentId === undefined && e.message.type !== "assistant") {
       seen(content.map((block) => (block.type === "text" ? text(block.text) : "")));
@@ -469,7 +470,7 @@ export const register: Register = (on) => {
     } finally {
       observe(e.agentId, { type: "tool_execution_end", toolCallId: e.tool_use_id });
       if (e.agentId === undefined) release($, text(e.tool_use_id));
-      if (e.tool === "AskUserQuestion") release($, "");
+      if (e.tool === "AskUserQuestion" && e.agentId === undefined) release($, "");
     }
   });
   on("classic.PermissionDenied", ($, e, next) => {

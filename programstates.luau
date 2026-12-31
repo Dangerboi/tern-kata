@@ -29,7 +29,8 @@ M.SILENT_MS = 10000
 
 -- `states` is the daemon's last word of each pane, "" for one whose program has not reported yet: the daemon calls such a pane
 -- idle too. `reported` says which panes have reported, and outlives a subscription.
-export type Watch = { states: { [number]: string }, reported: { [number]: boolean } }
+-- `gone` is the agent line of each shell pane whose agent ended, until an agent's line runs there again.
+export type Watch = { states: { [number]: string }, reported: { [number]: boolean }, gone: { [number]: string } }
 export type Agent = { pane: number, command: string?, state: string, last_message: string? }
 export type Pane = { pane: number, line: string?, exited: boolean? }
 -- 128 + a signal that stops a job (SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU on Linux and macOS): a suspended program's command ends
@@ -37,7 +38,7 @@ export type Pane = { pane: number, line: string?, exited: boolean? }
 local STOPPED: { [number]: boolean } = {[145] = true, [146] = true, [147] = true, [148] = true, [149] = true, [150] = true}
 
 function M.watch(): Watch
-    return {states = {}, reported = {}}
+    return {states = {}, reported = {}, gone = {}}
 end
 
 -- Whether `line` runs a tern-kata agent of one of the programs: `tern-kata agent <flags> -- <program> ... @<prompt file>`. The
@@ -59,8 +60,39 @@ function M.line(info: any): (string?, boolean)
     if running then return running.line, info.exited ~= nil end
     if info.exited ~= nil then return if last then last.line else nil, true end
     if last == nil or STOPPED[last.status] or not M.covers(last.line) then return nil, false end
+    -- A line started in the background (`&`) ends at once and its program runs on.
+    if last.line:match("[^&]&[!|]?%s*$") then return nil, false end
     if last.status == 0 and (info.program or ""):match("fish$") then return nil, false end
     return last.line, true
+end
+
+-- What a pane (`info`, a PaneInfo of Tern) says of its agent. The end of a line typed into a shell is kept: the pane says it
+-- only until the next command.
+function M.pane(watch: Watch, info: any): Pane
+    local line, gone = M.line(info)
+    if info.exited == nil then
+        local ended = watch.gone :: { [number]: string? }
+        if M.covers(line) then
+            ended[info.pane] = if gone then line else nil
+        elseif ended[info.pane] then
+            line, gone = ended[info.pane], true
+        end
+    end
+    return {pane = info.pane, line = line, exited = gone}
+end
+
+-- A shell began `line` in `pane`. A new agent's line starts with no state of its own: the words kept are an earlier one's.
+function M.started(watch: Watch, pane: number, line: string)
+    if not M.covers(line) then return end
+    local states, reported = watch.states :: { [number]: string? }, watch.reported :: { [number]: boolean? }
+    local ended = watch.gone :: { [number]: string? }
+    states[pane], reported[pane], ended[pane] = nil, nil, nil
+end
+
+-- A shell's `line` ended in `pane`, which runs `program`. True when that left an agent gone: the daemon says nothing of it.
+function M.finished(watch: Watch, pane: number, program: string?, line: string, status: number): boolean
+    local said = M.pane(watch, {pane = pane, program = program, last = {line = line, status = status}})
+    return M.covers(line) and said.exited == true
 end
 
 -- Whether a decoded line of `tern events` is an event. A Tern that answers the subscription with an error and ends was not heard.
@@ -94,6 +126,7 @@ function M.apply(watch: Watch, event: any): (number?, string?, string?)
     elseif event.event == "pane_closed" or event.event == "pane_hibernated" then
         states[pane] = nil
         (watch.reported :: { [number]: boolean? })[pane] = nil
+        (watch.gone :: { [number]: string? })[pane] = nil
         if old == nil then return nil, nil, nil end
         return pane, old, nil
     end

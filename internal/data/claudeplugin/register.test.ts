@@ -484,6 +484,15 @@ for (const answer of ["answered", "dismissed"]) {
   });
 }
 
+test("a subagent's question form lets go of no form the lead holds without a call id", async () => {
+  const s = await crunchSession("");
+  await s.fire("classic.PreToolUse", { tool: "AskUserQuestion", questions: [] });
+  await s.fire("tool.run", { agentId: "a1", tool: "AskUserQuestion", tool_use_id: "s", questions: [] });
+  await s.fire("session.append", { agentId: "a1", message: { type: "assistant", content: [{ type: "tool_use", id: "s2", name: "AskUserQuestion", input: {} }] } });
+  await s.fire("session.append", { agentId: "a1", message: { type: "user", content: [{ type: "tool_result", tool_use_id: "s2" }] } });
+  expect(s.calls.filter((c) => c.startsWith("waiting"))).toEqual(["waiting --form"]);
+});
+
 test("a Crunch agent that ends its turn for a background command stays at work", async () => {
   const real = Date.now;
   let now = real();

@@ -82,12 +82,20 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 			c.Unpulled = c.Merged && !g.crunchInStart(ctx, run, commit, prURL)
 		}
 		for _, blocker := range blockers[candidates[i].UID] {
-			if !g.crunchHasCode(ctx, run, blocker) {
+			has, err := g.crunchHasCode(ctx, run, blocker)
+			if !has {
 				candidates[i].Unmerged = append(candidates[i].Unmerged, blocker.Ref)
+			}
+			if err != nil {
+				candidates[i].Unchecked = "`gh` cannot tell whether " + blocker.Ref + " is merged: " + model.Reason(err)
 			}
 		}
 		for _, child := range children[candidates[i].UID] {
-			if !g.crunchHasCode(ctx, run, child) {
+			has, err := g.crunchHasCode(ctx, run, child)
+			if err != nil {
+				candidates[i].Unchecked = "`gh` cannot tell whether " + child.Ref + " is merged: " + model.Reason(err)
+			}
+			if !has {
 				candidates[i].UnmergedChildren = append(candidates[i].UnmergedChildren, child.Ref)
 			}
 		}
@@ -96,18 +104,22 @@ func (g *Gateway) crunchIssues(ctx context.Context, run model.CrunchRun) ([]mode
 }
 
 // crunchHasCode says whether work on an Issue of the run's Project would start with what closed finished. Another Project's work
-// only has to be merged where it was made, as its commit or as what GitHub made of its pull request.
-func (g *Gateway) crunchHasCode(ctx context.Context, run model.CrunchRun, closed crunchBlocker) bool {
+// only has to be merged where it was made, as its commit or as what GitHub made of its pull request; the error says that `gh`
+// could not tell about that one.
+func (g *Gateway) crunchHasCode(ctx context.Context, run model.CrunchRun, closed crunchBlocker) (bool, error) {
 	if project, _, _ := strings.Cut(closed.Ref, "#"); project != run.Project {
 		dir := cmp.Or(closed.Checkout, run.Checkout)
 		if crunchMerged(ctx, dir, closed.Commit) {
-			return true
+			return true, nil
 		}
 		// Asked as a run of that checkout without --pr would: it only reads, and only about a pull request of its repository.
 		pr := g.lookUpCrunchPR(ctx, model.CrunchRun{Checkout: dir}, closed.PRURL, closed.Commit)
-		return pr.merged && crunchMerged(ctx, dir, pr.commit)
+		if closed.PRURL == "" {
+			pr.err = nil
+		}
+		return pr.merged && crunchMerged(ctx, dir, pr.commit), pr.err
 	}
-	return g.crunchInStart(ctx, run, closed.Commit, closed.PRURL)
+	return g.crunchInStart(ctx, run, closed.Commit, closed.PRURL), nil
 }
 
 // crunchInStart says whether the branch a new worktree of the run starts from has the work of commit, whose pull request is at
@@ -411,7 +423,8 @@ func (g *Gateway) judgeClosed(ctx context.Context, run model.CrunchRun, t model.
 	return g.applyCrunchClose(ctx, run, t, verdict)
 }
 
-// judgeClosedAgain judges each entry whose Issue was closed anew since the close recorded on it.
+// judgeClosedAgain judges each entry whose Issue was closed anew since the close recorded on it. errCrunchUnchanged says that
+// one changed while it was judged, so it is still to be judged.
 func (g *Gateway) judgeClosedAgain(ctx context.Context, run model.CrunchRun) (model.CrunchRun, error) {
 	for _, t := range slices.Clone(run.Issues) {
 		if t.Stage != model.CrunchClosed || t.ClosedAt == nil {
@@ -436,8 +449,13 @@ func (g *Gateway) judgeClosedAgain(ctx context.Context, run model.CrunchRun) (mo
 		if !again {
 			continue
 		}
+		var stale bool
 		var err error
-		if run, _, err = g.judgeClosed(ctx, run, t, state); err != nil {
+		run, stale, err = g.judgeClosed(ctx, run, t, state)
+		if err == nil && stale {
+			err = errCrunchUnchanged
+		}
+		if err != nil {
 			return run, err
 		}
 	}
