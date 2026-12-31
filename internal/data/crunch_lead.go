@@ -540,7 +540,15 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 		}
 	}
 	if running && len(plan.Start) > 0 {
-		number("Start these together, one background subagent each. Run the command, then brief the subagent with what it prints:")
+		start := "Start these together, one background subagent each. Run the command, then brief the subagent with what it prints:"
+		if slices.ContainsFunc(plan.Start, func(issue model.CrunchCandidate) bool {
+			return slices.ContainsFunc(c.run.Questions, func(q model.CrunchQuestion) bool {
+				return q.IssueUID == issue.UID && q.State == model.CrunchAnswered
+			})
+		}) {
+			start = "Start these together, one background subagent each. One whose answer leaves nothing to change is not started: close it with `kata close` and the evidence that shows it. For the others, run the command, then brief the subagent with what it prints:"
+		}
+		number(start)
 		for _, issue := range plan.Start {
 			flags, note := " --closes agent|run", ""
 			if t := c.run.Issue(issue.UID); t != nil && t.Stage == model.CrunchAside {
