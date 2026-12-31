@@ -171,7 +171,7 @@ func (p *crunchPlanner) stand(i int) (crunchStanding, string) {
 		return crunchMerged, ""
 	case c.Unreadable != "":
 		return crunchExcluded, c.Unreadable
-	case c.PRURL != "":
+	case c.PRURL != "" && !c.ChangesAsked:
 		return crunchExcluded, "has an open pull request"
 	case c.Finished && !c.ChangesAsked:
 		return crunchExcluded, crunchUnmergedWhy
@@ -652,7 +652,7 @@ func (p *crunchPlanner) ask(plan *CrunchPlan, startable bool) {
 			continue
 		}
 		t := p.entries[q.IssueUID]
-		if len(plan.Working) > 0 && (!firstRound || t != nil && t.Stage == CrunchAside) {
+		if len(plan.Working) > 0 && (!firstRound || q.PutOff || t != nil && t.Stage == CrunchAside) {
 			continue
 		}
 		picked = append(picked, q)

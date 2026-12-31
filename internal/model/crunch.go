@@ -153,7 +153,12 @@ type CrunchIssue struct {
 	PR           *CrunchPR       `json:"pr,omitempty"`
 	Progress     *CrunchProgress `json:"progress,omitempty"`
 	// Block is the terminal of its own agent in a run with full agents.
-	Block     string     `json:"block,omitempty"`
+	Block string `json:"block,omitempty"`
+	// Launching says that an agent of its own is being started and no block is recorded yet; one left set by a start that failed
+	// or died means an agent may run that nothing names.
+	Launching bool `json:"launching,omitempty"`
+	// Replaced says that an agent of its own that was gone has had another started in its place, which happens once.
+	Replaced  bool       `json:"replaced,omitempty"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	// StartSign is renewed by a `start` while it runs; a claim whose sign is old was left by one that died.
@@ -213,7 +218,7 @@ type CrunchQuestion struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// CrunchPR is the pull request of an Issue the run opened. Head is the commit the run pushed last. Behind and Failing say what keeps it
+// CrunchPR is the pull request of an Issue's pushed work, opened by the run or found open (see Opened). Head is the commit the run pushed last. Behind and Failing say what keeps it
 // from its merge and is the lead's to mend; FixRounds counts the rounds after a failing check. Note is why the person has to merge it.
 type CrunchPR struct {
 	URL       string     `json:"url"`
@@ -232,6 +237,14 @@ type CrunchPR struct {
 	Remote string `json:"remote,omitempty"`
 	// Checks are the names of the checks seen on the pull request, which a later head has to have run too before a merge.
 	Checks []string `json:"checks,omitempty"`
+	// Opened says this run opened the pull request, which it then may merge. GreenSince is since when looks at Head have found
+	// Green, its complete set of passed checks, with nothing running. Refused counts the merges of Head GitHub turned down.
+	Opened     bool       `json:"opened,omitempty"`
+	Green      []string   `json:"green,omitempty"`
+	GreenSince *time.Time `json:"green_since,omitempty"`
+	Refused    int        `json:"refused,omitempty"`
+	// Claim is the confirmed claim comment on the Issue that names Head, cited when the merged pull request closes it.
+	Claim string `json:"claim,omitempty"`
 	// Conflict says it cannot be merged into its base; Moved that its branch on GitHub no longer stands at Head; Waits what else a
 	// merge waits for; MergingAt since when a merge of it is under way.
 	Conflict  bool       `json:"conflict,omitempty"`
@@ -249,6 +262,8 @@ type CrunchProgress struct {
 	ActiveAt  *time.Time `json:"active_at,omitempty"`
 	Running   *time.Time `json:"running,omitempty"`
 	Recovered bool       `json:"recovered,omitempty"`
+	// Reported says that at the latest look an agent's comment was the Issue's last: it is done, or waits to be told.
+	Reported bool `json:"reported,omitempty"`
 }
 
 // CrunchOutage is a row of failed calls: when the first and the latest of them failed.
@@ -263,6 +278,8 @@ type CrunchRaise struct {
 	IssueUID string `json:"issue_uid"`
 	Address  string `json:"address"`
 	From     string `json:"from"`
+	// Question is the latest question of the Issue when the request was written.
+	Question string `json:"question,omitempty"`
 }
 
 // Claimant is the actor the run claims its Issues as: the lead's, so that what works beside it in the lead's session, such as

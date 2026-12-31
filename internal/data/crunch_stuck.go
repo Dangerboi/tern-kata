@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	g "go.kenn.io/kata/pkg/client/generated"
 )
 
 // lookAtCrunch takes the due looks at the Issues being worked and returns the run as saved. An Issue whose worktree cannot be
@@ -32,6 +33,7 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 		return run, nil
 	}
 	work := make(map[string]string, len(due))
+	reported := make(map[string]bool, len(due))
 	if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
 		for _, t := range due {
 			tree, err := crunchWorkMark(ctx, t)
@@ -44,6 +46,7 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 			}
 			if n := len(shown.Comments); n > 0 {
 				tree += " " + shown.Comments[n-1].UID
+				reported[t.UID] = crunchReport(run, t, shown.Comments[n-1])
 			}
 			work[t.UID] = tree
 		}
@@ -63,6 +66,7 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 				continue
 			}
 			t.Look(mark, now)
+			t.Progress.Reported = reported[was.UID]
 			changed = true
 		}
 		if !changed {
@@ -77,6 +81,13 @@ func (g *Gateway) lookAtCrunch(ctx context.Context, path string, run model.Crunc
 		return run, err
 	}
 	return saved, nil
+}
+
+// crunchReport says whether a comment is one the Issue's agent wrote: made since the work began, under a teammate that is
+// none of the lead's, the confirmer's and the run's own. A person's comment names none.
+func crunchReport(run model.CrunchRun, t model.CrunchIssue, comment g.CommentOut) bool {
+	by := commentTeammate(comment)
+	return by != "" && by != crunchTeammate && by != run.LeadTeammate && by != t.Confirmer && t.StartedAt != nil && !comment.CreatedAt.Before(*t.StartedAt)
 }
 
 // crunchWorkMark stands for what the worktree of t shows: its branch's head and each changed file with its time and size.
@@ -117,6 +128,10 @@ func (g *Gateway) crunchActivity(cmd model.CrunchLeadCall) model.CrunchLeadAnswe
 	if err == nil {
 		now := g.now().UTC().Truncate(time.Second)
 		_, err = UpdateCrunchRun(path, cmd.RunUID, func(r *model.CrunchRun) error {
+			// An agent with a terminal of its own learns here who leads now: its environment names the lead that started it.
+			if r.Flags.FullAgents {
+				out.Text = r.LeadAddress
+			}
 			if t := r.AgentIssue(cmd.Agent); t == nil || !t.Active(cmd.Running, now) {
 				return errCrunchUnchanged
 			}
@@ -145,6 +160,8 @@ func (c *crunchCall) recover() (string, error) {
 		return "", fmt.Errorf("the agent on %s stopped with the earlier lead: run `%s start %s`", t.Ref, crunchLeadCmd, t.Ref)
 	case c.run.State == model.CrunchPaused:
 		return "", fmt.Errorf("the run is paused, so it starts nothing; recover %s after it is resumed", t.Ref)
+	case !t.Stuck():
+		return "", fmt.Errorf("%s shows progress, or its agent has reported, so it is not stuck: its one recovery is kept", t.Ref)
 	case t.Recovered():
 		return "", fmt.Errorf("%s had its one recovery: stop its agent and run `%s hand-over %s --message \"<why>\"`", t.Ref, crunchLeadCmd, t.Ref)
 	}
@@ -243,7 +260,7 @@ func crunchAgentsCheck(run model.CrunchRun) string {
 	gone := slices.ContainsFunc(run.Issues, func(t model.CrunchIssue) bool { return crunchInherited(run, t) })
 	var b strings.Builder
 	if len(here) > 0 {
-		fmt.Fprintf(&b, "\nBefore you start anything, check which of these subagents still run (`history://<name>`): %s. Start none a second time. For one that stopped without a report, `%s recover <ref>` says how to go on.\n",
+		fmt.Fprintf(&b, "\nBefore you start anything, check which of these subagents still run (`history://<name>`): %s. Start none a second time. For one that stopped without a report, `%s start <ref> --again` prints its brief again.\n",
 			strings.Join(here, ", "), crunchLeadCmd)
 	}
 	if gone {

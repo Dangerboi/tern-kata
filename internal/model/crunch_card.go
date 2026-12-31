@@ -492,7 +492,7 @@ func crunchStarted(m Model, msg CrunchStarted) (Model, []Cmd) {
 	m.crunchOut = nil
 	m = m.learnReadOnly(msg.Err)
 	if msg.Runs != nil {
-		m.CrunchRuns = msg.Runs
+		m = m.setCrunchRuns(msg.Runs)
 	}
 	switch {
 	case msg.Existing != nil:
@@ -532,7 +532,7 @@ func crunchStateSet(m Model, msg CrunchStateSet) (Model, []Cmd) {
 	if msg.Err != nil {
 		return m.fail(Cannot(sent.verb, sent.thing, msg.Err)), nil
 	}
-	m.CrunchRuns = msg.Runs
+	m = m.setCrunchRuns(msg.Runs)
 	// A stopped run that ended at once leaves no record: the card goes back to the options.
 	if _, on := m.CrunchRunShown(); !on {
 		m.Crunch.Saving = false
@@ -550,12 +550,15 @@ func crunchStateSet(m Model, msg CrunchStateSet) (Model, []Cmd) {
 // driveCrunch asks for a DriveCrunch at the moments driveTeams does, one at a time. A relay (probe false) drives only a Pane that
 // knows of a run; a probe also looks for runs another process started.
 func driveCrunch(m Model, probe bool) (Model, []Cmd) {
-	if !m.agentsKnown() || m.Actor == "" || !probe && len(m.CrunchRuns) == 0 {
+	if !m.agentsKnown() || !probe && len(m.CrunchRuns) == 0 {
 		return m, nil
 	}
-	// A drive writes, so a read-only Pane only reads the records.
+	// A drive writes, so a read-only Pane only reads the records, which needs no actor.
 	if m.ReadOnly {
 		return loadCrunch(m)
+	}
+	if m.Actor == "" {
+		return m, nil
 	}
 	if m.crunchDrive.inFlight {
 		m.crunchDrive.again = true
@@ -583,7 +586,7 @@ func crunchDriven(m Model, msg CrunchDriven) (Model, []Cmd) {
 		if len(lines) == 0 {
 			lines = m.crunchChanges(msg.Runs)
 		}
-		m.CrunchRuns = msg.Runs
+		m = m.setCrunchRuns(msg.Runs)
 	}
 	switch {
 	case len(msg.Failures) > 0:

@@ -145,3 +145,18 @@ func TestAnAgentsIDFindsItsIssue(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAWorkedIssueWithNoReportIsStuck(t *testing.T) {
+	still := func() *CrunchProgress { return &CrunchProgress{Still: crunchStill} }
+	reported := still()
+	reported.Reported = true
+	run := CrunchRun{State: CrunchRunning, Flags: CrunchFlags{FullAgents: true}, Issues: []CrunchIssue{
+		{UID: "quiet", Stage: CrunchWorking, Progress: still()},
+		{UID: "done", Stage: CrunchWorking, Progress: reported},
+		{UID: "asked", Stage: CrunchAside, Progress: still()},
+		{UID: "merging", Stage: CrunchMerging, Progress: still()},
+	}}
+	if stuck := run.stuckIssues(); len(stuck) != 1 || stuck[0].UID != "quiet" {
+		t.Errorf("stuck %+v", stuck)
+	}
+}

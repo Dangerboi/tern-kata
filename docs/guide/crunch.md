@@ -91,10 +91,12 @@ The waiting questions come first, the one that holds up most at the top, each wi
 |---|---|
 | `←`/`→`, then `Enter`, or a click on a choice | Answer with that choice |
 | `O`, **Own words** | Write your own answer |
-| `P`, **Put off** | Leave the question for later. It counts as a question shown without an answer, so one you put off after the lead already asked it is over for the run once nothing is being worked. |
-| `A`, **Take all recommendations** | Answer every question that has a recommendation and is neither answered nor put off |
+| `P`, **Put off** | Leave the question for later. The lead asks it again once nothing else can be started or is being worked. Putting it off does not count as asking it. |
+| `A`, **Take all recommendations** | Answer every listed question that has a recommendation and is not put off |
 
-An answer is written on the ticket and the lead is told which questions were answered. With `--full-agents` the ticket's own agent is told too. The first answer counts: a form the lead has open stays open, and its answer to the same question is refused with the first one. A question that replaces another says which one, and only the new one can be answered.
+The keys act on the selected question, also when the list reorders. Once it is answered, replaced or gone, nothing is selected until you move. A question that changed since the Page was drawn is not answered, and the Notice says what changed. If your own words cannot be sent, the card stays with them, also when the run ends meanwhile.
+
+An answer is written on the ticket and the lead is told which questions were answered. With `--full-agents` the ticket's own agent is told too, and waits for the lead to say when to go on. The first answer counts: a form the lead has open stays open, and its answer to the same question is refused with the first one. A question that replaces another says which one, and only the new one can be answered.
 
 A waiting question raises an Attention request on its ticket (one per ticket, at your inbox), so it also shows on the [Attention Page](pages-and-board.md). It is cleared when the ticket's last question is settled or the run ends. A request someone else wrote there is left as it is.
 
@@ -129,7 +131,7 @@ This needs a GitHub `origin` remote and a `gh` that is logged in and can reach t
 For each Issue:
 
 1. When its agent is done, the lead does the repository's own review and gate steps in the worktree.
-2. `tern-kata crunch-lead pr` pushes the branch, with your push hooks, never forced. It refuses a worktree with uncommitted changes and a head that is not the finished commit or built on it. A pull request that is already open for the branch is taken over.
+2. `tern-kata crunch-lead pr` pushes the branch, with your push hooks, never forced. It refuses a worktree with uncommitted changes and a head that is not the finished commit or built on it. The run never takes over a pull request it did not open: one already open for the branch, or going into another branch, is named and parked for you to merge. With `--verify`, a commit made after the confirmation has to be confirmed before it is pushed.
 3. The Issue's `work.pr_url` names the pull request. The run releases the Issue and parks it there for you to merge. The end summary lists these pull requests.
 
 Issues that depend on a parked Issue wait until the pull request is merged. The run closes every Issue itself, so `--closes` has no effect. With `--verify`, the confirmation is checked before anything is pushed.
@@ -144,9 +146,10 @@ The run merges one pull request at a time, and looks at each on GitHub at most o
 
 - it is open, not a draft, and goes into the default branch
 - its head is the commit the run pushed
-- every check has finished and passed (skipped and neutral count as passed). Without any check it waits two minutes after the push
-- no review asks for changes, and a required approval is there
-- it has no conflict and is not behind its base
+- every check has finished and passed (skipped and neutral count as passed), and no workflow run of the head is queued or running
+- at least two minutes have passed since the push, and two looks a minute or more apart found the same passed checks
+- each reviewer's last approval, request for changes or dismissal is no request for changes, whatever they commented or were asked again since, and a required approval is there
+- it has no conflict, is not behind its base, and GitHub's own merge state agrees
 
 The merge uses the first of squash, merge commit and rebase that the repository allows. It is refused if the head moved after the read. The run never uses `--admin` or `--auto`, skips no hook and changes no branch rule. After a merge it fetches the base, closes the Issue with the pull request as evidence, and starts what waited for it.
 
@@ -163,9 +166,12 @@ These stay for you to merge, whatever their checks say. The pull request is park
 
 - it changes CI, release or publish steps, credentials, permissions, git hooks, or the hooks and settings of agents (such as `.github/workflows/`, `CODEOWNERS`, `.husky/`, `.claude/`, `.omp/`, `.agents/`), a renamed file under either name
 - its list of files cannot be read in full
-- GitHub refuses the merge
+- the run did not open it
+- its base takes pull requests through a merge queue
+- GitHub blocks the merge with nothing running, or refuses it at three looks
+- a check that ran on an earlier head has not run on this one ten minutes after the push
 
-A pull request you merge yourself is noticed, and its Issue closed. One you close without merging is handed back to you. Both are watched only while the run is on.
+A pull request you merge yourself is noticed, and its Issue closed. One you close without merging is handed back to you, and so is one merged into another branch or without the commit the run pushed. Both are watched only while the run is on.
 
 A pause merges nothing and leaves the pull requests open. A stop, or the end of the run, leaves those still open parked for you.
 
@@ -176,8 +182,10 @@ By default the lead works each Issue with a subagent of its own. With `--full-ag
 The lead writes each agent's task, and the agent reports with a comment on its Issue and a message to the lead. The same checks close an Issue, `--verify` included.
 
 - **They go on without the lead.** When the lead stops, the run pauses and nothing new starts, but the agents already at work carry on. A resumed run's new lead takes over the ones still running and starts none twice.
-- **A closed terminal is noticed.** If an agent's terminal goes away before its work is finished, the lead checks what was done, and either finishes it or starts a new agent in the same worktree.
-- **`stop` waits for them**, also when the lead is gone.
+- **A closed terminal is noticed** once Tern has not listed it for a minute, as for Team agents. If the work was not finished, the lead checks what was done, and either finishes it or starts a new agent in the same worktree. That happens once for each Issue: if the new agent goes too, the Issue is finished or handed to you.
+- **`stop` waits for them.** When the lead is gone, it waits for an agent only while it works: once the agent has reported, or has shown no work for two checks, you are handed the Issue with its branch and told which terminal it is in.
+- **An Issue the run lets go of while its agent still runs** says so, with the terminal, so that nothing commits there unseen.
+- **After a provider error** a resume tells the agents to go on.
 - **A provider error in any of them pauses the run**, as one in the lead does.
 - **Terminals stay open** after the work is finished. Close them yourself.
 
@@ -211,7 +219,7 @@ While the Project has a run, `Shift+Z` shows its state, its options and its Issu
 
 ## Stuck agents
 
-While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that omp reports from the agent. A tool call that is still running counts as activity, so a long build or test is not stuck.
+While an agent works on an Issue, the run looks every 5 minutes for a new commit, a change to a file in its worktree, a new comment on the Issue and activity that omp reports from the agent. A tool call that is still running counts as activity, and so does waiting for background work, so a long build or test is not stuck. An agent whose comment is the last on the Issue has reported, or waits to be told something, and is not stuck either.
 
 After two looks in a row without any of these, the lead is told to look at what the agent does. It gets one recovery: the lead tells it to go on, or starts another agent in the same worktree. If there is still no progress, the lead stops the agent and hands you the Issue with its branch. The run itself never stops an agent.
 
@@ -231,7 +239,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 | The model is not available | Choose another model for the agent. |
 | No worktree can be made from the run's checkout: it is not in git, has no branch checked out, or the Project's binding is wrong | Fix the checkout or the binding. |
 | kata could not be reached | Check the daemon with `kata daemon status`. |
-| GitHub could not be reached for ten minutes (`--merge`, or watching parked pull requests) | Check `gh auth status` and your connection. |
+| GitHub could not be reached for ten minutes while a `--merge` run waited to merge | Check `gh auth status` and your connection. |
 | Three Issues in a row failed for the same reason | Read the reason, which often lies outside the Issues, such as a broken build. The three are tried again after you resume. |
 
 A paused run never ends or resumes by itself.

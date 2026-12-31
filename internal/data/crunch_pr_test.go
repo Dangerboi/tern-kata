@@ -1,6 +1,7 @@
 package data
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,11 +19,13 @@ import (
 
 // prGH answers the calls of a run that opens pull requests. open is the pull request `pr list` finds.
 type prGH struct {
-	base      string
-	loggedOut bool
-	open      []map[string]any
-	view      map[string]any
-	calls     [][]string
+	base       string
+	permission string
+	name       string
+	loggedOut  bool
+	open       []map[string]any
+	view       map[string]any
+	calls      [][]string
 }
 
 func (f *prGH) run(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -32,12 +35,15 @@ func (f *prGH) run(_ context.Context, _ string, args ...string) ([]byte, error) 
 	}
 	switch args[0] + " " + args[1] {
 	case "repo view":
-		return json.Marshal(map[string]any{"defaultBranchRef": map[string]any{"name": f.base}, "viewerPermission": "WRITE", "squashMergeAllowed": true})
+		return json.Marshal(map[string]any{"defaultBranchRef": map[string]any{"name": f.base}, "viewerPermission": cmp.Or(f.permission, "WRITE"), "squashMergeAllowed": true, "nameWithOwner": cmp.Or(f.name, args[2])})
 	case "pr list":
 		return json.Marshal(append([]map[string]any{}, f.open...))
 	case "pr create":
 		return []byte("https://github.com/o/r/pull/5\n"), nil
 	case "pr view":
+		if f.view == nil {
+			return json.Marshal(map[string]any{"state": "OPEN", "baseRefName": f.base})
+		}
 		return json.Marshal(f.view)
 	}
 	return nil, errors.New("unexpected gh " + strings.Join(args, " "))
@@ -142,7 +148,8 @@ func TestCrunchPRPushesThroughTheHooksAndParksTheIssue(t *testing.T) {
 		t.Fatalf("hook %v, origin at %q, want %s", err, remoteHead(t, f.origin, entry.Branch), sha)
 	}
 	create := f.gh.call("pr create")
-	for _, want := range []string{"--repo=o/r", "--head=" + entry.Branch, "--base=" + f.base, "--title=-title", "--body=what changed"} {
+	marker := "<!-- tern-kata crunch " + f.record().IssueUID + " " + uid + " -->"
+	for _, want := range []string{"--repo=o/r", "--head=" + entry.Branch, "--base=" + f.base, "--title=-title", "--body=what changed\n\n" + marker} {
 		if !slices.Contains(create, want) {
 			t.Errorf("pr create %v lacks %s", create, want)
 		}
@@ -159,11 +166,14 @@ func TestCrunchPRPushesThroughTheHooksAndParksTheIssue(t *testing.T) {
 
 func TestCrunchPRTakesTheOpenPullRequestAndRepeatsAfterAMend(t *testing.T) {
 	f := newPRFixture(t, model.CrunchFlags{Merge: true})
-	f.gh.open = []map[string]any{
-		{"url": "https://github.com/o/r/pull/8", "number": 8, "headRepositoryOwner": map[string]any{"login": "stranger"}},
-		{"url": "https://github.com/o/r/pull/9", "number": 9, "headRepositoryOwner": map[string]any{"login": "o"}},
-	}
 	uid, ref, sha, entry := f.finished("one")
+	// A create that did not answer left a pull request with the run's marker.
+	marker := "<!-- tern-kata crunch " + f.record().IssueUID + " " + uid + " -->"
+	f.gh.open = []map[string]any{
+		{"url": "https://github.com/o/r/pull/8", "number": 8, "baseRefName": f.base, "body": marker, "headRepositoryOwner": map[string]any{"login": "stranger"}},
+		{"url": "https://github.com/o/r/pull/7", "number": 7, "baseRefName": "release", "body": marker, "headRepositoryOwner": map[string]any{"login": "o"}},
+		{"url": "https://github.com/o/r/pull/9", "number": 9, "baseRefName": f.base, "body": "what changed\n\n" + marker, "headRepositoryOwner": map[string]any{"login": "o"}},
+	}
 	f.ok(prCall(ref))
 	got := f.entry(uid)
 	if got.Stage != model.CrunchMerging || got.PR.Number != 9 || f.gh.call("pr create") != nil {
@@ -177,6 +187,100 @@ func TestCrunchPRTakesTheOpenPullRequestAndRepeatsAfterAMend(t *testing.T) {
 	f.ok(prCall(ref))
 	if got := f.entry(uid); got.PR.Head != mended || got.Commit != mended || remoteHead(t, f.origin, entry.Branch) != mended || mended == sha {
 		t.Fatalf("after a mend %+v %+v", got, got.PR)
+	}
+}
+
+func TestCrunchPRParksAnOpenPullRequestTheRunDidNotOpen(t *testing.T) {
+	for _, row := range []struct{ name, base, body, note string }{
+		{"no marker", "", "mine", "did not open it"},
+		{"another base", "release", "<marker>", "goes into release"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newPRFixture(t, model.CrunchFlags{Merge: true})
+			uid, ref, _, _ := f.finished("one")
+			base, body := cmp.Or(row.base, f.base), strings.ReplaceAll(row.body, "<marker>", "<!-- tern-kata crunch "+f.record().IssueUID+" "+uid+" -->")
+			f.gh.open = []map[string]any{{"url": "https://github.com/o/r/pull/9", "number": 9, "baseRefName": base, "body": body,
+				"headRepositoryOwner": map[string]any{"login": "o"}}}
+			f.ok(prCall(ref))
+			got := f.entry(uid)
+			if got.Stage != model.CrunchParked || got.PR.Number != 9 || !strings.Contains(got.PR.Note, row.note) || f.gh.call("pr create") != nil {
+				t.Fatalf("%s %+v", got.Stage, got.PR)
+			}
+			if _, owner := f.meta(uid); owner != "" {
+				t.Fatalf("owner %q", owner)
+			}
+		})
+	}
+}
+
+func TestCrunchPROpensNoSecondPullRequestForOneThatEndedDuringThePush(t *testing.T) {
+	for state, want := range map[string]string{"MERGED": "was merged before this push", "CLOSED": "was closed"} {
+		t.Run(state, func(t *testing.T) {
+			f := newPRFixture(t, model.CrunchFlags{Merge: true})
+			_, ref, _, entry := f.finished("one")
+			f.ok(prCall(ref))
+			f.work(entry, "mend.txt")
+			f.gh.view = map[string]any{"state": state, "baseRefName": f.base}
+			f.gh.calls = nil
+			f.refused(prCall(ref), want)
+			if f.gh.call("pr create") != nil {
+				t.Fatalf("calls %v", f.gh.calls)
+			}
+		})
+	}
+}
+
+func TestCrunchPRUnderVerifyPushesOnlyAConfirmedCommit(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{Verify: true, Merge: true})
+	uid, ref, entry := f.started("one", "")
+	confirm := func(sha string) string {
+		claim := f.comment(uid, "tester", "worker-1", "Done in "+sha+": the change is made and its tests pass.", "", "")
+		f.comment(uid, "tester", "lead-1", "Checked the work and ran its tests myself; both are fine.", g.Confirm, claim)
+		return claim
+	}
+	sha := f.work(entry, "one.txt")
+	first := confirm(sha)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
+	mended := f.work(entry, "mend.txt")
+	f.refused(prCall(ref), "is not confirmed")
+	if got := remoteHead(t, f.origin, entry.Branch); got != "" {
+		t.Fatalf("pushed %s", got)
+	}
+	confirm(mended)
+	f.ok(prCall(ref))
+	if got := f.entry(uid); got.PR == nil || got.PR.Head != mended || got.PR.Claim == "" || got.PR.Claim == first {
+		t.Fatalf("%+v", got.PR)
+	}
+}
+
+func TestCrunchPRLeavesAllItOpensToAPersonWhoMayNotMerge(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{Merge: true})
+	f.gh.permission = "READ"
+	run := model.CrunchRun{Flags: model.CrunchFlags{PR: true, Merge: true}}
+	f.must(f.gateway.prepareCrunchPR(f.ctx, f.repo, &run))
+	if run.MayMerge || run.MergeNote == "" {
+		t.Fatalf("%+v", run)
+	}
+	f.change(func(r *model.CrunchRun) { r.MayMerge, r.MergeNote = run.MayMerge, run.MergeNote })
+	uid, ref, _, _ := f.finished("one")
+	f.ok(prCall(ref))
+	if got := f.entry(uid); got.Stage != model.CrunchParked || !strings.Contains(got.PR.Note, "may not merge") {
+		t.Fatalf("%s %+v", got.Stage, got.PR)
+	}
+}
+
+func TestCrunchPRGoesIntoTheDefaultBranchWhateverIsCheckedOut(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{Merge: true})
+	git(t, f.repo, "push", "-q", "origin", f.base+":refs/heads/trunk")
+	f.gh.base = "trunk"
+	uid, ref, _, _ := f.finished("one")
+	f.ok(prCall(ref))
+	if create := f.gh.call("pr create"); !slices.Contains(create, "--base=trunk") {
+		t.Fatalf("%v", create)
+	}
+	// The run follows the default branch from here on.
+	if got := f.record().BaseBranch; got != "trunk" || f.entry(uid).Stage != model.CrunchMerging {
+		t.Fatalf("base %s, %s", got, f.entry(uid).Stage)
 	}
 }
 
@@ -334,7 +438,7 @@ func TestCrunchCountsASquashedPullRequestOfAnEarlierRunAsMerged(t *testing.T) {
 		t.Fatalf("without --pr only git is asked: %v", f.gh.calls)
 	}
 	f.change(func(r *model.CrunchRun) { r.Flags.PR, r.MergeRepo = true, "other/repo" })
-	if merged() || len(f.gh.calls) != 0 {
+	if merged() || f.gh.call("pr view") != nil {
 		t.Fatalf("a pull request of another repository was asked about: %v", f.gh.calls)
 	}
 	f.change(func(r *model.CrunchRun) { r.MergeRepo = "o/r" })
@@ -421,9 +525,18 @@ func TestGHChecksKeepsTheNewestRunOfACheck(t *testing.T) {
 		{"context":"external","state":"ERROR"}]`), &rollup); err != nil {
 		t.Fatal(err)
 	}
-	want := []ghCheck{{"test", ghCheckPassed}, {"lint", ghCheckPending}, {"docs", ghCheckPassed}, {"external", ghCheckFailed}}
-	if got := ghChecks(rollup); !slices.Equal(got, want) {
+	for i, run := range []int{1, 2} {
+		rollup[i].DetailsURL = "https://github.com/o/r/actions/runs/" + strconv.Itoa(run) + "/job/9"
+	}
+	want := []ghCheck{{"ci / test", ghCheckPassed}, {"ci / lint", ghCheckPending}, {"docs", ghCheckPassed}, {"external", ghCheckFailed}}
+	if got := ghChecks(rollup, map[int64]string{1: "push", 2: "push"}); !slices.Equal(got, want) {
 		t.Fatalf("%v", got)
+	}
+	// The same names from two events are two checks: the newer pass does not replace the failure.
+	for _, events := range []map[int64]string{{1: "push", 2: "pull_request"}, nil} {
+		if got := ghChecks(rollup[:2], events); !slices.ContainsFunc(got, func(c ghCheck) bool { return c.State == ghCheckFailed }) {
+			t.Errorf("%v: %v", events, got)
+		}
 	}
 }
 
@@ -478,7 +591,11 @@ func TestCrunchMarksAMergedIssueWithTheCommitGitHubPutInTheBase(t *testing.T) {
 	h := newMergeHost(t)
 	uid := h.issue("Squashed", 1)
 	pr := h.open(uid)
-	pr.MergeCommit = strings.Repeat("d", 40)
+	// GitHub put the squashed commit into the base.
+	origin := gitOutput(t, h.record().Checkout, "remote", "get-url", "origin")
+	tree := gitOutput(t, origin, "rev-parse", "main^{tree}")
+	pr.MergeCommit = gitOutput(t, origin, "commit-tree", tree, "-p", "main", "-m", "squashed")
+	h.gh.merged = func() { gitOutput(t, origin, "update-ref", "refs/heads/main", pr.MergeCommit) }
 	h.look()
 	mark := h.state(uid).Mark
 	if h.stage(uid) != model.CrunchClosed || mark == nil || mark.Commit != pr.MergeCommit || !mark.Closed {
@@ -499,5 +616,31 @@ func TestCrunchParkingPutsVerifyRequiredBack(t *testing.T) {
 	f.ok(prCall(ref))
 	if got, required := f.entry(uid).Stage, f.state(uid).VerifyRequired; got != model.CrunchParked || required != nil {
 		t.Fatalf("%s, verify.required %v", got, required)
+	}
+}
+
+func TestCrunchClosesAnIssueThatHadVerifyRequiredAfterTheMerge(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{Verify: true, Merge: true})
+	uid, ref, entry := f.started("one", "")
+	sha := f.work(entry, "one.txt")
+	claim := f.comment(uid, "tester", "worker-1", "Done in "+sha+": the change is made and its tests pass.", "", "")
+	f.comment(uid, "tester", "lead-1", "Checked the work and ran its tests myself; both are fine.", g.Confirm, claim)
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadFinish, Ref: ref, Commit: sha})
+	f.ok(prCall(ref))
+	required := true
+	f.must(f.client.SetCrunchVerify(f.ctx, uid, "tester", &required))
+	waiting := f.entry(uid)
+	done, err := f.client.closeMergedCrunchPR(f.ctx, uid, "tester", "tester", waiting, "", f.gateway.now())
+	if err != nil || !done || f.state(uid).Status != "closed" {
+		t.Fatalf("%v %v", done, err)
+	}
+}
+
+func TestCrunchCountsAMergedPullRequestOfARenamedRepository(t *testing.T) {
+	f := newPRFixture(t, model.CrunchFlags{})
+	f.gh.name = "o/renamed"
+	f.gh.view = map[string]any{"state": "MERGED", "headRefOid": "abc1", "baseRefName": f.base}
+	if !f.gateway.crunchPRMerged(f.ctx, f.record(), "https://github.com/o/renamed/pull/3", "abc1") {
+		t.Fatalf("not merged: %v", f.gh.calls)
 	}
 }

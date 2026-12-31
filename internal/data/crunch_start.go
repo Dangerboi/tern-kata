@@ -391,8 +391,46 @@ func (g *Gateway) resumeCrunch(ctx context.Context, cmd model.StartCrunch, path 
 			out.Note = joinNotes(out.Note, "The base could not be fetched: "+model.Reason(err)+".")
 		}
 	}
+	switch pause {
+	case model.CrunchPauseQuota, model.CrunchPauseLogin, model.CrunchPauseModel:
+		if note := g.wakeCrunchAgents(ctx, cmd.Workspace, out.Run); note != "" {
+			out.Note = joinNotes(out.Note, note)
+		}
+	}
 	g.publishCrunchState(ctx, out.Run)
 	return out
+}
+
+// wakeCrunchAgents tells the agents of a run with full agents to go on after a provider error, which ended the turn of those it
+// hit. It returns what could not be told, "" when all was.
+func (g *Gateway) wakeCrunchAgents(ctx context.Context, workspace string, run model.CrunchRun) string {
+	if !run.Flags.FullAgents {
+		return ""
+	}
+	running, err := g.crunchAgents(ctx, run)
+	if err != nil {
+		return "The agents could not be told to go on: " + model.Reason(err) + "."
+	}
+	var notes []string
+	for _, t := range run.Issues {
+		e, ok := running[t.UID]
+		if !ok || t.Stage != model.CrunchWorking || e.Address == "" {
+			continue
+		}
+		var sent model.AgentMessageSent
+		err := g.onCrunchDaemon(ctx, workspace, func(ctx context.Context, c *Client) (err error) {
+			sent, err = c.SendAgentMessage(ctx, model.SendAgentMessage{ProjectID: run.ProjectID, UID: t.UID, Actor: run.Actor, Address: e.Address,
+				Message: "The Crunch run is running again. If a provider error stopped your work, go on with it."})
+			return err
+		})
+		switch {
+		case err != nil:
+			notes = append(notes, fmt.Sprintf("The agent on %s could not be told: %s.", t.Ref, model.Reason(err)))
+		case sent.Held != "":
+			notes = append(notes, fmt.Sprintf("The agent on %s has an unread message, so it was not told.", t.Ref))
+		}
+	}
+	return strings.Join(notes, " ")
 }
 
 // setCrunchState pauses or stops a run. A stop that finds no Issue being worked ends it at once.

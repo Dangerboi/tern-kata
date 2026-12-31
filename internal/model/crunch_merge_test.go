@@ -11,6 +11,7 @@ func TestDecideCrunchMergeHoldsForEachConditionAlone(t *testing.T) {
 	ready := func() CrunchPRFacts {
 		return CrunchPRFacts{State: "OPEN", Head: "abc", Pushed: "abc", Base: "main", DefaultBranch: "main",
 			Mergeable: "MERGEABLE", SincePush: time.Hour, Files: []string{"main.go"},
+			MergeState: "CLEAN", Opened: true, Green: []string{"test"}, GreenFor: time.Minute,
 			Checks: []CrunchCheck{{Name: "test", State: CrunchCheckPassed}}, Known: []string{"test"}}
 	}
 	for _, row := range []struct {
@@ -45,9 +46,20 @@ func TestDecideCrunchMergeHoldsForEachConditionAlone(t *testing.T) {
 		{"changes requested", func(f *CrunchPRFacts) { f.ChangesRequested = true }, CrunchMergeWait},
 		{"approval required", func(f *CrunchPRFacts) { f.ReviewDecision = "REVIEW_REQUIRED" }, CrunchMergeWait},
 		{"known check not started", func(f *CrunchPRFacts) { f.Known, f.SincePush = []string{"test", "lint"}, time.Minute }, CrunchMergeWait},
-		{"known check gone", func(f *CrunchPRFacts) { f.Known = []string{"test", "lint"} }, CrunchMergeNow},
-		{"no check yet", func(f *CrunchPRFacts) { f.Checks, f.Known, f.SincePush = nil, nil, time.Minute }, CrunchMergeWait},
-		{"no checks at all", func(f *CrunchPRFacts) { f.Checks, f.Known, f.SincePush = nil, nil, 3*time.Minute }, CrunchMergeNow},
+		{"known check gone", func(f *CrunchPRFacts) { f.Known = []string{"test", "lint"} }, CrunchMergePark},
+		{"no check yet", func(f *CrunchPRFacts) { f.Checks, f.Known, f.Green, f.SincePush = nil, nil, nil, time.Minute }, CrunchMergeWait},
+		{"no checks at all", func(f *CrunchPRFacts) { f.Checks, f.Known, f.Green, f.SincePush = nil, nil, nil, 3*time.Minute }, CrunchMergeNow},
+		{"green just after the push", func(f *CrunchPRFacts) { f.SincePush = 90 * time.Second }, CrunchMergeWait},
+		{"green at one look only", func(f *CrunchPRFacts) { f.Green, f.GreenFor = nil, 0 }, CrunchMergeWait},
+		{"another set was green before", func(f *CrunchPRFacts) { f.Green = []string{"cla"} }, CrunchMergeWait},
+		{"green not long enough", func(f *CrunchPRFacts) { f.GreenFor = 59 * time.Second }, CrunchMergeWait},
+		{"workflow still queued", func(f *CrunchPRFacts) { f.Running = []string{"release"} }, CrunchMergeWait},
+		{"blocked while something runs", func(f *CrunchPRFacts) { f.MergeState, f.Running = "BLOCKED", []string{"ci"} }, CrunchMergeWait},
+		{"blocked with nothing running", func(f *CrunchPRFacts) { f.MergeState = "BLOCKED" }, CrunchMergePark},
+		{"GitHub sees a check that does not pass", func(f *CrunchPRFacts) { f.MergeState = "UNSTABLE" }, CrunchMergeWait},
+		{"merge state unknown", func(f *CrunchPRFacts) { f.MergeState = "UNKNOWN" }, CrunchMergeWait},
+		{"merge queue", func(f *CrunchPRFacts) { f.Queue = true }, CrunchMergePark},
+		{"not opened by the run", func(f *CrunchPRFacts) { f.Opened = false }, CrunchMergePark},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			facts := ready()
@@ -65,6 +77,10 @@ func TestCrunchSensitiveFiles(t *testing.T) {
 		"scripts/release.sh", ".env.production", "deploy/server.pem", ".npmrc", "CODEOWNERS", ".github/CODEOWNERS", ".husky/pre-commit",
 		".githooks/pre-push", ".pre-commit-config.yaml", "lefthook.yml", ".claude/settings.json", "sub/.omp/x.ts", ".codex/config.toml",
 		".agents/gate.json",
+		".mcp.json", ".opencode/opencode.json", "opencode.json", ".windsurf/rules.md", ".pi/settings.json", "AGENTS.md", "sub/CLAUDE.md",
+		".cirrus.yml", ".semaphore/semaphore.yml", ".gitlab/ci/build.yml", ".travis.yaml", ".drone.yaml", "action.yml", "release.ts", "tools/publish.js",
+		"scripts/release", "scripts/release/run", ".changeset/config.json", "releases.luau", ".envrc", ".yarnrc.yml", "pip.conf", ".huskyrc.js",
+		".github/dependabot.yml",
 	}
 	if got := CrunchSensitiveFiles(sensitive); !slices.Equal(got, sensitive) {
 		t.Errorf("sensitive: %v", got)
@@ -108,5 +124,15 @@ func TestACrunchPlanIsNotDoneWhilePullRequestsAreOpenAndListsWhatToMend(t *testi
 	}
 	if len(plan.Waiting) != 1 || !strings.Contains(plan.Waiting[0].Why, "checks are running") {
 		t.Fatalf("waiting %+v", plan.Waiting)
+	}
+}
+
+func TestACrunchPlanTakesAParkedIssueThePersonAskedChangesOn(t *testing.T) {
+	candidates := []CrunchCandidate{planIssue("1", 1, func(c *CrunchCandidate) {
+		c.PRURL, c.Finished, c.ChangesAsked = "https://example.test/pr/1", true, true
+	})}
+	plan := PlanCrunch(CrunchRun{State: CrunchRunning}, candidates)
+	if len(plan.Prepare) != 1 {
+		t.Fatalf("%+v", plan)
 	}
 }

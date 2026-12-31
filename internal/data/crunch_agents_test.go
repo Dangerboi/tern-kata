@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,8 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
+	g "go.kenn.io/kata/pkg/client/generated"
 )
 
 // agentsFixture is a run with full agents on a lead fixture, with a Tern that opens a block for each start and lists the open ones.
@@ -30,6 +33,8 @@ type blockTern struct {
 	// startErr fails every start; answer replaces what a start that runs answers.
 	startErr error
 	answer   string
+	// onStart runs as an agent is launched.
+	onStart func()
 }
 
 func (b *blockTern) run(_ context.Context, args []string) ([]byte, error) {
@@ -51,6 +56,9 @@ func (b *blockTern) run(_ context.Context, args []string) ([]byte, error) {
 		return nil, b.startErr
 	}
 	b.starts = append(b.starts, strings.Join(args, " "))
+	if b.onStart != nil {
+		b.onStart()
+	}
 	b.block++
 	b.open = append(b.open, strconv.Itoa(b.block))
 	if b.answer != "" {
@@ -70,6 +78,42 @@ func (b *blockTern) started() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.Clone(b.starts)
+}
+
+// gone closes the block and retires its entry as the drive of the host half does: a minute after the first miss.
+func (f agentsFixture) gone(block string) {
+	f.t.Helper()
+	f.tern.end(block)
+	real := f.gateway.now
+	defer func() { f.gateway.now = real }()
+	start := time.Now()
+	for _, after := range []time.Duration{0, model.HeadlessRetireAfter} {
+		f.gateway.now = func() time.Time { return start.Add(after) }
+		entries, err := ReadAgents(f.agents)
+		f.must(err)
+		_, err = f.gateway.headlessExited(f.ctx, f.agents, start.Add(-time.Hour), entries)
+		f.must(err)
+	}
+}
+
+// report comments on the Issue as its agent does, under the agent's own teammate.
+func (f agentsFixture) report(uid, teammate, body string) {
+	f.t.Helper()
+	shown, err := f.client.crunchShow(f.ctx, uid)
+	f.must(err)
+	actor := "tester"
+	_, err = f.client.CreateCommentWithResponse(f.ctx, &g.CreateCommentRequestOptions{
+		PathParams: &g.CreateCommentPath{ProjectID: strconv.FormatInt(shown.Issue.ProjectID, 10), Ref: uid},
+		Body:       &g.CreateCommentBody{Actor: &actor, Body: body, Teammate: &teammate}})
+	f.must(err)
+}
+
+// handedOver is what the person is told on a handed-over Issue.
+func (f agentsFixture) handedOver(uid string) string {
+	f.t.Helper()
+	shown, err := f.client.crunchShow(f.ctx, uid)
+	f.must(err)
+	return fmt.Sprint(shown.Issue.Metadata[model.WorkAttentionMsgKey])
 }
 
 func newAgentsFixture(t *testing.T, flags model.CrunchFlags) agentsFixture {
@@ -224,6 +268,19 @@ func TestACrunchAgentThatMayRunKeepsItsClaimAndWorktree(t *testing.T) {
 	if entry := f.entry(uid); entry.Stage != model.CrunchWorking || entry.Worktree == "" || f.state(uid).Owner != "tester" || f.worktrees() != 2 {
 		t.Fatalf("entry %+v, owner %q", entry, f.state(uid).Owner)
 	}
+
+	f.tern.answer = ""
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "not recorded") || strings.Contains(text, "is gone") {
+		t.Errorf("next:\n%s", text)
+	}
+	if got := f.start(ref); got.Err == nil || len(f.tern.started()) != 1 {
+		t.Fatalf("a second agent: %+v, starts %q", got, f.tern.started())
+	}
+	again := model.CrunchLeadCall{Verb: model.CrunchLeadStart, Ref: ref, Again: true, Closer: model.CrunchAgentCloses, Brief: "Go on."}
+	f.ok(again)
+	if entry := f.entry(uid); entry.Block == "" || entry.Launching {
+		t.Errorf("entry %+v", entry)
+	}
 }
 
 func TestANewCrunchLeadStartsNoRunningAgentAgain(t *testing.T) {
@@ -263,7 +320,7 @@ func TestAClosedCrunchAgentTerminalIsContinuedByANewAgent(t *testing.T) {
 	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
 	uid, ref, entry := f.working("One")
 	f.work(entry, "one.txt")
-	f.tern.end(entry.Block)
+	f.gone(entry.Block)
 
 	text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
 	if !strings.Contains(text, "is gone") || !strings.Contains(text, "crunch-lead start "+ref) {
@@ -333,5 +390,207 @@ func TestACrunchAgentIsNoLead(t *testing.T) {
 	}
 	if (run.LeadSeen == nil) != (seen == nil) || seen != nil && !run.LeadSeen.Equal(*seen) {
 		t.Errorf("an agent's report counted as the lead's: %v, was %v", run.LeadSeen, seen)
+	}
+}
+
+func TestAMissingCrunchAgentTerminalIsNotGoneAtOnce(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	_, ref, entry := f.working("One")
+	f.tern.end(entry.Block)
+
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); strings.Contains(text, "is gone") || strings.Contains(text, "crunch-lead start") {
+		t.Errorf("next right after a miss:\n%s", text)
+	}
+	if got := f.start(ref); got.Err == nil || !strings.Contains(got.Err.Error(), "being worked already") {
+		t.Errorf("start: %+v", got)
+	}
+	f.gone(entry.Block)
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "is gone") {
+		t.Errorf("next after a minute:\n%s", text)
+	}
+}
+
+func TestAGoneCrunchAgentIsReplacedOnce(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref, entry := f.working("One")
+	f.gone(entry.Block)
+	if got := f.start(ref); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	f.gone(f.entry(uid).Block)
+	if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); !strings.Contains(text, "hand-over "+ref) || strings.Contains(text, "crunch-lead start "+ref) {
+		t.Errorf("next:\n%s", text)
+	}
+	if got := f.start(ref); got.Err == nil || len(f.tern.started()) != 2 {
+		t.Fatalf("a third agent: %+v, starts %q", got, f.tern.started())
+	}
+}
+
+func TestLettingGoOfACrunchIssueNamesItsRunningAgent(t *testing.T) {
+	for name, end := range map[string]func(f agentsFixture, ref string){
+		"set aside at the end of the run": func(f agentsFixture, ref string) {
+			f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadQuestion, Ref: ref, Question: model.CrunchQuestion{Text: "Which?", Recommendation: "The first."}})
+			f.change(func(r *model.CrunchRun) { f.must(r.Stop()) })
+			f.drive()
+		},
+		"handed over by the lead": func(f agentsFixture, ref string) {
+			f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadHandOver, Ref: ref, Text: "Look at it."})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+			uid, ref, entry := f.working("One")
+			end(f, ref)
+			for _, want := range []string{"Its agent still runs", "block " + entry.Block} {
+				if got := f.handedOver(uid); !strings.Contains(got, want) {
+					t.Errorf("the hand-over lacks %q:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestAStoppingCrunchWithoutALeadHandsOverWhatItsAgentReported(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, _, entry := f.working("One")
+	f.report(uid, entry.Agent, "Done in the branch.")
+	f.change(func(r *model.CrunchRun) { f.must(r.Stop()) })
+
+	// No entry for the lead's block, and the agent's terminal stays open.
+	f.drive()
+	f.drive()
+	if runs, err := ReadCrunchRuns(f.file); err != nil || len(runs) != 0 {
+		t.Fatalf("the run did not end: %+v, %v", runs, err)
+	}
+	if got := f.handedOver(uid); !strings.Contains(got, "Branch "+entry.Branch) || !strings.Contains(got, "block "+entry.Block) {
+		t.Errorf("the hand-over:\n%s", got)
+	}
+}
+
+func TestAStoppingCrunchWithoutALeadStopsWaitingForAnAgentThatShowsNoWork(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, _, entry := f.working("One")
+	f.change(func(r *model.CrunchRun) { f.must(r.Stop()) })
+	at := time.Now()
+	for look := range 3 {
+		if got := f.entry(uid); got.Stage != model.CrunchWorking {
+			t.Fatalf("let go after %d looks: %+v", look, got)
+		}
+		f.gateway.now = func() time.Time { return at.Add(time.Duration(look) * model.CrunchLookEvery) }
+		f.drive()
+	}
+	if runs, err := ReadCrunchRuns(f.file); err != nil || len(runs) != 0 {
+		t.Fatalf("the run did not end: %+v, %v", runs, err)
+	}
+	if got := f.handedOver(uid); !strings.Contains(got, "block "+entry.Block) {
+		t.Errorf("the hand-over:\n%s", got)
+	}
+}
+
+func TestAReportedCrunchAgentIsNotStuck(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, _, entry := f.working("One")
+	f.report(uid, entry.Agent, "Done in the branch.")
+	at := time.Now()
+	for look := range 4 {
+		f.gateway.now = func() time.Time { return at.Add(time.Duration(look) * model.CrunchLookEvery) }
+		_, err := f.gateway.lookAtCrunch(f.ctx, f.file, f.record())
+		f.must(err)
+	}
+	if got := f.entry(uid); !got.Progress.Reported || got.Stuck() {
+		t.Fatalf("progress %+v", got.Progress)
+	}
+}
+
+func TestACrunchStartThatOutlivedItsIssueClosesItsAgent(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref := f.prepared("One", "a.txt")
+	f.tern.onStart = func() {
+		f.change(func(r *model.CrunchRun) { f.must(r.HandOver(uid, "taken", "", false, time.Now())) })
+	}
+	if got := f.start(ref); got.Err == nil {
+		t.Fatalf("started: %q", got.Text)
+	}
+	if len(f.tern.closed) != 1 || len(f.entries()) != 0 {
+		t.Fatalf("closed %q, agents %+v", f.tern.closed, f.entries())
+	}
+}
+
+func TestAnEndedCrunchIssuesAgentDoesNotPauseTheRun(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	_, ref, entry := f.working("One")
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadHandOver, Ref: ref, Text: "Look at it."})
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadProviderError, Worker: entry.Agent, Agent: entry.Agent, Status: 401, Text: "no"})
+	if run := f.record(); run.State != model.CrunchRunning {
+		t.Fatalf("run %+v", run)
+	}
+}
+
+// told is what the agent in block was last sent on its Issue.
+func (f agentsFixture) told(uid string) string {
+	f.t.Helper()
+	shown, err := f.client.crunchShow(f.ctx, uid)
+	f.must(err)
+	return fmt.Sprint(shown.Issue.Metadata)
+}
+
+func TestCrunchAgentsAreToldToGoOnAfterAProviderError(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, _, _ := f.working("One")
+	f.must(os.MkdirAll(filepath.Dir(f.agents), 0o700))
+	_, err := UpdateAgents(f.agents, func(list []model.AgentEntry) []model.AgentEntry {
+		return append(list, model.AgentEntry{Block: "7", IssueUID: f.run, Address: "tester/omp-7"})
+	})
+	f.must(err)
+	f.change(func(r *model.CrunchRun) { r.PauseFor(model.CrunchPauseQuota, "usage limit") })
+
+	got := f.gateway.resumeCrunch(f.ctx, model.StartCrunch{Workspace: f.repo, Actor: "tester", Resume: true}, f.file, f.record())
+	if got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if told := f.told(uid); !strings.Contains(told, "go on with it") {
+		t.Errorf("the agent was told %s", told)
+	}
+}
+
+func TestAnAnsweredCrunchAgentWaitsForItsLead(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref, _ := f.working("One")
+	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadQuestion, Ref: ref, Question: model.CrunchQuestion{Text: "Which?", Recommendation: "The first."}})
+	id := f.record().Questions[0].ID
+	f.gateway.tellCrunchAnswered(f.ctx, f.file, f.repo, f.run, []string{id})
+	if told := f.told(uid); !strings.Contains(told, "Do not go on until your lead tells you to") {
+		t.Errorf("the agent was told %s", told)
+	}
+}
+
+func TestACrunchPullRequestIsNotMendedBesideItsRunningAgent(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, _, entry := f.working("One")
+	f.change(func(r *model.CrunchRun) {
+		t := r.Issue(uid)
+		t.Stage, t.PR = model.CrunchMerging, &model.CrunchPR{URL: "https://github.com/o/r/pull/1", Number: 1, Repo: "o/r", Conflict: true}
+	})
+	text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
+	if !strings.Contains(text, "start no subagent for it") || !strings.Contains(text, "block "+entry.Block) {
+		t.Errorf("next:\n%s", text)
+	}
+}
+
+func TestANewCrunchLeadKeepsAnIssueBeingStarted(t *testing.T) {
+	f := newAgentsFixture(t, model.CrunchFlags{FullAgents: true})
+	uid, ref := f.prepared("One", "a.txt")
+	f.tern.onStart = func() {
+		// The lead that asked is replaced while its start is still at work.
+		f.change(func(r *model.CrunchRun) { r.LeadBlock = "8" })
+		if text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext}); strings.Contains(text, "prepared again") || strings.Contains(text, "crunch-lead start "+ref) {
+			t.Errorf("next during a start:\n%s", text)
+		}
+	}
+	if got := f.start(ref); got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	if got := f.entry(uid); got.Stage != model.CrunchWorking || got.Block == "" {
+		t.Errorf("entry %+v", got)
 	}
 }

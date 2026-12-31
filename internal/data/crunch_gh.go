@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,7 +77,9 @@ func (g *Gateway) ghJSON(ctx context.Context, dir string, into any, args ...stri
 
 // ghRepository is a repository pull requests go to. Methods are the merge methods it allows, the preferred one first.
 type ghRepository struct {
-	Name          string
+	Name string
+	// Full is the name GitHub gives it now, with Name's host: after a rename it differs from Name.
+	Full          string
 	DefaultBranch string
 	Permission    string
 	Methods       []string
@@ -94,16 +96,20 @@ func (g *Gateway) ghRepoInfo(ctx context.Context, dir, name string) (ghRepositor
 		DefaultBranchRef struct {
 			Name string `json:"name"`
 		} `json:"defaultBranchRef"`
+		NameWithOwner      string `json:"nameWithOwner"`
 		ViewerPermission   string `json:"viewerPermission"`
 		SquashMergeAllowed bool   `json:"squashMergeAllowed"`
 		MergeCommitAllowed bool   `json:"mergeCommitAllowed"`
 		RebaseMergeAllowed bool   `json:"rebaseMergeAllowed"`
 	}
 	if err := g.ghJSON(ctx, dir, &view, "repo", "view", name, "--json",
-		"defaultBranchRef,viewerPermission,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"); err != nil {
+		"nameWithOwner,defaultBranchRef,viewerPermission,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"); err != nil {
 		return ghRepository{}, err
 	}
-	repo := ghRepository{Name: name, DefaultBranch: view.DefaultBranchRef.Name, Permission: view.ViewerPermission}
+	repo := ghRepository{Name: name, Full: view.NameWithOwner, DefaultBranch: view.DefaultBranchRef.Name, Permission: view.ViewerPermission}
+	if host, _ := ghHost(name); host != "" && repo.Full != "" {
+		repo.Full = host + "/" + repo.Full
+	}
 	for _, method := range []struct {
 		name    string
 		allowed bool
@@ -146,7 +152,7 @@ type ghPullRequest struct {
 	MergeState       string
 	ReviewDecision   string
 	ChangesRequested bool
-	Checks           []ghCheck
+	Rollup           []ghRollup
 	MergeCommit      string
 }
 
@@ -159,6 +165,19 @@ type ghRollup struct {
 	Context      string    `json:"context"`
 	State        string    `json:"state"`
 	StartedAt    time.Time `json:"startedAt"`
+	// DetailsURL of a check run of GitHub Actions names its workflow run.
+	DetailsURL string `json:"detailsUrl"`
+}
+
+// run is the number of the workflow run of the entry, 0 for any other check.
+func (r ghRollup) run() int64 {
+	_, rest, found := strings.Cut(r.DetailsURL, "/actions/runs/")
+	if !found {
+		return 0
+	}
+	id, _, _ := strings.Cut(rest, "/")
+	n, _ := strconv.ParseInt(id, 10, 64)
+	return n
 }
 
 func (r ghRollup) state() ghCheckState {
@@ -178,25 +197,118 @@ func (r ghRollup) state() ghCheckState {
 	return ghCheckFailed
 }
 
-// ghChecks keeps of a check that was run again only its newest run.
-func ghChecks(rollup []ghRollup) []ghCheck {
-	var checks []ghCheck
-	var started []time.Time
-	at := map[[2]string]int{}
+// ghChecks are the checks of the rollup by workflow and name. Of a check that the same event ran again only its newest run
+// counts, events saying which event started each workflow run. Any other entries of one name count together, the worst of them
+// deciding: nothing tells which replaced which.
+func ghChecks(rollup []ghRollup, events map[int64]string) []ghCheck {
+	type key struct{ workflow, name, event string }
+	var keys []key
+	var newest []ghRollup
+	at := map[key]int{}
+	worst := map[ghCheckState]int{ghCheckPassed: 0, ghCheckPending: 1, ghCheckFailed: 2}
 	for _, r := range rollup {
-		key := [2]string{r.WorkflowName, cmp.Or(r.Name, r.Context)}
-		check := ghCheck{Name: key[1], State: r.state()}
-		i, seen := at[key]
+		k := key{r.WorkflowName, cmp.Or(r.Name, r.Context), events[r.run()]}
+		i, seen := at[k]
 		switch {
 		case !seen:
-			at[key] = len(checks)
-			checks, started = append(checks, check), append(started, r.StartedAt)
+			at[k] = len(keys)
+			keys, newest = append(keys, k), append(newest, r)
+		case k.event == "":
+			if worst[r.state()] > worst[newest[i].state()] {
+				newest[i] = r
+			}
 		// A run that has not started yet has no time and is the newest.
-		case r.StartedAt.IsZero() || !started[i].IsZero() && r.StartedAt.After(started[i]):
-			checks[i], started[i] = check, r.StartedAt
+		case r.StartedAt.IsZero() || !newest[i].StartedAt.IsZero() && r.StartedAt.After(newest[i].StartedAt):
+			newest[i] = r
 		}
 	}
+	checks := make([]ghCheck, len(keys))
+	for i, k := range keys {
+		name := k.name
+		if k.workflow != "" {
+			name = k.workflow + " / " + name
+		}
+		checks[i] = ghCheck{Name: name, State: newest[i].state()}
+	}
 	return checks
+}
+
+// ghHost splits the host off a repository name that carries one.
+func ghHost(repo string) (host, path string) {
+	if parts := strings.Split(repo, "/"); len(parts) == 3 {
+		return parts[0], parts[1] + "/" + parts[2]
+	}
+	return "", repo
+}
+
+// ghHeadRuns reads the workflow runs of the commit head: which event started each, and the names of those not completed.
+func (g *Gateway) ghHeadRuns(ctx context.Context, dir, repo, head string) (events map[int64]string, running []string, err error) {
+	out, err := g.runGH(ctx, dir, ghAPIArgs(repo, "actions/runs?per_page=100&head_sha="+url.QueryEscape(head), "--paginate")...)
+	if err != nil {
+		return nil, nil, err
+	}
+	events = map[int64]string{}
+	total := 0
+	// `gh api --paginate` prints one object for each page.
+	for pages := json.NewDecoder(bytes.NewReader(out)); ; {
+		var page struct {
+			Total *int `json:"total_count"`
+			Runs  []struct {
+				ID     int64  `json:"id"`
+				Name   string `json:"name"`
+				Event  string `json:"event"`
+				Status string `json:"status"`
+			} `json:"workflow_runs"`
+		}
+		if err := pages.Decode(&page); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, nil, fmt.Errorf("gh api printed workflow runs that cannot be read: %w", err)
+		}
+		if page.Total == nil {
+			return nil, nil, errors.New("gh api did not say how many workflow runs there are")
+		}
+		total = *page.Total
+		for _, run := range page.Runs {
+			events[run.ID] = run.Event
+			if run.Status != "completed" {
+				running = append(running, run.Name)
+			}
+		}
+	}
+	if len(events) < total {
+		running = append(running, "some that GitHub does not list")
+	}
+	return events, running, nil
+}
+
+// ghMergeQueue says whether the base of the pull request takes it through a merge queue only, where `gh pr merge` would queue it
+// and report success. `gh pr view` does not tell.
+func (g *Gateway) ghMergeQueue(ctx context.Context, dir, repo string, number int) (bool, error) {
+	host, path := ghHost(repo)
+	owner, name, _ := strings.Cut(path, "/")
+	args := []string{"api", "graphql"}
+	if host != "" {
+		args = append(args, "--hostname="+host)
+	}
+	args = append(args, "-f", "query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){isMergeQueueEnabled}}}",
+		"-f", "owner="+owner, "-f", "name="+name, "-F", "number="+strconv.Itoa(number))
+	var out struct {
+		Data struct {
+			Repository struct {
+				PullRequest struct {
+					Queue *bool `json:"isMergeQueueEnabled"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := g.ghJSON(ctx, dir, &out, args...); err != nil {
+		return false, err
+	}
+	if out.Data.Repository.PullRequest.Queue == nil {
+		return false, errors.New("gh api did not say whether the base has a merge queue")
+	}
+	return *out.Data.Repository.PullRequest.Queue, nil
 }
 
 // ghPR reads the pull request number of repo afresh. number may also be its URL, with repo "".
@@ -224,24 +336,36 @@ func (g *Gateway) ghViewPR(ctx context.Context, dir string, which ...string) (gh
 		HeadOwner       struct {
 			Login string `json:"login"`
 		} `json:"headRepositoryOwner"`
-		LatestReviews []struct {
-			State string `json:"state"`
-		} `json:"latestReviews"`
+		Reviews []struct {
+			State  string `json:"state"`
+			Author struct {
+				Login string `json:"login"`
+			} `json:"author"`
+		} `json:"reviews"`
 		StatusCheckRollup []ghRollup `json:"statusCheckRollup"`
 		MergeCommit       *struct {
 			OID string `json:"oid"`
 		} `json:"mergeCommit"`
 	}
 	args := append(append([]string{"pr", "view"}, which...), "--json", "url,number,state,isDraft,headRefOid,headRefName,"+
-		"headRepositoryOwner,baseRefName,mergeable,mergeStateStatus,reviewDecision,latestReviews,statusCheckRollup,mergeCommit")
+		"headRepositoryOwner,baseRefName,mergeable,mergeStateStatus,reviewDecision,reviews,statusCheckRollup,mergeCommit")
 	if err := g.ghJSON(ctx, dir, &view, args...); err != nil {
 		return ghPullRequest{}, err
 	}
 	pr := ghPullRequest{URL: view.URL, Number: view.Number, State: view.State, Draft: view.IsDraft, Head: view.HeadRefOid,
 		HeadBranch: view.HeadRefName, HeadOwner: view.HeadOwner.Login, Base: view.BaseRefName, Mergeable: view.Mergeable,
-		MergeState: view.MergeStateState, ReviewDecision: view.ReviewDecision, Checks: ghChecks(view.StatusCheckRollup)}
-	for _, review := range view.LatestReviews {
-		pr.ChangesRequested = pr.ChangesRequested || review.State == "CHANGES_REQUESTED"
+		MergeState: view.MergeStateState, ReviewDecision: view.ReviewDecision, Rollup: view.StatusCheckRollup}
+	// Each reviewer's last verdict counts, the reviews coming oldest first: a comment replaces none, and neither does asking them
+	// again, which `latestReviews` would both do.
+	verdicts := map[string]string{}
+	for _, review := range view.Reviews {
+		switch review.State {
+		case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
+			verdicts[review.Author.Login] = review.State
+		}
+	}
+	for _, verdict := range verdicts {
+		pr.ChangesRequested = pr.ChangesRequested || verdict == "CHANGES_REQUESTED"
 	}
 	pr.ChangesRequested = pr.ChangesRequested || view.ReviewDecision == "CHANGES_REQUESTED"
 	if view.MergeCommit != nil {
@@ -253,9 +377,9 @@ func (g *Gateway) ghViewPR(ctx context.Context, dir string, which ...string) (gh
 // ghAPIArgs calls the REST path of repo, on the host its name carries.
 func ghAPIArgs(repo, path string, extra ...string) []string {
 	args := []string{"api"}
-	if parts := strings.Split(repo, "/"); len(parts) == 3 {
-		args = append(args, "--hostname="+parts[0])
-		repo = parts[1] + "/" + parts[2]
+	host, repo := ghHost(repo)
+	if host != "" {
+		args = append(args, "--hostname="+host)
 	}
 	return append(append(args, extra...), "repos/"+repo+"/"+path)
 }
@@ -336,23 +460,38 @@ func (g *Gateway) ghPRFiles(ctx context.Context, dir, repo string, number int) (
 type ghListedPR struct {
 	URL       string `json:"url"`
 	Number    int    `json:"number"`
+	Base      string `json:"baseRefName"`
+	Body      string `json:"body"`
 	HeadOwner struct {
 		Login string `json:"login"`
 	} `json:"headRepositoryOwner"`
 }
 
-// ghOpenPR is the open pull request of repo whose head is branch in the repository of headOwner, found false without one.
-func (g *Gateway) ghOpenPR(ctx context.Context, dir, repo, headOwner, branch string) (pr ghListedPR, found bool, err error) {
+// ghOpenPR is the open pull request of repo whose head is branch in the repository of headOwner, found false without one. Of
+// several, one into base whose body carries marker comes first, then any into base; ours says it is the former.
+func (g *Gateway) ghOpenPR(ctx context.Context, dir, repo, headOwner, branch, base, marker string) (pr ghListedPR, ours, found bool, err error) {
 	var list []ghListedPR
 	if err := g.ghJSON(ctx, dir, &list, "pr", "list", "--repo="+repo, "--head="+branch, "--state=open", "--limit=100",
-		"--json", "url,number,headRepositoryOwner"); err != nil {
-		return ghListedPR{}, false, err
+		"--json", "url,number,baseRefName,body,headRepositoryOwner"); err != nil {
+		return ghListedPR{}, false, false, err
 	}
-	i := slices.IndexFunc(list, func(p ghListedPR) bool { return strings.EqualFold(p.HeadOwner.Login, headOwner) })
-	if i < 0 {
-		return ghListedPR{}, false, nil
+	best := 0
+	for _, p := range list {
+		if !strings.EqualFold(p.HeadOwner.Login, headOwner) {
+			continue
+		}
+		rank := 1
+		if p.Base == base {
+			rank = 2
+			if strings.Contains(p.Body, marker) {
+				rank = 3
+			}
+		}
+		if rank > best {
+			pr, best = p, rank
+		}
 	}
-	return list[i], true, nil
+	return pr, best == 3, best > 0, nil
 }
 
 // ghNewPR is a pull request to open. Head is a branch, or owner:branch from a fork.
@@ -361,7 +500,7 @@ type ghNewPR struct {
 }
 
 // ghCreatePR opens the pull request in repo and returns where it is.
-func (g *Gateway) ghCreatePR(ctx context.Context, dir, repo string, pr ghNewPR) (url string, number int, err error) {
+func (g *Gateway) ghCreatePR(ctx context.Context, dir, repo string, pr ghNewPR) (address string, number int, err error) {
 	out, err := g.runGH(ctx, dir, "pr", "create", "--repo="+repo, "--head="+pr.Head, "--base="+pr.Base, "--title="+pr.Title, "--body="+pr.Body)
 	if err != nil {
 		return "", 0, err
@@ -369,10 +508,10 @@ func (g *Gateway) ghCreatePR(ctx context.Context, dir, repo string, pr ghNewPR) 
 	// The URL is the last line `gh pr create` prints.
 	lines := strings.Fields(string(out))
 	if len(lines) > 0 {
-		url = lines[len(lines)-1]
-		if _, last, found := strings.Cut(url, "/pull/"); found {
+		address = lines[len(lines)-1]
+		if _, last, found := strings.Cut(address, "/pull/"); found {
 			if number, err = strconv.Atoi(last); err == nil && number > 0 {
-				return url, number, nil
+				return address, number, nil
 			}
 		}
 	}

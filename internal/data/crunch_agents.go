@@ -2,10 +2,12 @@ package data
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Dangerboi/tern-kata/internal/model"
 	"github.com/Dangerboi/tern-kata/internal/worktree"
@@ -30,14 +32,16 @@ func crunchAgentIn(e model.AgentEntry, t model.CrunchIssue) bool {
 	return t.Worktree != "" && e.IssueUID == t.UID && e.Worktree != "" && worktree.SamePath(e.Worktree, t.Worktree)
 }
 
-// crunchAgents is the running agent of each Issue of the run that has one, by the Issue's uid. Tern is asked once, and only when
-// agents.json names an agent in one of the worktrees.
+// crunchAgents is the running agent of each Issue of the run that has one, by the Issue's uid. Tern is asked only when
+// agents.json names an agent in one of the worktrees. A terminal missing from Tern's list is not gone by that: the drive retires
+// its entry by the rule for Team and the lead (headlessExited), and until then its agent counts as running.
 func (g *Gateway) crunchAgents(ctx context.Context, run model.CrunchRun) (map[string]model.AgentEntry, error) {
 	state, err := g.stateDir()
 	if err != nil {
 		return nil, err
 	}
-	entries, err := ReadAgents(filepath.Join(state, AgentsFile))
+	file := filepath.Join(state, AgentsFile)
+	entries, err := ReadAgents(file)
 	if err != nil {
 		return nil, err
 	}
@@ -46,44 +50,39 @@ func (g *Gateway) crunchAgents(ctx context.Context, run model.CrunchRun) (map[st
 	}) {
 		return nil, nil
 	}
-	listed, _, err := g.blockListing(ctx, true)
+	// With no load time of the host half this retires nothing; it marks what is missing and names what has exited.
+	exited, err := g.headlessExited(ctx, file, time.Time{}, entries)
 	if err != nil {
-		return nil, fmt.Errorf("cannot ask Tern which blocks are open: %w", err)
-	}
-	if len(listed.live) == 0 {
-		return nil, errNoBlocksListed
-	}
-	var closed []string
-	for _, e := range entries {
-		if !listed.live[e.Block] || listed.exited[e.Block] {
-			closed = append(closed, e.Block)
-		}
+		return nil, err
 	}
 	running := map[string]model.AgentEntry{}
 	for _, t := range run.Issues {
-		if e, ok := crunchAgentAt(entries, closed, t); ok {
+		if e, ok := crunchAgentAt(entries, exited, t); ok {
 			running[t.UID] = e
 		}
 	}
 	return running, nil
 }
 
-// crunchIdle is the run without the Issues an agent of its own still works: a run that lets go of its Issues takes none of those.
-func crunchIdle(run model.CrunchRun, entries []model.AgentEntry, exited []string) model.CrunchRun {
-	if run.Flags.FullAgents {
-		run.Issues = slices.DeleteFunc(slices.Clone(run.Issues), func(t model.CrunchIssue) bool {
-			_, running := crunchAgentAt(entries, exited, t)
-			return running
-		})
-	}
+// crunchIdle is the run without the Issues an agent of its own still works, and those a `start` is at work on: a run that lets go
+// of its Issues takes none of those here.
+func crunchIdle(run model.CrunchRun, entries []model.AgentEntry, exited []string, now time.Time) model.CrunchRun {
+	run.Issues = slices.DeleteFunc(slices.Clone(run.Issues), func(t model.CrunchIssue) bool {
+		if run.Flags.FullAgents {
+			if _, running := crunchAgentAt(entries, exited, t); running {
+				return true
+			}
+		}
+		return crunchStarting(t, now)
+	})
 	return run
 }
 
 // crunchAgentsGone are the refs of the Issues being worked whose own agent no longer runs.
-func crunchAgentsGone(run model.CrunchRun, entries []model.AgentEntry, exited []string) []string {
+func crunchAgentsGone(run model.CrunchRun, entries []model.AgentEntry, exited []string, now time.Time) []string {
 	var gone []string
 	for _, t := range run.Issues {
-		if !run.Flags.FullAgents || t.Stage != model.CrunchWorking || t.Worktree == "" {
+		if !run.Flags.FullAgents || t.Stage != model.CrunchWorking || t.Worktree == "" || crunchStarting(t, now) {
 			continue
 		}
 		if _, running := crunchAgentAt(entries, exited, t); !running {
@@ -117,29 +116,70 @@ func (c *crunchCall) stopAgentNote(t model.CrunchIssue) string {
 	return fmt.Sprintf("Its agent still runs: tell it to stop (%s).\n", crunchAgentWhere(e))
 }
 
+// crunchAgentLeft says what else may commit on the Issue t as the run lets go of it, "" for nothing: what the person is told, so
+// that no agent goes on unseen.
+func (g *Gateway) crunchAgentLeft(ctx context.Context, run model.CrunchRun, t model.CrunchIssue) (string, error) {
+	if !run.Flags.FullAgents {
+		return "", nil
+	}
+	running, err := g.crunchAgents(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	if e, ok := running[t.UID]; ok {
+		return fmt.Sprintf("Its agent still runs and may go on committing in %s: tell it to stop (%s).", t.Worktree, crunchAgentWhere(e)), nil
+	}
+	if t.Launching {
+		return fmt.Sprintf("An agent may run in %s that is not recorded: look for its terminal and close it.", t.Worktree), nil
+	}
+	return "", nil
+}
+
+// crunchLaunching records whether an agent of t is being started and not yet recorded.
+func (c *crunchCall) crunchLaunching(uid string, launching bool) error {
+	return c.update(func(r *model.CrunchRun) error {
+		if t := r.Issue(uid); t != nil {
+			t.Launching = launching
+		}
+		return nil
+	})
+}
+
 // startWorker starts the agent of the Issue t in the worktree the run made, through the code `tern-kata start` uses, and saves its
 // block. mayRun says that it failed and an agent may run all the same, so nothing it works with may be taken back.
 func (c *crunchCall) startWorker(t model.CrunchIssue, title, checkout string, made worktree.Result, verify bool, refused string) (text string, mayRun bool, err error) {
+	// Written before the launch, so that a start that dies, or cannot tell whether it launched, leaves a trace.
+	if err := c.crunchLaunching(t.UID, true); err != nil {
+		return "", false, err
+	}
 	started := c.g.startAgent(c.ctx, model.StartAgent{Placement: model.AgentBackground, IssueUID: t.UID, IssueRef: t.Ref, IssueTitle: title,
 		ProjectID: c.run.ProjectID, ProjectName: c.run.Project, Workspace: checkout, WorkBranch: made.Branch, Actor: c.run.Actor,
 		Coordinator: c.run.LeadAddress, Worker: &model.CrunchWorker{RunUID: c.run.IssueUID, Name: t.Agent, Brief: c.cmd.Brief,
 			Lines: crunchBriefLines(c.run, t, made.StartDir, verify, refused), LeadAddress: c.run.LeadAddress, Worktree: made}})
 	if err := started.Err; err != nil {
 		if agentMayRun(c.ctx, err) {
-			return "", true, fmt.Errorf("the start of the agent for %s failed and it may run all the same: close its terminal, then run `%s next`: %w", t.Ref, crunchLeadCmd, err)
+			return "", true, fmt.Errorf("the start of the agent for %s failed and it may run all the same: look for its terminal and close it, then run `%s start %s --again --brief-file <file>`: %w", t.Ref, crunchLeadCmd, t.Ref, err)
 		}
-		return "", false, err
+		return "", false, errors.Join(err, c.crunchLaunching(t.UID, false))
 	}
 	entry := started.Entry
+	// The Issue may have been closed or taken while the agent started. What cannot be read is judged by the record.
+	_ = c.settle()
 	if err := c.update(func(r *model.CrunchRun) error {
-		if current := r.Issue(t.UID); current != nil {
-			current.Block = entry.Block
+		current := r.Issue(t.UID)
+		if current == nil || current.Stage.Ended() {
+			return errors.New("the run let go of " + t.Ref + " meanwhile")
 		}
+		current.Replaced = current.Replaced || c.replacing
+		current.Block, current.Launching = entry.Block, false
 		return nil
 	}); err != nil {
 		state, stateErr := c.g.stateDir()
 		if stateErr == nil {
 			_, stateErr = c.g.closeAndForget(context.WithoutCancel(c.ctx), filepath.Join(state, AgentsFile), entry.Block)
+		}
+		if stateErr == nil {
+			err = errors.Join(err, c.crunchLaunching(t.UID, false))
 		}
 		return "", stateErr != nil, closeStartError("agent", entry.Block, "the run could not record it", err, stateErr)
 	}

@@ -550,6 +550,15 @@ describe("a child's coordinator", () => {
     expect(h.delivered).toEqual([`New comment on ${REF} from your coordinator ${COORDINATOR}: use the second approach (c:${comment.comment_uid})`]);
   });
 
+  test("a coordinator that replaced the one it was started by is asked for and heard", async () => {
+    const h = coordinated({ currentCoordinator: async () => "dangerboi/omp-lead-2" });
+    h.follower.start();
+    await flush();
+    h.children[0].push(eventLine(70, "issue.commented", REF, true, { ...comment, teammate: "omp-lead-2" }));
+    await flush();
+    expect(h.delivered).toEqual([`New comment on ${REF} from your coordinator dangerboi/omp-lead-2: use the second approach (c:${comment.comment_uid})`]);
+  });
+
   test("a coordinator's comment is cut to 3 lines and 400 characters", async () => {
     const h = coordinated();
     h.follower.start();
@@ -1494,6 +1503,17 @@ describe("a Crunch's lead", () => {
       expect(w.armed()).toBe(false);
       w.advance(10 * 60_000);
       expect(w.runs).toHaveLength(41);
+      w.restore();
+    });
+
+    test("a run that ends to wait for background work stays running until the next turn", () => {
+      const w = timed();
+      w.child("Crunch-ab12", { type: "agent_end", messages: [], willContinue: true, awaitingAsyncWork: true });
+      w.advance(60_000);
+      w.advance(60_000);
+      expect(w.reports()).toContain("activity --agent Crunch-ab12 --running");
+      w.child("Crunch-ab12", { type: "turn_start" });
+      expect(w.armed()).toBe(false);
       w.restore();
     });
 

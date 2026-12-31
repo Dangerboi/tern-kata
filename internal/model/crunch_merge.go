@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -9,11 +10,13 @@ import (
 )
 
 const (
-	// crunchNoChecksWait is how long after a push a pull request without any check waits for one to appear.
-	crunchNoChecksWait = 2 * time.Minute
+	// crunchChecksSettle is how long after a push nothing is merged, as checks may not all have appeared.
+	crunchChecksSettle = 2 * time.Minute
 	// crunchKnownChecksWait is how long a check seen on the pull request before is waited for on a new head. One that has not
-	// appeared by then does not run for this head.
+	// appeared by then does not run for this head, and the person has to look.
 	crunchKnownChecksWait = 10 * time.Minute
+	// crunchGreenFor is how long apart two looks have to find the same checks passed.
+	crunchGreenFor = time.Minute
 	// crunchPushSettle is how long GitHub may take to show a pushed commit as the head.
 	crunchPushSettle = 2 * time.Minute
 )
@@ -35,15 +38,20 @@ type CrunchCheck struct {
 // CrunchPRFacts is what one read of a pull request found, with what the run remembers about it. State, Mergeable and
 // ReviewDecision are GitHub's words.
 type CrunchPRFacts struct {
-	State   string
-	Draft   bool
-	Head    string
-	Base    string
-	Checks  []CrunchCheck
+	State  string
+	Draft  bool
+	Head   string
+	Base   string
+	Checks []CrunchCheck
+	// Running are the workflow runs of Head that are queued or running.
+	Running []string
 	Files   []string
 	Skipped bool // the file list could not be read in full
 
-	Mergeable        string
+	Mergeable string
+	// MergeState is GitHub's mergeStateStatus; Queue says the base branch takes pull requests through a merge queue only.
+	MergeState       string
+	Queue            bool
 	ReviewDecision   string
 	ChangesRequested bool
 	BehindBy         int
@@ -52,8 +60,13 @@ type CrunchPRFacts struct {
 	Pushed        string
 	SincePush     time.Duration
 	DefaultBranch string
-	// Known are the names of the checks seen on the pull request before.
-	Known []string
+	// Opened says this run opened the pull request.
+	Opened bool
+	// Known are the names of the checks seen on the pull request before. Green is the set an earlier look found passed with
+	// nothing running, GreenFor ago; GreenFor is 0 without one.
+	Known    []string
+	Green    []string
+	GreenFor time.Duration
 	// FixRounds counts the rounds after a failing check; Counted says that the round for the failure at hand is under way.
 	FixRounds int
 	Counted   bool
@@ -78,11 +91,13 @@ const (
 	CrunchMergeFailing  CrunchMergeAction = "failing"
 )
 
-// CrunchMergeDecision is what to do with a pull request and why, in words. Failed names the checks that failed.
+// CrunchMergeDecision is what to do with a pull request and why, in words. Failed names the checks that failed. Green is set,
+// possibly empty, when every check has passed and nothing runs: the sorted names, which a later look has to find again.
 type CrunchMergeDecision struct {
 	Action CrunchMergeAction
 	Why    string
 	Failed []string
+	Green  []string
 }
 
 // DecideCrunchMerge says what one read of a pull request allows. Only CrunchMergeNow merges, and every condition of it is judged
@@ -101,6 +116,9 @@ func DecideCrunchMerge(f CrunchPRFacts) CrunchMergeDecision {
 		return decide(CrunchMergeWait, "GitHub did not say whether it is open")
 	}
 	// Left for the person whatever the checks say.
+	if !f.Opened {
+		return decide(CrunchMergePark, "this run did not open it")
+	}
 	if f.Skipped {
 		return decide(CrunchMergePark, "the list of its files could not be read in full, so it may touch CI, releases, credentials, permissions or hooks")
 	}
@@ -116,17 +134,21 @@ func DecideCrunchMerge(f CrunchPRFacts) CrunchMergeDecision {
 	if f.Base != f.DefaultBranch {
 		return decide(CrunchMergePark, "it goes into %s and not into %s", oneLine(f.Base), oneLine(f.DefaultBranch))
 	}
+	if f.Queue {
+		return decide(CrunchMergePark, "%s takes pull requests through a merge queue, which is yours to use", oneLine(f.Base))
+	}
 	if f.Draft {
 		return decide(CrunchMergeWait, "it is a draft")
 	}
-	if f.Mergeable == "CONFLICTING" {
+	if f.Mergeable == "CONFLICTING" || f.MergeState == "DIRTY" {
 		return decide(CrunchMergeConflict, "it conflicts with %s", oneLine(f.Base))
 	}
 
-	var failed, pending, missing []string
+	var failed, pending, passed, missing []string
 	for _, c := range f.Checks {
 		switch c.State {
 		case CrunchCheckPassed:
+			passed = append(passed, c.Name)
 		case CrunchCheckFailed:
 			failed = append(failed, oneLine(c.Name))
 		default:
@@ -142,33 +164,60 @@ func DecideCrunchMerge(f CrunchPRFacts) CrunchMergeDecision {
 		d.Failed = failed
 		return d
 	}
-	if f.BehindBy > 0 {
-		return decide(CrunchMergeBehind, "it is behind %s", oneLine(f.Base))
+	var green []string
+	if len(pending) == 0 && len(f.Running) == 0 {
+		slices.Sort(passed)
+		if green = slices.Compact(passed); green == nil {
+			green = []string{}
+		}
+	}
+	judged := func(action CrunchMergeAction, format string, args ...any) CrunchMergeDecision {
+		d := decide(action, format, args...)
+		d.Green = green
+		return d
+	}
+	if f.BehindBy > 0 || f.MergeState == "BEHIND" {
+		return judged(CrunchMergeBehind, "it is behind %s", oneLine(f.Base))
 	}
 	if f.ChangesRequested || f.ReviewDecision == "CHANGES_REQUESTED" {
-		return decide(CrunchMergeWait, "a review asks for changes")
+		return judged(CrunchMergeWait, "a review asks for changes")
 	}
 	if f.ReviewDecision == "REVIEW_REQUIRED" {
-		return decide(CrunchMergeWait, "it needs an approval")
+		return judged(CrunchMergeWait, "it needs an approval")
 	}
 	if len(pending) > 0 {
-		return decide(CrunchMergeWait, "checks are running: %s", strings.Join(pending, ", "))
+		return judged(CrunchMergeWait, "checks are running: %s", strings.Join(pending, ", "))
+	}
+	if len(f.Running) > 0 {
+		return judged(CrunchMergeWait, "workflows are running: %s", oneLine(strings.Join(f.Running, ", ")))
 	}
 	for _, name := range f.Known {
 		if !slices.ContainsFunc(f.Checks, func(c CrunchCheck) bool { return c.Name == name }) {
 			missing = append(missing, oneLine(name))
 		}
 	}
-	if len(missing) > 0 && f.SincePush < crunchKnownChecksWait {
-		return decide(CrunchMergeWait, "checks have not started yet: %s", strings.Join(missing, ", "))
+	if len(missing) > 0 {
+		if f.SincePush < crunchKnownChecksWait {
+			return judged(CrunchMergeWait, "checks have not started yet: %s", strings.Join(missing, ", "))
+		}
+		return judged(CrunchMergePark, "checks that ran before did not run for the pushed commit: %s", strings.Join(missing, ", "))
 	}
-	if len(f.Checks) == 0 && f.SincePush < crunchNoChecksWait {
-		return decide(CrunchMergeWait, "it has no check yet")
+	if f.SincePush < crunchChecksSettle {
+		return judged(CrunchMergeWait, "it was pushed only just now, and not every check may have appeared")
+	}
+	if f.GreenFor < crunchGreenFor || !slices.Equal(f.Green, green) {
+		return judged(CrunchMergeWait, "its checks have to be found passed once more")
 	}
 	if f.Mergeable != "MERGEABLE" {
-		return decide(CrunchMergeWait, "GitHub has not said yet whether it can be merged")
+		return judged(CrunchMergeWait, "GitHub has not said yet whether it can be merged")
 	}
-	return decide(CrunchMergeNow, "open, checked and up to date")
+	switch f.MergeState {
+	case "CLEAN", "HAS_HOOKS":
+		return judged(CrunchMergeNow, "open, checked and up to date")
+	case "BLOCKED":
+		return judged(CrunchMergePark, "the rules of %s block the merge, and nothing is running that could change that", oneLine(f.Base))
+	}
+	return judged(CrunchMergeWait, "GitHub's merge state is %s", cmp.Or(oneLine(f.MergeState), "unknown"))
 }
 
 // CrunchSensitiveFiles are those of paths that a person has to look at before they are merged: CI, release and publish steps,
@@ -188,23 +237,26 @@ func CrunchSensitiveFiles(paths []string) []string {
 var crunchSensitiveDirs = []string{
 	".github/workflows", ".github/actions", ".github/rulesets", ".forgejo/workflows", ".gitea/workflows",
 	".circleci", ".buildkite", ".teamcity", ".woodpecker", ".husky", ".githooks", ".git-hooks", ".claude", ".omp", ".codex", ".agents",
-	".cursor", ".gemini", "secrets", ".secrets", "rulesets",
+	".cursor", ".gemini", ".opencode", ".windsurf", ".pi", "secrets", ".secrets", "rulesets",
+	".semaphore", ".gitlab/ci", ".changeset", "scripts/release", "scripts/publish",
 }
 
 // File names, as path.Match patterns, that are sensitive wherever they lie.
 var crunchSensitiveNames = []string{
 	// CI
 	".gitlab-ci.yml", ".travis.yml", ".drone.yml", ".woodpecker.y*ml", "azure-pipelines*.y*ml", "bitbucket-pipelines.yml",
-	"appveyor.yml", ".appveyor.yml", "jenkinsfile", "cloudbuild*.y*ml",
+	"appveyor.yml", ".appveyor.yml", "jenkinsfile", "cloudbuild*.y*ml", ".cirrus.y*ml", ".travis.yaml", ".drone.yaml", "action.y*ml",
 	// release and publish
 	".goreleaser*.y*ml", ".releaserc*", "release.config.*", "release-please-config.json", ".release-please-manifest.json",
 	"release*.sh", "release*.py", "release*.ps1", "release*.mjs", "publish*.sh", "publish*.py", "publish*.ps1", "publish*.mjs",
+	"release*.js", "release*.cjs", "release*.ts", "release*.luau", "publish*.js", "publish*.cjs", "publish*.ts", "release", "publish",
 	// credentials
-	".env", ".env.*", ".npmrc", ".pypirc", ".netrc", ".git-credentials", ".sops.y*ml", "*.pem", "*.key", "*.p12", "*.pfx",
+	".env", ".env.*", ".envrc", ".npmrc", ".yarnrc", ".yarnrc.yml", "pip.conf", ".pypirc", ".netrc", ".git-credentials", ".sops.y*ml", "*.pem", "*.key", "*.p12", "*.pfx",
 	"*.keystore", "id_rsa*", "id_ed25519*", "credentials", "credentials.json", "credentials.y*ml", "credentials.toml",
 	"secrets.json", "secrets.y*ml", "secrets.toml",
 	// permissions and hooks
-	"codeowners", ".pre-commit-config.y*ml", ".pre-commit-hooks.y*ml", "lefthook*", ".lefthook*", ".overcommit.yml",
+	"codeowners", ".huskyrc*", ".mcp.json", "opencode.json*", "agents.md", "claude.md", "gemini.md", ".cursorrules", ".windsurfrules",
+	".pre-commit-config.y*ml", ".pre-commit-hooks.y*ml", "lefthook*", ".lefthook*", ".overcommit.yml",
 }
 
 func crunchSensitive(p string) bool {
@@ -214,7 +266,8 @@ func crunchSensitive(p string) bool {
 			return true
 		}
 	}
-	if p == ".github/settings.yml" {
+	switch p {
+	case ".github/settings.yml", ".github/dependabot.yml", ".github/dependabot.yaml", ".github/copilot-instructions.md":
 		return true
 	}
 	name := path.Base(p)

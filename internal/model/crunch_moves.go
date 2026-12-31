@@ -252,6 +252,7 @@ func (r *CrunchRun) PutBack(uid string) error {
 	t.Stage = CrunchPrepared
 	t.StartedAt, t.StartSign, t.VerifyBefore, t.LeadBlock, t.Reopened = nil, nil, nil, "", ""
 	t.Block, t.Progress = "", nil
+	t.Launching, t.Replaced = false, false
 	return nil
 }
 

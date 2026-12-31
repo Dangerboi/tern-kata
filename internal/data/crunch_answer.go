@@ -15,7 +15,7 @@ import (
 // settleCrunchAnswer answers the question id of a run, for the lead's `answer` and the Crunch Page alike. The record takes it
 // first, so that of two answers only the first is written on the Issue and the second is told what that one was; a comment that
 // cannot be written puts the question back.
-func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUID, id, text string) (model.CrunchQuestion, model.CrunchRun, error) {
+func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUID, id, text string, notPutOff bool) (model.CrunchQuestion, model.CrunchRun, error) {
 	// A `question` that replaces this one must not be half saved meanwhile.
 	unlock, err := lockCrunchQuestions(file)
 	if err != nil {
@@ -29,6 +29,9 @@ func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUI
 			if slices.Contains(t.HeldFor, id) {
 				held = append(held, t.UID)
 			}
+		}
+		if q := r.Question(id); notPutOff && q != nil && q.State == model.CrunchWaiting && q.PutOff {
+			return &model.CrunchMoveError{Reason: fmt.Sprintf("Question %s was put off, so its recommendation is not taken.", id)}
 		}
 		return r.Answer(id, text)
 	})
@@ -64,7 +67,7 @@ func (g *Gateway) settleCrunchAnswer(ctx context.Context, file, workspace, runUI
 
 // answerCrunch settles what the Crunch Page asked, then tells the lead.
 func (g *Gateway) answerCrunch(ctx context.Context, cmd model.AnswerCrunch) model.CrunchSettled {
-	out := model.CrunchSettled{Connection: cmd.Connection, Kind: cmd.Kind}
+	out := model.CrunchSettled{Connection: cmd.Connection, Kind: cmd.Kind, QuestionID: cmd.QuestionID}
 	file, err := g.crunchRunsPath()
 	if err != nil {
 		out.Err = err
@@ -102,11 +105,9 @@ func (g *Gateway) settleCrunchPage(ctx context.Context, file string, cmd model.A
 		if err != nil {
 			return nil, "", err
 		}
-		// A request is cleared for a question that was given up.
-		_ = g.crunchAttention(ctx, file, cmd.RunUID, false)
 		return []string{cmd.QuestionID}, "", nil
 	case model.CrunchAnswerText:
-		if _, _, err := g.settleCrunchAnswer(ctx, file, workspace, cmd.RunUID, cmd.QuestionID, strings.TrimSpace(cmd.Text)); err != nil {
+		if _, _, err := g.settleCrunchAnswer(ctx, file, workspace, cmd.RunUID, cmd.QuestionID, strings.TrimSpace(cmd.Text), false); err != nil {
 			if errors.Is(err, ErrNoCrunchRun) {
 				err = errCrunchEnded
 			}
@@ -114,62 +115,79 @@ func (g *Gateway) settleCrunchPage(ctx context.Context, file string, cmd model.A
 		}
 		ids = []string{cmd.QuestionID}
 	case model.CrunchAnswerRecommend:
-		for _, q := range run.Questions {
-			text := strings.TrimSpace(q.Recommendation)
-			if q.State != model.CrunchWaiting || q.PutOff || text == "" {
-				continue
+		// Only what the person was shown; a question's recommendation never changes under its id.
+		var changed []string
+		for _, id := range cmd.IDs {
+			var text string
+			if q := run.Question(id); q != nil {
+				text = strings.TrimSpace(q.Recommendation)
 			}
-			_, _, err = g.settleCrunchAnswer(ctx, file, workspace, cmd.RunUID, q.ID, text)
-			// One settled meanwhile is left as it was settled.
-			if _, refused := errors.AsType[*model.CrunchMoveError](err); refused {
-				err = nil
+			_, _, err = g.settleCrunchAnswer(ctx, file, workspace, cmd.RunUID, id, text, true)
+			if moved, refused := errors.AsType[*model.CrunchMoveError](err); refused {
+				changed, err = append(changed, moved.Error()), nil
 				continue
 			}
 			if err != nil {
 				break
 			}
-			ids = append(ids, q.ID)
+			ids = append(ids, id)
 		}
 		if errors.Is(err, ErrNoCrunchRun) {
 			err = errCrunchEnded
 		}
 		if len(ids) == 0 {
-			return nil, "", cmp.Or(err, errors.New("no question was left to take"))
+			return nil, "", cmp.Or(err, errors.New(cmp.Or(strings.Join(changed, " "), "no question was left to take")))
 		}
 		if err != nil {
-			note, err = fmt.Sprintf("The others could not be answered: %v.", err), nil
+			changed, err = append(changed, fmt.Sprintf("The others could not be answered: %v.", err)), nil
 		}
+		note = strings.Join(changed, " ")
 	default:
 		return nil, "", fmt.Errorf("unknown answer %q", cmd.Kind)
 	}
-	if told := g.tellCrunchAnswered(ctx, file, workspace, cmd.RunUID, ids); told != nil {
-		note = strings.TrimSpace(note + " " + fmt.Sprintf("The lead could not be told: %v.", told))
-	}
+	note = strings.TrimSpace(note + " " + g.tellCrunchAnswered(ctx, file, workspace, cmd.RunUID, ids))
 	return ids, note, nil
 }
 
 var errCrunchEnded = errors.New("the Crunch run has ended")
 
 // tellCrunchAnswered clears the requests of what is settled and tells the lead which questions to go on with, and in a run with
-// full agents the agent of each answered Issue too.
-func (g *Gateway) tellCrunchAnswered(ctx context.Context, file, workspace, runUID string, ids []string) error {
+// full agents the agent of each answered Issue too. It returns who was not told, worded for a Notice, "" when all were.
+func (g *Gateway) tellCrunchAnswered(ctx context.Context, file, workspace, runUID string, ids []string) string {
 	// The next drive clears what this cannot.
 	_ = g.crunchAttention(ctx, file, runUID, false)
 	run, found, err := findCrunchRun(file, runUID)
-	if err != nil || !found || run.LeadAddress == "" {
-		return err
+	if err != nil {
+		return fmt.Sprintf("Nobody could be told: %v.", err)
 	}
-	_, err = g.tellCrunchLead(ctx, workspace, run, fmt.Sprintf("Answered on the Crunch page: %s. Run `%s next` and go on.", strings.Join(ids, ", "), crunchLeadCmd))
-	if err != nil || !run.Flags.FullAgents {
-		return err
+	if !found {
+		return ""
 	}
+	var notes []string
+	if run.LeadAddress != "" {
+		sent, err := g.tellCrunchLead(ctx, workspace, run, fmt.Sprintf("Answered on the Crunch page: %s. Run `%s next` and go on.", strings.Join(ids, ", "), crunchLeadCmd))
+		switch {
+		case err != nil:
+			notes = append(notes, fmt.Sprintf("The lead could not be told: %v.", err))
+		case sent.Held != "":
+			notes = append(notes, "The lead has an unread message, so it was not told.")
+		}
+	}
+	if run.Flags.FullAgents {
+		notes = append(notes, g.tellCrunchAgents(ctx, workspace, run, ids)...)
+	}
+	return strings.Join(notes, " ")
+}
+
+// tellCrunchAgents tells the agent of each answered Issue, and returns a sentence for each it could not.
+func (g *Gateway) tellCrunchAgents(ctx context.Context, workspace string, run model.CrunchRun, ids []string) (notes []string) {
+	var entries []model.AgentEntry
 	state, err := g.stateDir()
-	if err != nil {
-		return err
+	if err == nil {
+		entries, err = ReadAgents(filepath.Join(state, AgentsFile))
 	}
-	entries, err := ReadAgents(filepath.Join(state, AgentsFile))
 	if err != nil {
-		return err
+		return []string{fmt.Sprintf("The agents could not be told: %v.", err)}
 	}
 	for _, id := range ids {
 		q := run.Question(id)
@@ -184,15 +202,21 @@ func (g *Gateway) tellCrunchAnswered(ctx context.Context, file, workspace, runUI
 		if i < 0 {
 			continue
 		}
-		if err := g.onCrunchDaemon(ctx, workspace, func(ctx context.Context, c *Client) error {
-			_, err := c.SendAgentMessage(ctx, model.SendAgentMessage{ProjectID: run.ProjectID, UID: t.UID, Actor: run.Actor, Address: entries[i].Address,
-				Message: fmt.Sprintf("Question %s is answered: the answer is a comment on your Issue.", id)})
+		var sent model.AgentMessageSent
+		err := g.onCrunchDaemon(ctx, workspace, func(ctx context.Context, c *Client) (err error) {
+			sent, err = c.SendAgentMessage(ctx, model.SendAgentMessage{ProjectID: run.ProjectID, UID: t.UID, Actor: run.Actor, Address: entries[i].Address,
+				// The lead starts the work again: the run may be paused, or another Issue may be in the same files.
+				Message: fmt.Sprintf("Question %s is answered: the answer is a comment on your Issue. Do not go on until your lead tells you to.", id)})
 			return err
-		}); err != nil {
-			return err
+		})
+		switch {
+		case err != nil:
+			notes = append(notes, fmt.Sprintf("The agent on %s could not be told: %v.", t.Ref, err))
+		case sent.Held != "":
+			notes = append(notes, fmt.Sprintf("The agent on %s has an unread message, so it was not told.", t.Ref))
 		}
 	}
-	return nil
+	return notes
 }
 
 // loadCrunch reads the records without writing, and the outlook of the run of cmd.ProjectID. An outlook that cannot be read is
@@ -244,8 +268,13 @@ func (g *Gateway) crunchAttention(ctx context.Context, file, runUID string, over
 			drop = append(drop, r)
 		}
 	}
+	// A request the person marked handled is raised again only for a question asked since.
+	latest := map[string]string{}
+	for _, q := range run.Questions {
+		latest[q.IssueUID] = q.ID
+	}
 	add := slices.DeleteFunc(open, func(uid string) bool {
-		return slices.ContainsFunc(run.Raised, func(r model.CrunchRaise) bool { return r.IssueUID == uid })
+		return slices.ContainsFunc(run.Raised, func(r model.CrunchRaise) bool { return r.IssueUID == uid && r.Question == latest[uid] })
 	})
 	// An address kata would refuse writes nothing.
 	address, addressErr := model.NormalizeRecipient(cmp.Or(run.Inbox, run.Actor))
@@ -256,28 +285,33 @@ func (g *Gateway) crunchAttention(ctx context.Context, file, runUID string, over
 		return nil
 	}
 	return g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
+		// A request kata refuses for good must not keep the others, or the rest of the drive, from going on.
+		var failed []error
 		for _, r := range drop {
-			if err := c.ClearAgentAttention(ctx, model.ClearAgentAttention{ProjectID: run.ProjectID, UID: r.IssueUID, Actor: run.Actor,
-				Address: r.Address, From: r.From, Messages: []string{crunchAttentionMessage}}); err != nil {
-				return err
+			err := c.ClearAgentAttention(ctx, model.ClearAgentAttention{ProjectID: run.ProjectID, UID: r.IssueUID, Actor: run.Actor,
+				Address: r.Address, From: r.From, Messages: []string{crunchAttentionMessage}})
+			if err == nil {
+				_, err = UpdateCrunchRun(file, runUID, func(next *model.CrunchRun) error {
+					next.Raised = slices.DeleteFunc(next.Raised, func(have model.CrunchRaise) bool { return have == r })
+					return nil
+				})
 			}
-			if _, err := UpdateCrunchRun(file, runUID, func(next *model.CrunchRun) error {
-				next.Raised = slices.DeleteFunc(next.Raised, func(have model.CrunchRaise) bool { return have == r })
-				return nil
-			}); err != nil {
-				return err
+			if err != nil {
+				failed = append(failed, err)
 			}
 		}
 		for _, uid := range add {
 			sent, err := c.SendAgentMessage(ctx, model.SendAgentMessage{ProjectID: run.ProjectID, UID: uid, Actor: run.Actor, Address: address, Message: crunchAttentionMessage})
 			if err != nil {
-				return err
+				failed = append(failed, err)
+				continue
 			}
 			key := model.NotificationKey(address)
 			raw := sent.Held
 			if raw == "" {
 				if raw, _, err = c.readSlot(ctx, run.ProjectID, uid, key); err != nil {
-					return err
+					failed = append(failed, err)
+					continue
 				}
 			}
 			slot, err := model.ReadNotificationSlot(key, raw)
@@ -285,16 +319,24 @@ func (g *Gateway) crunchAttention(ctx context.Context, file, runUID string, over
 			if err != nil || slot.Message != crunchAttentionMessage {
 				continue
 			}
-			if _, err := UpdateCrunchRun(file, runUID, func(next *model.CrunchRun) error {
-				if slices.ContainsFunc(next.Raised, func(have model.CrunchRaise) bool { return have.IssueUID == uid }) {
-					return errCrunchUnchanged
-				}
-				next.Raised = append(next.Raised, model.CrunchRaise{IssueUID: uid, Address: address, From: slot.From})
-				return nil
-			}); err != nil && !errors.Is(err, errCrunchUnchanged) {
-				return err
+			raise := model.CrunchRaise{IssueUID: uid, Address: address, From: slot.From, Question: latest[uid]}
+			if err := saveCrunchRaise(ctx, c, file, run, raise); err != nil {
+				failed = append(failed, err)
 			}
 		}
+		return errors.Join(failed...)
+	})
+}
+
+// saveCrunchRaise records a request that was just written. A run that ended meanwhile could not clear it, so it is cleared here.
+func saveCrunchRaise(ctx context.Context, c *Client, file string, run model.CrunchRun, raise model.CrunchRaise) error {
+	_, err := UpdateCrunchRun(file, run.IssueUID, func(next *model.CrunchRun) error {
+		next.Raised = append(slices.DeleteFunc(next.Raised, func(have model.CrunchRaise) bool { return have.IssueUID == raise.IssueUID }), raise)
 		return nil
 	})
+	if !errors.Is(err, ErrNoCrunchRun) {
+		return err
+	}
+	return c.ClearAgentAttention(ctx, model.ClearAgentAttention{ProjectID: run.ProjectID, UID: raise.IssueUID, Actor: run.Actor,
+		Address: raise.Address, From: raise.From, Messages: []string{crunchAttentionMessage}})
 }

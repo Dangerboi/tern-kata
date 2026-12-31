@@ -160,3 +160,12 @@ func TestCrunchStateTellsACompactedLeadToCheckItsSubagents(t *testing.T) {
 		t.Fatalf("state for a new lead:\n%s", state)
 	}
 }
+
+func TestOnlyAStuckCrunchAgentIsRecovered(t *testing.T) {
+	f := newStuckFixture(t)
+	f.look(0)
+	f.refused(model.CrunchLeadCall{Verb: model.CrunchLeadRecover, Ref: f.ref}, "not stuck")
+	if kept := f.entry(f.uid); kept.Recovered() {
+		t.Fatal("the one recovery was used up")
+	}
+}

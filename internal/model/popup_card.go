@@ -375,7 +375,7 @@ func buildCards() []cardEntry {
 			typed:  func(m Model) string { return m.CrunchPage.Own.Text },
 			modes:  []Mode{ModeCrunchAnswer},
 			key:    crunchOwnKey,
-			busy:   func(Model) bool { return false },
+			busy:   func(m Model) bool { return m.CrunchPage.Sending },
 			fields: []FieldSpec{}, input: true,
 			editing: []fieldEditing{{mode: ModeCrunchAnswer, actions: []Action{DeleteInput, ClearInput}, clear: "clear answer"}},
 			text:    func(m *Model) (*string, *Caret) { return &m.CrunchPage.Own.Text, &m.CrunchPage.Own.Caret },

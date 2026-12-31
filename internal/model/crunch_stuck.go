@@ -70,12 +70,18 @@ func (t *CrunchIssue) progress() *CrunchProgress {
 // ForgetLooks makes the next look take a new mark: after a pause, and for work that goes on with another agent.
 func (t *CrunchIssue) ForgetLooks() {
 	if p := t.Progress; p != nil {
-		p.Mark, p.Still, p.LookedAt, p.Running = "", 0, nil, nil
+		p.Mark, p.Still, p.LookedAt, p.Running, p.Reported = "", 0, nil, nil, false
 	}
 }
 
-// Stuck reports whether the last looks found no progress.
-func (t *CrunchIssue) Stuck() bool { return t.Progress != nil && t.Progress.Still >= crunchStill }
+// Stuck reports whether the last looks found no progress. An agent that has reported is not stuck: it is done, or waits for the
+// lead or the person.
+func (t *CrunchIssue) Stuck() bool { return t.Quiet() && !t.Progress.Reported }
+
+// Quiet reports whether the agent has reported, or the last looks found no progress: a run whose lead is gone waits no longer.
+func (t *CrunchIssue) Quiet() bool {
+	return t.Progress != nil && (t.Progress.Reported || t.Progress.Still >= crunchStill)
+}
 
 // Recovered reports whether the one recovery of the Issue's agent was used.
 func (t *CrunchIssue) Recovered() bool { return t.Progress != nil && t.Progress.Recovered }
@@ -98,12 +104,17 @@ func (r *CrunchRun) Recover(uid string) error {
 // (`Crunch-<id>`); omp, and a second try, put a number after a name that is taken, and a subagent's own subagent is
 // `<name>.<its name>`.
 func (r *CrunchRun) AgentIssue(agent string) *CrunchIssue {
+	if t := r.NamedIssue(agent); t != nil && t.Stage == CrunchWorking {
+		return t
+	}
+	return nil
+}
+
+// NamedIssue is AgentIssue at any stage.
+func (r *CrunchRun) NamedIssue(agent string) *CrunchIssue {
 	agent, _, _ = strings.Cut(agent, ".")
 	for i := range r.Issues {
 		t := &r.Issues[i]
-		if t.Stage != CrunchWorking {
-			continue
-		}
 		_, short, _ := strings.Cut(t.Ref, "#")
 		name := "Crunch-" + short
 		if len(agent) < len(name) || !strings.EqualFold(agent[:len(name)], name) {

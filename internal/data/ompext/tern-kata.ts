@@ -40,6 +40,8 @@ export interface FollowerDeps extends Config {
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
+  /** Who coordinates now, for an agent whose coordinator may be replaced while it runs: a Crunch's lead. */
+  currentCoordinator?: () => Promise<string | undefined>;
 }
 
 export interface Follower {
@@ -327,7 +329,7 @@ export function createFollower(deps: FollowerDeps): Follower {
   const key = slotKey(deps.address);
   const trusted = trustedSender(deps.address) ?? "";
   const policy: SlotPolicy = { own: trusted, messageFrom: deps.messageFrom ?? [], verifiedSenders: deps.verifiedSenders === true, coordinator: deps.coordinator };
-  const coordinatorTeammate = deps.coordinator === undefined ? undefined : teammateOf(deps.coordinator);
+  const coordinatorTeammate = () => (policy.coordinator === undefined ? undefined : teammateOf(policy.coordinator));
   const ownTeammate = teammateOf(deps.address);
   const coordinating = deps.coordinating === true;
   const states = new Map<string, RefState>();
@@ -346,7 +348,7 @@ export function createFollower(deps: FollowerDeps): Follower {
     "issue.links_changed": onLinksChanged,
     "issue.linked": onLinkEdge,
     "issue.unlinked": onLinkEdge,
-    ...(deps.forwardComments || coordinatorTeammate !== undefined || coordinating ? { "issue.commented": onCommented } : {}),
+    ...(deps.forwardComments || coordinatorTeammate() !== undefined || coordinating ? { "issue.commented": onCommented } : {}),
     ...(coordinating ? { "issue.metadata_updated": onMetadata, "issue.created": onCreated } : {}),
   };
   const reactionTypes = Object.keys(reactions);
@@ -472,9 +474,10 @@ export function createFollower(deps: FollowerDeps): Follower {
     if (event.ref === deps.ref) {
       if (teammate === undefined) {
         if (deps.forwardComments) deps.deliver(commentText(deps.ref, author, body, uid));
-      } else if (coordinatorTeammate !== undefined && teammate === coordinatorTeammate) {
-        deps.deliver(commentText(deps.ref, `your coordinator ${deps.coordinator}`, body, uid));
+        return;
       }
+      await refreshCoordinator(teammate);
+      if (teammate === coordinatorTeammate()) deps.deliver(commentText(deps.ref, `your coordinator ${policy.coordinator}`, body, uid));
       return;
     }
     if (!coordinating || !children.has(event.ref) || (teammate !== undefined && teammate === ownTeammate)) return;
@@ -509,7 +512,18 @@ export function createFollower(deps: FollowerDeps): Follower {
       return;
     }
     states.set(ref, { eventId: eventId ?? stored?.eventId, value: identity, streamed: seen });
-    if (slot !== null) deps.deliver(deliveryText(ref, deps.address, slot, fromCoordinator(slot, policy) ? deps.coordinator : undefined));
+    if (slot === null) return;
+    const send = () => deps.deliver(deliveryText(ref, deps.address, slot, fromCoordinator(slot, policy) ? policy.coordinator : undefined));
+    // Only a slot of the agent's own actor under another teammate can be a new coordinator's.
+    if (deps.currentCoordinator && slot.from === policy.own && slot.teammate !== undefined && slot.teammate !== coordinatorTeammate()) {
+      void refreshCoordinator(slot.teammate).then(send);
+    } else send();
+  }
+
+  async function refreshCoordinator(teammate: string): Promise<void> {
+    if (!deps.currentCoordinator || teammate === coordinatorTeammate()) return;
+    const now = await deps.currentCoordinator().catch(() => undefined);
+    if (now !== undefined && teammateOf(now) !== undefined) policy.coordinator = now;
   }
 
   // applyInbox takes a read that began when streamed was since: a ref the stream changed after that holds newer news than the read.
@@ -841,6 +855,8 @@ function deliver(pi: ExtensionApi, text: string): void {
   }
 }
 
+/** Stands among an agent's open tool calls for the background work it waits for. */
+const BACKGROUND = Symbol("background work");
 /** The events that show an agent of a Crunch at work. */
 const ACTIVITY_EVENT = /^(?:tool|message|turn)_/;
 /** How often one agent's activity is reported at most, and how long a tool call lasts before it is reported as running. */
@@ -901,9 +917,13 @@ export function createActivity(
       const e = asRecord(event);
       const type = e?.type;
       if (typeof type !== "string") return;
-      // The end of a run closes the calls an abort left without an end of their own.
-      if (type === "agent_end") calls.delete(id);
-      else if (ACTIVITY_EVENT.test(type)) {
+      // The end of a run closes the calls an abort left without an end of their own. A run that ends only to wait for background
+      // work, such as a long build, goes on as one running call until the next turn.
+      if (type === "agent_end") {
+        if (e?.awaitingAsyncWork === true) calls.set(id, new Map([[BACKGROUND, Date.now()]]));
+        else calls.delete(id);
+      } else if (ACTIVITY_EVENT.test(type)) {
+        if (type === "turn_start" && calls.get(id)?.delete(BACKGROUND) && calls.get(id)?.size === 0) calls.delete(id);
         if (type === "tool_execution_start") {
           let open = calls.get(id);
           if (!open) calls.set(id, (open = new Map()));
@@ -997,6 +1017,10 @@ function createLead(pi: ExtensionApi, io: KataIo, bin: string, worker = "") {
   }
 
   return {
+    /** Who leads the run now, as a worker's report of activity answers; undefined when it cannot be read. */
+    async coordinator(): Promise<string | undefined> {
+      return (await crunchLead("activity", ["--agent", worker]))?.trim() || undefined;
+    },
     /** The main session started, or its conversation was replaced. */
     session(c: ExtensionContext): void {
       cwd = c.cwd;
@@ -1062,6 +1086,7 @@ export function createExtension(
     function build(c: Config): Follower {
       return createFollower({
         ...c,
+        currentCoordinator: worker ? () => worker.coordinator() : undefined,
         spawn: (args) => io.spawn(args, ctx.cwd),
         run: (args) => io.run(args, ctx.cwd),
         now: () => Date.now(),

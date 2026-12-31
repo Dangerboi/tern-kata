@@ -100,6 +100,21 @@ func TestEachPlacementStartsARunWithTheFormsFlags(t *testing.T) {
 	}
 }
 
+func TestTheCardsPullRequestMergeAndAgentChoicesReachTheStart(t *testing.T) {
+	for field, want := range map[model.Field]model.CrunchFlags{
+		model.CrunchCardPR: {PR: true}, model.CrunchCardMerge: {PR: true, Merge: true}, model.CrunchCardFull: {FullAgents: true},
+	} {
+		m, _ := press(crunchPane(t), "shift+z")
+		m, _ = model.Update(m, model.SwitchMsg{Field: field, On: true})
+		_, cmds := press(m, "ctrl+t")
+		start, _ := agentCmd[model.StartCrunch](cmds)
+		start.Flags.Priority = nil
+		if !reflect.DeepEqual(start.Flags, want) {
+			t.Errorf("%s: flags %+v, want %+v", field, start.Flags, want)
+		}
+	}
+}
+
 func TestEveryPriorityTurnsThePriorityFieldOff(t *testing.T) {
 	m, _ := press(crunchPane(t), "shift+z")
 	m, _ = model.Update(m, model.ChooseMsg{Field: model.CrunchCardPriority, Index: 0})

@@ -72,6 +72,12 @@ func TestCrunchRefusesABadCommandLineWithItsUsage(t *testing.T) {
 	}
 }
 
+func TestCrunchFullAgentsFlag(t *testing.T) {
+	if plan := crunchPlanOf(t, nil, "--full-agents"); !plan.Crunch.Flags.FullAgents {
+		t.Errorf("flags %+v", plan.Crunch.Flags)
+	}
+}
+
 // --merge takes --pr with it, so naming both is naming --merge.
 func TestCrunchPullRequestFlags(t *testing.T) {
 	for _, tc := range []struct {
@@ -206,6 +212,9 @@ func TestCrunchBesideARunSendsNothing(t *testing.T) {
 		{model.CrunchPaused, []string{"--label", "x"}, true, "crunch stop"},
 		{model.CrunchRunning, nil, false, "already running in demo, on demo#r1; its lead is in block 7"},
 		{model.CrunchRunning, []string{"--verify"}, true, "crunch stop"},
+		{model.CrunchPaused, []string{"--pr"}, true, "crunch stop"},
+		{model.CrunchPaused, []string{"--merge"}, true, "crunch stop"},
+		{model.CrunchPaused, []string{"--full-agents"}, true, "crunch stop"},
 		{model.CrunchStopping, nil, true, "is stopping"},
 	} {
 		f := newCrunchFake()

@@ -35,6 +35,8 @@ type crunchCall struct {
 	run       model.CrunchRun
 	// agent is the running agent an Issue set aside goes on with, in a run with full agents.
 	agent *model.AgentEntry
+	// replacing says that this `start` puts a new agent in the place of one that is gone.
+	replacing bool
 }
 
 func (g *Gateway) crunchLead(ctx context.Context, cmd model.CrunchLeadCall) model.CrunchLeadAnswered {
@@ -324,7 +326,8 @@ func (c *crunchCall) state() (string, model.CrunchPlan, error) {
 func (c *crunchCall) releaseInherited(agents map[string]model.AgentEntry) ([]string, error) {
 	var released []string
 	for _, t := range slices.Clone(c.run.Issues) {
-		if _, runs := agents[t.UID]; runs || !crunchInherited(c.run, t) || t.Worktree == "" {
+		// A `start` of an earlier lead that outlived it may still launch an agent.
+		if _, runs := agents[t.UID]; runs || !crunchInherited(c.run, t) || t.Worktree == "" || t.Launching || crunchStarting(t, c.g.now()) {
 			continue
 		}
 		if untouched, err := crunchUntouched(c.ctx, t.Worktree, t.Branch, t.StartCommit); err != nil || !untouched {
@@ -545,12 +548,23 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 			// An agent of its own goes on whoever leads, so only its terminal says whether the work needs another.
 			e, runs := agents[t.UID]
 			if !runs {
+				unstick(t.UID)
+				switch {
+				case crunchStarting(t, c.g.now()):
+					working = append(working, t.Ref+" (its agent is being started)")
+					continue
+				case t.Launching:
+					needs = append(needs, crunchUnrecorded(t))
+					continue
+				case t.Replaced:
+					needs = append(needs, fmt.Sprintf("%s: the agent started in the place of a gone one is gone too. `finish` it if its work is done, else `%s hand-over %s --message \"<why>\"`.", t.Ref, crunchLeadCmd, t.Ref))
+					continue
+				}
 				why := ""
 				if t.Reopened != "" {
 					why = " (its close was refused: " + oneLine(t.Reopened) + ")"
 				}
 				gone = append(gone, t.Ref+why)
-				unstick(t.UID)
 				continue
 			}
 			where := crunchAgentWhere(e)
@@ -683,6 +697,10 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 	if running && len(plan.Mend) > 0 {
 		number("Put these pull requests right, yourself or with a subagent each:")
 		for _, m := range plan.Mend {
+			// An agent of its own has the worktree: two must not work in it.
+			if e, ok := agents[m.UID]; ok {
+				m.Why += fmt.Sprintf("; its agent still runs there (%s): have it do this, and start no subagent for it", crunchAgentWhere(e))
+			}
 			fmt.Fprintf(&b, "   - %s: %s\n", m.Ref, oneLine(m.Why))
 		}
 	}
@@ -1004,7 +1022,7 @@ func (c *crunchCall) answer() (string, error) {
 	if q := c.run.Question(id); q != nil && text == "" && c.cmd.Recommended {
 		text = q.Recommendation
 	}
-	q, run, err := c.g.settleCrunchAnswer(c.ctx, c.file, c.workspace, c.cmd.RunUID, id, text)
+	q, run, err := c.g.settleCrunchAnswer(c.ctx, c.file, c.workspace, c.cmd.RunUID, id, text, false)
 	if err != nil {
 		return "", err
 	}
@@ -1029,6 +1047,12 @@ func crunchAgentName(ref, previous string) string {
 
 // crunchStartSignEvery is how often a `start` that runs renews its sign of life in the record, which holds others off it.
 const crunchStartSignEvery = 20 * time.Second
+
+// crunchUnrecorded is what the lead is told of an Issue whose agent may run without a record.
+func crunchUnrecorded(t model.CrunchIssue) string {
+	return fmt.Sprintf("%s: an agent may have been started for it that is not recorded. Look for a terminal in %s and close it, then run `%s start %s --again --brief-file <file>`.",
+		t.Ref, codeSpan(t.Worktree), crunchLeadCmd, t.Ref)
+}
 
 // crunchStarting says a `start` of t is running now.
 func crunchStarting(t model.CrunchIssue, now time.Time) bool {
@@ -1110,6 +1134,15 @@ func (c *crunchCall) start() (string, error) {
 			c.agent = &e
 		}
 		continued = t.Stage == model.CrunchWorking && !ok
+		switch {
+		case !continued:
+		// `--again` is the word of the lead that the unrecorded one is closed.
+		case t.Launching && !c.cmd.Again:
+			return "", errors.New(crunchUnrecorded(t))
+		case t.Replaced:
+			return "", fmt.Errorf("the agent started in the place of a gone one on %s is gone too: run `%s finish` if its work is done, or `%s hand-over %s --message \"<why>\"`", t.Ref, crunchLeadCmd, crunchLeadCmd, t.Ref)
+		}
+		c.replacing = continued && t.Block != ""
 	}
 	// redo goes through the steps of a start that was made before, without counting it again.
 	redo := t.Stage == model.CrunchWorking || t.Stage == model.CrunchClaiming || t.Stage == model.CrunchMerging
@@ -1528,7 +1561,7 @@ func crunchBriefLines(run model.CrunchRun, t model.CrunchIssue, dir string, veri
 	fmt.Fprintf(&b, "- Commit on the branch %s. Do not push, merge or open a PR.\n", codeSpan(t.Branch))
 	b.WriteString("- Run the repository's normal checks and the tests for your change.\n")
 	b.WriteString("- Do not start other Issues.\n")
-	b.WriteString("- Report the full commit sha, the test commands you ran, and what is left.\n")
+	fmt.Fprintf(&b, "- Report the full commit sha, the test commands you ran, and what is left, in your answer and in a comment on the Issue (`kata comment %s --teammate %s --body-stdin`). Comment the same way when you need something decided.\n", t.Ref, t.Agent)
 	fmt.Fprintf(&b, "- Give every `kata` command that writes `--teammate %s`.\n", t.Agent)
 	if refused != "" {
 		fmt.Fprintf(&b, "- An earlier close of the Issue was refused: %s. Put that right.\n", oneLine(refused))
@@ -1976,6 +2009,12 @@ func (c *crunchCall) handOver() (string, error) {
 	if done, err := c.openToGiveUp(t); done != "" || err != nil {
 		return done, err
 	}
+	switch left, err := c.g.crunchAgentLeft(c.ctx, c.run, t); {
+	case err != nil:
+		message += fmt.Sprintf(" Whether its agent still runs is not known (%s).", model.Reason(err))
+	case left != "":
+		message += " " + left
+	}
 	if err := c.kata(func(ctx context.Context, k *Client) error {
 		if err := restoreCrunchVerify(ctx, k, c.run.Actor, t); err != nil {
 			return err
@@ -2016,6 +2055,10 @@ func (c *crunchCall) providerError() (string, error) {
 	}
 	if c.cmd.Agent != "" {
 		note = oneLine(c.cmd.Agent) + ": " + note
+	}
+	// The person may go on in the terminal of an agent whose Issue has ended; its errors are not the run's.
+	if t := c.run.NamedIssue(c.cmd.Worker); t != nil && t.Stage.Ended() {
+		return fmt.Sprintf("%s has ended in the run, so nothing was recorded.\n", t.Ref), nil
 	}
 	paused := false
 	if err := c.update(func(r *model.CrunchRun) error {

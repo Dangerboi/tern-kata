@@ -1,9 +1,11 @@
 package data
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +26,11 @@ type fakeGHPR struct {
 	Files, Previous                []string
 	Short                          bool // GitHub lists fewer files than it counts
 	MergeCommit                    string
+	// MergeState is CLEAN and Base main unless set.
+	MergeState, Base string
+	Queue            bool
+	Running          []string
+	Reviews          []string // "who STATE", oldest first
 }
 
 // fakeGH answers the reads and writes the merge makes. A merge moves origin's main, as GitHub would.
@@ -36,6 +43,11 @@ type fakeGH struct {
 	refuse string
 	before func(*fakeGHPR)
 	merged func()
+	// accepts has `pr merge` succeed and merge nothing, as with a merge queue. compared runs after each read of a distance to
+	// the base.
+	accepts  bool
+	compared func(*fakeGHPR)
+	base     string // the repository's default branch, main unless set
 }
 
 func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -48,7 +60,12 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 	last := args[len(args)-1]
 	switch args[0] + " " + args[1] {
 	case "repo view":
-		return out(map[string]any{"squashMergeAllowed": true, "viewerPermission": "WRITE"})
+		return out(map[string]any{"squashMergeAllowed": true, "viewerPermission": "WRITE", "nameWithOwner": "o/r",
+			"defaultBranchRef": map[string]any{"name": cmp.Or(f.base, "main")}})
+	case "api graphql":
+		n, _ := strconv.Atoi(strings.TrimPrefix(last, "number="))
+		return out(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
+			"isMergeQueueEnabled": f.prs[n].Queue}}}})
 	case "pr view":
 		n, _ := strconv.Atoi(args[2])
 		pr := f.prs[n]
@@ -56,8 +73,14 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 		for i, c := range pr.Checks {
 			rollup = append(rollup, map[string]any{"name": "test" + strconv.Itoa(i), "status": "COMPLETED", "conclusion": c})
 		}
-		view := map[string]any{"number": n, "state": pr.State, "headRefOid": pr.Head, "baseRefName": "main",
-			"mergeable": pr.Mergeable, "reviewDecision": pr.Review, "statusCheckRollup": rollup}
+		reviews := []map[string]any{}
+		for _, r := range pr.Reviews {
+			who, state, _ := strings.Cut(r, " ")
+			reviews = append(reviews, map[string]any{"author": map[string]any{"login": who}, "state": state})
+		}
+		view := map[string]any{"number": n, "state": pr.State, "headRefOid": pr.Head, "baseRefName": cmp.Or(pr.Base, "main"),
+			"mergeable": pr.Mergeable, "reviewDecision": pr.Review, "statusCheckRollup": rollup, "reviews": reviews,
+			"mergeStateStatus": cmp.Or(pr.MergeState, "CLEAN")}
 		if pr.MergeCommit != "" {
 			view["mergeCommit"] = map[string]string{"oid": pr.MergeCommit}
 		}
@@ -74,6 +97,10 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 		if !slices.Contains(args, "--match-head-commit="+pr.Head) {
 			return nil, errors.New("head branch was modified")
 		}
+		if f.accepts {
+			f.merges = append(f.merges, n)
+			return nil, nil
+		}
 		pr.State = "MERGED"
 		f.merges = append(f.merges, n)
 		if f.merged != nil {
@@ -81,11 +108,28 @@ func (f *fakeGH) run(_ context.Context, _ string, args ...string) ([]byte, error
 		}
 		return nil, nil
 	}
+	if _, rest, ok := strings.Cut(args[len(args)-1], "/actions/runs?"); ok {
+		query, _ := url.ParseQuery(rest)
+		runs := []map[string]any{}
+		for _, pr := range f.prs {
+			if pr.Head == query.Get("head_sha") {
+				for i, name := range pr.Running {
+					runs = append(runs, map[string]any{"id": i + 1, "name": name, "event": "push", "status": "queued"})
+				}
+			}
+		}
+		return out(map[string]any{"total_count": len(runs), "workflow_runs": runs})
+	}
 	if _, rest, ok := strings.Cut(last, "/compare/"); ok {
-		head, _, _ := strings.Cut(strings.TrimPrefix(rest, "main..."), "?")
+		_, rest, _ = strings.Cut(rest, "...")
+		head, _, _ := strings.Cut(rest, "?")
 		for _, pr := range f.prs {
 			if pr.Head == head {
-				return out(map[string]int{"behind_by": pr.Behind})
+				behind := pr.Behind
+				if f.compared != nil {
+					f.compared(pr)
+				}
+				return out(map[string]int{"behind_by": behind})
 			}
 		}
 		return nil, errors.New("no such commit")
@@ -152,9 +196,14 @@ func (h *mergeHost) open(uid string) *fakeGHPR {
 func (h *mergeHost) push(uid string, number int, head string) {
 	h.t.Helper()
 	pushed := h.clock().Add(-time.Hour)
+	// An earlier look found the checks of the head passed.
+	var green []string
+	for i := range h.gh.prs[number].Checks {
+		green = append(green, "test"+strconv.Itoa(i))
+	}
 	h.edit(func(r *model.CrunchRun) error {
 		return r.Await(uid, head, model.CrunchPR{URL: "https://github.com/o/r/pull/" + strconv.Itoa(number), Number: number, Repo: "o/r",
-			Head: head, Base: "main", Remote: "origin", PushedAt: &pushed})
+			Head: head, Base: "main", Remote: "origin", PushedAt: &pushed, Opened: true, Green: green, GreenSince: &pushed})
 	})
 }
 
@@ -262,7 +311,9 @@ func TestCrunchParksWhatItMustNotOrCannotMerge(t *testing.T) {
 			h := newMergeHost(t)
 			uid := h.issue("Kept", 1)
 			row.edit(h, h.open(uid))
-			h.look()
+			for range crunchRefusals {
+				h.look()
+			}
 			entry := h.record().Issue(uid)
 			if len(h.gh.merges) != 0 || entry.Stage != model.CrunchParked || !strings.Contains(entry.PR.Note, row.note) {
 				t.Fatalf("merges %v, %s %q", h.gh.merges, entry.Stage, entry.PR.Note)
@@ -406,5 +457,254 @@ func TestCrunchFetchesTheNewBaseBeforeDependentsMayStart(t *testing.T) {
 	plan := model.PlanCrunch(run, issues)
 	if !slices.ContainsFunc(plan.Prepare, func(c model.CrunchCandidate) bool { return c.UID == dependent }) {
 		t.Fatalf("plan %+v", plan)
+	}
+}
+
+func TestCrunchMergesOnlyWhenTwoLooksFoundTheSameChecksPassed(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Slow", 1)
+	pr := h.open(uid)
+	h.edit(func(r *model.CrunchRun) error {
+		r.Issue(uid).PR.Green, r.Issue(uid).PR.GreenSince = nil, nil
+		return nil
+	})
+	h.look()
+	// A second check turned up after the first had passed.
+	pr.Checks = []string{"SUCCESS", "SUCCESS"}
+	h.look()
+	pr.Running = []string{"build"}
+	h.look()
+	pr.Running = nil
+	h.look()
+	if len(h.gh.merges) != 0 {
+		t.Fatalf("merged %v after one look at this set", h.gh.merges)
+	}
+	h.look()
+	if h.stage(uid) != model.CrunchClosed {
+		t.Fatalf("merges %v, %+v", h.gh.merges, h.record().Issue(uid).PR)
+	}
+}
+
+func TestCrunchCountsEachReviewersLastVerdict(t *testing.T) {
+	for _, row := range []struct {
+		reviews []string
+		merges  int
+	}{
+		{[]string{"ann CHANGES_REQUESTED", "ann COMMENTED"}, 0},
+		{[]string{"ann CHANGES_REQUESTED", "bob APPROVED"}, 0},
+		{[]string{"ann CHANGES_REQUESTED", "ann APPROVED"}, 1},
+		{[]string{"ann CHANGES_REQUESTED", "ann DISMISSED"}, 1},
+	} {
+		h := newMergeHost(t)
+		h.open(h.issue("Reviewed", 1)).Reviews = row.reviews
+		h.look()
+		if len(h.gh.merges) != row.merges {
+			t.Errorf("%v: merges %v", row.reviews, h.gh.merges)
+		}
+	}
+}
+
+func TestCrunchDoesNotCountAQueuedPullRequestAsMerged(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Queued", 1)
+	h.open(uid)
+	h.gh.accepts = true
+	h.look()
+	if h.stage(uid) != model.CrunchMerging || h.state(uid).Status != "open" {
+		t.Fatalf("%s %+v", h.stage(uid), h.state(uid))
+	}
+}
+
+func TestCrunchParksForAMergeQueueWithoutTrying(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Queue", 1)
+	h.open(uid).Queue = true
+	h.look()
+	if len(h.gh.merges) != 0 || h.stage(uid) != model.CrunchParked || !strings.Contains(h.record().Issue(uid).PR.Note, "merge queue") {
+		t.Fatalf("merges %v, %s", h.gh.merges, h.stage(uid))
+	}
+}
+
+// What changes on GitHub between the look that found a pull request ready and the merge is seen by the read after the claim.
+func TestCrunchReadsAgainAfterClaimingTheMerge(t *testing.T) {
+	for name, change := range map[string]func(*fakeGHPR){
+		"another merge":   func(pr *fakeGHPR) { pr.Behind = 1 },
+		"changes wanted":  func(pr *fakeGHPR) { pr.Reviews = []string{"ann CHANGES_REQUESTED"} },
+		"made into draft": func(pr *fakeGHPR) { pr.MergeState = "DRAFT" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newMergeHost(t)
+			h.open(h.issue("Stale", 1))
+			h.gh.compared = func(pr *fakeGHPR) { h.gh.compared = nil; change(pr) }
+			h.look()
+			if len(h.gh.merges) != 0 {
+				t.Fatalf("merges %v", h.gh.merges)
+			}
+		})
+	}
+}
+
+func TestCrunchHandsOverAPullRequestMergedElsewhere(t *testing.T) {
+	for name, merged := range map[string]func(*fakeGHPR){
+		"into another branch":    func(pr *fakeGHPR) { pr.Base = "develop" },
+		"without the run's work": func(pr *fakeGHPR) { pr.Head, pr.Behind = strings.Repeat("e", 40), 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newMergeHost(t)
+			uid := h.issue("Elsewhere", 1)
+			pr := h.open(uid)
+			pr.State = "MERGED"
+			merged(pr)
+			h.look()
+			if h.stage(uid) != model.CrunchHanded || h.state(uid).Status != "open" {
+				t.Fatalf("%s %+v", h.stage(uid), h.state(uid))
+			}
+		})
+	}
+}
+
+func TestCrunchWritesNothingToKataForAHeadReplacedSinceTheRead(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Replaced", 1)
+	h.open(uid)
+	read := *h.record().Issue(uid)
+	h.push(uid, 1, strings.Repeat("f", 40))
+	path, err := h.gateway.crunchRunsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.gateway.parkCrunchPR(context.Background(), path, *h.record(), read, "old news", "old news"); err != nil {
+		t.Fatal(err)
+	}
+	if state := h.state(uid); state.Owner == "" || slices.Contains(state.Labels, needsReviewLabel) {
+		t.Fatalf("%+v", state)
+	}
+}
+
+func TestCrunchDoesNotMergeAnIssueThePersonClosedMeanwhile(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Unwanted", 1)
+	h.open(uid)
+	h.gh.compared = func(*fakeGHPR) {
+		h.gh.compared = nil
+		h.kataCall(func(ctx context.Context, c *Client) error {
+			return c.CloseCrunchIssue(ctx, uid, "tester", []model.CloseEvidence{{Kind: model.EvidenceExternal, Value: "not wanted"}})
+		})
+	}
+	h.look()
+	if len(h.gh.merges) != 0 {
+		t.Fatalf("merges %v", h.gh.merges)
+	}
+}
+
+func TestCrunchForgetsAFailureThatPassedWhenRunAgain(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Flaky", 1)
+	pr := h.open(uid)
+	pr.Checks, pr.Review = []string{"FAILURE"}, "REVIEW_REQUIRED"
+	h.look()
+	pr.Checks = []string{"SUCCESS"}
+	h.look()
+	if got := h.record().Issue(uid).PR; len(got.Failing) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCrunchFollowsARenamedDefaultBranch(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Renamed", 1)
+	pr := h.open(uid)
+	origin := gitOutput(t, h.record().Checkout, "remote", "get-url", "origin")
+	gitOutput(t, origin, "branch", "-m", "main", "trunk")
+	pr.Base, h.gh.base = "trunk", "trunk"
+	h.look()
+	if h.stage(uid) != model.CrunchClosed || h.record().BaseBranch != "trunk" {
+		t.Fatalf("%s %s %+v", h.stage(uid), h.record().BaseBranch, h.record().Issue(uid).PR)
+	}
+}
+
+func TestCrunchMergeClaimAndLooksSurviveAClockSetBack(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Clock", 1)
+	h.open(uid)
+	future := h.clock().Add(24 * time.Hour)
+	h.edit(func(r *model.CrunchRun) error {
+		p := r.Issue(uid).PR
+		p.LookedAt, p.MergingAt, p.PushedAt, p.GreenSince = &future, &future, &future, &future
+		return nil
+	})
+	for range 5 {
+		h.look()
+	}
+	if h.stage(uid) != model.CrunchClosed {
+		t.Fatalf("%s %+v", h.stage(uid), h.record().Issue(uid).PR)
+	}
+}
+
+func TestCrunchTriesARefusedMergeAgainBeforeItParks(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Refused", 1)
+	h.open(uid)
+	h.gh.refuse = "Repository rule violations found"
+	h.look()
+	h.look()
+	if h.stage(uid) != model.CrunchMerging {
+		t.Fatalf("given up after %d looks: %s", crunchRefusals-1, h.stage(uid))
+	}
+	h.gh.refuse = "GraphQL: API rate limit exceeded"
+	h.look()
+	h.gh.refuse = ""
+	h.look()
+	if h.stage(uid) != model.CrunchClosed {
+		t.Fatalf("%s %+v", h.stage(uid), h.record().Issue(uid).PR)
+	}
+}
+
+func TestCrunchMergesOneAtATimeWhileClaimed(t *testing.T) {
+	h := newMergeHost(t)
+	first, second := h.issue("First", 1), h.issue("Second", 1)
+	h.open(first)
+	h.open(second)
+	// A merge that is still fetching the base, minutes after it was claimed.
+	now, claimed := h.clock().Add(time.Minute), h.clock().Add(-5*time.Minute)
+	h.edit(func(r *model.CrunchRun) error {
+		r.Issue(first).PR.LookedAt, r.Issue(first).PR.MergingAt = &now, &claimed
+		return nil
+	})
+	h.look()
+	if len(h.gh.merges) != 0 {
+		t.Fatalf("merged %v beside a claimed merge", h.gh.merges)
+	}
+}
+
+func TestCrunchWaitsForABaseWithoutTheMergeCommit(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Lagging", 1)
+	pr := h.open(uid)
+	origin := gitOutput(t, h.record().Checkout, "remote", "get-url", "origin")
+	tree := gitOutput(t, origin, "rev-parse", "main^{tree}")
+	pr.MergeCommit = gitOutput(t, origin, "commit-tree", tree, "-p", "main", "-m", "squashed")
+	h.look()
+	if h.stage(uid) != model.CrunchMerging || h.state(uid).Status != "open" {
+		t.Fatalf("closed before the base had the merge: %s", h.stage(uid))
+	}
+	gitOutput(t, origin, "update-ref", "refs/heads/main", pr.MergeCommit)
+	h.look()
+	if h.stage(uid) != model.CrunchClosed {
+		t.Fatalf("%s", h.stage(uid))
+	}
+}
+
+func TestCrunchWatchingAloneDoesNotPauseWhenGitHubIsDown(t *testing.T) {
+	h := newMergeHost(t)
+	uid := h.issue("Watched", 1)
+	h.open(uid).Files = []string{"CODEOWNERS"}
+	h.look()
+	h.gh.down = true
+	for range 15 {
+		h.look()
+	}
+	if run := *h.record(); run.State != model.CrunchRunning || h.stage(uid) != model.CrunchParked {
+		t.Fatalf("%s %s", run.State, h.stage(uid))
 	}
 }
