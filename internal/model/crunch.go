@@ -21,7 +21,7 @@ const (
 	// CrunchPaused starts nothing and never ends by itself; CrunchRun.Pause says why.
 	CrunchPaused CrunchState = "paused"
 	// CrunchStopping starts nothing and ends once no Issue of the run is being worked and no close waits to be accepted, or its
-	// lead is gone or silent.
+	// lead is gone, or silent with nothing being worked.
 	CrunchStopping CrunchState = "stopping"
 )
 
@@ -29,15 +29,17 @@ const (
 type CrunchPause string
 
 const (
-	CrunchPauseAsked       CrunchPause = "asked"
-	CrunchPauseLeadGone    CrunchPause = "lead_gone"
-	CrunchPauseLeadSilent  CrunchPause = "lead_silent"
-	CrunchPauseQuota       CrunchPause = "agent_quota"
-	CrunchPauseLogin       CrunchPause = "agent_login"
-	CrunchPauseModel       CrunchPause = "agent_model"
-	CrunchPauseKata        CrunchPause = "kata_outage"
-	CrunchPauseCheckout    CrunchPause = "checkout"
-	CrunchPauseSameFailure CrunchPause = "same_failure"
+	CrunchPauseAsked    CrunchPause = "asked"
+	CrunchPauseLeadGone CrunchPause = "lead_gone"
+	// CrunchPauseLeadSilent is the one pause that lifts by itself, with the lead's next command.
+	CrunchPauseLeadSilent    CrunchPause = "lead_silent"
+	CrunchPauseLeadUnreached CrunchPause = "lead_unreached"
+	CrunchPauseQuota         CrunchPause = "agent_quota"
+	CrunchPauseLogin         CrunchPause = "agent_login"
+	CrunchPauseModel         CrunchPause = "agent_model"
+	CrunchPauseKata          CrunchPause = "kata_outage"
+	CrunchPauseCheckout      CrunchPause = "checkout"
+	CrunchPauseSameFailure   CrunchPause = "same_failure"
 )
 
 // CrunchDefaultFloor is the lowest priority a run takes without `--priority` or `--all`.
@@ -144,6 +146,8 @@ type CrunchIssue struct {
 	LeadBlock string `json:"lead_block,omitempty"`
 	// Owed is what the lead still has to do about how the Issue ended.
 	Owed CrunchOwed `json:"owed,omitempty"`
+	// ClosedAt is when the close recorded on the Issue was made, which tells it from a later one. Nil when the run did not read it.
+	ClosedAt *time.Time `json:"closed_at,omitempty"`
 	// ClosedPrepared says that the Issue was closed while it was prepared: open again, it is worked like any other.
 	ClosedPrepared bool       `json:"closed_prepared,omitempty"`
 	Commit         string     `json:"commit,omitempty"`
@@ -254,6 +258,11 @@ type CrunchRun struct {
 	Offered []CrunchOffer `json:"offered,omitempty"`
 	// ToldAt is when the first message since the lead's last command reached it; a lead that leaves it unanswered is silent.
 	ToldAt *time.Time `json:"told_at,omitempty"`
+	// UnsentSince is when messages to the lead began to fail, and UnsentWhy the last reason.
+	UnsentSince *time.Time `json:"unsent_since,omitempty"`
+	UnsentWhy   string     `json:"unsent_why,omitempty"`
+	// Unheard says, on a stopping run, why its lead counts as silent; "" while it does not.
+	Unheard string `json:"unheard,omitempty"`
 	// LeadSessions are the omp sessions `crunch-lead` was run in: kata-plugin names the one that delegated a claim.
 	LeadSessions []string `json:"lead_sessions,omitempty"`
 

@@ -349,7 +349,7 @@ func (r *CrunchRun) Begin(uid string, start CrunchBegin, now time.Time) error {
 }
 
 func (t *CrunchIssue) end(stage CrunchStage, now time.Time) {
-	t.Stage, t.Owed, t.ClosedPrepared = stage, "", false
+	t.Stage, t.Owed, t.ClosedPrepared, t.ClosedAt = stage, "", false, nil
 	t.EndedAt = &now
 	t.StartSign = nil
 	t.forgetRefusal()
@@ -420,6 +420,25 @@ func (r *CrunchRun) Close(uid, commit string, owed CrunchOwed, now time.Time) er
 	return nil
 }
 
+// SawClose records when the close on a closed entry was made.
+func (r *CrunchRun) SawClose(uid string, closed time.Time) {
+	if t := r.Issue(uid); t != nil && t.Stage == CrunchClosed && !closed.IsZero() {
+		t.ClosedAt = &closed
+	}
+}
+
+// CloseAgain records another close, made at closed, of an Issue the run has as closed.
+func (r *CrunchRun) CloseAgain(uid, commit string, owed CrunchOwed, closed time.Time) error {
+	t, err := r.entry(uid, "closed again", CrunchClosed)
+	if err != nil {
+		return err
+	}
+	t.Owed = owed
+	t.Commit = cmp.Or(commit, t.Commit)
+	r.SawClose(uid, closed)
+	return nil
+}
+
 // HandOver gives an Issue the run holds to the person; finished tells work that only waits for a merge.
 func (r *CrunchRun) HandOver(uid, reason, commit string, finished bool, now time.Time) error {
 	t, err := r.entry(uid, "handed over", CrunchClaiming, CrunchWorking, CrunchAside)
@@ -451,7 +470,7 @@ func (r *CrunchRun) CloseMerged(uid string, now time.Time) error {
 
 // Pass records that another session has the Issue.
 func (r *CrunchRun) Pass(uid string, now time.Time) error {
-	t, err := r.entry(uid, "passed on", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside)
+	t, err := r.entry(uid, "passed on", CrunchPrepared, CrunchClaiming, CrunchWorking, CrunchAside, CrunchClosed)
 	if err != nil {
 		return err
 	}
@@ -537,7 +556,8 @@ func (r *CrunchRun) Resume() error {
 	case CrunchStopping:
 		return refused("The run is stopping and cannot be resumed.")
 	}
-	r.State, r.Pause, r.PauseNote, r.ToldAt = CrunchRunning, "", "", nil
+	r.State, r.Pause, r.PauseNote = CrunchRunning, "", ""
+	r.forgetUnheard()
 	r.resetFailures()
 	return nil
 }
@@ -548,6 +568,21 @@ func (r *CrunchRun) Stop() error {
 		return refused("The run is stopping already.")
 	}
 	// A silent lead is judged by a message it got after the stop.
-	r.State, r.Pause, r.PauseNote, r.Stopped, r.ToldAt = CrunchStopping, "", "", true, nil
+	r.State, r.Pause, r.PauseNote, r.Stopped = CrunchStopping, "", "", true
+	r.forgetUnheard()
 	return nil
+}
+
+// forgetUnheard drops what counted toward the lead being silent or out of reach.
+func (r *CrunchRun) forgetUnheard() {
+	r.ToldAt, r.UnsentSince, r.UnsentWhy, r.Unheard = nil, nil, "", ""
+}
+
+// Heard records a command of the lead. A pause for its silence lifts with it, as nothing else was wrong.
+func (r *CrunchRun) Heard(now time.Time) {
+	r.LeadSeen = &now
+	r.forgetUnheard()
+	if r.State == CrunchPaused && r.Pause == CrunchPauseLeadSilent {
+		r.State, r.Pause, r.PauseNote = CrunchRunning, "", ""
+	}
 }

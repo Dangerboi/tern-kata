@@ -35,11 +35,12 @@ type crunchVerdict struct {
 	Missing string
 }
 
-// crunchOwes is what the lead has to do about a close made under the teammate closedBy of an entry that is not ended yet. The
-// person's close is only read, and the lead's own of an Issue it was preparing is known to it; any other it accepts.
-func crunchOwes(run model.CrunchRun, t model.CrunchIssue, closedBy string) model.CrunchOwed {
+// crunchOwes is what the lead has to do about the close state reads. The person's close and another session's are only read,
+// and the lead's own of an Issue it was preparing is known to it; any other it accepts.
+func crunchOwes(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) model.CrunchOwed {
+	closedBy := state.ClosedBy
 	switch {
-	case closedBy == "":
+	case closedBy == "" || crunchOthersClose(run, t, state):
 		return model.CrunchOwesReading
 	case t.Stage == model.CrunchPrepared && (closedBy == run.LeadTeammate || slices.Contains(run.PastTeammates, closedBy)):
 		return ""
@@ -50,10 +51,9 @@ func crunchOwes(run model.CrunchRun, t model.CrunchIssue, closedBy string) model
 // judgeCrunchClose judges the close state reads on an Issue the run holds or prepared. A close without a teammate name is the
 // person's, any other an agent's: it needs a commit on the Issue's branch past its start and a test, from the close or from
 // tests, and under verify.required a confirmed claim that names that commit. Not judged so are the person's close, the lead's own
-// of an Issue it was preparing, and that of another session that took the Issue, whose work is not the run's to question. It writes
-// nothing.
+// of an Issue it was preparing, and that of another session (see crunchOthersClose). It writes nothing.
 func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, issue model.CrunchIssue, state CrunchIssueState, tests []string) (crunchVerdict, error) {
-	v := crunchVerdict{ByPerson: state.ClosedBy == "", ClosedAt: state.ClosedAt, Owed: crunchOwes(run, issue, state.ClosedBy)}
+	v := crunchVerdict{ByPerson: state.ClosedBy == "", ClosedAt: state.ClosedAt, Owed: crunchOwes(run, issue, state)}
 	dir := crunchDir(run, issue)
 	start := cmp.Or(issue.StartCommit, issue.Base)
 	head := ""
@@ -72,7 +72,7 @@ func (g *Gateway) judgeCrunchClose(ctx context.Context, run model.CrunchRun, iss
 			v.Commit = head
 		}
 	}
-	if v.ByPerson || v.Owed == "" || crunchForeign(run, issue, state) {
+	if v.Owed != model.CrunchOwesAccept {
 		v.Accepted = true
 		return v, nil
 	}
@@ -167,11 +167,36 @@ func crunchNewer(ctx context.Context, dir, commit, start string) bool {
 	return since != 0 && at(commit) >= since
 }
 
+// crunchOthersClose says whether the close is another session's, whose work is not the run's to question: of an Issue another
+// session claims, or of one the run does not hold made under a teammate the run does not know.
+func crunchOthersClose(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
+	return crunchForeign(run, t, state) || !t.Stage.Held() && !crunchKnownCloser(run, t, state)
+}
+
+// crunchKnownCloser says whether the teammate that closed the Issue is one of the run's.
+func crunchKnownCloser(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
+	return run.OwnTeammate(t, state.ClosedBy) || state.ClosedBy == state.Teammate && crunchDelegated(run, state)
+}
+
+// crunchDelegated says whether the claim is one kata-plugin made for a subagent of a lead of the run: its marks name that lead's
+// session and the subagent, and the teammate is the name the plugin gives that subagent, which is the subagent's own, lower-cased,
+// with a suffix. A session mark alone may be left over from before another session took the Issue over.
+func crunchDelegated(run model.CrunchRun, state CrunchIssueState) bool {
+	i := strings.LastIndex(state.Teammate, "-")
+	return i > 0 && run.OwnSession(state.Session) && strings.HasPrefix(strings.ToLower(state.Subagent), strings.ToLower(state.Teammate[:i]))
+}
+
+// crunchTheirs says whether the claim on an Issue the run closed and that is open again is not the run's to take back: another
+// session's, or the person's, which has no teammate.
+func crunchTheirs(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
+	return crunchForeign(run, t, state) || state.Owner != "" && state.Teammate == ""
+}
+
 // crunchForeign says whether the Issue is claimed by a session that is not the run's: another actor, or the run's actor under a
-// teammate that is neither a lead of the run nor the Issue's subagent, on a claim no lead of the run delegated. Such a claim is
+// teammate that is neither a lead of the run nor the Issue's subagent, on a claim no lead of the run delegated to it. Such a claim is
 // left alone. It answers this for every reader of a claim or a close.
 func crunchForeign(run model.CrunchRun, t model.CrunchIssue, state CrunchIssueState) bool {
-	return state.Owner != "" && (state.Owner != run.Claimant() || !run.OwnTeammate(t, state.Teammate) && !run.OwnSession(state.Session))
+	return state.Owner != "" && (state.Owner != run.Claimant() || !run.OwnTeammate(t, state.Teammate) && !crunchDelegated(run, state))
 }
 
 // crunchDir is where the Issue's branch can be read: its worktree while it is there, else the checkout it was made from.
@@ -233,9 +258,9 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 				return err
 			}
 		}
-		// Nobody holds a prepared Issue.
-		if issue.Stage == model.CrunchPrepared {
-			return nil
+		// Nobody holds a prepared Issue: the claim its closer may have left goes, or the plan would leave it out as owned.
+		if issue.Stage == model.CrunchPrepared || issue.ClosedPrepared {
+			return c.ReleaseCrunchIssue(ctx, issue.UID, run.Claimant())
 		}
 		// The close may have dropped the claim.
 		claimed, owner, err := c.ClaimCrunchIssue(ctx, issue.UID, run.Claimant())
@@ -261,14 +286,28 @@ func (g *Gateway) applyCrunchClose(ctx context.Context, run model.CrunchRun, iss
 		return run, true, nil
 	}
 	updated, err = UpdateCrunchRun(path, run.IssueUID, func(r *model.CrunchRun) error {
-		switch t := r.Issue(issue.UID); {
-		case t == nil || t.Stage != model.CrunchPrepared && !t.Stage.Held():
+		t := r.Issue(issue.UID)
+		// A closed entry is judged again for another close, and refused when its lead does not accept the work.
+		closedAgain := t != nil && t.Stage == model.CrunchClosed && (!v.Accepted || t.ClosedAt == nil || !t.ClosedAt.Equal(v.ClosedAt))
+		switch {
+		case t == nil || t.Stage != model.CrunchPrepared && !t.Stage.Held() && !closedAgain:
 			// Another caller applied it already.
 			return nil
+		case v.Accepted && closedAgain:
+			return r.CloseAgain(issue.UID, v.Commit, v.Owed, v.ClosedAt)
 		case v.Accepted:
-			return r.Close(issue.UID, v.Commit, v.Owed, now)
+			if err := r.Close(issue.UID, v.Commit, v.Owed, now); err != nil {
+				return err
+			}
+			r.SawClose(issue.UID, v.ClosedAt)
+			return nil
 		case taken:
 			return r.Pass(issue.UID, now)
+		case t.Stage == model.CrunchClosed && t.ClosedPrepared:
+			if err := r.Unclose(issue.UID); err != nil || r.Issue(issue.UID) == nil {
+				return err
+			}
+			return r.RefusePrepared(issue.UID, v.Missing, v.ClosedAt)
 		case t.Stage == model.CrunchPrepared:
 			return r.RefusePrepared(issue.UID, v.Missing, v.ClosedAt)
 		default:

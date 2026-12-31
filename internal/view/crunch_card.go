@@ -134,6 +134,9 @@ func crunchRunCard(m model.Model, run model.CrunchRun) tern.Element {
 		tone = ui.ToneWarning
 	}
 	children := []tern.Element{toneText("state", tone, model.CrunchStateText(run))}
+	for i, line := range model.CrunchNeeds(run) {
+		children = append(children, toneText("needs"+strconv.Itoa(i), ui.ToneWarning, line))
+	}
 	for i, line := range model.CrunchFlagLines(run.Flags) {
 		children = append(children, toneText("flags"+strconv.Itoa(i), ui.ToneMuted, line))
 	}

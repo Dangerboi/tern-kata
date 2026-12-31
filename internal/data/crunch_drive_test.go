@@ -225,7 +225,7 @@ func TestACrunchRunWithNothingLeftIsEndedByItsLeadAndNotByTheDrive(t *testing.T)
 		t.Fatalf("next: %s", text)
 	}
 	// A second caller of the same end finds nothing to write.
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, crunchEnd{}); err != nil || ended {
 		t.Fatalf("second end: ended %v, %v", ended, err)
 	}
 	if got := h.comments(record.IssueUID); len(got) != 1 || !strings.HasPrefix(got[0], "Crunch run ended.") {
@@ -648,13 +648,13 @@ func TestACrunchEndIsNotTakenFromAPausedRunOrOneWithWorkLeft(t *testing.T) {
 	record := h.begin().Run
 	// A pause recorded after a drive or `next` saw the plan done.
 	h.edit(func(r *model.CrunchRun) error { r.PauseFor(model.CrunchPauseAsked, ""); return nil })
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended || h.record().State != model.CrunchPaused {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, crunchEnd{}); err != nil || ended || h.record().State != model.CrunchPaused {
 		t.Fatalf("a paused run: ended %v, %v", ended, err)
 	}
 	h.edit(func(r *model.CrunchRun) error { return r.Resume() })
 	// An Issue created since that plan.
 	h.issue("New", 1)
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended || h.record().State != model.CrunchRunning {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, crunchEnd{}); err != nil || ended || h.record().State != model.CrunchRunning {
 		t.Fatalf("a run with work left: ended %v, %v", ended, err)
 	}
 }
@@ -861,7 +861,7 @@ func TestEndingACrunchRunIsClaimedByOneCaller(t *testing.T) {
 	record := h.begin().Run
 	now := h.clock()
 	h.edit(func(r *model.CrunchRun) error { r.EndingAt = &now; return nil })
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || ended || h.ended() {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, crunchEnd{}); err != nil || ended || h.ended() {
 		t.Fatalf("an end under way was taken: ended %v, %v", ended, err)
 	}
 	// The caller that claimed it wrote the summary and closed the Issue, then died.
@@ -869,7 +869,7 @@ func TestEndingACrunchRunIsClaimedByOneCaller(t *testing.T) {
 		return c.CloseCrunchIssue(ctx, record.IssueUID, "dana", []model.CloseEvidence{{Kind: model.EvidenceExternal, Value: "Closed by the caller that died."}})
 	})
 	h.later(model.TeamPendingMaxAge + time.Second)
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err != nil || !ended || !h.ended() {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, crunchEnd{}); err != nil || !ended || !h.ended() {
 		t.Fatalf("ended %v, %v", ended, err)
 	}
 	if got := h.comments(record.IssueUID); len(got) != 0 {

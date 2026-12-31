@@ -60,7 +60,7 @@ func TestACrunchCloseByADelegateUnderAnyNameIsJudged(t *testing.T) {
 	f := newLeadFixture(t, model.CrunchFlags{})
 	uid, _, entry := f.started("One", model.CrunchAgentCloses)
 	f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadState, Session: "lead-session"})
-	f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{teammateKey: "worker-1a2b3c", sessionKey: "lead-session"}))
+	f.must(f.client.patchCrunch(f.ctx, uid, "tester", map[string]any{teammateKey: "worker-1a2b3c", sessionKey: "lead-session", subagentKey: "Worker"}))
 	f.must(f.client.CloseCrunchIssue(kataclient.WithTeammate(f.ctx, "worker-1a2b3c"), uid, "tester",
 		[]model.CloseEvidence{{Kind: model.EvidenceCommit, Value: f.work(entry, "one.txt")}}))
 	text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
@@ -222,7 +222,7 @@ func TestAFailedCrunchEndLeavesTheRunRunning(t *testing.T) {
 	record := h.begin().Run
 	// Kata takes no write without an actor, so the summary cannot be written.
 	h.edit(func(r *model.CrunchRun) error { r.Actor = ""; return nil })
-	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, false); err == nil || ended {
+	if _, ended, err := h.gateway.endCrunch(context.Background(), record.IssueUID, crunchEnd{}); err == nil || ended {
 		t.Fatalf("ended %v, %v", ended, err)
 	}
 	if got := h.record(); got.State != model.CrunchRunning || got.EndingAt != nil {

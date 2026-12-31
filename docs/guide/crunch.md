@@ -115,12 +115,12 @@ While the Project has a run, `Shift+Z` shows its state, its options and its Issu
 | `P` | `tern-kata crunch pause` | Start nothing more. Subagents at work finish, and the run stays. |
 | `P` | `tern-kata crunch` | Resume a paused run, with the options it was started with. |
 | `S`, `T`, `G` | `tern-kata crunch --split`, `--tab`, `--background` | Resume a run whose lead is gone, with a new lead in that place. |
-| `X` | `tern-kata crunch stop` | Start nothing more, and end the run once the Issues being worked are finished. |
+| `X` | `tern-kata crunch stop` | Start nothing more, and end the run once the Issues being worked are finished and the lead has accepted every closed one. |
 | `Enter` | | Go to the lead's terminal |
 | | `tern-kata crunch status [--json]` | Show where the run stands, with the reason for every Issue that waits or is left out. |
 
 - To change the options, stop the run and start another one.
-- Stopping ends the run at once when no Issue is being worked and the lead has accepted every closed one. A lead that does not answer for 30 minutes does not hold a stopped run: it ends, handing you the Issues with work in them, and the summary lists the closes nobody accepted.
+- Stopping ends the run at once when no Issue is being worked and the lead has accepted every closed one. A lead that does not answer keeps the Issues it works, as its subagents may still be at work: `crunch status` says so, and closing the lead's terminal ends the run. With nothing being worked, a silent lead does not hold it: the run ends and the summary lists the closes nobody accepted.
 - Stopping a run whose lead is gone hands you the Issues that have work in them, with their branches, and releases the others.
 - Closing the run's own Issue in kata stops the run in the same way, also a paused one.
 - The run goes on with no kata Pane open: the plugin looks after it about every 10 seconds. When the lead goes quiet while there is something for it to do, the run sends it a message.
@@ -132,7 +132,8 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 
 | Reason | What to do |
 |---|---|
-| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | Look at the lead's terminal and get it going again, then resume. Nothing was ended or released. |
+| The lead does not answer: it ran no command for 30 minutes after a message from the run reached it | Nothing was ended or released. The lead's next command resumes the run by itself; if none comes, look at its terminal and get it going again. |
+| The lead cannot be reached: no message could be delivered to it for 30 minutes | The pause names the reason. Fix it, then resume. |
 | The lead is gone: its terminal was closed or its program exited | Resume. A new lead continues the Issues being worked in their worktrees. Those with no commit and no change yet go back to prepared and are started again. |
 | The model provider's usage limit is reached | Wait until the limit resets, or change the model. |
 | The provider refused the login | Sign in to the provider in omp. |
@@ -141,7 +142,7 @@ The card and `tern-kata crunch status` name the reason. A pause does not use up 
 | kata could not be reached | Check the daemon with `kata daemon status`. |
 | Three Issues in a row failed for the same reason | Read the reason, which often lies outside the Issues, such as a broken build. The three are tried again after you resume. |
 
-A paused run never ends or resumes by itself.
+A paused run never ends by itself. Only the pause for a silent lead lifts by itself, with the lead's next command.
 
 ## How an Issue ends
 
@@ -155,11 +156,11 @@ A paused run never ends or resumes by itself.
 
 Handed-over Issues show on the [Attention Page](pages-and-board.md).
 
-The run checks every Issue it holds or has prepared that is closed as done. A close you make yourself is accepted and never reopened. One by an agent needs a commit on the Issue's branch past where the work started and a test, and under the rules of `--verify` also a confirmed claim that names the commit. Without them the run reopens the Issue and gives it back to its subagent. kata tells the two apart by the teammate name: a close without one is yours. An agent's claim is the run's when it is under a name the run knows or kata-plugin records that the lead's session delegated it; otherwise another session has the Issue, and the run passes on it. A close the lead makes while it is preparing needs no commit. When the lead fails or hands over an Issue an agent closed, the run reopens it first. A prepared Issue that is closed and then reopened is worked again. While a closed Issue's commits are not merged, what depends on it waits.
+The run checks every Issue it holds or has prepared that is closed as done. A close you make yourself is accepted and never reopened. One by an agent needs a commit on the Issue's branch past where the work started and a test, and under the rules of `--verify` also a confirmed claim that names the commit. Without them the run reopens the Issue and gives it back to its subagent. kata tells the two apart by the teammate name: a close without one is yours. An agent's claim is the run's when it is under a name the run knows, or kata-plugin records that a lead of the run delegated it to that subagent; otherwise another session has the Issue, and the run passes on it. A close the lead makes while it is preparing needs no commit. A close is accepted once: when the Issue is reopened and closed again, the new close is checked like the first. Another session's close, of an Issue it claimed or of one the run does not hold, is neither checked nor reopened, and the lead has nothing to accept. When the lead fails or hands over a closed Issue it has not accepted yet, the run reopens it first. A prepared Issue that is closed and then reopened is worked again. While a closed Issue's commits are not merged, what depends on it waits.
 
 ## When the run ends
 
-A closed Issue waits for the lead to accept it: the lead reads the report and runs `finish`, or reopens the Issue and starts it again. An Issue you closed, or one the lead closed while preparing it, needs no accepting. A running run ends when the lead runs `next` with everything done and accepted; the run sends it a message when that is so. A run whose lead does not answer is [paused](#when-a-run-pauses-by-itself), never ended. A stopped run ends once nothing is being worked and every close is accepted, or when its lead is gone or does not answer; the summary then lists the closes nobody accepted.
+A closed Issue waits for the lead to accept it: the lead reads the report and runs `finish`, or reopens the Issue and starts it again. An Issue you closed, or one the lead closed while preparing it, needs no accepting. A running run ends when the lead runs `next` with everything done and accepted; the run sends it a message when that is so. A run whose lead does not answer is [paused](#when-a-run-pauses-by-itself), never ended. A stopped run ends once nothing is being worked and every close is accepted, or when its lead is gone, or does not answer while nothing is being worked; the summary then lists the closes nobody accepted. A stopped run also waits until the lead has been told to stop the subagent of an Issue that was closed or taken over under it. While closes wait to be accepted, the card, `crunch status` and the run's Issue name them.
 
 The run writes a summary as a comment on its own Issue, titled "Crunch run", and closes that Issue. The summary lists what was closed, handed over, needs you, is blocked and by what, was skipped and was left out, and the questions that got no answer. After a stop it also lists what was not started. Every Issue the run took is linked to it as related.
 

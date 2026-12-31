@@ -89,7 +89,7 @@ func (g *Gateway) newCrunchCall(ctx context.Context, cmd model.CrunchLeadCall) (
 	c := &crunchCall{g: g, ctx: ctx, cmd: cmd, file: CrunchFile(state)}
 	now := g.now()
 	if err := c.update(func(r *model.CrunchRun) error {
-		r.LeadSeen = &now
+		r.Heard(now)
 		if cmd.Session != "" && !r.OwnSession(cmd.Session) {
 			r.LeadSessions = append(r.LeadSessions, cmd.Session)
 		}
@@ -373,6 +373,9 @@ func (c *crunchCall) endedElsewhere() (lines, uids []string) {
 			continue
 		case t.Owed == model.CrunchOwesAccept && t.ClosedPrepared:
 			line = fmt.Sprintf("%s was closed before the run started it. Read why on the Issue, then run `%s finish %s`; if it has to be worked after all, `kata reopen %s --comment \"<the gap>\"`, and the run takes it up again.", t.Ref, crunchLeadCmd, t.Ref, t.Ref)
+		case t.Owed == model.CrunchOwesAccept && c.run.State == model.CrunchPaused:
+			// A paused run starts nothing, so a close cannot be sent back before the person resumes it.
+			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, leave it for now and tell the person: it can be sent back once they resume the run with `tern-kata crunch`.", t.Ref, crunchLeadCmd, t.Ref)
 		case t.Owed == model.CrunchOwesAccept:
 			line = fmt.Sprintf("%s is closed. Read the report against the design's Acceptance, then run `%s finish %s`; when it falls short, `kata reopen %s --comment \"<the gap>\"` and `%s start %s --again`.", t.Ref, crunchLeadCmd, t.Ref, t.Ref, crunchLeadCmd, t.Ref)
 		case t.Stage == model.CrunchPassed:
@@ -380,7 +383,7 @@ func (c *crunchCall) endedElsewhere() (lines, uids []string) {
 		case t.StartedAt == nil:
 			line = fmt.Sprintf("%s was closed before the run started it; there is nothing to do on it.", t.Ref)
 		default:
-			line = fmt.Sprintf("%s was closed by the person. Stop its subagent if one is running; leave its worktree as it is.", t.Ref)
+			line = fmt.Sprintf("%s was closed by the person or by another session, so it is not yours to accept. Stop its subagent if one is running; leave its worktree as it is.", t.Ref)
 		}
 		lines = append(lines, line)
 		if t.Owed == model.CrunchOwesReading {
@@ -532,7 +535,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 
 	// A close that waits to be accepted keeps the run going.
 	if len(plan.Unaccepted) == 0 && (running && plan.NoWork() || c.run.State == model.CrunchStopping && len(plan.Working) == 0) {
-		summary, ended, err := c.g.endCrunch(c.ctx, c.cmd.RunUID, false)
+		summary, ended, err := c.g.endCrunch(c.ctx, c.cmd.RunUID, crunchEnd{})
 		if err != nil {
 			return "", none, err
 		}
@@ -660,7 +663,7 @@ func (c *crunchCall) next() (string, model.CrunchPlan, error) {
 	}
 	if step == 0 {
 		if len(plan.Unaccepted) > 0 {
-			b.WriteString("Read each report named above and run `finish` or send it back, then run `" + crunchLeadCmd + " next` again.\n")
+			b.WriteString("Read each report named above and run `finish`, then run `" + crunchLeadCmd + " next` again.\n")
 		} else if running {
 			b.WriteString("Nothing can be done now.\n")
 		} else {
@@ -1063,6 +1066,9 @@ func (c *crunchCall) start() (string, error) {
 		return "", fmt.Errorf("a start of %s is under way; `%s next` says where it stands", t.Ref, crunchLeadCmd)
 	}
 	if t.Stage == model.CrunchClosed && t.StartedAt != nil && c.cmd.Again {
+		if c.run.State == model.CrunchPaused {
+			return "", fmt.Errorf("the run is %s, so it starts nothing", c.run.State)
+		}
 		if t, err = c.takeBackReopened(t); err != nil {
 			return "", err
 		}
@@ -1111,6 +1117,9 @@ func (c *crunchCall) takeBackReopened(t model.CrunchIssue) (model.CrunchIssue, e
 	}
 	if state.Status != "open" {
 		return t, nil
+	}
+	if crunchTheirs(c.run, t, state) {
+		return t, fmt.Errorf("%s was reopened and claimed by the person or another session (owner %s), so it is not the run's to take back: `%s finish %s` lets it be", t.Ref, oneLine(state.Owner), crunchLeadCmd, t.Ref)
 	}
 	if err := c.update(func(r *model.CrunchRun) error {
 		if err := r.Reopen(t.UID, "the lead reopened it", c.g.now()); err != nil {
@@ -1513,7 +1522,7 @@ func (c *crunchCall) finish() (string, error) {
 		return "", err
 	}
 	switch {
-	case t.Stage == model.CrunchClosed && t.Owed != "":
+	case t.Stage == model.CrunchClosed:
 		return c.accept(t)
 	case t.Stage.Ended():
 		return "", fmt.Errorf("%s is %s already; there is nothing to finish", t.Ref, t.Stage)
@@ -1623,8 +1632,22 @@ func (c *crunchCall) accept(t model.CrunchIssue) (string, error) {
 	if state.Status == "open" && t.ClosedPrepared {
 		return "", fmt.Errorf("%s is open again: `%s next` takes it up", t.Ref, crunchLeadCmd)
 	}
-	if state.Status == "open" && !crunchForeign(c.run, t, state) && (state.Owner == "" || state.Teammate != "") {
+	if state.Status == "open" && !crunchTheirs(c.run, t, state) {
+		if c.run.State == model.CrunchPaused {
+			return "", fmt.Errorf("%s is open again, and the run is paused: after the person resumes it, `%s start %s --again` takes it up", t.Ref, crunchLeadCmd, t.Ref)
+		}
 		return "", fmt.Errorf("%s is open again: `%s start %s --again` takes it up", t.Ref, crunchLeadCmd, t.Ref)
+	}
+	// A close is accepted once: another close of the Issue is judged like the first.
+	if crunchClosedDone(state) && t.ClosedAt != nil && !state.ClosedAt.Equal(*t.ClosedAt) {
+		text, err := c.finishClosed(t, state)
+		if err != nil {
+			return "", err
+		}
+		return text + c.checkoutNote(), nil
+	}
+	if t.Owed == "" && state.Status != "open" {
+		return "", fmt.Errorf("%s is closed already; there is nothing to finish", t.Ref)
 	}
 	if err := c.update(func(r *model.CrunchRun) error { crunchAccept(r, t.UID); return nil }); err != nil {
 		return "", err
@@ -1643,7 +1666,13 @@ func (c *crunchCall) finishClosed(t model.CrunchIssue, state CrunchIssueState) (
 		if err := c.kata(func(ctx context.Context, k *Client) error { return restoreCrunchVerify(ctx, k, c.run.Actor, t) }); err != nil {
 			return "", err
 		}
-		if err := c.update(func(r *model.CrunchRun) error { return r.Close(t.UID, "", "", c.g.now()) }); err != nil {
+		if err := c.update(func(r *model.CrunchRun) error {
+			if err := r.Close(t.UID, "", "", c.g.now()); err != nil {
+				return err
+			}
+			r.SawClose(t.UID, state.ClosedAt)
+			return nil
+		}); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("%s was closed in Kata as %s, so the run is through with it.\n", t.Ref, oneLine(state.ClosedReason)), nil
@@ -1680,6 +1709,8 @@ func (c *crunchCall) finishClosed(t model.CrunchIssue, state CrunchIssueState) (
 	switch {
 	case v.ByPerson:
 		return fmt.Sprintf("%s was closed by the person, so the run is through with it.\n", t.Ref), nil
+	case v.Owed == model.CrunchOwesReading:
+		return fmt.Sprintf("%s was closed by another session, so the run is through with it.\n", t.Ref), nil
 	case v.Commit == "":
 		return fmt.Sprintf("%s is closed.\n", t.Ref), nil
 	}
@@ -1752,9 +1783,15 @@ func (c *crunchCall) closeFinished(t model.CrunchIssue, sha string, verify bool)
 	if err := c.markClosed(t, sha); err != nil {
 		return "", err
 	}
+	var closed time.Time
 	if err := c.kata(func(ctx context.Context, k *Client) error {
 		err := k.CloseCrunchIssue(ctx, t.UID, c.run.Actor, evidence)
 		if err == nil {
+			shown, err := k.crunchShow(ctx, t.UID)
+			if err != nil {
+				return err
+			}
+			closed = derefTime(shown.Issue.ClosedAt)
 			return restoreCrunchVerify(ctx, k, c.run.Actor, t)
 		}
 		// A mark left on an Issue someone closes later would hold its dependents back for this commit.
@@ -1763,7 +1800,11 @@ func (c *crunchCall) closeFinished(t model.CrunchIssue, sha string, verify bool)
 		return "", fmt.Errorf("close %s: %w", t.Ref, err)
 	}
 	if err := c.update(func(r *model.CrunchRun) error {
-		return r.Close(t.UID, sha, "", c.g.now())
+		if err := r.Close(t.UID, sha, "", c.g.now()); err != nil {
+			return err
+		}
+		r.SawClose(t.UID, closed)
+		return nil
 	}); err != nil {
 		return "", err
 	}
@@ -1798,10 +1839,10 @@ func (c *crunchCall) checkoutNote() string {
 	return fmt.Sprintf("Changed in the checkout %s since the run started: %s. Leave these files as they are and tell the person.\n", c.run.Checkout, strings.Join(changed, ", "))
 }
 
-// held is the entry of an Issue whose claim the run holds.
+// held is the entry of an Issue whose claim the run holds, or of one it worked that was closed and waits to be accepted.
 func (c *crunchCall) held() (model.CrunchIssue, error) {
 	t, err := c.entry()
-	if err == nil && !t.Stage.Held() {
+	if err == nil && !t.Stage.Held() && !(t.Stage == model.CrunchClosed && t.Owed == model.CrunchOwesAccept && t.StartedAt != nil && !t.ClosedPrepared) {
 		err = fmt.Errorf("%s is %s: the run holds no claim on it", t.Ref, t.Stage)
 	}
 	return t, err
@@ -1821,9 +1862,15 @@ func (c *crunchCall) openToGiveUp(t model.CrunchIssue) (done string, err error) 
 		if crunchForeign(c.run, t, state) {
 			return c.passOn(t, state)
 		}
-		return "", nil
+		if t.Stage == model.CrunchClosed {
+			_, err = c.takeBackReopened(t)
+		}
+		return "", err
 	}
 	if state.ClosedReason != string(model.ReasonDone) {
+		if t.Stage == model.CrunchClosed {
+			return "", fmt.Errorf("%s was closed as %s: `%s finish %s` accepts that", t.Ref, oneLine(state.ClosedReason), crunchLeadCmd, t.Ref)
+		}
 		return c.finishClosed(t, state)
 	}
 	v, err := c.g.judgeCrunchClose(c.ctx, c.run, t, state, nil)
@@ -1831,7 +1878,7 @@ func (c *crunchCall) openToGiveUp(t model.CrunchIssue) (done string, err error) 
 		return "", err
 	}
 	// The person's close stands, and another session's is its own.
-	if v.ByPerson || crunchForeign(c.run, t, state) {
+	if v.Owed == model.CrunchOwesReading {
 		return c.finishClosed(t, state)
 	}
 	v.Accepted, v.Missing = false, "the lead did not accept it"

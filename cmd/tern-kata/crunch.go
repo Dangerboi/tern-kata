@@ -265,7 +265,7 @@ func setCrunchState(stop bool, run model.CrunchRun, workspace string, send func(
 			line += "\n" + strings.TrimRight(set.Summary, "\n")
 		}
 	default:
-		line = fmt.Sprintf("Crunch on %s is stopping: it starts nothing more and ends once the Issues being worked are finished and its lead has accepted every closed one.", run.IssueRef)
+		line = fmt.Sprintf("Crunch on %s is stopping: it starts nothing more and ends once the Issues being worked are finished and its lead has accepted every closed one. Closing the lead's terminal ends it without them.", run.IssueRef)
 	}
 	_, err := fmt.Fprintln(out, line)
 	return err
@@ -288,15 +288,16 @@ func previewCrunch(flags model.CrunchFlags, project model.Project, workspace str
 
 // crunchPauseWords says why a run is paused.
 var crunchPauseWords = map[model.CrunchPause]string{
-	model.CrunchPauseAsked:       "you paused it",
-	model.CrunchPauseLeadGone:    "its lead's block is gone",
-	model.CrunchPauseLeadSilent:  "its lead does not answer",
-	model.CrunchPauseQuota:       "the agent's usage limit is reached",
-	model.CrunchPauseLogin:       "the agent is not signed in",
-	model.CrunchPauseModel:       "the agent's model is not available",
-	model.CrunchPauseKata:        "kata could not be reached",
-	model.CrunchPauseCheckout:    "no worktree can be made from the checkout",
-	model.CrunchPauseSameFailure: "several Issues in a row failed for the same reason",
+	model.CrunchPauseAsked:         "you paused it",
+	model.CrunchPauseLeadGone:      "its lead's block is gone",
+	model.CrunchPauseLeadSilent:    "its lead does not answer",
+	model.CrunchPauseLeadUnreached: "its lead cannot be reached",
+	model.CrunchPauseQuota:         "the agent's usage limit is reached",
+	model.CrunchPauseLogin:         "the agent is not signed in",
+	model.CrunchPauseModel:         "the agent's model is not available",
+	model.CrunchPauseKata:          "kata could not be reached",
+	model.CrunchPauseCheckout:      "no worktree can be made from the checkout",
+	model.CrunchPauseSameFailure:   "several Issues in a row failed for the same reason",
 }
 
 // crunchLine is text from an Issue or an agent on one line, so it cannot pass for a line of the command's own.
@@ -328,7 +329,14 @@ func printCrunchStatus(asJSON bool, project string, run model.CrunchRun, found b
 		if note := strings.TrimSuffix(crunchLine(run.PauseNote), "."); note != "" {
 			fmt.Fprintf(&b, " (%s)", note)
 		}
-		b.WriteString(". `tern-kata crunch` resumes it.\n")
+		b.WriteString(". `tern-kata crunch` resumes it")
+		if run.Pause == model.CrunchPauseLeadSilent {
+			b.WriteString(", and so does the lead's next command")
+		}
+		b.WriteString(".\n")
+	}
+	for _, line := range model.CrunchNeeds(run) {
+		b.WriteString(line + "\n")
 	}
 	var ended []string
 	for _, t := range run.Issues {

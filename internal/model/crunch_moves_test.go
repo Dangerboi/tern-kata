@@ -38,7 +38,7 @@ func TestEachCrunchMoveLeavesOnlyItsStages(t *testing.T) {
 		"begin":     {[]CrunchStage{CrunchClaiming, CrunchAside}, func(r *CrunchRun) error { return r.Begin("a", CrunchBegin{}, crunchNow) }, CrunchWorking},
 		"close":     {append([]CrunchStage{CrunchPrepared}, held...), func(r *CrunchRun) error { return r.Close("a", "c1", "", crunchNow) }, CrunchClosed},
 		"hand over": {held, func(r *CrunchRun) error { return r.HandOver("a", "why", "c1", true, crunchNow) }, CrunchHanded},
-		"pass":      {append([]CrunchStage{CrunchPrepared}, held...), func(r *CrunchRun) error { return r.Pass("a", crunchNow) }, CrunchPassed},
+		"pass":      {append([]CrunchStage{CrunchPrepared, CrunchClosed}, held...), func(r *CrunchRun) error { return r.Pass("a", crunchNow) }, CrunchPassed},
 		"fail":      {held, func(r *CrunchRun) error { _, err := r.Fail("a", "tests", "", crunchNow); return err }, CrunchSkipped},
 		"put back": {[]CrunchStage{CrunchClaiming, CrunchWorking}, func(r *CrunchRun) error {
 			seen := CrunchIssue{UID: "a"}

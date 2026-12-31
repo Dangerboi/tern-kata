@@ -305,8 +305,9 @@ func TestACrunchDriveReadsNoPreparedIssueThatIsStillOpen(t *testing.T) {
 
 func TestACrunchCloseOfAPreparedIssueByAnAgentIsJudged(t *testing.T) {
 	f := newLeadFixture(t, model.CrunchFlags{})
-	uid, _ := f.prepared("One", "a.txt")
-	f.must(f.client.CloseCrunchIssue(kataclient.WithTeammate(f.ctx, "check-one"), uid, "tester",
+	uid, ref := f.prepared("One", "a.txt")
+	_, short, _ := strings.Cut(ref, "#")
+	f.must(f.client.CloseCrunchIssue(kataclient.WithTeammate(f.ctx, "crunch-"+strings.ToLower(short)+"-1a2b3c"), uid, "tester",
 		[]model.CloseEvidence{{Kind: model.EvidenceReviewed, Value: "a.txt"}}))
 	text := f.ok(model.CrunchLeadCall{Verb: model.CrunchLeadNext})
 	if got := f.state(uid); got.Status != "open" || f.entry(uid).Stage != model.CrunchPrepared || !strings.Contains(text, "names no commit") {

@@ -302,9 +302,10 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			state, read := states[t.UID]
 			// A close as done was judged above; one that appeared since is judged by the next call.
 			if read && t.Stage == model.CrunchPrepared && !crunchClosedDone(state) {
-				if err := r.Close(t.UID, "", crunchOwes(*r, *t, state.ClosedBy), now); err != nil {
+				if err := r.Close(t.UID, "", crunchOwes(*r, *t, state), now); err != nil {
 					return err
 				}
+				r.SawClose(t.UID, state.ClosedAt)
 				continue
 			}
 			if !read || !t.Stage.Held() {
@@ -316,7 +317,9 @@ func (g *Gateway) settleCrunch(ctx context.Context, uid string) (model.CrunchRun
 			// A close as done was judged above; one that appeared since is judged by the next call.
 			case crunchClosedDone(state):
 			case state.Status != "open":
-				err = r.Close(t.UID, "", crunchOwes(*r, *t, state.ClosedBy), now)
+				if err = r.Close(t.UID, "", crunchOwes(*r, *t, state), now); err == nil {
+					r.SawClose(t.UID, state.ClosedAt)
+				}
 			case t.Stage == model.CrunchClaiming:
 				// A start under way renews its sign of life; an entry without one is judged by when the lead was last there.
 				sign := cmp.Or(t.StartSign, r.LeadSeen)
@@ -350,6 +353,39 @@ func (g *Gateway) judgeClosed(ctx context.Context, run model.CrunchRun, t model.
 		return run, false, err
 	}
 	return g.applyCrunchClose(ctx, run, t, verdict)
+}
+
+// judgeClosedAgain judges each entry whose Issue was closed anew since the close recorded on it.
+func (g *Gateway) judgeClosedAgain(ctx context.Context, run model.CrunchRun) (model.CrunchRun, error) {
+	for _, t := range slices.Clone(run.Issues) {
+		if t.Stage != model.CrunchClosed || t.ClosedAt == nil {
+			continue
+		}
+		var state CrunchIssueState
+		again := false
+		if err := g.onCrunchDaemon(ctx, run.Checkout, func(ctx context.Context, c *Client) error {
+			shown, err := c.crunchShow(ctx, t.UID)
+			if _, gone := errors.AsType[errNoSuchIssue](err); gone {
+				return nil
+			}
+			if err != nil || shown.Issue.Status == "open" || derefTime(shown.Issue.ClosedAt).Equal(*t.ClosedAt) {
+				return err
+			}
+			state, err = c.ReadCrunchIssue(ctx, t.UID)
+			again = err == nil && crunchClosedDone(state)
+			return err
+		}); err != nil {
+			return run, err
+		}
+		if !again {
+			continue
+		}
+		var err error
+		if run, _, err = g.judgeClosed(ctx, run, t, state); err != nil {
+			return run, err
+		}
+	}
+	return run, nil
 }
 
 // openCrunchUIDs are the uids of the open Issues of the Project.
