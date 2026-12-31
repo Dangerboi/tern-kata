@@ -852,9 +852,9 @@ Subcommands (only as the first argument; they never open a Pane or need Tern):
                                 "crunch" resumes it, with the flags it was started with
   crunch pause                  start nothing more; agents at work finish, and "crunch" resumes
   crunch stop                   start nothing more and end the run once the Issues being worked
-                                are finished and the lead has accepted every closed one (or the
-                                lead is gone or does not answer), with a summary on the run's
-                                Issue
+                                are finished and the lead has accepted every closed one, with a
+                                summary on the run's Issue. It does not wait for a lead that is
+                                gone, nor, with nothing being worked, for one that is silent
   crunch status [--json]        print the run and what it can do now, in run order, with the
                                 reason for every Issue that waits or is left out; --json prints
                                 {run, plan}
